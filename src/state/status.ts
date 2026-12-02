@@ -9,13 +9,14 @@ import { useMemo } from 'react'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { gateway, rpc } from '@/hermes/gateway'
-import { useChats, type Chat } from '@/state/chats'
+import { clearUnread, useChats, type Chat } from '@/state/chats'
 import { secretAskText } from '@shared/notes.ts'
 import type { OrbState } from '@/ui/orb'
-import { firstHermes, hermesOf, homeOf, onHermesIds, scoped } from '@/hermes/instance'
+import { hermesOf } from '@/hermes/instance'
 import { everyHermes } from '@/hermes/kept'
 import { listEveryProfile } from '@/hermes/compat'
 import { useAwayOn } from '@/state/reach'
+import { isUnread, useSeen } from '@/state/seen'
 
 type Remote = { status: 'working' | 'waiting'; title: string }
 
@@ -347,80 +348,34 @@ const restedAt = (chatId: string | undefined) => {
 }
 
 // ── Unread ──────────────────────────────────────────────────────────────────
-// Hermes never marks anything unread, so Murmur keeps its own watermarks (like
-// Hermes Desktop): when you last looked at each chat. A chat is unread when it
-// moved after that. Chats we've never opened count from the first time Murmur
-// ran here, so a fresh install doesn't light everything up. Groups keep their
-// own watermark (the room's log position) in state/groups.
+// How far each chat has been read is in state/seen. Here: when this device
+// tells Hermes, and what lists show as new while a chat is mid-turn.
 
-const SEEN_KEY = 'murmur:seen'
-const SINCE_KEY = 'murmur:seen-since'
-/** A little slack, so a reply's own timestamp never reads as newer than the look that saw it. */
-const SLACK = 2_000
+/** A beat, so a burst of looks at a chat is told to Hermes once. */
+const SHARE_MS = 1_200
+const telling = new Map<string, ReturnType<typeof setTimeout>>()
+/** How much each chat held when Hermes was last told it was read here. */
+const told = new Map<string, number>()
 
-// Each Hermes keeps its own marks, as it did when the app used one at a
-// time: read as one here, and a look is kept with the Hermes the chat is on.
-// "Since" is each Hermes's own too: one added today doesn't light up every
-// chat it already had.
-function loadSeen(): { seen: Record<string, number>; since: Record<string, number> } {
-  const seen: Record<string, number> = {}
-  const since: Record<string, number> = {}
-  for (const hermes of everyHermes()) {
-    try {
-      const kept = JSON.parse(localStorage.getItem(scoped(SEEN_KEY, hermes)) ?? '{}') as Record<string, number>
-      for (const [id, at] of Object.entries(kept)) if (!(seen[id] >= at)) seen[id] = at
-      let first = Number(localStorage.getItem(scoped(SINCE_KEY, hermes)))
-      if (!first) {
-        first = Date.now()
-        localStorage.setItem(scoped(SINCE_KEY, hermes), String(first))
-      }
-      since[hermes ?? ''] = first
-    } catch {
-      since[hermes ?? ''] = Date.now()
-    }
-  }
-  return { seen, since }
-}
-
-type SeenStore = {
-  seen: Record<string, number>
-  /** When Murmur first ran here against each Hermes ('' where none is named yet). */
-  since: Record<string, number>
-  /** The chat on screen right now (and the tab is visible). */
-  viewing?: string
-}
-
-const useSeen = create<SeenStore>(() => loadSeen())
-
-// A Hermes just added: what it already has isn't new to you; what comes from
-// here on is. (One this browser has used before keeps the marks it had.)
-onHermesIds(() => {
-  const { seen, since } = loadSeen()
-  useSeen.setState((s) => ({ seen: { ...seen, ...s.seen }, since: { ...since, ...s.since } }))
-})
-
-const MAX_SEEN = 400
-
-/** You've just looked at this chat. */
-export function markChatSeen(chatId: string) {
-  const at = Date.now()
-  useSeen.setState((s) => ({ seen: { ...s.seen, [chatId]: at } }))
-  const key = scoped(SEEN_KEY, homeOf(chatId) ?? firstHermes())
-  try {
-    let entries = Object.entries({ ...(JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, number>), [chatId]: at })
-    // Keep the newest few hundred; anything older reads as seen anyway.
-    if (entries.length > MAX_SEEN) entries = entries.sort((a, b) => b[1] - a[1]).slice(0, MAX_SEEN)
-    localStorage.setItem(key, JSON.stringify(Object.fromEntries(entries)))
-  } catch {
-    // Private mode: unread only lasts the visit.
-  }
-}
-
-/** The chat on screen while the tab is visible, if any. */
-export const viewingChat = () => useSeen.getState().viewing
-
-export function setViewingChat(chatId: string | undefined) {
-  if (useSeen.getState().viewing !== chatId) useSeen.setState({ viewing: chatId })
+/**
+ * Tells Hermes you've read this chat, so it reads as read on every device
+ * (and in Hermes Desktop). Not mid-turn, as what's still being said isn't
+ * read yet: the chat is told once its reply is in.
+ */
+export function shareSeen(chatId: string, profile: string) {
+  clearTimeout(telling.get(chatId))
+  telling.set(
+    chatId,
+    setTimeout(() => {
+      telling.delete(chatId)
+      const chat = useChats.getState().chats[chatId]
+      if (chat && BUSY.has(chat.status)) return
+      const held = chat?.items.length ?? 0
+      if (told.get(chatId) === held) return
+      told.set(chatId, held)
+      clearUnread(chatId, profile).catch(() => told.delete(chatId))
+    }, SHARE_MS),
+  )
 }
 
 /**
@@ -430,12 +385,6 @@ export function setViewingChat(chatId: string | undefined) {
 export function useChatUnread(chatId: string | undefined, at: number | undefined) {
   const busy = !!useChatActivities()[chatId ?? '']
   return useSeen((s) => isUnread(s, chatId, busy ? restedAt(chatId) : at))
-}
-
-function isUnread(s: SeenStore, chatId: string | undefined, at: number | undefined) {
-  if (!chatId || !at || s.viewing === chatId) return false
-  const since = s.since[homeOf(chatId) ?? firstHermes() ?? ''] ?? s.since[firstHermes() ?? ''] ?? 0
-  return at > (s.seen[chatId] ?? since) + SLACK
 }
 
 /** How many of these chats moved since you last looked (mid-turn, before the turn began). */

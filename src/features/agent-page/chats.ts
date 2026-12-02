@@ -8,6 +8,7 @@ import { replaceGone } from '@/lib/transitions'
 import { routineRunsKey, useContinuedRuns, useRoutineNews, type RoutineRun } from '@/state/routines'
 import { deleteChat, updateChat, type ChatChange } from '@/state/chats'
 import { settledAt, useChatActivities, useChatUnread, type ChatActivity } from '@/state/status'
+import { heardReads } from '@/state/seen'
 import { resultLine, standingResults } from '@shared/routines.ts'
 
 // One agent's chats as people think of them, most recently active first: its
@@ -66,6 +67,7 @@ async function fetchActivity(profile: string): Promise<Activity> {
     `/api/sessions?profile=${encodeURIComponent(profile)}&limit=60&order=recent&exclude_sources=cron`,
   )
   const rows = res.sessions ?? []
+  heardReads(rows)
   return {
     at: Object.fromEntries(rows.filter((s) => s.last_active).map((s) => [s.id, s.last_active! * 1000])),
     pinned: rows

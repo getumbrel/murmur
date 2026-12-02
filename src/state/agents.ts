@@ -26,6 +26,7 @@ import { isQuietExcerpt, isRunBrief, resultLine, runTitle } from '@shared/routin
 import { agentName, botTitle } from '@shared/agents.ts'
 import { chatOfRoutine, fetchRunResult, knowRun, runOf } from '@/state/routines'
 import { refreshActivity } from '@/state/status'
+import { askRead, heardReads } from '@/state/seen'
 
 type LastSession = {
   id: string
@@ -369,13 +370,21 @@ async function readRoster(hermes: string | null): Promise<Agent[]> {
   const pending = pendingLooks()
   const prefix = devPrefix()
   for (const p of profiles) if (pending[p.name] && !hatching.has(p.name)) void finishLook(p, pending[p.name])
-  return keepRoster(
-    hermes,
-    profiles
-      .filter((p) => !import.meta.env.DEV || !profileOf(p.name).startsWith(TEST_PREFIX) || (prefix && profileOf(p.name).startsWith(prefix)))
-      .filter((p) => !hatching.has(p.name))
-      .map((p) => toAgent(p, hues, pending)),
+  const shown = profiles
+    .filter((p) => !import.meta.env.DEV || !profileOf(p.name).startsWith(TEST_PREFIX) || (prefix && profileOf(p.name).startsWith(prefix)))
+    .filter((p) => !hatching.has(p.name))
+  const agents = shown.map((p) => toAgent(p, hues, pending))
+  // A newest chat that looks new here may have been read on another device since.
+  await askRead(
+    agents.flatMap((a, i) => {
+      const main = shown[i].canonical_session
+      return [
+        ...(a.lastChat ? [{ id: a.lastChat.id, at: a.lastChat.at, agent: a.id }] : []),
+        ...(main?.id && a.mainChatAt ? [{ id: main.resolved_id || main.id, at: a.mainChatAt, agent: a.id }] : []),
+      ]
+    }),
   )
+  return keepRoster(hermes, agents)
 }
 
 // A Hermes that couldn't be read keeps its place in the roster with the
@@ -714,6 +723,8 @@ export type SessionRow = {
   started_at?: number
   message_count?: number
   source?: string
+  /** How far it's been read, on any device (state/seen.ts). REST rows only. */
+  last_read_at?: number | null
 }
 
 export const toSummary = (s: SessionRow): ChatSummary => ({
@@ -743,7 +754,9 @@ export async function fetchChatRows(profile: string, limit: number, offset = 0):
   const res = await api.get<{ sessions?: (SessionRow & { archived?: boolean })[] }>(
     `/api/sessions?profile=${encodeURIComponent(profile)}&limit=${limit}&offset=${offset}&order=recent&min_messages=1&exclude_sources=${NOT_CHATS}`,
   )
-  return (res.sessions ?? []).filter((s) => s.archived !== true)
+  const rows = res.sessions ?? []
+  heardReads(rows)
+  return rows.filter((s) => s.archived !== true)
 }
 
 /**

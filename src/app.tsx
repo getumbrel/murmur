@@ -24,8 +24,9 @@ import { wireNotices } from '@/features/chat/notices'
 import { useUmbrelMcpSync } from '@/state/umbrel-mcp'
 import { ensureTimezone } from '@/state/timezone'
 import { useGroupSummaries } from '@/state/groups'
-import { clearUnread, useChats } from '@/state/chats'
-import { markChatSeen, setViewingChat, useUnreadCount } from '@/state/status'
+import { useChats } from '@/state/chats'
+import { shareSeen, useUnreadCount } from '@/state/status'
+import { markChatSeen, setViewingChat } from '@/state/seen'
 import { SIDEBAR_WIDTH, useIsWide } from '@/lib/use-media'
 import { handoff, setMainAgent, useTransitionLocation, useUpFrom } from '@/lib/transitions'
 import { SwipeBack } from '@/lib/swipe-back'
@@ -353,10 +354,14 @@ function useSeenTracking() {
     if (chatId && visible()) markChatSeen(chatId)
   }, [chatId, pulse])
 
-  // Hermes Desktop keeps its own unread flag; clear it there too.
+  // And Hermes, so it reads as read on every device: when it opens, as each reply lands, and on coming back to it.
   useEffect(() => {
-    if (chatId && profile && stored) clearUnread(chatId, profile).catch(() => {})
-  }, [chatId, profile, stored])
+    if (!chatId || !profile || !stored) return
+    const share = () => visible() && shareSeen(chatId, profile)
+    share()
+    document.addEventListener('visibilitychange', share)
+    return () => document.removeEventListener('visibilitychange', share)
+  }, [chatId, profile, stored, pulse])
 }
 
 /**

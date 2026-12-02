@@ -28,6 +28,8 @@ import { parseSchedule, toSchedule, WEEKDAYS, type When } from '@/features/routi
 import { startGateway as openSocket, stopGateway as closeSocket } from '@/hermes/gateway'
 import { startGateway } from '@/state/hermes-gateway'
 import { chatOfRoutine, fetchRoutineRuns, fetchRunResult, reportHere, runOf } from '@/state/routines'
+import { clearUnread } from '@/state/chats'
+import { isUnread, useSeen } from '@/state/seen'
 import { placeLastChats, toAgent, type Profile } from '@/state/agents'
 import { parseUserMessage } from '@/features/media/parse'
 import { agentName, api, connect, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
@@ -251,6 +253,19 @@ describe('a run', () => {
     const { runtime, stored } = await newChat(socket, agent)
     await turn(socket, runtime, 'Hello [[say: Hi]]', agent)
     expect(await runOf(agent, stored)).toBeNull()
+  })
+
+  it('reads as read on every device once its result is read, and stays finished', async () => {
+    await clearUnread(second.id, agent)
+    const row = (await api.get<{ sessions: (Run & { last_read_at?: number | null })[] }>(
+      `/api/sessions?${p}&source=cron&order=recent&limit=100`,
+    )).sessions.find((s) => s.id === second.id)
+    expect(row).toMatchObject({ end_reason: 'cron_complete', unread: false })
+    expect(row!.last_read_at).toBeGreaterThanOrEqual(row!.last_active)
+    // Another device takes that in with the runs it reads.
+    useSeen.setState((s) => ({ seen: {}, since: Object.fromEntries([...Object.keys(s.since), ''].map((k) => [k, 0])) }))
+    await fetchRoutineRuns(agent)
+    expect(isUnread(useSeen.getState(), second.id, row!.last_active * 1000)).toBe(false)
   })
 
   it('stays finished when opened, and reopens when replied to', async () => {

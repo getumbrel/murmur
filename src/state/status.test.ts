@@ -2,9 +2,14 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/hermes/gateway', () => ({ gateway: { onEvent: vi.fn(), onState: vi.fn() }, rpc: vi.fn() }))
 vi.mock('@/hermes/compat', () => ({ listProfiles: vi.fn() }))
-vi.mock('@/state/chats', () => ({ useChats: Object.assign(vi.fn(), { getState: () => ({ chats: {} }), subscribe: vi.fn() }) }))
+const chats: Record<string, { status: string; items: unknown[] }> = {}
+vi.mock('@/state/chats', () => ({
+  useChats: Object.assign(vi.fn(), { getState: () => ({ chats }), subscribe: vi.fn() }),
+  clearUnread: vi.fn(async () => {}),
+}))
 
-const { localActivities, mergeActivities, settledAt } = await import('./status')
+const { localActivities, mergeActivities, settledAt, shareSeen } = await import('./status')
+const { clearUnread } = (await import('@/state/chats')) as unknown as { clearUnread: ReturnType<typeof vi.fn> }
 
 describe('chats mid-turn', () => {
   it('reads the chats on this page: working, waiting on you, or at rest once attached', () => {
@@ -47,5 +52,40 @@ describe('holding a list still', () => {
     expect(settledAt('chat-new', 7_000, true)).toBe(7_000)
     expect(settledAt('chat-new', 8_000, true)).toBe(7_000)
     expect(settledAt('chat-new', 9_000, false)).toBe(9_000)
+  })
+})
+
+describe('telling Hermes a chat was read', () => {
+  it('tells it once a burst of looks settles, so every device knows', () => {
+    vi.useFakeTimers()
+    chats.lisbon = { status: 'idle', items: [1, 2] }
+    shareSeen('lisbon', 'atlas')
+    shareSeen('lisbon', 'atlas')
+    vi.advanceTimersByTime(500)
+    shareSeen('lisbon', 'atlas')
+    expect(clearUnread).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1_200)
+    expect(clearUnread).toHaveBeenCalledTimes(1)
+    expect(clearUnread).toHaveBeenCalledWith('lisbon', 'atlas')
+    // Looking again at the same chat with nothing new in it tells Hermes nothing new.
+    shareSeen('lisbon', 'atlas')
+    vi.advanceTimersByTime(1_200)
+    expect(clearUnread).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
+  })
+
+  it('waits for a reply to land before calling it read', () => {
+    vi.useFakeTimers()
+    clearUnread.mockClear()
+    chats.porto = { status: 'working', items: [1] }
+    shareSeen('porto', 'atlas')
+    vi.advanceTimersByTime(1_200)
+    expect(clearUnread).not.toHaveBeenCalled()
+    // The reply lands while you watch.
+    chats.porto = { status: 'idle', items: [1, 2, 3] }
+    shareSeen('porto', 'atlas')
+    vi.advanceTimersByTime(1_200)
+    expect(clearUnread).toHaveBeenCalledWith('porto', 'atlas')
+    vi.useRealTimers()
   })
 })

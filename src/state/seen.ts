@@ -1,0 +1,153 @@
+// How far you've read each chat: a mark per chat, of when you last looked at
+// it. A chat is new to you when it moved after that. Hermes keeps a mark too,
+// one every device shares (`last_read_at`, as Hermes Desktop does), so
+// reading a chat here tells Hermes (shareSeen, in state/status.ts), and a chat
+// read on another device comes back read: with the lists (heardReads), or
+// asked about when it looks new here (askRead). This device keeps its own
+// marks as well, so a look counts at once, offline, and on a Hermes too old
+// to keep them. Chats nobody has looked at count from the first time Murmur
+// ran here, so a fresh install doesn't light everything up. Groups keep their
+// own mark (the room's log position) in state/groups.
+
+import { create } from 'zustand'
+import { api, within } from '@/hermes/rest'
+import { firstHermes, hermesOf, homeOf, onHermesIds, scoped } from '@/hermes/instance'
+import { everyHermes } from '@/hermes/kept'
+
+const SEEN_KEY = 'murmur:seen'
+const SINCE_KEY = 'murmur:seen-since'
+/** A little slack, so a reply's own timestamp never reads as newer than the look that saw it. */
+const SLACK = 2_000
+
+// Each Hermes keeps its own marks, as it did when the app used one at a
+// time: read as one here, and a look is kept with the Hermes the chat is on.
+// "Since" is each Hermes's own too: one added today doesn't light up every
+// chat it already had.
+function loadSeen(): { seen: Record<string, number>; since: Record<string, number> } {
+  const seen: Record<string, number> = {}
+  const since: Record<string, number> = {}
+  for (const hermes of everyHermes()) {
+    try {
+      const kept = JSON.parse(localStorage.getItem(scoped(SEEN_KEY, hermes)) ?? '{}') as Record<string, number>
+      for (const [id, at] of Object.entries(kept)) if (!(seen[id] >= at)) seen[id] = at
+      let first = Number(localStorage.getItem(scoped(SINCE_KEY, hermes)))
+      if (!first) {
+        first = Date.now()
+        localStorage.setItem(scoped(SINCE_KEY, hermes), String(first))
+      }
+      since[hermes ?? ''] = first
+    } catch {
+      since[hermes ?? ''] = Date.now()
+    }
+  }
+  return { seen, since }
+}
+
+export type SeenStore = {
+  seen: Record<string, number>
+  /** When Murmur first ran here against each Hermes ('' where none is named yet). */
+  since: Record<string, number>
+  /** The chat on screen right now (and the tab is visible). */
+  viewing?: string
+}
+
+export const useSeen = create<SeenStore>(() => loadSeen())
+
+// A Hermes just added: what it already has isn't new to you; what comes from
+// here on is. (One this browser has used before keeps the marks it had.)
+onHermesIds(() => {
+  const { seen, since } = loadSeen()
+  useSeen.setState((s) => ({ seen: { ...seen, ...s.seen }, since: { ...since, ...s.since } }))
+})
+
+const MAX_SEEN = 400
+
+/** Raises these chats' marks, here and in what this device keeps (never lowers one). */
+function raise(marks: Record<string, number>) {
+  useSeen.setState((s) => {
+    const seen = { ...s.seen }
+    for (const [id, at] of Object.entries(marks)) if (!(seen[id] >= at)) seen[id] = at
+    return { seen }
+  })
+  const byKey = new Map<string, [string, number][]>()
+  for (const [id, at] of Object.entries(marks)) {
+    const key = scoped(SEEN_KEY, homeOf(id) ?? firstHermes())
+    byKey.set(key, [...(byKey.get(key) ?? []), [id, at]])
+  }
+  for (const [key, list] of byKey) {
+    try {
+      const kept = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, number>
+      for (const [id, at] of list) if (!(kept[id] >= at)) kept[id] = at
+      let entries = Object.entries(kept)
+      // Keep the newest few hundred; anything older reads as seen anyway.
+      if (entries.length > MAX_SEEN) entries = entries.sort((a, b) => b[1] - a[1]).slice(0, MAX_SEEN)
+      localStorage.setItem(key, JSON.stringify(Object.fromEntries(entries)))
+    } catch {
+      // Private mode: unread only lasts the visit.
+    }
+  }
+}
+
+/** You've just looked at this chat. */
+export function markChatSeen(chatId: string) {
+  raise({ [chatId]: Date.now() })
+}
+
+/** A chat as Hermes lists it, with how far it's been read on any device (seconds; 0 when marked unread, null when nobody has looked). */
+export type ReadRow = { id: string; last_read_at?: number | null }
+
+/** Takes in how far Hermes says these chats have been read, on whatever device. */
+export function heardReads(rows: readonly ReadRow[]) {
+  const { seen } = useSeen.getState()
+  const marks: Record<string, number> = {}
+  for (const row of rows) {
+    const at = typeof row.last_read_at === 'number' ? row.last_read_at * 1000 : 0
+    if (at > 0 && !(seen[row.id] >= at)) marks[row.id] = at
+  }
+  if (Object.keys(marks).length) raise(marks)
+}
+
+/** Whether each Hermes keeps how far a chat has been read, once one of its answers has said. */
+const keepsReads = new Map<string | null, boolean>()
+/** The lists wait on these answers, so never for long. */
+const ASK_MS = 3_000
+
+/**
+ * Of these chats (each with when it last moved, and its agent), any that look
+ * new here may have been read on another device since: Hermes says how far.
+ */
+export async function askRead(chats: readonly { id: string; at: number; agent: string }[]) {
+  const state = useSeen.getState()
+  const ask = chats.filter(
+    (c, i) =>
+      chats.findIndex((d) => d.id === c.id) === i && keepsReads.get(hermesOf(c.agent)) !== false && isUnread(state, c.id, c.at),
+  )
+  await Promise.all(
+    ask.map(async (c) => {
+      try {
+        const row = await api.get<Omit<ReadRow, 'id'>>(
+          `/api/sessions/${encodeURIComponent(c.id)}?profile=${encodeURIComponent(c.agent)}`,
+          within(ASK_MS),
+        )
+        keepsReads.set(hermesOf(c.agent), 'last_read_at' in row)
+        heardReads([{ id: c.id, last_read_at: row.last_read_at }])
+      } catch {
+        // Gone, or Hermes is slow to say: it stays as it looks here.
+      }
+    }),
+  )
+}
+
+/** The chat on screen while the tab is visible, if any. */
+export const viewingChat = () => useSeen.getState().viewing
+
+export function setViewingChat(chatId: string | undefined) {
+  if (useSeen.getState().viewing !== chatId) useSeen.setState({ viewing: chatId })
+}
+
+/** Did this chat move after you last looked (`at` is its last move, ms)? */
+export function isUnread(s: SeenStore, chatId: string | undefined, at: number | undefined) {
+  if (!chatId || !at || s.viewing === chatId) return false
+  const since = s.since[homeOf(chatId) ?? firstHermes() ?? ''] ?? s.since[firstHermes() ?? ''] ?? 0
+  return at > (s.seen[chatId] ?? since) + SLACK
+}

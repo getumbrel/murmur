@@ -10,6 +10,8 @@ import { createAskAgain, liftsAt, MARGIN_MS } from '../../server/ask-again.ts'
 import { openSocket, type HermesSocket } from '../../server/socket.ts'
 import { createWatcher, type Moment } from '../../server/watch.ts'
 import { canContinue, clearUnread, ContinueError, copyChat, nameCopy, titleTaken, updateChat } from '@/state/chats'
+import { fetchChatRows } from '@/state/agents'
+import { askRead, isUnread, useSeen } from '@/state/seen'
 import { errandsOf, isYours, sentItems, wakeItems, type SavedRow } from '@/features/chat/wake'
 import { holdsSummary } from '@/features/chat/compaction'
 import { limitLiftsAt, limitWait } from '@/features/chat/errors'
@@ -520,12 +522,12 @@ describe('coming back to a chat', () => {
     expect(hit).toMatchObject({ snippet: expect.stringContaining('>>>periwinkle<<<'), role: 'user' })
   })
 
-  it('clears the unread mark Hermes Desktop keeps', async () => {
+  it('keeps how far a chat has been read, for every device and Hermes Desktop, without moving it', async () => {
     const { runtime, stored } = await newChat(socket)
     await turn(socket, runtime, 'Hi [[say: Hi]]')
-    const unread = async () => {
+    const row = async () => {
       const { sessions } = await api.get(`/api/sessions?${q('default')}&limit=20&order=recent`)
-      return sessions.find((s: { id: string }) => s.id === stored)?.unread
+      return sessions.find((s: { id: string }) => s.id === stored) as { unread?: boolean; last_read_at?: number | null; last_active: number }
     }
     // Marked the way Desktop marks it: from Hermes 0.22.3, against the chat's revision.
     const snapshot = await api.call('GET', `/api/sessions/${stored}/mutation-snapshot?${q('default')}`)
@@ -534,10 +536,56 @@ describe('coming back to a chat', () => {
         ? { request_id: `unread-${stored}`, expected_revision: snapshot.body.runtime_revision }
         : {}
     await api.patch(`/api/sessions/${stored}`, { unread: true, profile: 'default', ...fence })
-    expect(await unread()).toBe(true)
+    expect(await row()).toMatchObject({ unread: true })
 
+    const before = await row()
+    const heard = socket.events.length
     await clearUnread(stored, 'default')
-    expect(await unread()).toBe(false)
+    const read = await row()
+    expect(read).toMatchObject({ unread: false })
+    // How far, in Hermes's own time: past the chat's last move. Reading it doesn't move it up the list.
+    expect(read.last_read_at).toBeGreaterThanOrEqual(read.last_active)
+    expect(read.last_active).toBe(before.last_active)
+    // And every other device hears that the lists changed, so it can look.
+    await socket.until('word that the lists changed', () => socket.events.slice(heard).find((e) => e.type === 'sessions.changed'))
+
+    // What comes after it is new again, everywhere.
+    await turn(socket, runtime, 'Again [[say: Again]]')
+    const later = await row()
+    expect(later.unread).toBe(true)
+    expect(later.last_active).toBeGreaterThan(later.last_read_at!)
+  })
+
+  it('reads as read here once it’s been read on another device, listed or hidden', async () => {
+    const listed = await newChat(socket)
+    await turn(socket, listed.runtime, 'Hi [[say: Hi]]')
+    const hidden = await newChat(socket)
+    await turn(socket, hidden.runtime, 'Hi [[say: Hi]]')
+    const snapshot = await api.call('GET', `/api/sessions/${hidden.stored}/mutation-snapshot?${q('default')}`)
+    const fence =
+      snapshot.status === 200 ? { request_id: `hide-${hidden.stored}`, expected_revision: snapshot.body.runtime_revision } : {}
+    // Hidden as the main chat is: Hermes's lists leave it out.
+    await api.patch(`/api/sessions/${hidden.stored}`, { hidden: true, profile: 'default', ...fence })
+    // When each last moved, as the lists and the roster have it.
+    const at = async (id: string) => ((await api.get(`/api/sessions/${id}?${q('default')}`)).last_activity_at as number) * 1000
+
+    // This device has looked at neither since Murmur first ran here.
+    useSeen.setState((s) => ({ seen: {}, since: Object.fromEntries([...Object.keys(s.since), ''].map((k) => [k, 0])) }))
+    const looksNew = (id: string, when: number) => isUnread(useSeen.getState(), id, when)
+    const [listedAt, hiddenAt] = [await at(listed.stored), await at(hidden.stored)]
+    expect(looksNew(listed.stored, listedAt)).toBe(true)
+    expect(looksNew(hidden.stored, hiddenAt)).toBe(true)
+
+    // Both are read on the phone.
+    await clearUnread(listed.stored, 'default')
+    await clearUnread(hidden.stored, 'default')
+
+    // The list says how far, for the one it lists; the other is asked about, as the roster does.
+    await fetchChatRows('default', 20)
+    expect(looksNew(listed.stored, listedAt)).toBe(false)
+    expect(looksNew(hidden.stored, hiddenAt)).toBe(true)
+    await askRead([{ id: hidden.stored, at: hiddenAt, agent: 'default' }])
+    expect(looksNew(hidden.stored, hiddenAt)).toBe(false)
   })
 
   it('reports a chat’s cost fields', async () => {

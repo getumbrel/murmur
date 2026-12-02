@@ -2013,7 +2013,7 @@ async function titleHolder(id: string, profile: string, title: string) {
   return null
 }
 
-/** Clears the unread mark Hermes Desktop keeps on a stored chat. */
+/** Tells Hermes you've read a stored chat: the mark every device, and Hermes Desktop, goes by (state/seen.ts). */
 export function clearUnread(id: string, profile: string) {
   return patchSession(id, profile, { unread: false }, 'read')
 }

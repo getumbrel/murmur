@@ -20,6 +20,7 @@ import { api, HermesError } from '@/hermes/rest'
 import { listProfiles } from '@/hermes/compat'
 import { rpc } from '@/hermes/gateway'
 import { hermesOf } from '@/hermes/instance'
+import { heardReads } from '@/state/seen'
 import { agentZone, ensureAgentTimezone } from '@/state/timezone'
 import {
   dayPreset,
@@ -309,6 +310,8 @@ type SessionRow = {
   last_active?: number
   is_active?: boolean
   message_count?: number
+  /** How far it's been read, on any device (state/seen.ts). */
+  last_read_at?: number | null
 }
 
 /**
@@ -338,6 +341,7 @@ export async function fetchRoutineRuns(agentId: string) {
     `/api/sessions?${p(agentId)}&source=cron&order=recent&limit=100`,
   )
   const rows = res.sessions ?? []
+  heardReads(rows)
   await placeRuns(agentId, rows)
   return rows.map((s) => {
     const at = (s.started_at ?? 0) * 1000

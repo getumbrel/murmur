@@ -23,7 +23,8 @@ import {
   type Routine,
   type RunResult,
 } from '@/state/routines'
-import { markChatSeen } from '@/state/status'
+import { shareSeen } from '@/state/status'
+import { markChatSeen } from '@/state/seen'
 import { couldntRun, foldQuiet } from '@shared/routines.ts'
 import { Glyph } from './glyph'
 import { TimeWheel } from './time-wheel'
@@ -273,10 +274,12 @@ export function RoutineRunsList({
   })
   const groups = foldQuiet(list, (run) => resultOf.get(run.id)?.quiet === true && !resultOf.get(run.id)?.replied)
 
-  // Reading a result is reading that run: it no longer counts as new.
+  // Reading a result is reading that run: it no longer counts as new, here or on any other device.
   useEffect(() => {
-    if (openId) markChatSeen(openId)
-  }, [openId])
+    if (!openId) return
+    markChatSeen(openId)
+    shareSeen(openId, agentId)
+  }, [openId, agentId])
 
   // A run that just finished: open it, so Run now lands on its result. Until
   // the result is in, "Working on it" stays put rather than blinking out.
