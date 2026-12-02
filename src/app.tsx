@@ -302,7 +302,7 @@ function Background() {
   // On an Umbrel, every agent knows it runs there, not just the main one.
   useUmbrelContextSync(agents?.map((a) => a.id))
   useUmbrelMcpSync(agents?.map((a) => a.id))
-  // Hermes Desktop's tips and tours off, reactions on (src/state/toolsets.ts).
+  // Hermes Desktop's tips and tours off, reactions on, long chats kept light (src/state/toolsets.ts).
   useDesktopToolsSync(agents?.map((a) => a.id))
   // Wherever their Hermes has the screen, every agent's browser shows on it (src/state/screen.ts).
   useScreenSync(agents?.map((a) => a.id))

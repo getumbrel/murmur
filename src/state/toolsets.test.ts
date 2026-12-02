@@ -13,6 +13,7 @@ vi.mock('./tool-search', async (actual) => ({
 }))
 
 const { allowHostedApps, hideDesktopToolsets, murmurDefer, murmurDisplay, withHiddenToolsets } = await import('./toolsets')
+const { LIGHT } = await import('./long-chats')
 const { api } = (await import('@/hermes/rest')) as unknown as { api: Record<string, unknown> }
 
 beforeEach(() => {
@@ -93,6 +94,7 @@ describe('an agent’s config', () => {
       config: {
         agent: { disabled_toolsets: ['browser', 'catalog', 'project', 'connections'] },
         display: { in_app_tours: false, message_reactions: true },
+        compression: LIGHT,
       },
     })
   })
@@ -103,6 +105,7 @@ describe('an agent’s config', () => {
       get: async () => ({
         agent: { disabled_toolsets: ['catalog', 'project', 'connections'] },
         display: { in_app_tips: false, in_app_tours: false, message_reactions: true },
+        compression: LIGHT,
       }),
       put,
     })
@@ -116,6 +119,7 @@ describe('an agent’s config', () => {
       get: async () => ({
         agent: { disabled_toolsets: ['catalog', 'project', 'connections'] },
         display: { in_app_tips: false, in_app_tours: false, message_reactions: true },
+        compression: LIGHT,
       }),
       put,
     })
@@ -134,6 +138,7 @@ describe('an agent’s config', () => {
       get: async () => ({
         agent: { disabled_toolsets: ['catalog', 'project', 'connections'] },
         display: { in_app_tips: false, in_app_tours: false, message_reactions: true },
+        compression: LIGHT,
       }),
       put,
     })
@@ -141,5 +146,34 @@ describe('an agent’s config', () => {
     expect(put.mock.calls).toEqual([
       ['/api/config?profile=basil', { config: { tools: { tool_search: { defer: ['image_generate'] } } } }],
     ])
+  })
+
+  it('keeps long chats light the way the main agent does, on an agent that has nothing of its own', async () => {
+    const put = vi.fn(async (..._: unknown[]) => ({ ok: true }))
+    const own: Record<string, unknown> = {
+      default: { compression: { threshold: 0.5, threshold_tokens: 120_000, proactive_prune_tokens: 0 } },
+      scout: { compression: { threshold_tokens: null } },
+    }
+    const get = vi.fn(async (path: string) => {
+      const profile = new URLSearchParams(path.split('?')[1]).get('profile') ?? ''
+      return {
+        agent: { disabled_toolsets: ['catalog', 'project', 'connections'] },
+        display: { in_app_tips: false, in_app_tours: false, message_reactions: true },
+        ...(own[profile] as object),
+      }
+    })
+    Object.assign(api, { get, put })
+    await hideDesktopToolsets('scout')
+    expect(get).toHaveBeenCalledWith('/api/config?profile=default&include_defaults=false')
+    expect(put.mock.calls).toEqual([
+      ['/api/config?profile=scout', { config: { compression: { threshold_tokens: 120_000, proactive_prune_tokens: 48_000 } } }],
+    ])
+
+    // The main agent fills in only what it has off, and reads no one else's.
+    get.mockClear()
+    put.mockClear()
+    await hideDesktopToolsets('default')
+    expect(get.mock.calls).toEqual([['/api/config?profile=default&include_defaults=false']])
+    expect(put.mock.calls).toEqual([['/api/config?profile=default', { config: { compression: { proactive_prune_tokens: 48_000 } } }]])
   })
 })

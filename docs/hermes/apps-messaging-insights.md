@@ -106,8 +106,8 @@ state in `src/state/access.ts`).
   sheet that says what the agent remembers ("remembers every message", or "summarized earlier messages"
   once Hermes has compacted the chat), what it's keeping in mind (folded from `session.context_breakdown`'s
   eight categories into five) and the spend. There is no gauge of how full the context is: Hermes compacts
-  well before it fills (at 50%, raised to 75% for windows under 512K), so a gauge never reaches its end and
-  only drops back afterwards, and there is nothing for the person to do about it. Summarized comes from
+  well before it fills (by 128K at the latest, below), so a gauge never reaches its end and only drops back
+  afterwards, and there is nothing for the person to do about it. Summarized comes from
   `compacted` or a summary in the chat's history, not `session.usage`'s `compressions`, which also counts a
   summary Hermes then refuses. Spend comes from `GET /api/sessions/{id}` (`actual_cost_usd`, else `estimated_cost_usd`),
   because 0.22 doesn't send cost in `session.usage`. Hidden when a plan covers the chat (`cost_status:
@@ -121,6 +121,24 @@ state in `src/state/access.ts`).
   summary row (its content opens `[CONTEXT COMPACTION — REFERENCE ONLY]`, or is folded into a message after
   `[END OF PRIOR CONTEXT — COMPACTION SUMMARY BELOW]`, which Hermes then shows as `display_content`) reads back
   as the same step, without a time. A summary you ask for with Tidy up (`/compress`) has its own command card.
+- **Keeping long chats light** (`src/state/long-chats.ts`, written with the rest of an agent's settings by
+  `state/toolsets.ts`): every step of a reply sends the whole chat again. On its own Hermes compacts late (50%
+  of the window, at least 75% under 512K, 85% for the ChatGPT plan's 272K models through
+  `compression.codex_gpt55_autoraise`), and sends old tool output word for word until the provider's cache
+  has gone cold. So Murmur sets, on every agent where they're unset or off (null or 0):
+  - `compression.threshold_tokens: 128000`: compact by 128K at the latest. Clamped to the window, and a
+    lower ratio trigger (a small window's) still wins.
+  - `compression.proactive_prune_tokens: 48000`: past 48K, at the agent's next tool round, a tool result
+    over 8,000 characters outside the last 20 messages is sent as a one-line stub naming its original,
+    archived under `cache/pruned/` for the agent to `read_file` again. The turn under way is never touched.
+    A prune commits only when it frees 4,096 tokens or more, then waits for 48K of growth, so it breaks the
+    prompt cache rarely. It sends no event. (Without it, Hermes 0.23.3 on prunes only at the start of a turn
+    whose provider cache has gone cold, so a busy chat never is.)
+
+  A value someone set stays. An agent without one takes its main agent's, so a new agent starts out the way
+  the main one works (Murmur creates agents without `clone_config`, which would copy far more). Both keys
+  refresh the gateway's cached agents (`_CACHE_BUSTING_CONFIG_KEYS`), and a new chat picks them up.
+  `test/contract/long-chats.contract.ts` checks that Hermes acts on them.
 - **This week** (agent page, between the tiles and Chats; `agent-page/week.tsx`): `GET /api/analytics/usage?days=31`
   → seven day bars, this month's spend and the three most-used kinds of tool. Hidden until there's been a chat
   that week.

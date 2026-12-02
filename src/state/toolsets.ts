@@ -24,12 +24,17 @@
 // And the other way: Hermes hides its plan tool behind its tool search, so an
 // agent hardly ever writes a plan Murmur could show. It comes out of every
 // agent's tool search (state/tool-search.ts).
+//
+// And every agent's long chats stay light (state/long-chats.ts): earlier
+// messages summarized sooner, and old tool results trimmed, as its main agent
+// has them or else as Murmur does.
 
 import { useEffect } from 'react'
 import { api } from '@/hermes/rest'
 import { rememberedSet, upkeep } from '@/lib/upkeep'
-import { byHermes, hermesOf, scoped } from '@/hermes/instance'
+import { byHermes, hermesOf, isMain, mainFor, scoped } from '@/hermes/instance'
 import { hostedAppsAllowed } from './hosted-apps-consent'
+import { murmurCompression } from './long-chats'
 import { IMAGE_TOOL, PLAN_TOOL, nextDefer, readDefaultDefer, type ToolSearchConfig } from './tool-search'
 
 export const HIDDEN_TOOLSETS = ['catalog', 'project']
@@ -79,30 +84,38 @@ export function murmurDefer(current: unknown, defaults: unknown): string[] | nul
   return nextDefer(current, defaults, drawing ? [PLAN_TOOL, IMAGE_TOOL] : [PLAN_TOOL])
 }
 
+type Config = { agent?: { disabled_toolsets?: unknown }; display?: Display; compression?: unknown } & ToolSearchConfig
+
+/** An agent's own settings, without Hermes's defaults. */
+const ownConfig = (profile: string) =>
+  api.get<Config>(`/api/config?profile=${encodeURIComponent(profile)}&include_defaults=false`)
+
 /**
- * Switch off what Murmur can't show, and keep to hand what it can, for one
- * agent. `hosted`: whether apps through Nous are allowed, asked of Hermes when
- * not given.
+ * Switch off what Murmur can't show, keep to hand what it can, and keep long
+ * chats light, for one agent. `hosted`: whether apps through Nous are allowed,
+ * asked of Hermes when not given.
  */
 export async function hideDesktopToolsets(profile: string, hosted?: boolean) {
   const allowed = hosted ?? (await hostedAppsAllowed(hermesOf(profile)))
   const q = `profile=${encodeURIComponent(profile)}`
-  const [config, defaults] = await Promise.all([
-    api.get<{ agent?: { disabled_toolsets?: unknown }; display?: Display } & ToolSearchConfig>(
-      `/api/config?${q}&include_defaults=false`,
-    ),
+  const [config, defaults, main] = await Promise.all([
+    ownConfig(profile),
     readDefaultDefer(hermesOf(profile)),
+    // The main agent's own, which this one follows where it has none (unreadable: Murmur's).
+    isMain(profile) ? undefined : ownConfig(mainFor(profile)).catch(() => undefined),
   ])
   const next = withHiddenToolsets(config?.agent?.disabled_toolsets, allowed)
   const display = murmurDisplay(config?.display)
   const defer = murmurDefer(config?.tools?.tool_search?.defer, defaults)
+  const compression = murmurCompression(config?.compression, main?.compression)
   // PUT deep-merges into the file, so only these keys change.
-  if (next || display || defer)
+  if (next || display || defer || compression)
     await api.put(`/api/config?${q}`, {
       config: {
         ...(next && { agent: { disabled_toolsets: next } }),
         ...(display && { display }),
         ...(defer && { tools: { tool_search: { defer } } }),
+        ...(compression && { compression }),
       },
     })
   synced(allowed).add(profile)
@@ -111,12 +124,12 @@ export async function hideDesktopToolsets(profile: string, hosted?: boolean) {
 // Agents known to be in step, remembered across reloads (for a day) so most
 // page loads have nothing to do. One list for each answer about apps through
 // Nous, so agreeing puts every agent through again.
-const syncedOff = rememberedSet(scoped('murmur:desktop-tools:4'))
-const syncedOn = rememberedSet(scoped('murmur:desktop-tools:hosted:4'))
+const syncedOff = rememberedSet(scoped('murmur:desktop-tools:5'))
+const syncedOn = rememberedSet(scoped('murmur:desktop-tools:hosted:5'))
 const synced = (hosted: boolean) => (hosted ? syncedOn : syncedOff)
 
 /**
- * Keeps every agent's desktop-only tools in step with what Murmur can show,
+ * Keeps every agent's settings in step with Murmur (all of the above),
  * catching agents made in other apps too. Mount once. Quiet: idle-time
  * requests, one at a time, and nothing at all once every agent is in step.
  */
