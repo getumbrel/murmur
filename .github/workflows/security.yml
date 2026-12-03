@@ -36,7 +36,8 @@ jobs:
       - run: npm run security
 
   # A high or critical issue in the image's Alpine packages that Alpine 3.24 has
-  # a fix for fails it; the fix is a newer digest of alpine:3.24. Trivy doesn't
+  # a fix for fails it; the fix is a newer digest of alpine:3.24, or until there
+  # is one, raising the package in the Dockerfile's runtime stage. Trivy doesn't
   # see the node binary the image copies in, which the job above checks.
   image:
     runs-on: ubuntu-latest

@@ -40,8 +40,12 @@ jobs:
             exit 1
           fi
 
-      # The Dockerfile builds the web app on the native platform and the
-      # runtime stage only copies files, so no QEMU is needed for arm64.
+      # The Dockerfile builds the web app on the native platform. The runtime
+      # stage only copies files, but while it raises an Alpine package past its
+      # base image, that one command runs under QEMU for arm64.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
