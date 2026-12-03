@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import { at } from '@/hermes/at'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { narrowsWindows } from '@/state/local-runtime'
-import { connectServer, findServer, setMainModel, updateServer, type Service } from '@/state/models'
+import { connectServer, disconnect, findServer, readModels, setMainModel, updateServer, type Service } from '@/state/models'
 import { MODEL_KEY, MODELS } from './fake-model'
 import { api, connect, modelRequests, newChat, turn, type Socket } from './client'
 
@@ -135,6 +135,26 @@ describe('the model list', () => {
     expect(await setMainModel(null, slug, MODELS[0])).toBe(true)
     expect(await api.get('/api/model/info')).toMatchObject({ model: MODELS[0] })
     expect(await api.get(`/api/model/recommended-default?provider=${slug}`)).toMatchObject({ model: expect.any(String) })
+  })
+})
+
+describe('an Anthropic key', () => {
+  const key = 'ANTHROPIC_API_KEY'
+  afterAll(() => api.call('DELETE', '/api/env', { key }))
+
+  it('is disconnected as a key, though Hermes lists it among sign-ins as signed in', async () => {
+    await api.put('/api/env', { key, value: 'sk-ant-api03-murmur-contract-key-9f2c' })
+    // What once sent Murmur to the sign-in's Disconnect, which Hermes turns down for a key.
+    const { providers } = await api.get('/api/providers/oauth')
+    expect(providers).toContainEqual(
+      expect.objectContaining({ id: 'anthropic', disconnectable: false, status: expect.objectContaining({ logged_in: true, source: 'env_var' }) }),
+    )
+    const service = (await readModels(null)).services.find((s) => s.slug === 'anthropic')
+    expect(service).toMatchObject({ detail: 'Key ending in 9f2c', remove: { kind: 'key', env: key } })
+
+    await disconnect(null, service!)
+    expect((await api.get('/api/env'))[key]).toMatchObject({ is_set: false })
+    expect((await readModels(null)).services.some((s) => s.slug === 'anthropic')).toBe(false)
   })
 })
 

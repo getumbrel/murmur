@@ -35,7 +35,7 @@ type OptionsRow = {
   limit?: unknown
 }
 type Options = { model: string; provider: string; providers: OptionsRow[] }
-type OAuthRow = { id: string; status: { logged_in?: boolean } }
+type OAuthRow = { id: string; disconnectable?: boolean; status: { logged_in?: boolean; source?: string } }
 type EnvRow = { is_set: boolean; category?: string; provider?: string; redacted_value?: string | null }
 type Endpoint = { id: string; name: string; base_url: string; model: string; models?: string[]; has_api_key?: boolean }
 
@@ -76,56 +76,68 @@ export function useModels(hermes: string | null) {
   const qc = useQueryClient()
   return useQuery({
     queryKey: modelsKey(hermes),
-    queryFn: async (): Promise<Models> => {
-      const h = at(hermes)
+    queryFn: () => {
       // A first look can be an hour old (see freshenModels): fetch them fresh too, then show those.
       freshenModels('/api/model/options', () => void qc.invalidateQueries({ queryKey: modelsKey(hermes) }), hermes)
-      const [options, oauth, env, custom] = await Promise.all([
-        h.get<Options>('/api/model/options'),
-        h.get<{ providers: OAuthRow[] }>('/api/providers/oauth').catch(() => ({ providers: [] })),
-        h.get<Record<string, EnvRow>>('/api/env').catch(() => ({}) as Record<string, EnvRow>),
-        h.get<{ endpoints: Endpoint[] }>('/api/providers/custom-endpoints').catch(() => ({ endpoints: [] })),
-      ])
-      const services = options.providers
-        .filter((p) => p.authenticated && p.slug !== 'moa' && p.models.length)
-        .map<Service>((p) => {
-          // ChatGPT is only ever a sign-in, even when the sign-in list is slow to answer.
-          const signedIn = p.slug === 'openai-codex' || oauth.providers.some((o) => o.id === p.slug && o.status.logged_in)
-          const endpoint = custom.endpoints.find((e) => e.id === p.slug || p.aliases?.includes(e.id))
-          const key = Object.entries(env).find(([, v]) => v.is_set && v.category === 'provider' && v.provider === p.slug)
-          const base = {
-            slug: p.slug,
-            name: NAMES[p.slug] ?? p.name,
-            models: p.models,
-            current: !!p.is_current,
-            plan: planUsage(p.usage),
-            limit: p.limit,
-          }
-          if (signedIn)
-            return { ...base, detail: p.slug === 'openai-codex' ? 'Your ChatGPT plan' : 'Signed in', remove: { kind: 'oauth', id: p.slug } }
-          if (endpoint)
-            return {
-              ...base,
-              name: endpoint.name,
-              // Named for where it is already: say what it offers instead.
-              detail: endpoint.name === hostOf(endpoint.base_url) ? plural(p.models.length, 'model') : hostOf(endpoint.base_url),
-              remove: { kind: 'endpoint', id: endpoint.id },
-              server: { id: endpoint.id, baseUrl: endpoint.base_url, hasKey: !!endpoint.has_api_key, model: endpoint.model },
-            }
-          if (key) return { ...base, detail: keyHint(key[1].redacted_value), remove: { kind: 'key', env: key[0] } }
-          // Hermes runs it itself (local-runtime.ts).
-          if (p.slug === LOCAL_SLUG) return { ...base, detail: 'Runs privately' }
-          return { ...base, detail: 'Connected' }
-        })
-        // The one in use first.
-        .sort((a, b) => Number(b.current) - Number(a.current))
-      return { model: options.model, provider: options.provider, services }
+      return readModels(hermes)
     },
     staleTime: 30_000,
     // A read asks Hermes to check the plan in the background: a ChatGPT plan with nothing to say yet gets a few more looks.
     refetchInterval: (q) =>
       q.state.data?.services.some((s) => s.slug === 'openai-codex' && !s.plan) && q.state.dataUpdateCount < 4 ? 5000 : false,
   })
+}
+
+/** Each service one Hermes is connected to, and how Murmur can disconnect it. */
+export async function readModels(hermes: string | null): Promise<Models> {
+  const h = at(hermes)
+  const [options, oauth, env, custom] = await Promise.all([
+    h.get<Options>('/api/model/options'),
+    h.get<{ providers: OAuthRow[] }>('/api/providers/oauth').catch(() => ({ providers: [] })),
+    h.get<Record<string, EnvRow>>('/api/env').catch(() => ({}) as Record<string, EnvRow>),
+    h.get<{ endpoints: Endpoint[] }>('/api/providers/custom-endpoints').catch(() => ({ endpoints: [] })),
+  ])
+  const services = options.providers
+    .filter((p) => p.authenticated && p.slug !== 'moa' && p.models.length)
+    .map<Service>((p) => {
+      // ChatGPT is only ever a sign-in, even when the sign-in list is slow to answer. Hermes also lists
+      // an Anthropic key as signed in ("env_var"): that's a key, and it goes the way keys do.
+      const account = oauth.providers.find((o) => o.id === p.slug && o.status.logged_in && o.status.source !== 'env_var')
+      const signedIn = p.slug === 'openai-codex' || !!account
+      const endpoint = custom.endpoints.find((e) => e.id === p.slug || p.aliases?.includes(e.id))
+      const key = Object.entries(env).find(([, v]) => v.is_set && v.category === 'provider' && v.provider === p.slug)
+      const base = {
+        slug: p.slug,
+        name: NAMES[p.slug] ?? p.name,
+        models: p.models,
+        current: !!p.is_current,
+        plan: planUsage(p.usage),
+        limit: p.limit,
+      }
+      if (signedIn)
+        return {
+          ...base,
+          detail: p.slug === 'openai-codex' ? 'Your ChatGPT plan' : 'Signed in',
+          // (One made outside Murmur, in another app's sign-in, is that app's to end.)
+          ...(account?.disconnectable !== false && { remove: { kind: 'oauth', id: p.slug } }),
+        }
+      if (endpoint)
+        return {
+          ...base,
+          name: endpoint.name,
+          // Named for where it is already: say what it offers instead.
+          detail: endpoint.name === hostOf(endpoint.base_url) ? plural(p.models.length, 'model') : hostOf(endpoint.base_url),
+          remove: { kind: 'endpoint', id: endpoint.id },
+          server: { id: endpoint.id, baseUrl: endpoint.base_url, hasKey: !!endpoint.has_api_key, model: endpoint.model },
+        }
+      if (key) return { ...base, detail: keyHint(key[1].redacted_value), remove: { kind: 'key', env: key[0] } }
+      // Hermes runs it itself (local-runtime.ts).
+      if (p.slug === LOCAL_SLUG) return { ...base, detail: 'Runs privately' }
+      return { ...base, detail: 'Connected' }
+    })
+    // The one in use first.
+    .sort((a, b) => Number(b.current) - Number(a.current))
+  return { model: options.model, provider: options.provider, services }
 }
 
 const plural = (n: number, word: string) => `${n}\u00a0${word}${n === 1 ? '' : 's'}`
@@ -213,9 +225,14 @@ export async function disconnect(hermes: string | null, service: Service) {
   const h = at(hermes)
   const r = service.remove
   if (!r) return
-  if (r.kind === 'oauth') await h.delete(`/api/providers/oauth/${r.id}`)
-  if (r.kind === 'key') await h.delete('/api/env', { key: r.env })
-  if (r.kind === 'endpoint') await h.delete(`/api/providers/custom-endpoints/${r.id}`)
+  try {
+    if (r.kind === 'oauth') await h.delete(`/api/providers/oauth/${r.id}`)
+    if (r.kind === 'key') await h.delete('/api/env', { key: r.env })
+    if (r.kind === 'endpoint') await h.delete(`/api/providers/custom-endpoints/${r.id}`)
+  } catch (e) {
+    // Hermes's reasons point at its own screens.
+    throw new Error(`Couldn’t disconnect ${service.name}. Try again.`, { cause: e })
+  }
   if (service.current) await adoptAnother(h, service.slug)
 }
 
