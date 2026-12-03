@@ -275,7 +275,7 @@ describe('what an agent made', () => {
     await made.answer('h1', 'default')
     made.flush()
     const file = join(dir, 'made', 'h1.json')
-    expect(statSync(file).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
 
     const later = createMade({ hermes: () => null, file: (id) => join(dir, 'made', `${id}.json`), now: () => clock })
     expect(later.list('h1', 'default').made.map((m) => m.path)).toEqual(['/opt/data/a.png'])
