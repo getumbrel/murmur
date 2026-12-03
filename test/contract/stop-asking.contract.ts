@@ -3,7 +3,7 @@
 // asking for an OK, as Hermes switches it, reports it and keeps it.
 
 import { afterEach, describe, expect, it } from 'vitest'
-import { unaskedOf } from '@/features/chat/asking'
+import { unaskedOf, type Unasked } from '@/features/chat/asking'
 import { connect, newChat, turn, type Socket } from './client'
 
 let socket: Socket | undefined
@@ -25,6 +25,12 @@ const said = (s: Socket, runtime: string) => s.of(runtime).findLast((e) => e.typ
  */
 const stands = (s: Socket, runtime: string) =>
   s.until(`${runtime} to say whether it asks`, () => unaskedOf(said(s, runtime)))
+/**
+ * Waits for the chat to say this. Hermes says it after a switch in a
+ * `session.info` of its own, which can come just after the switch's answer.
+ */
+const says = (s: Socket, runtime: string, unasked: Unasked) =>
+  s.until(`${runtime} to say ${JSON.stringify(unasked)}`, () => (unaskedOf(said(s, runtime)) === unasked ? unasked : undefined), 15_000)
 
 describe('stop asking in this chat', () => {
   it('a new chat says it asks', async () => {
@@ -41,7 +47,7 @@ describe('stop asking in this chat', () => {
     // (The agent is built by the first turn; the switch reports through it.)
     await turn(socket, runtime, 'hello')
     expect(await stopAsking(socket, runtime, true)).toMatchObject({ value: '1', scope: 'session' })
-    expect(unaskedOf(said(socket, runtime))).toBe('chat')
+    await says(socket, runtime, 'chat')
 
     await turn(socket, runtime, risky('unasked'))
     expect(asked(socket)).toBe(0)
@@ -73,7 +79,7 @@ describe('stop asking in this chat', () => {
     await turn(socket, runtime, 'hello')
     await stopAsking(socket, runtime, true)
     expect(await stopAsking(socket, runtime, false)).toMatchObject({ value: '0' })
-    expect(unaskedOf(said(socket, runtime))).toBe(false)
+    await says(socket, runtime, false)
     await turn(socket, runtime, risky('again'))
     expect(asked(socket)).toBe(1)
     expect(ran(socket, runtime).result).toMatchObject({ status: 'blocked' })
@@ -104,12 +110,12 @@ describe('stop asking in this chat', () => {
     await turn(socket, runtime, 'hello')
     await socket.request('config.set', { session_id: runtime, key: 'yolo', value: 'on', scope: 'global' })
     try {
-      expect(unaskedOf(said(socket, runtime))).toBe('everywhere')
+      await says(socket, runtime, 'everywhere')
       expect(await stopAsking(socket, runtime, false)).toMatchObject({ value: '0' })
-      expect(unaskedOf(said(socket, runtime))).toBe('everywhere')
+      await says(socket, runtime, 'everywhere')
     } finally {
       await socket.request('config.set', { session_id: runtime, key: 'yolo', value: 'off', scope: 'global' })
     }
-    expect(unaskedOf(said(socket, runtime))).toBe(false)
+    await says(socket, runtime, false)
   })
 })

@@ -4,7 +4,14 @@ vi.mock('@/hermes/rest', () => ({
   api: {},
   hermesHeaders: () => ({}),
   hermesUrl: (path: string) => `/hermes${path}`,
-  HermesError: class extends Error {},
+  HermesError: class extends Error {
+    constructor(
+      public status: number,
+      message: string,
+    ) {
+      super(message)
+    }
+  },
 }))
 vi.mock('@/hermes/compat', () => ({ listProfileNames: vi.fn(), listProfiles: vi.fn() }))
 vi.mock('@/hermes/gateway', () => ({ rpc: vi.fn(), gateway: {} }))
@@ -19,7 +26,10 @@ vi.mock('./agents', async () => {
 })
 
 const { exportAgent, freeName, importAgent, importId } = await import('./backups')
-const { api } = (await import('@/hermes/rest')) as unknown as { api: Record<string, unknown> }
+const { api, HermesError } = (await import('@/hermes/rest')) as unknown as {
+  api: Record<string, unknown>
+  HermesError: new (status: number, message: string) => Error
+}
 const { listProfileNames } = (await import('@/hermes/compat')) as unknown as {
   listProfileNames: ReturnType<typeof vi.fn>
 }
@@ -89,6 +99,28 @@ describe('exporting an agent', () => {
       extra_files: { 'murmur.json': JSON.stringify({ name: 'Scout', hue: 210, role: 'Finds things' }) },
     })
     expect(saved).toEqual(['/hermes/api/fs/download?path=%2Fopt%2Fdata%2Fexports%2Fscout-1.tar.gz'])
+  })
+
+  it('goes again when the agent changed a file as Hermes copied it', async () => {
+    let tries = 0
+    routes['POST /api/profiles/scout/export'] = () => {
+      if (!tries++) throw new HermesError(500, "[Errno 2] No such file or directory: '/opt/data/profiles/scout/projects.db-wal'")
+      return { archive: '/opt/data/exports/scout-2.tar.gz' }
+    }
+    await exportAgent({ id: 'scout', name: 'Scout', hue: 210, role: '', isDefault: false } as never)
+    expect(tries).toBe(2)
+    expect(saved).toEqual(['/hermes/api/fs/download?path=%2Fopt%2Fdata%2Fexports%2Fscout-2.tar.gz'])
+  })
+
+  it('says no at once when Hermes refuses', async () => {
+    let tries = 0
+    routes['POST /api/profiles/scout/export'] = () => {
+      tries++
+      throw new HermesError(404, 'No such agent')
+    }
+    await expect(exportAgent({ id: 'scout', name: 'Scout', hue: 210, role: '', isDefault: false } as never)).rejects.toThrow('No such agent')
+    expect(tries).toBe(1)
+    expect(saved).toEqual([])
   })
 })
 

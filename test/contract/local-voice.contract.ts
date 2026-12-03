@@ -151,10 +151,12 @@ describe('hearing a call from an iPhone', () => {
     await chooseVoice(agent, 'local', { language: language('es') })
     const { ws, heard, send, turn } = await openEar()
     ws.send(JSON.stringify({ mode: 'listen' }))
-    await send(await speech('Encontré tres fotos de la playa.'))
+    // The ear starts this file a second in, where ffmpeg sized it up (an MP3 from the stand-in;
+    // a phone's MP4 loses next to nothing), so the words that matter come after an opening.
+    await send(await speech('Bueno, mira esto. Encontré tres fotos de la playa.'))
     await until('the speech', 20_000, async () => heard.includes('{"type": "speech"}'))
     ws.send(JSON.stringify({ finish: true }))
-    expect((await turn()).toLowerCase()).toMatch(/playa/)
+    expect((await turn()).toLowerCase()).toMatch(/encontr[eé] (tres|3) fotos/)
     ws.close()
   }, 120_000)
 })

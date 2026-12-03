@@ -39,8 +39,16 @@ export async function exportAgent(agent: Agent) {
     role: agent.role,
     ...(agent.template ? { template: agent.template } : {}),
   }
-  const res = await api.post<{ archive: string }>(`/api/profiles/${encodeURIComponent(agent.id)}/export`, {
-    extra_files: { [LOOK_FILE]: JSON.stringify(look) },
+  const pack = () =>
+    api.post<{ archive: string }>(`/api/profiles/${encodeURIComponent(agent.id)}/export`, {
+      extra_files: { [LOOK_FILE]: JSON.stringify(look) },
+    })
+  // Hermes copies the agent's folder as it stands, and one file going while it
+  // copies (a chat's database journal, as the chat closes) fails the whole copy.
+  // A second go finds the folder settled; each makes an archive of its own.
+  const res = await pack().catch((e: unknown) => {
+    if (e instanceof HermesError && e.status >= 500) return pack()
+    throw e
   })
   save(hermesUrl(`/api/fs/download?${new URLSearchParams({ path: res.archive })}`, hermesOf(agent.id)))
 }
