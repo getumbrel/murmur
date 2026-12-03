@@ -271,7 +271,8 @@ export type Offers = {
 
 /**
  * Up to two picks for this machine. The suggestion is the best one that fits
- * and isn't slow here; the other is the best one above it that fits too (a
+ * and isn't slow here (with a graphics card, a model's finer copy only when it
+ * fits on the card); the other is the best one above it that fits too (a
  * trade of speed for smarts, e.g. the 27B on a machine without a graphics
  * card), else the next one down. When nothing fits with room to spare, the
  * smallest that still fits in what's free, marked tight; when even that won't,
@@ -287,7 +288,11 @@ export function offersFor(hw: Hardware, vetoed: ReadonlySet<string> = new Set())
   const fits = (p: ModelPick) => (inRam(hw) ? held(p, hw) : need(p)) <= room
   const squeezes = (p: ModelPick) => !inRam(hw) || held(p, hw) <= hw.ramAvailable
   if (!squeezes(picks[0])) return { offers: [], tight: null }
-  const good = picks.filter((p) => fits(p) && speedOn(p, hw) !== 'Slow')
+  // With a graphics card, a finer copy of a model that doesn't fit on the card leaves more of
+  // itself to the CPU than a smaller copy does, so it runs slower for a little more smarts.
+  const outgrows = (p: ModelPick) =>
+    !hw.uma && !onGpu(p, hw) && picks.some((q) => q.line === p.line && q.rank < p.rank && fits(q))
+  const good = picks.filter((p) => fits(p) && speedOn(p, hw) !== 'Slow' && !outgrows(p))
   const first = good.at(-1) ?? picks[0]
   const i = picks.indexOf(first)
   const up = picks

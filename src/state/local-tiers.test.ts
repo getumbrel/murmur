@@ -127,6 +127,25 @@ describe('what to offer', () => {
     expect(ids(card(40, 32))).toEqual(['qwen3.8-27b-q8', 'qwen3.6-35b-a3b'])
   })
 
+  it('a graphics card too small for a model: its smaller copy, which leaves less of itself to the CPU', () => {
+    const card = (vram: number): Hardware => ({
+      uma: false,
+      vramUsable: vram * GB,
+      ramAvailable: 12 * GB,
+      ramTotal: 32 * GB,
+      gpuName: 'NVIDIA RTX 2000 Ada Generation Laptop GPU',
+    })
+    // 8 GB: neither copy of the 9B fits on the card, and the finer one spills about twice as much.
+    expect(offersFor(card(7.2)).offers.map((o) => [o.pick.id, o.speed])).toEqual([
+      ['qwen3.5-9b', 'Steady'],
+      ['qwen3.8-27b-q3', 'Slow'],
+    ])
+    // 10 GB: the smaller copy fits on the card, so it runs at the card's speed.
+    expect(offersFor(card(9.2)).offers[0]).toMatchObject({ pick: { id: 'qwen3.5-9b' }, speed: 'Fastest' })
+    // 12 GB: the finer copy fits on the card too.
+    expect(offersFor(card(11)).offers[0]).toMatchObject({ pick: { id: 'qwen3.5-9b-q6' }, speed: 'Fastest' })
+  })
+
   it('leaves out what Hermes’s catalog says can’t run here', () => {
     expect(ids(cpu(64, 64), new Set(['qwen3.6-35b-a3b']))).toEqual(['qwen3.5-9b-q6', 'qwen3.8-27b-q8'])
   })
