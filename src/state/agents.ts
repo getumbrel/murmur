@@ -15,6 +15,7 @@ import { forgetInheritedMail } from '@/state/mail'
 import { hideDesktopToolsets } from '@/state/toolsets'
 import { ensureUmbrelContext } from '@/state/umbrel-context'
 import { ensureUmbrelMcp } from '@/state/umbrel-mcp'
+import { shareServicesWith } from '@/state/shared-services'
 import { hexHue, hueFor } from '@/lib/hues'
 import { personalityPrompt, type Personality } from '@/features/agents/agent-editor'
 import { parseUserMessage, splitQuotes } from '@/features/media/parse'
@@ -602,6 +603,8 @@ export async function createAgent(input: AgentInput, hermes: string | null = fir
   void ensureUmbrelMcp(id).catch(() => {})
   // Hermes copies the main agent's .env into a new agent, its email password included: not this agent's to keep.
   void forgetInheritedMail(id).catch(() => {})
+  // Its keys came with that copy, but only the model server its first model is on: every other one too.
+  void shareServicesWith(id).catch(() => {})
   await rpc('profiles.configure', { name: id, ui_meta: meta }).then(
     () => setPendingLook(id),
     () => {}, // Left pending: the next read retries it.

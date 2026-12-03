@@ -7,6 +7,7 @@ import { Skeleton } from '@/ui/skeleton'
 import { Spinner } from '@/ui/spinner'
 import { cn } from '@/lib/cn'
 import { useAgent } from '@/state/agents'
+import { thinksWith } from '@/state/shared-services'
 import { disconnect, LOCAL_SLUG, modelName, planUsageLine, setMainModel, useModels, useOlderPlanUsage, useRefreshModels, type Service } from '@/state/models'
 import { restingUntil } from '@/state/limits'
 import { PlanGauge, Resting, ServiceHeading } from '@/features/model/plan'
@@ -17,7 +18,7 @@ import { chooseSettingsHermes, HermesScope, useScopeHermes, useSettingsHermes } 
 import { ServerChips } from '@/features/connection/server-chips'
 import { ask } from './ask'
 import { ConnectFlow } from './connect-flow'
-import { LocalService } from './local-service'
+import { LocalService, useAgentsOn, who } from './local-service'
 import { ServerSheet } from './server-sheet'
 import { Tile } from './page'
 import { PicturesRow } from './pictures-row'
@@ -48,6 +49,7 @@ function Models() {
   const named = useSeveral() ? server?.name : undefined
   const { data, isPending, isError } = useModels(hermes)
   const main = useAgent(mainOn(hermes))
+  const agents = useAgentsOn(hermes)
   const refresh = useRefreshModels()
   const [picking, setPicking] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -84,11 +86,17 @@ function Models() {
     ) : null
 
   const remove = async (s: Service) => {
+    // Every agent here loses it, not just the main one (shared-services.ts).
+    const users: { name: string }[] = agents.filter((a) => !a.isDefault && thinksWith(a.provider, s.slug, s.server && s.name))
+    if (s.current) users.unshift(main ?? { name: 'Your agent' })
+    const are = users.length > 1 ? 'are' : 'is'
     const yes = await ask({
       title: `Disconnect ${s.name}?`,
-      body: s.current
-        ? `${main?.name ?? 'Your agent'} is using it right now. Murmur will switch to another service you’ve connected.`
-        : 'Your agents won’t be able to use its models until you connect it again.',
+      body: !users.length
+        ? 'Your agents won’t be able to use its models until you connect it again.'
+        : data.services.some((x) => x.slug !== s.slug)
+          ? `${who(users)} ${are} using it right now. Murmur will switch to another service you’ve connected.`
+          : `${who(users)} ${are} using it, and there’s no other service. You’ll need to connect one to keep chatting.`,
       action: 'Disconnect',
       destructive: true,
     })

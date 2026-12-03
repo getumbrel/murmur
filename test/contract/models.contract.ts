@@ -85,7 +85,7 @@ describe('a model server that wants a key', () => {
     const { runtime } = await newChat(socket)
     await turn(socket, runtime, 'Hi [[say: through a key]]')
     const last = (await modelRequests()).at(-1)
-    expect(last).toMatchObject({ path: '/v1/chat/completions', auth: `Bearer ${MODEL_KEY}` })
+    expect(last).toMatchObject({ path: '/keyed/v1/chat/completions', auth: `Bearer ${MODEL_KEY}` })
   })
 
   it('takes a new key, and lets one go only where it isn’t needed', async () => {

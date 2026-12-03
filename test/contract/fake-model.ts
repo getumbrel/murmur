@@ -33,7 +33,8 @@
 // and controls, answering in umbrelOS's shapes (src/features/umbrel/finds.ts,
 // src/features/machine/shots.ts), with no sessions, as umbrelOS keeps none.
 // And a server that wants a key: everything under /keyed/ is the same, but
-// answers 401 without `Bearer ${MODEL_KEY}`.
+// answers 401 without `Bearer ${MODEL_KEY}`; and one more that doesn't, under
+// /second/. A request is kept with the address it came to.
 
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -222,16 +223,18 @@ export async function startFakeModel(port = 0) {
       if (path === '/mcp/missing') return send(404, { error: 'Not Found' })
       // A web page, pasted where a server's address should go.
       if (path === '/page') return void res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>A website</title>')
+      const asked = path
       if (path.startsWith('/keyed/')) {
         if (auth !== `Bearer ${MODEL_KEY}`) return send(401, { error: { message: 'Invalid API key', type: 'invalid_request_error' } })
         path = path.slice('/keyed'.length)
       }
+      if (path.startsWith('/second/')) path = path.slice('/second'.length)
       if (req.method === 'GET' && path === '/v1/models') {
         return send(200, { object: 'list', data: MODELS.map((id) => ({ id, object: 'model', created: 1760000000, owned_by: 'murmur' })) })
       }
       if (req.method !== 'POST' || path !== '/v1/chat/completions') return send(404, { error: { message: `No route ${req.method} ${path}` } })
 
-      requests.push({ path, body, ...(auth && { auth }) })
+      requests.push({ path: asked, body, ...(auth && { auth }) })
       let reply = decide(body)
       if (reply.kind === 'limit' && reply.times != null) {
         const met = turnedAway.get(reply.key) ?? 0

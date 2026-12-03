@@ -6,6 +6,8 @@ vi.mock('@/hermes/rest', () => ({
 }))
 vi.mock('@/hermes/gateway', () => ({ rpc: vi.fn() }))
 vi.mock('@/features/model/use-models', () => ({ freshenModels: vi.fn() }))
+// Just the main agent here (shared-services.test.ts has a Hermes with several).
+vi.mock('@/hermes/compat', () => ({ listProfiles: vi.fn(async () => [{ name: 'default', is_default: true }]) }))
 
 const { disconnect, findLocalServers, readModels } = await import('./models')
 const { api } = await import('@/hermes/rest')

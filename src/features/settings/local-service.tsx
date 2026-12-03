@@ -24,10 +24,10 @@ const usersOf = (agents: Agent[], ids: string[]) =>
   agents.filter((a) => LOCAL_PROVIDER.test(a.provider ?? '') && ids.includes(a.model ?? ''))
 
 /** A Hermes's own agents: only they can be using the models it runs. */
-const useAgentsOn = (hermes: string | null) => (useAgents().data ?? []).filter((a) => hermesOf(a.id) === hermes)
+export const useAgentsOn = (hermes: string | null) => (useAgents().data ?? []).filter((a) => hermesOf(a.id) === hermes)
 
 /** "Hermes", "Hermes and Atlas", "3 agents". */
-function who(users: Agent[]) {
+export function who(users: { name: string }[]) {
   if (users.length === 1) return users[0].name
   if (users.length === 2) return `${users[0].name} and ${users[1].name}`
   return `${users.length} agents`

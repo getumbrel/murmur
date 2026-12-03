@@ -20,6 +20,7 @@ import { createProxy, refuse } from './proxy.ts'
 import { handleSetup, setupSettled, startSetup } from './setup.ts'
 import { handleSiteIcon } from './site-icons.ts'
 import { handleTelegram, startTelegram, stopTelegram } from './telegram.ts'
+import { handleServices } from './services.ts'
 import { handleUmbrel } from './umbrel.ts'
 import { handleVoiceKey } from './voice-keys.ts'
 
@@ -264,6 +265,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       if (await handleSiteIcon(req, res, url)) return
       if (await handleBrowserFrames(req, res, url, requestTarget(req)?.id ?? null)) return
       if (await handleMade(req, res, url)) return
+      if (await handleServices(req, res, url)) return
       if (path === '/murmur/local') return sendJson(res, 200, { servers: await discoverLocal() })
       sendJson(res, 404, { error: 'not_found' })
     } catch (error) {

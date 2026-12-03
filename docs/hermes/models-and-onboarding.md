@@ -26,7 +26,7 @@ Node 22 and have no dependencies; `models-lib.mjs` is the shared helper. Section
 | Main model `{provider, default(model), base_url, api_mode}` | `config.yaml` → `model:` | **per profile** (= per agent) |
 | API keys (`OPENROUTER_API_KEY`, …) | profile's `.env` | **per profile** |
 | OAuth grants (Codex, Nous, xAI-OAuth, MiniMax) | `auth.json` | stored per profile, **but a profile with no grant of its own falls back read-only to the default root's `auth.json`**, so a ChatGPT login on `default` also makes Codex usable on every profile [LIVE] |
-| Custom/local endpoints | `config.yaml` → `providers.<id>` (+ key in `.env` as `HERMES_CUSTOM_<ID>_API_KEY`) | per profile |
+| Custom/local endpoints | `config.yaml` → `providers.<id>` (+ key in `.env` as `HERMES_PROVIDER_<ID>_<HASH>_API_KEY`, which `api_key_preview` names as `${…}`) | per profile |
 | Default reasoning effort | `config.yaml` → `agent.reasoning_effort` (default `medium`) | per profile |
 | Per-chat model / effort | live session state (`session.create` params, `config.set … session_id`) | per session, never written to config |
 
@@ -35,6 +35,14 @@ New profiles (`POST /api/profiles` without clone) are seeded with a **copy of th
 new agent works immediately when the default profile uses OAuth or a custom endpoint [LIVE]. API keys
 are **not** copied: a default profile running on `OPENROUTER_API_KEY` yields a new profile whose
 `runtime_check` fails until a key is added to it. The new profile's `.env` contains only comments.
+
+Murmur makes what Settings › Models connects every agent's on that server (DESIGN.md, One Murmur;
+`src/state/shared-services.ts`): a key or model server connected, moved or disconnected for the
+main agent goes to (or from) every other agent too, with `?profile=` on the same REST calls; an
+agent made without some of them (before, or in another app) catches up in the background; and
+copying one that needs the main agent's saved key is done by Murmur's server
+(`POST /murmur/services/share`, `server/services.ts`), since the browser is never shown a provider
+key. An agent keeps whatever it has of its own; only what the main agent has is added.
 
 `POST /api/model/set` and the other config writes apply to **new sessions**. Live sessions keep
 their model until it is switched with `config.set model … session_id`.
@@ -644,8 +652,8 @@ Hide the control when `capabilities[model].reasoning === false`.
   error, OAuth disconnect, and the expensive-model confirm. All come from source at the tag.
 * `model.save_key` and `model.disconnect` RPCs reject `profile` in this build; use REST.
 * `gpt-6.1-sol` (the Codex recommended default) clamps `max→xhigh` according to Hermes' own table.
-* Profiles inherit the default's OAuth grants but not its API keys. Decide whether Murmur copies keys
-  into new agents (`PUT /api/env` per profile) or tells the user.
+* Profiles inherit the default's OAuth grants but not its API keys or other model servers: Murmur
+  copies them into every agent (§0).
 
 ## 9. Scripts (`docs/hermes/scripts/`)
 

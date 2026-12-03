@@ -1,6 +1,7 @@
 // Models and the services that provide them: a ChatGPT plan, API keys and
 // model servers, at home or online. Hermes keeps these per agent; Murmur
-// manages the main agent's, which new agents copy. Spec:
+// manages the main agent's and hands every change on to the other agents there
+// (shared-services.ts), so each service is every agent's. Spec:
 // docs/hermes/models-and-onboarding.md.
 //
 // Each Hermes has its own. Everything here says which (`hermes`, its id):
@@ -16,6 +17,7 @@ import { addressesFor, hostOf, isPrivateUrl, serverName, ServerProblem, type Mod
 import { readinessKey, type RuntimeCheck } from './readiness'
 import { freshenModels } from '@/features/model/use-models'
 import { planFromAccountLines, planUsage, reportsPlanAsText, type PlanUsage } from './limits'
+import { shareKey, shareServer, takeFromOthers } from './shared-services'
 
 // ── What's connected ────────────────────────────────────────────────────────
 
@@ -171,23 +173,50 @@ export async function setMainModel(hermes: string | null, provider: string, mode
   return true
 }
 
-/** After a service is connected, make it the main agent's model (keeping the current pick on a re-login). */
-async function adopt(h: At, slug: string, confirm?: Confirm) {
-  await h.rpc('reload.env', {}, 10_000).catch(() => {})
-  const options = await h.get<Options>('/api/model/options')
+/** A path asked of `profile` (an agent's id), or of the main agent when there's none. */
+const forAgent = (path: string, profile?: string) =>
+  profile ? `${path}${path.includes('?') ? '&' : '?'}profile=${encodeURIComponent(profile)}` : path
+
+/**
+ * After a service is connected, make it the main agent's model (keeping the current pick on a
+ * re-login), or another agent's there when `profile` says which.
+ */
+async function adopt(h: At, slug: string, confirm?: Confirm, profile?: string) {
+  if (!profile) await h.rpc('reload.env', {}, 10_000).catch(() => {})
+  const options = await h.get<Options>(forAgent('/api/model/options', profile))
   const row = options.providers.find((p) => p.slug === slug || p.aliases?.includes(slug))
   if (row?.is_current && row.models.includes(options.model)) return
-  const rec = await h.get<{ model: string }>(`/api/model/recommended-default?provider=${encodeURIComponent(slug)}`)
+  const rec = await h.get<{ model: string }>(forAgent(`/api/model/recommended-default?provider=${encodeURIComponent(slug)}`, profile))
   const model = rec.model || row?.models[0]
   if (!model) throw new Error('That service has no models Murmur can use yet.')
-  await setMainModel(h.hermes, slug, model, confirm)
+  await setMainModel(h.hermes, slug, model, confirm, profile)
 }
 
-/** Picks something else when the service in use goes away. */
-async function adoptAnother(h: At, except: string) {
-  const options = await h.get<Options>('/api/model/options')
+/** Picks something else when the service in use goes away: for the main agent, or `profile`. */
+async function adoptAnother(h: At, except: string, profile?: string) {
+  const options = await h.get<Options>(forAgent('/api/model/options', profile))
   const next = options.providers.find((p) => p.authenticated && p.slug !== 'moa' && p.slug !== except && p.models.length)
-  if (next) await adopt(h, next.slug)
+  if (next) await adopt(h, next.slug, undefined, profile)
+}
+
+/**
+ * The other agents that were thinking with a service that's gone move on: to
+ * the main agent's model when they have it, so a Hermes's agents land on the
+ * same one, else to another service they have.
+ */
+async function moveOn(h: At, using: { id: string; slug: string }[]) {
+  if (!using.length) return
+  const main = await h.get<Options>('/api/model/options').catch(() => null)
+  for (const { id, slug } of using) {
+    try {
+      const mine = await h.get<Options>(forAgent('/api/model/options', id))
+      const same = mine.providers.find((p) => p.authenticated && p.slug === main?.provider && p.slug !== slug && p.models.includes(main.model))
+      if (same) await setMainModel(h.hermes, same.slug, main!.model, undefined, id)
+      else await adoptAnother(h, slug, id)
+    } catch {
+      // It asks for a model the next time it's used.
+    }
+  }
 }
 
 /**
@@ -220,12 +249,18 @@ export async function moveOff(hermes: string | null, gone: ReadonlySet<string>, 
   await setMainModel(hermes, next.slug, model, undefined, profile)
 }
 
-/** Disconnects a service from the Hermes it's connected to. */
+/**
+ * Disconnects a service from every agent on the Hermes it's connected to: the
+ * other agents first, so if one can't let go it's still here to try again.
+ * The main agent, and every other agent, thinking with it moves on.
+ */
 export async function disconnect(hermes: string | null, service: Service) {
   const h = at(hermes)
   const r = service.remove
   if (!r) return
+  let using: { id: string; slug: string }[] = []
   try {
+    using = await takeFromOthers(hermes, { ...r, ...(r.kind === 'endpoint' && { baseUrl: service.server?.baseUrl }) }, service.slug)
     if (r.kind === 'oauth') await h.delete(`/api/providers/oauth/${r.id}`)
     if (r.kind === 'key') await h.delete('/api/env', { key: r.env })
     if (r.kind === 'endpoint') await h.delete(`/api/providers/custom-endpoints/${r.id}`)
@@ -234,23 +269,27 @@ export async function disconnect(hermes: string | null, service: Service) {
     throw new Error(`Couldn’t disconnect ${service.name}. Try again.`, { cause: e })
   }
   if (service.current) await adoptAnother(h, service.slug)
+  await moveOn(h, using)
 }
 
 /**
  * Ends the ChatGPT sign-in an agent is using: one of its own if it has one, and the main agent's,
- * which every agent shares. A main agent thinking on it moves to another service first thing, the
- * way disconnecting it in Settings does.
+ * which every agent shares (and any other agent's own, as disconnecting it in Settings does). Every
+ * agent thinking on it moves to another service first thing.
  */
 export async function signOutChatGPT(profile: string) {
-  const h = at(hermesOf(profile))
+  const hermes = hermesOf(profile)
+  const h = at(hermes)
   const { provider } = await h.get<Options>('/api/model/options')
   // Nothing to clear in that store: an agent's own is usually empty.
   const cleared = (e: unknown) => {
     if (!(e instanceof HermesError && e.status === 409)) throw e
   }
   await h.delete(`${CODEX}?profile=${encodeURIComponent(profile)}`).catch(cleared)
+  const using = await takeFromOthers(hermes, { kind: 'oauth', id: 'openai-codex' }, 'openai-codex')
   await h.delete(CODEX).catch(cleared)
   if (provider === 'openai-codex') await adoptAnother(h, 'openai-codex')
+  await moveOn(h, using)
 }
 
 /** Everything that depends on which model is connected. */
@@ -297,6 +336,8 @@ export async function connectApiKey(hermes: string | null, service: ApiKeyServic
   // Unreachable means "couldn't verify": save it anyway.
   if (!check.ok && check.reachable) throw new Error('That key didn’t work. Check it and try again.')
   await h.put('/api/env', { key: env, value: key })
+  // Every agent's, not just the main agent's.
+  await shareKey(hermes, env, key)
   await adopt(h, slug, confirm)
 }
 
@@ -411,8 +452,9 @@ export async function connectServer(hermes: string | null, server: ModelServer, 
   const base_url = check.resolved_base_url ?? server.baseUrl
   const { endpoints } = await h.get<{ endpoints: Endpoint[] }>('/api/providers/custom-endpoints')
   const saved = endpoints.find((e) => e.base_url === base_url)
-  await h.post('/api/providers/custom-endpoints', {
-    ...(saved ? { id: saved.id, name: saved.name } : newEndpoint(server, base_url, endpoints)),
+  const named = saved ? { id: saved.id, name: saved.name } : newEndpoint(server, base_url, endpoints)
+  const res = await h.post<{ id?: string }>('/api/providers/custom-endpoints', {
+    ...named,
     base_url,
     model: model.id,
     models: check.models?.length ? check.models : server.models.map((m) => m.id),
@@ -420,6 +462,8 @@ export async function connectServer(hermes: string | null, server: ModelServer, 
     // Only a key typed just now replaces one already saved.
     ...(key && { api_key: key }),
   })
+  // Every agent's, not just the main agent's.
+  await shareServer(hermes, res.id ?? named.id, { key })
   // Hermes reads keys from its environment.
   if (key) await h.rpc('reload.env', {}, 10_000).catch(() => {})
 }
@@ -436,7 +480,8 @@ export async function updateServer(hermes: string | null, service: Service, chan
   const found = await findServer(hermes, change.address, change.apiKey)
   const ids = found.models.map((m) => m.id)
   const want = service.current && main ? main : saved.model
-  await h.post('/api/providers/custom-endpoints', {
+  const key = change.apiKey?.trim()
+  const res = await h.post<{ id?: string }>('/api/providers/custom-endpoints', {
     id: saved.id,
     name: service.name,
     base_url: found.baseUrl,
@@ -444,9 +489,11 @@ export async function updateServer(hermes: string | null, service: Service, chan
     models: ids,
     // The main agent keeps its own copy of where its model is.
     make_default: service.current,
-    ...(change.apiKey !== undefined && { api_key: change.apiKey.trim() }),
+    ...(key !== undefined && { api_key: key }),
   })
-  if (change.apiKey !== undefined) await h.rpc('reload.env', {}, 10_000).catch(() => {})
+  // Every agent's copy moves with it.
+  await shareServer(hermes, res.id ?? saved.id, { key, before: saved.baseUrl })
+  if (key !== undefined) await h.rpc('reload.env', {}, 10_000).catch(() => {})
 }
 
 // ── ChatGPT sign-in (device code) ───────────────────────────────────────────
