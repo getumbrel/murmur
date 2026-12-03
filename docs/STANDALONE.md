@@ -145,6 +145,8 @@ Beside it, `DATA_DIR/browser-frames/` holds the last picture of an agent's brows
 
 `DATA_DIR/ask-again.json` (mode 0600) holds the questions Murmur is keeping to ask again when a model that reached its limit is back: for each, the Hermes, the agent, the chat, the message's row and the time. A question leaves the file when it's asked, cancelled, or let go because the chat moved on.
 
+`DATA_DIR/made/` holds what each Hermes's agents made, one file per Hermes (mode 0600): for each picture, page or file an agent handed over in a chat, where it is on the Hermes host, the chat and reply it came from, and the first words of the message that asked for it. It's read from Hermes's own chats, so nothing is lost without it: it's read again. A thing goes when its chat is deleted or its file is gone from the host, and the whole file goes when its Hermes is removed.
+
 Keep the data volume private. If you'd rather not keep the Hermes password on disk, pass it as `HERMES_PASSWORD` from your secret manager instead. Settings that come from the environment are never written to the file.
 
 ## Environment
@@ -196,6 +198,7 @@ Every response is JSON with `cache-control: no-store`. Changes need a same-origi
 | `GET /murmur/ask-again` | | `{held: [{profile, chat, at}]}`: the questions kept on this request's Hermes, each to be asked again a minute after `at` (ms), when its model's limit has lifted. |
 | `POST /murmur/ask-again` | `{profile, chat, at}` | Keeps that chat's last message, to ask again in its place once the limit lifts at `at`: `{ok}`. `422 {error}` when the chat doesn't end on a message whose reply stopped (or the message has a picture or a file), or `at` isn't ahead. The server asks it even with no browser open, and the usual notification says when the reply is in. It lets go without asking if the chat has moved on, and after one more try that meets the limit again. |
 | `POST /murmur/ask-again/cancel` | `{chat}` | Lets that chat's question go: `{ok}`. |
+| `GET /murmur/made` | `?agent=<profile>` | `{made: Made[], reading}`: what that agent on this request's Hermes handed over in its chats, newest first, at most 3,000 (`Made` is in `shared/made.ts`: the file's path on the Hermes host, its chat, the reply's row and time, the message that asked for it, the chat's title, and `routine: true` when a routine's run made it). It answers with what it knows and looks for chats that changed since, no sooner than 4 seconds after its last look ended; `reading` says it's still looking, so ask again shortly. A file handed over in more than one chat is listed once, where it was last, and a very long chat is read as far back as its newest 10,000 messages. The first time, it waits up to 1.5 seconds for that look. `400` for a malformed `agent`, `409 {error: 'hermes_gone'}` when the request's Hermes was removed. |
 
 ```ts
 type Connection = {

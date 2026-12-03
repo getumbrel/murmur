@@ -14,9 +14,15 @@ export type Found = { snippet: string; role: 'user' | 'assistant' }
 /** A reply to open at, known by what it says and when: the one a chat was carried on from. */
 export type Said = { at: number; text: string }
 
-const isSaid = (wanted: Found | Said): wanted is Said => 'at' in wanted
+/** A file the agent handed over, known by where it is and when: the reply it came in, opened from what it made. */
+export type Handed = { at: number; path: string }
 
-const useWanted = create<Record<string, Found | Said | undefined>>(() => ({}))
+type Wanted = Found | Said | Handed
+
+/** A reply known for itself (what it says, or what it handed over), not by a quote out of it. */
+const isReply = (wanted: Wanted): wanted is Said | Handed => 'at' in wanted
+
+const useWanted = create<Record<string, Wanted | undefined>>(() => ({}))
 
 /** On opening a result: its chat opens at the match. */
 export function seek(result: SearchResult) {
@@ -28,13 +34,28 @@ export function seekSaid(chatId: string, said: Said) {
   useWanted.setState({ [chatId]: said })
 }
 
-/** That reply, among what's been read of the chat (the same words said at another time will do, if it's all there is). */
-function replyAt(chatId: string, said: Said) {
+/** On opening the reply something an agent made came in: its chat opens there, at the thing. */
+export function seekHanded(chatId: string, handed: Handed) {
+  useWanted.setState({ [chatId]: handed })
+}
+
+/**
+ * That reply, among what's been read of the chat: the one said then, or else
+ * the last that says the same or hands over the same file. (A file's time is
+ * Murmur's server's reading of Hermes's, to the millisecond: near enough.)
+ */
+function replyAt(chatId: string, wanted: Said | Handed) {
   const items = getChat(chatId)?.items ?? []
+  const said = 'text' in wanted
+  const holds = (text: string) => (said ? text === wanted.text : text.includes(wanted.path))
+  const then = (at: number) => (said ? at === wanted.at : Math.abs(at - wanted.at) < 1000)
   const reply = (exact: boolean) =>
-    items.findLast((i) => i.kind === 'assistant' && i.text === said.text && (!exact || i.at === said.at))
+    items.findLast((i) => i.kind === 'assistant' && holds(i.text) && (!exact || then(i.at)))
   return (reply(true) ?? reply(false))?.id
 }
+
+/** The file to bring into sight in the reply it opens at, when that's what it was opened for. */
+export const handedOf = (wanted: Wanted) => ('path' in wanted ? wanted.path : undefined)
 
 /** Where a chat was asked to open, until it has. */
 export const useSeek = (chatId?: string) => useWanted((s) => (chatId ? s[chatId] : undefined))
@@ -63,8 +84,8 @@ export function needleOf(snippet: string): Needle | undefined {
 }
 
 /** The words a result was found by, to mark in the message it opens at. */
-export function matchOf(found: Found | Said): string[] {
-  if (isSaid(found)) return []
+export function matchOf(found: Wanted): string[] {
+  if (isReply(found)) return []
   const needle = needleOf(found.snippet)
   return needle ? [...new Set(needle.words.filter((_, i) => needle.marked[i]))] : []
 }
@@ -129,8 +150,8 @@ const enough = (needle: Needle, best?: Best) => !!best && best.fit >= Math.min(n
  * The message, among what's been read of the chat: `id` once it's certain,
  * or once nothing older is left to read; `more` when older pages could hold it.
  */
-export function findRead(chatId: string, found: Found | Said): { id?: string; more: boolean } {
-  if (isSaid(found)) {
+export function findRead(chatId: string, found: Wanted): { id?: string; more: boolean } {
+  if (isReply(found)) {
     const id = replyAt(chatId, found)
     return { id, more: !id && !!getChat(chatId)?.older }
   }
@@ -143,8 +164,8 @@ export function findRead(chatId: string, found: Found | Said): { id?: string; mo
 }
 
 /** The message, reading back through the chat's older pages for it as far as it takes (within reason). */
-export async function findOlder(chatId: string, found: Found | Said): Promise<string | undefined> {
-  if (isSaid(found)) {
+export async function findOlder(chatId: string, found: Wanted): Promise<string | undefined> {
+  if (isReply(found)) {
     for (let page = 0; !replyAt(chatId, found) && getChat(chatId)?.older && page < PAGES; page++) {
       try {
         await loadOlder(chatId)

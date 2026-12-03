@@ -21,13 +21,20 @@ export const RichText = memo(function RichText({ text, streaming }: { text: stri
         switch (s.kind) {
           case 'md':
             return <Markdown key={i} text={s.text} streaming={streaming && last} />
+          // Each file says which it is, for the reply to be opened at it (what an agent made, from its page).
           case 'media':
-            return <MediaBlock key={i} path={s.path} />
+            return (
+              <div key={i} data-handed={s.path} className="min-w-0">
+                <MediaBlock path={s.path} />
+              </div>
+            )
           case 'preview':
             return (
-              <Suspense key={i} fallback={<div className="media-skeleton h-44 rounded-md" />}>
-                <PreviewFrame file={s.file} />
-              </Suspense>
+              <div key={i} data-handed={s.file} className="min-w-0">
+                <Suspense fallback={<div className="media-skeleton h-44 rounded-md" />}>
+                  <PreviewFrame file={s.file} />
+                </Suspense>
+              </div>
             )
         }
       })}

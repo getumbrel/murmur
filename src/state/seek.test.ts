@@ -12,7 +12,7 @@ vi.mock('@/state/chats', () => ({
   }),
 }))
 
-const { findOlder, findRead, fit, matchOf, needleOf } = await import('./seek')
+const { findOlder, findRead, fit, handedOf, matchOf, needleOf } = await import('./seek')
 const at = (id: string, text: string, when: number): ChatItem => ({ kind: 'assistant', id, text, streaming: false, at: when })
 
 const user = (id: string, text: string): ChatItem => ({ kind: 'user', id, text, at: 0 })
@@ -153,5 +153,40 @@ describe('going back to the reply a chat was carried on from', () => {
     reading([at('a9', 'Something else', 900)])
     expect(findRead('c', { at: 100, text: 'Take the 28' })).toEqual({ id: undefined, more: false })
     expect(await findOlder('c', { at: 100, text: 'Take the 28' })).toBeUndefined()
+  })
+})
+
+describe('going to the reply something an agent made came in', () => {
+  const sunset = '/opt/data/cache/generated/images/sunset.png'
+  it('is the reply that handed it over, then', () => {
+    reading([
+      at('a1', `Here:\nMEDIA:${sunset}`, 100_000),
+      user('u', 'Warmer?'),
+      at('a2', `Warmer:\nMEDIA:${sunset}`, 200_000),
+    ])
+    // Hermes's time is finer than the app's.
+    expect(findRead('c', { at: 100_000.4, path: sunset })).toEqual({ id: 'a1', more: false })
+    expect(handedOf({ at: 100_000, path: sunset })).toBe(sunset)
+    expect(matchOf({ at: 100_000, path: sunset })).toEqual([])
+  })
+
+  it('will take the last reply that handed it over, when the time doesn’t match', () => {
+    reading([
+      at('a1', `MEDIA:${sunset}`, 100_000),
+      at('a2', `Again: MEDIA:${sunset}`, 200_000),
+      at('a3', 'Done', 300_000),
+    ])
+    expect(findRead('c', { at: 5, path: sunset })).toEqual({ id: 'a2', more: false })
+  })
+
+  it('reads back through older pages for it', async () => {
+    reading([at('a9', 'Something else', 900)], [at('a1', `MEDIA:${sunset}`, 100)])
+    expect(findRead('c', { at: 100, path: sunset })).toEqual({ id: undefined, more: true })
+    expect(await findOlder('c', { at: 100, path: sunset })).toBe('a1')
+  })
+
+  it('isn’t a search’s quote, or a reply known by its words', () => {
+    expect(handedOf({ at: 1, text: 'Take the 28' })).toBeUndefined()
+    expect(handedOf({ snippet: 'the >>>pelican<<<', role: 'user' })).toBeUndefined()
   })
 })

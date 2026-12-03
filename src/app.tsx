@@ -51,6 +51,7 @@ const OnboardingScreen = lazyComponent(() => import('@/screens/onboarding').then
 const AgentScreen = lazyComponent(() => import('@/screens/agent').then((m) => m.AgentScreen))
 const ChatsScreen = lazyComponent(() => import('@/screens/chats').then((m) => m.ChatsScreen))
 const AgentsScreen = lazyComponent(() => import('@/screens/agents').then((m) => m.AgentsScreen))
+const MadeScreen = lazyComponent(() => import('@/screens/made').then((m) => m.MadeScreen))
 
 export const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: retryUnlessMissing, refetchOnWindowFocus: true } },
@@ -107,6 +108,13 @@ export function App() {
                       {(p) => (
                         <Pushed>
                           <ChatsScreen agentId={p.agent} />
+                        </Pushed>
+                      )}
+                    </Route>
+                    <Route path="/made/:agent">
+                      {(p) => (
+                        <Pushed>
+                          <MadeScreen agentId={p.agent} />
                         </Pushed>
                       )}
                     </Route>
@@ -232,8 +240,9 @@ function Pushed({ children }: { children: ReactNode }) {
 
 /** The page "back" would land on, as it looks (see upFrom in src/lib/transitions.ts). */
 function Beneath({ path }: { path: string }) {
-  const [, kind, id, sub] = /^\/(chat|chats|agent)\/([^/]+)(?:\/([^/]+))?/.exec(path) ?? []
+  const [, kind, id, sub] = /^\/(chat|chats|agent|made)\/([^/]+)(?:\/([^/]+))?/.exec(path) ?? []
   if (kind === 'agent') return <AgentScreen agentId={decodeURIComponent(id)} />
+  if (kind === 'made') return <MadeScreen agentId={decodeURIComponent(id)} />
   if (kind === 'chats') return <ChatsScreen agentId={decodeURIComponent(id)} />
   if (kind === 'chat') return <ChatScreen agentId={decodeURIComponent(id)} chatId={sub && decodeURIComponent(sub)} />
   if (path === '/agents') return <AgentsScreen />

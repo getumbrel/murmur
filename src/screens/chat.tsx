@@ -122,7 +122,7 @@ import {
   useAgents,
   type Agent,
 } from '@/state/agents'
-import { doneSeeking, findOlder, findRead, matchOf, seekSaid, useSeek } from '@/state/seek'
+import { doneSeeking, findOlder, findRead, handedOf, matchOf, seekSaid, useSeek } from '@/state/seek'
 
 const NONE: ChatItem[] = []
 /** How long the thread takes to settle on the reply a chat is carried on from (CUT_MS in thread.tsx), and a breath. */
@@ -281,22 +281,31 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   }, [id, ready])
 
   // A search result opens at the message it was found in, once the chat is
-  // read, with the words it was found by marked. One further back waits
+  // read, with the words it was found by marked; something an agent made, at
+  // the reply it came in, with the thing itself lit. One further back waits
   // behind the skeleton while it's read to.
   const wanted = useSeek(id)
-  const [focus, setFocus] = useState<{ chat?: string; id: string; at: number; words?: string[]; spot?: Spot }>()
+  const [focus, setFocus] = useState<{
+    chat?: string
+    id: string
+    at: number
+    words?: string[]
+    spot?: Spot
+    handed?: string
+  }>()
   if (focus && focus.chat !== id) setFocus(undefined)
   const [seeking, setSeeking] = useState<string>()
   useLayoutEffect(() => {
     if (!id || !ready || !wanted) return
     doneSeeking(id)
     const words = matchOf(wanted)
+    const handed = handedOf(wanted)
     const read = findRead(id, wanted)
-    if (read.id) setFocus({ chat: id, id: read.id, at: Date.now(), words })
+    if (read.id) setFocus({ chat: id, id: read.id, at: Date.now(), words, handed })
     if (!read.more) return
     setSeeking(id)
     void findOlder(id, wanted).then((found) => {
-      if (found) setFocus({ chat: id, id: found, at: Date.now(), words })
+      if (found) setFocus({ chat: id, id: found, at: Date.now(), words, handed })
       setSeeking((s) => (s === id ? undefined : s))
     })
   }, [id, ready, wanted])

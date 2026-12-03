@@ -96,6 +96,9 @@ function frameDoc(html: string, theme: Theme, token: string) {
 
 const newToken = () => Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)
 
+/** A page as a frame shows it, in the app's look where `el` is: for a small picture of it (what an agent made). */
+export const themedPage = (html: string, el: Element) => frameDoc(html, readTheme(el), newToken())
+
 export function PreviewFrame({ file, className }: { file: string; className?: string }) {
   const { revision, onWidgetSend, profile } = useMediaContext()
   const host = useRef<HTMLDivElement>(null)
@@ -211,6 +214,7 @@ export function PreviewFrame({ file, className }: { file: string; className?: st
         </div>
       ) : (
         <div
+          data-box
           className={cn(
             'relative max-w-full overflow-hidden rounded-md transition-[height] duration-200 ease-(--ease-out)',
             height == null && 'media-skeleton',

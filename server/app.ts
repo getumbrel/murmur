@@ -9,6 +9,7 @@ import { extname, join, normalize, resolve, sep } from 'node:path'
 import { cookieValue, handleAccess, isSignedIn, onSignOut } from './access.ts'
 import { memo, setting, useEnv, type Env } from './config.ts'
 import { handleBrowserFrames } from './browser-frames.ts'
+import { handleMade, stopMade } from './made.ts'
 import { handleAskAgain, startAskAgain, stopAskAgain } from './ask-again.ts'
 import { handleConnection, hermesFor, onDrop, requestTarget, syncHermesCookie } from './connection.ts'
 import { accepted, hostAllowed, originAllowed, requestUrl, sendJson } from './http.ts'
@@ -262,6 +263,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       if (await handleVoiceKey(req, res, url)) return
       if (await handleSiteIcon(req, res, url)) return
       if (await handleBrowserFrames(req, res, url, requestTarget(req)?.id ?? null)) return
+      if (await handleMade(req, res, url)) return
       if (path === '/murmur/local') return sendJson(res, 200, { servers: await discoverLocal() })
       sendJson(res, 404, { error: 'not_found' })
     } catch (error) {
@@ -298,6 +300,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       stopTelegram()
       stopNotifications()
       stopAskAgain()
+      stopMade()
       proxy.closeWhere(() => true)
       server.close(() => done())
       server.closeAllConnections()

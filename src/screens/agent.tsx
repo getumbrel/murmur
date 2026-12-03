@@ -23,6 +23,7 @@ import { AgentHero } from '@/features/agent-page/hero'
 import { QuickActions } from '@/features/agent-page/quick-actions'
 import { ChatList } from '@/features/agent-page/chat-list'
 import { AgentModelSheet } from '@/features/agent-page/model-sheet'
+import { MadeShelf } from '@/features/made/shelf'
 import { PageBar } from '@/features/agent-page/page-bar'
 import { WeekCard } from '@/features/agent-page/week'
 import { usePageScroll } from '@/features/agent-page/scroll'
@@ -30,7 +31,7 @@ import { useAgentChatList } from '@/features/agent-page/chats'
 
 // An agent's home: who it is, a way to start talking, what it can do besides
 // (routines, memory, apps, passwords, Telegram and WhatsApp; its look is Edit,
-// up in the corner), and every chat you've had with it.
+// up in the corner), what it's made you, and every chat you've had with it.
 // Phones reach it from a chat's header and go back to that chat; wide screens
 // show it beside the sidebar.
 
@@ -168,6 +169,8 @@ export function AgentScreen({ agentId }: { agentId: string }) {
               onTelegram={open('telegram')}
               onWhatsApp={open('whatsapp')}
             />
+
+            <MadeShelf agent={agent} />
 
             <RoutineNewsList agent={agent} onOpen={(id, runId) => setNews({ id, runId })} />
 

@@ -276,6 +276,25 @@ const holds = (row: Row, itemId: string) =>
 /** How long a word found by search stays marked: the length of its animation in styles.css. */
 const FIND_MS = 2800
 
+/**
+ * A file a reply handed over, opened at from what its agent made: lit in Find's
+ * colour, as a halo, since a picture would hide a wash behind it. An outline, so
+ * its own ring stays, and an animation rather than a class, so a render of it
+ * (a picture loading in) can't put it out. It only fades, so it stays with
+ * reduced motion too.
+ */
+function light(box: HTMLElement) {
+  const on = `6px solid ${getComputedStyle(box).getPropertyValue('--found')}`
+  box.animate(
+    [
+      { outline: on },
+      { outline: on, offset: 0.4, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
+      { outline: '6px solid transparent' },
+    ],
+    { duration: 2600 },
+  )
+}
+
 /** Where the words a message was found by are in it, whole words only. */
 function wordRanges(message: HTMLElement, words: string[]) {
   if (!words.length) return []
@@ -419,8 +438,18 @@ type Props = Handlers &
     media?: MediaContext
   }
 
-/** `quote`: a passage inside the message to bring into sight and wash, the way a quote in your bubble goes back to it. */
-type Focus = { id: string; at: number; words?: string[]; spot?: (message: HTMLElement) => DOMRect | undefined; quote?: string }
+/**
+ * `quote`: a passage inside the message to bring into sight and wash, the way a quote in your bubble goes back to it.
+ * `handed`: a file the message hands over (its path), brought into sight and lit the same way.
+ */
+type Focus = {
+  id: string
+  at: number
+  words?: string[]
+  spot?: (message: HTMLElement) => DOMRect | undefined
+  quote?: string
+  handed?: string
+}
 
 const NO_MEDIA: MediaContext = {}
 
@@ -798,9 +827,16 @@ export function Thread({
     placed.current = focus.at
     settling.current?.()
     stopScroll()
-    // A passage it quotes is a place inside it too.
+    // A passage it quotes is a place inside it too, and so is a file it hands over.
     const quoted = focus.quote ? passageRange(message, focus.quote) : undefined
-    const spotOf = focus.spot ?? (quoted && (() => quoted.getBoundingClientRect()))
+    // (Its own box: the picture, the file's card, the page's frame.)
+    const handed = focus.handed
+      ? message.querySelector<HTMLElement>(`[data-handed="${CSS.escape(focus.handed)}"] [data-box]`)
+      : null
+    const spotOf =
+      focus.spot ??
+      (quoted && (() => quoted.getBoundingClientRect())) ??
+      (handed && (() => handed.getBoundingClientRect()))
     const place = () => {
       if (!message.isConnected) return done()
       const top = parseFloat(getComputedStyle(el).paddingTop) || 0
@@ -819,6 +855,7 @@ export function Thread({
     }
     place()
     if (quoted) washPassage(message, quoted)
+    else if (handed) light(handed)
     else if (!focus.spot && !popWords(message, wordRanges(message, focus.words ?? []))) {
       message.classList.remove('found')
       void message.offsetWidth

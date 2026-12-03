@@ -7,6 +7,7 @@ import { toSummary, useAgentChats, useAgents, type Agent, type ChatSummary, type
 import { replaceGone } from '@/lib/transitions'
 import { routineRunsKey, useContinuedRuns, useRoutineNews, type RoutineRun } from '@/state/routines'
 import { deleteChat, updateChat, type ChatChange } from '@/state/chats'
+import { setDeleted } from '@/state/made'
 import { settledAt, useChatActivities, useChatUnread, type ChatActivity } from '@/state/status'
 import { heardReads } from '@/state/seen'
 import { resultLine, standingResults } from '@shared/routines.ts'
@@ -343,6 +344,7 @@ export function useChatActions(agentId: string) {
   const remove = (chat: AgentChat) => {
     flushOnLeave()
     setGone(chat.id, true)
+    setDeleted(chat.id, true)
     const id = `deleted-${chat.id}`
     let timer: ReturnType<typeof setTimeout>
     const commit = () => {
@@ -355,6 +357,7 @@ export function useChatActions(agentId: string) {
           await deleteChat(chat.id, agentId)
         } catch {
           setGone(chat.id, false)
+          setDeleted(chat.id, false)
           toast.error('Couldn’t delete that chat. Try again.')
           return
         }
@@ -377,6 +380,7 @@ export function useChatActions(agentId: string) {
       if (waiting.get(chat.id) !== commit) return
       waiting.delete(chat.id)
       setGone(chat.id, false)
+      setDeleted(chat.id, false)
     }
     waiting.set(chat.id, commit)
     timer = setTimeout(commit, UNDO_MS)

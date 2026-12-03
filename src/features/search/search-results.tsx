@@ -1,5 +1,5 @@
 import { useServerTag } from '@/features/connection/tag'
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { Link } from 'wouter'
 import { Search, SearchX } from 'lucide-react'
 import { Button } from '@/ui/button'
@@ -9,9 +9,14 @@ import { cn } from '@/lib/cn'
 import { shortTime } from '@/features/home/time'
 import { MIN_QUERY, type ChatSearch, type SearchResult } from '@/state/search'
 import { seek } from '@/state/seek'
+import { useAgents } from '@/state/agents'
+import { findMade, useEveryMade, type Thing } from '@/state/made'
+import { Tile, keyOf as thingKey } from '@/features/made/tile'
+import { useThingViewer } from '@/features/made/viewer'
 
-// What a search found: one row per chat, newest first. The orb says whose chat
-// it is, the words you searched for glow in that agent's colour.
+// What a search found: what the agents made that was asked for in those words,
+// then one row per chat, newest first. The orb says whose chat it is, the
+// words you searched for glow in that agent's colour.
 
 export type Density = 'roomy' | 'compact'
 
@@ -34,6 +39,7 @@ type Props = {
 export function SearchResults({ search, text, density, activeIndex = -1, selectedChatId, onOpen, className }: Props) {
   const roomy = density === 'roomy'
   const typed = text.trim()
+  const made = useFoundMade(search.query)
 
   if (typed.length < MIN_QUERY) {
     return roomy ? (
@@ -54,7 +60,7 @@ export function SearchResults({ search, text, density, activeIndex = -1, selecte
     )
   }
 
-  if (!search.results.length) {
+  if (!search.results.length && !made.length) {
     if (search.searching) return <ResultsSkeleton density={density} />
     return roomy ? (
       <Hint key={`none-${search.query}`} icon={<SearchX size={22} strokeWidth={1.85} />} title="No results" body={`Nothing in your chats matches “${search.query}”.`} />
@@ -67,27 +73,88 @@ export function SearchResults({ search, text, density, activeIndex = -1, selecte
 
   return (
     <div className={className}>
-      {roomy && (
-        <h2 className="px-5 pb-1.5 text-footnote font-semibold text-ink-2">
-          {search.results.length === 1 ? '1 chat' : `${search.results.length} chats`}
-        </h2>
+      {made.length > 0 && <FoundMade things={made} density={density} />}
+      {!search.results.length ? (
+        search.searching && <ResultsSkeleton density={density} />
+      ) : (
+        <>
+          {roomy && (
+            <h2 className="px-5 pb-1.5 text-footnote font-semibold text-ink-2">
+              {search.results.length === 1 ? '1 chat' : `${search.results.length} chats`}
+            </h2>
+          )}
+          <ul className={cn(!roomy && 'space-y-px px-2')} role="listbox" aria-label="Search results">
+            {search.results.map((r, i) => (
+              <li key={keyOf(r)} className="animate-fade" role="option" aria-selected={i === activeIndex}>
+                <ResultRow
+                  result={r}
+                  query={search.query}
+                  density={density}
+                  active={i === activeIndex}
+                  selected={r.chatId === selectedChatId}
+                  last={i === search.results.length - 1}
+                  onOpen={onOpen}
+                />
+              </li>
+            ))}
+          </ul>
+        </>
       )}
-      <ul className={cn(!roomy && 'space-y-px px-2')} role="listbox" aria-label="Search results">
-        {search.results.map((r, i) => (
-          <li key={keyOf(r)} className="animate-fade" role="option" aria-selected={i === activeIndex}>
-            <ResultRow
-              result={r}
-              query={search.query}
-              density={density}
-              active={i === activeIndex}
-              selected={r.chatId === selectedChatId}
-              last={i === search.results.length - 1}
-              onOpen={onOpen}
-            />
-          </li>
-        ))}
-      </ul>
     </div>
+  )
+}
+
+// ── What the agents made ────────────────────────────────────────────────────
+
+/** What every agent made that was asked for in `query`'s words (or is called them), newest first. */
+function useFoundMade(query: string) {
+  const agents = useAgents().data ?? []
+  const { things } = useEveryMade(agents, query.length >= MIN_QUERY)
+  return useMemo(() => findMade(things, query), [things, query])
+}
+
+/** A row of them above the chats: their faces, each opening as it would on its agent's page. */
+function FoundMade({ things, density }: { things: Thing[]; density: Density }) {
+  const roomy = density === 'roomy'
+  const agents = useAgents().data
+  const root = useRef<HTMLElement>(null)
+  const viewer = useThingViewer(things, root)
+  const hue = (id: string) => agents?.find((a) => a.id === id)?.hue
+  const one = new Set(things.map((t) => t.agentId)).size === 1
+  const name = one ? agents?.find((a) => a.id === things[0].agentId)?.name : undefined
+  const heading = name ? `Made by ${name}` : 'Made by your agents'
+  return (
+    <section ref={root} aria-label={heading} className={cn('animate-fade', roomy ? 'pb-5' : 'pb-3')}>
+      <h2
+        className={cn(
+          roomy
+            ? 'px-5 pb-2 text-footnote font-semibold text-ink-2'
+            : 'px-4 pb-1.5 text-caption font-semibold text-ink-2',
+        )}
+      >
+        {heading}
+      </h2>
+      {roomy ? (
+        // A shelf you swipe along, as many as there are.
+        <ul className="no-scrollbar flex snap-x snap-mandatory scroll-px-5 gap-2 overflow-x-auto px-5">
+          {things.map((thing) => (
+            <li key={thingKey(thing)} className="w-26 flex-none snap-start">
+              <Tile thing={thing} onOpen={viewer.show} hue={hue(thing.agentId)} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        // The sidebar's narrow: two rows of faces, their names on hover and to a screen reader.
+        <ul className="grid grid-cols-4 gap-1.5 px-2">
+          {things.slice(0, 8).map((thing) => (
+            <li key={thingKey(thing)} className="min-w-0" title={thing.label}>
+              <Tile thing={thing} onOpen={viewer.show} hue={hue(thing.agentId)} named={false} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {viewer.view}
+    </section>
   )
 }
 

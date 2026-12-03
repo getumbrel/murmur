@@ -126,6 +126,7 @@ function Photo({ src, alt, name, remote, onError, onDownload, onShare }: PhotoPr
         type="button"
         onClick={() => loaded && setOpen(true)}
         aria-label={`Open ${alt || 'image'}`}
+        data-box
         className={cn(
           'media-photo relative block max-w-full overflow-hidden rounded-lg bg-fill-1 ring-[0.5px] ring-line',
           loaded ? 'cursor-zoom-in' : 'media-skeleton',
@@ -189,6 +190,7 @@ function VideoBlock({ fileRef }: { fileRef: FileRef }) {
   return (
     <div className="my-1 flex">
       <video
+        data-box
         src={fileUrl(fileRef)}
         controls
         playsInline
@@ -206,7 +208,7 @@ function VideoBlock({ fileRef }: { fileRef: FileRef }) {
 function AudioBlock({ fileRef }: { fileRef: FileRef }) {
   const name = baseName(fileRef.path)
   return (
-    <div className="flex max-w-[420px] flex-col gap-2 rounded-lg bg-fill-1 p-3 ring-[0.5px] ring-line">
+    <div data-box className="flex max-w-[420px] flex-col gap-2 rounded-lg bg-fill-1 p-3 ring-[0.5px] ring-line">
       <div className="flex items-center gap-2.5 px-0.5">
         <TypeIcon path={fileRef.path} />
         <p className="min-w-0 flex-1 truncate text-subhead font-medium">{name}</p>
@@ -253,29 +255,33 @@ export function kindName(path: string) {
   return KIND_NAMES[e] ?? (e ? e.toUpperCase() : 'File')
 }
 
-export function TypeIcon({ path, className }: { path: string; className?: string }) {
+/** The glyph for a kind of file. */
+export function fileGlyph(path: string) {
   const e = extOf(path)
   const k = mediaKind(path)
-  const Icon =
-    k === 'image'
-      ? FileImage
-      : k === 'video'
-        ? FileVideo
-        : k === 'audio'
-          ? FileAudio
-          : ['csv', 'tsv', 'xlsx', 'xls', 'numbers'].includes(e)
-            ? FileSpreadsheet
-            : ['json', 'jsonl', 'ndjson'].includes(e)
-              ? FileJson
-              : ['zip', 'gz', 'tar', '7z', 'rar', 'tgz'].includes(e)
-                ? FileArchive
-                : ['pptx', 'ppt', 'key'].includes(e)
-                  ? Presentation
-                  : ['md', 'markdown', 'txt', 'pdf', 'doc', 'docx', 'rtf'].includes(e)
-                    ? FileText
-                    : isTextFile(path)
-                      ? FileCode
-                      : FileIcon
+  return k === 'image'
+    ? FileImage
+    : k === 'video'
+      ? FileVideo
+      : k === 'audio'
+        ? FileAudio
+        : ['csv', 'tsv', 'xlsx', 'xls', 'numbers'].includes(e)
+          ? FileSpreadsheet
+          : ['json', 'jsonl', 'ndjson'].includes(e)
+            ? FileJson
+            : ['zip', 'gz', 'tar', '7z', 'rar', 'tgz'].includes(e)
+              ? FileArchive
+              : ['pptx', 'ppt', 'key'].includes(e)
+                ? Presentation
+                : ['md', 'markdown', 'txt', 'pdf', 'doc', 'docx', 'rtf'].includes(e)
+                  ? FileText
+                  : isTextFile(path)
+                    ? FileCode
+                    : FileIcon
+}
+
+export function TypeIcon({ path, className }: { path: string; className?: string }) {
+  const Icon = fileGlyph(path)
   return (
     <span
       aria-hidden
@@ -339,6 +345,7 @@ export function FileCard({ fileRef }: { fileRef: FileRef }) {
 
   return (
     <div
+      data-box
       className={cn(
         'overflow-hidden rounded-lg bg-fill-1 ring-[0.5px] ring-line transition-[max-width] duration-300',
         open ? 'max-w-full' : 'max-w-[420px]',
@@ -403,7 +410,8 @@ function Loading() {
   )
 }
 
-function TextPreview({ path }: { path: string }) {
+/** A text file's words: a table, markdown, or as written. `full` lets it run its length (a sheet scrolls it). */
+export function TextPreview({ path, full }: { path: string; full?: boolean }) {
   const { profile } = useMediaContext()
   const [file, setFile] = useState<TextFile | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -450,7 +458,7 @@ function TextPreview({ path }: { path: string }) {
     )
   }
   return (
-    <div className="max-h-[360px] overflow-auto overscroll-contain">
+    <div className={full ? 'overflow-x-auto' : 'max-h-[360px] overflow-auto overscroll-contain'}>
       {body}
       {file.truncated && <p className="px-4 pb-3 text-caption text-ink-3">Preview shows the start of the file.</p>}
     </div>

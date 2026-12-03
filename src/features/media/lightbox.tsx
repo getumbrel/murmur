@@ -20,7 +20,18 @@ import { cn } from '@/lib/cn'
 // drag): `p` runs 0 (sitting on the thumbnail) → 1 (fitted on screen), and the
 // gesture values layer on top of that.
 
-export type AlbumPhoto = { src: string; name?: string; size?: Size }
+export type AlbumPhoto = {
+  src: string
+  name?: string
+  size?: Size
+  /** When it was made, under its name ("Today, 16:05"), in place of where it is in the album. */
+  when?: string
+  /** What asked for it, at the foot: a tap goes to where that was said. `quoted` when they're the person's own words. */
+  from?: { words: string; quoted?: boolean; onOpen: () => void }
+  /** Its own Share and Save, where the photos aren't all from one place. */
+  onShare?: () => void
+  onDownload?: () => void
+}
 
 export type LightboxProps = {
   src: string
@@ -97,6 +108,8 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
 
   const p = useMotionValue(reduced ? 1 : 0)
   const fade = useMotionValue(reduced ? 0 : 1)
+  const share = here.onShare ?? onShare
+  const save = here.onDownload ?? onDownload
   const dragX = useMotionValue(0)
   const dragY = useMotionValue(0)
   const zoom = useMotionValue(1)
@@ -520,14 +533,21 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
               >
                 <X size={20} strokeWidth={2} />
               </button>
-              <div className="min-w-0 flex-1 truncate px-2 text-center text-footnote font-medium text-ink-2">
-                {here.name ?? name}
-                {photos.length > 1 && <span className="text-ink-3"> · {at + 1} of {total ?? photos.length}</span>}
-              </div>
-              {onShare && (
+              {here.when ? (
+                <div className="min-w-0 flex-1 px-2 text-center">
+                  <p className="truncate text-footnote font-semibold text-ink">{here.name ?? name}</p>
+                  <p className="truncate text-caption text-ink-2 tabular-nums">{here.when}</p>
+                </div>
+              ) : (
+                <div className="min-w-0 flex-1 truncate px-2 text-center text-footnote font-medium text-ink-2">
+                  {here.name ?? name}
+                  {photos.length > 1 && <span className="text-ink-3"> · {at + 1} of {total ?? photos.length}</span>}
+                </div>
+              )}
+              {share && (
                 <button
                   type="button"
-                  onClick={onShare}
+                  onClick={share}
                   aria-label="Share"
                   title="Share"
                   className={cn(button, 'pointer-events-auto')}
@@ -535,10 +555,10 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
                   <Share size={19} strokeWidth={1.9} />
                 </button>
               )}
-              {onDownload && (
+              {save && (
                 <button
                   type="button"
-                  onClick={onDownload}
+                  onClick={save}
                   aria-label="Save"
                   title="Save"
                   className={cn(button, 'pointer-events-auto')}
@@ -546,8 +566,27 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
                   <Download size={19} strokeWidth={1.9} />
                 </button>
               )}
-              {!onShare && !onDownload && <div className="size-11" />}
+              {!share && !save && <div className="size-11" />}
             </motion.div>
+            {here.from && (
+              <motion.div
+                style={{ opacity: chromeOpacity }}
+                className="absolute inset-x-0 bottom-0 flex justify-center px-4 pb-[max(env(safe-area-inset-bottom),16px)] sm:pb-6"
+              >
+                {/* Where it came from: what you asked for it, and a way to that reply. */}
+                <button
+                  type="button"
+                  onClick={here.from.onOpen}
+                  title="Go to the chat"
+                  className="pressable glass pointer-events-auto flex h-11 max-w-[min(34rem,100%)] min-w-0 items-center gap-1 rounded-full pr-2.5 pl-4 text-subhead text-ink shadow-float ring-[0.5px] ring-line-strong"
+                >
+                  <span className="min-w-0 truncate">
+                    {here.from.quoted ? `“${here.from.words}”` : here.from.words}
+                  </span>
+                  <ChevronRight size={18} strokeWidth={2.2} aria-hidden className="flex-none text-ink-3" />
+                </button>
+              </motion.div>
+            )}
             {/* A mouse has no swipe. */}
             {photos[at - 1] && (
               <motion.button
