@@ -167,6 +167,7 @@ type KeptChatRow = KeptChat & { key: string; version: string }
 /** As it can be shown again: nothing still on its way, and no picture that only lived in the page that sent it. */
 function lasting(items: ChatItem[]): ChatItem[] {
   return items.slice(-MAX_ITEMS).flatMap((item): ChatItem[] => {
+    if (item.kind === 'next') return []
     if (item.kind !== 'user') return [item]
     if (item.pending) return []
     const attachments = item.attachments?.map((a) => (a.kind === 'image' && a.url?.startsWith('blob:') ? { ...a, url: undefined } : a))

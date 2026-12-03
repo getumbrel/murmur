@@ -321,6 +321,38 @@ describe('a running turn', () => {
     await expect(socket.request('session.steer', { session_id: runtime, text: 'Shorter please' })).resolves.toBeDefined()
     await socket.event('message.complete', runtime)
   })
+
+  // Ask next (/queue): Murmur holds the message while a reply is under way, and sends it the moment
+  // the reply ends (src/state/chats.ts afterReply). (Not Hermes's own queue: a Stop leaves a message
+  // waiting there saved in the chat, never answered.)
+  it('takes a message sent the moment its reply ends as a turn of its own, saved after that reply', async () => {
+    const { runtime, stored } = await newChat(socket)
+    const from = socket.events.length
+    const ends = () =>
+      socket.events
+        .slice(from)
+        .filter((e): e is GatewayEvent<'message.complete'> => e.type === 'message.complete' && e.session_id === runtime)
+    await socket.request('prompt.submit', { session_id: runtime, text: 'First [[slow: 100]] [[say: one two three four]]' })
+    await socket.until('the reply', () => ends()[0])
+    // Straight away, queued in case Hermes is still wrapping the reply up.
+    const next = await socket.request<{ status?: string; user_row_id?: number }>('prompt.submit', {
+      session_id: runtime,
+      text: 'Then this [[say: Second]]',
+      queued: true,
+    })
+    await socket.until('its reply', () => ends()[1], 60_000)
+    expect(ends()[1].payload).toMatchObject({ status: 'complete', text: 'Second' })
+    const rows = await history(stored)
+    expect(rows.filter((r) => r.role === 'user' || (r.role === 'assistant' && r.content)).map((r) => `${r.role}: ${r.content}`)).toEqual([
+      'user: First [[slow: 100]] [[say: one two three four]]',
+      'assistant: one two three four',
+      'user: Then this [[say: Second]]',
+      'assistant: Second',
+    ])
+    // Murmur learns which saved message it is, from the answer or from its turn's end.
+    const row = rows.find((r) => r.content === 'Then this [[say: Second]]')?.id
+    expect(next.user_row_id ?? ends()[1].payload?.persisted_turn?.user_row_id).toBe(row)
+  })
 })
 
 describe('a helper sent off', () => {

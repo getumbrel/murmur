@@ -83,6 +83,8 @@ type Row =
   | { kind: 'notice'; id: string; item: Of<'notice'> }
   | { kind: 'command'; id: string; item: Of<'command'> }
   | { kind: 'aside'; id: string; item: Of<'aside'> }
+  /** Your message for after the reply: it waits under it, as it'll be asked. */
+  | { kind: 'next'; id: string; item: Of<'user'> }
   /** One of the chat's routines couldn't run: Murmur saying so, not the agent. */
   | { kind: 'failed'; id: string; item: Of<'finding'> }
   /** `woken`: Hermes started it, not you (a helper came back, say); `found`, one of the chat's routines did. */
@@ -108,23 +110,34 @@ const CUT_MS = 320
  * Folds the flat item list into user messages and assistant turns. Settled
  * permission requests from history fold into the work steps; ones settled
  * while you watched (`live`) stay put as a receipt. Side questions and
- * command cards asked mid-reply wait until that reply is done, so it reads
- * in one piece.
+ * command cards asked mid-reply wait until that reply is done, so it reads in
+ * one piece. A message for the reply that it hasn't taken in yet, and those
+ * for after it, come last, however far it's got.
  */
 function toRows(items: ChatItem[], busy: boolean, live: Set<string>): Row[] {
   const rows: Row[] = []
   let turn: Extract<Row, { kind: 'turn' }> | null = null
   let prev = 'start'
   let aside: Row[] = []
+  const steering: Row[] = []
+  const next: Row[] = []
   // Helpers so far, by who they are: a wake that brings them back shows their faces.
   const sentOff = new Map<string, Of<'helper'>>()
 
   for (const item of items) {
     if (item.kind === 'helper') sentOff.set(item.subagentId, item)
+    if (item.kind === 'next') {
+      next.push({ kind: 'next', id: item.id, item: asMessage(item) })
+      continue
+    }
     if (item.kind === 'aside' || item.kind === 'command') {
       const row = { kind: item.kind, id: item.id, item } as Row
       if (turn) aside.push(row)
       else rows.push(row)
+      continue
+    }
+    if (item.kind === 'user' && item.steering) {
+      steering.push({ kind: 'user', id: item.id, item })
       continue
     }
     if (item.kind === 'user' || item.kind === 'notice') {
@@ -209,8 +222,16 @@ function toRows(items: ChatItem[], busy: boolean, live: Set<string>): Row[] {
   }
 
   if (busy && !turn) rows.push({ kind: 'turn', id: `turn-${prev}`, sections: [] })
-  rows.push(...aside)
+  rows.push(...aside, ...steering, ...next)
   return rows
+}
+
+/** A message held for after the reply, drawn as the message it'll be (the same one each time, so it keeps still). */
+const held = new WeakMap<Of<'next'>, Of<'user'>>()
+function asMessage(item: Of<'next'>) {
+  let out = held.get(item)
+  if (!out) held.set(item, (out = { kind: 'user', id: item.id, text: item.text, at: item.at }))
+  return out
 }
 
 /** What a routine found, as the agent's words (the same ones each time, so its turn keeps still). */
@@ -640,9 +661,9 @@ export function Thread({
   fresh.forEach((id) => known.current!.add(id))
   const isNew = (id: string) => !seen.current!.has(id)
 
-  // Sending always brings you back to the bottom; a message that arrived with
-  // the history is already there.
-  const lastUser = items.findLast((i) => i.kind === 'user')?.id
+  // Sending always brings you back to the bottom (one for after the reply too); a
+  // message that arrived with the history is already there.
+  const lastUser = items.findLast((i) => i.kind === 'user' || i.kind === 'next')?.id
   const lastUserIsNew = !!lastUser && isNew(lastUser)
   const prevUser = useRef(lastUser)
   // Back to the end from further back: its rows are shown, then it's scrolled to.
@@ -946,10 +967,12 @@ export function Thread({
                               isNew={isNew(key)}
                               onEdit={row.id === editableId ? onEdit : undefined}
                               editing={i === editingAt}
-                              waiting={waiting && row.item.pending}
+                              waiting={waiting && row.item.pending ? 'connection' : undefined}
                               onQuote={openQuote}
                             />
                           )
+                        else if (row.kind === 'next')
+                          content = <UserMessage item={row.item} isNew={isNew(key)} waiting="reply" onQuote={openQuote} />
                         else if (row.kind === 'notice')
                           content = (
                             <p className="mx-auto max-w-sm text-center text-footnote text-balance text-ink-3">
@@ -1099,13 +1122,17 @@ export function Thread({
 
 const BUBBLE = 'rounded-[20px] rounded-br-md bg-user-bubble px-4 py-2.5 text-body break-words whitespace-pre-wrap'
 
-/** Beside a message the connection is holding: it goes once Hermes is back. */
-function Waiting() {
+/** What a message that goes by itself waits for: the connection to be back, or the reply under way to end (Ask next). */
+type Wait = 'connection' | 'reply'
+
+/** Beside a message that goes by itself later. */
+function Waiting({ on }: { on: Wait }) {
+  const label = on === 'reply' ? 'Sends after this reply' : 'Waiting to send'
   return (
     <span
       role="img"
-      aria-label="Waiting to send"
-      title="Waiting to send"
+      aria-label={label}
+      title={label}
       className="absolute right-full bottom-0 flex size-8 animate-fade items-center justify-center pr-1 text-ink-3"
     >
       <Clock3 size={15} strokeWidth={1.75} />
@@ -1131,8 +1158,8 @@ const UserMessage = memo(function UserMessage({
   onEdit?: (item: Of<'user'>) => void
   /** Being rewritten in the composer right now. */
   editing?: boolean
-  /** Not with Hermes yet, and the connection is down: it goes once it's back. */
-  waiting?: boolean
+  /** It goes by itself later: once the connection is back, or (Ask next) once the reply under way is done. */
+  waiting?: Wait
   /** A tap on the passage it quotes goes back to where that was said. */
   onQuote?: (itemId: string, quote: string) => void
   className?: string
@@ -1164,7 +1191,7 @@ const UserMessage = memo(function UserMessage({
           items={item.attachments}
           className={cn('relative [&>*]:transition-opacity [&>*]:duration-300', waiting && '[&>:not([role=img])]:opacity-50')}
         >
-          {!item.text && waiting && <Waiting />}
+          {!item.text && waiting && <Waiting on={waiting} />}
         </UserAttachments>
       )}
       {!!item.images?.length && !item.attachments?.length && (
@@ -1211,7 +1238,7 @@ const UserMessage = memo(function UserMessage({
                 <MentionText text={text} />
               </span>
             </div>
-            {waiting && <Waiting />}
+            {waiting && <Waiting on={waiting} />}
             {/* On hover-capable screens, when it was sent and quiet actions appear beside it. */}
             <div
               className={cn(

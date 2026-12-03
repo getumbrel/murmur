@@ -58,6 +58,10 @@ export type ChatItem =
       rowId?: number
       /** The message this one rewrote (edit and resend): it takes that one's place. */
       was?: string
+      /** Sent while the agent worked: it steered that reply, so it starts no turn of its own. */
+      steered?: boolean
+      /** Steering, and not taken in yet: it stays at the end, with the reply carrying on above it, until the agent's next step reads it. */
+      steering?: boolean
       reactions?: Reaction[]
     }
   | {
@@ -226,6 +230,12 @@ export type ChatItem =
     }
   /** A slash command you ran, and what it printed. */
   | { kind: 'command'; id: string; command: string; output?: string; status: 'running' | 'done' | 'error' }
+  /**
+   * Your message for after the reply under way (Ask next): it waits at the
+   * end of the chat until that reply is done, then goes as a message like any
+   * other.
+   */
+  | { kind: 'next'; id: string; text: string; at: number }
   /** A side question (/btw): answered off to the side, without interrupting the conversation. */
   | { kind: 'aside'; id: string; taskId?: string; question: string; answer?: string; status: 'pending' | 'done' | 'error' }
   /** The agent's checklist for this turn (its todo list), ticking itself off as it works. */

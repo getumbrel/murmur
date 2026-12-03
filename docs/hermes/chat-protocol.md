@@ -524,9 +524,10 @@ Murmur's chats are desktop‑surface sessions, so Hermes gives them its `desktop
 | `session.interrupt {session_id}` | `{"status":"interrupted"}` | The turn ends with `message.complete {"text":"","status":"interrupted","persisted_turn":{…,"complete":false}}`, and history gets a `failed_turn` assistant row. |
 
 Observed in one run: a prompt queued with `queued:true` was **dropped** when `session.interrupt` followed it,
-while a background‑process follow‑up still triggered a new turn. **Recommendation:** keep Murmur's own
-"send next" queue client‑side, as Desktop does. Send each item with `prompt.submit {queued:true}` only after
-`message.complete`, or send it during a turn and accept that Stop clears it.
+while a background‑process follow‑up still triggered a new turn. On 0.23.5 its message **stays saved** all the
+same, never answered, between the message the stopped reply answered and that reply. So Murmur keeps its own
+"send next" queue client‑side, as Desktop does (Ask next, `sendNext` in `src/state/chats.ts`): each item goes
+with `prompt.submit {queued:true}` only after `message.complete`.
 
 `session.active_list[].preview` shows the queued text while it waits.
 

@@ -9,7 +9,7 @@ import { useMemo } from 'react'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { gateway, rpc } from '@/hermes/gateway'
-import { clearUnread, useChats, type Chat } from '@/state/chats'
+import { besideReply, clearUnread, useChats, type Chat } from '@/state/chats'
 import { secretAskText } from '@shared/notes.ts'
 import type { OrbState } from '@/ui/orb'
 import { hermesOf } from '@/hermes/instance'
@@ -188,7 +188,8 @@ const RANK: Record<string, number> = { waiting: 4, working: 3, thinking: 3, erro
 
 function activityOf(chat: Chat): string {
   if (chat.status === 'waiting') return 'Needs you'
-  const last = chat.items.at(-1)
+  // (Not what's beside the reply: a side question, or a message for it, or for after it.)
+  const last = chat.items.findLast((i) => !besideReply(i))
   if (last?.kind === 'tool' && last.status === 'running') return last.label
   if (last?.kind === 'assistant' && last.streaming) return 'Writing'
   return 'Thinking'

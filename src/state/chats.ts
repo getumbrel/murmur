@@ -104,6 +104,8 @@ export type Chat = {
   running?: Running
   /** You asked for them to be stopped; Hermes hasn't said they have yet. */
   stopping?: boolean
+  /** Messages for after a reply that was stopped or failed: their words go back in the box (takeBack). */
+  returned?: { id: string; text: string }[]
 }
 
 export type Goal = { title: string; status: string }
@@ -277,6 +279,7 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
           at,
           attachments: attachments.length ? attachments : undefined,
           rowId: row.id,
+          ...(row.display_kind === 'steer' && { steered: true }),
           reactions: reactionsOf(row.display_metadata?.reactions),
         })
       }
@@ -516,10 +519,21 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   const opened = chat.items.flatMap((i) => (startsTurn(i) && rowOf(i) != null ? [rowOf(i)!] : []))
   if (at < 0 || (rows[at].id ?? 0) <= Math.max(0, ...opened)) return false
   const errands = errandsOf(rows)
-  const earlier = rowsToItems(rows.slice(0, live ? at : rows.length), chat.speaker, errands).map(
-    (i) => shown.get(rowOf(i) ?? -1) ?? i,
-  )
-  const prompt = live ? rowsToItems([rows[at]], chat.speaker, errands) : []
+  // A message that steered a reply stays the one on screen once it's saved: in that reply, or as
+  // the turn Hermes answered next. (Until it's saved it has no row to be known by, only its words.)
+  const steers = chat.items.filter((i): i is Extract<ChatItem, { kind: 'user' }> => i.kind === 'user' && !!i.steered && i.rowId == null)
+  const known = (i: ChatItem): ChatItem => {
+    const was = shown.get(rowOf(i) ?? -1)
+    if (was || i.kind !== 'user') return was ?? i
+    const steer = steers.find((s) => s.text === i.text)
+    if (!steer) return i
+    steers.splice(steers.indexOf(steer), 1)
+    // (Said when you sent it, not when Hermes got to it.)
+    return { ...i, id: steer.id, at: steer.at }
+  }
+  const earlier = rowsToItems(rows.slice(0, live ? at : rows.length), chat.speaker, errands).map(known)
+  const prompt = live ? rowsToItems([rows[at]], chat.speaker, errands).map(known) : []
+  const unsaved = new Set(steers.map((i) => i.id))
   patch(id, (c) => {
     // Pages read from further back stay ahead of the newest one.
     const ids = new Set(earlier.map((i) => i.id))
@@ -528,8 +542,8 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
     const items = [
       ...(back.some((i) => (rowOf(i) ?? Infinity) < (rows[0].id ?? 0)) ? back : []),
       ...earlier,
-      // Side questions and commands live only on this page.
-      ...c.items.filter((i) => before.has(i.id) && isSide(i)),
+      // Side questions and commands live only on this page, and a message on its way into the reply isn't saved yet.
+      ...c.items.filter((i) => before.has(i.id) && (isSide(i) || (isSteering(i) && unsaved.has(i.id)))),
       ...prompt,
       ...c.items.filter((i) => !before.has(i.id)),
     ]
@@ -836,6 +850,7 @@ async function resume(id: string, first: boolean) {
       unasked: unaskedOf(res.info) ?? c.unasked,
     }
   })
+  bringBackNext(id)
   // Back on with a reply under way that this page wasn't in: it began while the page was off, and
   // its start may never get here. Bring in what was asked, and on a new connection the steps so
   // far too (on the same one they're replayed). Its end brings in what started it if that isn't
@@ -872,19 +887,20 @@ async function takeSavedTurn(id: string, since: number) {
   patch(id, (c) => ({ items: settle(c.items), status: 'idle' }))
   const start = chat.items.findLast(startsTurn)
   const row = start && rowOf(start)
-  if (!start || row == null) return
-  const rows = await readRows(id, chat.profile).catch(() => [] as Row[])
+  const rows = start && row != null ? await readRows(id, chat.profile).catch(() => [] as Row[]) : []
   const at = rows.findIndex((r) => r.id === row)
   const saved = at < 0 ? [] : rowsToItems(rows.slice(at + 1), chat.speaker, errandsOf(rows))
-  if (!saved.length) return
-  patch(id, (c) => {
-    const from = c.items.findIndex((i) => i.id === start.id)
-    if (from < 0 || (asked.get(id) ?? 0) >= since) return
-    // Side questions and commands live only on this page.
-    const items = [...c.items.slice(0, from + 1), ...saved, ...c.items.slice(from + 1).filter(isSide)]
-    // Helpers this page watched keep what it saw of them.
-    return { items: withSeenHelpers(items, c.items) }
-  })
+  if (saved.length)
+    patch(id, (c) => {
+      const from = c.items.findIndex((i) => i.id === start?.id)
+      if (from < 0 || (asked.get(id) ?? 0) >= since) return
+      // Side questions and commands live only on this page.
+      const items = [...c.items.slice(0, from + 1), ...saved, ...c.items.slice(from + 1).filter(isSide)]
+      // Helpers this page watched keep what it saw of them.
+      return { items: withSeenHelpers(items, c.items) }
+    })
+  // Ended with its answer, as far as Hermes saved it: what waited for it is asked now.
+  afterReply(id, saved.at(-1)?.kind === 'assistant')
 }
 
 // ── Per-chat model choices ──────────────────────────────────────────────────
@@ -1082,6 +1098,8 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
     attachments: attachments.length ? attachments : undefined,
     at: Date.now(),
     pending: true,
+    // For the reply under way (deliver steers it with this): it waits at the end, the reply carrying on above it.
+    ...(busy && !files.length && !waitingOn(chat) && { steered: true, steering: true }),
   }
   asked.set(id, Date.now())
   const after = Math.max(-1, ...chat.items.map((i) => rowOf(i) ?? -1))
@@ -1092,7 +1110,75 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
   hold(id, { id: itemId, text: shown, ...(files.length ? { files: files.map((f) => f.name) } : {}), after })
   // (A copy's first message: Hermes names the chat from it.)
   await releaseStandIn(id)
-  await deliver(id, itemId, busy, opts.voice)
+  await deliver(id, itemId, { steer: busy, voice: opts.voice })
+}
+
+/**
+ * Ask next (/queue): a message for after the reply under way, instead of one
+ * that steers it. It waits at the end of the chat, kept in the outbox so a
+ * page closed meanwhile gives its words back (heldBack), and goes once the
+ * reply has ended (afterReply). Murmur holds it, not Hermes: a Stop leaves a
+ * message Hermes was holding saved in the chat, never answered.
+ */
+export async function sendNext(id: string, text: string) {
+  const chat = getChat(id)
+  if (!chat) return
+  if (!isBusy(chat)) return send(id, text)
+  const item: ChatItem = { kind: 'next', id: uid('u'), text, at: Date.now() }
+  patch(id, (c) => ({ items: [...c.items, item] }))
+  hold(id, { id: item.id, text, after: Math.max(-1, ...chat.items.map((i) => rowOf(i) ?? -1)), next: true })
+}
+
+/**
+ * Messages for after a reply, kept from a page that closed before the reply
+ * ended: while it's still under way they wait for it again; otherwise their
+ * words go back in the box (takeBack). Once Hermes says whether it's busy.
+ */
+function bringBackNext(id: string) {
+  const chat = getChat(id)
+  if (!chat) return
+  const here = new Set([...chat.items, ...(chat.returned ?? [])].map((i) => i.id))
+  const kept = held(id).filter((m) => m.next && !here.has(m.id))
+  if (!kept.length) return
+  if (!isBusy(chat)) return patch(id, (c) => ({ returned: [...(c.returned ?? []), ...kept.map(({ id, text }) => ({ id, text }))] }))
+  const at = Date.now()
+  patch(id, (c) => ({ items: [...c.items, ...kept.map((m): ChatItem => ({ kind: 'next', id: m.id, text: m.text, at }))] }))
+}
+
+/**
+ * The reply your messages for after it waited on is over. Finished, the
+ * first is asked now, as a message of its own (any others wait on its reply).
+ * Stopped or failed, they all go back in the box (takeBack).
+ */
+function afterReply(id: string, finished: boolean) {
+  const chat = getChat(id)
+  const next = chat?.items.filter((i) => i.kind === 'next') ?? []
+  // (Another reply already under way: they wait on that one.)
+  if (!chat || !next.length || isBusy(chat)) return
+  if (!finished)
+    return patch(id, (c) => ({
+      items: c.items.filter((i) => i.kind !== 'next'),
+      returned: [...(c.returned ?? []), ...next.map(({ id, text }) => ({ id, text }))],
+    }))
+  const [first, ...rest] = next
+  const mine: ChatItem = { kind: 'user', id: first.id, text: first.text, at: Date.now(), pending: true }
+  asked.set(id, mine.at)
+  // (As in send: with the connection down, it isn't thinking yet.)
+  const thinking = useConnection.getState(hermesOf(chat.profile)).state === 'open'
+  patch(id, (c) => ({ items: [...c.items.filter((i) => i.kind !== 'next'), mine, ...rest], ...(thinking && { status: 'thinking' }) }))
+  unsent.set(first.id, { text: first.text, files: [] })
+  // (Queued: should Hermes still be wrapping the last reply up, it's asked straight after.)
+  void deliver(id, first.id, { queued: true })
+}
+
+/** The words of what a reply took with it (see `returned`), once: for the message box. */
+export function takeBack(id: string) {
+  const back = getChat(id)?.returned ?? []
+  if (!back.length) return []
+  patch(id, () => ({ returned: undefined }))
+  // In the box now (till then, a page closed gives them back from the outbox).
+  release(id, back.map((m) => m.id))
+  return back.map((m) => m.text)
 }
 
 /**
@@ -1101,9 +1187,11 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
  * in the box. One Hermes saved after all (its answer was lost) stays out.
  */
 export function heldBack(id: string): Held[] {
-  const items = getChat(id)?.items ?? []
-  const here = new Set(items.map((i) => i.id))
-  const gone = held(id).filter((m) => !here.has(m.id))
+  const chat = getChat(id)
+  const items = chat?.items ?? []
+  // (What a reply took with it comes back by takeBack; what was for after it, by bringBackNext.)
+  const here = new Set([...items, ...(chat?.returned ?? [])].map((i) => i.id))
+  const gone = held(id).filter((m) => !here.has(m.id) && !m.next)
   release(id, gone.map((m) => m.id))
   const saved = (m: Held) => items.some((i) => i.kind === 'user' && (i.rowId ?? -1) > (m.after ?? -1) && i.text === m.text)
   return gone.filter((m) => !saved(m))
@@ -1115,7 +1203,11 @@ export function heldBack(id: string): Held[] {
  * once more by where it is (still queued if Hermes kept the chat, gone if it
  * didn't: once either way).
  */
-async function deliver(id: string, itemId: string, steer = false, voice?: SendOptions['voice']) {
+async function deliver(
+  id: string,
+  itemId: string,
+  { steer = false, voice, queued = false }: { steer?: boolean; voice?: SendOptions['voice']; queued?: boolean } = {},
+) {
   const chat = getChat(id)
   const message = unsent.get(itemId)
   if (!chat || !message) return
@@ -1186,6 +1278,16 @@ async function deliver(id: string, itemId: string, steer = false, voice?: SendOp
       steer &&
       !files.length &&
       (await onChat(id, 'session.steer', { text: prompt }).then(() => true, () => false))
+    // Steering, it's part of the reply under way (Hermes saves it there, or answers it next by itself).
+    // Otherwise it's a message like any other, after what's there.
+    patch(id, (c) => {
+      const at = c.items.findIndex((i) => i.id === itemId)
+      const mine = c.items[at]
+      if (mine?.kind !== 'user' || !!mine.steered === steered) return
+      if (steered) return { items: replaceAt(c.items, at, { ...mine, steered, steering: true }) }
+      const { steered: _, steering: __, ...message } = mine
+      return { items: [...c.items.filter((i) => i !== mine), message] }
+    })
     if (!steered) {
       const spoken = voice
         ? {
@@ -1197,7 +1299,8 @@ async function deliver(id: string, itemId: string, steer = false, voice?: SendOp
             ...(voice.interrupted ? { interrupted: true } : {}),
           }
         : {}
-      const submit = () => onChat<SubmitResult>(id, 'prompt.submit', { text: prompt, profile: chat.profile, ...spoken })
+      const submit = () =>
+        onChat<SubmitResult>(id, 'prompt.submit', { text: prompt, profile: chat.profile, ...spoken, ...(queued && { queued: true }) })
       const res = question ? await whileSettling(submit) : await submit()
       if (res.user_row_id != null) setRowId(id, itemId, res.user_row_id)
     }
@@ -2522,7 +2625,8 @@ function onEvent(ev: GatewayEvent) {
           }
           return [i]
         })
-        return { status: hasPending(items) ? 'waiting' : 'working', items }
+        // What you said meanwhile goes to the agent with what this step found.
+        return { status: hasPending(items) ? 'waiting' : 'working', items: takeIn(items) }
       })
     }
 
@@ -2594,8 +2698,11 @@ function onEvent(ev: GatewayEvent) {
         if (rowId != null && (asked?.kind === 'user' || asked?.kind === 'wake') && asked.rowId == null) {
           items = items.map((i, n) => (n === at ? { ...asked, rowId } : i))
         }
-        return { items, status: status === 'error' ? 'error' : 'idle', turns: (c.turns ?? 0) + 1 }
+        // A message steering it that no step took in: Hermes answers it next, after this reply.
+        return { items: takeIn(items), status: status === 'error' ? 'error' : 'idle', turns: (c.turns ?? 0) + 1 }
       })
+      // (Stopped only to take your answer to its question, it goes on with that: they wait for it.)
+      if (!(status === 'interrupted' && replying.has(id))) afterReply(id, status === 'complete')
       // Begun elsewhere, before its message was saved (Hermes saves a wake as its turn starts):
       // now that it is, bring it in.
       const saved = persisted?.user_row_id
@@ -2736,8 +2843,30 @@ const isAsking = (i: ChatItem) =>
 
 const hasPending = (items: ChatItem[]) => items.some(isAsking)
 
-/** Side questions and command cards sit beside the conversation: a reply carries on past them. */
-const isSide = (i: ChatItem) => i.kind === 'aside' || i.kind === 'command'
+/** Side questions, command cards and what waits for the reply to end sit beside the conversation: a reply carries on past them. */
+const isSide = (i: ChatItem) => i.kind === 'aside' || i.kind === 'command' || i.kind === 'next'
+
+/** A message steering the reply under way that the agent hasn't taken in yet. */
+const isSteering = (i: ChatItem) => i.kind === 'user' && !!i.steering
+
+/** What the reply under way carries on past: what sits beside it, and a message it hasn't taken in yet. */
+export const besideReply = (i: ChatItem) => isSide(i) || isSteering(i)
+
+/**
+ * Messages steering the reply, taken in: by the agent's next step (Hermes
+ * hands them over with what that step found), or by the reply's end (Hermes
+ * answers them next, as a turn of their own). Either way what follows comes
+ * after them, so they move after what came before, where they already show.
+ */
+function takeIn(items: ChatItem[]) {
+  if (!items.some(isSteering)) return items
+  const taken = items.flatMap((i) => {
+    if (i.kind !== 'user' || !i.steering) return []
+    const { steering: _, ...message } = i
+    return [message]
+  })
+  return [...items.filter((i) => !isSteering(i)), ...taken]
+}
 
 /** This turn already shows the text: Hermes saved it before pausing (to ask you, say). */
 function saidSinceAsked(items: ChatItem[], text: string) {
@@ -2748,7 +2877,7 @@ function saidSinceAsked(items: ChatItem[], text: string) {
 }
 
 function flowTail(items: ChatItem[]) {
-  const at = items.findLastIndex((i) => !isSide(i))
+  const at = items.findLastIndex((i) => !besideReply(i))
   return { item: at < 0 ? undefined : items[at], at }
 }
 
@@ -2785,7 +2914,7 @@ function sealAssistant(items: ChatItem[]) {
 
 /** Nothing is live anymore: seal the reply, close its thinking and tick off its steps. */
 function settle(items: ChatItem[]) {
-  return closeThinking(sealAssistant(items)).map((i) =>
+  return takeIn(closeThinking(sealAssistant(items))).map((i) =>
     i.kind === 'tool' && i.status === 'running' ? { ...i, status: 'done' as const, endedAt: Date.now() } : i,
   )
 }

@@ -4,6 +4,7 @@
 import {
   CircleStop,
   Lightbulb,
+  ListPlus,
   MessageCircleQuestionMark,
   PencilLine,
   RotateCcw,
@@ -14,7 +15,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
-export type CommandName = 'new' | 'model' | 'think' | 'retry' | 'undo' | 'rename' | 'stop' | 'btw' | 'goal'
+export type CommandName = 'new' | 'model' | 'think' | 'retry' | 'undo' | 'rename' | 'stop' | 'btw' | 'queue' | 'goal'
 
 export type CommandOption = { value: string; title: string; description: string }
 
@@ -52,6 +53,7 @@ const ALL: Record<CommandName, Omit<Command, 'name'>> = {
     description: 'Ask on the side without interrupting',
     arg: 'your question',
   },
+  queue: { icon: ListPlus, title: 'Ask next', description: 'Send this after the current reply', arg: 'what to ask' },
   model: { icon: Sparkles, title: 'Change model', description: 'Pick the AI that answers' },
   think: { icon: Lightbulb, title: 'Thinking', description: 'Quick, Deep, Max or Auto', options: THINK },
   retry: { icon: RotateCcw, title: 'Try again', description: 'A new reply to your last message' },

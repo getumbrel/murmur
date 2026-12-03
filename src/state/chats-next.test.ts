@@ -1,0 +1,270 @@
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChatItem } from '@/features/chat/types'
+import type { GatewayEvent } from '@/hermes/gateway'
+
+// Messages sent while a reply is under way. One sent as usual (or /steer)
+// steers that reply. One for after it (Ask next, /queue) waits at the end of
+// the chat, which the reply carries on past, and is asked once the reply is
+// done; a reply stopped or failed gives its words back.
+
+type Saved = { id: number; role: string; timestamp: number; content: string }
+const LISBON: Saved[] = [{ id: 1, role: 'user', timestamp: 1, content: 'Plan a trip to Lisbon' }]
+const get = vi.fn(async (): Promise<{ messages: Saved[] }> => ({ messages: LISBON }))
+const rpc = vi.fn(async (method: string, _params?: Record<string, unknown>): Promise<unknown> =>
+  method === 'session.resume' ? { session_id: 'rt', running: true } : {},
+)
+const events: ((ev: GatewayEvent) => void)[] = []
+vi.mock('@/hermes/rest', () => ({ api: { get: () => get() }, HermesError: class extends Error {} }))
+vi.mock('@/hermes/gateway', () => ({
+  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn), onRequest: () => {}, onState: () => {} },
+  rpc: (method: string, params: Record<string, unknown>) => rpc(method, params),
+  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
+  whenOpen: async () => {},
+}))
+vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
+vi.stubGlobal('window', { addEventListener: () => {}, setTimeout, clearTimeout })
+const stored = new Map<string, string>()
+vi.stubGlobal('localStorage', {
+  getItem: (k: string) => stored.get(k) ?? null,
+  setItem: (k: string, v: string) => void stored.set(k, v),
+  removeItem: (k: string) => void stored.delete(k),
+})
+
+const { getChat, heldBack, openChat, send, sendNext, takeBack, useChats, wireChats } = await import('./chats')
+const { held } = await import('./outbox')
+
+const said = (items: ChatItem[]) =>
+  items.flatMap((i) =>
+    i.kind === 'user' || i.kind === 'assistant' || i.kind === 'next' ? [`${i.kind}: ${i.text}`] : i.kind === 'notice' ? [`notice: ${i.text}`] : [],
+  )
+const emit = (type: string, payload: Record<string, unknown> = {}) =>
+  events.forEach((fn) => fn({ type, session_id: 'rt', payload } as unknown as GatewayEvent))
+const submits = () => rpc.mock.calls.filter(([method]) => method === 'prompt.submit').map(([, params]) => params)
+
+let n = 0
+/** A chat with a reply under way. */
+async function replying() {
+  const id = `chat-${n++}`
+  await openChat(id, 'default')
+  emit('message.start')
+  emit('message.delta', { text: 'Day one: ' })
+  return id
+}
+
+beforeAll(() => wireChats())
+beforeEach(() => {
+  get.mockImplementation(async () => ({ messages: LISBON }))
+  rpc.mockClear()
+  rpc.mockImplementation(async (method: string) =>
+    method === 'session.resume' ? { session_id: 'rt', running: true } : method === 'prompt.submit' ? { status: 'streaming', user_row_id: 2 } : {},
+  )
+})
+
+describe('a message for after the reply', () => {
+  it('waits in Murmur while the reply carries on past it: nothing reaches Hermes, nothing steers', async () => {
+    const id = await replying()
+    await sendNext(id, 'Then find a hotel')
+    emit('message.delta', { text: 'Alfama.' })
+    expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'assistant: Day one: Alfama.', 'next: Then find a hotel'])
+    expect(getChat(id)!.status).toBe('working')
+    expect(rpc.mock.calls.filter(([method]) => method === 'prompt.submit' || method === 'session.steer')).toEqual([])
+    // Kept meanwhile, for a page closed before the reply ends to give it back; not while it's here.
+    expect(held(id)).toEqual([expect.objectContaining({ text: 'Then find a hotel' })])
+    expect(heldBack(id)).toEqual([])
+  })
+
+  it('is asked once the reply is done, as the message it was', async () => {
+    const id = await replying()
+    await sendNext(id, 'Then find a hotel')
+    const waiting = getChat(id)!.items.at(-1)!
+    emit('message.complete', { text: 'Day one: Alfama.', status: 'complete', persisted_turn: { user_row_id: 1 } })
+    // The same message where it waited, now asked: the chat is thinking about it.
+    expect(getChat(id)!.items.at(-1)).toMatchObject({ kind: 'user', id: waiting.id, text: 'Then find a hotel' })
+    expect(getChat(id)!.status).toBe('thinking')
+    // Queued, in case Hermes is still wrapping the last reply up.
+    await vi.waitFor(() => expect(submits()).toEqual([expect.objectContaining({ text: 'Then find a hotel', queued: true })]))
+    await vi.waitFor(() => expect(getChat(id)!.items.at(-1)).toMatchObject({ rowId: 2 }))
+    expect(held(id)).toEqual([])
+
+    // Its reply is this page's own, not one begun elsewhere (nothing read back).
+    get.mockClear()
+    emit('message.start')
+    emit('message.delta', { text: 'Casa do Largo.' })
+    emit('message.complete', { text: 'Casa do Largo.', status: 'complete', persisted_turn: { user_row_id: 2 } })
+    expect(get).not.toHaveBeenCalled()
+    expect(said(getChat(id)!.items)).toEqual([
+      'user: Plan a trip to Lisbon',
+      'assistant: Day one: Alfama.',
+      'user: Then find a hotel',
+      'assistant: Casa do Largo.',
+    ])
+    expect(getChat(id)!.status).toBe('idle')
+  })
+
+  it('goes one at a time: a second waits on the first one’s reply', async () => {
+    const id = await replying()
+    await sendNext(id, 'Then find a hotel')
+    await sendNext(id, 'And a dinner spot')
+    emit('message.complete', { text: 'Day one: Alfama.', status: 'complete' })
+    expect(said(getChat(id)!.items).slice(-2)).toEqual(['user: Then find a hotel', 'next: And a dinner spot'])
+    await vi.waitFor(() => expect(submits()).toHaveLength(1))
+
+    emit('message.start')
+    emit('message.delta', { text: 'Casa do Largo.' })
+    expect(said(getChat(id)!.items).slice(-3)).toEqual(['user: Then find a hotel', 'next: And a dinner spot', 'assistant: Casa do Largo.'])
+    emit('message.complete', { text: 'Casa do Largo.', status: 'complete' })
+    expect(said(getChat(id)!.items).slice(-1)).toEqual(['user: And a dinner spot'])
+    await vi.waitFor(() => expect(submits().map((p) => p?.text)).toEqual(['Then find a hotel', 'And a dinner spot']))
+  })
+
+  it('comes back to the message box when the reply is stopped, never having reached Hermes', async () => {
+    const id = await replying()
+    await sendNext(id, 'Then find a hotel')
+    await sendNext(id, 'And a dinner spot')
+    emit('message.complete', { text: '', status: 'interrupted' })
+    expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'assistant: Day one:', 'notice: Stopped'])
+    expect(submits()).toEqual([])
+    // Back once, by the screen; the outbox doesn't give it back a second time.
+    expect(heldBack(id)).toEqual([])
+    expect(takeBack(id)).toEqual(['Then find a hotel', 'And a dinner spot'])
+    expect(takeBack(id)).toEqual([])
+    expect(held(id)).toEqual([])
+  })
+
+  it('comes back to the message box when the reply fails', async () => {
+    const id = await replying()
+    await sendNext(id, 'Then find a hotel')
+    emit('message.complete', { status: 'error', error: 'The model is overloaded' })
+    expect(getChat(id)!.items.some((i) => i.kind === 'next')).toBe(false)
+    expect(getChat(id)!.status).toBe('error')
+    expect(takeBack(id)).toEqual(['Then find a hotel'])
+    expect(submits()).toEqual([])
+  })
+
+  it('is just a message when nothing’s under way', async () => {
+    const id = `chat-${n++}`
+    await openChat(id, 'default')
+    emit('message.complete', { text: 'Done', status: 'complete' })
+    await sendNext(id, 'Then find a hotel')
+    expect(submits()).toEqual([expect.not.objectContaining({ queued: true })])
+    expect(getChat(id)!.items.at(-1)).toMatchObject({ kind: 'user', text: 'Then find a hotel' })
+  })
+
+  it('waits for the reply again in a page opened while it’s still under way', async () => {
+    const id = await replying()
+    await sendNext(id, 'Then find a hotel')
+    // The page closes, and a new one opens the chat.
+    const page = await reopen(id)
+    expect(said(page.getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'next: Then find a hotel'])
+    expect(page.heldBack(id)).toEqual([])
+    emit('message.complete', { text: 'Day one: Alfama.', status: 'complete' })
+    await vi.waitFor(() => expect(submits()).toEqual([expect.objectContaining({ text: 'Then find a hotel', queued: true })]))
+  })
+
+  it('comes back to the message box in a page opened once the reply is over', async () => {
+    const id = await replying()
+    await sendNext(id, 'Then find a hotel')
+    const page = await reopen(id, { running: false })
+    expect(page.getChat(id)!.items.some((i) => i.kind === 'next')).toBe(false)
+    expect(page.heldBack(id)).toEqual([])
+    expect(page.takeBack(id)).toEqual(['Then find a hotel'])
+    expect(submits()).toEqual([])
+  })
+
+  it('says so when Hermes doesn’t take it, to be tried again', async () => {
+    const id = await replying()
+    await sendNext(id, 'Then find a hotel')
+    rpc.mockImplementation(async (method: string) => {
+      if (method === 'prompt.submit') throw new Error('socket closed')
+      return {}
+    })
+    emit('message.complete', { text: 'Day one: Alfama.', status: 'complete' })
+    await vi.waitFor(() => expect(getChat(id)!.status).toBe('error'))
+    expect(getChat(id)!.items.at(-2)).toMatchObject({ kind: 'user', text: 'Then find a hotel' })
+    expect(getChat(id)!.items.at(-1)).toMatchObject({ kind: 'error', retryable: true })
+  })
+})
+
+describe('a message sent mid-reply', () => {
+  const mine = (id: string) => getChat(id)!.items.find((i): i is Extract<ChatItem, { kind: 'user' }> => i.kind === 'user' && i.text === 'Keep it cheap')!
+
+  it('steers the reply, which stays the answer to the message that started it', async () => {
+    const id = await replying()
+    await send(id, 'Keep it cheap')
+    expect(rpc.mock.calls.filter(([method]) => method === 'session.steer')).toEqual([['session.steer', expect.objectContaining({ text: 'Keep it cheap' })]])
+    emit('message.complete', { text: 'Day one: Alfama.', status: 'complete', persisted_turn: { user_row_id: 1, final_assistant_row_id: 2 } })
+    expect(getChat(id)!.items.find((i) => i.kind === 'user' && i.text === 'Plan a trip to Lisbon')).toMatchObject({ rowId: 1 })
+    expect(mine(id)).toMatchObject({ steered: true })
+    expect(mine(id)).not.toHaveProperty('rowId')
+  })
+
+  it('waits at the end while the reply carries on, in one piece, until the agent’s next step takes it in', async () => {
+    const id = await replying()
+    let taken = () => {}
+    rpc.mockImplementation(async (method: string) =>
+      method === 'session.steer' ? new Promise((done) => (taken = () => done({ status: 'queued' }))) : {},
+    )
+    // From the moment it's sent, before Hermes has it.
+    const sending = send(id, 'Keep it cheap')
+    emit('message.delta', { text: 'Alfama.' })
+    expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'assistant: Day one: Alfama.', 'user: Keep it cheap'])
+    await vi.waitFor(() => expect(rpc.mock.calls.some(([method]) => method === 'session.steer')).toBe(true))
+    taken()
+    await sending
+    expect(mine(id)).toMatchObject({ steering: true })
+    // Hermes hands it to the agent with what its next step found: what follows answers it.
+    emit('tool.start', { tool_id: 't1', name: 'web_search', args: { query: 'hotels in Alfama' } })
+    expect(getChat(id)!.items.map((i) => i.kind)).toEqual(['user', 'assistant', 'user', 'tool'])
+    emit('tool.complete', { tool_id: 't1', name: 'web_search', result: {} })
+    emit('message.delta', { text: 'Pensão Amor, €60 a night.' })
+    expect(getChat(id)!.items.map((i) => i.kind)).toEqual(['user', 'assistant', 'tool', 'user', 'assistant'])
+    expect(said(getChat(id)!.items).at(-1)).toBe('assistant: Pensão Amor, €60 a night.')
+    expect(mine(id)).not.toHaveProperty('steering')
+  })
+
+  it('is the same message when Hermes answers it afterwards, as a turn of its own', async () => {
+    const id = await replying()
+    await send(id, 'Keep it cheap')
+    const { id: sent, at } = mine(id)
+    emit('message.delta', { text: 'Alfama.' })
+    emit('message.complete', { text: 'Day one: Alfama.', status: 'complete', persisted_turn: { user_row_id: 1, final_assistant_row_id: 2 } })
+    // No step in the reply took it in, so Hermes asks it next by itself.
+    get.mockImplementation(async () => ({
+      messages: [
+        ...LISBON,
+        { id: 2, role: 'assistant', timestamp: 2, content: 'Day one: Alfama.' },
+        { id: 3, role: 'user', timestamp: 3, content: 'Keep it cheap' },
+      ],
+    }))
+    emit('message.start')
+    await vi.waitFor(() => expect(mine(id)).toMatchObject({ id: sent, rowId: 3, at }))
+    expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'assistant: Day one: Alfama.', 'user: Keep it cheap'])
+    // It started that turn: its answer is its own.
+    expect(mine(id)).not.toHaveProperty('steered')
+  })
+
+  it('goes as a message of its own when the reply can’t take it', async () => {
+    const id = await replying()
+    rpc.mockImplementation(async (method: string) => {
+      if (method === 'session.steer') throw new Error('not running')
+      return method === 'prompt.submit' ? { status: 'streaming', user_row_id: 2 } : {}
+    })
+    await send(id, 'Keep it cheap')
+    expect(submits()).toEqual([expect.objectContaining({ text: 'Keep it cheap' })])
+    expect(mine(id)).not.toHaveProperty('steered')
+    expect(mine(id)).not.toHaveProperty('steering')
+  })
+})
+
+/** The chat as a page opened afresh finds it (the reply still under way, unless not `running`). */
+async function reopen(id: string, { running = true } = {}) {
+  useChats.setState({ chats: {} })
+  vi.resetModules()
+  rpc.mockImplementation(async (method: string) =>
+    method === 'session.resume' ? { session_id: 'rt', running } : method === 'prompt.submit' ? { status: 'streaming', user_row_id: 2 } : {},
+  )
+  const page = await import('./chats')
+  page.wireChats()
+  await page.openChat(id, 'default')
+  return page
+}

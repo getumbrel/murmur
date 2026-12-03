@@ -56,8 +56,8 @@ export function planFromResult(result: unknown): { todos: Todo[]; revision: numb
   return null
 }
 
-/** What a turn answers: something you said, or Hermes waking the agent (a helper back, say). */
-export const startsTurn = (i: ChatItem) => i.kind === 'user' || i.kind === 'wake'
+/** What a turn answers: something you said (not to steer one under way), or Hermes waking the agent (a helper back, say). */
+export const startsTurn = (i: ChatItem) => (i.kind === 'user' && !i.steered) || i.kind === 'wake'
 
 /** Where this turn starts: just after what it answers. */
 const turnStart = (items: ChatItem[]) => items.findLastIndex(startsTurn) + 1

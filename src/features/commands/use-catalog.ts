@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { BookmarkPlus, Gauge, Info, ListPlus, Shrink, Target, type LucideIcon } from 'lucide-react'
+import { BookmarkPlus, Gauge, Info, Shrink, Target, type LucideIcon } from 'lucide-react'
 import { rpc } from '@/hermes/gateway'
 import type { Command } from './commands'
 
@@ -21,7 +21,6 @@ export type Catalog = {
 /** Hermes's commands worth offering, in plain words. Typed ones not listed still go through. */
 const OFFERED: Record<string, { title: string; description: string; icon: LucideIcon }> = {
   compress: { title: 'Tidy up', description: 'Make room in a long chat', icon: Shrink },
-  queue: { title: 'Ask next', description: 'Send this after the current reply', icon: ListPlus },
   subgoal: { title: 'Add to the goal', description: 'One more thing the goal needs', icon: Target },
   refine: { title: 'Learn from this chat', description: 'Save what worked to memory', icon: BookmarkPlus },
   usage: { title: 'Usage', description: 'How much of your plan is left', icon: Gauge },

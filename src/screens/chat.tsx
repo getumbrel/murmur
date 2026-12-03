@@ -102,11 +102,13 @@ import {
   runSlash,
   send,
   sendHidden,
+  sendNext,
   setChatModel,
   setChatReasoning,
   stop,
   stopHelper,
   stopRunning,
+  takeBack,
   titleTaken,
   undo,
   useChats,
@@ -125,6 +127,12 @@ import {
 import { doneSeeking, findOlder, findRead, handedOf, matchOf, seekSaid, useSeek } from '@/state/seek'
 
 const NONE: ChatItem[] = []
+/** Hermes's commands that are messages here: by any of their names. */
+const SAID = new Map<string, 'steer' | 'queue'>([
+  ['steer', 'steer'],
+  ['queue', 'queue'],
+  ['q', 'queue'],
+])
 /** How long the thread takes to settle on the reply a chat is carried on from (CUT_MS in thread.tsx), and a breath. */
 const SETTLE_MS = 360
 
@@ -279,6 +287,15 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
       description: names && `Attach ${names} again to send ${files.length > 1 ? 'them' : 'it'} too.`,
     })
   }, [id, ready])
+
+  // A reply stopped (or failed) takes the messages for after it with it: their words come back in the box.
+  const returned = chat?.returned
+  useEffect(() => {
+    if (!id || !returned?.length) return
+    const box = composer.current
+    box?.setText([...takeBack(id), box.text()].filter((t) => t.trim()).join('\n\n'))
+    if (fine) box?.focus()
+  }, [id, returned, fine])
 
   // A search result opens at the message it was found in, once the chat is
   // read, with the words it was found by marked; something an agent made, at
@@ -436,10 +453,22 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
     () =>
       commandList(
         id
-          ? (['new', 'btw', 'model', 'think', 'retry', 'undo', 'rename', 'goal', 'stop'] satisfies CommandName[])
+          ? ([
+              'new',
+              'btw',
+              // (Only while there's a reply to ask after.)
+              ...(busy ? (['queue'] as const) : []),
+              'model',
+              'think',
+              'retry',
+              'undo',
+              'rename',
+              'goal',
+              'stop',
+            ] satisfies CommandName[])
           : (['new', 'model', 'think'] satisfies CommandName[]),
       ),
-    [id],
+    [id, busy],
   )
   const [modelSheet, setModelSheet] = useState(false)
   // What the agent remembers of this chat and what it's cost, in a sheet from the menu.
@@ -464,6 +493,17 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
     }
     const oops = (fallback: string) => (e: unknown) =>
       toast.error(e instanceof Error && /wait for/i.test(e.message) ? e.message : fallback)
+    // Hermes's names for what messages already do here: one sent while the agent works steers it
+    // (/steer), and Ask next (/queue, /q) waits for the reply instead.
+    const said = SAID.get(catalog.data?.canon.get(name) ?? name) ?? SAID.get(name)
+    if (said) {
+      if (!arg) {
+        toast(said === 'queue' ? 'Add what to ask after /queue.' : 'Add what to say after /steer.')
+        return false
+      }
+      if (said === 'steer' || !id || !busy) return void post(arg)
+      return void sendNext(id, arg)
+    }
     if (isCurated(name)) {
       switch (name) {
         case 'new':

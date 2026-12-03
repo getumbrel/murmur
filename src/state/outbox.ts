@@ -14,6 +14,8 @@ export type Held = {
   files?: string[]
   /** The newest saved message when it was sent, so an older one with the same words isn't taken for it. */
   after?: number
+  /** For after the reply under way (Ask next): not sent at all yet. */
+  next?: boolean
 }
 
 export function held(chatId: string): Held[] {
