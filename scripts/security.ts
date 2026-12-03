@@ -83,8 +83,9 @@ async function nodeVersions(digest: string, platforms: string[]) {
 async function checkNode() {
   const digests = [...read('Dockerfile').matchAll(/^FROM\s.*\bnode:\S*@(sha256:[0-9a-f]{64})/gm)].map((m) => m[1])
   if (!digests.length) throw new Error('The Dockerfile has no node image pinned by digest')
+  // The build's os/arch list, not QEMU's bare one (platforms: arm64) above it.
   const platforms = read('.github/workflows/release.yml')
-    .match(/^\s*platforms:\s*(\S+)/m)?.[1]
+    .match(/^\s*platforms:\s*(linux\/\S+)/m)?.[1]
     .split(',')
   if (!platforms) throw new Error("release.yml doesn't say which platforms it publishes")
 
