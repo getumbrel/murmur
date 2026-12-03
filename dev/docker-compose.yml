@@ -7,7 +7,7 @@
 name: murmur-dev
 services:
   hermes:
-    image: ghcr.io/getumbrel/hermes-agent-umbrel:v0.23.5@sha256:16d0aeb93e0289de7050cf5de2d405aeaa0083d94794309d8fefe1d4ff548734
+    image: ghcr.io/getumbrel/hermes-agent-umbrel:v0.23.5-1@sha256:59a5ba5b1254e0e7d6f9110ab400ec9113b8296c2c23f5c848fbe60dac34cc37
     container_name: hermes-agent_web_1
     restart: on-failure
     stop_grace_period: 1m
@@ -31,7 +31,7 @@ services:
   # then run the server without HERMES_URL (docs/DEVELOPMENT.md).
   builtin:
     profiles: [builtin]
-    image: ghcr.io/getumbrel/hermes-agent-umbrel:v0.23.5@sha256:16d0aeb93e0289de7050cf5de2d405aeaa0083d94794309d8fefe1d4ff548734
+    image: ghcr.io/getumbrel/hermes-agent-umbrel:v0.23.5-1@sha256:59a5ba5b1254e0e7d6f9110ab400ec9113b8296c2c23f5c848fbe60dac34cc37
     container_name: murmur-dev-builtin
     restart: on-failure
     stop_grace_period: 1m
