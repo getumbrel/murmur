@@ -13,8 +13,7 @@ import { createChat, send } from '@/state/chats'
 import type { VaultKind } from '@/state/vault'
 import { useAgentActions } from '@/features/home/actions'
 import { MemorySheet, rememberMessage } from '@/features/memory'
-import { TelegramSheet } from '@/features/telegram'
-import { WhatsAppSheet } from '@/features/whatsapp'
+import { MessagingSheet } from '@/features/messaging'
 import { AppsSheet } from '@/features/apps'
 import { McpSheet } from '@/features/mcp'
 import { SkillsSheet, teachMessage } from '@/features/skills'
@@ -32,13 +31,13 @@ import { usePageScroll } from '@/features/agent-page/scroll'
 import { useAgentChatList } from '@/features/agent-page/chats'
 
 // An agent's home: who it is, a way to start talking, what it can do besides
-// (routines, memory, skills, passwords, apps, MCP servers, Telegram and
-// WhatsApp; its look is Edit, up in the corner), what it's made you, and every
+// (routines, memory, skills, apps, passwords, and the apps you can text it
+// from; its look is Edit, up in the corner), what it's made you, and every
 // chat you've had with it.
 // Phones reach it from a chat's header and go back to that chat; wide screens
 // show it beside the sidebar.
 
-type Sheet = 'model' | 'routines' | 'memory' | 'skills' | 'apps' | 'mcp' | 'passwords' | 'telegram' | 'whatsapp'
+type Sheet = 'model' | 'routines' | 'memory' | 'skills' | 'apps' | 'mcp' | 'passwords' | 'messaging'
 
 export function AgentScreen({ agentId }: { agentId: string }) {
   const agents = useAgents()
@@ -172,10 +171,8 @@ export function AgentScreen({ agentId }: { agentId: string }) {
               onMemory={open('memory')}
               onSkills={open('skills')}
               onApps={open('apps')}
-              onMcp={open('mcp')}
               onPasswords={open('passwords')}
-              onTelegram={open('telegram')}
-              onWhatsApp={open('whatsapp')}
+              onMessaging={open('messaging')}
             />
 
             <MadeShelf agent={agent} />
@@ -236,8 +233,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           }}
         />
         <VaultSheet agent={agent} {...sheetProps('passwords')} adding={adding} />
-        <TelegramSheet agent={agent} {...sheetProps('telegram')} />
-        <WhatsAppSheet agent={agent} {...sheetProps('whatsapp')} />
+        <MessagingSheet agent={agent} {...sheetProps('messaging')} />
         {actions.sheets}
       </div>
     </MotionConfig>

@@ -3,11 +3,9 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Check, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useQueryClient } from '@tanstack/react-query'
-import { Sheet } from '@/ui/sheet'
 import { Button } from '@/ui/button'
 import { Buddy, type BuddyState } from '@/ui/buddy'
 import { ConfirmCard } from '@/ui/confirm-card'
-import { Grow } from '@/ui/grow'
 import { Skeleton } from '@/ui/skeleton'
 import { cn } from '@/lib/cn'
 import { useIsWide, useMedia } from '@/lib/use-media'
@@ -34,28 +32,14 @@ import { GatewayOff } from '@/features/hermes-gateway/gateway-off'
 import { WhatsAppGlyph } from './whatsapp-glyph'
 import { PersonIcon, PhoneIcon } from '@/ui/icons'
 
-type Props = { agent: Agent; open: boolean; onOpenChange: (open: boolean) => void }
+type Props = { agent: Agent; onClose: () => void }
 
 const ease = [0.16, 1, 0.3, 1] as const
 
-/** Link, check on, or turn off texting an agent on WhatsApp. */
-export function WhatsAppSheet({ agent, open, onOpenChange }: Props) {
-  const status = useWhatsApp(agent.id, { enabled: open })
+/** Link, check on, or turn off texting an agent on WhatsApp: its page in Messaging. */
+export function WhatsAppView({ agent, onClose }: Props) {
+  const status = useWhatsApp(agent.id)
   const link = useLinks((s) => s.byAgent[agent.id])
-
-  // Nobody can scan a code nobody's looking at: closing the sheet stops it
-  // (Hermes stops its bridge). A link being saved finishes regardless; a
-  // finished or failed one is tidied away once the sheet is gone.
-  const phase = link?.phase
-  const shown = useRef<LinkPhase | undefined>(undefined)
-  if (open) shown.current = phase
-  useEffect(() => {
-    if (open || !phase || phase === 'saving') return
-    if (linkActive(phase)) return cancelLink(agent.id)
-    if (shown.current !== phase) return
-    const t = setTimeout(() => cancelLink(agent.id), 400)
-    return () => clearTimeout(t)
-  }, [open, phase, agent.id])
 
   const view: View = link
     ? link.phase === 'done' || link.phase === 'saving'
@@ -70,27 +54,42 @@ export function WhatsAppSheet({ agent, open, onOpenChange }: Props) {
         : 'intro'
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title={`${agent.name} on WhatsApp`} hideTitle width={420}>
-      <Grow className="hue-scope" style={{ '--hue': agent.hue } as CSSProperties}>
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={view}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6, transition: { duration: 0.16 } }}
-            transition={{ duration: 0.32, ease }}
-          >
-            {view === 'loading' && <Loading agent={agent} />}
-            {view === 'intro' && <Intro agent={agent} />}
-            {view === 'linking' && link && <Linking agent={agent} link={link} />}
-            {view === 'finish' && link && <Finish agent={agent} link={link} onClose={() => onOpenChange(false)} />}
-            {view === 'error' && link && <Failed agent={agent} link={link} />}
-            {view === 'connected' && status.data && <Connected agent={agent} status={status.data} />}
-          </motion.div>
-        </AnimatePresence>
-      </Grow>
-    </Sheet>
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        key={view}
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -6, transition: { duration: 0.16 } }}
+        transition={{ duration: 0.32, ease }}
+      >
+        {view === 'loading' && <Loading agent={agent} />}
+        {view === 'intro' && <Intro agent={agent} />}
+        {view === 'linking' && link && <Linking agent={agent} link={link} />}
+        {view === 'finish' && link && <Finish agent={agent} link={link} onClose={onClose} />}
+        {view === 'error' && link && <Failed agent={agent} link={link} />}
+        {view === 'connected' && status.data && <Connected agent={agent} status={status.data} />}
+      </motion.div>
+    </AnimatePresence>
   )
+}
+
+/**
+ * Nobody can scan a code nobody's looking at: leaving WhatsApp's page (back
+ * to Messaging, or closing it) stops it (Hermes stops its bridge). A link
+ * being saved finishes regardless; a finished or failed one is tidied away
+ * once the page is gone.
+ */
+export function useWhatsAppTidy(agentId: string, showing: boolean) {
+  const phase = useLinks((s) => s.byAgent[agentId]?.phase)
+  const shown = useRef<LinkPhase | undefined>(undefined)
+  if (showing) shown.current = phase
+  useEffect(() => {
+    if (showing || !phase || phase === 'saving') return
+    if (linkActive(phase)) return cancelLink(agentId)
+    if (shown.current !== phase) return
+    const t = setTimeout(() => cancelLink(agentId), 400)
+    return () => clearTimeout(t)
+  }, [showing, phase, agentId])
 }
 
 type View = 'loading' | 'intro' | 'linking' | 'finish' | 'error' | 'connected'

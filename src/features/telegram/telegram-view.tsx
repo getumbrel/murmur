@@ -1,13 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useQueryClient } from '@tanstack/react-query'
-import { Sheet } from '@/ui/sheet'
 import { Button } from '@/ui/button'
 import { Buddy, type BuddyState } from '@/ui/buddy'
 import { ConfirmCard } from '@/ui/confirm-card'
-import { Grow } from '@/ui/grow'
 import { Skeleton } from '@/ui/skeleton'
 import { cn } from '@/lib/cn'
 import { useIsWide, useMedia } from '@/lib/use-media'
@@ -32,31 +30,15 @@ import { QrCode } from './qr-code'
 import { TelegramGlyph } from './telegram-glyph'
 import { BotIcon, ChatIcon, LockIcon } from '@/ui/icons'
 
-type Props = { agent: Agent; open: boolean; onOpenChange: (open: boolean) => void }
+type Props = { agent: Agent; onClose: () => void }
 
 const spring = { type: 'spring', duration: 0.35, bounce: 0 } as const
 const ease = [0.16, 1, 0.3, 1] as const
 
-/** Set up, check on, or turn off texting an agent from Telegram. */
-export function TelegramSheet({ agent, open, onOpenChange }: Props) {
-  const status = useTelegram(agent.id, { enabled: open })
+/** Set up, check on, or turn off texting an agent from Telegram: its page in Messaging. */
+export function TelegramView({ agent, onClose }: Props) {
+  const status = useTelegram(agent.id)
   const pairing = usePairing(agent.id)
-
-  // Closing on a finished or failed pairing the person saw tidies it away
-  // (on every device); a code still waiting keeps going on Murmur's server,
-  // so they can come back. One that ended while the sheet was shut stays, so
-  // the agent's page can say how it went.
-  const phase = pairing?.phase
-  const shown = useRef<PairingPhase | undefined>(undefined)
-  if (open) shown.current = phase
-  useEffect(() => {
-    if (open || !phase || pairingActive(phase) || shown.current !== phase) return
-    const t = setTimeout(() => {
-      shown.current = undefined
-      clearPairing(agent.id)
-    }, 400)
-    return () => clearTimeout(t)
-  }, [open, phase, agent.id])
 
   const view: View = pairing
     ? pairing.phase === 'connected'
@@ -73,35 +55,47 @@ export function TelegramSheet({ agent, open, onOpenChange }: Props) {
         : 'intro'
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title={`${agent.name} on Telegram`} hideTitle width={420}>
-      <Grow className="hue-scope" style={{ '--hue': agent.hue } as CSSProperties}>
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            // Saving and done are one view, so the orb carries straight on into its smile.
-            key={view === 'done' ? 'saving' : view}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6, transition: { duration: 0.16 } }}
-            transition={{ duration: 0.32, ease }}
-          >
-            {view === 'loading' && <Loading agent={agent} />}
-            {view === 'intro' && <Intro agent={agent} onStart={() => startPairing(agent.id, agent.name)} />}
-            {view === 'pairing' && pairing && <Waiting agent={agent} pairing={pairing} />}
-            {(view === 'saving' || view === 'done') && (
-              <Finish
-                agent={agent}
-                done={view === 'done'}
-                username={pairing?.username}
-                onClose={() => onOpenChange(false)}
-              />
-            )}
-            {view === 'error' && pairing && <Failed agent={agent} message={pairing.message} />}
-            {view === 'connected' && status.data && <Connected agent={agent} status={status.data} />}
-          </motion.div>
-        </AnimatePresence>
-      </Grow>
-    </Sheet>
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        // Saving and done are one view, so the orb carries straight on into its smile.
+        key={view === 'done' ? 'saving' : view}
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -6, transition: { duration: 0.16 } }}
+        transition={{ duration: 0.32, ease }}
+      >
+        {view === 'loading' && <Loading agent={agent} />}
+        {view === 'intro' && <Intro agent={agent} onStart={() => startPairing(agent.id, agent.name)} />}
+        {view === 'pairing' && pairing && <Waiting agent={agent} pairing={pairing} />}
+        {(view === 'saving' || view === 'done') && (
+          <Finish agent={agent} done={view === 'done'} username={pairing?.username} onClose={onClose} />
+        )}
+        {view === 'error' && pairing && <Failed agent={agent} message={pairing.message} />}
+        {view === 'connected' && status.data && <Connected agent={agent} status={status.data} />}
+      </motion.div>
+    </AnimatePresence>
   )
+}
+
+/**
+ * Leaving Telegram's page (back to Messaging, or closing it) on a finished
+ * or failed pairing the person saw tidies it away (on every device); a code
+ * still waiting keeps going on Murmur's server, so they can come back. One
+ * that ended while the page was away stays, so the agent's page can say how
+ * it went.
+ */
+export function useTelegramTidy(agentId: string, showing: boolean) {
+  const phase = usePairing(agentId)?.phase
+  const shown = useRef<PairingPhase | undefined>(undefined)
+  if (showing) shown.current = phase
+  useEffect(() => {
+    if (showing || !phase || pairingActive(phase) || shown.current !== phase) return
+    const t = setTimeout(() => {
+      shown.current = undefined
+      clearPairing(agentId)
+    }, 400)
+    return () => clearTimeout(t)
+  }, [showing, phase, agentId])
 }
 
 type View = 'loading' | 'intro' | 'pairing' | 'saving' | 'done' | 'error' | 'connected'

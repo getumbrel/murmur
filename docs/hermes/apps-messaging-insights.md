@@ -1,4 +1,4 @@
-# Murmur ↔ Hermes: apps, email, WhatsApp, who can message, usage, moving agents, passwords and Umbrel finds
+# Murmur ↔ Hermes: apps, email, WhatsApp, who can message, usage, moving agents, passwords, Umbrel finds and Matrix
 
 Target: Hermes Agent **0.22** (`ghcr.io/getumbrel/hermes-agent-umbrel:v0.22.5-1`, the first with `murmur-mail`). Routes are in
 `hermes_cli/web_routers/*.py`, RPCs in `tui_gateway/methods*.py`. Everything here is per agent (a Hermes
@@ -50,7 +50,7 @@ public and checks the one-time `state`; Murmur passes the query on with no crede
 
 ## 2. WhatsApp
 
-**Where:** the WhatsApp tile beside Telegram on the agent page, and its sheet (`src/features/whatsapp/`,
+**Where:** WhatsApp's page in Messaging, on the agent page (`src/features/whatsapp/`,
 state in `src/state/whatsapp.ts`). Two modes: **Your WhatsApp** (`self-chat`: talk in "Message yourself")
 or **A spare number** (`bot`: anyone can write; new people wait for your OK, §3).
 
@@ -398,3 +398,54 @@ speaks. Hermes's own live-voice note otherwise asks for plain spoken sentences o
 
 **Links.** On an Umbrel, cards open umbrelOS at the same address: Photos (`/photos?q=`), a file's folder in Files
 (`/files/Home/…`; umbrelOS opens a single file only from inside Files) and the App Store (`/app-store/<id>`).
+
+## 10. Matrix
+
+**Where:** Matrix's page in Messaging, on the agent page (`src/features/matrix/`, state in
+`src/state/matrix.ts`). Murmur's server does the Matrix side (`server/matrix.ts`, `/murmur/matrix/*`). Checked
+against Hermes **0.23.5** (the image Murmur ships, `nousresearch/hermes-agent:v0.23.5`, which bakes in
+`mautrix[encryption]`), Synapse and Element Web, not on an Umbrel.
+
+The agent signs in to a Matrix account of its own, on any server, and only its owner can message it, end to end
+encrypted. Three things Hermes doesn't do by itself, which is why Murmur's server sees setup through:
+
+1. **Encryption is off unless asked for.** Element's direct chats are encrypted, so Hermes couldn't read them.
+   Murmur sets `MATRIX_E2EE_MODE=required` (`PUT /api/env`).
+2. **Matrix apps hide devices nobody vouched for.** Element warns about them, and from April 2026 leaves them out
+   of encrypted messages by default. Hermes vouches for its own device (cross-signing) only if it has the
+   account's recovery key (`MATRIX_RECOVERY_KEY`) or, for an account with no keys yet, if
+   `MATRIX_RECOVERY_KEY_OUTPUT_FILE` names a file that doesn't exist, where it writes the new key once. Murmur
+   names `<agent home>/matrix/recovery-key-<device>`, reads it back (`GET /api/fs/read-text`) into
+   `MATRIX_RECOVERY_KEY`, and drops the file setting. That key stays when Matrix is turned off, so the same account
+   can be set up again without asking; an account a Matrix app set up asks the owner for its key, checked against
+   the account's secret storage before anything is saved.
+3. **No home chat means jargon.** Without `MATRIX_HOME_ROOM`, Hermes's first answer tells the owner to type a
+   command to set one. Murmur opens the chat itself and sets it, so routines can report there too.
+
+| Step | Where |
+|---|---|
+| Find the server | `https://<domain>/.well-known/matrix/client`, then the domain itself; otherwise the sheet asks |
+| Sign in once | `POST /_matrix/client/v3/login` (password, never kept); a device for the agent, signed out again if it isn't saved within 20 minutes |
+| Keys already? | `POST /keys/query` → `master_keys`; a recovery key is checked against `m.secret_storage.key.*` (the spec's MAC of 32 zero bytes) |
+| The owner exists? | `GET /profile/<owner>` (a `404` goes back to the form; anything else carries on) |
+| The chat | `POST /createRoom {preset: trusted_private_chat, is_direct, m.room.encryption}`, no invite yet |
+| Save to Hermes | `PUT /api/env` (`MATRIX_E2EE_MODE`, `MATRIX_HOME_ROOM`, the output file), then `PUT /api/messaging/platforms/matrix {env: {HOMESERVER, ACCESS_TOKEN, USER_ID, DEVICE_ID, ALLOWED_USERS: owner}, enabled: true}`; a restart only if `hot_served` is false |
+| Wait for it | `GET /api/messaging/platforms` until `connected`, then `/keys/query` until the device carries the account's self-signing signature |
+| Invite the owner | `PUT /rooms/<id>/state/m.room.member/<owner> {membership: invite, is_direct: true}` (plain `/invite` if a server refuses), plus `m.direct` |
+| Who it is | RPC `profiles.configure {ui_meta: {'murmur-matrix': {userId, owner, room}}}` (Hermes's REST profile list leaves ui_meta out; the socket's has it) |
+| Joined? | `GET /rooms/<id>/state/m.room.member/<owner>` with the agent's sign-in, held in memory until they join |
+| Disconnect | `POST /api/env/reveal` for the server and sign-in, `PUT …/platforms/matrix {enabled: false, clear_env}` (all but the recovery key), `DELETE /api/env` for the rest, then the agent leaves its chat and signs out |
+
+The owner is invited only once Hermes is listening and vouched for, so their first message is encrypted to a device
+that can read it. Signing in again (after a password change) goes back to the same chat when the agent is still in
+it. Anything that fails partway is undone: Hermes forgets the account and the new device signs out.
+
+**Caveats**
+- Hermes only joins rooms it's invited to by an allowed user, so the owner's address must be in
+  `MATRIX_ALLOWED_USERS`; approving strangers (§3) doesn't apply to Matrix.
+- Servers that only sign in through their own website (no `m.login.password`) can't be used yet; the sheet says so.
+  matrix.org, which moved to Matrix Authentication Service in 2025, still offers password sign-in.
+- The sign-up link goes to matrix.org's own page (`account.matrix.org/register`), not a Matrix app's, so the account
+  starts with no keys for the agent to take over.
+- Murmur and Hermes both need to reach the Matrix server: Murmur checks it from where Murmur runs, Hermes uses the
+  same address from where Hermes runs.

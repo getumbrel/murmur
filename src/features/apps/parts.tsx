@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Check, Search } from 'lucide-react'
-import { Buddy } from '@/ui/buddy'
+import { Buddy, type BuddyState } from '@/ui/buddy'
 import { Skeleton } from '@/ui/skeleton'
 import { cn } from '@/lib/cn'
 import type { Agent } from '@/state/agents'
@@ -42,10 +42,13 @@ export function Pair({
   agent,
   icon,
   state,
+  buddy,
 }: {
   agent: Agent
   icon: string | ReactElement
   state: 'linking' | 'linked' | 'broken'
+  /** The agent's face, when it should say more than the line does. */
+  buddy?: BuddyState
 }) {
   const linked = state === 'linked'
   return (
@@ -68,7 +71,7 @@ export function Pair({
       <span className="mx-4">
         <Link state={state} />
       </span>
-      <Buddy hue={agent.hue} seed={agent.id} size={68} state={linked ? 'done' : state === 'broken' ? 'idle' : 'waiting'} />
+      <Buddy hue={agent.hue} seed={agent.id} size={68} state={buddy ?? (linked ? 'done' : state === 'broken' ? 'idle' : 'waiting')} />
     </div>
   )
 }

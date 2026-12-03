@@ -21,6 +21,7 @@ import { handleSetup, setupSettled, startSetup } from './setup.ts'
 import { handleSiteIcon } from './site-icons.ts'
 import { handleTelegram, startTelegram, stopTelegram } from './telegram.ts'
 import { handleServices } from './services.ts'
+import { handleMatrix, stopMatrix } from './matrix.ts'
 import { handleUmbrel } from './umbrel.ts'
 import { handleVoiceKey } from './voice-keys.ts'
 
@@ -258,6 +259,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       if (await handleSignIn(req, res, path)) return
       if (await handleConnection(req, res, path)) return
       if (await handleTelegram(req, res, path)) return
+      if (await handleMatrix(req, res, path)) return
       if (await handleNotifications(req, res, path)) return
       if (await handleAskAgain(req, res, path)) return
       if (await handleUmbrel(req, res, url)) return
@@ -300,6 +302,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
     new Promise<void>((done) => {
       for (const fn of unsubscribe) fn()
       stopTelegram()
+      stopMatrix()
       stopNotifications()
       stopAskAgain()
       stopMade()

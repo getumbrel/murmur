@@ -13,6 +13,7 @@ import type { MailHealth, MailStatus } from '@/state/mail'
 import type { ConnectedHostedApp, HostedApp, HostedCatalog } from '@/state/hosted-apps'
 import { AppIcon, appName, EMAIL_ICON } from './app-icon'
 import { AppRow, hostOf, isBusy } from './direct'
+import { namesLine } from './glance'
 import { EmailRow } from './email'
 import { HostedRow } from './hosted'
 import { OtherApp, WebsiteArt } from './other'
@@ -68,7 +69,7 @@ export function Home({
   onOther: () => void
   /** A login for a website the wall doesn't have, in Passwords: its address, when the search was one. */
   onAddLogin: (site?: string) => void
-  /** MCP servers, added by their address, have a sheet of their own: a search for one leads there. */
+  /** MCP servers, added by their address, have a sheet of their own: their row, their tile and a search for one lead there. */
   onMcp?: () => void
   onClose: () => void
 }) {
@@ -81,11 +82,12 @@ export function Home({
   const waited = useWaited(NOUS_WAIT_MS)
 
   const umbrel = servers?.find((s) => s.name === UMBREL_SERVER)
-  // The catalog's apps; servers added by their address are MCP's.
+  // The catalog's apps; servers added by their address are MCP's, together in one row.
   const names = useMemo(() => (catalog ? new Set(catalog.map((a) => a.name)) : undefined), [catalog])
   const mine = names
     ? (servers ?? []).filter((s) => s.name !== UMBREL_SERVER && !s.name.startsWith(`${UMBREL_SERVER}-`) && !isOwnServer(s, names))
     : []
+  const own = names && onMcp ? (servers ?? []).filter((s) => isOwnServer(s, names)) : []
   const health = useAppHealth(agent.id, mine, open)
   const email = mail?.configured && mail.account ? mail : null
   const viaNous = connectedHosted ?? []
@@ -136,12 +138,13 @@ export function Home({
   const words = query.trim()
   const found = words ? searchWall(wall, words, appName) : []
   const mcp = !!onMcp && MCP_WORDS.test(words)
+  // Any server by its address: after Other on the wall, and first in a search for one.
   const mcpTile = (index: number) => (
     <Tile key="mcp" name="MCP server" hint="Any server, by its address" index={index} onClick={onMcp!}>
       <IconChip icon={PlugIcon} size={56} radius={Math.round(56 * 0.2237)} />
     </Tile>
   )
-  const has = mine.length > 0 || !!umbrel || !!email || viaNous.length > 0
+  const has = mine.length > 0 || own.length > 0 || !!umbrel || !!email || viaNous.length > 0
   const umbrelTile = onUmbrel && !umbrel && (
     <Tile key="umbrel" name="Umbrel" hint="Apps, files and more on your Umbrel" index={1} onClick={toUmbrel}>
       <UmbrelIcon size={56} />
@@ -192,6 +195,15 @@ export function Home({
                 onOpen={() => onOpenHosted(c)}
               />
             ))}
+            {own.length > 0 && (
+              <ListRow
+                icon={<IconChip icon={PlugIcon} size={30} radius={Math.round(30 * 0.2237)} />}
+                title="MCP servers"
+                subtitle={namesLine(own.map((s) => appName(s.name)))}
+                chevron
+                onClick={onMcp}
+              />
+            )}
           </ListGroup>
         )
       )}
@@ -223,6 +235,7 @@ export function Home({
             <WallGrid>
               {withLead(wall.everyday.map(tile), umbrelTile, wall.everyday[0]?.kind === 'email' ? 1 : 0)}
               {otherTile(wall.everyday.length + (umbrelTile ? 1 : 0))}
+              {onMcp && mcpTile(wall.everyday.length + (umbrelTile ? 2 : 1))}
             </WallGrid>
             {wall.developer.length > 0 && (
               <>

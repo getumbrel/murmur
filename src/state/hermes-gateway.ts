@@ -1,5 +1,5 @@
 // Hermes's own gateway: the process that runs routines on schedule and
-// carries messaging (Telegram, WhatsApp). Not Murmur's socket to Hermes,
+// carries messaging (Telegram, WhatsApp, Matrix). Not Murmur's socket to Hermes,
 // which hermes/gateway.ts also calls a gateway.
 //
 // Umbrel's image and Murmur's built-in Hermes always run it. A Hermes started
@@ -15,6 +15,7 @@ import { api, HermesError, on } from '@/hermes/rest'
 import { hermesOf } from '@/hermes/instance'
 import { telegramKey } from '@/state/telegram'
 import { whatsappKey } from '@/state/whatsapp'
+import { matrixKey } from '@/state/matrix'
 
 type Status = { gateway_running?: boolean }
 /** What became of the last `hermes gateway start` Hermes ran for the dashboard. */
@@ -51,6 +52,7 @@ export function useHermesGateway(agentId: string | undefined, { live = false } =
     // It brings messaging up with it.
     void qc.invalidateQueries({ queryKey: telegramKey(agentId) })
     void qc.invalidateQueries({ queryKey: whatsappKey(agentId) })
+    void qc.invalidateQueries({ queryKey: matrixKey(agentId) })
     return true
   }
 

@@ -64,6 +64,7 @@ const PLACES: Record<string, string> = {
   discord: 'Discord',
   slack: 'Slack',
   whatsapp: 'WhatsApp',
+  matrix: 'Matrix',
   signal: 'Signal',
   email: 'email',
 }

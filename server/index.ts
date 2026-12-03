@@ -11,6 +11,8 @@
 //                          into Murmur, or one it found (setup.ts).
 //   /murmur/telegram     → texting an agent from Telegram: setups Murmur's
 //                          server sees through to the end (telegram.ts).
+//   /murmur/matrix/*     → texting an agent from Matrix: signing it in, making it
+//                          trusted, and inviting its owner (matrix.ts).
 //   /murmur/local        → finds OpenAI-compatible model servers on this Umbrel
 //                          (the browser can't reach other containers directly).
 //   /murmur/site-icon    → a saved login's site icon, asked of the site itself,
