@@ -6,13 +6,15 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
   type CSSProperties,
+  type DragEvent,
   type KeyboardEvent,
   type ReactNode,
   type Ref,
 } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
-import { ArrowUp, AtSign, Square } from 'lucide-react'
+import { ArrowUp, AtSign, Plus, Square } from 'lucide-react'
 import { Buddy, BuddyStack } from '@/ui/buddy'
 import { useMedia } from '@/lib/use-media'
 import { cn } from '@/lib/cn'
@@ -22,15 +24,20 @@ import { useAutoGrow, useDraft, useDraftQuotes } from '@/features/chat/use-draft
 import { ComposerQuotes, addQuote } from '@/features/chat/quote'
 import { withQuotes } from '@/features/media/parse'
 import { useKeyboardInset } from '@/features/chat/use-keyboard-inset'
+import { ComposerFiles, usePicked } from '@/features/chat/composer-files'
+import { GROUP_LIMITS } from '@/state/group-files'
 import { haptic } from '@/lib/haptics'
 import '@/features/chat/composer.css'
 
 // The group's message box. Type "@" to ask someone in particular: a small
 // picker of faces floats up, and chosen names tint in that agent's colour.
+// Photos and files come along as in a one-to-one chat, where the group's
+// Hermes takes them.
 
 type Props = {
   members: GroupMember[]
-  onSend: (text: string) => void
+  /** `files` are the photos and files going with it. */
+  onSend: (text: string, files: File[]) => void
   onStop?: () => void
   busy?: boolean
   disabled?: boolean
@@ -45,9 +52,16 @@ type Props = {
   autoFocus?: boolean
   /** Lets the screen put a passage to answer above what's typed. */
   handle?: Ref<GroupComposerHandle>
+  /** The group's Hermes takes photos and files: + offers them, and pasting or dropping adds them. */
+  files?: boolean
 }
 
-export type GroupComposerHandle = { addQuote: (passage: string) => void; focus: () => void }
+export type GroupComposerHandle = {
+  addQuote: (passage: string) => void
+  focus: () => void
+  /** Photos and files dropped anywhere on the group. */
+  addFiles: (files: File[]) => void
+}
 
 type Option = { id: string; name: string; hue?: number; everyone?: boolean }
 
@@ -64,6 +78,7 @@ export function GroupComposer({
   className,
   autoFocus,
   handle,
+  files: takesFiles = false,
 }: Props) {
   const [text, setText, clearDraft] = useDraft(draftKey)
   // The parts of a reply this message answers: they go above your words, as quotes.
@@ -76,6 +91,12 @@ export function GroupComposer({
   const [dismissed, setDismissed] = useState<number | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const mirror = useRef<HTMLDivElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const { picked, add, remove, clear } = usePicked(GROUP_LIMITS)
+  const [dragging, setDragging] = useState(false)
+  const addFiles = (files: File[]) => {
+    if (takesFiles && add(files)) area.current?.focus({ preventScroll: true })
+  }
   const touch = useMedia('(pointer: coarse)')
   // With the keyboard up, the home indicator is under it: no room to keep for it.
   const keyboard = useKeyboardInset() > 0
@@ -110,6 +131,7 @@ export function GroupComposer({
       else (setAgain(undefined), setQuotes(next))
     },
     focus: () => area.current?.focus({ preventScroll: true }),
+    addFiles,
   }))
 
   useAutoGrow(area, text)
@@ -178,16 +200,34 @@ export function GroupComposer({
   }
 
   // ── Sending ───────────────────────────────────────────────────────────────
-  const hasContent = text.trim().length > 0 || quotes.length > 0
+  const hasContent = text.trim().length > 0 || quotes.length > 0 || picked.length > 0
   const mode: 'send' | 'stop' = busy && !hasContent ? 'stop' : 'send'
 
   const send = () => {
     if (disabled || !hasContent) return
     haptic()
-    onSend(withQuotes(quotes, text.trim()))
+    onSend(
+      withQuotes(quotes, text.trim()),
+      picked.map((a) => a.file),
+    )
     setQuotes([])
+    clear()
     clearDraft()
     setCaret(0)
+  }
+
+  const onPaste = (e: ClipboardEvent) => {
+    const files = [...e.clipboardData.files]
+    if (!takesFiles || !files.length) return
+    e.preventDefault()
+    addFiles(files)
+  }
+
+  const onDrop = (e: DragEvent) => {
+    // (The group's drop zone sees this was handled and stands down.)
+    e.preventDefault()
+    setDragging(false)
+    addFiles([...e.dataTransfer.files])
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -235,13 +275,29 @@ export function GroupComposer({
             )}
           </AnimatePresence>
 
-          <div className="composer glass relative rounded-[26px] shadow-float" data-busy={busy || undefined}>
+          <div
+            className="composer glass relative rounded-[26px] shadow-float"
+            data-busy={busy || undefined}
+            data-dragging={dragging || undefined}
+            {...(takesFiles && {
+              onDragOver: (e: DragEvent) => {
+                if (![...e.dataTransfer.items].some((i) => i.kind === 'file')) return
+                e.preventDefault()
+                setDragging(true)
+              },
+              onDragLeave: (e: DragEvent) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false)
+              },
+              onDrop,
+            })}
+          >
             <span aria-hidden className="composer-rim" />
             <ComposerQuotes
               quotes={quotes}
               again={again}
               onRemove={(index) => (setQuotes(quotes.filter((_, n) => n !== index)), area.current?.focus({ preventScroll: true }))}
             />
+            <ComposerFiles picked={picked} onRemove={remove} />
             {/* The same card as a one-to-one chat's: what you write on top, the
                 controls in a row beneath (features/chat/composer.tsx). */}
             <div className="relative">
@@ -266,6 +322,7 @@ export function GroupComposer({
                 }}
                 onSelect={syncCaret}
                 onKeyDown={onKeyDown}
+                onPaste={onPaste}
                 onKeyUp={syncCaret}
                 onFocus={() => setFocused(true)}
                 onBlur={() => setFocused(false)}
@@ -290,6 +347,18 @@ export function GroupComposer({
             </div>
 
             <div className="flex items-center gap-0.5 px-2 pt-1 pb-2">
+              {takesFiles && (
+                <button
+                  type="button"
+                  onClick={() => picker.current?.click()}
+                  disabled={disabled}
+                  aria-label="Add photos or files"
+                  title="Add photos or files"
+                  className="pressable relative flex size-9 flex-none items-center justify-center rounded-full text-ink-2 hover:bg-fill-2 hover:text-ink disabled:opacity-40 after:absolute after:-inset-1"
+                >
+                  <Plus size={20} strokeWidth={1.75} />
+                </button>
+              )}
               <button
                 type="button"
                 onPointerDown={(e) => e.preventDefault()}
@@ -335,6 +404,19 @@ export function GroupComposer({
                 </AnimatePresence>
               </button>
             </div>
+
+            {takesFiles && (
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  addFiles([...(e.target.files ?? [])])
+                  e.target.value = ''
+                }}
+              />
+            )}
           </div>
         </div>
       </div>

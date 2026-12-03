@@ -64,7 +64,19 @@ export function lastLine(events: RoomEvent[], roster: Mentionable[]) {
   )
   if (!said) return ''
   const who = said.kind === 'message.user' ? 'You' : (roster.find((m) => m.id === memberOf(said))?.name ?? 'Someone')
-  return `${who}: ${plain(toNames(String(said.payload.text ?? ''), roster))}`.slice(0, 140)
+  const words = plain(toNames(String(said.payload.text ?? ''), roster))
+  return `${who}: ${words || sentFiles(said.payload.attachments)}`.slice(0, 140)
+}
+
+/** A message of photos and files alone, in words: "Photo", "3 photos", "notes.pdf", "A photo and 2 files". */
+export function sentFiles(attachments: unknown) {
+  const files = Array.isArray(attachments) ? (attachments as { kind?: string; name?: string }[]) : []
+  const photos = files.filter((f) => f.kind === 'image').length
+  const others = files.length - photos
+  const some = (n: number, one: string, many: string) => (n === 1 ? one : `${n} ${many}`)
+  if (!others) return photos ? some(photos, 'Photo', 'photos') : ''
+  if (!photos) return others === 1 ? String(files[0].name ?? 'File') : `${others} files`
+  return `${some(photos, 'A photo', 'photos')} and ${some(others, 'a file', 'files')}`
 }
 
 /** What makes two chats the same group: the same agents, under the same name. */

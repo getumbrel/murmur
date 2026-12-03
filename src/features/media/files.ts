@@ -10,9 +10,21 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { ios, standalone } from '@/lib/device'
 import { firstHermes, hermesOf, homeOf, HERMES_PARAM, profileOf } from '@/hermes/instance'
+import { rpc } from '@/hermes/gateway'
 
 /** Where a file lives: its path on the host, and (optionally) the chat it came from and the agent (its id) whose host that is. */
 export type FileRef = { path: string; sessionId?: string; profile?: string }
+
+/**
+ * A file sent to a group. Hermes keeps it with the room, not on any agent's
+ * disk, and hands it back to whoever can read the message it came with.
+ */
+export type RoomRef = { room: string; event: string; attachment: string }
+
+/** Where a file's bytes are: an agent's disk, or a group's. */
+export type Source = FileRef | RoomRef
+
+const inRoom = (ref: Source): ref is RoomRef => 'room' in ref
 
 export type MediaKind = 'image' | 'video' | 'audio' | 'file'
 
@@ -113,7 +125,8 @@ function query(ref: FileRef) {
 /** A URL the browser can stream from (img/video/audio src, or a download link). */
 export const fileUrl = (ref: FileRef) => `/hermes/api/fs/download?${query(ref)}`
 
-const key = (ref: FileRef) => `${ref.profile ?? ''}|${ref.sessionId ?? ''}|${ref.path}`
+const key = (ref: Source) =>
+  inRoom(ref) ? `room|${ref.room}|${ref.attachment}` : `${ref.profile ?? ''}|${ref.sessionId ?? ''}|${ref.path}`
 
 // ── Bytes ───────────────────────────────────────────────────────────────────
 
@@ -148,17 +161,34 @@ const blobs = new Map<string, Promise<Loaded>>()
  * The file's bytes as a blob URL, fetched once per page. Images open in the
  * lightbox, share and save from this same blob, so nothing loads twice.
  */
-export function loadBlob(ref: FileRef): Promise<Loaded> {
+export function loadBlob(ref: Source): Promise<Loaded> {
   const k = key(ref)
   let task = blobs.get(k)
   if (!task) {
-    task = fetchOk(fileUrl(ref))
-      .then((r) => r.blob())
-      .then((blob) => ({ blob, url: URL.createObjectURL(blob) }))
+    task = (inRoom(ref) ? fromRoom(ref) : fetchOk(fileUrl(ref)).then((r) => r.blob())).then((blob) => ({
+      blob,
+      url: URL.createObjectURL(blob),
+    }))
     task.catch(() => blobs.delete(k))
     blobs.set(k, task)
   }
   return task
+}
+
+/** A group's file, from Hermes. It comes whole, in the socket's answer. */
+async function fromRoom(ref: RoomRef) {
+  const file = await rpc<{ mime?: string; data_base64?: string }>(
+    'groups.attachment.download',
+    { room_id: ref.room, event_id: ref.event, attachment_id: ref.attachment },
+    60_000,
+  ).catch((error: { message?: string }) => {
+    // Hermes lets a group's files go some time after the group does.
+    throw /not.?found|expired|gone/i.test(String(error?.message))
+      ? new FileError(404, 'This file isn’t there anymore.')
+      : new FileError(0, 'Couldn’t load this file.')
+  })
+  if (!file.data_base64) throw new FileError(0, 'Couldn’t load this file.')
+  return (await fetch(`data:${file.mime || 'application/octet-stream'};base64,${file.data_base64}`)).blob()
 }
 
 /** Forget a cached file (the agent rewrote it). */
@@ -172,7 +202,7 @@ export function forgetBlob(ref: FileRef) {
   )
 }
 
-export function useBlob(ref: FileRef | null) {
+export function useBlob(ref: Source | null) {
   const k = ref ? key(ref) : ''
   const [state, setState] = useState<{ key: string; data?: Loaded; error?: FileError }>({ key: k })
   useEffect(() => {
@@ -245,10 +275,13 @@ export async function readText(path: string, profile?: string): Promise<TextFile
 
 // ── Saving and sharing ──────────────────────────────────────────────────────
 
+const nameOf = (ref: Source) => (inRoom(ref) ? 'file' : baseName(ref.path))
+
 /** Save the file to the device. Uses the browser's download (Hermes sends it as an attachment). */
-export function download(ref: FileRef, name = baseName(ref.path)) {
+export async function download(ref: Source, name = nameOf(ref)) {
   const a = document.createElement('a')
-  a.href = fileUrl(ref)
+  // (A group's file is had whole first: there's no address to fetch it from.)
+  a.href = inRoom(ref) ? (await loadBlob(ref)).url : fileUrl(ref)
   a.download = name
   a.rel = 'noopener'
   document.body.append(a)
@@ -259,7 +292,7 @@ export function download(ref: FileRef, name = baseName(ref.path)) {
 export const canShareFiles = () => typeof navigator !== 'undefined' && typeof navigator.canShare === 'function'
 
 /** Open the system share sheet with the file itself. Resolves false if sharing isn't possible. */
-export async function shareFile(ref: FileRef, name = baseName(ref.path)) {
+export async function shareFile(ref: Source, name = nameOf(ref)) {
   if (!canShareFiles()) return false
   return shareBlob((await loadBlob(ref)).blob, name)
 }
@@ -292,18 +325,19 @@ export const savesByShare = () => ios && standalone() && canShareFiles()
  * the sheet is put away. A sheet iOS won't open (the tap was too long ago)
  * stays shut, and the file is ready for the next tap.
  */
-export async function save(ref: FileRef, name = baseName(ref.path)) {
+export async function save(ref: Source, name = nameOf(ref)) {
   if (!savesByShare()) return download(ref, name)
   const { blob } = await loadBlob(ref)
   void shareBlob(blob, name)
 }
 
 /** Saving, for a button: busy while the file loads for the share sheet, and a word when it can't be had. */
-export function useSave(ref: FileRef | null, name?: string) {
+export function useSave(ref: Source | null, name?: string) {
   const [saving, setSaving] = useState(false)
   const start = () => {
     if (!ref || saving) return
-    setSaving(savesByShare())
+    // (A group's file is had whole before it's saved, too.)
+    setSaving(savesByShare() || inRoom(ref))
     save(ref, name)
       .catch((e) => toast.error(e instanceof FileError ? e.message : 'Couldn’t load this file.'))
       .finally(() => setSaving(false))

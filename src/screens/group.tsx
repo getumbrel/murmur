@@ -9,6 +9,7 @@ import { GroupHeader } from '@/features/group/group-header'
 import { GroupComposer, type GroupComposerHandle } from '@/features/group/group-composer'
 import { GroupEmpty } from '@/features/group/group-empty'
 import { GroupSheet } from '@/features/group/group-sheet'
+import { DropZone } from '@/features/chat-screen/drop-zone'
 import { Button } from '@/ui/button'
 import { BuddyStack } from '@/ui/buddy'
 import { Skeleton } from '@/ui/skeleton'
@@ -26,6 +27,7 @@ import {
   useGroupChats,
 } from '@/state/groups'
 import { passGroupPlace } from '@/state/sections'
+import { GROUP_LIMITS, useGroupTakesFiles } from '@/state/group-files'
 
 // A group chat: like talking to one agent, except several take turns.
 
@@ -42,6 +44,8 @@ export function GroupScreen({ groupId }: { groupId: string }) {
   const chats = useGroupChats(groupId)
   const qc = useQueryClient()
   const [draft, setDraft] = useState<{ mentioned: string[]; typing: boolean }>({ mentioned: [], typing: false })
+  // A Hermes from before 0.23 takes words alone: then photos and files aren't offered at all.
+  const files = useGroupTakesFiles(groupId)
 
   const onDraftChange = useCallback((d: { mentioned: string[]; typing: boolean }) => setDraft(d), [])
   // Reply to a part of what someone said: the passage waits above the box for your words.
@@ -61,7 +65,7 @@ export function GroupScreen({ groupId }: { groupId: string }) {
   // While you type, whoever you're addressing looks down to listen.
   const listening =
     draft.typing && !working ? (draft.mentioned.length ? draft.mentioned : members.map((m) => m.id)) : []
-  const send = (text: string) => void sendToGroup(groupId, text)
+  const send = (text: string, files?: File[]) => void sendToGroup(groupId, text, files)
   const newChat = async () => {
     try {
       const next = await newGroupChat(groupId)
@@ -129,9 +133,19 @@ export function GroupScreen({ groupId }: { groupId: string }) {
               draftKey={groupDraft(groupId)}
               onDraftChange={onDraftChange}
               autoFocus={fine}
+              files={files}
             />
           }
         />
+
+        {files && (
+          <DropZone
+            disabled={!group}
+            label={group ? `Send to ${group.name}` : 'Drop to attach'}
+            hint={`Photos and files up to ${GROUP_LIMITS.eachLabel}`}
+            onFiles={(dropped) => composer.current?.addFiles(dropped)}
+          />
+        )}
 
         {group && (
           <GroupSheet

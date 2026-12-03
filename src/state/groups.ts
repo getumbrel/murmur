@@ -35,6 +35,9 @@ import {
 import { agentIdOn, firstHermes, hermesIds, hermesOf, homeOf, noteHome, profileOf, sameHermes } from '@/hermes/instance'
 import { isMissingMethod, listProfiles } from '@/hermes/compat'
 import { approvalText } from '@/features/chat/approval-text'
+import { isPhoto } from '@/features/media/upload'
+import type { UserAttachment } from '@/features/chat/types'
+import { photoBudget, uploadError, uploadToGroup, type RoomFile } from '@/state/group-files'
 
 // ── Wire shapes (groups.* JSON-RPC) ─────────────────────────────────────────
 
@@ -481,9 +484,13 @@ type Outgoing = {
   text: string
   /** As sent ("@atlas"), to recognise it in the log before Hermes confirms. */
   wire: string
+  /** Photos and files going with it, each kept by the group once it's up (`sent`, in the same order). */
+  files?: File[]
+  sent?: (RoomFile | undefined)[]
   at: number
   stored?: string
-  failed?: boolean
+  /** Why it didn't go, when Hermes said: otherwise it was the connection. */
+  failed?: boolean | string
 }
 
 type Live = {
@@ -688,7 +695,8 @@ function apply(id: string, state: StateResult, fresh: RoomEvent[], cursor: numbe
     const outgoing = l.outgoing.filter((o) => {
       if (o.stored) return !logged.has(o.stored)
       const match = added.find(
-        (e) => e.kind === 'message.user' && !claimed.has(e.event_id) && e.payload.text === o.wire,
+        (e) =>
+          e.kind === 'message.user' && !claimed.has(e.event_id) && e.payload.text === o.wire && sameFiles(e, o),
       )
       if (!match) return true
       aliases[match.event_id] = o.id
@@ -1166,16 +1174,17 @@ function displayName(m: WireMember) {
   return toMember(m, agents).name
 }
 
-/** Say something to the group. "@Name" asks just them. */
-export async function sendToGroup(id: string, text: string) {
+/** Say something to the group, with any photos and files. "@Name" asks just them. */
+export async function sendToGroup(id: string, text: string, files: File[] = []) {
   const body = text.trim()
-  if (!body) return
+  if (!body && !files.length) return
   const eventId = `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
   const out: Outgoing = {
     id: `out-${eventId}`,
     eventId,
     text: body,
     wire: toHandles(body, wireMembers(id)),
+    ...(files.length ? { files, sent: [] } : {}),
     at: Date.now(),
   }
   patch(id, (l) => ({ outgoing: [...l.outgoing, out], stopping: undefined }))
@@ -1183,12 +1192,27 @@ export async function sendToGroup(id: string, text: string) {
   await deliver(id, out)
 }
 
+/** Each photo or file up to the group, then the words that name them. Run again, it sends only what didn't get there. */
 async function deliver(id: string, out: Outgoing) {
   try {
+    const files = out.files ?? []
+    const budget = photoBudget(files)
+    for (const [i, file] of files.entries()) {
+      if (get(id)?.outgoing.find((o) => o.id === out.id)?.sent?.[i]) continue
+      const taken = await uploadToGroup(id, `${out.eventId}-${i}`, file, budget).catch((error) => {
+        throw Object.assign(new Error('upload'), { said: uploadError(error, file.name) })
+      })
+      // What you sent shows from here from now on, never fetched back from Hermes.
+      keepFile(taken, file)
+      patch(id, (l) => ({
+        outgoing: l.outgoing.map((o) => (o.id === out.id ? { ...o, sent: Object.assign([...(o.sent ?? [])], { [i]: taken }) } : o)),
+      }))
+    }
+    const sent = get(id)?.outgoing.find((o) => o.id === out.id)?.sent?.filter((f) => !!f) ?? []
     const res = await rpc<{ event?: { event_id?: string } }>('groups.send', {
       room_id: id,
       event_id: out.eventId,
-      payload: { text: out.wire, thread_id: THREAD },
+      payload: { text: out.wire, thread_id: THREAD, ...(sent.length ? { attachments: sent } : {}) },
     })
     const stored = res.event?.event_id
     patch(id, (l) => {
@@ -1201,8 +1225,9 @@ async function deliver(id: string, out: Outgoing) {
         aliases: stored ? { ...l.aliases, [stored]: out.id } : l.aliases,
       }
     })
-  } catch {
-    patch(id, (l) => ({ outgoing: l.outgoing.map((o) => (o.id === out.id ? { ...o, failed: true } : o)) }))
+  } catch (error) {
+    const said = (error as { said?: string }).said
+    patch(id, (l) => ({ outgoing: l.outgoing.map((o) => (o.id === out.id ? { ...o, failed: said ?? true } : o)) }))
   }
   void poll(id)
 }
@@ -1274,6 +1299,57 @@ function putAside(live: Live) {
   const task = ev && String(ev.payload.task_id ?? '')
   if (!ev || !live.driver?.pending_actions?.some((a) => a.kind === 'retry' && a.task_id === task)) return
   return { task: task!, member: memberOf(ev), text: String(live.events[asked]?.payload.text ?? '') }
+}
+
+// ── Photos and files ────────────────────────────────────────────────────────
+
+/** Each picture's preview, made once. */
+const previews = new WeakMap<File, string>()
+const previewOf = (file: File) => {
+  let url = previews.get(file)
+  if (!url) previews.set(file, (url = URL.createObjectURL(file)))
+  return url
+}
+
+/** Pictures you sent, by what the group calls them: shown from memory while the page is open. */
+const shown = new Map<string, string>()
+
+/** A photo just taken by the group: the one you sent stays the one shown. */
+function keepFile(taken: RoomFile, file: File) {
+  if (taken.kind === 'image') shown.set(taken.attachment_id, previewOf(file))
+}
+
+/** A message on its way: its photos from here, its files as cards until they're up. */
+function goingOut(file: File, sent: RoomFile | undefined): UserAttachment {
+  // Once Hermes has it, it's what Hermes took it as (a "photo" that isn't one goes as a file).
+  return (sent ? sent.kind === 'image' : isPhoto(file))
+    ? { kind: 'image', name: sent?.name ?? (file.name || 'Image'), url: previewOf(file) }
+    : { kind: 'file', name: sent?.name ?? (file.name || 'File'), size: sent?.size ?? file.size, sending: !sent }
+}
+
+/** A sent message's photos and files, read from the group (the same list each time the log is drawn). */
+const logged = new Map<string, UserAttachment[]>()
+function filesOf(room: string, ev: RoomEvent): UserAttachment[] | undefined {
+  const list = ev.payload.attachments
+  if (!Array.isArray(list) || !list.length) return undefined
+  const k = `${room}|${ev.event_id}`
+  let made = logged.get(k)
+  if (!made) {
+    made = (list as RoomFile[]).map((f) => {
+      const ref = { room, event: ev.event_id, attachment: f.attachment_id }
+      return f.kind === 'image'
+        ? { kind: 'image', name: f.name, url: shown.get(f.attachment_id), room: ref }
+        : { kind: 'file', name: f.name, size: f.size, room: ref }
+    })
+    logged.set(k, made)
+  }
+  return made
+}
+
+/** Whether the log's message carries the same files as one on its way (none, for words alone). */
+function sameFiles(e: RoomEvent, o: Outgoing) {
+  const named = Array.isArray(e.payload.attachments) ? (e.payload.attachments as RoomFile[]) : []
+  return named.map((f) => f.attachment_id).join() === (o.sent ?? []).flatMap((f) => (f ? [f.attachment_id] : [])).join()
 }
 
 // ── From the log to the screen ──────────────────────────────────────────────
@@ -1398,6 +1474,7 @@ const liveStreams = (streams: Record<string, Stream>, logged: Set<string>) =>
 
 /** The log as a conversation. Changes only when the log does, never per word. */
 function presentLog(
+  room: string,
   { events, aliases, trail, steps, approvals }: Pick<Live, 'events' | 'aliases' | 'trail' | 'steps' | 'approvals'>,
   cast: Cast,
   /** Members with a turn on screen: their requests sit with it instead. */
@@ -1426,9 +1503,17 @@ function presentLog(
     while (p < placed.length && placed[p].after < ev.seq) items.push(approvalItem(placed[p++]))
     const at = ev.created_at * 1000
     switch (ev.kind) {
-      case 'message.user':
-        items.push({ kind: 'user', id: key(ev.event_id), text: toNames(String(ev.payload.text ?? ''), roster), at })
+      case 'message.user': {
+        const attachments = filesOf(room, ev)
+        items.push({
+          kind: 'user',
+          id: key(ev.event_id),
+          text: toNames(String(ev.payload.text ?? ''), roster),
+          ...(attachments && { attachments }),
+          at,
+        })
         break
+      }
       case 'message.member': {
         const who = speaker(memberOf(ev))
         for (const t of stepsOf(ev)) items.push({ ...t, speaker: say(who) })
@@ -1480,12 +1565,13 @@ function present(live: Live, cast: Cast, streams: Stream[], history: ChatItem[])
   const items = [...history]
 
   for (const o of live.outgoing) {
-    items.push({ kind: 'user', id: o.id, text: o.text, at: o.at, pending: !o.stored })
+    const attachments = o.files?.map((file, i) => goingOut(file, o.sent?.[i]))
+    items.push({ kind: 'user', id: o.id, text: o.text, ...(attachments && { attachments }), at: o.at, pending: !o.stored })
     if (o.failed)
       items.push({
         kind: 'error',
         id: `${o.id}-err`,
-        message: 'Couldn’t send that. Check your connection and try again.',
+        message: typeof o.failed === 'string' ? o.failed : 'Couldn’t send that. Check your connection and try again.',
         retryable: true,
       })
   }
@@ -1628,9 +1714,9 @@ export function useGroup(id: string): GroupView {
   const history = useMemo(
     () =>
       aliases && trail && steps && approvals
-        ? presentLog({ events, aliases, trail, steps, approvals }, cast, speaking)
+        ? presentLog(id, { events, aliases, trail, steps, approvals }, cast, speaking)
         : [],
-    [events, aliases, trail, steps, approvals, cast, speaking],
+    [id, events, aliases, trail, steps, approvals, cast, speaking],
   )
   const view = useMemo(() => (live ? present(live, cast, streams, history) : QUIET), [live, cast, streams, history])
   const kept = useRef<ChatItem[]>([])
@@ -1669,7 +1755,8 @@ async function fetchTail(room: WireRoom) {
 
 /** How each chat opened; it never changes, so it's read once. */
 const heads = new Map<string, string>()
-const opening = (events: RoomEvent[]) => String(events.find((e) => e.kind === 'message.user')?.payload.text ?? '')
+const opening = (events: RoomEvent[]) =>
+  String(events.find((e) => e.kind === 'message.user' && String(e.payload.text ?? '').trim())?.payload.text ?? '')
 
 async function fetchHead(room: WireRoom, tail: RoomEvent[]) {
   const known = heads.get(room.room_id)

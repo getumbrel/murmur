@@ -51,6 +51,22 @@ describe('lastLine', () => {
     expect(lastLine(log, roster)).toBe('Atlas: Done.')
     expect(lastLine([], roster)).toBe('')
   })
+
+  it('says what was sent when a message is photos and files alone', () => {
+    const photo = { kind: 'image', name: 'IMG_1.jpg' }
+    const pdf = { kind: 'pdf', name: 'Lease.pdf' }
+    const sent = (...attachments: object[]) => lastLine([event('message.user', { text: '', attachments })], roster)
+    expect(sent(photo)).toBe('You: Photo')
+    expect(sent(photo, photo, photo)).toBe('You: 3 photos')
+    expect(sent(pdf)).toBe('You: Lease.pdf')
+    expect(sent(pdf, { kind: 'file', name: 'notes.txt' })).toBe('You: 2 files')
+    expect(sent(photo, photo, pdf)).toBe('You: 2 photos and a file')
+    expect(sent(photo, pdf, pdf)).toBe('You: A photo and 2 files')
+    // Words say it better.
+    expect(lastLine([event('message.user', { text: 'Which one?', attachments: [photo] })], roster)).toBe(
+      'You: Which one?',
+    )
+  })
 })
 
 const chat = (id: string, over: Partial<{ name: string; memberIds: string[]; lastActivityAt: number }> = {}) => ({

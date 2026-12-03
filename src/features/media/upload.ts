@@ -19,13 +19,34 @@ const MAX_PHOTO = 25 * 1024 * 1024
 /** A photo past that comes down to this, on its long edge: more than any model looks at. */
 const PHOTO_EDGE = 4096
 
-/** A photo Hermes would turn away, made small enough for it; any other comes back as it is. */
-export async function fitPhoto(file: File): Promise<File> {
-  if (file.size <= MAX_PHOTO) return file
+/** Smaller than this on its long edge, a photo stops being worth looking at closely. */
+const SMALLEST_EDGE = 1024
+
+/**
+ * A photo bigger than `max` (the most Hermes takes, unless said otherwise),
+ * made small enough; any other comes back as it is. It comes down to 4096px on
+ * its long edge, then a quarter smaller at a time until it fits.
+ */
+export async function fitPhoto(file: File, max = MAX_PHOTO): Promise<File> {
+  if (file.size <= max) return file
   const bitmap = await createImageBitmap(file).catch(() => {
     throw new Error(`“${file.name}” couldn’t be opened. Try a smaller photo.`)
   })
-  const scale = Math.min(1, PHOTO_EDGE / Math.max(bitmap.width, bitmap.height))
+  try {
+    for (let edge = PHOTO_EDGE; ; edge = Math.round(edge * 0.75)) {
+      const blob = await drawPhoto(bitmap, edge)
+      if (!blob) throw new Error(`“${file.name}” couldn’t be opened. Try a smaller photo.`)
+      if (blob.size <= max || edge <= SMALLEST_EDGE)
+        return new File([blob], `${file.name.replace(/\.[^.]+$/, '') || 'photo'}.jpg`, { type: 'image/jpeg' })
+    }
+  } finally {
+    bitmap.close()
+  }
+}
+
+/** The picture as a JPEG no longer than `edge` on its long side. */
+function drawPhoto(bitmap: ImageBitmap, edge: number) {
+  const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height))
   const canvas = document.createElement('canvas')
   canvas.width = Math.round(bitmap.width * scale)
   canvas.height = Math.round(bitmap.height * scale)
@@ -34,10 +55,7 @@ export async function fitPhoto(file: File): Promise<File> {
   ctx.fillStyle = '#fff'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-  bitmap.close()
-  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.9))
-  if (!blob) throw new Error(`“${file.name}” couldn’t be opened. Try a smaller photo.`)
-  return new File([blob], `${file.name.replace(/\.[^.]+$/, '') || 'photo'}.jpg`, { type: 'image/jpeg' })
+  return new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.9))
 }
 
 /** Where Hermes keeps what's sent to an agent: the attachments folder in its home. */

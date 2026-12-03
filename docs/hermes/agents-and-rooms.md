@@ -366,6 +366,7 @@ You keep your own memory, skills, and conversation history across sessions.
 ```
 
 - Gate the group-chat feature on `driver:true`. Without it, `create`/`send` fail with 4123 and `stop`/`approve` with 4115.
+- Gate photos and files on `methods` listing `groups.attachment.upload` (Hermes 0.23.0 on; §4.5).
 
 ### 4.2 Lifecycle (all [LIVE], `ar-05`, `ar-06`, `ar-08`, `ar-10`)
 
@@ -588,6 +589,25 @@ seq 9 room.activity    payload {status:"settled", reason_code:"silent_round", th
 | Active rooms per host | 256 |
 | Discussion | 3 rounds / 10 member messages per user message |
 | Concurrency | 4 rooms run concurrently; serial within a room |
+
+### 4.5 Photos and files [SRC v0.23.5, contract `groups.contract.ts`]
+
+A message can carry photos and files. Hermes keeps their bytes with the room, not on any agent's disk (`gateway/hosted_room_attachments.py`, `gateway/session_hosted_attachments.py`).
+
+1. **Upload** each one: `groups.attachment.upload {room_id, upload_id, kind, name, mime, data_base64}` → `{attachment_id: "att_<32 hex>", kind, name, size, mime, sha256, state, created_at, idempotent}`. The bytes go whole, as base64 in the one request: there is no HTTP route. `upload_id` makes a retry return the upload Hermes already has.
+   - `kind` is `image`, `pdf` or `file`, and Hermes checks it against the first bytes. `image` must be PNG, JPEG, GIF, BMP or WebP with that exact `mime`; `pdf` must start `%PDF-`; a `file` may not claim an `image/*` or PDF type, and `text/*` must be UTF-8 without NUL. Murmur names each by its bytes (`state/group-files.ts` `sniff`/`wireType`) and sends anything else as `application/octet-stream`.
+   - `name` is one line with no `/` or `\`, at most 255 characters.
+2. **Send** the manifest with the words: `groups.send {…, payload: {text, thread_id, attachments: [{attachment_id, kind, name, size, mime}]}}`, exactly those five fields each. `text` may be empty when there are attachments. Sending binds each upload to that message and the room's members; one can't be named by another message.
+3. **Read back**: the log's `message.user` payload carries the same manifest. `groups.attachment.download {room_id, event_id, attachment_id}` returns the metadata plus `data_base64`.
+4. **What the agents get**: each member's turn gets the photos as images (staged under their SHA-256 in Hermes's image cache) and every other file as a path line in the prompt.
+
+| Limit | Value |
+|---|---|
+| Per file | 15,000,000 bytes |
+| Per message | 8 files, 25,000,000 bytes |
+| Per room | 512 MiB, 50,000 files |
+| Uploaded but not yet sent | 64 per room, 100 MiB, kept 1 hour |
+| After the room is disbanded | 15 minutes |
 
 ---
 

@@ -12,13 +12,11 @@ import {
 } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { ArrowUp, PencilLine, Plus, Square, X } from 'lucide-react'
-import { toast } from 'sonner'
 import { useMedia } from '@/lib/use-media'
 import { haptic } from '@/lib/haptics'
 import { cn } from '@/lib/cn'
-import { TypeIcon } from '@/features/media/blocks'
 import { formatSize } from '@/features/media/files'
-import { MAX_UPLOAD, isPhoto } from '@/features/media/upload'
+import { MAX_UPLOAD } from '@/features/media/upload'
 import { CommandPalette, useCommandPalette } from '@/features/commands/command-palette'
 import { parseCommand, type Command } from '@/features/commands/commands'
 import { useAutoGrow, useDraft, useDraftQuotes } from './use-draft'
@@ -28,6 +26,7 @@ import { useKeyboardInset } from './use-keyboard-inset'
 import { DictationNote, DictationPanel, MicButton, canDictate, useDictation } from '@/features/voice/dictation'
 import { IconChip, PicturesIcon } from '@/ui/icons'
 import { PlusMenu, usePlusMenu, type PlusItem } from './plus-menu'
+import { ComposerFiles, usePicked, type FileLimits } from './composer-files'
 import './composer.css'
 
 export { useKeyboardInset } from './use-keyboard-inset'
@@ -87,19 +86,11 @@ type Props = {
   more?: PlusItem[]
 }
 
-type Attachment = { id: string; file: File; url?: string }
-
 // Photos of any size go: one too big for Hermes is made smaller on the way.
 // Other files can be as big as Hermes takes.
-const MAX_COUNT = 10
-const previewable = (f: File) => /^image\/(png|jpe?g|gif|webp|bmp|avif|svg\+xml)$/i.test(f.type)
+const LIMITS: FileLimits = { count: 10, each: MAX_UPLOAD, eachLabel: formatSize(MAX_UPLOAD) }
 
 const NO_COMMANDS: Command[] = []
-
-// (Not crypto.randomUUID: it only exists in secure contexts, and Murmur is
-// often opened over plain http, e.g. http://umbrel.local.)
-let made = 0
-const localId = () => `a${(made++).toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 
 export function Composer({
   onSend,
@@ -130,7 +121,7 @@ export function Composer({
   // One picked a second time: its card lights instead.
   const [again, setAgain] = useState<{ quote: string; at: number }>()
 
-  const [images, setImages] = useState<Attachment[]>([])
+  const { picked: images, add, remove: removeImage, clear: clearImages } = usePicked(LIMITS, anyFile)
   const [dragging, setDragging] = useState(false)
   const area = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -140,43 +131,9 @@ export function Composer({
 
   useAutoGrow(area, text)
 
-  const latest = useRef(images)
-  latest.current = images
-  useEffect(() => () => latest.current.forEach((a) => a.url && URL.revokeObjectURL(a.url)), [])
-
   const addImages = (incoming: File[]) => {
-    const files = anyFile ? incoming : incoming.filter((f) => f.type.startsWith('image/'))
-    if (!files.length) {
-      if (incoming.length) toast('Only photos can be added here.')
-      return
-    }
-    const ok: File[] = []
-    for (const f of files) {
-      if (f.size > MAX_UPLOAD && !isPhoto(f))
-        toast(`“${f.name}” is too large. Files can be up to ${formatSize(MAX_UPLOAD)}.`)
-      else if (f.size === 0) toast(`“${f.name}” is empty.`)
-      else ok.push(f)
-    }
-    const room = MAX_COUNT - latest.current.length
-    if (ok.length > room) toast(`You can attach up to ${MAX_COUNT} files at a time.`)
-    const take = ok.slice(0, Math.max(0, room))
-    if (!take.length) return
-    setImages((list) => [
-      ...list,
-      ...take.map((file) => ({
-        id: localId(),
-        file,
-        url: previewable(file) ? URL.createObjectURL(file) : undefined,
-      })),
-    ])
-    area.current?.focus({ preventScroll: true })
+    if (add(incoming)) area.current?.focus({ preventScroll: true })
   }
-  const removeImage = (id: string) =>
-    setImages((list) => {
-      const gone = list.find((a) => a.id === id)
-      if (gone?.url) URL.revokeObjectURL(gone.url)
-      return list.filter((a) => a.id !== id)
-    })
   const focus = () => {
     const el = area.current
     if (!el) return
@@ -269,9 +226,7 @@ export function Composer({
       images.map((a) => a.file),
     )
     setQuotes([])
-    // (The thread keeps its own previews; ours can go.)
-    images.forEach((a) => a.url && URL.revokeObjectURL(a.url))
-    setImages([])
+    clearImages()
     clearDraft()
   }
 
@@ -469,57 +424,7 @@ export function Composer({
 
             <DictationNote dictation={dictation} />
 
-            <AnimatePresence initial={false}>
-              {images.length > 0 && (
-                <motion.div
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: 'auto', opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ type: 'spring', stiffness: 420, damping: 40 }}
-                  className="overflow-hidden"
-                >
-                  <ul className="no-scrollbar flex gap-2 overflow-x-auto px-3 pt-3" aria-label="Attachments">
-                    <AnimatePresence initial={false}>
-                      {images.map((a) => (
-                        <motion.li
-                          key={a.id}
-                          layout
-                          initial={{ opacity: 0, scale: 0.8 }}
-                          animate={{ opacity: 1, scale: 1 }}
-                          exit={{ opacity: 0, scale: 0.8 }}
-                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                          className="relative flex-none"
-                        >
-                          {a.url ? (
-                            <img
-                              src={a.url}
-                              alt={a.file.name}
-                              className="size-16 rounded-md object-cover ring-[0.5px] ring-line-strong"
-                            />
-                          ) : (
-                            <div className="flex h-16 w-52 items-center gap-2.5 rounded-md bg-fill-1 pr-3 pl-2.5 ring-[0.5px] ring-line-strong">
-                              <TypeIcon path={a.file.name} className="size-10" />
-                              <div className="min-w-0">
-                                <p className="truncate text-footnote font-medium text-ink">{a.file.name}</p>
-                                <p className="truncate text-caption text-ink-3">{formatSize(a.file.size)}</p>
-                              </div>
-                            </div>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => removeImage(a.id)}
-                            aria-label={`Remove ${a.file.name}`}
-                            className="pressable absolute -top-1.5 -right-1.5 flex size-5.5 items-center justify-center rounded-full bg-ink text-bg ring-2 ring-elevated after:absolute after:-inset-2.5"
-                          >
-                            <X size={12} strokeWidth={2.5} />
-                          </button>
-                        </motion.li>
-                      ))}
-                    </AnimatePresence>
-                  </ul>
-                </motion.div>
-              )}
-            </AnimatePresence>
+            <ComposerFiles picked={images} onRemove={removeImage} />
 
             {accessory ? (
               <>

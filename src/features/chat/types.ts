@@ -4,6 +4,7 @@
 import type { Found } from '@/features/umbrel/finds'
 import type { Shot } from '@/features/machine/shots'
 import type { SendApproval } from '@/state/mail-chat'
+import type { RoomRef } from '@/features/media/files'
 
 export type Speaker = { id: string; name: string; hue: number }
 
@@ -33,14 +34,18 @@ export type UserAttachment =
       name: string
       /** On the Hermes host. */ path?: string
       /** Already in the browser. */ url?: string
+      /** Kept by a group, with the message it came with. */ room?: RoomRef
     }
   | {
       kind: 'file'
       name: string
       path?: string
+      room?: RoomRef
       size?: number
       /** How far along it is going up to Hermes, from 0 to 1. Only while it is. */
       progress?: number
+      /** On its way to Hermes, with no telling how far along (a group's file goes in one piece). */
+      sending?: boolean
     }
 
 export type ChatItem =

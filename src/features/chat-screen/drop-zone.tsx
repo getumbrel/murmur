@@ -10,10 +10,13 @@ import { Paperclip } from 'lucide-react'
 export function DropZone({
   onFiles,
   label,
+  hint = 'Photos and files up to 100 MB',
   disabled,
 }: {
   onFiles: (files: File[]) => void
   label: string
+  /** What it takes, under the label. */
+  hint?: string
   disabled?: boolean
 }) {
   const [over, setOver] = useState(false)
@@ -80,7 +83,7 @@ export function DropZone({
               <Paperclip size={22} strokeWidth={1.9} />
             </span>
             <p className="text-subhead font-semibold tracking-[-0.01em]">{label}</p>
-            <p className="-mt-2 text-footnote text-ink-2">Photos and files up to 100 MB</p>
+            <p className="-mt-2 text-footnote text-ink-2">{hint}</p>
           </motion.div>
         </motion.div>
       )}

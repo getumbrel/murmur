@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import type { UserAttachment } from '@/features/chat/types'
 import { cn } from '@/lib/cn'
 import { useMediaContext } from './context'
@@ -14,7 +15,7 @@ import {
   useBlob,
   useFileSize,
   useSave,
-  type FileRef,
+  type Source,
 } from './files'
 import { Lightbox } from './lightbox'
 
@@ -50,23 +51,25 @@ export function UserAttachments({
 
 /** Tells a message's photos apart. (One saved in its message is its own address, megabytes long: its place will do.) */
 const thumbKey = (a: UserAttachment & { kind: 'image' }, i: number) =>
-  `${a.url?.startsWith('data:') ? '' : (a.url ?? a.path)}-${i}`
+  `${a.url?.startsWith('data:') ? '' : (a.url ?? a.path ?? a.room?.attachment)}-${i}`
 
 /**
  * Where something you attached lives. Hermes stages attachments in its own
  * folder (refs like `profiles/<agent>/attachments/note.txt` are relative to
- * it), so they're found without the chat being live: no session needed.
+ * it), so they're found without the chat being live: no session needed. A
+ * group keeps what's sent to it with the room.
  */
-function useAttachmentRef(path?: string): FileRef | null {
+function useAttachmentRef(item: UserAttachment | undefined): Source | null {
   const { profile } = useMediaContext()
-  return path ? { path, profile } : null
+  if (item?.room) return item.room
+  return item?.path ? { path: item.path, profile } : null
 }
 
 function Thumb({ item, single }: { item: Extract<UserAttachment, { kind: 'image' }>; single: boolean }) {
   // A picture that won't show from where it's kept in the browser or the message is read from its file.
   const [broken, setBroken] = useState(false)
   const held = broken ? undefined : item.url
-  const ref = useAttachmentRef(held ? undefined : item.path)
+  const ref = useAttachmentRef(held ? undefined : item)
   const loaded = useBlob(ref)
   const src = held ?? loaded.data?.url
   const img = useRef<HTMLImageElement>(null)
@@ -126,7 +129,7 @@ function Thumb({ item, single }: { item: Extract<UserAttachment, { kind: 'image'
             savesByShare()
               ? undefined
               : () => {
-                  if (ref) return download(ref, item.name)
+                  if (ref) return void download(ref, item.name).catch(() => toast.error('Couldn’t load this photo.'))
                   const a = document.createElement('a')
                   a.href = src
                   a.download = item.name
@@ -145,11 +148,11 @@ function Thumb({ item, single }: { item: Extract<UserAttachment, { kind: 'image'
 }
 
 function FileChip({ item }: { item: Extract<UserAttachment, { kind: 'file' }> }) {
-  const ref = useAttachmentRef(item.path)
-  const fetched = useFileSize(item.size == null ? ref : null)
+  const ref = useAttachmentRef(item)
+  const fetched = useFileSize(item.size == null && ref && !('room' in ref) ? ref : null)
   const size = item.size ?? fetched
   const sending = item.progress != null
-  const { saving, save } = useSave(ref, item.name)
+  const { saving, save } = useSave(item.sending ? null : ref, item.name)
   const meta =
     sending && size != null
       ? `${formatSize(size * item.progress!)} of ${formatSize(size)}`
@@ -158,7 +161,7 @@ function FileChip({ item }: { item: Extract<UserAttachment, { kind: 'file' }> })
     <>
       {sending ? (
         <Sending progress={item.progress!} />
-      ) : saving ? (
+      ) : saving || item.sending ? (
         <span className="flex size-9 flex-none items-center justify-center rounded-[10px] bg-accent-soft text-accent">
           <Spinner size={18} />
         </span>
@@ -172,7 +175,7 @@ function FileChip({ item }: { item: Extract<UserAttachment, { kind: 'file' }> })
     </>
   )
   const chip = 'flex max-w-full min-w-0 items-center gap-2.5 rounded-[18px] rounded-br-md bg-user-bubble py-2 pr-4 pl-2'
-  return ref ? (
+  return ref && !item.sending ? (
     <button type="button" onClick={save} title={savesByShare() ? 'Share' : 'Download'} className={cn(chip, 'pressable')}>
       {body}
     </button>

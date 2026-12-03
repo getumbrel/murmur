@@ -1,8 +1,11 @@
 // Groups are Hermes's hosted rooms (src/state/groups.ts): made with members,
 // talked to, read back as a log, renamed and disbanded.
 
+import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { agentName, connect, removeAgent, sleep, type Socket } from './client'
+import { startGateway, stopGateway } from '@/hermes/gateway'
+import { GROUP_LIMITS, uploadToGroup } from '@/state/group-files'
+import { agentName, connect, modelRequests, removeAgent, sleep, type Socket } from './client'
 
 let socket: Socket
 const member = agentName('member')
@@ -10,8 +13,18 @@ const room = `murmur-contract-${Date.now().toString(36)}`
 
 type LogEvent = { seq: number; event_id: string; kind: string; actor: unknown; payload: Record<string, unknown>; created_at: number }
 
-async function log(since = 0) {
-  return socket.request<{ events: LogEvent[]; latest_seq: number; has_more: boolean }>('groups.log', { room_id: room, since_seq: since, limit: 500 })
+async function log(since = 0, of = room) {
+  return socket.request<{ events: LogEvent[]; latest_seq: number; has_more: boolean }>('groups.log', { room_id: of, since_seq: since, limit: 500 })
+}
+
+/** The room's log once `done` finds what it waits for. */
+async function logUntil(of: string, done: (events: LogEvent[]) => boolean) {
+  let events: LogEvent[] = []
+  for (let i = 0; i < 60 && !done(events); i++) {
+    await sleep(1000)
+    events = (await log(0, of)).events
+  }
+  return events
 }
 
 beforeAll(async () => {
@@ -93,5 +106,97 @@ describe('a group', () => {
     expect(rooms.map((r: { room_id: string }) => r.room_id)).not.toContain(room)
     await socket.failure('groups.log', { room_id: room, since_seq: 0, limit: 10 })
     await socket.failure('groups.state', { room_id: room })
+  })
+})
+
+// Photos and files sent with a message (src/state/group-files.ts): Hermes keeps
+// them with the room, checks each is what it says, and hands them to the agents
+// with the message. Murmur offers them where groups.capabilities lists the upload.
+describe('a group’s photos and files', () => {
+  const files = `murmur-contract-files-${Date.now().toString(36)}`
+  const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+  const pixel = Buffer.from(PIXEL, 'base64')
+  const photo = () => new File([pixel], 'pixel.png', { type: 'image/png' })
+
+  beforeAll(async () => {
+    startGateway()
+    await socket.request('groups.create', {
+      room_id: files,
+      name: 'Files',
+      members: [
+        { member_id: 'default', profile: 'default', handle: 'hermes', display_name: 'Hermes' },
+        { member_id: member, profile: member, handle: member, display_name: 'Member' },
+      ],
+    })
+  })
+  afterAll(async () => {
+    await socket.request('groups.disband', { room_id: files }).catch(() => {})
+    stopGateway()
+  })
+
+  it('says it takes them', async () => {
+    const { methods } = await socket.request<{ methods: string[] }>('groups.capabilities', {})
+    expect(methods).toEqual(expect.arrayContaining(['groups.attachment.upload', 'groups.attachment.download']))
+  })
+
+  it('takes a photo and a file with a message, and hands both to the agent asked', async () => {
+    const shot = await uploadToGroup(files, 'contract-up-1', photo(), GROUP_LIMITS.each)
+    expect(shot).toEqual({ attachment_id: expect.stringMatching(/^att_/), kind: 'image', name: 'pixel.png', size: pixel.length, mime: 'image/png' })
+    // Sent again with the same upload (Try again), it's the one Hermes already has.
+    expect(await uploadToGroup(files, 'contract-up-1', photo(), GROUP_LIMITS.each)).toEqual(shot)
+    const list = await uploadToGroup(files, 'contract-up-2', new File(['Pack: passport, charger'], 'notes.txt', { type: 'text/plain' }), GROUP_LIMITS.each)
+    expect(list).toMatchObject({ kind: 'file', name: 'notes.txt', mime: 'text/plain', size: 23 })
+
+    await socket.request('groups.send', {
+      room_id: files,
+      event_id: 'contract-files-1',
+      payload: { text: '@hermes what are these? [[say: A pixel and a list]]', thread_id: 'main', attachments: [shot, list] },
+    })
+    const events = await logUntil(files, (e) => e.some((x) => x.kind === 'turn.settled'))
+    const asked = events.find((e) => e.kind === 'message.user')!
+    // The log names them as they were sent: what the thread draws them from.
+    expect(asked.payload.attachments).toEqual([shot, list])
+    expect(events.find((e) => e.kind === 'message.member')?.payload).toMatchObject({ text: 'A pixel and a list' })
+
+    // Read back for the thread, by the message they came with.
+    const back = await socket.request<{ data_base64: string; mime: string; name: string }>('groups.attachment.download', {
+      room_id: files,
+      event_id: asked.event_id,
+      attachment_id: shot.attachment_id,
+    })
+    expect(back).toMatchObject({ data_base64: PIXEL, mime: 'image/png', name: 'pixel.png' })
+
+    // The agent got the picture itself (inline, or staged under its hash) and the file to open.
+    // (Its own turn: the one with tools. Naming the chat afterwards repeats the words, without the files.)
+    const body = JSON.stringify(
+      (await modelRequests()).find((r) => {
+        const sent = JSON.stringify(r.body)
+        return sent.includes('[[say: A pixel and a list]]') && sent.includes('"tools":[{')
+      })?.body,
+    )
+    const hash = createHash('sha256').update(pixel).digest('hex')
+    expect(body.includes(`${hash}.png`) || body.includes(PIXEL)).toBe(true)
+    expect(body).toContain('notes.txt')
+  })
+
+  it('takes photos alone, with no words', async () => {
+    const shot = await uploadToGroup(files, 'contract-up-3', photo(), GROUP_LIMITS.each)
+    const sent = await socket.request('groups.send', {
+      room_id: files,
+      event_id: 'contract-files-2',
+      payload: { text: '', thread_id: 'main', attachments: [shot] },
+    })
+    expect(sent.event).toMatchObject({ kind: 'message.user', payload: { text: '', attachments: [shot] } })
+  })
+
+  it('turns away a picture that isn’t one, so Murmur names each by its bytes', async () => {
+    await socket.failure('groups.attachment.upload', {
+      room_id: files,
+      upload_id: 'contract-up-bad',
+      kind: 'image',
+      name: 'fake.png',
+      mime: 'image/png',
+      data_base64: Buffer.from('not a picture').toString('base64'),
+    })
   })
 })
