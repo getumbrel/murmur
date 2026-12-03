@@ -8,32 +8,48 @@ import { usePairing, useTelegram } from '@/state/telegram'
 import { useLinks, useWhatsApp } from '@/state/whatsapp'
 import { useAccess } from '@/state/access'
 import { Skeleton } from '@/ui/skeleton'
-import { IconChip, MemoryIcon, PasswordsIcon, RoutinesIcon } from '@/ui/icons'
+import { BookIcon, IconChip, MemoryIcon, PasswordsIcon, PlugIcon, RoutinesIcon } from '@/ui/icons'
 import { cn } from '@/lib/cn'
 import { TelegramGlyph } from '@/features/telegram'
 import { WhatsAppGlyph } from '@/features/whatsapp'
 import { AppsGlyph } from '@/features/apps'
 import { useAppsGlance } from '@/features/apps/glance'
 import { useVault } from '@/state/vault'
+import { isLearned, useSkills } from '@/state/skills'
+import { useOwnServers } from '@/state/mcp-servers'
 
-// The six things you do with an agent besides talking to it, as tiles that
-// each say where things stand: "2 on", "7 saved", "On", or
+// The eight things you do with an agent besides talking to it, as tiles that
+// each say where things stand: "2 on", "7 saved", "3 learned", "On", or
 // "1 waiting" when someone's asking to message it there.
 
 type Props = {
   agent: Agent
   onRoutines: () => void
   onMemory: () => void
+  onSkills: () => void
   onApps: () => void
+  onMcp: () => void
   onPasswords: () => void
   onTelegram: () => void
   onWhatsApp: () => void
 }
 
-export function QuickActions({ agent, onRoutines, onMemory, onApps, onPasswords, onTelegram, onWhatsApp }: Props) {
+export function QuickActions({
+  agent,
+  onRoutines,
+  onMemory,
+  onSkills,
+  onApps,
+  onMcp,
+  onPasswords,
+  onTelegram,
+  onWhatsApp,
+}: Props) {
   const routines = useRoutines(agent.id).data
   const gateway = useHermesGateway(agent.id)
   const memories = useMemories(agent.id)
+  const skills = useSkills(agent.id)
+  const servers = useOwnServers(agent.id).data
   const telegram = useTelegram(agent.id)
   const pairing = usePairing(agent.id)?.phase
   const whatsapp = useWhatsApp(agent.id)
@@ -56,6 +72,19 @@ export function QuickActions({ agent, onRoutines, onMemory, onApps, onPasswords,
       : memories.data?.length
         ? `${memories.data.length} saved`
         : 'Empty'
+  const learned = skills.data?.filter(isLearned).length ?? 0
+  // What it learned with you; until then, what it came with.
+  const skillsNote = skills.isPending
+    ? undefined
+    : skills.isError
+      ? 'Open'
+      : learned
+        ? `${learned} learned`
+        : skills.data.length
+          ? `${skills.data.length} built in`
+          : 'None yet'
+  const serversOn = servers?.filter((s) => s.enabled).length ?? 0
+  const mcpNote = !servers ? undefined : serversOn ? `${serversOn} on` : servers.length ? 'Off' : 'None yet'
   // Its own apps, its email and apps through Nous (which every agent shares), as icons in the folder.
   const appsOn = apps.on.map((a) => a.icon)
   const appsNote = apps.busy ? 'Connecting' : !apps.loaded ? undefined : appsOn.length ? `${appsOn.length} on` : apps.any ? 'Off' : 'None yet'
@@ -91,14 +120,17 @@ export function QuickActions({ agent, onRoutines, onMemory, onApps, onPasswords,
             ? (waiting('whatsapp') ?? 'On')
             : 'Off'
 
-  // Two rows of three on a phone (what it can do, then what it signs in with
-  // and where you reach it); one row when there's room.
+  // Two rows of four, on a phone and on a desktop alike: what it knows and
+  // does, then what it connects to and where you reach it. Eight in one row
+  // would cut "Passwords" and "WhatsApp" short.
   return (
-    <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+    <div className="grid grid-cols-4 gap-2">
       <Tile label="Routines" note={routineNote} onClick={onRoutines} icon={<IconChip icon={RoutinesIcon} size={32} radius={10} />} />
       <Tile label="Memory" note={memoryNote} onClick={onMemory} icon={<IconChip icon={MemoryIcon} size={32} radius={10} />} />
-      <Tile label="Apps" note={appsNote} onClick={onApps} icon={<AppsGlyph names={appsOn} />} />
+      <Tile label="Skills" note={skillsNote} onClick={onSkills} icon={<IconChip icon={BookIcon} size={32} radius={10} />} />
       <Tile label="Passwords" note={passwordsNote} onClick={onPasswords} icon={<IconChip icon={PasswordsIcon} size={32} radius={10} />} />
+      <Tile label="Apps" note={appsNote} onClick={onApps} icon={<AppsGlyph names={appsOn} />} />
+      <Tile label="MCP" note={mcpNote} onClick={onMcp} icon={<IconChip icon={PlugIcon} size={32} radius={10} />} />
       <Tile
         label="Telegram"
         note={telegramNote}

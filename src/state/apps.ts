@@ -25,7 +25,15 @@ export type CatalogApp = {
   needs_install: boolean
 }
 
-export type AppServer = { name: string; url?: string | null; auth?: string | null; enabled: boolean; source?: string }
+export type AppServer = {
+  name: string
+  url?: string | null
+  /** A server Hermes starts itself, on its own computer, rather than one at an address. */
+  command?: string | null
+  auth?: string | null
+  enabled: boolean
+  source?: string
+}
 
 type Flow = {
   flow_id: string
@@ -140,13 +148,39 @@ export function healthOf(server: Pick<AppServer, 'auth'>, probe: { ok: boolean; 
   return 'down'
 }
 
+export type Probe = { ok: boolean; error?: string; tools?: { name: string; description?: string }[] }
+
 // Hermes's test connects to the app for real, and stumbles when several run at once: one at a time.
-let line: Promise<unknown> = Promise.resolve()
-function inLine<T>(run: () => Promise<T>): Promise<T> {
-  const next = line.then(run, run)
-  line = next.catch(() => {})
-  return next
+// One the person is waiting on (a server they just added) goes to the front.
+type Job = { run: () => Promise<unknown>; resolve: (value: unknown) => void; reject: (error: unknown) => void }
+const waiting: Job[] = []
+let running = false
+function inLine<T>(run: () => Promise<T>, urgent = false): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const job = { run, resolve, reject } as Job
+    if (urgent) waiting.unshift(job)
+    else waiting.push(job)
+    void next()
+  })
 }
+async function next() {
+  if (running) return
+  const job = waiting.shift()
+  if (!job) return
+  running = true
+  try {
+    job.resolve(await job.run())
+  } catch (error) {
+    job.reject(error)
+  } finally {
+    running = false
+    void next()
+  }
+}
+
+/** Connects to one of an agent's servers for real, lists what it offers, and lets go. */
+export const probeServer = (profile: string, name: string, { urgent = false } = {}) =>
+  inLine(() => api.post<Probe>(`/api/mcp/servers/${path(name)}/test?${q(profile)}`), urgent)
 
 /** How each switched-on app is doing; undefined while checking, or when Hermes couldn't say. */
 export function useAppHealth(profile: string, servers: AppServer[] | undefined, enabled = true) {
@@ -156,12 +190,7 @@ export function useAppHealth(profile: string, servers: AppServer[] | undefined, 
       queryKey: ['apps-health', profile, s.name, s.url] as const,
       enabled,
       queryFn: () =>
-        inLine(async () => {
-          const probe = await api.post<{ ok: boolean; error?: string }>(
-            `/api/mcp/servers/${path(s.name)}/test?${q(profile)}`,
-          )
-          return healthOf(s, probe)
-        }),
+        probeServer(profile, s.name).then((probe) => healthOf(s, probe)),
       staleTime: 5 * 60_000,
       retry: false,
     })),
@@ -276,7 +305,7 @@ async function startSignIn(profile: string, app: string): Promise<Flow> {
   }
 }
 
-async function removeServer(profile: string, app: string) {
+export async function removeServer(profile: string, app: string) {
   try {
     await api.delete(`/api/mcp/servers/${path(app)}?${q(profile)}`)
   } catch (e) {
@@ -285,7 +314,7 @@ async function removeServer(profile: string, app: string) {
 }
 
 /** Running chats (on the agent's Hermes) pick up the change now rather than on their next start. */
-const reload = (profile: string) => rpc('reload.mcp', { confirm: true }, undefined, hermesOf(profile)).catch(() => {})
+export const reload = (profile: string) => rpc('reload.mcp', { confirm: true }, undefined, hermesOf(profile)).catch(() => {})
 
 /** A sign-in under way is Hermes's, not an agent's: its address says no agent, so each call says the agent's Hermes. */
 const flowPath = (flowId: string) => `/api/mcp/oauth/flows/${encodeURIComponent(flowId)}`

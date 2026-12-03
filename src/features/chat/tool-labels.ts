@@ -3,6 +3,8 @@
 
 import { connectorTool, hostedAppFrom } from '@/state/hosted-apps-names'
 import { readMailResult } from '@/state/mail-chat'
+import { skillTitle } from '@/state/skill-names'
+import { MARKS } from '@/features/apps/marks'
 
 export type ToolCategory =
   | 'web'
@@ -12,7 +14,7 @@ export type ToolCategory =
   | 'code'
   | 'helper'
   | 'memory'
-  | 'playbook'
+  | 'skill'
   | 'plan'
   | 'vision'
   | 'image'
@@ -47,6 +49,11 @@ type Rule = {
 
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
 const pick = (a: Args, ...keys: string[]) => keys.map((k) => str(a[k])).find(Boolean)
+/** A skill by the name its page shows: "weekly-groceries" → "Weekly groceries". */
+const skill = (a: Args) => {
+  const name = pick(a, 'name', 'skill')
+  return name && skillTitle(name)
+}
 
 export function basename(path: string) {
   const clean = path.replace(/[/\\]+$/, '')
@@ -130,6 +137,9 @@ const RULES: Record<string, Rule> = {
   execute_code: { label: 'Running code', category: 'code' },
   delegate_task: { label: 'Asking a helper', category: 'helper', detail: (a) => pick(a, 'goal', 'task') },
   memory: { label: 'Remembering', category: 'memory' },
+  skill_view: { label: 'Using a skill', category: 'skill', detail: skill },
+  skills_list: { label: 'Looking through its skills', category: 'skill' },
+  skill_manage: { label: 'Updating its skills', category: 'skill', detail: skill },
   todo: { label: 'Planning', category: 'plan' },
   todo_list: { label: 'Planning', category: 'plan' },
   vision_analyze: { label: 'Looking at the image', category: 'vision' },
@@ -146,7 +156,7 @@ const RULES: Record<string, Rule> = {
 
 const PREFIXES: [string, Rule][] = [
   ['browser_', { label: 'Using the browser', category: 'browser', detail: url }],
-  ['skill', { label: 'Following a playbook', category: 'playbook', detail: (a) => pick(a, 'name', 'skill') }],
+  ['skill', { label: 'Using a skill', category: 'skill', detail: skill }],
   ['web_', { label: 'Searching the web', category: 'web', detail: query }],
 ]
 
@@ -184,9 +194,15 @@ const VERBS: Record<string, [string, string]> = {
 
 const MCP = /^mcp__(.+?)__(.+)$/
 
-/** "umbrel" → "your Umbrel"; other servers by name. */
+/**
+ * "umbrel" → "your Umbrel"; other servers by the name Apps and MCP show them
+ * by: their maker's ("n8n_official" → "n8n"), else each word capitalized.
+ * Hermes writes a server's name into its tools with "_" for "-".
+ */
 export function serverName(server: string) {
-  return /^umbrel(os)?$/i.test(server) ? 'your Umbrel' : humanize(server)
+  if (/^umbrel(os)?$/i.test(server)) return 'your Umbrel'
+  const name = server.replace(/_/g, '-')
+  return MARKS[name]?.[0] ?? MARKS[server]?.[0] ?? name.replace(/[-\s]+/g, ' ').trim().replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
 /** Keys as a keyboard prints them: "ctrl+alt+Delete" → "Ctrl+Alt+Delete", "Return" → "Return". */
@@ -539,6 +555,9 @@ const DONE: Record<string, Done> = {
   execute_code: { key: 'code', one: 'Ran some code' },
   delegate_task: { key: 'helper', one: 'Asked a helper', many: (n) => `Asked ${n} helpers` },
   memory: { key: 'memory', one: 'Updated memory' },
+  skill_view: { key: 'skill', one: 'Used a skill', many: (n) => `Used ${n} skills` },
+  skills_list: { key: 'skills', one: 'Looked through its skills' },
+  skill_manage: { key: 'skill-saved', one: 'Updated its skills' },
   todo: { key: 'plan', one: 'Made a plan' },
   todo_list: { key: 'plan', one: 'Made a plan' },
   vision_analyze: { key: 'look', one: 'Looked at an image', many: (n) => `Looked at ${n} images` },
@@ -560,7 +579,7 @@ const DONE: Record<string, Done> = {
 
 const DONE_PREFIXES: [string, Done][] = [
   ['browser_', { key: 'browse', one: 'Used the browser' }],
-  ['skill', { key: 'playbook', one: 'Followed a playbook' }],
+  ['skill', { key: 'skill', one: 'Used a skill', many: (n) => `Used ${n} skills` }],
   ['web_', { key: 'search', one: 'Searched the web' }],
 ]
 

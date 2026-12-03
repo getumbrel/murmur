@@ -17,7 +17,7 @@ const KIND: Partial<Record<ToolCategory, string>> = {
   code: 'Code',
   helper: 'Helpers',
   memory: 'Memory',
-  playbook: 'Skills',
+  skill: 'Skills',
   plan: 'Plans',
   vision: 'Images',
   image: 'Pictures',

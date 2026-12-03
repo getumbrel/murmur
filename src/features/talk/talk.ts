@@ -947,7 +947,7 @@ const APP_DOING: Record<string, string> = {
   update_app: 'Updating',
   uninstall_app: 'Removing',
 }
-const QUIET = new Set(['playbook', 'plan', 'memory'])
+const QUIET = new Set(['skill', 'plan', 'memory'])
 const titled = (id: string) => id.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 
 function activityOf(item: ToolStep) {

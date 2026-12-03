@@ -2,6 +2,7 @@ import { useAgentApps, useConnections } from '@/state/apps'
 import { MAIL_PROVIDERS, useMailStatus } from '@/state/mail'
 import { hostedConnectionsOn, useConnectedHostedApps, useHostedConnections } from '@/state/hosted-apps'
 import { hermesOf } from '@/hermes/instance'
+import { isOwnServer, useCatalogNames } from '@/state/mcp-servers'
 import { appName } from './app-icon'
 import { mailIcon } from './email-form'
 import type { Wall } from './wall'
@@ -9,12 +10,15 @@ import type { Wall } from './wall'
 // An agent's apps at a glance, where they show small: the Apps tile on its
 // page and the Apps line in the composer's +. What it can use right now (its
 // email, its own apps, and apps through Nous, which every agent shares), each
-// as its icon and its name.
+// as its icon and its name. Servers added by their address have a tile of
+// their own (MCP), so they're not counted here.
 
 export type AppOn = { icon: string; name: string }
 
 export function useAppsGlance(agentId: string, enabled = true) {
-  const apps = useAgentApps(agentId, enabled).data
+  const servers = useAgentApps(agentId, enabled).data
+  const catalog = useCatalogNames(agentId, enabled)
+  const apps = servers && catalog ? servers.filter((s) => !isOwnServer(s, catalog)) : undefined
   const mail = useMailStatus(agentId, enabled).data
   const hermes = hermesOf(agentId)
   const viaNous = useConnectedHostedApps(hermes, enabled).data

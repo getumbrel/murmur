@@ -68,6 +68,8 @@ type Props = {
   onAddLogin: (site?: string) => void
   /** Opened from a chat: a question to try (email's "What needs me in my inbox today?") is asked there, not in a new chat. */
   onAsk?: (question: string) => void
+  /** Hands off to MCP servers, for a server added by its address. */
+  onMcp?: () => void
 }
 
 type Route =
@@ -81,7 +83,7 @@ type Route =
 
 const depth = (r: Route) => (r.to === 'list' ? 0 : r.to === 'email-form' || r.to === 'email-password' ? 2 : 1)
 
-export function AppsSheet({ agent, open, onOpenChange, onAddLogin, onAsk }: Props) {
+export function AppsSheet({ agent, open, onOpenChange, onAddLogin, onAsk, onMcp }: Props) {
   const qc = useQueryClient()
   const [, navigate] = useLocation()
   const reduce = useReducedMotion()
@@ -229,6 +231,7 @@ export function AppsSheet({ agent, open, onOpenChange, onAddLogin, onAsk }: Prop
             onOpenHosted={(c) => go({ to: 'hosted', slug: c.app.slug, account: c.account.id })}
             onOther={() => go({ to: 'other' })}
             onAddLogin={onAddLogin}
+            onMcp={onMcp}
             onClose={close}
           />
         )

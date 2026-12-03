@@ -31,7 +31,7 @@ const ICONS: Record<ToolCategory, LucideIcon> = {
   code: Braces,
   helper: Users,
   memory: Bookmark,
-  playbook: BookOpen,
+  skill: BookOpen,
   plan: ListChecks,
   vision: Eye,
   image: ImagePlus,

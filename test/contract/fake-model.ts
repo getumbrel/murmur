@@ -27,7 +27,8 @@
 // and GET /_requests returns them, so a test can see what Hermes asked.
 //
 // It also plays a connected app that turns Hermes away: /mcp/unauthorized
-// answers 401 and /mcp/missing 404, as an MCP server would. /mcp/umbrel is a
+// answers 401 and /mcp/missing 404, as an MCP server would, and /page is a
+// web page. /mcp/umbrel is a
 // small umbrelOS: its search and get_photo tools, and a machine's screenshot
 // and controls, answering in umbrelOS's shapes (src/features/umbrel/finds.ts,
 // src/features/machine/shots.ts), with no sessions, as umbrelOS keeps none.
@@ -219,6 +220,8 @@ export async function startFakeModel(port = 0) {
         return send(200, Array.isArray(body) ? answers : answers[0])
       }
       if (path === '/mcp/missing') return send(404, { error: 'Not Found' })
+      // A web page, pasted where a server's address should go.
+      if (path === '/page') return void res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>A website</title>')
       if (path.startsWith('/keyed/')) {
         if (auth !== `Bearer ${MODEL_KEY}`) return send(401, { error: { message: 'Invalid API key', type: 'invalid_request_error' } })
         path = path.slice('/keyed'.length)

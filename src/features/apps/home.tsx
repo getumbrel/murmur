@@ -2,11 +2,13 @@ import { hermesOf } from '@/hermes/instance'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useLocation } from 'wouter'
 import { ListGroup, ListRow } from '@/ui/list'
+import { IconChip, PlugIcon } from '@/ui/icons'
 import { UmbrelIcon } from '@/ui/brand'
 import { useSheetHold } from '@/ui/sheet'
 import type { Agent } from '@/state/agents'
 import { useHermesOnUmbrel, UMBREL_SERVER } from '@/state/umbrel-mcp'
 import { useAppHealth, useConnections, type AppServer, type CatalogApp } from '@/state/apps'
+import { isOwnServer } from '@/state/mcp-servers'
 import type { MailHealth, MailStatus } from '@/state/mail'
 import type { ConnectedHostedApp, HostedApp, HostedCatalog } from '@/state/hosted-apps'
 import { AppIcon, appName, EMAIL_ICON } from './app-icon'
@@ -42,6 +44,7 @@ export function Home({
   onOpenHosted,
   onOther,
   onAddLogin,
+  onMcp,
   onClose,
 }: {
   agent: Agent
@@ -65,6 +68,8 @@ export function Home({
   onOther: () => void
   /** A login for a website the wall doesn't have, in Passwords: its address, when the search was one. */
   onAddLogin: (site?: string) => void
+  /** MCP servers, added by their address, have a sheet of their own: a search for one leads there. */
+  onMcp?: () => void
   onClose: () => void
 }) {
   const [, navigate] = useLocation()
@@ -72,12 +77,16 @@ export function Home({
   const [query, setQuery] = useState('')
   // While there's a search the sheet keeps its height, so the field stays put as results come and go.
   const { ref: held, hold } = useSheetHold()
-  const health = useAppHealth(agent.id, servers, open)
   const connections = useConnections()
   const waited = useWaited(NOUS_WAIT_MS)
 
   const umbrel = servers?.find((s) => s.name === UMBREL_SERVER)
-  const mine = (servers ?? []).filter((s) => s.name !== UMBREL_SERVER && !s.name.startsWith(`${UMBREL_SERVER}-`))
+  // The catalog's apps; servers added by their address are MCP's.
+  const names = useMemo(() => (catalog ? new Set(catalog.map((a) => a.name)) : undefined), [catalog])
+  const mine = names
+    ? (servers ?? []).filter((s) => s.name !== UMBREL_SERVER && !s.name.startsWith(`${UMBREL_SERVER}-`) && !isOwnServer(s, names))
+    : []
+  const health = useAppHealth(agent.id, mine, open)
   const email = mail?.configured && mail.account ? mail : null
   const viaNous = connectedHosted ?? []
   const perApp = useMemo(() => {
@@ -126,6 +135,12 @@ export function Home({
   }
   const words = query.trim()
   const found = words ? searchWall(wall, words, appName) : []
+  const mcp = !!onMcp && MCP_WORDS.test(words)
+  const mcpTile = (index: number) => (
+    <Tile key="mcp" name="MCP server" hint="Any server, by its address" index={index} onClick={onMcp!}>
+      <IconChip icon={PlugIcon} size={56} radius={Math.round(56 * 0.2237)} />
+    </Tile>
+  )
   const has = mine.length > 0 || !!umbrel || !!email || viaNous.length > 0
   const umbrelTile = onUmbrel && !umbrel && (
     <Tile key="umbrel" name="Umbrel" hint="Apps, files and more on your Umbrel" index={1} onClick={toUmbrel}>
@@ -192,10 +207,11 @@ export function Home({
         {!ready ? (
           <WallLoading />
         ) : words ? (
-          found.length ? (
+          found.length || mcp ? (
             <WallGrid>
-              {found.map(tile)}
-              {otherTile(found.length)}
+              {mcp && mcpTile(0)}
+              {found.map((item, i) => tile(item, i + (mcp ? 1 : 0)))}
+              {otherTile(found.length + (mcp ? 1 : 0))}
             </WallGrid>
           ) : (
             <div className="pt-2">
@@ -220,6 +236,9 @@ export function Home({
     </div>
   )
 }
+
+/** What someone looking for a way to add a server by its address might search for. */
+const MCP_WORDS = /^(mcp|model context|servers?\b|self.?host|endpoint)/i
 
 /** The Umbrel tile, right after Email (or first without it). */
 function withLead(tiles: ReactNode[], lead: ReactNode, at: number) {

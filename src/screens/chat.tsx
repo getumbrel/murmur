@@ -43,6 +43,7 @@ import { useCatalog } from '@/features/commands/use-catalog'
 import { useUmbrelKey } from '@/features/chat/umbrel-key'
 import { ChatConnectCard } from '@/features/chat/connect-card'
 import { AppsSheet } from '@/features/apps'
+import { McpSheet } from '@/features/mcp'
 import { useAppsPlusItem } from '@/features/apps/plus-item'
 import { VaultSheet } from '@/features/vault'
 import { useVaultPlusItems } from '@/features/vault/plus-items'
@@ -425,6 +426,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   // The agent's apps, passwords and cards, from the composer's +: each opens over the chat, and an app's
   // question to try is asked here. Apps' "Add a login" opens Passwords over the chat too.
   const [appsSheet, setAppsSheet] = useState(false)
+  const [mcpSheet, setMcpSheet] = useState(false)
   const appsItem = useAppsPlusItem(agent, () => setAppsSheet(true))
   const [vaultSheet, setVaultSheet] = useState(false)
   const [adding, setAdding] = useState<{ kind: VaultKind; site?: string }>()
@@ -1135,6 +1137,22 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
             onOpenChange={setAppsSheet}
             onAddLogin={(site) => {
               setAppsSheet(false)
+              setAdding({ kind: 'login', site })
+              setVaultSheet(true)
+            }}
+            onMcp={() => {
+              setAppsSheet(false)
+              setMcpSheet(true)
+            }}
+            onAsk={ask}
+          />
+        )}
+        {agent && (
+          <McpSheet
+            agent={agent}
+            open={mcpSheet}
+            onOpenChange={setMcpSheet}
+            onAddLogin={(site) => {
               setAdding({ kind: 'login', site })
               setVaultSheet(true)
             }}

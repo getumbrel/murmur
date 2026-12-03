@@ -16,6 +16,8 @@ import { MemorySheet, rememberMessage } from '@/features/memory'
 import { TelegramSheet } from '@/features/telegram'
 import { WhatsAppSheet } from '@/features/whatsapp'
 import { AppsSheet } from '@/features/apps'
+import { McpSheet } from '@/features/mcp'
+import { SkillsSheet, teachMessage } from '@/features/skills'
 import { VaultSheet } from '@/features/vault'
 import { RoutineDetailSheet, RoutineNewsList, RoutinesSheet } from '@/features/routines'
 import { NotFound } from '@/features/chat-screen/not-found'
@@ -30,12 +32,13 @@ import { usePageScroll } from '@/features/agent-page/scroll'
 import { useAgentChatList } from '@/features/agent-page/chats'
 
 // An agent's home: who it is, a way to start talking, what it can do besides
-// (routines, memory, apps, passwords, Telegram and WhatsApp; its look is Edit,
-// up in the corner), what it's made you, and every chat you've had with it.
+// (routines, memory, skills, passwords, apps, MCP servers, Telegram and
+// WhatsApp; its look is Edit, up in the corner), what it's made you, and every
+// chat you've had with it.
 // Phones reach it from a chat's header and go back to that chat; wide screens
 // show it beside the sidebar.
 
-type Sheet = 'model' | 'routines' | 'memory' | 'apps' | 'passwords' | 'telegram' | 'whatsapp'
+type Sheet = 'model' | 'routines' | 'memory' | 'skills' | 'apps' | 'mcp' | 'passwords' | 'telegram' | 'whatsapp'
 
 export function AgentScreen({ agentId }: { agentId: string }) {
   const agents = useAgents()
@@ -78,14 +81,17 @@ export function AgentScreen({ agentId }: { agentId: string }) {
 
   // "Tell it something to remember" starts a quiet chat of its own; the
   // Buddy shows it working, and the memory list watches for the result.
-  const remember = async (text: string) => {
+  const tell = async (message: string) => {
     try {
       const id = await createChat(agentId, { speaker: speakerOf(agent) })
-      await send(id, rememberMessage(text))
+      await send(id, message)
     } catch {
       toast.error('Couldn’t reach Hermes. Check that it’s running, then try again.')
     }
   }
+  const remember = (text: string) => tell(rememberMessage(text))
+  // Teaching it a skill works the same way: it writes the skill down itself, and Skills watches for it.
+  const teach = (text: string) => tell(teachMessage(text))
 
   return (
     <MotionConfig reducedMotion="user">
@@ -164,7 +170,9 @@ export function AgentScreen({ agentId }: { agentId: string }) {
               agent={agent}
               onRoutines={open('routines')}
               onMemory={open('memory')}
+              onSkills={open('skills')}
               onApps={open('apps')}
+              onMcp={open('mcp')}
               onPasswords={open('passwords')}
               onTelegram={open('telegram')}
               onWhatsApp={open('whatsapp')}
@@ -209,9 +217,19 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           }}
         />
         <MemorySheet agent={agent} {...sheetProps('memory')} onRemember={(text) => void remember(text)} />
+        <SkillsSheet agent={agent} {...sheetProps('skills')} onTeach={(text) => void teach(text)} />
         <AppsSheet
           agent={agent}
           {...sheetProps('apps')}
+          onAddLogin={(site) => {
+            setAdding({ kind: 'login', site })
+            setSheet('passwords')
+          }}
+          onMcp={open('mcp')}
+        />
+        <McpSheet
+          agent={agent}
+          {...sheetProps('mcp')}
           onAddLogin={(site) => {
             setAdding({ kind: 'login', site })
             setSheet('passwords')

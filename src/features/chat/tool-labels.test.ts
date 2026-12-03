@@ -24,6 +24,27 @@ describe('tools from connected servers', () => {
   })
 })
 
+it('calls a server by the name MCP and Apps show it by', () => {
+  expect(didSummary(['mcp__home_assistant__HassTurnOn'])).toBe('Used Home Assistant')
+  expect(didSummary(['mcp__n8n_official__search_workflows'])).toBe('Used n8n')
+  expect(toolLabel('mcp__home_assistant__HassTurnOn', {}).detail).toBe('Home Assistant')
+})
+
+describe('skills', () => {
+  it('says which skill, by the name its page shows', () => {
+    expect(toolLabel('skill_view', { name: 'weekly-groceries' })).toEqual({ label: 'Using a skill', category: 'skill', detail: 'Weekly groceries' })
+    expect(toolLabel('skills_list', {}).label).toBe('Looking through its skills')
+    expect(toolLabel('skill_manage', { action: 'create', name: 'booking-a-table' })).toMatchObject({ label: 'Updating its skills', detail: 'Booking a table' })
+  })
+
+  it('sums them up afterwards', () => {
+    expect(didSummary(['skill_view'])).toBe('Used a skill')
+    expect(didSummary(['skill_view', 'skill_view'])).toBe('Used 2 skills')
+    expect(didSummary(['skills_list', 'skill_view'])).toBe('Looked through its skills and used a skill')
+    expect(didSummary(['skill_manage'])).toBe('Updated its skills')
+  })
+})
+
 describe('tools Hermes renamed', () => {
   it('read like their old names', () => {
     expect(toolLabel('todo_list', {}).label).toBe('Planning')

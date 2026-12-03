@@ -333,6 +333,21 @@ export function ServerIcon(props: IconProps) {
   )
 }
 
+/** A server the agent plugs into by its address (MCP): a plug, its pins up, its light on, its cord trailing. */
+export function PlugIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path
+        className="mi-tint"
+        d="M7.75 8.25h8.5a1.5 1.5 0 0 1 1.5 1.5V11a5.75 5.75 0 0 1-11.5 0V9.75a1.5 1.5 0 0 1 1.5-1.5Z"
+      />
+      <path d="M7.75 8.25h8.5a1.5 1.5 0 0 1 1.5 1.5V11a5.75 5.75 0 0 1-11.5 0V9.75a1.5 1.5 0 0 1 1.5-1.5Z" />
+      <path d="M9.5 3.5v4.75M14.5 3.5v4.75M12 16.75v3.75" />
+      <circle className="mi-solid" cx="12" cy="11.75" r="1.15" />
+    </Icon>
+  )
+}
+
 /** This computer. */
 export function ComputerIcon(props: IconProps) {
   return (
