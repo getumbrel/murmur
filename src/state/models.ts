@@ -273,21 +273,20 @@ export async function disconnect(hermes: string | null, service: Service) {
 }
 
 /**
- * Ends the ChatGPT sign-in an agent is using: one of its own if it has one, and the main agent's,
- * which every agent shares (and any other agent's own, as disconnecting it in Settings does). Every
- * agent thinking on it moves to another service first thing.
+ * Ends the ChatGPT sign-in an agent is using, whichever agent asks: every agent's own, then the main
+ * agent's, which every agent shares (as disconnecting it in Settings does). Hermes (0.23.6 on) won't
+ * end the shared one from another agent's side, so the main agent ends it. Every agent thinking on
+ * it moves to another service first thing.
  */
 export async function signOutChatGPT(profile: string) {
   const hermes = hermesOf(profile)
   const h = at(hermes)
   const { provider } = await h.get<Options>('/api/model/options')
-  // Nothing to clear in that store: an agent's own is usually empty.
-  const cleared = (e: unknown) => {
-    if (!(e instanceof HermesError && e.status === 409)) throw e
-  }
-  await h.delete(`${CODEX}?profile=${encodeURIComponent(profile)}`).catch(cleared)
   const using = await takeFromOthers(hermes, { kind: 'oauth', id: 'openai-codex' }, 'openai-codex')
-  await h.delete(CODEX).catch(cleared)
+  await h.delete(CODEX).catch((e: unknown) => {
+    // Nobody was signed in.
+    if (!(e instanceof HermesError && e.status === 409)) throw e
+  })
   if (provider === 'openai-codex') await adoptAnother(h, 'openai-codex')
   await moveOn(h, using)
 }

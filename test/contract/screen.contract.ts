@@ -562,7 +562,8 @@ describe('a Hermes made for this (the screen and murmur-screen)', () => {
     if (!plugin) return ctx.skip()
     // The plugin looks each one up when it's used and fails soft without it; this is where a Hermes
     // update that moved one shows up. The browser's are a Hermes's that starts Chromium itself (0.22.6
-    // on) or agent-browser's, found the way the plugin finds them: by tools.browser_launcher.
+    // on) or agent-browser's, found the way the plugin finds them: by its launcher, which 0.23.6 moved
+    // to browser.launcher. "a | b" is the plugin trying a, then b.
     const needs = {
       always: {
         'tools.environments.base': ['touch_activity_if_due'],
@@ -575,7 +576,7 @@ describe('a Hermes made for this (the screen and murmur-screen)', () => {
         'tools.bot_desktop.browser': ['executable', 'profile_dir'],
       },
       chromium: {
-        'tools.browser_launcher': ['build_chromium_argv', 'get_browser'],
+        'browser.launcher | tools.browser_launcher': ['build_chromium_argv', 'get_browser'],
         'tools.browser_session': ['_cleanup_lock', '_session_last_activity'],
         'tools.browser_session_lifecycle': ['update_session_activity'],
         'tools.browser_session_cloud': ['is_headed_mode'],
@@ -591,10 +592,18 @@ describe('a Hermes made for this (the screen and murmur-screen)', () => {
     }
     const script = [
       'import importlib, importlib.util, json, sys',
+      'def there(module):',
+      '    try:',
+      '        return importlib.util.find_spec(module) is not None',
+      '    except ImportError:',
+      '        return False',
       'needs = json.loads(sys.argv[1])',
-      'browser = needs["chromium" if importlib.util.find_spec("tools.browser_launcher") else "agentBrowser"]',
+      'launcher = there("browser.launcher") or there("tools.browser_launcher")',
+      'browser = needs["chromium" if launcher else "agentBrowser"]',
       'missing = []',
-      'for module, names in [*needs["always"].items(), *browser.items()]:',
+      'for choices, names in [*needs["always"].items(), *browser.items()]:',
+      '    options = choices.split(" | ")',
+      '    module = next((m for m in options if there(m)), options[-1])',
       '    try:',
       '        found = importlib.import_module(module)',
       '        missing += [f"{module}.{n}" for n in names if not hasattr(found, n)]',
