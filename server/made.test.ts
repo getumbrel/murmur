@@ -27,6 +27,8 @@ function fakeHermes() {
     gone: new Set<string>(),
     /** Files Hermes doesn't answer for. */
     silent: new Set<string>(),
+    /** What Hermes answers for a file, when it's neither there (200) nor not found (404). */
+    answers: {} as Record<string, number>,
     /** The listing stops answering from this page on. */
     listFailsAt: Infinity,
     bot: undefined as ChatRow | undefined,
@@ -65,7 +67,7 @@ function fakeHermes() {
       expect(method).toBe('HEAD')
       state.looked.push(file)
       if (state.silent.has(file)) throw new Error('timed out')
-      return { status: state.gone.has(file) ? 404 : 200, body: null }
+      return { status: state.answers[file] ?? (state.gone.has(file) ? 404 : 200), body: null }
     },
     peek: async () => [{ sessions: state.bot ? [state.bot] : [] }],
   } as unknown as MadeHermes
@@ -201,12 +203,38 @@ describe('what an agent made', () => {
     expect((await again()).made).toEqual([])
   })
 
+  it('drops a file deleted from a machine its agent works on over SSH, which Hermes says isn’t a file', async () => {
+    // Hermes answers 400 "Only regular files can be read" for it while its folder's still there.
+    const { state, made, again } = setup()
+    state.chats = [{ id: 'c1', last_active: 10 }]
+    state.rows.c1 = [you('two'), handed('/home/me/out/kept.md', 10), handed('/home/me/out/never.md', 11)]
+    state.answers['/home/me/out/never.md'] = 400
+    expect((await made.answer('h1', 'default')).made.map((m) => m.path)).toEqual(['/home/me/out/kept.md'])
+
+    state.answers['/home/me/out/kept.md'] = 400
+    clock += FILES_MS
+    expect((await again()).made).toEqual([])
+  })
+
   it('takes a Hermes that didn’t answer for a file as no answer, not as the file gone', async () => {
     const { state, made } = setup()
     state.chats = [{ id: 'c1', last_active: 10 }]
     state.rows.c1 = [you('a'), handed('/opt/data/a.png', 10)]
     state.silent.add('/opt/data/a.png')
     expect((await made.answer('h1', 'default')).made).toHaveLength(1)
+  })
+
+  it('keeps a file through a refused sign-in or a machine that’s down, which say nothing about the file', async () => {
+    const { state, made, again } = setup()
+    state.chats = [{ id: 'c1', last_active: 10 }]
+    const answers = [401, 403, 409, 429, 500, 502, 503]
+    const files = answers.map((status) => `/home/me/out/${status}.md`)
+    state.rows.c1 = [you('all'), ...files.map((f, i) => handed(f, 10 + i))]
+    expect((await made.answer('h1', 'default')).made).toHaveLength(files.length)
+
+    answers.forEach((status, i) => (state.answers[files[i]] = status))
+    clock += FILES_MS
+    expect((await again()).made).toHaveLength(files.length)
   })
 
   it('counts a routine’s runs and the messaging apps’ chat, but not a group’s plumbing', async () => {

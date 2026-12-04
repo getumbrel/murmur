@@ -51,6 +51,9 @@ releaseNotes: >-
   While a local model gets ready, you see how far along it is, instead of a long "Thinking".
 
 
+  When an agent works on another computer, files cleared away there now leave its page too, instead of staying behind and not opening.
+
+
   Murmur now comes with Hermes 0.23.6. Your agents, chats, memories and settings carry over as they are.
 developer: Umbrel
 website: https://umbrel.com

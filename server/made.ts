@@ -12,8 +12,9 @@
 // with a few chats never shows an empty shelf that then fills.
 //
 // Only what can still be opened is listed: a chat that's been deleted takes
-// its things with it, and a file that's gone from the Hermes host drops out
-// when it's next looked at (each new one at once, all of them every hour).
+// its things with it, and a file that's gone from where its agent works (the
+// Hermes host, or a machine it works on over SSH) drops out when it's next
+// looked at (each new one at once, all of them every hour).
 //
 // What's kept is where the files are and the words that asked for them, per
 // Hermes, in DATA_DIR/made/<hermes>.json: readable by Murmur alone, behind
@@ -78,6 +79,13 @@ const NOT_CHATS = 'kanban,tool,oneshot'
 /** Hermes Desktop's chat for the agent's messaging apps, hidden from Hermes's list. */
 const BOT_CHAT = 'Bot Chat'
 const PROFILE = /^[A-Za-z0-9_-]{1,64}$/
+/**
+ * What Hermes answers for a file it can't hand over: not found, or, from an
+ * agent working on a machine over SSH, not a file (a file deleted from a
+ * folder that's still there). Anything else, a refused sign-in or a machine
+ * that's down, says nothing about the file.
+ */
+const GONE = new Set([400, 404])
 const q = encodeURIComponent
 
 const activeAt = (row: ChatRow) => row.last_active ?? row.started_at ?? 0
@@ -201,7 +209,7 @@ export function createMade(deps: MadeDeps) {
     const path = `/api/fs/download?path=${q(item.path)}&profile=${q(profile)}&session_id=${q(item.chat)}`
     try {
       const { status } = await hermes.send('HEAD', path, undefined, 8000)
-      return status !== 404
+      return !GONE.has(status)
     } catch {
       return true
     }
