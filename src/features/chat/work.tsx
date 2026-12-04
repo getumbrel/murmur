@@ -8,6 +8,7 @@ import { didSummary, pastLabel, toolCategory } from './tool-labels'
 import { ToolIcon } from './tool-icon'
 import { AppIcon } from '@/features/apps/app-icon'
 import { formatDuration, formatStep } from './format'
+import { LOCAL_WAIT } from './errors'
 import { currentTitle, reasoningLines } from './reasoning'
 import './work.css'
 
@@ -36,7 +37,14 @@ export function summary(items: WorkItem[]) {
     const what = said(pastLabel(only.label), only.detail)
     return only.status === 'error' ? `${what} · Didn’t finish` : time ? `${what} · ${time}` : what
   }
-  const tools = steps.flatMap((i) => (i.kind === 'tool' ? [i.name] : []))
+  // Getting ready to answer isn't something it did for you, but it's where the time went.
+  const tools = steps.flatMap((i) => (i.kind === 'tool' && i.name !== LOCAL_WAIT ? [i.name] : []))
+  const ready = steps.findLast((i) => i.kind === 'tool' && i.name === LOCAL_WAIT)
+  if (!tools.length && ready?.kind === 'tool') {
+    // Its own time: the thought that follows is the model's, not catching up.
+    const took = ready.endedAt && ready.endedAt - ready.startedAt >= 1000 ? formatDuration(ready.endedAt - ready.startedAt) : ''
+    return took ? `${pastLabel(ready.label)} · ${took}` : pastLabel(ready.label)
+  }
   if (!tools.length) return time ? `Thought for ${time}` : 'Thought briefly'
   const did = didSummary(tools)
   if (did) return time ? `${did} · ${time}` : did

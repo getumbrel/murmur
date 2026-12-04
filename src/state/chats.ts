@@ -15,7 +15,16 @@ import { restoreChatConnect } from '@/state/hosted-apps-chat'
 import type { ConnectionRequestPayload } from '@/hermes/vendor/gateway-contract.generated'
 import { foundSubjects, readingLabel, resultLabel, toolLabel, tookFor } from '@/features/chat/tool-labels'
 import { approvalText, detailOf, isCallTo, toolAsked, type ToolCall } from '@/features/chat/approval-text'
-import { LIMIT_WAIT, RESTING, WAITING_ON_LIMIT, explainError, limitLiftsAt, limitWait } from '@/features/chat/errors'
+import {
+  LIMIT_WAIT,
+  LOCAL_WAIT,
+  RESTING,
+  WAITING_ON_LIMIT,
+  explainError,
+  limitLiftsAt,
+  limitWait,
+  localWait,
+} from '@/features/chat/errors'
 import { untilText } from '@/state/limits'
 import { holdsSummary } from '@/features/chat/compaction'
 import type { ApprovalChoice, ChatItem, ChatStatus, ClarifyQuestion, Reaction, SecretAsk, Speaker } from '@/features/chat/types'
@@ -2399,6 +2408,8 @@ type P = Record<string, unknown>
 
 const waitingOnLimit = (i: ChatItem): i is Extract<ChatItem, { kind: 'tool' }> =>
   i.kind === 'tool' && i.name === LIMIT_WAIT && i.status === 'running'
+const gettingReady = (i: ChatItem): i is Extract<ChatItem, { kind: 'tool' }> =>
+  i.kind === 'tool' && i.name === LOCAL_WAIT && i.status === 'running'
 /** What says the reply is moving again, or has stopped. */
 const ENDS_LIMIT_WAIT = new Set<string>(['message.delta', 'message.complete', 'reasoning.delta', 'reasoning.available', 'tool.generating', 'tool.start', 'error'])
 
@@ -2436,6 +2447,45 @@ function onEvent(ev: GatewayEvent) {
   if (ENDS_LIMIT_WAIT.has(ev.type) && getChat(id)?.items.some(waitingOnLimit)) {
     patch(id, (c) => ({
       items: c.items.map((i): ChatItem => (waitingOnLimit(i) ? { ...i, status: 'done', detail: undefined, endedAt: Date.now() } : i)),
+    }))
+  }
+
+  // A model on Hermes's own machine loading, then reading what it's given, before its first
+  // word: said as a step with how far along it is, since on an Umbrel it can take minutes.
+  const local = ev.type === 'thinking.delta' ? localWait(text) : undefined
+  if (local) {
+    return patch(id, (c) => {
+      if (!isBusy(c)) return
+      const at = c.items.findLastIndex(gettingReady)
+      const was = at >= 0 ? (c.items[at] as Extract<ChatItem, { kind: 'tool' }>) : undefined
+      // Hermes falls back to its own estimate when llama.cpp goes quiet for a minute, and that
+      // runs a little ahead: never step back within one step.
+      const before = was?.label === local.label ? parseInt(was.detail ?? '', 10) : NaN
+      const percent = local.percent === undefined ? undefined : Math.max(local.percent, before || 0)
+      const detail = percent === undefined ? undefined : `${percent}%`
+      if (was) return { items: replaceAt(c.items, at, { ...was, label: local.label, detail }) }
+      const step: ChatItem = {
+        kind: 'tool',
+        id: uid('w'),
+        name: LOCAL_WAIT,
+        label: local.label,
+        detail,
+        status: 'running',
+        startedAt: Date.now(),
+        speaker: c.speaker,
+      }
+      return { items: [...closeThinking(sealAssistant(c.items)), step] }
+    })
+  }
+  // Over at the first word, thought or tool. Not when Hermes clears its line: it does that between
+  // loading and reading, and when llama.cpp goes quiet mid-read.
+  if (ENDS_LIMIT_WAIT.has(ev.type) && getChat(id)?.items.some(gettingReady)) {
+    patch(id, (c) => ({
+      items: c.items.map((i): ChatItem =>
+        gettingReady(i)
+          ? { ...i, status: 'done', detail: undefined, endedAt: Date.now() }
+          : i,
+      ),
     }))
   }
 

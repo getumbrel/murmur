@@ -314,8 +314,9 @@ function Background() {
   useUmbrelMcpSync(agents?.map((a) => a.id))
   // Every agent can think with what Settings › Models has connected, not just the main one.
   useSharedServicesSync(agents?.map((a) => a.id))
-  // Hermes Desktop's tips and tours off, reactions on, long chats kept light (src/state/toolsets.ts).
-  useDesktopToolsSync(agents?.map((a) => a.id))
+  // Hermes Desktop's tips and tours off, reactions on, long chats kept light, and fewer tools to
+  // read where a model reads slowly (src/state/toolsets.ts).
+  useDesktopToolsSync(agents)
   // Wherever their Hermes has the screen, every agent's browser shows on it (src/state/screen.ts).
   useScreenSync(agents?.map((a) => a.id))
   // Every agent waits an hour for your answer to its question, not Hermes 0.23.1's 90 seconds.

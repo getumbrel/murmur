@@ -29,7 +29,7 @@ import {
   type CatalogRow,
   type HardwareRow,
 } from './local-jobs'
-import { PICKS, stagedId, type ModelPick } from './local-tiers'
+import { PICKS, readsSlowly, stagedId, type ModelPick } from './local-tiers'
 import { hfModel, lookupError, parseModelRef, pickFile, type FileGroup, type HFModel } from './local-hf'
 import { moveOff } from './models'
 import { UMBREL_PLUGIN } from './umbrel-context'
@@ -50,6 +50,29 @@ export const narrowsWindows = (h: At) =>
     .get<{ plugins?: { name?: string; source?: string }[] }>('/api/dashboard/plugins/hub')
     .then((hub) => Boolean(hub.plugins?.some((p) => p.name === UMBREL_PLUGIN && p.source === 'bundled')))
     .catch(() => false)
+
+const slowReaders = new Map<string | null, Promise<boolean>>()
+
+/**
+ * Whether the models a Hermes runs itself read slowly there (local-tiers.ts
+ * `readsSlowly`): a PC's CPU or integrated graphics, most Umbrels. Asked once
+ * per Hermes; again after a failed read, which counts as no.
+ */
+export function readsSlowlyOn(hermes: string | null) {
+  let known = slowReaders.get(hermes)
+  if (!known) {
+    const h = at(hermes)
+    known = Promise.all([h.get<Status>(`${M}/status`), h.get<HardwareRow>(`${M}/hardware`), narrowsWindows(h)]).then(
+      ([status, hw, narrows]) => readsSlowly(hardwareOf(hw, narrows, status.runtime_backend ?? null)),
+      () => {
+        slowReaders.delete(hermes)
+        return false
+      },
+    )
+    slowReaders.set(hermes, known)
+  }
+  return known
+}
 
 /** What a Hermes can run, priced for its machine. Unsupported (older Hermes) answers 404. */
 export function useDeviceModels(hermes: string | null, enabled = true) {
@@ -345,7 +368,7 @@ export function useFindModel(hermes: string | null) {
         h.get<Status>(`${M}/status`),
         narrowsWindows(h),
       ])
-      const hardware = hardwareOf(hw, narrows)
+      const hardware = hardwareOf(hw, narrows, status.runtime_backend ?? null)
       const choice = pickFile(files ?? [], ref, hardware)
       if ('error' in choice) return settle({ error: lookupError(choice.error, ref) })
       settle({ model: hfModel(ref.repo, choice, hardware, new Set(status.models.map((m) => m.id))) })

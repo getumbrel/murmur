@@ -5,6 +5,10 @@ vi.mock('@/lib/upkeep', () => ({ upkeep: () => {}, rememberedSet: () => new Set(
 const hostedAppsAllowed = vi.fn(async () => false)
 vi.mock('./hosted-apps-consent', () => ({ hostedAppsAllowed }))
 
+// Whether the agent's Hermes runs models where they read slowly (an Umbrel's CPU or integrated graphics).
+const readsSlowlyOn = vi.fn(async (_hermes: string | null) => true)
+vi.mock('./local-runtime', () => ({ readsSlowlyOn }))
+
 // Hermes's default tool-search list, as /api/config/defaults would have it (none: an older Hermes that doesn't say).
 let defaults: string[] | undefined
 vi.mock('./tool-search', async (actual) => ({
@@ -14,6 +18,7 @@ vi.mock('./tool-search', async (actual) => ({
 
 const { allowHostedApps, hideDesktopToolsets, murmurDefer, murmurDisplay, withHiddenToolsets } = await import('./toolsets')
 const { LIGHT } = await import('./long-chats')
+const { LIGHT_TOOLS } = await import('./tool-search')
 const { api } = (await import('@/hermes/rest')) as unknown as { api: Record<string, unknown> }
 
 beforeEach(() => {
@@ -78,6 +83,14 @@ describe('the plan', () => {
   it('leaves the image tool out once pictures took it out', () => {
     expect(murmurDefer(['manage_catalog', 'todo_list'], DEFAULTS)).toEqual(['manage_catalog'])
     expect(murmurDefer(['manage_catalog'], DEFAULTS)).toBeNull()
+  })
+
+  it('stays to hand where a model reads slowly, as the rarer tools go behind the search', () => {
+    expect(murmurDefer(undefined, DEFAULTS, true)).toEqual(['image_generate', 'manage_catalog', ...LIGHT_TOOLS])
+    expect(murmurDefer(['manage_catalog', ...LIGHT_TOOLS], DEFAULTS, true)).toBeNull()
+    // On another model they come back; when Hermes can't say which model, they stay put.
+    expect(murmurDefer(['manage_catalog', ...LIGHT_TOOLS], DEFAULTS, false)).toEqual(['manage_catalog'])
+    expect(murmurDefer(['manage_catalog', ...LIGHT_TOOLS], DEFAULTS)).toBeNull()
   })
 })
 
@@ -148,6 +161,48 @@ describe('an agent’s config', () => {
     ])
   })
 
+  it('gives an agent on a model that reads slowly fewer tools to hand, and only there', async () => {
+    defaults = ['image_generate', 'todo_list']
+    const inStep = {
+      agent: { disabled_toolsets: ['catalog', 'project', 'connections'] },
+      display: { in_app_tips: false, in_app_tours: false, message_reactions: true },
+      compression: LIGHT,
+      tools: { tool_search: { defer: ['image_generate'] } },
+    }
+    const put = vi.fn(async (..._: unknown[]) => ({ ok: true }))
+    // Hermes's config names only the model ("model": "Qwen3.5-4B-Q4_K_M"); its model options say whose it is.
+    let provider: string | Error = 'llamacpp'
+    const get = vi.fn(async (path: string) => {
+      if (!path.startsWith('/api/model/options')) return { ...inStep, model: 'Qwen3.5-4B-Q4_K_M' }
+      if (provider instanceof Error) throw provider
+      return { provider, model: 'Qwen3.5-4B-Q4_K_M', providers: [] }
+    })
+    Object.assign(api, { get, put })
+    await hideDesktopToolsets('scout')
+    expect(get).toHaveBeenCalledWith('/api/model/options?profile=scout')
+    expect(put.mock.calls).toEqual([
+      ['/api/config?profile=scout', { config: { tools: { tool_search: { defer: ['image_generate', ...LIGHT_TOOLS] } } } }],
+    ])
+
+    // Where models read quickly (a Mac), or on a model elsewhere, or when Hermes can't say, nothing changes.
+    put.mockClear()
+    readsSlowlyOn.mockResolvedValueOnce(false)
+    await hideDesktopToolsets('scout')
+    provider = new Error('unreachable')
+    await hideDesktopToolsets('scout')
+    provider = 'openai-codex'
+    await hideDesktopToolsets('scout')
+    expect(put).not.toHaveBeenCalled()
+
+    // The roster already knows: then Hermes isn't asked.
+    get.mockClear()
+    await hideDesktopToolsets('scout', false, true)
+    expect(get).not.toHaveBeenCalledWith('/api/model/options?profile=scout')
+    expect(put.mock.calls).toEqual([
+      ['/api/config?profile=scout', { config: { tools: { tool_search: { defer: ['image_generate', ...LIGHT_TOOLS] } } } }],
+    ])
+  })
+
   it('keeps long chats light the way the main agent does, on an agent that has nothing of its own', async () => {
     const put = vi.fn(async (..._: unknown[]) => ({ ok: true }))
     const own: Record<string, unknown> = {
@@ -173,7 +228,9 @@ describe('an agent’s config', () => {
     get.mockClear()
     put.mockClear()
     await hideDesktopToolsets('default')
-    expect(get.mock.calls).toEqual([['/api/config?profile=default&include_defaults=false']])
+    expect(get.mock.calls.filter(([path]) => path.startsWith('/api/config'))).toEqual([
+      ['/api/config?profile=default&include_defaults=false'],
+    ])
     expect(put.mock.calls).toEqual([['/api/config?profile=default', { config: { compression: { proactive_prune_tokens: 48_000 } } }]])
   })
 })

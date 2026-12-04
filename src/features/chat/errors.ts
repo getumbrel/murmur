@@ -108,6 +108,29 @@ export function limitLiftsAt(surface: unknown, now = Date.now()): number | undef
 export const LIMIT_WAIT = 'limit_wait'
 export const WAITING_ON_LIMIT = 'Waiting for the model’s limit'
 
+/** The step a reply shows while a model on Hermes's own machine gets ready to answer, and what it says. */
+export const LOCAL_WAIT = 'local_wait'
+export const GETTING_READY = 'Getting ready'
+export const CATCHING_UP = 'Catching up'
+
+/**
+ * What a model Hermes runs itself is doing before its first word, from the
+ * status line Hermes sends meanwhile (agent/chat_completion_local.py and
+ * chat_completion_stream_monitor.py): "⏳ loading <model> into memory — 40%
+ * …", then "⚙ processing prompt — 12%" while it reads what it's given. On
+ * an Umbrel that reading can take minutes, which "Thinking" would misdescribe.
+ */
+export function localWait(status: string): { label: string; percent?: number } | undefined {
+  const step = /^⏳ loading \S.* into memory/.test(status)
+    ? GETTING_READY
+    : /^⚙ processing prompt\b/.test(status)
+      ? CATCHING_UP
+      : undefined
+  if (!step) return undefined
+  const percent = Number(/ — (\d{1,3})%/.exec(status)?.[1])
+  return Number.isFinite(percent) ? { label: step, percent: Math.min(100, percent) } : { label: step }
+}
+
 /**
  * When Hermes will try again (ms), from the status line it sends while it
  * waits out a limit ("⏳ rate limited — resets in ~1h 4m, retrying in 600s

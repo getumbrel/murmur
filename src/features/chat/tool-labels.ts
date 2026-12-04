@@ -498,6 +498,9 @@ export function toolCategory(name: string): ToolCategory {
 
 const PAST: Record<string, string> = {
   Searching: 'Searched',
+  // A model on Hermes's own machine before its first word (errors.ts localWait).
+  Getting: 'Got',
+  Catching: 'Caught',
   Reading: 'Read',
   Opening: 'Opened',
   Clicking: 'Clicked',

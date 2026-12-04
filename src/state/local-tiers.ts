@@ -55,7 +55,14 @@ export type ModelPick = {
   /** Higher is better at agent work; decides between picks that fit. */
   rank: number
   smarts: Smarts
-  speed: { cpu: Speed; gpu: Speed }
+  /**
+   * On a graphics processor; partly or wholly off one (Apple silicon, a card
+   * too small for it); and on a PC's CPU or integrated graphics (`small`, most
+   * Umbrels), where reading what the agent is given (~13K tokens before the
+   * first word) takes minutes: an Intel N150 reads about 25 tokens a second
+   * with the 4B, and writes about 5.
+   */
+  speed: { gpu: Speed; cpu: Speed; small: Speed }
   /** Buddy hue for its card. */
   hue: number
 }
@@ -73,7 +80,7 @@ export const PICKS: ModelPick[] = [
     recurrentLayers: 24,
     rank: 2,
     smarts: 'Good',
-    speed: { cpu: 'Fast', gpu: 'Fastest' },
+    speed: { gpu: 'Fastest', cpu: 'Fast', small: 'Steady' },
     hue: 278,
   },
   {
@@ -87,7 +94,7 @@ export const PICKS: ModelPick[] = [
     recurrentLayers: 24,
     rank: 3,
     smarts: 'Smart',
-    speed: { cpu: 'Steady', gpu: 'Fastest' },
+    speed: { gpu: 'Fastest', cpu: 'Steady', small: 'Slow' },
     hue: 222,
   },
   {
@@ -102,7 +109,7 @@ export const PICKS: ModelPick[] = [
     recurrentLayers: 24,
     rank: 3.5,
     smarts: 'Smart',
-    speed: { cpu: 'Steady', gpu: 'Fastest' },
+    speed: { gpu: 'Fastest', cpu: 'Steady', small: 'Slow' },
     hue: 222,
   },
   {
@@ -118,7 +125,7 @@ export const PICKS: ModelPick[] = [
     draft: true,
     rank: 4,
     smarts: 'Smarter',
-    speed: { cpu: 'Fast', gpu: 'Fastest' },
+    speed: { gpu: 'Fastest', cpu: 'Fast', small: 'Steady' },
     hue: 338,
   },
   {
@@ -133,7 +140,7 @@ export const PICKS: ModelPick[] = [
     recurrentLayers: 48,
     rank: 4.5,
     smarts: 'Smartest',
-    speed: { cpu: 'Slow', gpu: 'Fast' },
+    speed: { gpu: 'Fast', cpu: 'Slow', small: 'Slow' },
     hue: 28,
   },
   {
@@ -149,7 +156,7 @@ export const PICKS: ModelPick[] = [
     draft: true,
     rank: 5,
     smarts: 'Smartest',
-    speed: { cpu: 'Slow', gpu: 'Fast' },
+    speed: { gpu: 'Fast', cpu: 'Slow', small: 'Slow' },
     hue: 28,
   },
   {
@@ -163,7 +170,7 @@ export const PICKS: ModelPick[] = [
     recurrentLayers: 48,
     rank: 5.5,
     smarts: 'Smartest',
-    speed: { cpu: 'Slow', gpu: 'Fast' },
+    speed: { gpu: 'Fast', cpu: 'Slow', small: 'Slow' },
     hue: 28,
   },
 ]
@@ -180,6 +187,8 @@ export type Hardware = {
   gpuName?: string | null
   /** Hermes narrows a model's window to the memory free now, as Umbrel's image does; upstream plans it from all there is. */
   narrows?: boolean
+  /** The engine Hermes runs models with ("metal", "vulkan", "cpu"…), once it's installed. */
+  backend?: string | null
 }
 
 /** What grows with the window: the q8 KV cache over the attending layers, and the recurrent layers' state. */
@@ -252,7 +261,15 @@ function onGpu(pick: ModelPick, hw: Hardware) {
   return hw.vramUsable > 0 && need(pick) <= hw.vramUsable
 }
 
-export const speedOn = (pick: ModelPick, hw: Hardware): Speed => pick.speed[onGpu(pick, hw) ? 'gpu' : 'cpu']
+/**
+ * Reads what it's given slowly: in RAM on a PC, with a CPU or integrated
+ * graphics (most Umbrels), not Apple silicon. Before Hermes has its engine
+ * there's no saying, except that Umbrel's image (`narrows`) never runs on a Mac.
+ */
+export const readsSlowly = (hw: Hardware) => inRam(hw) && (hw.backend ? hw.backend !== 'metal' : Boolean(hw.narrows))
+
+export const speedOn = (pick: ModelPick, hw: Hardware): Speed =>
+  pick.speed[onGpu(pick, hw) ? 'gpu' : readsSlowly(hw) ? 'small' : 'cpu']
 
 export type Offer = {
   pick: ModelPick
