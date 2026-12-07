@@ -8,7 +8,7 @@ import {
 } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { AnimatePresence, animate, motion, useMotionValue, useTransform, type MotionValue } from 'motion/react'
-import { ChevronLeft, ChevronRight, Download, Share, X } from 'lucide-react'
+import { ArrowUpRight, ChevronLeft, ChevronRight, Download, Share, X } from 'lucide-react'
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import { cn } from '@/lib/cn'
 
@@ -51,6 +51,8 @@ export type LightboxProps = {
   onClose: () => void
   onDownload?: () => void
   onShare?: () => void
+  /** Where the photo in view lives, when it can be opened there (umbrelOS's Photos, say): a link and what to call it. */
+  openIn?: (index: number) => { label: string; href: string; target?: string; rel?: string } | undefined
 }
 
 type Size = { w: number; h: number }
@@ -89,12 +91,14 @@ export function Lightbox(props: LightboxProps) {
   return createPortal(<Viewer {...props} />, document.body)
 }
 
-function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, total, thumbnail, onClose, onDownload, onShare }: LightboxProps) {
+function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, total, thumbnail, onClose, onDownload, onShare, openIn }: LightboxProps) {
   const reduced = usePrefersReducedMotion()
   const img = origin instanceof HTMLImageElement ? origin : origin.querySelector('img')
   const photos = album ?? [{ src, name }]
   const [at, setAt] = useState(start)
   const here = photos[at]
+  const opens = openIn?.(at)
+  const there = opens && { label: opens.label, link: { href: opens.href, target: opens.target, rel: opens.rel } }
   const [sizes, setSizes] = useState<Record<string, Size>>({ [src]: { w: img?.naturalWidth || 1200, h: img?.naturalHeight || 900 } })
   const sizeOf = (p: AlbumPhoto) => sizes[p.src] ?? p.size ?? { w: 1200, h: 900 }
   const [, resized] = useState(0)
@@ -566,7 +570,12 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
                   <Download size={19} strokeWidth={1.9} />
                 </button>
               )}
-              {!share && !save && <div className="size-11" />}
+              {there && (
+                <a {...there.link} aria-label={there.label} title={there.label} className={cn(button, 'pointer-events-auto')}>
+                  <ArrowUpRight size={20} strokeWidth={2} />
+                </a>
+              )}
+              {!share && !save && !there && <div className="size-11" />}
             </motion.div>
             {here.from && (
               <motion.div

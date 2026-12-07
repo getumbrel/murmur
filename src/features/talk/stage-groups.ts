@@ -42,8 +42,11 @@ export function groups(items: StageItem[]): Group[] {
     }
     if (it.kind === 'find' && it.find.kind === 'photos' && hasPhotos(it) && it.find.files.length) {
       const { find } = it
-      out.push({ key: `${it.key}:files`, label: findLabel({ ...find, photos: [] }), items: [{ ...it, find: { ...find, photos: [] } }], gallery: false })
-      out.push({ key: it.key, label: findLabel({ ...find, files: [] }), items: [{ ...it, find: { ...find, files: [] } }], gallery: false })
+      // (A search's count is of both together: each half counts its own.)
+      const files = { ...find, photos: [], total: undefined }
+      const photos = { ...find, files: [], total: undefined, reading: undefined }
+      out.push({ key: `${it.key}:files`, label: findLabel(files), items: [{ ...it, find: files }], gallery: false })
+      out.push({ key: it.key, label: findLabel(photos), items: [{ ...it, find: photos }], gallery: false })
       continue
     }
     const label =

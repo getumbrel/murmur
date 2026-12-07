@@ -365,7 +365,7 @@
   position: absolute;
   aspect-ratio: auto;
 }
-.talk-photo .found-more {
+.talk-photo .umb-more {
   backdrop-filter: none;
 }
 .talk-photos-foot {
@@ -429,7 +429,7 @@
 .talk-found .media-skeleton {
   background-color: var(--fill-2);
 }
-.talk-found .found {
+.talk-found .umb-card {
   width: 100%;
   max-width: 460px;
   min-height: 0;

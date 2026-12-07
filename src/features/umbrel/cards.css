@@ -1,73 +1,193 @@
-/* What an agent found on its Umbrel (cards.tsx). */
+/* What an agent found or did on its Umbrel (cards.tsx, icons.tsx). */
 
-.found {
+.umb-card {
   width: min(100%, 440px);
   padding: 12px;
   border-radius: var(--radius-xl);
   background: var(--fill-1);
   box-shadow: inset 0 0 0 0.5px var(--line);
 }
-.found-one {
-  padding: 14px;
-}
 
-.found-head {
+/* One thing and what became of it: a picture, two lines, somewhere to go. */
+.umb-one {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 2px 4px 10px;
 }
-.found-link {
-  display: inline-flex;
-  flex: none;
+.umb-card.umb-one {
+  padding: 12px 14px 12px 12px;
+}
+
+/* ── The head: where it's from, what it is, and the way there ── */
+
+.umb-head {
+  display: flex;
   align-items: center;
-  gap: 2px;
-  height: 28px;
-  padding: 0 10px 0 12px;
+  gap: 10px;
+  padding: 0 2px 10px 0;
+}
+.umb-head:last-child {
+  padding-bottom: 0;
+}
+.umb-title {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-subhead);
+  font-weight: 600;
+  line-height: 1.25rem;
+  letter-spacing: -0.015em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.umb-title-lg {
+  font-size: var(--text-body);
+  letter-spacing: -0.02em;
+}
+.umb-meta {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: var(--text-footnote);
+  line-height: var(--text-footnote--line-height);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.umb-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--success);
+}
+
+/* umbrelOS's own app icons carry their shape and shadow; one Murmur draws sits beside them. */
+.umb-glyph {
+  display: grid;
+  flex: none;
+  place-items: center;
+}
+.umb-glyph img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.14));
+}
+.umb-glyph-drawn {
+  background: linear-gradient(to bottom, color-mix(in oklab, var(--accent) 82%, #fff), var(--accent));
+  box-shadow:
+    inset 0 0.5px 0 rgb(255 255 255 / 0.4),
+    0 1px 1.5px rgb(0 0 0 / 0.14);
+  color: #fff;
+}
+
+.umb-open {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
   border-radius: 999px;
-  background: var(--fill-1);
+  background: var(--fill-2);
+  color: var(--ink-2);
+}
+.umb-open:hover {
+  background: var(--accent-soft);
   color: var(--accent);
+}
+.umb-open svg {
+  transition: translate 220ms var(--ease-out);
+}
+.umb-open:hover svg {
+  translate: 1px -1px;
+}
+
+/* ── What a search understood, and who and what is in a photo ── */
+
+.umb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 0 10px;
+}
+.umb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px 0 7px;
+  border-radius: 999px;
+  background: var(--fill-2);
+  color: var(--ink-2);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+.umb-chip svg {
+  color: var(--ink-3);
+}
+
+/* A part of a card with somewhere of its own to go. */
+.umb-part {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 -2px;
+  padding: 4px 6px 8px 2px;
+  color: var(--ink-2);
   font-size: var(--text-footnote);
   font-weight: 500;
 }
-.found-link:hover {
-  background: var(--fill-2);
+.umb-part > svg {
+  color: var(--ink-3);
+}
+a.umb-part:hover,
+a.umb-part:hover > svg {
+  color: var(--accent);
+}
+.umb-mosaic + .umb-part,
+.umb-about + .umb-part {
+  margin-top: 8px;
 }
 
-/* Photos: the one it's talking about large, the rest beside and beneath it. */
-.found-mosaic {
+/* ── Photos: the one it's talking about large, the rest beside and beneath it ── */
+
+.umb-mosaic {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 3px;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
   overflow: hidden;
   border-radius: var(--radius-lg);
 }
-.found-mosaic[data-count='1'] {
-  grid-template-columns: 1fr;
-}
-.found-mosaic[data-count='2'] {
-  grid-template-columns: repeat(2, 1fr);
-}
-.found-mosaic:is([data-count='3'], [data-count='6']) > :first-child {
-  grid-row: span 2;
-  grid-column: span 2;
-}
-
-.found-tile {
+.umb-tile {
   position: relative;
+  display: block;
+  grid-column: span 2;
   aspect-ratio: 1;
   overflow: hidden;
   background: var(--fill-1);
   cursor: zoom-in;
-  transition: scale 160ms var(--ease-out);
 }
-.found-mosaic[data-count='1'] > .found-tile {
+a.umb-tile {
+  cursor: pointer;
+}
+.umb-mosaic[data-count='1'] > .umb-tile {
+  grid-column: span 6;
   aspect-ratio: 4 / 3;
 }
-.found-tile:active {
-  scale: 0.985;
+.umb-mosaic[data-count='2'] > .umb-tile {
+  grid-column: span 3;
 }
-.found-tile img {
+.umb-mosaic[data-count='4'] > .umb-tile {
+  grid-column: span 3;
+  aspect-ratio: 4 / 3;
+}
+.umb-mosaic[data-count='5'] > .umb-tile:nth-child(-n + 2) {
+  grid-column: span 3;
+  aspect-ratio: 3 / 2;
+}
+.umb-mosaic:is([data-count='3'], [data-count='6']) > :first-child {
+  grid-row: span 2;
+  grid-column: span 4;
+}
+.umb-tile img,
+.umb-cover img {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -79,15 +199,25 @@
     filter 480ms var(--ease-out),
     scale 600ms var(--ease-out);
 }
-.found-tile img[data-loaded] {
+.umb-tile img[data-loaded],
+.umb-cover img[data-loaded] {
   opacity: 1;
   filter: none;
   scale: 1;
 }
-.found-badge {
+@media (hover: hover) {
+  .umb-tile:hover img[data-loaded] {
+    scale: 1.03;
+  }
+}
+.umb-tile:active img[data-loaded] {
+  scale: 0.99;
+  transition-duration: 120ms;
+}
+.umb-badge {
   position: absolute;
-  right: 6px;
   bottom: 6px;
+  left: 6px;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -101,12 +231,19 @@
   font-variant-numeric: tabular-nums;
   backdrop-filter: blur(8px);
 }
-.found-more {
+.umb-heart {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  color: #fff;
+  filter: drop-shadow(0 0.5px 2px rgb(0 0 0 / 0.5));
+}
+.umb-more {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
-  background: rgb(0 0 0 / 0.38);
+  background: rgb(0 0 0 / 0.42);
   color: #fff;
   font-size: 19px;
   font-weight: 600;
@@ -114,27 +251,244 @@
   backdrop-filter: blur(2px);
 }
 
-/* Files: what each is, and the words that matched. */
-.found-files {
+/* What's known about the one photo it opened. */
+.umb-about {
+  padding: 10px 2px 0;
+}
+.umb-about .umb-chips {
+  padding-bottom: 8px;
+}
+.umb-facts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  padding: 0 2px 2px;
+  color: var(--ink-3);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-caption--line-height);
+  white-space: nowrap;
+}
+.umb-facts svg {
+  flex: none;
+}
+
+/* A square picture that stands for a set of them. */
+.umb-cover {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--fill-2);
+  color: var(--ink-3);
+}
+
+/* Albums: each a small stack of prints, its newest on top. */
+.umb-albums {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px 10px;
+  padding: 6px 2px 2px;
+}
+.umb-album {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  min-width: 0;
+  isolation: isolate;
 }
-.found-mosaic + .found-files {
-  margin-top: 10px;
+.umb-album-stack {
+  position: relative;
+  margin: 9px 0 8px;
+  border-radius: var(--radius-md);
+  box-shadow:
+    0 0 0 0.5px var(--line-strong),
+    0 2px 6px -2px rgb(0 0 0 / 0.18);
+  transition: translate 260ms var(--ease-out);
 }
-.found-file {
+.umb-album-stack::before,
+.umb-album-stack::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  border-radius: 9px 9px 0 0;
+  background: var(--fill-3);
+  transition: translate 260ms var(--ease-out);
+}
+.umb-album-stack::before {
+  inset: -4px 7% auto;
+  height: 12px;
+  box-shadow: 0 0 0 0.5px var(--line);
+}
+.umb-album-stack::after {
+  inset: -8px 15% auto;
+  height: 12px;
+  opacity: 0.6;
+}
+@media (hover: hover) {
+  a.umb-album:hover .umb-album-stack {
+    translate: 0 1px;
+  }
+  a.umb-album:hover .umb-album-stack::before {
+    translate: 0 -1px;
+  }
+  a.umb-album:hover .umb-album-stack::after {
+    translate: 0 -2px;
+  }
+}
+.umb-album .umb-label {
+  text-align: left;
+}
+.umb-album .umb-sub {
+  text-align: left;
+}
+
+/* A name under a picture, and a quieter line under that. */
+.umb-label {
+  overflow: hidden;
+  width: 100%;
+  color: var(--ink);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption--line-height);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.umb-label[data-lines='2'] {
+  display: -webkit-box;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.umb-sub {
+  width: 100%;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  text-align: center;
+}
+
+/* People: a face each, in a colour of their own. */
+.umb-people {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(68px, 1fr));
+  gap: 12px 4px;
+  padding: 2px 0 4px;
+}
+.umb-person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+}
+.umb-face {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 5px;
+  border-radius: 999px;
+  background: linear-gradient(to bottom, oklch(0.82 0.09 var(--face)), oklch(0.68 0.13 var(--face)));
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.08);
+  color: #fff;
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-shadow: 0 0.5px 1px rgb(0 0 0 / 0.18);
+}
+
+/* A few photos, fanned out: what was just done to them. */
+.umb-fan {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 64px;
+  height: 52px;
+}
+.umb-fan > span {
+  position: absolute;
+  width: 38px;
+  border-radius: 7px;
+  box-shadow:
+    0 0 0 1.5px var(--bg-elevated),
+    0 2px 6px -1px rgb(0 0 0 / 0.25);
+}
+.umb-fan .umb-cover {
+  border-radius: 7px;
+}
+.umb-fan[data-faded] img {
+  filter: grayscale(1);
+  opacity: 0.7;
+}
+
+/* ── Files: each as Files shows it, where it is, and why it matched ── */
+
+.umb-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 -4px -4px;
+}
+.umb-mosaic + .umb-rows,
+.umb-about + .umb-rows,
+.umb-chips + .umb-rows {
+  margin-top: 8px;
+}
+.umb-row {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 7px 8px;
+  padding: 6px 8px;
   border-radius: var(--radius-md);
   text-align: left;
 }
-a.found-file:hover {
+a.umb-row:hover {
   background: var(--fill-1);
 }
-.found-snippet {
+.umb-name {
+  display: block;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-subhead);
+  font-weight: 500;
+  line-height: 1.25rem;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.umb-where {
+  display: block;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: var(--text-footnote);
+  line-height: var(--text-footnote--line-height);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.umb-route {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.umb-route svg {
+  flex: none;
+}
+.umb-why {
+  display: block;
+  margin-top: 1px;
+  color: var(--accent);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption--line-height);
+}
+.umb-snippet {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -143,22 +497,186 @@ a.found-file:hover {
   font-size: var(--text-footnote);
   line-height: var(--text-footnote--line-height);
 }
+.umb-rest {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 2px 0 4px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: var(--ink-3);
+  font-size: var(--text-footnote);
+}
+a.umb-rest:hover {
+  color: var(--accent);
+}
+.umb-foot {
+  padding: 6px 4px 0;
+  color: var(--ink-3);
+  font-size: var(--text-footnote);
+}
+.umb-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px 3px 7px;
+  border-radius: 999px;
+  background: var(--fill-2);
+  color: var(--ink-3);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
 
-/* Apps: icons the way a home screen shows them. */
-.found-apps {
+/* umbrelOS's file pictures leave room around themselves; here they fill their square. */
+.umb-file-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+}
+.umb-file-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  scale: 1.2;
+  filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.1));
+}
+.umb-file-icon[data-full] img {
+  scale: 0.84;
+}
+
+/* Its folder, in the agent's colour. */
+.umb-folder {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+}
+.umb-folder > svg:first-child {
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.12));
+}
+.umb-folder-body {
+  fill: var(--accent);
+}
+.umb-folder-mark {
+  position: absolute;
+  top: 31%;
+  left: 24%;
+  width: 52%;
+  height: 46%;
+  color: rgb(0 0 0 / 0.26);
+}
+.umb-filed-icon {
+  flex: none;
+  transition:
+    filter 300ms var(--ease-out),
+    opacity 300ms var(--ease-out);
+}
+.umb-filed-icon[data-gone] {
+  opacity: 0.6;
+  filter: grayscale(1);
+}
+
+/* A folder, the way Files shows one. */
+.umb-items {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px 2px;
+  margin: 0 -4px -4px;
+}
+.umb-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 8px 4px 6px;
+  border-radius: var(--radius-md);
+}
+a.umb-item:hover {
+  background: var(--fill-1);
+}
+@media (hover: hover) {
+  .umb-item .umb-folder,
+  .umb-item .umb-file-icon {
+    transition: translate 260ms var(--ease-out);
+  }
+  a.umb-item:hover :is(.umb-folder, .umb-file-icon) {
+    translate: 0 -1.5px;
+  }
+}
+.umb-item-more {
+  justify-content: flex-start;
+  height: 100%;
+}
+.umb-item-more > span {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--fill-2);
+  color: var(--ink-2);
+  font-size: var(--text-footnote);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* How far umbrelOS has read, when that's why there may be more. */
+.umb-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  padding: 9px 4px 0;
+  border-top: 0.5px solid var(--line);
+  color: var(--ink-3);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+}
+.umb-note svg {
+  flex: none;
+  rotate: -90deg;
+}
+.umb-note-track,
+.umb-note-fill {
+  fill: none;
+  stroke-width: 2.5;
+}
+.umb-note-track {
+  stroke: var(--fill-3);
+}
+.umb-note-fill {
+  stroke: var(--ink-3);
+  stroke-linecap: round;
+}
+
+/* ── Apps: icons the way a home screen shows them ── */
+
+.umb-apps {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
   gap: 12px 6px;
   padding: 2px 0 4px;
 }
-.found-app {
+.umb-app {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
-.found-icon {
+.umb-app .umb-label {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+.umb-app .umb-sub {
+  margin-top: -5px;
+}
+.umb-app-icon {
+  position: relative;
   display: grid;
   flex: none;
   place-items: center;
@@ -168,18 +686,29 @@ a.found-file:hover {
     inset 0 0 0 0.5px var(--line-strong),
     0 1px 2px rgb(0 0 0 / 0.06);
   color: var(--ink-2);
-  transition: filter 300ms var(--ease-out), opacity 300ms var(--ease-out);
+  transition:
+    filter 400ms var(--ease-out),
+    opacity 400ms var(--ease-out);
 }
-.found-icon img {
+.umb-app-icon img {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
-.found-icon[data-dim] {
-  opacity: 0.55;
+/* The hairline sits over the picture, so a dark icon keeps its edge on a dark card. */
+.umb-app-icon::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 0.5px var(--line-strong);
+  content: '';
+  pointer-events: none;
+}
+.umb-app-icon[data-dim] {
+  opacity: 0.6;
   filter: grayscale(1);
 }
-.found-update {
+.umb-update {
   position: absolute;
   top: -3px;
   right: -3px;
@@ -189,16 +718,47 @@ a.found-file:hover {
   background: var(--accent);
   box-shadow: 0 0 0 2px var(--bg);
 }
-.found-pill {
-  flex: none;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--fill-1);
-  color: var(--ink-3);
-  font-size: var(--text-caption);
-  font-weight: 500;
+
+/* One app. While it arrives, a dial fills over its icon, the way a phone shows it. */
+.umb-app-card {
+  padding: 14px;
 }
-.found-open {
+.umb-app-lead {
+  position: relative;
+  flex: none;
+}
+.umb-app-lead[data-busy] .umb-app-icon[data-dim] {
+  opacity: 1;
+  filter: grayscale(0.4) brightness(0.55);
+}
+.umb-dial {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  rotate: -90deg;
+}
+.umb-dial-track,
+.umb-dial-fill {
+  fill: none;
+  stroke-width: 3.5;
+}
+.umb-dial-track {
+  stroke: rgb(255 255 255 / 0.28);
+}
+.umb-dial-fill {
+  stroke: #fff;
+  stroke-linecap: round;
+}
+.umb-dial-turning {
+  animation: umb-turn 1.1s linear infinite;
+}
+@keyframes umb-turn {
+  to {
+    rotate: 270deg;
+  }
+}
+.umb-go {
   flex: none;
   height: 32px;
   padding: 0 16px;
@@ -209,47 +769,78 @@ a.found-file:hover {
   font-weight: 600;
   line-height: 32px;
 }
-.found-progress {
-  height: 4px;
+.umb-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
   margin-top: 14px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--line);
+}
+.umb-stats > div + div {
+  padding-left: 12px;
+  border-left: 0.5px solid var(--line);
+}
+.umb-stats dt {
+  color: var(--ink-3);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+}
+.umb-stats dd {
+  color: var(--ink);
+  font-size: var(--text-subhead);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.015em;
+}
+.umb-blurb {
+  display: -webkit-box;
   overflow: hidden;
-  border-radius: 999px;
-  background: var(--fill-2);
+  margin-top: 12px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--ink-2);
+  font-size: var(--text-footnote);
+  line-height: var(--text-footnote--line-height);
 }
-.found-progress > i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-}
-.found-progress[data-sweep] > i {
-  width: 32%;
-  animation: found-sweep 1.4s var(--ease-out) infinite;
-}
-@keyframes found-sweep {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(320%);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .found-progress[data-sweep] > i {
-    width: 100%;
-    opacity: 0.4;
-    animation: none;
-  }
+.umb-blurb + .umb-facts {
+  margin-top: 8px;
+  padding: 0;
 }
 
-/* The Umbrel's health: one ring each. */
-.found-rings {
+/* ── The Umbrel itself ── */
+
+.umb-device {
+  display: grid;
+  flex: none;
+  place-items: center;
+}
+.umb-device img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.18));
+}
+.umb-device[data-wide] img {
+  border-radius: 3px;
+}
+/* (umbrelOS's devices are dark things: on a dark card, a rim of light finds their edge.) */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .umb-device img {
+    filter: drop-shadow(0 0 0.5px rgb(255 255 255 / 0.55)) drop-shadow(0 0 6px rgb(255 255 255 / 0.1));
+  }
+}
+:root[data-theme='dark'] .umb-device img {
+  filter: drop-shadow(0 0 0.5px rgb(255 255 255 / 0.55)) drop-shadow(0 0 6px rgb(255 255 255 / 0.1));
+}
+
+/* Its health: one ring each. */
+.umb-rings {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
-  padding: 4px 0 2px;
+  padding: 6px 0 2px;
 }
-.found-ring {
+.umb-ring {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -258,24 +849,24 @@ a.found-file:hover {
   margin: 0;
   text-align: center;
 }
-.found-ring svg {
+.umb-ring svg {
   rotate: -90deg;
 }
-.found-ring-track {
+.umb-ring-track {
   fill: none;
   stroke: var(--fill-2);
   stroke-width: 6;
 }
-.found-ring-fill {
+.umb-ring-fill {
   fill: none;
   stroke: var(--accent);
   stroke-width: 6;
   stroke-linecap: round;
 }
-.found-ring[data-high] .found-ring-fill {
+.umb-ring[data-high] .umb-ring-fill {
   stroke: var(--warning);
 }
-.found-ring-value {
+.umb-ring-value {
   position: absolute;
   top: 0;
   display: grid;
@@ -288,61 +879,194 @@ a.found-file:hover {
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
+.umb-warning {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 10px;
+  color: var(--warning);
+  font-size: var(--text-footnote);
+  font-weight: 500;
+}
 
-@media (prefers-reduced-motion: reduce) {
-  .found-tile img {
-    filter: none;
-    scale: 1;
-    transition: opacity 200ms linear;
+/* What's using the most memory. */
+.umb-busiest {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px 4px 2px;
+  border-top: 0.5px solid var(--line);
+}
+.umb-busiest li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--ink-2);
+  font-size: var(--text-footnote);
+}
+.umb-bar {
+  flex: none;
+  width: 72px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--fill-2);
+}
+.umb-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transform-origin: left;
+}
+.umb-amount {
+  flex: none;
+  min-width: 52px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* An update on its way down. */
+.umb-progress {
+  height: 4px;
+  margin: 2px 2px 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--fill-2);
+}
+.umb-progress > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.umb-progress[data-sweep] > i {
+  width: 32%;
+  animation: umb-sweep 1.4s var(--ease-out) infinite;
+}
+@keyframes umb-sweep {
+  from {
+    transform: translateX(-100%);
   }
+  to {
+    transform: translateX(320%);
+  }
+}
+.umb-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 2px 4px 2px 40px;
+  color: var(--ink-2);
+  font-size: var(--text-footnote);
+  line-height: var(--text-footnote--line-height);
+}
+.umb-notes li {
+  position: relative;
+}
+.umb-notes li::before {
+  content: '';
+  position: absolute;
+  top: 7px;
+  left: -12px;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--ink-3);
+  opacity: 0.6;
 }
 
 /* Found nothing: one quiet line. */
-.found-none {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-}
-.found-none-icon {
-  flex: none;
+.umb-none {
   display: grid;
+  flex: none;
   place-items: center;
   width: 40px;
   height: 40px;
   border-radius: var(--radius-md);
-  color: var(--ink-3);
   background: var(--fill-2);
+  color: var(--ink-3);
 }
 
 /* What's coming, while it looks. */
-.found-rows {
+/* (On a card, the shimmer has to show against the card's own fill.) */
+.umb-card .media-skeleton {
+  background:
+    linear-gradient(100deg, transparent 30%, var(--fill-2) 50%, transparent 70%) 0 0 / 200% 100%,
+    var(--fill-2);
+}
+.umb-item-coming i {
+  width: 44px;
+  height: 44px;
+  margin: 2px 0;
+  border-radius: var(--radius-md);
+  animation-delay: inherit;
+}
+.umb-item-coming b {
+  width: 70%;
+  height: 10px;
+  margin-bottom: 4px;
+  border-radius: 5px;
+  animation-delay: inherit;
+}
+.umb-coming {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 4px 8px 6px;
+  padding: 4px 4px 6px;
 }
-.found-row {
+.umb-coming > span {
   display: flex;
   align-items: center;
   gap: 12px;
 }
-.found-row-icon {
+.umb-coming i {
   flex: none;
   width: 40px;
   height: 40px;
   border-radius: var(--radius-md);
   animation-delay: inherit;
 }
-.found-row-line {
-  height: 12px;
+.umb-coming b {
   width: 62%;
+  height: 12px;
   border-radius: 6px;
   animation-delay: inherit;
 }
-.found-row:nth-child(2) .found-row-line {
+.umb-coming > span:nth-child(2) b {
   width: 48%;
 }
-.found-row:nth-child(3) .found-row-line {
+.umb-coming > span:nth-child(3) b {
   width: 56%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .umb-tile img,
+  .umb-cover img {
+    filter: none;
+    scale: 1;
+    transition: opacity 200ms linear;
+  }
+  .umb-tile:hover img[data-loaded] {
+    scale: 1;
+  }
+  .umb-progress[data-sweep] > i {
+    width: 100%;
+    opacity: 0.4;
+    animation: none;
+  }
+  .umb-dial-turning {
+    animation: none;
+  }
+  .umb-open svg,
+  .umb-album-stack,
+  .umb-album-stack::before,
+  .umb-album-stack::after,
+  .umb-item .umb-folder,
+  .umb-item .umb-file-icon {
+    transition: none;
+  }
 }

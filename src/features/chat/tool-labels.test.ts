@@ -18,6 +18,30 @@ describe('tools from connected servers', () => {
     expect(toolLabel('mcp__notes__summarize_page', {}).label).toBe('Summarize page')
   })
 
+  it('read the way you’d say them, for what umbrelOS itself does', () => {
+    expect(toolLabel('mcp__umbrel__search_files', { query: 'dog on the beach', scope: 'photos' })).toEqual({ label: 'Searching your photos', category: 'other', detail: 'dog on the beach' })
+    expect(toolLabel('mcp__umbrel__search_files', { query: 'lease' }).label).toBe('Searching your Umbrel')
+    // (Not by its ID, which says nothing.)
+    expect(toolLabel('mcp__umbrel__get_photo', { photoId: 'a'.repeat(64), image: true })).toEqual({ label: 'Looking at a photo', category: 'other' })
+    expect(toolLabel('mcp__umbrel__set_photos_favorite', { photoIds: ['a'.repeat(64)], favorite: true }).label).toBe('Adding to your favorites')
+    expect(toolLabel('mcp__umbrel_office__move', { path: '/Home/Downloads/Atlas of Birds.epub', toDirectory: '/Home/Documents' })).toEqual({
+      label: 'Moving a file',
+      category: 'other',
+      detail: 'Atlas of Birds.epub',
+    })
+    expect(toolLabel('mcp__umbrel__list_apps', {}).label).toBe('Checking your apps')
+    expect(toolLabel('mcp__umbrel__search_app_store', { query: 'media server' })).toEqual({ label: 'Looking in the App Store', category: 'other', detail: 'media server' })
+    expect(toolLabel('mcp__umbrel__install_app', { appId: 'home-assistant' })).toEqual({ label: 'Installing an app', category: 'other', detail: 'Home Assistant' })
+    // A second Umbrel goes by its name.
+    expect(toolLabel('mcp__umbrel__get_system_resources', {}).label).toBe('Checking on your Umbrel')
+    expect(toolLabel('mcp__umbrel_office__get_system_resources', {}).label).toBe('Checking on Umbrel Office')
+    expect(toolLabel('mcp__umbrel_office__search_files', { query: 'lease' }).label).toBe('Searching Umbrel Office')
+    for (const tool of ['create_album', 'trash_photos', 'restore_photos', 'update_person', 'merge_people', 'trash', 'install_os_update', 'restart_device', 'install_app', 'uninstall_app', 'restart_app'])
+      expect(pastLabel(toolLabel(`mcp__umbrel__${tool}`, {}).label)).not.toBe(toolLabel(`mcp__umbrel__${tool}`, {}).label)
+    // Another server's tool of the same name is its own.
+    expect(toolLabel('mcp__github__move', { path: 'a/b' }).label).toBe('Moving')
+  })
+
   it('sum up by server', () => {
     expect(didSummary(['mcp__umbrel__get_storage', 'mcp__umbrel__list_files'])).toBe('Used your Umbrel')
     expect(didSummary(['web_search', 'mcp__umbrel__list_files'])).toBe('Searched the web and used your Umbrel')

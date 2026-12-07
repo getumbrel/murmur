@@ -243,11 +243,104 @@ function machineLabel(tool: string, a: Args): ToolLabel | undefined {
   }
 }
 
+const lastOf = (path: unknown) => (typeof path === 'string' ? path.split('/').filter(Boolean).pop() : undefined)
+
+/**
+ * umbrelOS's own tools (umbrel/…/mcp/tools/{search,photos,files,system}.ts), where the tool's name
+ * tidied isn't how a person would say it: "set photos favorite", a photo by its ID.
+ */
+function umbrelLabel(server: string, tool: string, a: Args): ToolLabel | undefined {
+  const step = (label: string, detail?: string): ToolLabel => ({ label, category: 'other', ...(detail && { detail: clip(detail) }) })
+  // Someone with a second Umbrel hears which one: "Checking on Umbrel Office".
+  const umbrel = serverName(server)
+  const app = str(a.appId) && serverName(str(a.appId)!)
+  switch (tool) {
+    case 'search':
+    case 'search_files':
+      return step(a.scope === 'photos' ? 'Searching your photos' : a.scope === 'files' ? 'Searching your files' : `Searching ${umbrel}`, str(a.query))
+    case 'list_photos':
+      return step('Looking through your photos')
+    case 'get_photo':
+      return step('Looking at a photo')
+    case 'list_albums':
+      return step('Looking through your albums')
+    case 'list_people':
+      return step('Checking who’s in your photos')
+    case 'create_album':
+      return step('Making an album', str(a.name))
+    case 'update_album':
+      return step('Renaming an album', str(a.name))
+    case 'delete_album':
+      return step('Deleting an album')
+    case 'add_photos_to_album':
+      return step('Adding photos to an album')
+    case 'remove_photos_from_album':
+      return step('Removing photos from an album')
+    case 'set_photos_favorite':
+      return step(a.favorite === false ? 'Removing from your favorites' : 'Adding to your favorites')
+    case 'trash_photos':
+      return step('Deleting photos')
+    case 'restore_photos':
+      return step('Restoring photos')
+    case 'update_person':
+      return step('Naming someone in your photos', str(a.name))
+    case 'merge_people':
+      return step('Tidying who’s in your photos')
+    case 'list_directory':
+      return step('Looking in a folder', lastOf(a.path))
+    case 'create_directory':
+      return step('Making a folder', lastOf(a.path))
+    case 'move':
+      return step('Moving a file', lastOf(a.path))
+    case 'copy':
+      return step('Copying a file', lastOf(a.path))
+    case 'rename':
+      return step('Renaming a file', lastOf(a.path))
+    case 'trash':
+      return step('Moving a file to Trash', lastOf(a.path))
+    case 'list_apps':
+      return step('Checking your apps')
+    case 'get_app_status':
+    case 'get_app_details':
+      return step('Checking on an app', app)
+    case 'search_app_store':
+      return step('Looking in the App Store', str(a.query))
+    case 'get_app_store_details':
+      return step('Looking at an app', app)
+    case 'install_app':
+      return step('Installing an app', app)
+    case 'update_app':
+      return step('Updating an app', app)
+    case 'start_app':
+      return step('Starting an app', app)
+    case 'stop_app':
+      return step('Stopping an app', app)
+    case 'restart_app':
+      return step('Restarting an app', app)
+    case 'uninstall_app':
+      return step('Removing an app', app)
+    case 'get_system_info':
+    case 'get_system_resources':
+      return step(`Checking on ${umbrel}`)
+    case 'check_os_update':
+      return step('Checking for an update')
+    case 'install_os_update':
+      return step('Updating umbrelOS')
+    case 'get_os_update_status':
+      return step('Checking on the update')
+    case 'restart_device':
+      return step(`Restarting ${umbrel}`)
+  }
+  return undefined
+}
+
 function connected(name: string, args: Args): ToolLabel | undefined {
   const m = MCP.exec(name)
   if (!m) return undefined
   const machine = machineLabel(m[2], args)
   if (machine) return machine
+  const umbrel = /^umbrel(os)?(_|$)/i.test(m[1]) ? umbrelLabel(m[1], m[2], args) : undefined
+  if (umbrel) return umbrel
   const [verb, ...rest] = humanize(m[2]).toLowerCase().split(' ')
   const known = VERBS[verb]
   const label = known ? [known[0], ...rest].join(' ') : humanize(m[2])
@@ -527,6 +620,9 @@ const PAST: Record<string, string> = {
   Drafting: 'Drafted',
   Connecting: 'Connected',
   Finding: 'Found',
+  Naming: 'Named',
+  Tidying: 'Tidied',
+  Restoring: 'Restored',
   'Double-clicking': 'Double-clicked',
   'Right-clicking': 'Right-clicked',
   Dragging: 'Dragged',

@@ -6,6 +6,7 @@
 // can't. It names itself, so umbrelOS lists the request as Murmur's.
 //
 //   GET /murmur/umbrel/photo?agent=<profile>&server=<name>&id=<photo id>&v=<Murmur's version>
+//   GET /murmur/umbrel/photo?agent=<profile>&server=<name>&album=<album id>&v=…   (its cover: the newest photo in it)
 
 import type http from 'node:http'
 import type { Hermes } from './hermes.ts'
@@ -13,9 +14,12 @@ import { hermesFor } from './connection.ts'
 import { sendJson } from './http.ts'
 
 const PHOTO_ID = /^[a-f0-9]{64}$/
+const ALBUM_ID = /^[A-Za-z0-9-]{1,64}$/
 const NAME = /^[A-Za-z0-9_.-]{1,64}$/
 /** How long an agent's address and key are trusted before they're read again. */
 const CREDENTIALS_MS = 5 * 60_000
+/** How long an album's cover is taken to be the photo it was: one added since shows soon enough. */
+const COVER_MS = 5 * 60_000
 /** Pictures kept in memory: a grid's worth for a good while (each is 20–60 KB). */
 const KEEP = 400
 /** At most this many at once per Umbrel: it makes each on demand. */
@@ -27,6 +31,12 @@ type Picture = { type: string; body: Buffer }
 const credentials = new WeakMap<Hermes, Map<string, Promise<Credentials | null>>>()
 const pictures = new Map<string, Picture>()
 const fetching = new Map<string, Promise<Picture | null>>()
+const covers = new Map<string, { id: string | null; at: number }>()
+/**
+ * What each Umbrel's get_photo calls a photo's ID: `photoId` since umbrelOS
+ * 2.1, `id` in the preview before it. Learned from the first one that answers.
+ */
+const idNames = new Map<string, 'photoId' | 'id'>()
 
 /** Where Hermes keeps a server's key (mcp_config._env_key_for_server; umbrel-mcp.ts). */
 const envKeyOf = (server: string) => `MCP_${server.toUpperCase().replace(/[^A-Z0-9_]/g, '_')}_API_KEY`
@@ -111,29 +121,75 @@ async function callTool(c: Credentials, name: string, args: Record<string, unkno
   return null
 }
 
-export async function fetchPicture(hermes: Hermes, agent: string, server: string, id: string, version: string): Promise<Picture | null> {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const c = await credentialsFor(hermes, agent, server, attempt > 0)
-    if (!c) return null
+/**
+ * With the agent's key, at its address. Either can have changed since it was
+ * read: a key umbrelOS turns down is read again, once, and so is an address
+ * that doesn't answer, in case the Umbrel was connected again somewhere else.
+ * Still turned down: there's nothing to have.
+ */
+async function asAgent<T>(hermes: Hermes, agent: string, server: string, work: (c: Credentials) => Promise<T | null>): Promise<T | null> {
+  let c = await credentialsFor(hermes, agent, server)
+  for (let attempt = 0; c; attempt++) {
     try {
-      const result = await inTurn(c.url, () => callTool(c, 'get_photo', { id, image: true }, version))
-      if (!result || result.isError) return null
-      const image = (result.content ?? []).find(
-        (b): b is { type: 'image'; data: string; mimeType: string } =>
-          !!b && typeof b === 'object' && (b as { type?: unknown }).type === 'image' && typeof (b as { data?: unknown }).data === 'string',
-      )
-      if (!image || !/^image\/(webp|jpeg|png|avif|gif)$/.test(image.mimeType)) return null
-      return { type: image.mimeType, body: Buffer.from(image.data, 'base64') }
+      return await work(c)
     } catch (error) {
-      // A key that changed since it was read: read it again, once. Still no: there's no picture to have.
-      if (error instanceof Refused) {
-        if (!attempt) continue
-        return null
+      const refused = error instanceof Refused
+      if (attempt) {
+        if (refused) return null
+        throw error
       }
-      throw error
+      const now = await credentialsFor(hermes, agent, server, true)
+      // The same address would only fail the same way.
+      if (!refused && now?.url === c.url) throw error
+      c = now
     }
   }
   return null
+}
+
+type Result = Awaited<ReturnType<typeof callTool>>
+
+function imageIn(result: Result): Picture | null {
+  if (!result || result.isError) return null
+  const image = (result.content ?? []).find(
+    (b): b is { type: 'image'; data: string; mimeType: string } =>
+      !!b && typeof b === 'object' && (b as { type?: unknown }).type === 'image' && typeof (b as { data?: unknown }).data === 'string',
+  )
+  if (!image || !/^image\/(webp|jpeg|png|avif|gif)$/.test(image.mimeType)) return null
+  return { type: image.mimeType, body: Buffer.from(image.data, 'base64') }
+}
+
+export async function fetchPicture(hermes: Hermes, agent: string, server: string, id: string, version: string): Promise<Picture | null> {
+  return asAgent(hermes, agent, server, async (c) => {
+    // By the name this Umbrel answered to last; else the current one, then the preview's.
+    const first = idNames.get(c.url) ?? 'photoId'
+    for (const name of [first, first === 'photoId' ? 'id' : 'photoId'] as const) {
+      const picture = imageIn(await inTurn(c.url, () => callTool(c, 'get_photo', { [name]: id, image: true }, version)))
+      if (!picture) continue
+      idNames.set(c.url, name)
+      return picture
+    }
+    return null
+  })
+}
+
+/** The photo an album shows itself by: the newest in it. */
+export async function fetchCover(hermes: Hermes, agent: string, server: string, albumId: string, version: string): Promise<string | null> {
+  return asAgent(hermes, agent, server, async (c) => {
+    const result = await inTurn(c.url, () => callTool(c, 'list_photos', { albumId, limit: 1 }, version))
+    if (!result || result.isError) return null
+    for (const block of result.content ?? []) {
+      const text = (block as { type?: unknown; text?: unknown } | null)?.type === 'text' ? (block as { text?: unknown }).text : undefined
+      if (typeof text !== 'string') continue
+      try {
+        const id = (JSON.parse(text) as { photos?: { photoId?: unknown }[] }).photos?.[0]?.photoId
+        if (typeof id === 'string' && PHOTO_ID.test(id)) return id
+      } catch {
+        /* not this one */
+      }
+    }
+    return null
+  })
 }
 
 function keep(key: string, picture: Picture) {
@@ -146,9 +202,10 @@ export async function handleUmbrel(req: http.IncomingMessage, res: http.ServerRe
   if (url.pathname !== '/murmur/umbrel/photo' || req.method !== 'GET') return false
   const agent = url.searchParams.get('agent') ?? ''
   const server = url.searchParams.get('server') ?? ''
-  const id = url.searchParams.get('id') ?? ''
+  const album = url.searchParams.get('album')
+  let id = url.searchParams.get('id') ?? ''
   const version = (url.searchParams.get('v') ?? '').slice(0, 32) || 'unknown'
-  if (!NAME.test(agent) || !NAME.test(server) || !PHOTO_ID.test(id)) {
+  if (!NAME.test(agent) || !NAME.test(server) || !(album != null ? ALBUM_ID.test(album) : PHOTO_ID.test(id))) {
     sendJson(res, 400, { error: 'bad_request' })
     return true
   }
@@ -156,6 +213,26 @@ export async function handleUmbrel(req: http.IncomingMessage, res: http.ServerRe
   if (!hermes) {
     sendJson(res, 409, { error: 'hermes_gone' })
     return true
+  }
+  if (album != null) {
+    const of = `${hermes.url}\n${agent}\n${server}\n${album}`
+    let cover = covers.get(of)
+    if (!cover || Date.now() - cover.at > COVER_MS) {
+      try {
+        cover = { id: await fetchCover(hermes, agent, server, album, version), at: Date.now() }
+      } catch {
+        sendJson(res, 502, { error: 'umbrel_unreachable' })
+        return true
+      }
+      covers.delete(of)
+      covers.set(of, cover)
+      while (covers.size > KEEP) covers.delete(covers.keys().next().value!)
+    }
+    if (!cover.id) {
+      sendJson(res, 404, { error: 'not_found' })
+      return true
+    }
+    id = cover.id
   }
   const key = `${hermes.url}\n${agent}\n${server}\n${id}`
   let picture = pictures.get(key) ?? null
@@ -180,8 +257,8 @@ export async function handleUmbrel(req: http.IncomingMessage, res: http.ServerRe
   res.writeHead(200, {
     'content-type': picture.type,
     'content-length': picture.body.length,
-    // The same photo, the same picture: kept by this browser for a day.
-    'cache-control': 'private, max-age=86400',
+    // The same photo, the same picture: kept by this browser for a day. An album's cover is whichever is newest.
+    'cache-control': album != null ? 'private, max-age=300' : 'private, max-age=86400',
     'x-content-type-options': 'nosniff',
   })
   res.end(picture.body)

@@ -8,7 +8,8 @@
 //                          "[[tool done]]" once Hermes sends back its result
 //   [[tools: base64]]      call several tools one after another in the same
 //                          turn (base64 of [{name, args}], see `toolsTag`),
-//                          then answer "[[tools done]]"
+//                          then answer "[[tools done]]", or a `[[say: text]]`
+//                          in the same message
 //   [[slow: ms]]           stream the answer a word at a time, `ms` apart
 //   [[fail]]               refuse the request (400), an error Hermes won't retry
 //   [[limit: s]]           turn the request away at a usage limit (429) that
@@ -32,12 +33,16 @@
 // small umbrelOS: its search and get_photo tools, and a machine's screenshot
 // and controls, answering in umbrelOS's shapes (src/features/umbrel/finds.ts,
 // src/features/machine/shots.ts), with no sessions, as umbrelOS keeps none.
+// /mcp/umbrel-2.1 and /mcp/umbrel-2.0 are a fuller one, on those versions
+// (src/features/umbrel/fake-umbrel.ts): umbrelOS 2.1 changed what its tools
+// are called and how they answer.
 // And a server that wants a key: everything under /keyed/ is the same, but
 // answers 401 without `Bearer ${MODEL_KEY}`; and one more that doesn't, under
 // /second/. A request is kept with the address it came to.
 
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { answerFakeUmbrel, type Era } from '../../src/features/umbrel/fake-umbrel.ts'
 
 export const MODELS = ['murmur-fake-small', 'murmur-fake-large']
 export const MODEL_KEY = 'murmur-fake-key'
@@ -88,7 +93,7 @@ export function decide(body: Body): Reply {
     const calls = JSON.parse(Buffer.from(steps[1], 'base64').toString()) as { name: string; args: unknown }[]
     const done = messages.slice(userAt + 1).filter((m) => m.role === 'tool').length
     if (done < calls.length) return { kind: 'tool', name: calls[done].name, args: JSON.stringify(calls[done].args) }
-    return { kind: 'text', text: '[[tools done]]' }
+    return { kind: 'text', text: textOf(messages[userAt]?.content).match(/\[\[say:\s*([\s\S]*?)\]\]/)?.[1].trim() ?? '[[tools done]]' }
   }
 
   if (last?.role === 'tool') return { kind: 'text', text: '[[tool done]]' }
@@ -217,6 +222,16 @@ export async function startFakeModel(port = 0) {
         if (req.method !== 'POST') return send(405, { error: 'Method not allowed' })
         const messages = (Array.isArray(body) ? body : [body]) as Rpc[]
         const answers = messages.map(umbrel).filter((a) => a !== null)
+        if (!answers.length) return void res.writeHead(202).end()
+        return send(200, Array.isArray(body) ? answers : answers[0])
+      }
+      // The same Umbrel on umbrelOS 2.1 and on 2.0, whose tools answer in other shapes (src/features/umbrel/fake-umbrel.ts).
+      const era = /^\/mcp\/umbrel-(2\.1|2\.0)$/.exec(path)?.[1] as Era | undefined
+      if (era) {
+        if (auth !== `Bearer ${UMBREL_KEY}`) return send(401, { error: 'Unauthorized' })
+        if (req.method !== 'POST') return send(405, { error: 'Method not allowed' })
+        const messages = (Array.isArray(body) ? body : [body]) as Rpc[]
+        const answers = messages.map((m) => answerFakeUmbrel(era, m)).filter((a) => a !== null)
         if (!answers.length) return void res.writeHead(202).end()
         return send(200, Array.isArray(body) ? answers : answers[0])
       }

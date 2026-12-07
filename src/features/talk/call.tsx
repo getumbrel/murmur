@@ -576,8 +576,8 @@ function Stage({ items, name, hue, seed }: { items: StageItem[]; name: string; h
 function StepsCard({ steps }: { steps: Step[] }) {
   const reduce = useReducedMotion()
   return (
-    <section className="found talk-steps">
-      <header className="found-head">
+    <section className="umb-card talk-steps">
+      <header className="umb-head">
         <h3 className="min-w-0 flex-1 truncate text-subhead font-semibold tracking-[-0.015em] text-ink">{stepsTitle(steps)}</h3>
       </header>
       <ul>

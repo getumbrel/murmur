@@ -4,8 +4,8 @@ import { ArrowUpRight, Play } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import type { linkOut } from '@/lib/device'
 import { Lightbox } from '@/features/media/lightbox'
-import { photoSrc, taken, useUmbrelLink } from '@/features/umbrel/cards'
-import { count, sentence, type Find } from '@/features/umbrel/finds'
+import { photoSrc, taken, umbrelPage, useUmbrelLink } from '@/features/umbrel/cards'
+import { count, searchTitle, type Find } from '@/features/umbrel/finds'
 import { useMediaContext } from '@/features/media/context'
 import { arrange, type Box } from './photo-layout'
 import { useTalk } from './talk'
@@ -164,9 +164,8 @@ export function StagePhotos({ photos, total, lead, pending, title, meta, link }:
           )}
         </p>
         {link && !looking && (
-          <a className="found-link pressable" {...link.to}>
-            {link.label}
-            <ArrowUpRight size={14} strokeWidth={2.2} aria-hidden />
+          <a className="umb-open pressable" {...link.to} aria-label={link.label} title={link.label}>
+            <ArrowUpRight size={16} strokeWidth={2.2} aria-hidden />
           </a>
         )}
       </motion.footer>
@@ -205,7 +204,7 @@ function Tile({ ref, photo, tile, order, more, onOpen }: TileProps) {
     <motion.button
       ref={ref}
       type="button"
-      className={cn('found-tile talk-photo', !loaded && 'media-skeleton')}
+      className={cn('umb-tile talk-photo', !loaded && 'media-skeleton')}
       aria-label={more ? `${photo.name}, and ${more} more` : photo.name}
       onClick={(e) => loaded && onOpen(e.currentTarget)}
       initial={reduce ? false : { ...place, opacity: 0, scale: 0.94 }}
@@ -214,12 +213,12 @@ function Tile({ ref, photo, tile, order, more, onOpen }: TileProps) {
     >
       <img src={photo.src} alt="" decoding="async" draggable={false} data-loaded={loaded || undefined} onLoad={() => setLoaded(true)} />
       {(photo.video || photo.at != null) && (
-        <span className="found-badge">
+        <span className="umb-badge">
           <Play size={9} strokeWidth={0} fill="currentColor" aria-hidden />
           {photo.at != null ? `${Math.floor(photo.at / 60)}:${String(Math.floor(photo.at % 60)).padStart(2, '0')}` : null}
         </span>
       )}
-      {more > 0 && <span className="found-more">+{more}</span>}
+      {more > 0 && <span className="umb-more">+{more}</span>}
     </motion.button>
   )
 }
@@ -239,10 +238,10 @@ export function FindPhotos({ find }: { find: PhotosFind }) {
     })
   }, [find.photos, find.server, leading, agent])
   const total = Math.max(find.total ?? 0, find.photos.length)
-  const query = find.query && sentence(find.query)
+  const query = find.query && searchTitle(find.query, find.filters)
   const { date, time } = taken(find.photos.find((p) => p.id === leading))
-  const q = find.query ? `?${new URLSearchParams({ q: find.query })}` : ''
-  const link = umbrelUrl && find.photos.length ? { to: umbrelUrl(`/photos${q}`), label: 'Photos' } : undefined
+  const page = find.query ? umbrelPage.photos(find.query) : (find.link ?? umbrelPage.photos())
+  const link = umbrelUrl && find.photos.length ? { to: umbrelUrl(page), label: 'Open in Photos' } : undefined
   return leading ? (
     <StagePhotos photos={photos} total={total} lead title={date ?? 'Photo'} meta={[time, query].filter(Boolean).join(' · ')} link={link} />
   ) : (
@@ -250,8 +249,8 @@ export function FindPhotos({ find }: { find: PhotosFind }) {
       photos={photos}
       total={total}
       pending={find.pending}
-      title={query ?? (photos.length ? count(total, 'photo') : 'Photos')}
-      meta={query && photos.length ? count(total, 'photo') : undefined}
+      title={query ?? find.title ?? (photos.length ? count(total, 'photo') : 'Photos')}
+      meta={(query || find.title) && photos.length ? count(total, 'photo') : undefined}
       link={link}
     />
   )

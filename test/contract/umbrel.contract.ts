@@ -4,10 +4,13 @@
 // inside {"result": …}, a picture the tool returned is cached and named on a
 // MEDIA: line, and the stored result is the same text wrapped as untrusted data
 // (Murmur connects umbrelOS as a server to ask about first, umbrel-mcp.ts).
+// umbrelOS 2.1 renamed its search and answers in new shapes; 2.0 has no Photos.
+// Murmur reads each by its shape, so all three are asked here.
 
 import { afterAll, beforeAll, describe, expect, it, inject } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
-import { foundIn } from '@/features/umbrel/finds'
+import { foundIn, gather } from '@/features/umbrel/finds'
+import { photoId } from '@/features/umbrel/fake-umbrel'
 import { shotOf } from '@/features/machine/shots'
 import { UMBREL_KEY, UMBREL_MACHINE, UMBREL_PHOTO } from './fake-model'
 import { api, connect, newChat, q, turn, type Socket } from './client'
@@ -16,14 +19,19 @@ let socket: Socket
 const p = q('default')
 const server = 'umbrel'
 
+/** Connects the agent to an Umbrel, as connectUmbrel does it: the key in the agent's .env. `trust` is whether it asks before acting. */
+async function connectTo(path: string, trust: 'untrusted' | 'full' = 'untrusted') {
+  await api.call('DELETE', `/api/mcp/servers/${server}?${p}`).catch(() => {})
+  const url = `${inject('model').forHermes.replace(/\/v1$/, '')}${path}`
+  await api.post(`/api/mcp/servers?${p}`, { name: server, url, auth: 'header', bearer_token: UMBREL_KEY, profile: 'default' })
+  await api.put(`/api/config?${p}`, { config: { mcp_servers: { [server]: { trust } } } })
+  await socket.request('reload.mcp', { confirm: true })
+}
+
 beforeAll(async () => {
   startGateway()
   socket = await connect()
-  const url = `${inject('model').forHermes.replace(/\/v1$/, '')}/mcp/umbrel`
-  // As connectUmbrel does it: the key in the agent's .env, and asked about before acting.
-  await api.post(`/api/mcp/servers?${p}`, { name: server, url, auth: 'header', bearer_token: UMBREL_KEY, profile: 'default' })
-  await api.put(`/api/config?${p}`, { config: { mcp_servers: { [server]: { trust: 'untrusted' } } } })
-  await socket.request('reload.mcp', { confirm: true })
+  await connectTo('/mcp/umbrel')
 })
 afterAll(async () => {
   await api.call('DELETE', `/api/mcp/servers/${server}?${p}`)
@@ -55,7 +63,7 @@ describe('umbrelOS results', () => {
       piece: {
         kind: 'search',
         query: 'the beach',
-        filters: ['Big Sur'],
+        filters: [{ type: 'place', label: 'Big Sur' }],
         photos: [{ id: UMBREL_PHOTO, takenAt: '2025-06-14T09:00:00-07:00' }],
         files: [expect.objectContaining({ name: 'Rental.pdf', snippet: 'private beach access', page: 3 })],
       },
@@ -98,5 +106,48 @@ describe('a machine’s screen', () => {
   it('keeps the one a look hands back', async () => {
     const { live } = await call('get_machine_screenshot', { machineId: UMBREL_MACHINE })
     expect(shotOf(live!.name!, live!.args, live!.result)).toMatchObject({ machine: UMBREL_MACHINE, w: 1280 })
+  })
+})
+
+describe('umbrelOS 2.1', () => {
+  beforeAll(() => connectTo('/mcp/umbrel-2.1', 'full'))
+
+  it('finds photos and files in one search, a photo by its new name', async () => {
+    const { live, stored } = await call('search_files', { query: 'dog on the beach' })
+    expect(live?.name).toBe('mcp__umbrel__search_files')
+    const found = foundIn(live!.name!, live!.args, live!.result)
+    expect(found?.piece).toMatchObject({ kind: 'search', query: 'dog on the beach', photos: expect.arrayContaining([expect.objectContaining({ id: photoId(1) })]) })
+    expect(found?.piece.kind === 'search' && found.piece.files.length).toBeGreaterThan(0)
+    expect(foundIn('mcp__umbrel__search_files', { query: 'dog on the beach' }, stored)).toEqual(found)
+  })
+
+  it('opens a photo it found, and the card picks it out', async () => {
+    const search = await call('search_files', { query: 'dog on the beach', scope: 'photos' })
+    const look = await call('get_photo', { photoId: photoId(1), image: true })
+    const pieces = [search, look].map(({ live }) => foundIn(live!.name!, live!.args, live!.result)!)
+    expect(pieces[1].piece).toMatchObject({ kind: 'look', photo: { id: photoId(1), media: expect.stringMatching(/^\/opt\/data\/.+/), about: { name: 'IMG_4102.HEIC' } } })
+    expect(gather(pieces)).toEqual([expect.objectContaining({ kind: 'photos', looked: [photoId(1)] })])
+  })
+
+  it('reads what it did: an album made, a file moved', async () => {
+    const album = await call('create_album', { name: 'Best of 2026', photoIds: [photoId(1), photoId(2)] })
+    expect(foundIn(album.live!.name!, album.live!.args, album.live!.result)?.piece).toMatchObject({ kind: 'tidied', change: { did: 'album', count: 2, album: { name: 'Best of 2026' } } })
+    const moved = await call('move', { path: '/Home/Downloads/Atlas of Birds.epub', toDirectory: '/Home/Documents' })
+    expect(foundIn(moved.live!.name!, moved.live!.args, moved.live!.result)?.piece).toEqual({
+      kind: 'filed',
+      change: { did: 'moved', path: '/Home/Documents/Atlas of Birds.epub', from: '/Home/Downloads/Atlas of Birds.epub' },
+    })
+  })
+})
+
+describe('umbrelOS 2.0', () => {
+  beforeAll(() => connectTo('/mcp/umbrel-2.0', 'full'))
+
+  it('finds files by name, as it always did', async () => {
+    const { live, stored } = await call('search_files', { query: 'receipt' })
+    const found = foundIn(live!.name!, live!.args, live!.result)
+    expect(found?.piece).toMatchObject({ kind: 'search', query: 'receipt', photos: [], filters: [] })
+    expect(found?.piece.kind === 'search' && found.piece.files.map((f) => f.name)).toEqual(expect.arrayContaining(['IKEA receipt.pdf']))
+    expect(foundIn('mcp__umbrel__search_files', { query: 'receipt' }, stored)).toEqual(found)
   })
 })
