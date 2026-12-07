@@ -11,7 +11,7 @@
 // Where there's somewhere to go, a card opens it in umbrelOS: the search in
 // Photos or Files, a photo itself, a folder, an album, the App Store's page.
 
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { ArrowRight, ArrowUpRight, CalendarDays, Camera, Check, Heart, Images, MapPin, Play, SearchX, Shapes, TriangleAlert, User } from 'lucide-react'
 import { cn } from '@/lib/cn'
@@ -20,7 +20,8 @@ import { firstHermes, HERMES_PARAM, hermesOf, profileOf } from '@/hermes/instanc
 import { useMediaContext } from '@/features/media/context'
 import { fileUrl } from '@/features/media/files'
 import { Lightbox } from '@/features/media/lightbox'
-import { useHermesOnUmbrel, useOtherUmbrels, UMBREL_SERVER } from '@/state/umbrel-mcp'
+import { useServer } from '@/state/connection'
+import { umbrelLinkOrigin, useHermesOnUmbrel, useOtherUmbrels, UMBREL_SERVER } from '@/state/umbrel-mcp'
 import {
   appName,
   count,
@@ -50,17 +51,24 @@ import './cards.css'
 type Link = ReturnType<typeof linkOut>
 type UmbrelUrl = (path: string) => Link
 
+/** The agent a card is from (`FindCard`), for what's inside it. */
+const CardAgent = createContext<string | undefined>(undefined)
+
 /**
- * Where a card's links go: umbrelOS on the Umbrel that found it (its Photos,
- * Files and App Store). This Umbrel is the one serving Murmur; another is at
- * the address it was connected at. Undefined when there's nowhere to go.
+ * Where a card's links go: umbrelOS (its Photos, Files and App Store) on the
+ * Umbrel the agent found it on, the one its own Hermes runs on or another it
+ * was connected to (`umbrelLinkOrigin`). Undefined when there's nowhere to go.
  */
-export function useUmbrelLink(server: string): UmbrelUrl | undefined {
-  const onUmbrel = useHermesOnUmbrel().data
-  const other = useOtherUmbrels(server !== UMBREL_SERVER).data?.find((u) => u.name === server)
-  if (other) return (path: string) => linkOut(`${other.origin}${path}`)
-  if (server.includes('_') || !onUmbrel) return undefined
-  return (path: string) => linkOut(`${location.protocol}//${location.hostname}${path}`)
+export function useUmbrelLink(server: string, agent?: string): UmbrelUrl | undefined {
+  const mine = useContext(CardAgent)
+  const chat = useMediaContext().profile
+  const who = agent ?? mine ?? chat
+  const hermes = who ? hermesOf(who) : firstHermes()
+  const onUmbrel = useHermesOnUmbrel(hermes).data
+  const hermesUrl = useServer(hermes)?.url
+  const other = useOtherUmbrels(server !== UMBREL_SERVER, hermes).data?.find((u) => u.name === server)
+  const origin = umbrelLinkOrigin({ server, onUmbrel: !!onUmbrel, hermesUrl, other })
+  return origin ? (path: string) => linkOut(`${origin}${path}`) : undefined
 }
 
 /** umbrelOS's pages, by address (umbrel: packages/ui/src/features/{photos,files}). */
@@ -113,6 +121,14 @@ export function Finds({ finds, agent }: { finds: Find[]; agent?: string }) {
 export function FindCard({ find, agent }: { find: Find; agent?: string }) {
   const profile = useMediaContext().profile
   const who = agent ?? profile
+  return (
+    <CardAgent.Provider value={who}>
+      <Card find={find} agent={who} />
+    </CardAgent.Provider>
+  )
+}
+
+function Card({ find, agent: who }: { find: Find; agent?: string }) {
   switch (find.kind) {
     case 'photos':
       return <PhotosCard find={find} agent={who} />

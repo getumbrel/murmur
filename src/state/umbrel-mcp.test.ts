@@ -6,7 +6,7 @@ vi.mock('@/hermes/instance', () => ({ scoped: (key: string) => key }))
 vi.mock('@/lib/upkeep', () => ({ upkeep: () => Promise.resolve(), rememberedSet: () => new Set() }))
 vi.mock('@/state/connection', () => ({ useHermesConnection: vi.fn() }))
 
-const { findUmbrelKey, maskKey, stopAskingFirst, umbrelOf } = await import('./umbrel-mcp')
+const { findUmbrelKey, maskKey, stopAskingFirst, umbrelLinkOrigin, umbrelOf } = await import('./umbrel-mcp')
 const { api } = await import('@/hermes/rest')
 const get = vi.mocked(api.get)
 const put = vi.mocked(api.put)
@@ -38,13 +38,57 @@ describe('the Umbrel a Hermes runs on', () => {
 
   it('is this Umbrel when Hermes is a container beside Murmur', () => {
     for (const url of ['http://murmur_hermes_1:9119', 'http://hermes-agent_web_1:18789'])
-      expect(umbrelOf(url, page)).toEqual({ name: 'this Umbrel', settingsUrl: 'https://umbrel.tail1234.ts.net/settings/mcp' })
+      expect(umbrelOf(url, page)).toEqual({
+        name: 'this Umbrel',
+        origin: 'https://umbrel.tail1234.ts.net',
+        settingsUrl: 'https://umbrel.tail1234.ts.net/settings/mcp',
+      })
   })
 
   it('is your Umbrel, at Hermes’s own host, when Murmur runs somewhere else', () => {
     const desktop = { protocol: 'http:', hostname: '127.0.0.1' }
-    expect(umbrelOf('http://umbrel.local:18789', desktop)).toEqual({ name: 'your Umbrel', settingsUrl: 'http://umbrel.local/settings/mcp' })
+    expect(umbrelOf('http://umbrel.local:18789', desktop)).toEqual({
+      name: 'your Umbrel',
+      origin: 'http://umbrel.local',
+      settingsUrl: 'http://umbrel.local/settings/mcp',
+    })
     expect(umbrelOf('http://192.168.1.20:18789', desktop).settingsUrl).toBe('http://192.168.1.20/settings/mcp')
+  })
+})
+
+describe('where a card’s links go', () => {
+  const onTheUmbrel = { protocol: 'http:', hostname: 'umbrel.local' }
+  const desktop = { protocol: 'http:', hostname: '127.0.0.1' }
+  const elsewhere = { protocol: 'https:', hostname: 'murmur.example.com' }
+  type Page = Pick<Location, 'protocol' | 'hostname'>
+  const linkOn = (hermesUrl: string, page: Page) => umbrelLinkOrigin({ server: 'umbrel', onUmbrel: true, hermesUrl }, page)
+
+  it('is the Umbrel serving Murmur when the agent’s Hermes is beside it', () => {
+    for (const hermesUrl of ['', 'http://murmur_hermes_1:9119', 'http://hermes-agent_web_1:18789'])
+      expect(linkOn(hermesUrl, onTheUmbrel)).toBe('http://umbrel.local')
+    const tailnet = { protocol: 'https:', hostname: 'umbrel.tail1234.ts.net' }
+    expect(linkOn('http://murmur_hermes_1:9119', tailnet)).toBe('https://umbrel.tail1234.ts.net')
+  })
+
+  it('is the Umbrel the agent’s Hermes runs on when Murmur runs somewhere else, never Murmur’s own address', () => {
+    // The desktop app, or Murmur on another computer, with the Hermes Agent app on an Umbrel.
+    expect(linkOn('http://umbrel.local:18789', desktop)).toBe('http://umbrel.local')
+    expect(linkOn('http://192.168.1.20:18789', elsewhere)).toBe('http://192.168.1.20')
+    // Murmur on one Umbrel, with a Hermes on another: that one.
+    expect(linkOn('http://umbrel-pro.local:18789', onTheUmbrel)).toBe('http://umbrel-pro.local')
+  })
+
+  it('is nowhere when the agent’s Hermes isn’t on an Umbrel', () => {
+    for (const page of [onTheUmbrel, desktop, elsewhere])
+      for (const hermesUrl of ['', 'http://hermes:9119', 'http://192.168.1.30:9119'])
+        expect(umbrelLinkOrigin({ server: 'umbrel', onUmbrel: false, hermesUrl }, page)).toBeNull()
+  })
+
+  it('is another Umbrel at the address it was connected at, and nowhere when the agent doesn’t know it', () => {
+    const other = { origin: 'http://100.64.0.5' }
+    for (const [onUmbrel, page] of [[true, onTheUmbrel], [false, desktop]] as const)
+      expect(umbrelLinkOrigin({ server: 'umbrel_office', onUmbrel, hermesUrl: '', other }, page)).toBe('http://100.64.0.5')
+    expect(umbrelLinkOrigin({ server: 'umbrel_office', onUmbrel: true, hermesUrl: '' }, onTheUmbrel)).toBeNull()
   })
 })
 

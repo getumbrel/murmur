@@ -70,6 +70,8 @@ export const maskKey = (key: string) => `${key.slice(0, 14)}…${key.slice(-5)}`
 export type UmbrelPlace = {
   /** "this Umbrel" when Murmur runs on it too, else "your Umbrel". */
   name: 'this Umbrel' | 'your Umbrel'
+  /** umbrelOS on that Umbrel: "http://umbrel.local". */
+  origin: string
   /** umbrelOS's own page for this, on that Umbrel. */
   settingsUrl: string
 }
@@ -90,7 +92,39 @@ export function umbrelOf(hermesUrl: string | undefined, page: Pick<Location, 'pr
   }
   const beside = !url || url.hostname.includes('_')
   const { protocol, hostname } = beside ? page : url!
-  return { name: beside ? 'this Umbrel' : 'your Umbrel', settingsUrl: `${protocol}//${hostname}/settings/mcp` }
+  const origin = `${protocol}//${hostname}`
+  return { name: beside ? 'this Umbrel' : 'your Umbrel', origin, settingsUrl: `${origin}/settings/mcp` }
+}
+
+type CardSource = {
+  /** The agent's name for the umbrelOS server it used: "umbrel", or another Umbrel's ("umbrel_office"). */
+  server: string
+  /** Whether the agent's Hermes runs on an Umbrel. */
+  onUmbrel: boolean
+  /** Murmur's address for that Hermes ('' for the one that comes with Murmur). */
+  hermesUrl?: string | null
+  /** The other Umbrel by that name, when the agent was connected to one. */
+  other?: Pick<OtherUmbrel, 'origin'>
+}
+
+/**
+ * Where the links on a card go: umbrelOS on the Umbrel whose tools the agent
+ * used. Its own umbrelOS server ("umbrel") is on the Umbrel the agent's
+ * Hermes runs on, found from Murmur's address for that Hermes (`umbrelOf`).
+ * That's where this page is only when the Hermes is beside Murmur: Murmur in
+ * the desktop app or on another computer reaches the Umbrel over the network.
+ * Another Umbrel is at the address it was connected at. Null when there's
+ * nowhere to go: a Hermes that isn't on an Umbrel, or another Umbrel this
+ * agent doesn't know.
+ */
+export function umbrelLinkOrigin(
+  { server, onUmbrel, hermesUrl, other }: CardSource,
+  page: Pick<Location, 'protocol' | 'hostname'> = location,
+): string | null {
+  if (other) return other.origin
+  // (Another Umbrel's server has an underscore in its name: "umbrel_office".)
+  if (server.includes('_') || !onUmbrel) return null
+  return umbrelOf(hermesUrl ?? undefined, page).origin
 }
 
 /**
