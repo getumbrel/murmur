@@ -6,12 +6,15 @@
 // Nothing big is downloaded here: the providers are checked on their stand-ins. To watch real
 // downloads and real models speak and hear in English and Chinese (about 690 MB), set
 // MURMUR_VOICE_DOWNLOAD=1.
+//
+// Only Umbrel's image has the plugin, so against Hermes's own (the nightly run) all of this is
+// skipped. Umbrel's image without it fails at once.
 
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { LANGUAGES, chooseVoice, pickVoice, readVoice } from '@/features/talk/voice-setup'
 import { installLocal, readLocal, type LocalVoice } from '@/features/talk/local-voice'
-import { MURMUR, agentName, api, connect, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
+import { MURMUR, UMBREL_IMAGE, agentName, api, connect, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
 
 const hermes = inject('hermes')
 let socket: Socket
@@ -45,7 +48,7 @@ const until = async (what: string, ms: number, check: () => Promise<boolean>) =>
   throw new Error(`Timed out waiting for ${what}`)
 }
 
-describe('one pair per language', () => {
+describe.runIf(UMBREL_IMAGE)('one pair per language', () => {
   it('names the pair and what it costs to download', async () => {
     const english = (await readLocal(agent, 'en'))!
     expect(english.language).toBe('en')
@@ -66,7 +69,7 @@ describe('one pair per language', () => {
   })
 })
 
-describe('talking on its own machine with nobody choosing', () => {
+describe.runIf(UMBREL_IMAGE)('talking on its own machine with nobody choosing', () => {
   it('starts with nothing chosen, and picks its own machine when the agent has no ChatGPT plan or OpenAI key', async () => {
     const voice = await readVoice(agent)
     expect(voice).toMatchObject({ unset: true, auto: false, ready: false, localWorks: true })
@@ -100,7 +103,7 @@ describe('talking on its own machine with nobody choosing', () => {
   })
 })
 
-describe('speech for an iPhone, which can’t use Web Audio', () => {
+describe.runIf(UMBREL_IMAGE)('speech for an iPhone, which can’t use Web Audio', () => {
   it('comes as MP4 fragments an audio element can be fed, from the stand-in too', async () => {
     // Spanish has no pair, so this is Piper, which makes a whole clip first.
     await chooseVoice(agent, 'local', { language: language('es') })
@@ -146,7 +149,7 @@ const speech = async (text: string) => {
   return Buffer.from(data_url.split(',')[1], 'base64')
 }
 
-describe('hearing a call from an iPhone', () => {
+describe.runIf(UMBREL_IMAGE)('hearing a call from an iPhone', () => {
   it('hears speech in a recording as it arrives, and a tap hands over the turn for Hermes to transcribe', async () => {
     await chooseVoice(agent, 'local', { language: language('es') })
     const { ws, heard, send, turn } = await openEar()
@@ -161,7 +164,7 @@ describe('hearing a call from an iPhone', () => {
   }, 120_000)
 })
 
-describe('what a live voice answers by itself', () => {
+describe.runIf(UMBREL_IMAGE)('what a live voice answers by itself', () => {
   const texts = (rows: { role: string; content?: unknown }[]) => rows.filter((r) => r.role === 'user' || r.role === 'assistant').map((r) => [r.role, r.content])
 
   it('goes into the chat as ordinary messages, and the agent sees it', async () => {
@@ -218,7 +221,7 @@ describe('what a live voice answers by itself', () => {
   }, 180_000)
 })
 
-describe.runIf(process.env.MURMUR_VOICE_DOWNLOAD === '1')('real downloads', () => {
+describe.runIf(UMBREL_IMAGE && process.env.MURMUR_VOICE_DOWNLOAD === '1')('real downloads', () => {
   /** Speech as a WAV, then two seconds of silence in the same recording. */
   const spoken = async (text: string) => {
     const wav = await speech(text)

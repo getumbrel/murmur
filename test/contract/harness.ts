@@ -2,7 +2,7 @@
 // Murmur ships its built-in one, and Murmur's own server signed in to it.
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -14,6 +14,13 @@ const root = fileURLToPath(new URL('../..', import.meta.url))
 
 export const HERMES_USERNAME = 'murmur'
 export const HERMES_PASSWORD = 'contract-test-password'
+
+/**
+ * Umbrel's Hermes image (getumbrel/hermes-agent-umbrel, or a local build of it),
+ * rather than Hermes's own: it adds local voices and the ChatGPT voice (the
+ * murmur-voice plugin), and Piper and Whisper for them to stand on.
+ */
+export const isUmbrelImage = (image: string) => /hermes-agent-umbrel/.test(image)
 
 /** The Hermes Murmur ships (the umbrelOS package's), unless HERMES_IMAGE names another. */
 export function hermesImage({ pinned = false } = {}) {
@@ -67,6 +74,9 @@ async function mailPlugin(): Promise<{ dir: string; done: () => void } | null> {
   if (MAIL_PLUGIN !== 'pinned') return { dir: resolve(MAIL_PLUGIN), done: () => {} }
   const pinned = hermesImage({ pinned: true })
   const dir = mkdtempSync(join(tmpdir(), 'murmur-mail-plugin-'))
+  // The folder becomes the plugin's in Hermes, which must read it: it skips a plugin it can't, and then
+  // installs nothing on demand either (such as ElevenLabs's SDK).
+  chmodSync(dir, 0o755)
   const holder = `murmur-contract-plugin-${process.pid}`
   try {
     await run('docker', ['rm', '-f', holder]).catch(() => {})

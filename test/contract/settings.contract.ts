@@ -203,7 +203,10 @@ describe('insights', () => {
 
 describe('backups', () => {
   it('exports an agent as an archive and brings it back as a new one', async () => {
-    const { archive } = await api.post(`/api/profiles/${agent}/export`, { extra_files: { 'murmur.json': JSON.stringify({ name: 'Settings', hue: 120, role: 'Tests' }) } })
+    // Nothing in this look is in the card vault.contract.ts fills: on Hermes's own image, every export after that
+    // fill loses the card's values, "12" in a hue of 120 included (hermes-agent#149596, watched there).
+    const look = { name: 'Settings', hue: 278, role: 'Tests' }
+    const { archive } = await api.post(`/api/profiles/${agent}/export`, { extra_files: { 'murmur.json': JSON.stringify(look) } })
     expect(archive).toMatch(/\.tar\.gz$/)
     const download = await fetch(`/hermes/api/fs/download?${new URLSearchParams({ path: archive })}`)
     expect(download.ok).toBe(true)
@@ -212,7 +215,7 @@ describe('backups', () => {
     const id = await importAgent(file, [], null)
     try {
       const { profiles } = await socket.request('profiles.list', {})
-      expect(profiles.find((x: { name: string }) => x.name === id)?.ui_meta).toMatchObject({ murmur: { hue: 120 } })
+      expect(profiles.find((x: { name: string }) => x.name === id)?.ui_meta).toMatchObject({ murmur: { hue: look.hue } })
     } finally {
       await removeAgent(id)
     }

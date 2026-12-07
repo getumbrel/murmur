@@ -5,8 +5,12 @@
 import { inject } from 'vitest'
 import { JsonRpcGatewayClient, type GatewayEvent } from '@/hermes/vendor/json-rpc-gateway'
 import type { ServerRequest } from '@/hermes/vendor/json-rpc-channel'
+import { isUmbrelImage } from './harness'
 
 export const MURMUR = inject('murmur')
+
+/** The Hermes under test is Umbrel's image (isUmbrelImage). Tests of what only it has run only there. */
+export const UMBREL_IMAGE = isUmbrelImage(inject('hermes').image)
 
 export type Res<T> = { status: number; body: T }
 

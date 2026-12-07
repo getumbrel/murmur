@@ -5,6 +5,8 @@
 // warm-up leases, the live voice on an OpenAI key (Hermes's GPT-Live route)
 // and on a ChatGPT plan (the image's murmur-voice plugin), and spoken turns
 // (voice_turn on the live-voice surface) being saved as plain chat messages.
+// Speech on the Umbrel and the ChatGPT voice are Umbrel's image's: against
+// Hermes's own (the nightly run), their tests are skipped.
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -13,7 +15,7 @@ import { startGateway, stopGateway } from '@/hermes/gateway'
 import { signOutChatGPT } from '@/state/models'
 import { LANGUAGES, checkVoiceKey, chooseVoice, readVoice, removeVoiceKey, sampleVoice, voiceSetupError } from '@/features/talk/voice-setup'
 import { liveStatus } from '@/features/talk/live'
-import { agentName, api, connect, newChat, q, removeAgent, type Socket } from './client'
+import { UMBREL_IMAGE, agentName, api, connect, newChat, q, removeAgent, type Socket } from './client'
 
 let socket: Socket
 const agent = agentName('voice')
@@ -145,14 +147,19 @@ describe('signing out of ChatGPT', () => {
     await inHermes(`cat > /opt/data/auth.json <<'E'\n${JSON.stringify(store)}\nE`)
   }
 
+  // An agent's sign-in as Hermes's own list of them has it, and as Talk sees it: through the ChatGPT voice, which
+  // only Umbrel's image has.
+  const signedIn = async (profile: string) => {
+    const { providers } = await api.get<{ providers: { id: string; status: { logged_in?: boolean } }[] }>(`/api/providers/oauth?${q(profile)}`)
+    return { hermes: !!providers.find((x) => x.id === 'openai-codex')?.status.logged_in, talk: await liveStatus(profile) }
+  }
+
   it('ends the sign-in agents share, from any agent', async () => {
     await signIn()
-    expect(await liveStatus(agent)).toBe('ready')
-    expect(await liveStatus('default')).toBe('ready')
+    for (const who of [agent, 'default']) expect(await signedIn(who), who).toEqual({ hermes: true, talk: UMBREL_IMAGE ? 'ready' : 'unsupported' })
 
     await signOutChatGPT(agent)
-    expect(await liveStatus(agent)).toBe('sign-in')
-    expect(await liveStatus('default')).toBe('sign-in')
+    for (const who of [agent, 'default']) expect(await signedIn(who), who).toEqual({ hermes: false, talk: UMBREL_IMAGE ? 'sign-in' : 'unsupported' })
     expect(await inHermes('cat /opt/data/auth.json')).not.toContain('openai-codex')
   })
 
@@ -186,11 +193,12 @@ describe('voice settings', () => {
       stt: 'Local Whisper',
       tts: 'Microsoft Edge TTS',
       keys: { openai: false, elevenlabs: false },
-      chatgpt: 'sign-in',
+      // Hermes's own image has no ChatGPT voice, and Murmur doesn't offer one there.
+      chatgpt: UMBREL_IMAGE ? 'sign-in' : 'unsupported',
     })
   })
 
-  it('switches an agent to its own Umbrel, in a language', async () => {
+  it.runIf(UMBREL_IMAGE)('switches an agent to its own Umbrel, in a language', async () => {
     const spanish = LANGUAGES.find((l) => l.id === 'es')!
     // (Spanish has no pair of models to download: Whisper and Piper talk. local-voice.contract.ts has the rest.)
     await chooseVoice(agent, 'local', { language: spanish })
@@ -202,7 +210,7 @@ describe('voice settings', () => {
     expect(config.stt.language).toBe('es')
   })
 
-  it('speaks and hears on the Umbrel itself, with nothing to install', async () => {
+  it.runIf(UMBREL_IMAGE)('speaks and hears on the Umbrel itself, with nothing to install', async () => {
     await chooseVoice(agent, 'local', { language: LANGUAGES.find((l) => l.id === 'es') })
     // The first time, the Whisper model and the Piper voice download (about 210 MB).
     for (const side of ['stt', 'tts']) {
@@ -244,7 +252,7 @@ describe('voice settings', () => {
     expect(call.status).toBe(503)
   })
 
-  it('offers the ChatGPT plan, and says when the agent isn’t signed in with ChatGPT', async () => {
+  it.runIf(UMBREL_IMAGE)('offers the ChatGPT plan, and says when the agent isn’t signed in with ChatGPT', async () => {
     expect(await liveStatus(agent)).toBe('sign-in')
     const offer = 'v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'
     expect((await api.call('POST', `/api/plugins/murmur-voice/chatgpt/call?${p}`, { sdp: offer })).status).toBe(409)

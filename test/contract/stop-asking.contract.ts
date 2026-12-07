@@ -31,6 +31,17 @@ const stands = (s: Socket, runtime: string) =>
  */
 const says = (s: Socket, runtime: string, unasked: Unasked) =>
   s.until(`${runtime} to say ${JSON.stringify(unasked)}`, () => (unaskedOf(said(s, runtime)) === unasked ? unasked : undefined), 15_000)
+/**
+ * A first turn, which builds the chat's agent: the switch reports through it. A moment after a turn ends, Hermes
+ * says where the chat stands as it found it then, so a switch thrown in that moment is said undone after it.
+ * The switch waits for that, as a person's would.
+ */
+async function hello(s: Socket, runtime: string) {
+  const end = s.events.indexOf(await turn(s, runtime, 'hello'))
+  await s.until(`${runtime} to settle after its turn`, () =>
+    s.events.slice(end + 1).find((e) => e.type === 'session.info' && e.session_id === runtime),
+  )
+}
 
 describe('stop asking in this chat', () => {
   it('a new chat says it asks', async () => {
@@ -44,8 +55,7 @@ describe('stop asking in this chat', () => {
   it('goes ahead without asking once switched, and says so', async () => {
     socket = await connect((r) => (r.method === 'approval' ? { choice: 'deny' } : undefined))
     const { runtime } = await newChat(socket)
-    // (The agent is built by the first turn; the switch reports through it.)
-    await turn(socket, runtime, 'hello')
+    await hello(socket, runtime)
     expect(await stopAsking(socket, runtime, true)).toMatchObject({ value: '1', scope: 'session' })
     await says(socket, runtime, 'chat')
 
@@ -76,7 +86,7 @@ describe('stop asking in this chat', () => {
   it('asks again once switched back', async () => {
     socket = await connect((r) => (r.method === 'approval' ? { choice: 'deny' } : undefined))
     const { runtime } = await newChat(socket)
-    await turn(socket, runtime, 'hello')
+    await hello(socket, runtime)
     await stopAsking(socket, runtime, true)
     expect(await stopAsking(socket, runtime, false)).toMatchObject({ value: '0' })
     await says(socket, runtime, false)
@@ -88,7 +98,7 @@ describe('stop asking in this chat', () => {
   it('is kept with the chat: closed and opened again, it still says so and still goes ahead', async () => {
     socket = await connect((r) => (r.method === 'approval' ? { choice: 'deny' } : undefined))
     const { runtime, stored } = await newChat(socket)
-    await turn(socket, runtime, 'hello')
+    await hello(socket, runtime)
     await stopAsking(socket, runtime, true)
     await socket.request('session.close', { session_id: runtime })
 
@@ -107,7 +117,7 @@ describe('stop asking in this chat', () => {
   it("says when asking is off for all of Hermes, which a chat's switch can't undo", async () => {
     socket = await connect()
     const { runtime } = await newChat(socket)
-    await turn(socket, runtime, 'hello')
+    await hello(socket, runtime)
     await socket.request('config.set', { session_id: runtime, key: 'yolo', value: 'on', scope: 'global' })
     try {
       await says(socket, runtime, 'everywhere')

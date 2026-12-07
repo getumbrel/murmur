@@ -8,7 +8,7 @@ import { startGateway, stopGateway } from '@/hermes/gateway'
 import { narrowsWindows } from '@/state/local-runtime'
 import { connectServer, disconnect, findServer, readModels, setMainModel, updateServer, type Service } from '@/state/models'
 import { MODEL_KEY, MODELS } from './fake-model'
-import { api, connect, modelRequests, newChat, turn, type Socket } from './client'
+import { UMBREL_IMAGE, api, connect, modelRequests, newChat, turn, type Socket } from './client'
 
 let socket: Socket
 const forHermes = inject('model').forHermes
@@ -182,6 +182,6 @@ describe('models on this machine', () => {
   })
 
   it('says whether it starts them at the memory free now, as only Umbrel’s image does', async () => {
-    expect(await narrowsWindows(at(null))).toBe(/hermes-agent-umbrel/.test(inject('hermes').image))
+    expect(await narrowsWindows(at(null))).toBe(UMBREL_IMAGE)
   })
 })
