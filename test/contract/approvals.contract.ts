@@ -54,6 +54,36 @@ describe('approval', () => {
   })
 })
 
+describe('approval, while you write', () => {
+  it('takes a nudge while a step waits for your OK, and goes on once you give it', async () => {
+    // A message written while the card is up steers the reply (src/state/chats.ts send); the card still decides.
+    const mine = (socket = await connect())
+    const { runtime, stored } = await newChat(mine)
+    const from = mine.events.length
+    await mine.request('prompt.submit', { session_id: runtime, text: risky, profile: 'default' })
+    const asked = await mine.serverRequest('approval')
+    const steered = await mine.request('session.steer', { session_id: runtime, text: 'Only the scratch folder, please' }).then(
+      () => true,
+      () => false,
+    )
+    asked.respond({ choice: 'once' })
+    const complete = await mine.until('the step', () =>
+      mine.events.slice(from).find((e) => e.type === 'tool.complete' && e.session_id === runtime),
+    )
+    expect((complete.payload as { result: Record<string, unknown> }).result).toMatchObject({ exit_code: 0 })
+    await mine.until('the reply', () => mine.events.slice(from).find((e) => e.type === 'message.complete' && e.session_id === runtime))
+    // Taken, the nudge is kept: with the reply, or as what Hermes answers next by itself.
+    if (steered) {
+      const said = async () =>
+        (await api.get<{ messages: { content: string | null }[] }>(`/api/sessions/${stored}/messages?profile=default&order=latest&limit=50`)).messages.some(
+          (m) => String(m.content ?? '').includes('Only the scratch folder'),
+        )
+      for (let i = 0; i < 40 && !(await said()); i++) await new Promise((resolve) => setTimeout(resolve, 500))
+      expect(await said()).toBe(true)
+    }
+  })
+})
+
 describe('approval for something other than a command', () => {
   // A plugin that asks before one kind of command, the way a user's own guard rails would.
   const plugin = {

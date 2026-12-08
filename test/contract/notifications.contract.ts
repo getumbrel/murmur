@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { openSocket, type HermesSocket } from '../../server/socket.ts'
 import { createWatcher, type Moment } from '../../server/watch.ts'
-import { agentName, api, connect, MURMUR, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
+import { agentName, api, connect, GATEWAY, MURMUR, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
 const agent = agentName('notify')
@@ -114,12 +114,27 @@ describe('a chat', () => {
     const ask = await until(watch.chats, () => told('ask', `murmur:chat:${stored}`))
     expect(ask).toEqual({
       kind: 'ask',
-      key: expect.stringMatching(/^srq-/),
+      // The question's own id (a gateway's prompt id; the dashboard's server request id).
+      key: GATEWAY ? expect.any(String) : expect.stringMatching(/^srq-/),
       note: { title: 'Hermes', body: 'Wants to run “rm -rf /opt/data/contract-notify”', tag: `murmur:chat:${stored}`, href: `/chat/default/${stored}` },
     })
     // Looked at again, it's the same question: told once.
     await watch.chats()
     expect(moments.filter((m) => m.kind === 'ask')).toHaveLength(1)
+    // Murmur's server restarted: a new connection and a new watcher find the same question, by the same key,
+    // which is how it's told once across the restart (server/notifications.ts keeps whom it told).
+    const again = await new Promise<HermesSocket>((open) => {
+      const socket = openSocket({ socketUrl: async () => new URL('/hermes/api/ws', MURMUR.replace(/^http/, 'ws')) }, { onOpen: () => open(socket) })
+    })
+    try {
+      const restarted: Moment[] = []
+      const after = createWatcher({ call: again.call, get: (path) => api.get(path).catch(() => null), tell: (m) => void restarted.push(m) })
+      await after.chats()
+      const found = await until(after.chats, () => restarted.find((m) => m.kind === 'ask'))
+      expect(found).toMatchObject({ kind: 'ask', key: ask.key })
+    } finally {
+      again.close()
+    }
 
     // The person opens the chat the way the app does, and answers the question still waiting.
     const back = await connect((r) => (r.method === 'approval' ? { choice: 'deny' } : undefined))

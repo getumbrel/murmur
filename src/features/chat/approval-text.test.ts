@@ -174,6 +174,14 @@ describe('sending an email', () => {
   it('stays a plugin’s plain question when it isn’t an email', () => {
     expect(approvalText({ ...send, description: 'Deploys need your OK' }).email).toBeUndefined()
   })
+
+  it('is told by its stand-in and its words from a Hermes that doesn’t say which rule asked', () => {
+    // Hermes 1.0's gateway leaves the rule out of what it asks.
+    const { patternKeys: _, ...unsaid } = send
+    expect(approvalText(unsaid)).toMatchObject({ title: 'Send this email to Priya Raman?', choices: ['once', 'deny'], tool: 'email_send' })
+    // A command never is one, whatever it says.
+    expect(approvalText({ ...unsaid, command: 'sendmail priya@example.org' }).email).toBeUndefined()
+  })
 })
 
 // Hermes asks before it fills in a saved card, naming the page it's on.

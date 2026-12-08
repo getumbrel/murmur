@@ -68,7 +68,7 @@ export async function connect(answer?: (request: ServerRequest) => Record<string
   const waiters = new Set<() => void>()
   let wire: GatewayWire | undefined
   let ready: () => void
-  const said = new Promise<void>((resolve) => (ready = resolve))
+  let said = new Promise<void>((resolve) => (ready = resolve))
   function asked(request: ServerRequest) {
     requests.push(request)
     for (const wake of waiters) wake()
@@ -98,7 +98,10 @@ export async function connect(answer?: (request: ServerRequest) => Record<string
     for (const wake of waiters) wake()
   })
   client.onRequest((request) => asked(request))
-  await client.connect(`${MURMUR.replace(/^http/, 'ws')}/hermes/api/ws`)
+  // As the app does (src/hermes/gateway.ts): a dropped connection's subscriptions go with it.
+  client.onState((state) => void (state !== 'open' && wire?.dropped()))
+  const url = `${MURMUR.replace(/^http/, 'ws')}/hermes/api/ws`
+  await client.connect(url)
   // Every Hermes says where its chats are as a connection opens.
   await Promise.race([said, sleep(65_000)])
 
@@ -151,6 +154,14 @@ export async function connect(answer?: (request: ServerRequest) => Record<string
     /** Events for one chat, in order. */
     of: (sessionId: string) => events.filter((e) => e.session_id === sessionId),
     close: () => client.close(),
+    /** The connection drops, as a phone's does going through a tunnel. */
+    drop: () => client.invalidate(),
+    /** And comes back, the same client: Hermes replays what it missed on it (the app's redial). */
+    async redial() {
+      said = new Promise<void>((resolve) => (ready = resolve))
+      await client.connect(url)
+      await Promise.race([said, sleep(65_000)])
+    },
   }
   return socket
 }

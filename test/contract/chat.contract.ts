@@ -15,7 +15,7 @@ import { askRead, isUnread, useSeen } from '@/state/seen'
 import { errandsOf, isYours, sentItems, wakeItems, type SavedRow } from '@/features/chat/wake'
 import { holdsSummary } from '@/features/chat/compaction'
 import { limitLiftsAt, limitWait } from '@/features/chat/errors'
-import { api, connect, modelRequests, MURMUR, newChat, q, sleep, turn, whenIdle, type Socket } from './client'
+import { api, connect, GATEWAY, modelRequests, MURMUR, newChat, q, sleep, turn, whenIdle, type Socket } from './client'
 import type { GatewayEvent } from '@/hermes/gateway'
 import { toolsTag } from './fake-model'
 
@@ -314,6 +314,25 @@ describe('a running turn', () => {
     expect(await status()).not.toBe('working')
   })
 
+  it('takes a message sent the moment it is stopped as a turn of its own, answered', async () => {
+    // Stop, then send at once (src/state/chats.ts stop and send): the message waits for the stop, it isn't refused.
+    const { runtime, stored } = await newChat(socket)
+    const from = socket.events.length
+    await socket.request('prompt.submit', { session_id: runtime, text: `Count [[slow: 200]] [[say: ${'one two three four five six seven eight nine ten '.repeat(3)}]]`, profile: 'default' })
+    await socket.until('the reply under way', () => socket.events.slice(from).find((e) => e.type === 'message.delta' && e.session_id === runtime))
+    await socket.request('session.interrupt', { session_id: runtime })
+    await socket.request('prompt.submit', { session_id: runtime, text: 'Next [[say: Two]]', profile: 'default' })
+    const done = await socket.until('the next reply', () =>
+      socket.events
+        .slice(from)
+        .find((e) => e.type === 'message.complete' && e.session_id === runtime && (e.payload as { text?: string }).text === 'Two'),
+    )
+    expect(done).toBeDefined()
+    const rows = await history(stored)
+    expect(rows.filter((r) => r.role === 'user').map((r) => r.content)).toContain('Next [[say: Two]]')
+    expect(rows.at(-1)).toMatchObject({ role: 'assistant', content: 'Two' })
+  })
+
   it('takes a nudge mid-turn with session.steer', async () => {
     const { runtime } = await newChat(socket)
     await socket.request('prompt.submit', { session_id: runtime, text: 'Go [[slow: 200]] [[say: a b c d e f g h]]' })
@@ -433,6 +452,81 @@ describe('a chat open in two places', () => {
   })
 })
 
+describe('a reply under way', () => {
+  const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i + 1}`).join(' ')
+  /** The reply as the app puts it together from what streams in (src/state/chats.ts). */
+  const streamed = (socket: Socket, runtime: string, from = 0) =>
+    socket.events
+      .slice(from)
+      .filter((e) => e.type === 'message.delta' && e.session_id === runtime)
+      .map((e) => (e.payload as { text?: string }).text ?? '')
+      .join('')
+
+  it('shows a device that opens it mid-reply the steps and the text so far, then the rest', async () => {
+    const { runtime, stored } = await newChat(socket)
+    await turn(socket, runtime, 'First [[say: One]]')
+    const from = socket.events.length
+    const reply = words(30)
+    const steps = toolsTag([{ name: 'terminal', args: { command: 'echo step-one-found' } }])
+    await socket.request('prompt.submit', { session_id: runtime, text: `Look ${steps} [[slow: 150]] [[say: ${reply}]]`, profile: 'default' })
+    await socket.until('the step', () => socket.events.slice(from).find((e) => e.type === 'tool.complete' && e.session_id === runtime))
+    await socket.until('some of the reply', () => (streamed(socket, runtime, from).split(' ').length >= 5 ? true : undefined))
+
+    const other = await connect()
+    try {
+      // How chats.ts opens a chat: its saved rows, then attach.
+      const rows = await history(stored)
+      const asked = rows.findLastIndex((r) => r.role === 'user')
+      expect(rows[asked]?.content).toContain('Look')
+      // The step so far is saved, with what it found.
+      expect(rows.slice(asked + 1).some((r) => r.role === 'tool' && String(r.content).includes('step-one-found'))).toBe(true)
+      const resumed = await other.request('session.resume', { session_id: stored, profile: 'default', source: 'desktop', omit_messages: true, lazy: true })
+      expect(resumed.running || ['working', 'streaming', 'starting'].includes(resumed.status)).toBe(true)
+      // The text so far, from its start (not just what streams from now on).
+      const sofar = String(resumed.inflight?.assistant ?? '').trim()
+      expect(sofar.startsWith('w1 w2 w3')).toBe(true)
+      expect(reply.startsWith(sofar)).toBe(true)
+
+      // Then the rest, live: together, the whole reply once.
+      const at = other.events.length
+      const done = await other.until('the reply', () =>
+        other.events.slice(at).find((e) => e.type === 'message.complete' && e.session_id === resumed.session_id),
+      )
+      expect((done.payload as { text?: string }).text).toBe(reply)
+      const rest = streamed(other, resumed.session_id, at)
+      expect(reply.endsWith(rest.trim())).toBe(true)
+      expect(sofar.length + rest.length).toBeGreaterThanOrEqual(reply.length)
+    } finally {
+      other.close()
+    }
+  })
+
+  it('picks up after the connection drops mid-reply, missing nothing and repeating nothing', async () => {
+    const mine = await connect()
+    try {
+      const { runtime } = await newChat(mine)
+      const from = mine.events.length
+      const reply = words(40)
+      await mine.request('prompt.submit', { session_id: runtime, text: `Go [[slow: 120]] [[say: ${reply}]]`, profile: 'default' })
+      await mine.until('some of the reply', () => (streamed(mine, runtime, from).split(' ').length >= 5 ? true : undefined))
+      mine.drop()
+      await sleep(1500)
+      await mine.redial()
+      // What the app does on a redial: attach again to the chats it shows (src/state/chats.ts reattach).
+      const stored = (await mine.request('session.resume', { session_id: runtime, profile: 'default', source: 'desktop', omit_messages: true, lazy: true }))
+        .session_id as string
+      const done = await mine.until('the reply', () =>
+        mine.events.slice(from).find((e) => e.type === 'message.complete' && (e.session_id === runtime || e.session_id === stored)),
+      )
+      expect((done.payload as { text?: string }).text).toBe(reply)
+      // Every word once, in order: what was missed while away was replayed.
+      expect(streamed(mine, runtime, from) + (stored === runtime ? '' : streamed(mine, stored, from))).toBe(reply)
+    } finally {
+      mine.close()
+    }
+  })
+})
+
 describe('coming back to a chat', () => {
   it('resumes a stored chat lazily under a new runtime id', async () => {
     const { runtime, stored } = await newChat(socket)
@@ -463,6 +557,24 @@ describe('coming back to a chat', () => {
     expect(await br.json()).toEqual(rows)
     expect(await gzip.json()).toEqual(rows)
     expect(rows.messages.at(-1).content).toContain('All the words')
+  })
+
+  it('opens a long chat without bringing all of it over the socket', async () => {
+    // A phone opening a long chat reads its newest page over REST and attaches without the rest (chats.ts resume).
+    const { runtime, stored } = await newChat(socket)
+    const long = 'word '.repeat(4000).trim()
+    for (const n of [1, 2, 3, 4, 5]) await turn(socket, runtime, `Turn ${n} [[say: ${long}]]`)
+    await whenIdle(() => socket.request('session.close', { session_id: runtime }))
+    const other = await connect()
+    try {
+      const resumed = await other.request('session.resume', { session_id: stored, profile: 'default', source: 'desktop', omit_messages: true, lazy: true })
+      // The chat is 100 KB; opening it brings back a few.
+      expect(JSON.stringify(resumed).length).toBeLessThan(20_000)
+      const page = await api.get<{ messages: Row[] }>(`/api/sessions/${stored}/messages?${q('default')}&order=latest&limit=4`)
+      expect(page.messages).toHaveLength(4)
+    } finally {
+      other.close()
+    }
   })
 
   it('reads a long chat back a page at a time, each page counted back from the end', async () => {
@@ -672,13 +784,36 @@ describe('changing a chat', () => {
     expect(JSON.stringify(asked.at(-1)!.body.messages.at(-1))).toContain(image.path)
   })
 
+  /** Undo as the app does it (src/state/chats.ts undo): by name, or on a gateway, back to before your last message. */
+  async function undo(runtime: string, stored: string) {
+    if (!GATEWAY) return whenIdle(() => socket.request<{ removed?: number }>('session.undo', { session_id: runtime }))
+    const row = (await history(stored)).findLast((r) => r.role === 'user')!.id
+    await whenIdle(() => socket.wire()!.rewind(runtime, row))
+    return { removed: 1 }
+  }
+
   it('undoes the last turn', async () => {
     const { runtime, stored } = await newChat(socket)
     await turn(socket, runtime, 'Keep [[say: Kept]]')
     await turn(socket, runtime, 'Drop [[say: Dropped]]')
-    const undone = await whenIdle(() => socket.request('session.undo', { session_id: runtime }))
+    const undone = await undo(runtime, stored)
     expect(undone.removed).toBeGreaterThan(0)
     expect((await history(stored)).map((r) => r.content)).toEqual(['Keep [[say: Kept]]', 'Kept'])
+  })
+
+  it('undoes a turn with a picture, and the picture goes with it', async () => {
+    const { runtime, stored } = await newChat(socket)
+    await turn(socket, runtime, 'Keep [[say: Kept]]')
+    const dot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    const image = await socket.request('image.attach_bytes', { session_id: runtime, content_base64: dot, filename: 'dot.png' })
+    await turn(socket, runtime, 'What is this? [[say: A dot]]')
+    expect((await history(stored)).some((r) => String(r.content).includes(image.path))).toBe(true)
+    await undo(runtime, stored)
+    expect((await history(stored)).map((r) => r.content)).toEqual(['Keep [[say: Kept]]', 'Kept'])
+    // And it isn't sent again with the next message.
+    await turn(socket, runtime, 'Next [[say: Next]]')
+    const asked = (await modelRequests()).filter((r) => JSON.stringify(r.body.messages ?? '').includes('Next [[say: Next]]'))
+    expect(JSON.stringify(asked.at(-1)!.body.messages)).not.toContain(image.path)
   })
 
   it('reacts to the newest answer, and keeps the reaction on its row', async () => {

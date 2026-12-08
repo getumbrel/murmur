@@ -73,8 +73,11 @@ export function approvalText({
   call,
   payment,
 }: Request): ApprovalText {
-  // An email (the murmur-mail plugin): every send is its own yes, never "always".
-  const email = isSendApproval(patternKeys) ? readSendApproval(description) : null
+  // An email (the murmur-mail plugin): every send is its own yes, never "always". A Hermes whose
+  // gateway keeps its chats doesn't say which rule asked; then it's the plugin's stand-in for the
+  // call (never a command that could run) with the plugin's own description.
+  const email =
+    isSendApproval(patternKeys) || (!patternKeys.length && STAND_IN.test(command ?? '')) ? readSendApproval(description) : null
   if (email) {
     const to = peopleOf(email.to)
     return {
