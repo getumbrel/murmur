@@ -33,7 +33,7 @@ import { clearUnread } from '@/state/chats'
 import { isUnread, useSeen } from '@/state/seen'
 import { placeLastChats, toAgent, type Profile } from '@/state/agents'
 import { parseUserMessage } from '@/features/media/parse'
-import { agentName, api, connect, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
+import { GATEWAY, agentName, api, connect, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
 const agent = agentName('routines')
@@ -272,6 +272,8 @@ describe('a run', () => {
   it('stays finished when opened, and reopens when replied to', async () => {
     const resumed = await socket.request('session.resume', { session_id: first.id, profile: agent, source: 'desktop', omit_messages: true, lazy: true })
     expect((await runs(chatty.id)).find((r) => r.id === first.id)).toMatchObject({ end_reason: 'cron_complete' })
+    // A gateway Hermes keeps a run as it ran: a reply carries it on in a chat (notifications.contract.ts).
+    if (GATEWAY) return
 
     await turn(socket, resumed.session_id, 'Thanks [[say: Any time]]', agent)
     expect((await runs(chatty.id)).find((r) => r.id === first.id)).toMatchObject({ end_reason: null, ended_at: null, message_count: 4 })
