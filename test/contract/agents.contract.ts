@@ -89,7 +89,14 @@ describe('an agent', () => {
     // Up to Hermes 0.22.2 two runs that start in the same second share one chat.
     await api.post(`/api/cron/jobs/${job.id}/trigger?profile=${id}`)
     await sleep(1100)
-    await api.post(`/api/cron/jobs/${job.id}/trigger?profile=${id}`)
+    // Hermes 1.0 turns a run away while the one before is still going (409): then once it's done.
+    for (const until = Date.now() + 60_000; ; await sleep(1000)) {
+      const again = await api.call('POST', `/api/cron/jobs/${job.id}/trigger?profile=${id}`)
+      if (again.status !== 409 || Date.now() > until) {
+        if (again.status < 200 || again.status > 299) throw new Error(`The second run: ${again.status} ${JSON.stringify(again.body)}`)
+        break
+      }
+    }
 
     // Both runs are newer than the chat, and the list has room for one row.
     expect((await fetchAgentChats(id, 1)).map((c) => c.id)).toEqual([stored])
