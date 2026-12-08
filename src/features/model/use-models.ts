@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, on } from '@/hermes/rest'
 import { rpc } from '@/hermes/gateway'
+import { setThinkingDefault } from '@/hermes/compat'
 import { serviceName } from './names'
 import { planUsage, restingUntil, type PlanUsage } from '@/state/limits'
 
@@ -95,7 +96,7 @@ export function useSetAgentDefault(profile: string) {
     const body = { scope: 'main', profile, ...pick }
     const res = await api.post<{ ok?: boolean; confirm_required?: boolean }>('/api/model/set', body)
     if (res.confirm_required) await api.post('/api/model/set', { ...body, confirm_expensive_model: true })
-    if (effort) await rpc('config.set', { profile, key: 'reasoning', value: effort, scope: 'global' })
+    if (effort) await setThinkingDefault(profile, effort)
     await Promise.all([
       qc.invalidateQueries({ queryKey: ['model-options', profile] }),
       qc.invalidateQueries({ queryKey: ['thinking-default', profile] }),

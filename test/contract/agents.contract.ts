@@ -5,9 +5,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { listProfiles } from '@/hermes/compat'
-import { composeSoul, createAgent, deleteAgent, fetchAgentChats, fetchSoul, readSoul, toAgent, updateAgent, type Profile } from '@/state/agents'
+import { composeSoul, createAgent, deleteAgent, fetchAgentChats, fetchSoul, readSoul, sourceLabel, toAgent, updateAgent, type Profile } from '@/state/agents'
 import { updateChat } from '@/state/chats'
-import { api, connect, newChat, removeAgent, sleep, turn, type Socket } from './client'
+import { GATEWAY, api, connect, newChat, removeAgent, sleep, turn, type Socket } from './client'
 
 let socket: Socket
 let id: string
@@ -64,7 +64,9 @@ describe('an agent', () => {
 
     // The chat list previews how a chat began; Home, what was said last.
     const chats = await fetchAgentChats(id)
-    expect(chats[0]).toMatchObject({ id: stored, preview: 'Plan the trip [[say: Packed]]', messageCount: 2, source: 'desktop' })
+    // (Kept as Murmur's own: from a desktop app, or a gateway Hermes's local chat. Neither says "via" anything.)
+    expect(chats[0]).toMatchObject({ id: stored, preview: 'Plan the trip [[say: Packed]]', messageCount: 2, source: GATEWAY ? 'local' : 'desktop' })
+    expect(sourceLabel(chats[0].source)).toBeUndefined()
   })
 
   it('keeps its chats in the list however often a routine of its runs', async () => {

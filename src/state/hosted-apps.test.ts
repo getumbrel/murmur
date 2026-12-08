@@ -25,6 +25,7 @@ const rpc = vi.fn(async (method: string, params: Record<string, unknown> = {}) =
 })
 vi.mock('@/hermes/gateway', () => ({
   rpc,
+  chatModel: () => 'legacy',
   gateway: {
     on: (type: string, fn: (event: { type: string; payload: unknown }) => void) => {
       const set = listeners.get(type) ?? new Set()

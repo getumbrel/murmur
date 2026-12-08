@@ -2,9 +2,9 @@
 // groups.* methods). Murmur keeps working on them: agent lists fall back to the
 // REST API, and features that need newer methods simply stay hidden.
 
-import { isOpen, rpc } from './gateway'
+import { chatModel, isOpen, rpc, wireOf } from './gateway'
 import { api, on } from './rest'
-import { agentIdOn, firstHermes, hermesIds } from './instance'
+import { agentIdOn, firstHermes, hermesIds, hermesOf } from './instance'
 
 /** JSON-RPC "method not found": this Hermes predates the feature. */
 export function isMissingMethod(error: unknown) {
@@ -35,13 +35,42 @@ export async function listProfiles<P extends ListedProfile = ListedProfile>(
   const named = (profiles: P[]) => profiles.map((p) => ({ ...p, name: agentIdOn(hermes, p.name) }))
   if (!restOnly.has(hermes)) {
     try {
-      return named((await rpc<{ profiles: P[] }>('profiles.list', params, undefined, hermes)).profiles)
+      return named(await withModels((await rpc<{ profiles: P[] }>('profiles.list', params, undefined, hermes)).profiles, hermes))
     } catch (error) {
       if (!isMissingMethod(error)) throw error
       restOnly.add(hermes)
     }
   }
   return named((await api.get<{ profiles: P[] }>('/api/profiles', on(hermes))).profiles)
+}
+
+/**
+ * Sets the thinking level an agent's new chats start at, which Hermes keeps in the agent's settings.
+ * A gateway Hermes (1.0 on) takes it only said in one of the agent's chats, so there Murmur puts it
+ * in the settings itself, where Hermes would.
+ */
+export async function setThinkingDefault(agentId: string, effort: string) {
+  if (!(await wireOf(hermesOf(agentId)))) {
+    await rpc('config.set', { profile: agentId, key: 'reasoning', value: effort, scope: 'global' })
+    return
+  }
+  await api.put(`/api/config?profile=${encodeURIComponent(agentId)}`, { config: { agent: { reasoning_effort: effort } } })
+}
+
+/**
+ * A gateway Hermes (1.0 on) lists its other agents without what they think with: on its socket, one
+ * agent doesn't read another's settings. Its dashboard's list still says, so that fills them in.
+ */
+async function withModels<P extends ListedProfile>(profiles: P[], hermes: string | null) {
+  if (chatModel(hermes) !== 'gateway' || profiles.every((p) => p.is_default || p.model)) return profiles
+  const listed = await api.get<{ profiles: ListedProfile[] }>('/api/profiles', on(hermes)).then(
+    (res) => new Map(res.profiles.map((p) => [p.name, p])),
+    () => new Map<string, ListedProfile>(),
+  )
+  return profiles.map((p) => {
+    const known = listed.get(p.name)
+    return p.model || !known?.model ? p : { ...p, model: known.model, provider: known.provider }
+  })
 }
 
 /** Every agent of every Hermes, by id. With several, one that's away or doesn't answer is left out, not waited for. */
