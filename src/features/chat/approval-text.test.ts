@@ -111,6 +111,9 @@ describe('approvalText', () => {
       command: 'AGENTS.md',
       choices: ['once', 'deny'],
     })
+    // A Hermes whose gateway keeps its chats sends no keys: its words say which write it is.
+    expect(approvalText({ who: 'Ada', ...ssh, patternKeys: undefined })).toEqual(approvalText({ who: 'Ada', ...ssh }))
+    expect(approvalText({ who: 'Ada', ...instructions, patternKeys: [] })).toEqual(approvalText({ who: 'Ada', ...instructions }))
   })
 
   it("reads a check it doesn't know by its own words, but keeps commands that start with <", () => {
@@ -218,7 +221,15 @@ describe('paying with a saved card', () => {
   })
 
   it('is only Hermes’s own card fill', () => {
-    expect(approvalText({ ...fill, patternKeys: [] }).payment).toBeUndefined()
+    expect(approvalText({ ...fill, patternKeys: ['recursive delete'] }).payment).toBeUndefined()
     expect(approvalText({ ...fill, command: 'Fill payment card on a page' }).payment).toBeUndefined()
+  })
+
+  it('is known by Hermes’s words for it from a Hermes that sends no keys, and only by them', () => {
+    // A gateway Hermes (1.0 on) leaves the keys out.
+    expect(approvalText({ who: 'Ada', ...fill, patternKeys: [] })).toEqual(approvalText({ who: 'Ada', ...fill }))
+    // A command worded like one is still a command: what Hermes says of it is the check that caught it.
+    const dressed = { ...fill, patternKeys: [], command: "Fill payment card 'Visa' on https://shop.example;rm${IFS}-rf${IFS}~", description: 'recursive delete' }
+    expect(approvalText(dressed)).toMatchObject({ title: 'Your agent wants to run a command', command: dressed.command })
   })
 })

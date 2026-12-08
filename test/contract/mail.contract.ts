@@ -32,7 +32,9 @@ import {
   setMailEnabled,
   type MailConnectInput,
 } from '@/state/mail'
-import { agentName, api, connect, MURMUR, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
+import { approvalText } from '@/features/chat/approval-text'
+import type { ApprovalChoice } from '@/features/chat/types'
+import { agentName, api, connect, GATEWAY, MURMUR, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 import { MAIL_HOST, MAILBOXES, PORTS, startGreenMail, type GreenMail } from './greenmail'
 import { MAIL_PLUGIN } from './harness'
@@ -315,6 +317,18 @@ describe('in a chat', () => {
  * and Hermes withdraws an approval nobody takes).
  */
 async function holdingSocket() {
+  if (GATEWAY) {
+    // A gateway Hermes asks with an event, and nothing withdraws it until it's answered: the app's own
+    // socket holds it, as its card does.
+    const socket = await connect()
+    return {
+      client: { request: socket.request },
+      events: socket.events,
+      held: socket.requests,
+      until: <T>(what: string, find: () => T | undefined, ms = 120_000) => socket.until(what, find, ms),
+      close: () => socket.close(),
+    }
+  }
   const client = new JsonRpcGatewayClient({ requestIdPrefix: 'mail' })
   const events: GatewayEvent[] = []
   const held: ServerRequest[] = []
@@ -365,8 +379,10 @@ describe('sending', () => {
   it('asks the person first, with the exact message, and sends nothing until they say yes', async () => {
     await mail.purge()
     const { runtime, request } = await askToSend(lunch)
-    const params = request.params as { command: string; description: string; choices: string[]; pattern_keys: string[] }
-    expect(isSendApproval(params.pattern_keys)).toBe(true)
+    const params = request.params as { command: string; description: string; choices: ApprovalChoice[]; pattern_keys?: string[] }
+    // A gateway Hermes doesn't say which rule asked: the card knows an email by the plugin's stand-in and its words.
+    if (GATEWAY) expect(approvalText(params).email).toBeTruthy()
+    else expect(isSendApproval(params.pattern_keys)).toBe(true)
     expect(params.choices).toEqual(expect.arrayContaining(['once', 'deny']))
     expect(readSendApproval(params.description)).toEqual({
       from: MAILBOXES.ada.address,

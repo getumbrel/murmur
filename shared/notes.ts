@@ -98,6 +98,8 @@ function commandAsked(params: Record<string, unknown>): string | undefined {
   const command = text(params.command)
   const keys = [params.pattern_key, ...(Array.isArray(params.pattern_keys) ? params.pattern_keys : [])].filter((k) => typeof k === 'string')
   if (!command || /^<[^<>]+>(?: \([^()]*\))?$/.test(command) || /^MCP tool '/.test(command)) return undefined
+  // A gateway Hermes sends no keys: a card fill is known by what Hermes says of it.
+  if (!keys.length && /^The agent wants to enter your saved card details/.test(text(params.description) ?? '')) return undefined
   return keys.some((k) => k === 'mcp_elicitation' || k.startsWith('plugin_rule:')) ? undefined : command
 }
 

@@ -85,8 +85,14 @@ describe('asks', () => {
       { command: 'send', pattern_keys: ['plugin_rule:murmur-mail-send:abc'] },
       { command: '<terminal> (plugin approval rule)', pattern_keys: ['plugin_rule:contract'] },
       { command: '<write to ~/.ssh/config>', pattern_key: 'ssh_config_write' },
+      // A gateway Hermes sends no keys.
+      { command: "MCP tool 'delete_files' on UNTRUSTED server 'umbrel' wants to run" },
+      { command: "Fill payment card 'Visa •••• 4242' on https://www.bestbuy.com", description: 'The agent wants to enter your saved card details into this checkout page.' },
+      { command: '<terminal> (plugin approval rule)' },
     ]
     for (const params of asks) expect(askText('approval', params)).toBe('Needs your OK')
+    // A command worded like a card fill is still a command.
+    expect(askText('approval', { command: "Fill payment card 'Visa' on https://shop.example", description: 'recursive delete' })).toMatch(/^Wants to run/)
   })
 
   it('fits a long command or a script on a line a phone shows, its quotes closed', () => {

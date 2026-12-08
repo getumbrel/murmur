@@ -12,7 +12,7 @@ import { startGateway, stopGateway } from '@/hermes/gateway'
 import { composeSoul, createAgent } from '@/state/agents'
 import { approvalText } from '@/features/chat/approval-text'
 import { readVault, readVaultList, vaultActions } from '@/state/vault'
-import { UMBREL_IMAGE, api, connect, newChat, removeAgent, turn, type Socket } from './client'
+import { GATEWAY, UMBREL_IMAGE, api, connect, newChat, removeAgent, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
 const run = promisify(execFile)
@@ -170,7 +170,10 @@ describe('the agent’s browser', () => {
     expect(typed(socket, runtime)[0]).toBe('6,14')
     // Name, number, MM/YY and the code. (Read back as lengths: Hermes blanks out any secret the browser echoes.)
     expect(typed(socket, runtime)[1]).toBe('3,16,5,3')
-    expect(socket.requests.find((r) => r.method === 'approval')?.params).toMatchObject({ pattern_keys: ['mcp_elicitation'] })
+    const asked = socket.requests.find((r) => r.method === 'approval')!.params as Record<string, string>
+    // A gateway Hermes doesn't say which rule asked: the card knows a card fill by Hermes's words for it.
+    if (GATEWAY) expect(approvalText({ command: asked.command, description: asked.description }).payment).toMatchObject({ card: 'Visa •••• 4242' })
+    else expect(asked).toMatchObject({ pattern_keys: ['mcp_elicitation'] })
     cardFilled = true
   })
 
