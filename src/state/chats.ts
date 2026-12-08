@@ -1329,16 +1329,20 @@ async function deliver(
 
 /**
  * An exchange the live voice answered by itself, into the chat as ordinary messages. It only ever
- * reached OpenAI, so Hermes files it through the image's plugin. Throws while a turn is running
- * (409): Hermes's history can't change under one.
+ * reached OpenAI, so Hermes files it through the image's plugin: through the dashboard, or where
+ * the gateway keeps the chats, on the chat's own socket. Throws while a turn is running (409):
+ * Hermes's history can't change under one.
  */
 export async function keepSpoken(id: string, you: string, voice: string, itemId: string) {
   const chat = getChat(id)
   if (!chat) return
-  const { rows } = await api.post<{ rows: [number, number] }>(
-    `/api/plugins/murmur-voice/spoken?profile=${encodeURIComponent(chat.profile)}`,
-    { chat: id, you, voice },
-  )
+  const { rows } = (await wireOf(hermesOfChat(id)))
+    ? await spokenOnGateway(id, you, voice)
+    : await api.post<{ rows: [number, number] }>(`/api/plugins/murmur-voice/spoken?profile=${encodeURIComponent(chat.profile)}`, {
+        chat: id,
+        you,
+        voice,
+      })
   const at = Date.now()
   patch(id, (c) => ({
     items: [
@@ -1347,6 +1351,12 @@ export async function keepSpoken(id: string, you: string, voice: string, itemId:
       { kind: 'assistant', id: uid('a'), text: voice, streaming: false, at, speaker: c.speaker, rowId: rows[1] },
     ],
   }))
+}
+
+async function spokenOnGateway(id: string, you: string, voice: string) {
+  const res = await onChat<{ rows?: [number, number]; busy?: boolean }>(id, 'plugin.murmur-voice.spoken', { you, voice })
+  if (res.busy || !res.rows) throw new HermesError(409, 'The agent is working in this chat')
+  return { rows: res.rows }
 }
 
 /** Hermes has the message, or answered it with an error: it's waiting on nothing now. */

@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { LANGUAGES, chooseVoice, pickVoice, readVoice } from '@/features/talk/voice-setup'
 import { installLocal, readLocal, type LocalVoice } from '@/features/talk/local-voice'
-import { MURMUR, UMBREL_IMAGE, agentName, api, connect, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
+import { GATEWAY, MURMUR, UMBREL_IMAGE, agentName, api, connect, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
 
 const hermes = inject('hermes')
 let socket: Socket
@@ -166,10 +166,15 @@ describe.runIf(UMBREL_IMAGE)('hearing a call from an iPhone', () => {
 
 describe.runIf(UMBREL_IMAGE)('what a live voice answers by itself', () => {
   const texts = (rows: { role: string; content?: unknown }[]) => rows.filter((r) => r.role === 'user' || r.role === 'assistant').map((r) => [r.role, r.content])
+  /** Filed as chats.ts's keepSpoken files it: through the dashboard, or where the gateway keeps the chats, on the chat's socket. */
+  const keep = (chat: string, you: string, voice: string) =>
+    GATEWAY
+      ? socket.request<{ rows?: number[]; busy?: boolean }>('plugin.murmur-voice.spoken', { session_id: chat, you, voice, profile: agent })
+      : api.post<{ rows: number[] }>(`/api/plugins/murmur-voice/spoken?${p}`, { chat, you, voice })
 
   it('goes into the chat as ordinary messages, and the agent sees it', async () => {
     const { runtime, stored } = await newChat(socket, agent)
-    const said = await api.post<{ rows: number[] }>(`/api/plugins/murmur-voice/spoken?${p}`, { chat: stored, you: 'Hey there, how are you?', voice: 'Doing well, thanks for asking.' })
+    const said = await keep(stored, 'Hey there, how are you?', 'Doing well, thanks for asking.')
     expect(said.rows).toEqual([expect.any(Number), expect.any(Number)])
     await turn(socket, runtime, 'Ping', agent)
     // (Not the request that names the chat, which only sees your opening words.)
@@ -189,7 +194,7 @@ describe.runIf(UMBREL_IMAGE)('what a live voice answers by itself', () => {
 
   it('leaves a chat that only has small talk in the agent’s list', async () => {
     const { stored } = await newChat(socket, agent)
-    await api.post(`/api/plugins/murmur-voice/spoken?${p}`, { chat: stored, you: 'Just saying hi.', voice: 'Hi yourself!' })
+    await keep(stored, 'Just saying hi.', 'Hi yourself!')
     const { sessions } = await api.get<{ sessions: { id: string; preview?: string }[] }>(`/api/sessions?limit=20&${p}`)
     expect(sessions.find((s) => s.id === stored)?.preview).toContain('Just saying hi.')
   })
@@ -197,7 +202,7 @@ describe.runIf(UMBREL_IMAGE)('what a live voice answers by itself', () => {
   it('makes the chat’s row itself, once the chat’s agent is up', async () => {
     const { stored } = await newChat(socket, agent)
     await new Promise((r) => setTimeout(r, 8000))
-    await api.post(`/api/plugins/murmur-voice/spoken?${p}`, { chat: stored, you: 'Good morning.', voice: 'Morning!' })
+    await keep(stored, 'Good morning.', 'Morning!')
     const rows = (await api.get<{ messages: { role: string; content?: unknown }[] }>(`/api/sessions/${stored}/messages?${p}`)).messages
     expect(texts(rows)).toEqual([
       ['user', 'Good morning.'],
@@ -206,9 +211,27 @@ describe.runIf(UMBREL_IMAGE)('what a live voice answers by itself', () => {
   }, 30_000)
 
   it('says so when the chat isn’t open', async () => {
+    if (GATEWAY) {
+      // (Which the app opens the chat again on, and finds there's no such chat.)
+      const refused = await socket.failure('plugin.murmur-voice.spoken', { session_id: `local-${'0'.repeat(64)}`, you: 'Hey.', voice: 'Hi.', profile: agent })
+      expect(refused.code).toBe(4001)
+      return
+    }
     const res = await api.call('POST', `/api/plugins/murmur-voice/spoken?${p}`, { chat: 'not-a-chat', you: 'Hey.', voice: 'Hi.' })
     expect(res.status).toBe(404)
   })
+
+  it('waits while the agent is answering, since a chat’s history can’t change under a reply', async () => {
+    const { runtime, stored } = await newChat(socket, agent)
+    const before = socket.events.length
+    await socket.request('prompt.submit', { session_id: runtime, text: `Count [[slow: 300]] [[say: ${'one two three four five six seven eight nine ten '.repeat(3)}]]`, profile: agent })
+    await socket.until('the reply under way', () => socket.events.slice(before).find((e) => e.type === 'message.delta' && e.session_id === runtime))
+    // talk.ts tries again a little later on a 409; keepSpoken says it as one on a gateway Hermes.
+    if (GATEWAY) expect(await keep(stored, 'Still there?', 'Yes!')).toEqual({ busy: true })
+    else expect((await api.call('POST', `/api/plugins/murmur-voice/spoken?${p}`, { chat: stored, you: 'Still there?', voice: 'Yes!' })).status).toBe(409)
+    await socket.until('the reply', () => socket.events.slice(before).find((e) => e.type === 'message.complete' && e.session_id === runtime), 60_000)
+    expect((await keep(stored, 'Still there?', 'Yes!')).rows).toEqual([expect.any(Number), expect.any(Number)])
+  }, 120_000)
 
   it('names a chat started out loud from your words, not Hermes’s note for the model', async () => {
     const { runtime, stored } = await newChat(socket, agent)
