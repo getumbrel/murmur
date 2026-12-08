@@ -69,6 +69,19 @@ describe('an agent', () => {
     expect(sourceLabel(chats[0].source)).toBeUndefined()
   })
 
+  it('shows a reply that came in after you looked as new on Home', async () => {
+    const { runtime, stored } = await newChat(socket, id)
+    const looked = Date.now()
+    // About five seconds of reply after the turn begins.
+    await turn(socket, runtime, 'Take your time [[slow: 400]] [[say: one two three four five six seven eight nine ten eleven twelve]]', id)
+    await sleep(500)
+
+    const { lastChat } = toAgent(await profile(id))
+    expect(lastChat).toMatchObject({ id: stored })
+    // It moved when the reply landed, well after the look (Murmur's unread mark gives a look two seconds' slack, src/state/seen.ts).
+    expect(lastChat!.at).toBeGreaterThan(looked + 3000)
+  })
+
   it('keeps its chats in the list however often a routine of its runs', async () => {
     const { runtime, stored } = await newChat(socket, id)
     await turn(socket, runtime, 'Any post? [[say: None]]', id)
