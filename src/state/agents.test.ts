@@ -39,6 +39,26 @@ beforeEach(() => {
 })
 
 describe('a new agent', () => {
+  it('is made though Hermes answers too late, once Hermes lists it', async () => {
+    // Hermes 1.0 fetches its default plugins as it makes an agent, and can answer after Murmur stops waiting.
+    rpc.mockImplementation(async (method: string) => {
+      if (method === 'profiles.create') throw new Error('Timed out')
+      return { ok: true, applied: { ui_meta: true } }
+    })
+    listProfiles
+      .mockResolvedValueOnce([{ name: 'default', is_default: true }])
+      .mockResolvedValueOnce([{ name: 'default', is_default: true }, { name: 'coder', is_default: false }])
+    expect(await make()).toBe('coder')
+  })
+
+  it('isn’t, when Hermes never made it', async () => {
+    rpc.mockImplementation(async (method: string) => {
+      if (method === 'profiles.create') throw new Error('Timed out')
+      return {}
+    })
+    await expect(make()).rejects.toThrow('Timed out')
+  })
+
   it('joins the roster the moment it is let in, as it was made, without waiting for Hermes to be read again', async () => {
     const qc = roster()
     // The roster on screen, and reading every agent from Hermes takes as long as Hermes likes.

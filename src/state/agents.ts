@@ -586,8 +586,14 @@ export async function createAgent(input: AgentInput, hermes: string | null = fir
   hatching.set(id, toAgent({ name: id, is_default: false, description: input.role, ui_meta: meta, model, provider }))
   try {
     // The socket twin of POST /api/profiles: unlike REST it also carries over
-    // API keys, so the new agent can think straight away.
-    await rpc('profiles.create', { name: id, description: input.role, soul: input.soul, share_auth: true }, 120_000, hermes)
+    // API keys, so the new agent can think straight away. From 1.0, Hermes
+    // fetches its default plugins for the agent first, for up to two minutes:
+    // an answer that's later still may have made it.
+    await rpc('profiles.create', { name: id, description: input.role, soul: input.soul, share_auth: true }, 180_000, hermes).catch(
+      async (e) => {
+        if (!(await listProfiles<Profile>({}, hermes).catch(() => [])).some((p) => p.name === id)) throw e
+      },
+    )
   } catch (e) {
     hatching.delete(id)
     setPendingLook(id)

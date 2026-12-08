@@ -115,6 +115,9 @@ export async function startHermes(image = hermesImage()): Promise<HermesContaine
     '-e', 'HERMES_DASHBOARD_BASIC_AUTH_SECRET=contract-test-session-secret',
     '-e', 'HERMES_GATEWAY_BOOTSTRAP_STATE=running',
     '-e', 'HERMES_UMBREL_CONTEXT=0',
+    // From 1.0, Hermes fetches its default plugins from GitHub as it starts and as each agent is
+    // made (up to two minutes an agent): offline, the suite tests Murmur rather than the network.
+    '-e', 'HERMES_DISABLE_LAZY_INSTALLS=1',
     image, 'gateway', 'run',
   ], { maxBuffer: 1 << 20 })
   if (plugin) {

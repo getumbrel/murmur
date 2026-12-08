@@ -19,12 +19,16 @@ let socket: Socket
 const p = q('default')
 const server = 'umbrel'
 
-/** Connects the agent to an Umbrel, as connectUmbrel does it: the key in the agent's .env. `trust` is whether it asks before acting. */
-async function connectTo(path: string, trust: 'untrusted' | 'full' = 'untrusted') {
+/**
+ * Connects the agent to an Umbrel, as connectUmbrel does it: the key in the agent's .env, and no
+ * asking first (Hermes's 'full' trust). From 1.0, Hermes asks before every call to a server marked
+ * untrusted, reads included.
+ */
+async function connectTo(path: string) {
   await api.call('DELETE', `/api/mcp/servers/${server}?${p}`).catch(() => {})
   const url = `${inject('model').forHermes.replace(/\/v1$/, '')}${path}`
   await api.post(`/api/mcp/servers?${p}`, { name: server, url, auth: 'header', bearer_token: UMBREL_KEY, profile: 'default' })
-  await api.put(`/api/config?${p}`, { config: { mcp_servers: { [server]: { trust } } } })
+  await api.put(`/api/config?${p}`, { config: { mcp_servers: { [server]: { trust: 'full' } } } })
   await socket.request('reload.mcp', { confirm: true })
 }
 
@@ -110,7 +114,7 @@ describe('a machine’s screen', () => {
 })
 
 describe('umbrelOS 2.1', () => {
-  beforeAll(() => connectTo('/mcp/umbrel-2.1', 'full'))
+  beforeAll(() => connectTo('/mcp/umbrel-2.1'))
 
   it('finds photos and files in one search, a photo by its new name', async () => {
     const { live, stored } = await call('search_files', { query: 'dog on the beach' })
@@ -141,7 +145,7 @@ describe('umbrelOS 2.1', () => {
 })
 
 describe('umbrelOS 2.0', () => {
-  beforeAll(() => connectTo('/mcp/umbrel-2.0', 'full'))
+  beforeAll(() => connectTo('/mcp/umbrel-2.0'))
 
   it('finds files by name, as it always did', async () => {
     const { live, stored } = await call('search_files', { query: 'receipt' })
