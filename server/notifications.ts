@@ -53,7 +53,9 @@ export type NotifyOptions = {
 }
 
 type Device = Subscription & { id: string; /** Where its links open. */ origin: string; since: number }
-type Stored = { vapid?: VapidKeys; devices?: Device[]; native?: boolean }
+/** A question told, as kept across restarts: by Hermes and its key, whom it was told to, and when. */
+type ToldAsk = { key: string; told: string[]; everyone: boolean; at: number }
+type Stored = { vapid?: VapidKeys; devices?: Device[]; native?: boolean; asked?: ToldAsk[] }
 type Tab = { device?: string; hermes?: string; active: boolean; here: boolean; viewing?: string; at: number }
 /** A question told and not yet answered: who was told it, and whether that was every device. */
 type Ask = { note: Note; hermes: string; told: Set<string>; everyone: boolean }
@@ -103,6 +105,9 @@ export function createNotifications(options: NotifyOptions = {}) {
     // None yet.
   }
   stored.devices = (stored.devices ?? []).filter((d) => d && typeof d.id === 'string' && subscriptionOf(d))
+  stored.asked = (Array.isArray(stored.asked) ? stored.asked : []).filter(
+    (a) => a && typeof a.key === 'string' && Array.isArray(a.told) && typeof a.at === 'number',
+  )
 
   /** Atomic, owner-only: the private key signs Murmur's pushes. */
   function save() {
@@ -136,6 +141,27 @@ export function createNotifications(options: NotifyOptions = {}) {
   const tabs = new Map<string, Tab>()
   /** Questions told and not yet answered, by Hermes and Hermes's own key for them. */
   const asks = new Map<string, Ask>()
+
+  /**
+   * Who each open question was told to, kept across a restart of Murmur's
+   * server: its watcher tells a question still waiting when it first looks,
+   * and a phone told it before mustn't buzz again. Only once the watcher
+   * says it's still waiting does one count as open (it may have been
+   * answered while Murmur was down); unconfirmed, it's let go after the hour
+   * a question is worth.
+   */
+  function toldBefore(key: string): ToldAsk | undefined {
+    const fresh = Date.now() - TTL.ask * 1000
+    const kept = stored.asked!.filter((a) => a.at > fresh)
+    if (kept.length !== stored.asked!.length) stored.asked = kept
+    return kept.find((a) => a.key === key)
+  }
+  function keepAsked(key: string, ask: Ask | undefined) {
+    const others = stored.asked!.filter((a) => a.key !== key)
+    const at = toldBefore(key)?.at ?? Date.now()
+    stored.asked = ask ? [...others, { key, told: [...ask.told], everyone: ask.everyone, at }].slice(-200) : others
+    save()
+  }
   /** Replies told only where the person was, away from Murmur there, by Hermes and chat or group: the newest for each. */
   const held = new Map<string, Held>()
   let wasHere = false
@@ -154,10 +180,13 @@ export function createNotifications(options: NotifyOptions = {}) {
   function settle() {
     const here = liveTabs().some((t) => t.here)
     if (wasHere && !here) {
-      for (const ask of asks.values()) {
+      for (const [key, ask] of asks) {
         if (ask.everyone) continue
         ask.everyone = true
-        send(ask.note, ask.hermes, everyDevice().filter((t) => !ask.told.has(targetId(t))), true)
+        const to = everyDevice().filter((t) => !ask.told.has(targetId(t)))
+        for (const t of to) ask.told.add(targetId(t))
+        keepAsked(key, ask)
+        send(ask.note, ask.hermes, to, true)
       }
       const fresh = Date.now() - TTL.note * 1000
       for (const { note, hermes, told, at } of held.values()) {
@@ -228,12 +257,23 @@ export function createNotifications(options: NotifyOptions = {}) {
       const key = `${hermes}\n${moment.key}`
       const answered = asks.get(key)
       asks.delete(key)
+      if (toldBefore(key)) keepAsked(key, undefined)
       if (answered) unsee((sent) => sent.note === answered.note)
       return
     }
     const ask = moment.kind === 'ask'
-    const heard = audience(moment.note, hermes)
-    if (ask) asks.set(`${hermes}\n${moment.key}`, { note: moment.note, hermes, told: new Set(heard?.to.map(targetId)), everyone: heard?.everyone ?? false })
+    let heard = audience(moment.note, hermes)
+    if (ask) {
+      const key = `${hermes}\n${moment.key}`
+      // Told already (before a restart, or by a watcher that looked again): only where it hasn't been.
+      const before = asks.get(key) ?? toldBefore(key)
+      const told = new Set<string>(before ? [...before.told] : [])
+      if (heard) heard = { ...heard, to: heard.to.filter((t) => !told.has(targetId(t))) }
+      for (const t of heard?.to ?? []) told.add(targetId(t))
+      const now: Ask = { note: moment.note, hermes, told, everyone: (before?.everyone ?? false) || (heard?.everyone ?? false) }
+      asks.set(key, now)
+      keepAsked(key, now)
+    }
     // Held while they're at a device but not in Murmur: they may miss it there. Not a question (asks), nor one looked at.
     const key = `${hermes}\n${moment.note.tag}`
     held.delete(key)
@@ -296,6 +336,10 @@ export function createNotifications(options: NotifyOptions = {}) {
       watcher.stop()
       watchers.delete(id)
       for (const key of asks.keys()) if (key.startsWith(`${id}\n`)) asks.delete(key)
+      if (stored.asked!.some((a) => a.key.startsWith(`${id}\n`))) {
+        stored.asked = stored.asked!.filter((a) => !a.key.startsWith(`${id}\n`))
+        save()
+      }
       for (const key of held.keys()) if (key.startsWith(`${id}\n`)) held.delete(key)
     }
     for (const [id, hermes] of wanted) {

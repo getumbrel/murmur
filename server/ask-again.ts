@@ -257,7 +257,10 @@ export function createAskAgain(deps: Deps) {
       const socket = hermes.open({
         onEvent: (event) => {
           if (!runtime || event.session_id !== runtime || event.type !== 'message.complete') return
-          const payload = (event.payload ?? {}) as { status?: unknown; error_surface?: unknown }
+          const payload = (event.payload ?? {}) as { status?: unknown; error_surface?: unknown; persisted_turn?: { user_row_id?: unknown } }
+          // Where the question was saved this time (a gateway Hermes says so only as the reply ends).
+          const saved = payload.persisted_turn?.user_row_id
+          if (row === undefined && typeof saved === 'number') row = saved
           const at = payload.status === 'error' ? liftsAt(payload.error_surface) : undefined
           done(at && at > now() ? { kind: 'limited', at, row } : { kind: 'answered' })
         },

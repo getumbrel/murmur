@@ -422,6 +422,39 @@ describe('questions', () => {
     expect(pushes.every((p) => p.ttl === 60 * 60)).toBe(true)
   })
 
+  it('are told once across a restart of Murmur’s server: its watcher’s first look tells only who hasn’t heard', async () => {
+    await start()
+    await register(1)
+    tell!({ kind: 'ask', key: 'srq-1', note: ask })
+    expect(to()).toEqual(['device-1'])
+    stop()
+    await start()
+    // Still waiting: the new watcher tells it as it first looks. The phone has it already.
+    tell!({ kind: 'ask', key: 'srq-1', note: ask })
+    expect(to()).toEqual(['device-1'])
+    // A device signed up since hears it when the person goes away, as any would.
+    const laptop = await register(2)
+    await beat('t1', { device: laptop, active: true, here: true })
+    tell!({ kind: 'ask', key: 'srq-1', note: ask })
+    await post('/murmur/presence', { tab: 't1', gone: true })
+    expect(to()).toEqual(['device-1', 'device-2'])
+  })
+
+  it('aren’t told again once answered while Murmur’s server was down', async () => {
+    await start()
+    await register(1)
+    const laptop = await register(2)
+    await beat('t1', { device: laptop, active: false, here: true })
+    tell!({ kind: 'ask', key: 'srq-1', note: ask })
+    expect(to()).toEqual(['device-2'])
+    stop()
+    await start()
+    // Answered meanwhile: the new watcher never sees it waiting. The person going away tells nobody.
+    await beat('t1', { device: laptop, active: false, here: true })
+    await post('/murmur/presence', { tab: 't1', gone: true })
+    expect(to()).toEqual(['device-2'])
+  })
+
   it('not once they’re answered', async () => {
     await start()
     const laptop = await register(2)

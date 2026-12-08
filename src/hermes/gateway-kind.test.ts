@@ -30,7 +30,7 @@ class FakeClient {
     return () => void (this.states = this.states.filter((f) => f !== fn))
   }
   async connect() {
-    this.set('open')
+    if (this.connectionState !== 'open') this.set('open')
   }
   close() {
     this.set('closed')
@@ -153,7 +153,7 @@ describe('a Hermes from before there was anything to say', () => {
       client().set('closed')
       client().set('open')
       const asking = rpc('session.list', { scope: 'stored' })
-      await vi.advanceTimersByTimeAsync(20_000)
+      await vi.advanceTimersByTimeAsync(65_000)
       await asking
       expect(client().calls).toEqual([['session.list', { scope: 'stored' }]])
       // And the next call doesn't wait again.
@@ -161,6 +161,28 @@ describe('a Hermes from before there was anything to say', () => {
       await vi.advanceTimersByTimeAsync(0)
       await next
       expect(client().calls).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('waits for the next connection when a dashboard closes one while its gateway comes up', async () => {
+    vi.useFakeTimers()
+    try {
+      // A 1.0 dashboard holds a connection while it waits for its gateway, and
+      // may give up on it: that one said nothing, but isn't a Hermes from before.
+      client().set('closed')
+      client().set('open')
+      const asking = rpc('session.list', { scope: 'stored' })
+      await vi.advanceTimersByTimeAsync(43_000)
+      client().set('closed')
+      client().set('open')
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(client().calls).toEqual([])
+      ready(true)
+      await asking
+      expect(client().calls.length).toBeGreaterThan(0)
+      expect(chatModel()).toBe('gateway')
     } finally {
       vi.useRealTimers()
     }

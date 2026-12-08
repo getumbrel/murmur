@@ -100,7 +100,7 @@ export async function connect(answer?: (request: ServerRequest) => Record<string
   client.onRequest((request) => asked(request))
   await client.connect(`${MURMUR.replace(/^http/, 'ws')}/hermes/api/ws`)
   // Every Hermes says where its chats are as a connection opens.
-  await Promise.race([said, sleep(20_000)])
+  await Promise.race([said, sleep(65_000)])
 
   /** Resolves with the first thing `find` returns, re-checked on every event or request. */
   function until<T>(what: string, find: () => T | undefined, timeoutMs = 60_000): Promise<T> {

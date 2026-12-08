@@ -45,6 +45,8 @@ type Link = {
   /** This connection has said it (its first frame is in): calls wait for that. */
   ready: boolean
   readyWaiters: (() => void)[]
+  /** Runs while an open connection hasn't said where its chats are. */
+  silence?: ReturnType<typeof setTimeout>
   /** The translation for a Hermes whose gateway keeps its chats. */
   wire?: GatewayWire
 }
@@ -164,9 +166,14 @@ function linkTo(hermes: string | null): Link {
     const set = (change: Partial<LinkState>) =>
       useLinks.setState((all) => ({ [key(hermes)]: { ...(all[key(hermes)] ?? IDLE), ...change } }))
     // A new connection says again where the chats are; until it has, calls wait.
+    clearTimeout(link.silence)
+    link.silence = undefined
     if (state !== 'open') {
       link.ready = false
       link.wire?.dropped()
+    } else if (!link.ready) {
+      // Every Hermes says it at once; one that stays silent is one from before there was anything to say.
+      link.silence = setTimeout(() => settleModel(link, link.model ?? 'legacy'), READY_WAIT_MS)
     }
     if (state === 'open') {
       clearTimeout(link.awayTimer)
@@ -189,6 +196,8 @@ function linkTo(hermes: string | null): Link {
 
 /** What this connection's first frame said: where the chats are. A change (a restart into the other kind) is told. */
 function settleModel(link: Link, model: ChatModel) {
+  clearTimeout(link.silence)
+  link.silence = undefined
   const was = link.model
   link.model = model
   if (model === 'gateway' && (!link.wire || was !== 'gateway')) {
@@ -203,25 +212,18 @@ function settleModel(link: Link, model: ChatModel) {
   if (was !== model) for (const handler of [...modelHandlers]) handler(model, link.hermes, was)
 }
 
-/** How long a call waits for a connection to say where its chats are, before taking them to be in the dashboard. */
-const READY_WAIT_MS = 20_000
+/**
+ * How long an open connection may stay silent about where its chats are,
+ * before they're taken to be in the dashboard. Every Hermes says it at once,
+ * except a 1.0 dashboard whose gateway is still coming up: it holds the
+ * connection until it can hand it over, or closes it (up to a minute).
+ */
+const READY_WAIT_MS = 65_000
 
+/** Until the connection has said where the chats are (a call waits across a redial for the next one to say it). */
 function whenReady(link: Link): Promise<void> {
   if (link.ready) return Promise.resolve()
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      // Every Hermes says it at once; one that doesn't is one from before there was anything to say.
-      link.readyWaiters = link.readyWaiters.filter((r) => r !== done)
-      link.model ??= 'legacy'
-      if (link.client.connectionState === 'open') link.ready = true
-      resolve()
-    }, READY_WAIT_MS)
-    const done = () => {
-      clearTimeout(timer)
-      resolve()
-    }
-    link.readyWaiters.push(done)
-  })
+  return new Promise((resolve) => link.readyWaiters.push(resolve))
 }
 
 /** Where a Hermes keeps its chats, as its connection last said (undefined until one has). */

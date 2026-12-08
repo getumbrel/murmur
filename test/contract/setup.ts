@@ -21,13 +21,18 @@ declare module 'vitest' {
   }
 }
 
-/** Where a Hermes keeps its chats, as a connection's first frame says (shared/chat-wire.ts). */
-async function kindOf(murmur: string): Promise<'legacy' | 'gateway'> {
+/** What one connection's first frame says of where the chats are (shared/chat-wire.ts). */
+/** What a connection says first: where the chats are, or nothing if it's closed before it says (undefined). */
+async function firstWord(murmur: string): Promise<'legacy' | 'gateway' | undefined> {
   const ws = new WebSocket(`${murmur.replace(/^http/, 'ws')}/hermes/api/ws`)
   try {
     return await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => resolve('legacy'), 20_000)
+      const timer = setTimeout(() => resolve('legacy'), 65_000)
       ws.addEventListener('error', () => reject(new Error('Couldn’t reach Hermes’s socket')))
+      ws.addEventListener('close', () => {
+        clearTimeout(timer)
+        resolve(undefined)
+      })
       ws.addEventListener('message', (m) => {
         const frame = JSON.parse(String(m.data)) as { method?: string; params?: { type?: string; payload?: unknown } }
         if (frame.method !== 'event' || frame.params?.type !== 'gateway.ready') return
@@ -38,6 +43,31 @@ async function kindOf(murmur: string): Promise<'legacy' | 'gateway'> {
   } finally {
     ws.close()
   }
+}
+
+/**
+ * Where the Hermes under test keeps its chats. From 1.0 the dashboard hands
+ * each connection to its gateway once it can reach it, holding it till then,
+ * and closes it if it can't (a dashboard that can't run a gateway at all
+ * keeps the chats itself). So ask until a connection is handed over, or the
+ * dashboard says where they are.
+ */
+async function kindOf(murmur: string): Promise<'legacy' | 'gateway'> {
+  const end = Date.now() + 180_000
+  for (;;) {
+    const kind = await firstWord(murmur).catch(() => undefined)
+    if (kind === 'gateway' || (kind === 'legacy' && !(await handsOver(murmur)))) return kind
+    if (Date.now() > end) return kind ?? 'legacy'
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+  }
+}
+
+/** A 1.0 dashboard set to hand its chats to its gateway, which hasn't fallen back to keeping them itself. */
+async function handsOver(murmur: string): Promise<boolean> {
+  const status = (await (await fetch(`${murmur}/hermes/api/status`)).json().catch(() => ({}))) as {
+    session_relay?: { mode?: string; state?: string } | null
+  }
+  return status.session_relay?.mode === 'gateway' && status.session_relay.state !== 'local'
 }
 
 const LOGS = 'test-results/contract'

@@ -296,6 +296,46 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
     return text ? { assistant: text, streaming: true } : undefined
   }
 
+  // ── What a chat waits on ───────────────────────────────────────────────
+
+  /**
+   * The agent's questions a chat is still waiting on, as the requests Murmur
+   * reads them as (legacy Hermes's open_requests): its approvals, which the
+   * gateway lists, and its one-at-a-time questions, which it doesn't; those
+   * are read from the chat's newest events, where a question waiting is the
+   * last thing said (nothing streams while it waits).
+   */
+  async function waiting(id: string, latest: Params): Promise<Params[]> {
+    const pending = await raw<{ approvals?: Params[] }>('approval.pending', { session_id: id }).catch(() => null)
+    const approvals = (pending?.approvals ?? []).flatMap((a) => {
+      const promptId = str(a.request_id)
+      return promptId
+        ? [{ id: promptId, method: 'approval', params: { session_id: id, request_id: promptId, command: a.command, description: a.description, choices: a.choices } }]
+        : []
+    })
+    const epoch = str(latest.replay_epoch)
+    const newest = num(latest.latest_seq) ?? num(latest.last_sequence) ?? 0
+    const open = new Map<string, Params>()
+    for (const back of [128, 16]) {
+      if (!epoch) break
+      const tail = await raw<{ events?: WireEvent[]; truncated?: boolean }>('session.events.since', {
+        session_id: id,
+        replay_epoch: epoch,
+        last_sequence: Math.max(0, newest - back),
+      }).catch(() => null)
+      if (!tail || tail.truncated) continue
+      for (const ev of tail.events ?? []) {
+        const p = (ev.payload ?? {}) as Params
+        const promptId = str(p.prompt_id)
+        if (!promptId) continue
+        if (ev.type === 'clarify.request') open.set(promptId, { id: promptId, method: 'clarify', params: { session_id: id, question: p.question, choices: p.choices } })
+        if (ev.type === 'clarify.settled') open.delete(promptId)
+      }
+      break
+    }
+    return [...approvals, ...open.values()]
+  }
+
   // ── Murmur's asks, in the gateway's words ──────────────────────────────
 
   async function call<T>(method: string, params: Params = {}, timeoutMs?: number): Promise<T> {
@@ -368,6 +408,14 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
           raw<Params>('session.account_usage', { session_id: id }, timeoutMs).catch(() => null),
         ])
         return { ...stats, ...(account?.account_lines !== undefined && { account_lines: account.account_lines }) } as T
+      }
+
+      case 'session.events.since': {
+        // What's waiting there (the watcher's ask): the gateway keeps the agent's own questions apart from its requests.
+        const res = await raw<Params>(method, params, timeoutMs)
+        if (!id) return res as T
+        const asked = await waiting(id, res)
+        return { ...res, open_requests: [...((res.open_requests as Params[] | undefined) ?? []), ...asked] } as T
       }
 
       case 'session.list': {
