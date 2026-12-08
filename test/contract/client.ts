@@ -60,8 +60,12 @@ export const q = (agent: string) => `profile=${encodeURIComponent(agent)}`
 
 export type Socket = Awaited<ReturnType<typeof connect>>
 
-/** A socket like the app's, which records every event and answers server requests with `answer`. */
-export async function connect(answer?: (request: ServerRequest) => Record<string, unknown> | undefined) {
+/**
+ * A socket to Hermes as the app has one, which records every event. `answer` answers what Hermes
+ * asks, as it's asked; `true` keeps a request waiting unanswered (someone who hasn't looked yet),
+ * for the test to answer.
+ */
+export async function connect(answer?: (request: ServerRequest) => Record<string, unknown> | true | undefined) {
   const client = new JsonRpcGatewayClient({ requestIdPrefix: 't' })
   const events: GatewayEvent[] = []
   const requests: ServerRequest[] = []
@@ -74,7 +78,7 @@ export async function connect(answer?: (request: ServerRequest) => Record<string
     for (const wake of waiters) wake()
     const result = answer?.(request)
     if (!result) return false
-    request.respond(result)
+    if (result !== true) request.respond(result)
     return true
   }
   /** One of the agent's questions on a gateway Hermes, as the request the app answers (src/hermes/gateway.ts). */
@@ -87,15 +91,18 @@ export async function connect(answer?: (request: ServerRequest) => Record<string
       respond: (result: Record<string, unknown>) => void prompt.respond(result).catch(() => {}),
       fail: () => {},
     }) as unknown as ServerRequest
-  client.onEvent((raw) => {
-    if (raw.type === 'gateway.ready') {
-      if (chatModelOf(raw.payload) === 'gateway') wire ??= gatewayWire((m, p, t) => client.request(m, p, t), { prompt: (p) => void asked(asRequest(p)) })
-      ready()
-    }
-    const event = wire ? wire.event(raw) : raw
+  function told(event: GatewayEvent | null) {
     if (!event) return
     events.push(event)
     for (const wake of waiters) wake()
+  }
+  client.onEvent((raw) => {
+    if (raw.type === 'gateway.ready') {
+      if (chatModelOf(raw.payload) === 'gateway')
+        wire ??= gatewayWire((m, p, t) => client.request(m, p, t), { prompt: (p) => void asked(asRequest(p)), event: (ev) => told(ev as GatewayEvent) })
+      ready()
+    }
+    told(wire ? wire.event(raw) : raw)
   })
   client.onRequest((request) => asked(request))
   // As the app does (src/hermes/gateway.ts): a dropped connection's subscriptions go with it.

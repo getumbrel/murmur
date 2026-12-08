@@ -43,6 +43,8 @@ export type Prompt = {
 export type WireHooks = {
   /** The agent asked something (or a chat being opened was already waiting on it). */
   prompt?: (prompt: Prompt) => void
+  /** Something the dashboard said by itself that a gateway Hermes doesn't (where a chat stands on asking first). */
+  event?: (event: WireEvent) => void
 }
 
 /** A refusal from Hermes, in the codes Murmur reads elsewhere (4001 gone, 4009 busy). */
@@ -115,6 +117,8 @@ type Chat = {
   confirm?: { model: string; token: string }
   /** When each open question stops waiting, by its id. */
   deadlines: Map<string, number>
+  /** Whether the chat's own switch has its agent go ahead without asking, as Hermes last said. */
+  yolo?: boolean
 }
 
 /** Murmur's session verbs that carry an agent on a gateway Hermes (another agent's chats live with it). */
@@ -344,6 +348,63 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
     return [...approvals, ...open.values()]
   }
 
+  // ── Asking first ───────────────────────────────────────────────────────
+  // The dashboard said in a chat's `session.info`, whenever it changed, whether its agent goes ahead
+  // without asking: `yolo`, and `approval_mode: off` when that's so for all of the agent. A gateway
+  // Hermes says only the chat's own switch, in the chat's info and never as news of its own, and keeps
+  // the agent's in its settings. Both are read and said here, the dashboard's way.
+
+  /** Each agent's approval mode, by agent ('' for the connection's own), as last read. */
+  const modes = new Map<string, string>()
+  const whose = (id: string | undefined) => {
+    const profile = (id && chats.get(id)?.profile) || ''
+    return profile === 'default' ? '' : profile
+  }
+
+  /** A chat's info with its asking as the dashboard said it, the chat's own switch noted. */
+  function asking(id: string, info: Params): Params {
+    if (typeof info.yolo !== 'boolean') return info
+    chat(id).yolo = info.yolo
+    const mode = modes.get(whose(id))
+    if (mode === undefined) return info
+    return { ...info, yolo: info.yolo || mode === 'off', approval_mode: mode }
+  }
+
+  /** Says where a chat stands, as the dashboard's `session.info` did after a change. */
+  function tellAsking(id: string) {
+    const yolo = chats.get(id)?.yolo
+    if (yolo !== undefined) hooks.event?.({ type: 'session.info', session_id: id, payload: asking(id, { yolo }) })
+  }
+
+  /** An opened chat's info, its agent's approval mode read alongside; said again once it's been taken in. */
+  async function saidOfAsking(id: string, info: unknown) {
+    if (!info || typeof info !== 'object') return undefined
+    const profile = chats.get(id)?.profile
+    const mode = await raw<Params>('config.get', { ...(profile && { profile }), key: 'approvals.mode' }).catch(() => null)
+    if (typeof mode?.value === 'string') modes.set(whose(id), mode.value)
+    const said = asking(id, info as Params)
+    setTimeout(() => tellAsking(id), 0)
+    return said
+  }
+
+  /** Another device may have thrown a chat's switch: read it again for the chats open here that changed. */
+  function recheckAsking(changed: unknown) {
+    for (const change of Array.isArray(changed) ? (changed as Params[]) : []) {
+      for (const id of Array.isArray(change.session_ids) ? (change.session_ids as unknown[]) : []) {
+        const c = typeof id === 'string' ? chats.get(id) : undefined
+        if (!c?.subscription || c.yolo === undefined) continue
+        void raw<Params>('config.get', { session_id: id, key: 'yolo' })
+          .then((res) => {
+            const yolo = res.value === '1'
+            if (c.yolo === yolo) return
+            c.yolo = yolo
+            tellAsking(id as string)
+          })
+          .catch(() => {})
+      }
+    }
+  }
+
   // ── Murmur's asks, in the gateway's words ──────────────────────────────
 
   async function call<T>(method: string, params: Params = {}, timeoutMs?: number): Promise<T> {
@@ -371,7 +432,8 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         const sid = String(res.session_id ?? '')
         if (profile) chat(sid).profile = profile
         note(sid, res)
-        return { ...res, stored_session_id: res.stored_session_id ?? sid } as T
+        const info = await saidOfAsking(sid, res.info)
+        return { ...res, ...(info && { info }), stored_session_id: res.stored_session_id ?? sid } as T
       }
 
       case 'session.resume': {
@@ -383,6 +445,8 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         const sid = String(res.session_id ?? id)
         if (profile) chat(sid).profile = profile
         note(sid, res)
+        const info = await saidOfAsking(sid, res.info)
+        if (info) res.info = info
         const running = res.running === true
         const live = running ? await inflight(sid, str(res.replay_epoch)) : undefined
         if (!running) chat(sid).have.clear()
@@ -503,8 +567,19 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         if (!id) return raw<T>(method, params, timeoutMs)
         if (params.key === 'model') return pick(id, String(params.value ?? ''), params.confirm_expensive_model === true) as Promise<T>
         if (params.key === 'yolo') {
+          // A chat's own switch is the gateway's default; all of the agent's is its settings'.
+          const everywhere = params.scope === 'global'
           const { scope: _scope, ...rest } = params
-          return raw<T>(method, rest, timeoutMs)
+          const res = await raw<Params>(method, everywhere ? params : rest, timeoutMs)
+          const on = res.value === '1'
+          if (everywhere) {
+            modes.set(whose(id), on ? 'off' : 'manual')
+            for (const [other, c] of chats) if (c.subscription && whose(other) === whose(id)) tellAsking(other)
+          } else {
+            chat(id).yolo = on
+            tellAsking(id)
+          }
+          return res as T
         }
         return raw<T>(method, params, timeoutMs)
       }
@@ -572,7 +647,8 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         chats.get(id)?.deadlines.delete(promptId)
         // Past its wait: given up on. Before it: answered on another device (or the reply was stopped).
         const timedOut = due !== undefined && Date.now() >= due - 2000
-        return { type: 'request.cancel', session_id: id, payload: { id: promptId, reason: timedOut ? 'timeout' : 'settled' } }
+        const method = ev.type === 'clarify.settled' ? 'clarify' : 'approval'
+        return { type: 'request.cancel', session_id: id, payload: { id: promptId, method, reason: timedOut ? 'timeout' : 'settled' } }
       }
 
       case 'tool.complete':
@@ -607,6 +683,13 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         c.have.set(key, end)
         return offset === have ? ev : { ...ev, payload: { ...p, text: p.text.slice(have - offset) } }
       }
+
+      case 'session.info':
+        return id && typeof p.yolo === 'boolean' ? { ...ev, payload: asking(id, p) } : ev
+
+      case 'sessions.changed':
+        recheckAsking(p.changes)
+        return ev
 
       case 'message.complete': {
         if (id) chats.get(id)?.have.clear()

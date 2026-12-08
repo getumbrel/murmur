@@ -148,12 +148,7 @@ function linkTo(hermes: string | null): Link {
   links.set(key(hermes), link)
   client.onEvent((event) => {
     if (event.type === 'gateway.ready') settleModel(link, chatModelOf(event.payload))
-    const ev = (link.model === 'gateway' && link.wire ? link.wire.event(event) : event) as GatewayEvent | null
-    if (!ev) return
-    ev.hermes = hermes
-    noteHome(ev.session_id, hermes)
-    noteAnswer(hermes, ev.payload)
-    for (const handler of [...eventHandlers]) handler(ev)
+    heard(link, (link.model === 'gateway' && link.wire ? link.wire.event(event) : event) as GatewayEvent | null)
   })
   client.onRequest((request) => {
     const req = request as ServerRequest
@@ -194,6 +189,15 @@ function linkTo(hermes: string | null): Link {
   return link
 }
 
+/** An event from a Hermes, as Murmur reads it, to everything listening. */
+function heard(link: Link, ev: GatewayEvent | null) {
+  if (!ev) return
+  ev.hermes = link.hermes
+  noteHome(ev.session_id, link.hermes)
+  noteAnswer(link.hermes, ev.payload)
+  for (const handler of [...eventHandlers]) handler(ev)
+}
+
 /** What this connection's first frame said: where the chats are. A change (a restart into the other kind) is told. */
 function settleModel(link: Link, model: ChatModel) {
   clearTimeout(link.silence)
@@ -203,7 +207,10 @@ function settleModel(link: Link, model: ChatModel) {
   if (model === 'gateway' && (!link.wire || was !== 'gateway')) {
     link.wire = gatewayWire(
       (method, params, timeoutMs) => link.client.request(method, params, timeoutMs),
-      { prompt: (prompt) => void offer(promptRequest(prompt, link.hermes)) },
+      {
+        prompt: (prompt) => void offer(promptRequest(prompt, link.hermes)),
+        event: (ev) => heard(link, ev as GatewayEvent),
+      },
     )
   }
   if (model === 'legacy') link.wire = undefined

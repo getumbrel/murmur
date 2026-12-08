@@ -253,6 +253,79 @@ describe('picking a chat’s model', () => {
   })
 })
 
+describe('asking first', () => {
+  /** A gateway Hermes whose agent asks (or doesn't, everywhere), and what the wire said by itself. */
+  function asking(mode = 'manual', yolo = false) {
+    const h = hermes({
+      'session.resume': { session_id: 's1', running: false, subscription_id: 'sub', info: { yolo, model: 'm' } },
+      'session.create': { session_id: 's2', subscription_id: 'sub2', info: { yolo: false } },
+      'config.get': (p: Params) => (p.key === 'approvals.mode' ? { value: mode } : { key: 'yolo', value: '1' }),
+      'config.set': (p: Params) => ({ key: 'yolo', value: p.value === 'on' ? '1' : '0', scope: p.scope ?? 'session' }),
+    })
+    const told: { session_id?: string; payload?: Params }[] = []
+    const wire = gatewayWire(h.send, { event: (ev) => void told.push(ev as never) })
+    return { h, wire, told, settled: () => new Promise((r) => setTimeout(r, 0)) }
+  }
+
+  it('says where an opened chat stands, as the dashboard did, then says it again once it’s been taken in', async () => {
+    const { h, wire, told, settled } = asking()
+    const res = await wire.call<{ info: Params }>('session.resume', { session_id: 's1' })
+    expect(res.info).toEqual({ yolo: false, model: 'm', approval_mode: 'manual' })
+    expect(h.asked('config.get')).toEqual([{ key: 'approvals.mode' }])
+    await settled()
+    expect(told).toEqual([{ type: 'session.info', session_id: 's1', payload: { yolo: false, approval_mode: 'manual' } }])
+  })
+
+  it('says asking is off everywhere when it’s off for all of the agent, whatever the chat’s own switch', async () => {
+    const { wire } = asking('off')
+    expect((await wire.call<{ info: Params }>('session.create', { profile: 'atlas' })).info).toEqual({ yolo: true, approval_mode: 'off' })
+  })
+
+  it('says the chat’s switch thrown before its answer comes back, in the gateway’s words', async () => {
+    const { h, wire, told, settled } = asking()
+    await wire.call('session.resume', { session_id: 's1' })
+    await settled()
+    told.length = 0
+    expect(await wire.call('config.set', { session_id: 's1', key: 'yolo', value: 'on', scope: 'session' })).toMatchObject({ value: '1' })
+    expect(h.asked('config.set')).toEqual([{ session_id: 's1', key: 'yolo', value: 'on' }])
+    expect(told).toEqual([{ type: 'session.info', session_id: 's1', payload: { yolo: true, approval_mode: 'manual' } }])
+  })
+
+  it('says all of the agent’s open chats stop asking when it’s switched for all of it, and keeps saying so', async () => {
+    const { h, wire, told, settled } = asking()
+    await wire.call('session.resume', { session_id: 's1' })
+    await wire.call('session.create', {})
+    await settled()
+    told.length = 0
+    await wire.call('config.set', { session_id: 's1', key: 'yolo', value: 'on', scope: 'global' })
+    expect(h.asked('config.set')).toEqual([{ session_id: 's1', key: 'yolo', value: 'on', scope: 'global' }])
+    expect(told.map((e) => [e.session_id, e.payload])).toEqual([
+      ['s1', { yolo: true, approval_mode: 'off' }],
+      ['s2', { yolo: true, approval_mode: 'off' }],
+    ])
+    // A chat's own switch can't undo it, and the gateway's own news of the chat says it too.
+    told.length = 0
+    await wire.call('config.set', { session_id: 's1', key: 'yolo', value: 'off', scope: 'session' })
+    expect(told.at(-1)?.payload).toEqual({ yolo: true, approval_mode: 'off' })
+    expect(wire.event({ type: 'session.info', session_id: 's2', payload: { yolo: false, title: 'Trip' } })).toEqual({
+      type: 'session.info',
+      session_id: 's2',
+      payload: { yolo: true, approval_mode: 'off', title: 'Trip' },
+    })
+  })
+
+  it('reads a chat’s switch again when the gateway says the chat changed, and says so if another device threw it', async () => {
+    const { h, wire, told, settled } = asking()
+    await wire.call('session.resume', { session_id: 's1' })
+    await settled()
+    told.length = 0
+    wire.event({ type: 'sessions.changed', payload: { changes: [{ session_ids: ['s1', 'not-open-here'] }] } })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(h.asked('config.get').filter((p) => p.key === 'yolo')).toEqual([{ session_id: 's1', key: 'yolo' }])
+    expect(told).toEqual([{ type: 'session.info', session_id: 's1', payload: { yolo: true, approval_mode: 'manual' } }])
+  })
+})
+
 describe('the agent’s questions', () => {
   it('arrive as the requests Murmur answers, and the answers go back by id', async () => {
     const h = hermes()
@@ -295,9 +368,9 @@ describe('the agent’s questions', () => {
       const settled = (prompt_id: string) => wire.event({ type: 'clarify.settled', session_id: 's1', payload: { prompt_id, execution_generation: 1 } })
       ask('early')
       ask('late')
-      expect(settled('early')).toEqual({ type: 'request.cancel', session_id: 's1', payload: { id: 'early', reason: 'settled' } })
+      expect(settled('early')).toEqual({ type: 'request.cancel', session_id: 's1', payload: { id: 'early', method: 'clarify', reason: 'settled' } })
       vi.advanceTimersByTime(60_000)
-      expect(settled('late')).toEqual({ type: 'request.cancel', session_id: 's1', payload: { id: 'late', reason: 'timeout' } })
+      expect(settled('late')).toEqual({ type: 'request.cancel', session_id: 's1', payload: { id: 'late', method: 'clarify', reason: 'timeout' } })
     } finally {
       vi.useRealTimers()
     }

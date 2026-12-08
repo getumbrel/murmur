@@ -6,11 +6,10 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
-import { JsonRpcGatewayClient, type GatewayEvent } from '@/hermes/vendor/json-rpc-gateway'
-import type { ServerRequest } from '@/hermes/vendor/json-rpc-channel'
+import type { GatewayEvent } from '@/hermes/vendor/json-rpc-gateway'
 import { QUESTION_WAIT, keepQuestionWait } from '@/state/questions'
 import { resultLabel } from '@/features/chat/tool-labels'
-import { MURMUR, agentName, api, connect, q, removeAgent, sleep } from './client'
+import { agentName, api, connect, newChat, q, removeAgent, sleep } from './client'
 
 const agent = agentName('questions')
 const QUESTION = 'Ask me [[tool: clarify {"questions":[{"question":"Which colour?","choices":["Oat","Slate"]}]}]]'
@@ -25,23 +24,13 @@ const hermesWait = async () => Number((await api.get<Config>('/api/config/defaul
 
 /** A chat asking you a question, on a socket that leaves it unanswered, as someone who hasn't looked yet does. */
 async function asking() {
-  const client = new JsonRpcGatewayClient({ requestIdPrefix: 'q' })
-  const events: GatewayEvent[] = []
-  let question: ServerRequest | undefined
-  client.onEvent((e) => void events.push(e))
-  client.onRequest((r) => {
-    if (r.method !== 'clarify') return false
-    question = r
-    return true
-  })
-  await client.connect(`${MURMUR.replace(/^http/, 'ws')}/hermes/api/ws`)
-  const { session_id: chat } = await client.request<{ session_id: string }>('session.create', {
-    profile: agent,
-    source: 'desktop',
-  })
+  const client = await connect((r) => (r.method === 'clarify' ? true : undefined))
+  const { runtime: chat } = await newChat(client, agent)
   await client.request('prompt.submit', { session_id: chat, text: QUESTION, profile: agent })
-  for (let i = 0; i < 240 && !question; i++) await sleep(250)
-  if (!question) throw new Error('No question came')
+  const question = await client.serverRequest('clarify', 60_000).catch(() => {
+    throw new Error('No question came')
+  })
+  const events = client.events
   /** The first `type` event for this chat, from event number `from` on. */
   const seen = <K extends GatewayEvent['type']>(type: K, from = 0) =>
     events.slice(from).find((e): e is GatewayEvent<K> => e.type === type && e.session_id === chat)

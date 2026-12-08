@@ -4,7 +4,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { unaskedOf, type Unasked } from '@/features/chat/asking'
-import { connect, newChat, turn, type Socket } from './client'
+import { GATEWAY, connect, newChat, turn, type Socket } from './client'
 
 let socket: Socket | undefined
 afterEach(() => socket?.close())
@@ -47,8 +47,9 @@ describe('stop asking in this chat', () => {
   it('a new chat says it asks', async () => {
     socket = await connect()
     const { runtime, created } = await newChat(socket)
-    // Not in the answer itself, which is why the app waits to be told before offering it.
-    expect(unaskedOf(created.info as Info)).toBeUndefined()
+    // Not in the dashboard's answer itself, which is why the app waits to be told before offering it.
+    // A gateway Hermes's says (shared/chat-wire.ts reads the agent's own setting alongside).
+    expect(unaskedOf(created.info as Info)).toBe(GATEWAY ? false : undefined)
     expect(await stands(socket, runtime)).toBe(false)
   })
 
