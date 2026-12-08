@@ -166,10 +166,14 @@ describe('a turn', () => {
     })
     // What tells the person's devices (server/watch.ts), the way notifications.contract.ts runs it.
     const moments: Moment[] = []
+    let watch: ReturnType<typeof createWatcher> | undefined
     const serverSocket = await new Promise<HermesSocket>((open) => {
-      const s = openSocket({ socketUrl: async () => new URL('/hermes/api/ws', MURMUR.replace(/^http/, 'ws')) }, { onOpen: () => open(s) })
+      const s = openSocket(
+        { socketUrl: async () => new URL('/hermes/api/ws', MURMUR.replace(/^http/, 'ws')) },
+        { onOpen: () => open(s), onEvent: (event) => watch?.heard(event) },
+      )
     })
-    const watch = createWatcher({ call: serverSocket.call, get: (path) => api.get(path).catch(() => null), tell: (m) => void moments.push(m) })
+    watch = createWatcher({ call: serverSocket.call, get: (path) => api.get(path).catch(() => null), tell: (m) => void moments.push(m) })
     const app = await connect()
     try {
       const { runtime, stored } = await newChat(app)
@@ -807,7 +811,8 @@ describe('changing a chat', () => {
       ? expect.stringMatching(new RegExp(`@image:\\S+${saved(image.path).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
       : expect.stringContaining(`@image:${image.path}`)
     expect(rows.filter((r) => r.role === 'user')).toEqual([expect.objectContaining({ content: picture })])
-    const asked = (await modelRequests()).filter((r) => JSON.stringify(r.body.messages ?? '').includes('[[say: A dot]]'))
+    // The agent's own turn (not the chat being named, which is told only the words).
+    const asked = (await modelRequests()).filter((r) => r.body.tools?.length && JSON.stringify(r.body.messages ?? '').includes('[[say: A dot]]'))
     expect(JSON.stringify(asked.at(-1)!.body.messages.at(-1))).toContain(saved(image.path))
     if (!GATEWAY) return
     // Where a gateway Hermes keeps it is where a picture read back from the chat is queued again from.
@@ -850,7 +855,7 @@ describe('changing a chat', () => {
     expect((await history(stored)).map((r) => r.content)).toEqual(['Keep [[say: Kept]]', 'Kept'])
     // And it isn't sent again with the next message.
     await turn(socket, runtime, 'Next [[say: Next]]')
-    const asked = (await modelRequests()).filter((r) => JSON.stringify(r.body.messages ?? '').includes('Next [[say: Next]]'))
+    const asked = (await modelRequests()).filter((r) => r.body.tools?.length && JSON.stringify(r.body.messages ?? '').includes('Next [[say: Next]]'))
     expect(JSON.stringify(asked.at(-1)!.body.messages)).not.toContain(saved(image.path))
   })
 
