@@ -528,21 +528,26 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   const opened = chat.items.flatMap((i) => (startsTurn(i) && rowOf(i) != null ? [rowOf(i)!] : []))
   if (at < 0 || (rows[at].id ?? 0) <= Math.max(0, ...opened)) return false
   const errands = errandsOf(rows)
-  // A message that steered a reply stays the one on screen once it's saved: in that reply, or as
-  // the turn Hermes answered next. (Until it's saved it has no row to be known by, only its words.)
-  const steers = chat.items.filter((i): i is Extract<ChatItem, { kind: 'user' }> => i.kind === 'user' && !!i.steered && i.rowId == null)
+  const said = rowsToItems(rows.slice(0, live ? at : rows.length), chat.speaker, errands)
+  const asking = live ? rowsToItems([rows[at]], chat.speaker, errands) : []
+  // A message of yours stays the one on screen once it's saved, though its row isn't known here yet:
+  // one that steered a reply (in that reply, or as the turn Hermes answered next), or one sent while
+  // this read. It has only its words to be known by: each goes with the newest saved message in them.
+  const yours = (getChat(id) ?? chat).items.filter((i): i is Extract<ChatItem, { kind: 'user' }> => i.kind === 'user' && i.rowId == null)
+  const saved = new Map<string, Extract<ChatItem, { kind: 'user' }>>()
+  for (const i of [...said, ...asking].reverse()) {
+    const k = i.kind === 'user' && !shown.has(i.rowId ?? -1) ? yours.findLastIndex((y) => y.text === i.text) : -1
+    if (k >= 0) saved.set(i.id, yours.splice(k, 1)[0])
+  }
   const known = (i: ChatItem): ChatItem => {
     const was = shown.get(rowOf(i) ?? -1)
-    if (was || i.kind !== 'user') return was ?? i
-    const steer = steers.find((s) => s.text === i.text)
-    if (!steer) return i
-    steers.splice(steers.indexOf(steer), 1)
+    const mine = saved.get(i.id)
     // (Said when you sent it, not when Hermes got to it.)
-    return { ...i, id: steer.id, at: steer.at }
+    return was ?? (mine && i.kind === 'user' ? { ...i, id: mine.id, at: mine.at } : i)
   }
-  const earlier = rowsToItems(rows.slice(0, live ? at : rows.length), chat.speaker, errands).map(known)
-  const prompt = live ? rowsToItems([rows[at]], chat.speaker, errands).map(known) : []
-  const unsaved = new Set(steers.map((i) => i.id))
+  const earlier = said.map(known)
+  const prompt = asking.map(known)
+  const unsaved = new Set(yours.map((i) => i.id))
   patch(id, (c) => {
     // Pages read from further back stay ahead of the newest one.
     const ids = new Set(earlier.map((i) => i.id))
@@ -551,8 +556,9 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
     const items = [
       ...(back.some((i) => (rowOf(i) ?? Infinity) < (rows[0].id ?? 0)) ? back : []),
       ...earlier,
-      // Side questions and commands live only on this page, and a message on its way into the reply isn't saved yet.
-      ...c.items.filter((i) => before.has(i.id) && (isSide(i) || (isSteering(i) && unsaved.has(i.id)))),
+      // Side questions and commands live only on this page, and a message of yours on its way (into the
+      // reply, or to Hermes) isn't saved yet.
+      ...c.items.filter((i) => before.has(i.id) && (isSide(i) || ((isSteering(i) || (i.kind === 'user' && !!i.pending)) && unsaved.has(i.id)))),
       ...prompt,
       ...c.items.filter((i) => !before.has(i.id)),
     ]
@@ -574,9 +580,13 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
  * Not `live`: a turn joined part-way on a new connection, whose steps so far are read too.
  */
 async function catchUpTurn(id: string, live = true, before = new Set(getChat(id)?.items.map((i) => i.id))) {
+  const turn: Untold = { live, before }
+  untold.set(id, turn)
   for (const wait of [0, 250, 500, 1000, 2000, 4000]) {
     if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
-    if (!begunElsewhere.has(id) || (await catchUp(id, live, before))) return
+    // (Brought in meanwhile, by the agent's first words, or the turn's over.)
+    if (untold.get(id) !== turn || !begunElsewhere.has(id)) return
+    if (await catchUp(id, live, before)) return void (untold.get(id) === turn && untold.delete(id))
   }
 }
 
@@ -602,6 +612,13 @@ const viewing = new Set<string>()
 const asked = new Map<string, number>()
 /** Chats in a turn this page didn't start (sent elsewhere, or Hermes waking the agent). */
 const begunElsewhere = new Set<string>()
+type Untold = { live: boolean; before: Set<string>; tried?: boolean }
+/**
+ * Such a turn whose message hasn't come in yet, and how to bring it in. From 1.0 Hermes saves
+ * it once the agent's ready to answer, which a busy box can take longer over than catchUpTurn
+ * looks for; by the agent's first words it has, so they bring it in (onEvent).
+ */
+const untold = new Map<string, Untold>()
 
 /** Load a stored chat and attach to it so its live events reach us. */
 export function openChat(id: string, profile: string, speaker?: Speaker): Promise<void> {
@@ -2510,6 +2527,8 @@ const gettingReady = (i: ChatItem): i is Extract<ChatItem, { kind: 'tool' }> =>
   i.kind === 'tool' && i.name === LOCAL_WAIT && i.status === 'running'
 /** What says the reply is moving again, or has stopped. */
 const ENDS_LIMIT_WAIT = new Set<string>(['message.delta', 'message.complete', 'reasoning.delta', 'reasoning.available', 'tool.generating', 'tool.start', 'error'])
+/** The agent's first words, by which Hermes has saved the message it's answering. */
+const ANSWERING = new Set<string>(['message.delta', 'reasoning.delta', 'tool.generating', 'tool.start'])
 
 function onEvent(ev: GatewayEvent) {
   const runtimeId = (ev as { session_id?: string }).session_id ?? ''
@@ -2585,6 +2604,13 @@ function onEvent(ev: GatewayEvent) {
           : i,
       ),
     }))
+  }
+
+  // A turn begun elsewhere whose message isn't in yet: it's saved now. (Looked for once: the turn's end looks again.)
+  const turn = ANSWERING.has(ev.type) ? untold.get(id) : undefined
+  if (turn && !turn.tried && begunElsewhere.has(id)) {
+    turn.tried = true
+    void catchUp(id, turn.live, turn.before).then((caught) => caught && untold.get(id) === turn && untold.delete(id), () => {})
   }
 
   switch (ev.type) {
@@ -2839,11 +2865,12 @@ function onEvent(ev: GatewayEvent) {
         const reply = items[said]
         if (final != null && reply?.kind === 'assistant' && reply.rowId == null && said > items.findLastIndex(startsTurn))
           items = replaceAt(items, said, { ...reply, rowId: final })
-        // The message that started this reply is saved now: yours can be edited.
+        // The message that started this reply is saved now: yours can be edited. (Begun elsewhere,
+        // its message isn't one of the messages here.)
         const rowId = persisted?.user_row_id
         const at = items.findLastIndex(startsTurn)
         const asked = items[at]
-        if (rowId != null && (asked?.kind === 'user' || asked?.kind === 'wake') && asked.rowId == null) {
+        if (rowId != null && !begunElsewhere.has(id) && (asked?.kind === 'user' || asked?.kind === 'wake') && asked.rowId == null) {
           items = items.map((i, n) => (n === at ? { ...asked, rowId } : i))
         }
         // A message steering it that no step took in: Hermes answers it next, after this reply.
@@ -2852,9 +2879,10 @@ function onEvent(ev: GatewayEvent) {
       // (Stopped only to take your answer to its question, it goes on with that: they wait for it.)
       if (!(status === 'interrupted' && replying.has(id))) afterReply(id, status === 'complete')
       // Begun elsewhere, before its message was saved (Hermes saves a wake as its turn starts):
-      // now that it is, bring it in.
+      // now that it is, bring it in. (Named or not: a reply that came whole names no row on some Hermes.)
       const saved = persisted?.user_row_id
-      if (begunElsewhere.delete(id) && saved != null && !getChat(id)?.items.some((i) => rowOf(i) === saved))
+      const missing = untold.delete(id)
+      if (begunElsewhere.delete(id) && (saved != null ? !getChat(id)?.items.some((i) => rowOf(i) === saved) : missing))
         void catchUp(id, false)
       return
     }

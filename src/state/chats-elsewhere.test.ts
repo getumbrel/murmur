@@ -1,0 +1,129 @@
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChatItem } from '@/features/chat/types'
+import type { GatewayEvent } from '@/hermes/gateway'
+
+// A turn sent from somewhere else (another device, Hermes's own app) into a
+// chat open here. Its message never comes through this page: it's read back
+// once Hermes has saved it. From 1.0 Hermes saves it only once the agent is
+// ready to answer, which on a busy box can be long after the turn began.
+
+type Saved = { id: number; role: string; timestamp: number; content: string }
+const BEFORE: Saved[] = [
+  { id: 1, role: 'user', timestamp: 1, content: 'Plan a trip to Lisbon' },
+  { id: 2, role: 'assistant', timestamp: 2, content: 'Day one: Alfama.' },
+]
+const ASKED: Saved = { id: 3, role: 'user', timestamp: 3, content: 'Then find a hotel' }
+let saved = BEFORE
+const get = vi.fn(async (): Promise<{ messages: Saved[] }> => ({ messages: saved }))
+const resumed = async (method: string, _params?: Record<string, unknown>): Promise<unknown> => (method === 'session.resume' ? { session_id: 'rt', running: false } : {})
+const rpc = vi.fn(resumed)
+const events: ((ev: GatewayEvent) => void)[] = []
+vi.mock('@/hermes/rest', () => ({ api: { get: () => get() }, HermesError: class extends Error {} }))
+vi.mock('@/hermes/gateway', () => ({
+  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn), onRequest: () => {}, onModel: () => {}, onState: () => {} },
+  rpc: (method: string, params: Record<string, unknown>) => rpc(method, params),
+  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
+  whenOpen: async () => {},
+}))
+vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
+vi.stubGlobal('window', { addEventListener: () => {}, setTimeout, clearTimeout })
+const stored = new Map<string, string>()
+vi.stubGlobal('localStorage', {
+  getItem: (k: string) => stored.get(k) ?? null,
+  setItem: (k: string, v: string) => void stored.set(k, v),
+  removeItem: (k: string) => void stored.delete(k),
+})
+
+const { getChat, openChat, send, wireChats } = await import('./chats')
+
+const said = (items: ChatItem[]) =>
+  items.flatMap((i) => (i.kind === 'user' || i.kind === 'assistant' ? [`${i.kind}: ${i.text}`] : []))
+const emit = (type: string, payload: Record<string, unknown> = {}) =>
+  events.forEach((fn) => fn({ type, session_id: 'rt', payload } as unknown as GatewayEvent))
+
+let n = 0
+/** A chat open here, idle, when a turn begins elsewhere whose message Hermes hasn't saved yet. */
+async function begunElsewhere() {
+  const id = `chat-${n++}`
+  await openChat(id, 'default')
+  expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'assistant: Day one: Alfama.'])
+  emit('message.start')
+  // Looked for a while, and still not saved.
+  await vi.advanceTimersByTimeAsync(10_000)
+  return id
+}
+
+beforeAll(() => wireChats())
+beforeEach(() => {
+  vi.useFakeTimers()
+  saved = BEFORE
+  get.mockClear()
+  get.mockImplementation(async () => ({ messages: saved }))
+  rpc.mockImplementation(resumed)
+})
+/** Hermes taking a message in: its row is a while coming. */
+function slowToAnswer() {
+  rpc.mockImplementation(async (method: string) => (method === 'prompt.submit' ? new Promise(() => {}) : resumed(method)))
+}
+
+describe('a turn begun elsewhere, its message saved late', () => {
+  it('shows the message as the reply starts, not only once it ends', async () => {
+    const id = await begunElsewhere()
+    expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'assistant: Day one: Alfama.'])
+    // Hermes saves the message before the agent's first words.
+    saved = [...BEFORE, ASKED]
+    get.mockClear()
+    emit('message.delta', { text: 'Casa ' })
+    emit('message.delta', { text: 'do Largo.' })
+    await vi.waitFor(() =>
+      expect(said(getChat(id)!.items)).toEqual([
+        'user: Plan a trip to Lisbon',
+        'assistant: Day one: Alfama.',
+        'user: Then find a hotel',
+        'assistant: Casa do Largo.',
+      ]),
+    )
+    // Read once for it, not once a word.
+    emit('message.delta', { text: ' Book it?' })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(said(getChat(id)!.items).at(-1)).toBe('assistant: Casa do Largo. Book it?')
+  })
+
+  it('brings the message in when the turn ends, even with no row named for it', async () => {
+    const id = await begunElsewhere()
+    saved = [...BEFORE, ASKED, { id: 4, role: 'assistant', timestamp: 4, content: 'Casa do Largo.' }]
+    // A reply that came whole, from a Hermes that names no saved rows.
+    emit('message.complete', { text: 'Casa do Largo.', status: 'complete' })
+    await vi.waitFor(() =>
+      expect(said(getChat(id)!.items)).toEqual([
+        'user: Plan a trip to Lisbon',
+        'assistant: Day one: Alfama.',
+        'user: Then find a hotel',
+        'assistant: Casa do Largo.',
+      ]),
+    )
+  })
+
+  it('keeps a message you send while the chat is read back once, in its place', async () => {
+    const id = await begunElsewhere()
+    let read!: () => void
+    get.mockImplementationOnce(() => new Promise((resolve) => (read = () => resolve({ messages: saved }))))
+    emit('message.complete', { text: 'Casa do Largo.', status: 'complete', persisted_turn: { user_row_id: 3, final_assistant_row_id: 4 } })
+    // Sent as the chat is read back, and saved before the read is answered.
+    slowToAnswer()
+    void send(id, 'Book it')
+    await vi.advanceTimersByTimeAsync(10)
+    saved = [...BEFORE, ASKED, { id: 4, role: 'assistant', timestamp: 4, content: 'Casa do Largo.' }, { id: 5, role: 'user', timestamp: 5, content: 'Book it' }]
+    read()
+    await vi.waitFor(() =>
+      expect(said(getChat(id)!.items)).toEqual([
+        'user: Plan a trip to Lisbon',
+        'assistant: Day one: Alfama.',
+        'user: Then find a hotel',
+        'assistant: Casa do Largo.',
+        'user: Book it',
+      ]),
+    )
+  })
+})
