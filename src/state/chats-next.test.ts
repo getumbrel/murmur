@@ -16,7 +16,7 @@ const rpc = vi.fn(async (method: string, _params?: Record<string, unknown>): Pro
 const events: ((ev: GatewayEvent) => void)[] = []
 vi.mock('@/hermes/rest', () => ({ api: { get: () => get() }, HermesError: class extends Error {} }))
 vi.mock('@/hermes/gateway', () => ({
-  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn), onRequest: () => {}, onState: () => {} },
+  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn), onRequest: () => {}, onModel: () => {}, onState: () => {} },
   rpc: (method: string, params: Record<string, unknown>) => rpc(method, params),
   useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
   whenOpen: async () => {},

@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import type { TestProject } from 'vitest/node'
 import { MODELS, startFakeModel } from './fake-model'
 import { MAIL_PLUGIN, isUmbrelImage, startHermes, startMurmur } from './harness'
+import { chatModelOf } from '../../shared/chat-wire.ts'
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -16,7 +17,26 @@ declare module 'vitest' {
     /** The fake model: `local` from the tests, `forHermes` from inside its container. */
     model: { local: string; forHermes: string }
     /** The Hermes container, directly (only the sign-in tests skip Murmur). */
-    hermes: { image: string; version: string; url: string; container: string }
+    hermes: { image: string; version: string; url: string; container: string; kind: 'legacy' | 'gateway' }
+  }
+}
+
+/** Where a Hermes keeps its chats, as a connection's first frame says (shared/chat-wire.ts). */
+async function kindOf(murmur: string): Promise<'legacy' | 'gateway'> {
+  const ws = new WebSocket(`${murmur.replace(/^http/, 'ws')}/hermes/api/ws`)
+  try {
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve('legacy'), 20_000)
+      ws.addEventListener('error', () => reject(new Error('Couldn’t reach Hermes’s socket')))
+      ws.addEventListener('message', (m) => {
+        const frame = JSON.parse(String(m.data)) as { method?: string; params?: { type?: string; payload?: unknown } }
+        if (frame.method !== 'event' || frame.params?.type !== 'gateway.ready') return
+        clearTimeout(timer)
+        resolve(chatModelOf(frame.params.payload))
+      })
+    })
+  } finally {
+    ws.close()
   }
 }
 
@@ -61,7 +81,9 @@ export default async function setup(project: TestProject) {
 
     project.provide('murmur', murmur.url)
     project.provide('model', { local: `http://127.0.0.1:${model.port}`, forHermes })
-    project.provide('hermes', { image: hermes.image, version: hermes.version, url: hermes.url, container: hermes.name })
+    const kind = await kindOf(murmur.url)
+    console.log(`Its chats are kept in its ${kind === 'gateway' ? 'gateway' : 'dashboard'}.`)
+    project.provide('hermes', { image: hermes.image, version: hermes.version, url: hermes.url, container: hermes.name, kind })
   } catch (error) {
     await teardown()
     throw error

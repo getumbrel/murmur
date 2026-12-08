@@ -8,7 +8,7 @@ const listeners: ((ev: GatewayEvent) => void)[] = []
 const get = vi.fn()
 vi.mock('@/hermes/rest', () => ({ api: { get: (path: string) => get(path) }, HermesError: class extends Error {} }))
 vi.mock('@/hermes/gateway', () => ({
-  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => listeners.push(fn), onRequest: () => {}, onState: () => {} },
+  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => listeners.push(fn), onRequest: () => {}, onModel: () => {}, onState: () => {} },
   rpc: vi.fn(async (method: string) => (method === 'session.resume' ? { session_id: 'rt', running: true } : {})),
   useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
   whenOpen: async () => {},

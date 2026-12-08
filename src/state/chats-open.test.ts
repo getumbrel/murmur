@@ -16,7 +16,7 @@ const get = vi.fn()
 const resume = vi.fn()
 vi.mock('@/hermes/rest', () => ({ api: { get: (path: string) => get(path) }, HermesError }))
 vi.mock('@/hermes/gateway', () => ({
-  gateway: { onEvent: () => {}, onRequest: () => {}, onState: () => {} },
+  gateway: { onEvent: () => {}, onRequest: () => {}, onModel: () => {}, onState: () => {} },
   rpc: vi.fn(async (method: string) => (method === 'session.resume' ? resume() : {})),
   useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
   whenOpen: async () => {},

@@ -1,0 +1,304 @@
+import { describe, expect, it, vi } from 'vitest'
+import { chatModelOf, gatewayWire, type Prompt } from './chat-wire.ts'
+
+// Murmur's asks in a gateway Hermes's words, and its events folded back into
+// the shape the rest of Murmur reads (shared/chat-wire.ts).
+
+type Params = Record<string, unknown>
+type Answer = unknown | ((params: Params) => unknown)
+
+/** A gateway Hermes that answers each method as told, and remembers what it was asked. */
+function hermes(answers: Record<string, Answer | Answer[]> = {}) {
+  const calls: [string, Params][] = []
+  const queues = new Map(Object.entries(answers).map(([k, v]) => [k, Array.isArray(v) ? [...v] : [v]]))
+  const send = vi.fn(async (method: string, params: Params) => {
+    calls.push([method, params])
+    const queue = queues.get(method)
+    const next = queue && (queue.length > 1 ? queue.shift() : queue[0])
+    const answer = typeof next === 'function' ? (next as (p: Params) => unknown)(params) : next
+    if (answer instanceof Error) throw answer
+    return (answer ?? {}) as never
+  })
+  const asked = (method: string) => calls.filter(([m]) => m === method).map(([, p]) => p)
+  return { send, calls, asked }
+}
+
+/** A refusal as the gateway sends one: code 4001 with its reason in data. */
+const refusal = (reason: string, data: Params = {}) => Object.assign(new Error(reason), { code: 4001, data: { reason, ...data } })
+
+const delta = (session_id: string, text: string, offset: number, segment = 0, turn_id = 't1') => ({
+  type: 'message.delta',
+  session_id,
+  payload: { text, offset, segment, turn_id },
+})
+
+describe('which kind a Hermes is', () => {
+  it('is the gateway only when its first frame says the gateway holds the chats', () => {
+    expect(chatModelOf({ session_authority: true })).toBe('gateway')
+    expect(chatModelOf({ session_authority: false })).toBe('legacy')
+    expect(chatModelOf({})).toBe('legacy')
+    expect(chatModelOf(undefined)).toBe('legacy')
+  })
+})
+
+describe('opening a chat', () => {
+  it('never asks for its whole history, and says whether a reply is under way', async () => {
+    const h = hermes({ 'session.resume': { session_id: 's1', running: false, revision: 3, execution_generation: 2, subscription_id: 'sub' } })
+    const wire = gatewayWire(h.send)
+    const res = await wire.call<Params>('session.resume', { session_id: 's1', profile: 'atlas', source: 'desktop', omit_messages: true, lazy: true })
+    expect(h.asked('session.resume')).toEqual([{ session_id: 's1', omit_messages: true, profile: 'atlas' }])
+    expect(res).toMatchObject({ session_id: 's1', status: 'idle' })
+    expect(wire.fences('s1')).toEqual({ revision: 3, generation: 2, subscription: 'sub', profile: 'atlas' })
+  })
+
+  it('brings in the reply so far, from the start of its last part', async () => {
+    const h = hermes({
+      'session.resume': { session_id: 's1', running: true, replay_epoch: 'e1', last_sequence: 6 },
+      'session.events.since': {
+        events: [
+          { type: 'message.start', seq: 1, payload: { turn_id: 't1' } },
+          { ...delta('s1', 'Thinking it over. ', 0), seq: 2 },
+          { type: 'message.interim', seq: 3, payload: { turn_id: 't1', segment: 0 } },
+          { type: 'tool.start', seq: 4, payload: { name: 'search' } },
+          { ...delta('s1', 'Lisbon is ', 0, 1), seq: 5 },
+          { ...delta('s1', 'lovely.', 10, 1), seq: 6 },
+        ],
+      },
+    })
+    const wire = gatewayWire(h.send)
+    const res = await wire.call<Params>('session.resume', { session_id: 's1' })
+    expect(res).toMatchObject({ status: 'working', inflight: { assistant: 'Lisbon is lovely.', streaming: true } })
+    expect(h.asked('session.events.since')).toEqual([{ session_id: 's1', replay_epoch: 'e1', last_sequence: 0 }])
+    // What follows on goes on from there; what it already has doesn't come twice.
+    expect(wire.event(delta('s1', 'lovely.', 10, 1))).toBeNull()
+    expect(wire.event(delta('s1', ' Go in May.', 17, 1))).toMatchObject({ payload: { text: ' Go in May.' } })
+  })
+
+  it('holds the rest of a part whose start Hermes no longer has, until the reply ends whole', async () => {
+    const h = hermes({
+      'session.resume': { session_id: 's1', running: true, replay_epoch: 'e1', last_sequence: 900 },
+      'session.events.since': { snapshot_required: true },
+    })
+    const wire = gatewayWire(h.send)
+    const res = await wire.call<Params>('session.resume', { session_id: 's1' })
+    expect(res).toMatchObject({ status: 'working' })
+    expect(res).not.toHaveProperty('inflight')
+    expect(wire.event(delta('s1', 'the middle of it', 4000))).toBeNull()
+    const done = { type: 'message.complete', session_id: 's1', payload: { text: 'All of it.', status: 'complete' } }
+    expect(wire.event(done)).toEqual(done)
+  })
+
+  it('keeps the place of a page already following the reply (a redial replays the rest)', async () => {
+    const h = hermes({
+      'session.resume': { session_id: 's1', running: true, replay_epoch: 'e1' },
+      'session.events.since': { events: [delta('s1', 'Hello there, friend.', 0)] },
+    })
+    const wire = gatewayWire(h.send)
+    expect(wire.event(delta('s1', 'Hello', 0))).not.toBeNull()
+    await wire.call('session.resume', { session_id: 's1' })
+    // The replay brings what this page missed while it was off, once.
+    expect(wire.event(delta('s1', ' there,', 5))).toMatchObject({ payload: { text: ' there,' } })
+    expect(wire.event(delta('s1', ' there,', 5))).toBeNull()
+    expect(wire.event(delta('s1', ', friend.', 11))).toMatchObject({ payload: { text: ' friend.' } })
+  })
+})
+
+describe('a chat of another agent', () => {
+  it('names that agent with every call about it', async () => {
+    const h = hermes({ 'session.resume': { session_id: 's1', running: false } })
+    const wire = gatewayWire(h.send)
+    await wire.call('session.resume', { session_id: 's1', profile: 'atlas' })
+    await wire.call('session.interrupt', { session_id: 's1' })
+    await wire.call('prompt.submit', { session_id: 's1', text: 'Hi' })
+    for (const [method, params] of h.calls) expect([method, params.profile]).toEqual([method, 'atlas'])
+  })
+})
+
+describe('sending', () => {
+  it('sends the words with a fresh submission, one card for several questions, and the pictures put up for it', async () => {
+    const h = hermes({ 'image.attach_bytes': { path: '/att/a.jpg' } })
+    const wire = gatewayWire(h.send)
+    await wire.call('image.attach_bytes', { session_id: 's1', data: 'AAA', name: 'a.jpg' })
+    await wire.call('prompt.submit', { session_id: 's1', text: 'What’s this?', queued: true, surface: 'murmur' })
+    const [submit] = h.asked('prompt.submit')
+    expect(submit).toMatchObject({
+      session_id: 's1',
+      text: 'What’s this?',
+      clarify_batch: true,
+      queued: true,
+      surface: 'murmur',
+      attachments: [{ path: '/att/a.jpg', mime: 'image/jpeg' }],
+    })
+    expect(submit.submission_id).toMatch(/^[0-9a-f-]{36}$/)
+    // Sent with that message: the next one goes without.
+    await wire.call('prompt.submit', { session_id: 's1', text: 'And this?' })
+    expect(h.asked('prompt.submit')[1]).not.toHaveProperty('attachments')
+  })
+
+  it('keeps the pictures for another try when a send fails', async () => {
+    const h = hermes({ 'image.attach_bytes': { path: '/att/a.png' }, 'prompt.submit': [new Error('Lost connection to Hermes'), {}] })
+    const wire = gatewayWire(h.send)
+    await wire.call('image.attach_bytes', { session_id: 's1', data: 'AAA' })
+    await expect(wire.call('prompt.submit', { session_id: 's1', text: 'Look' })).rejects.toThrow('Lost connection')
+    await wire.call('prompt.submit', { session_id: 's1', text: 'Look' })
+    expect(h.asked('prompt.submit')[1]).toMatchObject({ attachments: [{ path: '/att/a.png', mime: 'image/png' }] })
+  })
+
+  it('rewinds to before a message, then sends the edit', async () => {
+    const h = hermes({ 'session.info': { revision: 5, execution_generation: 2 }, 'session.mutate': { revision: 6 } })
+    const wire = gatewayWire(h.send)
+    await wire.call('prompt.submit', { session_id: 's1', text: 'Make it Porto', truncate_before_row_id: 41 })
+    expect(h.calls.map(([m]) => m)).toEqual(['session.info', 'session.mutate', 'prompt.submit'])
+    expect(h.asked('session.mutate')[0]).toMatchObject({
+      operation: 'rewind',
+      payload: { target_message_id: 41 },
+      expected_revision: 5,
+      expected_generation: 2,
+    })
+    expect(h.asked('prompt.submit')[0]).not.toHaveProperty('truncate_before_row_id')
+  })
+})
+
+describe('changes made against a version of the chat', () => {
+  it('reads where the chat is now and tries once more when another device got there first', async () => {
+    const h = hermes({
+      'session.info': { revision: 1, execution_generation: 1 },
+      'session.mutate': [refusal('stale_generation', { revision: 4, execution_generation: 3 }), { revision: 5 }],
+    })
+    const wire = gatewayWire(h.send)
+    await wire.rewind('s1', 9)
+    const [first, second] = h.asked('session.mutate')
+    expect([first.expected_revision, first.expected_generation]).toEqual([1, 1])
+    expect([second.expected_revision, second.expected_generation]).toEqual([4, 3])
+    expect(second.request_id).not.toBe(first.request_id)
+  })
+
+  it('stops the reply under way, and no other', async () => {
+    const h = hermes({ 'session.resume': { session_id: 's1', running: true, revision: 2, execution_generation: 7 } })
+    const wire = gatewayWire(h.send)
+    await wire.call('session.resume', { session_id: 's1' })
+    wire.event({ type: 'message.start', session_id: 's1', execution_generation: 8, payload: {} })
+    await wire.call('session.interrupt', { session_id: 's1' })
+    expect(h.asked('session.interrupt')).toEqual([{ session_id: 's1', execution_generation: 8 }])
+  })
+
+  it('says a steer the reply turned away was turned away, so the words go as a message', async () => {
+    const h = hermes({ 'session.info': { revision: 1, execution_generation: 1 }, 'session.steer': { status: 'rejected' } })
+    const wire = gatewayWire(h.send)
+    await expect(wire.call('session.steer', { session_id: 's1', text: 'Shorter' })).rejects.toMatchObject({ reason: 'rejected' })
+  })
+
+  it('reads a chat that’s gone, or busy, in the codes Murmur has always read', async () => {
+    const h = hermes({ 'session.stats': [refusal('not_found'), refusal('session_busy'), refusal('invalid_params')] })
+    const wire = gatewayWire(h.send)
+    await expect(wire.call('session.usage', { session_id: 's1' })).rejects.toMatchObject({ code: 4001 })
+    await expect(wire.call('session.usage', { session_id: 's1' })).rejects.toMatchObject({ code: 4009 })
+    await expect(wire.call('session.usage', { session_id: 's1' })).rejects.toMatchObject({ code: 4000 })
+  })
+})
+
+describe('picking a chat’s model', () => {
+  it('asks the gateway to change it, and confirms a pricey one with the token it gave', async () => {
+    const h = hermes({
+      'session.info': { revision: 1, execution_generation: 0 },
+      'session.mutate': [{ confirm_required: true, confirm: 'tok-1', confirm_message: 'That one costs more' }, { revision: 2, model: 'big' }],
+    })
+    const wire = gatewayWire(h.send)
+    const first = await wire.call<Params>('config.set', { session_id: 's1', key: 'model', value: 'big --provider openrouter --session' })
+    expect(first).toEqual({ confirm_required: true, message: 'That one costs more' })
+    await wire.call('config.set', { session_id: 's1', key: 'model', value: 'big --provider openrouter --session', confirm_expensive_model: true })
+    const [ask, confirmed] = h.asked('session.mutate')
+    expect(ask).toMatchObject({ operation: 'model', payload: { model: 'big', provider: 'openrouter' } })
+    expect(ask.payload).not.toHaveProperty('confirm')
+    expect(confirmed).toMatchObject({ operation: 'model', payload: { model: 'big', provider: 'openrouter', confirm: 'tok-1' } })
+  })
+
+  it('turns asking for permission off for the chat in the gateway’s words', async () => {
+    const h = hermes({ 'config.set': { key: 'yolo', value: '1' } })
+    const wire = gatewayWire(h.send)
+    expect(await wire.call('config.set', { session_id: 's1', key: 'yolo', value: '1', scope: 'session' })).toEqual({ key: 'yolo', value: '1' })
+    expect(h.asked('config.set')).toEqual([{ session_id: 's1', key: 'yolo', value: '1' }])
+  })
+})
+
+describe('the agent’s questions', () => {
+  it('arrive as the requests Murmur answers, and the answers go back by id', async () => {
+    const h = hermes()
+    const prompts: Prompt[] = []
+    const wire = gatewayWire(h.send, { prompt: (p) => prompts.push(p) })
+    const approval = {
+      type: 'approval.request',
+      session_id: 's1',
+      payload: { kind: 'approval', prompt_id: 'p1', execution_generation: 4, command: 'rm -r old', description: 'Delete the old folder', choices: ['once', 'deny'], timeout_s: 300 },
+    }
+    expect(wire.event(approval)).toBeNull()
+    expect(prompts[0]).toMatchObject({ id: 'p1', method: 'approval', replayed: false, params: { session_id: 's1', request_id: 'p1', command: 'rm -r old' } })
+    await prompts[0].respond({ choice: 'once' })
+    expect(h.asked('approval.respond')).toEqual([{ session_id: 's1', prompt_id: 'p1', execution_generation: 4, choice: 'once' }])
+
+    wire.event({ type: 'clarify.request', session_id: 's1', payload: { kind: 'clarify', prompt_id: 'p2', execution_generation: 4, question: 'Which?', choices: ['A', 'B'], multi_select: true } })
+    await prompts[1].respond({ answers: { q0: ['A', 'B'] } })
+    expect(h.asked('clarify.respond')).toEqual([{ session_id: 's1', prompt_id: 'p2', execution_generation: 4, answer: 'A, B' }])
+  })
+
+  it('brings back those still waiting when a chat is opened, as brought back', async () => {
+    const h = hermes({
+      'session.resume': {
+        session_id: 's1',
+        running: true,
+        prompts: [{ kind: 'approval', prompt_id: 'p1', execution_generation: 2, command: 'ls', choices: ['once', 'deny'] }],
+      },
+    })
+    const prompts: Prompt[] = []
+    await gatewayWire(h.send, { prompt: (p) => prompts.push(p) }).call('session.resume', { session_id: 's1' })
+    expect(prompts).toMatchObject([{ id: 'p1', replayed: true }])
+  })
+
+  it('go when settled: lapsed past their wait, otherwise answered on another device', () => {
+    vi.useFakeTimers()
+    try {
+      const wire = gatewayWire(hermes().send, { prompt: () => {} })
+      const ask = (prompt_id: string) =>
+        wire.event({ type: 'clarify.request', session_id: 's1', payload: { kind: 'clarify', prompt_id, execution_generation: 1, question: '?', timeout_s: 60 } })
+      const settled = (prompt_id: string) => wire.event({ type: 'clarify.settled', session_id: 's1', payload: { prompt_id, execution_generation: 1 } })
+      ask('early')
+      ask('late')
+      expect(settled('early')).toEqual({ type: 'request.cancel', session_id: 's1', payload: { id: 'early', reason: 'settled' } })
+      vi.advanceTimersByTime(60_000)
+      expect(settled('late')).toEqual({ type: 'request.cancel', session_id: 's1', payload: { id: 'late', reason: 'timeout' } })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('what the gateway has no word for', () => {
+  it('says so as a missing method, so Murmur takes its other way', async () => {
+    const wire = gatewayWire(hermes().send)
+    for (const method of ['session.undo', 'session.branch', 'session.branch_stored', 'session.title'])
+      await expect(wire.call(method, { session_id: 's1' })).rejects.toMatchObject({ code: -32601 })
+  })
+
+  it('closes a chat for this connection only, with the subscription it opened', async () => {
+    const h = hermes({ 'session.resume': { session_id: 's1', running: false, subscription_id: 'sub-1' } })
+    const wire = gatewayWire(h.send)
+    await wire.call('session.resume', { session_id: 's1' })
+    await wire.call('session.close', { session_id: 's1' })
+    expect(h.asked('session.detach')).toEqual([{ session_id: 's1', subscription_id: 'sub-1' }])
+    // Once the socket drops there's nothing of this connection's left to close.
+    await wire.call('session.resume', { session_id: 's1' })
+    wire.dropped()
+    await wire.call('session.close', { session_id: 's1' })
+    expect(h.asked('session.detach')).toHaveLength(1)
+  })
+
+  it('reads a chat’s usage from its stats', async () => {
+    const h = hermes({ 'session.stats': { input_tokens: 10, context_length: 8000 }, 'session.account_usage': { account_lines: ['5h: 3%'] } })
+    expect(await gatewayWire(h.send).call('session.usage', { session_id: 's1' })).toEqual({ input_tokens: 10, context_length: 8000, account_lines: ['5h: 3%'] })
+  })
+
+  it('makes a step’s result readable when Hermes sends it as text', () => {
+    const wire = gatewayWire(hermes().send)
+    expect(wire.event({ type: 'tool.complete', session_id: 's1', payload: { result: '{"ok":true}' } })).toMatchObject({ payload: { result: { ok: true } } })
+  })
+})

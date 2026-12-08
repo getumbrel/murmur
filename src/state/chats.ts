@@ -7,7 +7,7 @@
 // runtime id is only used to talk to Hermes and to route its events.
 
 import { create } from 'zustand'
-import { gateway, rpc, useConnection, whenOpen, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
+import { gateway, rpc, useConnection, whenOpen, wireOf, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
 import { api, HermesError, on } from '@/hermes/rest'
 import { isMissingMethod } from '@/hermes/compat'
 import { attachmentsDir, fitPhoto, isPhoto, upload } from '@/features/media/upload'
@@ -1478,6 +1478,26 @@ export async function regenerate(id: string) {
 }
 
 /**
+ * Undo where the gateway keeps the chat (Hermes 1.0): the chat goes back to
+ * before your last message, which is what undo has always done. Undefined on
+ * any other Hermes.
+ */
+async function undoOnGateway(id: string): Promise<{ removed?: number } | undefined> {
+  const wire = await wireOf(hermesOfChat(id))
+  if (!wire) return undefined
+  const sid = await live(id)
+  const chat = getChat(id)!
+  const mine = chat.items.findLast((i) => i.kind === 'user')
+  // Saved before this page saw it (another device, or before a reload): Hermes's own rows say which it is.
+  const row =
+    (mine?.kind === 'user' ? mine.rowId : undefined) ??
+    (await readRows(id, chat.profile, 0, { limit: 40, pictures: false }).catch(() => [] as Row[])).findLast((r) => isYours(r))?.id
+  if (row == null) return { removed: 0 }
+  await wire.rewind(sid, row)
+  return { removed: 1 }
+}
+
+/**
  * Take back your last message and its reply. Returns what you'd written, so
  * it can go back in the composer, or undefined if there was nothing to undo.
  */
@@ -1485,7 +1505,7 @@ export async function undo(id: string) {
   const chat = getChat(id)
   if (!chat) return undefined
   if (isBusy(chat)) throw new Error('Wait for the reply to finish, then try again.')
-  const res = await onChat<{ removed?: number }>(id, 'session.undo')
+  const res = (await undoOnGateway(id)) ?? (await onChat<{ removed?: number }>(id, 'session.undo'))
   if (!res.removed) return undefined
   let text: string | undefined
   patch(id, (c) => {
@@ -1622,6 +1642,16 @@ export async function continueHere(id: string) {
   const pending = last?.kind === 'user' ? last.text : ''
 
   let copy: string
+  const wire = await wireOf(hermesOfChat(id))
+  if (wire) {
+    // Where the gateway keeps it, Hermes copies the whole chat, steps and all.
+    const made = await wire.branch(await live(id), chat.title)
+    if (!made.branched_session_id) throw new Error('Hermes didn’t copy the chat')
+    copy = made.branched_session_id
+    await openChat(copy, profile, speaker)
+    if (pending) await send(copy, pending)
+    return copy
+  }
   try {
     copy = (await rpc<{ stored_session_id: string }>('session.branch_stored', {
       profile,
@@ -2156,19 +2186,14 @@ export async function deleteChat(id: string, profile = getChat(id)?.profile ?? m
   const hermes = hermesOf(profile)
   const close = (runtimeId: string) => rpc('session.close', { session_id: runtimeId }, undefined, hermes).catch(() => {})
   const chat = getChat(id)
-  if (chat?.runtimeId) {
-    await close(chat.runtimeId)
-    runtimeToStored.delete(chat.runtimeId)
-  }
-  try {
-    await rpc('session.delete', { session_id: id, profile })
-  } catch (e) {
-    // Live somewhere else (another tab, a reply still running): close it there first.
-    if ((e as { code?: number }).code !== 4023) throw e
-    const live = await rpc<{ sessions: { id: string; session_key?: string }[] }>('session.active_list', {}, undefined, hermes)
-    const match = live.sessions.find((s) => s.session_key === id)
-    if (match) await close(match.id)
-    await rpc('session.delete', { session_id: id, profile })
+  if (await wireOf(hermes)) {
+    await deleteOnGateway(id, profile, hermes)
+  } else {
+    if (chat?.runtimeId) {
+      await close(chat.runtimeId)
+      runtimeToStored.delete(chat.runtimeId)
+    }
+    await deleteHere(id, profile, hermes, close)
   }
   forget(id)
   forgetKeptChat(id, profile)
@@ -2179,6 +2204,34 @@ export async function deleteChat(id: string, profile = getChat(id)?.profile ?? m
     delete chats[id]
     return { chats }
   })
+}
+
+/** Where the gateway keeps it: deleted as it stands, every device's view of it with it. A reply under way is stopped first. */
+async function deleteOnGateway(id: string, profile: string, hermes: string | null) {
+  for (let tries = 0; ; tries++) {
+    try {
+      await rpc('session.delete', { session_id: id, profile }, undefined, hermes)
+      break
+    } catch (e) {
+      if ((e as { code?: number }).code !== 4009 || tries >= 6) throw e
+      await rpc('session.interrupt', { session_id: id, profile }, undefined, hermes).catch(() => {})
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+  }
+  runtimeToStored.delete(id)
+}
+
+async function deleteHere(id: string, profile: string, hermes: string | null, close: (runtimeId: string) => Promise<unknown>) {
+  try {
+    await rpc('session.delete', { session_id: id, profile })
+  } catch (e) {
+    // Live somewhere else (another tab, a reply still running): close it there first.
+    if ((e as { code?: number }).code !== 4023) throw e
+    const live = await rpc<{ sessions: { id: string; session_key?: string }[] }>('session.active_list', {}, undefined, hermes)
+    const match = live.sessions.find((s) => s.session_key === id)
+    if (match) await close(match.id)
+    await rpc('session.delete', { session_id: id, profile })
+  }
 }
 
 /** Let go of everything kept for a chat that's gone. */
@@ -2836,14 +2889,16 @@ function onEvent(ev: GatewayEvent) {
     case 'request.cancel': {
       const reqId = String(payload.id ?? '')
       // A question the agent gave up waiting on stays, saying so; one withdrawn otherwise (stopped, or
-      // answered with a message) goes.
+      // answered with a message) goes. So does one answered on another device (a gateway Hermes says
+      // so: it's settled): what the agent does next shows the answer.
       const missed = payload.reason === 'timeout'
+      const elsewhere = payload.reason === 'settled'
       requests.delete(reqId)
       return patch(id, (c) => ({
         status: c.status === 'waiting' ? 'working' : c.status,
         items: c.items.flatMap((i) => {
           if ((i.kind === 'approval' || i.kind === 'secret') && i.requestId === reqId && i.status === 'pending')
-            return [{ ...i, status: 'expired' as const }]
+            return elsewhere ? [] : [{ ...i, status: 'expired' as const }]
           if (i.kind === 'clarify' && i.requestId === reqId && i.status === 'pending')
             return missed ? [{ ...i, status: 'missed' as const }] : []
           return [i]
@@ -2888,7 +2943,7 @@ function onEvent(ev: GatewayEvent) {
 }
 
 /** A card that's waiting for you: an approval, a question, or a masked field. */
-const isAsking = (i: ChatItem) =>
+const isAsking = (i: ChatItem): i is Extract<ChatItem, { kind: 'approval' | 'clarify' | 'secret' }> =>
   (i.kind === 'approval' || i.kind === 'clarify' || i.kind === 'secret') && i.status === 'pending'
 
 const hasPending = (items: ChatItem[]) => items.some(isAsking)
@@ -3006,6 +3061,36 @@ function cancelApprovals(payload: P) {
 const reattach = (id: string) => void attach(id).catch(() => patch(id, () => ({ runtimeId: undefined })))
 
 /**
+ * A Hermes came back keeping its chats the other way: in its gateway now, or
+ * in its dashboard again (it was set so, and restarted). Each chat's live
+ * connection was the other kind's, and so were the questions it was asking:
+ * they can't be answered now (the restart ended the reply they were for), so
+ * they say they lapsed, and the chat on screen, or one mid-reply, gets back on
+ * in the new kind's terms. What waits to be sent goes in those terms too.
+ */
+function changedKind(hermes: string | null) {
+  for (const chat of Object.values(useChats.getState().chats)) {
+    if (hermesIds().length > 1 && hermesOf(chat.profile) !== hermes) continue
+    const lapsed = chat.items.filter(isAsking)
+    for (const i of lapsed) requests.delete(i.requestId)
+    if (chat.runtimeId) {
+      runtimeToStored.delete(chat.runtimeId)
+      parked.delete(chat.runtimeId)
+    }
+    patch(chat.id, (c) => ({
+      runtimeId: undefined,
+      ...(lapsed.length && {
+        status: c.status === 'waiting' ? 'working' : c.status,
+        items: c.items.map((i): ChatItem =>
+          !isAsking(i) ? i : i.kind === 'clarify' ? { ...i, status: 'missed' } : { ...i, status: 'expired' },
+        ),
+      }),
+    }))
+    if (viewing.has(chat.id) || isBusy(chat)) reattach(chat.id)
+  }
+}
+
+/**
  * Hermes let a chat's live connection go: no page was on it for a while (every
  * one of them dropped off at once, say), or it sat unused. Hermes tells every
  * page, whenever it gets to it. The chat on screen, or one mid-reply, gets back
@@ -3047,6 +3132,8 @@ export function wireChats() {
   })
   gateway.onEvent(onEvent)
   gateway.onRequest(onServerRequest)
+  // (A Hermes's first word, on this page's first connection to it, changes nothing.)
+  gateway.onModel((_model, hermes, was) => was && changedKind(hermes))
   gateway.onEvent((ev) => {
     if (ev.type === 'session.reclaimed') reclaimed(String((ev as { payload?: P }).payload?.session_id ?? ''))
     if (ev.type === 'approval.cancelled') cancelApprovals(((ev as { payload?: P }).payload ?? {}) as P)

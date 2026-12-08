@@ -1,0 +1,579 @@
+// How Murmur talks to an agent's chats depends on where they live.
+//
+// Until Hermes 1.0 the dashboard ran every chat in its own process: a chat had
+// a short-lived runtime id beside its stored one, and Murmur asked for things
+// by name (session.undo, session.close, config.set model …). From 1.0 the
+// gateway owns the chats (its session authority) and the dashboard passes the
+// socket straight through to it. There a chat has one id; every change says
+// which version of the chat it was made against (its revision, and the
+// execution generation of the reply it's about); the agent's questions arrive
+// as events, answered by id; and a chat of another agent is reached by naming
+// that agent with each call. A Hermes says which kind it is in the first frame
+// of every connection (gateway.ready's session_authority), and can change it
+// across a restart (dashboard.sessions: legacy).
+//
+// Murmur keeps asking in the words it always has. On a gateway Hermes this
+// turns each ask into the gateway's, and folds each answer and event back into
+// the shape the rest of Murmur reads, so nothing above it needs to know. On
+// any other Hermes it isn't used at all. Shared by the app (src/hermes) and
+// Murmur's server (server/socket.ts), one per connection.
+
+export type ChatModel = 'legacy' | 'gateway'
+
+type Params = Record<string, unknown>
+type WireEvent = { type: string; session_id?: string; payload?: unknown; seq?: number; execution_generation?: unknown; [key: string]: unknown }
+export type Send = <T>(method: string, params: Params, timeoutMs?: number) => Promise<T>
+
+/** What a connection's ready frame says about where its chats live. */
+export function chatModelOf(payload: unknown): ChatModel {
+  return (payload as { session_authority?: unknown } | null)?.session_authority === true ? 'gateway' : 'legacy'
+}
+
+/** One of the agent's questions, as Murmur answers it: `respond` takes what it always has ({choice}, {answers}). */
+export type Prompt = {
+  sessionId: string
+  id: string
+  method: 'approval' | 'clarify'
+  params: Params
+  /** Brought back by opening the chat (it was already waiting), not asked just now. */
+  replayed: boolean
+  respond: (result: Params) => Promise<unknown>
+}
+
+export type WireHooks = {
+  /** The agent asked something (or a chat being opened was already waiting on it). */
+  prompt?: (prompt: Prompt) => void
+}
+
+/** A refusal from Hermes, in the codes Murmur reads elsewhere (4001 gone, 4009 busy). */
+export class WireError extends Error {
+  code: number
+  reason?: string
+  data?: unknown
+  constructor(message: string, code: number, reason?: string, data?: unknown) {
+    super(message)
+    this.code = code
+    this.reason = reason
+    this.data = data
+  }
+}
+
+/** The answer Murmur gives for something this Hermes has no way to do: as if the method weren't there. */
+const missing = (what: string) => new WireError(`${what} isn't available on this Hermes`, -32601, 'unknown_method')
+
+const reasonOf = (error: unknown): string | undefined => {
+  const e = error as { reason?: unknown; data?: { reason?: unknown }; message?: unknown } | null
+  const reason = e?.reason ?? e?.data?.reason
+  return typeof reason === 'string' ? reason : undefined
+}
+
+/** A gateway refusal in Murmur's terms: "gone" is what the old runtime id's expiry was; "busy" is busy. */
+function translated(error: unknown): unknown {
+  const code = (error as { code?: unknown } | null)?.code
+  if (code !== 4001) return error
+  const reason = reasonOf(error)
+  const message = (error as Error).message
+  if (reason === 'not_found') return new WireError(message, 4001, reason, (error as { data?: unknown }).data)
+  if (reason === 'session_busy') return new WireError(message, 4009, reason, (error as { data?: unknown }).data)
+  return new WireError(message, 4000, reason, (error as { data?: unknown }).data)
+}
+
+const STALE = new Set(['stale_generation', 'stale_revision', 'revision_conflict', 'generation_mismatch'])
+
+/** A request id of our own: random, and fine outside a secure context (umbrel.local over http has no randomUUID). */
+export function requestId(): string {
+  const bytes = new Uint8Array(16)
+  globalThis.crypto.getRandomValues(bytes)
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
+const utf16 = (s: string) => s.length
+
+/** What Murmur knows of one chat on this connection. */
+type Chat = {
+  profile?: string
+  revision?: number
+  generation?: number
+  subscription?: string
+  /** Pictures put up for the next message, by where they are. */
+  photos: { path: string; mime: string }[]
+  /** How much of each part of the reply under way this page has, by `turn:segment`: what goes on from there. */
+  have: Map<string, number>
+  turn?: string
+  /** The model pick Hermes asked to confirm, and its token. */
+  confirm?: { model: string; token: string }
+  /** When each open question stops waiting, by its id. */
+  deadlines: Map<string, number>
+}
+
+/** Murmur's session verbs that carry an agent on a gateway Hermes (another agent's chats live with it). */
+const PROFILED = new Set([
+  'session.create', 'session.resume', 'session.detach', 'session.info', 'session.interrupt', 'session.steer',
+  'session.events.since', 'session.mutate', 'session.stats', 'session.account_usage', 'session.context_breakdown',
+  'session.control.read', 'prompt.submit', 'prompt.btw', 'prompt.background', 'approval.respond',
+  'clarify.respond', 'approval.pending', 'config.set', 'config.get', 'image.attach_bytes', 'file.attach',
+  'message.react', 'process.list', 'process.kill', 'process.stop', 'subagent.list', 'subagent.tail',
+  'slash.exec', 'command.dispatch', 'reload.mcp',
+])
+
+/** prompt.submit's keys the gateway takes as they are. */
+const SUBMIT_KEYS = ['queued', 'surface', 'voice_context', 'interrupted', 'voice_turn', 'display_kind', 'title_preview', 'finite', 'unattended', 'turn_author', 'api_text', 'model_override', 'clarify_batch']
+
+const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic' }
+const mimeOf = (path: string) => MIME[path.split('.').pop()?.toLowerCase() ?? ''] ?? 'image/png'
+
+export type GatewayWire = ReturnType<typeof gatewayWire>
+
+/**
+ * The translation for one connection to a gateway Hermes. `send` is that
+ * connection's own call; `hooks.prompt` hears the agent's questions.
+ */
+export function gatewayWire(send: Send, hooks: WireHooks = {}) {
+  const chats = new Map<string, Chat>()
+  const chat = (id: string): Chat => {
+    let c = chats.get(id)
+    if (!c) chats.set(id, (c = { photos: [], have: new Map(), deadlines: new Map() }))
+    return c
+  }
+
+  /** Note the version fences an answer or event carries about a chat. */
+  function note(id: string | undefined, from: unknown, latest = false) {
+    if (!id || !from || typeof from !== 'object') return
+    const f = from as Params
+    const c = chat(id)
+    const revision = num(f.revision)
+    const generation = num(f.execution_generation)
+    // Only forward, except what a refusal says: that's where the chat is now, whichever way it moved.
+    if (revision !== undefined && (latest || revision >= (c.revision ?? -1))) c.revision = revision
+    if (generation !== undefined && (latest || generation >= (c.generation ?? -1))) c.generation = generation
+    const subscription = str(f.subscription_id)
+    if (subscription) c.subscription = subscription
+  }
+
+  const withProfile = (method: string, params: Params): Params => {
+    const id = str(params.session_id)
+    const profile = id ? chats.get(id)?.profile : undefined
+    return profile && !('profile' in params) && PROFILED.has(method) ? { ...params, profile } : params
+  }
+
+  async function raw<T>(method: string, params: Params, timeoutMs?: number): Promise<T> {
+    try {
+      return await send<T>(method, withProfile(method, params), timeoutMs)
+    } catch (e) {
+      throw translated(e)
+    }
+  }
+
+  /** The chat's fences as Hermes has them now (another device moved it on). */
+  async function refresh(id: string) {
+    const info = await raw<Params>('session.info', { session_id: id }).catch(() => null)
+    note(id, info)
+    note(id, (info?.info as Params | undefined) ?? undefined)
+  }
+
+  /** A call that needs the chat's current fences: read again and tried once more if another change got there first. */
+  async function fenced<T>(id: string, make: (c: Chat) => Params, method: string, timeoutMs?: number): Promise<T> {
+    const c = chat(id)
+    if (c.revision === undefined || c.generation === undefined) await refresh(id)
+    try {
+      return await raw<T>(method, make(c), timeoutMs)
+    } catch (e) {
+      if (!STALE.has(reasonOf(e) ?? '')) throw e
+      // The refusal says where the chat is now; failing that, ask.
+      const before = [c.revision, c.generation]
+      note(id, (e as { data?: unknown }).data, true)
+      if (c.revision === before[0] && c.generation === before[1]) await refresh(id)
+      return raw<T>(method, make(c), timeoutMs)
+    }
+  }
+
+  /** One change to a stored chat (session.mutate), fenced on its revision and generation. */
+  async function mutate<T = Params>(id: string, operation: string, payload: Params) {
+    const res = await fenced<T & Params>(
+      id,
+      (c) => ({
+        session_id: id,
+        request_id: requestId(),
+        expected_revision: c.revision ?? 0,
+        ...(c.generation !== undefined && { expected_generation: c.generation }),
+        operation,
+        payload,
+      }),
+      'session.mutate',
+    )
+    note(id, res)
+    return res
+  }
+
+  // ── The agent's questions ──────────────────────────────────────────────
+
+  function asked(id: string, p: Params, replayed: boolean) {
+    const kind = p.kind
+    const promptId = str(p.prompt_id)
+    if (!promptId || (kind !== 'approval' && kind !== 'clarify')) return
+    const generation = num(p.execution_generation)
+    const timeout = num(p.timeout_s)
+    if (timeout) chat(id).deadlines.set(promptId, Date.now() + timeout * 1000)
+    const params: Params =
+      kind === 'approval'
+        ? {
+            session_id: id,
+            request_id: promptId,
+            command: p.command,
+            description: p.description,
+            choices: p.choices,
+            ...(p.edit !== undefined && { edit: p.edit }),
+          }
+        : { session_id: id, question: p.question, choices: p.choices, multi_select: p.multi_select }
+    hooks.prompt?.({
+      sessionId: id,
+      id: promptId,
+      method: kind,
+      params,
+      replayed,
+      respond: (result) => {
+        const fence = { session_id: id, prompt_id: promptId, execution_generation: generation ?? chat(id).generation ?? 0 }
+        if (kind === 'approval') return raw('approval.respond', { ...fence, choice: String(result.choice ?? 'deny') })
+        const answers = (result.answers ?? {}) as Record<string, unknown>
+        const answer = answers.q0 ?? Object.values(answers)[0] ?? ''
+        return raw('clarify.respond', { ...fence, answer: Array.isArray(answer) ? answer.join(', ') : String(answer) })
+      },
+    })
+  }
+
+  // ── Opening a chat mid-reply ───────────────────────────────────────────
+
+  /**
+   * The reply under way when a chat is opened: what Hermes still holds of it.
+   * Its last part from the start, as legacy Hermes's `inflight` gave it, when
+   * the chat's replay window still reaches back that far; otherwise nothing,
+   * and the rest of that part is held back until the reply ends with all of it.
+   * Read to the newest event, not just to where the resume stood: whatever
+   * streamed in meanwhile was held back (its start wasn't here yet), so it's
+   * in this. A page already following the reply keeps its own place in it.
+   */
+  async function inflight(id: string, epoch: string | undefined) {
+    if (!epoch) return undefined
+    const since = await raw<{ events?: WireEvent[]; snapshot_required?: boolean }>('session.events.since', {
+      session_id: id,
+      replay_epoch: epoch,
+      last_sequence: 0,
+    }).catch(() => null)
+    const c = chat(id)
+    if (!since || since.snapshot_required) return undefined
+    let text = ''
+    let key: string | undefined
+    let turn: string | undefined
+    for (const ev of since.events ?? []) {
+      const p = (ev.payload ?? {}) as Params
+      if (ev.type === 'message.start') {
+        turn = str(p.turn_id)
+        text = ''
+        key = undefined
+      } else if (ev.type === 'message.interim' || ev.type === 'message.complete') {
+        text = ''
+        key = undefined
+      } else if (ev.type === 'message.delta' && typeof p.text === 'string') {
+        const at = `${String(p.turn_id ?? '')}:${String(p.segment ?? 0)}`
+        if (at !== key) {
+          if (num(p.offset) !== 0) continue
+          key = at
+          text = ''
+        }
+        const offset = num(p.offset) ?? 0
+        if (offset <= utf16(text) && offset + utf16(p.text) > utf16(text)) text = text.slice(0, offset) + p.text
+      }
+    }
+    if (key && !c.have.has(key)) {
+      if (turn) c.turn = turn
+      c.have.set(key, utf16(text))
+    }
+    return text ? { assistant: text, streaming: true } : undefined
+  }
+
+  // ── Murmur's asks, in the gateway's words ──────────────────────────────
+
+  async function call<T>(method: string, params: Params = {}, timeoutMs?: number): Promise<T> {
+    const id = str(params.session_id)
+    // Whose chat it is, when the ask says: every later call about it says so too.
+    const named = str(params.profile)
+    if (id && named && PROFILED.has(method)) chat(id).profile = named
+    switch (method) {
+      case 'session.create': {
+        if (params.messages !== undefined) throw missing('Starting a chat from messages')
+        const profile = str(params.profile)
+        const res = await raw<Params>(
+          'session.create',
+          {
+            ...(profile && { profile }),
+            request_id: requestId(),
+            source: 'gui',
+            ...(str(params.model) && str(params.provider) && { model: params.model, provider: params.provider }),
+            ...(str(params.reasoning_effort) && { reasoning: params.reasoning_effort }),
+            ...(str(params.title) && { title: params.title }),
+            ...(params.hidden === true && { hidden: true }),
+          },
+          timeoutMs,
+        )
+        const sid = String(res.session_id ?? '')
+        if (profile) chat(sid).profile = profile
+        note(sid, res)
+        return { ...res, stored_session_id: res.stored_session_id ?? sid } as T
+      }
+
+      case 'session.resume': {
+        if (!id) return raw(method, params, timeoutMs)
+        const profile = str(params.profile)
+        if (profile) chat(id).profile = profile
+        // Never the whole history: Murmur pages it over REST, as it always has.
+        const res = await raw<Params>('session.resume', { session_id: id, omit_messages: true }, timeoutMs)
+        const sid = String(res.session_id ?? id)
+        if (profile) chat(sid).profile = profile
+        note(sid, res)
+        const running = res.running === true
+        const live = running ? await inflight(sid, str(res.replay_epoch)) : undefined
+        if (!running) chat(sid).have.clear()
+        for (const p of (res.prompts as Params[] | undefined) ?? []) asked(sid, p, true)
+        return { ...res, status: running ? 'working' : 'idle', ...(live && { inflight: live }) } as T
+      }
+
+      case 'session.close': {
+        // This connection stops watching it (the gateway has no closing a chat for everyone).
+        const c = id ? chats.get(id) : undefined
+        const subscription = c?.subscription
+        if (!id || !c || !subscription) return {} as T
+        c.subscription = undefined
+        c.have.clear()
+        return raw<T>('session.detach', { session_id: id, subscription_id: subscription }).catch(() => ({}) as T)
+      }
+
+      case 'session.delete': {
+        if (!id) throw missing('Deleting a chat')
+        const profile = str(params.profile)
+        if (profile) chat(id).profile = profile
+        const res = await mutate<T>(id, 'delete', {})
+        chats.delete(id)
+        return res
+      }
+
+      case 'session.usage': {
+        if (!id) throw missing('Usage')
+        const [stats, account] = await Promise.all([
+          raw<Params>('session.stats', { session_id: id }, timeoutMs),
+          raw<Params>('session.account_usage', { session_id: id }, timeoutMs).catch(() => null),
+        ])
+        return { ...stats, ...(account?.account_lines !== undefined && { account_lines: account.account_lines }) } as T
+      }
+
+      case 'session.list': {
+        // The chats Hermes has open now (which is what Murmur asks a list for), or one found by its title.
+        const { scope: _scope, ...rest } = params
+        return raw<T>('session.list', rest, timeoutMs)
+      }
+
+      case 'session.interrupt': {
+        if (!id) throw missing('Stopping')
+        const res = await fenced<Params>(
+          id,
+          (c) => ({ session_id: id, execution_generation: c.generation ?? 0, ...(params.hold_queue === true && { hold_queue: true }) }),
+          method,
+          timeoutMs,
+        )
+        note(id, res)
+        return res as T
+      }
+
+      case 'session.steer': {
+        if (!id) throw missing('Steering')
+        const res = await fenced<Params>(id, (c) => ({ session_id: id, execution_generation: c.generation ?? 0, text: params.text }), method, timeoutMs)
+        // Taken in, or turned away (the reply it was for has ended): then the words go as a message.
+        if (res.status === 'rejected' || res.delivered === false) throw new WireError('That reply has ended', 4000, 'rejected')
+        return res as T
+      }
+
+      case 'prompt.submit': {
+        if (!id) throw missing('Sending')
+        const row = num(params.truncate_before_row_id)
+        if (row !== undefined) await mutate(id, 'rewind', { target_message_id: row })
+        const c = chat(id)
+        const photos = c.photos.splice(0)
+        // `clarify_batch`: several questions at once come as one card, as they always have.
+        const out: Params = { session_id: id, text: params.text, submission_id: requestId(), clarify_batch: true }
+        for (const key of SUBMIT_KEYS) if (params[key] !== undefined) out[key] = params[key]
+        if (photos.length) out.attachments = photos
+        try {
+          const res = await raw<Params>('prompt.submit', out, timeoutMs)
+          note(id, res)
+          return res as T
+        } catch (e) {
+          c.photos.unshift(...photos)
+          throw e
+        }
+      }
+
+      case 'image.attach_bytes': {
+        if (!id) throw missing('Pictures')
+        const res = await raw<Params>(method, params, timeoutMs)
+        const path = str(res.path)
+        if (path) chat(id).photos.push({ path, mime: str(res.mime) ?? mimeOf(path) })
+        return res as T
+      }
+
+      case 'image.attach': {
+        const path = str(params.path)
+        if (!id || !path) throw missing('Pictures')
+        const c = chat(id)
+        if (!c.photos.some((p) => p.path === path)) c.photos.push({ path, mime: mimeOf(path) })
+        return { attached: true, path } as T
+      }
+
+      case 'image.detach': {
+        const path = str(params.path)
+        if (id && path) chat(id).photos = chat(id).photos.filter((p) => p.path !== path)
+        return { detached: true } as T
+      }
+
+      case 'config.set': {
+        if (!id) return raw<T>(method, params, timeoutMs)
+        if (params.key === 'model') return pick(id, String(params.value ?? ''), params.confirm_expensive_model === true) as Promise<T>
+        if (params.key === 'yolo') {
+          const { scope: _scope, ...rest } = params
+          return raw<T>(method, rest, timeoutMs)
+        }
+        return raw<T>(method, params, timeoutMs)
+      }
+
+      case 'session.undo':
+      case 'session.branch_stored':
+      case 'session.branch':
+      case 'session.title':
+      case 'image.generate.attach':
+        // Asked of a gateway Hermes another way (rewind, branch, REST): see chats.ts.
+        throw missing(method)
+
+      default:
+        return raw<T>(method, params, timeoutMs)
+    }
+  }
+
+  /** A model picked for one chat (config.set's "<model> --provider <p> --session"), as the gateway takes it. */
+  async function pick(id: string, value: string, confirmed: boolean) {
+    const [model, ...rest] = value.split(/\s+/).filter(Boolean)
+    const provider = rest[rest.indexOf('--provider') + 1]
+    if (!model) throw new WireError('No model named', 4000, 'invalid_params')
+    const c = chat(id)
+    const token = confirmed && c.confirm?.model === model ? c.confirm.token : undefined
+    const res = await mutate<Params>(id, 'model', {
+      model,
+      ...(provider && rest.includes('--provider') && { provider }),
+      ...(token && { confirm: token }),
+    })
+    if (res.confirm_required === true && typeof res.confirm === 'string') {
+      c.confirm = { model, token: res.confirm }
+      return { confirm_required: true, message: res.confirm_message }
+    }
+    c.confirm = undefined
+    return res
+  }
+
+  // ── Hermes's events, as Murmur reads them ──────────────────────────────
+
+  /** One event folded into Murmur's shape; null when it's for Murmur only as something else (a question), or held back. */
+  function event<E extends { type: string }>(input: E): E | null {
+    return fold(input as unknown as WireEvent) as unknown as E | null
+  }
+
+  function fold(ev: WireEvent): WireEvent | null {
+    const id = str(ev.session_id)
+    const p = (ev.payload && typeof ev.payload === 'object' ? ev.payload : {}) as Params
+    if (id && chats.has(id)) {
+      if (num(ev.execution_generation) !== undefined) note(id, { execution_generation: ev.execution_generation })
+      if (ev.type === 'session.info') note(id, p)
+    }
+    switch (ev.type) {
+      case 'approval.request':
+      case 'clarify.request':
+        if (id) asked(id, p, (ev as { replayed?: unknown }).replayed === true)
+        return null
+
+      case 'approval.settled':
+      case 'clarify.settled': {
+        // Answered (here, or on another device), withdrawn, or given up on: its card goes, as a cancel did.
+        const promptId = str(p.prompt_id)
+        if (!id || !promptId) return null
+        const due = chats.get(id)?.deadlines.get(promptId)
+        chats.get(id)?.deadlines.delete(promptId)
+        // Past its wait: given up on. Before it: answered on another device (or the reply was stopped).
+        const timedOut = due !== undefined && Date.now() >= due - 2000
+        return { type: 'request.cancel', session_id: id, payload: { id: promptId, reason: timedOut ? 'timeout' : 'settled' } }
+      }
+
+      case 'tool.complete':
+        if (typeof p.result === 'string') {
+          try {
+            return { ...ev, payload: { ...p, result: JSON.parse(p.result) } }
+          } catch {
+            return ev
+          }
+        }
+        return ev
+
+      case 'message.start':
+        if (id) {
+          const c = chat(id)
+          c.turn = str(p.turn_id)
+          c.have.clear()
+        }
+        return ev
+
+      case 'message.delta': {
+        if (!id || typeof p.text !== 'string' || num(p.offset) === undefined) return ev
+        const c = chat(id)
+        const key = `${String(p.turn_id ?? '')}:${String(p.segment ?? 0)}`
+        const offset = num(p.offset)!
+        const have = c.have.get(key) ?? 0
+        // The start of this part never reached this page (it was opened after the replay window
+        // moved on): hold the rest back, and the reply arrives whole when it ends.
+        if (offset > have) return null
+        const end = offset + utf16(p.text)
+        if (end <= have) return null
+        c.have.set(key, end)
+        return offset === have ? ev : { ...ev, payload: { ...p, text: p.text.slice(have - offset) } }
+      }
+
+      case 'message.complete':
+        if (id) chats.get(id)?.have.clear()
+        return ev
+
+      default:
+        return ev
+    }
+  }
+
+  return {
+    call,
+    event,
+    mutate,
+    /** Undo, and edit-and-resend: the chat goes back to before one of your messages. */
+    rewind: (id: string, row: number) => mutate(id, 'rewind', { target_message_id: row }),
+    /** A copy of the chat, up to and including one row. */
+    branch: (id: string, title: string | undefined, through?: number) =>
+      mutate<{ branched_session_id?: string }>(id, 'branch', { ...(title && { title }), ...(through && { through_message_id: through }) }),
+    /** Everything this connection knew of a chat, let go (the chat's gone, or the connection changed kind). */
+    forget: (id: string) => void chats.delete(id),
+    /** The socket dropped: what it was watching it watches no more. What each page has of a reply stays, for the replay. */
+    dropped: () => {
+      for (const c of chats.values()) c.subscription = undefined
+    },
+    /** The chat's version fences, as last seen (tests, and the app's own checks). */
+    fences: (id: string) => {
+      const c = chats.get(id)
+      return c ? { revision: c.revision, generation: c.generation, subscription: c.subscription, profile: c.profile } : undefined
+    },
+  }
+}

@@ -1,16 +1,24 @@
 // How tests reach Hermes: the way the app does, through Murmur's server. REST
 // goes to /hermes/api/*, and the socket is Hermes's own client (the one
-// Murmur vendors) on /hermes/api/ws.
+// Murmur vendors) on /hermes/api/ws. To a Hermes whose gateway keeps its
+// chats, the socket speaks through Murmur's own translation (shared/chat-wire.ts),
+// as the app's does: the same expectations hold of both kinds.
 
 import { inject } from 'vitest'
 import { JsonRpcGatewayClient, type GatewayEvent } from '@/hermes/vendor/json-rpc-gateway'
 import type { ServerRequest } from '@/hermes/vendor/json-rpc-channel'
+import { chatModelOf, gatewayWire, type ChatModel, type GatewayWire, type Prompt } from '@shared/chat-wire.ts'
 import { isUmbrelImage } from './harness'
 
 export const MURMUR = inject('murmur')
 
 /** The Hermes under test is Umbrel's image (isUmbrelImage). Tests of what only it has run only there. */
 export const UMBREL_IMAGE = isUmbrelImage(inject('hermes').image)
+
+/** Where the Hermes under test keeps its chats: its gateway (1.0 on), or its dashboard (before, or 1.0 set to). */
+export const KIND: ChatModel = inject('hermes').kind
+/** The Hermes under test keeps its chats in its gateway. What differs by kind is said for each. */
+export const GATEWAY = KIND === 'gateway'
 
 export type Res<T> = { status: number; body: T }
 
@@ -58,19 +66,41 @@ export async function connect(answer?: (request: ServerRequest) => Record<string
   const events: GatewayEvent[] = []
   const requests: ServerRequest[] = []
   const waiters = new Set<() => void>()
-  client.onEvent((event) => {
-    events.push(event)
-    for (const wake of waiters) wake()
-  })
-  client.onRequest((request) => {
+  let wire: GatewayWire | undefined
+  let ready: () => void
+  const said = new Promise<void>((resolve) => (ready = resolve))
+  function asked(request: ServerRequest) {
     requests.push(request)
     for (const wake of waiters) wake()
     const result = answer?.(request)
     if (!result) return false
     request.respond(result)
     return true
+  }
+  /** One of the agent's questions on a gateway Hermes, as the request the app answers (src/hermes/gateway.ts). */
+  const asRequest = (prompt: Prompt) =>
+    ({
+      id: prompt.id,
+      method: prompt.method,
+      params: prompt.params,
+      replayed: prompt.replayed,
+      respond: (result: Record<string, unknown>) => void prompt.respond(result).catch(() => {}),
+      fail: () => {},
+    }) as unknown as ServerRequest
+  client.onEvent((raw) => {
+    if (raw.type === 'gateway.ready') {
+      if (chatModelOf(raw.payload) === 'gateway') wire ??= gatewayWire((m, p, t) => client.request(m, p, t), { prompt: (p) => void asked(asRequest(p)) })
+      ready()
+    }
+    const event = wire ? wire.event(raw) : raw
+    if (!event) return
+    events.push(event)
+    for (const wake of waiters) wake()
   })
+  client.onRequest((request) => asked(request))
   await client.connect(`${MURMUR.replace(/^http/, 'ws')}/hermes/api/ws`)
+  // Every Hermes says where its chats are as a connection opens.
+  await Promise.race([said, sleep(20_000)])
 
   /** Resolves with the first thing `find` returns, re-checked on every event or request. */
   function until<T>(what: string, find: () => T | undefined, timeoutMs = 60_000): Promise<T> {
@@ -91,14 +121,21 @@ export async function connect(answer?: (request: ServerRequest) => Record<string
     })
   }
 
+  const send = <T = Json>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number) =>
+    wire ? wire.call<T>(method, params, timeoutMs) : client.request<T>(method, params, timeoutMs)
+
   const socket = {
     events,
     requests,
-    request: <T = Json>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number) => client.request<T>(method, params, timeoutMs),
+    request: send,
+    /** Straight to Hermes, in its own words, whichever kind it is (tests of the gateway's own protocol). */
+    raw: <T = Json>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number) => client.request<T>(method, params, timeoutMs),
+    /** The translation this socket speaks through, on a gateway Hermes. */
+    wire: () => wire,
     /** The error a request fails with (or a test failure if it succeeds). */
     async failure(method: string, params: Record<string, unknown> = {}) {
       try {
-        await client.request(method, params)
+        await send(method, params)
       } catch (error) {
         return error as Error & { code?: number; data?: unknown }
       }

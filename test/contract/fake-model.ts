@@ -9,7 +9,7 @@
 //   [[tools: base64]]      call several tools one after another in the same
 //                          turn (base64 of [{name, args}], see `toolsTag`),
 //                          then answer "[[tools done]]", or a `[[say: text]]`
-//                          in the same message
+//                          in the same message (streamed slowly with `[[slow]]`)
 //   [[slow: ms]]           stream the answer a word at a time, `ms` apart
 //   [[fail]]               refuse the request (400), an error Hermes won't retry
 //   [[limit: s]]           turn the request away at a usage limit (429) that
@@ -93,7 +93,9 @@ export function decide(body: Body): Reply {
     const calls = JSON.parse(Buffer.from(steps[1], 'base64').toString()) as { name: string; args: unknown }[]
     const done = messages.slice(userAt + 1).filter((m) => m.role === 'tool').length
     if (done < calls.length) return { kind: 'tool', name: calls[done].name, args: JSON.stringify(calls[done].args) }
-    return { kind: 'text', text: textOf(messages[userAt]?.content).match(/\[\[say:\s*([\s\S]*?)\]\]/)?.[1].trim() ?? '[[tools done]]' }
+    const asked = textOf(messages[userAt]?.content)
+    const delayMs = Number(asked.match(/\[\[slow:\s*(\d+)\s*\]\]/)?.[1] ?? 0) || undefined
+    return { kind: 'text', text: asked.match(/\[\[say:\s*([\s\S]*?)\]\]/)?.[1].trim() ?? '[[tools done]]', delayMs }
   }
 
   if (last?.role === 'tool') return { kind: 'text', text: '[[tool done]]' }

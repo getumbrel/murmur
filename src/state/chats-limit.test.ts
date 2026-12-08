@@ -12,7 +12,7 @@ vi.mock('@/hermes/rest', () => ({
   HermesError: class extends Error {},
 }))
 vi.mock('@/hermes/gateway', () => ({
-  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => listeners.push(fn), onRequest: () => {}, onState: () => {} },
+  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => listeners.push(fn), onRequest: () => {}, onModel: () => {}, onState: () => {} },
   rpc: (method: string) => rpc(method),
   useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
   whenOpen: async () => {},
