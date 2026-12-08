@@ -292,10 +292,12 @@ describe('agents and apps through Nous', () => {
       expect(error.code).toBe(4001)
       expect(reasonOf(error)).toBe(GATEWAY ? 'not_found' : 'NOT_OWNER')
     }
-    // An agent kept from apps through Nous can't reach them from its chat either.
+    // An agent kept from apps through Nous can't reach them from its chat either. (A gateway Hermes
+    // asks for the chat's open card before anything else, gateway/session_connections.py: with none,
+    // that's its answer, and it never gets as far as the agent.)
     const off = await connect(chats.off)
-    expect(off.code).toBe(4031)
-    expect(reasonOf(off)).toBe('CONNECTORS_UNAVAILABLE')
+    expect(off.code).toBe(GATEWAY ? 4004 : 4031)
+    expect(reasonOf(off)).toBe(GATEWAY ? 'UNKNOWN_OPERATION' : 'CONNECTORS_UNAVAILABLE')
     // A chat's connect only makes a new link for a card that's open: it never starts one.
     const on = await connect(chats.on)
     expect(on.code).toBe(4004)
