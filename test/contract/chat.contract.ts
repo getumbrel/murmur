@@ -36,15 +36,24 @@ async function history(stored: string, agent = 'default') {
 describe('a turn', () => {
   it('makes a chat with a runtime id and a stored id, and the model it uses', async () => {
     const { runtime, stored, created } = await newChat(socket)
-    expect(runtime).toMatch(/^[0-9a-f]{8}$/)
-    expect(stored).toMatch(/^\d{8}_\d{6}_[0-9a-f]+$/)
+    if (GATEWAY) {
+      // One id for the chat, live or stored.
+      expect(runtime).toMatch(/^local-[0-9a-f]{64}$/)
+      expect(stored).toBe(runtime)
+    } else {
+      expect(runtime).toMatch(/^[0-9a-f]{8}$/)
+      expect(stored).toMatch(/^\d{8}_\d{6}_[0-9a-f]+$/)
+    }
     expect(created.info).toMatchObject({ model: 'murmur-fake-small' })
   })
 
   it('names the provider once the chat is live', async () => {
     const { runtime } = await newChat(socket)
     await turn(socket, runtime, 'Hi [[say: Hi]]')
-    const info = await socket.event('session.info', runtime)
+    // (A gateway Hermes also sends a chat's info as its turn is taken in, before it says the model.)
+    const info = await socket.until('the chat’s model', () =>
+      socket.of(runtime).find((e) => e.type === 'session.info' && (e.payload as { model?: string }).model),
+    )
     expect(info.payload).toMatchObject({ model: 'murmur-fake-small', provider: expect.stringContaining('fake'), reasoning_effort: expect.any(String) })
   })
 
@@ -67,11 +76,13 @@ describe('a turn', () => {
   it('names the chat from the first message, then from the model', async () => {
     const { runtime } = await newChat(socket)
     await turn(socket, runtime, 'Plan a picnic [[say: Sure]]')
-    const title = await socket.until('a model-made title', () =>
-      socket.of(runtime).find((e) => e.type === 'session.title' && (e.payload as { title: string }).title.startsWith('Contract test')),
-    )
+    // A gateway Hermes says a chat's name in its info (which chats.ts reads too); the dashboard said it as a title.
+    const named = (type: string) => () =>
+      socket.of(runtime).find((e) => e.type === type && String((e.payload as { title?: unknown }).title ?? '').startsWith('Contract test'))
+    const title = await socket.until('a model-made title', named(GATEWAY ? 'session.info' : 'session.title'))
     expect(title.payload).toMatchObject({ title: expect.stringMatching(/^Contract test/) })
-    expect(await socket.request('session.title', { session_id: runtime })).toMatchObject({ title: expect.stringMatching(/^Contract test/) })
+    if (GATEWAY) expect(await socket.request('session.info', { session_id: runtime })).toMatchObject({ title: expect.stringMatching(/^Contract test/) })
+    else expect(await socket.request('session.title', { session_id: runtime })).toMatchObject({ title: expect.stringMatching(/^Contract test/) })
   })
 
   it('saves the turn as rows the app can read back', async () => {
@@ -247,7 +258,8 @@ describe('around a turn', () => {
   it('switches one chat’s model and thinking, leaving the agent’s alone', async () => {
     const { runtime } = await newChat(socket)
     // Hermes 0.22.5 drops a pick that lands while the chat's agent is still being built, so pick once it's up.
-    await socket.event('session.info', runtime)
+    // (A gateway Hermes builds it for a turn, and takes a pick before.)
+    if (!GATEWAY) await socket.event('session.info', runtime)
     const { provider } = await api.get('/api/model/options')
     // What chats.ts sends when a chat's model is picked.
     const set = await socket.request('config.set', { session_id: runtime, key: 'model', value: `murmur-fake-large --provider ${provider} --session` })
@@ -410,9 +422,12 @@ describe('a helper sent off', () => {
     )
     const rows = (await history(stored)) as (Row & SavedRow)[]
     const wake = rows.find((r) => r.display_kind === 'async_delegation_complete')!
+    // (A gateway keeps none of that as data, only in the report's words, which wakeItems reads.)
     expect(wake).toMatchObject({
       role: 'user',
-      display_metadata: { delegation_id: sent.delegation_id, task_count: 1, completed_count: 1, failed_count: 0, duration_seconds: expect.any(Number) },
+      ...(!GATEWAY && {
+        display_metadata: { delegation_id: sent.delegation_id, task_count: 1, completed_count: 1, failed_count: 0, duration_seconds: expect.any(Number) },
+      }),
     })
     expect(answered.payload).toMatchObject({ persisted_turn: { user_row_id: wake.id } })
 
@@ -442,7 +457,9 @@ describe('a chat open in two places', () => {
 
       await socket.request('prompt.submit', { session_id: runtime, text: 'Sent from here [[slow: 50]] [[say: Two]]', profile: 'default' })
       await other.event('message.start', runtime)
-      // The event says nothing of the message; the saved chat already has it.
+      // The event says nothing of the message; the saved chat has it by then. A gateway Hermes saves it
+      // once the agent's ready to answer, before its first words (chats.ts looks again until it's there).
+      if (GATEWAY) await other.event('message.delta', runtime)
       expect((await history(stored)).at(-1)).toMatchObject({ role: 'user', content: 'Sent from here [[slow: 50]] [[say: Two]]' })
       const done = await other.event('message.complete', runtime)
       expect(done.payload).toMatchObject({ text: 'Two', persisted_turn: { user_row_id: expect.any(Number) } })
@@ -493,9 +510,11 @@ describe('a reply under way', () => {
         other.events.slice(at).find((e) => e.type === 'message.complete' && e.session_id === resumed.session_id),
       )
       expect((done.payload as { text?: string }).text).toBe(reply)
-      const rest = streamed(other, resumed.session_id, at)
-      expect(reply.endsWith(rest.trim())).toBe(true)
-      expect(sofar.length + rest.length).toBeGreaterThanOrEqual(reply.length)
+      const rest = streamed(other, resumed.session_id, at).trim()
+      expect(reply.endsWith(rest)).toBe(true)
+      // Nothing between what it had and what streamed after.
+      const seen = new Set([...sofar.split(' '), ...rest.split(' ')])
+      expect(reply.split(' ').filter((w) => !seen.has(w))).toEqual([])
     } finally {
       other.close()
     }
@@ -604,13 +623,17 @@ describe('coming back to a chat', () => {
     await turn(socket, runtime, 'Fill it [[say: Full]] [[tokens: 230000]]')
     const done = await turn(socket, runtime, 'And now? [[say: Done]]')
     expect(done.payload?.text).toBe('Done')
-    // Hermes says it's summarizing while it does, and when it's done.
+    // Hermes says it's summarizing while it does, and when it's done. (A gateway Hermes summarizes a
+    // chat that's already full before the turn starts, and says nothing of it to the chat's viewers:
+    // the summary shows once the chat's read again.)
     const kinds = socket.events
       .slice(before)
       .filter((e) => e.session_id === runtime && e.type === 'status.update')
       .map((e) => (e.payload as { kind?: string }).kind)
-    expect(kinds).toContain('compacting')
-    expect(kinds.lastIndexOf('compacted')).toBeGreaterThan(kinds.indexOf('compacting'))
+    if (!GATEWAY) {
+      expect(kinds).toContain('compacting')
+      expect(kinds.lastIndexOf('compacted')).toBeGreaterThan(kinds.indexOf('compacting'))
+    }
 
     // Read the way the app reads it: every message is still there, the summary among them once.
     const path = `/api/sessions/${stored}/messages?${q('default')}&order=latest&limit=500&include_compacted=true`
@@ -649,7 +672,8 @@ describe('coming back to a chat', () => {
     await turn(socket, runtime, 'List me [[say: Listed]]')
     const { sessions } = await socket.request<{ sessions: Record<string, unknown>[] }>('session.list', { profile: 'default', limit: 50 })
     const row = sessions.find((s) => s.id === stored || s.resolved_id === stored)
-    expect(row).toMatchObject({ title: expect.any(String), started_at: expect.any(Number), message_count: 2, source: 'desktop' })
+    // (Where it was started from: no label in Murmur's lists either way, see sourceLabel.)
+    expect(row).toMatchObject({ title: expect.any(String), started_at: expect.any(Number), message_count: 2, source: GATEWAY ? 'local' : 'desktop' })
 
     const rest = await api.get(`/api/sessions?${q('default')}&limit=60&order=recent`)
     expect(rest.sessions.find((s: { id: string }) => s.id === stored)).toMatchObject({ last_active: expect.any(Number) })
@@ -779,10 +803,21 @@ describe('changing a chat', () => {
     )
     await socket.until('the second try', () => socket.of(runtime).filter((e) => e.type === 'message.complete').length === 2 || undefined)
     const rows = await history(stored)
-    expect(rows.filter((r) => r.role === 'user')).toEqual([expect.objectContaining({ content: expect.stringContaining(`@image:${image.path}`) })])
+    expect(rows.filter((r) => r.role === 'user')).toEqual([expect.objectContaining({ content: expect.stringContaining(`@image:${saved(image.path)}`) })])
     const asked = (await modelRequests()).filter((r) => JSON.stringify(r.body.messages ?? '').includes('[[say: A dot]]'))
-    expect(JSON.stringify(asked.at(-1)!.body.messages.at(-1))).toContain(image.path)
+    expect(JSON.stringify(asked.at(-1)!.body.messages.at(-1))).toContain(saved(image.path))
+    if (!GATEWAY) return
+    // Where a gateway Hermes keeps it is where a picture read back from the chat is queued again from.
+    const kept = /@image:(\S+)/.exec(String(rows.find((r) => r.role === 'user')!.content))![1]
+    expect(await whenIdle(() => socket.request('image.attach', { session_id: runtime, path: kept }))).toMatchObject({ attached: true })
+    expect(await socket.request('image.detach', { session_id: runtime, path: kept })).toMatchObject({ detached: true })
   })
+
+  /**
+   * Where a picture sent from `path` is in the chat it went to: there, on any Hermes but one whose
+   * gateway keeps its chats, which keeps its own copy under the same name (1.0: documents/native-inputs).
+   */
+  const saved = (path: string) => (GATEWAY ? `/${path.split('/').pop()}` : path)
 
   /** Undo as the app does it (src/state/chats.ts undo): by name, or on a gateway, back to before your last message. */
   async function undo(runtime: string, stored: string) {
@@ -807,13 +842,13 @@ describe('changing a chat', () => {
     const dot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
     const image = await socket.request('image.attach_bytes', { session_id: runtime, content_base64: dot, filename: 'dot.png' })
     await turn(socket, runtime, 'What is this? [[say: A dot]]')
-    expect((await history(stored)).some((r) => String(r.content).includes(image.path))).toBe(true)
+    expect((await history(stored)).some((r) => String(r.content).includes(saved(image.path)))).toBe(true)
     await undo(runtime, stored)
     expect((await history(stored)).map((r) => r.content)).toEqual(['Keep [[say: Kept]]', 'Kept'])
     // And it isn't sent again with the next message.
     await turn(socket, runtime, 'Next [[say: Next]]')
     const asked = (await modelRequests()).filter((r) => JSON.stringify(r.body.messages ?? '').includes('Next [[say: Next]]'))
-    expect(JSON.stringify(asked.at(-1)!.body.messages)).not.toContain(image.path)
+    expect(JSON.stringify(asked.at(-1)!.body.messages)).not.toContain(saved(image.path))
   })
 
   it('reacts to the newest answer, and keeps the reaction on its row', async () => {
@@ -828,9 +863,12 @@ describe('changing a chat', () => {
   it('branches a stored chat into a new one', async () => {
     const { runtime, stored } = await newChat(socket)
     await turn(socket, runtime, 'Fork me [[say: Forked]]')
-    const branch = await socket.request('session.branch_stored', { profile: 'default', parent_session_id: stored, source: 'desktop' })
-    expect(branch.stored_session_id).toEqual(expect.any(String))
-    expect((await history(branch.stored_session_id)).map((r) => r.content)).toContain('Forked')
+    // As continueHere copies it (src/state/chats.ts): by name, or on a gateway, through its own copying.
+    const copy = GATEWAY
+      ? (await socket.wire()!.branch(runtime, undefined)).branched_session_id!
+      : (await socket.request('session.branch_stored', { profile: 'default', parent_session_id: stored, source: 'desktop' })).stored_session_id
+    expect(copy).toEqual(expect.any(String))
+    expect((await history(copy)).map((r) => r.content)).toContain('Forked')
   })
 
   describe('carrying a chat on in a new one', () => {
@@ -891,7 +929,10 @@ describe('changing a chat', () => {
       expect((await api.get(`/api/sessions/${first.id}?${q('default')}`)).title).toBeNull()
       const resumed = await socket.request('session.resume', { session_id: first.id, profile: 'default', source: 'desktop' })
       await turn(socket, resumed.session_id, 'A new direction [[say: Sure]]')
-      await socket.until('a name of its own', () => socket.of(resumed.session_id).find((e) => e.type === 'session.title') || undefined, 30_000)
+      // (Said in the chat's info on a gateway Hermes, as a title on the dashboard.)
+      const named = (e: { type: string; payload?: unknown }) =>
+        GATEWAY ? e.type === 'session.info' && !!(e.payload as { title?: unknown }).title : e.type === 'session.title'
+      await socket.until('a name of its own', () => socket.of(resumed.session_id).find(named) || undefined, 30_000)
       expect((await api.get(`/api/sessions/${first.id}?${q('default')}`)).title).toEqual(expect.any(String))
     })
 
@@ -902,7 +943,7 @@ describe('changing a chat', () => {
 
     // Why it's done through export and import: Hermes's own copies leave the steps behind,
     // and the one that keeps them isn't on this socket. If any of these change, copyChat can use it.
-    it('Hermes’s own copies keep only what was said', async () => {
+    it.skipIf(GATEWAY)('Hermes’s own copies keep only what was said', async () => {
       const { runtime, stored } = await threeTurns()
       const cut = await socket.request('session.branch', { session_id: runtime, count: 4 })
       expect(shape(await history(cut.stored_session_id))).toEqual(['user', 'assistant', 'user', 'assistant'])
@@ -913,10 +954,18 @@ describe('changing a chat', () => {
       expect(rows.map((r) => r.content)).toContain('Third')
     })
 
-    it('has no session.mutate on the dashboard’s socket', async () => {
+    it.skipIf(GATEWAY)('has no session.mutate on the dashboard’s socket', async () => {
       const { stored, reply } = await threeTurns()
       const refused = await socket.failure('session.mutate', { session_id: stored, request_id: `mutate-${stored}`, expected_revision: 0, expected_generation: 0, operation: 'branch', payload: { through_message_id: reply.id } })
       expect(refused.code).toBe(-32601)
+    })
+
+    it.runIf(GATEWAY)('the gateway’s own copy keeps the steps, cut at a reply', async () => {
+      const { runtime, rows, reply } = await threeTurns()
+      const made = await socket.wire()!.branch(runtime, undefined, reply.id)
+      const copied = await history(made.branched_session_id!)
+      expect(shape(copied)).toEqual(['user', 'assistant', 'user', 'assistant+calls', 'tool', 'assistant'])
+      expect(copied.map((r) => r.content)).toEqual(rows.slice(0, 6).map((r) => r.content))
     })
   })
 

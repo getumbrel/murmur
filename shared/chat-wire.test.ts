@@ -110,7 +110,10 @@ describe('a chat of another agent', () => {
     await wire.call('session.resume', { session_id: 's1', profile: 'atlas' })
     await wire.call('session.interrupt', { session_id: 's1' })
     await wire.call('prompt.submit', { session_id: 's1', text: 'Hi' })
+    // An image plugin's own call about the chat too.
+    await wire.call('plugin.murmur-voice.spoken', { session_id: 's1', you: 'Hi', voice: 'Hello' })
     for (const [method, params] of h.calls) expect([method, params.profile]).toEqual([method, 'atlas'])
+    expect(h.asked('plugin.murmur-voice.spoken')).toEqual([{ session_id: 's1', you: 'Hi', voice: 'Hello', profile: 'atlas' }])
   })
 })
 
@@ -142,6 +145,24 @@ describe('sending', () => {
     await expect(wire.call('prompt.submit', { session_id: 's1', text: 'Look' })).rejects.toThrow('Lost connection')
     await wire.call('prompt.submit', { session_id: 's1', text: 'Look' })
     expect(h.asked('prompt.submit')[1]).toMatchObject({ attachments: [{ path: '/att/a.png', mime: 'image/png' }] })
+  })
+
+  it('says a failed reply can be tried again when Hermes says the failure can', () => {
+    const wire = gatewayWire(hermes({}).send)
+    const failed = (retryable: boolean) =>
+      wire.event({ type: 'message.complete', session_id: 's1', payload: { status: 'error', error_surface: { code: 'rate_limit', retryable } } })?.payload
+    expect(failed(true)).toMatchObject({ recoverable: true })
+    expect(failed(false)).toMatchObject({ recoverable: false })
+  })
+
+  it('takes a picture off only if it was waiting to go', async () => {
+    const h = hermes({ 'image.attach_bytes': { path: '/att/a.png' } })
+    const wire = gatewayWire(h.send)
+    await wire.call('image.attach_bytes', { session_id: 's1', data: 'AAA' })
+    expect(await wire.call('image.detach', { session_id: 's1', path: '/nowhere.png' })).toEqual({ detached: false })
+    expect(await wire.call('image.detach', { session_id: 's1', path: '/att/a.png' })).toEqual({ detached: true })
+    await wire.call('prompt.submit', { session_id: 's1', text: 'Look' })
+    expect(h.asked('prompt.submit')[0]).not.toHaveProperty('attachments')
   })
 
   it('rewinds to before a message, then sends the edit', async () => {
@@ -188,11 +209,21 @@ describe('changes made against a version of the chat', () => {
     await expect(wire.call('session.steer', { session_id: 's1', text: 'Shorter' })).rejects.toMatchObject({ reason: 'rejected' })
   })
 
-  it('reads a chat that’s gone, or busy, in the codes Murmur has always read', async () => {
-    const h = hermes({ 'session.stats': [refusal('not_found'), refusal('session_busy'), refusal('invalid_params')] })
+  it('reads a chat that’s gone, not open here, or busy, in the codes Murmur has always read', async () => {
+    const h = hermes({
+      'session.stats': [
+        refusal('not_found'),
+        refusal('permission_denied', { field: 'subscription', detail: 'resume required' }),
+        refusal('session_busy'),
+        refusal('invalid_params'),
+        refusal('permission_denied', { field: 'scope' }),
+      ],
+    })
     const wire = gatewayWire(h.send)
     await expect(wire.call('session.usage', { session_id: 's1' })).rejects.toMatchObject({ code: 4001 })
+    await expect(wire.call('session.usage', { session_id: 's1' })).rejects.toMatchObject({ code: 4001 })
     await expect(wire.call('session.usage', { session_id: 's1' })).rejects.toMatchObject({ code: 4009 })
+    await expect(wire.call('session.usage', { session_id: 's1' })).rejects.toMatchObject({ code: 4000 })
     await expect(wire.call('session.usage', { session_id: 's1' })).rejects.toMatchObject({ code: 4000 })
   })
 })
@@ -206,7 +237,8 @@ describe('picking a chat’s model', () => {
     const wire = gatewayWire(h.send)
     const first = await wire.call<Params>('config.set', { session_id: 's1', key: 'model', value: 'big --provider openrouter --session' })
     expect(first).toEqual({ confirm_required: true, message: 'That one costs more' })
-    await wire.call('config.set', { session_id: 's1', key: 'model', value: 'big --provider openrouter --session', confirm_expensive_model: true })
+    const second = await wire.call('config.set', { session_id: 's1', key: 'model', value: 'big --provider openrouter --session', confirm_expensive_model: true })
+    expect(second).toMatchObject({ value: 'big', confirm_required: false })
     const [ask, confirmed] = h.asked('session.mutate')
     expect(ask).toMatchObject({ operation: 'model', payload: { model: 'big', provider: 'openrouter' } })
     expect(ask.payload).not.toHaveProperty('confirm')
@@ -293,8 +325,9 @@ describe('what the gateway has no word for', () => {
   })
 
   it('reads a chat’s usage from its stats', async () => {
-    const h = hermes({ 'session.stats': { input_tokens: 10, context_length: 8000 }, 'session.account_usage': { account_lines: ['5h: 3%'] } })
-    expect(await gatewayWire(h.send).call('session.usage', { session_id: 's1' })).toEqual({ input_tokens: 10, context_length: 8000, account_lines: ['5h: 3%'] })
+    const stats = { input_tokens: 10, prompt_tokens: 12, completion_tokens: 4, total_tokens: 16, context_length: 8000 }
+    const h = hermes({ 'session.stats': stats, 'session.account_usage': { account_lines: ['5h: 3%'] } })
+    expect(await gatewayWire(h.send).call('session.usage', { session_id: 's1' })).toEqual({ ...stats, prompt: 12, completion: 4, total: 16, account_lines: ['5h: 3%'] })
   })
 
   it('makes a step’s result readable when Hermes sends it as text', () => {

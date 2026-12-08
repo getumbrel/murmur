@@ -567,12 +567,14 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
 
 /**
  * A turn begun elsewhere, brought in as it starts. Hermes saves a wake's
- * message just after it starts the turn, so look again a few times, keeping
- * what streams in meanwhile; the turn's end catches up on anything still missing.
+ * message just after it starts the turn (from 1.0, any message, once the
+ * agent's ready to answer it: a few seconds on a small box), so look again
+ * a few times, keeping what streams in meanwhile; the turn's end catches up
+ * on anything still missing.
  * Not `live`: a turn joined part-way on a new connection, whose steps so far are read too.
  */
 async function catchUpTurn(id: string, live = true, before = new Set(getChat(id)?.items.map((i) => i.id))) {
-  for (const wait of [0, 250, 500, 1000, 2000]) {
+  for (const wait of [0, 250, 500, 1000, 2000, 4000]) {
     if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
     if (!begunElsewhere.has(id) || (await catchUp(id, live, before))) return
   }

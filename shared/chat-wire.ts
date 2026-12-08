@@ -67,13 +67,19 @@ const reasonOf = (error: unknown): string | undefined => {
   return typeof reason === 'string' ? reason : undefined
 }
 
-/** A gateway refusal in Murmur's terms: "gone" is what the old runtime id's expiry was; "busy" is busy. */
+/**
+ * A gateway refusal in Murmur's terms. "Gone", and "open it first" (a chat this connection never
+ * opened, or opened before it dropped), are what the old runtime id's expiry was: open it again.
+ * "Busy" is busy.
+ */
 function translated(error: unknown): unknown {
   const code = (error as { code?: unknown } | null)?.code
   if (code !== 4001) return error
   const reason = reasonOf(error)
   const message = (error as Error).message
-  if (reason === 'not_found') return new WireError(message, 4001, reason, (error as { data?: unknown }).data)
+  const field = (error as { data?: { field?: unknown } }).data?.field
+  if (reason === 'not_found' || (reason === 'permission_denied' && field === 'subscription'))
+    return new WireError(message, 4001, reason, (error as { data?: unknown }).data)
   if (reason === 'session_busy') return new WireError(message, 4009, reason, (error as { data?: unknown }).data)
   return new WireError(message, 4000, reason, (error as { data?: unknown }).data)
 }
@@ -158,7 +164,9 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
   const withProfile = (method: string, params: Params): Params => {
     const id = str(params.session_id)
     const profile = id ? chats.get(id)?.profile : undefined
-    return profile && !('profile' in params) && PROFILED.has(method) ? { ...params, profile } : params
+    // (A plugin's own call about a chat runs in that chat's agent too.)
+    const carries = PROFILED.has(method) || method.startsWith('plugin.')
+    return profile && !('profile' in params) && carries ? { ...params, profile } : params
   }
 
   async function raw<T>(method: string, params: Params, timeoutMs?: number): Promise<T> {
@@ -407,7 +415,9 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
           raw<Params>('session.stats', { session_id: id }, timeoutMs),
           raw<Params>('session.account_usage', { session_id: id }, timeoutMs).catch(() => null),
         ])
-        return { ...stats, ...(account?.account_lines !== undefined && { account_lines: account.account_lines }) } as T
+        // Its counts in the words the dashboard's usage used, which Murmur reads (state/insights.ts).
+        const said = { prompt: stats.prompt_tokens, completion: stats.completion_tokens, total: stats.total_tokens }
+        return { ...stats, ...said, ...(account?.account_lines !== undefined && { account_lines: account.account_lines }) } as T
       }
 
       case 'session.events.since': {
@@ -481,9 +491,12 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
       }
 
       case 'image.detach': {
+        // Only a picture that's waiting to go can be taken off.
         const path = str(params.path)
-        if (id && path) chat(id).photos = chat(id).photos.filter((p) => p.path !== path)
-        return { detached: true } as T
+        const c = id ? chat(id) : undefined
+        const before = c?.photos.length ?? 0
+        if (c && path) c.photos = c.photos.filter((p) => p.path !== path)
+        return { detached: (c?.photos.length ?? 0) < before } as T
       }
 
       case 'config.set': {
@@ -526,7 +539,8 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
       return { confirm_required: true, message: res.confirm_message }
     }
     c.confirm = undefined
-    return res
+    // Said as the dashboard said a pick it made.
+    return { ...res, key: 'model', value: model, confirm_required: false }
   }
 
   // ── Hermes's events, as Murmur reads them ──────────────────────────────
@@ -594,9 +608,13 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         return offset === have ? ev : { ...ev, payload: { ...p, text: p.text.slice(have - offset) } }
       }
 
-      case 'message.complete':
+      case 'message.complete': {
         if (id) chats.get(id)?.have.clear()
+        // Whether trying again can help, as the dashboard said it: the gateway says it of the failure itself.
+        const surface = p.error_surface as Params | undefined
+        if (p.recoverable === undefined && typeof surface?.retryable === 'boolean') return { ...ev, payload: { ...p, recoverable: surface.retryable } }
         return ev
+      }
 
       default:
         return ev

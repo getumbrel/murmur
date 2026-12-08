@@ -109,8 +109,12 @@ function dispatchOf(row: SavedRow) {
 // what it came back with (tools/process_registry_notifications.py).
 const TASK =
   /^--- \S+ TASK (\d+)\/\d+[^\n]*?\(status=([a-z_]+)(?:, api_calls=\d+)?(?:, ([\d.]+)s)?(?:, TRUNCATED[^)\n]*)?\) ---$/gmu
-/** What Hermes adds under a helper's own words: that it was cut short, where its transcript is, what it left running. */
-const ASIDE = /^(\[TRUNCATED|Full live transcript|Handed off to you:|Child left |Child's process )/
+/**
+ * What Hermes adds under a helper's own words: that it was cut short, where its transcript is, what it
+ * left running, and (a gateway Hermes, 1.0 on, under the last) its note to the agent that the whole
+ * message is its own, not the person's.
+ */
+const ASIDE = /^(\[TRUNCATED|Full live transcript|Handed off to you:|Child left |Child's process |\[INTERNAL NOTIFICATION)/
 
 /** How each helper went, by its place in the call: its block in the report. */
 function outcomesOf(text: string): Map<number, Outcome> {
@@ -136,18 +140,31 @@ function outcomesOf(text: string): Map<number, Outcome> {
   )
 }
 
+// The report's head names the errand, and says how long it all took. A Hermes whose gateway keeps its
+// chats (1.0) keeps none of that with the row as data, only in these words.
+const BATCH = /^\[ASYNC DELEGATION BATCH COMPLETE\W+(deleg_[\w-]+)\]/m
+const TOOK = /\bTotal duration: ([\d.]+)s\b/
+
+/** The errand a helpers' wake brings back. */
+function errandIdOf(row: SavedRow) {
+  const meta = record(row.display_metadata) ?? {}
+  if (typeof meta.delegation_id === 'string' && meta.delegation_id) return meta.delegation_id
+  return typeof row.content === 'string' ? BATCH.exec(row.content)?.[1] : undefined
+}
+
 /** A helpers' wake, read: which errand it brings back, and how that went. */
 function returnOf(row: SavedRow, errand?: Errand): Return & { delegationId?: string } {
   const meta = record(row.display_metadata) ?? {}
-  const delegationId = typeof meta.delegation_id === 'string' && meta.delegation_id ? meta.delegation_id : undefined
-  const helpers = errand?.goals.length || count(meta.task_count) || 1
-  const took = count(meta.duration_seconds)
-  const tasks = typeof row.content === 'string' ? outcomesOf(row.content) : undefined
+  const text = typeof row.content === 'string' ? row.content : ''
+  const tasks = text ? outcomesOf(text) : undefined
+  const helpers = errand?.goals.length || count(meta.task_count) || tasks?.size || 1
+  const took = count(meta.duration_seconds) ?? count(Number(TOOK.exec(text)?.[1]))
+  const failed = count(meta.failed_count) ?? [...(tasks?.values() ?? [])].filter((t) => t.status === 'error').length
   return {
-    delegationId,
+    delegationId: errandIdOf(row),
     at: (row.timestamp ?? 0) * 1000,
     helpers,
-    failed: Math.min(count(meta.failed_count) ?? 0, helpers),
+    failed: Math.min(failed, helpers),
     ...(took != null && { took: took * 1000 }),
     ...(tasks?.size && { tasks }),
   }
@@ -234,8 +251,8 @@ export function wakeItems(row: SavedRow, id: string, errands: Map<string, Errand
   const at = (row.timestamp ?? 0) * 1000
   const wake: Of<'wake'> = { kind: 'wake', id, reason, at, rowId: row.id }
   if (reason !== 'helpers') return [wake]
-  const meta = record(row.display_metadata)
-  const errand = typeof meta?.delegation_id === 'string' ? errands.get(meta.delegation_id) : undefined
+  const errandId = errandIdOf(row)
+  const errand = errandId ? errands.get(errandId) : undefined
   const { delegationId, helpers, failed, took } = returnOf(row, errand)
   const subagentIds = errand?.subagentIds.filter((s): s is string => !!s)
   return [
