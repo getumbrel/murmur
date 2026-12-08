@@ -539,6 +539,13 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
     const k = i.kind === 'user' && !shown.has(i.rowId ?? -1) ? yours.findLastIndex((y) => y.text === i.text) : -1
     if (k >= 0) saved.set(i.id, yours.splice(k, 1)[0])
   }
+  // One of yours answered before the turn began isn't its message, which isn't saved yet. (Known
+  // only by its words where Hermes doesn't say which row a message of yours is: 0.21. A reply
+  // whose row is from before it answered another.)
+  const mine = live && asking[0] ? saved.get(asking[0].id) : undefined
+  const now = (getChat(id) ?? chat).items
+  const answers = (i: ChatItem) => i.kind === 'assistant' && before.has(i.id) && (i.rowId ?? Infinity) > (rows[at].id ?? 0)
+  if (mine && now.slice(now.findIndex((i) => i.id === mine.id) + 1).some(answers)) return false
   const known = (i: ChatItem): ChatItem => {
     const was = shown.get(rowOf(i) ?? -1)
     const mine = saved.get(i.id)

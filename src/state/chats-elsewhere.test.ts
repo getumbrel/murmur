@@ -300,3 +300,43 @@ describe('a message sent while the agent is still getting ready (Hermes 0.23 and
     ])
   })
 })
+
+describe('a nudge on Hermes that names no rows (0.21)', () => {
+  it('keeps the reply it came during, and shows with its own answer', async () => {
+    const id = `chat-${n++}`
+    await openChat(id, 'default')
+    rpc.mockImplementation(async (method: string) =>
+      method === 'prompt.submit' ? { status: 'streaming' } : method === 'session.steer' ? { status: 'queued' } : resumed(method),
+    )
+    await send(id, 'Then find a hotel')
+    emit('message.start')
+    emit('message.delta', { text: 'Casa do Largo.' })
+    await vi.advanceTimersByTimeAsync(1_000)
+    await send(id, 'Book it')
+    emit('message.complete', { text: 'Casa do Largo.', status: 'complete' })
+    // Hermes answers the nudge in a turn of its own, and saves a turn as it ends: the nudge isn't saved yet.
+    saved = [...BEFORE, ASKED, { id: 4, role: 'assistant', timestamp: 4, content: 'Casa do Largo.' }]
+    emit('message.start')
+    emit('message.delta', { text: 'Booked.' })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(said(getChat(id)!.items)).toEqual([
+      'user: Plan a trip to Lisbon',
+      'assistant: Day one: Alfama.',
+      'user: Then find a hotel',
+      'assistant: Casa do Largo.',
+      'user: Book it',
+      'assistant: Booked.',
+    ])
+    saved = [...saved, { id: 5, role: 'user', timestamp: 5, content: 'Book it' }, { id: 6, role: 'assistant', timestamp: 6, content: 'Booked.' }]
+    emit('message.complete', { text: 'Booked.', status: 'complete' })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(said(getChat(id)!.items)).toEqual([
+      'user: Plan a trip to Lisbon',
+      'assistant: Day one: Alfama.',
+      'user: Then find a hotel',
+      'assistant: Casa do Largo.',
+      'user: Book it',
+      'assistant: Booked.',
+    ])
+  })
+})
