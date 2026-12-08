@@ -119,6 +119,46 @@ describe('a chat of another agent', () => {
   })
 })
 
+describe('what’s going on right now', () => {
+  const live: Record<string, Params[]> = { default: [{ id: 'd1', status: 'idle' }], atlas: [{ id: 'a1', status: 'waiting' }] }
+  const agents = { profiles: [{ name: 'default', is_default: true }, { name: 'atlas', is_default: false }] }
+
+  it('is every agent’s, each of which a gateway Hermes lists on its own, and a chat in it is then asked of its agent', async () => {
+    const h = hermes({ 'profiles.list': agents, 'session.active_list': (p: Params) => ({ sessions: live[String(p.profile)] ?? [] }) })
+    const wire = gatewayWire(h.send)
+    expect(await wire.call('session.active_list')).toEqual({ sessions: [...live.default, ...live.atlas] })
+    await wire.call('session.events.since', { session_id: 'a1', last_seen: 0 })
+    expect(h.asked('session.events.since')).toEqual([{ session_id: 'a1', last_seen: 0, profile: 'atlas' }])
+    // One agent's own, as asked.
+    expect(await wire.call('session.active_list', { profile: 'atlas' })).toEqual({ sessions: live.atlas })
+  })
+
+  it('asks for the agents again only after a while, and still lists what it can when an agent doesn’t answer', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = hermes({
+        'profiles.list': agents,
+        'session.active_list': (p: Params) => (p.profile === 'atlas' ? new Error('gone') : { sessions: live.default }),
+      })
+      const wire = gatewayWire(h.send)
+      expect(await wire.call('session.active_list')).toEqual({ sessions: live.default })
+      await wire.call('session.active_list')
+      expect(h.asked('profiles.list')).toHaveLength(1)
+      vi.advanceTimersByTime(11_000)
+      await wire.call('session.active_list')
+      expect(h.asked('profiles.list')).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('is the agent it’s asked of when the agents can’t be had', async () => {
+    const h = hermes({ 'profiles.list': new Error('busy'), 'session.active_list': { sessions: live.default } })
+    expect(await gatewayWire(h.send).call('session.active_list')).toEqual({ sessions: live.default })
+    expect(h.asked('session.active_list')).toEqual([{}])
+  })
+})
+
 describe('sending', () => {
   it('sends the words with a fresh submission, one card for several questions, and the pictures put up for it', async () => {
     const h = hermes({ 'image.attach_bytes': { path: '/att/a.jpg' } })

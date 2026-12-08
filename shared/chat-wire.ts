@@ -131,6 +131,9 @@ const PROFILED = new Set([
   'slash.exec', 'command.dispatch', 'reload.mcp', 'connectors.connect', 'connection.respond',
 ])
 
+/** How long the agents' names are taken as they were. */
+const AGENTS_FOR_MS = 10_000
+
 /** prompt.submit's keys the gateway takes as they are. */
 const SUBMIT_KEYS = ['queued', 'surface', 'voice_context', 'interrupted', 'voice_turn', 'display_kind', 'title_preview', 'finite', 'unattended', 'turn_author', 'api_text', 'model_override', 'clarify_batch']
 
@@ -409,6 +412,20 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
 
   // ── Murmur's asks, in the gateway's words ──────────────────────────────
 
+  /** The agents, looked up again after a little while: a live list is asked for every few seconds. */
+  let agents: { names: Promise<string[]>; at: number } | undefined
+  function agentNames() {
+    if (!agents || Date.now() - agents.at > AGENTS_FOR_MS) {
+      const names = raw<{ profiles?: Params[] }>('profiles.list', {}).then((res) =>
+        (res.profiles ?? []).flatMap((p) => (str(p.name) ? [String(p.name)] : [])),
+      )
+      agents = { names, at: Date.now() }
+      // A list that couldn't be had is asked for again next time.
+      names.catch(() => (agents = undefined))
+    }
+    return agents.names
+  }
+
   async function call<T>(method: string, params: Params = {}, timeoutMs?: number): Promise<T> {
     const id = str(params.session_id)
     // Whose chat it is, when the ask says: every later call about it says so too.
@@ -454,6 +471,29 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         if (!running) chat(sid).have.clear()
         for (const p of (res.prompts as Params[] | undefined) ?? []) asked(sid, p, true)
         return { ...res, status: running ? 'working' : 'idle', ...(live && { inflight: live }) } as T
+      }
+
+      case 'session.active_list': {
+        // A gateway Hermes lists the chats live in one agent's gateway: unnamed, that's every agent's.
+        const one = str(params.profile)
+        const names = one ? [one] : await agentNames().catch(() => null)
+        if (!names) return raw(method, params, timeoutMs)
+        const lists = await Promise.all(
+          names.map((profile) =>
+            raw<{ sessions?: Params[] }>(method, { ...params, profile }, timeoutMs).then(
+              (res) => (res.sessions ?? []).map((row) => {
+                // Whose it is goes with every later call about it, as for a chat opened here.
+                if (str(row.id)) chat(String(row.id)).profile ??= profile
+                return row
+              }),
+              (error) => {
+                if (one) throw error
+                return []
+              },
+            ),
+          ),
+        )
+        return { sessions: lists.flat() } as T
       }
 
       case 'session.close': {
