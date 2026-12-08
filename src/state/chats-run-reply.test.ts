@@ -22,6 +22,14 @@ const run = (id: string) => ({
   messages: [
     { id: 1, role: 'user', content: '[IMPORTANT: You are running as a scheduled cron job.] Check the forecast' },
     { id: 2, role: 'assistant', content: 'Sun till noon.' },
+    // Something typed into the run on another device, which a gateway Hermes didn't run.
+    {
+      id: 3,
+      role: 'assistant',
+      content: '⚠️ This chat belongs to a scheduled job and only runs that job, so your message was not run.',
+      display_kind: 'failed_turn',
+      display_metadata: { error_surface: { layer: 'gateway', code: 'cron_session_read_only', retryable: false } },
+    },
   ],
 })
 const imported: { sessions: Session[] }[] = []
@@ -99,6 +107,7 @@ describe('a reply in a routine’s run', () => {
     expect(session).not.toHaveProperty('system_prompt')
     expect(session).not.toHaveProperty('user_id')
     expect(JSON.parse(session.model_config)).toEqual({ _branched_from: 'run-2' })
+    // (Not Hermes's word that something typed into the run wasn't run: here it will be.)
     expect(session.messages.map((r) => r.id)).toEqual([1, 2])
 
     // Your message goes there, never into the run, and the chat says where it came from.

@@ -1723,6 +1723,9 @@ const RUNS_OWN = new Set(['system_prompt', 'user_id'])
 const set = (flag: unknown) => flag === true || flag === 1 || flag === '1'
 /** Still part of the conversation (rows from before these flags existed all are). */
 const inPlay = (row: ExportedRow) => row.active == null || set(row.active)
+/** Hermes's word in a run that something typed into it wasn't run: a gateway Hermes keeps a run as it ran. */
+const turnedAway = (row: ExportedRow) =>
+  row.display_kind === 'failed_turn' && (row.display_metadata as { error_surface?: { code?: unknown } } | null)?.error_surface?.code === 'cron_session_read_only'
 
 /** An id shaped like the ones Hermes gives its chats: the date, the time, six hex digits. */
 function newChatId() {
@@ -1779,7 +1782,8 @@ export function carried(rows: ExportedRow[], rowId: number): ExportedRow[] | nul
 export async function copyChat(id: string, profile: string, rowId?: number, { run = false } = {}) {
   const q = `profile=${encodeURIComponent(profile)}`
   const exported = await api.get<Exported>(`/api/sessions/${encodeURIComponent(id)}/export?${q}`)
-  const rows = (exported.messages ?? []).filter((r) => typeof r?.id === 'number')
+  // Carried on, a run is a chat where your messages are run: what said one wasn't stays behind.
+  const rows = (exported.messages ?? []).filter((r) => typeof r?.id === 'number' && !(run && turnedAway(r)))
   const messages = carried(rows, rowId ?? rows.at(-1)?.id ?? -1)
   if (!messages) throw new ContinueError('summarized')
 
