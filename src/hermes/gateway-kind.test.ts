@@ -67,7 +67,7 @@ vi.stubGlobal('location', { protocol: 'http:', host: 'umbrel.local' })
 vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: () => {} })
 vi.stubGlobal('window', { addEventListener: () => {}, dispatchEvent: () => {} })
 
-const { gateway, rpc, startGateway, chatModel } = await import('./gateway')
+const { gateway, openChats, rpc, startGateway, chatModel } = await import('./gateway')
 
 startGateway()
 const client = () => FakeClient.all[0]
@@ -143,6 +143,24 @@ describe('restarted back to its dashboard', () => {
     const before = heard.length
     await restart(false)
     expect(heard).toHaveLength(before)
+  })
+
+  it('knows whose chats are open on this connection, for as long as it lasts', async () => {
+    client().answers['session.create'] = { session_id: 'rt-3' }
+    await rpc('session.create', { profile: 'atlas' })
+    client().answers['session.resume'] = { session_id: 'rt-4' }
+    await rpc('session.resume', { session_id: 'stored-4', profile: 'atlas' })
+    client().answers['session.resume'] = { session_id: 'rt-5' }
+    await rpc('session.resume', { session_id: 'stored-5' })
+    expect(openChats(null, 'atlas')).toEqual(['rt-3', 'rt-4'])
+    expect(openChats(null, 'default')).toEqual(['rt-5'])
+    await rpc('session.close', { session_id: 'rt-3' })
+    expect(openChats(null, 'atlas')).toEqual(['rt-4'])
+    // (Its chats end with it.)
+    await restart(false)
+    expect(openChats(null, 'atlas')).toEqual([])
+    delete client().answers['session.create']
+    delete client().answers['session.resume']
   })
 })
 

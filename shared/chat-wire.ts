@@ -496,6 +496,19 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         return { sessions: lists.flat() } as T
       }
 
+      case 'reload.mcp': {
+        // A gateway Hermes moves a chat onto its agent's new servers only when the reload names it, or
+        // when it's next opened: the sidecar before it moved every open chat. So after the agent's
+        // servers, each of its chats open here is named.
+        const res = await raw<T>(method, params, timeoutMs)
+        if (id || params.confirm !== true) return res
+        const agent = str(params.profile) ?? 'default'
+        for (const [open, c] of chats)
+          if (c.subscription && (c.profile ?? 'default') === agent)
+            await raw(method, { ...params, session_id: open }, timeoutMs).catch(() => {})
+        return res
+      }
+
       case 'session.close': {
         // This connection stops watching it (the gateway has no closing a chat for everyone).
         const c = id ? chats.get(id) : undefined

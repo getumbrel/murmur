@@ -159,6 +159,36 @@ describe('what’s going on right now', () => {
   })
 })
 
+describe('a change to an agent’s apps', () => {
+  const opened = (id: string) => ({ session_id: id, running: false, subscription_id: `sub-${id}` })
+
+  it('reaches the agent’s chats open here too, which a gateway Hermes otherwise moves on only when next opened', async () => {
+    const h = hermes({ 'session.resume': (p: Params) => opened(String(p.session_id)), 'reload.mcp': { status: 'reloaded' } })
+    const wire = gatewayWire(h.send)
+    await wire.call('session.resume', { session_id: 'a1', profile: 'atlas' })
+    await wire.call('session.resume', { session_id: 'a2', profile: 'atlas' })
+    await wire.call('session.resume', { session_id: 'd1', profile: 'default' })
+    await wire.call('session.close', { session_id: 'a2' })
+    expect(await wire.call('reload.mcp', { confirm: true, profile: 'atlas' })).toEqual({ status: 'reloaded' })
+    expect(h.asked('reload.mcp')).toEqual([
+      { confirm: true, profile: 'atlas' },
+      { confirm: true, profile: 'atlas', session_id: 'a1' },
+    ])
+  })
+
+  it('takes an agent unnamed as the main one, and a chat named as only that chat', async () => {
+    const h = hermes({ 'session.resume': (p: Params) => opened(String(p.session_id)), 'reload.mcp': [{ status: 'reloaded' }, new Error('busy'), { status: 'reloaded' }] })
+    const wire = gatewayWire(h.send)
+    await wire.call('session.resume', { session_id: 'd1', profile: 'default' })
+    await wire.call('session.resume', { session_id: 'd2', profile: 'default' })
+    await wire.call('reload.mcp', { confirm: true })
+    // (One chat that can't be moved now doesn't keep the others from it.)
+    expect(h.asked('reload.mcp')).toEqual([{ confirm: true }, { confirm: true, session_id: 'd1', profile: 'default' }, { confirm: true, session_id: 'd2', profile: 'default' }])
+    await wire.call('reload.mcp', { confirm: true, session_id: 'd2' })
+    expect(h.asked('reload.mcp')).toHaveLength(4)
+  })
+})
+
 describe('sending', () => {
   it('sends the words with a fresh submission, one card for several questions, and the pictures put up for it', async () => {
     const h = hermes({ 'image.attach_bytes': { path: '/att/a.jpg' } })

@@ -22,10 +22,15 @@ vi.mock('@/hermes/rest', () => ({
   api: { get: call('GET'), post: call('POST'), put: call('PUT'), delete: call('DELETE') },
   on: () => undefined,
 }))
-vi.mock('@/hermes/gateway', () => ({ rpc: vi.fn(() => Promise.resolve()) }))
+vi.mock('@/hermes/gateway', () => ({
+  rpc: vi.fn(() => Promise.resolve()),
+  wireOf: vi.fn(() => Promise.resolve(undefined)),
+  openChats: vi.fn(() => []),
+}))
 vi.mock('@/lib/desktop', () => ({ isDesktop: false }))
 
 const apps = await import('./apps')
+const { openChats, rpc, wireOf } = await import('@/hermes/gateway')
 const {
   addApp,
   addressOf,
@@ -38,6 +43,7 @@ const {
   healthOf,
   removeApp,
   returnUrl,
+  reloadAgents,
   setAppEnabled,
   tokenError,
   useConnections,
@@ -412,5 +418,41 @@ describe('n8n on this Umbrel', () => {
     await connectOnUmbrel(qc, 'atlas', n8n, 'n8n', 'eyJ.x.y')
     expect(calls).toContain('DELETE /api/mcp/servers/n8n-official')
     expect(connection('n8n-official')).toMatchObject({ phase: 'failed', message: expect.stringMatching(/token/) })
+  })
+})
+
+describe('open chats picking up a change', () => {
+  const reloads = () => vi.mocked(rpc).mock.calls.filter(([method]) => method === 'reload.mcp')
+  beforeEach(() => vi.mocked(rpc).mockClear())
+
+  it('reloads a Hermes that keeps its chats the old way once, and another agent’s chat open here too', async () => {
+    vi.mocked(wireOf).mockResolvedValue(undefined)
+    await reloadAgents(['default', 'atlas'])
+    expect(reloads()).toEqual([['reload.mcp', { confirm: true }, undefined, null]])
+    // (From 1.0, that reaches only its main agent; another one is reached through a chat of its.)
+    vi.mocked(rpc).mockClear()
+    vi.mocked(openChats).mockImplementation((_, profile) => (profile === 'atlas' ? ['r1', 'r2'] : ['r0']))
+    await reloadAgents(['default', 'atlas'])
+    expect(reloads()).toEqual([
+      ['reload.mcp', { confirm: true }, undefined, null],
+      ['reload.mcp', { confirm: true, session_id: 'r1' }, undefined, null],
+    ])
+    vi.mocked(openChats).mockReturnValue([])
+  })
+
+  it('reloads each agent on a gateway Hermes, where a reload reaches only the agent it names', async () => {
+    vi.mocked(wireOf).mockResolvedValueOnce({} as never)
+    await reloadAgents(['default', 'atlas'])
+    expect(reloads()).toEqual([
+      ['reload.mcp', { confirm: true, profile: 'default' }, undefined, null],
+      ['reload.mcp', { confirm: true, profile: 'atlas' }, undefined, null],
+    ])
+  })
+
+  it('carries on past an agent whose reload fails', async () => {
+    vi.mocked(wireOf).mockResolvedValueOnce({} as never)
+    vi.mocked(rpc).mockRejectedValueOnce(new Error('gone'))
+    await expect(reloadAgents(['default', 'atlas'])).resolves.toBeUndefined()
+    expect(reloads()).toHaveLength(2)
   })
 })

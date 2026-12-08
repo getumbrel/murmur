@@ -8,11 +8,11 @@
 
 import { afterAll, beforeAll, describe, expect, it, inject } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
-import { startGateway, stopGateway } from '@/hermes/gateway'
+import { gateway, rpc, startGateway, stopGateway, type GatewayEvent } from '@/hermes/gateway'
 import { editSkill, forgetSkill, isLearned, readSkill, readSkills, setSkillEnabled, teachMessage } from '@/state/skills'
 import { addServer, isOwnServer, nameFor } from '@/state/mcp-servers'
 import { UMBREL_KEY } from './fake-model'
-import { api, connect, newChat, q, turn, type Socket } from './client'
+import { agentName, api, connect, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 
 const agent = 'default'
 const p = q(agent)
@@ -133,6 +133,45 @@ describe('MCP servers added by address', () => {
     // A second one at the same place gets a name of its own.
     const again = await addServer(qc, agent, { address: `${model()}/mcp/umbrel`, key: UMBREL_KEY, taken: new Set([name]) })
     expect(again).toMatchObject({ ok: true, name: `${name}-2` })
+  })
+
+  it('reaches the agent it’s added to when that isn’t the main one, in a new chat and one open here', async () => {
+    // (A gateway Hermes, 1.0 on, runs each agent apart: one that no reload names never learns of a
+    // new server, and a chat already under way moves onto it only when it's named too.)
+    const other = agentName('servers')
+    await socket.request('profiles.create', { name: other, share_auth: true }, 120_000)
+    const heard: GatewayEvent[] = []
+    const off = [
+      gateway.onEvent((event) => void heard.push(event)),
+      // (Hermes asks before calling a server it isn't told to trust.)
+      gateway.onRequest((request) => (request.method === 'approval' ? void request.respond({ choice: 'once' }) : false)),
+    ]
+    /** A turn in a chat open on the app's own connection, and the tool it called. */
+    async function ask(chat: string, text: string) {
+      const from = heard.length
+      await rpc('prompt.submit', { session_id: chat, text, profile: other })
+      const done = () => heard.slice(from).some((e) => e.type === 'message.complete' && e.session_id === chat)
+      for (let i = 0; i < 1200 && !done(); i++) await sleep(100)
+      const called = heard.slice(from).find((e) => e.type === 'tool.complete' && e.session_id === chat)
+      return called?.payload as { name?: string; result?: unknown } | undefined
+    }
+    const opened = async () => (await rpc<{ session_id: string }>('session.create', { profile: other, source: 'desktop' })).session_id
+    try {
+      const open = await opened()
+      await ask(open, 'Hello')
+      const added = await addServer(qc, other, { address: `${model()}/mcp/umbrel`, key: UMBREL_KEY, taken: none })
+      expect(added).toMatchObject({ ok: true })
+      const name = added.ok ? added.name : ''
+      const search = { calls: [{ name: `mcp__${name}__search`, arguments: { query: 'the beach' } }] }
+      for (const chat of [await opened(), open]) {
+        const called = await ask(chat, `[[tool: tool_call ${JSON.stringify(search)}]]`)
+        expect(called?.name).toBe(`mcp__${name}__search`)
+        expect(JSON.stringify(called?.result)).toContain('Big Sur')
+      }
+    } finally {
+      for (const stop of off) stop()
+      await removeAgent(other)
+    }
   })
 
   it('tells a website, a wrong path and nothing there apart', async () => {

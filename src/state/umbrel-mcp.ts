@@ -18,12 +18,12 @@
 import { useEffect, useMemo } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, HermesError } from '@/hermes/rest'
-import { rpc } from '@/hermes/gateway'
 import { byHermes, firstHermes, hermesOf, isMain, mainFor, mainOn, scoped } from '@/hermes/instance'
 import { safariLink, umbrelApp } from '@/lib/device'
 import { rememberedSet, upkeep } from '@/lib/upkeep'
 import { useHermesIds, useServer } from '@/state/connection'
 import { umbrelContextOf } from './umbrel-context'
+import { reloadAgents } from './apps'
 
 /** The main agent of the Hermes these agents live on (the first Hermes's, with none to go by). */
 const mainOf = (ids: readonly string[]) => (ids.length ? mainFor(ids[0]) : mainOn(firstHermes()))
@@ -304,8 +304,8 @@ async function remove(profile: string, name = UMBREL_SERVER) {
   await api.delete(`/api/env?${q(profile)}`, { key: envKeyOf(name), profile }).catch(() => {})
 }
 
-/** Running chats pick up the change now rather than on their next start. On the Hermes these agents live on. */
-const reload = (ids: readonly string[]) => rpc('reload.mcp', { confirm: true }, undefined, hermesOf(mainOf(ids))).catch(() => {})
+/** Running chats pick up the change now rather than on their next start. */
+const reload = (ids: readonly string[]) => reloadAgents(ids.length ? ids : [mainOf(ids)])
 
 export class UmbrelKeyError extends Error {}
 /** Hermes couldn't reach the Umbrel at all: the address, not the key. */

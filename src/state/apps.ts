@@ -14,8 +14,8 @@
 import { create } from 'zustand'
 import { useQueries, useQuery, type QueryClient } from '@tanstack/react-query'
 import { api, HermesError, on } from '@/hermes/rest'
-import { rpc } from '@/hermes/gateway'
-import { firstHermes, hermesOf } from '@/hermes/instance'
+import { openChats, rpc, wireOf } from '@/hermes/gateway'
+import { byHermes, firstHermes, hermesOf, isMain, profileOf } from '@/hermes/instance'
 import { isDesktop } from '@/lib/desktop'
 import type { CatalogApp } from './apps-catalog'
 
@@ -292,7 +292,29 @@ export async function removeServer(profile: string, app: string) {
 }
 
 /** Running chats (on the agent's Hermes) pick up the change now rather than on their next start. */
-export const reload = (profile: string) => rpc('reload.mcp', { confirm: true }, undefined, hermesOf(profile)).catch(() => {})
+export const reload = (profile: string) => reloadAgents([profile])
+
+/**
+ * The same for these agents. A gateway Hermes (1.0 on) runs each agent apart: an agent no reload
+ * names doesn't know the app at all, in a new chat either, so each is named.
+ *
+ * A Hermes that keeps its chats the old way reloads its main agent: before 1.0 with every other
+ * agent and every open chat, from 1.0 alone, an agent of its own reached only through one of its
+ * chats a reload names. So each other agent's is named too, all at once: before 1.0, those are
+ * taken in with the first.
+ */
+export async function reloadAgents(agentIds: readonly string[]) {
+  const reload = (params: Record<string, unknown>, hermes: string | null) =>
+    rpc('reload.mcp', { confirm: true, ...params }, undefined, hermes).catch(() => {})
+  for (const [hermes, ids] of byHermes(agentIds)) {
+    if (await wireOf(hermes).catch(() => undefined)) {
+      for (const profile of ids) await reload({ profile }, hermes)
+      continue
+    }
+    const named = ids.filter((id) => !isMain(id)).flatMap((id) => openChats(hermes, profileOf(id)).slice(0, 1))
+    await Promise.all([reload({}, hermes), ...named.map((session_id) => reload({ session_id }, hermes))])
+  }
+}
 
 /** A sign-in under way is Hermes's, not an agent's: its address says no agent, so each call says the agent's Hermes. */
 const flowPath = (flowId: string) => `/api/mcp/oauth/flows/${encodeURIComponent(flowId)}`

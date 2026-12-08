@@ -49,6 +49,8 @@ type Link = {
   silence?: ReturnType<typeof setTimeout>
   /** The translation for a Hermes whose gateway keeps its chats. */
   wire?: GatewayWire
+  /** On a Hermes that keeps its chats the old way, the ones open on this connection (which they last as long as), by agent. */
+  open: Map<string, string>
 }
 
 const key = (hermes: string | null) => hermes ?? ''
@@ -144,7 +146,7 @@ function linkTo(hermes: string | null): Link {
     closedErrorMessage: 'Lost connection to Hermes',
     notConnectedErrorMessage: 'Not connected to Hermes',
   })
-  const link: Link = { hermes, client, attempt: 0, timer: undefined, awayTimer: undefined, live: false, ready: false, readyWaiters: [] }
+  const link: Link = { hermes, client, attempt: 0, timer: undefined, awayTimer: undefined, live: false, ready: false, readyWaiters: [], open: new Map() }
   links.set(key(hermes), link)
   client.onEvent((event) => {
     if (event.type === 'gateway.ready') settleModel(link, chatModelOf(event.payload))
@@ -166,6 +168,7 @@ function linkTo(hermes: string | null): Link {
     if (state !== 'open') {
       link.ready = false
       link.wire?.dropped()
+      link.open.clear()
     } else if (!link.ready) {
       // Every Hermes says it at once; one that stays silent is one from before there was anything to say.
       link.silence = setTimeout(() => settleModel(link, link.model ?? 'legacy'), READY_WAIT_MS)
@@ -408,13 +411,28 @@ export async function rpc<T = Record<string, unknown>>(
   await whenOpen(to.hermes)
   const link = linkTo(to.hermes)
   await whenReady(link)
-  const result =
-    link.model === 'gateway' && link.wire
-      ? await link.wire.call<T>(method, to.params, timeoutMs)
-      : await link.client.request<T>(method, to.params, timeoutMs)
+  if (link.model === 'gateway' && link.wire) {
+    const result = await link.wire.call<T>(method, to.params, timeoutMs)
+    noteAnswer(to.hermes, result)
+    return result
+  }
+  const result = await link.client.request<T>(method, to.params, timeoutMs)
   noteAnswer(to.hermes, result)
+  noteOpen(link, method, to.params, result)
   return result
 }
+
+/** Keeps which chats are open on an old-style connection, and whose. */
+function noteOpen(link: Link, method: string, params: Record<string, unknown>, result: unknown) {
+  const id = (result as { session_id?: unknown } | undefined)?.session_id
+  if ((method === 'session.create' || method === 'session.resume') && typeof id === 'string')
+    link.open.set(id, typeof params.profile === 'string' ? params.profile : 'default')
+  if (method === 'session.close' && typeof params.session_id === 'string') link.open.delete(params.session_id)
+}
+
+/** The chats of an agent (by its name on that Hermes) open on a Hermes that keeps its chats the old way. */
+export const openChats = (hermes: string | null, profile: string) =>
+  [...linkTo(hermes).open].flatMap(([id, whose]) => (whose === profile ? [id] : []))
 
 /** Every Hermes's socket as one. */
 export const gateway = {
