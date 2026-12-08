@@ -212,12 +212,15 @@ describe('a turn', () => {
         ['user', text],
         ['assistant', 'The limit has lifted.'],
       ])
-      // The person hears of it like any reply that finishes with the app gone.
-      for (const deadline = Date.now() + 30_000; !moments.some((m) => m.kind === 'note' && m.note.tag === `murmur:chat:${stored}`); await sleep(300)) {
+      // The person hears of it like any reply that finishes with the app gone. A chat's note takes the place of the
+      // one before it on their devices (they share its tag), so what's left there is the answer. (The watcher may
+      // have told of the turn that stopped too, when it saw that one end.)
+      const told = () => moments.filter((m): m is Extract<Moment, { kind: 'note' }> => m.kind === 'note' && m.note.tag === `murmur:chat:${stored}`)
+      for (const deadline = Date.now() + 30_000; told().at(-1)?.note.body !== 'The limit has lifted.'; await sleep(300)) {
         await watch.chats()
         if (Date.now() > deadline) throw new Error(`Not told: ${JSON.stringify(moments)}`)
       }
-      expect(moments.find((m) => m.kind === 'note' && m.note.tag === `murmur:chat:${stored}`)).toMatchObject({ note: { body: 'The limit has lifted.' } })
+      expect(told().at(-1)).toMatchObject({ note: { body: 'The limit has lifted.' } })
       // And then it's forgotten.
       for (const deadline = Date.now() + 30_000; asks.list('h').length; await sleep(500))
         if (Date.now() > deadline) throw new Error('Still kept after it was asked')
@@ -527,7 +530,7 @@ describe('a reply under way', () => {
   it('picks up after the connection drops mid-reply, missing nothing and repeating nothing', async () => {
     const mine = await connect()
     try {
-      const { runtime } = await newChat(mine)
+      const { runtime, stored } = await newChat(mine)
       const from = mine.events.length
       const reply = words(40)
       await mine.request('prompt.submit', { session_id: runtime, text: `Go [[slow: 120]] [[say: ${reply}]]`, profile: 'default' })
@@ -535,15 +538,15 @@ describe('a reply under way', () => {
       mine.drop()
       await sleep(1500)
       await mine.redial()
-      // What the app does on a redial: attach again to the chats it shows (src/state/chats.ts reattach).
-      const stored = (await mine.request('session.resume', { session_id: runtime, profile: 'default', source: 'desktop', omit_messages: true, lazy: true }))
+      // What the app does on a redial: attach again to the chats it shows, by their saved id (src/state/chats.ts reattach).
+      const again = (await mine.request('session.resume', { session_id: stored, profile: 'default', source: 'desktop', omit_messages: true, lazy: true }))
         .session_id as string
       const done = await mine.until('the reply', () =>
-        mine.events.slice(from).find((e) => e.type === 'message.complete' && (e.session_id === runtime || e.session_id === stored)),
+        mine.events.slice(from).find((e) => e.type === 'message.complete' && (e.session_id === runtime || e.session_id === again)),
       )
       expect((done.payload as { text?: string }).text).toBe(reply)
       // Every word once, in order: what was missed while away was replayed.
-      expect(streamed(mine, runtime, from) + (stored === runtime ? '' : streamed(mine, stored, from))).toBe(reply)
+      expect(streamed(mine, runtime, from) + (again === runtime ? '' : streamed(mine, again, from))).toBe(reply)
     } finally {
       mine.close()
     }

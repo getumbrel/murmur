@@ -59,7 +59,8 @@ describe('approval', () => {
 describe('approval, while you write', () => {
   it('takes a nudge while a step waits for your OK, and goes on once you give it', async () => {
     // A message written while the card is up steers the reply (src/state/chats.ts send); the card still decides.
-    const mine = (socket = await connect())
+    // The card waits for the person: unanswered, Hermes's request would be turned down as not understood.
+    const mine = (socket = await connect(() => true))
     const { runtime, stored } = await newChat(mine)
     const from = mine.events.length
     await mine.request('prompt.submit', { session_id: runtime, text: risky, profile: 'default' })
