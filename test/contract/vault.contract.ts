@@ -179,7 +179,9 @@ describe('the agent’s browser', () => {
 
   // Hermes keeps a filled card's values, down to its month "12" and the name "Ada", to scrub them from what the
   // browser hands the model, and until hermes-agent#149596 is fixed it scrubs every export with them too. Umbrel's
-  // image patches that. On Hermes's own, the nightly run watches for Hermes's fix, so the patch can go.
+  // image patches that. On Hermes's own, the nightly run watches for Hermes's fix, so the patch can go. A gateway
+  // Hermes fills the card in its gateway and exports from its dashboard, which never held the values: there the
+  // bug can't show, fixed or not.
   const look = JSON.stringify({ name: 'Ada', hue: 120 })
   const exported = async () => {
     const { archive } = await api.post<{ archive: string }>('/api/profiles/default/export', { extra_files: { 'murmur.json': look } })
@@ -196,7 +198,7 @@ describe('the agent’s browser', () => {
     expect(await exported()).toBe(look)
   })
 
-  it.skipIf(UMBREL_IMAGE)('still scrubs a filled card’s values out of exports on Hermes’s own image', async ({ skip }) => {
+  it.skipIf(UMBREL_IMAGE || GATEWAY)('still scrubs a filled card’s values out of exports on Hermes’s own image', async ({ skip }) => {
     if (!cardFilled) return skip()
     expect(await exported(), 'Hermes fixed hermes-agent#149596: drop patch-umbrel-export-vault-values.py from Umbrel’s image, and this test').not.toBe(look)
   })
