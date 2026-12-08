@@ -360,6 +360,39 @@ describe('a running turn', () => {
     await socket.event('message.complete', runtime)
   })
 
+  // A nudge with no step left in the reply to take it is answered after that reply, as a reply of its
+  // own, and the reply it came during keeps its words. (Hermes 1.0 answers it in the same turn, from a
+  // first step again, its words going on in the reply's: shared/chat-wire.ts reads that as the old way said it.)
+  it('answers a nudge after the reply it came during, as a reply of its own', async () => {
+    const { runtime, stored } = await newChat(socket)
+    const from = socket.events.length
+    const mine = () => socket.events.slice(from).filter((e) => e.session_id === runtime)
+    const ends = () => mine().filter((e) => e.type === 'message.complete')
+    await socket.request('prompt.submit', { session_id: runtime, text: 'Go [[slow: 200]] [[say: a b c d e f g h]]' })
+    await socket.event('message.delta', runtime)
+    await expect(socket.request('session.steer', { session_id: runtime, text: 'Shorter [[say: Short]]' })).resolves.toMatchObject({ status: 'queued' })
+    await socket.until('the nudge answered', () => (ends().length >= 2 ? true : undefined), 120_000)
+    const turns: string[][] = []
+    for (const e of mine()) {
+      if (e.type === 'message.start') turns.push([])
+      else if (e.type === 'message.delta') turns.at(-1)?.push(String((e.payload as { text?: unknown }).text ?? ''))
+    }
+    expect(mine().flatMap((e) => (e.type === 'message.start' || e.type === 'message.complete' ? [e.type] : []))).toEqual([
+      'message.start',
+      'message.complete',
+      'message.start',
+      'message.complete',
+    ])
+    expect(turns.map((words) => words.join('').trim())).toEqual(['a b c d e f g h', 'Short'])
+    await sleep(500)
+    expect((await history(stored)).filter((r) => r.role === 'user' || r.role === 'assistant').map((r) => [r.role, r.content])).toEqual([
+      ['user', 'Go [[slow: 200]] [[say: a b c d e f g h]]'],
+      ['assistant', 'a b c d e f g h'],
+      ['user', 'Shorter [[say: Short]]'],
+      ['assistant', 'Short'],
+    ])
+  })
+
   // Too late to steer: the reply's over at Hermes, its end maybe not yet heard in Murmur. Hermes turns
   // the nudge away rather than keep it for a step that won't come, and Murmur asks it once the reply
   // has ended there (src/state/chats.ts deliver).

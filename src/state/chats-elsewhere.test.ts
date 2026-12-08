@@ -187,3 +187,39 @@ describe('a message you send just as a reply ends', () => {
     )
   })
 })
+
+describe('a nudge Hermes answers after the reply it came during', () => {
+  it('shows after that reply, which keeps its words, and is answered there', async () => {
+    const id = `chat-${n++}`
+    await openChat(id, 'default')
+    rpc.mockImplementation(async (method: string) =>
+      method === 'prompt.submit' ? { status: 'streaming' } : method === 'session.steer' ? { status: 'queued' } : resumed(method),
+    )
+    await send(id, 'Then find a hotel')
+    emit('message.start')
+    emit('message.delta', { text: 'Casa do Largo.' })
+    await vi.advanceTimersByTimeAsync(1_000)
+    await send(id, 'Book it')
+    // The reply ends with no word of its own, and Hermes answers the nudge in a turn after it (as 1.0's are read: chat-wire).
+    emit('message.complete', { status: 'complete' })
+    expect(said(getChat(id)!.items).slice(-2)).toEqual(['assistant: Casa do Largo.', 'user: Book it'])
+    saved = [...BEFORE, ASKED, { id: 4, role: 'assistant', timestamp: 4, content: 'Casa do Largo.' }, { id: 5, role: 'user', timestamp: 5, content: 'Book it' }]
+    emit('message.start')
+    emit('message.delta', { text: 'Booked.' })
+    await vi.advanceTimersByTimeAsync(1_000)
+    emit('message.complete', { text: 'Booked.', status: 'complete', persisted_turn: { user_row_id: 5, final_assistant_row_id: 6 } })
+    await vi.waitFor(() =>
+      expect(said(getChat(id)!.items)).toEqual([
+        'user: Plan a trip to Lisbon',
+        'assistant: Day one: Alfama.',
+        'user: Then find a hotel',
+        'assistant: Casa do Largo.',
+        'user: Book it',
+        'assistant: Booked.',
+      ]),
+    )
+    expect(row(id, 'Book it')).toMatchObject({ rowId: 5 })
+    expect(row(id, 'Then find a hotel')).not.toHaveProperty('rowId', 5)
+    expect(submits()).toHaveLength(1)
+  })
+})

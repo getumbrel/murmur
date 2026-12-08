@@ -113,6 +113,8 @@ type Chat = {
   /** How much of each part of the reply under way this page has, by `turn:segment`: what goes on from there. */
   have: Map<string, number>
   turn?: string
+  /** The turn under way has taken its first step: a first step again is a turn after it (see fold). */
+  stepped?: boolean
   /** The model pick Hermes asked to confirm, and its token. */
   confirm?: { model: string; token: string }
   /** When each open question stops waiting, by its id. */
@@ -286,15 +288,24 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
     let text = ''
     let key: string | undefined
     let turn: string | undefined
+    // Where this reply's words start in its part: past a reply that went before it in the same turn (see fold).
+    let from = 0
+    let stepped = false
     for (const ev of since.events ?? []) {
       const p = (ev.payload ?? {}) as Params
       if (ev.type === 'message.start') {
         turn = str(p.turn_id)
         text = ''
         key = undefined
+        from = 0
+        stepped = false
       } else if (ev.type === 'message.interim' || ev.type === 'message.complete') {
         text = ''
         key = undefined
+        from = 0
+      } else if (ev.type === 'agent.step' && num(p.iteration) === 1) {
+        if (stepped) from = utf16(text)
+        stepped = true
       } else if (ev.type === 'message.delta' && typeof p.text === 'string') {
         const at = `${String(p.turn_id ?? '')}:${String(p.segment ?? 0)}`
         if (at !== key) {
@@ -309,8 +320,10 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
     if (key && !c.have.has(key)) {
       if (turn) c.turn = turn
       c.have.set(key, utf16(text))
+      c.stepped = stepped
     }
-    return text ? { assistant: text, streaming: true } : undefined
+    const reply = text.slice(from)
+    return reply ? { assistant: reply, streaming: true } : undefined
   }
 
   // ── What a chat waits on ───────────────────────────────────────────────
@@ -726,8 +739,23 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
           const c = chat(id)
           c.turn = str(p.turn_id)
           c.have.clear()
+          c.stepped = false
         }
         return ev
+
+      case 'agent.step': {
+        // Hermes 1.0 answers what came in as a reply ended (a nudge too late to steer it, a message sent
+        // elsewhere meanwhile) in that same turn, from a first step again, its words going on where the
+        // reply's stopped. Read as the old way said it: that reply over, and a turn begun after it.
+        if (!id || num(p.iteration) !== 1 || !hooks.event) return ev
+        const c = chat(id)
+        if (!c.stepped) {
+          c.stepped = true
+          return ev
+        }
+        hooks.event({ type: 'message.complete', session_id: id, payload: { status: 'complete' } })
+        return { ...ev, type: 'message.start', payload: { turn_id: c.turn } }
+      }
 
       case 'message.delta': {
         if (!id || typeof p.text !== 'string' || num(p.offset) === undefined) return ev
@@ -752,7 +780,11 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         return ev
 
       case 'message.complete': {
-        if (id) chats.get(id)?.have.clear()
+        const c = id ? chats.get(id) : undefined
+        if (c) {
+          c.have.clear()
+          c.stepped = false
+        }
         // Whether trying again can help, as the dashboard said it: the gateway says it of the failure itself.
         const surface = p.error_surface as Params | undefined
         if (p.recoverable === undefined && typeof surface?.retryable === 'boolean') return { ...ev, payload: { ...p, recoverable: surface.retryable } }

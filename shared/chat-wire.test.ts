@@ -74,6 +74,25 @@ describe('opening a chat', () => {
     expect(wire.event(delta('s1', ' Go in May.', 17, 1))).toMatchObject({ payload: { text: ' Go in May.' } })
   })
 
+  it('brings in only the reply under way, not one that went before it in the same turn', async () => {
+    const h = hermes({
+      'session.resume': { session_id: 's1', running: true, replay_epoch: 'e1', last_sequence: 5 },
+      'session.events.since': {
+        events: [
+          { type: 'message.start', seq: 1, payload: { turn_id: 't1' } },
+          { type: 'agent.step', seq: 2, payload: { iteration: 1 } },
+          { ...delta('s1', 'Casa do Largo.', 0), seq: 3 },
+          { type: 'agent.step', seq: 4, payload: { iteration: 1 } },
+          { ...delta('s1', 'Booked', 14), seq: 5 },
+        ],
+      },
+    })
+    const wire = gatewayWire(h.send, { event: () => {} })
+    const res = await wire.call<Params>('session.resume', { session_id: 's1' })
+    expect(res).toMatchObject({ status: 'working', inflight: { assistant: 'Booked', streaming: true } })
+    expect(wire.event(delta('s1', ' for two.', 20))).toMatchObject({ payload: { text: ' for two.' } })
+  })
+
   it('holds the rest of a part whose start Hermes no longer has, until the reply ends whole', async () => {
     const h = hermes({
       'session.resume': { session_id: 's1', running: true, replay_epoch: 'e1', last_sequence: 900 },
@@ -475,6 +494,27 @@ describe('what the gateway has no word for', () => {
     const stats = { input_tokens: 10, prompt_tokens: 12, completion_tokens: 4, total_tokens: 16, context_length: 8000 }
     const h = hermes({ 'session.stats': stats, 'session.account_usage': { account_lines: ['5h: 3%'] } })
     expect(await gatewayWire(h.send).call('session.usage', { session_id: 's1' })).toEqual({ ...stats, prompt: 12, completion: 4, total: 16, account_lines: ['5h: 3%'] })
+  })
+
+  it('ends a reply Hermes goes on from, in the same turn, with what came in as it ended, and begins a turn after it', () => {
+    const told: unknown[] = []
+    const wire = gatewayWire(hermes().send, { event: (ev) => told.push(ev) })
+    const step = (iteration: number) => wire.event({ type: 'agent.step', session_id: 's1', payload: { iteration } })
+    wire.event({ type: 'message.start', session_id: 's1', payload: { turn_id: 't1' } })
+    expect(step(1)).toMatchObject({ type: 'agent.step' })
+    expect(wire.event(delta('s1', 'Casa do Largo.', 0))).not.toBeNull()
+    expect(step(2)).toMatchObject({ type: 'agent.step' })
+    expect(told).toEqual([])
+    // A first step again: what came in as the reply ended (a nudge, a message sent elsewhere) is answered now.
+    expect(step(1)).toMatchObject({ type: 'message.start', session_id: 's1', payload: { turn_id: 't1' } })
+    expect(told).toEqual([{ type: 'message.complete', session_id: 's1', payload: { status: 'complete' } }])
+    // Its words go on where the reply's stopped.
+    expect(wire.event(delta('s1', 'Booked.', 14))).toMatchObject({ payload: { text: 'Booked.' } })
+    // A turn of its own starts afresh.
+    wire.event({ type: 'message.complete', session_id: 's1', payload: { text: 'Booked.', status: 'complete' } })
+    wire.event({ type: 'message.start', session_id: 's1', payload: { turn_id: 't2' } })
+    expect(step(1)).toMatchObject({ type: 'agent.step' })
+    expect(told).toHaveLength(1)
   })
 
   it('makes a step’s result readable when Hermes sends it as text', () => {
