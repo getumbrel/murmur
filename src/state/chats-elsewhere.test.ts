@@ -223,3 +223,42 @@ describe('a nudge Hermes answers after the reply it came during', () => {
     expect(submits()).toHaveLength(1)
   })
 })
+
+describe('a message sent before the reply it follows has begun', () => {
+  it('is answered next, and keeps its own place and words', async () => {
+    const id = `chat-${n++}`
+    await openChat(id, 'default')
+    // Hermes takes the first message (its row's known at once), can't steer its reply with the second, and holds that
+    // for after the reply.
+    rpc.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      if (method === 'session.steer') throw new Error('No reply to steer')
+      if (method === 'prompt.submit') return params?.text === 'Then find a hotel' ? { status: 'streaming', user_row_id: 3 } : { status: 'queued' }
+      return resumed(method)
+    })
+    await send(id, 'Then find a hotel')
+    await send(id, 'Book it')
+    await vi.advanceTimersByTimeAsync(200)
+    emit('message.start')
+    emit('message.delta', { text: 'Casa do Largo.' })
+    emit('message.complete', { text: 'Casa do Largo.', status: 'complete', persisted_turn: { user_row_id: 3, final_assistant_row_id: 4 } })
+    expect(row(id, 'Then find a hotel')).toMatchObject({ rowId: 3 })
+    expect(row(id, 'Book it')).not.toHaveProperty('rowId', 3)
+    saved = [...BEFORE, ASKED, { id: 4, role: 'assistant', timestamp: 4, content: 'Casa do Largo.' }, { id: 5, role: 'user', timestamp: 5, content: 'Book it' }]
+    emit('message.start')
+    emit('message.delta', { text: 'Booked.' })
+    await vi.advanceTimersByTimeAsync(1_000)
+    emit('message.complete', { text: 'Booked.', status: 'complete', persisted_turn: { user_row_id: 5, final_assistant_row_id: 6 } })
+    await vi.waitFor(() =>
+      expect(said(getChat(id)!.items)).toEqual([
+        'user: Plan a trip to Lisbon',
+        'assistant: Day one: Alfama.',
+        'user: Then find a hotel',
+        'assistant: Casa do Largo.',
+        'user: Book it',
+        'assistant: Booked.',
+      ]),
+    )
+    expect(row(id, 'Book it')).toMatchObject({ rowId: 5 })
+  })
+})
+

@@ -2842,9 +2842,12 @@ function onEvent(ev: GatewayEvent) {
             { kind: 'assistant', id: uid('a'), text: finalText, streaming: false, at: Date.now(), speaker: c.speaker },
           ]
         }
-        // What this reply answers: the last message to start a turn from before it began. (One
-        // sent here since then is answered next.)
-        const start = items.findLastIndex((i) => startsTurn(i) && !(i.kind === 'user' && i.rowId == null && began != null && i.at > began))
+        // What this reply answers: the message Hermes saved for it, where that's known here; else the
+        // last message to start a turn from before it began. (One sent here since then, or held for
+        // after it, is answered next.)
+        const named = persisted?.user_row_id == null ? -1 : items.findIndex((i) => startsTurn(i) && rowOf(i) === persisted.user_row_id)
+        const start =
+          named >= 0 ? named : items.findLastIndex((i) => startsTurn(i) && !(i.kind === 'user' && i.rowId == null && began != null && i.at > began))
         // Real reasoning (not the answer echoed back) goes before the reply.
         if (
           reasoning &&
