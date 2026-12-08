@@ -128,7 +128,7 @@ const PROFILED = new Set([
   'session.control.read', 'prompt.submit', 'prompt.btw', 'prompt.background', 'approval.respond',
   'clarify.respond', 'approval.pending', 'config.set', 'config.get', 'image.attach_bytes', 'file.attach',
   'message.react', 'process.list', 'process.kill', 'process.stop', 'subagent.list', 'subagent.tail',
-  'slash.exec', 'command.dispatch', 'reload.mcp',
+  'slash.exec', 'command.dispatch', 'reload.mcp', 'connectors.connect', 'connection.respond',
 ])
 
 /** prompt.submit's keys the gateway takes as they are. */
@@ -166,7 +166,9 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
   }
 
   const withProfile = (method: string, params: Params): Params => {
-    const id = str(params.session_id)
+    // (An app card's calls name their chat as their owner.)
+    const owner = params.owner as Params | undefined
+    const id = str(params.session_id) ?? (owner?.type === 'session' ? str(owner.session_id) : undefined)
     const profile = id ? chats.get(id)?.profile : undefined
     // (A plugin's own call about a chat runs in that chat's agent too.)
     const carries = PROFILED.has(method) || method.startsWith('plugin.')

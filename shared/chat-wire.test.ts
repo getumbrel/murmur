@@ -110,8 +110,10 @@ describe('a chat of another agent', () => {
     await wire.call('session.resume', { session_id: 's1', profile: 'atlas' })
     await wire.call('session.interrupt', { session_id: 's1' })
     await wire.call('prompt.submit', { session_id: 's1', text: 'Hi' })
-    // An image plugin's own call about the chat too.
+    // A plugin's own call about the chat too, and an app card's in it.
     await wire.call('plugin.murmur-voice.spoken', { session_id: 's1', you: 'Hi', voice: 'Hello' })
+    await wire.call('connectors.connect', { owner: { type: 'session', session_id: 's1' }, connectors: ['slack'] })
+    await wire.call('connection.respond', { owner: { type: 'session', session_id: 's1' }, op_id: 'op', result: { settled_by: 'continue' } })
     for (const [method, params] of h.calls) expect([method, params.profile]).toEqual([method, 'atlas'])
     expect(h.asked('plugin.murmur-voice.spoken')).toEqual([{ session_id: 's1', you: 'Hi', voice: 'Hello', profile: 'atlas' }])
   })
