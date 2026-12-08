@@ -276,7 +276,7 @@ describe('changes made against a version of the chat', () => {
   })
 
   it('says a steer the reply turned away was turned away, as the old way does, so the words go as a message', async () => {
-    for (const answer of [{ status: 'rejected' }, { status: 'queued', delivered: false }]) {
+    for (const answer of [{ status: 'rejected' }, { status: 'queued', delivered: false }, [refusal('stale_generation'), refusal('stale_generation')]]) {
       const h = hermes({ 'session.info': { revision: 1, execution_generation: 1 }, 'session.steer': answer })
       const wire = gatewayWire(h.send)
       await expect(wire.call('session.steer', { session_id: 's1', text: 'Shorter' })).resolves.toMatchObject({ status: 'rejected' })
