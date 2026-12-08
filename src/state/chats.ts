@@ -1774,19 +1774,22 @@ export function carried(rows: ExportedRow[], rowId: number): ExportedRow[] | nul
  * chat it came from isn't touched. Throws a ContinueError, with nothing made,
  * if it couldn't.
  */
-export async function copyChat(id: string, profile: string, rowId: number) {
+export async function copyChat(id: string, profile: string, rowId?: number, { run = false } = {}) {
   const q = `profile=${encodeURIComponent(profile)}`
   const exported = await api.get<Exported>(`/api/sessions/${encodeURIComponent(id)}/export?${q}`)
-  const messages = carried((exported.messages ?? []).filter((r) => typeof r?.id === 'number'), rowId)
+  const rows = (exported.messages ?? []).filter((r) => typeof r?.id === 'number')
+  const messages = carried(rows, rowId ?? rows.at(-1)?.id ?? -1)
   if (!messages) throw new ContinueError('summarized')
 
   const copy = newChatId()
   const startedAt = Date.now() / 1000
-  const config: Record<string, unknown> = { ...configOf(exported), _branched_from: id }
+  // A routine's run carried on becomes a chat, not a run: its instructions (that nobody is there to
+  // answer) stay behind, and Hermes gives the copy a chat's own, as it does a run it continues itself.
+  const config: Record<string, unknown> = { ...(run ? {} : configOf(exported)), _branched_from: id }
   // (How full the original was is its own count; the copy's is taken on its first turn.)
   delete config._usage_anchor
   const session = {
-    ...Object.fromEntries(CARRIED.map((key) => [key, exported[key] ?? null])),
+    ...Object.fromEntries(CARRIED.filter((key) => !run || key !== 'system_prompt').map((key) => [key, exported[key] ?? null])),
     id: copy,
     source: 'desktop',
     // Unnamed, the first thing said in it names it (Hermes names a chat that has none).
@@ -1814,6 +1817,29 @@ export async function copyChat(id: string, profile: string, rowId: number) {
   }
   if (res?.imported !== 1) throw new ContinueError('failed')
   return { id: copy, at: startedAt * 1000, from: exported.title ?? '' }
+}
+
+/**
+ * Reply in one of a routine's runs. A gateway Hermes (1.0 on) keeps a run as
+ * it ran: only its scheduler speaks there, and a message sent into it isn't
+ * run. So the run is carried on in a chat of its own, everything it found
+ * with it, your message goes there, and the chat's id comes back for the
+ * screen to move to. Any other Hermes takes a reply in the run itself.
+ */
+export async function replyInRun(id: string, text: string, files: File[] = []) {
+  const chat = getChat(id)
+  if (!chat) return undefined
+  if (!(await wireOf(hermesOfChat(id)))) return void (await send(id, text, files))
+  const { profile, speaker } = chat
+  const made = await copyChat(id, profile, undefined, { run: true })
+  ensure(made.id, profile)
+  patch(made.id, () => ({ from: { id, title: made.from, at: made.at } }))
+  const opened = openChat(made.id, profile, speaker)
+  opened.catch(() => {})
+  await Promise.race([opened, until(made.id, (c) => c.ready, 10_000)]).catch(() => {})
+  // Your message is in the chat as soon as it's sent; the screen moves to it meanwhile.
+  send(made.id, text, files).catch(() => {})
+  return made.id
 }
 
 /**

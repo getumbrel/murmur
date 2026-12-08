@@ -162,7 +162,8 @@ const VOICE_NOTE = '[Note: this message is a delegation'
 export function readable(raw: string | null | undefined, { files = true } = {}) {
   // Hermes names a chat started on a call after the note it adds for the model, when it can't reach
   // the model to name it properly. That's nobody's title: the chat goes by your words instead.
-  if (!raw || raw.startsWith(VOICE_NOTE)) return ''
+  // Nor is a routine's brief to the agent, which opens a run carried on in a chat of its own.
+  if (!raw || raw.startsWith(VOICE_NOTE) || isRunBrief(raw)) return ''
   const { text: whole, attachments } = parseUserMessage(raw)
   // A message that answers parts of a reply goes by what was written under them (or the first passage, sent by itself).
   const { quotes, text: under } = splitQuotes(whole)

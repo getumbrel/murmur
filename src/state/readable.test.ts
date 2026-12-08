@@ -12,6 +12,9 @@ describe('a chat’s title', () => {
     // So the list falls through to what you said.
     expect(readable('[Note: this message is a delegation from a live…') || readable('Hey, how are you?')).toBe('Hey, how are you?')
   })
+  it('is never a routine’s brief to the agent, which opens a run carried on in a chat of its own', () => {
+    expect(readable('[IMPORTANT: You are running as a scheduled cron job. There is no user present.] Check the forecast')).toBe('')
+  })
   it('leaves anything else alone', () => {
     expect(readable('Plan my week')).toBe('Plan my week')
     expect(readable('[Note] from the meeting')).toBe('[Note] from the meeting')

@@ -85,6 +85,7 @@ import {
   ContinueError,
   continueFrom,
   continueHere,
+  replyInRun,
   createChat,
   dismissItem,
   getChat,
@@ -411,6 +412,18 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   const post = (text: string, files: File[] = []) => {
     // Talking in an archived chat again brings it back among the rest.
     if (stored?.archived) void act.unarchive(stored)
+    // A routine's run that Hermes keeps as it ran goes on in a chat of its own, and you with it.
+    if (id && runOfChat)
+      return replyInRun(id, text, files)
+        .then((copy) => {
+          if (!copy) return
+          void qc.invalidateQueries({ queryKey: ['chats', agentId] })
+          navigate(`/chat/${agentId}/${copy}`, { replace: true })
+        })
+        .catch(() => {
+          toast.error('Couldn’t send that. Try again.')
+          refill(text)
+        })
     return id ? send(id, text, files) : start(text, files)
   }
   // A question asked from elsewhere (the Apps sheet) opens this blank chat as if typed.

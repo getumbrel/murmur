@@ -21,18 +21,21 @@ import { isQuiet, isRunBrief, runTitle } from '@shared/routines.ts'
 // every run as if you'd written it) stays out of sight, and an answer of
 // "nothing to report" says so in words.
 
+const isBrief = (item: ChatItem): item is Extract<ChatItem, { kind: 'user' }> => item.kind === 'user' && isRunBrief(item.text)
+
 /**
  * The run's items as they read here, and when it ran. Any other chat passes
- * through. Until it's known which a chat is, it reads as a run might, so a
- * run's brief never shows for a moment.
+ * through, but for a run's brief, which opens a run carried on in a chat of
+ * its own and was never yours to read. Until it's known which a chat is, it
+ * reads as a run might, so a run's brief never shows for a moment.
  */
 export function useRunItems(run: RunOf | undefined, items: ChatItem[]) {
   const passThrough = run === null
   return useMemo(() => {
-    if (passThrough) return { items, ranAt: undefined }
+    if (passThrough) return { items: items.some(isBrief) ? items.filter((item) => !isBrief(item)) : items, ranAt: undefined }
     let ranAt: number | undefined
     const shown = items.flatMap<ChatItem>((item) => {
-      if (item.kind === 'user' && isRunBrief(item.text)) {
+      if (isBrief(item)) {
         ranAt ??= item.at || undefined
         return []
       }
