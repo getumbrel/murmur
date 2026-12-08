@@ -801,11 +801,32 @@ export async function deleteRoutine(routine: Routine) {
   await note(routine.agentId, routine.id, () => ({})).catch(() => {})
 }
 
-/** Run a routine right away. Resolves when the run has finished. */
-export async function runRoutineNow(routine: Routine) {
+/** How long Run now waits for a run Hermes started to be over (a long one is still shown running). */
+const RUN_WAIT = 30 * 60_000
+
+/**
+ * Run a routine right away. Resolves when the run has finished, with the routine as Hermes has it
+ * then: nothing when it was running already, or went with its run, as a one-off does.
+ *
+ * Hermes answers once the run is over, except one whose gateway runs routines (1.0): that answers
+ * as soon as the run has begun, so Murmur looks again until Hermes has noted it.
+ */
+export async function runRoutineNow(routine: Pick<Routine, 'id' | 'agentId'>): Promise<RawJob | undefined> {
+  const at = job(routine.id, routine.agentId)
   setRunning(routine.id, true)
   try {
-    await api.post(job(routine.id, routine.agentId, 'trigger'))
+    const before = await api.get<RawJob>(at)
+    const ran = await api.post<RawJob>(job(routine.id, routine.agentId, 'trigger'))
+    if (ran.last_run_at !== before.last_run_at || ran.state === 'completed') return ran
+    for (let wait = 1000, end = Date.now() + RUN_WAIT; Date.now() < end; wait = Math.min(wait * 1.5, 5000)) {
+      await new Promise((resolve) => setTimeout(resolve, wait))
+      const now = await api.get<RawJob>(at).catch((err) => {
+        if (err instanceof HermesError && err.status === 404) return null
+        throw err
+      })
+      if (now?.last_run_at === before.last_run_at) continue
+      return now ?? undefined
+    }
   } catch (err) {
     if (err instanceof HermesError && err.status === 409) return // already running: same outcome
     throw err

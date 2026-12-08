@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { keptOnly } from '@shared/routines.ts'
 import { useLocation } from 'wouter'
 import { useMediaContext } from '@/features/media/context'
 import { useAgent } from '@/state/agents'
@@ -71,7 +72,7 @@ const PLACES: Record<string, string> = {
 
 /** Where what it finds goes, from this chat: here, or the place Hermes sends it. */
 function reportsWhere(routine: Routine, chatId: string | undefined) {
-  if (routine.chat ? routine.chat === chatId : !routine.noted && routine.deliver === 'local') return 'Reports here'
+  if (routine.chat ? routine.chat === chatId : !routine.noted && keptOnly(routine.deliver)) return 'Reports here'
   const place = PLACES[routine.deliver.split(',')[0].split(':')[0].trim().toLowerCase()]
   return place ? `Sends to ${place}` : ''
 }

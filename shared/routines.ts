@@ -227,10 +227,16 @@ export function look<R extends RunRow>(rows: R[], memory?: Memory): { memory: Me
   return { memory, landed }
 }
 
+/**
+ * Where Hermes keeps a run's results without sending them anywhere: saved only, or (Hermes 1.0, for
+ * one set up in a chat) filed in its Inbox, which is the run itself, kept unread. Murmur shows both.
+ */
+export const keptOnly = (to: string) => ['local', 'inbox'].includes(to.trim().toLowerCase())
+
 /** A routine whose results Hermes already sends somewhere else (Telegram), which would say it twice. */
 export const deliversElsewhere = (deliver: unknown) => {
   const to = Array.isArray(deliver) ? deliver.join(',') : String(deliver ?? '')
-  return to.split(',').some((t) => t.trim() && t.trim() !== 'local')
+  return to.split(',').some((t) => t.trim() && !keptOnly(t))
 }
 
 // ── Reporting where it was set up ───────────────────────────────────────────

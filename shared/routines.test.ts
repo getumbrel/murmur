@@ -191,6 +191,13 @@ describe('routines Hermes already delivers elsewhere', () => {
     expect(deliversElsewhere('local,telegram:123')).toBe(true)
     expect(deliversElsewhere(['local'])).toBe(false)
   })
+
+  it('aren’t ones Hermes 1.0 files in its Inbox, which is the run kept as it is', () => {
+    expect(deliversElsewhere('inbox')).toBe(false)
+    expect(deliversElsewhere('Inbox')).toBe(false)
+    expect(deliversElsewhere('inbox,telegram')).toBe(true)
+    expect(reportsTo({ murmur_chat: 'c1', deliver: 'inbox' })).toBe('c1')
+  })
 })
 
 describe('a routine set up in a chat', () => {
