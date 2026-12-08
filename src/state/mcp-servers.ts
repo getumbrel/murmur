@@ -1,5 +1,5 @@
 // An agent's own MCP servers: ones added by their address, rather than from
-// Hermes's catalog of apps (state/apps.ts) or by Umbrel (state/umbrel-mcp.ts).
+// Murmur's catalog of apps (state/apps-catalog.ts) or by Umbrel (state/umbrel-mcp.ts).
 // Hermes keeps them all in one list per agent; which are whose is told apart
 // by name: a catalog app keeps its catalog name, Umbrel's start "umbrel".
 //
@@ -10,7 +10,6 @@
 
 import { useQueries, useQuery, type QueryClient } from '@tanstack/react-query'
 import { api, HermesError } from '@/hermes/rest'
-import { hermesOf } from '@/hermes/instance'
 import {
   appsKey,
   cleanToken,
@@ -19,10 +18,10 @@ import {
   removeServer,
   setAppEnabled,
   useAgentApps,
-  useCatalog,
   type AppServer,
   type Probe,
 } from './apps'
+import { CATALOG_NAMES } from './apps-catalog'
 import { UMBREL_SERVER } from './umbrel-mcp'
 
 export type Tool = { name: string; description?: string }
@@ -30,26 +29,14 @@ export type Tool = { name: string; description?: string }
 const q = (profile: string) => `profile=${encodeURIComponent(profile)}`
 
 /** One of the agent's own servers, not an app from the catalog or Umbrel's. */
-export const isOwnServer = (server: Pick<AppServer, 'name'>, catalog: ReadonlySet<string>) =>
+export const isOwnServer = (server: Pick<AppServer, 'name'>, catalog: ReadonlySet<string> = CATALOG_NAMES) =>
   server.name !== UMBREL_SERVER && !server.name.startsWith(`${UMBREL_SERVER}-`) && !catalog.has(server.name)
-
-/**
- * The catalog's names on the agent's Hermes, once known. A Hermes whose
- * catalog can't be read has none, so every server it has counts as one added
- * by address: each still shows up in exactly one place.
- */
-export function useCatalogNames(agentId: string, enabled = true) {
-  const catalog = useCatalog(hermesOf(agentId), enabled)
-  if (catalog.isError) return new Set<string>()
-  return catalog.data ? new Set(catalog.data.map((a) => a.name)) : undefined
-}
 
 /** The agent's own servers: undefined while loading. */
 export function useOwnServers(agentId: string, enabled = true) {
   const servers = useAgentApps(agentId, enabled)
-  const names = useCatalogNames(agentId, enabled)
   return {
-    data: servers.data && names ? servers.data.filter((s) => isOwnServer(s, names)) : undefined,
+    data: servers.data?.filter((s) => isOwnServer(s)),
     isError: servers.isError,
     refetch: servers.refetch,
   }

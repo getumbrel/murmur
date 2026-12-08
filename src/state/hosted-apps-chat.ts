@@ -31,7 +31,7 @@ import { homeOf } from '@/hermes/instance'
 import { showSignIn } from './apps'
 
 export type ChatConnectTarget = {
-  /** Nous's slug for an app through Nous; the app's name in Hermes's catalog for one of its own. */
+  /** Nous's slug for an app through Nous; the app's name in Murmur's catalog for one of its own. */
   name: string
   kind: ConnectionTargetKind
   state: ConnectionTargetState

@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import type { Agent } from '@/state/agents'
-import { useCatalog } from '@/state/apps'
+import { CATALOG } from '@/state/apps-catalog'
 import { useMailStatus } from '@/state/mail'
 import { useHostedCatalog } from '@/state/hosted-apps'
 import { hermesOf } from '@/hermes/instance'
@@ -21,14 +21,13 @@ export function useAppsPlusItem(agent: Agent | undefined, onOpen: () => void): P
   const glance = useAppsGlance(id, on)
   // What the wall would offer first, for an agent with nothing yet.
   const hermes = hermesOf(id)
-  const catalog = useCatalog(hermes, on)
   const mail = useMailStatus(id, on)
   const hosted = useHostedCatalog(hermes, on).data
   const offer = useMemo(() => {
-    if (!catalog.data || mail.isPending) return undefined
+    if (mail.isPending) return undefined
     const status = mail.isError ? null : mail.data
     const wall = arrangeWall({
-      direct: catalog.data,
+      direct: CATALOG,
       hosted: hosted?.available ? hosted.apps : [],
       nameOf: appName,
       email: !!status && !status.configured,
@@ -36,7 +35,7 @@ export function useAppsPlusItem(agent: Agent | undefined, onOpen: () => void): P
       connectedSlugs: new Set(),
     })
     return offerLine(wall, (item) => itemName(item, appName)) ?? null
-  }, [catalog.data, mail.isPending, mail.isError, mail.data, hosted])
+  }, [mail.isPending, mail.isError, mail.data, hosted])
 
   if (!agent) return undefined
   const none = `Give ${agent.name} an app`
@@ -45,7 +44,6 @@ export function useAppsPlusItem(agent: Agent | undefined, onOpen: () => void): P
     if (!glance.loaded) return undefined
     if (glance.on.length) return namesLine(glance.on.map((a) => a.name))
     if (glance.any) return 'All off'
-    if (catalog.isError) return none
     return offer === undefined ? undefined : (offer ?? none)
   }
   return {

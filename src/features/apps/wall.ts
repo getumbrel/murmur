@@ -29,7 +29,7 @@ export function arrangeWall({
   added,
   connectedSlugs,
 }: {
-  /** Hermes's catalog. */
+  /** Murmur's catalog (state/apps-catalog.ts). */
   direct: CatalogApp[]
   /** Nous's apps (none when this Hermes can't reach them). */
   hosted: readonly HostedApp[]

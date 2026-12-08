@@ -5,8 +5,8 @@ import { MARKS } from './marks'
 
 // An app's icon, the way a phone shows one: in a rounded square, its real
 // icon where Murmur has it (icons/, full colour, from the maker's own logo),
-// else its mark on its own colour (marks.ts). Hermes's catalog has no icons,
-// so they ship with Murmur, never fetched; an app with neither gets its
+// else its mark on its own colour (marks.ts). The catalog has no icons, so
+// they ship with Murmur, never fetched; an app with neither gets its
 // initial, never a broken image.
 
 /** The icon name for email that isn't one company's (an agent's own account, the Email tile). */

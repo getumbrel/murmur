@@ -6,7 +6,8 @@ import { QueryClient } from '@tanstack/react-query'
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { accessFrom } from '@/state/access'
-import { connectOnUmbrel, tokenError, useConnections, type CatalogApp } from '@/state/apps'
+import { addApp, connectApp, connectOnUmbrel, removeServer, tokenError, useConnections } from '@/state/apps'
+import { CATALOG } from '@/state/apps-catalog'
 import { importAgent } from '@/state/backups'
 import { chatUsageOf, slicesOf, summarizeWeek } from '@/state/insights'
 import { ensureAgentTimezone, readTimezone } from '@/state/timezone'
@@ -94,9 +95,52 @@ describe('memory', () => {
 })
 
 describe('apps', () => {
+  const app = (name: string) => CATALOG.find((a) => a.name === name)!
+  // n8n off this Umbrel, at an address where nothing answers.
+  const n8nAt = { N8N_MCP_SERVER_URL: 'http://host.docker.internal:9/mcp-server/http' }
+
   it('has a catalog to pick from', async () => {
+    // Murmur's own (src/state/apps-catalog.ts): Hermes 1.0 has none.
+    expect(CATALOG[0]).toMatchObject({ name: expect.any(String), description: expect.any(String), auth_type: expect.any(String), required_env: expect.any(Array) })
+    // A Hermes that still has its own agrees with Murmur's on where each app is and how it's signed into.
     const { entries } = await api.get('/api/mcp/catalog')
-    expect(entries[0]).toMatchObject({ name: expect.any(String), description: expect.any(String), auth_type: expect.any(String), required_env: expect.any(Array) })
+    if (!entries.length) return
+    for (const a of CATALOG) {
+      const tools = a.tools && 'include' in a.tools ? a.tools.include : null
+      expect(entries.find((e: { name: string }) => e.name === a.name), a.name).toMatchObject({ url: a.url, auth_type: a.auth_type, required_env: a.required_env, default_enabled: tools, needs_install: false })
+    }
+  })
+
+  // What Hermes's own catalog wrote for the same app, where it still has one (1.0 answers 410).
+  async function installedByHermes(name: string, env: Record<string, string>) {
+    const res = await api.call('POST', `/api/mcp/catalog/install?${p}`, { name, env, enable: true, profile: agent })
+    if (res.status === 410) return undefined
+    expect(res.status).toBe(200)
+    const server = (await config()).mcp_servers[name]
+    await removeServer(agent, name)
+    return server
+  }
+
+  it.each([
+    ['aws-knowledge', {}, { url: 'https://knowledge-mcp.global.api.aws', enabled: true, tools: { exclude: ['aws___retrieve_skill'] } }],
+    ['n8n-official', n8nAt, { url: n8nAt.N8N_MCP_SERVER_URL, auth: 'oauth', enabled: true }],
+  ])('adds %s from it as Hermes’s own catalog did', async (name, env, expected) => {
+    expect(await addApp(agent, app(name), env)).toBe(true)
+    const added = (await config()).mcp_servers[name]
+    expect(added).toEqual(expected)
+    expect((await api.get(`/api/mcp/servers?${p}`)).servers.find((s: { name: string }) => s.name === name)).toMatchObject({ url: expected.url, enabled: true })
+    // Adding it again leaves it as it is.
+    expect(await addApp(agent, app(name), env)).toBe(false)
+    await removeServer(agent, name)
+
+    const theirs = await installedByHermes(name, env)
+    if (theirs) expect(theirs).toEqual(added)
+  })
+
+  it('connects n8n elsewhere at its address, and takes it away again when its sign-in can’t start', async () => {
+    await connectApp(new QueryClient(), agent, app('n8n-official'), { name: 'n8n', env: n8nAt, added: false })
+    expect(useConnections.getState()[`${agent}\nn8n-official`]).toMatchObject({ phase: 'failed', message: expect.any(String) })
+    expect((await api.get(`/api/mcp/servers?${p}`)).servers.map((s: { name: string }) => s.name)).not.toContain('n8n-official')
   })
 
   it('adds a server by address, switches it off and on, and removes it', async () => {
@@ -135,8 +179,7 @@ describe('an app connected with a token', () => {
   })
 
   it('connects n8n on this Umbrel, and takes it away again when n8n isn’t there', async () => {
-    const { entries } = await api.get<{ entries: CatalogApp[] }>('/api/mcp/catalog')
-    const n8n = entries.find((e) => e.name === 'n8n-official')!
+    const n8n = CATALOG.find((e) => e.name === 'n8n-official')!
     expect(n8n).toBeDefined()
 
     await connectOnUmbrel(new QueryClient(), agent, n8n, 'n8n', 'Bearer contract-token')

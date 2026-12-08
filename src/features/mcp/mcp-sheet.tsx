@@ -17,6 +17,7 @@ import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
 import type { Agent } from '@/state/agents'
 import { removeApp, type AppServer } from '@/state/apps'
+import { CATALOG_NAMES } from '@/state/apps-catalog'
 import {
   addServer,
   normalizeAddress,
@@ -24,7 +25,6 @@ import {
   rekeyServer,
   setServerEnabled,
   toolLine,
-  useCatalogNames,
   useOwnServers,
   useReach,
   useServerReach,
@@ -278,7 +278,6 @@ function Add({
 }) {
   const qc = useQueryClient()
   const [, navigate] = useLocation()
-  const catalog = useCatalogNames(agent.id)
   const [address, setAddress] = useState('')
   const [key, setKey] = useState('')
   const [phase, setPhase] = useState<Phase>({ at: 'form' })
@@ -299,7 +298,7 @@ function Add({
   const connect = async (withKey: boolean) => {
     if (!normalizeAddress(address)) return setPhase({ at: 'problem', problem: 'address' })
     setPhase({ at: 'checking', keyed: withKey })
-    const taken = new Set([...(servers ?? []).map((s) => s.name), ...(catalog ?? [])])
+    const taken = new Set([...(servers ?? []).map((s) => s.name), ...CATALOG_NAMES])
     const result = await addServer(qc, agent.id, { address, key: withKey ? key : undefined, taken })
     if (!live.current) return
     if (result.ok) {

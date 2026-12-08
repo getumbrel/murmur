@@ -98,6 +98,7 @@ it('tells servers added by address from catalog apps and Umbrel’s', () => {
   expect(isOwnServer({ name: 'notion' }, catalog)).toBe(false)
   expect(isOwnServer({ name: 'umbrel' }, catalog)).toBe(false)
   expect(isOwnServer({ name: 'umbrel-files' }, catalog)).toBe(false)
-  // A catalog that couldn't be read: everything else is the agent's own.
-  expect(isOwnServer({ name: 'notion' }, new Set())).toBe(true)
+  // Murmur's own catalog, unless another is named.
+  expect(isOwnServer({ name: 'notion' })).toBe(false)
+  expect(isOwnServer({ name: 'home-assistant' })).toBe(true)
 })

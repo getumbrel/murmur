@@ -37,7 +37,7 @@ import {
 import { AppIcon, appName } from './app-icon'
 import { AppHeader, Heading, Pair, RowStatus, ease, pop } from './parts'
 
-// Apps Hermes connects itself, from its own catalog (state/apps.ts): each is
+// Apps Hermes connects itself, from Murmur's catalog (state/apps-catalog.ts): each is
 // per agent, signed into in a new tab, and can be shared to the other agents
 // from here in a tap (each signs in on its own).
 

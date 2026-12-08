@@ -27,6 +27,8 @@ vi.mock('@/lib/desktop', () => ({ isDesktop: false }))
 
 const apps = await import('./apps')
 const {
+  addApp,
+  addressOf,
   arrange,
   cancelConnect,
   cleanToken,
@@ -51,6 +53,13 @@ const notion = {
   needs_install: false,
 }
 const deepwiki = { ...notion, name: 'deepwiki', auth_type: 'none', url: 'https://mcp.deepwiki.com/mcp' }
+const n8n = {
+  name: 'n8n-official',
+  description: 'Workflows',
+  auth_type: 'oauth',
+  required_env: [{ name: 'N8N_MCP_SERVER_URL', prompt: 'MCP Server URL', required: true }],
+  url: '${N8N_MCP_SERVER_URL}',
+}
 const connection = (app: string) => useConnections.getState()[`atlas\n${app}`]
 
 beforeEach(() => {
@@ -112,18 +121,73 @@ describe('connecting an app', () => {
     )
   })
 
-  it('adds one that needs no sign-in and is done', async () => {
-    routes['POST /api/mcp/catalog/install'] = () => ({ ok: true })
+  it('adds one that needs no sign-in at its address and is done', async () => {
+    const sent: unknown[] = []
+    routes['POST /api/mcp/servers'] = (body) => (sent.push(body), { ok: true })
+    routes['PUT /api/config'] = (body) => (sent.push(body), { ok: true })
     await connectApp(qc, 'atlas', deepwiki, { name: 'DeepWiki', added: false })
-    expect(calls).toEqual(['POST /api/mcp/catalog/install'])
+    expect(calls).toEqual(['POST /api/mcp/servers', 'PUT /api/config'])
+    expect(sent).toEqual([
+      { name: 'deepwiki', url: 'https://mcp.deepwiki.com/mcp', auth: 'none', profile: 'atlas' },
+      { config: { mcp_servers: { deepwiki: { enabled: true } } }, profile: 'atlas' },
+    ])
     expect(connection('deepwiki')).toMatchObject({ phase: 'done', added: true })
+  })
+
+  it('fills in the details it asked for, and sets the tools its catalog entry leaves out or keeps', async () => {
+    const sent: unknown[] = []
+    routes['POST /api/mcp/servers'] = (body) => (sent.push(body), { ok: true })
+    routes['PUT /api/config'] = (body) => (sent.push(body), { ok: true })
+    const url = ' https://n8n.example/mcp-server/http '
+    expect(await addApp('atlas', n8n, { N8N_MCP_SERVER_URL: url })).toBe(true)
+    const kiwi = { ...deepwiki, name: 'kiwi', url: 'https://mcp.kiwi.com', tools: { include: ['search-flight'] } }
+    expect(await addApp('atlas', kiwi)).toBe(true)
+    expect(sent).toEqual([
+      { name: 'n8n-official', url: 'https://n8n.example/mcp-server/http', auth: 'oauth', profile: 'atlas' },
+      { config: { mcp_servers: { 'n8n-official': { enabled: true } } }, profile: 'atlas' },
+      { name: 'kiwi', url: 'https://mcp.kiwi.com', auth: 'none', profile: 'atlas' },
+      { config: { mcp_servers: { kiwi: { enabled: true, tools: { include: ['search-flight'] } } } }, profile: 'atlas' },
+    ])
+  })
+
+  it('fills each detail wherever the address names it', () => {
+    expect(
+      addressOf(
+        { url: 'https://${HOST}/a/${HOST}', required_env: [{ name: 'HOST', prompt: '', required: true }] },
+        { HOST: 'x.io' },
+      ),
+    ).toBe('https://x.io/a/x.io')
+    expect(addressOf(notion)).toBe('https://mcp.notion.com/mcp')
+  })
+
+  it('leaves an app the agent has already as it was', async () => {
+    routes['POST /api/mcp/servers'] = () => {
+      throw new HermesError(409, "Server 'deepwiki' already exists")
+    }
+    await connectApp(qc, 'atlas', deepwiki, { name: 'DeepWiki', added: false })
+    expect(calls).not.toContain('PUT /api/config')
+    expect(connection('deepwiki')).toMatchObject({ phase: 'done', added: false })
+  })
+
+  it('takes it away again when the rest of its setup can’t be saved', async () => {
+    routes['POST /api/mcp/servers'] = () => ({ ok: true })
+    routes['PUT /api/config'] = () => {
+      throw new HermesError(500, 'Internal server error')
+    }
+    routes['DELETE /api/mcp/servers/deepwiki'] = () => ({ ok: true })
+    await connectApp(qc, 'atlas', deepwiki, { name: 'DeepWiki', added: false })
+    expect(calls).toEqual(['POST /api/mcp/servers', 'PUT /api/config', 'DELETE /api/mcp/servers/deepwiki'])
+    expect(connection('deepwiki')).toMatchObject({
+      phase: 'failed',
+      message: 'Couldn’t connect DeepWiki. Try again in a moment.',
+    })
   })
 
   it('points the sign-in at Murmur, opens it, and waits for Hermes to save the keys', async () => {
     vi.useFakeTimers()
     let config: unknown
     let status = 'authorization_required'
-    routes['POST /api/mcp/catalog/install'] = () => ({ ok: true })
+    routes['POST /api/mcp/servers'] = () => ({ ok: true })
     routes['PUT /api/config'] = (body) => ((config = body), { ok: true })
     routes['POST /api/mcp/servers/notion/auth'] = () => ({
       flow_id: 'f1',
@@ -153,7 +217,7 @@ describe('connecting an app', () => {
   })
 
   it('asks for a tap when the browser blocks the tab', async () => {
-    routes['POST /api/mcp/catalog/install'] = () => ({ ok: true })
+    routes['POST /api/mcp/servers'] = () => ({ ok: true })
     routes['PUT /api/config'] = () => ({ ok: true })
     routes['POST /api/mcp/servers/notion/auth'] = () => ({
       flow_id: 'f2',
@@ -167,7 +231,7 @@ describe('connecting an app', () => {
   })
 
   it('takes the app away again when its sign-in can’t start', async () => {
-    routes['POST /api/mcp/catalog/install'] = () => ({ ok: true })
+    routes['POST /api/mcp/servers'] = () => ({ ok: true })
     routes['PUT /api/config'] = () => ({ ok: true })
     routes['POST /api/mcp/servers/notion/auth'] = () => ({
       flow_id: 'f3',
@@ -187,7 +251,7 @@ describe('connecting an app', () => {
     routes['PUT /api/config'] = () => ({ ok: true })
     routes['POST /api/mcp/servers/notion/auth'] = () => ({ flow_id: 'f4', status: 'error', error: 'boom' })
     await connectApp(qc, 'atlas', notion, { name: 'Notion', added: true })
-    expect(calls).not.toContain('POST /api/mcp/catalog/install')
+    expect(calls).not.toContain('POST /api/mcp/servers')
     expect(calls).not.toContain('DELETE /api/mcp/servers/notion')
     expect(connection('notion').phase).toBe('failed')
   })
@@ -218,7 +282,7 @@ describe('connecting an app', () => {
   })
 
   it('cancelling stops the sign-in and takes away what it added', async () => {
-    routes['POST /api/mcp/catalog/install'] = () => ({ ok: true })
+    routes['POST /api/mcp/servers'] = () => ({ ok: true })
     routes['PUT /api/config'] = () => ({ ok: true })
     routes['POST /api/mcp/servers/notion/auth'] = () => ({
       flow_id: 'f6',
@@ -236,7 +300,7 @@ describe('connecting an app', () => {
 
 describe('a sign-in that doesn’t finish', () => {
   const signIn = (flow: () => unknown) => {
-    routes['POST /api/mcp/catalog/install'] = () => ({ ok: true })
+    routes['POST /api/mcp/servers'] = () => ({ ok: true })
     routes['PUT /api/config'] = () => ({ ok: true })
     routes['POST /api/mcp/servers/notion/auth'] = () => ({
       flow_id: 'f8',
@@ -310,15 +374,6 @@ describe('managing an app', () => {
 
 describe('n8n on this Umbrel', () => {
   // Hermes's errors from testing it, as seen against n8n 2.43.7.
-  const n8n = {
-    name: 'n8n-official',
-    description: 'Workflows',
-    auth_type: 'oauth',
-    required_env: [{ name: 'N8N_MCP_SERVER_URL', prompt: 'MCP Server URL', required: true }],
-    url: '${N8N_MCP_SERVER_URL}',
-    needs_install: false,
-  }
-
   it('takes the token however it was copied', () => {
     expect(cleanToken('  Bearer eyJa.b\n.c ')).toBe('eyJa.b.c')
     expect(cleanToken('eyJa.b.c')).toBe('eyJa.b.c')

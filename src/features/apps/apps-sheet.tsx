@@ -1,5 +1,5 @@
 import { hermesOf } from '@/hermes/instance'
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { AnimatePresence, motion, useReducedMotion, type Variants } from 'motion/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation } from 'wouter'
@@ -12,10 +12,10 @@ import {
   connectOnUmbrel,
   openSignInTab,
   useAgentApps,
-  useCatalog,
   useConnections,
   type CatalogApp,
 } from '@/state/apps'
+import { CATALOG, CATALOG_BY_NAME } from '@/state/apps-catalog'
 import { MAIL_PROVIDERS, useMailHealth, useMailStatus, type MailProviderId } from '@/state/mail'
 import { useUmbrel } from '@/state/umbrel-mcp'
 import {
@@ -87,9 +87,7 @@ export function AppsSheet({ agent, open, onOpenChange, onAddLogin, onAsk, onMcp 
   const qc = useQueryClient()
   const [, navigate] = useLocation()
   const reduce = useReducedMotion()
-  // Fetched with the page, so the wall is there the moment the sheet opens.
   const hermes = hermesOf(agent.id)
-  const catalog = useCatalog(hermes)
   const [route, setRoute] = useState<Route>({ to: 'list' })
   // Watched while Email is open on a Hermes without it, so a plugin added by hand shows by itself.
   const mail = useMailStatus(agent.id, true, { watch: open && route.to === 'email' })
@@ -132,7 +130,6 @@ export function AppsSheet({ agent, open, onOpenChange, onAddLogin, onAsk, onMcp 
     return () => clearTimeout(t)
   }, [open, agent.id])
 
-  const byName = useMemo(() => new Map((catalog.data ?? []).map((a) => [a.name, a])), [catalog.data])
   const umbrel = useUmbrel(hermesOf(agent.id))
 
   const connect = (app: CatalogApp, env?: Record<string, string>) => {
@@ -213,9 +210,9 @@ export function AppsSheet({ agent, open, onOpenChange, onAddLogin, onAsk, onMcp 
           <Home
             agent={agent}
             open={open}
-            catalog={catalog.data}
+            catalog={CATALOG}
             servers={servers.data}
-            failed={catalog.isError || servers.isError}
+            failed={servers.isError}
             mail={mail.isPending ? undefined : status}
             mailMissing={missing}
             mailHealth={mailHealth}
@@ -240,7 +237,7 @@ export function AppsSheet({ agent, open, onOpenChange, onAddLogin, onAsk, onMcp 
           <AppView
             agent={agent}
             name={route.name}
-            app={byName.get(route.name)}
+            app={CATALOG_BY_NAME.get(route.name)}
             server={servers.data?.find((s) => s.name === route.name)}
             onBack={back}
             onConnect={connect}

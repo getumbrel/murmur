@@ -1,13 +1,15 @@
-// Apps an agent can use: Hermes's catalog of MCP servers (Notion, Linear,
-// Todoist…), each hosted by the app's maker and mostly signed into with
-// OAuth. MCP servers are per agent (each profile keeps its own list and its
-// own sign-ins), so everything here is for one agent.
+// Apps an agent can use: Murmur's catalog of MCP servers (Notion, Linear,
+// Todoist…; apps-catalog.ts), each hosted by the app's maker and mostly
+// signed into with OAuth. MCP servers are per agent (each profile keeps its
+// own list and its own sign-ins), so everything here is for one agent.
 //
-// Connecting one: Murmur adds it from the catalog, then asks Hermes to start
-// the sign-in. Hermes would send the app back to its own address, which the
-// browser can't reach, so Murmur first sets the server's oauth.redirect_uri to
-// its own relay for it (server/oauth-return.ts). The sign-in opens in a new
-// tab, and this tab asks Hermes how it's going until the app's keys are saved.
+// Connecting one: Murmur adds it at its address, as any MCP server is added
+// (every Hermes takes that the same way; 1.0 has no catalog to install from),
+// then asks Hermes to start the sign-in. Hermes would send the app back to its
+// own address, which the browser can't reach, so Murmur first sets the
+// server's oauth.redirect_uri to its own relay for it (server/oauth-return.ts).
+// The sign-in opens in a new tab, and this tab asks Hermes how it's going
+// until the app's keys are saved.
 
 import { create } from 'zustand'
 import { useQueries, useQuery, type QueryClient } from '@tanstack/react-query'
@@ -15,15 +17,9 @@ import { api, HermesError, on } from '@/hermes/rest'
 import { rpc } from '@/hermes/gateway'
 import { firstHermes, hermesOf } from '@/hermes/instance'
 import { isDesktop } from '@/lib/desktop'
+import type { CatalogApp } from './apps-catalog'
 
-export type CatalogApp = {
-  name: string
-  description: string
-  auth_type: string
-  required_env: { name: string; prompt: string; required: boolean }[]
-  url: string | null
-  needs_install: boolean
-}
+export type { CatalogApp }
 
 export type AppServer = {
   name: string
@@ -88,9 +84,9 @@ const EVERYDAY = [
 ]
 
 /**
- * Whether Murmur offers an app from Hermes's catalog: one it can sign in to
- * and add without installing anything. An app that isn't can still come
- * through Nous (state/hosted-apps.ts), as Asana does.
+ * Whether Murmur offers an app: one it can sign in to and add without
+ * installing anything. Every app in Murmur's catalog is; an app that isn't
+ * can still come through Nous (state/hosted-apps.ts), as Asana does.
  */
 export const isOffered = (app: Pick<CatalogApp, 'name' | 'needs_install'>) =>
   !UNAVAILABLE.has(app.name) && !app.needs_install
@@ -103,24 +99,6 @@ export function arrange(apps: CatalogApp[], nameOf: (name: string) => string) {
     everyday: shown.filter((a) => rank(a) >= 0).sort((a, b) => rank(a) - rank(b)),
     developer: shown.filter((a) => rank(a) < 0).sort((a, b) => nameOf(a.name).localeCompare(nameOf(b.name))),
   }
-}
-
-// Said for people rather than for Hermes ("…official MCP server with browser OAuth").
-const ABOUT: Record<string, string> = {
-  'n8n-official': 'Search and run your n8n workflows.',
-}
-
-/** A Hermes's catalog. The same for every agent there, so it's fetched once for each Hermes. */
-export function useCatalog(hermes: string | null, enabled = true) {
-  return useQuery({
-    queryKey: ['apps-catalog', hermes],
-    enabled,
-    queryFn: async () =>
-      (await api.get<{ entries: CatalogApp[] }>('/api/mcp/catalog', on(hermes))).entries.map((a) =>
-        ABOUT[a.name] ? { ...a, description: ABOUT[a.name] } : a,
-      ),
-    staleTime: 30 * 60_000,
-  })
 }
 
 export const appsKey = (profile: string) => ['apps', profile] as const
@@ -319,6 +297,35 @@ export const reload = (profile: string) => rpc('reload.mcp', { confirm: true }, 
 /** A sign-in under way is Hermes's, not an agent's: its address says no agent, so each call says the agent's Hermes. */
 const flowPath = (flowId: string) => `/api/mcp/oauth/flows/${encodeURIComponent(flowId)}`
 
+/** An app's address, with the details the person gave in place of their ${NAME}s. */
+export const addressOf = (app: Pick<CatalogApp, 'url' | 'required_env'>, env: Record<string, string> = {}) =>
+  app.required_env.reduce((url, e) => url.replaceAll(`\${${e.name}}`, env[e.name]?.trim() ?? ''), app.url ?? '')
+
+/**
+ * Adds an app from the catalog to an agent, set up as Hermes's own catalog
+ * set it up (0.23): at its address, signed into or not, switched on, with the
+ * tools its entry leaves out or keeps. False when the agent had it already,
+ * which is left as it was.
+ */
+export async function addApp(profile: string, app: CatalogApp, env?: Record<string, string>) {
+  const auth = app.auth_type === 'oauth' ? 'oauth' : 'none'
+  try {
+    await api.post(`/api/mcp/servers?${q(profile)}`, { name: app.name, url: addressOf(app, env), auth, profile })
+  } catch (e) {
+    if (e instanceof HermesError && e.status === 409 && /already exists/i.test(e.message)) return false
+    throw e
+  }
+  // The rest isn't said when adding by address: Hermes merges it into the server just saved.
+  const server = { enabled: true, ...(app.tools && { tools: app.tools }) }
+  try {
+    await api.put(`/api/config?${q(profile)}`, { config: { mcp_servers: { [app.name]: server } }, profile })
+  } catch (e) {
+    await removeServer(profile, app.name).catch(() => {})
+    throw e
+  }
+  return true
+}
+
 const refresh = (qc: QueryClient, profile: string) =>
   Promise.all([
     qc.invalidateQueries({ queryKey: appsKey(profile) }),
@@ -344,15 +351,7 @@ export async function connectApp(
   if (stale) await api.delete(flowPath(stale), undefined, on(hermesOf(profile))).catch(() => {})
   let added = false
   try {
-    if (!had) {
-      await api.post(`/api/mcp/catalog/install?${q(profile)}`, {
-        name: app.name,
-        env: env ?? {},
-        enable: true,
-        profile,
-      })
-      added = true
-    }
+    if (!had) added = await addApp(profile, app, env)
     if (app.auth_type !== 'oauth') {
       tab?.close()
       await reload(profile)
