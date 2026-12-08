@@ -10,7 +10,7 @@ import { AskAgainContext, Thread, type AskAgain } from '@/features/chat/thread'
 import { RunHeader, useRunItems } from '@/features/routines/run-view'
 import { useChatName } from '@/features/chat-screen/chat-name'
 import { Composer, type ComposerHandle } from '@/features/chat/composer'
-import { newChatDraft } from '@/features/chat/use-draft'
+import { carryDraft, newChatDraft } from '@/features/chat/use-draft'
 import { DropZone } from '@/features/chat-screen/drop-zone'
 import type { MediaContext } from '@/features/media/context'
 import type { ChatItem } from '@/features/chat/types'
@@ -146,6 +146,9 @@ function cantContinue(e: unknown) {
   return 'Couldn’t continue in a new chat. Check that Hermes is running, then try again.'
 }
 
+/** Tells apart messages sent in the same moment, before their chat exists. */
+let startCount = 0
+
 // One agent, one conversation. /chat/:agent opens the latest chat (or a new
 // one), /chat/:agent/new is a blank chat that Hermes only creates on the first
 // message, and /chat/:agent/:id is a stored chat.
@@ -185,6 +188,9 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   const [draftPick, setDraftPick] = useState<ModelPick>()
   const [draftEffort, setDraftEffort] = useState<string>()
   const [starting, setStarting] = useState<ChatItem | null>(null)
+  // More sent while the chat is still being made: shown at once, and sent the moment it exists.
+  const [startingMore, setStartingMore] = useState<ChatItem[]>([])
+  const making = useRef<Promise<string>>(undefined)
   const born = useRef<string>(undefined)
   useEffect(() => {
     if (!isDraft) return
@@ -195,7 +201,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   const status = chat?.status ?? (starting ? 'thinking' : 'idle')
   // A routine's run reads as a report, under what the routine is.
   const runOfChat = useRunOf(agentId, id)
-  const run = useRunItems(runOfChat, useSolo(chat?.items ?? (starting ? [starting] : [])))
+  const run = useRunItems(runOfChat, useSolo(chat?.items ?? (starting ? [starting, ...startingMore] : [])))
   // Asleep while nothing of the agent can be reached (state/reach.ts).
   const hermes = hermesOf(agentId)
   const away = useAwayOn(hermes)
@@ -227,36 +233,50 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   const name = useChatName(agentId, id, chat, { fresh: !!id && id === born.current })
   const subtitle = isDraft ? 'New chat' : name
 
+  // The blank chat is a stored one now. Same component, new URL: the thread carries on
+  // without a flash, and what's been typed meanwhile stays in the box.
+  const bornAs = (newId: string) => {
+    carryDraft(newChatDraft(agentId), newId)
+    born.current = newId
+    navigate(`/chat/${agentId}/${newId}`, { replace: true })
+  }
   // Stop pressed while the chat is still being made: stop it as soon as it exists.
   const stopEarly = useRef(false)
   const start = async (text: string, files: File[]) => {
-    if (!agent || starting) return
+    if (!agent) return
     const attachments = attachmentsOf(files)
     const local: ChatItem = {
       kind: 'user',
-      id: `start-${Date.now()}`,
+      id: `start-${Date.now()}-${startCount++}`,
       text,
       at: Date.now(),
       attachments: attachments.length ? attachments : undefined,
     }
+    // Another message before the chat exists: it follows the first, as it would a moment later.
+    if (making.current) {
+      setStartingMore((more) => [...more, local])
+      return making.current.then((newId) => send(newId, text, files, { itemId: local.id, attachments }), () => {})
+    }
     stopEarly.current = false
     setStarting(local)
+    const made = createChat(agentId, {
+      speaker: speakerOf(agent),
+      ...draftPick,
+      reasoning: draftEffort,
+    })
+    making.current = made
     try {
-      const newId = await createChat(agentId, {
-        speaker: speakerOf(agent),
-        ...draftPick,
-        reasoning: draftEffort,
-      })
-      // Same component, new URL: the thread carries on without a flash.
-      born.current = newId
-      navigate(`/chat/${agentId}/${newId}`, { replace: true })
+      const newId = await made
+      bornAs(newId)
       await send(newId, text, files, { itemId: local.id, attachments })
       if (stopEarly.current) void stop(newId)
     } catch {
       attachments.forEach((a) => a.kind === 'image' && a.url && URL.revokeObjectURL(a.url))
       toast.error('Can’t start a chat right now. Check that Hermes is running, then try again.')
     } finally {
+      making.current = undefined
       setStarting(null)
+      setStartingMore([])
     }
   }
 
@@ -760,8 +780,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
         ? undefined
         : async () => {
             const newId = await createChat(agentId, { speaker: speakerOf(agent), ...draftPick, reasoning: draftEffort })
-            born.current = newId
-            navigate(`/chat/${agentId}/${newId}`, { replace: true })
+            bornAs(newId)
             return newId
           },
     })

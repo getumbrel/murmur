@@ -37,6 +37,20 @@ export const newChatDraft = (agentId: string) => `${agentId}${NEW}`
 /** Where a group keeps what's typed into it. */
 export const groupDraft = (groupId: string) => `${GROUP}${groupId}`
 
+/** A blank chat that's become a stored one keeps what was typed in it meanwhile (and the passages it answers). */
+export function carryDraft(from: string, to: string) {
+  try {
+    for (const prefix of [PREFIX, QUOTES, QUOTE]) {
+      const kept = localStorage.getItem(stored(from, prefix))
+      if (kept === null) continue
+      localStorage.setItem(stored(to, prefix), kept)
+      localStorage.removeItem(stored(from, prefix))
+    }
+  } catch {
+    /* storage unavailable: nothing was kept to carry */
+  }
+}
+
 // The boxes on screen now, by key, so text put in from elsewhere shows at once.
 const showing = new Map<string, Set<(text: string) => void>>()
 
