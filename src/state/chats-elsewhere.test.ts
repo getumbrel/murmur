@@ -37,7 +37,7 @@ vi.stubGlobal('localStorage', {
 const { getChat, openChat, send, wireChats } = await import('./chats')
 
 const said = (items: ChatItem[]) =>
-  items.flatMap((i) => (i.kind === 'user' || i.kind === 'assistant' ? [`${i.kind}: ${i.text}`] : []))
+  items.flatMap((i) => (i.kind === 'user' || i.kind === 'assistant' || i.kind === 'next' ? [`${i.kind}: ${i.text}`] : []))
 const emit = (type: string, payload: Record<string, unknown> = {}) =>
   events.forEach((fn) => fn({ type, session_id: 'rt', payload } as unknown as GatewayEvent))
 
@@ -65,6 +65,16 @@ beforeEach(() => {
 function slowToAnswer() {
   rpc.mockImplementation(async (method: string) => (method === 'prompt.submit' ? new Promise(() => {}) : resumed(method)))
 }
+/** Hermes's answers as a reply ends: a steer comes too late, and a message's own row is a while coming. */
+function replyEnding() {
+  rpc.mockImplementation(async (method: string) => {
+    if (method === 'session.steer') return { status: 'rejected' }
+    if (method === 'prompt.submit') return new Promise(() => {})
+    return resumed(method)
+  })
+}
+const submits = () => rpc.mock.calls.filter(([method]) => method === 'prompt.submit')
+const row = (id: string, text: string) => getChat(id)!.items.find((i) => i.kind === 'user' && i.text === text)
 
 describe('a turn begun elsewhere, its message saved late', () => {
   it('shows the message as the reply starts, not only once it ends', async () => {
@@ -116,6 +126,56 @@ describe('a turn begun elsewhere, its message saved late', () => {
     await vi.advanceTimersByTimeAsync(10)
     saved = [...BEFORE, ASKED, { id: 4, role: 'assistant', timestamp: 4, content: 'Casa do Largo.' }, { id: 5, role: 'user', timestamp: 5, content: 'Book it' }]
     read()
+    await vi.waitFor(() =>
+      expect(said(getChat(id)!.items)).toEqual([
+        'user: Plan a trip to Lisbon',
+        'assistant: Day one: Alfama.',
+        'user: Then find a hotel',
+        'assistant: Casa do Largo.',
+        'user: Book it',
+      ]),
+    )
+  })
+})
+
+describe('a message you send just as a reply ends', () => {
+  it('is asked once the reply ends here, after it, and isn’t taken for the message that reply answered', async () => {
+    const id = `chat-${n++}`
+    await openChat(id, 'default')
+    rpc.mockImplementation(async (method: string) => (method === 'prompt.submit' ? { status: 'streaming' } : resumed(method)))
+    await send(id, 'Then find a hotel')
+    emit('message.start')
+    emit('message.delta', { text: 'Casa do Largo.' })
+    await vi.advanceTimersByTimeAsync(1_000)
+    // Hermes is done with the reply, which hasn't said so here yet: too late to steer it.
+    replyEnding()
+    rpc.mockClear()
+    void send(id, 'Book it')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(said(getChat(id)!.items).slice(-2)).toEqual(['assistant: Casa do Largo.', 'next: Book it'])
+    expect(submits()).toEqual([])
+    emit('message.complete', { text: 'Casa do Largo.', status: 'complete', persisted_turn: { user_row_id: 3, final_assistant_row_id: 4 } })
+    expect(said(getChat(id)!.items)).toEqual([
+      'user: Plan a trip to Lisbon',
+      'assistant: Day one: Alfama.',
+      'user: Then find a hotel',
+      'assistant: Casa do Largo.',
+      'user: Book it',
+    ])
+    expect(row(id, 'Then find a hotel')).toMatchObject({ rowId: 3 })
+    expect(getChat(id)!.items.find((i) => i.kind === 'assistant' && i.text === 'Casa do Largo.')).toMatchObject({ rowId: 4, streaming: false })
+    expect(row(id, 'Book it')).not.toHaveProperty('rowId', 3)
+    await vi.waitFor(() => expect(submits().map(([, params]) => params)).toEqual([expect.objectContaining({ text: 'Book it', queued: true })]))
+  })
+
+  it('isn’t taken for the message of a turn begun elsewhere, which is brought in before it', async () => {
+    const id = await begunElsewhere()
+    replyEnding()
+    void send(id, 'Book it')
+    await vi.advanceTimersByTimeAsync(10)
+    saved = [...BEFORE, ASKED, { id: 4, role: 'assistant', timestamp: 4, content: 'Casa do Largo.' }]
+    emit('message.complete', { text: 'Casa do Largo.', status: 'complete', persisted_turn: { user_row_id: 3, final_assistant_row_id: 4 } })
+    expect(row(id, 'Book it')).not.toHaveProperty('rowId', 3)
     await vi.waitFor(() =>
       expect(said(getChat(id)!.items)).toEqual([
         'user: Plan a trip to Lisbon',

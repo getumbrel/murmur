@@ -568,9 +568,8 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
       case 'session.steer': {
         if (!id) throw missing('Steering')
         const res = await fenced<Params>(id, (c) => ({ session_id: id, execution_generation: c.generation ?? 0, text: params.text }), method, timeoutMs)
-        // Taken in, or turned away (the reply it was for has ended): then the words go as a message.
-        if (res.status === 'rejected' || res.delivered === false) throw new WireError('That reply has ended', 4000, 'rejected')
-        return res as T
+        // Taken in, or turned away (the reply it was for has ended), as the old way says it: then the words go as a message.
+        return (res.status === 'rejected' || res.delivered === false ? { ...res, status: 'rejected' } : res) as T
       }
 
       case 'prompt.submit': {

@@ -65,10 +65,9 @@ describe('approval, while you write', () => {
     const from = mine.events.length
     await mine.request('prompt.submit', { session_id: runtime, text: risky, profile: 'default' })
     const asked = await mine.serverRequest('approval')
-    const steered = await mine.request('session.steer', { session_id: runtime, text: 'Only the scratch folder, please' }).then(
-      () => true,
-      () => false,
-    )
+    const steered = await mine
+      .request<{ status?: string }>('session.steer', { session_id: runtime, text: 'Only the scratch folder, please' })
+      .then((res) => res.status !== 'rejected', () => false)
     asked.respond({ choice: 'once' })
     const complete = await mine.until('the step', () =>
       mine.events.slice(from).find((e) => e.type === 'tool.complete' && e.session_id === runtime),

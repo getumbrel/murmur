@@ -275,10 +275,12 @@ describe('changes made against a version of the chat', () => {
     expect(h.asked('session.interrupt')).toEqual([{ session_id: 's1', execution_generation: 8 }])
   })
 
-  it('says a steer the reply turned away was turned away, so the words go as a message', async () => {
-    const h = hermes({ 'session.info': { revision: 1, execution_generation: 1 }, 'session.steer': { status: 'rejected' } })
-    const wire = gatewayWire(h.send)
-    await expect(wire.call('session.steer', { session_id: 's1', text: 'Shorter' })).rejects.toMatchObject({ reason: 'rejected' })
+  it('says a steer the reply turned away was turned away, as the old way does, so the words go as a message', async () => {
+    for (const answer of [{ status: 'rejected' }, { status: 'queued', delivered: false }]) {
+      const h = hermes({ 'session.info': { revision: 1, execution_generation: 1 }, 'session.steer': answer })
+      const wire = gatewayWire(h.send)
+      await expect(wire.call('session.steer', { session_id: 's1', text: 'Shorter' })).resolves.toMatchObject({ status: 'rejected' })
+    }
   })
 
   it('reads a chat that’s gone, not open here, or busy, in the codes Murmur has always read', async () => {

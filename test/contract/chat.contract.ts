@@ -360,6 +360,23 @@ describe('a running turn', () => {
     await socket.event('message.complete', runtime)
   })
 
+  // Too late to steer: the reply's over at Hermes, its end maybe not yet heard in Murmur. Hermes turns
+  // the nudge away rather than keep it for a step that won't come, and Murmur asks it once the reply
+  // has ended there (src/state/chats.ts deliver).
+  it('turns away a nudge that comes once the reply is over, saving nothing of it', async () => {
+    const { runtime, stored } = await newChat(socket)
+    await turn(socket, runtime, 'Go [[say: Done]]')
+    // (Hermes lets the chat go a moment after the reply's end: until then a nudge is still taken.)
+    const running = async () =>
+      (await socket.request<{ sessions?: { id?: string; running?: boolean }[] }>('session.list', { profile: 'default', limit: 10, include_hidden: true })).sessions?.find(
+        (r) => r.id === stored,
+      )?.running === true
+    for (let i = 0; i < 40 && (await running()); i++) await sleep(250)
+    await expect(socket.request('session.steer', { session_id: runtime, text: 'Shorter please' })).resolves.toMatchObject({ status: 'rejected' })
+    await sleep(1500)
+    expect((await history(stored)).map((r) => r.content)).not.toContain('Shorter please')
+  })
+
   // Ask next (/queue): Murmur holds the message while a reply is under way, and sends it the moment
   // the reply ends (src/state/chats.ts afterReply). (Not Hermes's own queue: a Stop leaves a message
   // waiting there saved in the chat, never answered.)

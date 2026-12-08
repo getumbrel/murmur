@@ -619,6 +619,8 @@ type Untold = { live: boolean; before: Set<string>; tried?: boolean }
  * looks for; by the agent's first words it has, so they bring it in (onEvent).
  */
 const untold = new Map<string, Untold>()
+/** When each chat's turn under way began, as heard here: a message sent after that is answered next. */
+const turnBegan = new Map<string, number>()
 
 /** Load a stored chat and attach to it so its live events reach us. */
 export function openChat(id: string, profile: string, speaker?: Speaker): Promise<void> {
@@ -1157,6 +1159,15 @@ export async function sendNext(id: string, text: string) {
   hold(id, { id: item.id, text, after: Math.max(-1, ...chat.items.map((i) => rowOf(i) ?? -1)), next: true })
 }
 
+/** A message that came too late to steer the reply: it waits for the reply's end, to be asked then. */
+function forAfterReply(id: string, itemId: string) {
+  patch(id, (c) => ({
+    items: c.items.map((i): ChatItem => (i.id === itemId && i.kind === 'user' ? { kind: 'next', id: i.id, text: i.text, at: i.at } : i)),
+  }))
+  const kept = held(id).find((m) => m.id === itemId)
+  if (kept) hold(id, { ...kept, next: true })
+}
+
 /**
  * Messages for after a reply, kept from a page that closed before the reply
  * ended: while it's still under way they wait for it again; otherwise their
@@ -1194,7 +1205,8 @@ function afterReply(id: string, finished: boolean) {
   // (As in send: with the connection down, it isn't thinking yet.)
   const thinking = useConnection.getState(hermesOf(chat.profile)).state === 'open'
   patch(id, (c) => ({ items: [...c.items.filter((i) => i.kind !== 'next'), mine, ...rest], ...(thinking && { status: 'thinking' }) }))
-  unsent.set(first.id, { text: first.text, files: [] })
+  // (One that came too late to steer still has what it was to say: a command's message, say.)
+  unsent.set(first.id, unsent.get(first.id) ?? { text: first.text, files: [] })
   // (Queued: should Hermes still be wrapping the last reply up, it's asked straight after.)
   void deliver(id, first.id, { queued: true })
 }
@@ -1301,11 +1313,14 @@ async function deliver(
     // While it's working, a new message steers the current reply instead of
     // waiting its turn — the way you'd interrupt a person mid-thought. (Before
     // the agent is up it can't be steered yet; then it waits its turn.)
-    const steered =
-      !question &&
-      steer &&
-      !files.length &&
-      (await onChat(id, 'session.steer', { text: prompt }).then(() => true, () => false))
+    const steering =
+      !question && steer && !files.length
+        ? await onChat<{ status?: string }>(id, 'session.steer', { text: prompt }).then((res) => res?.status ?? 'queued', () => 'refused')
+        : undefined
+    const steered = steering === 'queued'
+    // Too late: the reply's over at Hermes, its end still on its way here. It's for after the reply,
+    // asked once that ends here, as a message sent with Ask next is (afterReply).
+    if (steering === 'rejected' && isBusy(getChat(id))) return forAfterReply(id, itemId)
     // Steering, it's part of the reply under way (Hermes saves it there, or answers it next by itself).
     // Otherwise it's a message like any other, after what's there.
     patch(id, (c) => {
@@ -2615,6 +2630,7 @@ function onEvent(ev: GatewayEvent) {
 
   switch (ev.type) {
     case 'message.start': {
+      turnBegan.set(id, Date.now())
       // Everything sent from here shows as busy first, so an idle chat means it came from elsewhere.
       const chat = getChat(id)
       if (isBusy(chat)) return patch(id, (c) => ({ status: c.status === 'waiting' ? 'waiting' : 'thinking' }))
@@ -2810,6 +2826,8 @@ function onEvent(ev: GatewayEvent) {
       const persisted = payload.persisted_turn as { user_row_id?: number; final_assistant_row_id?: number } | undefined
       const reasoning = pendingReasoning.get(id)
       pendingReasoning.delete(id)
+      const began = turnBegan.get(id)
+      turnBegan.delete(id)
       patch(id, (c) => {
         let items = closeThinking(c.items).map((i) =>
           i.kind === 'tool' && i.status === 'running' ? { ...i, status: 'done' as const, endedAt: Date.now() } : i,
@@ -2824,13 +2842,16 @@ function onEvent(ev: GatewayEvent) {
             { kind: 'assistant', id: uid('a'), text: finalText, streaming: false, at: Date.now(), speaker: c.speaker },
           ]
         }
+        // What this reply answers: the last message to start a turn from before it began. (One
+        // sent here since then is answered next.)
+        const start = items.findLastIndex((i) => startsTurn(i) && !(i.kind === 'user' && i.rowId == null && began != null && i.at > began))
         // Real reasoning (not the answer echoed back) goes before the reply.
         if (
           reasoning &&
           reasoning.trim() !== finalText &&
           !items.some((i) => i.kind === 'thinking' && i.text === reasoning)
         ) {
-          const at = items.findLastIndex(startsTurn) + 1
+          const at = start + 1
           const now = Date.now()
           items.splice(at, 0, {
             kind: 'thinking',
@@ -2863,15 +2884,14 @@ function onEvent(ev: GatewayEvent) {
         const final = persisted?.final_assistant_row_id
         const said = items.findLastIndex((i) => i.kind === 'assistant')
         const reply = items[said]
-        if (final != null && reply?.kind === 'assistant' && reply.rowId == null && said > items.findLastIndex(startsTurn))
+        if (final != null && reply?.kind === 'assistant' && reply.rowId == null && said > start)
           items = replaceAt(items, said, { ...reply, rowId: final })
         // The message that started this reply is saved now: yours can be edited. (Begun elsewhere,
         // its message isn't one of the messages here.)
         const rowId = persisted?.user_row_id
-        const at = items.findLastIndex(startsTurn)
-        const asked = items[at]
+        const asked = items[start]
         if (rowId != null && !begunElsewhere.has(id) && (asked?.kind === 'user' || asked?.kind === 'wake') && asked.rowId == null) {
-          items = items.map((i, n) => (n === at ? { ...asked, rowId } : i))
+          items = items.map((i, n) => (n === start ? { ...asked, rowId } : i))
         }
         // A message steering it that no step took in: Hermes answers it next, after this reply.
         return { items: takeIn(items), status: status === 'error' ? 'error' : 'idle', turns: (c.turns ?? 0) + 1 }
