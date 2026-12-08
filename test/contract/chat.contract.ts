@@ -803,7 +803,10 @@ describe('changing a chat', () => {
     )
     await socket.until('the second try', () => socket.of(runtime).filter((e) => e.type === 'message.complete').length === 2 || undefined)
     const rows = await history(stored)
-    expect(rows.filter((r) => r.role === 'user')).toEqual([expect.objectContaining({ content: expect.stringContaining(`@image:${saved(image.path)}`) })])
+    const picture = GATEWAY
+      ? expect.stringMatching(new RegExp(`@image:\\S+${saved(image.path).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
+      : expect.stringContaining(`@image:${image.path}`)
+    expect(rows.filter((r) => r.role === 'user')).toEqual([expect.objectContaining({ content: picture })])
     const asked = (await modelRequests()).filter((r) => JSON.stringify(r.body.messages ?? '').includes('[[say: A dot]]'))
     expect(JSON.stringify(asked.at(-1)!.body.messages.at(-1))).toContain(saved(image.path))
     if (!GATEWAY) return

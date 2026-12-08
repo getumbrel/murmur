@@ -21,7 +21,7 @@ import type { CatalogApp } from '@/state/apps'
 import { arrangeApps, readHostedAccounts, readHostedCatalog, reasonOf } from '@/state/hosted-apps'
 import { CONSENT_KEY, forgetHostedConsent, hostedConsent, recordHostedConsent } from '@/state/hosted-apps-consent'
 import { allowHostedApps, hideDesktopToolsets, HOSTED_TOOLSET } from '@/state/toolsets'
-import { agentName, api, connect, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
+import { GATEWAY, agentName, api, connect, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
 
 const run = promisify(execFile)
 const ACCOUNT = { type: 'account' }
@@ -287,9 +287,10 @@ describe('agents and apps through Nous', () => {
         result: { settled_by: 'continue' },
       })
 
+    // (A gateway Hermes knows no such chat at all; the dashboard's says it isn't that chat's card.)
     for (const error of [await connect('r-no-such-chat'), await respond('r-no-such-chat')]) {
       expect(error.code).toBe(4001)
-      expect(reasonOf(error)).toBe('NOT_OWNER')
+      expect(reasonOf(error)).toBe(GATEWAY ? 'not_found' : 'NOT_OWNER')
     }
     // An agent kept from apps through Nous can't reach them from its chat either.
     const off = await connect(chats.off)

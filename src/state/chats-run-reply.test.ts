@@ -16,6 +16,7 @@ const run = (id: string) => ({
   title: 'Forecast · Dec 08 07:00',
   model: 'murmur-fake-small',
   cwd: '/opt/data',
+  user_id: 'cron-owner',
   system_prompt: 'You are running as a scheduled cron job. There is no user present.',
   model_config: JSON.stringify({ _context_route: { model: 'murmur-fake-small' }, _usage_anchor: { prompt_tokens: 12 } }),
   messages: [
@@ -96,6 +97,7 @@ describe('a reply in a routine’s run', () => {
     const [session] = imported[0].sessions
     expect(session).toMatchObject({ id: copy, source: 'desktop', parent_session_id: 'run-2', model: 'murmur-fake-small', cwd: '/opt/data' })
     expect(session).not.toHaveProperty('system_prompt')
+    expect(session).not.toHaveProperty('user_id')
     expect(JSON.parse(session.model_config)).toEqual({ _branched_from: 'run-2' })
     expect(session.messages.map((r) => r.id)).toEqual([1, 2])
 

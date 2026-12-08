@@ -1717,6 +1717,8 @@ type Exported = { title?: string | null; model_config?: unknown; messages?: Expo
 
 /** What of a chat's own row its copy keeps: how it talks to its model, and where it works. The rest starts afresh. */
 const CARRIED = ['model', 'system_prompt', 'user_id', 'cwd', 'git_branch', 'git_repo_root', 'billing_provider', 'billing_base_url', 'billing_mode']
+/** What a routine's run keeps of its own: carried on, it's a chat of yours. */
+const RUNS_OWN = new Set(['system_prompt', 'user_id'])
 
 const set = (flag: unknown) => flag === true || flag === 1 || flag === '1'
 /** Still part of the conversation (rows from before these flags existed all are). */
@@ -1785,11 +1787,12 @@ export async function copyChat(id: string, profile: string, rowId?: number, { ru
   const startedAt = Date.now() / 1000
   // A routine's run carried on becomes a chat, not a run: its instructions (that nobody is there to
   // answer) stay behind, and Hermes gives the copy a chat's own, as it does a run it continues itself.
+  // So does whose it was: a gateway Hermes won't open a chat kept under its scheduler's name for you.
   const config: Record<string, unknown> = { ...(run ? {} : configOf(exported)), _branched_from: id }
   // (How full the original was is its own count; the copy's is taken on its first turn.)
   delete config._usage_anchor
   const session = {
-    ...Object.fromEntries(CARRIED.filter((key) => !run || key !== 'system_prompt').map((key) => [key, exported[key] ?? null])),
+    ...Object.fromEntries(CARRIED.filter((key) => !run || !RUNS_OWN.has(key)).map((key) => [key, exported[key] ?? null])),
     id: copy,
     source: 'desktop',
     // Unnamed, the first thing said in it names it (Hermes names a chat that has none).
