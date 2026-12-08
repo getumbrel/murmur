@@ -174,13 +174,25 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
 
   // ── Chats ─────────────────────────────────────────────────────────────────
 
-  type Live = { key: string; count: number; busy: boolean; ask?: string }
+  type Live = { key: string; count: number; busy: boolean; ask?: string; told?: number }
 
-  /** Live chats by their live id, as last seen: how many messages each held, whether it was busy, the ask it waits on. */
+  /** Live chats by their live id, as last seen: how many messages each held, whether it was busy, the ask it waits on, the reply last told. */
   const live = new Map<string, Live>()
   let looked = 0
+  /** Chats Hermes said changed since the last look. */
+  const changed = new Set<string>()
+
+  /** What Hermes says as it goes: which chats changed, for a look at them even where nothing else shows it. */
+  function heard(event: { type: string; payload?: unknown }) {
+    if (event.type !== 'sessions.changed') return
+    const changes = (event.payload as { changes?: { session_ids?: unknown }[] } | undefined)?.changes
+    for (const change of Array.isArray(changes) ? changes : [])
+      for (const id of Array.isArray(change?.session_ids) ? change.session_ids : []) if (typeof id === 'string') changed.add(id)
+  }
 
   async function chats() {
+    const touched = new Set(changed)
+    changed.clear()
     const { sessions: rows } = await call<{ sessions: LiveRow[] }>('session.active_list')
     const since = looked
     looked = now()
@@ -203,8 +215,9 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
       } else if (chat.busy) {
         chat.busy = false
         await finished(chat)
-      } else if (since && (grew || (!was && count))) {
-        // A reply that came and went between looks: told if it's new since the last one.
+      } else if (since && (grew || (!was && count) || touched.has(row.id) || touched.has(row.session_key))) {
+        // A reply that came and went between looks: told if it's new since the last one. (One asked
+        // again in the place of a failed one leaves the count as it was; Hermes still says it changed.)
         await finished(chat, since)
       }
     }
@@ -256,8 +269,12 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
       // A chat opened again isn't a reply: its newest answer is older than the last look.
       const answeredAt = messages.findLast((m) => m.role === 'assistant')?.timestamp ?? 0
       if (since && answeredAt * 1000 < since - SLACK_MS) return
+      // Told once, however many ways it's seen.
+      if (answeredAt && answeredAt === chat.told) return
       const note = replyNote(await nameOf(owner.profile), { id: chat.key, profile: owner.profile }, messages)
-      if (note) return tell({ kind: 'note', note })
+      if (!note) continue
+      chat.told = answeredAt
+      return tell({ kind: 'note', note })
     }
   }
 
@@ -414,7 +431,7 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
   /** Whether a round is running somewhere, so groups are looked at often. */
   const rounds = () => [...rooms.values()].some((r) => r.live)
 
-  return { chats, busy, runs, groups, rounds }
+  return { chats, busy, runs, groups, rounds, heard }
 }
 
 /** Oldest first, in the order Hermes saved them (its ids count up; two can share a timestamp). */
@@ -470,6 +487,7 @@ export function watchHermes(hermes: Hermes, tell: (moment: Moment) => void) {
   const socket = openSocket(hermes, {
     onOpen: () => loops.forEach((l) => l.soon(0)),
     onEvent: (event: HermesEvent) => {
+      watcher.heard(event)
       if (event.type === 'sessions.changed') {
         chats.soon(300)
         groups.soon(700)

@@ -163,6 +163,27 @@ describe('chats', () => {
     expect(told).toHaveLength(2)
   })
 
+  it('tells a question asked again in the place of a failed one, which Hermes says changed the chat, once', async () => {
+    const { state, told, watcher } = fakeHermes()
+    const now = Date.now() / 1000
+    state.sessions.default = [{ id: 'c11' }]
+    state.messages.c11 = [{ role: 'user', content: 'What should I cook?', timestamp: now - 120 }]
+    state.live = [{ id: 'c11', session_key: 'c11', status: 'idle', message_count: 2 }]
+    await watcher.chats()
+    // Asked again between looks: the answer takes the failed turn's place, so the count stays.
+    state.messages.c11 = [{ role: 'user', content: 'What should I cook?', timestamp: now - 120 }, { role: 'assistant', content: 'Risotto.', timestamp: now }]
+    await watcher.chats()
+    expect(told).toEqual([])
+    const changed = { type: 'sessions.changed', payload: { changes: [{ session_ids: ['c11'] }] } }
+    watcher.heard(changed)
+    await watcher.chats()
+    expect(told.map((m) => m.kind === 'note' && m.note.body)).toEqual(['Risotto.'])
+    // Changed again (named, read), it isn't news again.
+    watcher.heard(changed)
+    await watcher.chats()
+    expect(told).toHaveLength(1)
+  })
+
   it('follows a long chat that Hermes compacts under a new id', async () => {
     const { state, told, watcher } = fakeHermes()
     state.sessions.atlas = [{ id: 'c10' }]
