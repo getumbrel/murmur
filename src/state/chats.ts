@@ -1312,10 +1312,14 @@ async function deliver(
     if (question) await replyInstead(id, question)
     // While it's working, a new message steers the current reply instead of
     // waiting its turn — the way you'd interrupt a person mid-thought. (Before
-    // the agent is up it can't be steered yet; then it waits its turn.)
+    // the agent is up, Hermes 0.23 and older can't steer it yet: then it's for
+    // after the reply, as one that comes as the reply ends is.)
     const steering =
       !question && steer && !files.length
-        ? await onChat<{ status?: string }>(id, 'session.steer', { text: prompt }).then((res) => res?.status ?? 'queued', () => 'refused')
+        ? await onChat<{ status?: string }>(id, 'session.steer', { text: prompt }).then(
+            (res) => res?.status ?? 'queued',
+            (e: unknown) => ((e as { code?: number } | null)?.code === 4010 ? 'rejected' : 'refused'),
+          )
         : undefined
     const steered = steering === 'queued'
     // Too late: the reply's over at Hermes, its end still on its way here. It's for after the reply,

@@ -262,3 +262,41 @@ describe('a message sent before the reply it follows has begun', () => {
   })
 })
 
+
+describe('a message sent while the agent is still getting ready (Hermes 0.23 and older)', () => {
+  it('waits for the reply under way, shown after it, and is asked once that ends', async () => {
+    const id = `chat-${n++}`
+    await openChat(id, 'default')
+    rpc.mockImplementation(async (method: string) => {
+      if (method === 'session.steer') throw Object.assign(new Error('agent does not support steer'), { code: 4010 })
+      if (method === 'prompt.submit') return { status: 'streaming' }
+      return resumed(method)
+    })
+    await send(id, 'Then find a hotel')
+    await send(id, 'Book it')
+    expect(said(getChat(id)!.items).slice(-2)).toEqual(['user: Then find a hotel', 'next: Book it'])
+    emit('message.start')
+    emit('message.delta', { text: 'Casa do Largo.' })
+    // (The thread shows what waits after the reply, wherever it is in the list.)
+    expect(said(getChat(id)!.items).slice(-2)).toEqual(expect.arrayContaining(['assistant: Casa do Largo.', 'next: Book it']))
+    expect(submits()).toHaveLength(1)
+    // (0.21 names no rows.)
+    emit('message.complete', { text: 'Casa do Largo.', status: 'complete' })
+    await vi.waitFor(() => expect(submits()).toHaveLength(2))
+    expect(submits()[1][1]).toMatchObject({ text: 'Book it', queued: true })
+    saved = [...BEFORE, ASKED, { id: 4, role: 'assistant', timestamp: 4, content: 'Casa do Largo.' }]
+    emit('message.start')
+    emit('message.delta', { text: 'Booked.' })
+    await vi.advanceTimersByTimeAsync(1_000)
+    emit('message.complete', { text: 'Booked.', status: 'complete' })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(said(getChat(id)!.items)).toEqual([
+      'user: Plan a trip to Lisbon',
+      'assistant: Day one: Alfama.',
+      'user: Then find a hotel',
+      'assistant: Casa do Largo.',
+      'user: Book it',
+      'assistant: Booked.',
+    ])
+  })
+})
