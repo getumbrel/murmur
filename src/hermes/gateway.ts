@@ -19,7 +19,7 @@ import {
   type GatewayEventName,
 } from './vendor/json-rpc-gateway'
 import type { ServerRequest as WireRequest } from './vendor/json-rpc-channel'
-import { chatModelOf, gatewayWire, type ChatModel, type GatewayWire, type Prompt } from '@shared/chat-wire.ts'
+import { chatModelOf, gatewayWire, READY_WAIT_MS, type ChatModel, type GatewayWire, type Prompt } from '@shared/chat-wire.ts'
 import { SESSION_CHECK } from './rest'
 import { browserServers, firstHermes, HERMES_GONE, HERMES_PARAM, hermesIds, noteHome, onHermesIds } from './instance'
 import { noteAnswer, routeCall } from './route'
@@ -222,14 +222,6 @@ function settleModel(link: Link, model: ChatModel) {
   if (was !== model) for (const handler of [...modelHandlers]) handler(model, link.hermes, was)
 }
 
-/**
- * How long an open connection may stay silent about where its chats are,
- * before they're taken to be in the dashboard. Every Hermes says it at once,
- * except a 1.0 dashboard whose gateway is still coming up: it holds the
- * connection until it can hand it over, or closes it (up to a minute).
- */
-const READY_WAIT_MS = 65_000
-
 /** Until the connection has said where the chats are (a call waits across a redial for the next one to say it). */
 function whenReady(link: Link): Promise<void> {
   if (link.ready) return Promise.resolve()
@@ -411,14 +403,10 @@ export async function rpc<T = Record<string, unknown>>(
   await whenOpen(to.hermes)
   const link = linkTo(to.hermes)
   await whenReady(link)
-  if (link.model === 'gateway' && link.wire) {
-    const result = await link.wire.call<T>(method, to.params, timeoutMs)
-    noteAnswer(to.hermes, result)
-    return result
-  }
-  const result = await link.client.request<T>(method, to.params, timeoutMs)
+  const wire = link.model === 'gateway' ? link.wire : undefined
+  const result = wire ? await wire.call<T>(method, to.params, timeoutMs) : await link.client.request<T>(method, to.params, timeoutMs)
   noteAnswer(to.hermes, result)
-  noteOpen(link, method, to.params, result)
+  if (!wire) noteOpen(link, method, to.params, result)
   return result
 }
 

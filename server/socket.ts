@@ -8,7 +8,7 @@
 // keeps its chats (as each connection's first frame says), through the same
 // translation (shared/chat-wire.ts).
 
-import { chatModelOf, gatewayWire, type ChatModel, type GatewayWire } from '../shared/chat-wire.ts'
+import { chatModelOf, gatewayWire, READY_WAIT_MS, type ChatModel, type GatewayWire } from '../shared/chat-wire.ts'
 import type { Hermes } from './hermes.ts'
 
 export type HermesEvent = { type: string; session_id?: string; payload?: unknown }
@@ -39,8 +39,6 @@ type Handlers = {
 const PING_MS = 20_000
 const PING_TIMEOUT_MS = 15_000
 const MAX_BACKOFF_MS = 30_000
-/** How long a connection may take to say where its chats are, before they're taken to be in the dashboard (a 1.0 dashboard holds it up to a minute while its gateway comes up). */
-const READY_WAIT_MS = 65_000
 
 export function openSocket(hermes: Pick<Hermes, 'socketUrl'>, handlers: Handlers = {}): HermesSocket {
   let socket: WebSocket | undefined

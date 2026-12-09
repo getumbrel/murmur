@@ -485,7 +485,7 @@ describe('the agent’s questions', () => {
 describe('what the gateway has no word for', () => {
   it('says so as a missing method, so Murmur takes its other way', async () => {
     const wire = gatewayWire(hermes().send)
-    for (const method of ['session.undo', 'session.branch', 'session.branch_stored', 'session.title'])
+    for (const method of ['session.undo', 'session.branch_stored'])
       await expect(wire.call(method, { session_id: 's1' })).rejects.toMatchObject({ code: -32601 })
   })
 

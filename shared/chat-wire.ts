@@ -24,6 +24,14 @@ type Params = Record<string, unknown>
 type WireEvent = { type: string; session_id?: string; payload?: unknown; seq?: number; execution_generation?: unknown; [key: string]: unknown }
 export type Send = <T>(method: string, params: Params, timeoutMs?: number) => Promise<T>
 
+/**
+ * How long an open connection may stay silent about where its chats are,
+ * before they're taken to be in the dashboard. Every Hermes says it at once,
+ * except a 1.0 dashboard whose gateway is still coming up: it holds the
+ * connection until it can hand it over, or closes it (up to a minute).
+ */
+export const READY_WAIT_MS = 65_000
+
 /** What a connection's ready frame says about where its chats live. */
 export function chatModelOf(payload: unknown): ChatModel {
   return (payload as { session_authority?: unknown } | null)?.session_authority === true ? 'gateway' : 'legacy'
@@ -663,10 +671,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
 
       case 'session.undo':
       case 'session.branch_stored':
-      case 'session.branch':
-      case 'session.title':
-      case 'image.generate.attach':
-        // Asked of a gateway Hermes another way (rewind, branch, REST): see chats.ts.
+        // Asked of a gateway Hermes another way (rewind, branch): see chats.ts.
         throw missing(method)
 
       default:
@@ -803,14 +808,11 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
   return {
     call,
     event,
-    mutate,
     /** Undo, and edit-and-resend: the chat goes back to before one of your messages. */
     rewind: (id: string, row: number) => mutate(id, 'rewind', { target_message_id: row }),
     /** A copy of the chat, up to and including one row. */
     branch: (id: string, title: string | undefined, through?: number) =>
       mutate<{ branched_session_id?: string }>(id, 'branch', { ...(title && { title }), ...(through && { through_message_id: through }) }),
-    /** Everything this connection knew of a chat, let go (the chat's gone, or the connection changed kind). */
-    forget: (id: string) => void chats.delete(id),
     /** The socket dropped: what it was watching it watches no more. What each page has of a reply stays, for the replay. */
     dropped: () => {
       for (const c of chats.values()) c.subscription = undefined
