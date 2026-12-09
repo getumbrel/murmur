@@ -129,7 +129,7 @@ const PROFILED = new Set([
   'session.events.since', 'session.mutate', 'session.stats', 'session.account_usage', 'session.context_breakdown',
   'session.control.read', 'prompt.submit', 'prompt.btw', 'prompt.background', 'approval.respond',
   'clarify.respond', 'approval.pending', 'config.set', 'config.get', 'image.attach_bytes', 'file.attach',
-  'message.react', 'process.list', 'process.kill', 'process.stop', 'subagent.list', 'subagent.tail',
+  'message.react', 'process.list', 'process.kill', 'process.stop', 'subagent.list', 'subagent.tail', 'subagent.interrupt',
   'slash.exec', 'command.dispatch', 'reload.mcp', 'connectors.connect', 'connection.respond',
 ])
 

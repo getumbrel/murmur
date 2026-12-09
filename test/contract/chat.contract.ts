@@ -15,7 +15,7 @@ import { askRead, isUnread, useSeen } from '@/state/seen'
 import { errandsOf, isYours, sentItems, wakeItems, type SavedRow } from '@/features/chat/wake'
 import { holdsSummary } from '@/features/chat/compaction'
 import { limitLiftsAt, limitWait } from '@/features/chat/errors'
-import { api, connect, GATEWAY, modelRequests, MURMUR, newChat, q, sleep, turn, UMBREL_IMAGE, whenIdle, type Socket } from './client'
+import { agentName, api, connect, GATEWAY, modelRequests, MURMUR, newChat, q, removeAgent, sleep, turn, UMBREL_IMAGE, whenIdle, type Socket } from './client'
 import type { GatewayEvent } from '@/hermes/gateway'
 import { toolsTag } from './fake-model'
 
@@ -495,6 +495,27 @@ describe('a running turn', () => {
 })
 
 describe('a helper sent off', () => {
+  // The chat's own agent is named with every call about it (another agent's chats live with that agent on
+  // a gateway Hermes): calling a helper back is one of them, else Hermes looks for it with the main agent.
+  it('is called back from a chat of another agent, and stops', async () => {
+    const agent = agentName('helpers')
+    await socket.request('profiles.create', { name: agent, share_auth: true }, 120_000)
+    try {
+      const { runtime } = await newChat(socket, agent)
+      const goal = 'Take your time [[slow: 400]] [[say: one two three four five six seven eight nine ten eleven twelve]]'
+      await turn(socket, runtime, `Ask a helper [[tool: delegate_task {"goal":"${goal}"}]]`, agent)
+      const started = await socket.until('the helper at work', () =>
+        socket.of(runtime).find((e) => e.type === 'subagent.start' || e.type === 'subagent.progress' || e.type === 'subagent.thinking'),
+      )
+      const helper = String((started.payload as { subagent_id?: unknown }).subagent_id)
+      await expect(socket.request('subagent.interrupt', { session_id: runtime, subagent_id: helper })).resolves.toMatchObject({ found: true })
+      const back = await socket.until('the helper to stop', () => socket.of(runtime).find((e) => e.type === 'subagent.complete'), 60_000)
+      expect((back.payload as { status?: string }).status).not.toBe('completed')
+    } finally {
+      await removeAgent(agent)
+    }
+  })
+
   it('works in the background, and Hermes wakes the agent with a marked message when it’s back', async () => {
     const { runtime, stored } = await newChat(socket)
     // The goal comes back in the wake, so the woken reply streams slowly too.

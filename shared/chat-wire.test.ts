@@ -133,6 +133,8 @@ describe('a chat of another agent', () => {
     await wire.call('plugin.murmur-voice.spoken', { session_id: 's1', you: 'Hi', voice: 'Hello' })
     await wire.call('connectors.connect', { owner: { type: 'session', session_id: 's1' }, connectors: ['slack'] })
     await wire.call('connection.respond', { owner: { type: 'session', session_id: 's1' }, op_id: 'op', result: { settled_by: 'continue' } })
+    // Calling back a helper it sent off.
+    await wire.call('subagent.interrupt', { session_id: 's1', subagent_id: 'h1' })
     for (const [method, params] of h.calls) expect([method, params.profile]).toEqual([method, 'atlas'])
     expect(h.asked('plugin.murmur-voice.spoken')).toEqual([{ session_id: 's1', you: 'Hi', voice: 'Hello', profile: 'atlas' }])
   })
