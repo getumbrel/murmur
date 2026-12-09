@@ -215,7 +215,7 @@ describe('sending', () => {
     const h = hermes({ 'image.attach_bytes': { path: '/att/a.jpg' } })
     const wire = gatewayWire(h.send)
     await wire.call('image.attach_bytes', { session_id: 's1', data: 'AAA', name: 'a.jpg' })
-    await wire.call('prompt.submit', { session_id: 's1', text: 'What’s this?', queued: true, surface: 'murmur' })
+    const res = await wire.call<Params>('prompt.submit', { session_id: 's1', text: 'What’s this?', queued: true, surface: 'murmur' })
     const [submit] = h.asked('prompt.submit')
     expect(submit).toMatchObject({
       session_id: 's1',
@@ -226,6 +226,8 @@ describe('sending', () => {
       attachments: [{ path: '/att/a.jpg', mime: 'image/jpeg' }],
     })
     expect(submit.submission_id).toMatch(/^[0-9a-f-]{36}$/)
+    // Said back: the turn's end names the message it answered by it.
+    expect(res.submission_id).toBe(submit.submission_id)
     // Sent with that message: the next one goes without.
     await wire.call('prompt.submit', { session_id: 's1', text: 'And this?' })
     expect(h.asked('prompt.submit')[1]).not.toHaveProperty('attachments')

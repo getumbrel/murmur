@@ -1371,7 +1371,7 @@ async function deliver(
       const submit = () =>
         onChat<SubmitResult>(id, 'prompt.submit', { text: prompt, profile: chat.profile, ...spoken, ...(queued && { queued: true }) })
       const res = question ? await whileSettling(submit) : await submit()
-      if (res.user_row_id != null) setRowId(id, itemId, res.user_row_id)
+      taking(id, itemId, res)
     }
     unsent.delete(itemId)
     release(id, [itemId])
@@ -1461,7 +1461,21 @@ function patchAttachment(id: string, itemId: string, index: number, news: { path
   }))
 }
 
-type SubmitResult = { status?: string; user_row_id?: number | null }
+type SubmitResult = { status?: string; user_row_id?: number | null; submission_id?: string }
+
+/**
+ * Messages by the name they were sent under, for a turn's end to say which one it answered where
+ * Hermes can't name the saved message when it takes it (a gateway, for one waiting its turn).
+ */
+const submitted = new Map<string, string>()
+function taking(id: string, itemId: string, res: SubmitResult) {
+  if (res.user_row_id != null) setRowId(id, itemId, res.user_row_id)
+  else if (res.submission_id) {
+    submitted.set(res.submission_id, itemId)
+    // (A turn that ended without naming it never will.)
+    if (submitted.size > 200) submitted.delete(submitted.keys().next().value!)
+  }
+}
 
 function setRowId(id: string, itemId: string, rowId: number) {
   patch(id, (c) => ({ items: c.items.map((i) => (i.id === itemId && i.kind === 'user' ? { ...i, rowId } : i)) }))
@@ -1527,7 +1541,7 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
       // Asking the very first message again empties the chat before it's answered.
       confirm_empty_truncate: true,
     })
-    if (res.user_row_id != null) setRowId(id, next.id, res.user_row_id)
+    taking(id, next.id, res)
   } catch (e) {
     // A picture queued for this try mustn't ride along with your next message.
     for (const path of queued) void onChat(id, 'image.detach', { path }).catch(() => {})
@@ -2849,7 +2863,11 @@ function onEvent(ev: GatewayEvent) {
     case 'message.complete': {
       const status = String(payload.status ?? 'complete')
       runningCalls.delete(id)
-      const persisted = payload.persisted_turn as { user_row_id?: number; final_assistant_row_id?: number } | undefined
+      const persisted = payload.persisted_turn as
+        | { user_row_id?: number; final_assistant_row_id?: number; submission_id?: string }
+        | undefined
+      const sent = persisted?.submission_id ? submitted.get(persisted.submission_id) : undefined
+      if (persisted?.submission_id) submitted.delete(persisted.submission_id)
       const reasoning = pendingReasoning.get(id)
       pendingReasoning.delete(id)
       const began = turnBegan.get(id)
@@ -2871,7 +2889,9 @@ function onEvent(ev: GatewayEvent) {
         // What this reply answers: the message Hermes saved for it, where that's known here; else the
         // last message to start a turn from before it began. (One sent here since then, or held for
         // after it, is answered next.)
-        const named = persisted?.user_row_id == null ? -1 : items.findIndex((i) => startsTurn(i) && rowOf(i) === persisted.user_row_id)
+        // (Or by the name it was sent under, where Hermes couldn't say its row when it took it.)
+        const byRow = persisted?.user_row_id == null ? -1 : items.findIndex((i) => startsTurn(i) && rowOf(i) === persisted.user_row_id)
+        const named = byRow >= 0 || !sent ? byRow : items.findIndex((i) => startsTurn(i) && i.id === sent)
         const start =
           named >= 0 ? named : items.findLastIndex((i) => startsTurn(i) && !(i.kind === 'user' && i.rowId == null && began != null && i.at > began))
         // Real reasoning (not the answer echoed back) goes before the reply.

@@ -604,7 +604,9 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         try {
           const res = await raw<Params>('prompt.submit', out, timeoutMs)
           note(id, res)
-          return res as T
+          // Under the name it went as: a turn's end names its message by it (persisted_turn.submission_id),
+          // where the receipt can't say which saved message is yours yet.
+          return { ...res, submission_id: res.submission_id ?? out.submission_id } as T
         } catch (e) {
           c.photos.unshift(...photos)
           throw e
