@@ -79,14 +79,14 @@ async function mailPlugin(): Promise<{ dir: string; done: () => void } | null> {
   chmodSync(dir, 0o755)
   const holder = `murmur-contract-plugin-${process.pid}`
   try {
-    await run('docker', ['rm', '-f', holder]).catch(() => {})
+    await run('docker', ['rm', '-fv', holder]).catch(() => {})
     await run('docker', ['create', '--name', holder, pinned], { maxBuffer: 1 << 20 })
     await run('docker', ['cp', `${holder}:/opt/hermes/plugins/murmur-mail/.`, dir])
   } catch (error) {
     rmSync(dir, { recursive: true, force: true })
     throw new Error(`No murmur-mail plugin in the pinned Hermes image (${pinned}) to test with: ${String(error)}`)
   } finally {
-    await run('docker', ['rm', '-f', holder]).catch(() => {})
+    await run('docker', ['rm', '-fv', holder]).catch(() => {})
   }
   return { dir, done: () => rmSync(dir, { recursive: true, force: true }) }
 }
@@ -101,7 +101,7 @@ export type HermesContainer = { name: string; image: string; url: string; versio
 export async function startHermes(image = hermesImage()): Promise<HermesContainer> {
   const name = `murmur-contract-${process.pid}`
   const port = await freePort()
-  await run('docker', ['rm', '-f', name]).catch(() => {})
+  await run('docker', ['rm', '-fv', name]).catch(() => {})
   const plugin = await mailPlugin()
   await run('docker', [
     plugin ? 'create' : 'run', ...(plugin ? [] : ['-d']), '--name', name,
@@ -134,7 +134,8 @@ export async function startHermes(image = hermesImage()): Promise<HermesContaine
       ({ stdout, stderr }) => stdout + stderr,
       (error: Error) => `Couldn’t read the logs: ${error.message}`,
     )
-  const stop = async () => void (await run('docker', ['rm', '-f', name]).catch(() => {}))
+  // With the data Hermes kept, which its image gives a volume of its own.
+  const stop = async () => void (await run('docker', ['rm', '-fv', name]).catch(() => {}))
   try {
     const version = await until('Hermes to start', 180_000, async () => {
       const status = (await (await fetch(`${url}/api/status`)).json()) as { version?: string; gateway_running?: boolean }
