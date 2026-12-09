@@ -240,13 +240,17 @@ const quietRun = (s: LastSession) =>
  * Whether Hermes's newest chat is one of a routine's runs (asked once per
  * chat). A run with nothing to say gives way to the newest chat that did say
  * something: a conversation, or a run with a result. Each run is read once.
+ * So does a chat nothing's been said in yet: the Hermes Agent dashboard's Chat
+ * page starts one each time it's opened, and one Murmur just started is still
+ * on its way (it's in its own chat screen till then).
  */
 export async function placeLastChats<P extends Profile>(profiles: P[]): Promise<P[]> {
   return Promise.all(
     profiles.map(async (p) => {
       if (!p.last_session?.id) return p
-      const last = { ...p.last_session, run: Boolean(await runOf(p.name, p.last_session.id).catch(() => null)) }
-      if (!quietRun(last)) return { ...p, last_session: await reported(p.name, last) }
+      const blank = p.last_session.message_count === 0
+      const last = blank ? p.last_session : { ...p.last_session, run: Boolean(await runOf(p.name, p.last_session.id).catch(() => null)) }
+      if (!blank && !quietRun(last)) return { ...p, last_session: await reported(p.name, last) }
       try {
         const res = await api.get<{ sessions?: LastSession[] }>(
           `/api/sessions?profile=${encodeURIComponent(p.name)}&limit=8&order=recent&min_messages=1`,
