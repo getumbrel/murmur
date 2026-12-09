@@ -1,0 +1,232 @@
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createVerify, generateKeyPairSync } from 'node:crypto'
+import http2 from 'node:http2'
+import type net from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { answerFor, createApns, createSimulator, livePayloadFor, payloadFor, type Alert } from './apns.ts'
+import { MAX_BODY } from './forwarder.ts'
+
+// Apple's side, against a stand-in Apple over HTTP/2 (without TLS, as only the
+// address differs), and a simulator's, against a stand-in xcrun.
+
+const token = 'ab'.repeat(32)
+const alert = (more: Partial<Alert> = {}): Alert => ({ token, kid: 'k1', body: Buffer.from('sealed'), ttl: 3600, ...more })
+
+const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+const key = privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
+const b = (text: string) => Buffer.from(text, 'base64url')
+
+type Seen = { headers: http2.IncomingHttpHeaders; body: string }
+let apple: http2.Http2Server
+let origin: string
+let seen: Seen[]
+let sessions: number
+let answer: () => { status: number; reason?: string }
+
+beforeAll(async () => {
+  apple = http2.createServer()
+  apple.on('session', () => sessions++)
+  apple.on('stream', (stream: http2.ServerHttp2Stream, headers) => {
+    const chunks: Buffer[] = []
+    stream.on('data', (chunk: Buffer) => chunks.push(chunk))
+    stream.on('end', () => {
+      seen.push({ headers, body: Buffer.concat(chunks).toString() })
+      const { status, reason } = answer()
+      stream.respond({ ':status': status, 'content-type': 'application/json' })
+      stream.end(reason ? JSON.stringify({ reason }) : undefined)
+    })
+  })
+  await new Promise<void>((done) => apple.listen(0, '127.0.0.1', done))
+  origin = `http://127.0.0.1:${(apple.address() as net.AddressInfo).port}`
+})
+
+afterAll(() => apple.close())
+
+beforeEach(() => {
+  seen = []
+  sessions = 0
+  answer = () => ({ status: 200 })
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+})
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('what Apple is sent', () => {
+  it('is an alert in Murmur’s own words, carrying the note as it came and the key it’s for', () => {
+    expect(JSON.parse(payloadFor({ body: Buffer.from([1, 2, 250]), kid: 'k1' }))).toEqual({
+      aps: { alert: { title: 'Murmur', body: 'Something new from your agents.' }, 'mutable-content': 1, sound: 'default' },
+      m: 'AQL6',
+      k: 'k1',
+    })
+  })
+
+  it('fits in Apple’s 4 KB with the longest body the forwarder takes', () => {
+    const payload = payloadFor({ body: Buffer.alloc(MAX_BODY, 255), kid: 'k'.repeat(32) })
+    expect(Buffer.byteLength(payload)).toBeLessThanOrEqual(4096)
+  })
+
+  it('goes at once, as an alert for the app, expiring with the push, signed with a provider token', async () => {
+    const apns = createApns({ origin, key, keyId: 'KEY1234567', teamId: 'TEAM123456', topic: 'com.umbrel.murmur' })
+    const now = Date.now()
+    expect(await apns.send(alert({ topic: 'chat-c1' }))).toEqual({ status: 201 })
+    const [{ headers, body }] = seen
+    expect(headers).toMatchObject({
+      ':method': 'POST',
+      ':path': `/3/device/${token}`,
+      'apns-push-type': 'alert',
+      'apns-topic': 'com.umbrel.murmur',
+      'apns-priority': '10',
+      'apns-collapse-id': 'chat-c1',
+    })
+    expect(Number(headers['apns-expiration'])).toBeCloseTo(Math.floor(now / 1000) + 3600, -1)
+    expect(JSON.parse(body)).toMatchObject({ m: Buffer.from('sealed').toString('base64url'), k: 'k1' })
+
+    const [head, claims, signature] = String(headers.authorization).replace(/^bearer /, '').split('.')
+    expect(JSON.parse(b(head).toString())).toEqual({ alg: 'ES256', kid: 'KEY1234567' })
+    expect(JSON.parse(b(claims).toString())).toEqual({ iss: 'TEAM123456', iat: expect.closeTo(now / 1000, -1) })
+    expect(createVerify('SHA256').update(`${head}.${claims}`).verify({ key: publicKey, dsaEncoding: 'ieee-p1363' }, b(signature))).toBe(true)
+    apns.close()
+  })
+
+  it('says 0 for a push that’s now or never, and no collapse id without a Topic', async () => {
+    const apns = createApns({ origin, key, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur' })
+    await apns.send(alert({ ttl: 0 }))
+    expect(seen[0].headers['apns-expiration']).toBe('0')
+    expect(seen[0].headers['apns-collapse-id']).toBeUndefined()
+    apns.close()
+  })
+})
+
+describe('what a Live Activity is sent', () => {
+  it('is its state alone: an update that goes stale in a quarter of an hour, or an end that stays as long', () => {
+    const now = Date.UTC(2026, 11, 8, 12)
+    const at = now / 1000
+    expect(JSON.parse(livePayloadFor('asking', now))).toEqual({ aps: { timestamp: at, event: 'update', 'content-state': { state: 'asking' }, 'stale-date': at + 900 } })
+    expect(JSON.parse(livePayloadFor('working', now))).toEqual({ aps: { timestamp: at, event: 'update', 'content-state': { state: 'working' }, 'stale-date': at + 900 } })
+    expect(JSON.parse(livePayloadFor('done', now))).toEqual({ aps: { timestamp: at, event: 'end', 'content-state': { state: 'done' }, 'dismissal-date': at + 900 } })
+  })
+
+  it('goes at once, to the activity’s token, as a Live Activity of the app’s', async () => {
+    const apns = createApns({ origin, key, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur' })
+    const live = 'cd'.repeat(80)
+    const now = Date.now()
+    expect(await apns.update({ token: live, state: 'done', ttl: 300 })).toEqual({ status: 201 })
+    const [{ headers, body }] = seen
+    expect(headers).toMatchObject({
+      ':path': `/3/device/${live}`,
+      'apns-push-type': 'liveactivity',
+      'apns-topic': 'com.umbrel.murmur.push-type.liveactivity',
+      'apns-priority': '10',
+    })
+    expect(headers['apns-collapse-id']).toBeUndefined()
+    expect(Number(headers['apns-expiration'])).toBeCloseTo(Math.floor(now / 1000) + 300, -1)
+    expect(JSON.parse(body).aps).toMatchObject({ event: 'end', 'content-state': { state: 'done' } })
+    answer = () => ({ status: 410, reason: 'Unregistered' })
+    expect(await apns.update({ token: live, state: 'asking', ttl: 300 })).toEqual({ status: 410 })
+    apns.close()
+  })
+})
+
+describe('Apple', () => {
+  it('is one connection, kept, and opened again when it drops', async () => {
+    const apns = createApns({ origin, key, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur' })
+    for (let i = 0; i < 3; i++) expect(await apns.send(alert())).toEqual({ status: 201 })
+    expect(sessions).toBe(1)
+    // Apple closes it (as it does after a while, or with GOAWAY).
+    apns.close()
+    expect(await apns.send(alert())).toEqual({ status: 201 })
+    expect(sessions).toBe(2)
+    apns.close()
+  })
+
+  it('signs with one provider token, renewed every 50 minutes, and at once when Apple says it’s expired', async () => {
+    const apns = createApns({ origin, key, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur' })
+    const tokens = () => seen.map((s) => s.headers.authorization)
+    await apns.send(alert())
+    await apns.send(alert())
+    expect(new Set(tokens()).size).toBe(1)
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(now + 51 * 60 * 1000)
+    await apns.send(alert())
+    expect(new Set(tokens()).size).toBe(2)
+    answer = () => ({ status: 403, reason: 'ExpiredProviderToken' })
+    expect(await apns.send(alert())).toEqual({ status: 502 })
+    answer = () => ({ status: 200 })
+    vi.spyOn(Date, 'now').mockReturnValue(now + 52 * 60 * 1000)
+    await apns.send(alert())
+    expect(new Set(tokens()).size).toBe(3)
+    apns.close()
+  })
+
+  it('answers as a push service: gone for a device that will never work, later when it’s busy, refused otherwise', async () => {
+    const apns = createApns({ origin, key, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur' })
+    const cases: [number, string | undefined, { status: number; retryAfter?: number }][] = [
+      [200, undefined, { status: 201 }],
+      [410, 'Unregistered', { status: 410 }],
+      [400, 'BadDeviceToken', { status: 410 }],
+      [400, 'DeviceTokenNotForTopic', { status: 410 }],
+      [400, 'PayloadTooLarge', { status: 502 }],
+      [403, 'InvalidProviderToken', { status: 502 }],
+      [429, 'TooManyRequests', { status: 429, retryAfter: 60 }],
+      [500, 'InternalServerError', { status: 502 }],
+      [503, 'ServiceUnavailable', { status: 502 }],
+    ]
+    for (const [status, reason, expected] of cases) {
+      answer = () => ({ status, reason })
+      expect(await apns.send(alert()), `${status} ${reason}`).toEqual(expected)
+    }
+    apns.close()
+    // Murmur's server forgets a device on 404 and 410 (server/web-push.ts), and nothing else.
+    expect(answerFor(404)).toEqual({ status: 502 })
+  })
+
+  it('is unreachable when Apple doesn’t answer', async () => {
+    const closed = http2.createServer()
+    await new Promise<void>((done) => closed.listen(0, '127.0.0.1', done))
+    const port = (closed.address() as net.AddressInfo).port
+    await new Promise((done) => closed.close(done))
+    const apns = createApns({ origin: `http://127.0.0.1:${port}`, key, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur' })
+    expect(await apns.send(alert())).toEqual({ status: 503 })
+    apns.close()
+  })
+})
+
+describe('a simulator', () => {
+  let dir: string
+  beforeEach(() => (dir = mkdtempSync(join(tmpdir(), 'murmur-push-'))))
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  /** A stand-in xcrun that keeps what it was asked and given, and exits with `code`. */
+  function standIn(code = 0) {
+    const path = join(dir, 'xcrun')
+    writeFileSync(path, `#!/bin/sh\nprintf '%s\\n' "$@" > "${path}.args"\ncat > "${path}.stdin"\nexit ${code}\n`)
+    chmodSync(path, 0o755)
+    return path
+  }
+
+  it.skipIf(process.platform === 'win32')('hands each note to simctl push, for the app, as Apple would deliver it', async () => {
+    const xcrun = standIn()
+    const simulator = createSimulator({ udid: 'SIM-UDID', topic: 'com.umbrel.murmur', xcrun })
+    expect(await simulator.send(alert())).toEqual({ status: 201 })
+    expect(readFileSync(`${xcrun}.args`, 'utf8').trim().split('\n')).toEqual(['simctl', 'push', 'SIM-UDID', 'com.umbrel.murmur', '-'])
+    expect(readFileSync(`${xcrun}.stdin`, 'utf8')).toBe(payloadFor(alert()))
+  })
+
+  it.skipIf(process.platform === 'win32')('lets a Live Activity’s state go, which simctl push can’t carry, and says so', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const xcrun = standIn()
+    expect(await createSimulator({ udid: 'SIM-UDID', topic: 'com.umbrel.murmur', xcrun }).update()).toEqual({ status: 201 })
+    expect(existsSync(`${xcrun}.args`)).toBe(false)
+    expect(log).toHaveBeenCalledOnce()
+    expect(String(log.mock.calls[0][0])).not.toMatch(/SIM-UDID|asking|cd/)
+  })
+
+  it.skipIf(process.platform === 'win32')('is refused when simctl fails, and unreachable without xcrun', async () => {
+    expect(await createSimulator({ udid: 'SIM-UDID', topic: 'com.umbrel.murmur', xcrun: standIn(1) }).send(alert())).toEqual({ status: 502 })
+    const missing = join(dir, 'nothing-here')
+    expect(await createSimulator({ udid: 'SIM-UDID', topic: 'com.umbrel.murmur', xcrun: missing }).send(alert())).toEqual({ status: 503 })
+    expect(existsSync(missing)).toBe(false)
+  })
+})
