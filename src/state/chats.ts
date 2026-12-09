@@ -8,6 +8,7 @@
 
 import { create } from 'zustand'
 import { chatModel, gateway, rpc, useConnection, whenOpen, wireOf, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
+import type { GatewayWire } from '@shared/chat-wire.ts'
 import { api, HermesError, on } from '@/hermes/rest'
 import { isMissingMethod } from '@/hermes/compat'
 import { attachmentsDir, fitPhoto, isPhoto, upload } from '@/features/media/upload'
@@ -1776,14 +1777,16 @@ export async function continueHere(id: string) {
 // reply becomes a chat of its own, steps and all, and the one it came from
 // stays as it is.
 //
-// Hermes's own ways of copying a chat don't do it from here (checked on
-// 0.23.1): `session.mutate`'s branch cuts at a row and keeps everything, but
-// it lives on Hermes's session authority, which the dashboard's socket doesn't
+// Where the gateway keeps the chats (Hermes 1.0 on), Hermes does it itself:
+// `session.mutate`'s branch cuts at a row and keeps everything, and the chat's
+// own model and thinking with it (branchChat). Before that, Hermes's own ways
+// of copying a chat don't do it from here (checked on 0.23.1): that branch
+// lives on Hermes's session authority, which the dashboard's socket doesn't
 // have ("unknown method"); `session.branch` and `session.branch_stored` copy
 // only what was said, so the agent's steps are gone and it no longer knows
 // what they found. What does keep everything is the dashboard's own export
 // and import of a chat: the rows are read out whole, cut after the reply,
-// and put back under a new id.
+// and put back under a new id (copyChat).
 
 /** Why a chat couldn't be carried on: for the screen to say. */
 export class ContinueError extends Error {
@@ -1934,6 +1937,26 @@ export async function replyInRun(id: string, text: string, files: File[] = []) {
 }
 
 /**
+ * Carries a chat on in a new one where the gateway keeps it (Hermes 1.0 on): Hermes cuts it itself, after
+ * the row `rowId` as copyChat would, into a chat of its own kind that keeps this one's model, thinking
+ * and workspace (a copy taken in through import starts on the agent's: a chat's own are kept apart from
+ * its rows). `runtime`: the chat as this connection has it open. Undefined while a turn runs in it, which
+ * Hermes won't cut; throws a ContinueError at a row it doesn't have, or no longer has.
+ */
+export async function branchChat(wire: GatewayWire, runtime: string, rowId: number, from: string) {
+  try {
+    const made = await wire.branch(runtime, undefined, rowId)
+    if (!made.branched_session_id) throw new ContinueError('failed')
+    return { id: made.branched_session_id, at: Date.now(), from }
+  } catch (e) {
+    if (e instanceof ContinueError) throw e
+    if ((e as { code?: unknown } | null)?.code === 4009) return undefined
+    if ((e as { reason?: unknown } | null)?.reason === 'invalid_params') throw new ContinueError('summarized')
+    throw e
+  }
+}
+
+/**
  * Carry a chat on in a new one, from one of the agent's replies: everything
  * up to and including it is copied, the new chat is opened, and its id comes
  * back so the screen can move to it. Throws a ContinueError if it couldn't.
@@ -1943,7 +1966,8 @@ export async function continueFrom(id: string, itemId: string) {
   const reply = chat?.items.find((i) => i.id === itemId)
   if (!chat || reply?.kind !== 'assistant' || reply.rowId == null) throw new ContinueError('failed')
   const { profile, speaker } = chat
-  const made = await copyChat(id, profile, reply.rowId)
+  const wire = await wireOf(hermesOfChat(id))
+  const made = (wire && (await branchChat(wire, await live(id), reply.rowId, chat.title ?? ''))) || (await copyChat(id, profile, reply.rowId))
   const copy = made.id
   ensure(copy, profile)
   patch(copy, () => ({ from: { id, title: made.from, at: made.at } }))

@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createAskAgain, liftsAt, MARGIN_MS } from '../../server/ask-again.ts'
 import { openSocket, type HermesSocket } from '../../server/socket.ts'
 import { createWatcher, type Moment } from '../../server/watch.ts'
-import { canContinue, clearUnread, ContinueError, copyChat, nameCopy, titleTaken, updateChat } from '@/state/chats'
+import { branchChat, canContinue, clearUnread, ContinueError, copyChat, nameCopy, titleTaken, updateChat } from '@/state/chats'
 import { fetchChatRows } from '@/state/agents'
 import { askRead, isUnread, useSeen } from '@/state/seen'
 import { errandsOf, isYours, sentItems, wakeItems, type SavedRow } from '@/features/chat/wake'
@@ -1112,6 +1112,39 @@ describe('changing a chat', () => {
       const { stored, reply } = await threeTurns()
       const refused = await socket.failure('session.mutate', { session_id: stored, request_id: `mutate-${stored}`, expected_revision: 0, expected_generation: 0, operation: 'branch', payload: { through_message_id: reply.id } })
       expect(refused.code).toBe(-32601)
+    })
+
+    it.runIf(GATEWAY)('is cut by Hermes itself on a gateway, keeping the chat’s own thinking, named after the chat it came from', async () => {
+      const { runtime, stored, rows, reply } = await threeTurns()
+      // Thinking harder in this chat alone.
+      await socket.request('config.set', { session_id: runtime, profile: 'default', key: 'reasoning', value: 'high' })
+      const title = String((await api.get(`/api/sessions/${stored}?${q('default')}`)).title)
+      const made = (await branchChat(socket.wire()!, runtime, reply.id, title))!
+      const copied = await history(made.id)
+      expect(shape(copied)).toEqual(['user', 'assistant', 'user', 'assistant+calls', 'tool', 'assistant'])
+      expect(copied.map((r) => r.timestamp)).toEqual(rows.slice(0, 6).map((r) => r.timestamp))
+      expect(JSON.parse((await api.get(`/api/sessions/${made.id}?${q('default')}`)).model_config)).toMatchObject({ _branched_from: stored })
+      const opened = await socket.request('session.resume', { session_id: made.id, profile: 'default', omit_messages: true })
+      expect(opened.info).toMatchObject({ reasoning_effort: 'high' })
+      // Murmur's name for it till its first message names it, as for a copy.
+      const stem = title.replace(/ #\d+$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      expect(await nameCopy(made.id, 'default', made.from)).toMatch(new RegExp(`^${stem} #\\d+$`))
+      // (A copy taken in through import starts at the agent's own: why it's cut this way here.)
+      const imported = await copyChat(stored, 'default', reply.id)
+      const other = await socket.request('session.resume', { session_id: imported.id, profile: 'default', omit_messages: true })
+      expect(other.info.reasoning_effort).not.toBe('high')
+      expect((await history(stored)).length).toBe(rows.length)
+    })
+
+    it.runIf(GATEWAY)('is left to a copy while a turn runs in the chat, and not cut at a row it doesn’t have', async () => {
+      const { runtime } = await threeTurns()
+      await expect(branchChat(socket.wire()!, runtime, 987_654_321, '')).rejects.toBeInstanceOf(ContinueError)
+      const before = socket.events.length
+      await socket.request('prompt.submit', { session_id: runtime, profile: 'default', text: 'Slowly [[slow: 300]] [[say: one two three four five six]]' })
+      await socket.until('the reply under way', () => socket.events.slice(before).find((e) => e.type === 'message.delta' && e.session_id === runtime), 60_000)
+      const last = (await history(runtime)).findLast((r) => r.role === 'assistant')!
+      expect(await branchChat(socket.wire()!, runtime, last.id, '')).toBeUndefined()
+      await socket.until('the reply', () => socket.events.slice(before).find((e) => e.type === 'message.complete' && e.session_id === runtime), 60_000)
     })
 
     it.runIf(GATEWAY)('the gateway’s own copy keeps the steps, cut at a reply', async () => {
