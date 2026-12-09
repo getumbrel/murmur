@@ -70,15 +70,18 @@ export function QuickActions({ agent, onRoutines, onMemory, onSkills, onApps, on
   const texting = MESSENGERS.filter((m) => messaging[m].live)
 
   // Two rows of three on a phone: what it knows and does, then what it
-  // connects to, signs in with, and where you reach it. One row when there's room.
+  // connects to, signs in with, and where you reach it. One row when there's room:
+  // a wide window can still give the page a phone's width, beside the list or on one page of a fold.
   return (
-    <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-      <Tile label="Routines" note={routineNote} onClick={onRoutines} icon={<IconChip icon={RoutinesIcon} size={32} radius={10} />} />
-      <Tile label="Memory" note={memoryNote} onClick={onMemory} icon={<IconChip icon={MemoryIcon} size={32} radius={10} />} />
-      <Tile label="Skills" note={skillsNote} onClick={onSkills} icon={<IconChip icon={BookIcon} size={32} radius={10} />} />
-      <Tile label="Apps" note={appsNote} onClick={onApps} icon={<AppsGlyph names={appsOn} />} />
-      <Tile label="Passwords" note={passwordsNote} onClick={onPasswords} icon={<IconChip icon={PasswordsIcon} size={32} radius={10} />} />
-      <Tile label="Messaging" note={messagingNote(messaging)} onClick={onMessaging} icon={<MessagingGlyph on={texting} />} />
+    <div className="@container">
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 @max-lg:grid-cols-3">
+        <Tile label="Routines" note={routineNote} onClick={onRoutines} icon={<IconChip icon={RoutinesIcon} size={32} radius={10} />} />
+        <Tile label="Memory" note={memoryNote} onClick={onMemory} icon={<IconChip icon={MemoryIcon} size={32} radius={10} />} />
+        <Tile label="Skills" note={skillsNote} onClick={onSkills} icon={<IconChip icon={BookIcon} size={32} radius={10} />} />
+        <Tile label="Apps" note={appsNote} onClick={onApps} icon={<AppsGlyph names={appsOn} />} />
+        <Tile label="Passwords" note={passwordsNote} onClick={onPasswords} icon={<IconChip icon={PasswordsIcon} size={32} radius={10} />} />
+        <Tile label="Messaging" note={messagingNote(messaging)} onClick={onMessaging} icon={<MessagingGlyph on={texting} />} />
+      </div>
     </div>
   )
 }

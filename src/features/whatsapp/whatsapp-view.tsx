@@ -31,6 +31,7 @@ import { People } from '@/features/access/people'
 import { GatewayOff } from '@/features/hermes-gateway/gateway-off'
 import { WhatsAppGlyph } from './whatsapp-glyph'
 import { PersonIcon, PhoneIcon } from '@/ui/icons'
+import { haptic } from '@/lib/haptics'
 
 type Props = { agent: Agent; onClose: () => void }
 
@@ -439,7 +440,7 @@ function Finish({ agent, link, onClose }: { agent: Agent; link: Link; onClose: (
   const reduce = useReducedMotion()
   const done = link.phase === 'done'
   useEffect(() => {
-    if (done) navigator.vibrate?.(12)
+    if (done) haptic('success')
   }, [done])
   const rise = (delay: number) => ({
     initial: reduce ? { opacity: 0 } : { opacity: 0, y: 8 },

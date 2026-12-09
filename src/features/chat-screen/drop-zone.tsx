@@ -70,7 +70,8 @@ export function DropZone({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0, transition: { duration: 0.14 } }}
           transition={{ duration: 0.18 }}
-          className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-bg/70 p-6 backdrop-blur-md"
+          // The veil covers the screen edge to edge; the card centres on the page's column.
+          className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-bg/70 py-6 pr-[calc(--spacing(6)_+_var(--edge-right))] pl-[calc(--spacing(6)_+_var(--edge-left))] backdrop-blur-md"
         >
           <motion.div
             initial={{ scale: 0.96, y: 8 }}

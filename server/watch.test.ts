@@ -121,7 +121,7 @@ describe('chats', () => {
     expect(told).toMatchObject([{ kind: 'note', note: { title: 'Hermes', body: 'Hello!' } }])
   })
 
-  it('says nothing of a turn that never answered (stopped, or failed)', async () => {
+  it('tells no note of a turn that never answered (stopped, or failed), only that it ended', async () => {
     const { state, told, watcher } = fakeHermes()
     state.sessions.atlas = [{ id: 'c3' }]
     state.live = [{ id: 'rt3', session_key: 'c3', status: 'working' }]
@@ -129,7 +129,7 @@ describe('chats', () => {
     state.messages.c3 = [{ role: 'user', content: 'go' }]
     state.live = [{ id: 'rt3', session_key: 'c3', status: 'idle' }]
     await watcher.chats()
-    expect(told).toEqual([])
+    expect(told).toEqual([{ kind: 'ended', tag: 'murmur:chat:c3' }])
   })
 
   it('never tells a chat that was idle all along', async () => {
@@ -209,7 +209,23 @@ describe('chats', () => {
     state.open.rt5 = []
     state.live = [{ id: 'rt5', session_key: 'c5', status: 'working' }]
     await watcher.chats()
-    expect(told.at(-1)).toEqual({ kind: 'answered', key: 'srq-1' })
+    expect(told.at(-1)).toEqual({ kind: 'answered', key: 'srq-1', going: true })
+  })
+
+  it('says a question was answered, but not that the agent went on, when the turn ended at once', async () => {
+    const { state, told, watcher } = fakeHermes()
+    state.sessions.atlas = [{ id: 'c5' }]
+    state.live = [{ id: 'rt5', session_key: 'c5', status: 'waiting' }]
+    state.open.rt5 = [{ id: 'srq-1', method: 'clarify', params: { question: 'Which day works?' } }]
+    await watcher.chats()
+    state.open.rt5 = []
+    state.messages.c5 = [{ role: 'user', content: 'Plan it' }, { role: 'assistant', content: 'Friday it is.' }]
+    state.live = [{ id: 'rt5', session_key: 'c5', status: 'idle' }]
+    await watcher.chats()
+    expect(told.slice(1)).toEqual([
+      { kind: 'answered', key: 'srq-1' },
+      { kind: 'note', note: { title: 'Atlas', body: 'Friday it is.', tag: 'murmur:chat:c5', href: '/chat/atlas/c5' } },
+    ])
   })
 
   it('tells the next question when one follows another', async () => {
@@ -220,7 +236,7 @@ describe('chats', () => {
     await watcher.chats()
     state.open.rt6 = [{ id: 'srq-2', method: 'vault.save_login', params: { site: 'example.com' } }]
     await watcher.chats()
-    expect(told.map((m) => (m.kind === 'answered' ? `answered ${m.key}` : `${m.kind} ${m.note.body}`))).toEqual([
+    expect(told.map((m) => (m.kind === 'answered' ? `answered ${m.key}` : m.kind === 'ended' ? `ended ${m.tag}` : `${m.kind} ${m.note.body}`))).toEqual([
       'ask Wants to run “rm -rf /tmp/x”',
       'answered srq-1',
       'ask Needs your login for example.com',
@@ -241,7 +257,8 @@ describe('chats', () => {
     state.messages.run1 = [{ role: 'user', content: 'You are running as a scheduled cron job' }, { role: 'assistant', content: 'Found it' }]
     state.live = []
     await watcher.chats()
-    expect(told).toEqual([])
+    // Only that the chat's turn is over, for a Live Activity: nothing of the group's chat or the run.
+    expect(told).toEqual([{ kind: 'ended', tag: 'murmur:chat:c7' }])
     expect(state.calls).not.toContain('session.events.since rt8')
   })
 
@@ -257,7 +274,7 @@ describe('chats', () => {
     state.messages.run2 = [...state.messages.run2, { role: 'assistant', content: 'Yes, by half five.' }]
     state.live = [{ id: 'rt12', session_key: 'run2', status: 'idle' }]
     await watcher.chats()
-    expect(told.map((m) => (m.kind === 'answered' ? `answered ${m.key}` : `${m.kind} ${m.note.body}`))).toEqual([
+    expect(told.map((m) => (m.kind === 'answered' ? `answered ${m.key}` : m.kind === 'ended' ? `ended ${m.tag}` : `${m.kind} ${m.note.body}`))).toEqual([
       'ask Which town?',
       'answered srq-5',
       'note Yes, by half five.',
@@ -452,6 +469,24 @@ describe('groups', () => {
       { kind: 'note', note: { title: 'Trip', body: 'Atlas: Lisbon, @Hermes?', tag: 'murmur:group:room-1', href: '/group/room-1' } },
     ])
     expect(watcher.rounds()).toBe(false)
+  })
+
+  it('says an OK given mid-round let the round go on, and when a round ends with nothing new', async () => {
+    const { state, told, watcher } = fakeHermes()
+    state.rooms = [{ room_id: 'room-3', name: 'Trip', members: [{ member_id: 'm1', profile: 'atlas', handle: 'atlas' }], latest_seq: 1 }]
+    state.logs['room-3'] = [ev(1, 'message.user', { text: '@atlas book it' })]
+    state.pending['room-3'] = [{ kind: 'approval', task_id: 't1', request_id: 'apr-1', member_id: 'm1' }]
+    await watcher.groups()
+    state.pending['room-3'] = []
+    state.rooms[0].latest_seq = 2
+    state.logs['room-3'].push(ev(2, 'message.member', { member_id: 'm1', text: 'On it' }))
+    await watcher.groups()
+    expect(told.slice(1)).toEqual([{ kind: 'answered', key: 'group:room-3:apr-1', going: true }])
+
+    state.rooms[0].latest_seq = 4
+    state.logs['room-3'].push(ev(3, 'message.user', { text: 'Thanks' }), ev(4, 'room.activity'))
+    await watcher.groups()
+    expect(told.slice(2)).toEqual([{ kind: 'ended', tag: 'murmur:group:room-3' }])
   })
 
   it('follows a round longer than its last few messages until it ends', async () => {

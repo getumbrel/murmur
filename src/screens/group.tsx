@@ -80,7 +80,7 @@ export function GroupScreen({ groupId }: { groupId: string }) {
       <div
         ref={root}
         // The keyboard takes its share of the screen, as in a one-to-one chat.
-        className="hue-scope relative h-dvh overflow-hidden bg-bg keyboard:h-[calc(100dvh-var(--keyboard))]"
+        className="hue-scope relative h-dvh overflow-hidden bg-bg safe-x keyboard:h-[calc(100dvh-var(--keyboard))]"
         style={{ '--hue': HUE } as CSSProperties}
       >
         <Wash hues={members.map((m) => m.hue)} />
@@ -258,7 +258,7 @@ function GroupSkeleton({ hues }: { hues: number[] }) {
 function Gone() {
   const [, navigate] = useLocation()
   return (
-    <div className="grid h-dvh place-items-center bg-bg">
+    <div className="grid h-dvh place-items-center bg-bg safe-x">
       <div role="alert" className="flex animate-rise flex-col items-center px-8 text-center">
         <BuddyStack hues={[HUE, 28]} seeds={['gone-a', 'gone-b']} states={['offline', 'offline']} size={72} />
         <h1 className="mt-5 text-title font-semibold tracking-[-0.02em] text-balance">This group isn’t here anymore</h1>

@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Murmur</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Murmur looks for the Murmur you run at home, and talks to your agents through it.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_umbrel._tcp</string>
+	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Murmur uses the microphone when you call an agent or dictate a message.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Murmur uses the camera to take a photo for an agent, and to scan the code your Murmur shows.</string>
+	<!-- A call with an agent goes on when the app leaves the screen, as a phone call does. iOS keeps the app running only
+	     while it is listening or speaking, and without this a web view's microphone is cut the moment its page is hidden. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- The page itself is always this device's own address. Only a sign-in page in
+		     front of someone's Murmur (umbrelOS's, at home, over plain http) is loaded from elsewhere. -->
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
+	<!-- A code from a Murmur's Settings (Anywhere › Add a phone) is a link of this kind: the Camera offers to open it here. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.umbrel.murmur.anywhere</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>murmur</string>
+			</array>
+		</dict>
+	</array>
+	<!-- Where this build signs up for notifications: the forwarder that hands Murmur's notes to Apple (push/ in the repository).
+	     Empty here, so a build without one has no notifications and asks for nothing. Debug builds also take MURMUR_PUSH. -->
+	<key>MurmurPushURL</key>
+	<string></string>
+	<!-- A call with an agent shows in the Dynamic Island and on the Lock Screen (ios/MurmurLive). -->
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>new-chat</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>New chat</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>square.and.pencil</string>
+		</dict>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>Background</string>
+	</dict>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+</dict>
+</plist>

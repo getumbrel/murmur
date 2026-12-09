@@ -1,0 +1,194 @@
+/* The app's own page on an iPhone that folds, part open (styles.css, "The shape of the window"; docs/DESIGN.md,
+   "On an iPhone that folds"). Nothing of substance lies across the fold. Closed, and open flat, none of this applies,
+   and in a browser there's never a fold.
+
+   Like a book: the page's whole column (the lockup, the words, the Buddy or what was found, the buttons) is on the
+   right page, as a sheet is there, and the left page is Murmur's colour with nothing on it. The camera's picture runs
+   across both pages; its window, its words and the way back are on the right page.
+
+   Like a laptop: the half that stands has the lockup, the words and the Buddy or what was found (or the camera's
+   window and words), and the half that lies flat has the buttons, in the middle of it, under the thumbs. The one
+   Murmur found is its card above, and its Open below with the other buttons (shell.tsx); several are a choice, and
+   each keeps its own Open on its card. */
+
+html[data-fold='vertical'] [data-frame] {
+  padding-left: calc(var(--fold-start) + var(--fold-size));
+}
+
+html[data-fold='horizontal'] [data-frame-column] {
+  flex: none;
+  /* (Border-box: its own top padding is inside this.) */
+  height: calc(var(--fold-start) - env(safe-area-inset-top, 0px));
+  padding-top: 0.5rem;
+  /* The rings a looking Buddy sends out fade before they'd reach the fold; anything that would still reach it stops there. */
+  overflow: hidden;
+}
+html[data-fold='horizontal'] [data-frame-column] header h1 {
+  margin-top: 1rem;
+}
+html[data-fold='horizontal'] [data-frame-stage] {
+  min-height: 0;
+  padding-block: 0.75rem;
+}
+html[data-fold='horizontal'] [data-frame-foot] {
+  position: static;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  margin-top: var(--fold-size);
+  padding-top: 0;
+}
+
+/* The camera, scanning a code. */
+html[data-fold='vertical'] [data-scan-stage] {
+  padding-left: calc(var(--fold-start) + var(--fold-size) + 1.5rem);
+}
+html[data-fold='vertical'] [data-scan-back] {
+  left: calc(var(--fold-start) + var(--fold-size));
+}
+html[data-fold='horizontal'] [data-scan-stage] {
+  bottom: auto;
+  height: var(--fold-start);
+}
+html[data-fold='horizontal'] [data-scan-words] {
+  margin-top: 0;
+}
+html[data-fold='horizontal'] [data-scan-window] {
+  margin-top: 1.25rem;
+  /* As big as the standing half leaves room for, under the words and over the line under it. */
+  width: max(10rem, min(70vw, 17.5rem, calc(var(--fold-start) - 12.5rem - env(safe-area-inset-top, 0px))));
+  height: max(10rem, min(70vw, 17.5rem, calc(var(--fold-start) - 12.5rem - env(safe-area-inset-top, 0px))));
+}
+
+/* What looking found, rising in (found.tsx): a keyframe that fills backwards, so from the frame the card is first in the
+   page it's already at the start of its rise (transparent, 8px down, a touch small), never at rest for a frame before
+   its entrance takes hold. One owner of the box's opacity and transform for its whole life. */
+@keyframes found-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+@keyframes found-fade {
+  from {
+    opacity: 0;
+  }
+}
+.found-rise {
+  animation: found-rise 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+/* Reduced motion: a quick fade where it would have risen. */
+@media (prefers-reduced-motion: reduce) {
+  .found-rise {
+    animation: found-fade 150ms ease-out both !important;
+  }
+}
+
+/* The Buddy in the middle of the page (frame.tsx): coming in it's there in a moment (its movement is a spring of its
+   own), and making way it steps back and fades. Each fade is one keyframe, filled both ways, so the first frame drawn
+   is already the fade's first frame, and its end holds until the Buddy is taken away. */
+@keyframes hero-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes hero-leave {
+  to {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
+.hero-in {
+  animation: hero-in 220ms ease-out both;
+}
+.hero-leave {
+  animation: hero-leave 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-in {
+    animation: found-fade 150ms ease-out both !important;
+  }
+  .hero-leave {
+    animation: hero-fade-out 150ms ease-out both !important;
+  }
+}
+@keyframes hero-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* The scanner (scanner.tsx): its way in (the screen, then its window a beat later, from a touch small), its way out, and
+   the check that settles when it's in. Each a keyframe filled both ways: its first painted frame is its first frame. */
+@keyframes scan-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes scan-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes scan-window-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+@keyframes scan-check {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+.scan-in {
+  animation: scan-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+/* While the scanner is in, nothing light exists to be shown: the document's ground is black and the page behind it
+   isn't drawn (scanner.tsx sets <html data-scanning> once its way in is over, and clears it as it starts to leave). */
+html[data-scanning],
+html[data-scanning] body {
+  background: #000 !important;
+}
+html[data-scanning] main {
+  visibility: hidden;
+}
+.scan-out {
+  animation: scan-out 220ms ease-out both;
+}
+.scan-window-in {
+  /* (Once the screen is black: the window opens on black, never on the page fading out under it.) */
+  animation: scan-window-in 460ms cubic-bezier(0.34, 1.2, 0.64, 1) 220ms both;
+}
+.scan-check {
+  animation: scan-check 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .scan-in,
+  .scan-window-in,
+  .scan-check {
+    animation: found-fade 150ms ease-out both !important;
+  }
+  .scan-out {
+    animation: hero-fade-out 120ms ease-out both !important;
+  }
+}
+
+/* The first run's way in (meet.ts): the lockup's word, beside the mark once it's all but there, and the page's foot. */
+@keyframes lockup-word {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+}
+@keyframes shell-fade {
+  from {
+    opacity: 0;
+  }
+}

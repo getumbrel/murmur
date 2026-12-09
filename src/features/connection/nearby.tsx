@@ -9,6 +9,7 @@ import { orderedAgents, plural, type FoundHermes } from '@/state/setup'
 import { Tile } from '@/features/settings/page'
 import { agentHue } from '@/features/onboarding/setup-copy'
 import { ComputerIcon, ServerIcon } from '@/ui/icons'
+import { home } from '@/lib/native'
 
 // Hermes people are likely to have, offered above the address field so most
 // never type one: the dashboard on this computer (its default port, or the
@@ -62,7 +63,9 @@ function describe(c: HermesConnection): NearbyHermes {
     host = u.host
     // Loopback is the computer Murmur's server runs on: the one in front of you
     // only when the page is local too (the desktop app, or a browser beside it).
-    where = !isLoopback(u.hostname) ? u.hostname : isLoopback(location.hostname) ? 'this computer' : location.hostname
+    // (`home`: the iPhone app's page is local to the phone, and its Murmur isn't.)
+    const murmur = home().hostname
+    where = !isLoopback(u.hostname) ? u.hostname : isLoopback(murmur) ? 'this computer' : murmur
   } catch {
     // Shown as given.
   }

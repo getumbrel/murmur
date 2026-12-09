@@ -20,6 +20,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, HermesError } from '@/hermes/rest'
 import { byHermes, firstHermes, hermesOf, isMain, mainFor, mainOn, scoped } from '@/hermes/instance'
 import { safariLink, umbrelApp } from '@/lib/device'
+import { home } from '@/lib/native'
 import { rememberedSet, upkeep } from '@/lib/upkeep'
 import { useHermesIds, useServer } from '@/state/connection'
 import { umbrelContextOf } from './umbrel-context'
@@ -79,11 +80,12 @@ export type UmbrelPlace = {
 /**
  * The Umbrel a Hermes runs on, from Murmur's address for it. A container's
  * name (an underscore, which no real host name has) is Hermes beside Murmur,
- * on the Umbrel this page came from. Any other address means Murmur runs
+ * on the Umbrel this page came from (`home`: in the iPhone app, the Umbrel
+ * the person's Murmur is on). Any other address means Murmur runs
  * somewhere else (the desktop app, or Murmur on its own) and reaches that
  * Umbrel over the network, where umbrelOS answers on the same host.
  */
-export function umbrelOf(hermesUrl: string | undefined, page: Pick<Location, 'protocol' | 'hostname'> = location): UmbrelPlace {
+export function umbrelOf(hermesUrl: string | undefined, page: Pick<Location, 'protocol' | 'hostname'> = home()): UmbrelPlace {
   let url: URL | null = null
   try {
     url = hermesUrl ? new URL(hermesUrl) : null
@@ -119,7 +121,7 @@ type CardSource = {
  */
 export function umbrelLinkOrigin(
   { server, onUmbrel, hermesUrl, other }: CardSource,
-  page: Pick<Location, 'protocol' | 'hostname'> = location,
+  page: Pick<Location, 'protocol' | 'hostname'> = home(),
 ): string | null {
   if (other) return other.origin
   // (Another Umbrel's server has an underscore in its name: "umbrel_office".)

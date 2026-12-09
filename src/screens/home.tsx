@@ -22,6 +22,7 @@ import { SearchResults, resultHref, useResultKeys } from '@/features/search/sear
 import { searchActions, useChatSearch, useSearchStore } from '@/state/search'
 import { focusSearch, registerSearch } from '@/features/commands/shortcuts'
 import { InstallTip, useInstallTip } from '@/features/home/install-tip'
+import { Rail } from '@/ui/rail'
 import { WindowControlsGap } from '@/ui/titlebar'
 
 // Home: everyone you can talk to. Phones get a full screen with a large
@@ -72,21 +73,27 @@ function PhoneHome() {
 
   return (
     // Tablets keep a phone-width column rather than stretching rows edge to edge.
-    <div className="mx-auto min-h-dvh max-w-[640px] bg-bg pb-[max(24px,env(safe-area-inset-bottom))]">
+    <div className="mx-auto min-h-dvh max-w-[640px] bg-bg pb-[max(24px,env(safe-area-inset-bottom))] safe-x">
       {!active && (
-        <header
-          className={cn(
-            'sticky top-0 z-20 safe-top transition-[background-color,box-shadow,backdrop-filter] duration-300',
-            collapsed && 'glass hairline-b',
-          )}
-        >
+        <header className="sticky top-0 z-20 safe-top">
+          {/* The glass is a layer behind the row, not the bar's own: a frosted box holds what's fixed inside it,
+              and the bar's buttons are fixed to the side of the screen on an iPhone that folds. */}
+          <div
+            aria-hidden
+            className={cn(
+              'absolute inset-0 -z-10 transition-[background-color,box-shadow,backdrop-filter] duration-300',
+              collapsed && 'glass hairline-b',
+            )}
+          />
           {/* Measured: these pads put the gear's and the plus's ink (not their 44px buttons) exactly on the 20px lines. */}
-          <div className="relative flex h-13 items-center justify-between pr-[5px] pl-[7px] desktop:h-(--titlebar-h)">
+          <div className="relative flex h-13 items-center justify-between pr-[5px] pl-[7px] desktop:h-(--titlebar-h) rail:h-9">
             <div className="flex items-center">
               <WindowControlsGap side="start" column={640} />
-              <IconButton size="lg" label="Settings" onClick={() => navigate('/settings')}>
-                <Settings size={20} strokeWidth={1.85} />
-              </IconButton>
+              <Rail foot>
+                <IconButton size="lg" label="Settings" onClick={() => navigate('/settings')}>
+                  <Settings size={20} strokeWidth={1.85} />
+                </IconButton>
+              </Rail>
             </div>
             <span
               aria-hidden
@@ -99,26 +106,28 @@ function PhoneHome() {
             </span>
             <div className="flex items-center">
               {/* Once the field has scrolled away, search stays one tap off. */}
-              <IconButton
-                size="lg"
-                label="Search"
-                onClick={() => input.current?.focus()}
-                tabIndex={collapsed ? 0 : -1}
-                aria-hidden={!collapsed}
-                className={cn(
-                  'transition-[opacity,transform] duration-200 ease-[var(--ease-out)]',
-                  collapsed ? 'scale-100 opacity-100' : 'pointer-events-none scale-90 opacity-0',
-                )}
-              >
-                <Search size={20} strokeWidth={1.85} />
-              </IconButton>
-              <NewMenu size="lg" variant="plain" onNewAgent={actions.newAgent} onNewGroup={actions.newGroup} />
-              {/* With one agent, Home is its chats, so a new one is a tap away, as in Messages. */}
-              {solo && (
-                <IconButton size="lg" label="New chat" onClick={() => navigate(`/chat/${solo.id}/new`)}>
-                  <SquarePen size={20} strokeWidth={1.85} />
+              <Rail>
+                <IconButton
+                  size="lg"
+                  label="Search"
+                  onClick={() => input.current?.focus()}
+                  tabIndex={collapsed ? 0 : -1}
+                  aria-hidden={!collapsed}
+                  className={cn(
+                    'transition-[opacity,transform] duration-200 ease-[var(--ease-out)] rail:order-last',
+                    collapsed ? 'scale-100 opacity-100' : 'pointer-events-none scale-90 opacity-0',
+                  )}
+                >
+                  <Search size={20} strokeWidth={1.85} />
                 </IconButton>
-              )}
+                <NewMenu size="lg" variant="plain" onNewAgent={actions.newAgent} onNewGroup={actions.newGroup} />
+                {/* With one agent, Home is its chats, so a new one is a tap away, as in Messages. */}
+                {solo && (
+                  <IconButton size="lg" label="New chat" onClick={() => navigate(`/chat/${solo.id}/new`)}>
+                    <SquarePen size={20} strokeWidth={1.85} />
+                  </IconButton>
+                )}
+              </Rail>
               <WindowControlsGap side="end" column={640} />
             </div>
           </div>
@@ -257,7 +266,7 @@ function WideEmpty() {
   if (solo) return null
   return (
     <div
-      className="hue-scope flex h-full flex-col items-center justify-center px-8 pb-[8vh] text-center"
+      className="hue-scope flex h-full flex-col items-center justify-center safe-px-8 pb-[8vh] text-center"
       style={{ '--hue': hue } as CSSProperties}
     >
       <div className="relative grid place-items-center">
@@ -302,7 +311,9 @@ export function Sidebar() {
   const keys = useResultKeys(search.results, (r) => navigate(resultHref(r)))
   const searching = text.trim().length > 0
   const solo = useSoloAgent()
+  const list = useRef<HTMLDivElement>(null)
   useFocusShortcut(input)
+  useEdgeFade(list)
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Escape') {
@@ -315,7 +326,9 @@ export function Sidebar() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <aside data-sidebar="" className="flex h-dvh w-[308px] flex-none flex-col bg-bg">
+      {/* As wide as ever, and clear of a side that isn't the page's (a phone on its side, a folded one's buttons),
+          and of a tablet's status bar, which the pane's own bars already mind. */}
+      <aside data-sidebar="" className="box-content flex h-[calc(100dvh-env(safe-area-inset-top))] w-[308px] flex-none flex-col bg-bg safe-top safe-x">
         {/* Gear before plus, as on the phone, so + is always the trailing control.
             The plus's glyph ends where the rows' times do (8px container + 10px row inset). */}
         {/* On a Mac the traffic lights come first, and the lockup follows them. */}
@@ -345,7 +358,13 @@ export function Sidebar() {
           />
         </div>
         {/* With one agent, its chats fill this down to the foot (features/home/nested-chats.tsx). */}
-        <motion.div layoutScroll data-sidebar-list="" className="min-h-0 flex-1 overflow-y-auto pt-1 pb-4">
+        <motion.div
+          ref={list}
+          layoutScroll
+          data-sidebar-list=""
+          className="min-h-0 flex-1 overflow-y-auto pt-1 pb-4"
+          style={{ maskImage: EDGE_FADE }}
+        >
           {searching ? (
             <SearchResults
               key="results"
@@ -452,6 +471,42 @@ function useFocusShortcut(ref: React.RefObject<HTMLInputElement | null>) {
     return () => {
       unregister()
       window.removeEventListener('keydown', onKey)
+    }
+  }, [ref])
+}
+
+// Where the sidebar's list runs on past an edge, that edge fades, as the quotes
+// above the message box do (features/chat/quote.tsx): a row or the tip under the
+// foot is on its way, not cut off by it. As deep as it's scrolled, up to 24px.
+const EDGE_FADE =
+  'linear-gradient(to bottom, transparent, #000 var(--fade-top, 0px), #000 calc(100% - var(--fade-bottom, 0px)), transparent)'
+
+function useEdgeFade(ref: React.RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const fade = () => {
+      const below = el.scrollHeight - el.clientHeight - el.scrollTop
+      el.style.setProperty('--fade-top', `${Math.min(Math.max(el.scrollTop, 0), 24)}px`)
+      el.style.setProperty('--fade-bottom', `${Math.min(Math.max(below, 0), 24)}px`)
+    }
+    // The list grows and shrinks without scrolling too: chats unfolding, the tip arriving, the window.
+    const resize = new ResizeObserver(fade)
+    const watch = () => {
+      resize.disconnect()
+      resize.observe(el)
+      for (const child of el.children) resize.observe(child)
+    }
+    // (The roster and search results take turns in it.)
+    const swap = new MutationObserver(watch)
+    watch()
+    fade()
+    el.addEventListener('scroll', fade, { passive: true })
+    swap.observe(el, { childList: true })
+    return () => {
+      el.removeEventListener('scroll', fade)
+      resize.disconnect()
+      swap.disconnect()
     }
   }, [ref])
 }

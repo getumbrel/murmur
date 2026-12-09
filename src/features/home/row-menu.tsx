@@ -4,6 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { ChevronLeft } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { menuItem, menuKeys } from './new-menu'
+import { haptic } from '@/lib/haptics'
+import { onPage } from '@/lib/shape'
 
 // A row's context menu, hung from the row itself: touch and hold, right-click,
 // or the row's "…". The roster's agents and groups use it, and every list of
@@ -108,7 +110,7 @@ export function RowMenu({
             {...(place === 'row'
               ? { align: 'start', sideOffset: roomy ? -6 : 4, alignOffset: roomy ? 20 : 8 }
               : offsets[place])}
-            collisionPadding={12}
+            collisionPadding={onPage()}
             aria-label={`${name} options`}
             onOpenAutoFocus={() => (before.current = document.activeElement as HTMLElement | null)}
             onCloseAutoFocus={(e) => {
@@ -238,7 +240,7 @@ export function useLongPress(onLongPress: (at?: { x: number; y: number }) => voi
       origin.current = { x: e.clientX, y: e.clientY }
       timer.current = setTimeout(() => {
         fired.current = true
-        navigator.vibrate?.(8)
+        haptic()
         onLongPress()
       }, ms)
     },

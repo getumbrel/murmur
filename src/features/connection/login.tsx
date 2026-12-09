@@ -42,7 +42,7 @@ export function LoginScreen({ onSubmit, error, onEdit, onSignedIn }: Props) {
   }
 
   return (
-    <main className="flex min-h-dvh flex-col bg-bg safe-top md:justify-center md:py-12" style={{ '--hue': HUE } as React.CSSProperties}>
+    <main className="flex min-h-dvh flex-col bg-bg safe-top safe-x md:justify-center md:py-12" style={{ '--hue': HUE } as React.CSSProperties}>
       {/* Laid out like Connect to Hermes: the same column, header and signature, so the two read as one place. */}
       <form onSubmit={submit} className="mx-auto w-full max-w-[30rem] flex-1 px-5 pt-14 md:flex-none md:pt-0">
         <motion.div

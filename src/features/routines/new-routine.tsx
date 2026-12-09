@@ -654,9 +654,10 @@ function CustomForm({
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
               transition={reduce ? { duration: 0.12 } : { type: 'spring', duration: 0.3, bounce: 0 }}
-              className="-mx-5 overflow-hidden [@media(min-width:900px)]:-mx-6"
+              // Out to the sheet's edges, by its own margins: a phone's sheet and a dialog keep different ones.
+              className="-mr-(--sheet-r) -ml-(--sheet-l) overflow-hidden"
             >
-              <div className="no-scrollbar flex gap-2 overflow-x-auto px-5 pt-3 [@media(min-width:900px)]:px-6">
+              <div className="no-scrollbar flex gap-2 overflow-x-auto pt-3 pr-(--sheet-r) pl-(--sheet-l)">
                 {IDEAS.map((idea) => (
                   <button
                     key={idea}

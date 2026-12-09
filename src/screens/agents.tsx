@@ -76,7 +76,7 @@ export function AgentsScreen() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div ref={page} onScroll={onScroll} className="h-dvh overflow-y-auto overscroll-contain bg-bg">
+      <div ref={page} onScroll={onScroll} className="h-dvh overflow-y-auto overscroll-contain bg-bg safe-x">
         <PageBar
           title="Agents"
           scrolled={scrolled}

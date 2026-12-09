@@ -3,6 +3,7 @@ import { motion } from 'motion/react'
 import { ClipboardPaste } from 'lucide-react'
 import { Label } from '@/ui/field'
 import { isDesktop } from '@/lib/desktop'
+import { isNative } from '@/lib/native'
 import { cn } from '@/lib/cn'
 import type { SsoPhase } from '@/state/sign-in'
 import { Field, Note } from './fields'
@@ -105,7 +106,7 @@ export function SsoSteps({
           </div>
           <Note tone={paste.error ? 'danger' : 'quiet'}>
             {paste.error ??
-              'Sign in with the tab that just opened. It ends on a page that can’t load. That’s expected: copy that page’s address and paste it here.'}
+              `Sign in with the ${isNative ? 'page' : 'tab'} that just opened. It ends on a page that can’t load. That’s expected: copy that page’s address and paste it here.`}
           </Note>
         </>
       ) : (
@@ -124,7 +125,7 @@ export function SsoSteps({
               ? 'Opening the sign-in…'
               : slow === here
                 ? 'Still waiting. If the sign-in stopped on an error, cancel and start again.'
-                : `Sign in with ${isDesktop ? 'your browser' : 'the tab that just opened'}. Murmur carries on by itself.`}
+                : `Sign in with ${isDesktop ? 'your browser' : isNative ? 'the page that just opened' : 'the tab that just opened'}. Murmur carries on by itself.`}
           </p>
         </>
       )}

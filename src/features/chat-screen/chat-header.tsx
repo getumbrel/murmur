@@ -6,6 +6,7 @@ import { IconButton } from '@/ui/button'
 import { Orb, type OrbState } from '@/ui/orb'
 import { cn } from '@/lib/cn'
 import { upFrom } from '@/lib/transitions'
+import { Rail } from '@/ui/rail'
 import { WindowControlsGap } from '@/ui/titlebar'
 import { Hearts } from './hearts'
 
@@ -60,7 +61,7 @@ export function ChatHeader({
   const up = upFrom(location)
   return (
     // (Only the bar itself takes touches; what hangs below it lets them through.)
-    <header className="safe-top pointer-events-none absolute inset-x-0 top-0 z-20 @container">
+    <header className="safe-top pointer-events-none absolute top-0 z-20 inset-x-safe @container">
       <div
         aria-hidden
         className={cn(
@@ -74,7 +75,7 @@ export function ChatHeader({
       <div
         className={cn(
           'pointer-events-auto relative mx-auto flex h-14 max-w-[736px] items-center gap-1 pr-0 sm:pr-2 desktop:h-(--titlebar-h)',
-          find ? 'pl-0' : showBack ? 'pl-0 sm:pl-2' : 'pl-2',
+          find ? 'pl-0' : showBack ? 'pl-0 sm:pl-2 rail:pl-2' : 'pl-2',
         )}
       >
         <WindowControlsGap side="start" column={736} flexGap={4} />
@@ -82,14 +83,16 @@ export function ChatHeader({
         {/* (Kept in the page under Find, so the agent's face doesn't start over when it's put away.) */}
         <div className={find ? 'hidden' : 'contents'}>
           {showBack && (
-            <Link
-              href={up}
-              aria-label={`${up === '/' ? 'All chats' : 'Back'}${backHint}`}
-              className="pressable relative z-10 -mr-2.5 flex h-11 min-w-11 flex-none items-center rounded-full pr-2.5 pl-1.5 text-accent hover:bg-fill-1"
-            >
-              <ChevronLeft size={26} strokeWidth={2} aria-hidden className="flex-none" />
-              {backBadge}
-            </Link>
+            <Rail lead>
+              <Link
+                href={up}
+                aria-label={`${up === '/' ? 'All chats' : 'Back'}${backHint}`}
+                className="pressable relative z-10 -mr-2.5 flex h-11 min-w-11 flex-none items-center rounded-full pr-2.5 pl-1.5 text-accent hover:bg-fill-1 rail:mr-0"
+              >
+                <ChevronLeft size={26} strokeWidth={2} aria-hidden className="flex-none" />
+                {backBadge}
+              </Link>
+            </Rail>
           )}
 
           <button
@@ -101,7 +104,7 @@ export function ChatHeader({
             className={cn(
               // In the desktop app it hugs the name, so the rest of the bar drags the window.
               'group/agent pressable flex min-w-0 flex-1 items-center gap-2.5 rounded-full py-1 pr-3 text-left select-none desktop:flex-initial',
-              !showBack && 'pl-2.5',
+              showBack ? 'rail:pl-2.5' : 'pl-2.5',
             )}
             title={agent ? `${agent.name}’s chats and settings` : undefined}
           >
@@ -146,11 +149,13 @@ export function ChatHeader({
           </button>
 
           <span aria-hidden className="hidden flex-1 desktop:block" />
-          {menu}
-          {call}
-          <IconButton size="lg" label="New chat" onClick={onNewChat} disabled={!agent}>
-            <SquarePen size={20} strokeWidth={1.85} aria-hidden />
-          </IconButton>
+          <Rail>
+            {menu}
+            {call}
+            <IconButton size="lg" label="New chat" onClick={onNewChat} disabled={!agent}>
+              <SquarePen size={20} strokeWidth={1.85} aria-hidden />
+            </IconButton>
+          </Rail>
         </div>
         <WindowControlsGap side="end" column={736} flexGap={4} />
       </div>

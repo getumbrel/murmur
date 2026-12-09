@@ -276,52 +276,54 @@ export function WhereStep({
   }
 
   return (
-    <main
-      className={`relative flex min-h-dvh flex-col safe-top md:justify-center md:py-12 ${STEP_COLUMN}`}
-      style={{ '--hue': HUE } as CSSProperties}
-    >
-      <StepHeader
-        animate
-        focus
-        live
-        title="Where should your agents live?"
-        body={
-          <AnimatePresence mode="popLayout" initial={false}>
-            <motion.span
-              key={looking ? 'looking' : failed ? 'failed' : 'answer'}
-              className="inline-block"
+    <div className="safe-x">
+      <main
+        className={`relative flex min-h-dvh flex-col safe-top md:justify-center md:py-12 ${STEP_COLUMN}`}
+        style={{ '--hue': HUE } as CSSProperties}
+      >
+        <StepHeader
+          animate
+          focus
+          live
+          title="Where should your agents live?"
+          body={
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.span
+                key={looking ? 'looking' : failed ? 'failed' : 'answer'}
+                className="inline-block"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.15 }}
+              >
+                {body}
+              </motion.span>
+            </AnimatePresence>
+          }
+          className="pb-8 md:pt-0"
+        />
+        <div className="space-y-3">{options}</div>
+        <div className="mt-auto flex flex-col items-center pt-6 pb-[max(24px,env(safe-area-inset-bottom))] md:mt-0 md:pt-6 md:pb-0">
+          {link && (
+            <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
+              transition={{ duration: 0.3, delay: reduced ? 0 : 0.26 }}
             >
-              {body}
-            </motion.span>
-          </AnimatePresence>
-        }
-        className="pb-8 md:pt-0"
-      />
-      <div className="space-y-3">{options}</div>
-      <div className="mt-auto flex flex-col items-center pt-6 pb-[max(24px,env(safe-area-inset-bottom))] md:mt-0 md:pt-6 md:pb-0">
-        {link && (
+              {link}
+            </motion.div>
+          )}
           <motion.div
+            className="mt-3 md:mt-8"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.3, delay: reduced ? 0 : 0.26 }}
           >
-            {link}
+            <ByUmbrel />
           </motion.div>
-        )}
-        <motion.div
-          className="mt-3 md:mt-8"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.3, delay: reduced ? 0 : 0.26 }}
-        >
-          <ByUmbrel />
-        </motion.div>
-      </div>
-    </main>
+        </div>
+      </main>
+    </div>
   )
 }
 

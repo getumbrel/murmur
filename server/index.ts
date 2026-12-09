@@ -19,9 +19,12 @@
 //                          never a favicon service (site-icons.ts).
 //   /murmur/voice/check-key → tries a voice's new API key on the service itself
 //                          before it replaces one that works (voice-keys.ts).
+//   /murmur/anywhere     → reaching this Murmur from away from home: on or off,
+//                          and the phones that may come in (anywhere.ts).
 //   everything else      → the built web app, with SPA fallback.
 //
 // No dependencies: node:http for serving, raw sockets for WebSocket upgrades.
+// (One optional library, for Anywhere alone, loaded only once that's wanted.)
 // This file starts it with settings from the environment; app.ts is the server.
 
 import { accessRequired } from './access.ts'

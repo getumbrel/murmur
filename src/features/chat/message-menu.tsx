@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import type { LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { haptic } from '@/lib/haptics'
+import { edges } from '@/lib/shape'
 
 // Press and hold a message (or right-click it) for what you can do with it.
 // The bubble lifts above a soft scrim and a small menu settles beside it, the
@@ -29,7 +31,7 @@ export function useLongPress(onOpen: (target: HTMLElement) => void) {
       start.current = { x: e.clientX, y: e.clientY }
       timer.current = window.setTimeout(() => {
         start.current = null
-        navigator.vibrate?.(10)
+        haptic()
         onOpen(target)
       }, HOLD_MS)
     },
@@ -99,7 +101,7 @@ export function MessageMenu({
   const vh = typeof window === 'undefined' ? 800 : window.innerHeight
   const below = rect ? rect.bottom + 8 + menuHeight < vh - 16 : true
   const top = rect ? (below ? rect.bottom + 8 : Math.max(16, rect.top - 8 - menuHeight)) : 0
-  const right = rect ? Math.max(12, window.innerWidth - rect.right) : 0
+  const right = rect ? Math.max(12 + edges().right, window.innerWidth - rect.right) : 0
   const open = !!anchor
 
   return createPortal(

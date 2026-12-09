@@ -5,6 +5,7 @@ import { Ban, Check, Clock, Ellipsis, LockKeyhole } from 'lucide-react'
 import { Orb } from '@/ui/orb'
 import { Button, IconButton } from '@/ui/button'
 import { cn } from '@/lib/cn'
+import { haptic } from '@/lib/haptics'
 import type { SendApproval } from '@/state/mail-chat'
 import { cardFromLabel } from '@/state/vault'
 import { CardFace } from '@/features/vault/card-face'
@@ -72,6 +73,8 @@ function Card({
   const [sent, setSent] = useState<ApprovalChoice>()
   const has = (c: ApprovalChoice) => item.choices.includes(c)
   const choose = (c: ApprovalChoice) => {
+    // Allowed (or sent, or the card used): a tap you can feel, as sending is.
+    if (c !== 'deny') haptic()
     setSent(c)
     onApprove(item.requestId, c)
   }

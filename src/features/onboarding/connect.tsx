@@ -292,16 +292,18 @@ export function ConnectModel({
   if (embedded) return list
 
   return (
-    <main className={`relative flex min-h-dvh flex-col pb-[max(16px,env(safe-area-inset-bottom))] safe-top md:justify-center md:py-12 ${STEP_COLUMN}`}>
-      <StepHeader
-        animate
-        title="Connect a model"
-        body="Murmur needs a model to think with. You can change this anytime."
-        onSkip={onSkip}
-        className="pb-8 md:pt-0"
-      />
-      {list}
-    </main>
+    <div className="safe-x">
+      <main className={`relative flex min-h-dvh flex-col pb-[max(16px,env(safe-area-inset-bottom))] safe-top md:justify-center md:py-12 ${STEP_COLUMN}`}>
+        <StepHeader
+          animate
+          title="Connect a model"
+          body="Murmur needs a model to think with. You can change this anytime."
+          onSkip={onSkip}
+          className="pb-8 md:pt-0"
+        />
+        {list}
+      </main>
+    </div>
   )
 }
 

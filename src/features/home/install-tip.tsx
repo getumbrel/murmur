@@ -7,6 +7,7 @@ import { cn } from '@/lib/cn'
 import { useChats } from '@/state/chats'
 import { useMedia } from '@/lib/use-media'
 import { compactSafari, ios, safariLink, standalone, umbrelApp } from '@/lib/device'
+import { isNative } from '@/lib/native'
 
 // "Put Murmur on your Home Screen": once, on a phone, after the first chat
 // that got a reply. iOS can't be asked, so it shows the two taps (Share, then
@@ -14,8 +15,9 @@ import { compactSafari, ios, safariLink, standalone, umbrelApp } from '@/lib/dev
 // there the tip hands Murmur to Safari, which opens with the two taps showing.
 // Android and other Chromium browsers offer their own install prompt; the
 // tip's button opens it, and with no prompt there's no tip. Never once
-// installed, never on a computer. Kept beside the other tips' flags
-// (murmur:tip-dismissed:*), shared by every Hermes.
+// installed, never on a computer, and never inside Murmur's own iPhone app,
+// which is already what the tip would lead to. Kept beside the other tips'
+// flags (murmur:tip-dismissed:*), shared by every Hermes.
 
 const SEEN = 'murmur:tip-dismissed:install'
 const CHATTED = 'murmur:chatted'
@@ -75,7 +77,7 @@ if (typeof window !== 'undefined') {
   // phone doesn't trust (an Umbrel's, usually) that fails even after "visit
   // this website", leaving a grey letter. The page's own requests get
   // through, so it hands Safari the picture itself.
-  if (ios && !umbrelApp && !standalone()) void inlineIcon()
+  if (ios && !umbrelApp && !isNative && !standalone()) void inlineIcon()
   // The first reply that comes back in full, anywhere.
   if (!chatted) {
     const stop = useChats.subscribe((s) => {
@@ -120,7 +122,7 @@ export function useInstallTip() {
   useSyncExternalStore(subscribe, snapshot, snapshot)
   const phone = useMedia('(pointer: coarse) and (max-width: 899px)')
   const kind = umbrelApp ? 'umbrel' : ios ? 'ios' : prompt ? 'prompt' : null
-  const eligible = phone && !!kind && !standalone() && (showing || (!seen && chatted))
+  const eligible = phone && !!kind && !isNative && !standalone() && (showing || (!seen && chatted))
   // The first time it's shown counts as seen; it stays for the rest of this visit.
   useEffect(() => {
     if (!eligible || showing) return

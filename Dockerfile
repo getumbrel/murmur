@@ -18,14 +18,25 @@ RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
 
-# The Node binary for the target platform.
+# The Node binary for the target platform, and the one thing the server loads
+# that's built per platform: the library Anywhere runs on (server/anywhere-iroh.ts).
+# Its binary is chosen for the machine npm runs on, and the build stage runs on
+# the build machine, so it's fetched here, where that machine is the target
+# (Alpine: the musl build). npm ci takes exactly what package-lock.json names,
+# checked against its hashes; of what it installs, only node_modules/@number0
+# goes into the image.
 FROM node:22-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS node
+WORKDIR /anywhere
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 # ── Runtime ─────────────────────────────────────────────────────────────────
-# The server has no dependencies and Node 22.18+ runs TypeScript natively, so
-# the image is plain Alpine with the node binary (and the two C++ runtime
-# libraries it links), the server's .ts files, the shared/ ones it imports and
-# the static build. No npm, npx, corepack or yarn: nothing installs at runtime.
+# The server has no dependencies but one optional library, for Anywhere alone,
+# and Node 22.18+ runs TypeScript natively, so the image is plain Alpine with
+# the node binary (and the two C++ runtime libraries it links, which that
+# library's binary links too), the server's .ts files, the shared/ ones it
+# imports, that library and the static build. No npm, npx, corepack or yarn:
+# nothing installs at runtime.
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 # Alpine fixes newer than the digest above: Docker rebuilds alpine:3.24 at
 # Alpine's point releases, and fixes land in between. Delete this when the
@@ -40,6 +51,8 @@ WORKDIR /app
 COPY --from=build /app/dist ./dist
 COPY server ./server
 COPY shared ./shared
+# Without it the server runs just the same, and says Anywhere isn't available.
+COPY --from=node /anywhere/node_modules/@number0 ./node_modules/@number0
 # MIT asks for these notices to travel with every copy, and the bundle in
 # dist/ contains the vendored Hermes client.
 COPY LICENSE ./LICENSE

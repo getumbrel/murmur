@@ -23,7 +23,8 @@ import {
 } from 'react'
 import { ChevronLeft, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
-import { useIsWide } from '@/lib/use-media'
+import { useIsRoomy } from '@/lib/use-media'
+import { edges } from '@/lib/shape'
 
 // One surface, two shapes: a bottom sheet you can flick away on phones, a
 // centred card on wide screens that grows out of whatever opened it. Both close
@@ -65,7 +66,7 @@ export function Sheet({
   style,
   width = 440,
 }: Props) {
-  const wide = useIsWide()
+  const wide = useIsRoomy()
   const reduce = useReducedMotion()
   const drag = useDragControls()
   const id = useId()
@@ -94,7 +95,9 @@ export function Sheet({
     if (!el || !open) return
     const from = sourcePoint()
     if (!from) return
-    const left = (innerWidth - el.offsetWidth) / 2
+    // (Centred on the room that's the page's: left-safe-center.)
+    const side = edges()
+    const left = (innerWidth + side.left - side.right - el.offsetWidth) / 2
     const top = (innerHeight - el.offsetHeight) / 2
     el.style.transformOrigin = `${from.x - left}px ${from.y - top}px`
   }
@@ -133,7 +136,7 @@ export function Sheet({
                 <motion.div
                   ref={placeFromSource}
                   className={cn(
-                    'fixed top-1/2 left-1/2 z-50 flex max-h-[min(720px,calc(100dvh-48px))] flex-col overflow-hidden',
+                    'fixed top-1/2 left-safe-center z-50 flex max-h-[min(720px,calc(100dvh-48px))] flex-col overflow-hidden',
                     'rounded-2xl bg-elevated shadow-float outline-none ring-1 ring-line',
                     className,
                   )}
@@ -143,14 +146,16 @@ export function Sheet({
                   exit={reduce ? { opacity: 0, transition: fade } : { opacity: 0, scale: 0.97, transition: leave }}
                 >
                   <SheetHeader title={title} hideTitle={hideTitle} back={back} description={description} />
-                  <SheetBody className="[--sheet-x:--spacing(6)] pb-6">{children}</SheetBody>
+                  <SheetBody className="[--sheet-l:--spacing(6)] [--sheet-r:--spacing(6)] pb-6">{children}</SheetBody>
                   {footer && <div className="hairline-t px-6 py-4">{footer}</div>}
                 </motion.div>
               ) : (
                 <motion.div
                   ref={sheet}
                   className={cn(
-                    'fixed inset-x-0 bottom-0 z-50 flex max-h-[calc(100dvh-env(safe-area-inset-top)-12px)] flex-col',
+                    // No wider than Home's column (640px) once there's room to stand clear of the edges:
+                    // an iPad held upright centres it, and a screen only a little wider (an open Duo) keeps it edge to edge.
+                    'fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[calc(100dvh-env(safe-area-inset-top)-12px)] flex-col min-[720px]:max-w-[640px]',
                     'origin-bottom rounded-t-2xl bg-elevated shadow-sheet outline-none',
                     className,
                   )}
@@ -173,18 +178,23 @@ export function Sheet({
                   onDrag={onDrag}
                   onDragEnd={onDragEnd}
                 >
+                  {/* The sheet is as wide as the screen (up to 640px); what's on it keeps to the page's column (safe-x), its handle too. */}
                   <div
-                    className="group flex h-6 flex-none cursor-grab touch-none items-center justify-center active:cursor-grabbing"
+                    className="group flex h-6 flex-none cursor-grab touch-none items-center justify-center safe-x active:cursor-grabbing"
                     onPointerDown={(e) => drag.start(e)}
                   >
                     <span className="h-[5px] w-9 rounded-full bg-fill-3 transition-[scale,background-color] duration-200 ease-out group-active:scale-x-110 group-active:bg-line-strong" />
                   </div>
-                  <div onPointerDown={(e) => drag.start(e)} className="touch-none">
+                  <div onPointerDown={(e) => drag.start(e)} className="touch-none safe-x">
                     <SheetHeader title={title} hideTitle={hideTitle} back={back} description={description} compact />
                   </div>
-                  <SheetBody className="overscroll-contain [--sheet-x:--spacing(5)] pb-5">{children}</SheetBody>
+                  <SheetBody className="overscroll-contain [--sheet-l:calc(--spacing(5)_+_var(--edge-left))] [--sheet-r:calc(--spacing(5)_+_var(--edge-right))] pb-5">
+                    {children}
+                  </SheetBody>
                   {footer && (
-                    <div className="hairline-t px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">{footer}</div>
+                    <div className="hairline-t pt-3 pr-[calc(--spacing(5)_+_var(--edge-right))] pb-[max(12px,env(safe-area-inset-bottom))] pl-[calc(--spacing(5)_+_var(--edge-left))]">
+                      {footer}
+                    </div>
                   )}
                   {!footer && <div className="h-[env(safe-area-inset-bottom)] flex-none" />}
                 </motion.div>
@@ -247,12 +257,12 @@ function SheetHeader({
   )
 }
 
-// The scrolling part. `--sheet-x` is its side padding, which a pinned bar
-// reaches past to meet the sheet's edges; `--sheet-hold` is the height a
-// search holds it at while results come and go.
+// The scrolling part. `--sheet-l` and `--sheet-r` are its side paddings, which
+// a pinned bar reaches past to meet the sheet's edges; `--sheet-hold` is the
+// height a search holds it at while results come and go.
 function SheetBody({ className, children }: { className: string; children: ReactNode }) {
   return (
-    <div data-sheet-body="" className={cn('min-h-0 flex-1 overflow-y-auto px-(--sheet-x)', className)}>
+    <div data-sheet-body="" className={cn('min-h-0 flex-1 overflow-y-auto pr-(--sheet-r) pl-(--sheet-l)', className)}>
       <div className="min-h-(--sheet-hold)">{children}</div>
     </div>
   )

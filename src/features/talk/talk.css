@@ -1,11 +1,17 @@
 /* Talk: a call with an agent (src/features/talk). The surface takes the agent's
    colour as a soft light from above; everything else is the app's own tokens. */
 
+/* (For @variant wide: where the wide layout starts is said once, there.) */
+@reference '../../styles.css';
+
 .talk {
   position: fixed;
   inset: 0;
   z-index: 60;
   overflow: hidden;
+  /* Its colour runs edge to edge; the face, the words and the buttons keep to the page's column
+     (styles.css, "The shape of the window"). */
+  padding: 0 var(--edge-right) 0 var(--edge-left);
   color: var(--ink);
   background: linear-gradient(180deg, color-mix(in oklab, oklch(0.9 0.05 var(--hue)) 55%, var(--bg)) 0%, var(--bg) 46%, var(--bg) 100%);
 }
@@ -21,7 +27,7 @@
 /* The agent's own light, behind its face. */
 .talk-light {
   position: absolute;
-  left: 50%;
+  left: calc(50% + (var(--edge-left) - var(--edge-right)) / 2);
   top: calc(env(safe-area-inset-top) + 250px);
   width: 560px;
   height: 560px;
@@ -38,6 +44,15 @@
 .talk-light[data-stage] {
   top: calc(env(safe-area-inset-top) + 40px);
   opacity: 0.6;
+}
+/* On a folding iPhone the call's buttons stand at the side (.talk-controls, below) and the words have the column down to
+   its foot. The face rests halfway between the header and the first line of its words, and the light is right behind
+   it (the top padding, the header, the face's padding and half the face). */
+html[data-rail] .talk-full {
+  padding-top: 62px;
+}
+html[data-rail] .talk-light:not([data-stage]) {
+  top: calc(env(safe-area-inset-top) + 8px + 52px + 62px + 74px);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) .talk-light {
@@ -56,6 +71,46 @@
   display: flex;
   flex-direction: column;
   padding: calc(env(safe-area-inset-top) + 8px) 18px calc(env(safe-area-inset-bottom) + 24px);
+}
+
+/* On a folding iPhone that's part open (styles.css, "The shape of the window"), the call takes a side each:
+   the agent's face on one, and the words and the buttons on the other, so the fold crosses neither.
+   Like a book, the face has the left page. */
+/* (Only where the wide layout is on: a phone-wide window that folds down the middle keeps its one column.) */
+@variant wide {
+  html[data-fold='vertical'] .talk-inner {
+    max-width: none;
+    margin: 0 0 0 calc(var(--fold-start) + var(--fold-size) - var(--edge-left));
+  }
+  html[data-fold='vertical'] .talk-full {
+    padding-top: 12px;
+  }
+  html[data-fold='vertical'] .talk-face {
+    position: absolute;
+    top: 50%;
+    /* (The middle of the left page, which ends at the fold itself, halfway through the room kept for it.) */
+    left: calc(-1 * (var(--fold-start) / 2 + var(--fold-size) * 0.75));
+    translate: -50% -50%;
+  }
+  html[data-fold='vertical'] .talk-light:not([data-stage]) {
+    top: 50%;
+    left: calc(var(--fold-start) / 2 + var(--fold-size) / 4);
+  }
+}
+/* Stood like a laptop, the face has the half that stands up, in the middle of it. */
+html[data-fold='horizontal'] .talk-full {
+  padding-top: 0;
+  gap: 0;
+}
+html[data-fold='horizontal'] .talk-face {
+  box-sizing: content-box;
+  display: grid;
+  place-items: center;
+  height: calc(var(--fold-start) - env(safe-area-inset-top) - 60px);
+  padding-bottom: calc(var(--fold-size) + 12px);
+}
+html[data-fold='horizontal'] .talk-light:not([data-stage]) {
+  top: calc((var(--fold-start) + env(safe-area-inset-top) + 60px) / 2);
 }
 
 .talk-top {
@@ -555,6 +610,32 @@
 @media (prefers-reduced-motion: reduce) {
   .talk-controls[data-ended] .talk-btn { transition-duration: 150ms; }
 }
+/* On an iPhone that folds (styles.css, "The shape of the window") the buttons stand down the camera's side, at its foot
+   under the thumb with End last, and the column is the call's from top to bottom. A call's buttons, so bigger than a
+   bar's there, and centred on the same line. */
+html[data-rail] .talk-controls {
+  position: fixed;
+  bottom: calc(max(env(safe-area-inset-bottom), 12px) + 8px);
+  z-index: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding-top: 0;
+}
+html[data-rail='right'] .talk-controls {
+  right: 0;
+  width: var(--edge-right);
+  padding-right: 12px;
+}
+html[data-rail='left'] .talk-controls {
+  left: 0;
+  width: var(--edge-left);
+  padding-left: 12px;
+}
+html[data-rail] .talk-btn {
+  width: 56px;
+  height: 56px;
+}
 
 /* Calling the agent, in the chat's header: a tint of its colour, a live pill while the call is on. */
 .call-button {
@@ -694,7 +775,8 @@
   .talk-under[data-talk] { transform: none; filter: none; }
 }
 
-/* Wide screens: the same call, with room for bigger words. */
-@media (min-width: 900px) {
-  .talk-lines { --line: 28px; --small: 21px; }
+/* Wide screens: the same call, with room for bigger words. (Not part open like a book: the words have one page,
+   a phone's width.) */
+@variant wide {
+  html:not([data-fold='vertical']) .talk-lines { --line: 28px; --small: 21px; }
 }

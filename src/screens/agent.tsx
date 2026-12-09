@@ -63,7 +63,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
 
   if (gone)
     return (
-      <div className="grid h-dvh place-items-center bg-bg">
+      <div className="grid h-dvh place-items-center bg-bg safe-x">
         <NotFound
           title="This agent isn’t here anymore"
           body="It may have been deleted. Pick another agent to keep chatting."
@@ -97,45 +97,45 @@ export function AgentScreen({ agentId }: { agentId: string }) {
       <div
         ref={page}
         onScroll={onScroll}
-        className="hue-scope relative h-dvh overflow-y-auto overscroll-contain bg-bg"
+        className="hue-scope relative h-dvh overflow-y-auto overscroll-contain bg-bg safe-x"
         style={{ '--hue': agent.hue } as CSSProperties}
       >
-        {/* The agent's colour, barely there, behind the top of its page. */}
+        {/* The agent's colour, barely there, behind the top of its page: edge to edge, and centred on the Buddy
+            where a side of the window isn't the page's (styles.css, "The shape of the window"). */}
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-0 h-96 bg-[radial-gradient(60%_100%_at_50%_0%,var(--accent-soft),transparent)] opacity-80"
+          className="pointer-events-none absolute inset-x-0 top-0 h-96 bg-[radial-gradient(60%_100%_at_calc(50%+(var(--edge-left)-var(--edge-right))/2)_0%,var(--accent-soft),transparent)] opacity-80"
         />
         <PageBar
           title={agent.name}
           scrolled={scrolled}
           under={under}
           back={wide ? undefined : { href: up, label: 'Back' }}
-          wideTrailing
           trailing={
-            <>
-              {/* New chat joins once the big button has scrolled away; Edit holds the corner. */}
-              <IconButton
-                size="lg"
-                label="New chat"
-                onClick={newChat}
-                tabIndex={under ? 0 : -1}
-                aria-hidden={!under}
-                className={cn(
-                  'transition-[opacity,transform] duration-200 ease-[var(--ease-out)]',
-                  under ? 'scale-100 opacity-100' : 'pointer-events-none scale-90 opacity-0',
-                )}
-              >
-                <SquarePen size={20} strokeWidth={1.85} />
-              </IconButton>
-              <button
-                type="button"
-                onClick={() => actions.edit(agent)}
-                aria-label={`Edit ${agent.name}`}
-                className="pressable touch-target flex h-11 items-center rounded-full px-3.5 text-body text-accent hover:bg-fill-1"
-              >
-                Edit
-              </button>
-            </>
+            // New chat joins once the big button has scrolled away; Edit holds the corner.
+            <IconButton
+              size="lg"
+              label="New chat"
+              onClick={newChat}
+              tabIndex={under ? 0 : -1}
+              aria-hidden={!under}
+              className={cn(
+                'transition-[opacity,transform] duration-200 ease-[var(--ease-out)]',
+                under ? 'scale-100 opacity-100' : 'pointer-events-none scale-90 opacity-0',
+              )}
+            >
+              <SquarePen size={20} strokeWidth={1.85} />
+            </IconButton>
+          }
+          words={
+            <button
+              type="button"
+              onClick={() => actions.edit(agent)}
+              aria-label={`Edit ${agent.name}`}
+              className="pressable touch-target flex h-11 items-center rounded-full px-3.5 text-body text-accent hover:bg-fill-1"
+            >
+              Edit
+            </button>
           }
         />
 

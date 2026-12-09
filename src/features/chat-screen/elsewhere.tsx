@@ -152,7 +152,8 @@ function useAnnounce(waiting: Waiting[]) {
 export function BackBadge({ unread, waiting }: { unread: number; waiting: boolean }) {
   const label = unread > 99 ? '99+' : String(unread)
   return (
-    <span className="relative -ml-1 flex h-5 items-center">
+    // (On a folding iPhone the way back is a round button at the side, and this sits on its corner.)
+    <span className="relative -ml-1 flex h-5 items-center rail:absolute rail:-top-1 rail:-right-1.5 rail:ml-0">
       <AnimatePresence initial={false}>
         {unread > 0 && (
           <motion.span

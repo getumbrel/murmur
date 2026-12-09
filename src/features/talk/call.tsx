@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Check, ChevronDown, Keyboard, Mic, MicOff, Phone, X } from 'lucide-react'
 import { Buddy, type BuddyState } from '@/ui/buddy'
+import { Rail } from '@/ui/rail'
 import { cn } from '@/lib/cn'
 import { MediaBlock } from '@/features/media/blocks'
 import { MediaProvider, useMediaContext, type MediaContext } from '@/features/media/context'
@@ -19,6 +20,7 @@ import { groups, hasPhotos, stepsTitle } from './stage-groups'
 import { FindPhotos, StagePhotos, type StagePhoto } from './stage-photos'
 import { endCall, finishTurn, setMinimized, setMuted, useTalk, voicePosition, type Phase, type StageItem, type Step } from './talk'
 import { voiceChip, type VoiceChoice } from './voice-setup'
+import { useNativeCall } from './native-call'
 import './talk.css'
 
 const PreviewFrame = lazy(() => import('@/features/media/preview-frame').then((m) => ({ default: m.PreviewFrame })))
@@ -42,6 +44,8 @@ export function TalkCall(props: Props) {
   const open = useTalk((s) => s.open)
   const minimized = useTalk((s) => s.minimized)
   const style = { '--hue': props.hue } as CSSProperties
+  // The app shows the call in its Dynamic Island and on its Lock Screen.
+  useNativeCall({ id: props.seed, name: props.name, hue: props.hue, seed: props.seed })
   return (
     <MediaProvider value={props.media}>
       {createPortal(<AnimatePresence>{open && !minimized && <Surface key="call" {...props} style={style} />}</AnimatePresence>, document.body)}
@@ -134,10 +138,13 @@ function Surface({ name, hue, seed, local, voice, onType, onSetup, style }: Prop
         transition={{ duration: 0.28, delay: reduce ? 0 : 0.16 }}
       >
         <header className="talk-top">
-          <button type="button" className="talk-icon pressable" aria-label="Back to the chat" onClick={() => setMinimized(true)}>
-            <ChevronDown size={22} strokeWidth={2} />
-          </button>
-          <div className="min-w-0 text-center leading-tight">
+          <Rail lead>
+            <button type="button" className="talk-icon pressable" aria-label="Back to the chat" onClick={() => setMinimized(true)}>
+              <ChevronDown size={22} strokeWidth={2} />
+            </button>
+          </Rail>
+          {/* (Its own column, so it stays in the middle when the way back stands down the side.) */}
+          <div className="col-start-2 min-w-0 text-center leading-tight">
             <div className="truncate text-[17px] font-semibold tracking-[-0.02em]">{name}</div>
             <Clock className="block text-footnote text-ink-3 tabular-nums" />
           </div>

@@ -2,12 +2,15 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import { Button } from '@/ui/button'
 import { cn } from '@/lib/cn'
+import { Rail } from '@/ui/rail'
 import { WindowControlsGap } from '@/ui/titlebar'
 
 // The chrome every onboarding step shares, so moving through the flow only
 // changes what's on the page: one column (the app's 20px gutter, 30rem wide,
 // the same as Welcome and Done), a centred title, and Skip in the same
-// top-right spot whenever a step can be skipped.
+// top-right spot whenever a step can be skipped. The column sits between the
+// sides of the window that aren't the page's (styles.css, "The shape of the
+// window"): a step whose page is the column itself is wrapped in `safe-x`.
 
 export const STEP_COLUMN = 'mx-auto w-full max-w-[30rem] px-5'
 
@@ -81,22 +84,28 @@ export function StepHeader({
   )
 }
 
-/** A step's way back, top-left on Skip's line: the pill First agent uses for "Templates". */
+/**
+ * A step's way back, top-left on Skip's line: the pill First agent uses for
+ * "Templates". On an iPhone that folds it stands at the side of the screen
+ * (src/ui/rail.tsx), a chevron alone, as the system's own way back is there.
+ */
 export function BackPill({ onClick, disabled, children = 'Back' }: { onClick: () => void; disabled?: boolean; children?: ReactNode }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className={cn(
-        'pressable relative ml-4 inline-flex h-8 animate-fade items-center gap-0.5 rounded-full bg-fill-2 pr-3 pl-1.5',
-        'text-footnote font-medium text-ink-2 transition-opacity select-none hover:text-ink disabled:opacity-40',
-        // A 44px target around the 32px pill.
-        "before:absolute before:-inset-x-1 before:-inset-y-1.5 before:content-['']",
-      )}
-    >
-      <ChevronLeft size={16} strokeWidth={2.25} />
-      {children}
-    </button>
+    <Rail lead>
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={disabled}
+        className={cn(
+          'pressable relative ml-4 inline-flex h-8 animate-fade items-center gap-0.5 rounded-full bg-fill-2 pr-3 pl-1.5',
+          'text-footnote font-medium text-ink-2 transition-opacity select-none hover:text-ink disabled:opacity-40',
+          // A 44px target around the 32px pill.
+          "before:absolute before:-inset-x-1 before:-inset-y-1.5 before:content-['']",
+        )}
+      >
+        <ChevronLeft size={16} strokeWidth={2.25} className="rail:size-6" />
+        <span className="rail:sr-only">{children}</span>
+      </button>
+    </Rail>
   )
 }

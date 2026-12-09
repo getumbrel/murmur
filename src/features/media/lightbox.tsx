@@ -7,10 +7,12 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { createPortal, flushSync } from 'react-dom'
-import { AnimatePresence, animate, motion, useMotionValue, useTransform, type MotionValue } from 'motion/react'
+import { AnimatePresence, animate, cancelFrame, frame as nextFrame, motion, useMotionValue, useTransform, type MotionValue } from 'motion/react'
 import { ArrowUpRight, ChevronLeft, ChevronRight, Download, Share, X } from 'lucide-react'
 import { usePrefersReducedMotion } from '@/lib/use-media'
+import { carried, edges, fitPicture } from '@/lib/shape'
 import { cn } from '@/lib/cn'
+import { Rail } from '@/ui/rail'
 
 // A photo, full screen, the way Photos does it: it grows out of the thumbnail
 // you tapped, pinches and double-taps to zoom, pans when zoomed, flicks down to
@@ -75,16 +77,37 @@ function viewport() {
   return { w: window.innerWidth, h: window.innerHeight }
 }
 
-/** The image fitted to the screen (never blown up past 2× its real size). */
-function fit(natural: Size) {
-  const vp = viewport()
+/** The screen a photo is fitted to, and the sides that aren't the page's. */
+type View = Size & { side: { left: number; right: number; top: number } }
+
+/**
+ * The screen as the lightbox is laid out on it, not `innerWidth`: on an iPhone
+ * that's opened or closed, the page can be told of the new shape before
+ * `innerWidth` has caught up, and not told again after.
+ */
+function viewOf(el: HTMLElement | null): View {
+  return { w: el?.clientWidth || window.innerWidth, h: el?.clientHeight || window.innerHeight, side: edges() }
+}
+
+const sameView = (a: View, b: View) =>
+  a.w === b.w && a.h === b.h && a.side.left === b.side.left && a.side.right === b.side.right && a.side.top === b.side.top
+
+/**
+ * The image fitted to the screen (never blown up past 2× its real size): beside the camera on an iPhone that folds,
+ * or below it where that's bigger (`fitPicture`), the dark behind running edge to edge either way.
+ */
+function fit(natural: Size, vp: View) {
   // Phones go edge to edge; big screens leave room for the controls.
   const mx = vp.w >= 640 ? 72 : 0
   const my = vp.w >= 640 ? 76 : 0
-  const scale = Math.min((vp.w - mx * 2) / natural.w, (vp.h - my * 2) / natural.h, 2)
-  const w = natural.w * scale
-  const h = natural.h * scale
-  return { x: (vp.w - w) / 2, y: (vp.h - h) / 2, w, h }
+  return fitPicture(natural, vp, vp.side, { x: mx, top: my, bottom: my }, 2)
+}
+
+/** What a zoomed photo pans within: the room its resting place is centred in (the column beside the camera, or the whole screen). */
+function roomOf(frame: Rect, vp: View) {
+  const middle = frame.x + frame.w / 2
+  const half = Math.min(middle, vp.w - middle)
+  return { x: middle - half, w: half * 2, h: vp.h }
 }
 
 export function Lightbox(props: LightboxProps) {
@@ -101,8 +124,15 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
   const there = opens && { label: opens.label, link: { href: opens.href, target: opens.target, rel: opens.rel } }
   const [sizes, setSizes] = useState<Record<string, Size>>({ [src]: { w: img?.naturalWidth || 1200, h: img?.naturalHeight || 900 } })
   const sizeOf = (p: AlbumPhoto) => sizes[p.src] ?? p.size ?? { w: 1200, h: 900 }
-  const [, resized] = useState(0)
-  const frame = fit(sizeOf(here))
+  const [view, setView] = useState(() => viewOf(null))
+  const frame = fit(sizeOf(here), view)
+  // Where it was drawn when the window last changed, to be carried on from (`moving` below: how much of the way it
+  // still has to go, 1 to 0).
+  const was = useRef<Rect>(frame)
+  const rest = useRef(frame)
+  rest.current = frame
+  const viewNow = useRef(view)
+  viewNow.current = view
   // What it closes back into: the thumbnail of the photo you're on, if it has one showing.
   const home = at === start ? origin : thumbnail?.(at)
   const from = useRef<Rect>(rectOf(origin))
@@ -119,6 +149,7 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
   const zoom = useMotionValue(1)
   const panX = useMotionValue(0)
   const panY = useMotionValue(0)
+  const moving = useMotionValue(0)
 
   // The thumbnail steps aside while its big self is out.
   useLayoutEffect(() => {
@@ -138,28 +169,24 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
     return () => prev?.focus?.({ preventScroll: true })
   }, [p, fade, reduced])
 
-  useEffect(() => {
-    const onResize = () => resized((n) => n + 1)
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
-
   // ── Geometry: thumbnail ⇄ screen, plus gestures ──
-  const geometry = (pv: number, dx: number, dy: number, z: number, px: number, py: number) => {
+  const geometry = (pv: number, dx: number, dy: number, z: number, px: number, py: number, left: number) => {
     const t = from.current
     const f = frame
     const s0 = Math.max(t.w / f.w, t.h / f.h)
     const dismiss = z <= 1.001 ? 1 - clamp(Math.abs(dy) / viewport().h, 0, 1) * 0.4 : 1
-    const scale = lerp(s0, 1, pv) * dismiss * z
-    const x = lerp(t.x + t.w / 2 - (f.x + f.w / 2), 0, pv) + dx + px
-    const y = lerp(t.y + t.h / 2 - (f.y + f.h / 2), 0, pv) + dy + py
+    // On its way from where it rested before the window changed.
+    const c = carried(was.current, f, left)
+    const scale = lerp(s0, 1, pv) * dismiss * z * c.scale
+    const x = lerp(t.x + t.w / 2 - (f.x + f.w / 2), 0, pv) + dx + px + c.x
+    const y = lerp(t.y + t.h / 2 - (f.y + f.h / 2), 0, pv) + dy + py + c.y
     // Crop to the thumbnail's shape at the start (it may be a square crop).
     const ix = lerp(Math.max(0, (f.w - t.w / s0) / 2), 0, pv)
     const iy = lerp(Math.max(0, (f.h - t.h / s0) / 2), 0, pv)
     const r = lerp(radius / s0, 0, pv)
     return { scale, x, y, clip: `inset(${iy}px ${ix}px ${iy}px ${ix}px round ${r}px)` }
   }
-  const inputs: MotionValue<number>[] = [p, dragX, dragY, zoom, panX, panY]
+  const inputs: MotionValue<number>[] = [p, dragX, dragY, zoom, panX, panY, moving]
   const backdrop = useTransform([p, dragY, fade], ([pv, dy, fv]: number[]) => {
     return pv * fv * (1 - clamp(Math.abs(dy) / (viewport().h * 0.35), 0, 1) * 0.9)
   })
@@ -211,12 +238,14 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
       }
       turning.current = true
       animate(dragX, -by * (viewport().w + PAGE_GAP), { ...settle, velocity }).then(() => {
+        // (Still on its way to a new fit, it arrives: the next photo has its own.)
+        moving.jump(0)
         flushSync(() => setAt(next))
         dragX.set(0)
         turning.current = false
       })
     },
-    [at, dragX, photos, zoom],
+    [at, dragX, moving, photos, zoom],
   )
 
   useEffect(() => {
@@ -258,7 +287,7 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
 
   /** How far the zoomed image may pan before it shows an edge. */
   const bounds = (z: number) => {
-    const vp = viewport()
+    const vp = roomOf(frame, view)
     return { x: Math.max(0, (frame.w * z - vp.w) / 2), y: Math.max(0, (frame.h * z - vp.h) / 2) }
   }
   const rubber = (v: number, limit: number) => {
@@ -266,10 +295,10 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
     const over = Math.abs(v) - limit
     return Math.sign(v) * (limit + over * 0.35)
   }
-  /** Screen point relative to the screen's centre (where the image is centred). */
+  /** Screen point relative to the centre of the room the image is centred in. */
   const centred = (pt: { x: number; y: number }) => {
-    const vp = viewport()
-    return { x: pt.x - vp.w / 2, y: pt.y - vp.h / 2 }
+    const vp = roomOf(frame, view)
+    return { x: pt.x - (vp.x + vp.w / 2), y: pt.y - vp.h / 2 }
   }
 
   const zoomTo = (z: number, at?: { x: number; y: number }) => {
@@ -474,11 +503,63 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
     return () => el.removeEventListener('wheel', onWheel)
   }, [frame])
 
+  // The window changed under it (an iPhone opened, closed or turned, a window resized, the strip gone to the other
+  // side): it's fitted again from the lightbox's own box and carried to its new place. Zoomed or held, it's let go
+  // and settles at its new fit, since what the fingers had was worked out for the old one.
+  useLayoutEffect(() => {
+    const el = surface.current
+    if (!el) return
+    // (Before the first paint, so it opens where it rests.)
+    setView((v) => {
+      const now = viewOf(el)
+      return sameView(v, now) ? v : now
+    })
+    const refit = () => {
+      const now = viewOf(el)
+      if (sameView(viewNow.current, now)) return
+      const carry = !reduced && !closing.current
+      if (carry) {
+        // From where it is now, which is part way from the last place if the window changed twice in a row.
+        const [f, w, k] = [rest.current, was.current, moving.get()]
+        was.current = { x: lerp(f.x, w.x, k), y: lerp(f.y, w.y, k), w: lerp(f.w, w.w, k), h: lerp(f.h, w.h, k) }
+        moving.jump(1)
+      }
+      flushSync(() => setView(now))
+      if (closing.current) return
+      if (carry) animate(moving, 0, settle)
+      pointers.current.clear()
+      gesture.current.mode = 'none'
+      animate(zoom, 1, settle)
+      animate(panX, 0, settle)
+      animate(panY, 0, settle)
+      animate(dragY, 0, settle)
+      if (!turning.current) animate(dragX, 0, settle)
+    }
+    // (In the frame's update step, so its new place and the carry that starts it there are drawn in the same frame.)
+    const soon = () => nextFrame.update(refit)
+    const ro = new ResizeObserver(soon)
+    ro.observe(el)
+    window.addEventListener('resize', soon)
+    window.addEventListener('murmur:shape', soon)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', soon)
+      window.removeEventListener('murmur:shape', soon)
+      cancelFrame(refit)
+    }
+  }, [reduced, moving, zoom, panX, panY, dragX, dragY])
+
   useEffect(() => () => window.clearTimeout(tapTimer.current), [])
 
   const button =
     'pressable glass flex size-11 items-center justify-center rounded-full text-ink shadow-float ring-[0.5px] ring-line-strong'
+  // Down the camera's side on an iPhone that folds, where one can stand over a photo's corner: the ground they have on
+  // the lightbox's own (its glass over the dark is the dark), made solid, so a photo under them never tints them.
+  const inStrip = cn(button, 'pointer-events-auto rail:bg-bg!')
 
+  // Its box is the stylesheet's alone, and never short of the screen: on an iPhone that's opened, iOS still places
+  // what's fixed against the closed screen for a moment after the page itself (and 100vw, 100dvh) has the open one.
+  // Contained, so the strip's buttons (fixed too) stand on it rather than on the old screen.
   return (
     <div
       ref={surface}
@@ -486,14 +567,15 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
       aria-modal="true"
       aria-label={alt || name || 'Photo'}
       data-lightbox
-      className="fixed inset-0 z-[60] touch-none select-none"
+      className="fixed inset-0 z-[60] min-h-dvh min-w-screen touch-none select-none contain-layout"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <motion.div aria-hidden className="absolute inset-0 bg-bg" style={{ opacity: backdrop }} />
+      {/* (Well past the window on every side: for a frame as a folding iPhone opens, iOS still places this by the closed screen.) */}
+      <motion.div aria-hidden className="absolute -inset-[100vmax] bg-bg" style={{ opacity: backdrop }} />
 
       {[at - 1, at, at + 1].map(
         (i) =>
@@ -503,7 +585,7 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
               photo={photos[i]}
               alt={i === at ? alt : ''}
               beside={i - at}
-              frame={fit(sizeOf(photos[i]))}
+              frame={fit(sizeOf(photos[i]), view)}
               inputs={inputs}
               geometry={geometry}
               opacity={imageOpacity}
@@ -521,22 +603,25 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
-            className="pointer-events-none absolute inset-0"
+            className="pointer-events-none absolute inset-y-0 inset-x-safe"
           >
+            {/* On an iPhone that folds the buttons stand down the camera's side (Rail), and the row keeps its height for the name. */}
             <motion.div
               style={{ opacity: chromeOpacity }}
-              className="flex items-center gap-2 px-3 pt-[max(env(safe-area-inset-top),12px)] sm:px-5 sm:pt-5"
+              className="flex items-center gap-2 px-3 pt-[max(env(safe-area-inset-top),12px)] rail:box-content rail:h-11 sm:px-5 sm:pt-5"
             >
-              <button
-                ref={closeButton}
-                type="button"
-                onClick={() => close()}
-                aria-label="Close"
-                title="Close"
-                className={cn(button, 'pointer-events-auto')}
-              >
-                <X size={20} strokeWidth={2} />
-              </button>
+              <Rail lead>
+                <button
+                  ref={closeButton}
+                  type="button"
+                  onClick={() => close()}
+                  aria-label="Close"
+                  title="Close"
+                  className={inStrip}
+                >
+                  <X size={20} strokeWidth={2} />
+                </button>
+              </Rail>
               {here.when ? (
                 <div className="min-w-0 flex-1 px-2 text-center">
                   <p className="truncate text-footnote font-semibold text-ink">{here.name ?? name}</p>
@@ -548,34 +633,36 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
                   {photos.length > 1 && <span className="text-ink-3"> · {at + 1} of {total ?? photos.length}</span>}
                 </div>
               )}
-              {share && (
-                <button
-                  type="button"
-                  onClick={share}
-                  aria-label="Share"
-                  title="Share"
-                  className={cn(button, 'pointer-events-auto')}
-                >
-                  <Share size={19} strokeWidth={1.9} />
-                </button>
-              )}
-              {save && (
-                <button
-                  type="button"
-                  onClick={save}
-                  aria-label="Save"
-                  title="Save"
-                  className={cn(button, 'pointer-events-auto')}
-                >
-                  <Download size={19} strokeWidth={1.9} />
-                </button>
-              )}
-              {there && (
-                <a {...there.link} aria-label={there.label} title={there.label} className={cn(button, 'pointer-events-auto')}>
-                  <ArrowUpRight size={20} strokeWidth={2} />
-                </a>
-              )}
-              {!share && !save && !there && <div className="size-11" />}
+              <Rail>
+                {share && (
+                  <button
+                    type="button"
+                    onClick={share}
+                    aria-label="Share"
+                    title="Share"
+                    className={inStrip}
+                  >
+                    <Share size={19} strokeWidth={1.9} />
+                  </button>
+                )}
+                {save && (
+                  <button
+                    type="button"
+                    onClick={save}
+                    aria-label="Save"
+                    title="Save"
+                    className={inStrip}
+                  >
+                    <Download size={19} strokeWidth={1.9} />
+                  </button>
+                )}
+                {there && (
+                  <a {...there.link} aria-label={there.label} title={there.label} className={inStrip}>
+                    <ArrowUpRight size={20} strokeWidth={2} />
+                  </a>
+                )}
+              </Rail>
+              {!share && !save && !there && <div className="size-11 rail:hidden" />}
             </motion.div>
             {here.from && (
               <motion.div
@@ -628,7 +715,7 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
   )
 }
 
-type Geometry = (p: number, dx: number, dy: number, z: number, px: number, py: number) => { scale: number; x: number; y: number; clip: string }
+type Geometry = (p: number, dx: number, dy: number, z: number, px: number, py: number, left: number) => { scale: number; x: number; y: number; clip: string }
 
 type SlideProps = {
   photo: AlbumPhoto
@@ -645,14 +732,14 @@ type SlideProps = {
 /** One photo of the album. The same element carries it from waiting at the side to centre stage. */
 function Slide({ photo, alt, beside, frame, inputs, geometry, opacity, onSize }: SlideProps) {
   const transform = useTransform(inputs, (v) => {
-    const [pv, dx, dy, z, px, py] = v as number[]
+    const [pv, dx, dy, z, px, py, left] = v as number[]
     if (beside) return `translate3d(${dx + beside * (viewport().w + PAGE_GAP)}px, 0, 0)`
-    const g = geometry(pv, dx, dy, z, px, py)
+    const g = geometry(pv, dx, dy, z, px, py, left)
     return `translate3d(${g.x}px, ${g.y}px, 0) scale(${g.scale})`
   })
   const clipPath = useTransform(inputs, (v) => {
-    const [pv, dx, dy, z, px, py] = v as number[]
-    return beside ? 'none' : geometry(pv, dx, dy, z, px, py).clip
+    const [pv, dx, dy, z, px, py, left] = v as number[]
+    return beside ? 'none' : geometry(pv, dx, dy, z, px, py, left).clip
   })
   return (
     <motion.img

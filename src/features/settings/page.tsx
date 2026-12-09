@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { Rail } from '@/ui/rail'
 import { WindowControlsGap } from '@/ui/titlebar'
 import '@/ui/icons.css'
 
@@ -10,25 +11,33 @@ import '@/ui/icons.css'
 export function Page({ title, back, children }: { title: string; back?: { label?: string; onClick: () => void }; children: ReactNode }) {
   const [scrolled, setScrolled] = useState(false)
   return (
-    <div className="h-dvh overflow-y-auto overscroll-contain bg-bg" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 36)}>
-      <header
-        className={cn(
-          'sticky top-0 z-10 safe-top transition-[background-color,box-shadow] duration-200 @container',
-          scrolled ? 'glass hairline-b' : 'bg-bg',
-        )}
-      >
-        <div className="relative mx-auto flex h-12 w-full max-w-[40rem] items-center px-2 desktop:h-(--titlebar-h)">
+    <div className="h-dvh overflow-y-auto overscroll-contain bg-bg safe-x" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 36)}>
+      <header className="sticky top-0 z-10 safe-top @container">
+        {/* The glass is a layer behind the row, not the bar's own: a frosted box holds what's fixed inside it,
+            and the way back is fixed to the side of the screen on an iPhone that folds. */}
+        <div
+          aria-hidden
+          className={cn(
+            'absolute inset-0 -z-10 transition-[background-color,box-shadow] duration-200',
+            scrolled ? 'glass hairline-b' : 'bg-bg',
+          )}
+        />
+        {/* (With the way back at the side, the row is only the small title's: shorter.) */}
+        <div className="relative mx-auto flex h-12 w-full max-w-[40rem] items-center px-2 desktop:h-(--titlebar-h) rail:h-9">
           <WindowControlsGap side="start" column={640} />
           {back && (
-            <button
-              type="button"
-              onClick={back.onClick}
-              aria-label={back.label ?? 'Back'}
-              className="pressable relative z-10 flex h-11 items-center gap-0.5 rounded-full pr-3 pl-1 text-body text-accent"
-            >
-              <ChevronLeft size={24} strokeWidth={2} />
-              {back.label}
-            </button>
+            <Rail lead>
+              <button
+                type="button"
+                onClick={back.onClick}
+                aria-label={back.label ?? 'Back'}
+                className="pressable relative z-10 flex h-11 items-center gap-0.5 rounded-full pr-3 pl-1 text-body text-accent"
+              >
+                <ChevronLeft size={24} strokeWidth={2} />
+                {/* At the side it's the chevron alone, as the system's own is. */}
+                {back.label && <span className="rail:hidden">{back.label}</span>}
+              </button>
+            </Rail>
           )}
           <span
             className={cn(

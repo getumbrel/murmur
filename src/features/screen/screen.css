@@ -76,3 +76,11 @@
     opacity: 0.4;
   }
 }
+
+/* In control on a phone, the viewer's keys (Rail foot in viewer.tsx) stand at the foot of the strip on an iPhone that
+   folds where a call keeps its buttons (talk.css): from the bottom up, 14px apart. */
+html[data-rail] [data-screen-viewer] [data-rail-items='foot']:not([data-sheet] *) {
+  top: auto;
+  bottom: calc(max(env(safe-area-inset-bottom), 12px) + 8px);
+  gap: 14px;
+}

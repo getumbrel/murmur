@@ -204,8 +204,9 @@ export function Island({
       <div
         role="status"
         aria-live="polite"
-        className="pointer-events-none fixed right-0 top-[calc(env(safe-area-inset-top)+var(--titlebar-h,3.5rem)+6px)] z-[70] flex justify-center px-4"
-        style={{ left: inset }}
+        className="pointer-events-none fixed right-(--edge-right) top-[calc(env(safe-area-inset-top)+var(--titlebar-h,3.5rem)+6px)] z-[70] flex justify-center px-4"
+        // (Past the sidebar, or past the fold when a folding iPhone is part open: styles.css, "The shape of the window".)
+        style={{ left: `calc(max(${inset}px, var(--pane-start, 0px)) + var(--edge-left))` }}
       >
         <AnimatePresence>
           {visible && !(resting && said) && (

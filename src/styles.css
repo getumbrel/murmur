@@ -2,6 +2,8 @@
 @import '@fontsource-variable/inter';
 
 @source '../node_modules/streamdown/dist/*.js';
+/* The iPhone app's Swift (ios/) is no source of classes: read, its words would turn up here as utilities. */
+@source not '../ios';
 
 /* ── Tokens ──────────────────────────────────────────────────────────────────
    Semantic colours flip with the system appearance. Accents are OKLCH so every
@@ -282,13 +284,20 @@
   --animate-fade: fade 240ms var(--ease-out) both;
 }
 
+/* The wide layout (the sidebar beside a pane) from 840px: where Android puts two panes, and where an unfolded
+   folding phone's inner screen (about 851 wide, 883 turned) begins. An iPad held upright (820 to 834) keeps the one
+   column. CSS says it here (wide:, or @variant wide in a feature's CSS); JS says it in WIDE, src/lib/use-media.ts. */
+@custom-variant wide (@media (min-width: 840px));
+
 /* ── Base ─────────────────────────────────────────────────────────────────── */
 
 /* Text size (Settings → Appearance, src/features/settings/text-size.ts). Every
    size and space is in rem, so scaling the root grows the whole page in
-   proportion; a percentage, so the browser's own font size still counts. */
+   proportion; a percentage, so the browser's own font size still counts. The
+   iPhone app has no browser setting to count, so it hands over the device's
+   own text size as --device-text-scale (docs/IOS.md), and this one sits on top. */
 html {
-  font-size: calc(100% * var(--text-scale, 1));
+  font-size: calc(100% * var(--text-scale, 1) * var(--device-text-scale, 1));
 }
 html[data-text-size='small'] {
   --text-scale: 0.9;
@@ -382,6 +391,30 @@ html[data-text-size='largest'] {
   from {
     opacity: 0;
   }
+}
+
+/* The splash's mark (src/ui/splash.tsx): quick loads see nothing, slow ones see it rise in. Its delay is set on it, since
+   in Murmur's own app it carries on from the same mark the app has been drawing (ios/Murmur/MurmurApp.swift's Cover,
+   which keeps these numbers). */
+@keyframes splash {
+  from {
+    opacity: 0;
+    scale: 0.94;
+    translate: 0 8px;
+  }
+}
+.splash-mark {
+  animation: splash 700ms cubic-bezier(0.16, 1, 0.3, 1) var(--splash-delay, 350ms) both;
+}
+/* On a folding phone part open the mark stands on one page, never across the fold: the right page like a book, the
+   half that stands like a laptop, a touch above its centre as ever. (The apps' own launch mark stands in the same
+   place: Cover in ios/Murmur/MurmurApp.swift and android's MainActivity.) */
+html[data-fold='vertical'] .splash {
+  padding-left: calc(var(--fold-start) + var(--fold-size));
+}
+html[data-fold='horizontal'] .splash {
+  height: var(--fold-start);
+  padding-bottom: calc(var(--fold-start) * 0.06);
 }
 
 @keyframes shimmer {
@@ -575,6 +608,10 @@ html[data-text-size='largest'] {
   .animate-fade {
     animation: fade 150ms ease-out both !important;
   }
+  /* (No rise, just a quick fade, when it would have begun.) */
+  .splash-mark {
+    animation: fade 150ms ease-out var(--splash-delay, 350ms) both !important;
+  }
   .animate-spin {
     animation-duration: 1s !important;
     animation-iteration-count: infinite !important;
@@ -615,10 +652,12 @@ html [data-sonner-toaster][data-y-position='top'] {
   top: calc(env(safe-area-inset-top) + 10px);
   font-family: var(--font-sans);
 }
+/* Centred on what's being read: between the sides that aren't the page's
+   ("The shape of the window", below), which are nothing on a plain screen. */
 html [data-sonner-toaster][data-x-position='center'] {
-  left: 0;
-  right: 0;
-  width: 100%;
+  left: var(--edge-left);
+  right: var(--edge-right);
+  width: auto;
   transform: none;
 }
 /* Toasts centre on the conversation pane beside the sidebar (an inline `left`
@@ -626,7 +665,7 @@ html [data-sonner-toaster][data-x-position='center'] {
    while one is open (a sheet, or the agent's browser), toasts drop onto the
    dialog's axis instead. */
 html:has([data-sheet][data-state='open'], [data-screen-viewer]) [data-sonner-toaster][data-x-position='center'] {
-  left: 0 !important;
+  left: var(--edge-left) !important;
 }
 
 html [data-sonner-toast].murmur-toast {
@@ -634,7 +673,7 @@ html [data-sonner-toast].murmur-toast {
   right: 0;
   width: fit-content;
   min-width: 0;
-  max-width: min(420px, calc(100vw - 32px));
+  max-width: min(420px, calc(100vw - var(--edge-left) - var(--edge-right) - 32px));
   margin-inline: auto;
   padding: 11px 18px;
   gap: 10px;
@@ -858,6 +897,199 @@ html[data-desktop] [data-sidebar] ~ [role='main'] [data-window-gap='start'] {
   display: none;
 }
 
+/* ── The shape of the window ──────────────────────────────────────────────────
+   A screen isn't always a plain rectangle that's all the page's. An iPhone
+   that folds stands its camera, its clock and an app's buttons down one side
+   of the screen and, part open, has a fold across the middle. The page learns
+   the sides from the safe area and the rest from Murmur's iPhone app
+   (ios/Murmur/Shape.swift), as attributes and lengths on <html>. In a browser
+   on a plain screen all of it is zero and none of it applies.
+
+   - --edge-left and --edge-right are the sides that aren't the page's to put
+     things in. A screen pads itself by them (safe-x) and a bar across its top
+     stops at them (inset-x-safe), while what's behind (its colour, a scrim)
+     still runs edge to edge.
+   - html[data-rail='right'] (or 'left'): that side is where buttons go. A
+     bar's own (Rail, src/ui/rail.tsx) leave its row and stand there, under
+     the device's own things (--rail-top), in the order they were in: the way
+     back first.
+   - html[data-fold]: the device is part open, and --fold-start and --fold-size
+     say where the fold is ('vertical' with a side each side of it, 'horizontal'
+     with one above and one below). Two things side by side meet at it. */
+
+:root {
+  --edge-left: env(safe-area-inset-left, 0px);
+  --edge-right: env(safe-area-inset-right, 0px);
+}
+/* Beside the sidebar the main pane never meets the left edge, and the sidebar never the right. */
+[data-sidebar] {
+  --edge-right: 0px;
+}
+/* (The sidebar keeps clear of the left edge itself, so nothing in it has to.) */
+[data-sidebar] > * {
+  --edge-left: 0px;
+}
+[data-sidebar] ~ [role='main'] {
+  --edge-left: 0px;
+}
+
+@custom-variant rail (html[data-rail] &);
+
+@utility safe-x {
+  padding-left: var(--edge-left);
+  padding-right: var(--edge-right);
+}
+/* The same for a screen with a gutter of its own: safe-px-5 is px-5, inside the sides. */
+@utility safe-px-* {
+  padding-left: calc(var(--edge-left) + --spacing(--value(number)));
+  padding-right: calc(var(--edge-right) + --spacing(--value(number)));
+}
+@utility inset-x-safe {
+  left: var(--edge-left);
+  right: var(--edge-right);
+}
+/* What's centred over the screen by its left edge (a dialog, with a translate of half its width) centres on the room that's the page's. */
+@utility left-safe-center {
+  left: calc(50% + (var(--edge-left) - var(--edge-right)) / 2);
+}
+
+[data-rail-items] {
+  display: contents;
+}
+/* A screen's own bar only: the sidebar's buttons stay over its list, and a sheet's on the sheet, which they act on.
+   Placed by the screen itself, or by the page they're on while it's sliding (a moving box holds what's fixed inside it). */
+html[data-rail] [data-rail-items]:not([data-sidebar] *, [data-sheet] *) {
+  position: fixed;
+  top: var(--rail-top, 0px);
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+
+  & > * {
+    pointer-events: auto;
+  }
+  /* Standing on their own, with no bar behind them, they each get a button's ground and a button's size. */
+  & :is(button, a[href]):not(.call-button) {
+    width: 2.75rem;
+    min-width: 0;
+    height: 2.75rem;
+    margin: 0;
+    padding: 0;
+    justify-content: center;
+    background: var(--fill-1);
+  }
+  & .call-button {
+    width: 2.75rem;
+    height: 2.75rem;
+    justify-content: center;
+  }
+  & .call-button-words {
+    display: none;
+  }
+}
+html[data-rail='right'] [data-rail-items]:not([data-sidebar] *, [data-sheet] *) {
+  right: 0;
+  width: var(--edge-right);
+  /* The camera and the clock sit a little in from the middle of their side, where the screen's corner leaves them room. */
+  padding-right: 12px;
+}
+html[data-rail='left'] [data-rail-items]:not([data-sidebar] *, [data-sheet] *) {
+  left: 0;
+  width: var(--edge-left);
+  padding-left: 12px;
+}
+/* A bar's frosted ground (a layer of its own behind the row) stops where the buttons' side begins, and thins out toward
+   it rather than ending in a line. */
+html[data-rail='right'] .glass.hairline-b:empty:not([data-sidebar] *, [data-sheet] *) {
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 3rem);
+  mask-image: linear-gradient(to left, transparent, #000 3rem);
+}
+html[data-rail='left'] .glass.hairline-b:empty:not([data-sidebar] *, [data-sheet] *) {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 3rem);
+  mask-image: linear-gradient(to right, transparent, #000 3rem);
+}
+/* The way back stands first, and the rest under it: beside it in the row, or anywhere else in the same bar.
+   (--rail-lead is the way back and the gap under it, for what keeps clear of it by arithmetic: lib/shape.ts.) */
+html[data-rail] {
+  --rail-lead: 3.25rem;
+}
+html[data-rail] :has(> [data-rail-items='lead']) > [data-rail-items='']:not([data-sidebar] *, [data-sheet] *),
+html[data-rail] header:has([data-rail-items='lead']) [data-rail-items='']:not([data-sidebar] *, [data-sheet] *) {
+  top: calc(var(--rail-top, 0px) + var(--rail-lead));
+}
+/* (From the top, as the rest are: a page's height is the screen's here.) */
+html[data-rail] [data-rail-items='foot']:not([data-sidebar] *, [data-sheet] *) {
+  top: calc(100dvh - max(env(safe-area-inset-bottom), 12px) - 2.75rem - 8px);
+}
+
+/* A window's own buttons over a top corner (an iPad's, when Murmur is in a window): the room a bar already leaves
+   for the desktop app's (WindowControlsGap, above) is left for these, by as much as the iPhone app says. */
+html[data-native] [data-window-gap] {
+  display: block;
+  flex: none;
+  align-self: stretch;
+  --gap-margin: max(0px, (100cqw - var(--gap-column, 100cqw)) / 2);
+}
+html[data-native] [data-window-gap='start'] {
+  width: max(0px, var(--corner-left, 0px) - var(--gap-margin));
+  margin-inline-end: calc(-1 * var(--gap-flex, 0px));
+}
+html[data-native] [data-window-gap='end'] {
+  width: max(0px, var(--corner-right, 0px) - var(--gap-margin));
+  margin-inline-start: calc(-1 * var(--gap-flex, 0px));
+}
+html[data-native] [data-sidebar] [data-window-gap='end'],
+html[data-native] [data-sidebar] ~ [role='main'] [data-window-gap='start'] {
+  display: none;
+}
+
+/* Part open like a book, the list has the left of the fold to itself and what's open has the right, as Notes and
+   Mail do: the sidebar widens to meet the fold, and the pane starts past it. What floats over the pane (a dialog, a
+   toast, the connection pill) keeps to the pane's side with it, and nothing else moves. */
+/* (Only where the wide layout is on: a phone-wide window that folds down the middle keeps its one column.) */
+@variant wide {
+  html[data-fold='vertical'] {
+    --pane-start: calc(var(--fold-start) + var(--fold-size));
+  }
+  html[data-fold='vertical'] [data-sidebar] {
+    width: var(--fold-start);
+    margin-right: var(--fold-size);
+  }
+  /* (The fold is the line between them.) */
+  html[data-fold='vertical'] [data-sidebar] ~ [role='main'] > .hairline-l {
+    display: none;
+  }
+  /* (A sheet rises on the pane's page, as it does on a phone: useIsRoomy in src/lib/use-media.ts.) */
+  html[data-fold='vertical'] [data-sheet] {
+    left: var(--pane-start);
+  }
+  html[data-fold='vertical'] .left-safe-center {
+    left: calc((var(--pane-start) + 100% - var(--edge-right)) / 2);
+    max-width: calc(100% - var(--edge-right) - var(--pane-start) - 24px);
+  }
+  html[data-fold='vertical'] [data-sonner-toaster][data-x-position='center'] {
+    left: calc(var(--pane-start) + var(--edge-left)) !important;
+  }
+}
+/* Stood like a laptop, the fold runs across: a sheet rises as far as the fold and no further, on the half that lies flat. */
+html[data-fold='horizontal'] [data-sheet] {
+  max-height: calc(100dvh - var(--fold-start) - var(--fold-size));
+}
+/* (iOS lays the page out again as the phone folds, and this carries the list across.) */
+html[data-native] [data-sidebar] {
+  transition:
+    width 0.35s var(--ease-out),
+    margin-right 0.35s var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-native] [data-sidebar] {
+    transition: none;
+  }
+}
+
 /* The notifications offer (src/features/notifications/notify.tsx): a toast's glass, as a card. */
 .notify-offer {
   background: color-mix(in oklab, var(--bg-elevated) 82%, transparent);
@@ -875,7 +1107,7 @@ html[data-desktop] [data-sidebar] ~ [role='main'] [data-window-gap='start'] {
   content: '';
   position: absolute;
   z-index: -1;
-  inset: 0 calc(-1 * var(--sheet-x)) -12px;
+  inset: 0 calc(-1 * var(--sheet-r)) -12px calc(-1 * var(--sheet-l));
   background: var(--bg-elevated);
   box-shadow: inset 0 -0.5px 0 transparent;
   transition: box-shadow 200ms ease;

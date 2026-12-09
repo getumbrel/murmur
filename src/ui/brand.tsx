@@ -411,11 +411,14 @@ export function MurmurVersion({ className }: { className?: string }) {
   )
 }
 
-/** umbrelOS's own app icon (the purple tile its software update shows), for pointing at the Umbrel itself. */
+/**
+ * umbrelOS's own app icon (the purple tile its software update shows), for pointing at the Umbrel itself.
+ * From wherever the page's files are served: the root, or the iPhone app's own folder (vite.native.config.ts).
+ */
 export function UmbrelIcon({ size = 29, className }: { size?: number; className?: string }) {
   return (
     <img
-      src="/umbrel-icon.webp"
+      src={`${import.meta.env.BASE_URL}umbrel-icon.webp`}
       width={size}
       height={size}
       alt=""

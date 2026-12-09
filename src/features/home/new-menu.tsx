@@ -4,6 +4,7 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import { AgentAddIcon, AgentsIcon } from '@/ui/icons'
 import { IconButton } from '@/ui/button'
+import { edges, onPage, sideOf } from '@/lib/shape'
 
 // The "+" in the corner: a small menu with the two things you can make, or
 // straight to a new agent when groups aren't possible here.
@@ -32,6 +33,14 @@ export function NewMenu({ onNewAgent, onNewGroup, size = 'md', variant = 'filled
       </IconButton>
     )
   }
+  // Under "+", or beside it, on the page, where "+" stands down the side of a folding iPhone's screen.
+  const at = open ? trigger.current?.getBoundingClientRect() : undefined
+  const beside = at && sideOf(at)
+  const place = !beside
+    ? ({ align: 'end', sideOffset: 8 } as const)
+    : beside === 'right'
+      ? ({ side: 'left', align: 'start', sideOffset: at.left - (innerWidth - edges().right) + 12 } as const)
+      : ({ side: 'right', align: 'start', sideOffset: edges().left - at.right + 12 } as const)
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -42,7 +51,7 @@ export function NewMenu({ onNewAgent, onNewGroup, size = 'md', variant = 'filled
       <AnimatePresence>
         {open && (
           <Popover.Portal forceMount>
-            <Popover.Content forceMount asChild align="end" sideOffset={8} collisionPadding={12}>
+            <Popover.Content forceMount asChild {...place} collisionPadding={onPage()}>
               <motion.div
                 role="menu"
                 onKeyDown={menuKeys}

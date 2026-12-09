@@ -129,7 +129,7 @@ More protections are always on:
 - **Credentials stay server-side.** The browser never sees the Hermes password, token, access token, refresh token or tickets. Murmur only passes on Hermes's API (`/hermes/api/*`), never its pages, which carry the token. It strips cookies, `Authorization` and forwarding headers from browser requests before passing them to Hermes.
 - **No framing.** Murmur's pages can't be put inside another site's frame, so nobody can trick a click onto an approval.
 
-For access from outside your home network, put Murmur behind HTTPS (Caddy, Tailscale Serve, a Cloudflare tunnel) rather than exposing port 3000. Murmur marks its cookie `Secure` when the request arrived over HTTPS (`X-Forwarded-Proto: https`).
+For access from outside your home network from Murmur's iPhone app, there's nothing to set up: see [Anywhere](ANYWHERE.md). For a browser, put Murmur behind HTTPS (Caddy, Tailscale Serve, a Cloudflare tunnel) rather than exposing port 3000. Murmur marks its cookie `Secure` when the request arrived over HTTPS (`X-Forwarded-Proto: https`).
 
 ### What's stored where
 
@@ -146,6 +146,8 @@ Beside it, `DATA_DIR/browser-frames/` holds the last picture of an agent's brows
 `DATA_DIR/ask-again.json` (mode 0600) holds the questions Murmur is keeping to ask again when a model that reached its limit is back: for each, the Hermes, the agent, the chat, the message's row and the time. A question leaves the file when it's asked, cancelled, or let go because the chat moved on.
 
 `DATA_DIR/made/` holds what each Hermes's agents made, one file per Hermes (mode 0600): for each picture, page or file an agent handed over in a chat, where it is on the Hermes host, the chat and reply it came from, and the first words of the message that asked for it. It's read from Hermes's own chats, so nothing is lost without it: it's read again. A thing goes when its chat is deleted or its file is gone from the host, and the whole file goes when its Hermes is removed.
+
+`DATA_DIR/anywhere.json` (mode 0600) is there once Anywhere has been turned on: the server's own secret key for it, whether it's on, and the phones it lets in, each by its id and name ([`ANYWHERE.md`](ANYWHERE.md)).
 
 Keep the data volume private. If you'd rather not keep the Hermes password on disk, pass it as `HERMES_PASSWORD` from your secret manager instead. Settings that come from the environment are never written to the file.
 
@@ -167,6 +169,7 @@ Keep the data volume private. If you'd rather not keep the Hermes password on di
 | `MURMUR_ALLOWED_ORIGINS` | unset | Extra browser origins allowed to use Murmur, comma-separated (`https://murmur.example.com`). Their hosts are allowed too. `*` turns the origin check off. |
 | `MURMUR_ALLOWED_HOSTS` | unset | Extra host names Murmur answers to, comma-separated. A leading dot (`.example.com`) allows subdomains, and `*` turns the check off (only safe behind a proxy that signs people in, as on umbrelOS). |
 | `MURMUR_LOCAL_MODEL_URLS` | Ollama and LocalAI on umbrelOS | `Name=url` pairs to look for local model servers. |
+| `MURMUR_ANYWHERE_RELAYS` | the library's own public relays | Relay servers for Anywhere to use instead, as URLs, comma-separated ([`ANYWHERE.md`](ANYWHERE.md)). |
 | `STATIC_DIR` | `dist` | The built web app. |
 
 ## Server API

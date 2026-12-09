@@ -1,12 +1,14 @@
 import { animate, motion, useMotionValue, useTransform, type MotionValue } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useMedia } from '@/lib/use-media'
+import { isNative } from '@/lib/native'
 import { backInstantly, previousScroll, useArrival } from '@/lib/transitions'
 
 // Drag a conversation back from the left edge, the way iOS does: the page
 // follows your finger with the list waiting beneath it, then either springs
 // home or carries on off screen. iOS Safari tabs have their own edge swipe,
-// so there it's only on when Murmur runs as an installed app.
+// so there it's only on when Murmur runs as an installed app: from the Home
+// Screen, or as Murmur's own iPhone app.
 
 const EDGE = 20
 const settle = { type: 'spring', duration: 0.32, bounce: 0 } as const
@@ -15,7 +17,7 @@ const ios =
   typeof navigator !== 'undefined' &&
   (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
 const installed = () =>
-  matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true
+  isNative || matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true
 
 /** `off` keeps the page where it is without the gesture (wide layouts), so the tree, and the page's state, never changes shape. */
 export function SwipeBack({ children, under, off }: { children: ReactNode; under: ReactNode; off?: boolean }) {

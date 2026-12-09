@@ -4,6 +4,7 @@ import { ChevronDown, ChevronUp, Search } from 'lucide-react'
 import type { ChatItem } from '@/features/chat/types'
 import { popWords } from '@/features/chat/thread'
 import { IconButton } from '@/ui/button'
+import { Rail } from '@/ui/rail'
 import { Spinner } from '@/ui/spinner'
 import { cn } from '@/lib/cn'
 import { hitsIn, nearest, needle, rangesIn, standing, step, type Place } from './find'
@@ -272,25 +273,29 @@ export function FindBar({ find, onDone }: { find: Find; onDone: () => void }) {
         </span>
       </label>
       {/* (The field keeps focus, and a phone its keyboard, while you step.) */}
-      <IconButton
-        size="lg"
-        label="Earlier match"
-        disabled={!total}
-        onPointerDown={(e) => e.preventDefault()}
-        onClick={find.older}
-        className="ml-0.5 -mr-1.5"
-      >
-        <ChevronUp size={22} strokeWidth={2} aria-hidden />
-      </IconButton>
-      <IconButton
-        size="lg"
-        label="Later match"
-        disabled={!total}
-        onPointerDown={(e) => e.preventDefault()}
-        onClick={find.newer}
-      >
-        <ChevronDown size={22} strokeWidth={2} aria-hidden />
-      </IconButton>
+      {/* Where the header's own buttons stand down the side, these take their place there, from the top
+          (`lead`: the way back is put away with the rest); Done is a word, and stays. */}
+      <Rail lead>
+        <IconButton
+          size="lg"
+          label="Earlier match"
+          disabled={!total}
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={find.older}
+          className="ml-0.5 -mr-1.5"
+        >
+          <ChevronUp size={22} strokeWidth={2} aria-hidden />
+        </IconButton>
+        <IconButton
+          size="lg"
+          label="Later match"
+          disabled={!total}
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={find.newer}
+        >
+          <ChevronDown size={22} strokeWidth={2} aria-hidden />
+        </IconButton>
+      </Rail>
       <button
         type="button"
         onClick={onDone}

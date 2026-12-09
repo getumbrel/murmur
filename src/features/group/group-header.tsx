@@ -7,6 +7,7 @@ import type { BuddyState } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
 import { joinNames } from '@shared/groups.ts'
 import type { Group, GroupActivity } from '@/state/groups'
+import { Rail } from '@/ui/rail'
 import { WindowControlsGap } from '@/ui/titlebar'
 import { MemberRow } from './member-row'
 
@@ -86,7 +87,7 @@ export function GroupHeader({
   return (
     // Floats over the thread like a one-to-one chat's: glass and an edge only
     // once messages scroll beneath it, and the same column as the thread.
-    <header className="safe-top pointer-events-none absolute inset-x-0 top-0 z-20 @container">
+    <header className="safe-top pointer-events-none absolute top-0 z-20 inset-x-safe @container">
       <div
         aria-hidden
         className={cn(
@@ -101,18 +102,20 @@ export function GroupHeader({
       <div
         className={cn(
           'pointer-events-auto relative mx-auto flex h-14 max-w-[736px] items-center gap-1 pr-0 sm:pr-2 desktop:h-(--titlebar-h)',
-          showBack ? 'pl-0 sm:pl-2' : 'pl-2',
+          showBack ? 'pl-0 sm:pl-2 rail:pl-2' : 'pl-2',
         )}
       >
         <WindowControlsGap side="start" column={736} flexGap={4} />
         {showBack && (
-          <Link
-            href="/"
-            aria-label="All agents"
-            className="pressable relative z-10 -mr-2.5 flex size-11 flex-none items-center rounded-full pl-1.5 text-accent hover:bg-fill-1"
-          >
-            <ChevronLeft size={26} strokeWidth={2} aria-hidden />
-          </Link>
+          <Rail lead>
+            <Link
+              href="/"
+              aria-label="All agents"
+              className="pressable relative z-10 -mr-2.5 flex size-11 flex-none items-center rounded-full pl-1.5 text-accent hover:bg-fill-1 rail:mr-0"
+            >
+              <ChevronLeft size={26} strokeWidth={2} aria-hidden />
+            </Link>
+          </Rail>
         )}
 
         <button
@@ -122,7 +125,7 @@ export function GroupHeader({
           className={cn(
             // In the desktop app it hugs the name, so the rest of the bar drags the window.
             'pressable flex min-w-0 flex-1 items-center gap-2.5 rounded-full py-1 pr-3 text-left select-none desktop:flex-initial',
-            !showBack && 'pl-2.5',
+            showBack ? 'rail:pl-2.5' : 'pl-2.5',
           )}
           title={group?.name}
         >
@@ -167,12 +170,14 @@ export function GroupHeader({
         </button>
 
         <span aria-hidden className="hidden flex-1 desktop:block" />
-        <IconButton size="lg" label="Group info" onClick={onOpen} disabled={!group}>
-          <Ellipsis size={20} strokeWidth={2.25} aria-hidden />
-        </IconButton>
-        <IconButton size="lg" label="New chat" onClick={onNewChat} disabled={!group}>
-          <SquarePen size={20} strokeWidth={1.85} aria-hidden />
-        </IconButton>
+        <Rail>
+          <IconButton size="lg" label="Group info" onClick={onOpen} disabled={!group}>
+            <Ellipsis size={20} strokeWidth={2.25} aria-hidden />
+          </IconButton>
+          <IconButton size="lg" label="New chat" onClick={onNewChat} disabled={!group}>
+            <SquarePen size={20} strokeWidth={1.85} aria-hidden />
+          </IconButton>
+        </Rail>
         <WindowControlsGap side="end" column={736} flexGap={4} />
       </div>
     </header>

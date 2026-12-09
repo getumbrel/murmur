@@ -1,0 +1,30 @@
+/* The first run on a phone that folds, part open (styles.css, "The shape of the window"; docs/DESIGN.md, "On an
+   iPhone that folds"): nothing of substance lies across the fold, as on the app's own page before it. Closed, and
+   open flat, none of this applies, and in a browser there's never a fold.
+
+   Like a book: the gathering and the steps around it (connecting a model, the first agent, where agents live) are on
+   the right page, as a sheet is there, and the left page is Murmur's colour with nothing on it.
+
+   Like a laptop: the gathering's agents and words are on the half that stands, and its button in the middle of the
+   half that lies flat, under the thumbs. Each agent flies in on its own page (arrived.tsx). */
+
+html[data-fold='vertical'] [data-welcome-page] {
+  padding-left: calc(var(--fold-start) + var(--fold-size));
+}
+
+html[data-fold='horizontal'] [data-gather-column] {
+  flex: none;
+  /* (Below the safe area at the top, which the page pads itself by.) */
+  height: calc(var(--fold-start) - env(safe-area-inset-top, 0px));
+  justify-content: center;
+  /* The glow and the ripple fade before the fold; anything that would still reach it stops there. */
+  overflow: hidden;
+}
+html[data-fold='horizontal'] [data-gather-foot] {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  margin-top: var(--fold-size);
+  padding-top: 0;
+}

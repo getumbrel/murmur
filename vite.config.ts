@@ -112,6 +112,8 @@ export default defineConfig({
   },
   server: {
     host: true,
+    // The iPhone and Android apps (ios/, android/) are built by their own tools, which churn through files there; none of them is the page's.
+    watch: { ignored: ['**/ios/**', '**/android/**'] },
     proxy: {
       '/hermes': { target: server, ws: true },
       '/murmur': { target: server },

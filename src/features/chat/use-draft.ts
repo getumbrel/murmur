@@ -167,6 +167,12 @@ export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, text: st
       el.style.overflowY = content > max ? 'auto' : 'hidden'
     }
     fit()
-    return () => cancelAnimationFrame(frame)
+    // The same words take other lines when the window changes width, or the device's text a size
+    // (which the iPhone app says the same way: docs/IOS.md).
+    window.addEventListener('resize', fit)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('resize', fit)
+    }
   }, [ref, text])
 }

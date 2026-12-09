@@ -31,7 +31,7 @@ export function MadeScreen({ agentId }: { agentId: string }) {
 
   if (gone)
     return (
-      <div className="grid h-dvh place-items-center bg-bg">
+      <div className="grid h-dvh place-items-center bg-bg safe-x">
         <NotFound
           title="This agent isn’t here anymore"
           body="It may have been deleted. Pick another agent to keep chatting."
@@ -51,7 +51,7 @@ export function MadeScreen({ agentId }: { agentId: string }) {
       <div
         ref={page}
         onScroll={onScroll}
-        className="hue-scope relative h-dvh overflow-y-auto overscroll-contain bg-bg"
+        className="hue-scope relative h-dvh overflow-y-auto overscroll-contain bg-bg safe-x"
         style={{ '--hue': agent.hue } as CSSProperties}
       >
         {/* Its agent's page is beneath it on every screen, sidebar or not. */}

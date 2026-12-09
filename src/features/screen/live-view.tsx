@@ -1,12 +1,16 @@
 import './screen.css'
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
+import { animate, motion, useMotionValue, useReducedMotion } from 'motion/react'
 import RFB from '@novnc/novnc'
 import { toast } from 'sonner'
 import { cn } from '@/lib/cn'
 import { useFinePointer } from '@/lib/use-media'
+import { carried, edges, fitPicture } from '@/lib/shape'
 import { CHROME, PAGE, handBack, sizeOf, takeOver, useControl, useScreen, watch } from '@/state/screen'
 
 type Size = { w: number; h: number }
+type Rect = Size & { x: number; y: number }
 
 /** Chromium won't make a window narrower than this. */
 const NARROWEST = 500
@@ -76,6 +80,48 @@ export async function giveBack(profile: string) {
   }
   await handBack(profile)
 }
+
+/** Where a box sits on the screen as laid out, before a transform (the viewer's opening) moves it. */
+function laidOut(el: HTMLElement) {
+  let x = 0
+  let y = 0
+  for (let at: HTMLElement | null = el; at; at = at.offsetParent as HTMLElement | null) {
+    x += at.offsetLeft
+    y += at.offsetTop
+  }
+  return { x, y }
+}
+
+/**
+ * The screen the viewer covers, as laid out: the fixed box the frame sits in (all of a phone's screen), not
+ * `innerWidth`, which on an iPhone that's opened or closed can still be the old size when the page is told.
+ */
+function screenOf(el: HTMLElement): Size {
+  let root = el
+  while (root.offsetParent instanceof HTMLElement && root.offsetParent !== document.body) root = root.offsetParent
+  return getComputedStyle(root).position === 'fixed'
+    ? { w: root.clientWidth, h: root.clientHeight }
+    : { w: innerWidth, h: innerHeight }
+}
+
+/** The box inside a frame's padding as laid out, where it is, and the screen and its sides it's on. */
+function frameOf(el: HTMLElement) {
+  // (Its laid-out width, padding and all, as Tailwind's border-box has it; the opening's zoom doesn't change it.)
+  const style = getComputedStyle(el)
+  const px = (v: string) => parseFloat(v) || 0
+  const at = laidOut(el)
+  return {
+    w: px(style.width) - px(style.paddingLeft) - px(style.paddingRight),
+    h: px(style.height) - px(style.paddingTop) - px(style.paddingBottom),
+    x: at.x + px(style.paddingLeft),
+    y: at.y + px(style.paddingTop),
+    screen: screenOf(el),
+    side: edges(),
+  }
+}
+
+/** The viewer's own spring, for the picture going to its new place when the window changes. */
+const SETTLE = { type: 'spring', duration: 0.45, bounce: 0.1 } as const
 
 /** The screen a phone in control gets: its own shape, as narrow as a browser window goes. */
 function phoneShape(box: Size): Size {
@@ -159,19 +205,75 @@ export const LiveView = forwardRef<
   const frame = useRef<HTMLDivElement>(null)
   const stage = useRef<HTMLDivElement>(null)
   const typing = useRef<HTMLInputElement>(null)
-  const [box, setBox] = useState<Size>({ w: 0, h: 0 })
+  const [box, setBox] = useState<ReturnType<typeof frameOf>>({
+    w: 0,
+    h: 0,
+    x: 0,
+    y: 0,
+    screen: { w: 0, h: 0 },
+    side: { left: 0, right: 0, top: 0, lead: 0 },
+  })
   const [rfb, setRfb] = useState<RFB | null>(null)
   const [fb, setFb] = useState<Size | null>(null)
   const yoursNow = useRef(yours)
   yoursNow.current = yours
+  const picture = useRef<HTMLDivElement>(null)
+  const reduce = useReducedMotion()
+  const moveX = useMotionValue(0)
+  const moveY = useMotionValue(0)
+  const moveScale = useMotionValue(1)
+  const boxNow = useRef(box)
+  boxNow.current = box
+  const resting = useRef<Rect | null>(null)
 
+  // The frame as laid out, measured again whenever the window changes: a size, and also the shape alone (the strip
+  // gone to the other side moves the frame without resizing it, which a ResizeObserver doesn't see). The picture is
+  // laid out in its new place at once and carried there from where it was drawn.
   useLayoutEffect(() => {
     const el = frame.current
     if (!el) return
-    const ro = new ResizeObserver(([e]) => setBox({ w: e.contentRect.width, h: e.contentRect.height }))
+    setBox(frameOf(el))
+    // (Written now as well as through motion, which draws on the next frame: this one is about to be painted.)
+    const place = (x: number, y: number, scale: number) => {
+      moveX.jump(x)
+      moveY.jump(y)
+      moveScale.jump(scale)
+      if (picture.current) picture.current.style.transform = x || y || scale !== 1 ? `translateX(${x}px) translateY(${y}px) scale(${scale})` : 'none'
+    }
+    // Before the page is painted in its new shape: a ResizeObserver's turn, or as soon as the app says.
+    const measure = () => {
+      const next = frameOf(el)
+      const was = boxNow.current
+      if (JSON.stringify(next) === JSON.stringify(was)) return
+      const rest = resting.current
+      const [mx, my, k] = [moveX.get(), moveY.get(), moveScale.get()]
+      const from = rest && { x: rest.x + rest.w / 2 + mx - (rest.w * k) / 2, y: rest.y + rest.h / 2 + my - (rest.h * k) / 2, w: rest.w * k, h: rest.h * k }
+      flushSync(() => setBox(next))
+      const to = resting.current
+      if (!from || !to || !was.w || reduce) return place(0, 0, 1)
+      const c = carried(from, to, 1)
+      place(c.x, c.y, c.scale)
+      animate(moveX, 0, SETTLE)
+      animate(moveY, 0, SETTLE)
+      animate(moveScale, 1, SETTLE)
+    }
+    // And again once the frame, or a box round it, has got to its new place: a padding still on its way there reads
+    // as it was (reduced motion gives every change a 1ms transition).
+    const arrived = (e: TransitionEvent) => {
+      if (e.target instanceof Node && e.target.contains(el)) measure()
+    }
+    const ro = new ResizeObserver(() => measure())
     ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
+    window.addEventListener('resize', measure)
+    window.addEventListener('murmur:shape', measure)
+    window.addEventListener('transitionend', arrived)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('murmur:shape', measure)
+      window.removeEventListener('transitionend', arrived)
+    }
+  }, [reduce, moveX, moveY, moveScale])
 
   // One connection while the screen is on, made again whenever it drops.
   useEffect(() => {
@@ -362,17 +464,44 @@ export const LiveView = forwardRef<
   // The browser fits the frame; the desktop's own bars sit outside it.
   const shown = fb ?? agentSize
   const visible = shown.h - CHROME.top - CHROME.bottom - 2 * EDGE
-  const s = box.w && box.h ? Math.min(box.w / shown.w, box.h / visible) : 0
+  const fits = box.w && box.h ? Math.min(box.w / shown.w, box.h / visible) : 0
+  // Over a phone's whole screen: on an iPhone that folds it may leave the column for the width below the camera,
+  // centred on the screen, where that's bigger (fitPicture). It's used, not just looked at (a site keeps its menu in
+  // that corner), so it clears the way back under the clock as well. The frame keeps its place, so taking over shapes
+  // the screen as before.
+  const side = fit && fits ? box.side : undefined
+  const below =
+    side &&
+    fitPicture({ w: shown.w, h: visible }, box.screen, { ...side, top: side.top + side.lead }, { x: box.x - side.left, top: box.y, bottom: box.screen.h - box.y - box.h })
+  const lifted = below && below.w > shown.w * fits + 0.5 ? below : undefined
+  const s = lifted ? lifted.w / shown.w : fits
+
+  // Where the picture rests on screen as drawn, with any carry taken off: where a change of window carries it from.
+  // Not taken on a render the window's change caused before the frame was measured again (a phone turned wide).
+  useLayoutEffect(() => {
+    const r = picture.current?.getBoundingClientRect()
+    if (!r?.width || !frame.current || JSON.stringify(frameOf(frame.current)) !== JSON.stringify(boxNow.current)) return
+    const k = moveScale.get()
+    resting.current = { x: r.left + r.width / 2 - moveX.get() - r.width / k / 2, y: r.top + r.height / 2 - moveY.get() - r.height / k / 2, w: r.width / k, h: r.height / k }
+  })
 
   return (
     <div ref={frame} className={cn('relative flex items-center justify-center', className)}>
-      <div
+      <motion.div
+        ref={picture}
         className={cn(
-          'relative overflow-hidden bg-sunken transition-shadow duration-300',
+          'relative flex-none overflow-hidden bg-sunken transition-shadow duration-300',
           fit && yours ? 'rounded-[18px]' : 'rounded-[14px]',
           yours ? RING : 'shadow-[0_0_0_0.5px_var(--line-strong)]',
         )}
-        style={{ width: shown.w * s, height: visible * s }}
+        style={{
+          width: shown.w * s,
+          height: visible * s,
+          translate: lifted && `${lifted.x - box.x - (box.w - lifted.w) / 2}px ${lifted.y - box.y - (box.h - lifted.h) / 2}px`,
+          x: moveX,
+          y: moveY,
+          scale: moveScale,
+        }}
       >
         <div
           ref={stage}
@@ -385,7 +514,7 @@ export const LiveView = forwardRef<
             {screen && !running && off}
           </div>
         )}
-      </div>
+      </motion.div>
       <input
         ref={typing}
         aria-label="Type into the page"

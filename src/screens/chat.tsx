@@ -950,7 +950,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
 
   if (gone)
     return (
-      <div className="grid h-dvh place-items-center bg-bg">
+      <div className="grid h-dvh place-items-center bg-bg safe-x">
         <NotFound
           title="This agent isn’t here anymore"
           body="It may have been deleted. Pick another agent to keep chatting."
@@ -966,7 +966,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
       <div
         ref={root}
         // With the keyboard up, the chat is what's left above it.
-        className="hue-scope relative flex h-dvh flex-col overflow-hidden bg-bg talk-under keyboard:h-[calc(100dvh-var(--keyboard))]"
+        className="hue-scope relative flex h-dvh flex-col overflow-hidden bg-bg safe-x talk-under keyboard:h-[calc(100dvh-var(--keyboard))]"
         data-talk={talkOpen || undefined}
         style={{ '--hue': agent?.hue ?? 278 } as CSSProperties}
       >

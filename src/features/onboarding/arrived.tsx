@@ -1,19 +1,22 @@
 import { motion } from 'motion/react'
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Button } from '@/ui/button'
 import { Buddy, type BuddyState } from '@/ui/buddy'
 import { ByUmbrel } from '@/ui/brand'
 import { haptic } from '@/lib/haptics'
 import { useMedia, usePrefersReducedMotion } from '@/lib/use-media'
+import { useShape } from '@/lib/shape'
 import { Bloom } from './bloom'
 import { arrivedCopy } from './setup-copy'
 import { STEP_COLUMN } from './step'
+import './fold.css'
 
 // Chose a Hermes that already had agents: rather than meet a new one, the
 // person's own agents gather on screen. Each flies in from a loose ring,
 // others first and the outermost soonest, and the main agent lands last, in
 // the middle. A tap anywhere settles it at once. Built like Done, so the last
-// onboarding screens rhyme.
+// onboarding screens rhyme. On a phone that folds, part open, it keeps off the
+// fold (fold.css), and each agent flies in on the page it lands on.
 
 const ease = [0.16, 1, 0.3, 1] as const
 /** The main agent and five others; the rest are "+N". */
@@ -36,10 +39,11 @@ export function Arrived({
   onStart: () => void
 }) {
   const reduced = usePrefersReducedMotion()
-  // The row never wraps: six buddies and a "+N" fit a 375px phone at 58px.
+  // The row never wraps: six buddies and a "+N" fit a 375px phone at 58px, and the right page of a phone open like a book.
   const narrow = useMedia('(max-width: 359px)')
   const phone = useMedia('(max-width: 419px)')
-  const row = narrow ? 50 : phone ? 58 : 64
+  const { fold } = useShape()
+  const row = narrow ? 50 : phone || fold === 'vertical' ? 58 : 64
   const [settled, setSettled] = useState(reduced)
 
   // Main first, then whoever was busy most recently.
@@ -108,13 +112,42 @@ export function Arrived({
     return () => timers.forEach(clearTimeout)
   }, [settled])
 
-  // Where each starts: a point on a loose ring, the same for an agent every time.
+  // On a fold, how far from the row's middle an agent may start and still be on the row's own page (the right page
+  // like a book, the half that stands like a laptop). Measured before the agents are drawn (the row holds their room
+  // meanwhile), so none starts across it.
+  const page = useRef<HTMLElement>(null)
+  const column = useRef<HTMLDivElement>(null)
+  const middle = useRef<HTMLSpanElement>(null)
+  const [room, setRoom] = useState<{ x: number; y: number } | null>(null)
+  useLayoutEffect(() => {
+    if (!fold || !page.current || !column.current || !middle.current) return setRoom(null)
+    const box = fold === 'horizontal' ? column.current : page.current
+    const r = box.getBoundingClientRect()
+    const css = getComputedStyle(box)
+    const left = r.left + parseFloat(css.paddingLeft)
+    const right = r.right - parseFloat(css.paddingRight)
+    const m = middle.current.getBoundingClientRect()
+    const cx = m.left + m.width / 2
+    const cy = m.top + m.height / 2
+    setRoom({ x: Math.max(0, Math.min(cx - left, right - cx) - size / 2), y: Math.max(0, Math.min(cy - r.top, r.bottom - cy) - size / 2) })
+  }, [fold, size])
+  const placed = !fold || room !== null
+
+  // Where each starts: a point on a loose ring, the same for an agent every time. On a fold the ring is drawn in, along
+  // each agent's own line, to the edge of its page.
   const ring = (id: string, i: number) => {
     const r = rand(id)
     const angle = r() * Math.PI * 2
     const radius = 150 + r() * 70
     const slotX = (slots[i] - (n - 1) / 2) * size * SLOT
-    return { x: Math.cos(angle) * radius - slotX, y: Math.sin(angle) * radius * 0.75 }
+    let x = Math.cos(angle) * radius
+    let y = Math.sin(angle) * radius * 0.75
+    if (room) {
+      const k = Math.min(1, room.x / Math.max(Math.abs(x), 1), room.y / Math.max(Math.abs(y), 1))
+      x *= k
+      y *= k
+    }
+    return { x: x - slotX, y }
   }
 
   const text = (delay: number) =>
@@ -128,11 +161,13 @@ export function Arrived({
 
   return (
     <main
-      className="hue-scope relative flex min-h-dvh flex-col items-center overflow-hidden text-center safe-top md:justify-center"
+      ref={page}
+      data-gather
+      className="hue-scope relative flex min-h-dvh flex-col items-center overflow-hidden text-center safe-top safe-x md:justify-center"
       style={{ '--hue': main?.hue ?? 278 } as CSSProperties}
       onPointerDown={settled ? undefined : () => setSettled(true)}
     >
-      <div className="flex w-full flex-1 flex-col items-center justify-center px-5 md:flex-none">
+      <div ref={column} data-gather-column className="flex w-full flex-1 flex-col items-center justify-center px-5 md:flex-none">
         <div className="relative grid h-32 w-full place-items-center">
           <motion.span
             className="pointer-events-none absolute size-80 rounded-full bg-[radial-gradient(closest-side,var(--accent-soft),transparent)]"
@@ -151,8 +186,9 @@ export function Arrived({
                   <Bloom />
                 </span>
               )}
-              <span className="buddy-row relative" style={{ height: size }}>
-                {slots
+              <span ref={middle} className="buddy-row relative" style={{ height: size, minWidth: fold ? n * size * SLOT : undefined }}>
+                {placed &&
+                  slots
                   .map((slot, i) => ({ slot, i }))
                   .sort((a, b) => a.slot - b.slot)
                   .map(({ i }) => {
@@ -209,6 +245,7 @@ export function Arrived({
         </motion.p>
       </div>
       <motion.div
+        data-gather-foot
         className={`pt-8 pb-[max(24px,env(safe-area-inset-bottom))] md:pt-10 md:pb-0 ${STEP_COLUMN}`}
         {...text(0.44)}
       >
@@ -236,34 +273,5 @@ function rand(seed: string) {
   }
 }
 
-// ── Who came along ──────────────────────────────────────────────────────────
-// Choosing an existing Hermes notes it here, so the app (on the far side of a
-// reload, perhaps) greets its agents once. Per tab, and gone once shown.
-
-const ARRIVED = 'murmur:arrived'
-
-export type Arrival = { name: string; chats?: number }
-
-export function markArrived(arrival: Arrival) {
-  try {
-    sessionStorage.setItem(ARRIVED, JSON.stringify(arrival))
-  } catch {
-    // Private mode: the app goes straight home instead.
-  }
-}
-
-export function readArrived(): Arrival | null {
-  try {
-    return JSON.parse(sessionStorage.getItem(ARRIVED) ?? 'null') as Arrival | null
-  } catch {
-    return null
-  }
-}
-
-export function clearArrived() {
-  try {
-    sessionStorage.removeItem(ARRIVED)
-  } catch {
-    // Nothing kept.
-  }
-}
+// Who came along (arrival.ts), where it's always been read from.
+export { clearArrived, markArrived, readArrived, type Arrival } from './arrival'

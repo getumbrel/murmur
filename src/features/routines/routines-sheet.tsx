@@ -15,7 +15,7 @@ import { NewRoutineSheet, type NewRoutineView } from './new-routine'
 import { RoutineDetailSheet } from './routine-detail'
 import { tiles } from './templates'
 import { Glyph } from './glyph'
-import { useIsWide } from '@/lib/use-media'
+import { useIsRoomy } from '@/lib/use-media'
 import { GatewayOff } from '@/features/hermes-gateway/gateway-off'
 
 export type RoutinesSheetView =
@@ -45,7 +45,7 @@ export function RoutinesSheet({ agent, open, onOpenChange, onOpenRun, initialVie
   const [born, setBorn] = useState<string | null>(null)
   // On wide screens a dialog never stacks on a dialog: this one steps aside
   // while a routine (or a new one) has the floor, and comes back after.
-  const wide = useIsWide()
+  const wide = useIsRoomy()
   const aside = wide && (adding !== null || detail !== null)
 
   useEffect(() => {

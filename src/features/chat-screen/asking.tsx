@@ -6,6 +6,7 @@ import { Buddy } from '@/ui/buddy'
 import { Button } from '@/ui/button'
 import { Sheet } from '@/ui/sheet'
 import { cn } from '@/lib/cn'
+import { onPage } from '@/lib/shape'
 import type { Unasked } from '@/features/chat/asking'
 
 // An agent asks for your OK before anything risky. For a job you trust it
@@ -55,7 +56,7 @@ export function AskingChip({ unasked, agent, onAskAgain }: { unasked?: Unasked; 
             <AnimatePresence>
               {open && (
                 <Popover.Portal forceMount>
-                  <Popover.Content forceMount asChild align="center" sideOffset={8} collisionPadding={12}>
+                  <Popover.Content forceMount asChild align="center" sideOffset={8} collisionPadding={onPage()}>
                     <motion.div
                       className="z-50 w-72 origin-(--radix-popover-content-transform-origin) overflow-hidden rounded-xl bg-elevated shadow-float ring-1 ring-line"
                       initial={{ opacity: 0, scale: 0.94 }}

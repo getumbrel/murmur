@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Welcome } from '@/features/onboarding/welcome'
 import { Done } from '@/features/onboarding/done'
 import { Arrived, clearArrived, readArrived } from '@/features/onboarding/arrived'
+import { atWelcome } from '@/features/onboarding/first-open'
 import { FirstAgent } from '@/features/onboarding/first-agent'
 import { ConnectFlow } from '@/features/settings/connect-flow'
 import { AskHost } from '@/features/settings/ask'
@@ -12,12 +13,16 @@ import type { AgentDraft } from '@/features/agents/agent-editor'
 import { markWelcomed, useReadiness, useWelcomed } from '@/state/readiness'
 import { composeSoul, updateAgent, useAgentChats, useAgents, useInvalidateAgents, type Agent } from '@/state/agents'
 import { useCheckReady } from '@/state/models'
+import { Splash } from '@/ui/splash'
 
 // First run: welcome → connect a model → shape the first agent → done.
 // People who already use Hermes see the welcome once and go straight in.
 // Having just chosen a Hermes that already has agents (the setup flow in
 // front of the app, features/onboarding/setup-flow.tsx), they're greeted
-// instead: "Your agents are here".
+// instead: "Your agents are here". So are they, in Murmur's own app, the first
+// time it opens a Murmur already in use; and there, where the app's own page
+// has just played the murmuration, the steps start past the welcome
+// (features/onboarding/first-open.ts).
 // These steps are for a Murmur with one Hermes. With more, the app is never
 // held here: a Hermes with no model yet waits in Settings → Models.
 
@@ -51,6 +56,13 @@ export function OnboardingScreen({ step: param }: { step?: string }) {
     else if (readiness !== 'loading' && fresh !== undefined) navigate('/', { replace: true })
   }, [step, cleared, allowed, readiness, fresh, navigate])
 
+  // In Murmur's own app the welcome has just played: passed as soon as it's known where things stand.
+  const welcoming = step === 'welcome' && !welcomed ? atWelcome(readiness, fresh) : undefined
+  useEffect(() => {
+    if (welcoming === 'pass') markWelcomed()
+    else if (welcoming === 'leave') navigate('/', { replace: true })
+  }, [welcoming, navigate])
+
   // Someone who has seen the welcome before only needs what's missing.
   useEffect(() => {
     if (step !== 'welcome' || !welcomed) return
@@ -59,8 +71,11 @@ export function OnboardingScreen({ step: param }: { step?: string }) {
     else if (readiness === 'unknown') navigate('/', { replace: true })
   }, [step, welcomed, ready, readiness, fresh, navigate])
 
+  const splashing = welcoming !== undefined && welcoming !== 'play'
+
   const screen = {
-    welcome: (
+    // (Meanwhile, the splash it came from, on the same clock: one mark.)
+    welcome: splashing ? <Splash /> : (
       <Welcome
         onContinue={() => {
           markWelcomed()
@@ -94,7 +109,8 @@ export function OnboardingScreen({ step: param }: { step?: string }) {
 
   return (
     <>
-      <div>
+      {/* On a phone open like a book, the steps are on the right page (features/onboarding/fold.css); the splash stays where the app's own mark is. */}
+      <div data-welcome-page={splashing ? undefined : ''}>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={allowed ? step : 'held'}
@@ -184,11 +200,16 @@ function HereStep({ chats, onStart }: { chats?: number; onStart: () => void }) {
   const agents = useAgents().data ?? []
   if (!agents.length) return null
   return (
-    <Arrived
-      agents={agents.map((a) => ({ id: a.id, name: a.name, hue: a.hue, isDefault: a.isDefault, at: a.lastChat?.at ?? a.mainChatAt }))}
-      chats={chats}
-      onStart={onStart}
-    />
+    // The gathering plays even as the first thing this screen draws, as it is in Murmur's own app: the
+    // screen's own step-to-step fade never plays for its first step, and would hold the gathering still too.
+    <AnimatePresence>
+      <Arrived
+        key="arrived"
+        agents={agents.map((a) => ({ id: a.id, name: a.name, hue: a.hue, isDefault: a.isDefault, at: a.lastChat?.at ?? a.mainChatAt }))}
+        chats={chats}
+        onStart={onStart}
+      />
+    </AnimatePresence>
   )
 }
 

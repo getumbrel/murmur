@@ -441,35 +441,37 @@ export function HermesConnectionFormView({
 
   if (step) {
     return (
-      <form
-        onSubmit={submit}
-        noValidate
-        className={`relative flex min-h-dvh flex-col safe-top md:justify-center md:py-12 ${STEP_COLUMN}`}
-        style={{ '--hue': HUE } as React.CSSProperties}
-      >
-        <StepHeader
-          animate
-          focus
-          title="Connect to Hermes"
-          body="Murmur works with any Hermes. Pick one it found, or enter its address."
-          before={onBack && <BackPill onClick={onBack} disabled={phase !== 'idle'} />}
-          className="pb-8 md:pt-0"
-        />
-        <div className="flex-1 animate-rise [animation-delay:120ms] md:flex-none">{fields}</div>
-        {/* Phones: pinned under the thumb. Wide: right under the fields. */}
-        <div className="sticky bottom-0 -mx-5 bg-bg px-5 pt-3 pb-[max(24px,env(safe-area-inset-bottom))] md:static md:pt-9 md:pb-0">
-          {button}
-          {below && <div className="mt-3 flex justify-center">{below}</div>}
-          <div className={cn('flex justify-center md:mt-8', below ? 'mt-2' : 'mt-5')}>
-            <ByUmbrel />
+      <div className="safe-x">
+        <form
+          onSubmit={submit}
+          noValidate
+          className={`relative flex min-h-dvh flex-col safe-top md:justify-center md:py-12 ${STEP_COLUMN}`}
+          style={{ '--hue': HUE } as React.CSSProperties}
+        >
+          <StepHeader
+            animate
+            focus
+            title="Connect to Hermes"
+            body="Murmur works with any Hermes. Pick one it found, or enter its address."
+            before={onBack && <BackPill onClick={onBack} disabled={phase !== 'idle'} />}
+            className="pb-8 md:pt-0"
+          />
+          <div className="flex-1 animate-rise [animation-delay:120ms] md:flex-none">{fields}</div>
+          {/* Phones: pinned under the thumb. Wide: right under the fields. */}
+          <div className="sticky bottom-0 -mx-5 bg-bg px-5 pt-3 pb-[max(24px,env(safe-area-inset-bottom))] md:static md:pt-9 md:pb-0">
+            {button}
+            {below && <div className="mt-3 flex justify-center">{below}</div>}
+            <div className={cn('flex justify-center md:mt-8', below ? 'mt-2' : 'mt-5')}>
+              <ByUmbrel />
+            </div>
           </div>
-        </div>
-      </form>
+        </form>
+      </div>
     )
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex min-h-dvh flex-col bg-bg safe-top md:justify-center md:py-12" style={{ '--hue': HUE } as React.CSSProperties}>
+    <form onSubmit={submit} noValidate className="flex min-h-dvh flex-col bg-bg safe-top safe-x md:justify-center md:py-12" style={{ '--hue': HUE } as React.CSSProperties}>
       {/* The pre-app column: the app's 20px gutter, as wide as the onboarding steps that follow. */}
       <div className="mx-auto w-full max-w-[30rem] flex-1 px-5 pt-14 md:flex-none md:pt-0">
         {/* Connected: the two of them hop, then the app takes over. */}

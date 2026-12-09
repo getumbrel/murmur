@@ -3,9 +3,9 @@ import { Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from '
 import { createPortal } from 'react-dom'
 import { Route, Router, Switch, useLocation } from 'wouter'
 import { Toaster } from 'sonner'
-import { MotionConfig, motion, useReducedMotion } from 'motion/react'
+import { MotionConfig } from 'motion/react'
 import { create } from 'zustand'
-import { MurmurMark } from '@/ui/brand'
+import { Splash } from '@/ui/splash'
 import { startGateway } from '@/hermes/gateway'
 import { wireChats } from '@/state/chats'
 import { wireSessionLists } from '@/state/sync'
@@ -13,12 +13,15 @@ import { keepLists } from '@/state/kept'
 import { wireReach } from '@/state/reach'
 import { wireChatConnects } from '@/state/hosted-apps-chat'
 import { markWelcomed, useReadiness, useWelcomed } from '@/state/readiness'
+import { firstOpen, settle } from '@/features/onboarding/first-open'
+import { markArrived } from '@/features/onboarding/arrival'
 import { useAgents, useAgentsAsTheyAre, useFreshAgents } from '@/state/agents'
 import { usePicturesSync } from '@/state/pictures'
 import { useUmbrelContextSync } from '@/state/umbrel-context'
 import { useDesktopToolsSync } from '@/state/toolsets'
 import { useScreenSync } from '@/state/screen'
 import { useQuestionWaitSync } from '@/state/questions'
+import { useAnywhereNotice } from '@/features/anywhere/notice'
 import { ScreenSheets, ScreenViewer } from '@/features/screen'
 import { wireNotices } from '@/features/chat/notices'
 import { useUmbrelMcpSync } from '@/state/umbrel-mcp'
@@ -43,6 +46,7 @@ import { ShortcutsSheet, useShortcuts } from '@/features/commands/shortcuts'
 import { retryUnlessMissing } from '@/hermes/compat'
 import { setDesktopBadge } from '@/lib/desktop'
 import { NotificationOffer, useNotifier } from '@/features/notifications/notify'
+import { useNativeWorking } from '@/state/native-working'
 import { ShareSheet } from '@/features/share/share-sheet'
 
 // Screens most visits never open load on the side, so the first open is quick.
@@ -176,10 +180,31 @@ function Gate({ children }: { children: ReactNode }) {
   // Groups are part of it (or they'd push rows down a beat later), but never worth a long wait.
   const agents = useAgents()
   // The welcome is for someone new to Murmur. A Hermes already in use (set up
-  // on another device, or in Hermes's own apps) goes straight in here too.
+  // on another device, or in Hermes's own apps) goes straight in here too. In
+  // Murmur's own app, opened at Home, its agents gather on screen first, once
+  // (src/features/onboarding/first-open.ts).
   const inUse = agents.data && (agents.data.length > 1 || agents.data.some((a) => a.lastChat))
+  const first = firstOpen(readiness, !!inUse, location)
+  // Once the app has drawn, it stays: on a slow connection Hermes can go from "didn't answer in time" back to "still
+  // asking" when it opens at last, and that finishes behind what's on screen, never by taking it away again. (Nor do
+  // the agents gather over a Home that's already up: the moment for that has gone by.)
+  const [arrived, setArrived] = useState(false)
+  const gather = first.gather && !arrived
+  const [gathering, setGathering] = useState<'no' | 'loading' | 'yes'>('no')
   useEffect(() => {
-    if (readiness === 'needs-welcome' && inUse) markWelcomed()
+    if (!first.welcomed) return
+    if (gather) {
+      // At least this many chats came along (the newest of each agent's): it's how the words know there are any.
+      markArrived({ chats: agents.data?.filter((a) => a.lastChat).length })
+      // Its screen first, so the splash dissolves straight into the gathering rather than into an empty page.
+      setGathering('loading')
+      const go = () => {
+        setGathering('yes')
+        navigate('/welcome/here', { replace: true })
+      }
+      OnboardingScreen.preload().then(go, go)
+    }
+    markWelcomed()
   }, [readiness, inUse])
   const welcome = readiness === 'needs-welcome' && agents.data !== undefined && !inUse
   // The steps are for a Murmur with one Hermes. With more, one that has no model yet holds nobody up.
@@ -201,15 +226,24 @@ function Gate({ children }: { children: ReactNode }) {
   // check, which still runs: a model that's gone since still sends them to set up.
   const welcomed = useWelcomed()
   const checking = readiness === 'loading' && !welcomed
-  const waiting = ((checking || (roster && readiness !== 'unknown')) && !onboarding) || away
-  // The splash lingers until the app is drawn, so its mark can settle into the header's.
+  const waiting = (!arrived && (checking || (roster && readiness !== 'unknown')) && !onboarding) || away || gather || gathering === 'loading'
+  // The splash lingers until the app is drawn, and the app dissolves in over it. Onboarding takes
+  // over at once, but for the gathering: it dissolves in, as the app it comes before does.
   const [splash, setSplash] = useState(waiting)
   useLayoutEffect(() => {
     if (waiting) setSplash(true)
-    else if (splash) onboarding ? setSplash(false) : handoff(() => setSplash(false))
+    else if (splash) onboarding && gathering !== 'yes' ? setSplash(false) : handoff(() => setSplash(false))
   }, [waiting])
   const booting = splash || waiting
-  useLayoutEffect(() => useBooting.setState({ booting }), [booting])
+  useLayoutEffect(() => {
+    useBooting.setState({ booting })
+    if (!booting && !onboarding) setArrived(true)
+  }, [booting, onboarding])
+  // Murmur itself is on screen (not the splash, not a first run or the gathering): Murmur's own app may ask its
+  // questions now (src/features/onboarding/first-open.ts).
+  useEffect(() => {
+    if (arrived) settle({ booting, onboarding })
+  }, [arrived])
   if (booting) return <Splash />
   return <>{children}</>
 }
@@ -230,8 +264,8 @@ function Pushed({ children }: { children: ReactNode }) {
   const [location] = useLocation()
   // Kept current: a page beneath that's since been deleted shows what replaced it.
   const up = useUpFrom(location)
-  // Always wrapped, the gesture just off when wide: crossing 900px (an iPad
-  // turning) must not remount the page, or its open sheets and edits go with it.
+  // Always wrapped, the gesture just off when wide: crossing into the wide layout
+  // (an iPad turning) must not remount the page, or its open sheets and edits go with it.
   return (
     <SwipeBack off={wide} under={wide ? null : <Beneath path={up} />}>
       {children}
@@ -258,7 +292,7 @@ function useSidebar() {
 }
 
 // One tree either way, so the screen inside keeps its state (open sheets,
-// half-typed edits) as the window crosses 900px: without the sidebar the two
+// half-typed edits) as the window crosses into the wide layout: without the sidebar the two
 // wrappers are display: contents, there for React but not for layout.
 function Shell({ children }: { children: ReactNode }) {
   const sidebar = useSidebar()
@@ -278,7 +312,10 @@ function Shell({ children }: { children: ReactNode }) {
   )
 }
 
-/** The connection pill and toasts float over the conversation, so they centre on its pane. */
+/**
+ * The connection pill and toasts float over the conversation, so they centre on its pane:
+ * past the sidebar, and between the sides that aren't the page's (styles.css, "The shape of the window").
+ */
 function Overlays() {
   // Until the app is drawn there's no sidebar, and nothing the pill should talk over.
   const booting = useBooting((s) => s.booting)
@@ -294,7 +331,7 @@ function Overlays() {
         <Toaster
           position="top-center"
           toastOptions={{ className: 'murmur-toast' }}
-          style={inset ? { left: inset, width: 'auto' } : undefined}
+          style={inset ? { left: `calc(${inset}px + var(--edge-left))` } : undefined}
         />,
         document.body,
       )}
@@ -326,6 +363,10 @@ function Background() {
   useDocumentTitle()
   // Notifications on this device: kept signed up, told where you are, opened where they point.
   useNotifier()
+  // Murmur's iPhone app shows an agent at work in its Dynamic Island (src/state/native-working.ts).
+  useNativeWorking(agents)
+  // A phone that added itself to Anywhere is said, once (src/features/anywhere/notice.ts).
+  useAnywhereNotice()
   // ⌘⇧O, ⌥↑/⌥↓, ⌘, and "?", and typing with nothing focused (src/features/commands/shortcuts.tsx); not during the welcome.
   useShortcuts(!useLocation()[0].startsWith('/welcome'))
   // Routines fire on the person's clock, not the server's UTC.
@@ -408,22 +449,4 @@ function useDocumentTitle() {
     document.addEventListener('visibilitychange', update)
     return () => document.removeEventListener('visibilitychange', update)
   }, [count, title])
-}
-
-/** Quick loads see nothing; slow ones see the mark rise in, breathing and blinking. */
-function Splash() {
-  // Reduced motion: no rise, just a quick fade.
-  const reduce = useReducedMotion()
-  return (
-    // A touch above centre, where the eye rests.
-    <div className="grid h-dvh place-items-center bg-bg pb-[6vh]" role="status" aria-busy="true" aria-label="Loading Murmur">
-      <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 8 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ delay: 0.35, duration: reduce ? 0.15 : 0.7, ease: [0.16, 1, 0.3, 1] }}
-      >
-        <MurmurMark size={48} breathe label="" />
-      </motion.div>
-    </div>
-  )
 }

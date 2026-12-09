@@ -6,6 +6,7 @@ import { Skeleton } from '@/ui/skeleton'
 import { cn } from '@/lib/cn'
 import type { Agent } from '@/state/agents'
 import { AppIcon } from './app-icon'
+import { isNative } from '@/lib/native'
 
 // The pieces every view of the Apps sheet is made of: the app and the agent
 // joined by a line, a heading, the wall's tiles, and their loading shapes.
@@ -130,9 +131,14 @@ export function SearchField({ value, onChange }: { value: string; onChange: (v: 
   )
 }
 
-/** Apps to add, as a phone's home screen lays them out. */
+/** Apps to add, as a phone's home screen lays them out. (Four across in a phone's width, though the window is wide:
+ * a sheet on one page of a fold.) */
 export function WallGrid({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-4 gap-x-2 gap-y-5 sm:grid-cols-5">{children}</div>
+  return (
+    <div className="@container">
+      <div className="grid grid-cols-4 gap-x-2 gap-y-5 sm:grid-cols-5 @max-md:grid-cols-4">{children}</div>
+    </div>
+  )
 }
 
 export function Tile({
@@ -186,16 +192,26 @@ export function RowsLoading() {
 
 export function WallLoading() {
   return (
-    <div className="grid grid-cols-4 gap-x-2 gap-y-5 sm:grid-cols-5" aria-busy aria-label="Loading">
-      {Array.from({ length: 10 }, (_, i) => (
-        <div key={i} className="flex flex-col items-center gap-2 py-1">
-          <Skeleton className="size-14 rounded-[12.5px]" />
-          <Skeleton className="h-2 w-10 rounded-full" />
-        </div>
-      ))}
+    <div className="@container">
+      <div className="grid grid-cols-4 gap-x-2 gap-y-5 sm:grid-cols-5 @max-md:grid-cols-4" aria-busy aria-label="Loading">
+        {Array.from({ length: 10 }, (_, i) => (
+          <div key={i} className="flex flex-col items-center gap-2 py-1">
+            <Skeleton className="size-14 rounded-[12.5px]" />
+            <Skeleton className="h-2 w-10 rounded-full" />
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
+
+/**
+ * Where an app's sign-in opens, and where it's finished, in a sentence. A
+ * browser gives it a new tab. The iPhone app has no tabs: the page comes up
+ * over Murmur, and closing it comes back.
+ */
+export const SIGN_IN_OPENS = isNative ? 'Its sign-in opens over Murmur.' : 'Its sign-in opens in a new tab.'
+export const FINISH_THERE = isNative ? 'Finish signing in there' : 'Finish in the new tab'
 
 /** A link out of Murmur (a provider's own page, Nous's privacy terms), in a new tab. */
 export function OutLink({ href, children, className }: { href: string; children: ReactNode; className?: string }) {

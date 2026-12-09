@@ -9,6 +9,7 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { ios, standalone } from '@/lib/device'
+import { isNative } from '@/lib/native'
 import { firstHermes, hermesOf, homeOf, HERMES_PARAM, profileOf } from '@/hermes/instance'
 import { rpc } from '@/hermes/gateway'
 
@@ -312,12 +313,13 @@ export async function shareBlob(blob: Blob, name: string) {
 }
 
 /**
- * Murmur opened from an iPhone's Home Screen is one window with no browser
- * around it. A download has nowhere to go there: iOS shows the file in that
- * window, with no way back to the chat. So saving hands the file to the share
- * sheet instead, which saves it to Files, opens it in another app or sends it.
+ * Murmur opened from an iPhone's Home Screen, or as Murmur's own iPhone app,
+ * is one window with no browser around it. A download has nowhere to go
+ * there: iOS shows the file in that window, with no way back to the chat. So
+ * saving hands the file to the share sheet instead, which saves it to Files,
+ * opens it in another app or sends it.
  */
-export const savesByShare = () => ios && standalone() && canShareFiles()
+export const savesByShare = () => ios && (isNative || standalone()) && canShareFiles()
 
 /**
  * Save the file to the device: the browser's download, or the share sheet

@@ -11,6 +11,7 @@ import {
 } from 'motion/react'
 import type { LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { haptic } from '@/lib/haptics'
 
 // A row you swipe sideways to act on, the way Mail's are: a short swipe opens
 // the action's button, a long one does it outright, with a tick under your
@@ -66,7 +67,7 @@ export function useSwipe<T extends HTMLElement>({
     const next = !far ? null : trailing && v <= -far ? 'trailing' : leading && v >= far ? 'leading' : null
     if (next === armed) return
     setArmed(next)
-    if (next && dragging.current) navigator.vibrate?.(10)
+    if (next && dragging.current) haptic()
   })
 
   useEffect(() => {

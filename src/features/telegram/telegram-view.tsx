@@ -29,6 +29,7 @@ import { GatewayOff } from '@/features/hermes-gateway/gateway-off'
 import { QrCode } from './qr-code'
 import { TelegramGlyph } from './telegram-glyph'
 import { BotIcon, ChatIcon, LockIcon } from '@/ui/icons'
+import { haptic } from '@/lib/haptics'
 
 type Props = { agent: Agent; onClose: () => void }
 
@@ -418,7 +419,7 @@ function Finish({
 }) {
   const reduce = useReducedMotion()
   useEffect(() => {
-    if (done) navigator.vibrate?.(12)
+    if (done) haptic('success')
   }, [done])
   const rise = (delay: number) => ({
     initial: reduce ? { opacity: 0 } : { opacity: 0, y: 8 },

@@ -7,6 +7,7 @@ import { SetupFlow } from '@/features/onboarding/setup-flow'
 import { GettingReady } from '@/features/onboarding/getting-ready'
 import { HermesConnectionForm, isBuiltinHermes } from './hermes-connection-form'
 import { LoginScreen } from './login'
+import { Splash } from '@/ui/splash'
 import { UpdateHermes } from './update-hermes'
 
 /**
@@ -25,7 +26,8 @@ export function AccessGate({ children }: { children: ReactNode }) {
     // on with them, or start over when the first one's things are kept apart.
     if (!takeListed()) location.reload()
   }, [session])
-  if (!session) return <div className="min-h-dvh bg-bg" />
+  // (Not known yet: the splash, as for everything Murmur waits on before it can draw.)
+  if (!session) return <Splash />
   if ((session.required && !session.signedIn) || welcoming) {
     return (
       <LoginScreen
@@ -95,7 +97,7 @@ export function HermesGate({ children }: { children: ReactNode }) {
   }, [choosing])
 
   // Murmur's server can't be reached (the app came from this device): there's no answer to wait for.
-  if (isLoading && !away) return <div className="min-h-dvh bg-bg" />
+  if (isLoading && !away) return <Splash />
   if (several && !inFlow && !rechoosing) return <>{children}</>
   if (choosing || inFlow) {
     return (
@@ -121,8 +123,8 @@ export function HermesGate({ children }: { children: ReactNode }) {
       />
     )
   }
-  // The built-in, still unknown: a moment's blank beats an offline banner that's about to be wrong.
-  if (starting && setup.isPending && readying === 'no') return <div className="min-h-dvh bg-bg" />
+  // The built-in, still unknown: a moment's wait beats an offline banner that's about to be wrong.
+  if (starting && setup.isPending && readying === 'no') return <Splash />
   if (!done && needsConnectionSetup(connection))
     return (
       <HermesConnectionForm

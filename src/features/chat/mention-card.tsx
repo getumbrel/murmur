@@ -5,6 +5,7 @@ import { Buddy, type BuddyState } from '@/ui/buddy'
 import { Button } from '@/ui/button'
 import { Sheet } from '@/ui/sheet'
 import { cn } from '@/lib/cn'
+import { onPage } from '@/lib/shape'
 import { useIsWide } from '@/lib/use-media'
 import { navigate } from '@/lib/transitions'
 import { useAgent, type Agent } from '@/state/agents'
@@ -56,7 +57,7 @@ export function MentionCard({ agentId, anchor, open, onOpenChange }: Props) {
               side="bottom"
               align="center"
               sideOffset={8}
-              collisionPadding={12}
+              collisionPadding={onPage()}
               aria-label={agent.name}
               // The chip toggles it: a press on it isn't a press outside.
               onInteractOutside={(e) => {

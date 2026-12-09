@@ -219,7 +219,8 @@ HERMES_URL=http://localhost:18789 npm run dev:server   # Murmur's server on :300
 npm run dev:web                                        # the app on :5173, with hot reload
 ```
 
-[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) covers the architecture, server settings, tests, releases and updating the Hermes client. [`docs/DESKTOP.md`](docs/DESKTOP.md) covers the desktop app, and [`docs/DESIGN.md`](docs/DESIGN.md) and [`docs/BRAND.md`](docs/BRAND.md) cover design and brand.
+[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) covers the architecture, server settings, tests, releases and updating the Hermes client. [`docs/DESKTOP.md`](docs/DESKTOP.md) covers the desktop app, [`docs/IOS.md`](docs/IOS.md) the app for iPhone and iPad, and [`docs/DESIGN.md`](docs/DESIGN.md) and [`docs/BRAND.md`](docs/BRAND.md) cover design and brand.
+[`docs/ANDROID.md`](docs/ANDROID.md) covers the Android app.
 
 ## Contributing
 

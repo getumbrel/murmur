@@ -22,7 +22,7 @@ export function UpdateHermes({ connection: c, onCheck }: { connection: HermesCon
   const umbrel = builtin ? onUmbrel : isUmbrelHermes(c) || /umbrel/i.test(hostOf(c.url))
 
   return (
-    <main className="flex min-h-dvh flex-col bg-bg px-6 safe-top safe-bottom">
+    <main className="flex min-h-dvh flex-col bg-bg safe-px-6 safe-top safe-bottom">
       <div className="flex h-14 items-center desktop:h-(--titlebar-h)">
         <WindowControlsGap side="start" />
       </div>

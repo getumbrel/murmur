@@ -4,10 +4,14 @@ import { App } from './app'
 import { AccessGate } from '@/features/connection/gate'
 import { TitlebarStrip } from '@/ui/titlebar'
 import { keepApp } from '@/lib/keep-app'
+import { native } from '@/lib/native'
 import './styles.css'
 
 // Kept on the device, so Murmur opens even when its server can't be reached.
 keepApp()
+
+// In Murmur's own app, every screen minds the sides of the window itself.
+native?.whole?.()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

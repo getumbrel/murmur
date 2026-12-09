@@ -20,7 +20,7 @@
 
 import { agentName, titleCase, type NamedProfile } from '../shared/agents.ts'
 import { joinNames, lastLine, liveFromLog, TERMINAL, type RoomEvent } from '../shared/groups.ts'
-import { askNote, askText, groupAskNote, groupNote, replyNote, runNote, type Note, type StoredMessage } from '../shared/notes.ts'
+import { askNote, askText, chatTag, groupAskNote, groupNote, groupTag, replyNote, runNote, type Note, type StoredMessage } from '../shared/notes.ts'
 import {
   couldntRun,
   deliversElsewhere,
@@ -49,8 +49,16 @@ import {
 import type { Hermes } from './hermes.ts'
 import { openSocket, RpcError, type HermesEvent } from './socket.ts'
 
-/** Something to tell the person. An ask stays open (by `key`) until it's answered. */
-export type Moment = { kind: 'note'; note: Note } | { kind: 'ask'; key: string; note: Note } | { kind: 'answered'; key: string }
+/**
+ * Something to tell the person. An ask stays open (by `key`) until it's
+ * answered (`going` when the agent went on working). A turn that ended with
+ * nothing to tell is only for a Live Activity (notifications.ts).
+ */
+export type Moment =
+  | { kind: 'note'; note: Note }
+  | { kind: 'ask'; key: string; note: Note }
+  | { kind: 'answered'; key: string; going?: boolean }
+  | { kind: 'ended'; tag: string }
 
 export type WatchDeps = {
   call: <T>(method: string, params?: Record<string, unknown>) => Promise<T>
@@ -211,7 +219,7 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
       if (BUSY.has(row.status)) {
         chat.busy = true
         if (row.status === 'waiting') await asking(row.id, chat)
-        else answered(chat)
+        else answered(chat, true)
       } else if (chat.busy) {
         chat.busy = false
         await finished(chat)
@@ -232,9 +240,10 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
   /** Whether a chat is busy, so it's looked at often. */
   const busy = () => [...live.values()].some((chat) => chat.busy)
 
-  function answered(chat: Live) {
+  /** A question settled; `going` when the chat's working again, so the person answered it. */
+  function answered(chat: Live, going = false) {
     if (!chat.ask) return
-    tell({ kind: 'answered', key: chat.ask })
+    tell({ kind: 'answered', key: chat.ask, ...(going && { going }) })
     chat.ask = undefined
   }
 
@@ -276,6 +285,8 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
       chat.told = answeredAt
       return tell({ kind: 'note', note })
     }
+    // Stopped, or failed: no note, but the turn's over.
+    tell({ kind: 'ended', tag: chatTag(chat.key) })
   }
 
   /** A routine the agent set up in this chat (one Murmur may not have seen made) reports to it. */
@@ -404,7 +415,7 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
     for (const key of asks) {
       if (open.has(key)) continue
       asks.delete(key)
-      tell({ kind: 'answered', key })
+      tell({ kind: 'answered', key, ...(isLive && { going: true }) })
     }
     for (const [key, action] of open) {
       if (asks.has(key)) continue
@@ -415,7 +426,7 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
     rooms.set(room.room_id, { seq, live: isLive, asks })
     if (known?.live && !isLive) {
       const note = groupNote({ ...group, lastLine: lastLine(events, roster) })
-      if (note) tell({ kind: 'note', note })
+      tell(note ? { kind: 'note', note } : { kind: 'ended', tag: groupTag(group.id) })
     }
   }
 

@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { create } from 'zustand'
 import { Orb } from '@/ui/orb'
 import { Button, IconButton } from '@/ui/button'
+import { Rail } from '@/ui/rail'
 import { cn } from '@/lib/cn'
 import { useIsWide } from '@/lib/use-media'
 import type { Speaker } from '@/features/chat/types'
@@ -131,13 +132,22 @@ function Viewer({ viewing, open }: { viewing: Viewing; open: boolean }) {
     </Button>
   )
 
+  const closeButton = (
+    <Dialog.Close asChild>
+      <IconButton label={yours ? 'Hand back and close' : 'Close'} variant="filled" size="md">
+        <X size={18} strokeWidth={2} />
+      </IconButton>
+    </Dialog.Close>
+  )
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        {/* Over everything, a call included: it's where you help the agent. */}
+        {/* Over everything, a call included: it's where you help the agent. Never short of the screen, even while iOS
+            still places what's fixed against the closed one, just after an iPhone is opened (as the photo viewer). */}
         <Dialog.Overlay asChild>
           <motion.div
-            className="fixed inset-0 z-[70] bg-scrim"
+            className="fixed -inset-[100vmax] z-[70] bg-scrim"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.24 }}
@@ -148,10 +158,12 @@ function Viewer({ viewing, open }: { viewing: Viewing; open: boolean }) {
           data-screen-viewer
           onCloseAutoFocus={(e) => e.preventDefault()}
           className={cn(
-            'hue-scope fixed z-[70] flex flex-col bg-bg outline-none',
+            'hue-scope fixed z-[70] flex flex-col bg-bg outline-none contain-layout',
+            // Its ground fills a phone's screen; what's on it keeps to the page's column. Wide, it centres on the page's room.
+            // (By the screen's own lengths, and contained so the strip's buttons stand on it: as the scrim, above.)
             wide
-              ? 'top-1/2 left-1/2 h-[min(820px,90dvh)] w-[min(1240px,94vw)] -translate-1/2 rounded-2xl shadow-sheet'
-              : 'inset-0',
+              ? 'top-[50dvh] left-[calc(50vw+(var(--edge-left)-var(--edge-right))/2)] h-[min(820px,90dvh)] w-[min(1240px,calc((100vw-var(--edge-left)-var(--edge-right))*0.94))] -translate-1/2 rounded-2xl shadow-sheet'
+              : 'inset-0 min-h-dvh min-w-screen safe-x',
           )}
           style={{ '--hue': agent.hue } as CSSProperties}
         >
@@ -180,13 +192,8 @@ function Viewer({ viewing, open }: { viewing: Viewing; open: boolean }) {
                 </p>
               </div>
               {wide && action}
-              {(wide || !yours) && (
-                <Dialog.Close asChild>
-                  <IconButton label={yours ? 'Hand back and close' : 'Close'} variant="filled" size="md">
-                    <X size={18} strokeWidth={2} />
-                  </IconButton>
-                </Dialog.Close>
-              )}
+              {/* Over the whole screen, its way out stands down the camera's side on an iPhone that folds; a window over the chat keeps its own. */}
+              {(wide || !yours) && (wide ? closeButton : <Rail lead>{closeButton}</Rail>)}
             </header>
             <LiveView
               ref={live}
@@ -266,8 +273,10 @@ function Viewer({ viewing, open }: { viewing: Viewing; open: boolean }) {
                       exit={{ opacity: 0 }}
                       transition={{ duration: 0.2 }}
                     >
+                      {/* On an iPhone that folds the keys stand at the foot of the camera's side, as a call's buttons do (screen.css),
+                          and the action takes the row. */}
                       {yours && (
-                        <>
+                        <Rail foot>
                           <IconButton
                             label={typing ? 'Hide keyboard' : 'Keyboard'}
                             aria-pressed={typing}
@@ -290,7 +299,7 @@ function Viewer({ viewing, open }: { viewing: Viewing; open: boolean }) {
                           >
                             <ClipboardPaste size={20} strokeWidth={1.75} />
                           </IconButton>
-                        </>
+                        </Rail>
                       )}
                       <div className="min-w-0 flex-1">{action}</div>
                     </motion.div>

@@ -110,7 +110,7 @@ export function GettingReady({
 
   return (
     <main
-      className="hue-scope relative flex min-h-dvh flex-col items-center overflow-hidden px-5 text-center safe-top md:justify-center"
+      className="hue-scope relative flex min-h-dvh flex-col items-center overflow-hidden safe-px-5 text-center safe-top md:justify-center"
       style={{ '--hue': HUE } as CSSProperties}
     >
       <div className="flex w-full flex-1 flex-col items-center justify-center pb-[8vh] md:flex-none md:pb-0">

@@ -1,0 +1,873 @@
+// The web view the page lives in, and everything a page asks of the device
+// around it: where a link goes, a sign-in in front of Murmur, the microphone,
+// a file to save, a tap you can feel.
+
+import MurmurKit
+import SafariServices
+import SwiftUI
+import UIKit
+import WebKit
+
+struct WebScreen: UIViewRepresentable {
+  let model: AppModel
+  let page: Page
+  /// Changes when the page should be loaded again where it is.
+  let again: Int
+
+  func makeCoordinator() -> Coordinator { Coordinator(model: model, page: page, again: again) }
+
+  func makeUIView(context: Context) -> WKWebView {
+    log.debug("Window up at \(sinceLaunch(), privacy: .public) ms")
+    let relay = model.relay
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: page.store)
+    configuration.allowsInlineMediaPlayback = true
+    // An agent's voice on a call starts by itself, as a phone call's does.
+    configuration.mediaTypesRequiringUserActionForPlayback = []
+    configuration.applicationNameForUserAgent = "MurmurApp/\(AppModel.version)"
+    configuration.defaultWebpagePreferences.preferredContentMode = UIDevice.current.userInterfaceIdiom == .pad ? .recommended : .mobile
+    configuration.userContentController.add(Bridge.Handler(context.coordinator), name: Bridge.name)
+    // Nothing on another of this device's loopback ports, ever (Loopback.swift). Windows the page opens inherit these.
+    if let rules = model.loopbackRules { configuration.userContentController.add(rules) }
+    if case .murmur = page.kind, Notifier.shared.available {
+      configuration.userContentController.addScriptMessageHandler(Bridge.Replier(context.coordinator), contentWorld: .page, name: Bridge.asking)
+    }
+
+    let web = PageView(frame: .zero, configuration: configuration)
+    web.bridge = WKUserScript(source: Bridge.script(for: page, model: model, since: model.loading(page)), injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    let background = UIColor(named: "Background")
+    web.isOpaque = false
+    web.backgroundColor = background
+    web.scrollView.backgroundColor = background
+    web.underPageBackgroundColor = background
+    // The page is laid out edge to edge and minds the safe areas itself, as it does on a Home Screen.
+    web.scrollView.contentInsetAdjustmentBehavior = .never
+    web.scrollView.bounces = false
+    web.scrollView.showsVerticalScrollIndicator = false
+    web.scrollView.showsHorizontalScrollIndicator = false
+    web.allowsLinkPreview = false
+    web.navigationDelegate = context.coordinator
+    web.uiDelegate = context.coordinator
+    web.hideInputAccessory()
+    #if DEBUG
+      web.isInspectable = true
+    #endif
+    context.coordinator.observe(web)
+
+    // The relay answers only to its own web view. The way in hands it the cookie that says so, new each launch.
+    log.debug("Page asked for at \(sinceLaunch(), privacy: .public) ms")
+    web.load(URLRequest(url: relay.entry(to: page.path)))
+    return web
+  }
+
+  /// The device's text size (Settings › Display & Brightness › Text Size), as the scale the page multiplies its own by
+  /// (`--device-text-scale` in src/styles.css): what iOS's own body text does at each size, 17 points being the usual.
+  /// It stops at the largest of the everyday sizes, where a phone's width is as narrow as the page is designed for.
+  static func textScale(for size: UIContentSizeCategory = UIApplication.shared.preferredContentSizeCategory) -> Double {
+    switch size {
+    case .extraSmall: 14.0 / 17
+    case .small: 15.0 / 17
+    case .medium: 16.0 / 17
+    case .extraLarge: 19.0 / 17
+    case .extraExtraLarge: 21.0 / 17
+    case .extraExtraExtraLarge, .accessibilityMedium, .accessibilityLarge, .accessibilityExtraLarge, .accessibilityExtraExtraLarge, .accessibilityExtraExtraExtraLarge: 23.0 / 17
+    default: 1
+    }
+  }
+
+  func updateUIView(_ web: WKWebView, context: Context) {
+    context.coordinator.load(again: again)
+    // Under a dark screen the window goes dark, for the status bar's sake (AppModel.scheme). The pages keep the look
+    // they had: one that follows the device would otherwise turn dark underneath and back again.
+    let pinned: UIUserInterfaceStyle =
+      model.scheme == .dark && model.theme != .dark
+      ? (model.theme == .light ? .light : web.window?.windowScene?.screen.traitCollection.userInterfaceStyle ?? .unspecified) : .unspecified
+    if web.overrideUserInterfaceStyle != pinned { web.overrideUserInterfaceStyle = pinned }
+  }
+
+  static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+    coordinator.gone()
+    web.configuration.userContentController.removeScriptMessageHandler(forName: Bridge.name)
+    web.configuration.userContentController.removeScriptMessageHandler(forName: Bridge.asking, contentWorld: .page)
+  }
+
+  @MainActor
+  final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, @preconcurrency SFSafariViewControllerDelegate {
+    private let model: AppModel
+    private let page: Page
+    private var address: NSKeyValueObservation?
+    private var microphone: NSKeyValueObservation?
+    private var sizes: NSObjectProtocol?
+    private var notifications: NSObjectProtocol?
+    private var presses: NSObjectProtocol?
+    private var downloads: [WKDownload: URL] = [:]
+    private var retries = 0
+    private var again: Int
+    private var tabs: [Tab] = []
+    /// The page on screen has said it lays itself out by the window's shape.
+    private var whole = false
+    /// Murmur's page is at a path under /welcome (moved(to:)).
+    private var welcoming = false
+    /// The page has answered, and has said it has drawn (the bridge's ready).
+    private var answered = false
+    private var said = false
+    private var safari: SFSafariViewController?
+    private weak var web: WKWebView?
+
+    init(model: AppModel, page: Page, again: Int) {
+      self.model = model
+      self.page = page
+      self.again = again
+    }
+
+    /// The page, loaded again where it is: its sign-in ran out, and loading is what leads back through signing in.
+    func load(again count: Int) {
+      guard count != again else { return }
+      again = count
+      if isLocal(web?.url) { web?.reload() }
+    }
+
+    deinit {
+      if let sizes { NotificationCenter.default.removeObserver(sizes) }
+      if let notifications { NotificationCenter.default.removeObserver(notifications) }
+      if let presses { NotificationCenter.default.removeObserver(presses) }
+    }
+
+    private var relay: Relay { model.relay }
+    private var presenter: UIViewController? {
+      var top = web?.window?.rootViewController
+      while let next = top?.presentedViewController { top = next }
+      return top
+    }
+
+    private func origin(_ url: URL) -> String? {
+      guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else { return nil }
+      let named = host.contains(":") ? "[\(host)]" : host
+      let standard = scheme == "https" ? 443 : 80
+      return url.port == nil || url.port == standard ? "\(scheme)://\(named)" : "\(scheme)://\(named):\(url.port!)"
+    }
+
+    private func isLocal(_ url: URL?) -> Bool { url.flatMap(origin) == relay.origin }
+
+    func observe(_ web: WKWebView) {
+      self.web = web
+      // Whose page the window is on, kept in step however it got there.
+      address = web.observe(\.url, options: [.new]) { [weak self] web, _ in
+        Task { @MainActor in self?.moved(to: web.url) }
+      }
+      // Whether the page is listening (a call), which the app needs to know when it leaves the screen (AppModel.listeningIn).
+      if case .murmur = page.kind {
+        microphone = web.observe(\.microphoneCaptureState, options: [.new]) { [weak self] web, _ in
+          Task { @MainActor in
+            let listening = web.microphoneCaptureState != .none
+            guard let self, self.model.listeningIn != listening else { return }
+            log.debug("Page \(listening ? "has" : "let go of", privacy: .public) the microphone")
+            self.model.listeningIn = listening
+          }
+        }
+      }
+      sizes = NotificationCenter.default.addObserver(forName: UIContentSizeCategory.didChangeNotification, object: nil, queue: .main) { [weak web] _ in
+        MainActor.assumeIsolated {
+          // (Said as a resize too: what was measured at the old size is measured again.)
+          web?.evaluateJavaScript("document.documentElement.style.setProperty('--device-text-scale', '\(String(format: "%.3f", WebScreen.textScale()))'); dispatchEvent(new Event('resize'))")
+        }
+      }
+      // What the device says about notifications may have changed (the app came back to the front, the question was answered):
+      // Murmur's page looks again.
+      if case .murmur = page.kind, Notifier.shared.available {
+        notifications = NotificationCenter.default.addObserver(forName: Notifier.changed, object: nil, queue: .main) { [weak web] _ in
+          MainActor.assumeIsolated { web?.evaluateJavaScript(Bridge.only("dispatchEvent(new Event('murmur:notifications'))")) }
+        }
+      }
+      #if DEBUG
+        // While developing: `notifyutil -p com.umbrel.murmur.debug.eval` in the Simulator runs the script at tmp/eval.js in
+        // the app's folder on Murmur's page, and writes what it gave back to tmp/eval.out. For checks that need the page driven.
+        // `com.umbrel.murmur.debug.eval.own` does the same on the app's own page, with tmp/eval-own.js (a function's body,
+        // which may await and returns its answer) and tmp/eval-own.out.
+        DebugEval.watch(web, own: page.kind == .shell)
+      #endif
+      // What the person pressed on the call in the Dynamic Island or on the Lock Screen (Live.swift): Murmur's page does it.
+      if case .murmur = page.kind {
+        presses = NotificationCenter.default.addObserver(forName: Live.pressed, object: nil, queue: .main) { [weak web] note in
+          guard let action = note.userInfo?["action"] as? String, ["end", "mute", "unmute"].contains(action) else { return }
+          MainActor.assumeIsolated {
+            web?.evaluateJavaScript(Bridge.only("dispatchEvent(new CustomEvent('murmur:call', { detail: { action: '\(action)' } }))"))
+          }
+        }
+      }
+      // A page that never says it has drawn (it couldn't load at all) still gets shown. One that has answered and is on
+      // its way, on a slow device or a slow day, is given longer: shown now, it would be an empty screen where the mark was.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+        guard let self, !self.said else { return }
+        guard self.answered else { return self.model.shown(self.page) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+          guard let self else { return }
+          self.model.shown(self.page)
+        }
+      }
+    }
+
+    private func moved(to url: URL?) {
+      // Only Murmur's page ever leaves for someone else's (a sign-in in front of it). The app's own page never does.
+      guard case .murmur = page.kind, let url, url.scheme == "http" || url.scheme == "https" else { return }
+      // Which chat the person is looking at, for an agent's activity whose turn ends under their eyes (Working.swift).
+      Working.shared.looking = isLocal(url) ? url.path(percentEncoded: true) : nil
+      let host = isLocal(url) ? nil : url.host
+      if model.elsewhere != host {
+        model.elsewhere = host
+        model.elsewhereSecure = url.scheme == "https"
+      }
+      // Murmur's greeting and first-run steps (under /welcome) are no moment for the system's question about notifications.
+      let welcome = isLocal(url) && (url.path == "/welcome" || url.path.hasPrefix("/welcome/"))
+      if welcome != welcoming {
+        welcoming = welcome
+        Notifier.shared.hold(welcome, for: self)
+      }
+    }
+
+    /// The window is going: whatever it held up isn't held up by it any more.
+    func gone() {
+      if welcoming { Notifier.shared.hold(false, for: self) }
+      welcoming = false
+      model.chrome(dark: false, on: page)
+    }
+
+    // ── What the page says ──────────────────────────────────────────────────
+
+    func received(_ message: WKScriptMessage) {
+      // Only Murmur's own page, in the window itself, has the bridge.
+      guard message.frameInfo.isMainFrame, isLocal(message.frameInfo.request.url ?? web?.url),
+        let body = message.body as? [String: Any], let type = body["type"] as? String
+      else { return }
+      switch type {
+      case "ready":
+        log.debug("Page drew at \(sinceLaunch(), privacy: .public) ms")
+        // A Murmur from before it knew a window's shape keeps to the safe area's sides, as a page in Safari does.
+        if !whole { model.whole.remove(page.store) }
+        said = true
+        model.shown(page, painted: true)
+      case "whole":
+        whole = true
+        model.whole.insert(page.store)
+        // A Murmur that knows this app says when it has settled: it isn't asked for want of that (Notifications.swift).
+        if case .murmur = page.kind { Notifier.shared.knows() }
+      case "look":
+        // Murmur's own page says how it looks. The app's own page was told, and doesn't say.
+        guard case .murmur = page.kind, let look = body["value"] as? [String: String] else { break }
+        model.look = look
+      case "haptic":
+        switch body["kind"] as? String {
+        case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case "warning": UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        default: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+      case "call":
+        // Murmur's own page says what its call is doing, for the Dynamic Island and the Lock Screen.
+        guard case .murmur = page.kind else { break }
+        Live.shared.page(body["now"])
+      case "working":
+        // Murmur's own page says which chats have an agent at work, for the Dynamic Island and the Lock Screen.
+        guard case .murmur = page.kind else { break }
+        Working.shared.page(body["now"])
+      case "chrome":
+        // A screen that's dark whatever the theme (the scanner): the status bar is as for a dark screen while it's up.
+        model.chrome(dark: body["value"] as? String == "dark", on: page)
+      case "settled":
+        // Murmur itself is on the screen, past its loading mark and its welcome: the moment for the device's questions.
+        guard case .murmur = page.kind else { break }
+        Notifier.shared.settled()
+      case "settings":
+        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+      case "console":
+        log.debug("Page \(body["level"] as? String ?? "", privacy: .public): \(body["text"] as? String ?? "", privacy: .public)")
+      default:
+        break
+      }
+    }
+
+    /// What the page asks and waits on (the bridge's `notifications`): its promise resolves to the answer.
+    func asked(_ message: WKScriptMessage) async -> (Any?, String?) {
+      guard case .murmur(let upstream) = page.kind, message.frameInfo.isMainFrame, isLocal(message.frameInfo.request.url ?? web?.url),
+        let body = message.body as? [String: Any], body["type"] as? String == "notifications", let call = body["call"] as? String
+      else { return (nil, "Not Murmur's own page") }
+      return (await Notifier.shared.answer(call, key: body["key"] as? String, for: upstream), nil)
+    }
+
+    // ── Where a page may go ─────────────────────────────────────────────────
+
+    func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+      guard let url = action.request.url else { return decisionHandler(.cancel) }
+      // Another of this device's loopback ports, in any frame: never (Loopback.swift), before anything else.
+      if !AppModel.loopbackOpen, !Loopback.allowed(url, relay: relay.origin) {
+        log.info("Refused a page at another loopback address")
+        return decisionHandler(.cancel)
+      }
+      if action.shouldPerformDownload { return decisionHandler(.download) }
+      // A frame inside the page (something an agent made) goes where it likes.
+      guard action.targetFrame?.isMainFrame == true else { return decisionHandler(.allow) }
+
+      guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+        if ["about", "blob", "data"].contains(url.scheme?.lowercased() ?? "") { return decisionHandler(.allow) }
+        // mailto:, tel:, another app's link: the device's to open.
+        UIApplication.shared.open(url)
+        return decisionHandler(.cancel)
+      }
+      let rest = url.path + (url.query.map { "?\($0)" } ?? "") + (url.fragment.map { "#\($0)" } ?? "")
+
+      if isLocal(url) {
+        // The way in (Relay.entry) belongs to whichever page is being opened.
+        if url.path == "/__app/enter" {
+          began(web)
+          return decisionHandler(.allow)
+        }
+        // The app's own page and the person's Murmur each have a web view of their own. Going from one to the other swaps them.
+        let own = url.path == "/__app" || url.path.hasPrefix("/__app/")
+        switch (page.kind, own) {
+        case (.murmur, true):
+          model.showOwn(at: rest)
+          return decisionHandler(.cancel)
+        case (.shell, false) where relay.server != nil:
+          model.leaveOwn(to: rest)
+          return decisionHandler(.cancel)
+        default:
+          // (A place further down the page it's on is no new page.)
+          let within = action.navigationType != .reload && url.fragment != nil && web.url.map { $0.path == url.path && $0.query == url.query } == true
+          if !within { began(web) }
+          return decisionHandler(.allow)
+        }
+      }
+
+      if case .murmur(let upstream) = page.kind, origin(url) == upstream.origin, action.request.httpMethod == "GET" {
+        // Back at Murmur's own address: a sign-in in front of it (umbrelOS's) has just let the person through.
+        // What it gave them goes to the relay, and Murmur opens at the local address, where it's whole.
+        decisionHandler(.cancel)
+        let host = upstream.host
+        web.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self, weak web] cookies in
+          guard let self, let web else { return }
+          var theirs: [String: String] = [:]
+          for cookie in cookies where Self.covers(cookie.domain, host) && !cookie.name.hasPrefix("murmur_") { theirs[cookie.name] = cookie.value }
+          self.relay.adopt(cookies: theirs)
+          self.model.cover()
+          web.load(URLRequest(url: URL(string: self.relay.origin + rest)!))
+        }
+        return
+      }
+
+      // A link someone tapped leaves the app's window; a page sending them on (a sign-in on its way through) stays in it.
+      if action.navigationType == .linkActivated {
+        open(url)
+        return decisionHandler(.cancel)
+      }
+      decisionHandler(.allow)
+    }
+
+    /// Murmur's page is about to load here: the first time, again, or sent on by itself. It's told when the wait for it
+    /// began, so its own splash carries on from the mark the app has been drawing over it (MurmurApp's Cover).
+    private func began(_ web: WKWebView) {
+      guard case .murmur = page.kind, let web = web as? PageView else { return }
+      web.bridge = WKUserScript(source: Bridge.script(for: page, model: model, since: model.loading(page)), injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    }
+
+    /// The sign-in page of the person's own Umbrel, over its HTTPS: its certificate comes from the Umbrel's own authority,
+    /// which the relay already trusts for that Umbrel and nothing else (MurmurKit's Trust.swift). The same holds here, for the same host.
+    func webView(_ web: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+      let space = challenge.protectionSpace
+      guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust,
+        let server = relay.server, let anchor = server.anchor, Self.covers(server.upstream.host, space.host)
+      else { return completionHandler(.performDefaultHandling, nil) }
+      if Trust.holds(trust, anchor: anchor) {
+        completionHandler(.useCredential, URLCredential(trust: trust))
+      } else {
+        completionHandler(.cancelAuthenticationChallenge, nil)
+      }
+    }
+
+    /// Whether a cookie's domain takes in a host.
+    private static func covers(_ domain: String, _ host: String) -> Bool {
+      let domain = domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+      let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+      return host == domain || host.hasSuffix("." + domain)
+    }
+
+    func webView(_ web: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+      let attached = ((response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased().hasPrefix("attachment")
+      decisionHandler(response.isForMainFrame && (attached || !response.canShowMIMEType) ? .download : .allow)
+    }
+
+    /// A new tab or window. There are none here: what it's sent to opens over the app, in Safari's own view.
+    /// The page still gets a window to hold (a sign-in is often opened empty at the tap and sent on its way a moment later,
+    /// and the page that opened it asks whether it's still there), so it's a web view nobody sees, kept until that view is closed.
+    func webView(_ web: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+      let url = action.request.url
+      if let url, let scheme = url.scheme?.lowercased(), !["http", "https", "about"].contains(scheme), !url.absoluteString.isEmpty {
+        UIApplication.shared.open(url)
+        return nil
+      }
+      // Where it's going comes to the window itself next, as its first navigation, and opens from there (Tab).
+      let tab = Tab(configuration: configuration) { [weak self] url in self?.open(url) }
+      tabs.append(tab)
+      return tab.web
+    }
+
+    func webViewDidClose(_ web: WKWebView) {
+      tabs.removeAll { $0.web === web }
+    }
+
+    private func open(_ url: URL) {
+      guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+        UIApplication.shared.open(url)
+        return
+      }
+      let show = { [self] in
+        let view = SFSafariViewController(url: url)
+        view.dismissButtonStyle = .done
+        view.delegate = self
+        safari = view
+        presenter?.present(view, animated: true)
+      }
+      // One view at a time: a window sent on to its next page takes the place of the one that's up, once that has gone.
+      if let safari, safari.presentingViewController != nil {
+        self.safari = nil
+        safari.dismiss(animated: false, completion: show)
+      } else {
+        show()
+      }
+    }
+
+    /// Closed by the person: the windows the page was holding are gone too, which is how the page knows.
+    func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+      safari = nil
+      tabs.removeAll()
+    }
+
+    func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) {
+      log.debug("Page answered at \(sinceLaunch(), privacy: .public) ms")
+      whole = false
+      answered = true
+      model.answered(page)
+    }
+
+    func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
+      log.debug("Page loaded at \(sinceLaunch(), privacy: .public) ms")
+      retries = 0
+      // A page that isn't Murmur's app at all (it has no #root: something else answered, or an error did) never says it
+      // has drawn: a moment after loading is the next best thing. Murmur's own says so itself, when it has painted, and
+      // loading is well before that on a slow day: lifting the colour then would show the page still empty.
+      // Someone else's page (a sign-in in front of Murmur) is there once it has loaded: the colour lifts then, not when
+      // the window set off for it.
+      if !isLocal(web.url) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.model.uncover() }
+        return
+      }
+      web.evaluateJavaScript("!!document.getElementById('root')") { [weak self] root, _ in
+        guard (root as? Bool) != true else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+          MainActor.assumeIsolated {
+            guard let self else { return }
+            self.model.shown(self.page)
+          }
+        }
+      }
+    }
+
+    func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+      // The relay may be a beat behind the window on the way back from the background.
+      guard isLocal(web.url ?? relay.entry(to: page.path)), retries < 5, (error as NSError).code != NSURLErrorCancelled else { return }
+      retries += 1
+      let address = web.url ?? relay.entry(to: page.path)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3 * Double(retries)) { web.load(URLRequest(url: address)) }
+    }
+
+    /// iOS ended the page's process while the app was away. The page opens again where it was.
+    func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
+      web.reload()
+    }
+
+    // ── What the page asks for ──────────────────────────────────────────────
+
+    func webView(_ web: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+      // Only from the window's own page at the relay's address, and iOS has asked the person: once is enough. Murmur's
+      // page has the microphone (a call, a message spoken); the app's own page has the camera (scanning a code). Neither
+      // has the other's.
+      let here = "\(origin.protocol)://\(origin.host):\(origin.port)" == relay.origin && frame.isMainFrame
+      let what = type == .microphone ? "microphone" : type == .camera ? "camera" : "camera and microphone"
+      let granted: Bool
+      switch (page.kind, type) {
+      case (.murmur, .microphone), (.shell, .camera): granted = here
+      default: granted = false
+      }
+      let whose = page.kind == .shell ? "The app's own page" : "Murmur's page"
+      log.debug("\(whose, privacy: .public) asked for the \(what, privacy: .public): \(granted ? "granted" : "refused", privacy: .public)")
+      decisionHandler(granted ? .grant : .deny)
+    }
+
+    func webView(_ web: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+      let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+      alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+      present(alert, else: completionHandler)
+    }
+
+    func webView(_ web: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+      let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+      alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
+      alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+      present(alert) { completionHandler(false) }
+    }
+
+    private func present(_ alert: UIAlertController, else fallback: () -> Void) {
+      guard let presenter else { return fallback() }
+      presenter.present(alert, animated: true)
+    }
+
+    // ── A file to save ──────────────────────────────────────────────────────
+
+    func webView(_ web: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+      download.delegate = self
+    }
+
+    func webView(_ web: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+      download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+      let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      let file = folder.appendingPathComponent(suggestedFilename.isEmpty ? "Download" : suggestedFilename)
+      downloads[download] = file
+      completionHandler(file)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+      guard let file = downloads.removeValue(forKey: download), let presenter, let web else { return }
+      // The share sheet: Save to Files, AirDrop, another app.
+      let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+      sheet.popoverPresentationController?.sourceView = web
+      sheet.popoverPresentationController?.sourceRect = CGRect(x: web.bounds.midX, y: web.bounds.maxY - 80, width: 1, height: 1)
+      sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+      presenter.present(sheet, animated: true)
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+      if let file = downloads.removeValue(forKey: download) { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+    }
+  }
+}
+
+// ── The bridge ──────────────────────────────────────────────────────────────
+
+/// `window.murmurNative`: all the page can ask of the app (src/lib/native.ts is the page's side).
+/// It only ever grows, and the page feature-detects each part, since the app and a person's Murmur update on their own schedules.
+enum Bridge {
+  static let name = "murmur"
+  /// The part of the bridge that answers: a call's promise resolves to what the app says.
+  static let asking = "murmurAsk"
+
+  private static func quoted(_ value: String?) -> String {
+    guard let value, let data = try? JSONSerialization.data(withJSONObject: [value]), let text = String(data: data, encoding: .utf8) else { return "undefined" }
+    return String(text.dropFirst().dropLast())
+  }
+
+  /// A script that runs on Murmur's page (or the app's own) alone, never on a page from elsewhere that the window is on for a while.
+  @MainActor
+  static func only(_ script: String) -> String {
+    "if (location.origin === \(quoted(AppModel.shared.relay.origin))) { \(script) }"
+  }
+
+  /// Runs before the page's own scripts, on Murmur's page (or the app's own) alone.
+  @MainActor
+  static func script(for page: Page, model: AppModel, since: Date) -> String {
+    let relay = model.relay
+    var address: String?
+    var covered = ""
+    var look: [String: String] = [:]
+    var notifications = ""
+    var call = ""
+    var working = ""
+    var camera = ""
+    var settled = ""
+    switch page.kind {
+    case .murmur:
+      // The clock the launch colour's mark rises by, which the page's own splash keeps (src/ui/splash.tsx).
+      covered = "coveredSince: \(Int(since.timeIntervalSince1970 * 1000)),"
+      // The call in the Dynamic Island and on the Lock Screen (Live.swift).
+      call = "call: (now) => post({ type: 'call', now: now ? JSON.parse(JSON.stringify(now)) : null }),"
+      // Murmur itself is on the screen (Notifications.swift asks then).
+      settled = "settled: () => post({ type: 'settled' }),"
+      // An agent at work there too (Working.swift): only in a build with a forwarder, since off the screen only a push moves it.
+      if Working.shared.available {
+        working = "working: (now) => post({ type: 'working', now: Array.isArray(now) ? JSON.parse(JSON.stringify(now)) : [] }),"
+      }
+      // Only in a build with a forwarder to sign up at: without it the page offers nothing, as in an older app.
+      if Notifier.shared.available {
+        notifications = """
+          notifications: Object.freeze({
+            permission: () => ask({ type: 'notifications', call: 'permission' }),
+            request: () => ask({ type: 'notifications', call: 'request' }),
+            subscribe: (key) => ask({ type: 'notifications', call: 'subscribe', key: String(key) }),
+          }),
+          """
+      }
+      // As a browser would open it: an Umbrel's own HTTPS is the relay's to trust, and no browser's.
+      address = relay.server.map { $0.anchor == nil ? $0.upstream.origin : Upstream(secure: false, host: $0.upstream.host, port: $0.upstream.port).origin }
+    case .shell:
+      // The app's own page has storage of its own, so it's told how Murmur looks.
+      look = model.look
+      // It may use the camera, to scan the code a Murmur shows (Info.plist says why; the permission callback grants it).
+      camera = "camera: true,"
+    }
+    #if DEBUG
+      // While developing, what the page complains of turns up in the app's log.
+      let console = """
+        for (const level of ['error', 'warn']) {
+          const said = console[level]
+          console[level] = (...args) => { post({ type: 'console', level, text: args.map((a) => (a instanceof Error ? a.stack || a.message : typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ').slice(0, 2000) }); said.apply(console, args) }
+        }
+        addEventListener('error', (e) => post({ type: 'console', level: 'error', text: String(e.message) + ' ' + (e.filename || '') + ':' + (e.lineno || '') }))
+        addEventListener('unhandledrejection', (e) => post({ type: 'console', level: 'error', text: 'unhandled: ' + String(e.reason && (e.reason.stack || e.reason.message) || e.reason) }))
+        """
+    #else
+      let console = ""
+    #endif
+    return """
+    (() => {
+      if (location.origin !== \(quoted(relay.origin))) return
+      const post = (message) => { try { window.webkit.messageHandlers.\(name).postMessage(message) } catch {} }
+      const ask = (message) => window.webkit.messageHandlers.\(asking).postMessage(message)
+      Object.defineProperty(window, 'murmurNative', {
+        value: Object.freeze({
+          platform: 'ios',
+          version: \(quoted(AppModel.version)),
+          haptic: (kind) => post({ type: 'haptic', kind: String(kind) }),
+          openSettings: () => post({ type: 'settings' }),
+          whole: () => post({ type: 'whole' }),
+          address: \(quoted(address)),
+          \(covered)
+          \(call)
+          \(settled)
+          \(working)
+          \(camera)
+          anywhere: Object.freeze({ id: \(quoted(model.carrier.id)) }),
+          \(notifications)
+        }),
+      })
+      \(console)
+      // A Murmur from before it knew this app takes it for one opened from the Home Screen, which is how it should behave.
+      try { Object.defineProperty(navigator, 'standalone', { value: true }) } catch {}
+
+      // <html data-native="ios"> and the device's text size before the first paint. Then how the page looks, as it changes
+      // (Settings › Appearance): the status bar and the keyboard are the page's colour too, and the app's own page matches.
+      const told = { theme: \(quoted(look["theme"])), textSize: \(quoted(look["textSize"])) }
+      const look = () => post({ type: 'look', value: { theme: document.documentElement.dataset.theme || 'system', textSize: document.documentElement.dataset.textSize || 'default' } })
+      const start = () => {
+        const html = document.documentElement
+        html.dataset.native = 'ios'
+        html.style.setProperty('--device-text-scale', '\(String(format: "%.3f", WebScreen.textScale()))')
+        if (told.theme === 'light' || told.theme === 'dark') html.dataset.theme = told.theme
+        if (told.textSize && told.textSize !== 'default') html.dataset.textSize = told.textSize
+        look()
+        new MutationObserver(look).observe(html, { attributes: true, attributeFilter: ['data-theme', 'data-text-size'] })
+        // A screen that's dark whatever the theme (the scanner) says so with data-chrome="dark", and the status bar follows.
+        // (Said once at the start too: a page loaded afresh has none, whatever the one before it had.)
+        let chromeNow
+        const chrome = () => {
+          const now = html.dataset.chrome || null
+          if (now === chromeNow) return
+          chromeNow = now
+          post({ type: 'chrome', value: now })
+        }
+        chrome()
+        new MutationObserver(chrome).observe(html, { attributes: true, attributeFilter: ['data-chrome'] })
+      }
+      if (document.documentElement) start()
+      else {
+        const waiting = new MutationObserver(() => {
+          if (!document.documentElement) return
+          waiting.disconnect()
+          start()
+        })
+        waiting.observe(document, { childList: true })
+      }
+
+      // A screen of an app isn't a document to pinch and zoom. Its words follow the device's text size instead (WebScreen.textScale).
+      addEventListener('DOMContentLoaded', () => {
+        const viewport = document.querySelector('meta[name="viewport"]')
+        if (viewport && !/user-scalable/.test(viewport.content)) viewport.content += ', user-scalable=no'
+      })
+
+      // The page has drawn its first screen: the launch colour can lift. Something in #root isn't yet something on the
+      // screen: WebKit holds a new page back until it has enough to show, and a loading screen that's one small mark is
+      // not enough for a while. So it's the page's first paint of anything real that says so (a mark, some words), and a
+      // page whose WebKit doesn't tell is taken at its word once it's in #root. (One that never paints is shown anyway,
+      // after a few seconds: observe's last resort.)
+      const drawn = () => (document.getElementById('root')?.childElementCount ?? 0) > 0
+      let mounted = false
+      let painted = false
+      let said = false
+      const ready = () => {
+        if (!mounted || !painted || said) return
+        said = true
+        requestAnimationFrame(() => requestAnimationFrame(() => post({ type: 'ready' })))
+      }
+      try {
+        if (!PerformanceObserver.supportedEntryTypes.includes('paint')) throw new Error('no paint timing')
+        new PerformanceObserver((list, observer) => {
+          if (!list.getEntries().some((entry) => entry.name === 'first-contentful-paint')) return
+          observer.disconnect()
+          painted = true
+          ready()
+        }).observe({ type: 'paint', buffered: true })
+      } catch {
+        painted = true
+      }
+      addEventListener('DOMContentLoaded', () => {
+        const look = () => {
+          if (!drawn()) return false
+          mounted = true
+          ready()
+          return true
+        }
+        if (look()) return
+        const waiting = new MutationObserver(() => {
+          if (look()) waiting.disconnect()
+        })
+        waiting.observe(document.body, { childList: true, subtree: true })
+      })
+    })()
+    """
+  }
+
+  /// Passes on what the page asks and waits on, the same way.
+  final class Replier: NSObject, WKScriptMessageHandlerWithReply {
+    private weak var coordinator: WebScreen.Coordinator?
+
+    init(_ coordinator: WebScreen.Coordinator) {
+      self.coordinator = coordinator
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+      MainActor.assumeIsolated {
+        guard let coordinator else { return replyHandler(nil, "Gone") }
+        Task { @MainActor in
+          let (answer, error) = await coordinator.asked(message)
+          replyHandler(answer, error)
+        }
+      }
+    }
+  }
+
+  /// Passes the page's messages on without the web view holding on to its coordinator.
+  final class Handler: NSObject, WKScriptMessageHandler {
+    private weak var coordinator: WebScreen.Coordinator?
+
+    init(_ coordinator: WebScreen.Coordinator) {
+      self.coordinator = coordinator
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+      MainActor.assumeIsolated { coordinator?.received(message) }
+    }
+  }
+}
+
+// ── A window the page opened ────────────────────────────────────────────────
+
+/// A window the page holds and nobody sees: wherever it's sent goes to Safari's own view over the app instead.
+@MainActor
+final class Tab: NSObject, WKNavigationDelegate {
+  let web: WKWebView
+  private let open: (URL) -> Void
+
+  init(configuration: WKWebViewConfiguration, open: @escaping (URL) -> Void) {
+    web = WKWebView(frame: .zero, configuration: configuration)
+    self.open = open
+    super.init()
+    web.navigationDelegate = self
+  }
+
+  func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    guard let url = action.request.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+      // The empty page it starts as, which the opener may write a word or two on.
+      return decisionHandler(.allow)
+    }
+    // Nor from here to another of this device's loopback ports (Loopback.swift).
+    if !AppModel.loopbackOpen, !Loopback.allowed(url, relay: AppModel.shared.relay.origin) { return decisionHandler(.cancel) }
+    open(url)
+    decisionHandler(.cancel)
+  }
+}
+
+// ── The bar above the keyboard ──────────────────────────────────────────────
+
+extension WKWebView {
+  /// Takes away the bar of arrows and Done that a web view puts above the keyboard: a message box doesn't have one.
+  /// The view that owns it isn't public, so it's handed a subclass of itself that has no such bar.
+  func hideInputAccessory() {
+    guard let content = scrollView.subviews.first(where: { String(describing: type(of: $0)).hasPrefix("WKContent") }),
+      let original = object_getClass(content)
+    else { return }
+    let name = "\(NSStringFromClass(original))_MurmurNoAccessory"
+    var bare: AnyClass? = NSClassFromString(name)
+    if bare == nil, let made = objc_allocateClassPair(original, name, 0),
+      let method = class_getInstanceMethod(NoAccessory.self, #selector(getter: NoAccessory.inputAccessoryView))
+    {
+      class_addMethod(made, #selector(getter: UIResponder.inputAccessoryView), method_getImplementation(method), method_getTypeEncoding(method))
+      objc_registerClassPair(made)
+      bare = made
+    }
+    if let bare { object_setClass(content, bare) }
+  }
+}
+
+private final class NoAccessory: NSObject {
+  @objc var inputAccessoryView: UIView? { nil }
+}
+
+#if DEBUG
+  /// See `observe(_:)`.
+  @MainActor
+  enum DebugEval {
+    private static weak var web: WKWebView?
+    private static weak var ownWeb: WKWebView?
+    private static var watching = false
+    private static var watchingOwn = false
+
+    static func watch(_ web: WKWebView, own: Bool = false) {
+      if own { ownWeb = web } else { self.web = web }
+      guard !(own ? watchingOwn : watching) else { return }
+      if own { watchingOwn = true } else { watching = true }
+      if own {
+        CFNotificationCenterAddObserver(
+          CFNotificationCenterGetDarwinNotifyCenter(), nil,
+          { _, _, _, _, _ in Task { @MainActor in DebugEval.runOwn() } },
+          "com.umbrel.murmur.debug.eval.own" as CFString, nil, .deliverImmediately)
+      } else {
+        CFNotificationCenterAddObserver(
+          CFNotificationCenterGetDarwinNotifyCenter(), nil,
+          { _, _, _, _, _ in Task { @MainActor in DebugEval.run() } },
+          "com.umbrel.murmur.debug.eval" as CFString, nil, .deliverImmediately)
+      }
+    }
+
+    private static func run() {
+      let folder = FileManager.default.temporaryDirectory
+      guard let web, let script = try? String(contentsOf: folder.appendingPathComponent("eval.js"), encoding: .utf8) else { return }
+      web.evaluateJavaScript(script) { result, error in
+        let said = error.map { "error: \($0)" } ?? String(describing: result ?? "undefined")
+        try? said.write(to: folder.appendingPathComponent("eval.out"), atomically: true, encoding: .utf8)
+      }
+    }
+
+    private static func runOwn() {
+      let folder = FileManager.default.temporaryDirectory
+      guard let ownWeb, let script = try? String(contentsOf: folder.appendingPathComponent("eval-own.js"), encoding: .utf8) else { return }
+      ownWeb.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
+        let said: String
+        switch result {
+        case .success(let value): said = String(describing: value)
+        case .failure(let error): said = "error: \(error)"
+        }
+        try? said.write(to: folder.appendingPathComponent("eval-own.out"), atomically: true, encoding: .utf8)
+      }
+    }
+  }
+#endif

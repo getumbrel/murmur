@@ -9,6 +9,7 @@ import { ListGroup, ListRow } from '@/ui/list'
 import { Toggle } from '@/ui/toggle'
 import { desktop, focusWindow } from '@/lib/desktop'
 import { umbrelApp } from '@/lib/device'
+import { native } from '@/lib/native'
 import { firstHermes, hermesOf, homeOf, hrefOn } from '@/hermes/instance'
 import { useAgents } from '@/state/agents'
 import { useTalk } from '@/features/talk/talk'
@@ -23,7 +24,8 @@ import { setCalling, setReplying, setViewing, startPresence, touch } from './pre
 /**
  * Where notifications are allowed. The desktop app always reads as allowed to
  * the page (the OS decides later, out of its sight), so there it's also
- * where to look when none appear.
+ * where to look when none appear. In Murmur's own app it's the device's
+ * Settings, as the app's own page calls them.
  */
 const allowIn = desktop
   ? desktop.platform === 'darwin'
@@ -31,7 +33,9 @@ const allowIn = desktop
     : desktop.platform === 'win32'
       ? 'Settings › System › Notifications'
       : 'your system’s settings'
-  : 'your browser’s settings for this site'
+  : support === 'app'
+    ? 'Settings'
+    : 'your browser’s settings for this site'
 
 const brave = typeof navigator !== 'undefined' && 'brave' in navigator
 
@@ -52,9 +56,11 @@ const androidBrowser = (() => {
 
 /** What went wrong turning them on, and what to do about it. */
 const PROBLEMS: Record<Problem, string> = {
-  'no-push': brave
-    ? 'Brave needs Google’s push service to deliver them. Turn on “Use Google services for push messaging” in Brave’s privacy settings, then try again.'
-    : 'This browser couldn’t sign up for notifications. In a private window, try a normal one.',
+  'no-push': support === 'app'
+    ? 'Couldn’t turn on notifications here. Check your connection, then try again.'
+    : brave
+      ? 'Brave needs Google’s push service to deliver them. Turn on “Use Google services for push messaging” in Brave’s privacy settings, then try again.'
+      : 'This browser couldn’t sign up for notifications. In a private window, try a normal one.',
   unreachable: 'Couldn’t reach Murmur to turn them on. Check your connection, then try again.',
 }
 
@@ -174,8 +180,9 @@ export function NotificationOffer({ inset = 0 }: { inset?: number }) {
 
   return (
     <div
-      className="pointer-events-none fixed right-0 top-[calc(env(safe-area-inset-top)+var(--titlebar-h,3.5rem)+8px)] z-[60] flex justify-center px-4"
-      style={{ left: inset }}
+      className="pointer-events-none fixed right-(--edge-right) top-[calc(env(safe-area-inset-top)+var(--titlebar-h,3.5rem)+8px)] z-[60] flex justify-center px-4"
+      // (Past the sidebar, or past the fold when a folding iPhone is part open: styles.css, "The shape of the window".)
+        style={{ left: `calc(max(${inset}px, var(--pane-start, 0px)) + var(--edge-left))` }}
     >
       <AnimatePresence>
         {offer && (
@@ -234,7 +241,7 @@ export function NotificationsSetting() {
             ? PROBLEMS[state.problem]
             : desktop
               ? `Murmur lets you know when an agent finishes, needs you or has news from a routine. None showing up? Make sure Murmur is allowed in ${allowIn}.`
-              : on && androidBrowser
+              : on && androidBrowser && support === 'push'
                 ? `Murmur lets you know when an agent finishes, needs you or has news from a routine, even when it’s closed. To get them the moment they happen, set ${androidBrowser}’s battery use to Unrestricted in Android’s settings.`
                 : 'Murmur lets you know when an agent finishes, needs you or has news from a routine, even when it’s closed.'
       }
@@ -255,6 +262,10 @@ export function NotificationsSetting() {
           />
         }
       />
+      {/* In Murmur's own app the way there is a tap, as on the app's own page when the network isn't allowed. Its words sit under the title (an empty icon). */}
+      {blocked && support === 'app' && native?.openSettings && (
+        <ListRow icon={<span />} title={<span className="text-accent">Open Settings</span>} onClick={() => native?.openSettings?.()} />
+      )}
     </ListGroup>
   )
 }

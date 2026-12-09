@@ -7,6 +7,7 @@ import { createReadStream, statSync } from 'node:fs'
 import { timingSafeEqual } from 'node:crypto'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import { cookieValue, handleAccess, isSignedIn, onSignOut } from './access.ts'
+import { handleAnywhere, startAnywhere, stopAnywhere } from './anywhere.ts'
 import { memo, setting, useEnv, type Env } from './config.ts'
 import { handleBrowserFrames } from './browser-frames.ts'
 import { handleMade, stopMade } from './made.ts'
@@ -262,6 +263,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       if (await handleMatrix(req, res, path)) return
       if (await handleNotifications(req, res, path)) return
       if (await handleAskAgain(req, res, path)) return
+      if (await handleAnywhere(req, res, path)) return
       if (await handleUmbrel(req, res, url)) return
       if (await handleVoiceKey(req, res, url)) return
       if (await handleSiteIcon(req, res, url)) return
@@ -305,6 +307,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       stopMatrix()
       stopNotifications()
       stopAskAgain()
+      stopAnywhere()
       stopMade()
       proxy.closeWhere(() => true)
       server.close(() => done())
@@ -320,6 +323,8 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
     server.listen(options.port ?? Number(env.PORT ?? 3000), options.host, () => {
       server.off('error', failed)
       const port = (server.address() as net.AddressInfo).port
+      // A phone away from home, let in through this same listener (anywhere.ts). Never in an app that keeps the server to itself.
+      startAnywhere({ port, host: options.host, embedded: Boolean(options.requireHeader) })
       const host = !options.host || options.host === '0.0.0.0' || options.host === '::' ? 'localhost' : options.host
       ready({ url: `http://${host.includes(':') ? `[${host}]` : host}:${port}`, port, server, close })
     })

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#fbfbfa" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b0b0c" media="(prefers-color-scheme: dark)" />
+    <meta name="color-scheme" content="light dark" />
+    <!-- Numbers in an address aren't phone numbers. -->
+    <meta name="format-detection" content="telephone=no" />
+    <title>Murmur</title>
+    <!-- The iPhone app's own page: what it shows before a Murmur is chosen, or in place of one
+         that can't be reached. Built into the app by `npm run ios:shell` (vite.native.config.ts)
+         and served by the relay inside it. Everything it loads is under /__app/. -->
+    <!-- Appearance (Settings): a forced light or dark is on <html> before anything
+         paints, wherever this page can see what Murmur's Settings kept. Keep in step
+         with index.html and src/features/settings/theme.ts. -->
+    <script>
+      try {
+        var t = localStorage.getItem('murmur:theme')
+        if (t === 'light' || t === 'dark') {
+          document.documentElement.dataset.theme = t
+          document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) { m.content = t === 'dark' ? '#0b0b0c' : '#fbfbfa' })
+          document.querySelector('meta[name="color-scheme"]').content = t
+        }
+      } catch (e) {}
+    </script>
+    <!-- Text size (Settings), likewise. Keep in step with src/features/settings/text-size.ts. -->
+    <script>
+      try {
+        var s = localStorage.getItem('murmur:text-size')
+        if (s === 'small' || s === 'large' || s === 'larger' || s === 'largest') document.documentElement.dataset.textSize = s
+      } catch (e) {}
+    </script>
+    <!-- The first frame is already the page's colour. -->
+    <style>
+      html { background: #fbfbfa }
+      @media (prefers-color-scheme: dark) { html:not([data-theme='light']) { background: #0b0b0c } }
+      html[data-theme='dark'] { background: #0b0b0c }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/native-main.tsx"></script>
+  </body>
+</html>

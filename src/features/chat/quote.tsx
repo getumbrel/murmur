@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Reply, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { edges } from '@/lib/shape'
 import { tidyQuote } from '@/features/media/parse'
 import type { ChatItem } from './types'
 
@@ -160,9 +161,10 @@ export function ReplyPill({
   const rect = passage?.rect
   const above = !!rect && rect.top - PILL_H - GAP >= top
   const y = !rect ? 0 : above ? rect.top - PILL_H - GAP : Math.min(rect.bottom + GAP, bottom - PILL_H - GAP)
+  const side = rect ? edges() : { left: 0, right: 0 }
   const x = !rect
     ? 0
-    : Math.min(Math.max(rect.left + rect.width / 2, 12 + PILL_W / 2), window.innerWidth - 12 - PILL_W / 2)
+    : Math.min(Math.max(rect.left + rect.width / 2, side.left + 12 + PILL_W / 2), window.innerWidth - side.right - 12 - PILL_W / 2)
   // Scrolled out of sight, there's nothing to float over.
   const inSight = !!rect && rect.bottom > top && rect.top < bottom
   return createPortal(

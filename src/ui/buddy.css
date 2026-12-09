@@ -151,6 +151,10 @@
   animation-delay: var(--bd-delay);
   transition: transform 500ms var(--ease-spring);
 }
+/* Its own box, not the line's text baseline (the app's preflight says so for every svg; the Buddy says it itself). */
+.buddy-acc svg {
+  display: block;
+}
 .buddy[data-size='sm'] .buddy-acc {
   /* Keep the silhouette, lose the fiddly bits. */
   transform: scale(1.1);

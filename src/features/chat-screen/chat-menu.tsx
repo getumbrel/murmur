@@ -5,6 +5,7 @@ import { ArrowDownToLine, Copy, Ellipsis, Search, Share } from 'lucide-react'
 import { toast } from 'sonner'
 import { IconButton } from '@/ui/button'
 import { cn } from '@/lib/cn'
+import { edges, sideOf } from '@/lib/shape'
 import { useLongPress } from '@/features/chat/message-menu'
 import { copyText } from '@/features/chat/use-copy'
 import { saveFile } from './save-file'
@@ -181,10 +182,15 @@ export function ChatMenu({ menu }: { menu: Menu }) {
 
   const width = 224
   const vw = typeof window === 'undefined' ? 400 : window.innerWidth
+  const side = rect ? edges() : { left: 0, right: 0 }
   // Under the anchor: right-aligned to it on the right half of the screen (the "…"), else left-aligned.
+  // On the page either way, so beside a "…" that stands down the side of the screen.
+  const beside = rect && sideOf(rect, side, vw)
   const fromRight = rect ? rect.right > vw / 2 : false
-  const left = rect ? Math.min(Math.max(12, fromRight ? rect.right - width : rect.left), vw - width - 12) : 0
-  const style = rect ? { top: rect.bottom + 6, left, width } : undefined
+  const left = rect
+    ? Math.min(Math.max(side.left + 12, fromRight ? rect.right - width : rect.left), vw - side.right - width - 12)
+    : 0
+  const style = rect ? { top: beside ? rect.top : rect.bottom + 6, left, width } : undefined
 
   return createPortal(
     <AnimatePresence onExitComplete={() => setRect(null)}>

@@ -3,6 +3,7 @@ import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, motion } from 'motion/react'
 import { Pause, Play, Target, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { onPage } from '@/lib/shape'
 import type { Goal } from '@/state/chats'
 
 type Props = {
@@ -45,7 +46,7 @@ export function GoalChip({ goal, onAction }: Props) {
             <AnimatePresence>
               {open && (
                 <Popover.Portal forceMount>
-                  <Popover.Content forceMount asChild align="center" sideOffset={8} collisionPadding={12}>
+                  <Popover.Content forceMount asChild align="center" sideOffset={8} collisionPadding={onPage()}>
                     <motion.div
                       role="menu"
                       className="z-50 w-72 origin-(--radix-popover-content-transform-origin) overflow-hidden rounded-xl bg-elevated shadow-float ring-1 ring-line"

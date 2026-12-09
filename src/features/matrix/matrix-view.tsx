@@ -642,7 +642,7 @@ function Finish({
 }) {
   const reduce = useReducedMotion()
   useEffect(() => {
-    if (phase !== 'saving') navigator.vibrate?.(12)
+    if (phase !== 'saving') haptic('success')
   }, [phase])
   const rise = (delay: number) => ({
     initial: reduce ? { opacity: 0 } : { opacity: 0, y: 8 },

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
+import { WIDE } from './use-media'
 import './transitions.css'
 
 // Navigation, iOS style. Wouter reads its location from here, and the screen
@@ -18,7 +19,7 @@ type Options = { replace?: boolean; state?: unknown }
 
 const media = (q: string) => typeof matchMedia !== 'undefined' && matchMedia(q).matches
 const reduced = () => media('(prefers-reduced-motion: reduce)')
-const wide = () => media('(min-width: 900px)')
+const wide = () => media(WIDE)
 const supported = () => typeof document !== 'undefined' && 'startViewTransition' in document
 
 // ── The location wouter sees ──────────────────────────────────────────────────

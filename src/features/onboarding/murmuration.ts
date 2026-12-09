@@ -38,6 +38,8 @@ const REVEAL = [1.92, 2.08] // the real mark (light, volume, closed eyes) takes 
 const EYES_AT = 2.16
 const TEXT_AT = 2.26
 const END = 2.7
+/** A tap to skip: the flock dissolves as the landed mark comes up through it, this long (ms), on the tap's own frame. */
+const RESOLVE_MS = 220
 
 /** How far apart the two buddies form, each side, as a share of the mark's height. */
 const GAP = 0.105
@@ -216,7 +218,35 @@ function readBodies(svg: SVGSVGElement, ctx: CanvasRenderingContext2D, perBody: 
   })
 }
 
-export function startMurmuration(canvas: HTMLCanvasElement, { mark, glow, onStage }: Options) {
+/**
+ * Plays the murmuration, or, when it can't (a page nobody can see, no room to fly in, a mark with no size, anything
+ * that goes wrong setting it up or on the way), simply lands: the mark in place, at rest, and the words, as with
+ * reduced motion. It never takes the page down with it.
+ */
+export function startMurmuration(canvas: HTMLCanvasElement, options: Options) {
+  const room = canvas.getBoundingClientRect()
+  if (document.hidden || !options.mark.offsetHeight || !room.width || !room.height) return landed(canvas, options)
+  try {
+    return fly(canvas, options)
+  } catch {
+    return landed(canvas, options)
+  }
+}
+
+/** The welcome as it is with no murmuration at all. */
+function landed(canvas: HTMLCanvasElement, { mark, glow, onStage }: Options) {
+  canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height)
+  canvas.style.opacity = ''
+  mark.style.opacity = ''
+  mark.style.transform = ''
+  delete mark.dataset.forming
+  delete mark.dataset.eyes
+  if (glow) glow.style.opacity = '1'
+  onStage('text')
+  return { skip: () => {}, stop: () => {} }
+}
+
+function fly(canvas: HTMLCanvasElement, { mark, glow, onStage }: Options) {
   const ctx = canvas.getContext('2d')!
   const svg = mark.querySelector('svg')!
   let w = 0
@@ -232,19 +262,15 @@ export function startMurmuration(canvas: HTMLCanvasElement, { mark, glow, onStag
     canvas.height = Math.round(h * dpr)
   }
   resize()
-  const ro = new ResizeObserver(resize)
-  ro.observe(canvas)
 
   const count = Math.round(clamp((w * h) / 1300, 200, 300))
   const vb = svg.viewBox.baseVal
   // Rendered with room to spare for the stretch, at the screen's density.
   const bodies = readBodies(svg, ctx, count / 2, (mark.offsetHeight / vb.height) * dpr * 1.25)
-  // Not the two-buddy mark we know how to make: just show it.
-  if (bodies.length < 2) {
-    ro.disconnect()
-    onStage('text')
-    return { skip: () => {}, stop: () => {} }
-  }
+  // Not the two-buddy mark we know how to make, or one with nowhere to seat a bird: just show it.
+  if (bodies.length < 2 || bodies.some((b) => !b.seats.length)) return landed(canvas, { mark, glow, onStage })
+  const ro = new ResizeObserver(resize)
+  ro.observe(canvas)
 
   // Where the mark sits on the canvas (mark units → CSS px), from layout
   // offsets, so our own transform on it never feeds back.
@@ -307,6 +333,8 @@ export function startMurmuration(canvas: HTMLCanvasElement, { mark, glow, onStag
   let stage = 0
   let done = false
   let shown = false
+  // When a tap asked to skip (the frame's own clock), and how far the flock had got: it resolves from there.
+  let resolveAt = 0
 
   /** Each buddy's own motion: forming apart, plumping up, leaning in to meet. */
   const pose = (t: number, side: -1 | 1, H: number) => {
@@ -345,7 +373,18 @@ export function startMurmuration(canvas: HTMLCanvasElement, { mark, glow, onStag
     return mul(pair, mul(own, toPx))
   }
 
+  // (Whatever goes wrong mid-flight, the mark lands where it is and the words come: the page carries on.)
   const frame = (now: number) => {
+    try {
+      step(now)
+    } catch {
+      if (done) return
+      settle(stage >= 1)
+      if (!shown) onStage('text')
+    }
+  }
+
+  const step = (now: number) => {
     const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60
     last = now
     t += dt
@@ -471,9 +510,17 @@ export function startMurmuration(canvas: HTMLCanvasElement, { mark, glow, onStag
 
     // The real mark: in place by now, squashing with the bodies it replaces.
     const q = squash(t)
-    mark.style.opacity = String(reveal)
-    mark.style.transform = reveal > 0 ? `scale(${q.sx.toFixed(4)}, ${q.sy.toFixed(4)})` : ''
-    if (glow) glow.style.opacity = String(smooth(cg, 0.3, 1))
+    // Skipped: the flock fades where it is while the mark comes up through it, at rest, from a touch smaller.
+    const r = resolveAt ? easeOutCubic(clamp((now - resolveAt) / RESOLVE_MS, 0, 1)) : 0
+    const seen = Math.max(reveal, r)
+    // (Nothing appears from nothing: a mark not yet in comes up from 97%.)
+    const grow = resolveAt && reveal < 1 ? 0.97 + 0.03 * r : 1
+    const kx = (q.sx + (1 - q.sx) * r) * grow
+    const ky = (q.sy + (1 - q.sy) * r) * grow
+    mark.style.opacity = String(seen)
+    mark.style.transform = seen > 0 ? `scale(${kx.toFixed(4)}, ${ky.toFixed(4)})` : ''
+    if (resolveAt) canvas.style.opacity = String(1 - r)
+    if (glow) glow.style.opacity = String(Math.max(smooth(cg, 0.3, 1), r))
 
     if (stage === 0 && t >= EYES_AT) {
       stage = 1
@@ -484,7 +531,7 @@ export function startMurmuration(canvas: HTMLCanvasElement, { mark, glow, onStag
       shown = true
       onStage('text')
     }
-    if (t >= END) return finish()
+    if (resolveAt ? r >= 1 : t >= END) return finish()
     raf = requestAnimationFrame(frame)
   }
 
@@ -494,6 +541,7 @@ export function startMurmuration(canvas: HTMLCanvasElement, { mark, glow, onStag
     cancelAnimationFrame(raf)
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, canvas.width, canvas.height)
+    canvas.style.opacity = ''
     mark.style.opacity = ''
     mark.style.transform = ''
     delete mark.dataset.forming
@@ -505,7 +553,7 @@ export function startMurmuration(canvas: HTMLCanvasElement, { mark, glow, onStag
 
   const finish = () => {
     if (done) return
-    settle(t >= EYES_AT)
+    settle(stage >= 1)
     if (!shown) onStage('text')
   }
 
@@ -529,8 +577,28 @@ export function startMurmuration(canvas: HTMLCanvasElement, { mark, glow, onStag
   mark.style.opacity = '0'
   if (!document.hidden) raf = requestAnimationFrame(frame)
 
+  /**
+   * A tap: the words come at once (instant to the finger) and the flock resolves into the landed mark over a fifth of a
+   * second, rather than cutting to it. With the loop not running (the tab away), it simply lands.
+   */
+  const skip = () => {
+    if (done || resolveAt) return
+    if (!raf || document.hidden) return finish()
+    resolveAt = performance.now()
+    // They wake as they arrive (the eyes take a third of a second to open, so they're opening as the mark comes in).
+    if (stage === 0) {
+      stage = 1
+      mark.dataset.eyes = 'open'
+      onStage('awake')
+    }
+    if (!shown) {
+      shown = true
+      onStage('text')
+    }
+  }
+
   return {
-    skip: finish,
+    skip,
     stop: () => {
       if (!done) settle(false)
     },

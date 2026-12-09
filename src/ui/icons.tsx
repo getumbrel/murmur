@@ -333,6 +333,18 @@ export function ServerIcon(props: IconProps) {
   )
 }
 
+/** Anywhere, away from home: the world, soft as everything else here. */
+export function AnywhereIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle className="mi-tint" cx="12" cy="12" r="8.75" />
+      <circle cx="12" cy="12" r="8.75" />
+      <path d="M3.25 12h17.5" />
+      <path d="M12 3.25c-2.5 2.4-3.75 5.3-3.75 8.75s1.25 6.35 3.75 8.75c2.5-2.4 3.75-5.3 3.75-8.75S14.5 5.65 12 3.25Z" />
+    </Icon>
+  )
+}
+
 /** A server the agent plugs into by its address (MCP): a plug, its pins up, its light on, its cord trailing. */
 export function PlugIcon(props: IconProps) {
   return (

@@ -6,6 +6,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Orb } from '@/ui/orb'
 import { Button } from '@/ui/button'
 import { cn } from '@/lib/cn'
+import { haptic } from '@/lib/haptics'
 import type { Agent } from '@/state/agents'
 import { allowRequest, ignoreRequest, personName, useJustAllowed, type AccessRequest } from '@/state/access'
 import { PlatformGlyph } from './platform-glyph'
@@ -36,7 +37,7 @@ export function RequestCard({
     setBusy(true)
     try {
       await allowRequest(qc, request)
-      navigator.vibrate?.(10)
+      haptic()
     } catch {
       toast.error(`Couldn’t let ${name} in. Try again.`)
     } finally {

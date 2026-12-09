@@ -23,6 +23,7 @@ import {
   type Agent,
 } from '@/state/agents'
 import { deleteGroup, renameGroup } from '@/state/groups'
+import { haptic } from '@/lib/haptics'
 import { HUES } from '@/lib/hues'
 import { useSectionWrites, useSections, sectionOf, type Section } from '@/state/sections'
 import { createGroup, useGroupCandidates, useGroupRows, type GroupRow } from './groups'
@@ -86,7 +87,7 @@ export function useAgentActions() {
         hermes,
       )
       const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
-      navigator.vibrate?.(10)
+      haptic()
       setBusy(false)
       setBorn(true)
       await wait(calm ? 0 : 650)

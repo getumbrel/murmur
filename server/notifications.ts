@@ -11,6 +11,9 @@
 //   POST   /murmur/notifications/shown        {endpoint, id?} → {missed}: this browser showed note `id`;
 //                                             the others it was sent and hasn't shown (see Catching up)
 //   POST   /murmur/presence                   {tab, device?, hermes?, active, here?, viewing?} or {tab, gone: true} → 204
+//   POST   /murmur/notifications/activities   {address, tag, hermes?} → {ok}: a Live Activity on a phone, showing
+//                                             an agent at work in one chat or group (its note's tag)
+//   DELETE /murmur/notifications/activities   {address} → {ok}
 //
 // Who's told: nobody, when someone active is already looking at that chat;
 // else the devices the person is at, if they're at any (and, when they're not
@@ -23,23 +26,33 @@
 // on screen in front of them then, or a call (the app decides both, and says
 // so as they change: src/features/notifications/presence.ts).
 //
+// A Live Activity is told how its agent is doing at its address (the
+// forwarder's, push/): asking when it asks before acting, working when it goes
+// on after the answer, done when it finishes, with a reply or without (and
+// then it's forgotten). Only the word: Apple carries it in the clear, and the
+// phone has the rest. It's told whoever's looking, and the note for the same
+// moment goes as above.
+//
 // Devices and Murmur's push keys are kept in DATA_DIR/notifications.json; the
-// notes a device hasn't shown yet, only in memory.
+// notes a device hasn't shown yet, and Live Activities, only in memory.
 
 import type http from 'node:http'
 import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { Note } from '../shared/notes.ts'
+import { chatTag, groupTag, type Note } from '../shared/notes.ts'
 import { dataDir } from './config.ts'
 import { hermesById, knownTargets, onDrop } from './connection.ts'
 import type { Hermes } from './hermes.ts'
 import { readJson, secure, sendJson } from './http.ts'
 import { watchHermes, type Moment } from './watch.ts'
-import { generateVapidKeys, sendPush, validPushKey, validVapidKeys, type PushOptions, type PushResult, type Subscription, type VapidKeys } from './web-push.ts'
+import { generateVapidKeys, sendPush, validPushKey, validVapidKeys, vapidAuthorization, type PushOptions, type PushResult, type Subscription, type VapidKeys } from './web-push.ts'
 
 /** A note as the desktop app shows it, with the Hermes it's from (for where clicking goes). */
 export type NativeNote = Note & { hermes: string }
+
+/** How an agent at work is doing, as a Live Activity is told it. */
+export type ActivityState = 'working' | 'asking' | 'done'
 
 export type NotifyOptions = {
   /** Shows a note on this computer: the desktop app, which embeds the server. */
@@ -50,6 +63,8 @@ export type NotifyOptions = {
   watch?: (hermes: Hermes, tell: (moment: Moment) => void) => { stop(): void }
   /** Sends one push (web-push.ts); tests pass their own. */
   push?: (subscription: Subscription, payload: string, keys: VapidKeys, options: PushOptions) => Promise<PushResult>
+  /** Tells one Live Activity its state (sendState); tests pass their own. */
+  update?: (address: string, state: ActivityState, keys: VapidKeys) => Promise<PushResult>
 }
 
 type Device = Subscription & { id: string; /** Where its links open. */ origin: string; since: number }
@@ -63,6 +78,8 @@ type Ask = { note: Note; hermes: string; told: Set<string>; everyone: boolean }
 type Held = { note: Note; hermes: string; told: Set<string>; at: number }
 /** A note as one device was sent it. */
 type Sent = { id: string; note: Note; hermes: string; ask: boolean; at: number; until: number }
+/** A Live Activity: where it's told, about which chat or group (and Hermes, where there are several), until when. */
+type Activity = { address: string; tag: string; hermes?: string; until: number }
 
 export const NATIVE = 'desktop'
 /** A tab not heard from in this long has gone, or its computer is asleep (it says every 20 seconds while the person's there). */
@@ -74,25 +91,42 @@ const MAX_DEVICES = 24
 const TTL = { ask: 60 * 60, note: 24 * 60 * 60 }
 /** The most a device catching up is shown at once. */
 const CATCH_UP = 8
+/** More Live Activities than one person has going, on one chat and in all; past either, the oldest makes room. */
+const MAX_ACTIVITIES = { tag: 8, all: 64 }
+/** As long as iOS lets one run. */
+const ACTIVITY_MS = 8 * 60 * 60 * 1000
 
 const deviceId = (endpoint: string) => createHash('sha256').update(endpoint).digest('base64url').slice(0, 22)
 const base64url = (value: unknown, bytes: number) => typeof value === 'string' && /^[A-Za-z0-9_-]+={0,2}$/.test(value) && Buffer.from(value, 'base64url').length === bytes
 
+/** Where pushes go: an https address, not too long. */
+function pushAddress(value: unknown) {
+  if (typeof value !== 'string' || value.length > 2048 || !URL.canParse(value)) return undefined
+  return new URL(value).protocol === 'https:' ? value : undefined
+}
+
 /** A subscription a browser could have made: an https push service, and its keys. */
 function subscriptionOf(raw: unknown): Subscription | null {
   const s = raw as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null
-  if (typeof s?.endpoint !== 'string' || s.endpoint.length > 2048 || !URL.canParse(s.endpoint)) return null
-  if (new URL(s.endpoint).protocol !== 'https:') return null
+  const endpoint = pushAddress(s?.endpoint)
+  if (!s || !endpoint) return null
   if (!base64url(s.keys?.p256dh, 65) || !base64url(s.keys?.auth, 16) || !validPushKey(s.keys!.p256dh as string)) return null
-  return { endpoint: s.endpoint, keys: { p256dh: s.keys!.p256dh as string, auth: s.keys!.auth as string } }
+  return { endpoint, keys: { p256dh: s.keys!.p256dh as string, auth: s.keys!.auth as string } }
 }
 
 const text = (value: unknown, max: number) => (typeof value === 'string' && value && value.length <= max ? value : undefined)
+
+/** A chat's or group's tag, as notes carry it. */
+function tagOf(value: unknown) {
+  const tag = text(value, 512)
+  return tag && [chatTag(''), groupTag('')].some((start) => tag.length > start.length && tag.startsWith(start)) ? tag : undefined
+}
 
 export function createNotifications(options: NotifyOptions = {}) {
   const file = options.file ?? (() => join(dataDir(), 'notifications.json'))
   const watch = options.watch ?? watchHermes
   const push = options.push ?? sendPush
+  const update = options.update ?? sendState
   /** Replaced (startNotifications) or shut down: what was still on its way changes nothing. */
   let stopped = false
 
@@ -253,15 +287,18 @@ export function createNotifications(options: NotifyOptions = {}) {
   }
 
   function hear(hermes: string, moment: Moment) {
+    if (moment.kind === 'ended') return tellActivities('done', hermes, moment.tag)
     if (moment.kind === 'answered') {
       const key = `${hermes}\n${moment.key}`
       const answered = asks.get(key)
       asks.delete(key)
       if (toldBefore(key)) keepAsked(key, undefined)
       if (answered) unsee((sent) => sent.note === answered.note)
+      if (answered && moment.going) tellActivities('working', hermes, answered.note.tag)
       return
     }
     const ask = moment.kind === 'ask'
+    tellActivities(ask ? 'asking' : 'done', hermes, moment.note.tag)
     let heard = audience(moment.note, hermes)
     if (ask) {
       const key = `${hermes}\n${moment.key}`
@@ -317,15 +354,50 @@ export function createNotifications(options: NotifyOptions = {}) {
     return [...(kept?.values() ?? [])].filter((sent) => sent.id !== id && sent.until > now).slice(-CATCH_UP)
   }
 
+  // ── Live Activities ───────────────────────────────────────────────────────
+  //
+  // The app keeps one right itself while it's in front; once it's not, only
+  // Apple's push service can change it, at the activity's own address.
+
+  /** By address, oldest first. */
+  const activities = new Map<string, Activity>()
+
+  function liveActivities() {
+    const now = Date.now()
+    for (const [address, activity] of activities) if (activity.until <= now) activities.delete(address)
+    return [...activities.values()]
+  }
+
+  function track(activity: Activity) {
+    activities.delete(activity.address)
+    const same = liveActivities().filter((a) => a.tag === activity.tag)
+    for (const old of same.slice(0, -(MAX_ACTIVITIES.tag - 1))) activities.delete(old.address)
+    for (const old of [...activities.values()].slice(0, -(MAX_ACTIVITIES.all - 1))) activities.delete(old.address)
+    activities.set(activity.address, activity)
+    reconcile()
+  }
+
+  /** Each Live Activity on this chat or group, from this Hermes, is told `state`; done, they're forgotten. */
+  function tellActivities(state: ActivityState, hermes: string, tag: string) {
+    for (const activity of liveActivities()) {
+      if (activity.tag !== tag || (activity.hermes && activity.hermes !== hermes)) continue
+      if (state === 'done') activities.delete(activity.address)
+      void update(activity.address, state, vapid()).then((result) => {
+        // Ended on the phone, or the app's gone: nothing reaches it again.
+        if (!stopped && result.gone && activities.get(activity.address) === activity) activities.delete(activity.address)
+      })
+    }
+  }
+
   // ── Watching ──────────────────────────────────────────────────────────────
 
   const watchers = new Map<string, { hermes: Hermes; stop(): void }>()
 
-  /** One watcher per Hermes while any device wants telling; a Hermes whose address or sign-in changed is watched afresh. */
+  /** One watcher per Hermes while any device or Live Activity wants telling; a Hermes whose address or sign-in changed is watched afresh. */
   function reconcile() {
     if (stopped) return
     const wanted = new Map<string, Hermes>()
-    if (anyDevice()) {
+    if (anyDevice() || liveActivities().length) {
       for (const target of knownTargets()) {
         const hermes = hermesById(target.id)
         if (hermes) wanted.set(target.id, hermes)
@@ -447,6 +519,19 @@ export function createNotifications(options: NotifyOptions = {}) {
       return reply(res, 200, { missed: missed.map((sent) => notificationFor(sent.note, sent.hermes, device!.origin, sent)) })
     }
 
+    if (path === '/murmur/notifications/activities' && (req.method === 'POST' || req.method === 'DELETE')) {
+      const body = (await readJson(req, 4096).catch(() => ({}))) as { address?: unknown; tag?: unknown; hermes?: unknown }
+      const address = pushAddress(body.address)
+      if (!address) return reply(res, 422, { error: 'That isn’t a push address.' })
+      if (req.method === 'DELETE') activities.delete(address)
+      else {
+        const tag = tagOf(body.tag)
+        if (!tag) return reply(res, 422, { error: 'Say which chat.' })
+        track({ address, tag, hermes: text(body.hermes, 64), until: Date.now() + ACTIVITY_MS })
+      }
+      return reply(res, 200, { ok: true })
+    }
+
     const one = /^\/murmur\/notifications\/devices\/([A-Za-z0-9_-]{1,64})$/.exec(path)
     if (one && req.method === 'DELETE') {
       forget(one[1])
@@ -495,6 +580,30 @@ function notificationFor(note: Note, hermes: string, origin: string, sent: { id:
     icon: new URL('/icon-192.png', origin).href,
     badge: new URL('/badge-96.png', origin).href,
     data: { id: sent.id, href: note.href, hermes, ...(sent.ask && { ask: true }) },
+  }
+}
+
+/** A state older than this is no longer news. */
+const STATE_TTL = 300
+
+/**
+ * Tells one Live Activity its state, as a push is sent (sendPush, signed with
+ * Murmur's key) but in the clear: iOS reads it, not the app. So only the word.
+ * Never throws.
+ */
+export async function sendState(address: string, state: ActivityState, keys: VapidKeys): Promise<PushResult> {
+  try {
+    const res = await fetch(address, {
+      method: 'POST',
+      headers: { authorization: vapidAuthorization(address, keys), 'content-type': 'application/json', ttl: String(STATE_TTL) },
+      body: JSON.stringify({ state }),
+      signal: AbortSignal.timeout(15_000),
+    })
+    await res.body?.cancel().catch(() => {})
+    // 404 and 410: the activity ended on the phone, or the app was removed.
+    return { status: res.status, gone: res.status === 404 || res.status === 410 }
+  } catch {
+    return { status: 0, gone: false }
   }
 }
 

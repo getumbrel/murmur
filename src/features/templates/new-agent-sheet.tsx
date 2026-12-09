@@ -6,7 +6,7 @@ import { Button } from '@/ui/button'
 import { Sheet } from '@/ui/sheet'
 import { Spinner } from '@/ui/spinner'
 import { HUES } from '@/lib/hues'
-import { useIsWide } from '@/lib/use-media'
+import { useIsRoomy } from '@/lib/use-media'
 import { cn } from '@/lib/cn'
 import { TemplateGrid } from './template-grid'
 import { slugFor } from '@/state/agents'
@@ -52,7 +52,7 @@ export function NewAgentSheet({
   takenIds = [],
   onImport,
 }: Props) {
-  const wide = useIsWide()
+  const wide = useIsRoomy()
   const formId = useId()
   const body = useRef<HTMLDivElement>(null)
   const [stage, setStage] = useState<Stage>({ kind: 'pick' })

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
+import { edges } from '@/lib/shape'
 import type { Reaction } from './types'
 
 // Tapbacks, the way Messages does them: tap the smiley under a reply and pick
@@ -64,7 +65,8 @@ export function Tapback({
       : fitsBelow
         ? rect.bottom + 8
         : Math.min(vh - H - 12, Math.max(12, (Math.max(rect.top, 0) + Math.min(rect.bottom, vh)) / 2 - H / 2))
-  const left = rect ? Math.min(Math.max(12, rect.left - 6), window.innerWidth - W - 12) : 0
+  const side = rect ? edges() : { left: 0, right: 0 }
+  const left = rect ? Math.min(Math.max(side.left + 12, rect.left - 6), window.innerWidth - side.right - W - 12) : 0
 
   return createPortal(
     <AnimatePresence onExitComplete={() => setRect(null)}>

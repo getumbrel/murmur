@@ -14,14 +14,18 @@ type Props = {
   hue?: number
   /** Drawn over the cleared centre, e.g. the agent's orb. */
   center?: ReactNode
+  /**
+   * The clear white around the code, in modules. Two is enough for the apps that read these (Telegram, WhatsApp).
+   * A code that any camera may read, Murmur's own included, keeps the four that cameras are promised.
+   */
+  quiet?: number
   className?: string
 }
 
-export function QrCode({ value, size = 220, hue, center, className }: Props) {
+export function QrCode({ value, size = 220, hue, center, quiet = 2, className }: Props) {
   const reduce = useReducedMotion()
   const { n, dots, eyes, hole } = useMemo(() => layout(value), [value])
   const ink = hue === undefined ? '#0e0e10' : `oklch(0.28 0.07 ${hue})`
-  const quiet = 2
 
   return (
     <motion.div

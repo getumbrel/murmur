@@ -21,6 +21,7 @@ import { cn } from '@/lib/cn'
 import { useMedia } from '@/lib/use-media'
 import type { Agent } from '@/state/agents'
 import { fullMemoryText, useMemories, useMemoryActions, type Memory } from '@/state/memory'
+import { haptic } from '@/lib/haptics'
 
 type Props = {
   agent: Agent
@@ -329,7 +330,7 @@ function MemoryCard({
               longPressed.current = false
               press.current = setTimeout(() => {
                 longPressed.current = true
-                navigator.vibrate?.(10)
+                haptic()
                 onReveal(true)
               }, 500)
             }}
