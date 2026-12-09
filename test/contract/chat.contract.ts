@@ -282,6 +282,24 @@ describe('around a turn', () => {
     expect((await api.get('/api/model/info')).model).toBe('murmur-fake-small')
   })
 
+  // On a gateway Hermes the chat keeps its own model and thinking, and says so when it's opened again
+  // (chats.ts restorePick leaves them be there: one picked on another device stays). Hermes 0.23 and
+  // older forget the model once they let the chat go, which this browser puts back.
+  it.runIf(GATEWAY)('keeps a chat’s own model and thinking for when it’s opened again, and says so', async () => {
+    const { runtime, stored } = await newChat(socket)
+    const { provider } = await api.get('/api/model/options')
+    await socket.request('config.set', { session_id: runtime, key: 'model', value: `murmur-fake-large --provider ${provider} --session` })
+    await socket.request('config.set', { session_id: runtime, key: 'reasoning', value: 'high' })
+    await turn(socket, runtime, 'Hi [[say: Hello]]')
+    const other = await connect()
+    try {
+      const res = await other.request<{ info?: { model?: string; reasoning_effort?: string } }>('session.resume', { session_id: stored, profile: 'default' })
+      expect(res.info).toMatchObject({ model: 'murmur-fake-large', reasoning_effort: 'high' })
+    } finally {
+      other.close()
+    }
+  })
+
   it('has no goal set on a new chat', async () => {
     const { runtime } = await newChat(socket)
     const { control } = await socket.request('session.control.read', { session_id: runtime, profile: 'default' })

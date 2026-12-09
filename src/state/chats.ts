@@ -943,8 +943,9 @@ async function takeSavedTurn(id: string, since: number) {
 }
 
 // ── Per-chat model choices ──────────────────────────────────────────────────
-// Hermes forgets a chat's model once it lets the chat go (thinking survives,
-// but isn't reported back), so this browser remembers both and puts them back.
+// Hermes 0.23 and older forget a chat's model once they let the chat go (thinking
+// survives, but isn't reported back), so this browser remembers both and puts them
+// back. A gateway Hermes (1.0) keeps both with the chat itself.
 
 type Pick = { model?: string; provider?: string; reasoning?: string }
 // Kept with the Hermes the chat is on.
@@ -972,6 +973,8 @@ async function restorePick(id: string, info: ResumeResult['info']) {
   const saved = readPick(id)
   if (!saved) return
   try {
+    // A gateway Hermes (1.0) keeps the chat's own and says so on opening: one picked on another device stays.
+    if (await wireOf(hermesOfChat(id))) return
     if (saved.reasoning) patch(id, () => ({ reasoning: saved.reasoning }))
     if (saved.model && saved.provider && saved.model !== info?.model) {
       // (Switching models re-applies the thinking level too.)
