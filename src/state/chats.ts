@@ -905,6 +905,8 @@ async function resume(id: string, first: boolean) {
       if (!c || isBusy(c) || (asked.get(id) ?? 0) >= since) return
       void catchUp(id, false).then((caught) => {
         if (!caught && wasBusy && (getChat(id)?.turns ?? 0) === turns) return takeSavedTurn(id, since)
+        // What waited for the reply is asked now that it's over (a nudge it turned away, say).
+        afterReply(id, true)
       })
     }, 1500)
   }
@@ -1166,8 +1168,12 @@ export async function sendNext(id: string, text: string) {
   hold(id, { id: item.id, text, after: Math.max(-1, ...chat.items.map((i) => rowOf(i) ?? -1)), next: true })
 }
 
+/** Spoken messages waiting for the reply's end: asked then as spoken still. */
+const spokenNext = new Map<string, NonNullable<SendOptions['voice']>>()
+
 /** A message that came too late to steer the reply: it waits for the reply's end, to be asked then. */
-function forAfterReply(id: string, itemId: string) {
+function forAfterReply(id: string, itemId: string, voice?: SendOptions['voice']) {
+  if (voice) spokenNext.set(itemId, voice)
   patch(id, (c) => ({
     items: c.items.map((i): ChatItem => (i.id === itemId && i.kind === 'user' ? { kind: 'next', id: i.id, text: i.text, at: i.at } : i)),
   }))
@@ -1201,11 +1207,13 @@ function afterReply(id: string, finished: boolean) {
   const next = chat?.items.filter((i) => i.kind === 'next') ?? []
   // (Another reply already under way: they wait on that one.)
   if (!chat || !next.length || isBusy(chat)) return
-  if (!finished)
+  if (!finished) {
+    next.forEach((i) => spokenNext.delete(i.id))
     return patch(id, (c) => ({
       items: c.items.filter((i) => i.kind !== 'next'),
       returned: [...(c.returned ?? []), ...next.map(({ id, text }) => ({ id, text }))],
     }))
+  }
   const [first, ...rest] = next
   const mine: ChatItem = { kind: 'user', id: first.id, text: first.text, at: Date.now(), pending: true }
   asked.set(id, mine.at)
@@ -1215,7 +1223,9 @@ function afterReply(id: string, finished: boolean) {
   // (One that came too late to steer still has what it was to say: a command's message, say.)
   unsent.set(first.id, unsent.get(first.id) ?? { text: first.text, files: [] })
   // (Queued: should Hermes still be wrapping the last reply up, it's asked straight after.)
-  void deliver(id, first.id, { queued: true })
+  const voice = spokenNext.get(first.id)
+  spokenNext.delete(first.id)
+  void deliver(id, first.id, { queued: true, voice })
 }
 
 /** The words of what a reply took with it (see `returned`), once: for the message box. */
@@ -1262,8 +1272,12 @@ async function deliver(
   try {
     // Held while the connection's down; it's thinking from when it goes.
     await whenOpen(hermesOf(chat.profile))
-    asked.set(id, Date.now())
-    patch(id, (c) => (isBusy(c) ? undefined : { status: 'thinking' }))
+    // (A nudge for the reply under way starts nothing of its own: it's asked when it goes as a message.)
+    const asking = () => {
+      asked.set(id, Date.now())
+      patch(id, (c) => (isBusy(c) ? undefined : { status: 'thinking' }))
+    }
+    if (!steer) asking()
     const refs: string[] = []
     let dir: string | undefined
     for (const [i, file] of files.entries()) {
@@ -1310,7 +1324,6 @@ async function deliver(
     const routines = found.length > 0 || chat.items.some((i) => i.kind === 'tool' && !!i.routineId)
     const note = !getChat(id)?.told && (routines || soundsScheduled(text))
     const extra = along({ found, note })
-    if (note) patch(id, () => ({ told: true }))
     const prompt = [promptOf(refs, text), extra].filter(Boolean).join('\n\n')
     prompts.set(itemId, prompt)
     // Written while the agent waits on a question, it's the reply: Hermes would hold it behind the
@@ -1331,7 +1344,8 @@ async function deliver(
     const steered = steering === 'queued'
     // Too late: the reply's over at Hermes, its end still on its way here. It's for after the reply,
     // asked once that ends here, as a message sent with Ask next is (afterReply).
-    if (steering === 'rejected' && isBusy(getChat(id))) return forAfterReply(id, itemId)
+    if (steering === 'rejected' && isBusy(getChat(id))) return forAfterReply(id, itemId, voice)
+    if (note) patch(id, () => ({ told: true }))
     // Steering, it's part of the reply under way (Hermes saves it there, or answers it next by itself).
     // Otherwise it's a message like any other, after what's there.
     patch(id, (c) => {
@@ -1353,6 +1367,7 @@ async function deliver(
             ...(voice.interrupted ? { interrupted: true } : {}),
           }
         : {}
+      if (steer) asking()
       const submit = () =>
         onChat<SubmitResult>(id, 'prompt.submit', { text: prompt, profile: chat.profile, ...spoken, ...(queued && { queued: true }) })
       const res = question ? await whileSettling(submit) : await submit()
