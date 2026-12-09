@@ -932,6 +932,15 @@ html[data-desktop] [data-sidebar] ~ [role='main'] [data-window-gap='start'] {
 [data-sidebar] ~ [role='main'] {
   --edge-left: 0px;
 }
+/* A sheet kept to 640px (src/ui/sheet.tsx) stands that far in from each side: of the camera's side, only what its
+   own margin doesn't already clear is left for it to keep clear (a phone held sideways: none). A folding phone part
+   open places its sheet by the fold instead (below). */
+@media (min-width: 720px) {
+  html:not([data-fold]) [data-sheet-rises] {
+    --edge-left: max(0px, env(safe-area-inset-left, 0px) - (100vw - 640px) / 2);
+    --edge-right: max(0px, env(safe-area-inset-right, 0px) - (100vw - 640px) / 2);
+  }
+}
 
 @custom-variant rail (html[data-rail] &);
 

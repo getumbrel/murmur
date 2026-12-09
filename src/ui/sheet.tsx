@@ -26,10 +26,11 @@ import { cn } from '@/lib/cn'
 import { useIsRoomy } from '@/lib/use-media'
 import { edges } from '@/lib/shape'
 
-// One surface, two shapes: a bottom sheet you can flick away on phones, a
-// centred card on wide screens that grows out of whatever opened it. Both close
-// on Escape, scrim tap, or the ✕. The scrim moves with the sheet: same spring,
-// and it lifts as you drag the sheet down.
+// One surface, two shapes: a bottom sheet you can flick away on phones (and on
+// any screen too short for a card: useIsRoomy), a centred card on wide screens
+// that grows out of whatever opened it. Both close on Escape, scrim tap, or the
+// ✕. The scrim moves with the sheet: same spring, and it lifts as you drag the
+// sheet down.
 
 type Props = {
   open: boolean
@@ -152,6 +153,8 @@ export function Sheet({
               ) : (
                 <motion.div
                   ref={sheet}
+                  // styles.css: narrower than the screen, it keeps clear of the camera's side by its own margin.
+                  data-sheet-rises=""
                   className={cn(
                     // No wider than Home's column (640px) once there's room to stand clear of the edges:
                     // an iPad held upright centres it, and a screen only a little wider (an open Duo) keeps it edge to edge.
