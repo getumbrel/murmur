@@ -1,5 +1,5 @@
 import { motion, type Variants } from 'motion/react'
-import { useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Button } from '@/ui/button'
 import { ByUmbrel, MurmurMark } from '@/ui/brand'
 import { usePrefersReducedMotion } from '@/lib/use-media'
@@ -47,9 +47,11 @@ export type WelcomeProps = {
   leaving?: boolean
   /** The mark, for whoever carries it on from here. */
   markRef?: Ref<HTMLDivElement>
+  /** A quiet line under the button, above the signature (Murmur's own app: what continuing agrees to). */
+  fine?: ReactNode
 }
 
-export function Welcome({ onContinue, hue = 278, settled = false, line, action, onAwake, leaving = false, markRef }: WelcomeProps) {
+export function Welcome({ onContinue, hue = 278, settled = false, line, action, onAwake, leaving = false, markRef, fine }: WelcomeProps) {
   const reduced = usePrefersReducedMotion()
   // Coming back to it (browser back from the next step): already landed, no murmuration again.
   const still = reduced || settled
@@ -95,7 +97,7 @@ export function Welcome({ onContinue, hue = 278, settled = false, line, action, 
 
   return (
     <main
-      className={`welcome-page relative flex min-h-dvh flex-col overflow-hidden safe-top safe-x md:justify-center ${leaving ? 'pointer-events-none' : 'bg-bg'}`}
+      className={`welcome-page relative flex min-h-dvh flex-col overflow-hidden safe-top safe-x-centred-5 md:justify-center ${leaving ? 'pointer-events-none' : 'bg-bg'}`}
       style={{ '--hue': hue } as React.CSSProperties}
       onPointerDown={shown || leaving ? undefined : () => skip.current?.()}
       inert={leaving}
@@ -150,7 +152,9 @@ export function Welcome({ onContinue, hue = 278, settled = false, line, action, 
         <Button size="lg" variant="accent" onClick={onContinue}>
           {action ?? 'Get started'}
         </Button>
-        <div className="mt-5 flex justify-center md:mt-8">
+        {fine}
+        {/* (Closer under a line of fine print, so the button gives up as little room as it can.) */}
+        <div className={`flex justify-center ${fine ? 'mt-3 md:mt-6' : 'mt-5 md:mt-8'}`}>
           <ByUmbrel />
         </div>
       </motion.div>

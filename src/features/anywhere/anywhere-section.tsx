@@ -4,8 +4,7 @@ import { toast } from 'sonner'
 import { Plus } from 'lucide-react'
 import { ListGroup, ListRow } from '@/ui/list'
 import { Spinner } from '@/ui/spinner'
-import { Toggle } from '@/ui/toggle'
-import { AnywhereIcon, PhoneIcon } from '@/ui/icons'
+import { PhoneIcon } from '@/ui/icons'
 import { isNative, native } from '@/lib/native'
 import { useAnywhere, useAnywhereActions, type Phone } from '@/state/anywhere'
 import { ask } from '@/features/settings/ask'
@@ -13,14 +12,18 @@ import { Tile } from '@/features/settings/page'
 import { relay } from '@/features/native/relay'
 import { androidDevice, thisDevice } from '@/features/native/words'
 import { AddPhoneSheet } from './add-phone-sheet'
-import { keptWords, phoneWords, WHAT_IT_IS } from './words'
+import { desktop } from '@/lib/desktop'
+import { storesOpen } from '@/features/get-app/where'
+import { phoneWords, whatItIs } from './words'
 
-// Settings → Anywhere: using Murmur away from home. One switch, and under it,
-// while it's on, the phones that may come in and the way to add one. A phone
-// at home adds itself (Murmur's own app does, the first time it opens
-// Murmur there), so most people only ever meet the switch and their own
-// phone's name. Where this Murmur can't do it (the desktop app), Settings has
-// no row for it and this page says so.
+// Settings → Devices: the phones and tablets Murmur's own app runs on, and
+// the way to add one, a code the device scans. One list and nothing to turn
+// on: adding the first device is what starts it (in the code it's Anywhere,
+// docs/ANYWHERE.md), and removing one is how it's taken back. In the desktop
+// app it works only while the computer is awake and Murmur is open, and the
+// words under the list say so. Where this Murmur can't do it at all (no
+// library for this machine, an Intel Mac's desktop app among them), Settings
+// has no row for it and this page says so.
 
 /** While the page is open, who's here is asked again this often. */
 const LOOK_MS = 10_000
@@ -28,7 +31,7 @@ const LOOK_MS = 10_000
 export function AnywhereSection() {
   const anywhere = useAnywhere({ every: LOOK_MS })
   const { turn, forget } = useAnywhereActions()
-  const [pending, setPending] = useState<boolean | null>(null)
+  const [starting, setStarting] = useState(false)
   const [adding, setAdding] = useState(false)
   const mine = useThisDevice()
 
@@ -41,26 +44,30 @@ export function AnywhereSection() {
   }
   const data = anywhere.data
   if (!data?.available) {
-    return <p className="px-4 text-subhead text-pretty text-ink-2">{data ? 'This Murmur can’t be used away from home.' : 'Can’t reach Murmur. Check your connection, then try again.'}</p>
+    return <p className="px-4 text-subhead text-pretty text-ink-2">{data ? 'Murmur’s app can’t connect to this Murmur.' : 'Can’t reach Murmur. Check your connection, then try again.'}</p>
   }
-  const on = pending ?? data.on
 
-  const change = async (next: boolean) => {
-    if (pending !== null) return
-    setPending(next)
-    try {
-      await turn.mutateAsync(next)
-    } catch {
-      toast.error(`Couldn’t turn Anywhere ${next ? 'on' : 'off'}. Try again.`)
-    } finally {
-      setPending(null)
+  /** Adding a device is what starts it: where it isn't on yet, the same tap turns it on. */
+  const add = async () => {
+    if (starting) return
+    if (!data.on) {
+      setStarting(true)
+      try {
+        await turn.mutateAsync(true)
+      } catch {
+        toast.error('Couldn’t get a code. Try again.')
+        return
+      } finally {
+        setStarting(false)
+      }
     }
+    setAdding(true)
   }
 
   const remove = async (phone: Phone) => {
     const yes = await ask({
       title: `Remove ${phone.name}?`,
-      body: 'It won’t reach Murmur away from home until you add it again.',
+      body: 'It won’t open this Murmur until you add it again.',
       action: 'Remove',
       destructive: true,
     })
@@ -75,68 +82,42 @@ export function AnywhereSection() {
 
   return (
     <>
-      <ListGroup
-        footer={
-          <>
-            {WHAT_IT_IS}
-            {!on && keptWords(data.phones.length) && ` ${keptWords(data.phones.length)}`}
-          </>
-        }
-      >
+      <ListGroup footer={whatItIs(desktop?.platform, storesOpen(data))}>
+        {data.phones.map((phone) => {
+          const words = phoneWords(phone, { mine: phone.id === mine.id ? mine.name : undefined })
+          return (
+            <ListRow
+              key={phone.id}
+              icon={
+                <Tile>
+                  <PhoneIcon size={19} />
+                </Tile>
+              }
+              title={phone.name}
+              subtitle={
+                <>
+                  {words.lead && <span className={words.here ? 'font-medium text-success' : undefined}>{words.lead}</span>}
+                  {words.lead && ' · '}
+                  {words.rest}
+                </>
+              }
+              detail="Remove"
+              onClick={() => void remove(phone)}
+            />
+          )
+        })}
         <ListRow
           icon={
             <Tile>
-              <AnywhereIcon size={19} />
+              <Plus size={16} strokeWidth={2.25} />
             </Tile>
           }
-          title="Anywhere"
-          trailing={<Toggle label="Anywhere" checked={on} onChange={(next) => void change(next)} />}
+          title={<span className="text-accent">Add a device</span>}
+          onClick={() => void add()}
         />
       </ListGroup>
 
-      {on && data.phones.length > 0 && (
-        <ListGroup title="Phones">
-          {data.phones.map((phone) => {
-            const words = phoneWords(phone, { mine: phone.id === mine.id ? mine.name : undefined })
-            return (
-              <ListRow
-                key={phone.id}
-                icon={
-                  <Tile>
-                    <PhoneIcon size={19} />
-                  </Tile>
-                }
-                title={phone.name}
-                subtitle={
-                  <>
-                    {words.lead && <span className={words.here ? 'font-medium text-success' : undefined}>{words.lead}</span>}
-                    {words.lead && ' · '}
-                    {words.rest}
-                  </>
-                }
-                detail="Remove"
-                onClick={() => void remove(phone)}
-              />
-            )
-          })}
-        </ListGroup>
-      )}
-
-      {on && (
-        <ListGroup footer="A phone adds itself the first time Murmur’s app opens at home.">
-          <ListRow
-            icon={
-              <Tile>
-                <Plus size={16} strokeWidth={2.25} />
-              </Tile>
-            }
-            title={<span className="text-accent">Add a phone</span>}
-            onClick={() => setAdding(true)}
-          />
-        </ListGroup>
-      )}
-
-      <AddPhoneSheet open={adding && on} onOpenChange={setAdding} />
+      <AddPhoneSheet open={adding && data.on} onOpenChange={setAdding} />
     </>
   )
 }

@@ -11,6 +11,8 @@
     "build": "tsc -b && vite build",
     "start": "node server/index.ts",
     "push": "node push/index.ts",
+    "gate": "node gate/index.ts",
+    "gate:bundle": "esbuild gate/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist-gate/gate.mjs",
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:contract": "vitest run --config test/contract/vitest.config.ts",
@@ -52,10 +54,12 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
+    "@zxing/library": "^0.21.3",
     "electron": "44.12.1",
     "electron-builder": "26.15.3",
     "electron-updater": "6.8.9",
     "esbuild": "0.28.2",
+    "jsqr": "^1.4.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
     "vite": "^8.3.4",
@@ -71,6 +75,7 @@
       "buildResources": "desktop/resources"
     },
     "beforeBuild": "desktop/scripts/before-build.cjs",
+    "afterPack": "desktop/scripts/after-pack.cjs",
     "artifactName": "Murmur-${version}-${arch}.${ext}",
     "electronLanguages": [
       "en",
@@ -109,6 +114,9 @@
     },
     "win": {
       "icon": "icon.ico",
+      "signExts": [
+        ".node"
+      ],
       "target": [
         "nsis"
       ]

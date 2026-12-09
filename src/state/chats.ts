@@ -88,6 +88,8 @@ export type Chat = {
   speaker?: Speaker
   /** Counts finished replies, so widgets know to re-read files the agent may have rewritten. */
   turns?: number
+  /** How the last of them ended (Hermes's word): only one that came to its end is felt (features/chat/arrivals.ts). */
+  ended?: 'complete' | 'interrupted' | 'error'
   /** Hermes said it summarized the chat just now, a summary you asked for included; its history says so afterwards. */
   summarized?: boolean
   /** What the agent is working toward (/goal), while one is set. */
@@ -2979,7 +2981,9 @@ function onEvent(ev: GatewayEvent) {
           items = items.map((i, n) => (n === start ? { ...asked, rowId } : i))
         }
         // A message steering it that no step took in: Hermes answers it next, after this reply.
-        return { items: takeIn(items), status: status === 'error' ? 'error' : 'idle', turns: (c.turns ?? 0) + 1 }
+        // (Any other word: it didn't come to its end.)
+        const ended = status === 'complete' || status === 'error' ? status : 'interrupted'
+        return { items: takeIn(items), status: status === 'error' ? 'error' : 'idle', turns: (c.turns ?? 0) + 1, ended }
       })
       // (Stopped only to take your answer to its question, it goes on with that: they wait for it.)
       if (!(status === 'interrupted' && replying.has(id))) afterReply(id, status === 'complete')

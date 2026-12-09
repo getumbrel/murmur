@@ -7,7 +7,7 @@ import type { Answer, Ask } from './read-worker'
 // web view's own BarcodeDetector: Android's says it reads these codes and then
 // never does.) The picture never leaves the device and nothing of it is kept.
 //
-// Murmur's code holds a lot (61 dots across), so the reader looks where the
+// Murmur's code holds a lot (45 dots across; 61 for the older, lowercase form), so the reader looks where the
 // person is pointing: mostly the window in the middle of the screen, at the
 // camera's full sharpness and sometimes doubled, so a code held at arm's
 // length still has enough of each dot to read; now and then the whole

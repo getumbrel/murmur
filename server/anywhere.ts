@@ -1,16 +1,14 @@
 // Anywhere: reaching this Murmur from away from home, with nothing to set up
 // on a router. Murmur's iPhone app (ios/) is the other half.
 //
-//   GET    /murmur/anywhere                    → {available, on, id, relay, port, phones}, or
-//                                                {available: false} where the library can't be loaded
+//   GET    /murmur/anywhere                    → {available, on, id, relay, port, phones, stores}, or
+//                                                {available: false, stores} where the library can’t be loaded
 //   PUT    /murmur/anywhere {on}               → turns it on or off; off keeps the phones
-//   POST   /murmur/anywhere/phones {id, name}  → makes a phone known, which the app does by itself the
-//                                                first time it's on the home network
 //   DELETE /murmur/anywhere/phones/<id>        → forgets one, and hangs up on it
-//   POST   /murmur/anywhere/code               → {code, expires}: a one-time code for a phone that
-//                                                can't find Murmur by itself, good for ten minutes
-//   All but the code answer what GET answers. 409 {error: 'off'} is a phone or
-//   a code asked for while it's turned off; 409 {error: 'unavailable'}, no library.
+//   POST   /murmur/anywhere/code               → {code, expires}: a one-time code, which is how a phone
+//                                                comes to know this Murmur, good for ten minutes
+//   All but the code answer what GET answers. 409 {error: 'off'} is a code
+//   asked for while it's turned off; 409 {error: 'unavailable'}, no library.
 //
 // Under it is the iroh library (anywhere-iroh.ts): Murmur's server and each
 // phone have a key of their own, and two devices that know each other's get an
@@ -22,20 +20,30 @@
 // Who may come in: a phone Murmur knows, by the id the library vouches for.
 // Anyone else gets one stream for one thing, POST /murmur/anywhere/pair
 // {code, name}, answered here and never passed on. A code that's good, unused
-// and in time makes them a known phone; anything else is 403 and goodbye.
+// and in time makes them a known phone, and tells them what a phone needs to
+// know of this Murmur: {ok, port, address}. Anything else is 403 {error:
+// 'code'} and goodbye, or 429 {error: 'busy'} while the door is shut after
+// too many wrong ones. Every answer Anywhere gives itself says so in a header
+// of its own (`MARK`), which Murmur's own listener never sends: so the app can
+// tell "this Murmur no longer knows this device" (403, `unknown`) from any
+// page of Murmur's, and never shows one of these as if it were Murmur.
 //
-// It never starts just because the server did. The first phone added or code
-// asked for turns it on, and it stays on across restarts until it's turned
-// off in Settings, which only Settings undoes.
+// It never starts just because the server did. The first code asked for turns it
+// on, and it stays on across restarts until it's turned off (PUT {on: false}),
+// which only turning it on again undoes: Settings does, when a device is added.
 
 import type http from 'node:http'
 import net from 'node:net'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
+import { mind, sameRelays } from './anywhere-fallback.ts'
 import { loadIroh } from './anywhere-iroh.ts'
 import { cleanName, dataDir, setting } from './config.ts'
 import { readJson, sendJson } from './http.ts'
+import { storesOpen, type ByStore } from './stores.ts'
+import { claimOf, MAX_PHONES, proofOf, signVouch } from './vouch.ts'
 
 export const ALPN = 'murmur/1'
 export const PAIR_PATH = '/murmur/anywhere/pair'
@@ -46,6 +54,12 @@ export const MAX_FAILURES = 5
 export const WINDOW_MS = 60_000
 /** How long someone Murmur doesn't know has to hand over a code. */
 export const PAIR_PATIENCE_MS = 10_000
+/**
+ * The header on every answer Anywhere gives itself, never on one passed on from Murmur's listener, saying which it is:
+ * `paired`, `code`, `busy`, or `unknown` (this device isn't one this Murmur knows: never added, or removed since).
+ * The apps go by it (Exchange in MurmurKit and the Android relay): `unknown` is the one that has them let go of a Murmur.
+ */
+export const MARK = 'murmur-anywhere'
 /** How long a refusal has to arrive before the connection it's on is closed. */
 const REFUSAL_MS = 1000
 /** How long a new code waits for Anywhere to find its relay, so the code can say where to start. */
@@ -94,6 +108,12 @@ export type Endpoint = {
   addresses(): string[]
   /** Closes it, and every connection with it. */
   close(): Promise<void>
+  /** Tells `told` the relays it's at home on, now and each time that changes. Returns how to stop telling. */
+  watchHome(told: (relays: string[]) => void): () => void
+  /** Adds the library's makers' public relays to those it may use, or takes them away again (anywhere-fallback.ts). */
+  usePublic(on: boolean): Promise<void>
+  /** Those public relays. */
+  publicRelays(): string[]
 }
 
 export type Library = {
@@ -110,13 +130,36 @@ export type Library = {
 // ── The code ────────────────────────────────────────────────────────────────
 // What a phone that can't find Murmur by itself scans or pastes:
 //
-//   murmur://anywhere/<base32>[?r=<relay>]
+//   MURMUR://ANYWHERE/<BASE32>[/<RELAY NAME>]      one of Murmur's own relays, or none
+//   murmur://anywhere/<base32>?r=<relay URL>         a relay of someone's own
 //
-// The base32 (RFC 4648's alphabet, lowercase, no padding) is one version byte,
-// the server's id (32 bytes) and a secret (10 random bytes). The phone calls
-// that id and sends the base32 back as the code.
+// The base32 (RFC 4648's alphabet, no padding) is one version byte, the
+// server's id (32 bytes) and a secret (10 random bytes). The phone calls that
+// id and sends the base32 back, in lowercase, as the code. With Murmur's own
+// relays (or none) the whole code is in capitals: those are all letters a code
+// picture can hold in its compact alphanumeric form, so the picture is 45
+// dots across instead of 61. A relay of someone's own is a URL, which can't
+// be written that way, so it keeps the long form. Every reader takes either,
+// in any case, and the base32 is always read (and scrambled, vouch.ts) in
+// lowercase.
 
 const CODE_START = 'murmur://anywhere/'
+/** Murmur's own relays (`RELAYS`) by the short names a code calls them. */
+export const RELAY_NAMES: Record<string, string> = {
+  FRA: 'https://murmur-relay-fra.umbrel.com/',
+  NYC: 'https://murmur-relay-nyc.umbrel.com/',
+  SGP: 'https://murmur-relay-sgp.umbrel.com/',
+}
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).host.toLowerCase()
+  } catch {
+    return null
+  }
+}
+/** A relay's short name, when it's one of Murmur's own. */
+export const relayName = (relay: string) =>
+  Object.entries(RELAY_NAMES).find(([, url]) => hostOf(url) === hostOf(relay))?.[0] ?? null
 const CODE_VERSION = 1
 const ID_BYTES = 32
 const SECRET_BYTES = 10
@@ -159,15 +202,21 @@ function unbase32(text: string) {
 
 /** A code as it's scanned or pasted: who to call, the secret that says they were asked, and where to start looking. */
 export function writeCode(id: string, secret: Buffer, relay?: string | null) {
-  const body = base32(Buffer.concat([Buffer.of(CODE_VERSION), Buffer.from(id, 'hex'), secret]))
-  return `${CODE_START}${body}${relay ? `?r=${encodeURIComponent(relay)}` : ''}`
+  const letters = lettersOf(id, secret)
+  const name = relay ? relayName(relay) : null
+  if (relay && !name) return `${CODE_START}${letters}?r=${encodeURIComponent(relay)}`
+  return `${CODE_START}${letters}${name ? `/${name}` : ''}`.toUpperCase()
 }
+
+/** A code's own letters: what a phone sends back, and what it shows the gate a scramble of (vouch.ts). */
+const lettersOf = (id: string, secret: Buffer) => base32(Buffer.concat([Buffer.of(CODE_VERSION), Buffer.from(id, 'hex'), secret]))
 
 /** What a code says, from the whole of it or only its base32 (what a phone sends back). Null when it isn't one. */
 export function readCode(code: unknown): { id: string; secret: Buffer } | null {
   if (typeof code !== 'string' || code.length > 512) return null
   const text = code.trim()
-  const body = (text.startsWith(CODE_START) ? text.slice(CODE_START.length) : text).split('?')[0]
+  // (Its letters, before any relay: a name after a "/", or a URL after a "?".)
+  const body = (text.toLowerCase().startsWith(CODE_START) ? text.slice(CODE_START.length) : text).split(/[?/]/)[0]
   const bytes = body.length === CODE_LETTERS ? unbase32(body.toLowerCase()) : null
   if (bytes?.length !== CODE_BYTES || bytes[0] !== CODE_VERSION) return null
   return { id: bytes.subarray(1, 1 + ID_BYTES).toString('hex'), secret: bytes.subarray(1 + ID_BYTES) }
@@ -195,12 +244,6 @@ export type Phone = {
   /** When it was added, and when it last came or went (ms since epoch). */
   added: number
   seen: number | null
-  /**
-   * False for a phone that added itself at home, until Murmur has said so to whoever opens it next (the web app's
-   * one-time note, src/features/anywhere/notice.ts): nobody was asked, so somebody is told. Missing for a phone
-   * added with a code, which the person watched arrive.
-   */
-  told?: boolean
 }
 
 /** DATA_DIR/anywhere.json. */
@@ -210,11 +253,17 @@ type Kept = {
   /** True once it's on; false once it's turned off by hand. Missing until either. */
   on?: boolean
   phones?: Phone[]
+  /** Where this Murmur was last open in a browser when a code was asked for ("http://umbrel.local:18793"): what a phone is told of where it lives. */
+  address?: string
 }
 
-export type Status =
+export type Status = (
   | { available: false }
   | { available: true; on: boolean; id?: string; relay: string | null; port: number; phones: (Phone & { here: boolean })[] }
+) & {
+  /** Which stores Murmur's app can be got from yet (stores.ts): the app offers it only from those. */
+  stores?: ByStore
+}
 
 export type Deps = {
   /** The library, or null where it can't be loaded. Asked for the first time it's needed. */
@@ -224,8 +273,22 @@ export type Deps = {
   /** Murmur's own listener, which is where a phone's requests go. */
   port: number
   host?: string
+  /** The header that listener asks of every request, in an app that keeps the server to itself: Anywhere adds it to each it passes on. */
+  access?: Access
   /** Relays to use in place of the library's own, or null. */
   relays?: () => string[] | null
+  /** Whether those are Murmur's own, which give way to the library's makers' public ones while none can be reached (anywhere-fallback.ts). */
+  fallback?: () => boolean
+  /** Whether a relay answers (the tests). */
+  probe?: (relay: string) => Promise<boolean>
+  /** The gate that Murmur's own relays ask who to let in (vouch.ts), or null where the relays aren't Murmur's. */
+  gate?: () => string | null
+  /** How the gate is told (the tests). */
+  tell?: typeof fetch
+  /** This machine's name on its network, in place of what it calls itself (the tests). */
+  machine?: () => string
+  /** Which stores Murmur's app can be got from yet, told with every answer (stores.ts). */
+  stores?: () => ByStore
 }
 
 /** Turned off by hand: only turning it on in Settings changes that. */
@@ -234,6 +297,34 @@ export class OffError extends Error {}
 export class UnavailableError extends Error {}
 
 const ID = /^[0-9a-f]{64}$/
+/** How long the gate is waited for, how soon it's told again when it couldn't be, and how often when it could. */
+const TELL_PATIENCE_MS = 4000
+const TELL_RETRY_MS = 60_000
+const TELL_AGAIN_MS = 12 * 60 * 60_000
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+/**
+ * A page's address as a phone is told it: its origin, when it's one another
+ * device could use. A page on this machine itself (localhost) says nothing of
+ * where Murmur is to anyone else, and neither does the app's own page, which
+ * a phone's Murmur sees the same way.
+ */
+export function addressOf(origin: unknown) {
+  if (typeof origin !== 'string' || origin.length > 300 || !URL.canParse(origin)) return null
+  const url = new URL(origin)
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || LOOPBACK.has(url.hostname) || url.username || url.password) return null
+  return url.origin
+}
+
+/**
+ * This machine's own name on its network, for a Murmur that's only ever been
+ * opened on the machine itself ("http://studio.local:3000"). A container's
+ * made-up name (twelve hex digits) is nobody's name for anything.
+ */
+export function machineAddress(port: number, name = hostname()) {
+  if (!name || LOOPBACK.has(name) || /^[0-9a-f]{12}$/.test(name) || !URL.canParse(`http://${name}`)) return null
+  return `http://${name.toLowerCase()}:${port}`
+}
 const wait = (ms: number) => new Promise<void>((done) => void setTimeout(done, ms).unref?.())
 
 /** Once a socket that was full has room again, or has closed. */
@@ -265,13 +356,22 @@ const END = Buffer.from('\r\n\r\n')
 const FORWARDED = /^(x-forwarded-[^:\s]*|forwarded)\s*:/i
 const CONNECTION = /^(connection|keep-alive)\s*:/i
 
+/** A header Murmur's listener asks for, as an app that keeps the server to itself sets it (app.ts, `requireHeader`). */
+export type Access = { name: string; value: string }
+
 /**
  * Reads a request's head off a stream and gets it ready to pass on: without
  * the headers only a proxy may set, and, unless it's an upgrade, asking Murmur
  * to hang up after answering, since a stream is one exchange. Null when what
  * arrives isn't a request, or the stream breaks first.
+ *
+ * `access`: the header the listener asks of everyone (the desktop app's). The
+ * phone's own say of it, if any, is taken out and Anywhere's put in its place,
+ * so a phone gets in as the app's window does without ever knowing it: it's
+ * never in what goes back, since Murmur's listener takes it off every request
+ * it reads (app.ts) and never says it.
  */
-async function readHead(stream: Stream): Promise<Head | null> {
+async function readHead(stream: Stream, access?: Access): Promise<Head | null> {
   let got = Buffer.alloc(0)
   let end = -1
   try {
@@ -288,18 +388,24 @@ async function readHead(stream: Stream): Promise<Head | null> {
   const [method, target, version] = line.split(' ')
   if (!method || !target?.startsWith('/') || !version?.startsWith('HTTP/1.')) return null
 
+  // A lone CR or LF inside a line is a line ending to some readers and not to others: nothing a browser sends, and
+  // nothing to pass on, since what's taken out here must be what Murmur's listener doesn't see.
+  if (/[\r\n]/.test(line) || headers.some((header) => /[\r\n]/.test(header))) return null
+  const own = access && new RegExp(`^${access.name.replace(/[^a-z0-9]/gi, '\\$&')}\\s*:`, 'i')
+
   const kept: string[] = []
   let dropping = false
   let upgrade = false
   let length: number | null = null
   for (const header of headers) {
     // A line that starts with a space carries on the one before it, and goes where that went.
-    if (!/^[ \t]/.test(header)) dropping = FORWARDED.test(header) || CONNECTION.test(header)
+    if (!/^[ \t]/.test(header)) dropping = FORWARDED.test(header) || CONNECTION.test(header) || !!own?.test(header)
     if (/^upgrade\s*:/i.test(header)) upgrade = true
     if (/^content-length\s*:/i.test(header)) length = Number(header.slice(header.indexOf(':') + 1).trim())
     if (!dropping) kept.push(header)
   }
   kept.push(upgrade ? 'Connection: Upgrade' : 'Connection: close')
+  if (access) kept.push(`${access.name}: ${access.value}`)
   return {
     method,
     path: target.split('?')[0],
@@ -327,13 +433,14 @@ async function readPair(stream: Stream, head: Head): Promise<{ code?: unknown; n
   }
 }
 
-const REASONS: Record<number, string> = { 200: 'OK', 403: 'Forbidden' }
+const REASONS: Record<number, string> = { 200: 'OK', 403: 'Forbidden', 429: 'Too Many Requests' }
 
-/** An answer from Anywhere itself, written the way Murmur's own listener writes one. */
-async function answer(stream: Stream, status: number, body: unknown) {
+/** An answer from Anywhere itself, written the way Murmur's own listener writes one, and marked as Anywhere's (`MARK`). */
+async function answer(stream: Stream, status: number, body: { error: 'code' | 'busy' | 'unknown' } | { ok: true; port: number; address?: string }) {
   const json = Buffer.from(JSON.stringify(body))
   const head = [
     `HTTP/1.1 ${status} ${REASONS[status]}`,
+    `${MARK}: ${'error' in body ? body.error : 'paired'}`,
     'content-type: application/json; charset=utf-8',
     `content-length: ${json.length}`,
     'cache-control: no-store',
@@ -356,13 +463,15 @@ export function createAnywhere(deps: Deps) {
   let endpoint: Endpoint | null = null
   let id: string | undefined
   /** The one code that's out, until it's used, replaced or late. */
-  let code: { secret: Buffer; expires: number } | null = null
+  let code: { secret: Buffer; expires: number; letters: string } | null = null
   /** Everyone connected right now, known or not yet. */
   const calls = new Set<Connection>()
   /** When codes were wrong lately, and until when the door is shut to strangers because of it. */
   let failures: number[] = []
   let shutUntil = 0
   let retry: ReturnType<typeof setTimeout> | undefined
+  /** Stops keeping to the fallback rule for the endpoint that's open (anywhere-fallback.ts). */
+  let unmind: (() => void) | undefined
   let stopped = false
   /** Turning on, off and making a code happen one at a time. */
   let last: Promise<unknown> = Promise.resolve()
@@ -378,7 +487,12 @@ export function createAnywhere(deps: Deps) {
     try {
       const saved = JSON.parse(readFileSync(deps.file(), 'utf8')) as Kept
       const phones = (Array.isArray(saved.phones) ? saved.phones : []).filter((p) => p && ID.test(p.id) && typeof p.name === 'string')
-      return { key: typeof saved.key === 'string' ? saved.key : undefined, on: typeof saved.on === 'boolean' ? saved.on : undefined, phones }
+      return {
+        key: typeof saved.key === 'string' ? saved.key : undefined,
+        on: typeof saved.on === 'boolean' ? saved.on : undefined,
+        phones,
+        ...(addressOf(saved.address) && { address: addressOf(saved.address)! }),
+      }
     } catch {
       return {}
     }
@@ -421,7 +535,7 @@ export function createAnywhere(deps: Deps) {
     // A phone that comes back with a code was added again, and says so: that's how a screen waiting on the code knows.
     const phone: Phone = had
       ? { ...had, name: named, ...(again && { added: now, seen: now }) }
-      : { id, name: named, added: now, seen: again ? now : null, ...(!again && { told: false }) }
+      : { id, name: named, added: now, seen: again ? now : null }
     kept = { ...kept, phones: had ? phones().map((p) => (p.id === id ? phone : p)) : [...phones(), phone] }
     save()
   }
@@ -432,17 +546,55 @@ export function createAnywhere(deps: Deps) {
     save()
   }
 
+  // ── The gate ──────────────────────────────────────────────────────────────
+  // Murmur's own relays let in only who a Murmur has vouched for (vouch.ts): this one says who's its own, signed
+  // with its key, whenever that changes and again twice a day. Never waited on for long, and never in the way:
+  // a gate that can't be told is told again shortly, and what it knew stands meanwhile.
+
+  let telling: ReturnType<typeof setTimeout> | undefined
+  /** When it last spoke: the gate takes the newest saying and lets a same-dated one lie, so no two share a time. */
+  let saidAt = 0
+
+  async function vouch(): Promise<void> {
+    clearTimeout(telling)
+    const gate = deps.gate?.()
+    if (!gate || kept.on !== true || stopped) return
+    const out = code && code.expires > Date.now() ? [claimOf(proofOf(code.letters))] : []
+    saidAt = Math.max(Date.now(), saidAt + 1)
+    const signed = signVouch(theKey(), { at: saidAt, phones: phones().slice(-MAX_PHONES).map((p) => p.id), claims: out })
+    const told = await (deps.tell ?? fetch)(`${gate.replace(/\/$/, '')}/vouch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(signed),
+      signal: AbortSignal.timeout(TELL_PATIENCE_MS),
+    }).then(
+      (res) => res.ok,
+      () => false,
+    )
+    if (stopped || kept.on !== true) return
+    telling = setTimeout(() => void vouch(), told ? TELL_AGAIN_MS : TELL_RETRY_MS)
+    telling.unref?.()
+  }
+
   // ── On and off ────────────────────────────────────────────────────────────
 
   async function open() {
     if (endpoint || stopped) return
     const lib = await theLibrary()
     if (!lib) throw new UnavailableError()
-    endpoint = await lib.bind({ key: theKey(), alpn: ALPN, relays: deps.relays?.() ?? null }, (connection) => void serve(connection).catch(() => {}))
+    // Before the relays are called, so they know this Murmur when it does.
+    await vouch()
+    const relays = deps.relays?.() ?? null
+    endpoint = await lib.bind({ key: theKey(), alpn: ALPN, relays }, (connection) => void serve(connection).catch(() => {}))
+    // Murmur's own relays, all out of reach for a while, give way to the public ones until they answer again.
+    if (relays?.length && deps.fallback?.()) unmind = mind(endpoint, relays, { probe: deps.probe })
   }
 
   async function shut() {
     clearTimeout(retry)
+    clearTimeout(telling)
+    unmind?.()
+    unmind = undefined
     code = null
     const was = endpoint
     endpoint = null
@@ -504,14 +656,22 @@ export function createAnywhere(deps: Deps) {
     }
     code = null
     remember(connection.remoteId, body?.name, true)
-    await answer(stream, 200, { ok: true, port: deps.port })
+    // The few minutes its code got it at the relays become its own, now that it's this Murmur's.
+    void vouch()
+    // What a phone needs to know of this Murmur: the port its requests name, and where its person opens it in a browser
+    // (for show, and for what Murmur's page works out from where it lives; a phone never calls it there).
+    const address = kept.address ?? machineAddress(deps.port, deps.machine?.())
+    await answer(stream, 200, { ok: true, port: deps.port, ...(address && { address }) })
     return true
   }
 
   /** Someone Murmur doesn't know, and their one stream: a pair with a good code, or goodbye. */
   async function stranger(connection: Connection, stream: Stream) {
     const head = await readHead(stream)
-    if (head?.method !== 'POST' || head.path !== PAIR_PATH) await answer(stream, 403, { error: 'unknown' })
+    // After too many wrong codes the door is shut to everyone Murmur doesn't know, for a minute: no code is looked at,
+    // right or wrong, and they're told to wait rather than that theirs was wrong.
+    if (doorShut()) await answer(stream, 429, { error: 'busy' })
+    else if (head?.method !== 'POST' || head.path !== PAIR_PATH) await answer(stream, 403, { error: 'unknown' })
     else if (await pair(connection, stream, head)) return true
     // Hung up on once they've been told why, or near enough.
     await Promise.race([stream.left(), wait(REFUSAL_MS)])
@@ -521,7 +681,7 @@ export function createAnywhere(deps: Deps) {
 
   /** One request from a known phone, passed to Murmur's own listener and back. */
   async function exchange(connection: Connection, stream: Stream) {
-    const head = await readHead(stream)
+    const head = await readHead(stream, deps.access)
     if (!head) return stream.reset()
     if (head.method === 'POST' && head.path === PAIR_PATH) return void (await pair(connection, stream, head))
 
@@ -574,8 +734,6 @@ export function createAnywhere(deps: Deps) {
 
   async function serve(connection: Connection) {
     const { remoteId } = connection
-    // After too many wrong codes the door is shut to everyone Murmur doesn't know, for a minute.
-    if (!known(remoteId) && doorShut()) return connection.close('busy')
     calls.add(connection)
     seen(remoteId)
     // A stranger gets a few seconds to hand over a code, not a connection to sit on.
@@ -600,9 +758,11 @@ export function createAnywhere(deps: Deps) {
 
   async function status(): Promise<Status> {
     const lib = await theLibrary()
-    if (!lib) return { available: false }
+    const stores = deps.stores && { stores: deps.stores() }
+    if (!lib) return { available: false, ...stores }
     const on = kept.on === true
     return {
+      ...stores,
       available: true,
       on,
       ...(on && { id: myId(lib) }),
@@ -629,7 +789,7 @@ export function createAnywhere(deps: Deps) {
     if (kept.on !== true || !endpoint) await turnOn()
   }
 
-  /** Makes a phone known, or renames one that is. */
+  /** Makes a phone known, or renames one that is. (Nothing outside asks this: a phone comes to be known by a code. It's for the tests.) */
   const addPhone = (id: string, name: unknown) =>
     inTurn(async () => {
       await wanted()
@@ -642,23 +802,25 @@ export function createAnywhere(deps: Deps) {
     kept = { ...kept, phones: phones().filter((p) => p.id !== id) }
     save()
     for (const call of calls) if (call.remoteId === id) call.close('forgotten')
+    void vouch()
   }
 
-  /** It's been said that a phone added itself. */
-  function toldOf(id: string) {
-    if (!phones().some((p) => p.id === id && p.told === false)) return
-    kept = { ...kept, phones: phones().map((p) => (p.id === id ? { ...p, told: true } : p)) }
-    save()
-  }
-
-  /** A new code, in place of any that was out. */
-  const newCode = () =>
+  /** A new code, in place of any that was out. `origin`: the page that asked for it, which is where this Murmur is open. */
+  const newCode = (origin?: unknown) =>
     inTurn(async () => {
       await wanted()
+      const address = addressOf(origin)
+      if (address && address !== kept.address) {
+        kept = { ...kept, address }
+        save()
+      }
       const lib = (await theLibrary())!
       // A moment to find its relay, when it has only just been turned on, so the code can say where to start.
       await Promise.race([endpoint!.ready(), wait(READY_PATIENCE_MS)])
-      code = { secret: randomBytes(SECRET_BYTES), expires: Date.now() + CODE_MS }
+      const secret = randomBytes(SECRET_BYTES)
+      code = { secret, expires: Date.now() + CODE_MS, letters: lettersOf(myId(lib), secret) }
+      // The relays let the phone in on the strength of this code, so the gate hears of it before anyone can scan it.
+      await vouch()
       return { code: writeCode(myId(lib), code.secret, endpoint?.relay()), expires: code.expires }
     })
 
@@ -674,27 +836,18 @@ export function createAnywhere(deps: Deps) {
   async function handle(req: http.IncomingMessage, res: http.ServerResponse, path: string) {
     const root = '/murmur/anywhere'
     if (path !== root && !path.startsWith(`${root}/`)) return false
-    const told = path.startsWith(`${root}/phones/`) && path.endsWith('/told')
-    const phone = path.startsWith(`${root}/phones/`) ? path.slice(`${root}/phones/`.length, told ? -'/told'.length : undefined).toLowerCase() : null
+    const phone = path.startsWith(`${root}/phones/`) ? path.slice(`${root}/phones/`.length).toLowerCase() : null
     try {
       if (path === root && req.method === 'GET') return reply(res, 200, await status())
       if (path === root && req.method === 'PUT') {
         const body = (await readJson(req, 4096).catch(() => null)) as { on?: unknown } | null
         if (typeof body?.on !== 'boolean') return reply(res, 400, { error: 'bad_request' })
         await turn(body.on)
-      } else if (path === `${root}/phones` && req.method === 'POST') {
-        const body = (await readJson(req, 4096).catch(() => null)) as { id?: unknown; name?: unknown } | null
-        const id = typeof body?.id === 'string' ? body.id.toLowerCase() : ''
-        if (!ID.test(id)) return reply(res, 400, { error: 'bad_request' })
-        await addPhone(id, body?.name)
-      } else if (phone !== null && told && req.method === 'POST') {
-        if (!ID.test(phone)) return reply(res, 400, { error: 'bad_request' })
-        toldOf(phone)
-      } else if (phone !== null && !told && req.method === 'DELETE') {
+      } else if (phone !== null && req.method === 'DELETE') {
         if (!ID.test(phone)) return reply(res, 400, { error: 'bad_request' })
         removePhone(phone)
       } else if (path === `${root}/code` && req.method === 'POST') {
-        return reply(res, 200, await newCode())
+        return reply(res, 200, await newCode(req.headers.origin))
       } else {
         return false
       }
@@ -714,40 +867,66 @@ export function createAnywhere(deps: Deps) {
 
 let anywhere: ReturnType<typeof createAnywhere> | null = null
 
-const relays = () => {
-  const urls = (setting('MURMUR_ANYWHERE_RELAYS') ?? '')
+/** The relays Umbrel runs for Murmur, and the gate they ask who to let in (vouch.ts, gate/README.md). */
+export const RELAYS = ['https://murmur-relay-fra.umbrel.com/', 'https://murmur-relay-nyc.umbrel.com/', 'https://murmur-relay-sgp.umbrel.com/']
+export const GATE = 'https://murmur-gate.umbrel.com'
+
+/** `MURMUR_ANYWHERE_RELAYS`: relays of someone's own, or `iroh` for the library's makers' public ones. */
+const ownRelays = () => {
+  const said = setting('MURMUR_ANYWHERE_RELAYS') ?? ''
+  if (said.trim().toLowerCase() === 'iroh') return { urls: null }
+  const urls = said
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
-  return urls.length ? urls : null
+  return urls.length ? { urls } : null
 }
+
+const relays = () => {
+  const own = ownRelays()
+  return own ? own.urls : RELAYS
+}
+
+/** Only Murmur's own relays ask the gate, so nobody else's are a reason to tell it anything. */
+const gate = () => (ownRelays() ? null : (setting('MURMUR_GATE') ?? GATE))
+
+/** Only Murmur's own relays fall back on the public ones: someone's own are theirs to keep up, and `iroh` already is them. */
+export const fallsBack = (relays: string[] | null) => sameRelays(relays, RELAYS)
 
 /**
  * Once Murmur's own listener is up, since that's where a phone's requests go.
- * If Anywhere was on, it's on again. `embedded`: an app has the server to
- * itself (app.ts, requireHeader), and nothing outside its window gets in.
+ * If Anywhere was on, it's on again. `access`: the header that listener asks
+ * of every request, in an app that keeps the server to itself (app.ts,
+ * `requireHeader`), which Anywhere adds to a known phone's. `irohDir`: where
+ * that app carries the library, when it isn't in node_modules.
  */
-export function startAnywhere(listener: { port: number; host?: string; embedded?: boolean }) {
+export function startAnywhere(listener: { port: number; host?: string; access?: Access; irohDir?: string }) {
   void anywhere?.stop()
   anywhere = createAnywhere({
-    library: listener.embedded ? async () => null : loadIroh,
+    library: () => loadIroh(listener.irohDir),
     file: () => join(dataDir(), 'anywhere.json'),
     port: listener.port,
     host: listener.host,
+    access: listener.access,
     relays,
+    gate,
+    fallback: () => fallsBack(relays()),
+    stores: storesOpen,
   })
   void anywhere.resume()
 }
 
+/** Hangs up on every phone and closes the endpoint; resolves once it has. */
 export function stopAnywhere() {
-  void anywhere?.stop()
+  const stopping = anywhere?.stop() ?? Promise.resolve()
   anywhere = null
+  return stopping
 }
 
 export async function handleAnywhere(req: http.IncomingMessage, res: http.ServerResponse, path: string) {
   if (anywhere) return anywhere.handle(req, res, path)
   // (Asked before the listener is up, which only a test does.)
   if (path !== '/murmur/anywhere' || req.method !== 'GET') return false
-  sendJson(res, 200, { available: false } satisfies Status)
+  sendJson(res, 200, { available: false, stores: storesOpen() } satisfies Status)
   return true
 }

@@ -1,0 +1,127 @@
+/* The code, still (flock-code.tsx). Paper in both themes, never inverted; Murmur's violet-black ink (code-art.ts). */
+
+.flock-code {
+  --code-paper: #fffcf4;
+  --code-halo: rgb(157 117 241 / 0.16);
+  position: relative;
+  flex: none;
+  border-radius: var(--code-radius);
+}
+
+/* Outside the quiet zone only: a soft light that breathes. Behind the paper, so none of it is ever inside the tile. */
+.flock-code-halo {
+  position: absolute;
+  inset: -18px;
+  padding: 18px;
+  border-radius: calc(var(--code-radius) + 18px);
+  background: radial-gradient(closest-side, var(--code-halo), transparent);
+  /* Never inside the tile's own square, not even its rounded corners: the quiet zone stays perfectly still. */
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  animation: flock-code-breathe 5.6s ease-in-out infinite;
+  pointer-events: none;
+}
+.flock-code-paper {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--code-paper);
+  box-shadow:
+    0 0 0 0.5px rgb(29 22 38 / 0.1),
+    0 12px 32px -14px rgb(29 22 38 / 0.28);
+}
+.flock-code-ink {
+  position: absolute;
+  inset: 0;
+  display: block;
+  transition:
+    filter 600ms var(--ease-out),
+    opacity 600ms var(--ease-out);
+}
+.flock-code-mark {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Run out: the ink drains to grey and blurs, so a stale code can't be scanned. */
+.flock-code[data-expired] .flock-code-ink {
+  filter: grayscale(1) blur(3px);
+  opacity: 0.22;
+}
+.flock-code[data-expired] .flock-code-halo {
+  animation: none;
+  opacity: 0.4;
+}
+
+@keyframes flock-code-breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(0.985);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.015);
+  }
+}
+
+/* In the dark the paper is a shade dimmer, on a warmer, wider halo, so it doesn't glare. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .flock-code {
+    --code-paper: #eeeae1;
+    --code-halo: rgb(238 226 255 / 0.13);
+  }
+  :root:not([data-theme='light']) .flock-code-paper {
+    box-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.08);
+  }
+}
+:root[data-theme='dark'] .flock-code {
+  --code-paper: #eeeae1;
+  --code-halo: rgb(238 226 255 / 0.13);
+}
+:root[data-theme='dark'] .flock-code-paper {
+  box-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.08);
+}
+
+.flock-code[data-still] .flock-code-halo {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .flock-code-halo {
+    animation: none;
+  }
+  .flock-code-ink {
+    transition-duration: 150ms;
+  }
+}
+[data-motion='reduce'] .flock-code-halo {
+  animation: none;
+}
+
+/* The buddies, landed from the flock: one happy hop. */
+.flock-hop {
+  animation: flock-hop 560ms var(--ease-out) both;
+  transform-origin: 50% 92%;
+}
+@keyframes flock-hop {
+  0% {
+    transform: translateY(0) scale(1.04, 0.94);
+  }
+  35% {
+    transform: translateY(-9px) scale(0.98, 1.03);
+  }
+  70% {
+    transform: translateY(0) scale(1.03, 0.96);
+  }
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flock-hop {
+    animation: none;
+  }
+}

@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { ToolIcon } from '@/features/chat/tool-icon'
 import { formatDuration } from '@/features/chat/format'
 import { runningLine, type Running } from '@/features/chat/running'
+import { haptic } from '@/lib/haptics'
 
 /** The time, each half minute while something's counting: a long wait is told in minutes. */
 function useNow(active: boolean) {
@@ -66,7 +67,10 @@ export function StillRunning({
             {!stopping && (
               <button
                 type="button"
-                onClick={onStop}
+                onClick={() => {
+                  haptic()
+                  onStop()
+                }}
                 className="pressable relative ml-1 flex-none font-medium text-accent after:absolute after:-inset-x-3 after:-inset-y-2.5"
               >
                 Stop

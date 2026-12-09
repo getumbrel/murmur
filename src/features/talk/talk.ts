@@ -29,6 +29,7 @@ import { StreamVoice } from './stream-voice'
 import { isIOS } from './ios'
 import { spokenIds } from './spoken'
 import { closeSounds, loopSound, playSound, unlockSounds } from './sounds'
+import { arrival, haptic } from '@/lib/haptics'
 
 export type Phase = 'connecting' | 'listening' | 'hearing' | 'transcribing' | 'thinking' | 'speaking' | 'waiting' | 'ended'
 
@@ -405,7 +406,7 @@ function startLive(profile: string, name: string | undefined, mine: number, way:
     ended: () => {
       if (!now()) return
       stopConnecting()
-      if (!dropped) playSound('disconnect')
+      if (!dropped) hungUp()
       dropped = true
       set({ error: 'The call ended. Call again to keep talking.', phase: 'listening' })
     },
@@ -451,6 +452,14 @@ function pickedUp() {
   // iOS calls need no Web Audio, and any left running makes them crackle (see ios.ts).
   if (isIOS()) closeSounds()
   else playSound('connect')
+  // Picked up: you feel it as you would a phone call's (on an iPhone, in place of the chime).
+  haptic('medium')
+}
+
+/** The line went quiet, whoever put it down: its chime, and a soft tap. */
+function hungUp() {
+  playSound('disconnect')
+  haptic('soft')
 }
 
 /** The live voice asked the agent for something: a voice turn, as if you'd typed it. */
@@ -579,7 +588,7 @@ function cutOver() {
 export function endCall() {
   stay()
   keepExchange()
-  if (get().open && !dropped) playSound('disconnect')
+  if (get().open && !dropped) hungUp()
   stopConnecting()
   run++
   makeChat = undefined
@@ -632,7 +641,7 @@ function hangUp() {
   keepExchange()
   mic?.setMode('off')
   live?.setMuted(true)
-  if (!dropped) playSound('disconnect')
+  if (!dropped) hungUp()
   dropped = true
   set({ phase: 'ended', endedAt: Date.now(), level: 0, spoken: undefined, hearing: undefined, you: undefined, activity: undefined, error: undefined })
   const mine = run
@@ -881,7 +890,11 @@ function follow(chatId: string, itemId: string, mine: number) {
       if (ask.detail) voice?.say(ask.detail)
     }
     if (!live && handing && mic && mic.mode !== 'off') mic.setMode('off')
-    if (waiting && !wasWaiting) playSound('blocked')
+    if (waiting && !wasWaiting) {
+      playSound('blocked')
+      // It wants you: felt, unless your hands are busy with the call.
+      arrival('medium')
+    }
     wasWaiting = waiting
     const fresh = [...shown.values()].filter((i) => now.has(i.key) && !landed.has(i.key) && filled(i))
     for (const i of fresh) landed.add(i.key)

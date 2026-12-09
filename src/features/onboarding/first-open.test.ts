@@ -4,7 +4,7 @@ import { atWelcome, firstOpen, pastWelcome, settler } from './first-open'
 import { clearArrived, markArrived, readArrived } from './arrival'
 
 const readinesses: Readiness[] = ['loading', 'ready', 'needs-welcome', 'needs-setup', 'unknown']
-const paths = ['/', '/chat/scout/abc', '/chat/default/new', '/group/trip', '/agent/basil', '/agents', '/settings/anywhere', '/new', '/welcome', '/welcome/here']
+const paths = ['/', '/chat/scout/abc', '/chat/default/new', '/group/trip', '/agent/basil', '/agents', '/settings/devices', '/new', '/welcome', '/welcome/here']
 const freshness = [undefined, true, false]
 
 describe('the first open, in a browser', () => {

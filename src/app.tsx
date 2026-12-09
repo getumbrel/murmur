@@ -21,7 +21,6 @@ import { useUmbrelContextSync } from '@/state/umbrel-context'
 import { useDesktopToolsSync } from '@/state/toolsets'
 import { useScreenSync } from '@/state/screen'
 import { useQuestionWaitSync } from '@/state/questions'
-import { useAnywhereNotice } from '@/features/anywhere/notice'
 import { ScreenSheets, ScreenViewer } from '@/features/screen'
 import { wireNotices } from '@/features/chat/notices'
 import { useUmbrelMcpSync } from '@/state/umbrel-mcp'
@@ -48,6 +47,8 @@ import { setDesktopBadge } from '@/lib/desktop'
 import { NotificationOffer, useNotifier } from '@/features/notifications/notify'
 import { useNativeWorking } from '@/state/native-working'
 import { ShareSheet } from '@/features/share/share-sheet'
+import { WhatsNewHost } from '@/features/whats-new/whats-new'
+import { GetAppHost } from '@/features/get-app/get-app-sheet'
 
 // Screens most visits never open load on the side, so the first open is quick.
 const GroupScreen = lazyComponent(() => import('@/screens/group').then((m) => m.GroupScreen))
@@ -92,6 +93,9 @@ export function App() {
               <Background />
               <ShortcutsSheet />
               <ShareSheet />
+              {/* Murmur's own app, offered (features/get-app), and what's new after an update, once Home is quiet. */}
+              <GetAppHost />
+              <WhatsNewHost />
               <Shell>
                 <Suspense>
                   <Switch>
@@ -365,8 +369,6 @@ function Background() {
   useNotifier()
   // Murmur's iPhone app shows an agent at work in its Dynamic Island (src/state/native-working.ts).
   useNativeWorking(agents)
-  // A phone that added itself to Anywhere is said, once (src/features/anywhere/notice.ts).
-  useAnywhereNotice()
   // ⌘⇧O, ⌥↑/⌥↓, ⌘, and "?", and typing with nothing focused (src/features/commands/shortcuts.tsx); not during the welcome.
   useShortcuts(!useLocation()[0].startsWith('/welcome'))
   // Routines fire on the person's clock, not the server's UTC.

@@ -23,6 +23,7 @@ import { Bloom } from './bloom'
 import { ServerPanel } from './server-panel'
 import type { ModelServer, ServerModel } from './servers'
 import { STEP_COLUMN, StepHeader } from './step'
+import { haptic } from '@/lib/haptics'
 
 // "Connect a model": the one decision Murmur needs before it can think.
 // A few cards, one open at a time. The lead owns every async step and feeds
@@ -913,7 +914,10 @@ function ModelCard({
         type="button"
         role="radio"
         aria-checked={selected}
-        onClick={onSelect}
+        onClick={() => {
+          if (!selected) haptic('select')
+          onSelect()
+        }}
         className={cn(frame, 'pressable select-none focus-visible:-outline-offset-2 enabled:hover:bg-fill-2')}
         style={hue}
       >
@@ -1104,7 +1108,10 @@ function ApiKeyPanel({
             type="button"
             role="radio"
             aria-checked={s.id === service}
-            onClick={() => setService(s.id)}
+            onClick={() => {
+              if (s.id !== service) haptic('select')
+              setService(s.id)
+            }}
             className={cn(
               'pressable h-11 rounded-full px-4 text-subhead font-medium',
               s.id === service ? 'bg-ink text-bg' : 'bg-fill-2 text-ink-2 hover:text-ink',

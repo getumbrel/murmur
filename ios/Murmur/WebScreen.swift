@@ -197,11 +197,23 @@ struct WebScreen: UIViewRepresentable {
       }
       // A page that never says it has drawn (it couldn't load at all) still gets shown. One that has answered and is on
       // its way, on a slow device or a slow day, is given longer: shown now, it would be an empty screen where the mark was.
-      DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+      // Murmur's page that hasn't answered at all is waited on longer still: a Murmur that isn't answering is given ten
+      // seconds before the relay says so, with a screen of the app's own (can't reach). Shown sooner, the colour would
+      // lift onto an empty window until then.
+      unstick(after: 5, patient: true)
+    }
+
+    private func unstick(after seconds: Double, patient: Bool) {
+      DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
         guard let self, !self.said else { return }
-        guard self.answered else { return self.model.shown(self.page) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
-          guard let self else { return }
+        if self.answered {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            guard let self else { return }
+            self.model.shown(self.page)
+          }
+        } else if patient, case .murmur = self.page.kind {
+          self.unstick(after: 9, patient: false)
+        } else {
           self.model.shown(self.page)
         }
       }
@@ -256,11 +268,8 @@ struct WebScreen: UIViewRepresentable {
         guard case .murmur = page.kind, let look = body["value"] as? [String: String] else { break }
         model.look = look
       case "haptic":
-        switch body["kind"] as? String {
-        case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
-        case "warning": UINotificationFeedbackGenerator().notificationOccurred(.warning)
-        default: UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        }
+        // A tap you can feel, by what it means (Haptics.swift).
+        Haptics.shared.play(body["kind"] as? String ?? "")
       case "call":
         // Murmur's own page says what its call is doing, for the Dynamic Island and the Lock Screen.
         guard case .murmur = page.kind else { break }
@@ -278,6 +287,9 @@ struct WebScreen: UIViewRepresentable {
         Notifier.shared.settled()
       case "settings":
         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+      case "update":
+        // The App Store's page for this app, where it's updated.
+        if let url = Bridge.store { UIApplication.shared.open(url) }
       case "console":
         log.debug("Page \(body["level"] as? String ?? "", privacy: .public): \(body["text"] as? String ?? "", privacy: .public)")
       default:
@@ -287,10 +299,10 @@ struct WebScreen: UIViewRepresentable {
 
     /// What the page asks and waits on (the bridge's `notifications`): its promise resolves to the answer.
     func asked(_ message: WKScriptMessage) async -> (Any?, String?) {
-      guard case .murmur(let upstream) = page.kind, message.frameInfo.isMainFrame, isLocal(message.frameInfo.request.url ?? web?.url),
+      guard case .murmur(let id) = page.kind, message.frameInfo.isMainFrame, isLocal(message.frameInfo.request.url ?? web?.url),
         let body = message.body as? [String: Any], body["type"] as? String == "notifications", let call = body["call"] as? String
       else { return (nil, "Not Murmur's own page") }
-      return (await Notifier.shared.answer(call, key: body["key"] as? String, for: upstream), nil)
+      return (await Notifier.shared.answer(call, key: body["key"] as? String, for: id), nil)
     }
 
     // ── Where a page may go ─────────────────────────────────────────────────
@@ -337,22 +349,6 @@ struct WebScreen: UIViewRepresentable {
         }
       }
 
-      if case .murmur(let upstream) = page.kind, origin(url) == upstream.origin, action.request.httpMethod == "GET" {
-        // Back at Murmur's own address: a sign-in in front of it (umbrelOS's) has just let the person through.
-        // What it gave them goes to the relay, and Murmur opens at the local address, where it's whole.
-        decisionHandler(.cancel)
-        let host = upstream.host
-        web.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self, weak web] cookies in
-          guard let self, let web else { return }
-          var theirs: [String: String] = [:]
-          for cookie in cookies where Self.covers(cookie.domain, host) && !cookie.name.hasPrefix("murmur_") { theirs[cookie.name] = cookie.value }
-          self.relay.adopt(cookies: theirs)
-          self.model.cover()
-          web.load(URLRequest(url: URL(string: self.relay.origin + rest)!))
-        }
-        return
-      }
-
       // A link someone tapped leaves the app's window; a page sending them on (a sign-in on its way through) stays in it.
       if action.navigationType == .linkActivated {
         open(url)
@@ -366,27 +362,6 @@ struct WebScreen: UIViewRepresentable {
     private func began(_ web: WKWebView) {
       guard case .murmur = page.kind, let web = web as? PageView else { return }
       web.bridge = WKUserScript(source: Bridge.script(for: page, model: model, since: model.loading(page)), injectionTime: .atDocumentStart, forMainFrameOnly: true)
-    }
-
-    /// The sign-in page of the person's own Umbrel, over its HTTPS: its certificate comes from the Umbrel's own authority,
-    /// which the relay already trusts for that Umbrel and nothing else (MurmurKit's Trust.swift). The same holds here, for the same host.
-    func webView(_ web: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-      let space = challenge.protectionSpace
-      guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust,
-        let server = relay.server, let anchor = server.anchor, Self.covers(server.upstream.host, space.host)
-      else { return completionHandler(.performDefaultHandling, nil) }
-      if Trust.holds(trust, anchor: anchor) {
-        completionHandler(.useCredential, URLCredential(trust: trust))
-      } else {
-        completionHandler(.cancelAuthenticationChallenge, nil)
-      }
-    }
-
-    /// Whether a cookie's domain takes in a host.
-    private static func covers(_ domain: String, _ host: String) -> Bool {
-      let domain = domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-      let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-      return host == domain || host.hasSuffix("." + domain)
     }
 
     func webView(_ web: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
@@ -558,6 +533,13 @@ struct WebScreen: UIViewRepresentable {
 /// `window.murmurNative`: all the page can ask of the app (src/lib/native.ts is the page's side).
 /// It only ever grows, and the page feature-detects each part, since the app and a person's Murmur update on their own schedules.
 enum Bridge {
+  /// Where this app is updated: its page in the App Store, once it has one (Info.plist's MurmurAppStoreID, the number in
+  /// its address there). Without it the page is never offered a way to an update.
+  static let store: URL? = {
+    guard let id = Bundle.main.object(forInfoDictionaryKey: "MurmurAppStoreID") as? String, !id.isEmpty, id.allSatisfy(\.isNumber) else { return nil }
+    return URL(string: "itms-apps://apps.apple.com/app/id\(id)")
+  }()
+
   static let name = "murmur"
   /// The part of the bridge that answers: a call's promise resolves to what the app says.
   static let asking = "murmurAsk"
@@ -607,8 +589,8 @@ enum Bridge {
           }),
           """
       }
-      // As a browser would open it: an Umbrel's own HTTPS is the relay's to trust, and no browser's.
-      address = relay.server.map { $0.anchor == nil ? $0.upstream.origin : Upstream(secure: false, host: $0.upstream.host, port: $0.upstream.port).origin }
+      // Where its person opens it in a browser, as Murmur itself said when it let this device in. Nothing when it couldn't say.
+      address = relay.server?.address
     case .shell:
       // The app's own page has storage of its own, so it's told how Murmur looks.
       look = model.look
@@ -639,6 +621,7 @@ enum Bridge {
           version: \(quoted(AppModel.version)),
           haptic: (kind) => post({ type: 'haptic', kind: String(kind) }),
           openSettings: () => post({ type: 'settings' }),
+          \(Bridge.store == nil ? "" : "update: () => post({ type: 'update' }),")
           whole: () => post({ type: 'whole' }),
           address: \(quoted(address)),
           \(covered)

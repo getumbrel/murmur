@@ -1,15 +1,15 @@
 // The relay: the person's own Murmur, on a local address.
 //
-// A web view only gives a page the microphone, the clipboard and the share
-// sheet in a secure context, and at home most Murmurs are plain http
-// (http://umbrel.local). A page from this device itself is always secure. So
-// the app's web view opens http://127.0.0.1:<port>, and the relay passes
-// every request on to the Murmur the person chose, byte for byte, changing
-// only the names in a few headers. Murmur's server sees what a browser at its
+// A Murmur is reached by a key, not at an address (Anywhere.swift), and a web
+// view needs an address to open. A page from this device itself is also
+// always a secure one, with the microphone, the clipboard and the share
+// sheet. So the app's web view opens http://127.0.0.1:<port>, and the relay
+// passes every request on to the Murmur the person chose, byte for byte,
+// changing only the names in a few headers. Murmur's server sees what a browser at its
 // own address would send, and its page behaves exactly as it does in one:
 // cookies, uploads, streamed replies and the live connection included. It is
-// the desktop app's arrangement (desktop/main.ts), with the server at the
-// other end of the network instead of inside the app.
+// the desktop app's arrangement (desktop/main.ts), with the server somewhere
+// else instead of inside the app.
 //
 // The relay also keeps the app itself on the device and opens it when Murmur
 // doesn't answer (Kept.swift), and serves the app's own first-run page and
@@ -22,47 +22,45 @@
 import Foundation
 import Network
 
-/// The Murmur this device opens.
+/// A Murmur this device knows: one whose code it was shown, and that lets it in.
 public struct Server: Codable, Equatable, Sendable {
-  public var upstream: Upstream
-  public var `where`: Where
-  /// Sign-in cookies from whatever sits in front of Murmur (umbrelOS's), kept here and sent along, never shown to the page.
-  public var cookies: [String: String]
-  /// The one authority whose certificates it's trusted by: an Umbrel's own (Trust.swift). Nil for the device's usual trust.
-  public var anchor: Data?
-  /// Where it is from anywhere, once its server has said (Anywhere.swift). Missing in what earlier builds saved.
-  public var remote: Remote?
-
-  public init(upstream: Upstream, where: Where, cookies: [String: String] = [:], anchor: Data? = nil, remote: Remote? = nil) {
-    self.upstream = upstream
-    self.where = `where`
-    self.cookies = cookies
-    self.anchor = anchor
-    self.remote = remote
-  }
-
-  /// It didn't answer the last time a page asked. Missing in what earlier builds saved.
+  /// Where it is, by its key.
+  public var remote: Remote
+  /// Where its person opens it in a browser ("http://umbrel.local:18793"), as it said when it took the code. The relay
+  /// never calls it there: it's for show, and for what the page works out from where Murmur lives. Nil when it couldn't say.
+  public var address: String?
+  /// When this device was let in.
+  public var added: Date
+  /// It didn't answer the last time a page asked.
   public var away: Bool?
 
-  /// What to show for it (see `Found.host`).
-  public var host: String { Found(upstream: upstream, where: `where`, signIn: false).host }
-}
-
-/// What the device's connection says about whether a Murmur could answer at all.
-enum Hope {
-  /// A name or address that only means something on the network it's on: a home's.
-  static func isLocal(_ host: String) -> Bool {
-    let host = host.lowercased()
-    if host == "localhost" || host.hasPrefix("127.") || host == "[::1]" { return false }
-    if host.hasSuffix(".local") || !host.contains(".") && !host.contains(":") { return true }
-    let parts = host.split(separator: ".").compactMap { UInt8($0) }
-    guard parts.count == 4, host.split(separator: ".").count == 4 else { return host.hasPrefix("[fe80:") || host.hasPrefix("[fd") || host.hasPrefix("[fc") }
-    return parts[0] == 10 || parts[0] == 192 && parts[1] == 168 || parts[0] == 172 && (16...31).contains(parts[1]) || parts[0] == 169 && parts[1] == 254
+  public init(remote: Remote, address: String? = nil, added: Date = Date()) {
+    self.remote = remote
+    self.address = address
+    self.added = added
   }
 
-  /// Whether there's no point waiting on it: a Murmur at a home address, and a device with no Wi-Fi, cable or VPN to be at home through.
-  static func none(for host: String, wifi: Bool, wired: Bool, other: Bool) -> Bool {
-    isLocal(host) && !wifi && !wired && !other
+  /// What the app knows it by, and files what's its under: its key's own id (64 hex). It never changes.
+  public var id: String { remote.id }
+
+  /// What to show for it: where it lives, without the port people never say ("umbrel.local").
+  public var name: String? { address.flatMap { Upstream(origin: $0)?.host } }
+}
+
+/// "0.18.2" against "0.19.0": which of two versions came first, part by part. One that isn't numbers ("dev") is never old.
+enum Version {
+  static func parts(_ text: String) -> [Int]? {
+    let parts = text.split(separator: "-")[0].split(separator: ".").map { Int($0) }
+    return parts.isEmpty || parts.contains(nil) ? nil : parts.compactMap { $0 }
+  }
+
+  static func older(_ version: String?, than floor: String?) -> Bool {
+    guard let version, let floor, let a = parts(version), let b = parts(floor) else { return false }
+    for i in 0..<max(a.count, b.count) {
+      let (x, y) = (i < a.count ? a[i] : 0, i < b.count ? b[i] : 0)
+      if x != y { return x < y }
+    }
+    return false
   }
 }
 
@@ -81,23 +79,18 @@ public final class Relay: @unchecked Sendable {
   /// Why the app's own page is standing in for Murmur.
   enum Reach: String {
     case unreachable
-    case denied = "local-network-denied"
-    /// An Umbrel answered with a certificate from another authority than the one remembered for it (Trust.swift).
-    case changed = "identity-changed"
-
-    init(_ error: DialError) {
-      switch error {
-      case .unreachable: self = .unreachable
-      case .denied: self = .denied
-      case .untrusted: self = .changed
-      }
-    }
+    /// Murmur is newer than this app can work with (it says the oldest app it takes: `Murmur-App-Floor`).
+    case appTooOld = "app-too-old"
+    /// Murmur is older than this app needs (`Relay.murmurFloor`).
+    case murmurTooOld = "murmur-too-old"
   }
 
   /// The cookie every request must carry.
   public static let cookie = "murmur_app"
   /// The port the page's address is built on. Browser storage is filed by address, so it has to stay put.
   public static let port: UInt16 = 28687
+  /// The oldest Murmur this app works with, by the version it says on every page (`Murmur-Version`).
+  static var murmurFloor = "0.18.0"
   /// How long a page waits on Murmur before the kept one opens instead (sw.js's PATIENCE).
   static var patience: TimeInterval = 3
   /// How long after a page opens the app is looked at for keeping: once the page has what it needs for its first screen (src/lib/keep-app.ts).
@@ -107,16 +100,16 @@ public final class Relay: @unchecked Sendable {
   public let app: App
   /// The port it's listening on, once started.
   public private(set) var port: UInt16 = 0
-  /// Called on the main queue when the page's API connects this device to a Murmur, or forgets it.
+  /// Called on the main queue when the Murmur this device opens changes: a code was taken, another it knows was chosen,
+  /// or it was forgotten (nil with none left).
   public var onServerChange: (@Sendable (Server?) -> Void)?
-  /// Called on the main queue when what sits in front of Murmur (umbrelOS's sign-in) stops letting the page's calls through:
-  /// its session ran out. Opening the page again is what takes the person to its sign-in.
-  public var onSignedOut: (@Sendable () -> Void)?
-  /// The way to a Murmur from anywhere, which the app brings (Anywhere.swift). Set before `start`. Without it, home is the only way.
+  /// Called on the main queue when a Murmur is forgotten, with its id: what the app holds for it can go.
+  public var onForgotten: (@Sendable (String) -> Void)?
+  /// The way to a Murmur, which the app brings (Anywhere.swift). Set before `start`.
   public var carrier: (any Carrier)?
-  /// Called on the main queue when the app's own page has looked for a Murmur, or at an address, and had its answer. The first
-  /// look is what raises iOS's own local-network question, so after it the app may put another of its own.
-  public var onLooked: (@Sendable () -> Void)?
+  /// The gate Murmur's own relays ask who to let in (`Gate`), told of each new code before its Murmur is called.
+  /// Nil where the carrier doesn't go through those relays (the tests, a Murmur at a plain address). Set before `start`.
+  public var gate: URL?
 
   let queue = DispatchQueue(label: "murmur.relay")
   let shell: URL?
@@ -127,25 +120,32 @@ public final class Relay: @unchecked Sendable {
   private let monitor = NWPathMonitor()
   private var path: NWPath?
 
+  /// What's saved: every Murmur this device knows, oldest first, and which it opens.
+  private struct Saved: Codable {
+    var current: String?
+    var murmurs: [Server] = []
+  }
+
   // On `queue`:
-  private(set) var saved: Server?
+  private var known = Saved()
   private(set) var kept: KeptStore?
   var reach: Reach?
+  /// A Murmur that no longer knows this device (it was removed in that Murmur's Settings), let go of here: the app's own
+  /// page says so, once, until a Murmur is opened or added. Kept in memory only.
+  private(set) var removed: Server?
   private var failedAt = Date.distantPast
-  private var signedOutAt = Date.distantPast
-  /// Murmur's address at home didn't answer and the way from anywhere is being used. Home is tried again quietly, now and then.
-  private var out = false
-  private var triedHomeAt = Date.distantPast
-  private var learnedAt = Date.distantPast
-  /// The cookies the page's last screen went to Murmur with (its sign-in to Murmur itself among them), for what the app
-  /// asks of Murmur on its own behalf (`learn`, `activity`).
+  /// The cookies the page's last screen went to Murmur with (its sign-in to Murmur among them), for what the app
+  /// asks of Murmur on its own behalf (`activity`, `forget`).
   private var pageCookies: String?
-  /// Murmurs a code has just led to, by the address the page was given for them, until the person opens one (Shell.swift).
-  var introduced: [String: Found] = [:]
+
+  /// The Murmur this device opens. On `queue`.
+  var saved: Server? { known.murmurs.first { $0.id == known.current } }
+  /// Every Murmur it knows. On `queue`.
+  var all: [Server] { known.murmurs }
 
   /// - Parameters:
   ///   - shell: The folder holding the app's own built page (index.html and its assets), served under /__app/.
-  ///   - storage: Where the chosen Murmur and the kept copy of its app live.
+  ///   - storage: Where the Murmurs this device knows, and the kept copy of each one's app, live.
   ///   - guarded: False only for development on a Mac, where a browser stands in for the app's web view.
   public init(app: App, shell: URL?, storage: URL, guarded: Bool = true) {
     self.app = app
@@ -157,13 +157,21 @@ public final class Relay: @unchecked Sendable {
     _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
     secret = Data(bytes).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     try? FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
-    saved = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Server.self, from: $0) }
-    kept = saved.map { store(for: $0) }
-    monitor.pathUpdateHandler = { [weak self] path in
-      self?.path = path
-      // A different network: home may be in reach again, or gone.
-      self?.triedHomeAt = .distantPast
+    // What a build from before a device could know several Murmurs saved: the one it opened at an address, and the
+    // sign-in it held for it. None of it is any use now, and the held sign-in isn't left lying here.
+    let earlier = storage.appendingPathComponent("murmur.json")
+    if FileManager.default.fileExists(atPath: earlier.path) {
+      try? FileManager.default.removeItem(at: earlier)
+      if !FileManager.default.fileExists(atPath: file.path) {
+        try? FileManager.default.removeItem(at: storage.appendingPathComponent("kept", isDirectory: true))
+      }
     }
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .millisecondsSince1970
+    known = (try? Data(contentsOf: file)).flatMap { try? decoder.decode(Saved.self, from: $0) } ?? Saved()
+    if saved == nil { known.current = known.murmurs.first?.id }
+    kept = saved.map { store(for: $0.id) }
+    monitor.pathUpdateHandler = { [weak self] path in self?.path = path }
     monitor.start(queue: queue)
   }
 
@@ -171,15 +179,22 @@ public final class Relay: @unchecked Sendable {
     monitor.cancel()
   }
 
-  // ── The chosen Murmur ─────────────────────────────────────────────────────
+  // ── The Murmurs this device knows ─────────────────────────────────────────
 
-  private var file: URL { storage.appendingPathComponent("murmur.json") }
+  private var file: URL { storage.appendingPathComponent("murmurs.json") }
 
-  private func store(for server: Server) -> KeptStore {
-    KeptStore(root: storage.appendingPathComponent("kept", isDirectory: true).appendingPathComponent(server.upstream.key, isDirectory: true))
+  private func store(for id: String) -> KeptStore {
+    KeptStore(root: storage.appendingPathComponent("kept", isDirectory: true).appendingPathComponent(id, isDirectory: true))
   }
 
+  /// The Murmur this device opens.
   public var server: Server? { queue.sync { saved } }
+  /// Every Murmur this device knows.
+  public var servers: [Server] { queue.sync { all } }
+
+  /// Opens another of the Murmurs this device knows, from the app's side: a notification from it was tapped. False when it isn't one.
+  @discardableResult
+  public func choose(_ id: String) -> Bool { queue.sync { turn(to: id) } }
 
   /// The page's address.
   public var origin: String { "http://127.0.0.1:\(port)" }
@@ -193,43 +208,87 @@ public final class Relay: @unchecked Sendable {
   }
 
   private func save() {
-    if let saved, let data = try? JSONEncoder().encode(saved) {
-      // Sign-in cookies are in here: the app's alone, and unreadable while the phone has never been unlocked.
-      try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-      try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-    } else {
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .millisecondsSince1970
+    guard !known.murmurs.isEmpty, let data = try? encoder.encode(known) else {
       try? FileManager.default.removeItem(at: file)
+      return
     }
+    // The app's alone, and unreadable while the phone has never been unlocked.
+    try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
   }
 
-  /// On `queue`.
-  func connect(_ found: Found) {
-    // The same Murmur again keeps what it had: its sign-in, and its app.
-    if saved?.upstream != found.upstream {
-      saved = Server(upstream: found.upstream, where: found.where, anchor: found.anchor, remote: found.remote)
-      kept = saved.map { store(for: $0) }
-      pageCookies = nil
+  /// A Murmur took this device's code, or is chosen from the ones it knows: it's the one this device opens. On `queue`.
+  func open(_ server: Server) {
+    if let index = known.murmurs.firstIndex(where: { $0.id == server.id }) {
+      // The same Murmur again keeps what it had (its place among the others, when it was added, its app) and takes what it says now.
+      known.murmurs[index].remote = server.remote
+      if let address = server.address { known.murmurs[index].address = address }
     } else {
-      // Choosing it again is also how a person says an Umbrel's new certificate (umbrelOS's Reset certificate) is theirs.
-      saved?.where = found.where
-      saved?.anchor = found.anchor
-      if let remote = found.remote { saved?.remote = remote }
+      known.murmurs.append(server)
     }
-    out = false
-    triedHomeAt = .distantPast
-    learnedAt = .distantPast
+    turn(to: server.id)
+  }
+
+  /// Opens another of the Murmurs this device knows. False when it isn't one. On `queue`.
+  @discardableResult
+  func turn(to id: String) -> Bool {
+    guard known.murmurs.contains(where: { $0.id == id }) else { return false }
+    if known.current != id { pageCookies = nil }
+    removed = nil
+    known.current = id
+    kept = store(for: id)
     reach = nil
     failedAt = .distantPast
     save()
     announce()
+    return true
   }
 
-  /// On `queue`.
-  func forget() {
-    kept?.forget()
-    saved = nil
-    kept = nil
+  /// Forgets a Murmur (the one this device opens, unless told which): what's kept of it goes, and it's told this device
+  /// is no longer one to let in, if it can be reached to hear it. Another the device knows, if there is one, is opened
+  /// in its place. On `queue`.
+  func forget(_ id: String? = nil) {
+    removed = nil
+    letGo(id, tell: true)
+  }
+
+  /// The Murmur that answered says it no longer knows this device (`Murmur-Anywhere: unknown`, server/anywhere.ts): it was
+  /// removed there, by whoever. It's let go of here as forgetting does, all that's kept of it included, without telling it
+  /// (it knows), and the app's own page says so. On `queue`. Nothing for a Murmur this device doesn't know (any longer).
+  func wasRemoved(_ id: String) {
+    guard let server = known.murmurs.first(where: { $0.id == id }) else { return }
+    removed = server
+    letGo(id, tell: false)
+  }
+
+  /// Whether an answer is a Murmur saying it no longer knows this device: Anywhere's own refusal, which only it marks.
+  /// A 403 of Murmur's own pages, or of Hermes, is never marked.
+  static func isRemoval(_ head: HTTPHead) -> Bool {
+    head.status == 403 && head[Relay.mark]?.trimmingCharacters(in: .whitespaces).lowercased() == "unknown"
+  }
+
+  /// The header Anywhere puts on every answer it gives itself, never on one of Murmur's own (server/anywhere.ts, `MARK`).
+  static let mark = "Murmur-Anywhere"
+
+  private func letGo(_ id: String?, tell: Bool) {
+    guard let server = known.murmurs.first(where: { $0.id == id ?? known.current }) else { return }
+    if tell, let carrier {
+      // (Asked as the page is signed in, when it's the one that was open. Not waited on: forgetting works with no way out too.)
+      let cookies = server.id == known.current ? pageCookies : nil
+      Ask.send(via: Dial.to(server.remote, by: carrier), "DELETE", "/murmur/anywhere/phones/\(carrier.id)", body: Data("{}".utf8), cookies: cookies, queue: queue) { _ in }
+    }
+    store(for: server.id).forget()
+    known.murmurs.removeAll { $0.id == server.id }
+    let gone = server.id
+    let tell = onForgotten
+    DispatchQueue.main.async { tell?(gone) }
+    guard server.id == known.current else { return save() }
+    known.current = known.murmurs.last?.id
+    kept = known.current.map { store(for: $0) }
     reach = nil
+    failedAt = .distantPast
     pageCookies = nil
     save()
     announce()
@@ -239,17 +298,6 @@ public final class Relay: @unchecked Sendable {
     let server = saved
     let tell = onServerChange
     DispatchQueue.main.async { tell?(server) }
-  }
-
-  /// Takes the sign-in cookies a person got from what sits in front of Murmur (umbrelOS's sign-in page), for the relay to send along.
-  public func adopt(cookies: [String: String]) {
-    queue.async {
-      guard self.saved != nil, !cookies.isEmpty else { return }
-      self.saved?.cookies.merge(cookies) { _, new in new }
-      self.reach = nil
-      self.failedAt = .distantPast
-      self.save()
-    }
   }
 
   // ── Listening ─────────────────────────────────────────────────────────────
@@ -320,146 +368,104 @@ public final class Relay: @unchecked Sendable {
   /// Whether Murmur failed to answer a moment ago: the rest of a page's requests needn't each wait to find out.
   var justFailed: Bool { Date().timeIntervalSince(failedAt) < 1.5 }
 
-  func noteFailed() {
-    failedAt = Date()
-    if saved?.away != true {
-      saved?.away = true
-      save()
-    }
+  private func note(away: Bool?) {
+    guard let index = known.murmurs.firstIndex(where: { $0.id == known.current }), known.murmurs[index].away != away else { return }
+    known.murmurs[index].away = away
+    save()
   }
 
-  /// A phone on mobile data alone can't be on the network a home's Murmur is on: its kept page opens at once.
-  /// (Unless there's a way to it from anywhere.)
-  var hopeless: Bool {
-    guard let saved, let path, saved.remote == nil || carrier == nil else { return false }
-    return Hope.none(for: saved.upstream.host, wifi: path.usesInterfaceType(.wifi), wired: path.usesInterfaceType(.wiredEthernet), other: path.usesInterfaceType(.other))
+  func noteFailed() {
+    failedAt = Date()
+    note(away: true)
   }
+
+  /// A device with no way out at all can't reach anything: its kept page opens at once.
+  var hopeless: Bool { path.map { $0.status != .satisfied } ?? false }
 
   /// How long a screen waits on Murmur before the kept one opens. Shorter when it was away the last time:
   /// it likely still is, and the page saying so beats an empty screen. It takes the page's place the moment it's back.
   var patience: TimeInterval { hopeless ? 0 : saved?.away == true ? min(1, Relay.patience) : Relay.patience }
 
   /// Murmur answered a page: it's in reach, and its app is worth keeping.
-  /// - Parameter home: It answered at its own address on the home network, where it can be asked how to reach it from anywhere.
-  func noteReached(cookies: String?, home: Bool) {
+  func noteReached(cookies: String?) {
     reach = nil
     failedAt = .distantPast
-    if saved?.away == true {
-      saved?.away = nil
-      save()
-    }
+    note(away: nil)
     if let cookies { pageCookies = cookies }
-    guard let saved, let kept else { return }
+    guard let saved, let kept, let dial = dial(saved) else { return }
     let keeper = self.keeper
-    let dial = self.dial(saved)
     queue.asyncAfter(deadline: .now() + Relay.keepAfter) { keeper.keep(via: dial, cookies: cookies, into: kept) }
-    if home { learn(from: saved, cookies: cookies) }
   }
 
-  // ── Home, or anywhere ─────────────────────────────────────────────────────
-
-  /// How long home gets to answer when there's another way: on the same Wi-Fi it answers in a few milliseconds.
-  static var homePatience: TimeInterval = 1.5
-  /// How often home is tried again while the other way is in use.
-  static var homeAgain: TimeInterval = 20
-
-  /// The way to a Murmur right now: its address on the home network, and where its server has said how, from anywhere.
-  /// Home comes first and stays the way while it answers. When it doesn't, the other way takes over at once and home is
-  /// tried again quietly, so walking back in the door moves the phone back onto the Wi-Fi without anyone noticing.
-  func dial(_ server: Server) -> Dialer {
-    let home = Dial.to(server.upstream, trusting: server.anchor)
-    guard let remote = server.remote, let carrier else { return home }
-    let anywhere = Dial.to(remote, by: carrier)
-    // One a code led to has no address at home at all.
-    if server.where == .anywhere { return anywhere }
-    return { [weak self] queue, timeout, done in
-      guard let self else { return done(.failure(.unreachable)) }
-      if self.out {
-        self.tryHome(home)
-        return anywhere(queue, timeout) { result in
-          // (Both ways gone is how it looks with no connection at all: home's answer is the one to give.)
-          if case .failure = result { return home(queue, timeout, done) }
-          done(result)
-        }
-      }
-      home(queue, min(timeout, Relay.homePatience)) { result in
-        switch result {
-        case .success:
-          done(result)
-        case .failure(let error):
-          // (Something else answering at home's address, as at a friend's with an Umbrel of their own, is home out of
-          // reach too: the other way is Murmur itself, known by its key. If there's no getting there, home's answer stands.)
-          anywhere(queue, timeout) { other in
-            guard case .success = other else { return done(.failure(error)) }
-            self.out = true
-            self.triedHomeAt = Date()
-            done(other)
-          }
-        }
-      }
-    }
+  /// Whether a page Murmur answered with says the two have grown apart: Murmur says its own version and the oldest app
+  /// it works with on every page, and the app knows the oldest Murmur it works with. The app's own page then stands
+  /// in, to say which of the two to update. (A Murmur that says neither is taken as it is.)
+  func apart(_ head: HTTPHead) -> Reach? {
+    if Version.older(app.version, than: head["Murmur-App-Floor"]) { return .appTooOld }
+    if Version.older(head["Murmur-Version"], than: Relay.murmurFloor) { return .murmurTooOld }
+    return nil
   }
 
-  private func tryHome(_ home: Dialer) {
-    guard Date().timeIntervalSince(triedHomeAt) > Relay.homeAgain else { return }
-    triedHomeAt = Date()
-    home(queue, Relay.homePatience) { [weak self] result in
-      guard case .success(let (wire, _)) = result else { return }
-      wire.cancel()
-      self?.out = false
-    }
+  // ── The way to a Murmur ───────────────────────────────────────────────────
+
+  /// The way to a Murmur: by its key, whichever network either is on. Nil with no carrier to take it (the app always brings one).
+  func dial(_ server: Server) -> Dialer? {
+    carrier.map { Dial.to(server.remote, by: $0) }
   }
 
   /// Why a code didn't lead to a Murmur.
   enum CodeError: String, Error {
     /// The Murmur answered and wouldn't take it: used already, or more than ten minutes old.
     case refused = "code"
+    /// The Murmur has had too many wrong codes and takes none for a minute: this one wasn't so much as looked at.
+    case busy
     /// Nothing answered: the Murmur is off, or this device has no connection.
     case unreachable
   }
 
-  /// Shows a code to the Murmur it names. If the Murmur takes it, this device is one it lets in from then on. Called on `queue`.
-  func introduce(_ code: Code, _ done: @escaping (Result<Found, CodeError>) -> Void) {
+  /// Shows a code to the Murmur it names. If the Murmur takes it, this device is one it lets in from then on, and the
+  /// Murmur is the one this device opens. Called on `queue`.
+  func pair(_ code: Code, _ done: @escaping (Result<Server, CodeError>) -> Void) {
     guard let carrier else { return done(.failure(.unreachable)) }
     let body = try? JSONSerialization.data(withJSONObject: ["code": code.text, "name": app.device])
-    Ask.send(via: Dial.to(code.remote, by: carrier), "POST", "/murmur/anywhere/pair", body: body, queue: queue, timeout: 20) { [weak self] result in
-      guard let self, case .success(let answer) = result else { return done(.failure(.unreachable)) }
-      guard answer.status == 200, let port = answer.json?["port"] as? Int, let port = UInt16(exactly: port), port > 0 else { return done(.failure(.refused)) }
-      // It has no address on any network. This one is made of its id, so the page and what's kept for it have a name to go by.
-      let found = Found(
-        upstream: Upstream(secure: false, host: "\(code.remote.id.prefix(20)).anywhere", port: port), where: .anywhere, signIn: false,
-        remote: Remote(id: code.remote.id, relay: code.remote.relay, port: port))
-      self.introduced[found.origin] = found
-      done(.success(found))
+    claim(code, as: carrier.id) { [weak self] in
+      guard let self else { return }
+      Ask.send(via: Dial.to(code.remote, by: carrier), "POST", "/murmur/anywhere/pair", body: body, queue: self.queue, timeout: 20) { [weak self] result in
+        guard let self, case .success(let answer) = result else { return done(.failure(.unreachable)) }
+        if answer.status == 429 { return done(.failure(.busy)) }
+        guard answer.status == 200, let json = answer.json, let port = json["port"] as? Int, let port = UInt16(exactly: port), port > 0 else {
+          return done(.failure(.refused))
+        }
+        // Where it says it's opened in a browser: only ever shown, and only if it's an address at all.
+        let address = (json["address"] as? String).flatMap { Upstream(origin: $0)?.origin }
+        let server = Server(remote: Remote(id: code.remote.id, relay: code.remote.relay, port: port), address: address)
+        self.open(server)
+        done(.success(server))
+      }
     }
   }
 
-  /// At home, a Murmur is asked how it's reached from anywhere, and told this device is one to let in (`POST /murmur/anywhere/phones`).
-  /// Once a day is plenty: neither answer changes. A Murmur from before it could be reached this way says nothing, and nothing is kept.
-  private func learn(from server: Server, cookies: String?) {
-    guard let carrier, server.where != .anywhere, Date().timeIntervalSince(learnedAt) > 24 * 60 * 60 else { return }
-    learnedAt = Date()
-    let queue = self.queue
-    let body = try? JSONSerialization.data(withJSONObject: ["id": carrier.id, "name": app.device])
-    let gate = Cookies.header(server.cookies.sorted { $0.key < $1.key }.map { ($0.key, $0.value) } + Cookies.pairs(cookies).filter { server.cookies[$0.name] == nil })
-    Ask.send(via: Dial.to(server.upstream, trusting: server.anchor), "POST", "/murmur/anywhere/phones", body: body, cookies: gate, queue: queue) { [weak self] result in
-      guard let self, case .success(let answer) = result, answer.status == 200, answer.isJSON, let json = answer.json,
-        json["available"] as? Bool == true, json["on"] as? Bool == true, let id = json["id"] as? String, Remote.isID(id),
-        let port = json["port"] as? Int, let port = UInt16(exactly: port), self.saved?.upstream == server.upstream
-      else { return }
-      let remote = Remote(id: id, relay: json["relay"] as? String, port: port)
-      guard self.saved?.remote != remote else { return }
-      self.saved?.remote = remote
-      self.save()
-      self.announce()
-    }
+  /// How long the gate is waited for before the code is tried anyway.
+  static let gatePatience: TimeInterval = 4
+
+  /// Shows the gate this code's scramble, so Murmur's relays let this device through to the Murmur that made it. Then
+  /// goes on, on `queue`, whatever the gate said: its Murmur may be reachable without a relay, and says no for itself.
+  private func claim(_ code: Code, as id: String, then: @escaping @Sendable () -> Void) {
+    guard let gate, Gate.runs(code.remote.relay) else { return then() }
+    var request = URLRequest(url: gate.appendingPathComponent("claim"), timeoutInterval: Relay.gatePatience)
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = try? JSONSerialization.data(withJSONObject: ["murmur": code.remote.id, "phone": id, "proof": Gate.proof(of: code)])
+    let session = URLSession(configuration: .ephemeral)
+    session.dataTask(with: request) { [queue] _, _, _ in
+      session.finishTasksAndInvalidate()
+      queue.async(execute: then)
+    }.resume()
   }
 
   /// Tells this device's Murmur where one of its agent-at-work Live Activities can be reached (`POST`, with the chat's tag
   /// and which Hermes), or that it's gone (`DELETE`): `POST|DELETE /murmur/notifications/activities` (server/notifications.ts).
-  /// Signed in as the page is, as `learn` asks, and by whichever way the relay is reaching Murmur right now, home or
-  /// anywhere (the sign-in held for what sits in front of Murmur at home goes only home). Says Murmur's answer's status,
-  /// or nil when it couldn't be reached (or there's no Murmur).
+  /// Signed in as the page is. Says Murmur's answer's status, or nil when it couldn't be reached (or there's no Murmur).
   public func activity(_ method: String, address: String, tag: String? = nil, hermes: String? = nil) async -> Int? {
     var body: [String: String] = ["address": address]
     if method == "POST" {
@@ -467,39 +473,14 @@ public final class Relay: @unchecked Sendable {
       body["hermes"] = hermes
     }
     guard ["POST", "DELETE"].contains(method), let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else { return nil }
-    let ask: (Dialer, Server, String?)? = queue.sync { saved.map { (dial($0), $0, pageCookies) } }
-    guard let (dial, server, page) = ask else { return nil }
-    let cookies = { (upstream: Upstream) -> String? in
-      let pairs = Cookies.pairs(page).filter { server.cookies[$0.name] == nil }
-      let held = upstream == server.upstream ? server.cookies.sorted { $0.key < $1.key }.map { ($0.key, $0.value) } : []
-      return Cookies.header(held + pairs)
-    }
+    let ask: (Dialer, String?)? = queue.sync { saved.flatMap { dial($0) }.map { ($0, pageCookies) } }
+    guard let (dial, cookies) = ask else { return nil }
     return await withCheckedContinuation { continuation in
       queue.async {
-        Ask.send(via: dial, method, LiveWork.route, body: data, cookiesFor: cookies, queue: self.queue) { result in
+        Ask.send(via: dial, method, LiveWork.route, body: data, cookies: cookies, queue: self.queue) { result in
           continuation.resume(returning: (try? result.get())?.status)
         }
       }
     }
-  }
-
-  func looked() {
-    let tell = onLooked
-    DispatchQueue.main.async { tell?() }
-  }
-
-  /// One of the page's calls was sent to a sign-in page somewhere else instead of answered. Said once, not for every call that follows.
-  func noteSignedOut() {
-    guard Date().timeIntervalSince(signedOutAt) > 5 else { return }
-    signedOutAt = Date()
-    let tell = onSignedOut
-    DispatchQueue.main.async { tell?() }
-  }
-
-  /// A cookie that only a secure page may hold can't live in the web view at a plain local address: the relay holds it instead.
-  func hold(cookie name: String, _ value: String?) {
-    guard saved != nil else { return }
-    if let value { saved?.cookies[name] = value } else { saved?.cookies[name] = nil }
-    save()
   }
 }

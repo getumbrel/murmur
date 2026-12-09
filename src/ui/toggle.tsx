@@ -1,4 +1,5 @@
 import { cn } from '@/lib/cn'
+import { haptic } from '@/lib/haptics'
 
 // The iOS switch: 51×31 with a 27px knob that stretches toward its travel
 // while pressed and settles with a spring when let go.
@@ -17,7 +18,10 @@ export function Toggle({
       role="switch"
       aria-checked={checked}
       aria-label={label}
-      onClick={() => onChange(!checked)}
+      onClick={() => {
+        haptic()
+        onChange(!checked)
+      }}
       className={cn(
         'group relative h-[31px] w-[51px] flex-none rounded-full p-[2px] transition-colors duration-250 ease-out',
         checked ? 'bg-success' : 'bg-fill-3',

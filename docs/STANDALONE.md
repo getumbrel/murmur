@@ -149,6 +149,8 @@ Beside it, `DATA_DIR/browser-frames/` holds the last picture of an agent's brows
 
 `DATA_DIR/anywhere.json` (mode 0600) is there once Anywhere has been turned on: the server's own secret key for it, whether it's on, and the phones it lets in, each by its id and name ([`ANYWHERE.md`](ANYWHERE.md)).
 
+`DATA_DIR/stores.json` (mode 0600): which stores Murmur's apps were found in, and whether their arrival has been announced here ([`ANYWHERE.md`](ANYWHERE.md#when-the-apps-are-out)).
+
 Keep the data volume private. If you'd rather not keep the Hermes password on disk, pass it as `HERMES_PASSWORD` from your secret manager instead. Settings that come from the environment are never written to the file.
 
 ## Environment
@@ -170,6 +172,7 @@ Keep the data volume private. If you'd rather not keep the Hermes password on di
 | `MURMUR_ALLOWED_HOSTS` | unset | Extra host names Murmur answers to, comma-separated. A leading dot (`.example.com`) allows subdomains, and `*` turns the check off (only safe behind a proxy that signs people in, as on umbrelOS). |
 | `MURMUR_LOCAL_MODEL_URLS` | Ollama and LocalAI on umbrelOS | `Name=url` pairs to look for local model servers. |
 | `MURMUR_ANYWHERE_RELAYS` | the library's own public relays | Relay servers for Anywhere to use instead, as URLs, comma-separated ([`ANYWHERE.md`](ANYWHERE.md)). |
+| `MURMUR_APP_STORES` | unset: Murmur checks | Which stores have Murmur's iPhone and Android apps: `ios`, `android`, both (`ios,android`), or `none`. Until a store has the app, Murmur doesn't offer it, and Settings has no Devices row unless a device was already added. Unset, Murmur finds out by itself: a few seconds after it starts and then every six hours, it asks each store's link (`link.umbrel.com`) whether it leads to the app yet, sending nothing about you or this Murmur, and stops asking about a store once it does. Set it (even to `none`) and Murmur never asks ([`ANYWHERE.md`](ANYWHERE.md#when-the-apps-are-out)). |
 | `STATIC_DIR` | `dist` | The built web app. |
 
 ## Server API

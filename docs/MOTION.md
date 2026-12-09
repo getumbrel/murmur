@@ -38,6 +38,17 @@ Motion in Murmur is how the app shows it's alive. Agents have presence, the inte
   - **2.26s, words.** The title, then the line, then Get started rise in.
   - **Cost.** Under 2ms of script a frame at 4× CPU throttle, with no dropped frames. Each buddy's portrait is painted to a bitmap once, so the volume filter never re-runs.
   - **Reduced motion, or coming back:** everything is in place from the first frame, still, with no blink.
+- **The code (Add a device).** A flock that lands. One canvas over the window, only while something flies, on one clock in one rAF loop (`features/anywhere/flight.ts`, sharing the murmuration's helpers in `lib/flock.ts`); the still drawing and the flock read one plan (`features/anywhere/code-art.ts`), so the hand-over is the same shapes in the same places. Everything is seeded from the code's letters, so a code plays the same way every time.
+  - **On its way.** A few hundred dark birds wheel inside the paper tile.
+  - **Landing, 560ms.** Each dark module takes its seat, the finder patterns first, the data rippling out from them, each bird curling a little its own way; the still drawing comes up under the last of them in 100ms, and the canvas goes.
+  - **Waiting.** Nothing inside the code or its quiet zone moves, to the pixel (the scan gate checks): only the Buddies in the middle blink and now and then glance about together, and a faint halo breathes outside the tile. The sheet looks for the device every 500ms while a live code is in front of someone.
+  - **Run out.** The ink drains to grey and blurs, the Buddies doze, and New code's birds take the old one's seats (500ms).
+  - **The device arrives.** 0–140ms the Buddies' eyes widen and a violet ring sweeps out from the middle, and the line, buttons and countdown under the code fade away (200ms); 140–600ms the joins between modules melt (100ms) and the modules lift off from the middle out, rounding into dots, the finder patterns last, while the small Buddies shrink away; 600–1300ms they turn once as a tight murmuration, violet on the left wing and coral on the right. At 570ms the paper folds into the flock: a rounded square that follows the flock's middle, shrinking and fading by 860ms (never a white flash in the dark, never a clipped corner), and only once it's gone does Done rise in under it (6px, 280ms), so nothing new ever shows behind the tile. 1300–1750ms the flock pours into the two Buddies of a larger mark (paired by angle, left birds to the violet one; spares fade), the dots swell and run together; the real happy mark comes up under them over the last 80ms, so the flock hands over to it whole, and it hops, with the tap you can feel. Then the device's name rises (8px, 320ms) and the line under it. Done skips to the end. Seen only once the page is back in front, it plays 1.7× as fast.
+  - **In the sheet.** The flock keeps to the sheet: it's drawn only on the sheet's own surface (its corners too), and when the code gives way to the shorter Joined view, the sheet settles to its new height with the birds riding in it, so on a phone, where the sheet rises from the bottom, no bird is ever over the dimmed page behind.
+  - **Get the app.** The code to the store is drawn the same way, on the same paper at the same size (`features/get-app/store-code.ts`), so its Next into Add a device is one tile, its code redrawn. Choosing the other phone cross-fades the ink only (the new in 120ms, the old out over 280ms): the paper and the Buddies stay, and what's dark in both never dims. No flock there; it's the arrival's. With the app in one store only there's no switch: that phone's name ("Murmur for iPhone") is the heading in the switch's place, as Add a device's name is on the next step, so the tile still doesn't move.
+  - **On the phone.** Nothing of this: the scanner keeps its own quiet moment (the corners close on the code, the picture holds, a check settles in the middle, then Murmur). The flock is the computer's, where the code is shown.
+  - **Cost.** About 1.2ms of script a frame for the lift-off in headless Chromium (the first frame paints the Buddies' portraits once). DPR capped at 2, one path per colour.
+  - **Reduced motion.** No birds and no breathing: the code fades in, and the arrival is a 200ms cross-fade to the still happy mark and the name.
 - **Splash.** The bare mark rises in (breathing, blinking) when loading is slow. When the app is ready it dissolves in over it, slow and soft. In Murmur's own app the app draws the same mark in the same place before the page exists, and the page's keeps its clock, so the two are one mark (`docs/IOS.md`, "Never a blank moment").
 - **Buddy flight.** An agent's buddy is one thing that travels: from its roster row (or its card in All agents) to its page's hero, into the chat header, and back the same way. It uses the View Transitions API (`src/lib/transitions.ts`): the face being left gets `view-transition-name: buddy`, the update runs, and the face being arrived at takes the name, so one name morphs between the two. A group's buddies fly together as one. The page itself pushes in iOS-style: the new page slides in from the right at 100%→0 over 320ms with `--ease-sheet`, and the old page drifts left by -25% and dims. On wide screens the sidebar stays put, the main pane crossfades and the buddy doesn't fly. Under reduced motion every change is a 150ms crossfade; where View Transitions aren't supported, it's an instant change.
 - **The agent pays attention.** The header buddy has a `listening` state: while you type, its eyes glance down toward the composer. When you send, it blinks once and goes to `thinking`. When the reply streams, it settles back to `idle`.
@@ -65,7 +76,77 @@ Motion in Murmur is how the app shows it's alive. Agents have presence, the inte
 - **A machine's screen.** Each new picture decodes first, then fades in over the last (240ms), so the screen never blinks. Where the agent pressed, a 2px ring in its colour opens from `scale(.45)` to 1.35 and fades over 760ms, with a dot that lingers a beat longer. Only while it works; a reply from before is still. Reduced motion: a 150ms crossfade and the dot fading in place.
 - **An agent's browser.** While it works, the window unfolds under its step (a measured height spring, `duration .4, bounce 0`), a loading bar sweeps along its top until the browser has drawn, and a soft ring breathes out of the Live dot. When the reply ends, nothing moves: the page it left decodes first, then settles over the last still (240ms), and the tag fades to the site's icon and name. A chat opened later has it in place already, with no entrance. Reduced motion: 150ms fades, and no unfolding.
 - **Made by.** A face fades in once it's decoded, from `scale(1.03)` (420ms, ease-out) over a skeleton; a page's small copy fades in once it's drawn. A picture grows out of its tile into full screen and shrinks back into it, with the tile's own corners (14px), and swipes on through the others. Going to the reply that handed something over, the thread only moves if it's out of sight, and the thing holds a halo in Find's colour (a 6px outline, so its own ring stays) for a second, then fades it (2.6s in all). It's an animation, not a class, so a picture loading in under it doesn't put it out, and it only fades, so it stays with reduced motion.
-- **Haptics.** A light tick on send, Allow and creating an agent (`src/lib/haptics.ts`): the phone's own in Murmur's iPhone app, 8–12ms of `navigator.vibrate` on Android, nothing anywhere else. Never buzz on streaming.
+- **Haptics.** A language of its own, below.
+
+## Haptics
+
+A tap you can feel says one thing: what just happened, by what it means, never how much. Murmur has six, and uses them the way an iPhone's own apps do: rarely, at the moment something lands, and never as decoration. A wall of ticks is failure. `src/lib/haptics.ts` is the page's side; the apps play the phone's own (`ios/Murmur/Haptics.swift`, `android/.../Haptics.kt`), and a browser on Android a few milliseconds of `navigator.vibrate`. iOS Safari and desktops have nothing to play.
+
+| Kind | Means | iPhone | Android | Android browser |
+|---|---|---|---|---|
+| `tick` | Something you did took hold. | light impact | `CONTEXT_CLICK` | 10ms |
+| `select` | Moving between choices. | selection | `SEGMENT_FREQUENT_TICK` (14+), else `CLOCK_TICK` | 4ms |
+| `soft` | Something you didn't do arrived while you watched. | soft impact | `GESTURE_END` (11+), else `CONTEXT_CLICK` | 16ms |
+| `medium` | A connection made, or something that wants you. | medium impact | `VIRTUAL_KEY` | 24ms |
+| `success` | A setting-up moment done. | notification success | `CONFIRM` (11+), else `VIRTUAL_KEY` | 8 · 70 · 12ms |
+| `warning` | Refused, or it didn't work. | notification warning | `REJECT` (11+), else `LONG_PRESS` | 14 · 90 · 14ms |
+
+**Rules**
+
+1. **One moment, one tap.** Two within 60ms are one: the second never plays. Where a tap and its result land together, only one is felt: the tap's when the result is the tap's own doing (Send, Stop, Mute), the result's when the tap only asked for it (Create plays `success`, not a tick and then `success`; End call plays the call's `soft`).
+2. **Only for the page in front.** Nothing while the page is hidden, or the app is in the background (each app checks again).
+3. **Never during streaming, scrolling or typing.** Words arriving, steps ticking by and the thread following them are silent.
+4. **Arrivals (`soft`, `medium`, and `warning` for a reply that failed) keep extra rules** (`arrival()`): only for the chat or call actually on screen, never for other chats (that's what notifications are for); never while a finger is down or within 600ms of the person scrolling or typing; never within a second of a tap they felt (a reply back that fast belongs to Send). Each is felt once: a reply's tool steps, helpers and words don't count, only the turn coming to rest, and a turn that goes straight on to a queued message is felt once, at the end (`features/chat/arrivals.ts`). A stopped turn is felt by nobody: Stop was the moment. A failed one warns only when an error shows (a limit with a time on it is a rest, not a failure).
+5. **A group's round is one moment.** Felt once, when the last agent is done and the room has stayed at rest for 800ms, not as each agent finishes: the round is what the person asked for, and five agents in a row would be five buzzes.
+6. **Calls speak for themselves.** While a call is on, the chat behind it is silent; the call has its own moments.
+7. **Older apps.** An app from before a kind plays its default for one it doesn't know (a light tap on iPhone, a clock tick on Android), close enough for every kind, so the page never maps kinds by the app's version. A new kind must stay acceptable as that default.
+
+**Felt**
+
+| Moment | Kind | Why |
+|---|---|---|
+| Send (a chat, a group) | `tick` | The one tap you make most; it took. |
+| Stop a reply; stop what's still running | `tick` | It took; the stopped turn is then silent. |
+| Answer an agent's question; send a secret it asked for | `tick` | An answer is a send. |
+| Allow (approvals, someone asking to join) | `tick` | A yes that took. Don't allow stays silent. |
+| A tapback picked | `tick` | As in Messages. |
+| Hold a row or a message for its menu; hold a memory to reveal it | `tick` | The press became something else. Picking from the menu is silent. |
+| A switch (`Toggle`) | `tick` | A setting changed under your finger. |
+| Copy (a copy button's check) | `tick` | The only sign it worked. |
+| Pin a model | `tick` | It moved. |
+| Dictation starts recording | `tick` | The microphone is on: the panel covers the box as you feel it. |
+| Mute or unmute on a call | `tick` | Your eyes are often off the screen on a call. |
+| Agreeing to connect an app through Nous | `tick` | The sign-in is about to take over. |
+| A segmented control moved (theme, text size, thinking level, repeat…) | `select` | Moving between choices, as a picker. Pressing the one you're on is silent. |
+| A model, a voice, a colour, a personality, a server, a day, a mode, a chip in a question, a checkbox row | `select` | The same: a choice among choices. |
+| A swipe crossing to its full action | `select` | Under the thumb as it arms; letting go is silent. |
+| The agent finishes, in the chat on screen | `soft` | It came to you while you watched. |
+| A group's round ends, in the group on screen | `soft` | Once a round. |
+| A call ends, either side | `soft` | The line went quiet (with the chime where there is one). |
+| A call picks up | `medium` | A connection made, as a phone call's. On iPhone it stands in for the chime. |
+| The agent asks (approval, question, something to fill in), in the chat, group or call on screen | `medium` | Something wants you. |
+| An agent made; a routine made; a skill added; an app, email, Telegram, WhatsApp or Matrix connected; a device added | `success` | Setting up, done. |
+| Signed in to Murmur; connected to a Hermes; a found Hermes chosen; "Your agents are here" | `success` | The same, at the start. |
+| A wrong password; a Hermes that refused or wasn't there; an app, email, MCP, Matrix or voice key that didn't connect; a code that failed | `warning` | Refused. |
+| A reply that failed with an error shown, in the chat on screen | `warning` | It didn't work. |
+
+**Silent, on purpose**
+
+- Streaming words, steps, helpers, the plan ticking, compaction: rule 3.
+- Other chats finishing or asking: notifications are for those, and the lists show it.
+- Scrolling, the thread following a reply, Latest, Find.
+- Sheets opening, closing or being dragged; pages pushing; the Buddy's flights. Motion already says it.
+- Tapping rows, links and buttons that only go somewhere (open a chat, an agent, Settings).
+- Menu items, once the menu that ticked is open: Copy, Delete, Rename, Mark unread from a menu.
+- Don't allow; Skip; Cancel; Back. Saying no needs no ceremony.
+- Edit, Retry, Continue in a new chat, Reply to a part: the thread's own motion shows them.
+- Deleting things: the confirm is the moment, and Apple's own deletes don't buzz.
+- Starting a call (the circle grows out of the button, and the pickup is felt), Type instead, and the new voice taking over mid-call (picking it was the `select`; the call carries on, with no chime and no tap).
+- The connection pill, the offline banner, toasts: ambient news, not something you did or that wants you.
+- Typing, @mentions, the + menu, slash commands, pasting, dropping files.
+- Hearts on "thanks": your Send was the tap.
+- The onboarding flock and the Gathering's individual landings (only its end is felt), the splash, the scanner's corners closing.
+- The Buddy: nothing in Murmur answers its touch yet. If it ever does, a tap on it is `soft`.
 
 ## Things that must not move
 

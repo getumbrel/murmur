@@ -22,6 +22,7 @@ import { slugFor } from '@/state/agents'
 import { ServerChips } from '@/features/connection/server-chips'
 import { agentIdOn } from '@/hermes/instance'
 import { useKeyboardInset } from '@/features/chat/use-keyboard-inset'
+import { haptic } from '@/lib/haptics'
 
 // Make or edit an agent: a name, a colour, what it's for and how it talks.
 // The preview orb at the top is the agent; everything below shapes it live.
@@ -292,6 +293,7 @@ export function AgentFields({
     happy.current = setTimeout(() => setOrbState('idle'), 900)
   }
   const pickHue = (hue: number) => {
+    if (hue !== draft.hue) haptic('select')
     set({ hue })
     hop()
   }
@@ -470,6 +472,7 @@ export function AgentFields({
                   role="radio"
                   aria-checked={selected}
                   onClick={() => {
+                    if (!selected) haptic('select')
                     set({ personality: p.id })
                     setFocusCustom(p.id === 'custom')
                   }}

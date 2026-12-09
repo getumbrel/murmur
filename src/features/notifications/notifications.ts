@@ -3,7 +3,7 @@
 // and the phone asleep. Here the device signs up: a browser subscribes to
 // pushes, which public/sw.js shows; the desktop app asks the server to show
 // them itself; Murmur's own app hands over a subscription it makes as a
-// browser would, which reaches it through Apple (push/). Murmur asks once, in
+// browser would, which reaches it through Apple or Google (push/). Murmur asks once, in
 // its own words (notify.tsx), before the browser does (the app asks at first
 // open), and Settings can turn them off. The choice is this device's, for
 // every Hermes.

@@ -17,10 +17,10 @@ import android.view.WindowManager
 import android.util.Log
 import androidx.core.content.edit
 import androidx.core.content.getSystemService
+import com.umbrel.murmur.relay.Gate
 import com.umbrel.murmur.relay.Relay
 import com.umbrel.murmur.relay.Server
 import com.umbrel.murmur.relay.ShellFiles
-import com.umbrel.murmur.relay.Upstream
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,7 +29,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
-/** A page the window can be on: the app's own (finding a Murmur), or the person's Murmur. */
+/** A page the window can be on: the app's own (the Murmurs this device knows), or one of the person's Murmurs. */
 data class Page(
   val kind: Kind,
   /** Where in it to open: a path, with its query. */
@@ -40,7 +40,8 @@ data class Page(
   sealed interface Kind {
     data object Shell : Kind
 
-    data class Murmur(val upstream: Upstream) : Kind
+    /** By the Murmur's id, which never changes. */
+    data class Murmur(val id: String) : Kind
   }
 
   /**
@@ -50,11 +51,11 @@ data class Page(
   val profile: String
     get() = when (kind) {
       Kind.Shell -> "shell"
-      is Kind.Murmur -> kind.upstream.key
+      is Kind.Murmur -> kind.id
     }
 }
 
-/** Whose page the window is on, when it isn't Murmur's: a sign-in in front of it. */
+/** Whose page the window is on, when it isn't Murmur's: a sign-in somewhere a page sent it, say. */
 data class Elsewhere(val host: String, val secure: Boolean)
 
 /** Everything the window draws from. */
@@ -95,6 +96,23 @@ data class Shown(
 fun kind(hinge: Boolean, widthPx: Int, heightPx: Int, density: Float): String =
   if (!hinge && minOf(widthPx, heightPx) / density >= 600) "tablet" else "phone"
 
+/**
+ * What a Murmur's Settings lists this device as: the name the person gave it ("Pixel 9", "Craig’s phone"), else its
+ * maker and model ("Samsung Galaxy S25"), else what it is ("Android phone"). A name that's a build's own word for itself
+ * (an emulator's "sdk_gphone64_arm64") is no name to show anyone.
+ */
+fun deviceName(given: String?, maker: String, model: String, kind: String): String {
+  val machine = Regex("^[A-Za-z0-9]+(_[A-Za-z0-9]+)+$")
+  fun usable(name: String?) = name?.trim()?.takeIf { it.isNotEmpty() && !machine.matches(it) }
+  usable(given)?.let { return it }
+  val made = usable(model)
+  if (made != null) {
+    val by = maker.trim().replaceFirstChar { it.titlecase() }
+    return if (by.isEmpty() || by.equals("unknown", true) || made.startsWith(by, ignoreCase = true)) made else "$by $made"
+  }
+  return "Android $kind"
+}
+
 class Model(private val app: Application) {
   val version: String = BuildConfig.VERSION_NAME
 
@@ -103,7 +121,7 @@ class Model(private val app: Application) {
 
   val relay: Relay
 
-  /** The way to a Murmur when home is out of reach (Away.kt). */
+  /** The way to a Murmur (Away.kt). */
   val carrier: Away
 
   /** What the pages share and save (Files.kt). */
@@ -120,6 +138,11 @@ class Model(private val app: Application) {
     get() = prefs.getBoolean("askedNotifications", false)
     set(value) = prefs.edit { putBoolean("askedNotifications", value) }
 
+  /** The local network question has been put, after the notifications one (MainActivity). It's never put again. */
+  var askedLocalNetwork: Boolean
+    get() = prefs.getBoolean("askedLocalNetwork", false)
+    set(value) = prefs.edit { putBoolean("askedLocalNetwork", value) }
+
   /** How Murmur's page looks (its theme and text size, as it set them on itself), for the app's own page to match. */
   var look: Map<String, String> = prefs.getString("look", null)?.let { read(it) }.orEmpty()
     set(value) {
@@ -132,7 +155,6 @@ class Model(private val app: Application) {
       follow(theme)
     }
 
-  private var known: Server?
   private var turn = 0
   /** Murmur's page as it is now: when it began loading, and whether it has drawn (or never will). */
   private var began = launched
@@ -151,6 +173,7 @@ class Model(private val app: Application) {
     carrier = Away(app, storage)
     relay = Relay(Relay.App("android", device(app), version, name(app)), assets(app), storage)
     // (Once this device's key is known, which is at once from the second launch on.)
+    relay.gate = Gate.ADDRESS
     carrier.ready.thenAccept { id -> if (id.isNotEmpty()) relay.carrier = carrier }
     Network.watch(app, relay)
     files = Files(app, relay)
@@ -161,11 +184,10 @@ class Model(private val app: Application) {
       if (strict) Log.i(TAG, "The web view connects from this process: only this process reaches the relay from now on")
       else Log.w(TAG, "The web view connects from another process: the relay goes by its cookie alone this launch")
     }
-    known = relay.server
-    val first = known
+    val first = relay.server
     state = MutableStateFlow(
       Shown(
-        murmur = first?.let { Page(Page.Kind.Murmur(it.upstream), "/") },
+        murmur = first?.let { Page(Page.Kind.Murmur(it.id), "/") },
         own = if (first == null) Page(Page.Kind.Shell, "/__app/") else null,
         theme = theme(look["theme"]),
         whole = prefs.getStringSet("whole", null).orEmpty(),
@@ -174,8 +196,8 @@ class Model(private val app: Application) {
     shown = state.asStateFlow()
     unstick()
     relay.onServerChange = { server -> main.post { changed(server) } }
-    relay.onSignedOut = { main.post { update { it.copy(again = it.again + 1) } } }
-    // A request carried from anywhere while the app is off the screen woke the carrier: it rests again a while later.
+    relay.onForgotten = { id -> main.post { forgot(id) } }
+    // A request carried while the app is off the screen woke the carrier: it rests again a while later.
     carrier.opened = {
       main.post {
         if (away && !listeningIn && !main.hasCallbacks(rest)) {
@@ -245,7 +267,7 @@ class Model(private val app: Application) {
     }
   }
 
-  /** Brings up the app's own page: which Murmur this device opens, and choosing another. Murmur stays as it is underneath. */
+  /** Brings up the app's own page: the Murmurs this device knows, and connecting to another. Murmur stays as it is underneath. */
   fun showOwn(path: String = "/__app/") {
     leaving = false
     update { it.copy(own = next(Page.Kind.Shell, path), ownUp = if (it.own == null) it.murmur == null else it.ownUp, chosen = false) }
@@ -255,7 +277,7 @@ class Model(private val app: Application) {
   fun leaveOwn(path: String = "/") {
     val server = relay.server ?: return
     if (state.value.own == null || leaving) return
-    val kind = Page.Kind.Murmur(server.upstream)
+    val kind = Page.Kind.Murmur(server.id)
     if (state.value.murmur?.kind != kind) update { it.copy(elsewhere = null, chosen = true, murmur = next(kind, path)) }
     // The one just chosen has been loading under this page since it was (changed), so it's usually there. If it hasn't
     // drawn yet, the cover takes the rest of the wait on the clock of that loading, and this page goes once it's under it.
@@ -276,7 +298,7 @@ class Model(private val app: Application) {
   }
 
   /**
-   * A code from a Murmur's Settings (Anywhere › Add a phone), opened from a link or scanned: the app's own page takes it
+   * A code from a Murmur's Settings (Anywhere › Add a device), opened from a link or scanned: the app's own page takes it
    * from there, as if it had been pasted in.
    */
   fun take(code: Uri) {
@@ -284,12 +306,13 @@ class Model(private val app: Application) {
     showOwn("/__app/?code=" + Uri.encode(code.toString()))
   }
 
-  /** Opens a place in Murmur from outside it: the launcher's New chat. */
-  fun open(path: String) {
+  /** Opens a place in Murmur from outside it: the launcher's New chat. In a given Murmur, if it's one this device knows. */
+  fun open(path: String, id: String? = null) {
+    if (id != null) relay.choose(id)
     val server = relay.server ?: return
     cover()
     leaving = false
-    update { it.copy(elsewhere = null, murmur = next(Page.Kind.Murmur(server.upstream), path), own = null) }
+    update { it.copy(elsewhere = null, murmur = next(Page.Kind.Murmur(server.id), path), own = null) }
   }
 
   /**
@@ -329,19 +352,40 @@ class Model(private val app: Application) {
   }
 
   private fun changed(server: Server?) {
-    // A Murmur forgotten takes what this device kept of it along: its chats as last seen, its drafts, its sign-in.
-    val known = known
-    if (known != null && known.upstream != server?.upstream) {
-      val kind = Page.Kind.Murmur(known.upstream)
-      forgotten.add(Page(kind, "/").profile)
-      prefs.edit { putStringSet("forgotten", forgotten.toSet()) }
-      update { if (it.murmur?.kind == kind) it.copy(murmur = null, elsewhere = null) else it }
+    if (server == null) {
+      // The last one forgotten: nothing to show but the app's own page, which is where it was forgotten.
+      update { it.copy(murmur = null, elsewhere = null, own = it.own ?: next(Page.Kind.Shell, "/__app/"), ownUp = true) }
+      return
     }
-    this.known = server
     // A Murmur chosen on the app's own page starts loading under it at once, so it's there, or nearly, by the time that
     // page is done with (leaveOwn).
-    if (server != null && state.value.own != null && state.value.murmur?.kind != Page.Kind.Murmur(server.upstream)) {
-      update { it.copy(elsewhere = null, chosen = true, murmur = next(Page.Kind.Murmur(server.upstream), "/")) }
+    if (state.value.own != null && state.value.murmur?.kind != Page.Kind.Murmur(server.id)) {
+      update { it.copy(elsewhere = null, chosen = true, murmur = next(Page.Kind.Murmur(server.id), "/")) }
+    }
+  }
+
+  /**
+   * A Murmur forgotten takes what this device kept of it along: its chats as last seen, its drafts, its sign-in. (Opening
+   * another of the Murmurs this device knows takes nothing from the one that was open.)
+   */
+  private fun forgot(id: String) {
+    // Its notifications' keys too: what it sends from now on can't be opened here.
+    Notifier.forget(id)
+    val page = Page(Page.Kind.Murmur(id), "/")
+    forgotten.add(page.profile)
+    prefs.edit { putStringSet("forgotten", forgotten.toSet()) }
+    whole(page.profile, false)
+    update {
+      when {
+        it.murmur?.kind != page.kind -> it
+        // Let go of from under the person (that Murmur removed this device: Relay.wasRemoved), not on the app's own page:
+        // that page comes up in its place and says so, and any other Murmur this device knows loads under it (changed).
+        it.own == null -> {
+          leaving = false
+          it.copy(murmur = null, elsewhere = null, own = next(Page.Kind.Shell, "/__app/"), ownUp = true, chosen = false)
+        }
+        else -> it.copy(murmur = null, elsewhere = null)
+      }
     }
   }
 
@@ -441,7 +485,7 @@ class Model(private val app: Application) {
     update { it.copy(elsewhere = elsewhere) }
   }
 
-  /** Someone else's page (a sign-in in front of Murmur) is on screen: nothing of Murmur's to wait for, so the cover lifts. */
+  /** Someone else's page (a sign-in a page sent the window to) is on screen: nothing of Murmur's to wait for, so the cover lifts. */
   fun elsewhereShown() {
     if (state.value.elsewhere == null) return
     if (leaving) left()
@@ -484,7 +528,6 @@ class Model(private val app: Application) {
   fun foreground() {
     away = false
     main.removeCallbacks(rest)
-    relay.networkChanged()
     // Every port it tries was taken at launch: tried again, and the pages opened afresh at the address it has now.
     if (relay.port == 0 && listen()) {
       update { it.copy(murmur = it.murmur?.let { page -> next(page.kind, page.path) }, own = it.own?.let { page -> next(page.kind, page.path) }) }
@@ -563,9 +606,9 @@ class Model(private val app: Application) {
       return size.x to size.y
     }
 
-    /** What a Murmur's Settings lists this device as: the name the person gave it, else its model. */
+    /** What a Murmur's Settings lists this device as (deviceName). */
     fun name(context: Context): String =
-      Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.trim()?.takeIf { it.isNotEmpty() } ?: Build.MODEL
+      deviceName(Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME), Build.MANUFACTURER ?: "", Build.MODEL ?: "", device(context))
 
     /** The app's own page, as `npm run android:shell` built it into the app's assets. */
     fun assets(context: Context): ShellFiles = ShellFiles { path ->

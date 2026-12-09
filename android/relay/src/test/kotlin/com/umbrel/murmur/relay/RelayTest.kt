@@ -53,9 +53,7 @@ class RelayTest : Quick() {
   fun murmurSeesWhatABrowserAtItsOwnAddressWouldSend() {
     val upstairs = Upstairs()
     upstairs.answer { Reply(200, body = "ok") }
-    val relay = relay(to = upstairs)
-    relay.adopt(mapOf("UMBREL_APP_SESSION" to "gate"))
-    val page = Page(relay)
+    val page = Page(relay(to = upstairs))
 
     val answer = page.send(page.head("POST", "/murmur/login?x=1", listOf(
       header("Origin", "http://${page.host}"), header("Referer", "http://${page.host}/settings"),
@@ -65,11 +63,12 @@ class RelayTest : Quick() {
 
     val seen = assertNotNull(upstairs.requests.lastOrNull())
     assertEquals("POST /murmur/login?x=1 HTTP/1.1", seen.startLine)
-    assertEquals(upstairs.upstream.authority, seen["Host"])
-    assertEquals(upstairs.upstream.origin, seen["Origin"])
-    assertEquals(upstairs.upstream.origin + "/settings", seen["Referer"])
-    // The page's own cookies, then the sign-in kept for it. Never the app's own.
-    assertEquals("murmur_session=1.x; UMBREL_APP_SESSION=gate", seen["Cookie"])
+    // Named as Murmur knows itself: its own port on its own machine.
+    assertEquals("localhost:${upstairs.port}", seen["Host"])
+    assertEquals("http://localhost:${upstairs.port}", seen["Origin"])
+    assertEquals("http://localhost:${upstairs.port}/settings", seen["Referer"])
+    // The page's own cookies, and nothing more. Never the app's own.
+    assertEquals("murmur_session=1.x", seen["Cookie"])
     assertEquals("close", seen["Connection"])
     assertEquals("env", seen["X-Murmur-Hermes"])
     assertEquals("{}", upstairs.bodies.last().decodeToString())
@@ -179,7 +178,7 @@ class RelayTest : Quick() {
   @Test
   fun murmurCantSendThePageToAnotherPortOfThisDevice() {
     val upstairs = Upstairs()
-    val origin = upstairs.upstream.origin
+    val origin = upstairs.own.origin
     upstairs.answer { request ->
       when (request.path) {
         "/elsewhere" -> Reply(302, listOf(header("Location", "http://127.0.0.1:9999/a.png")))
@@ -272,7 +271,7 @@ class RelayTest : Quick() {
   @Test
   fun theAnswerIsThePagesAtItsLocalAddress() {
     val upstairs = Upstairs()
-    val origin = upstairs.upstream.origin
+    val origin = upstairs.own.origin
     upstairs.answer { request ->
       when (request.path) {
         "/in" -> Reply(302, listOf(header("Location", "$origin/chat/1?a=b")))
@@ -282,6 +281,7 @@ class RelayTest : Quick() {
           header("Set-Cookie", "murmur_session=1.x; Path=/; Max-Age=60; Domain=umbrel.local; HttpOnly; Secure; SameSite=Lax"),
           header("Set-Cookie", "murmur_servers=env; Path=/"),
           header("Set-Cookie", "__Host-UMBREL_APP_SESSION_HTTPS=gate; Path=/; Secure; HttpOnly"),
+          header("Set-Cookie", "__Secure-token=t; Path=/; Secure"),
           header("Strict-Transport-Security", "max-age=1"), header("Connection", "keep-alive"), header("Keep-Alive", "timeout=5"),
         ), "ok")
       }
@@ -302,10 +302,19 @@ class RelayTest : Quick() {
     assertNull(answer?.head?.get("Strict-Transport-Security"))
     assertNull(answer?.head?.get("Keep-Alive"))
     assertEquals("close", answer?.head?.get("Connection"))
-    // A cookie only a secure page may hold is held by the relay, and goes back to Murmur with every request.
-    assertEquals(mapOf("__Host-UMBREL_APP_SESSION_HTTPS" to "gate"), relay.server?.cookies)
-    page.get("/again")
-    assertEquals("__Host-UMBREL_APP_SESSION_HTTPS=gate", upstairs.requests.lastOrNull()?.get("Cookie"))
+  }
+
+  @Test
+  fun noCookieGoesToMurmurButThePagesOwn() {
+    val upstairs = Upstairs()
+    upstairs.answer { Reply(200, listOf(header("Set-Cookie", "__Host-UMBREL_APP_SESSION_HTTPS=gate; Path=/; Secure; HttpOnly")), "ok") }
+    val page = Page(relay(to = upstairs))
+    // A cookie only a secure page may hold never reaches the page, and the relay holds none of its own to send instead.
+    assertEquals(emptyList(), page.open("/")?.head?.all("Set-Cookie"))
+    page.get("/murmur/session")
+    assertNull(upstairs.requests.last { it.path == "/murmur/session" }["Cookie"])
+    page.get("/murmur/status", listOf(header("Cookie", "murmur_session=1.x")))
+    assertEquals("murmur_session=1.x", upstairs.requests.last { it.path == "/murmur/status" }["Cookie"])
   }
 
   @Test
@@ -398,31 +407,9 @@ class RelayTest : Quick() {
     }
     assertTrue(said, "what's said after the upgrade comes back")
     assertEquals(1, upgrade.get())
-    assertEquals(upstairs.upstream.origin, upstairs.requests.lastOrNull()?.get("Origin"))
+    assertEquals(upstairs.own.origin, upstairs.requests.lastOrNull()?.get("Origin"))
   }
 
-  @Test
-  fun aCallSentToASignInSaysTheSessionRanOutOnce() {
-    val upstairs = Upstairs()
-    upstairs.answer { request ->
-      if (request.path == "/murmur/back") Reply(302, listOf(header("Location", "/chat/1")))
-      else Reply(302, listOf(header("Location", "http://umbrel.local:2000/app-auth?app=murmur")))
-    }
-    val relay = relay(to = upstairs)
-    val said = AtomicInteger()
-    relay.onSignedOut = { said.incrementAndGet() }
-    val page = Page(relay)
-    // A screen being sent to sign in is the sign-in itself, and a redirect within Murmur is just Murmur.
-    page.open("/")
-    page.get("/murmur/back")
-    Thread.sleep(100)
-    assertEquals(0, said.get())
-    page.get("/murmur/session")
-    page.get("/hermes/api/status")
-    eventually("the app hears of it") { said.get() == 1 }
-    Thread.sleep(100)
-    assertEquals(1, said.get())
-  }
 
   @Test
   fun aMurmurThatIsAwayIsNoAnswerAtAll() {
@@ -435,6 +422,83 @@ class RelayTest : Quick() {
     // With nothing kept, a screen is the app's own page, and it knows why it's there.
     assertEquals(503, page.open("/chat/1")?.status)
     assertEquals("unreachable", page.get("/__app/api/state")?.json.string("reach"))
+  }
+
+  @Test
+  fun aMurmurTheCarrierCantReachIsNoAnswerAtAllUntilItCanAgain() {
+    val upstairs = Upstairs()
+    upstairs.answer { Reply(200, body = "ok") }
+    val relay = relay(to = upstairs)
+    val page = Page(relay)
+    relay.direct.place(MURMUR_ID, null)
+    assertEquals(503, page.open("/chat/1")?.status)
+    assertTrue(upstairs.requests.isEmpty())
+
+    relay.direct.place(MURMUR_ID, upstairs.upstream)
+    assertEquals("ok", page.open("/chat/1")?.text)
+    assertTrue(page.get("/__app/api/state")?.json.isNull("reach"))
+  }
+
+  // ── Grown apart ───────────────────────────────────────────────────────────
+
+  private class Seen(val answer: Answer?, val state: kotlinx.serialization.json.JsonObject?, val call: Answer?)
+
+  /** A screen from a Murmur that says the given versions, and what the app's own page then says about it. */
+  private fun screen(saying: List<HttpHead.Header>): Seen {
+    val upstairs = Upstairs()
+    // (Held until the test is over: the app may be looked at for keeping after this returns.)
+    teardown { upstairs.stop() }
+    upstairs.answer { Reply(200, listOf(header("Content-Type", "text/html")) + saying, "<!doctype html>murmur") }
+    val page = Page(relay(to = upstairs, shell = ownPage()))
+    val answer = page.open("/chat/1")
+    val state = page.get("/__app/api/state")?.json
+    val call = page.get("/murmur/session")
+    return Seen(answer, state, call)
+  }
+
+  @Test
+  fun aMurmurNewerThanTheAppTakesIsShownAsTheAppsOwnPage() {
+    val seen = screen(listOf(header("Murmur-App-Floor", "1.0.1"), header("Murmur-Version", "0.19.0")))
+    assertEquals("<!doctype html>own", seen.answer?.text)
+    assertEquals("app-too-old", seen.state.string("reach"))
+    // Only a screen is stood in for: a call is Murmur's own answer.
+    assertEquals("<!doctype html>murmur", seen.call?.text)
+  }
+
+  @Test
+  fun aMurmurOlderThanTheAppNeedsIsShownAsTheAppsOwnPage() {
+    val seen = screen(listOf(header("Murmur-App-Floor", "0.9.0"), header("Murmur-Version", "0.17.9")))
+    assertEquals("<!doctype html>own", seen.answer?.text)
+    assertEquals("murmur-too-old", seen.state.string("reach"))
+  }
+
+  @Test
+  fun aMurmurAndAnAppThatStillGoTogetherAreShownAsTheyAre() {
+    val seen = screen(listOf(header("Murmur-App-Floor", "1.0.0"), header("Murmur-Version", Relay.murmurFloor)))
+    assertEquals("<!doctype html>murmur", seen.answer?.text)
+    assertTrue(seen.state.isNull("reach"))
+  }
+
+  @Test
+  fun aMurmurThatSaysNeitherIsTakenAsItIs() {
+    val seen = screen(emptyList())
+    assertEquals("<!doctype html>murmur", seen.answer?.text)
+    assertTrue(seen.state.isNull("reach"))
+  }
+
+  @Test
+  fun versionsAreComparedPartByPart() {
+    assertTrue(Version.older("0.17.9", "0.18.0"))
+    assertTrue(Version.older("0.18.1-beta.2", "0.18.2"))
+    assertTrue(Version.older("0.18", "0.18.1"))
+    assertFalse(Version.older("0.18.0", "0.18.0"))
+    assertFalse(Version.older("0.18", "0.18.0"))
+    assertFalse(Version.older("1.10.0", "1.9.0"))
+    // One that isn't numbers, or isn't said at all, is never old, and never makes another old.
+    assertFalse(Version.older("dev", "0.18.0"))
+    assertFalse(Version.older(null, "0.18.0"))
+    assertFalse(Version.older("0.1.0", "dev"))
+    assertFalse(Version.older("0.1.0", null))
   }
 }
 
@@ -591,13 +655,7 @@ class KeptTest : Quick() {
 }
 
 class ShellTest : Quick() {
-  private fun shell(): File {
-    val folder = folder()
-    File(folder, "assets").mkdirs()
-    File(folder, "index.html").writeText("<!doctype html>own")
-    File(folder, "assets/own-1.js").writeText("own()")
-    return folder
-  }
+  private fun shell(): File = ownPage()
 
   @Test
   fun theAppsOwnPageAndItsFiles() {
@@ -611,39 +669,10 @@ class ShellTest : Quick() {
     assertEquals(404, page.get("/__app/assets/none.js")?.status)
     assertEquals(404, page.get("/__app/assets/..%2F..%2Findex.html")?.status)
     val state = page.get("/__app/api/state")?.json
-    assertTrue(state.isNull("server"))
+    assertTrue(state.isNull("murmur"))
+    assertEquals(0, (state?.get("murmurs") as? kotlinx.serialization.json.JsonArray)?.size)
+    assertTrue(state.isNull("reach"))
     assertEquals("phone", state.obj("app").string("device"))
-  }
-
-  @Test
-  fun connectingToAMurmurByItsAddress() {
-    val upstairs = Upstairs()
-    upstairs.answer { request ->
-      if (request.path == "/murmur/session") Reply(200, listOf(header("Content-Type", "application/json; charset=utf-8")), "{\"required\":true,\"signedIn\":false}")
-      else Reply(404)
-    }
-    val relay = relay(shell = shell())
-    val changed = CountDownLatch(1)
-    relay.onServerChange = { server -> if (server != null) changed.countDown() }
-    val page = Page(relay)
-
-    val found = page.post("/__app/api/probe", json("address" to "127.0.0.1:${upstairs.port}"))?.json.obj("found")
-    assertEquals(upstairs.upstream.origin, found.string("origin"))
-    assertEquals("network", found.string("where"))
-    assertEquals(true, found.boolean("signIn"))
-    assertNull(relay.server, "looking isn't choosing")
-
-    val nonsense = page.post("/__app/api/probe", json("address" to "my umbrel"))
-    assertEquals(422, nonsense?.status)
-    assertEquals("invalid", nonsense?.json.string("error"))
-
-    assertEquals(true, page.post("/__app/api/connect", json("origin" to upstairs.upstream.origin))?.json.boolean("ok"))
-    assertEquals(upstairs.upstream, relay.server?.upstream)
-    assertTrue(changed.await(2, TimeUnit.SECONDS), "the app hears of it")
-    assertEquals(upstairs.upstream.origin, page.get("/__app/api/state")?.json.obj("server").string("origin"))
-
-    // It's remembered: a relay started on the same storage opens the same Murmur.
-    assertNotNull(relay.server)
   }
 
   /** New here: the app's own page in a folder gives nothing outside it, by any path or link. */
@@ -664,44 +693,6 @@ class ShellTest : Quick() {
     val page = Page(relay(shell = root))
     assertEquals(404, page.get("/__app/assets/%2E%2E/%2E%2E/${outside.name}")?.status)
     assertEquals(404, page.get("/__app/link.txt")?.status)
-  }
-}
-
-class ProbeTest : Harness() {
-  @Test
-  fun tellsAMurmurFromWhatIsNot() {
-    noUmbrelHere()
-    val upstairs = Upstairs()
-    val look = { Probe.look(upstairs.upstream, 2_000) }
-
-    upstairs.answer { Reply(200, listOf(header("Content-Type", "application/json")), "{\"required\":false,\"signedIn\":true}") }
-    assertEquals(Probe.Result.Murmur(Found(upstairs.upstream, Where.NETWORK, false)), look())
-
-    // On an Umbrel, umbrelOS answers first, and lets Murmur's manifest through.
-    upstairs.answer { request ->
-      if (request.path == "/manifest.webmanifest") Reply(200, listOf(header("Content-Type", "application/manifest+json")), "{\"name\":\"Murmur\"}")
-      else Reply(302, listOf(header("Location", "http://umbrel.local/app-auth?origin=host&app=murmur&path=%2Fmurmur%2Fsession")))
-    }
-    assertEquals(Probe.Result.Murmur(Found(upstairs.upstream, Where.UMBREL, true)), look())
-
-    // Another app on the Umbrel, behind the same sign-in.
-    upstairs.answer { request ->
-      if (request.path == "/manifest.webmanifest") Reply(200, body = "{\"name\":\"Photos\"}")
-      else Reply(302, listOf(header("Location", "http://umbrel.local/app-auth?origin=host&app=photos")))
-    }
-    assertEquals(Probe.Result.Other, look())
-
-    upstairs.answer { request ->
-      if (request.path == "/api/status") Reply(200, listOf(header("Content-Type", "application/json")), "{\"version\":\"0.23.6\",\"gateway_state\":\"running\"}")
-      else Reply(200, listOf(header("Content-Type", "text/html")), "<html>")
-    }
-    assertEquals(Probe.Result.Hermes, look())
-
-    upstairs.answer { Reply(200, listOf(header("Content-Type", "text/html")), "<html>") }
-    assertEquals(Probe.Result.Other, look())
-
-    upstairs.stop()
-    assertEquals(Probe.Result.Unreachable, look())
   }
 }
 
@@ -858,307 +849,6 @@ class RaceTest : Quick() {
   }
 }
 
-/** A name that stands for the stand-ins here, as the system or the browsing would say. */
-private fun names(vararg known: Pair<String, java.net.InetAddress>) {
-  Names.system = { name -> known.firstOrNull { it.first == name }?.let { listOf(it.second) } ?: throw java.net.UnknownHostException(name) }
-}
-
-/** A Murmur's answer to `/murmur/session`, and nothing else. */
-private fun Upstairs.isMurmur(): Upstairs = apply {
-  answer { request ->
-    if (request.path == "/murmur/session") Reply(200, listOf(header("Content-Type", "application/json")), "{\"required\":false,\"signedIn\":true}") else Reply(404)
-  }
-}
-
-/** Android's local-network permission (`LocalNetwork`): asked before any local dial, and nothing is dialed without it. */
-class LocalNetworkTest : Quick() {
-  private val asks: MutableList<Boolean> = Collections.synchronizedList(ArrayList())
-
-  private fun allow(answer: Boolean) {
-    asks.clear()
-    LocalNetwork.allowed = { ask -> asks.add(ask); answer }
-  }
-
-  @Test
-  fun aLocalAddressIsNotDialedWithoutLeave() {
-    val home = Upstairs().isMurmur()
-    names("murmur-test.local" to LOCALHOST)
-    allow(false)
-    val failed = assertFailsWith<DialException> { Dial.to(Upstream(false, "murmur-test.local", home.port)).dial(2_000) }
-    assertEquals(DialError.DENIED, failed.error)
-    assertEquals(listOf(false), asks.toList())
-    // This device's own address is never the local network's.
-    assertEquals(200, Ask.get(home.upstream, "/murmur/session").status)
-    assertEquals(listOf(false), asks.toList())
-    assertEquals(1, home.accepted.get())
-
-    // The relay standing in for it says why.
-    val relay = relay()
-    relay.connect(Found(Upstream(false, "murmur-test.local", home.port), Where.NETWORK, false))
-    val page = Page(relay)
-    assertNull(page.get("/murmur/session"))
-    assertEquals(503, page.open("/chat/1")?.status)
-    assertEquals("local-network-denied", page.get("/__app/api/state")?.json.string("reach"))
-    assertEquals(1, home.accepted.get())
-    assertTrue(asks.none { it }, "nobody was asked while nobody had asked to look")
-  }
-
-  @Test
-  fun findingAsksOnceAndLooksOnlyAwayFromHomeWithoutLeave() {
-    noUmbrelHere()
-    val local = Upstairs().isMurmur()
-    val elsewhere = Upstairs().isMurmur()
-    names("murmur-test.local" to LOCALHOST)
-    val browsed = AtomicInteger()
-    Discovery.browser = Browser { browsed.incrementAndGet(); Browsed(listOf(Browsed.Host("umbrel-2.local")), false) }
-    Discovery.extra = listOf(Upstream(false, "murmur-test.local", local.port), elsewhere.upstream)
-    teardown {
-      Discovery.browser = Browser { Browsed(emptyList(), false) }
-      Discovery.extra = emptyList()
-    }
-
-    allow(false)
-    val refused = Discovery.find(2.0)
-    // Something was found all the same, so there's nothing to say about the permission.
-    assertFalse(refused.denied)
-    assertEquals(listOf(elsewhere.upstream), refused.found.map { it.upstream })
-    assertEquals(0, local.accepted.get(), "no connection to a local address")
-    assertEquals(0, browsed.get())
-    assertEquals(listOf(true), asks.toList())
-
-    // Nothing found, and nowhere at home to look: that's what `denied` says.
-    Discovery.extra = listOf(Upstream(false, "murmur-test.local", local.port))
-    asks.clear()
-    val nothing = Discovery.find(2.0)
-    assertTrue(nothing.denied)
-    assertTrue(nothing.found.isEmpty())
-    assertEquals(0, local.accepted.get())
-    assertEquals(listOf(true), asks.toList())
-    Discovery.extra = listOf(Upstream(false, "murmur-test.local", local.port), elsewhere.upstream)
-
-    allow(true)
-    val allowed = Discovery.find(2.0)
-    assertFalse(allowed.denied)
-    assertEquals(setOf(local.port, elsewhere.port), allowed.found.map { it.upstream.port }.toSet())
-    assertEquals(1, browsed.get())
-    assertEquals(true, asks.first())
-  }
-
-  @Test
-  fun anAddressSomeoneTypedAsksWithTheQuestionAndIsDeniedWithoutLeave() {
-    noUmbrelHere()
-    val local = Upstairs().isMurmur()
-    names("murmur-test.local" to LOCALHOST)
-    allow(false)
-    assertEquals(Probe.Result.Denied, Probe.look("murmur-test.local:${local.port}"))
-    assertEquals(listOf(true), asks.toList())
-    assertEquals(0, local.accepted.get())
-    // Through the app's own page.
-    val page = Page(relay())
-    val probed = page.post("/__app/api/probe", json("address" to "murmur-test.local:${local.port}"))
-    assertEquals(422, probed?.status)
-    assertEquals("local-network-denied", probed?.json.string("error"))
-    assertEquals(0, local.accepted.get())
-    // Somewhere that isn't at home asks nobody.
-    asks.clear()
-    assertIs<Probe.Result.Murmur>(Probe.look("127.0.0.1:${local.port}"))
-    assertTrue(asks.isEmpty())
-
-    allow(true)
-    assertIs<Probe.Result.Murmur>(Probe.look("murmur-test.local:${local.port}"))
-    assertEquals(true, asks.first())
-  }
-
-  @Test
-  fun findingTakesItsTimeAfterThePersonHasAnswered() {
-    noUmbrelHere()
-    val local = Upstairs().isMurmur()
-    names("murmur-test.local" to LOCALHOST)
-    Discovery.extra = listOf(Upstream(false, "murmur-test.local", local.port))
-    teardown { Discovery.extra = emptyList() }
-    // The person takes longer to answer than the whole look is given.
-    LocalNetwork.allowed = { ask -> if (ask) Thread.sleep(1_500); true }
-    val found = Discovery.find(1.0)
-    assertEquals(listOf(local.port), found.found.map { it.upstream.port })
-  }
-
-  @Test
-  fun aHomeNameThatDoesntLookLikeOneIsKnownByWhereItLeads() {
-    noUmbrelHere()
-    val home = java.net.InetAddress.getByName("192.168.1.9")
-    names("nas.lan" to home)
-    allow(false)
-    // Refused before any socket: no time is spent waiting on a connection that isn't allowed.
-    val started = System.currentTimeMillis()
-    val refused = assertFailsWith<DialException> { Dial.to(Upstream(false, "nas.lan", 18793)).dial(5_000) }
-    assertEquals(DialError.DENIED, refused.error)
-    assertTrue(System.currentTimeMillis() - started < 1_000)
-    assertEquals(listOf(false), asks.toList())
-
-    // Typed in, it's asked about once, first, with the system's question.
-    asks.clear()
-    assertEquals(Probe.Result.Denied, Probe.look("nas.lan"))
-    assertEquals(listOf(true), asks.toList())
-
-    // What decides is the address: the name is no help.
-    assertTrue(Hope.isLocal(home))
-    assertFalse(Hope.isLocal("nas.lan"))
-    for (address in listOf("10.1.2.3", "172.16.0.1", "169.254.1.1", "fe80::1", "fd12::1", "fc00::1")) {
-      assertTrue(Hope.isLocal(java.net.InetAddress.getByName(address)), address)
-    }
-    for (address in listOf("127.0.0.1", "::1", "100.64.0.1", "100.100.100.100", "8.8.8.8", "2001:db8::1")) {
-      assertFalse(Hope.isLocal(java.net.InetAddress.getByName(address)), address)
-    }
-  }
-
-  @Test
-  fun aHomeNameIsDialedOnceItsAllowed() {
-    noUmbrelHere()
-    // An address of this computer's on its own network, where a stand-in Murmur can listen.
-    val lan = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
-      .flatMap { it.inetAddresses.toList() }.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
-    assumeTrue(lan != null, "no private IPv4 address on this computer")
-    val listener = java.net.ServerSocket()
-    listener.bind(InetSocketAddress(lan, 0))
-    teardown { listener.close() }
-    val accepted = AtomicInteger()
-    Thread {
-      while (true) {
-        val socket = try { listener.accept() } catch (_: IOException) { break }
-        accepted.incrementAndGet()
-        socket.close()
-      }
-    }.apply { isDaemon = true }.start()
-    names("murmur.home.arpa" to lan!!)
-
-    allow(false)
-    assertEquals(DialError.DENIED, assertFailsWith<DialException> { Dial.to(Upstream(false, "murmur.home.arpa", listener.localPort)).dial(2_000) }.error)
-    assertEquals(0, accepted.get())
-
-    allow(true)
-    Dial.to(Upstream(false, "murmur.home.arpa", listener.localPort)).dial(2_000).wire.cancel()
-    eventually("it was dialed") { accepted.get() == 1 }
-    assertEquals(listOf(false), asks.toList())
-  }
-
-  @Test
-  fun aNameThatLeadsElsewhereNeverAsks() {
-    noUmbrelHere()
-    // (An address set aside for examples, where nothing answers.)
-    names("murmur.example" to java.net.InetAddress.getByName("203.0.113.5"))
-    allow(false)
-    assertEquals(DialError.UNREACHABLE, assertFailsWith<DialException> { Dial.to(Upstream(false, "murmur.example", 18793)).dial(300) }.error)
-    assertEquals(Probe.Result.Unreachable, Probe.look("murmur.example:18793"))
-    assertTrue(asks.isEmpty())
-  }
-}
-
-/** A name the system can't look up, though it led somewhere a minute ago (`Names`, `Server.address`). */
-class NamesTest : Quick() {
-  @Test
-  fun aNameTheSystemForgetsStillLeadsWhereItDid() {
-    val home = Upstairs().isMurmur()
-    val asked = AtomicInteger()
-    Names.system = { name -> if (asked.incrementAndGet() == 1 && name == "murmur.test") listOf(LOCALHOST) else throw java.net.UnknownHostException(name) }
-    val relay = relay()
-    relay.connect(Found(Upstream(false, "murmur.test", home.port), Where.NETWORK, false))
-    val page = Page(relay)
-    assertEquals(200, page.get("/murmur/session")?.status)
-    assertEquals(200, page.get("/murmur/session")?.status)
-    assertTrue(asked.get() >= 2, "the system was asked again, and couldn't say")
-    // Named as ever.
-    assertEquals("murmur.test:${home.port}", home.requests.last()["Host"])
-  }
-
-  @Test
-  fun aNewStartWithNothingRememberedGoesWhereAnUmbrelsNameLastLed() {
-    val theirs = Authority.make()
-    val home = Upstairs(identity = theirs.issue(name = "murmur.test")).isMurmur()
-    val storage = folder()
-    names("murmur.test" to LOCALHOST)
-    val first = relay(storage = storage)
-    first.connect(Found(Upstream(true, "murmur.test", home.port), Where.UMBREL, false, theirs.certificate))
-    assertEquals(200, Page(first).get("/murmur/session")?.status)
-    assertEquals("127.0.0.1", first.server?.address)
-    first.close()
-
-    Names.forget()
-    names()
-    val again = relay(storage = storage)
-    assertEquals("127.0.0.1", again.server?.address)
-    assertEquals(200, Page(again).get("/murmur/session")?.status)
-    assertEquals("murmur.test:${home.port}", home.requests.last()["Host"])
-  }
-
-  @Test
-  fun aPlainMurmurIsNeverDialedWhereItsNameLedInAnEarlierRun() {
-    val home = Upstairs().isMurmur()
-    val storage = folder()
-    names("murmur.test" to LOCALHOST)
-    val first = relay(storage = storage)
-    first.connect(Found(Upstream(false, "murmur.test", home.port), Where.NETWORK, false))
-    assertEquals(200, Page(first).get("/murmur/session")?.status)
-    assertEquals("127.0.0.1", first.server?.address)
-    first.close()
-
-    // A new start, perhaps on someone else's network, where the name leads nowhere: whatever has that address there
-    // could be anyone's, and nothing would show it isn't, so the page's cookies don't go to it.
-    Names.forget()
-    names()
-    val again = relay(storage = storage)
-    val asked = home.requests.size
-    assertNull(Page(again).get("/murmur/session"))
-    assertEquals(asked, home.requests.size)
-  }
-
-  @Test
-  fun aNameThatLeadsSomewhereSilentIsNotTakenElsewhere() {
-    val home = Upstairs().isMurmur()
-    names("murmur.test" to LOCALHOST)
-    val relay = relay()
-    relay.connect(Found(Upstream(false, "murmur.test", home.port), Where.NETWORK, false))
-    val page = Page(relay)
-    assertEquals(200, page.get("/murmur/session")?.status)
-    assertEquals("127.0.0.1", relay.server?.address)
-    val asked = home.requests.size
-    // Now it leads to this computer's IPv6 address, where nothing is listening: that's the answer, not the old address.
-    names("murmur.test" to java.net.InetAddress.getByName("::1"))
-    assertNull(page.get("/murmur/session"))
-    assertEquals(asked, home.requests.size)
-  }
-
-  @Test
-  fun whatBrowsingFoundIsRememberedAndAddressesComeIPv4First() {
-    names()
-    // (An address set aside for examples, where nothing answers.)
-    val example = java.net.InetAddress.getByName("192.0.2.1")
-    Discovery.browser = Browser { Browsed(listOf(Browsed.Host("umbrel-9.local", example), Browsed.Host("umbrel-8.local")), false) }
-    teardown { Discovery.browser = Browser { Browsed(emptyList(), false) } }
-    noUmbrelHere()
-    Discovery.find(1.0)
-    assertEquals(listOf(example), Names.resolve("umbrel-9.local"))
-    assertFailsWith<java.net.UnknownHostException> { Names.resolve("umbrel-8.local") }
-
-    val six = java.net.InetAddress.getByName("::1")
-    Names.system = { listOf(six, LOCALHOST) }
-    assertEquals(listOf(LOCALHOST, six), Names.resolve("both.test"))
-  }
-
-  @Test
-  fun theSavedAddressIsReadAndWrittenBesideTheRest() {
-    val storage = folder()
-    storage.mkdirs()
-    // As an earlier build wrote it: no address.
-    File(storage, "murmur.json").writeText("""{"upstream":{"secure":false,"host":"umbrel.local","port":18793},"where":"umbrel","cookies":{"a":"1"}}""")
-    val relay = relay(storage = storage)
-    assertEquals(Server(Upstream(false, "umbrel.local", 18793), Where.UMBREL, mapOf("a" to "1")), relay.server)
-    val server = Server(Upstream(true, "umbrel.local", 18793), Where.UMBREL, mapOf("a" to "1"), byteArrayOf(1, 2), Remote("c3".repeat(32), null, 3000), true, "192.168.1.20")
-    assertEquals(server, Server.read(server.json()))
-    assertEquals("192.168.1.20", server.json().string("address"))
-  }
-}
-
-/** Only the app's own process, once that's where the web view is known to connect from (`Relay.admits`, `Admission`). */
 class AdmissionTest : Quick() {
   @Test
   fun theFirstRequestWithTheCookieDecidesOnceAndForAll() {

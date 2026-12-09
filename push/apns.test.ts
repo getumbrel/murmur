@@ -193,6 +193,73 @@ describe('Apple', () => {
   })
 })
 
+describe('a build from Xcode', () => {
+  // Its tokens are the development service's: the first address says they're no device's, and the other takes them.
+  const standIn = async (answers: () => { status: number; reason?: string }) => {
+    const asked: string[] = []
+    const server = http2.createServer()
+    server.on('stream', (stream: http2.ServerHttp2Stream, headers) => {
+      stream.on('data', () => {})
+      stream.on('end', () => {
+        asked.push(String(headers[':path']))
+        const { status, reason } = answers()
+        stream.respond({ ':status': status, 'content-type': 'application/json' })
+        stream.end(reason ? JSON.stringify({ reason }) : undefined)
+      })
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    return { asked, origin: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`, close: () => server.close() }
+  }
+
+  it('is reached at Apple’s other address, which is asked first from then on', async () => {
+    answer = () => ({ status: 400, reason: 'BadDeviceToken' })
+    const other = await standIn(() => ({ status: 200 }))
+    const apns = createApns({ origin, other: other.origin, key, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur' })
+    expect(await apns.send(alert())).toEqual({ status: 201 })
+    expect([seen.length, other.asked.length]).toEqual([1, 1])
+    // Known now: the first address isn't troubled again, for an alert or for a Live Activity.
+    expect(await apns.send(alert())).toEqual({ status: 201 })
+    expect(await apns.update({ token, state: 'working', ttl: 0 })).toEqual({ status: 201 })
+    expect([seen.length, other.asked.length]).toEqual([1, 3])
+    // Another device's is asked at the first as ever.
+    answer = () => ({ status: 200 })
+    expect(await apns.send(alert({ token: 'cd'.repeat(32) }))).toEqual({ status: 201 })
+    expect([seen.length, other.asked.length]).toEqual([2, 3])
+    apns.close()
+    other.close()
+  })
+
+  it('is gone only when neither address knows the token, and nothing else is asked twice', async () => {
+    answer = () => ({ status: 400, reason: 'BadDeviceToken' })
+    const other = await standIn(() => ({ status: 400, reason: 'BadDeviceToken' }))
+    const apns = createApns({ origin, other: other.origin, key, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur' })
+    expect(await apns.send(alert())).toEqual({ status: 410 })
+    expect([seen.length, other.asked.length]).toEqual([1, 1])
+    for (const [status, reason, is] of [[410, 'Unregistered', 410], [429, 'TooManyRequests', 429], [403, 'InvalidProviderToken', 502], [400, 'DeviceTokenNotForTopic', 410]] as const) {
+      answer = () => ({ status, reason })
+      expect((await apns.send(alert())).status).toBe(is)
+    }
+    expect([seen.length, other.asked.length]).toEqual([5, 1])
+    apns.close()
+    other.close()
+  })
+
+  it('that later comes from the store is found at the first address again', async () => {
+    answer = () => ({ status: 400, reason: 'BadDeviceToken' })
+    let takes = true
+    const other = await standIn(() => (takes ? { status: 200 } : { status: 400, reason: 'BadDeviceToken' }))
+    const apns = createApns({ origin, other: other.origin, key, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur' })
+    expect(await apns.send(alert())).toEqual({ status: 201 })
+    takes = false
+    answer = () => ({ status: 200 })
+    expect(await apns.send(alert())).toEqual({ status: 201 })
+    expect(await apns.send(alert())).toEqual({ status: 201 })
+    expect([seen.length, other.asked.length]).toEqual([3, 2])
+    apns.close()
+    other.close()
+  })
+})
+
 describe('a simulator', () => {
   let dir: string
   beforeEach(() => (dir = mkdtempSync(join(tmpdir(), 'murmur-push-'))))

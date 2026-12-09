@@ -116,7 +116,7 @@ final class Exchange: @unchecked Sendable {
   /// Where an app's sign-in, or a single sign-on to Hermes, comes back: often in another browser, without the app's cookie.
   /// Murmur's server keeps both public for the same reason (server/oauth-return.ts, server/sso.ts) and accepts only what it
   /// started. Exactly those two and nothing deeper, as the server reads them: whatever else is asked this way is refused here,
-  /// before the sign-in the relay holds for the person could be lent to it.
+  /// before the page's own sign-in could be lent to it.
   private var isReturn: Bool {
     guard request.method == "GET" else { return false }
     if path == "/murmur/sign-in/return" { return true }
@@ -194,47 +194,41 @@ final class Exchange: @unchecked Sendable {
     let keptPage = page ? relay.kept?.page : nil
     let upgrade = request.lists("Connection", "upgrade")
 
-    // The request as Murmur should get it, naming the address it's reached at: its own on the home network, or the one it
-    // knows itself by when it's reached from anywhere (Anywhere.swift).
+    // The request as Murmur should get it, naming the address it knows itself by (Anywhere.swift).
     let addressed = { [self] (upstream: Upstream) -> (head: HTTPHead, cookies: String) in
       var outgoing = request
       outgoing.set("Host", upstream.authority)
-      // Murmur checks that a request comes from its own page (server/http.ts): it does, at the address the person knows it by.
+      // Murmur checks that a request comes from its own page (server/http.ts): it does.
       if let origin = outgoing["Origin"], origin.lowercased() == local { outgoing.set("Origin", upstream.origin) }
       if let referer = outgoing["Referer"], referer.lowercased().hasPrefix(local) {
         outgoing.set("Referer", upstream.origin + referer.dropFirst(local.count))
       }
-      var cookies = Cookies.pairs(outgoing["Cookie"]).filter { $0.name != Relay.cookie }
-      // The sign-in the relay holds is for what sits in front of Murmur at home. From anywhere nothing sits in front, so it stays here.
-      if upstream == server.upstream {
-        for (name, value) in server.cookies.sorted(by: { $0.key < $1.key }) where !cookies.contains(where: { $0.name == name }) {
-          cookies.append((name, value))
-        }
-      }
+      let cookies = Cookies.pairs(outgoing["Cookie"]).filter { $0.name != Relay.cookie }
       let cookieHeader = Cookies.header(cookies)
       if cookies.isEmpty { outgoing.remove("Cookie") } else { outgoing.set("Cookie", cookieHeader) }
-      // One request to a connection: where each answer ends is then never in doubt.
+      // One request to a stream: where each answer ends is then never in doubt.
       if !upgrade { outgoing.set("Connection", "close") }
       outgoing.remove("Keep-Alive")
       outgoing.remove("Proxy-Connection")
       return (outgoing, cookieHeader)
     }
 
-    let away = { [self] (error: DialError) in
+    let away = { [self] (_: DialError) in
       guard !answered, !over else { return }
       relay.noteFailed()
-      // Why, for the app's own page to say: at once when it stands in here, or when it's opened from the kept Murmur's Settings.
-      if error == .untrusted || (page && keptPage == nil) { relay.reach = Relay.Reach(error) }
+      // Why, for the app's own page to say when it stands in here.
+      if page, keptPage == nil { relay.reach = .unreachable }
       if let keptPage { return serve(keptPage, kept: true) }
       guard page else { return close() }  // As a browser sees a server that's away: no answer at all.
       shellPage()
     }
+    guard let dial = relay.dial(server) else { return away(.unreachable) }
     if relay.justFailed || relay.hopeless, !page { return close() }
     if keptPage != nil {
       relay.queue.asyncAfter(deadline: .now() + relay.patience) { away(.unreachable) }
     }
 
-    relay.dial(server)(relay.queue, Dial.patience) { [self] result in
+    dial(relay.queue, Dial.patience) { [self] result in
       switch result {
       case .failure(let error):
         away(error)
@@ -247,7 +241,7 @@ final class Exchange: @unchecked Sendable {
         }
         pending = Data()
         if !headOnly { pumpUp() }
-        readAnswer(page: page, keptPage: keptPage, upstream: upstream, cookies: outgoing.cookies, away: away)
+        readAnswer(server, page: page, keptPage: keptPage, upstream: upstream, cookies: outgoing.cookies, away: away)
       }
     }
   }
@@ -264,34 +258,49 @@ final class Exchange: @unchecked Sendable {
     }
   }
 
-  private func readAnswer(page: Bool, keptPage: KeptStore.File?, upstream: Upstream, cookies: String, away: @escaping (DialError) -> Void) {
+  private func readAnswer(_ server: Server, page: Bool, keptPage: KeptStore.File?, upstream: Upstream, cookies: String, away: @escaping (DialError) -> Void) {
     guard let up else { return }
     up.read { [self] data, ended in
       guard !answered, !over else { return }
       buffer.append(data)
       switch HTTPHead.parse(buffer) {
       case .incomplete:
-        ended ? away(.unreachable) : readAnswer(page: page, keptPage: keptPage, upstream: upstream, cookies: cookies, away: away)
+        ended ? away(.unreachable) : readAnswer(server, page: page, keptPage: keptPage, upstream: upstream, cookies: cookies, away: away)
       case .malformed:
         away(.unreachable)
       case .head(let head, let rest):
         buffer = Data()
+        // Anywhere's own answers are never a page of Murmur's, and are never shown as one (server/anywhere.ts, `MARK`).
+        if head[Relay.mark] != nil {
+          up.cancel()
+          // This device was removed in that Murmur's Settings: it's let go of, and the app's own page says so, here too
+          // for a screen (the app brings that page up over everything anyway).
+          if Relay.isRemoval(head) {
+            relay.wasRemoved(server.id)
+            return page ? shellPage() : close()
+          }
+          // Anything else of its own (the door shut for a minute after wrong codes, say) is Murmur out of reach for now.
+          return away(.unreachable)
+        }
         // Something in front of Murmur saying it's away isn't Murmur (sw.js).
         if let keptPage, [502, 503, 504].contains(head.status) { return serve(keptPage, kept: true) }
         // "Early hints" and the like: passed on, and the real answer follows.
         if (100..<200).contains(head.status), head.status != 101 {
           down.write(head.serialized)
           buffer = rest
-          return readAnswer(page: page, keptPage: keptPage, upstream: upstream, cookies: cookies, away: away)
+          return readAnswer(server, page: page, keptPage: keptPage, upstream: upstream, cookies: cookies, away: away)
+        }
+        if page, (200..<400).contains(head.status) {
+          // The two have grown apart: the app's own page says which to update, in Murmur's place (kept or not: a kept
+          // app would only fail in ways nobody could explain).
+          if let apart = relay.apart(head) {
+            relay.reach = apart
+            up.cancel()
+            return shellPage()
+          }
+          relay.noteReached(cookies: cookies.isEmpty ? nil : cookies)
         }
         answered = true
-        if page, (200..<400).contains(head.status) { relay.noteReached(cookies: cookies.isEmpty ? nil : cookies, home: upstream == relay.saved?.upstream) }
-        // A call (not a screen) sent off to another address: a sign-in in front of Murmur wants the person again.
-        if !page, isLive, (300..<400).contains(head.status), let location = head["Location"]?.lowercased(),
-          location.hasPrefix("http"), !location.hasPrefix(upstream.origin)
-        {
-          relay.noteSignedOut()
-        }
         tracker = head.status == 101 ? nil : BodyTracker(BodyFraming.response(head, to: request.method))
         down.write(rewritten(head, from: upstream)) { [self] sent in
           sent ? pass(rest, ended: ended) : close()
@@ -324,17 +333,14 @@ final class Exchange: @unchecked Sendable {
     out.remove("Set-Cookie")
     for line in head.all("Set-Cookie") {
       guard let cookie = Cookies.parse(setCookie: line) else { continue }
-      if cookie.name.hasPrefix("__Host-") || cookie.name.hasPrefix("__Secure-") {
-        // Only a secure page may hold these, and the page here is plain http on this device. The relay holds it instead.
-        let gone = cookie.value.isEmpty || cookie.attributes.contains { $0.lowercased() == "max-age=0" || $0.lowercased().hasPrefix("max-age=-") }
-        relay.hold(cookie: cookie.name, gone ? nil : cookie.value)
-        continue
-      }
+      // Only a secure page may hold these, and the page here is plain http on this device. Murmur sets none; one from
+      // something else on the way is nothing the page could use.
+      if cookie.name.hasPrefix("__Host-") || cookie.name.hasPrefix("__Secure-") { continue }
       // The cookie is for the address the page is at, which isn't Murmur's own name and isn't https.
       let attributes = cookie.attributes.filter { !$0.lowercased().hasPrefix("domain=") && $0.lowercased() != "secure" }
       out.headers.append(.init("Set-Cookie", (["\(cookie.name)=\(cookie.value)"] + attributes).joined(separator: "; ")))
     }
-    // A redirect to Murmur's own address stays on the local one. Any other (a sign-in page somewhere) goes where it says.
+    // A redirect to Murmur's own address stays on the local one. Any other goes where it says.
     if let location = head["Location"], location.lowercased().hasPrefix(upstream.origin),
       location.count == upstream.origin.count || "/?#".contains(location[location.index(location.startIndex, offsetBy: upstream.origin.count)])
     {

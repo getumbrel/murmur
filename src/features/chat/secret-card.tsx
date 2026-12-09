@@ -7,6 +7,7 @@ import { SecretField, TextField } from '@/ui/field'
 import { cn } from '@/lib/cn'
 import type { ChatItem } from './types'
 import { Swap, arrive } from './collapse'
+import { haptic } from '@/lib/haptics'
 
 type Item = Extract<ChatItem, { kind: 'secret' }>
 
@@ -94,6 +95,7 @@ function Card({
 
   const answer = (how: 'send' | 'skip') => {
     if (sent) return
+    if (how === 'send') haptic()
     setSent(how)
     const out =
       how === 'skip' ? '' : login ? JSON.stringify({ identifier: identifier.trim(), password: value }) : value.trim()

@@ -49,6 +49,7 @@ import { VaultSheet } from '@/features/vault'
 import { useVaultPlusItems } from '@/features/vault/plus-items'
 import { stopSpeaking, useSpeech } from '@/features/voice/speech'
 import { TalkCall } from '@/features/talk/call'
+import { useChatArrivals } from '@/features/chat/arrivals'
 import { endCall, setMinimized, startCall, switchVoice, useTalk, type CallPlan } from '@/features/talk/talk'
 import { micSupported } from '@/features/talk/mic'
 import { SecureSheet } from '@/features/talk/secure-sheet'
@@ -156,6 +157,8 @@ let startCount = 0
 
 type Making = { made: Promise<string>; more: Set<string>; stop?: boolean }
 
+const callOn = () => useTalk.getState().open
+
 export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: string }) {
   const agents = useAgents()
   const agent = agents.data?.find((a) => a.id === agentId)
@@ -185,6 +188,8 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   useEffect(() => (id ? () => leaveChat(id) : undefined), [id])
   // What the agent started and left going is kept current while its chat is on screen.
   useEffect(() => (id ? watchRunning(id) : undefined), [id])
+  // What comes to you here (the reply finishing, the agent asking) is felt; not while a call speaks for it.
+  useChatArrivals(id, callOn)
 
   // A blank chat keeps its model choice locally until Hermes creates it.
   const [draftPick, setDraftPick] = useState<ModelPick>()

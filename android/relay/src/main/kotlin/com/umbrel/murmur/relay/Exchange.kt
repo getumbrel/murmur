@@ -296,26 +296,19 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
   /** The request as Murmur should get it, and the cookies it carries. */
   private class Addressed(val head: HttpHead, val cookies: String)
 
-  /**
-   * The request as Murmur should get it, naming the address it's reached at: its own on the home network, or the one it
-   * knows itself by when it's reached from anywhere (Anywhere.kt).
-   */
-  private fun addressed(upstream: Upstream, server: Server, upgrade: Boolean): Addressed {
+  /** The request as Murmur should get it, naming the address it knows itself by (Anywhere.kt). */
+  private fun addressed(upstream: Upstream, upgrade: Boolean): Addressed {
     val outgoing = request.copy()
     outgoing.set("Host", upstream.authority)
-    // Murmur checks that a request comes from its own page (server/http.ts): it does, at the address the person knows it by.
+    // Murmur checks that a request comes from its own page (server/http.ts): it does.
     val origin = outgoing["Origin"]
     if (origin != null && origin.lowercase() == local) outgoing.set("Origin", upstream.origin)
     val referer = outgoing["Referer"]
     if (referer != null && referer.lowercase().startsWith(local)) outgoing.set("Referer", upstream.origin + referer.substring(local.length))
-    val cookies = Cookies.pairs(outgoing["Cookie"]).filter { it.first != Relay.COOKIE }.toMutableList()
-    // The sign-in the relay holds is for what sits in front of Murmur at home. From anywhere nothing sits in front, so it stays here.
-    if (upstream == server.upstream) {
-      for ((name, value) in server.cookies.toSortedMap()) if (cookies.none { it.first == name }) cookies.add(name to value)
-    }
+    val cookies = Cookies.pairs(outgoing["Cookie"]).filter { it.first != Relay.COOKIE }
     val cookieHeader = Cookies.header(cookies)
     if (cookies.isEmpty()) outgoing.remove("Cookie") else outgoing.set("Cookie", cookieHeader)
-    // One request to a connection: where each answer ends is then never in doubt.
+    // One request to a stream: where each answer ends is then never in doubt.
     if (!upgrade) outgoing.set("Connection", "close")
     outgoing.remove("Keep-Alive")
     outgoing.remove("Proxy-Connection")
@@ -327,11 +320,11 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
     val keptPage = if (page) relay.kept?.page else null
     val upgrade = request.lists("Connection", "upgrade")
 
-    val away = { error: DialError ->
+    val away = { _: DialError ->
       if (claim()) {
         relay.noteFailed()
-        // Why, for the app's own page to say: at once when it stands in here, or when it's opened from the kept Murmur's Settings.
-        if (error == DialError.UNTRUSTED || (page && keptPage == null)) relay.reach = Relay.Reach.of(error)
+        // Why, for the app's own page to say when it stands in here.
+        if (page && keptPage == null) relay.reach = Relay.Reach.UNREACHABLE
         when {
           keptPage != null -> serve(keptPage, kept = true, claimed = true)
           // As a browser sees a server that's away: no answer at all.
@@ -340,11 +333,12 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
         }
       }
     }
+    val dial = relay.dial(server) ?: return away(DialError.UNREACHABLE)
     if ((relay.justFailed || relay.hopeless) && !page) return close()
     if (keptPage != null) patience = relay.after(relay.patienceMs) { away(DialError.UNREACHABLE) }
 
     val dialed = try {
-      relay.dial(server).dial(Dial.PATIENCE_MS)
+      dial.dial(Dial.PATIENCE_MS)
     } catch (e: DialException) {
       return away(e.error)
     }
@@ -358,12 +352,12 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
       }
     }
     if (!taken) return wire.cancel()
-    val outgoing = addressed(dialed.upstream, server, upgrade)
+    val outgoing = addressed(dialed.upstream, upgrade)
     val sent = wire.write(outgoing.head.serialized + pending)
     pending = EMPTY
     if (!sent) return away(DialError.UNREACHABLE)
     if (!headOnly) relay.pool.execute { pumpUp(wire) }
-    readAnswer(wire, page, keptPage, dialed.upstream, outgoing.cookies, away)
+    readAnswer(server, wire, page, keptPage, dialed.upstream, outgoing.cookies, away)
   }
 
   /** The request's body, and after an upgrade whatever the page says: on to Murmur as it comes. On a thread of its own. */
@@ -376,7 +370,7 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
     }
   }
 
-  private fun readAnswer(up: Wire, page: Boolean, keptPage: KeptStore.Item?, upstream: Upstream, cookies: String, away: (DialError) -> Unit) {
+  private fun readAnswer(server: Server, up: Wire, page: Boolean, keptPage: KeptStore.Item?, upstream: Upstream, cookies: String, away: (DialError) -> Unit) {
     var buffer = EMPTY
     var ended = false
     while (true) {
@@ -391,6 +385,19 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
         HttpHead.Parsed.Malformed -> return away(DialError.UNREACHABLE)
         is HttpHead.Parsed.Head -> {
           val head = parsed.head
+          // Anywhere's own answers are never a page of Murmur's, and are never shown as one (server/anywhere.ts, `MARK`).
+          if (head[Relay.MARK] != null) {
+            up.cancel()
+            // This device was removed in that Murmur's Settings: it's let go of, and the app's own page says so, here too
+            // for a screen (the app brings that page up over everything anyway).
+            if (Relay.isRemoval(head)) {
+              relay.wasRemoved(server.id)
+              if (claim()) if (page) shellPage(claimed = true) else close()
+              return
+            }
+            // Anything else of its own (the door shut for a minute after wrong codes, say) is Murmur out of reach for now.
+            return away(DialError.UNREACHABLE)
+          }
           // Something in front of Murmur saying it's away isn't Murmur (sw.js).
           if (keptPage != null && head.status in listOf(502, 503, 504)) {
             if (claim()) serve(keptPage, kept = true, claimed = true)
@@ -405,6 +412,16 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
             continue
           }
           if (!claim()) return
+          if (page && head.status in 200 until 400) {
+            // The two have grown apart: the app's own page says which to update, in Murmur's place (kept or not: a kept
+            // app would only fail in ways nobody could explain).
+            val apart = relay.apart(head)
+            if (apart != null) {
+              relay.reach = apart
+              up.cancel()
+              return shellPage(claimed = true)
+            }
+          }
           // Sent on to another port of this device, the page would take the relay's cookie there (Loopback). (Murmur's own
           // address is the local one to the page, whatever it is: that's rewritten below.)
           val pointed = head["Location"]?.takeIf { !isUpstreams(it, upstream) }?.let { if (it.startsWith("//")) "http:$it" else it }
@@ -412,12 +429,7 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
             up.cancel()
             return respond(403, "Forbidden", claimed = true)
           }
-          if (page && head.status in 200 until 400) relay.noteReached(cookies.ifEmpty { null }, upstream == relay.server?.upstream)
-          // A call (not a screen) sent off to another address: a sign-in in front of Murmur wants the person again.
-          val location = head["Location"]?.lowercase()
-          if (!page && isLive && head.status in 300 until 400 && location != null && location.startsWith("http") && !location.startsWith(upstream.origin)) {
-            relay.noteSignedOut()
-          }
+          if (page && head.status in 200 until 400) relay.noteReached(cookies.ifEmpty { null })
           val tracker = if (head.status == 101) null else BodyTracker(BodyFraming.response(head, request.method))
           if (!down.write(rewritten(head, upstream))) return close()
           return pass(up, parsed.rest, tracker)
@@ -451,17 +463,14 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
     out.remove("Set-Cookie")
     for (line in head.all("Set-Cookie")) {
       val cookie = Cookies.parse(line) ?: continue
-      if (cookie.name.startsWith("__Host-") || cookie.name.startsWith("__Secure-")) {
-        // Only a secure page may hold these, and the page here is plain http on this device. The relay holds it instead.
-        val gone = cookie.value.isEmpty() || cookie.attributes.any { it.lowercase() == "max-age=0" || it.lowercase().startsWith("max-age=-") }
-        relay.hold(cookie.name, if (gone) null else cookie.value)
-        continue
-      }
+      // Only a secure page may hold these, and the page here is plain http on this device. Murmur sets none; one from
+      // something else on the way is nothing the page could use.
+      if (cookie.name.startsWith("__Host-") || cookie.name.startsWith("__Secure-")) continue
       // The cookie is for the address the page is at, which isn't Murmur's own name and isn't https.
       val attributes = cookie.attributes.filter { !it.lowercase().startsWith("domain=") && it.lowercase() != "secure" }
       out.headers.add(HttpHead.Header("Set-Cookie", (listOf("${cookie.name}=${cookie.value}") + attributes).joinToString("; ")))
     }
-    // A redirect to Murmur's own address stays on the local one. Any other (a sign-in page somewhere) goes where it says.
+    // A redirect to Murmur's own address stays on the local one. Any other goes where it says.
     val location = head["Location"]
     if (location != null && isUpstreams(location, upstream)) out.set("Location", local + location.substring(upstream.origin.length))
     if (head.status != 101) {

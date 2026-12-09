@@ -69,8 +69,8 @@ Each list of what only a device shows is in [`IOS.md`](IOS.md#what-only-a-device
 
 - [ ] Run both on real devices and work through the lists above.
 - [ ] Signing: an Apple developer team, the identifiers `com.umbrel.murmur`, `.notifications` and `.live`, the app group `group.com.umbrel.murmur`, and the push and Live Activity capabilities. An Android signing key, and a last look at the application id.
-- [ ] The forwarder running somewhere, with an Apple push key, and its address in `ios/Murmur/Info.plist` (`MurmurPushURL`). Until then notifications and the agent-at-work island are absent, by design.
-- [ ] Decide which relay servers Anywhere uses: its library's makers' public ones today, or `MURMUR_ANYWHERE_RELAYS`.
+- [x] The forwarder runs at `https://murmur-push.umbrel.com` with an Apple push key, and `ios/Murmur/Info.plist` (`MurmurPushURL`) points at it. Still to do: confirm a notification on a real iPhone (a simulator gets no real token).
+- [x] Relay servers: Umbrel's own three, which carry only for Murmur (gate/README.md). Before release, pair a real phone away from home through each.
 - [ ] Store listings, review notes (background audio is for voice calls with an agent) and a last check of `ios/Murmur/PrivacyInfo.xcprivacy` against what shipped.
 
 Built, with gaps:

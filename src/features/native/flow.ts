@@ -1,29 +1,36 @@
-import type { Found, RelayState } from './relay'
+import type { Murmur, RelayState } from './relay'
 
 // Which screen the app's own page is on, kept apart from the screens so
-// it can be tested. The page starts where the relay's answer puts it, and the
-// search for a Murmur ends on one of three screens.
+// it can be tested. The page starts where the relay's answer puts it. A
+// Murmur comes to be this device's one way: by the code it shows.
 
 /**
  * A place in the page:
- *   welcome      Meet Murmur, a first run's first screen: nothing is looked for until its button is pressed
- *   search       looking for a Murmur, then what it found (found, nothing, or not allowed to look)
- *   address      typing one's address instead
- *   cant-reach   this device's Murmur isn't answering
- *   blocked      the device won't let the app reach it
- *   changed      its Umbrel answers, but not as the one this device knows
- *   this-device  which Murmur this device opens (from Murmur's Settings)
- *   switch       a code for another Murmur arrived: switch to it, or keep this one
- *   scan         the camera, held up to the code a Murmur shows in its Settings
+ *   welcome        Meet Murmur, a first run's first screen
+ *   connect        where the code is, and the way to scan it or type it
+ *   code           typing (pasting) the code instead
+ *   cant-reach     this device's Murmur isn't answering
+ *   removed        a Murmur this device opened no longer lets it in (it was removed there), and the app has let it go
+ *   update-app     its Murmur is newer than this app can work with
+ *   update-murmur  its Murmur is older than this app needs
+ *   this-device    the Murmurs this device knows, and which it opens (from Murmur's Settings)
+ *   another        a code for a Murmur this device doesn't know arrived by a link: take it, or keep to this one
+ *   scan           the camera, held up to the code a Murmur shows in its Settings
  */
-export type View = 'welcome' | 'search' | 'address' | 'cant-reach' | 'blocked' | 'changed' | 'this-device' | 'switch' | 'scan'
+export type View = 'welcome' | 'connect' | 'code' | 'cant-reach' | 'removed' | 'update-app' | 'update-murmur' | 'this-device' | 'another' | 'scan'
 
-/** Where the page starts. With no answer from the relay there's nothing to go on, so it looks. */
-export function homeFor(state: Pick<RelayState, 'server' | 'reach'> | null): View {
-  if (!state?.server) return 'search'
+type Standing = Pick<RelayState, 'murmur' | 'reach' | 'removed'>
+
+/**
+ * Where the page starts. With no answer from the relay there's nothing to go on, so it's where a code goes. A Murmur
+ * that let this device go is said first, whatever's left: the person was using it a moment ago.
+ */
+export function homeFor(state: Standing | null): View {
+  if (state?.removed) return 'removed'
+  if (!state?.murmur) return 'connect'
   if (state.reach === 'unreachable') return 'cant-reach'
-  if (state.reach === 'local-network-denied') return 'blocked'
-  if (state.reach === 'identity-changed') return 'changed'
+  if (state.reach === 'app-too-old') return 'update-app'
+  if (state.reach === 'murmur-too-old') return 'update-murmur'
   return 'this-device'
 }
 
@@ -33,58 +40,44 @@ export function homeFor(state: Pick<RelayState, 'server' | 'reach'> | null): Vie
  * there: never from Murmur's Settings, after Forget (a Murmur was chosen
  * before, so it's been met), or under a code from a link, which goes to its
  * Murmur at once. With no answer from the relay there's no knowing it's a
- * first run, so it looks, as it always has. `first`: the playground's own start.
+ * first run. `first`: the playground's own start.
  */
-export function startOf(state: Pick<RelayState, 'server' | 'reach'> | null, { linked, met, first }: { linked?: boolean; met: boolean; first?: View }): View[] {
-  if (linked) return codeLands(state)
+export function startOf(
+  state: (Standing & Pick<RelayState, 'murmurs'>) | null,
+  { linked, met, first }: { linked?: string; met: boolean; first?: View },
+): View[] {
+  if (linked) return codeLands(state, linked)
   const home = homeFor(state)
-  if (first === 'welcome' || (!first && home === 'search' && state && !met)) return ['welcome']
+  if (first === 'welcome' || (!first && home === 'connect' && state && !met)) return ['welcome']
   return first && first !== home ? [home, first] : [home]
 }
 
 /**
- * Where a code from a link lands. On a first run it's sent at once, from the
- * address as if pasted in. With a Murmur already chosen it asks first, on its
- * own with no way round it: any page or message can open such a link, and one
- * tap mustn't swap the person's Murmur for someone else's. When the relay
- * couldn't say, it waits in the address for the person's own Connect.
+ * Where a code from a link lands. On a first run it's sent at once, from
+ * where a code is typed, as if pasted in. So is one for a Murmur this device
+ * already knows: nothing is lost by it. One for a Murmur it doesn't know,
+ * when it has one already, asks first, on its own with no way round it: any
+ * page or message can open such a link, and one tap mustn't put someone
+ * else's Murmur in front of the person as if it were theirs. When the relay
+ * couldn't say, it waits where a code is typed for the person's own Connect.
  */
-export const codeLands = (state: Pick<RelayState, 'server' | 'reach'> | null): View[] =>
-  state?.server ? ['switch'] : sendCode(state)
+export const codeLands = (state: (Standing & Pick<RelayState, 'murmurs'>) | null, code: string): View[] =>
+  asksFirst(state, code) ? ['another'] : sendCode(state)
 
-/** Where a code is sent from: the address, over where the page starts, so Back and a code that didn't work are as for one pasted in. */
-export const sendCode = (state: Pick<RelayState, 'server' | 'reach'> | null): View[] => [homeFor(state), 'address']
+/** Where a code is sent from: where one is typed, over where the page starts, so Back and a code that didn't work are as for one pasted in. */
+export const sendCode = (state: Standing | null): View[] => [homeFor(state), 'code']
 
-/**
- * Whether the page looks for a Murmur now. It looks the moment the search is on screen, or waiting behind the
- * address, with nothing to press; but not behind a code on its way to its Murmur (looking asks the person to let the
- * app onto their network, which a code never needs), and not while Meet Murmur's mark is still landing (the device's
- * question about the network comes once it has, over a Buddy already looking, never over the glide).
- */
-export function looksNow(stack: View[], { linked, landing }: { linked: boolean; landing: boolean }) {
-  if (landing) return false
-  return linked ? stack[stack.length - 1] === 'search' : stack.includes('search')
+/** Whether a code from a link is for a Murmur this device doesn't know, when it has one of its own. */
+export const asksFirst = (state: Pick<RelayState, 'murmur' | 'murmurs'> | null, code: string) =>
+  !!state?.murmur && !knows(state.murmurs, code)
+
+/** A code from a link is held for the person's own tap unless the page knows for certain nothing's lost by sending it. */
+export const codeHeld = (state: Pick<RelayState, 'murmur' | 'murmurs'> | null, code: string) => !state || asksFirst(state, code)
+
+const knows = (murmurs: Pick<Murmur, 'id'>[], code: string) => {
+  const id = codeId(code)
+  return !!id && murmurs.some((m) => m.id === id)
 }
-
-/** A code is held for the person's own tap unless the page knows for certain there's no Murmur to lose. */
-export const codeHeld = (state: Pick<RelayState, 'server'> | null) => !state || !!state.server
-
-/** How a search stands: still out, or what came back. */
-export type Search = { is: 'looking' } | { is: 'found'; found: Found[] } | { is: 'nothing' } | { is: 'not-allowed' }
-
-/**
- * What a look around came to. Anything found is shown, an Umbrel first and
- * each Murmur once; nothing found because the device wouldn't let the app look says
- * so; and a relay that didn't answer found nothing.
- */
-export function looked(answer: { found: Found[]; denied: boolean } | undefined): Search {
-  const seen = new Set<string>()
-  const found = (answer?.found ?? []).filter((f) => !seen.has(f.origin) && seen.add(f.origin))
-  if (found.length) return { is: 'found', found: [...found].sort((a, b) => rank(a) - rank(b)) }
-  return answer?.denied ? { is: 'not-allowed' } : { is: 'nothing' }
-}
-
-const rank = (f: Found) => (f.where === 'umbrel' ? 0 : 1)
 
 /**
  * The one screen showing, by name: what the words and the Buddy go by.
@@ -92,67 +85,103 @@ const rank = (f: Found) => (f.where === 'umbrel' ? 0 : 1)
  *   camera-denied       the device won't let Murmur use it
  *   camera-unavailable  it's there, but something else has it (or it failed)
  */
-export type Screen =
-  | 'looking'
-  | 'found'
-  | 'nothing'
-  | 'not-allowed'
-  | 'address'
-  | 'cant-reach'
-  | 'changed'
-  | 'this-device'
-  | 'switch'
-  | 'scan'
-  | 'camera-denied'
-  | 'camera-unavailable'
+export type Screen = Exclude<View, 'welcome'> | 'camera-denied' | 'camera-unavailable'
 
 /** How the camera stands on the scanning screen: asked for, showing, or why it isn't. `none`: there's no camera after all. */
 export type Camera = 'starting' | 'on' | 'denied' | 'unavailable' | 'none'
 
-export function screenOf(view: View, search: Search, camera: Camera = 'starting'): Screen {
-  if (view === 'blocked') return 'not-allowed'
-  if (view === 'welcome') return 'looking'
+export function screenOf(view: View, camera: Camera = 'starting'): Screen {
+  // (Under Meet Murmur, for the moment it leaves: the screen it leaves for.)
+  if (view === 'welcome') return 'connect'
   if (view === 'scan') return camera === 'denied' ? 'camera-denied' : camera === 'unavailable' ? 'camera-unavailable' : 'scan'
-  return view === 'search' ? search.is : view
+  return view
+}
+
+/** Screens that stand in for this device's Murmur, when it can't be shown. */
+const STAND_INS: View[] = ['cant-reach', 'update-app', 'update-murmur']
+
+/**
+ * Where Done goes on this device's Murmurs: null to open the Murmur, which is
+ * where Murmur's Settings opened it from. Opened from a screen standing in
+ * for that Murmur (it isn't answering, say), and with that Murmur still the
+ * one this device opens, it goes back to that screen, as Back does: opening
+ * the Murmur would only find it as it was. `same`: the Murmur it opens is
+ * still the one the page started with (not another opened or left after a
+ * Forget).
+ */
+export function doneFrom(stack: View[], same: boolean): View[] | null {
+  const under = stack[stack.length - 2]
+  return same && under && STAND_INS.includes(under) ? stack.slice(0, -1) : null
 }
 
 // ── Scanning a code ──
-// Scan a code opens the camera over wherever the person is (Couldn't find
-// your Murmur, or the address). Back goes back there. A code it sees, or
-// "Enter the code" in its place, goes on from the address, as a pasted code
-// does: so Back from there is to where the scanning began, never to the
-// camera again.
+// Scan the code opens the camera over wherever the person is (Connect to your
+// Murmur, or where a code is typed). Back goes back there. A code it sees, or
+// "Enter the code" in its place, goes on from where a code is typed, as a
+// pasted one does: so Back from there is to where the scanning began, never
+// to the camera again.
 
 /** The camera, over where the person is. */
 export const scanFrom = (stack: View[]): View[] => (stack[stack.length - 1] === 'scan' ? stack : [...stack, 'scan'])
 
-/** From the scanner to the address (with what it saw, or for typing): the address takes the camera's place, or is gone back to when that's where it opened. */
+/** From the scanner to where a code is typed (with what it saw, or for typing): that takes the camera's place, or is gone back to when that's where it opened. */
 export function fromScan(stack: View[]): View[] {
   const under = stack[stack.length - 1] === 'scan' ? stack.slice(0, -1) : stack
-  return under[under.length - 1] === 'address' ? under : [...under, 'address']
+  return under[under.length - 1] === 'code' ? under : [...under, 'code']
 }
 
 /** What the Frame shows: the place itself, or while the camera is up, the place it's over (it's there when the camera goes). */
 export function framed(stack: View[], camera: Camera): View {
   const view = stack[stack.length - 1]
   if (view !== 'scan' || camera === 'denied' || camera === 'unavailable') return view
-  return stack[stack.length - 2] ?? 'search'
+  return stack[stack.length - 2] ?? 'connect'
 }
+
+// ── The code ──
+
+const CODE = /^murmur:(?:\/\/)?anywhere\/([a-z2-7]{69})(?:\/[a-z]{3}|\?\S*)?$/i
+const ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567'
 
 /**
  * A Murmur's code, as its picture holds it: murmur://anywhere/ and 69
- * letters (Settings › Anywhere › Add a phone; server/anywhere.ts writes it),
- * maybe with where to start looking after a "?". Anything else a camera sees
+ * letters (Settings › Devices › Add a device; server/anywhere.ts writes it),
+ * maybe with where to start looking: one of Murmur's own relays by its short
+ * name after a "/" (MURMUR://ANYWHERE/…/FRA, all in capitals, the compact
+ * form), or someone else's after a "?". Any case. Anything else a camera sees
  * is someone else's code. The relay judges the rest, as it does a pasted one.
  */
 export function isCode(text: string) {
-  return /^murmur:(\/\/)?anywhere\/[a-z2-7]{69}(\?\S*)?$/i.test(text.trim())
+  return CODE.test(text.trim())
 }
 
 /**
- * An address as it goes to the relay: what was typed, less the space or line
- * break a paste or a phone's keyboard leaves at either end. The relay reads
- * the rest ("umbrel.local", "192.168.1.20:3000", "https://…") and says when
- * it isn't one.
+ * Which Murmur a code is for: the id the app knows it by (64 hex), which the
+ * code carries in the open after one byte that says what kind of code it is.
+ * Null when it isn't a code.
  */
-export const tidyAddress = (typed: string) => typed.trim()
+export function codeId(text: string) {
+  const letters = CODE.exec(text.trim())?.[1].toLowerCase()
+  if (!letters) return null
+  const bytes: number[] = []
+  let held = 0
+  let bits = 0
+  for (const letter of letters) {
+    held = (held << 5) | ALPHABET.indexOf(letter)
+    bits += 5
+    if (bits < 8) continue
+    bits -= 8
+    bytes.push((held >>> bits) & 255)
+    held &= (1 << bits) - 1
+  }
+  return bytes
+    .slice(1, 33)
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+/**
+ * A code as it goes to the relay: what was typed or pasted, less the space or
+ * line break a paste or a phone's keyboard leaves at either end. The relay
+ * reads the rest, and says when it isn't one.
+ */
+export const tidyCode = (typed: string) => typed.trim()

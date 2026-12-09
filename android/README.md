@@ -9,5 +9,5 @@ A small Kotlin app that shows a person's own Murmur in a web view, on phones, fo
 | | |
 |---|---|
 | `relay/` | The relay, as plain Kotlin for the JVM. `./gradlew -p relay test` runs it with no Android SDK |
-| `app/` | The app: its window and cover, the web views and bridge, the window's shape, finding a Murmur, Anywhere, calls |
+| `app/` | The app: its window and cover, the web views and bridge, the window's shape, the way to a Murmur, calls |
 | `app/src/main/assets/shell/` | The app's own page, built by `npm run android:shell` (not kept in git) |

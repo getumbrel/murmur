@@ -105,7 +105,7 @@ export function Arrived({
       })
       at(landed, () => {
         setArrived(true)
-        haptic('tick')
+        haptic('success')
       })
       at(landed + 0.5, () => button.current?.focus({ preventScroll: true, focusVisible: false } as FocusOptions))
     }
@@ -163,7 +163,7 @@ export function Arrived({
     <main
       ref={page}
       data-gather
-      className="hue-scope relative flex min-h-dvh flex-col items-center overflow-hidden text-center safe-top safe-x md:justify-center"
+      className="hue-scope relative flex min-h-dvh flex-col items-center overflow-hidden text-center safe-top safe-x-centred-5 md:justify-center"
       style={{ '--hue': main?.hue ?? 278 } as CSSProperties}
       onPointerDown={settled ? undefined : () => setSettled(true)}
     >

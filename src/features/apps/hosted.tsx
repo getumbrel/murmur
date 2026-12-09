@@ -293,6 +293,11 @@ function Connecting({
     if (done && !landed.current) haptic('success')
     landed.current = done
   }, [done])
+  // The moment it didn't.
+  const failed = phase === 'failed'
+  useEffect(() => {
+    if (failed) haptic('warning')
+  }, [failed])
 
   return (
     <div className="pb-1">

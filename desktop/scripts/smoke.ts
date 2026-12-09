@@ -2,7 +2,9 @@
 //
 // Launches a packaged Murmur on fresh, throwaway data, goes past the welcome to
 // "Connect to Hermes" (the desktop app has no built-in Hermes), checks the
-// page sees the desktop app, and saves a screenshot. It connects to nothing.
+// page sees the desktop app, checks Devices is offered exactly where the build
+// carries the library it runs on (and so that the library loads in the
+// packaged app), and saves a screenshot. It connects to nothing.
 // CI runs it on Linux under xvfb-run; it works on any desktop with a display.
 //
 // Playwright's _electron can't drive a release build (its fuses turn off the
@@ -12,7 +14,7 @@ import { chromium } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 const [executable, screenshot] = process.argv.slice(2)
 if (!executable) {
@@ -66,11 +68,16 @@ try {
     return { marked: document.documentElement.dataset.desktop, frozen: Boolean(bridge && Object.isFrozen(bridge)), version: bridge?.version }
   })
   if (!desktop.marked || !desktop.frozen) throw new Error(`The page doesn't see the desktop app: ${JSON.stringify(desktop)}`)
+  // Asking whether Devices is available loads the library, as Settings does (it's loaded only when it's wanted).
+  const resources = basename(dirname(resolve(executable))) === 'MacOS' ? join(dirname(resolve(executable)), '../Resources') : join(dirname(resolve(executable)), 'resources')
+  const carried = existsSync(join(resources, 'app.asar.unpacked/iroh/index.js'))
+  const devices = await page.evaluate(async () => ((await (await fetch('/murmur/anywhere')).json()) as { available?: boolean }).available === true)
+  if (devices !== carried) throw new Error(carried ? 'The build carries the library Devices runs on, and it doesn’t load' : 'Devices is available in a build that carries no library for it')
   // Let the entrance animation settle before the picture.
   await page.waitForTimeout(1500)
   if (screenshot) await page.screenshot({ path: resolve(screenshot) })
   await browser.close()
-  if (!failed) console.log(`murmur-smoke-ok ${desktop.version} ${process.platform}-${process.arch}`)
+  if (!failed) console.log(`murmur-smoke-ok ${desktop.version} ${process.platform}-${process.arch} devices=${devices ? 'yes' : 'no'}`)
 } catch (error) {
   failed = true
   console.error('murmur-smoke-failed:', (error as Error).message)

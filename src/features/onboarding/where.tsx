@@ -131,7 +131,7 @@ export function WhereStep({
     }
     if (result.ok) {
       setDone(true)
-      haptic('tick')
+      haptic('success')
       // The card's buddies hop for joy; then the step leaves.
       setTimeout(() => onChosen(result, { lead: shown }), reduced ? 400 : 700)
       return 'ok'

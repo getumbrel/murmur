@@ -7,11 +7,9 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Murmur looks for the Murmur you run at home, and talks to your agents through it.</string>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_umbrel._tcp</string>
-	</array>
+	<string>At home, Murmur talks to your Murmur straight over your Wi-Fi, which is faster.</string>
+	<key>MurmurAppStoreID</key>
+	<string>$(MURMUR_APP_STORE_ID)</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Murmur uses the microphone when you call an agent or dictate a message.</string>
 	<key>NSCameraUsageDescription</key>
@@ -24,14 +22,14 @@
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<!-- The page itself is always this device's own address. Only a sign-in page in
-		     front of someone's Murmur (umbrelOS's, at home, over plain http) is loaded from elsewhere. -->
+		<!-- The page itself is always this device's own address, over plain http. Anything else the web view
+		     shows is a page Murmur sent the person to (an app's sign-in, which on a home network may be plain http too). -->
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 		<key>NSAllowsArbitraryLoadsInWebContent</key>
 		<true/>
 	</dict>
-	<!-- A code from a Murmur's Settings (Anywhere › Add a phone) is a link of this kind: the Camera offers to open it here. -->
+	<!-- A code from a Murmur's Settings (Anywhere › Add a device) is a link of this kind: the Camera offers to open it here. -->
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -46,7 +44,7 @@
 	<!-- Where this build signs up for notifications: the forwarder that hands Murmur's notes to Apple (push/ in the repository).
 	     Empty here, so a build without one has no notifications and asks for nothing. Debug builds also take MURMUR_PUSH. -->
 	<key>MurmurPushURL</key>
-	<string></string>
+	<string>https://murmur-push.umbrel.com</string>
 	<!-- A call with an agent shows in the Dynamic Island and on the Lock Screen (ios/MurmurLive). -->
 	<key>NSSupportsLiveActivities</key>
 	<true/>

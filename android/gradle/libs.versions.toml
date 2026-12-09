@@ -19,6 +19,10 @@ coroutines = "1.11.0"
 iroh = "1.2.0"
 # iroh-android asks for JNA 5.15.0, whose native library isn't 16 KB aligned on every ABI; 5.17.0 and later are.
 jna = "5.19.1"
+# Notifications with the app closed (Notifications.kt): Firebase Cloud Messaging alone, no analytics.
+firebaseMessaging = "26.0.2"
+# Google Play services bring androidx.fragment 1.1.0, from before the ActivityResult APIs the app's questions use: a current one.
+fragment = "1.9.1"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
@@ -34,6 +38,8 @@ androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", versi
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 iroh-android = { module = "computer.iroh:iroh-android", version.ref = "iroh" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebaseMessaging" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

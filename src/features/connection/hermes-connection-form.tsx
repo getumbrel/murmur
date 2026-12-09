@@ -19,6 +19,7 @@ import { BrandHeader } from './brand-header'
 import { Field, Note, PasswordField, StatusDot } from './fields'
 import { NearbyList, placeOf, useNearbyHermes, type NearbyHermes } from './nearby'
 import { SsoSteps } from './sso-steps'
+import { haptic } from '@/lib/haptics'
 
 // "Connect to Hermes": where a standalone Murmur learns which Hermes to use.
 // Type an address, Murmur checks it as you leave the field (and opens the
@@ -234,6 +235,7 @@ export function HermesConnectionFormView({
     }
     setResult(answer)
     if (answer.status === 'connected') {
+      haptic('success')
       setPhase('connected')
       setPassword('')
       if (!via) setUrl(answer.url)
@@ -247,6 +249,8 @@ export function HermesConnectionFormView({
     if (answer.status === 'needs-login' && (wantsPassword(answer) || !!req.username))
       reveal(req.username ? 'password' : 'username')
     if (answer.status === 'bad-login') passwordRef.current?.select()
+    // Refused, or nothing there: felt. (Asking for a password is the way on, not a failure.)
+    if (answer.status === 'bad-login' || answer.status === 'unreachable') haptic('warning')
   }
 
   // Escape is Back, as the pill is (not while connecting).
@@ -471,7 +475,7 @@ export function HermesConnectionFormView({
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex min-h-dvh flex-col bg-bg safe-top safe-x md:justify-center md:py-12" style={{ '--hue': HUE } as React.CSSProperties}>
+    <form onSubmit={submit} noValidate className="flex min-h-dvh flex-col bg-bg safe-top safe-x-centred-5 md:justify-center md:py-12" style={{ '--hue': HUE } as React.CSSProperties}>
       {/* The pre-app column: the app's 20px gutter, as wide as the onboarding steps that follow. */}
       <div className="mx-auto w-full max-w-[30rem] flex-1 px-5 pt-14 md:flex-none md:pt-0">
         {/* Connected: the two of them hop, then the app takes over. */}

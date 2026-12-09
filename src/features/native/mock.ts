@@ -1,52 +1,50 @@
 import type { MurmurNative } from '@/lib/native'
-import type { View } from './flow'
-import type { Device, Found, Problem, RelayState } from './relay'
+import { codeId, type View } from './flow'
+import type { Device, Murmur, Problem, RelayState } from './relay'
 import type { ShellProps } from './shell'
 
 // Dev only: the app's relay and bridge (iPhone or Android), made up, so its page can be
 // designed in a browser at /native.html?mock=…
-//   one-umbrel (the default) · umbrel-and-other · none · denied · unreachable · connected
-//   and a few more: one-other (a Murmur that isn't on an Umbrel) · one-gone (it stops
-//   answering as it's opened) · unreachable-other · blocked (this device's Murmur, and the device
-//   won't let the app reach it) · anywhere (this device's Murmur is one a code led to)
-// &code=murmur://anywhere/… is a code opened from a link: sent at once with no Murmur chosen
-// (none, one-umbrel), asked about first with one (connected, anywhere, unreachable).
-// One with "used" in it is a code its Murmur won't take, and so is every code with &codes=spent (a scanned one too). &state=error is a relay that can't say
-// where things stand (a code then waits in the address for Connect).
+//   none (the default: no Murmur yet) · connected (one Murmur) · several (three, one that couldn't say where it lives)
+//   unreachable · unreachable-unnamed · app-too-old · murmur-too-old
+//   removed (umbrel.local removed this device, and it knew no other) · removed-unnamed · removed-other (it knows studio.local too)
+// &code=murmur://anywhere/… is a code opened from a link: sent at once with no Murmur chosen (none) or for one this
+// device knows already, asked about first otherwise (connected, several, unreachable).
+// A code answers by what's in it: one with "used" in it is a code its Murmur won't take (and so is every code with
+// &codes=spent, a scanned one too), "busy" a Murmur that's had too many wrong codes, "fail" one that isn't answering,
+// anything that isn't murmur://anywhere/… isn't a code, and anything else is let in.
+// &state=error is a relay that can't say where things stand (a code then waits where one is typed, for Connect).
 // Straight to a screen, for screenshots:
-//   &screen=welcome (a first run: Meet Murmur, then Find my Murmur) · looking (it never stops) · address · opening · scan
+//   &screen=welcome (a first run: Meet Murmur, then Connect my Murmur) · code · opening · scan
 //   (Otherwise the playground has always met Murmur, so it starts where it always has.)
-//   &screen=address&typed=hermes.local&problem=hermes   an address with its complaint showing
-//     (invalid · unreachable · not-murmur · hermes · local-network-denied · unknown)
-// An address typed here answers by what's in it: "fail" can't be reached,
-// "hermes" is a Hermes, "notmurmur" is something else, "denied" isn't allowed,
-// one with a space isn't an address, and anything else is a Murmur.
+//   &screen=code&typed=murmur://anywhere/…&problem=code   a code with its complaint showing
+//     (invalid · unreachable · code · busy · unknown)
 // &device=iPad|Mac names another device, and phone|tablet an Android one; &bridge=old is a build of the app
-// with no way into Settings (or the camera).
+// with no way into Settings, to its update, or to the camera; &store=none one that only doesn't know where it's updated.
 // The camera: the bridge lets the page use it unless &camera=off. The browser's own camera is used (Chrome's
 // --use-fake-device-for-media-stream with --use-file-for-fake-video-capture=code.y4m shows it a code), or
 // &camera=denied (not allowed) · busy (something else has it) · none (there's no camera: nothing offers scanning).
 // The production shell never loads this file (src/native-main.tsx).
 
-const umbrel: Found = { origin: 'http://umbrel.local:18793', host: 'umbrel.local', where: 'umbrel', signIn: true }
-const studio: Found = { origin: 'http://studio.local:3000', host: 'studio.local:3000', where: 'network', signIn: false }
-const coded: Found = { origin: 'http://c0dec0dec0de.anywhere:3000', host: 'c0dec0dec0de.anywhere:3000', where: 'anywhere', signIn: false }
+const DAY = 86_400_000
+const umbrel = (): Murmur => ({ id: 'a1'.repeat(32), name: 'umbrel.local', added: Date.now() - 40 * DAY })
+const studio = (): Murmur => ({ id: 'b2'.repeat(32), name: 'studio.local', added: Date.now() - DAY })
+const unnamed = (): Murmur => ({ id: 'c3'.repeat(32), name: null, added: Date.now() })
 
-type Scenario = { server?: Found; reach?: RelayState['reach']; found?: Found[]; denied?: boolean }
+type Scenario = { murmurs?: Murmur[]; reach?: RelayState['reach']; removed?: Murmur }
 
-const SCENARIOS: Record<string, Scenario> = {
-  'one-umbrel': { found: [umbrel] },
-  'one-other': { found: [studio] },
-  'one-gone': { found: [{ ...umbrel, origin: 'http://umbrel-gone.local:18793' }] },
-  'umbrel-and-other': { found: [studio, umbrel] },
-  none: {},
-  denied: { denied: true },
-  unreachable: { server: umbrel, reach: 'unreachable' },
-  'unreachable-other': { server: studio, reach: 'unreachable' },
-  blocked: { server: umbrel, reach: 'local-network-denied', denied: true },
-  changed: { server: umbrel, reach: 'identity-changed' },
-  connected: { server: umbrel, found: [umbrel, studio] },
-  anywhere: { server: coded, found: [umbrel] },
+const SCENARIOS: Record<string, () => Scenario> = {
+  none: () => ({}),
+  connected: () => ({ murmurs: [umbrel()] }),
+  several: () => ({ murmurs: [umbrel(), studio(), unnamed()] }),
+  unreachable: () => ({ murmurs: [umbrel()], reach: 'unreachable' }),
+  'unreachable-unnamed': () => ({ murmurs: [unnamed()], reach: 'unreachable' }),
+  'app-too-old': () => ({ murmurs: [umbrel()], reach: 'app-too-old' }),
+  'murmur-too-old': () => ({ murmurs: [umbrel()], reach: 'murmur-too-old' }),
+  // The relay has let go of the one that removed this device by the time its page asks: only what's left is known.
+  removed: () => ({ removed: umbrel() }),
+  'removed-unnamed': () => ({ removed: unnamed() }),
+  'removed-other': () => ({ murmurs: [studio()], removed: umbrel() }),
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -54,62 +52,58 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const no = (error: Problem) => json({ error }, 422)
 
-/** Every code is one its Murmur won't take (&codes=spent). */
-let spent = false
-
-/** What an address typed into the playground turns out to be. */
-function check(address: string): Found | Problem {
-  if (address.startsWith('murmur://')) return address.includes('used') || spent ? 'code' : coded
-  if (!address || /\s/.test(address)) return 'invalid'
-  if (address.includes('fail')) return 'unreachable'
-  if (address.includes('notmurmur')) return 'not-murmur'
-  if (address.includes('hermes')) return 'hermes'
-  if (address.includes('denied')) return 'local-network-denied'
-  const host = address.replace(/^https?:\/\//, '').replace(/\/.*$/, '')
-  return { origin: /^https?:/.test(address) ? address : `http://${host}`, host, where: host.startsWith('umbrel') ? 'umbrel' : 'network', signIn: false }
-}
-
 /** Answers for the relay from here on, by what the page's address asks for; returns what the shell starts with. */
 export function mock(): ShellProps {
   const params = new URLSearchParams(location.search)
-  const scenario = SCENARIOS[params.get('mock') ?? ''] ?? SCENARIOS['one-umbrel']
+  const scenario = (SCENARIOS[params.get('mock') ?? ''] ?? SCENARIOS.none)()
   const screen = params.get('screen')
-  spent = params.get('codes') === 'spent'
+  /** Every code is one its Murmur won't take (&codes=spent). */
+  const spent = params.get('codes') === 'spent'
   const device = (params.get('device') ?? 'iPhone') as Device
   const android = device === 'phone' || device === 'tablet'
-  let server = scenario.server ?? null
+  let murmurs = scenario.murmurs ?? []
+  let current = murmurs[0]?.id
+  // Said until a Murmur is opened or added, as the relay does.
+  let removed = scenario.removed ?? null
 
   const real = window.fetch.bind(window)
   window.fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url
     if (!url.startsWith('/__app/api/')) return real(input, init)
-    const body = JSON.parse(String(init?.body ?? '{}')) as { address?: string; origin?: string }
+    const body = JSON.parse(String(init?.body ?? '{}')) as { code?: string; id?: string }
     switch (url.slice('/__app/api/'.length)) {
       case 'state':
         if (params.get('state') === 'error') return json({ error: 'unknown' }, 500)
         return json({
           app: { platform: device === 'Mac' ? 'macos' : android ? 'android' : 'ios', device, version: '1.0.0' },
-          server: server && { origin: server.origin, host: server.host, where: server.where },
+          murmur: murmurs.find((m) => m.id === current) ?? null,
+          murmurs,
           reach: scenario.reach ?? null,
+          removed: removed && { name: removed.name },
         } satisfies RelayState)
-      case 'find':
-        // (When each look was asked for, for the playground's checks: never before Meet Murmur's mark has landed.)
-        ;((window as { __finds?: number[] }).__finds ??= []).push(performance.now())
-        // The permission alert the device shows over the first look is answered at a person's pace.
-        await (screen === 'looking' ? new Promise(() => {}) : wait(scenario.denied ? 400 : 1800))
-        return json({ found: scenario.found ?? [], denied: !!scenario.denied })
-      case 'probe': {
+      case 'pair': {
         await wait(900)
-        const answer = check(body.address ?? '')
-        return typeof answer === 'string' ? no(answer) : json({ found: answer })
+        const code = body.code ?? ''
+        const id = codeId(code)
+        if (!id) return no('invalid')
+        if (code.includes('fail')) return no('unreachable')
+        if (code.includes('busy')) return no('busy')
+        if (code.includes('used') || spent) return no('code')
+        if (!murmurs.some((m) => m.id === id)) murmurs = [...murmurs, { id, name: 'studio.local', added: Date.now() }]
+        current = id
+        removed = null
+        return json({ ok: true, id })
       }
-      case 'connect':
-        await wait(700)
-        if (body.origin?.includes('gone')) return no('unreachable')
+      case 'open':
+        await wait(500)
+        if (!murmurs.some((m) => m.id === body.id)) return json({ error: 'unknown' }, 404)
+        current = body.id!
+        removed = null
         return json({ ok: true })
       case 'forget':
         await wait(500)
-        server = null
+        murmurs = murmurs.filter((m) => m.id !== (body.id ?? current))
+        if (!murmurs.some((m) => m.id === current)) current = murmurs[0]?.id
         return json({ ok: true })
       default:
         return json({ error: 'not found' }, 404)
@@ -123,6 +117,7 @@ export function mock(): ShellProps {
     version: '1.0.0',
     haptic: (kind) => console.debug(`haptic: ${kind}`),
     ...(!old && { openSettings: () => console.debug('opens Settings › Murmur') }),
+    ...(!old && params.get('store') !== 'none' && { update: () => console.debug('opens where the app is updated') }),
     ...(!old && camera !== 'off' && { camera: true as const }),
   }
   const media = navigator.mediaDevices
@@ -136,19 +131,14 @@ export function mock(): ShellProps {
   // (A microphone and no camera: the device says what it has, and a camera isn't among it.)
   if (media && camera === 'none') media.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: '', groupId: '', label: '', toJSON: () => ({}) }]
   if (media && camera === 'none') media.getUserMedia = async () => Promise.reject(new DOMException('NotFoundError', 'NotFoundError'))
-  const view: View | undefined =
-    screen === 'address' || (screen === 'opening' && params.has('typed'))
-      ? 'address'
-      : screen === 'welcome' || screen === 'scan'
-        ? screen
-        : undefined
+  const view: View | undefined = screen === 'opening' ? 'code' : screen === 'welcome' || screen === 'scan' || screen === 'code' ? screen : undefined
   return {
     bridge,
     initial: {
       view,
-      address: params.get('typed') ?? undefined,
+      code: params.get('typed') ?? (screen === 'opening' ? `murmur://anywhere/${'a'.repeat(69)}` : undefined),
       problem: (params.get('problem') as Problem | 'unknown' | null) ?? undefined,
-      opened: screen === 'opening' ? (params.get('typed') ?? scenario.found?.[0]?.origin ?? umbrel.origin) : undefined,
+      opened: screen === 'opening',
       met: screen !== 'welcome',
     },
   }

@@ -104,6 +104,10 @@ jobs:
           APPLE_ID: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.APPLE_ID || '' }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          # Or, to notarize as the team and not as one person: an App Store Connect API key.
+          APPLE_API_KEY_P8: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.APPLE_API_KEY_P8 || '' }}
+          APPLE_API_KEY_ID: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
           WIN_CSC_LINK: ${{ github.ref_type == 'tag' && runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
           WIN_CSC_KEY_PASSWORD: ${{ github.ref_type == 'tag' && runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
           ARGS: ${{ matrix.args }}
@@ -121,6 +125,12 @@ jobs:
               echo "::warning::No WIN_CSC_LINK secret: the Windows installer is unsigned, so SmartScreen will warn."
             fi
           fi
+          # The API key goes to electron-builder as a file, kept out of the workspace and gone with the runner.
+          if [ -n "$APPLE_API_KEY_P8" ]; then
+            (umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/notary.p8")
+            export APPLE_API_KEY="$RUNNER_TEMP/notary.p8"
+          fi
+          unset APPLE_API_KEY_P8
           # shellcheck disable=SC2086 # ARGS is a list of options.
           npm run desktop:dist -- $ARGS
 

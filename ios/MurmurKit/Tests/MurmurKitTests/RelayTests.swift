@@ -11,9 +11,7 @@ final class RelayTests: XCTestCase {
   func testMurmurSeesWhatABrowserAtItsOwnAddressWouldSend() async throws {
     let upstairs = try Upstairs()
     upstairs.answer { _ in (200, [], "ok") }
-    let relay = try relay(to: upstairs)
-    relay.adopt(cookies: ["UMBREL_APP_SESSION": "gate"])
-    let page = Page(relay: relay)
+    let page = Page(relay: try relay(to: upstairs))
 
     let answer = await page.send(page.head("POST", "/murmur/login?x=1", [
       .init("Origin", "http://\(page.host)"), .init("Referer", "http://\(page.host)/settings"),
@@ -23,11 +21,12 @@ final class RelayTests: XCTestCase {
 
     let seen = try XCTUnwrap(upstairs.requests.last)
     XCTAssertEqual(seen.startLine, "POST /murmur/login?x=1 HTTP/1.1")
-    XCTAssertEqual(seen["Host"], upstairs.upstream.authority)
-    XCTAssertEqual(seen["Origin"], upstairs.upstream.origin)
-    XCTAssertEqual(seen["Referer"], upstairs.upstream.origin + "/settings")
-    // The page's own cookies, then the sign-in kept for it. Never the app's own.
-    XCTAssertEqual(seen["Cookie"], "murmur_session=1.x; UMBREL_APP_SESSION=gate")
+    // Named as Murmur knows itself: its own port on its own machine.
+    XCTAssertEqual(seen["Host"], "localhost:\(upstairs.port)")
+    XCTAssertEqual(seen["Origin"], "http://localhost:\(upstairs.port)")
+    XCTAssertEqual(seen["Referer"], "http://localhost:\(upstairs.port)/settings")
+    // The page's own cookies, and nothing more. Never the app's own.
+    XCTAssertEqual(seen["Cookie"], "murmur_session=1.x")
     XCTAssertEqual(seen["Connection"], "close")
     XCTAssertEqual(seen["X-Murmur-Hermes"], "env")
     XCTAssertEqual(upstairs.bodies.last, Data("{}".utf8))
@@ -66,7 +65,7 @@ final class RelayTests: XCTestCase {
     let asked = upstairs.requests.count
     let other = await page.send(page.head("POST", "/hermes/api/mcp/oauth/callback/notion", cookie: false))
     XCTAssertEqual(other?.status, 403)
-    // Nothing deeper than the one return, however it's spelled: the sign-in the relay holds isn't lent to anything else.
+    // Nothing deeper than the one return, however it's spelled: the app's cookie isn't lent to anything else.
     for path in ["/hermes/api/mcp/oauth/callback/", "/hermes/api/mcp/oauth/callback/a/b", "/hermes/api/mcp/oauth/callback/../../sessions",
       "/hermes/api/mcp/oauth/callback/..%2F..%2Fsessions", "/hermes/api/mcp/oauth/callback/.hidden", "/hermes/api/mcp/oauth/callback/n\u{00F6}tion"]
     {
@@ -132,7 +131,7 @@ final class RelayTests: XCTestCase {
 
   func testTheAnswerIsThePagesAtItsLocalAddress() async throws {
     let upstairs = try Upstairs()
-    let origin = upstairs.upstream.origin
+    let origin = "http://localhost:\(upstairs.port)"
     upstairs.answer { request in
       switch request.path {
       case "/in": (302, [.init("Location", "\(origin)/chat/1?a=b")], "")
@@ -143,6 +142,7 @@ final class RelayTests: XCTestCase {
           .init("Set-Cookie", "murmur_session=1.x; Path=/; Max-Age=60; Domain=umbrel.local; HttpOnly; Secure; SameSite=Lax"),
           .init("Set-Cookie", "murmur_servers=env; Path=/"),
           .init("Set-Cookie", "__Host-UMBREL_APP_SESSION_HTTPS=gate; Path=/; Secure; HttpOnly"),
+          .init("Set-Cookie", "__Secure-token=t; Path=/; Secure"),
           .init("Strict-Transport-Security", "max-age=1"), .init("Connection", "keep-alive"), .init("Keep-Alive", "timeout=5"),
         ], "ok")
       }
@@ -162,10 +162,20 @@ final class RelayTests: XCTestCase {
     XCTAssertNil(answer?.head["Strict-Transport-Security"])
     XCTAssertNil(answer?.head["Keep-Alive"])
     XCTAssertEqual(answer?.head["Connection"], "close")
-    // A cookie only a secure page may hold is held by the relay, and goes back to Murmur with every request.
-    XCTAssertEqual(relay.server?.cookies, ["__Host-UMBREL_APP_SESSION_HTTPS": "gate"])
-    _ = await page.get("/again")
-    XCTAssertEqual(upstairs.requests.last?["Cookie"], "__Host-UMBREL_APP_SESSION_HTTPS=gate")
+  }
+
+  func testNoCookieGoesToMurmurButThePagesOwn() async throws {
+    let upstairs = try Upstairs()
+    upstairs.answer { _ in (200, [.init("Set-Cookie", "__Host-UMBREL_APP_SESSION_HTTPS=gate; Path=/; Secure; HttpOnly")], "ok") }
+    let page = Page(relay: try relay(to: upstairs))
+    // A cookie only a secure page may hold never reaches the page, and the relay holds none of its own to send instead.
+    let first = await page.open("/")
+    XCTAssertEqual(first?.head.all("Set-Cookie"), [])
+    _ = await page.get("/murmur/session")
+    let bare = try XCTUnwrap(upstairs.requests.last { $0.path == "/murmur/session" })
+    XCTAssertNil(bare["Cookie"])
+    _ = await page.get("/murmur/status", [.init("Cookie", "murmur_session=1.x")])
+    XCTAssertEqual(upstairs.requests.last { $0.path == "/murmur/status" }?["Cookie"], "murmur_session=1.x")
   }
 
   func testAnAnswerArrivesAsItIsWritten() async throws {
@@ -260,28 +270,7 @@ final class RelayTests: XCTestCase {
       next()
     }
     await fulfillment(of: [said], timeout: 5)
-    XCTAssertEqual(upstairs.requests.last?["Origin"], upstairs.upstream.origin)
-  }
-
-  func testACallSentToASignInSaysTheSessionRanOutOnce() async throws {
-    let upstairs = try Upstairs()
-    upstairs.answer { request in
-      request.path == "/murmur/back" ? (302, [.init("Location", "/chat/1")], "") : (302, [.init("Location", "http://umbrel.local:2000/app-auth?app=murmur")], "")
-    }
-    let relay = try relay(to: upstairs)
-    var said = 0
-    relay.onSignedOut = { said += 1 }
-    let page = Page(relay: relay)
-    // A screen being sent to sign in is the sign-in itself, and a redirect within Murmur is just Murmur.
-    _ = await page.open("/")
-    _ = await page.get("/murmur/back")
-    try await Task.sleep(nanoseconds: 100_000_000)
-    XCTAssertEqual(said, 0)
-    _ = await page.get("/murmur/session")
-    _ = await page.get("/hermes/api/status")
-    await eventually("the app hears of it") { said == 1 }
-    try await Task.sleep(nanoseconds: 100_000_000)
-    XCTAssertEqual(said, 1)
+    XCTAssertEqual(upstairs.requests.last?["Origin"], "http://localhost:\(upstairs.port)")
   }
 
   func testAMurmurThatIsAwayIsNoAnswerAtAll() async throws {
@@ -297,6 +286,78 @@ final class RelayTests: XCTestCase {
     XCTAssertEqual(screen?.status, 503)
     let state = await page.get("/__app/api/state")
     XCTAssertEqual(state?.json?["reach"] as? String, "unreachable")
+  }
+
+  func testAMurmurTheCarrierCantReachIsNoAnswerAtAllUntilItCanAgain() async throws {
+    let upstairs = try Upstairs()
+    upstairs.answer { _ in (200, [], "ok") }
+    let relay = try relay(to: upstairs)
+    let page = Page(relay: relay)
+    relay.direct.place(XCTestCase.murmurID, at: nil)
+    let screen = await page.open("/chat/1")
+    XCTAssertEqual(screen?.status, 503)
+    XCTAssertTrue(upstairs.requests.isEmpty)
+
+    relay.direct.place(XCTestCase.murmurID, at: upstairs.upstream)
+    let back = await page.open("/chat/1")
+    XCTAssertEqual(back?.text, "ok")
+    let state = await page.get("/__app/api/state")
+    XCTAssertTrue(state?.json?["reach"] is NSNull)
+  }
+
+  // ── Grown apart ───────────────────────────────────────────────────────────
+
+  /// A screen from a Murmur that says the given versions, and what the app's own page then says about it.
+  private func screen(saying headers: [HTTPHead.Header]) async throws -> (answer: Answer?, reach: Any?, call: Answer?) {
+    let upstairs = try Upstairs()
+    // (Held until the test is over: the app may be looked at for keeping after this returns.)
+    addTeardownBlock { upstairs.stop() }
+    upstairs.answer { _ in (200, [.init("Content-Type", "text/html")] + headers, "<!doctype html>murmur") }
+    let page = Page(relay: try relay(to: upstairs, shell: try ownPage()))
+    let answer = await page.open("/chat/1")
+    let state = await page.get("/__app/api/state")
+    let call = await page.get("/murmur/session")
+    return (answer, state?.json?["reach"], call)
+  }
+
+  func testAMurmurNewerThanTheAppTakesIsShownAsTheAppsOwnPage() async throws {
+    let (answer, reach, call) = try await screen(saying: [.init("Murmur-App-Floor", "1.0.1"), .init("Murmur-Version", "0.19.0")])
+    XCTAssertEqual(answer?.text, "<!doctype html>own")
+    XCTAssertEqual(reach as? String, "app-too-old")
+    // Only a screen is stood in for: a call is Murmur's own answer.
+    XCTAssertEqual(call?.text, "<!doctype html>murmur")
+  }
+
+  func testAMurmurOlderThanTheAppNeedsIsShownAsTheAppsOwnPage() async throws {
+    let (answer, reach, _) = try await screen(saying: [.init("Murmur-App-Floor", "0.9.0"), .init("Murmur-Version", "0.17.9")])
+    XCTAssertEqual(answer?.text, "<!doctype html>own")
+    XCTAssertEqual(reach as? String, "murmur-too-old")
+  }
+
+  func testAMurmurAndAnAppThatStillGoTogetherAreShownAsTheyAre() async throws {
+    let (answer, reach, _) = try await screen(saying: [.init("Murmur-App-Floor", "1.0.0"), .init("Murmur-Version", Relay.murmurFloor)])
+    XCTAssertEqual(answer?.text, "<!doctype html>murmur")
+    XCTAssertTrue(reach is NSNull)
+  }
+
+  func testAMurmurThatSaysNeitherIsTakenAsItIs() async throws {
+    let (answer, reach, _) = try await screen(saying: [])
+    XCTAssertEqual(answer?.text, "<!doctype html>murmur")
+    XCTAssertTrue(reach is NSNull)
+  }
+
+  func testVersionsAreComparedPartByPart() {
+    XCTAssertTrue(Version.older("0.17.9", than: "0.18.0"))
+    XCTAssertTrue(Version.older("0.18.1-beta.2", than: "0.18.2"))
+    XCTAssertTrue(Version.older("0.18", than: "0.18.1"))
+    XCTAssertFalse(Version.older("0.18.0", than: "0.18.0"))
+    XCTAssertFalse(Version.older("0.18", than: "0.18.0"))
+    XCTAssertFalse(Version.older("1.10.0", than: "1.9.0"))
+    // One that isn't numbers, or isn't said at all, is never old, and never makes another old.
+    XCTAssertFalse(Version.older("dev", than: "0.18.0"))
+    XCTAssertFalse(Version.older(nil, than: "0.18.0"))
+    XCTAssertFalse(Version.older("0.1.0", than: "dev"))
+    XCTAssertFalse(Version.older("0.1.0", than: nil))
   }
 }
 
@@ -326,12 +387,12 @@ final class KeptTests: XCTestCase {
     let relay = try relay(to: upstairs)
     let page = Page(relay: relay)
 
-    let fresh = await page.open("/", [.init("Cookie", "UMBREL_APP_SESSION=gate")])
+    let fresh = await page.open("/", [.init("Cookie", "murmur_session=1.x")])
     XCTAssertEqual(fresh.map { String(decoding: $0.body, as: UTF8.self) }, "<!doctype html>v1")
     XCTAssertNil(fresh?.head["Server-Timing"])
     await eventually("the build is kept") { relay.queue.sync { relay.kept?.version } == "v1" }
-    // Fetched with the cookies the page had, as whatever sits in front of Murmur wants them.
-    XCTAssertEqual(upstairs.requests.first { $0.path == "/assets/app-1.js" }?["Cookie"], "UMBREL_APP_SESSION=gate")
+    // Fetched with the cookies the page had, signed in as the page is.
+    XCTAssertEqual(upstairs.requests.first { $0.path == "/assets/app-1.js" }?["Cookie"], "murmur_session=1.x")
 
     let asked = upstairs.requests.count
     let file = await page.get("/assets/app-1.js")
@@ -425,16 +486,8 @@ final class KeptTests: XCTestCase {
 }
 
 final class ShellTests: XCTestCase {
-  private func shell() throws -> URL {
-    let folder = folder()
-    try FileManager.default.createDirectory(at: folder.appendingPathComponent("assets"), withIntermediateDirectories: true)
-    try Data("<!doctype html>own".utf8).write(to: folder.appendingPathComponent("index.html"))
-    try Data("own()".utf8).write(to: folder.appendingPathComponent("assets/own-1.js"))
-    return folder
-  }
-
   func testTheAppsOwnPageAndItsFiles() async throws {
-    let relay = try relay(shell: try shell())
+    let relay = try relay(shell: try ownPage())
     let page = Page(relay: relay)
     let first = await page.open("/")
     XCTAssertEqual(first?.head["Location"], "/__app/")
@@ -448,86 +501,9 @@ final class ShellTests: XCTestCase {
     let outside = await page.get("/__app/assets/..%2F..%2Findex.html")
     XCTAssertEqual(outside?.status, 404)
     let state = await page.get("/__app/api/state")
-    XCTAssertTrue(state?.json?["server"] is NSNull)
+    XCTAssertTrue(state?.json?["murmur"] is NSNull)
+    XCTAssertEqual((state?.json?["murmurs"] as? [Any])?.count, 0)
+    XCTAssertTrue(state?.json?["reach"] is NSNull)
     XCTAssertEqual((state?.json?["app"] as? [String: String])?["device"], "iPhone")
-  }
-
-  func testConnectingToAMurmurByItsAddress() async throws {
-    let upstairs = try Upstairs()
-    upstairs.answer { request in
-      request.path == "/murmur/session" ? (200, [.init("Content-Type", "application/json; charset=utf-8")], "{\"required\":true,\"signedIn\":false}") : (404, [], "")
-    }
-    let relay = try relay(shell: try shell())
-    let changed = expectation(description: "the app hears of it")
-    relay.onServerChange = { server in if server != nil { changed.fulfill() } }
-    // A look that has answered is when the app may put a question of its own (AppModel.ask).
-    let looked = expectation(description: "the app hears the look has answered")
-    looked.expectedFulfillmentCount = 2
-    relay.onLooked = { looked.fulfill() }
-    let page = Page(relay: relay)
-
-    let probed = await page.post("/__app/api/probe", json: ["address": "127.0.0.1:\(upstairs.port)"])
-    let found = probed?.json?["found"] as? [String: Any]
-    XCTAssertEqual(found?["origin"] as? String, upstairs.upstream.origin)
-    XCTAssertEqual(found?["where"] as? String, "network")
-    XCTAssertEqual(found?["signIn"] as? Bool, true)
-    XCTAssertNil(relay.server, "looking isn't choosing")
-
-    let nonsense = await page.post("/__app/api/probe", json: ["address": "my umbrel"])
-    XCTAssertEqual(nonsense?.status, 422)
-    XCTAssertEqual(nonsense?.json?["error"] as? String, "invalid")
-    await fulfillment(of: [looked], timeout: 2)
-
-    let connected = await page.post("/__app/api/connect", json: ["origin": upstairs.upstream.origin])
-    XCTAssertEqual(connected?.json?["ok"] as? Bool, true)
-    XCTAssertEqual(relay.server?.upstream, upstairs.upstream)
-    await fulfillment(of: [changed], timeout: 2)
-    let state = await page.get("/__app/api/state")
-    XCTAssertEqual((state?.json?["server"] as? [String: Any])?["origin"] as? String, upstairs.upstream.origin)
-
-    // It's remembered: a relay started on the same storage opens the same Murmur.
-    XCTAssertNotNil(relay.server)
-  }
-}
-
-final class ProbeTests: XCTestCase {
-  func testTellsAMurmurFromWhatIsNot() async throws {
-    noUmbrelHere()
-    let upstairs = try Upstairs()
-    let look = { await Probe.look(upstairs.upstream, timeout: 2) }
-
-    upstairs.answer { _ in (200, [.init("Content-Type", "application/json")], "{\"required\":false,\"signedIn\":true}") }
-    var result = await look()
-    XCTAssertEqual(result, .murmur(Found(upstream: upstairs.upstream, where: .network, signIn: false)))
-
-    // On an Umbrel, umbrelOS answers first, and lets Murmur's manifest through.
-    upstairs.answer { request in
-      request.path == "/manifest.webmanifest"
-        ? (200, [.init("Content-Type", "application/manifest+json")], "{\"name\":\"Murmur\"}")
-        : (302, [.init("Location", "http://umbrel.local/app-auth?origin=host&app=murmur&path=%2Fmurmur%2Fsession")], "")
-    }
-    result = await look()
-    XCTAssertEqual(result, .murmur(Found(upstream: upstairs.upstream, where: .umbrel, signIn: true)))
-
-    // Another app on the Umbrel, behind the same sign-in.
-    upstairs.answer { request in
-      request.path == "/manifest.webmanifest" ? (200, [], "{\"name\":\"Photos\"}") : (302, [.init("Location", "http://umbrel.local/app-auth?origin=host&app=photos")], "")
-    }
-    result = await look()
-    XCTAssertEqual(result, .other)
-
-    upstairs.answer { request in
-      request.path == "/api/status" ? (200, [.init("Content-Type", "application/json")], "{\"version\":\"0.23.6\",\"gateway_state\":\"running\"}") : (200, [.init("Content-Type", "text/html")], "<html>")
-    }
-    result = await look()
-    XCTAssertEqual(result, .hermes)
-
-    upstairs.answer { _ in (200, [.init("Content-Type", "text/html")], "<html>") }
-    result = await look()
-    XCTAssertEqual(result, .other)
-
-    upstairs.stop()
-    result = await look()
-    XCTAssertEqual(result, .unreachable)
   }
 }

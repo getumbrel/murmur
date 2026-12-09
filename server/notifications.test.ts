@@ -317,6 +317,43 @@ describe('who hears a note', () => {
     }
     expect(to()).toEqual(['device-1'])
   })
+
+  it('a phone put away with the chat still on its screen: the reply that came after is told once it’s given up on', async () => {
+    await start()
+    const phone = await register(1)
+    const laptop = await register(2)
+    // The phone's app was stopped before it could say it left; the laptop's tab is open in the background.
+    await beat('t1', { device: phone, active: true, viewing: 'murmur:chat:c1' })
+    await beat('t2', { device: laptop, active: false, here: false })
+    tell!({ kind: 'note', note })
+    expect(pushes).toEqual([])
+    const now = Date.now
+    Date.now = () => now() + TAB_TTL_MS + 1
+    try {
+      await beat('t2', { device: laptop, active: false, here: false })
+    } finally {
+      Date.now = now
+    }
+    expect(to().sort()).toEqual(['device-1', 'device-2'])
+  })
+
+  it('a chat really on screen: the tab is heard from again, and the reply is never told', async () => {
+    await start()
+    const phone = await register(1)
+    await beat('t1', { device: phone, active: true, viewing: 'murmur:chat:c1' })
+    tell!({ kind: 'note', note })
+    // Its next word, whatever it is (still there, put away, closed), says its page was running when the reply came.
+    await beat('t1', { device: phone, active: false })
+    await post('/murmur/presence', { tab: 't1', gone: true })
+    const now = Date.now
+    Date.now = () => now() + TAB_TTL_MS + 1
+    try {
+      await beat('t2', { active: false, here: false })
+    } finally {
+      Date.now = now
+    }
+    expect(pushes).toEqual([])
+  })
 })
 
 describe('each push', () => {

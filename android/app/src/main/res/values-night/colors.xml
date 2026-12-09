@@ -4,4 +4,6 @@
   <color name="ink">#F5F5F6</color>
   <color name="ink_2">#A8F5F5F6</color>
   <color name="line">#14FFFFFF</color>
+  <!-- Murmur's accent (its accent token at its own hue), which a notification's icon is tinted with. -->
+  <color name="accent">#8F98FF</color>
 </resources>

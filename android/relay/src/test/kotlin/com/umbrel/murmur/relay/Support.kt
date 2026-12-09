@@ -9,32 +9,24 @@ import org.junit.jupiter.api.AfterEach
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
-import java.math.BigInteger
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
-import java.security.KeyPairGenerator
-import java.security.KeyStore
-import java.security.PrivateKey
-import java.security.SecureRandom
-import java.security.Signature
-import java.security.cert.CertificateFactory
-import java.security.cert.X509Certificate
-import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.util.Base64
 import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
-import javax.net.ssl.KeyManagerFactory
-import javax.net.ssl.SSLContext
 import kotlin.concurrent.thread
 import kotlin.test.fail
 
 fun header(name: String, value: String): HttpHead.Header = HttpHead.Header(name, value)
+
+/** The stand-in Murmur's id, which a code for it carries. */
+val MURMUR_ID: String = "c3".repeat(32)
+
+/** The carrier `relay(to=…)` gave it: where each Murmur is, to take one away or bring it back. */
+internal val Relay.direct: DirectCarrier get() = carrier as DirectCarrier
 
 /** What a stand-in Murmur answers with. */
 data class Reply(val status: Int, val headers: List<HttpHead.Header> = emptyList(), val body: String = "")
@@ -42,8 +34,8 @@ data class Reply(val status: Int, val headers: List<HttpHead.Header> = emptyList
 val LOCALHOST: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
 /** A stand-in for someone's Murmur: answers each request with whatever the test hands back, and remembers what it was sent. */
-internal class Upstairs(identity: Identity? = null, port: Int? = null) {
-  private val listener: ServerSocket = identity?.server?.serverSocketFactory?.createServerSocket() ?: ServerSocket()
+internal class Upstairs(port: Int? = null) {
+  private val listener: ServerSocket = ServerSocket()
   @Volatile
   private var handler: (HttpHead, ByteArray, Wire) -> Unit = { _, _, wire -> wire.finish() }
   private val seen = ArrayList<Pair<HttpHead, ByteArray>>()
@@ -71,7 +63,10 @@ internal class Upstairs(identity: Identity? = null, port: Int? = null) {
     }
   }
 
+  /** Where it's dialed, on this computer. */
   val upstream: Upstream get() = Upstream(false, "127.0.0.1", port)
+  /** The address it knows itself by, which every request sent to it names: its own port on its own machine. */
+  val own: Upstream get() = Upstream(false, "localhost", port)
   val requests: List<HttpHead> get() = synchronized(seen) { seen.map { it.first } }
   val bodies: List<ByteArray> get() = synchronized(seen) { seen.map { it.second } }
 
@@ -219,15 +214,15 @@ open class Harness {
       }
     }
     teardowns.clear()
-    LocalNetwork.allowed = { true }
-    Names.system = { InetAddress.getAllByName(it).toList() }
-    Names.forget()
   }
 
-  /** Whatever is on this computer's port 80 (a pretend Umbrel, while developing) is nobody's authority here. */
-  fun noUmbrelHere() {
-    Trust.port = 9
-    teardown { Trust.port = 80 }
+  /** The app's own page, as a folder: `<!doctype html>own`, and one file of its own. */
+  fun ownPage(): File {
+    val folder = folder()
+    File(folder, "assets").mkdirs()
+    File(folder, "index.html").writeText("<!doctype html>own")
+    File(folder, "assets/own-1.js").writeText("own()")
+    return folder
   }
 
   fun folder(): File {
@@ -236,15 +231,23 @@ open class Harness {
     return folder
   }
 
-  /** A relay on its own storage, connected to a stand-in Murmur if one is given. */
+  /**
+   * A relay on its own storage, with a carrier that reaches Murmurs on this computer (`relay.direct`), and opening a
+   * stand-in Murmur, by `id`, if one is given.
+   */
   internal fun relay(
-    to: Upstairs? = null, shell: File? = null, guarded: Boolean = true, storage: File = folder(), app: Relay.App = Relay.App("android", "phone", "1.0"),
+    to: Upstairs? = null, id: String = MURMUR_ID, shell: File? = null, guarded: Boolean = true, storage: File = folder(),
+    app: Relay.App = Relay.App("android", "phone", "1.0"),
   ): Relay {
-    if (Trust.port == 80) noUmbrelHere()
     val relay = Relay(app, shell?.let { DirectoryShell(it) }, storage, guarded)
+    val carrier = DirectCarrier()
+    relay.carrier = carrier
     relay.start()
     teardown { relay.close() }
-    if (to != null) relay.connect(Found(to.upstream, Where.NETWORK, false))
+    if (to != null) {
+      carrier.place(id, to.upstream)
+      relay.open(Server(Remote(id, port = to.port)))
+    }
     return relay
   }
 
@@ -255,133 +258,5 @@ open class Harness {
       Thread.sleep(50)
     }
     fail("never happened: $what")
-  }
-}
-
-// ── Certificates, made here with the JDK alone ───────────────────────────────
-
-/** Just enough DER to write a certificate. */
-object Der {
-  fun tlv(tag: Int, content: ByteArray): ByteArray {
-    val length = content.size
-    val head = when {
-      length < 0x80 -> byteArrayOf(length.toByte())
-      length < 0x100 -> byteArrayOf(0x81.toByte(), length.toByte())
-      else -> byteArrayOf(0x82.toByte(), (length shr 8).toByte(), length.toByte())
-    }
-    return byteArrayOf(tag.toByte()) + head + content
-  }
-
-  fun seq(vararg parts: ByteArray): ByteArray = tlv(0x30, parts.fold(EMPTY) { all, part -> all + part })
-  fun set(vararg parts: ByteArray): ByteArray = tlv(0x31, parts.fold(EMPTY) { all, part -> all + part })
-  fun int(value: BigInteger): ByteArray = tlv(0x02, value.toByteArray())
-  fun bool(value: Boolean): ByteArray = tlv(0x01, byteArrayOf(if (value) 0xff.toByte() else 0))
-  fun octets(value: ByteArray): ByteArray = tlv(0x04, value)
-  fun bits(value: ByteArray, unused: Int = 0): ByteArray = tlv(0x03, byteArrayOf(unused.toByte()) + value)
-  fun utf8(text: String): ByteArray = tlv(0x0C, text.toByteArray())
-  fun explicit(number: Int, content: ByteArray): ByteArray = tlv(0xA0 + number, content)
-
-  fun oid(dotted: String): ByteArray {
-    val parts = dotted.split('.').map { it.toLong() }
-    val out = ByteArrayOutputStream()
-    out.write((parts[0] * 40 + parts[1]).toInt())
-    for (part in parts.drop(2)) {
-      val groups = ArrayList<Int>()
-      var value = part
-      do {
-        groups.add((value and 0x7f).toInt())
-        value = value shr 7
-      } while (value > 0)
-      for (i in groups.indices.reversed()) out.write(groups[i] or if (i > 0) 0x80 else 0)
-    }
-    return tlv(0x06, out.toByteArray())
-  }
-
-  fun time(at: Instant): ByteArray {
-    val year = at.atZone(ZoneOffset.UTC).year
-    return if (year in 1950..2049) tlv(0x17, DateTimeFormatter.ofPattern("yyMMddHHmmss'Z'").withZone(ZoneOffset.UTC).format(at).toByteArray())
-    else tlv(0x18, DateTimeFormatter.ofPattern("yyyyMMddHHmmss'Z'").withZone(ZoneOffset.UTC).format(at).toByteArray())
-  }
-
-  fun name(common: String): ByteArray = seq(set(seq(oid("2.5.4.10"), utf8("Umbrel"))), set(seq(oid("2.5.4.3"), utf8(common))))
-}
-
-/** A server's certificate, the chain it sends, and TLS that answers with it. */
-class Identity(val chain: List<X509Certificate>, val key: PrivateKey) {
-  val server: SSLContext by lazy {
-    val store = KeyStore.getInstance("PKCS12").apply {
-      load(null, null)
-      setKeyEntry("server", key, "test".toCharArray(), chain.toTypedArray())
-    }
-    val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, "test".toCharArray()) }
-    SSLContext.getInstance("TLS").apply { init(keys.keyManagers, null, null) }
-  }
-}
-
-/** An authority made for the test, the way each Umbrel makes its own, which issues server certificates. */
-class Authority private constructor(private val key: PrivateKey, val x509: X509Certificate, private val subject: ByteArray) {
-  /** Its own certificate, DER. */
-  val certificate: ByteArray get() = x509.encoded
-  val pem: String get() = "-----BEGIN CERTIFICATE-----\n" + Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(certificate) + "\n-----END CERTIFICATE-----\n"
-
-  /**
-   * A server certificate from it.
-   * @param uses What it's for (extended key usage); null for no say.
-   */
-  fun issue(
-    name: String = "umbrel.local", from: Instant = Instant.now().minusSeconds(3600), until: Instant = Instant.now().plusSeconds(86_400),
-    uses: List<String>? = listOf(SERVER_AUTH),
-  ): Identity {
-    val pair = ec()
-    val extensions = mutableListOf(
-      extension("2.5.29.19", Der.seq()),
-      extension("2.5.29.15", Der.bits(byteArrayOf(0x80.toByte()), unused = 7), critical = true),
-      extension("2.5.29.17", Der.seq(Der.tlv(0x82, name.toByteArray()), Der.tlv(0x87, byteArrayOf(127, 0, 0, 1)))),
-    )
-    if (uses != null) extensions.add(extension("2.5.29.37", Der.seq(*uses.map { Der.oid(it) }.toTypedArray())))
-    val leaf = sign(key, subject, Der.name(name), pair.public.encoded, from, until, extensions)
-    return Identity(listOf(leaf, x509), pair.private)
-  }
-
-  companion object {
-    const val SERVER_AUTH = "1.3.6.1.5.5.7.3.1"
-    const val CLIENT_AUTH = "1.3.6.1.5.5.7.3.2"
-
-    fun make(name: String = "Test Local HTTPS CA"): Authority {
-      val pair = ec()
-      val subject = Der.name(name)
-      val certificate = sign(
-        pair.private, subject, subject, pair.public.encoded, Instant.now().minusSeconds(3600), Instant.now().plusSeconds(2 * 86_400),
-        listOf(extension("2.5.29.19", Der.seq(Der.bool(true)), critical = true), extension("2.5.29.15", Der.bits(byteArrayOf(0x06), unused = 1), critical = true)),
-      )
-      return Authority(pair.private, certificate, subject)
-    }
-
-    private fun ec() = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
-
-    private fun extension(oid: String, value: ByteArray, critical: Boolean = false): ByteArray =
-      if (critical) Der.seq(Der.oid(oid), Der.bool(true), Der.octets(value)) else Der.seq(Der.oid(oid), Der.octets(value))
-
-    private fun sign(
-      signer: PrivateKey, issuer: ByteArray, subject: ByteArray, publicKey: ByteArray, from: Instant, until: Instant, extensions: List<ByteArray>,
-    ): X509Certificate {
-      val algorithm = Der.seq(Der.oid("1.2.840.10045.4.3.2"))
-      val tbs = Der.seq(
-        Der.explicit(0, Der.int(BigInteger.valueOf(2))),
-        Der.int(BigInteger(63, SecureRandom()).add(BigInteger.ONE)),
-        algorithm,
-        issuer,
-        Der.seq(Der.time(from), Der.time(until)),
-        subject,
-        publicKey,
-        Der.explicit(3, Der.seq(*extensions.toTypedArray())),
-      )
-      val signature = Signature.getInstance("SHA256withECDSA").apply {
-        initSign(signer)
-        update(tbs)
-      }.sign()
-      val der = Der.seq(tbs, algorithm, Der.bits(signature))
-      return CertificateFactory.getInstance("X.509").generateCertificate(der.inputStream()) as X509Certificate
-    }
   }
 }

@@ -1,6 +1,7 @@
 import { cn } from '@/lib/cn'
 import { useServers } from '@/state/connection'
 import { hermesDetail, hostOf } from './describe'
+import { haptic } from '@/lib/haptics'
 
 // Choosing among the app's servers: a row of pills, the way a new agent's
 // personality is chosen, with where the chosen one is underneath. Only ever
@@ -31,7 +32,10 @@ export function ServerChips({ label, value, onChange, plain, className }: Props)
               type="button"
               role="radio"
               aria-checked={selected}
-              onClick={() => onChange(s.id)}
+              onClick={() => {
+                if (!selected) haptic('select')
+                onChange(s.id)
+              }}
               className={cn(
                 'pressable h-11 max-w-full truncate rounded-full px-4 text-subhead font-medium select-none',
                 selected ? 'bg-accent text-accent-ink' : 'bg-fill-2 text-ink-2 hover:text-ink',

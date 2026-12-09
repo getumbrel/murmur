@@ -12,7 +12,8 @@
    each keeps its own Open on its card. */
 
 html[data-fold='vertical'] [data-frame] {
-  padding-left: calc(var(--fold-start) + var(--fold-size));
+  /* (Centred on the right page: the fold's side keeps as much room as the camera's side has, as across the whole screen.) */
+  padding-left: calc(var(--fold-start) + var(--fold-size) + max(0px, max(var(--edge-left), var(--edge-right)) - 1.25rem));
 }
 
 html[data-fold='horizontal'] [data-frame-column] {
@@ -42,7 +43,7 @@ html[data-fold='horizontal'] [data-frame-foot] {
 
 /* The camera, scanning a code. */
 html[data-fold='vertical'] [data-scan-stage] {
-  padding-left: calc(var(--fold-start) + var(--fold-size) + 1.5rem);
+  padding-left: calc(var(--fold-start) + var(--fold-size) + max(1.5rem, var(--edge-left), var(--edge-right)));
 }
 html[data-fold='vertical'] [data-scan-back] {
   left: calc(var(--fold-start) + var(--fold-size));

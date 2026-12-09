@@ -1,15 +1,15 @@
 // The relay: the person's own Murmur, on a local address.
 //
-// A web view only gives a page the microphone, the clipboard and sharing in a
-// secure context, and at home most Murmurs are plain http
-// (http://umbrel.local). A page from this device itself is always secure. So
-// the app's web view opens http://127.0.0.1:<port>, and the relay passes
-// every request on to the Murmur the person chose, byte for byte, changing
-// only the names in a few headers. Murmur's server sees what a browser at its
-// own address would send, and its page behaves exactly as it does in one:
+// A Murmur is reached by a key, not at an address (Anywhere.kt), and a web
+// view needs an address to open. A page from this device itself is also
+// always a secure one, with the microphone, the clipboard and sharing. So the
+// app's web view opens http://127.0.0.1:<port>, and the relay passes every
+// request on to the Murmur the person chose, byte for byte, changing only the
+// names in a few headers. Murmur's server sees what a browser at its own
+// address would send, and its page behaves exactly as it does in one:
 // cookies, uploads, streamed replies and the live connection included. It is
-// the desktop app's arrangement (desktop/main.ts), with the server at the
-// other end of the network instead of inside the app.
+// the desktop app's arrangement (desktop/main.ts), with the server somewhere
+// else instead of inside the app.
 //
 // The relay also keeps the app itself on the device and opens it when Murmur
 // doesn't answer (Kept.kt), and serves the app's own first-run page and its
@@ -28,12 +28,16 @@
 package com.umbrel.murmur.relay
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.io.File
 import java.io.IOException
@@ -50,157 +54,106 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
-/**
- * The Murmur this device opens. Saved as `murmur.json` in the relay's storage:
- *
- *     {"upstream": {"secure": false, "host": "umbrel.local", "port": 18793}, "where": "umbrel",
- *      "cookies": {"UMBREL_APP_SESSION": "…"}, "anchor": "<base64 DER>", "remote": {"id": "<64 hex>", "relay": "https://…", "port": 18793},
- *      "away": true, "address": "192.168.1.20"}
- *
- * `anchor`, `remote` (and its `relay`), `away` and `address` are left out when there are none. It's the iPhone app's
- * shape (ios/MurmurKit/Sources/MurmurKit/Relay.swift), and `address` is this one's alone.
- */
+/** A Murmur this device knows: one whose code it was shown, and that lets it in. */
 public class Server(
-  public val upstream: Upstream,
-  public val where: Where,
-  /** Sign-in cookies from whatever sits in front of Murmur (umbrelOS's), kept here and sent along, never shown to the page. */
-  public val cookies: Map<String, String> = emptyMap(),
-  /** The one authority whose certificates it's trusted by: an Umbrel's own (Trust.kt), DER. Null for the device's usual trust. */
-  public val anchor: ByteArray? = null,
-  /** Where it is from anywhere, once its server has said (Anywhere.kt). Missing in what earlier builds saved. */
-  public val remote: Remote? = null,
-  /** It didn't answer the last time a page asked. Missing in what earlier builds saved. */
-  public val away: Boolean? = null,
+  /** Where it is, by its key. */
+  public val remote: Remote,
   /**
-   * Where its name last led (an IP address, no port), for when the name can't be looked up. Used only for an Umbrel known
-   * by its own certificate (`anchor`), which whatever answers there must show, and never for a name that was looked up and
-   * didn't answer. Missing in what earlier builds saved, and for an address that's an IP already.
+   * Where its person opens it in a browser ("http://umbrel.local:18793"), as it said when it took the code. The relay
+   * never calls it there: it's for show, and for what the page works out from where Murmur lives. Null when it couldn't say.
    */
   public val address: String? = null,
+  /** When this device was let in, in milliseconds since 1970. */
+  public val added: Long = System.currentTimeMillis(),
+  /** It didn't answer the last time a page asked. */
+  public val away: Boolean? = null,
 ) {
-  /** What to show for it (see `Found.host`). */
-  public val host: String get() = Found(upstream, where, false).host
+  /** What the app knows it by, and files what's its under: its key's own id (64 hex). It never changes. */
+  public val id: String get() = remote.id
 
-  internal fun copy(
-    where: Where = this.where, cookies: Map<String, String> = this.cookies, anchor: ByteArray? = this.anchor,
-    remote: Remote? = this.remote, away: Boolean? = this.away, address: String? = this.address,
-  ): Server = Server(upstream, where, cookies, anchor, remote, away, address)
+  /** What to show for it: where it lives, without the port people never say ("umbrel.local"). */
+  public val name: String? get() = address?.let { Upstream.parse(it)?.host }
+
+  internal fun copy(remote: Remote = this.remote, address: String? = this.address, away: Boolean? = this.away): Server =
+    Server(remote, address, added, away)
 
   override fun equals(other: Any?): Boolean =
-    other is Server && other.upstream == upstream && other.where == where && other.cookies == cookies &&
-      (other.anchor?.contentEquals(anchor) ?: (anchor == null)) && other.remote == remote && other.away == away &&
-      other.address == address
+    other is Server && other.remote == remote && other.address == address && other.added == added && other.away == away
 
-  override fun hashCode(): Int = (upstream.hashCode() * 31 + where.hashCode()) * 31 + cookies.hashCode()
+  override fun hashCode(): Int = (remote.hashCode() * 31 + address.hashCode()) * 31 + added.hashCode()
 
-  override fun toString(): String = "Server(${upstream.origin}, $where, cookies=${cookies.keys}, anchor=${anchor != null}, remote=$remote, away=$away, address=$address)"
+  override fun toString(): String = "Server($remote, address=$address, added=$added, away=$away)"
 
   internal fun json(): JsonObject = buildJsonObject {
-    putJsonObject("upstream") {
-      put("secure", upstream.secure)
-      put("host", upstream.host)
-      put("port", upstream.port)
+    putJsonObject("remote") {
+      put("id", remote.id)
+      if (remote.relay != null) put("relay", remote.relay)
+      put("port", remote.port)
     }
-    put("where", where.raw)
-    putJsonObject("cookies") { for ((name, value) in cookies) put(name, value) }
-    if (anchor != null) put("anchor", Base64.getEncoder().encodeToString(anchor))
-    if (remote != null) {
-      putJsonObject("remote") {
-        put("id", remote.id)
-        if (remote.relay != null) put("relay", remote.relay)
-        put("port", remote.port)
-      }
-    }
-    if (away != null) put("away", away)
     if (address != null) put("address", address)
+    put("added", added)
+    if (away != null) put("away", away)
   }
 
   internal companion object {
     fun read(json: JsonObject): Server? {
-      val upstream = json["upstream"] as? JsonObject ?: return null
-      val secure = upstream.boolean("secure") ?: return null
-      val host = upstream.string("host") ?: return null
-      val port = upstream.port("port") ?: return null
-      val where = Where.of(json.string("where")) ?: return null
-      val cookies = (json["cookies"] as? JsonObject)?.mapValues { (_, value) -> (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null }
-        ?: return null
-      val anchor = if (json["anchor"].isMissing()) null else json.string("anchor")?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() } ?: return null
-      val remote = if (json["remote"].isMissing()) {
-        null
-      } else {
-        val value = json["remote"] as? JsonObject ?: return null
-        Remote(value.string("id") ?: return null, if (value["relay"].isMissing()) null else value.string("relay") ?: return null, value.port("port") ?: return null)
-      }
+      val value = json["remote"] as? JsonObject ?: return null
+      val id = value.string("id")?.takeIf { Remote.isID(it) } ?: return null
+      val relay = if (value["relay"].isMissing()) null else value.string("relay") ?: return null
+      val port = value.port("port")?.takeIf { it > 0 } ?: return null
+      val address = if (json["address"].isMissing()) null else json.string("address") ?: return null
+      val added = (json["added"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull ?: return null
       val away = if (json["away"].isMissing()) null else json.boolean("away") ?: return null
-      val address = if (json["address"].isMissing()) null else json.string("address")?.takeIf { Names.isLiteral(it) } ?: return null
-      return Server(Upstream(secure, host, port), where, cookies, anchor, remote, away, address)
+      return Server(Remote(id, relay, port), address, added, away)
     }
   }
 }
 
-private fun kotlinx.serialization.json.JsonElement?.isMissing(): Boolean = this == null || this is kotlinx.serialization.json.JsonNull
+private fun kotlinx.serialization.json.JsonElement?.isMissing(): Boolean = this == null || this is JsonNull
 private fun JsonObject.string(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
 private fun JsonObject.boolean(name: String): Boolean? = (this[name] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
 internal fun JsonObject.port(name: String): Int? = (this[name] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.takeIf { it in 0..65535 }
 
-/** What the device's connection says about whether a Murmur could answer at all. */
-internal object Hope {
-  /**
-   * A name or address that only means something on the network it's on: a home's. By the name alone. This device's own
-   * (loopback) isn't, nor is Tailscale's (`100.64.0.0/10`, which is also carrier-grade NAT's, and `.ts.net` names).
-   * Where a name leads is `isLocal(address)`'s to say.
-   */
-  fun isLocal(host: String): Boolean {
-    val name = host.lowercase()
-    if (name == "localhost" || name.startsWith("127.") || name == "[::1]") return false
-    if (name.endsWith(".ts.net")) return false
-    if (name.endsWith(".local") || !name.contains('.') && !name.contains(':')) return true
-    val pieces = name.split('.').filter { it.isNotEmpty() }
-    val parts = pieces.mapNotNull { piece -> piece.toIntOrNull()?.takeIf { it in 0..255 } }
-    if (parts.size != 4 || pieces.size != 4) return name.startsWith("[fe80:") || name.startsWith("[fd") || name.startsWith("[fc")
-    return parts[0] == 10 || parts[0] == 192 && parts[1] == 168 || parts[0] == 172 && parts[1] in 16..31 || parts[0] == 169 && parts[1] == 254
+/** "0.18.2" against "0.19.0": which of two versions came first, part by part. One that isn't numbers ("dev") is never old. */
+internal object Version {
+  fun parts(text: String): List<Int>? {
+    val parts = text.split('-')[0].split('.').map { it.toIntOrNull()?.takeIf { part -> part >= 0 } }
+    return if (parts.isEmpty() || parts.any { it == null }) null else parts.filterNotNull()
   }
 
-  /**
-   * An address on a home's network, whatever name led to it (`nas.lan`, `murmur.home.arpa`, `fritz.box` look like any
-   * other name): a private IPv4 address, a link-local one, or a unique-local IPv6 one. Never this device's own, and never
-   * Tailscale's 100.64.0.0/10, which isn't private in this sense.
-   */
-  fun isLocal(address: InetAddress): Boolean {
-    if (address.isLoopbackAddress) return false
-    if (address.isSiteLocalAddress || address.isLinkLocalAddress) return true
-    val bytes = address.address
-    return bytes.size == 16 && bytes[0].toInt() and 0xfe == 0xfc
+  fun older(version: String?, than: String?): Boolean {
+    val a = version?.let { parts(it) } ?: return false
+    val b = than?.let { parts(it) } ?: return false
+    for (i in 0 until maxOf(a.size, b.size)) {
+      val x = a.getOrElse(i) { 0 }
+      val y = b.getOrElse(i) { 0 }
+      if (x != y) return x < y
+    }
+    return false
   }
-
-  /** Whether there's no point waiting on it: a Murmur at a home address, and a device with no Wi-Fi, cable or VPN to be at home through. */
-  fun none(host: String, wifi: Boolean, wired: Boolean, other: Boolean): Boolean = isLocal(host) && !wifi && !wired && !other
 }
-
-/**
- * What the device is connected by, as the app's network callback last said. `other` is anything that may lead home
- * besides Wi-Fi and a cable: a VPN (Tailscale), for one.
- */
-public data class Network(val wifi: Boolean, val wired: Boolean, val other: Boolean)
 
 /** Why a code didn't lead to a Murmur. */
 internal enum class CodeError(val raw: String) {
   /** The Murmur answered and wouldn't take it: used already, or more than ten minutes old. */
   REFUSED("code"),
 
+  /** The Murmur has had too many wrong codes and takes none for a minute: this one wasn't so much as looked at. */
+  BUSY("busy"),
+
   /** Nothing answered: the Murmur is off, or this device has no connection. */
   UNREACHABLE("unreachable"),
 }
 
 /** What showing a code to a Murmur came to. */
-internal sealed class Introduced {
-  class Led(val found: Found) : Introduced()
-  class Failed(val error: CodeError) : Introduced()
+internal sealed class Paired {
+  class Led(val server: Server) : Paired()
+  class Failed(val error: CodeError) : Paired()
 }
 
 /**
  * @param shell The app's own built page (index.html and its assets), served under /__app/.
- * @param storage Where the chosen Murmur and the kept copy of its app live: a folder of the app's own.
+ * @param storage Where the Murmurs this device knows, and the kept copy of each one's app, live: a folder of the app's own.
  * @param guarded False only for development on a computer, where a browser stands in for the app's web view.
  * @param firstPort The first port to try (`PORT`, unless something else on this computer has it).
  */
@@ -214,25 +167,19 @@ public class Relay(
   /**
    * The app, as the page and a Murmur are told of it.
    * @param device The kind of device it's on, in the page's words ("phone", "tablet").
-   * @param name What a Murmur's Settings › Anywhere lists this device as: its own name, where the device has one.
+   * @param name What a Murmur's Settings › Devices lists this device as: its own name, where the device has one.
    */
   public data class App(val platform: String, val device: String, val version: String, val name: String = device)
 
   /** Why the app's own page is standing in for Murmur. */
   internal enum class Reach(val raw: String) {
     UNREACHABLE("unreachable"),
-    DENIED("local-network-denied"),
 
-    /** An Umbrel answered with a certificate from another authority than the one remembered for it (Trust.kt). */
-    CHANGED("identity-changed");
+    /** Murmur is newer than this app can work with (it says the oldest app it takes: `Murmur-App-Floor`). */
+    APP_TOO_OLD("app-too-old"),
 
-    companion object {
-      fun of(error: DialError): Reach = when (error) {
-        DialError.UNREACHABLE -> UNREACHABLE
-        DialError.DENIED -> DENIED
-        DialError.UNTRUSTED -> CHANGED
-      }
-    }
+    /** Murmur is older than this app needs (`Relay.murmurFloor`). */
+    MURMUR_TOO_OLD("murmur-too-old"),
   }
 
   public companion object {
@@ -242,6 +189,10 @@ public class Relay(
     /** The port the page's address is built on. Browser storage is filed by address, so it has to stay put. */
     public const val PORT: Int = 28687
 
+    /** The oldest Murmur this app works with, by the version it says on every page (`Murmur-Version`). */
+    @Volatile
+    internal var murmurFloor: String = "0.18.0"
+
     /** How long a page waits on Murmur before the kept one opens instead (sw.js's PATIENCE). */
     @Volatile
     internal var patienceMs: Long = 3_000
@@ -250,19 +201,20 @@ public class Relay(
     @Volatile
     internal var keepAfterMs: Long = 2_000
 
-    /** How long home gets to answer when there's another way: on the same Wi-Fi it answers in a few milliseconds. */
-    @Volatile
-    internal var homePatienceMs: Long = 1_500
-
-    /** How often home is tried again while the other way is in use. */
-    @Volatile
-    internal var homeAgainMs: Long = 20_000
-
     /** How long a connection to the relay gets to send its request's head. */
     @Volatile
     internal var headTimeoutMs: Long = 30_000
 
     private val LOOPBACK: InetAddress = InetAddress.getByAddress("localhost", byteArrayOf(127, 0, 0, 1))
+
+    /** The header Anywhere puts on every answer it gives itself, never on one of Murmur's own (server/anywhere.ts, `MARK`). */
+    internal const val MARK: String = "Murmur-Anywhere"
+
+    /**
+     * Whether an answer is a Murmur saying it no longer knows this device: Anywhere's own refusal, which only it marks. A
+     * 403 of Murmur's own pages, or of Hermes, is never marked.
+     */
+    internal fun isRemoval(head: HttpHead): Boolean = head.status == 403 && head[MARK]?.trim()?.lowercase() == "unknown"
   }
 
   public val secret: String = ByteArray(24).also { SecureRandom().nextBytes(it) }.let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
@@ -273,27 +225,33 @@ public class Relay(
     private set
 
   /**
-   * Called when the page's API connects this device to a Murmur, or forgets it, and when the Murmur's way from anywhere
-   * is learned. On one of the relay's threads, one call at a time, in order: the app moves to its main thread itself.
+   * Called when the Murmur this device opens changes: a code was taken, another it knows was chosen, or it was forgotten
+   * (null with none left). On one of the relay's threads, one call at a time, in order: the app moves to its main thread itself.
    */
   @Volatile
   public var onServerChange: ((Server?) -> Unit)? = null
 
   /**
-   * Called when what sits in front of Murmur (umbrelOS's sign-in) stops letting the page's calls through: its session ran
-   * out. Opening the page again is what takes the person to its sign-in. On one of the relay's threads: the app moves to
-   * its main thread itself.
+   * Called when a Murmur is forgotten, with its id: what the app holds for it can go. Told before the change of Murmur
+   * that may follow it, on the same thread and in the same order as `onServerChange`.
    */
   @Volatile
-  public var onSignedOut: (() -> Unit)? = null
+  public var onForgotten: ((String) -> Unit)? = null
 
-  /** The way to a Murmur from anywhere, which the app brings (Anywhere.kt). Set before `start`. Without it, home is the only way. */
+  /** The way to a Murmur, which the app brings (Anywhere.kt). Set before `start`. Without it no Murmur can be reached. */
   @Volatile
   public var carrier: Carrier? = null
 
-  /** What the device is connected by right now, or null when that isn't known (and then a Murmur is always waited for). */
+  /**
+   * The gate Murmur's own relays ask who to let in (`Gate`), told of each new code before its Murmur is called. Null
+   * where the carrier doesn't go through those relays (the tests, a Murmur at a plain address). Set before `start`.
+   */
   @Volatile
-  public var network: () -> Network? = { null }
+  public var gate: String? = null
+
+  /** Whether the device has any connection at all right now, or null when that isn't known (and then a Murmur is always waited for). */
+  @Volatile
+  public var online: () -> Boolean? = { null }
 
   /**
    * The app's own calls: asked for any `/__app/api/<name>` the relay doesn't answer itself, before it says 404. True if it
@@ -334,40 +292,72 @@ public class Relay(
 
   // Behind `lock`:
   private val lock = Any()
-  private var saved: Server?
+  /** Every Murmur this device knows, oldest first. */
+  private val known = ArrayList<Server>()
+  /** The one it opens, by its id. */
+  private var current: String? = null
   private var keptStore: KeptStore?
   private var reachNow: Reach? = null
+  /**
+   * A Murmur that no longer knows this device (it was removed in that Murmur's Settings), let go of here: the app's own
+   * page says so, once, until a Murmur is opened or added. Kept in memory only.
+   */
+  private var removedNow: Server? = null
   private var failedAt: Long? = null
-  private var signedOutAt: Long? = null
-  /** Murmur's address at home didn't answer and the way from anywhere is being used. Home is tried again quietly, now and then. */
-  private var out = false
-  private var triedHomeAt: Long? = null
-  private var learnedAt: Long? = null
-  /** Murmurs a code has just led to, by the address the page was given for them, until the person opens one (Shell.kt). */
-  private val introduced = HashMap<String, Found>()
+  /**
+   * The cookies the page's last screen went to Murmur with (its sign-in to Murmur among them), for what the app asks of
+   * Murmur on its own behalf (`forget`).
+   */
+  private var pageCookies: String? = null
 
-  /** One writer of `murmur.json` at a time, each writing what's latest. */
+  /** One writer of `murmurs.json` at a time, each writing what's latest. */
   private val saving = Any()
 
   init {
     storage.mkdirs()
-    saved = runCatching { Json.parseToJsonElement(file.readText()) as? JsonObject }.getOrNull()?.let { Server.read(it) }
-    keptStore = saved?.let { store(it) }
+    // What a build from before a device could know several Murmurs saved: the one it opened at an address, and the
+    // sign-in it held for it. None of it is any use now, and the held sign-in isn't left lying here.
+    val earlier = File(storage, "murmur.json")
+    if (earlier.exists()) {
+      earlier.delete()
+      if (!file.exists()) File(storage, "kept").deleteRecursively()
+    }
+    val saved = runCatching { Json.parseToJsonElement(file.readText()) as? JsonObject }.getOrNull()
+    (saved?.get("murmurs") as? JsonArray)?.forEach { entry ->
+      val server = (entry as? JsonObject)?.let { Server.read(it) } ?: return@forEach
+      if (known.none { it.id == server.id }) known.add(server)
+    }
+    current = (saved?.get("current") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { id -> known.any { it.id == id } }
+      ?: known.firstOrNull()?.id
+    keptStore = current?.let { store(it) }
   }
 
-  // ── The chosen Murmur ─────────────────────────────────────────────────────
+  // ── The Murmurs this device knows ─────────────────────────────────────────
 
-  private val file: File get() = File(storage, "murmur.json")
+  private val file: File get() = File(storage, "murmurs.json")
 
-  private fun store(server: Server): KeptStore = KeptStore(File(File(storage, "kept"), server.upstream.key))
+  private fun store(id: String): KeptStore = KeptStore(File(File(storage, "kept"), id))
 
+  /** The Murmur this device opens. Behind `lock`. */
+  private val saved: Server? get() = known.firstOrNull { it.id == current }
+
+  /** The Murmur this device opens. */
   public val server: Server? get() = synchronized(lock) { saved }
+
+  /** Every Murmur this device knows, oldest first. */
+  public val servers: List<Server> get() = synchronized(lock) { known.toList() }
 
   internal val kept: KeptStore? get() = synchronized(lock) { keptStore }
 
   internal var reach: Reach?
     get() = synchronized(lock) { reachNow }
     set(value) = synchronized(lock) { reachNow = value }
+
+  /** The Murmur that last removed this device, let go of here, until a Murmur is opened or added. */
+  internal val removed: Server? get() = synchronized(lock) { removedNow }
+
+  /** Opens another of the Murmurs this device knows, from the app's side. False when it isn't one. */
+  public fun choose(id: String): Boolean = turn(id)
 
   /** The page's address. */
   public val origin: String get() = "http://127.0.0.1:$port"
@@ -380,75 +370,113 @@ public class Relay(
 
   private fun save() {
     synchronized(saving) {
-      val server = synchronized(lock) { saved }
-      if (server == null) {
+      val (all, opens) = synchronized(lock) { known.toList() to current }
+      if (all.isEmpty()) {
         file.delete()
         return
       }
-      // Sign-in cookies are in here: the app's alone (Storage.write).
+      val json = buildJsonObject {
+        put("current", opens?.let { JsonPrimitive(it) } ?: JsonNull)
+        putJsonArray("murmurs") { for (server in all) add(server.json()) }
+      }
+      // The app's alone (Storage.write).
       try {
-        Storage.write(file, server.json().toString().toByteArray(Charsets.UTF_8))
+        Storage.write(file, json.toString().toByteArray(Charsets.UTF_8))
       } catch (_: IOException) {
       }
     }
   }
 
-  internal fun connect(found: Found) {
+  /** A Murmur took this device's code, or is chosen from the ones it knows: it's the one this device opens. */
+  internal fun open(server: Server) {
     synchronized(lock) {
-      val current = saved
-      // The same Murmur again keeps what it had: its sign-in, and its app.
-      if (current?.upstream != found.upstream) {
-        val next = Server(found.upstream, found.where, anchor = found.anchor, remote = found.remote)
-        saved = next
-        keptStore = store(next)
+      val index = known.indexOfFirst { it.id == server.id }
+      if (index >= 0) {
+        // The same Murmur again keeps what it had (its place among the others, when it was added, its app) and takes what it says now.
+        val was = known[index]
+        known[index] = was.copy(remote = server.remote, address = server.address ?: was.address)
       } else {
-        // Choosing it again is also how a person says an Umbrel's new certificate (umbrelOS's Reset certificate) is theirs.
-        saved = current.copy(where = found.where, anchor = found.anchor, remote = found.remote ?: current.remote)
+        known.add(server)
       }
-      out = false
-      triedHomeAt = null
-      learnedAt = null
+    }
+    turn(server.id)
+  }
+
+  /** Opens another of the Murmurs this device knows. False when it isn't one. */
+  internal fun turn(id: String): Boolean {
+    synchronized(lock) {
+      if (known.none { it.id == id }) return false
+      if (current != id) pageCookies = null
+      removedNow = null
+      current = id
+      keptStore = store(id)
       reachNow = null
       failedAt = null
     }
     save()
     announce()
+    return true
   }
 
-  internal fun forget() {
-    val gone = synchronized(lock) {
-      val gone = keptStore
-      saved = null
-      keptStore = null
-      reachNow = null
-      gone
+  /**
+   * Forgets a Murmur (the one this device opens, unless told which): what's kept of it goes, and it's told this device is
+   * no longer one to let in, if it can be reached to hear it. Another the device knows, if there is one, is opened in its place.
+   */
+  internal fun forget(id: String? = null) {
+    synchronized(lock) { removedNow = null }
+    letGo(id, tell = true)
+  }
+
+  /**
+   * The Murmur that answered says it no longer knows this device (`Murmur-Anywhere: unknown`, server/anywhere.ts): it was
+   * removed there, by whoever. It's let go of here as forgetting does, all that's kept of it included, without telling it
+   * (it knows), and the app's own page says so. Nothing for a Murmur this device doesn't know (any longer).
+   */
+  internal fun wasRemoved(id: String) {
+    synchronized(lock) { removedNow = known.firstOrNull { it.id == id } ?: return }
+    letGo(id, tell = false)
+  }
+
+  private fun letGo(id: String?, tell: Boolean) {
+    val (server, cookies, wasCurrent) = synchronized(lock) {
+      val server = known.firstOrNull { it.id == (id ?: current) } ?: return
+      val wasCurrent = server.id == current
+      // (Asked as the page is signed in, when it's the one that was open.)
+      val cookies = if (wasCurrent) pageCookies else null
+      known.removeAll { it.id == server.id }
+      if (wasCurrent) {
+        current = known.lastOrNull()?.id
+        keptStore = current?.let { store(it) }
+        reachNow = null
+        failedAt = null
+        pageCookies = null
+      }
+      Triple(server, cookies, wasCurrent)
     }
-    gone?.forget()
+    val carrier = carrier
+    if (tell && carrier != null) {
+      // Not waited on: forgetting works with no way out too.
+      try {
+        pool.execute {
+          try {
+            Ask.send(Dial.to(server.remote, carrier), "DELETE", "/murmur/anywhere/phones/${carrier.id}", "{}".toByteArray(), cookies)
+          } catch (_: Exception) {
+          }
+        }
+      } catch (_: RejectedExecutionException) {
+      }
+    }
+    store(server.id).forget()
     save()
-    announce()
+    val gone = server.id
+    onForgotten?.let { told -> tell { told(gone) } }
+    if (wasCurrent) announce()
   }
 
   private fun announce() {
     val server = synchronized(lock) { saved }
     val tell = onServerChange ?: return
     tell { tell(server) }
-  }
-
-  /** Takes the sign-in cookies a person got from what sits in front of Murmur (umbrelOS's sign-in page), for the relay to send along. */
-  public fun adopt(cookies: Map<String, String>) {
-    synchronized(lock) {
-      val current = saved
-      if (current == null || cookies.isEmpty()) return
-      saved = current.copy(cookies = current.cookies + cookies)
-      reachNow = null
-      failedAt = null
-    }
-    save()
-  }
-
-  /** The network changed: home may be in reach again, or gone. The app calls this from its network callback. */
-  public fun networkChanged() {
-    synchronized(lock) { triedHomeAt = null }
   }
 
   // ── Listening ─────────────────────────────────────────────────────────────
@@ -584,34 +612,31 @@ public class Relay(
   /** Whether Murmur failed to answer a moment ago: the rest of a page's requests needn't each wait to find out. */
   internal val justFailed: Boolean get() = synchronized(lock) { failedAt != null && !longerThan(failedAt, 1_500) }
 
-  internal fun noteFailed() {
+  /** Notes whether the Murmur this device opens answered the last time a page asked. Saved only when that changes. */
+  private fun note(away: Boolean?) {
     val changed = synchronized(lock) {
-      failedAt = System.nanoTime()
-      val current = saved
-      if (current != null && current.away != true) {
-        saved = current.copy(away = true)
-        true
-      } else {
+      val index = known.indexOfFirst { it.id == current }
+      if (index < 0 || known[index].away == away) {
         false
+      } else {
+        known[index] = known[index].copy(away = away)
+        true
       }
     }
     if (changed) save()
   }
 
-  /**
-   * A phone on mobile data alone can't be on the network a home's Murmur is on: its kept page opens at once.
-   * (Unless there's a way to it from anywhere.)
-   */
+  internal fun noteFailed() {
+    synchronized(lock) { failedAt = System.nanoTime() }
+    note(away = true)
+  }
+
+  /** A device with no connection at all can't reach anything: its kept page opens at once. */
   internal val hopeless: Boolean
-    get() {
-      val saved = server ?: return false
-      if (saved.remote != null && carrier != null) return false
-      val network = try {
-        network()
-      } catch (_: Exception) {
-        null
-      } ?: return false
-      return Hope.none(saved.upstream.host, network.wifi, network.wired, network.other)
+    get() = try {
+      online() == false
+    } catch (_: Exception) {
+      false
     }
 
   /**
@@ -620,220 +645,60 @@ public class Relay(
    */
   internal val patienceMs: Long get() = if (hopeless) 0 else if (server?.away == true) minOf(1_000, Relay.patienceMs) else Relay.patienceMs
 
-  /**
-   * Murmur answered a page: it's in reach, and its app is worth keeping.
-   * @param home It answered at its own address on the home network, where it can be asked how to reach it from anywhere.
-   */
-  internal fun noteReached(cookies: String?, home: Boolean) {
-    var changed = false
+  /** Murmur answered a page: it's in reach, and its app is worth keeping. */
+  internal fun noteReached(cookies: String?) {
     val (server, kept) = synchronized(lock) {
       reachNow = null
       failedAt = null
-      val current = saved
-      if (current?.away == true) {
-        saved = current.copy(away = null)
-        changed = true
-      }
+      if (cookies != null) pageCookies = cookies
       saved to keptStore
     }
-    if (changed) save()
+    note(away = null)
     if (server == null || kept == null) return
-    val dial = dial(server)
+    val dial = dial(server) ?: return
     after(keepAfterMs) { keeper.keep(dial, cookies, kept) }
-    if (home) learn(server, cookies)
-  }
-
-  // ── Home, or anywhere ─────────────────────────────────────────────────────
-
-  /**
-   * The way to a Murmur right now: its address on the home network, and where its server has said how, from anywhere.
-   * Home comes first and stays the way while it answers. When it doesn't, the other way takes over at once and home is
-   * tried again quietly, so walking back in the door moves the phone back onto the Wi-Fi without anyone noticing.
-   */
-  internal fun dial(server: Server): Dialer {
-    val home = home(server)
-    val remote = server.remote
-    val carrier = carrier
-    if (remote == null || carrier == null) return home
-    val anywhere = Dial.to(remote, carrier)
-    // One a code led to has no address at home at all.
-    if (server.where == Where.ANYWHERE) return anywhere
-    return Dialer { timeout ->
-      if (synchronized(lock) { out }) {
-        tryHome(home)
-        return@Dialer try {
-          anywhere.dial(timeout)
-        } catch (_: DialException) {
-          // (Both ways gone is how it looks with no connection at all: home's answer is the one to give.)
-          home.dial(timeout)
-        }
-      }
-      try {
-        home.dial(minOf(timeout, homePatienceMs))
-      } catch (e: DialException) {
-        // (Something else answering at home's address, as at a friend's with an Umbrel of their own, is home out of reach
-        // too: the other way is Murmur itself, known by its key. If there's no getting there, home's answer stands.)
-        val other = try {
-          anywhere.dial(timeout)
-        } catch (_: DialException) {
-          throw e
-        }
-        synchronized(lock) {
-          out = true
-          triedHomeAt = System.nanoTime()
-        }
-        other
-      }
-    }
   }
 
   /**
-   * Murmur at its address on the home network. When its name can't be looked up at all, it's dialed where the name last
-   * led (`Server.address`), but only for an Umbrel known by its own certificate: whatever answers at that address on
-   * another network then has to prove it's the same Umbrel before anything is sent. A Murmur over plain http has only
-   * what its name led to in this run of the app (`Names`), which is the network the phone was on a moment ago. Where the
-   * name led this time is remembered either way.
+   * Whether a page Murmur answered with says the two have grown apart: Murmur says its own version and the oldest app it
+   * works with on every page, and the app knows the oldest Murmur it works with. The app's own page then stands in, to say
+   * which of the two to update. (A Murmur that says neither is taken as it is.)
    */
-  private fun home(server: Server): Dialer {
-    val named = Dial.to(server.upstream, server.anchor)
-    if (Names.isLiteral(server.upstream.dialHost)) return named
-    return Dialer { timeout ->
-      val dialed = try {
-        named.dial(timeout)
-      } catch (e: DialException) {
-        val address = server.address
-        if (!e.unresolved || address == null || server.anchor == null) throw e
-        return@Dialer Dial.to(server.upstream, server.anchor, via = address).dial(timeout)
-      }
-      val address = dialed.address?.hostAddress
-      if (address != null) {
-        val changed = synchronized(lock) {
-          val current = saved
-          if (current == null || current.upstream != server.upstream || current.address == address) {
-            false
-          } else {
-            saved = current.copy(address = address)
-            true
-          }
-        }
-        if (changed) save()
-      }
-      dialed
-    }
+  internal fun apart(head: HttpHead): Reach? {
+    if (Version.older(app.version, head["Murmur-App-Floor"])) return Reach.APP_TOO_OLD
+    if (Version.older(head["Murmur-Version"], murmurFloor)) return Reach.MURMUR_TOO_OLD
+    return null
   }
 
-  private fun tryHome(home: Dialer) {
-    synchronized(lock) {
-      if (!longerThan(triedHomeAt, homeAgainMs)) return
-      triedHomeAt = System.nanoTime()
-    }
-    try {
-      pool.execute {
-        try {
-          home.dial(homePatienceMs).wire.cancel()
-          synchronized(lock) { out = false }
-        } catch (_: DialException) {
-        }
-      }
-    } catch (_: RejectedExecutionException) {
-    }
-  }
+  // ── The way to a Murmur ───────────────────────────────────────────────────
 
-  /** Shows a code to the Murmur it names. If the Murmur takes it, this device is one it lets in from then on. Waits for the answer. */
-  internal fun introduce(code: Code): Introduced {
-    val carrier = carrier ?: return Introduced.Failed(CodeError.UNREACHABLE)
+  /** The way to a Murmur: by its key, whichever network either is on. Null with no carrier to take it (the app always brings one). */
+  internal fun dial(server: Server): Dialer? = carrier?.let { Dial.to(server.remote, it) }
+
+  /**
+   * Shows a code to the Murmur it names. If the Murmur takes it, this device is one it lets in from then on, and the
+   * Murmur is the one this device opens. Waits for the answer.
+   */
+  internal fun pair(code: Code): Paired {
+    val carrier = carrier ?: return Paired.Failed(CodeError.UNREACHABLE)
     val body = buildJsonObject {
       put("code", code.text)
       put("name", app.name)
     }.toString().toByteArray(Charsets.UTF_8)
+    gate?.let { Gate.claim(it, code, carrier.id) }
     val answer = try {
       Ask.send(Dial.to(code.remote, carrier), "POST", "/murmur/anywhere/pair", body, timeoutMs = 20_000)
     } catch (_: DialException) {
-      return Introduced.Failed(CodeError.UNREACHABLE)
+      return Paired.Failed(CodeError.UNREACHABLE)
     }
-    val port = answer.json?.port("port")
-    if (answer.status != 200 || port == null || port <= 0) return Introduced.Failed(CodeError.REFUSED)
-    // It has no address on any network. This one is made of its id, so the page and what's kept for it have a name to go by.
-    val found = Found(
-      Upstream(false, "${code.remote.id.take(20)}.anywhere", port), Where.ANYWHERE, false,
-      remote = Remote(code.remote.id, code.remote.relay, port),
-    )
-    synchronized(lock) { introduced[found.origin] = found }
-    return Introduced.Led(found)
-  }
-
-  /** The Murmur a code just led to at that address, if one did: the person is opening it, so the rest are let go. */
-  internal fun takeIntroduced(origin: String): Found? = synchronized(lock) {
-    introduced[origin]?.also { introduced.clear() }
-  }
-
-  /**
-   * At home, a Murmur is asked how it's reached from anywhere, and told this device is one to let in (`POST /murmur/anywhere/phones`).
-   * Once a day is plenty: neither answer changes. A Murmur from before it could be reached this way says nothing, and nothing is kept.
-   */
-  private fun learn(server: Server, cookies: String?) {
-    val carrier = carrier ?: return
-    if (server.where == Where.ANYWHERE) return
-    synchronized(lock) {
-      if (!longerThan(learnedAt, 24 * 60 * 60 * 1_000L)) return
-      learnedAt = System.nanoTime()
-    }
-    val body = buildJsonObject {
-      put("id", carrier.id)
-      put("name", app.name)
-    }.toString().toByteArray(Charsets.UTF_8)
-    val gate = Cookies.header(server.cookies.toSortedMap().map { it.key to it.value } + Cookies.pairs(cookies).filter { server.cookies[it.first] == null })
-    // The way every other request goes home, so where the name last led helps here too.
-    val dial = home(server)
-    try {
-      pool.execute {
-        val answer = try {
-          Ask.send(dial, "POST", "/murmur/anywhere/phones", body, gate)
-        } catch (_: DialException) {
-          return@execute
-        }
-        val json = answer.json ?: return@execute
-        val available = (json["available"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
-        val on = (json["on"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
-        val id = (json["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        val port = json.port("port")
-        if (answer.status != 200 || !answer.isJSON || available != true || on != true || id == null || !Remote.isID(id) || port == null) return@execute
-        val relay = (json["relay"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        val remote = Remote(id, relay, port)
-        val changed = synchronized(lock) {
-          val current = saved
-          if (current == null || current.upstream != server.upstream || current.remote == remote) {
-            false
-          } else {
-            saved = current.copy(remote = remote)
-            true
-          }
-        }
-        if (changed) {
-          save()
-          announce()
-        }
-      }
-    } catch (_: RejectedExecutionException) {
-    }
-  }
-
-  /** One of the page's calls was sent to a sign-in page somewhere else instead of answered. Said once, not for every call that follows. */
-  internal fun noteSignedOut() {
-    synchronized(lock) {
-      if (!longerThan(signedOutAt, 5_000)) return
-      signedOutAt = System.nanoTime()
-    }
-    val tell = onSignedOut ?: return
-    tell { tell() }
-  }
-
-  /** A cookie that only a secure page may hold can't live in the web view at a plain local address: the relay holds it instead. */
-  internal fun hold(name: String, value: String?) {
-    synchronized(lock) {
-      val current = saved ?: return
-      saved = current.copy(cookies = if (value != null) current.cookies + (name to value) else current.cookies - name)
-    }
-    save()
+    if (answer.status == 429) return Paired.Failed(CodeError.BUSY)
+    val json = answer.json
+    val port = json?.port("port")
+    if (answer.status != 200 || json == null || port == null || port <= 0) return Paired.Failed(CodeError.REFUSED)
+    // Where it says it's opened in a browser: only ever shown, and only if it's an address at all.
+    val address = (json["address"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { Upstream.parse(it)?.origin }
+    val server = Server(Remote(code.remote.id, code.remote.relay, port), address)
+    open(server)
+    return Paired.Led(server)
   }
 }

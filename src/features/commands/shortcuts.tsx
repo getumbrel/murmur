@@ -39,7 +39,8 @@ type Shortcut = { title: string; keys: string[] }
 /** Everything, as the sheet lists it. `keys` are alternatives ("⌘K or /"). */
 const SECTIONS: { title: string; items: Shortcut[] }[] = [
   {
-    title: 'Anywhere',
+    // (Not "Anywhere": that was the old name for Devices.)
+    title: 'Everywhere',
     items: [
       { title: 'New chat', keys: ['mod+shift+o'] },
       { title: 'Search chats', keys: ['mod+k', '/'] },

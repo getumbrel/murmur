@@ -15,13 +15,21 @@ export type MurmurNative = Readonly<{
   platform: 'ios' | 'android'
   /** The app's version. */
   version: string
-  /** A tap you can feel. */
-  haptic(kind: 'tick' | 'success' | 'warning'): void
-  /** Opens the device's Settings on Murmur's own page (to let it onto the network). Missing in older builds. */
+  /**
+   * A tap you can feel, by what it means (src/lib/haptics.ts). An app from before a kind plays its default for it (a
+   * light tap on iPhone, a clock tick on Android).
+   */
+  haptic(kind: 'tick' | 'select' | 'soft' | 'medium' | 'success' | 'warning'): void
+  /** Opens the device's Settings on Murmur's own page (to let it use the camera, say). Missing in older builds. */
   openSettings?(): void
   /**
+   * Opens wherever this app is updated (the App Store's page for it, Google Play's). Only in a build that knows where that
+   * is: without it, an app that's too old is told so, and how, in words.
+   */
+  update?(): void
+  /**
    * The app lets its own page use the camera (and has told the device why), to scan the code a Murmur shows in Settings ›
-   * Anywhere › Add a phone. The page asks with the ordinary getUserMedia, and the device puts its question then. Only on the
+   * Anywhere › Add a device. The page asks with the ordinary getUserMedia, and the device puts its question then. Only on the
    * app's own page, and missing in older builds: without it the page offers no scanning.
    */
   camera?: true
@@ -42,13 +50,17 @@ export type MurmurNative = Readonly<{
    * other. Missing in older builds, and on the app's own page.
    */
   coveredSince?: number
-  /** Where the person's Murmur is, as a browser would open it ("http://umbrel.local:18793"). Not on the app's own page. */
+  /**
+   * Where the person's Murmur is, as a browser would open it ("http://umbrel.local:18793"): what Murmur itself said when
+   * it let this device in. The app never calls it there (it reaches Murmur by a key the two hold); it's for what the page
+   * works out from where Murmur lives. Missing when Murmur couldn't say, and on the app's own page.
+   */
   address?: string
-  /** This device's own id for Anywhere (64 hex), which is how Settings › Anywhere knows it among the phones. Missing in older builds. */
+  /** This device's own id for Anywhere (64 hex), which is how Settings › Devices knows it among the phones. */
   anywhere?: { id?: string }
   /**
-   * Notifications with the app closed, through Apple's push service and Murmur's forwarder (push/). Only in a build that has
-   * a forwarder to use; missing in older builds and on Android for now. The app dispatches `murmur:notifications` on window
+   * Notifications with the app closed, through Apple's or Google's push service and Murmur's forwarder (push/). Only in a
+   * build that has a forwarder to use (and on Android, Google Play services); missing in older builds. The app dispatches `murmur:notifications` on window
    * whenever the permission may have changed (it came back to the front).
    */
   notifications?: {

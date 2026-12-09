@@ -1,9 +1,9 @@
-// Where a Murmur is: the origin its own page is served from, as the relay dials it.
+// An address a page is served from: the one a Murmur's server knows itself by, which every request sent to it names.
 // The twin of ios/MurmurKit/Sources/MurmurKit/Upstream.swift.
 
 package com.umbrel.murmur.relay
 
-/** A Murmur server's origin: scheme, host and port, never a path (Murmur's app is always at the root). */
+/** An origin: scheme, host and port, never a path (Murmur's app is always at the root). */
 public class Upstream(public val secure: Boolean, host: String, public val port: Int) {
   /** As it goes in a URL: a name, an IPv4 address, or an IPv6 address in brackets. */
   public val host: String = host.lowercase()
@@ -18,10 +18,6 @@ public class Upstream(public val secure: Boolean, host: String, public val port:
 
   /** The host without IPv6 brackets, for dialing. */
   internal val dialHost: String get() = if (host.startsWith("[")) host.substring(1, host.length - 1) else host
-
-  /** A name that stays the same for this origin, safe as a folder's name. */
-  public val key: String
-    get() = "$scheme-${host.replace(":", "_").replace("[", "").replace("]", "")}-$port"
 
   override fun equals(other: Any?): Boolean =
     other is Upstream && other.secure == secure && other.host == host && other.port == port
@@ -161,48 +157,4 @@ public object Loopback {
 
   private fun isNumber(part: String): Boolean =
     if (part.startsWith("0x")) part.drop(2).all { it in '0'..'9' || it in 'a'..'f' } else part.all { it in '0'..'9' }
-}
-
-/** What someone typed for "Murmur's address", as the places to try, likeliest first. */
-public object Address {
-  /** Murmur's port on umbrelOS (umbrel/murmur/umbrel-app.yml). */
-  public const val UMBREL_PORT: Int = 18793
-  /** Murmur's port everywhere else, unless it was changed (PORT). */
-  public const val STANDALONE_PORT: Int = 3000
-
-  /** Empty when it isn't an address at all. */
-  public fun candidates(typed: String): List<Upstream> {
-    var text = typed.trim()
-    if (text.isEmpty() || text.any { it.isWhitespace() }) return emptyList()
-    var scheme: String? = null
-    val separator = text.indexOf("://")
-    if (separator >= 0) {
-      scheme = text.substring(0, separator).lowercase()
-      if (scheme != "http" && scheme != "https") return emptyList()
-      text = text.substring(separator + 3)
-    }
-    // A pasted address often ends in a path ("umbrel.local:18793/chat/…"): Murmur is at the root of it.
-    val slash = text.indexOfFirst { it == '/' || it == '?' || it == '#' }
-    if (slash >= 0) text = text.substring(0, slash)
-    val authority = HostPort.parse(text) ?: return emptyList()
-    val named = authority.host
-    val at = { secure: Boolean, port: Int -> Upstream(secure, named, port) }
-
-    val port = authority.port
-    if (port != null) {
-      if (port !in 1..65535) return emptyList()
-      // A port was given: that's where it is. Plain first, as on a home network, unless they said otherwise.
-      return when (scheme) {
-        "https" -> listOf(at(true, port))
-        "http" -> listOf(at(false, port))
-        else -> if (port == 443) listOf(at(true, 443)) else listOf(at(false, port), at(true, port))
-      }
-    }
-    return when (scheme) {
-      "https" -> listOf(at(true, 443))
-      // "http://umbrel.local" is how people know their Umbrel; Murmur is on its own port there.
-      "http" -> listOf(at(false, UMBREL_PORT), at(false, 80), at(false, STANDALONE_PORT))
-      else -> listOf(at(false, UMBREL_PORT), at(true, 443), at(false, STANDALONE_PORT), at(false, 80))
-    }
-  }
 }

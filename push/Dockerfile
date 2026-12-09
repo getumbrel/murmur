@@ -5,7 +5,7 @@
 # The same base images and pins as Murmur's own Dockerfile: move them together.
 # No dependencies, and Node 22.18+ runs TypeScript natively, so the image is
 # plain Alpine with the node binary (and the two C++ runtime libraries it
-# links) and the forwarder's three .ts files. Nothing installs at runtime and
+# links) and the forwarder's four .ts files. Nothing installs at runtime and
 # nothing is written: it keeps nothing.
 
 FROM node:22-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS node
@@ -19,9 +19,9 @@ RUN apk add --no-cache --upgrade \
 COPY --from=node /usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1 /usr/lib/
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
-COPY index.ts forwarder.ts apns.ts ./
+COPY index.ts forwarder.ts apns.ts fcm.ts ./
 
-# The Apple key and its ids come from the environment (README.md).
+# The Apple key and its ids, and Google's service account key, come from the environment (README.md).
 ENV NODE_ENV=production \
     PORT=8080
 USER 1000:1000

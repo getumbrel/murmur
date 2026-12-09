@@ -3,6 +3,7 @@
 Murmur also ships as a desktop app for macOS, Windows and Linux, built with Electron. It's the same web app and the same server as the umbrelOS app, packaged together:
 
 - The app starts Murmur's server inside itself on `127.0.0.1`, reusing the last port when it's free, and opens a window onto it. File → New Window (⌘N, or Ctrl+N) opens another beside it, for two agents side by side: every window has every agent, on every server. The first window's place is remembered; on a Mac, closing the last window only hides it. Every request except `/healthz` must carry a header that's new each launch, which the app adds to its own pages' requests to that port only, so nothing else on the computer can use it.
+- **Devices** (Settings › Devices) lets Murmur's phone app use this Murmur from anywhere, as it does on a server (ANYWHERE.md). The phone can't know the header, so Anywhere, which runs inside the app, puts it on each request from a phone that has paired (ANYWHERE.md, "How a request travels"); a stranger is refused before that. It works only while the app is open and the computer awake, and the line under Devices says so: "…while this Mac is awake and Murmur is open." ("this computer" on Windows and Linux). Quitting hangs up on the phones; opening the app again lets them back in without a new code.
 - You pick a Hermes in the app ("Connect to Hermes"). Murmur keeps it in `murmur.json` in the app's data folder, the way the server keeps `DATA_DIR/murmur.json` elsewhere. The server ignores the shell's environment, so a `HERMES_URL` or `MURMUR_PASSWORD` you have set doesn't leak in.
 - The data folder is `~/Library/Application Support/Murmur` on macOS, `%APPDATA%\Murmur` on Windows and `~/.config/Murmur` on Linux. Development builds use `Murmur Dev` instead.
 
@@ -13,7 +14,7 @@ The code lives in `desktop/`:
 | `main.ts` | The app: server, window, menu, links, permissions, badge |
 | `preload.ts` | `window.murmurDesktop`, all the page can reach |
 | `menu.ts`, `state.ts`, `updates.ts` | Menus, remembered window and port, self-updates |
-| `scripts/` | `build.ts`, `dev.ts`, `dist.ts`, `smoke.ts`, `icons.ts`, and electron-builder's `before-build.cjs` |
+| `scripts/` | `build.ts`, `dev.ts`, `dist.ts`, `smoke.ts`, `icons.ts`, and electron-builder's `before-build.cjs` and `after-pack.cjs` |
 | `resources/` | Icons and the macOS entitlements |
 
 The electron-builder settings are under `"build"` in `package.json`.
@@ -51,6 +52,22 @@ What the build produces:
 
 The `.blockmap` files next to them let updates download only what changed.
 
+### The library behind Devices
+
+`@number0/iroh` is a native library with one binary per platform, and a cross-build only has this computer's in `node_modules`. So electron-builder's `afterPack` hook (`desktop/scripts/after-pack.cjs`) puts the library's loader and the **target's** binary beside the app, in `resources/app.asar.unpacked/iroh/` (`index.js`, `package.json`, `iroh.<platform>.node`), outside the asar, where a native module can be loaded. It runs before the fuses and before signing, so the binary is signed with the rest of the app. It takes the binary from `node_modules` when that's the version in `package-lock.json`, or else downloads the tarball `package-lock.json` names, checks it against the lockfile's hash, and keeps it in `node_modules/.cache/murmur-desktop`. A target that should carry it and can't fails the build.
+
+| Build | Carries |
+|---|---|
+| macOS arm64 | `iroh.darwin-arm64.node` (12 MB) |
+| macOS x64 | Nothing: the library has no Intel Mac build, so there's no Devices row there |
+| macOS universal | The arm64 binary: Devices on Apple silicon only |
+| Windows x64, arm64 | `iroh.win32-x64-msvc.node` (16 MB), `iroh.win32-arm64-msvc.node` (14 MB) |
+| Linux x64 | `iroh.linux-x64-gnu.node` (20 MB); an arm64 build, if one is made, carries `iroh.linux-arm64-gnu.node` |
+
+The app loads it only when Devices is first used, from that folder (`IROH_DIR` in `main.ts`, `loadIroh` in `server/anywhere-iroh.ts`); `npm run desktop:dev` uses `node_modules` as the server does. Installers grow by the compressed binary: about 5 MB for a Mac `.dmg`, 4 MB for each Windows `.exe` (8 MB for the one with both), 7 MB for the AppImage and 5 MB for the `.deb`.
+
+macOS and Windows may ask once whether Murmur may use the network when Devices starts, since the library listens for the phone on a UDP port. Saying no keeps phones on other networks working through Umbrel's relays, more slowly.
+
 Without a certificate the build is unsigned. On a Mac it's signed ad hoc, which is what Apple silicon needs to run it. A copy downloaded from the internet is quarantined by Gatekeeper, so open it with right-click → Open, or run `xattr -dr com.apple.quarantine /Applications/Murmur.app`. Windows SmartScreen warns about an unsigned installer. Choose "More info", then "Run anyway".
 
 Windows and Linux installers cross-build from a Mac, but CI builds each platform on its own runner.
@@ -65,10 +82,12 @@ npm test
 There are two smoke tests for a packaged build. Neither connects to a Hermes, and both start on throwaway data:
 
 ```sh
-# The app by itself: renders its first screen, prints murmur-smoke-ok and quits (exit 1 if it can't).
+# The app by itself: renders its first screen, loads the library behind Devices if the build carries it,
+# prints murmur-smoke-ok <version> <platform>-<arch> devices=yes|no and quits (exit 1 if either fails).
 MURMUR_SMOKE=1 MURMUR_USER_DATA="$(mktemp -d)" desktop/release/mac-arm64/Murmur.app/Contents/MacOS/Murmur
 
-# Through Playwright: waits for "Connect to Hermes", checks the desktop bridge, saves a screenshot.
+# Through Playwright: waits for "Connect to Hermes", checks the desktop bridge and that Devices is there exactly
+# when the build carries the library, saves a screenshot.
 node desktop/scripts/smoke.ts desktop/release/mac-arm64/Murmur.app/Contents/MacOS/Murmur shot.png
 ```
 
@@ -109,10 +128,13 @@ Tag builds are signed when these repository secrets exist (Settings → Secrets 
 | `APPLE_ID` | The Apple Account that notarizes |
 | `APPLE_APP_SPECIFIC_PASSWORD` | An app-specific password for it, from account.apple.com |
 | `APPLE_TEAM_ID` | The 10-character team ID |
+| `APPLE_API_KEY_P8` | Instead of the three above: an App Store Connect API key (Users and Access › Integrations, a team key with the Developer role), as the text of its `.p8` |
+| `APPLE_API_KEY_ID` | That key's ID |
+| `APPLE_API_ISSUER` | The issuer ID shown above the keys |
 | `WIN_CSC_LINK` | A Windows code-signing certificate as a base64 `.pfx` |
 | `WIN_CSC_KEY_PASSWORD` | Its password |
 
-A Mac build is notarized only when it's signed and all three `APPLE_*` secrets are set. If only some of them are set, electron-builder stops with an error.
+A Mac build is notarized only when it's signed and one whole set is there: the three API key secrets (the team notarizes, and nobody's own password is kept), or the Apple Account's three. If only some of a set are there, electron-builder stops with an error. Set one of them, not both: with both, the Apple Account is the one used.
 
 Most new Windows certificates are issued on hardware tokens or in the cloud and can't be exported as a `.pfx`. [Azure Trusted Signing](https://learn.microsoft.com/azure/trusted-signing/) is the usual route for that. electron-builder supports it through `win.azureSignOptions` in `package.json` and the `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` environment variables. Add those to the Package step in `desktop.yml` in place of `WIN_CSC_*`.
 
@@ -150,7 +172,8 @@ The updater reads the newest non-draft, non-prerelease release of `getumbrel/mur
 
 - **Windows is untested.** It was cross-built on a Mac, and CI builds it and smoke-tests the x64 build, but nobody has used it on Windows yet. Check the titlebar overlay, the taskbar badge, notifications, the installer, and updates. The arm64 build isn't launched anywhere.
 - **Linux** is smoke-tested only under `xvfb` on Ubuntu, x64 only. There's no arm64 Linux build and no `.rpm`.
-- **Signing and notarization** have never run, because there are no certificates yet, so the first signed tag is the real test. Until then, every build is unsigned.
+- **Signing and notarization** have never run, because there are no certificates yet, so the first signed tag is the real test. Until then, every build is unsigned. The binary behind Devices is a Mach-O inside the bundle, so it's signed with the hardened runtime like the rest (ad hoc signing re-signs it, checked with `codesign --verify --deep --strict`); notarization should accept it, but that's unproven. On Windows `win.signExts` adds `.node`, so it's signed with the app.
+- **Devices** has been tried end to end only on an Apple silicon Mac, with the iPhone app in the Simulator. On Windows and Linux the build carries the library, but nobody has paired a phone there. Linux arm64 isn't built. An Intel Mac has no Devices.
 - **Auto-update** hasn't run end to end. That needs two signed releases in a row.
 - **One Windows installer for both architectures.** `Murmur-<version>.exe` holds x64 and arm64, so it's about twice the size of the per-arch ones next to it.
 - **Release race.** The two release workflows coordinate only through the GitHub release itself. Concurrent edits to its notes are last-writer-wins, but only `release.yml` edits them.

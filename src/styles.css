@@ -410,7 +410,7 @@ html[data-text-size='largest'] {
    half that stands like a laptop, a touch above its centre as ever. (The apps' own launch mark stands in the same
    place: Cover in ios/Murmur/MurmurApp.swift and android's MainActivity.) */
 html[data-fold='vertical'] .splash {
-  padding-left: calc(var(--fold-start) + var(--fold-size));
+  padding-left: calc(var(--fold-start) + var(--fold-size) + max(var(--edge-left), var(--edge-right)));
 }
 html[data-fold='horizontal'] .splash {
   height: var(--fold-start);
@@ -943,6 +943,18 @@ html[data-desktop] [data-sidebar] ~ [role='main'] [data-window-gap='start'] {
 @utility safe-px-* {
   padding-left: calc(var(--edge-left) + --spacing(--value(number)));
   padding-right: calc(var(--edge-right) + --spacing(--value(number)));
+}
+/* A screen that is one composition in the middle (a welcome, a loading mark, a sign-in) is centred on the screen, not
+   on the column beside the camera: the other side keeps as much room as the camera's side has, so it's clear of the
+   camera and the clock and still in the middle, as on any phone. Where the sides are the same (or none), it's safe-x.
+   safe-x-centred-5 is for one whose own column already has the 20px gutter: the room beside the camera takes it in. */
+@utility safe-x-centred {
+  padding-left: max(var(--edge-left), var(--edge-right));
+  padding-right: max(var(--edge-left), var(--edge-right));
+}
+@utility safe-x-centred-* {
+  padding-left: max(0px, max(var(--edge-left), var(--edge-right)) - --spacing(--value(number)));
+  padding-right: max(0px, max(var(--edge-left), var(--edge-right)) - --spacing(--value(number)));
 }
 @utility inset-x-safe {
   left: var(--edge-left);

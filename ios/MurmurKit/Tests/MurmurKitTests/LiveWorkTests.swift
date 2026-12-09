@@ -67,8 +67,6 @@ final class LiveWorkTests: XCTestCase {
       request.target == LiveWork.route ? (200, [.init("Content-Type", "application/json")], #"{"ok":true}"#) : (200, [.init("Content-Type", "text/html")], "<html>")
     }
     let relay = try relay(to: home)
-    relay.adopt(cookies: ["UMBREL_APP_SESSION": "gate"])
-    await eventually("the sign-in is held") { relay.server?.cookies["UMBREL_APP_SESSION"] == "gate" }
     // The page opens a screen, signed in to Murmur itself: what the app asks next goes as the page did.
     _ = await Page(relay: relay).open("/", [.init("Cookie", "murmur_session=1.x")])
 
@@ -77,9 +75,11 @@ final class LiveWorkTests: XCTestCase {
     XCTAssertEqual(posted, 200)
     let asked = try XCTUnwrap(home.requests.last)
     XCTAssertEqual(asked.startLine, "POST /murmur/notifications/activities HTTP/1.1")
-    XCTAssertEqual(asked["Origin"], home.upstream.origin)
+    // Named as Murmur knows itself, and signed in as the page is.
+    XCTAssertEqual(asked["Host"], "localhost:\(home.port)")
+    XCTAssertEqual(asked["Origin"], "http://localhost:\(home.port)")
     XCTAssertEqual(asked["Content-Type"], "application/json")
-    XCTAssertEqual(asked["Cookie"], "UMBREL_APP_SESSION=gate; murmur_session=1.x")
+    XCTAssertEqual(asked["Cookie"], "murmur_session=1.x")
     XCTAssertEqual(
       try JSONSerialization.jsonObject(with: try XCTUnwrap(home.bodies.last)) as? [String: String],
       ["address": address, "tag": "murmur:chat:20261208_201500_9f1c2a", "hermes": "k3f9"])
@@ -88,7 +88,7 @@ final class LiveWorkTests: XCTestCase {
     let deleted = await relay.activity("DELETE", address: address, tag: "ignored")
     XCTAssertEqual(deleted, 200)
     XCTAssertEqual(home.requests.last?.startLine, "DELETE /murmur/notifications/activities HTTP/1.1")
-    XCTAssertEqual(home.requests.last?["Cookie"], "UMBREL_APP_SESSION=gate; murmur_session=1.x")
+    XCTAssertEqual(home.requests.last?["Cookie"], "murmur_session=1.x")
     XCTAssertEqual(try JSONSerialization.jsonObject(with: try XCTUnwrap(home.bodies.last)) as? [String: String], ["address": address])
     // A Murmur that's there but says no is told as it said; anything but the two methods isn't sent at all.
     home.answer { _ in (403, [], "Forbidden") }
@@ -98,35 +98,6 @@ final class LiveWorkTests: XCTestCase {
     let other = await relay.activity("PUT", address: address)
     XCTAssertNil(other)
     XCTAssertEqual(home.requests.count, count)
-  }
-
-  func testFromAnywhereItGoesTheOtherWayWithoutTheSignInHeldForHome() async throws {
-    let home = try standIn()
-    let far = try standIn()
-    home.answer { _ in (200, [.init("Content-Type", "text/html")], "<html>") }
-    far.answer { _ in (200, [.init("Content-Type", "application/json")], #"{"ok":true}"#) }
-    Relay.homePatience = 0.4
-    addTeardownBlock { Relay.homePatience = 1.5 }
-    let relay = try relay()
-    relay.carrier = Road(to: far)
-    relay.queue.sync {
-      relay.connect(Found(upstream: home.upstream, where: .network, signIn: false, remote: Remote(id: String(repeating: "c3", count: 32), port: 3000)))
-    }
-    relay.adopt(cookies: ["UMBREL_APP_SESSION": "gate"])
-    await eventually("the sign-in is held") { relay.server?.cookies["UMBREL_APP_SESSION"] == "gate" }
-    _ = await Page(relay: relay).open("/", [.init("Cookie", "murmur_session=1.x")])
-    home.stop()
-
-    let address = "https://push.example/apns-live/" + String(repeating: "cd", count: 32)
-    let posted = await relay.activity("POST", address: address, tag: "murmur:chat:c1")
-    XCTAssertEqual(posted, 200)
-    let asked = try XCTUnwrap(far.requests.last)
-    XCTAssertEqual(asked.startLine, "POST /murmur/notifications/activities HTTP/1.1")
-    // Named as Murmur knows itself from there, and signed in to Murmur alone.
-    XCTAssertEqual(asked["Host"], "localhost:3000")
-    XCTAssertEqual(asked["Origin"], "http://localhost:3000")
-    XCTAssertEqual(asked["Cookie"], "murmur_session=1.x")
-    XCTAssertEqual(try JSONSerialization.jsonObject(with: try XCTUnwrap(far.bodies.last)) as? [String: String], ["address": address, "tag": "murmur:chat:c1"])
   }
 
   func testWithNoMurmurThereIsNoOneToTell() async throws {

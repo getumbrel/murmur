@@ -86,3 +86,21 @@ const subscribe = (l: () => void) => {
 export function useTheme(): [ThemePref, (pref: ThemePref) => void] {
   return [useSyncExternalStore(subscribe, () => current), setTheme]
 }
+
+/** Whether Murmur is drawn dark right now: the choice made here, else the device's. */
+export function useDark() {
+  const [pref] = useTheme()
+  const system = useSyncExternalStore(
+    subscribeScheme,
+    () => matchMedia(DARK).matches,
+    () => false,
+  )
+  return pref === 'dark' || (pref === 'system' && system)
+}
+
+const DARK = '(prefers-color-scheme: dark)'
+const subscribeScheme = (l: () => void) => {
+  const list = matchMedia(DARK)
+  list.addEventListener('change', l)
+  return () => list.removeEventListener('change', l)
+}

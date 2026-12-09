@@ -82,6 +82,8 @@ function onScreen(location: string): [tag?: string, hermes?: string | null] {
 
 /** The offer, once a reply has landed: whose buddy to show beside it. */
 const useOffer = create<{ offer: { hue: number; seed: string } | null }>(() => ({ offer: null }))
+/** Whether the offer is up, for something that waits its turn (What's new). */
+export const useOffering = () => useOffer((s) => !!s.offer)
 
 let offered = false
 

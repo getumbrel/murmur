@@ -104,7 +104,7 @@ public enum Push {
 
 /// What a browser's push subscription has: a P-256 key pair and a secret, for one Murmur and the push key it was made for.
 public struct Subscription: Codable, Equatable, Sendable {
-  /// Which Murmur it's for: its origin.
+  /// Which Murmur it's for: the id the app knows it by (`Server.id`).
   public var murmur: String
   /// Murmur's push key (its VAPID public key) it was made for: a different one means a different subscription.
   public var key: String

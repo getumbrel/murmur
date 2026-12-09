@@ -410,7 +410,7 @@ export function Scanner({ stream, onBack, onCode, connecting, joined, leaving }:
       <canvas ref={still} aria-hidden className={cn('absolute inset-0 size-full bg-black', !held && 'invisible')} />
 
       {/* Under the status bar and clear of the home indicator, like every other screen. */}
-      <div data-scan-stage className="absolute inset-0 flex flex-col items-center justify-center px-6 safe-top safe-x pb-[env(safe-area-inset-bottom)]">
+      <div data-scan-stage className="absolute inset-0 flex flex-col items-center justify-center px-[max(1.5rem,var(--edge-left),var(--edge-right))] safe-top pb-[env(safe-area-inset-bottom)]">
         {/* Once the code's taken, the line under the title says what's happening now, with the light that sweeps across
             what's going on everywhere in Murmur (in white here, over a picture that's always dark). */}
         {/* (A soft shadow under them, so they read over a bright code held up close as well as over the dim.) */}
@@ -440,8 +440,9 @@ export function Scanner({ stream, onBack, onCode, connecting, joined, leaving }:
               }}
               viewBox="0 0 44 44"
               className={cn(
-                'absolute size-11 overflow-visible text-white transition-colors duration-300',
-                joined && 'text-success',
+                'absolute size-11 overflow-visible transition-colors duration-300',
+                // (One or the other: with both, the stylesheet's order would choose, and it chose white.)
+                joined ? 'text-success' : 'text-white',
                 i === 0 && 'top-0 left-0 origin-top-left',
                 i === 1 && 'top-0 right-0 origin-top-right',
                 i === 2 && 'right-0 bottom-0 origin-bottom-right',

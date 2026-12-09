@@ -10,6 +10,7 @@ import { prettyModel } from './names'
 import { Resting, ServiceHeading } from './plan'
 import { arrange, pinKey, usePins, useSetPinned } from './pins'
 import type { ModelPick, useModelOptions } from './use-models'
+import { haptic } from '@/lib/haptics'
 
 // The models an agent can use, by the service each comes from, under the ones
 // you've pinned (which stay in their service's list too, to compare). Both
@@ -242,7 +243,10 @@ function ModelRow({
     <button
       type="button"
       data-pin=""
-      onClick={() => onPin(!pinned)}
+      onClick={() => {
+        haptic()
+        onPin(!pinned)
+      }}
       aria-label={`${pinned ? 'Unpin' : 'Pin'} ${name}${service ? ` from ${service}` : ''}`}
       title={pinned ? 'Unpin' : 'Pin to the top'}
       className={cn(
@@ -311,7 +315,10 @@ function ModelRow({
           onClick={(e) => {
             // A swipe, or a tap on a row showing its action, never picks it.
             if (dragged.current) e.preventDefault()
-            else if (!selected) onPick()
+            else if (!selected) {
+              haptic('select')
+              onPick()
+            }
             dragged.current = false
           }}
           className={cn(

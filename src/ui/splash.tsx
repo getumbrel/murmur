@@ -47,7 +47,7 @@ export function Splash() {
   }, [])
   return (
     // A touch above centre, where the eye rests.
-    <div className="splash grid h-dvh place-items-center bg-bg pb-[6vh] safe-x" role="status" aria-busy="true" aria-label="Loading Murmur">
+    <div className="splash grid h-dvh place-items-center bg-bg pb-[6vh] safe-x-centred" role="status" aria-busy="true" aria-label="Loading Murmur">
       <div className="splash-mark" style={{ '--splash-delay': `${delay}ms` } as CSSProperties}>
         <MurmurMark size={48} breathe label="" />
       </div>

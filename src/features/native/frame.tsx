@@ -172,7 +172,7 @@ export function Frame({ screen, title, body, shimmer, hero, children, actions, l
   return (
     <main
       data-frame
-      className="flex min-h-dvh flex-col bg-bg safe-top safe-x md:justify-center md:py-12 keyboard:min-h-[calc(100dvh-var(--keyboard))]"
+      className="flex min-h-dvh flex-col bg-bg safe-top safe-x-centred-5 md:justify-center md:py-12 keyboard:min-h-[calc(100dvh-var(--keyboard))]"
       style={{ '--hue': HUE } as CSSProperties}
     >
       {/* A phone's whole screen. On a wide one, the same page at a size of its own in the middle,

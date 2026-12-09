@@ -4,6 +4,7 @@ import { Check, Mic, MicOff, X } from 'lucide-react'
 import { api } from '@/hermes/rest'
 import { cn } from '@/lib/cn'
 import { Spinner } from '@/ui/spinner'
+import { haptic } from '@/lib/haptics'
 
 // Talk instead of type. Tap the mic, speak, tap ✓: Hermes turns the recording
 // into text (with the agent's own speech-to-text settings) and it lands in the
@@ -100,6 +101,8 @@ export function useDictation({ profile, onText }: { profile?: string; onText: (t
     recorder.ondataavailable = (e) => e.data.size && r.chunks.push(e.data)
     recorder.start(250)
     setPhase('recording')
+    // Listening now: felt, as the panel covers the box.
+    haptic()
 
     // The meter: how loud, a few times a second, scrolling right to left.
     try {

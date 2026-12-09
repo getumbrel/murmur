@@ -8,4 +8,6 @@
   <color name="line">#14000000</color>
   <color name="shortcut_ground">#EBEBFA</color>
   <color name="shortcut_ink">#5A5AD9</color>
+  <!-- Murmur's accent (its accent token at its own hue), which a notification's icon is tinted with. -->
+  <color name="accent">#5A5AD9</color>
 </resources>

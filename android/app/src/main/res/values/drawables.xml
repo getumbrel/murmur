@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- A note's small icon: Murmur's mark in one colour, the same 24 dp vector the call's notification has. -->
+  <drawable name="ic_note">@drawable/ic_listening</drawable>
+</resources>

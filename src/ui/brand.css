@@ -35,6 +35,39 @@
   }
 }
 
+/* Expressions (MurmurMark expression): wide eyes, for a moment that's happening. */
+.murmur-mark[data-expression='wide'] .mm-eyes {
+  animation: none;
+  transform: scale(1.22, 1.26);
+  transition: transform 140ms var(--ease-out, ease-out);
+}
+.murmur-mark :is(.mm-eyes-happy, .mm-eyes-asleep) {
+  animation: none;
+}
+
+/* Glancing: now and then the two look about together, then back at each other. */
+.murmur-mark[data-glance] .mm-look {
+  animation: mm-glance 9.5s ease-in-out infinite;
+}
+@keyframes mm-glance {
+  0%,
+  30%,
+  40%,
+  72%,
+  84%,
+  100% {
+    transform: translate(0, 0);
+  }
+  33%,
+  37% {
+    transform: translate(-1.3px, 0.25px);
+  }
+  75%,
+  81% {
+    transform: translate(1.1px, -0.4px);
+  }
+}
+
 @keyframes mm-blink {
   0%,
   91%,
@@ -49,11 +82,13 @@
 
 @media (prefers-reduced-motion: reduce) {
   .murmur-mark .mm-eyes,
+  .murmur-mark .mm-look,
   .murmur-mark[data-breathe] {
     animation: none !important;
   }
 }
 [data-motion='reduce'] .murmur-mark .mm-eyes,
+[data-motion='reduce'] .murmur-mark .mm-look,
 [data-motion='reduce'] .murmur-mark[data-breathe] {
   animation: none !important;
 }

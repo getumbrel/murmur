@@ -98,8 +98,19 @@ function keepApp(): Plugin {
   }
 }
 
+/** Says which Murmur this build is, in a file beside the app: the server tells its own apps on a phone (server/app.ts, `pageHeaders`). */
+function sayVersion(): Plugin {
+  return {
+    name: 'murmur-version',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version }) })
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), keepApp(), precompress()],
+  plugins: [react(), tailwindcss(), sayVersion(), keepApp(), precompress()],
   define: { __MURMUR_VERSION__: JSON.stringify(version) },
   resolve: {
     alias: [

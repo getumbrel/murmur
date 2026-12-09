@@ -30,6 +30,7 @@ import {
 } from './voice-setup'
 import { downloadLine, useLocalRefresh, useLocalVoice } from './local-voice'
 import { useLocalPlace } from './voice-place'
+import { haptic } from '@/lib/haptics'
 
 type Saved = keyof typeof VOICE_NAMES
 const NOTES: Record<VoiceChoice, string> = {
@@ -167,11 +168,13 @@ export function VoiceSheet({
       try {
         await checkVoiceKey(id, key)
       } catch (e) {
+        haptic('warning')
         setFailed({ id, message: voiceSetupError(e, true, id === 'openai' ? 'OpenAI' : 'ElevenLabs'), kept: true })
         setWorking((w) => (w === id ? undefined : w))
         return
       }
     }
+    if (picked !== id) haptic('select')
     setPicked(id)
     try {
       await chooseVoice(profile, id, { key, language })
@@ -183,6 +186,7 @@ export function VoiceSheet({
       if (id === 'elevenlabs') await hearSample(profile, await say(id))
       onChosen?.(id)
     } catch (e) {
+      haptic('warning')
       setFailed({ id, message: voiceSetupError(e, !!key) })
     } finally {
       setWorking((w) => (w === id ? undefined : w))

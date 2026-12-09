@@ -13,6 +13,7 @@ import { createNotifications } from '../server/notifications.ts'
 import type { Moment } from '../server/watch.ts'
 import { encrypt, generateVapidKeys, vapidAuthorization, type Subscription, type VapidKeys } from '../server/web-push.ts'
 import { createApns, type Alert, type Answer, type Update } from './apns.ts'
+import { createFcm } from './fcm.ts'
 import { createForwarder, MAX_BODY, MAX_LIVE_BODY, signed } from './forwarder.ts'
 
 // The forwarder as Murmur's server meets it, through a real HTTP server: what
@@ -50,23 +51,32 @@ let server: http.Server
 let base: string
 let stop: () => void
 let delivered: Alert[]
+let googled: Alert[]
 let updated: Update[]
 let answer: Answer
 let keys: VapidKeys
 const phone = device()
 
-async function start(origin: string | null = ORIGIN, limit?: number) {
+async function start(origin: string | null = ORIGIN, limit?: number, { apple = true, google = true } = {}) {
   const forwarder = createForwarder({
     origin: origin ?? undefined,
     limit,
-    deliver: async (alert) => {
-      delivered.push(alert)
-      return answer
-    },
-    update: async (update) => {
-      updated.push(update)
-      return answer
-    },
+    ...(apple && {
+      deliver: async (alert: Alert) => {
+        delivered.push(alert)
+        return answer
+      },
+      update: async (update: Update) => {
+        updated.push(update)
+        return answer
+      },
+    }),
+    ...(google && {
+      fcm: async (alert: Alert) => {
+        googled.push(alert)
+        return answer
+      },
+    }),
   })
   server = http.createServer((req, res) => void forwarder.handle(req, res))
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
@@ -98,6 +108,7 @@ function live(to = `/apns-live/${token}`, body: string | Buffer = '{"state":"ask
 
 beforeEach(() => {
   delivered = []
+  googled = []
   updated = []
   answer = { status: 201 }
   keys = generateVapidKeys()
@@ -122,7 +133,6 @@ describe('the route', () => {
       `/apns/${token}/${'k'.repeat(33)}`,
       `/apns/${token}/k.1`,
       `/apns/${token}`,
-      `/fcm/${token}/k1`,
     ]) {
       expect((await push(to)).status, to).toBe(404)
     }
@@ -136,7 +146,10 @@ describe('the route', () => {
     const body = encrypt(phone.subscription(ORIGIN + path), Buffer.from('{"notification":{"title":"Atlas"}}'))
     const res = await push(path, { body, headers: { ttl: '60', topic: 'chat-c1' } })
     expect(res.status).toBe(201)
-    expect(delivered).toEqual([{ token, kid: 'k1', body, ttl: 60, topic: 'chat-c1' }])
+    expect(delivered).toEqual([{ token, kid: 'k1', body, ttl: 60, topic: 'chat-c1', urgency: 'high' }])
+    // An urgency that isn't one is as good as none.
+    expect((await push(path, { headers: { urgency: 'now!' } })).status).toBe(201)
+    expect(delivered[1].urgency).toBeUndefined()
   })
 
   it('turns away what isn’t a Web Push request', async () => {
@@ -170,6 +183,50 @@ describe('the route', () => {
     expect([busy.status, busy.headers.get('retry-after')]).toEqual([429, '60'])
     answer = { status: 503 }
     expect((await push()).status).toBe(503)
+  })
+})
+
+describe('an Android phone’s door', () => {
+  const fcmToken = 'dQw4w9WgXcQ:APA91b' + 'Ab9_-'.repeat(28)
+  const at = `/fcm/${fcmToken}/k1`
+
+  it('takes Google’s token and a key id, and hands the note to Google with the TTL, Topic and Urgency', async () => {
+    await start()
+    const body = encrypt(phone.subscription(ORIGIN + at), Buffer.from('{"notification":{"title":"Atlas"}}'))
+    expect((await push(at, { body, headers: { ttl: '60', topic: 'chat-c1' } })).status).toBe(201)
+    expect(googled).toEqual([{ token: fcmToken, kid: 'k1', body, ttl: 60, topic: 'chat-c1', urgency: 'high' }])
+    expect(delivered).toEqual([])
+    for (const to of [`/fcm/${'a'.repeat(63)}/k1`, `/fcm/${'a'.repeat(1025)}/k1`, `/fcm/${fcmToken.replace(':', '%3A')}/k1`, `/fcm/abc def${'a'.repeat(64)}/k1`, `/fcm/${fcmToken}/k.1`, `/fcm/${fcmToken}`]) {
+      expect((await push(to)).status, to).toBe(404)
+    }
+    expect(googled).toHaveLength(1)
+  })
+
+  it('is checked and answered as Apple’s is', async () => {
+    await start(ORIGIN, 2)
+    expect((await push(at, { headers: { 'content-encoding': undefined } })).status).toBe(400)
+    expect((await push(at, { audience: 'https://elsewhere.test' })).status).toBe(400)
+    expect((await push(at, { body: encrypt(phone.subscription(ORIGIN + at), Buffer.alloc(MAX_BODY - 102, 'x')) })).status).toBe(413)
+    answer = { status: 410 }
+    expect((await push(at)).status).toBe(410)
+    answer = { status: 429, retryAfter: 30 }
+    const busy = await push(at)
+    expect([busy.status, busy.headers.get('retry-after')]).toEqual([429, '30'])
+    // Two a minute here: the third is the forwarder's own limit.
+    expect((await push(at)).status).toBe(429)
+    expect(googled).toHaveLength(2)
+  })
+
+  it('answers 501, not gone, on a forwarder without Google (and Apple’s doors likewise without Apple)', async () => {
+    await start(ORIGIN, undefined, { google: false })
+    expect((await push(at)).status).toBe(501)
+    expect((await push()).status).toBe(201)
+    stop()
+    await start(ORIGIN, undefined, { apple: false })
+    expect((await push()).status).toBe(501)
+    expect((await live()).status).toBe(501)
+    expect((await push(at)).status).toBe(201)
+    expect([delivered.length, updated.length, googled.length]).toEqual([1, 0, 1])
   })
 })
 
@@ -277,7 +334,7 @@ describe('the limit', () => {
   })
 })
 
-describe('from Murmur’s server to Apple', () => {
+describe('from Murmur’s server to Apple and Google', () => {
   let dir: string
   let apple: http2.Http2Server
   let notifications: ReturnType<typeof createNotifications>
@@ -375,6 +432,85 @@ describe('from Murmur’s server to Apple', () => {
     })
 
     // Apple says the device is gone: so does the forwarder, and Murmur forgets it.
+    tell!({ kind: 'note', note: { ...note, body: 'And the hotel.' } })
+    await vi.waitFor(async () => {
+      const known = await (await realFetch(`${at}/murmur/notifications?device=${id}`)).json()
+      expect(known).toMatchObject({ known: false })
+    })
+    expect(sent).toHaveLength(2)
+  })
+
+  it('carries a note to Google the device alone can read, and the device is forgotten once Google says it’s gone', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'murmur-push-'))
+    useEnv({ DATA_DIR: dir, HERMES_URL: 'http://hermes.test:9119' })
+    reload()
+
+    // A stand-in Google, which signs the forwarder in, takes the first note, and says the token is gone for the second.
+    const sent: { headers: http.IncomingHttpHeaders; message: Record<string, any> }[] = []
+    const google = http.createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (chunk: Buffer) => chunks.push(chunk))
+      req.on('end', () => {
+        if (req.url === '/token') return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"access_token":"ya29.t","expires_in":3599}')
+        sent.push({ headers: req.headers, message: JSON.parse(Buffer.concat(chunks).toString()).message })
+        if (sent.length === 1) return void res.writeHead(200).end('{}')
+        res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":{"code":404,"status":"NOT_FOUND","details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"UNREGISTERED"}]}}')
+      })
+    })
+    await new Promise<void>((done) => google.listen(0, '127.0.0.1', done))
+    const googleAt = `http://127.0.0.1:${(google.address() as net.AddressInfo).port}`
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const fcm = createFcm({
+      origin: googleAt,
+      key: JSON.stringify({ project_id: 'murmur-test', client_email: 'f@murmur-test.iam.gserviceaccount.com', private_key: privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(), token_uri: `${googleAt}/token` }),
+    })
+    const forwarder = createForwarder({ origin: ORIGIN, fcm: fcm.send })
+    server = http.createServer((req, res) => void forwarder.handle(req, res))
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    base = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`
+    stop = () => {
+      forwarder.stop()
+      server.close()
+      google.close()
+    }
+    const realFetch = globalThis.fetch
+    vi.stubGlobal('fetch', (url: string | URL | Request, init?: RequestInit) =>
+      realFetch(typeof url === 'string' && url.startsWith(ORIGIN) ? base + url.slice(ORIGIN.length) : url, init),
+    )
+
+    let tell: ((moment: Moment) => void) | undefined
+    notifications = createNotifications({
+      file: () => join(dir, 'notifications.json'),
+      watch: (_hermes, onMoment) => ((tell = onMoment), { stop: () => (tell = undefined) }),
+    })
+    murmur = http.createServer(async (req, res) => {
+      if (!(await notifications.handle(req, res, new URL(req.url!, 'http://x').pathname))) res.writeHead(404).end()
+    })
+    await new Promise<void>((done) => murmur.listen(0, '127.0.0.1', done))
+    const at = `http://127.0.0.1:${(murmur.address() as net.AddressInfo).port}`
+
+    // The Android app signs up as the iPhone app does, with the forwarder's address for its Google token.
+    const fcmToken = 'dQw4w9WgXcQ:APA91b' + 'Ab9_-'.repeat(28)
+    const signUp = await realFetch(`${at}/murmur/notifications/devices`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'https://umbrel.local' },
+      body: JSON.stringify({ subscription: phone.subscription(`${ORIGIN}/fcm/${fcmToken}/k7`) }),
+    })
+    const { device: id } = (await signUp.json()) as { device: string }
+
+    const note: Note = { title: 'Atlas', body: 'Booked the 9:40 to Lisbon ✓', tag: 'murmur:chat:c1', href: '/chat/atlas/c1' }
+    tell!({ kind: 'note', note })
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    const [{ headers, message }] = sent
+    expect(headers.authorization).toBe('Bearer ya29.t')
+    expect(message).toMatchObject({ token: fcmToken, data: { k: 'k7' }, android: { priority: 'HIGH', ttl: expect.stringMatching(/^\d+s$/) } })
+    expect(Number(message.android.ttl.slice(0, -1))).toBeGreaterThan(23 * 60 * 60)
+    // Google sees nothing of the note but its ciphertext, and nothing it would show by itself.
+    expect(Object.keys(message)).toEqual(['token', 'data', 'android'])
+    expect(JSON.stringify(message)).not.toMatch(/Atlas|Lisbon|chat/)
+    const { notification } = JSON.parse(decrypt(Buffer.from(message.data.m, 'base64url'), phone))
+    expect(notification).toMatchObject({ title: 'Atlas', body: 'Booked the 9:40 to Lisbon ✓', tag: 'murmur:chat:c1', data: { href: '/chat/atlas/c1' } })
+
     tell!({ kind: 'note', note: { ...note, body: 'And the hotel.' } })
     await vi.waitFor(async () => {
       const known = await (await realFetch(`${at}/murmur/notifications?device=${id}`)).json()

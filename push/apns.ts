@@ -23,6 +23,8 @@ export type Alert = {
   ttl: number
   /** The push's Topic, when it had one: a newer one with the same replaces it. */
   topic?: string
+  /** The push's Urgency (RFC 8030), when it said: Google wakes a dozing phone at once for `high` alone. */
+  urgency?: 'very-low' | 'low' | 'normal' | 'high'
 }
 
 /** What a Live Activity can be told: how the agent it shows is doing, and nothing else. */
@@ -72,8 +74,14 @@ const expiration = (ttl: number) => String(ttl ? Math.floor(Date.now() / 1000) +
 // ── Apple ───────────────────────────────────────────────────────────────────
 
 export type ApnsOptions = {
-  /** Apple's address: https://api.push.apple.com, or the sandbox's for development builds. Tests pass a stand-in's. */
+  /** Apple's address: https://api.push.apple.com. Tests pass a stand-in's. */
   origin: string
+  /**
+   * Apple's other address, for the builds the first one doesn't know: a build from Xcode gets its token from Apple's
+   * development service (https://api.sandbox.push.apple.com), a build from TestFlight or the App Store from the one
+   * above, and nothing in a token says which. Tried when the first says the token isn't a device's.
+   */
+  other?: string
   /** The .p8 key Apple issued, as its text. */
   key: string
   keyId: string
@@ -86,6 +94,9 @@ export type ApnsOptions = {
 const TOKEN_MS = 50 * 60 * 1000
 /** Longer than Apple ever takes to answer. */
 const PATIENCE_MS = 10_000
+
+/** How many tokens it remembers the right address for (a development build's, mostly: a handful, ever). */
+const REMEMBERED = 10_000
 
 /** Apple's reasons for a device token that will never work: not a device's, or not this app's. */
 const GONE = new Set(['BadDeviceToken', 'DeviceTokenNotForTopic'])
@@ -108,7 +119,9 @@ export function answerFor(status: number, reason?: string): Answer {
 export function createApns(options: ApnsOptions) {
   let signing: KeyObject | undefined
   let token: { value: string; at: number } | undefined
-  let session: http2.ClientHttp2Session | undefined
+  const sessions = new Map<string, http2.ClientHttp2Session>()
+  /** Tokens the other address took: asked there first from then on. Only in memory, and only so many. */
+  const elsewhere = new Set<string>()
 
   function providerToken() {
     const now = Date.now()
@@ -121,22 +134,44 @@ export function createApns(options: ApnsOptions) {
     return token.value
   }
 
-  function connection() {
+  function connection(origin: string) {
+    const session = sessions.get(origin)
     if (session && !session.closed && !session.destroyed) return session
-    const opened = http2.connect(options.origin)
+    const opened = http2.connect(origin)
     // A request on it fails, and the next one opens another.
     opened.on('error', (error) => console.warn(`Murmur push: the connection to Apple failed (${error.message}).`))
     const drop = () => {
-      if (session === opened) session = undefined
+      if (sessions.get(origin) === opened) sessions.delete(origin)
     }
     opened.on('close', drop)
     // Apple is closing it: what's under way finishes, and what's next goes on a new one.
     opened.on('goaway', drop)
-    return (session = opened)
+    sessions.set(origin, opened)
+    return opened
   }
 
-  /** One request to Apple for one token, answered in a push service's words. */
-  function post(to: string, headers: http2.OutgoingHttpHeaders, payload: string): Promise<Answer> {
+  /**
+   * One request for one token, answered in a push service's words: to the address that token is known at, and to the
+   * other one when that says it isn't a device's (it may be the other's). Whichever takes it is asked first next time.
+   */
+  async function post(to: string, headers: http2.OutgoingHttpHeaders, payload: string): Promise<Answer> {
+    const { other } = options
+    if (!other) return answerFor(...(await ask(options.origin, to, headers, payload)))
+    const [first, second] = elsewhere.has(to) ? [other, options.origin] : [options.origin, other]
+    const [status, reason] = await ask(first, to, headers, payload)
+    if (!(status === 400 && reason === 'BadDeviceToken')) return answerFor(status, reason)
+    const [again, why] = await ask(second, to, headers, payload)
+    if (again === 200) {
+      if (second === other) {
+        if (elsewhere.size >= REMEMBERED) elsewhere.clear()
+        elsewhere.add(to)
+      } else elsewhere.delete(to)
+    }
+    return answerFor(again, why)
+  }
+
+  /** One request to one of Apple's addresses: its status (0 when it couldn't be reached) and its reason, if it gave one. */
+  function ask(origin: string, to: string, headers: http2.OutgoingHttpHeaders, payload: string): Promise<[number, string | undefined]> {
     return new Promise((resolve) => {
       let status = 0
       const chunks: Buffer[] = []
@@ -148,12 +183,14 @@ export function createApns(options: ApnsOptions) {
           // Not Apple's JSON: the status says enough.
         }
         if (status === 403 && reason === 'ExpiredProviderToken') token = undefined
-        if (status !== 200) console.warn(`Murmur push: Apple ${status ? `answered ${status}${reason ? ` (${reason})` : ''}` : 'couldn’t be reached'}.`)
-        resolve(answerFor(status, reason))
+        // (A token of the other address's is no news: only the answer that's passed on is worth a line.)
+        const quiet = options.other && status === 400 && reason === 'BadDeviceToken' && origin === (elsewhere.has(to) ? options.other : options.origin)
+        if (status !== 200 && !quiet) console.warn(`Murmur push: Apple ${status ? `answered ${status}${reason ? ` (${reason})` : ''}` : 'couldn’t be reached'}.`)
+        resolve([status, reason])
       }
       let stream: http2.ClientHttp2Stream
       try {
-        stream = connection().request({
+        stream = connection(origin).request({
           ':method': 'POST',
           ':path': `/3/device/${to}`,
           authorization: `bearer ${providerToken()}`,
@@ -206,8 +243,8 @@ export function createApns(options: ApnsOptions) {
     send,
     update,
     close() {
-      session?.close()
-      session = undefined
+      for (const session of sessions.values()) session.close()
+      sessions.clear()
     },
   }
 }

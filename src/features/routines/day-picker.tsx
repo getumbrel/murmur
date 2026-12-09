@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Segmented } from '@/ui/segmented'
 import { cn } from '@/lib/cn'
 import { EVERY_DAY, WEEKDAYS, dayPreset, firstDayOfWeek, weekdayName, type Days } from './schedule'
+import { haptic } from '@/lib/haptics'
 
 /** Seven round chips, in this region's week order. */
 export function DayChips({
@@ -39,7 +40,10 @@ export function DayChips({
             role={single ? 'radio' : 'checkbox'}
             aria-checked={on}
             aria-label={weekdayName(d, 'long')}
-            onClick={() => toggle(d)}
+            onClick={() => {
+              haptic('select')
+              toggle(d)
+            }}
             className={cn(
               'pressable touch-target relative flex size-10 items-center justify-center rounded-full text-footnote font-semibold transition-colors duration-200',
               on ? 'bg-accent text-accent-ink' : 'bg-fill-2 text-ink-2 hover:bg-fill-3',

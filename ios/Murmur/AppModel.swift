@@ -12,12 +12,13 @@ let log = Logger(subsystem: "com.umbrel.murmur", category: "app")
 let launched = Date()
 func sinceLaunch() -> Int { Int(Date().timeIntervalSince(launched) * 1000) }
 
-/// A page the window can be on: the app's own (finding a Murmur), or the person's Murmur.
+/// A page the window can be on: the app's own (connecting to a Murmur), or one of the person's Murmurs.
 /// Each has storage of its own, so one Murmur's chats, drafts and sign-in never meet another's.
 struct Page: Hashable {
   enum Kind: Hashable {
     case shell
-    case murmur(Upstream)
+    /// By the id it's known by (`Server.id`).
+    case murmur(String)
   }
 
   var kind: Kind
@@ -31,7 +32,7 @@ struct Page: Hashable {
     let name: String
     switch kind {
     case .shell: name = "shell"
-    case .murmur(let upstream): name = upstream.key
+    case .murmur(let id): name = id
     }
     var bytes = Array(SHA256.hash(data: Data("murmur:\(name)".utf8)).prefix(16))
     // The shape of a UUID made from a name (version 5, RFC 4122).
@@ -48,7 +49,7 @@ final class AppModel: ObservableObject {
   static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
 
   let relay: Relay
-  /// The way to a Murmur when home is out of reach (Away.swift).
+  /// The way to a Murmur (Away.swift).
   let carrier: Away
   /// The person's Murmur, once this device has one.
   @Published private(set) var murmur: Page? {
@@ -179,9 +180,10 @@ final class AppModel: ObservableObject {
     )
     carrier = Away(storage: support)
     relay.carrier = carrier
+    relay.gate = Gate.address
     known = relay.server
     if let known {
-      murmur = Page(kind: .murmur(known.upstream), path: "/")
+      murmur = Page(kind: .murmur(known.id), path: "/")
     } else {
       own = Page(kind: .shell, path: "/__app/")
     }
@@ -193,8 +195,8 @@ final class AppModel: ObservableObject {
     relay.onServerChange = { [weak self] server in
       Task { @MainActor in self?.changed(to: server) }
     }
-    relay.onSignedOut = { [weak self] in
-      Task { @MainActor in self?.again += 1 }
+    relay.onForgotten = { [weak self] id in
+      Task { @MainActor in self?.forgot(id) }
     }
     unstick()
     foreground()
@@ -207,7 +209,7 @@ final class AppModel: ObservableObject {
     return Page(kind: kind, path: path, turn: turn)
   }
 
-  /// Brings up the app's own page: which Murmur this device opens, and choosing another. Murmur stays as it is underneath.
+  /// Brings up the app's own page: the Murmurs this device knows, and connecting to another. Murmur stays as it is underneath.
   func showOwn(at path: String = "/__app/") {
     leaving = false
     chosen = false
@@ -218,10 +220,10 @@ final class AppModel: ObservableObject {
   /// The app's own page is done with. Back to the Murmur that was there, as it was, or on to the one just chosen.
   func leaveOwn(to path: String) {
     guard let server = relay.server, own != nil, !leaving else { return }
-    if murmur?.kind != .murmur(server.upstream) {
+    if murmur?.kind != .murmur(server.id) {
       elsewhere = nil
       chosen = true
-      murmur = next(.murmur(server.upstream), path)
+      murmur = next(.murmur(server.id), path)
     }
     // The one just chosen has been loading under this page since it was (changed(to:)), so it's usually there. If it
     // hasn't drawn yet, the launch colour covers the rest of the wait on the clock of that loading, and this page goes
@@ -267,7 +269,9 @@ final class AppModel: ObservableObject {
     coverings += 1
     let wait = coverings
     Task {
-      try? await Task.sleep(for: .seconds(5))
+      // (A Murmur that isn't answering is waited on for ten seconds before the relay says so, and what it says is a
+      // screen of the app's own. Lifted sooner, the colour would leave an empty screen until then.)
+      try? await Task.sleep(for: .seconds(murmur != nil && !answered ? 11 : 5))
       // (One that has answered and is on its way, on a slow device or a slow day, is given longer: lifted now, the colour
       // would leave an empty screen where the mark was.)
       if answered { try? await Task.sleep(for: .seconds(10)) }
@@ -316,7 +320,7 @@ final class AppModel: ObservableObject {
     covered = false
   }
 
-  /// A code from a Murmur's Settings (Anywhere › Add a phone), scanned with the Camera or opened from a link: the app's own
+  /// A code from a Murmur's Settings (Anywhere › Add a device), scanned with the Camera or opened from a link: the app's own
   /// page takes it from there, as if it had been pasted in.
   func take(code url: URL) {
     guard url.scheme?.lowercased() == "murmur", url.host?.lowercased() == "anywhere" else { return }
@@ -327,31 +331,53 @@ final class AppModel: ObservableObject {
   }
 
   /// Opens a place in Murmur from outside it: the Home Screen's New chat, a notification.
-  func open(_ path: String) {
+  /// - Parameter id: The Murmur it's in, when it's known (a notification's): if this device knows it, that's the one opened.
+  func open(_ path: String, in id: String? = nil) {
+    if let id, id != relay.server?.id { relay.choose(id) }
     guard let server = relay.server else { return }
     cover()
     elsewhere = nil
-    murmur = next(.murmur(server.upstream), path)
+    murmur = next(.murmur(server.id), path)
     leaving = false
     own = nil
   }
 
   private func changed(to server: Server?) {
-    // A Murmur forgotten takes what this device kept of it along: its chats as last seen, its drafts, its sign-in, its notifications.
-    if let known, known.upstream != server?.upstream {
-      Notifier.shared.forget(known.upstream)
-      let store = Page(kind: .murmur(known.upstream), path: "/").store
-      if case .murmur(known.upstream) = murmur?.kind { murmur = nil }
-      Task { try? await WKWebsiteDataStore.remove(forIdentifier: store) }
-    }
     known = server
+    guard let server else {
+      // The last one forgotten: nothing to show but the app's own page, which is where it was forgotten.
+      murmur = nil
+      if own == nil { own = next(.shell, "/__app/") }
+      ownUp = true
+      return
+    }
     // A Murmur chosen on the app's own page starts loading under it at once, so it's there, or nearly, by the time that
     // page is done with (leaveOwn).
-    if let server, own != nil, murmur?.kind != .murmur(server.upstream) {
+    if own != nil, murmur?.kind != .murmur(server.id) {
       elsewhere = nil
       chosen = true
-      murmur = next(.murmur(server.upstream), "/")
+      murmur = next(.murmur(server.id), "/")
     }
+  }
+
+  /// A Murmur forgotten takes what this device kept of it along: its chats as last seen, its drafts, its sign-in, its
+  /// notifications. (Opening another of the Murmurs this device knows takes nothing from the one that was open.)
+  private func forgot(_ id: String) {
+    Notifier.shared.forget(id)
+    let page = Page(kind: .murmur(id), path: "/")
+    whole.remove(page.store)
+    if murmur?.kind == page.kind {
+      murmur = nil
+      // Let go of from under the person (that Murmur removed this device: Relay.wasRemoved), not on the app's own page:
+      // that page comes up in its place and says so, and any other Murmur this device knows loads under it (changed(to:)).
+      if own == nil {
+        leaving = false
+        chosen = false
+        ownUp = true
+        own = next(.shell, "/__app/")
+      }
+    }
+    Task { try? await WKWebsiteDataStore.remove(forIdentifier: page.store) }
   }
 
   // ── Coming and going ──────────────────────────────────────────────────────

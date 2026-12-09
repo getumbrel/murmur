@@ -63,9 +63,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.WindowLayoutInfo
-import com.umbrel.murmur.relay.Discovery
+import com.umbrel.murmur.relay.Push
 import kotlinx.coroutines.launch
-import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -84,7 +83,7 @@ class MainActivity : ComponentActivity() {
   lateinit var chooser: Files.Chooser
     private set
 
-  /** The window is on someone else's page: a sign-in in front of Murmur. */
+  /** The window is on someone else's page: a sign-in a page sent it to, say. */
   val elsewhere: Boolean get() = model.shown.value.elsewhere != null
 
   private lateinit var root: FrameLayout
@@ -210,9 +209,8 @@ class MainActivity : ComponentActivity() {
     take(intent)
   }
 
-  /** A code to pair with, the launcher's New chat, or (while developing) where to look for a Murmur and a fold to pretend. */
+  /** A code to pair with, the launcher's New chat, a tapped notification, or (while developing) a fold to pretend. */
   private fun take(intent: Intent) {
-    if (BuildConfig.DEBUG) intent.getStringExtra("find")?.let { Discovery.extra = Discovery.places(it) }
     if (BuildConfig.DEBUG) {
       intent.getStringExtra("fold")?.let { axis ->
         pretend = axis.takeIf { it == "vertical" || it == "horizontal" }
@@ -222,15 +220,23 @@ class MainActivity : ComponentActivity() {
     }
     val data = intent.data
     when {
-      intent.action == Intent.ACTION_VIEW && data?.scheme == "murmur" -> model.take(data)
+      intent.action == Intent.ACTION_VIEW && data?.scheme?.lowercase() == "murmur" -> model.take(data)
       intent.action == NEW_CHAT -> model.open("/new")
+      // A notification: the chat it's about, in the Murmur that sent it (Notifications.kt). (Checked again: another app
+      // could send this too, and may only open a place of Murmur's own, in a Murmur this device knows.)
+      intent.action == Notifier.OPEN -> {
+        val murmur = intent.getStringExtra(Notifier.MURMUR)?.takeIf { id -> model.relay.servers.any { it.id == id } }
+        model.open(Push.place(intent.getStringExtra(Notifier.PLACE)), murmur)
+      }
     }
   }
 
   override fun onStart() {
     super.onStart()
     model.foreground()
-    Leave.asker = WeakReference(this)
+    Notifier.inFront = true
+    // Notifications may have been turned on or off in Settings meanwhile: Murmur's page looks again.
+    notificationsChanged()
     // A question that came up while the window was away is put now.
     nextQuestion()
     // Back from a Custom Tab: the windows the page was holding for it are gone too.
@@ -242,7 +248,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onStop() {
     super.onStop()
-    Leave.asker = null
+    Notifier.inFront = false
     model.background()
   }
 
@@ -479,6 +485,15 @@ class MainActivity : ComponentActivity() {
   }
 
   /** A link to another site, over the app, in the browser's Custom Tab: light or dark as the app is, with its title. */
+  /** Google Play's page for this app, where it's updated (Bridge.updatable). */
+  fun openStore() {
+    try {
+      startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName")).setPackage(Bridge.PLAY))
+    } catch (_: ActivityNotFoundException) {
+      openOutside(Uri.parse("https://play.google.com/store/apps/details?id=$packageName"))
+    }
+  }
+
   fun openTab(uri: Uri) {
     if (CustomTabsClient.getPackageName(this, null) == null) return openOutside(uri)
     val scheme = when (model.shown.value.theme) {
@@ -529,14 +544,6 @@ class MainActivity : ComponentActivity() {
   }
 
   /**
-   * The system's question about the local network (Leave, in Network.kt), which the first look for a Murmur puts, and
-   * then whatever was waiting on it. Notifications doesn't follow it: that waits for Murmur itself (settled).
-   */
-  fun askLeave(answered: () -> Unit) {
-    question(Leave.PERMISSION) { answered() }
-  }
-
-  /**
    * Murmur is the page on screen: drawn, with nothing over it, and past its welcome (the notifications question waits
    * while the agents gather and through the first-run steps).
    */
@@ -579,14 +586,69 @@ class MainActivity : ComponentActivity() {
 
   /**
    * Notifications, asked once, at the first open, so nothing interrupts later: it's the quiet one a call off the screen
-   * shows (CallService). Whatever the answer, it's never asked again by the app.
+   * shows (CallService). Then, once it's answered, the local network (askLocalNetwork). Whatever the answers, neither is
+   * ever asked again by the app.
    */
   private fun askNotifications() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || model.askedNotifications || isDestroyed) return
-    model.askedNotifications = true
-    if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
-    Log.d(TAG, "The notifications question")
-    question(Manifest.permission.POST_NOTIFICATIONS) {}
+    if (isDestroyed) return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !model.askedNotifications) {
+      model.askedNotifications = true
+      if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        Log.d(TAG, "The notifications question")
+        askingNotifications = true
+        return question(Manifest.permission.POST_NOTIFICATIONS) {
+          askingNotifications = false
+          val waiting = heard.toList()
+          heard.clear()
+          waiting.forEach { it() }
+          notificationsChanged()
+          askLocalNetwork()
+        }
+      }
+    }
+    askLocalNetwork()
+  }
+
+  /** The notifications question is up, or waiting its turn. */
+  private var askingNotifications = false
+  /** What waits on its answer: the page's `request` (Notifications.kt). */
+  private val heard = ArrayList<() -> Unit>()
+
+  /**
+   * The page's `request`: the question, if it hasn't been put (and the one the app puts at the first open, if it's up
+   * or waiting its turn), and then `done`. It's never put twice.
+   */
+  fun requestNotifications(done: () -> Unit) {
+    if (askingNotifications) {
+      heard += done
+      return
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !model.askedNotifications &&
+      ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) {
+      heard += done
+      askNotifications()
+      if (!askingNotifications) heard.remove(done).also { done() }
+      return
+    }
+    done()
+  }
+
+  /** What the device says about notifications may have changed: Murmur's page looks again (`murmur:notifications`). */
+  private fun notificationsChanged() {
+    if (Notifier.available) murmurView?.tell("murmur:notifications")
+  }
+
+  /**
+   * The local network (Leave, in Network.kt), asked once, by itself, after the notifications question: the way to a
+   * Murmur at home can then go straight across the home network. Nothing waits on it, and a no changes nothing.
+   */
+  private fun askLocalNetwork() {
+    if (Build.VERSION.SDK_INT < 37 || model.askedLocalNetwork || isDestroyed) return
+    model.askedLocalNetwork = true
+    if (Leave.granted(this)) return
+    Log.d(TAG, "The local network question")
+    question(Leave.PERMISSION) {}
   }
 
   /** The window's colours, from the page's own tokens (res/values/colors.xml). */
@@ -615,7 +677,7 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Shown over a page that isn't Murmur's: the sign-in page of whatever sits in front of it (umbrelOS's). It says whose
+ * Shown over a page that isn't Murmur's: one a page sent the window to on its way somewhere (a sign-in). It says whose
  * page this is, as a Custom Tab's bar does, and offers the way back: the close brings up the app's own page.
  */
 @SuppressLint("ViewConstructor")

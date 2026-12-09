@@ -6,6 +6,9 @@
 
 package com.umbrel.murmur
 
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import org.json.JSONObject
 import java.util.Locale
 
@@ -26,6 +29,24 @@ object Bridge {
   fun scale(value: Double): String = "%.3f".format(Locale.ROOT, value)
 
   /**
+   * Whether Google Play installed this app, so its page there is where it's updated. Installed any other way (a build
+   * of one's own, another store), there's nowhere the app knows to send the person, and the page is offered nothing.
+   */
+  fun updatable(context: Context): Boolean = PLAY == try {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName
+    } else {
+      @Suppress("DEPRECATION")
+      context.packageManager.getInstallerPackageName(context.packageName)
+    }
+  } catch (_: PackageManager.NameNotFoundException) {
+    null
+  }
+
+  /** Google Play's own package name: the installer when Play installed the app. */
+  const val PLAY = "com.android.vending"
+
+  /**
    * How a script posts to the app. Through androidx.webkit's listener, limited to the relay's origin; or, on a web view
    * without it, through an object every frame can see, so it carries a secret that only the window's own page was told.
    */
@@ -42,24 +63,28 @@ object Bridge {
    * page matches. On Murmur's page, `coveredSince` is when the wait for it began (Model's), the clock the cover's mark
    * rises by and the page's own splash keeps, and `settled` is how it says its own screens are up (the moment for the
    * notifications question). On the app's own page, `camera` says it may use the camera (to scan a code), on a device
-   * that has one.
+   * that has one. `update` is there only when the app can be updated from where it came from (`updatable`), and
+   * `notifications` only on Murmur's page in a build that has them (Notifications.kt), answered as `share` is (`reply`).
    */
-  fun core(token: String?, version: String, id: String, address: String?, look: Map<String, String>, size: Double, since: Long?, camera: Boolean): String = """
+  fun core(token: String?, version: String, id: String, address: String?, look: Map<String, String>, size: Double, since: Long?, camera: Boolean, update: Boolean = false, notifications: Boolean = false): String = """
     (() => {
       const bridge = window.$NAME
       ${post(token)}
+      ${if (notifications) ASK else ""}
       Object.defineProperty(window, 'murmurNative', {
         value: Object.freeze({
           platform: 'android',
           version: ${quoted(version)},
           haptic: (kind) => post({ type: 'haptic', kind: String(kind) }),
           openSettings: () => post({ type: 'settings' }),
+          update: ${if (update) "() => post({ type: 'update' })" else "undefined"},
           whole: () => post({ type: 'whole' }),
           address: ${quoted(address)},
           coveredSince: ${since ?: "undefined"},
           camera: ${if (camera) "true" else "undefined"},
           settled: ${if (since != null) "() => post({ type: 'settled' })" else "undefined"},
           anywhere: Object.freeze({ id: ${quoted(id.ifEmpty { null })} }),
+          notifications: ${if (notifications) NOTIFICATIONS else "undefined"},
         }),
       })
       // A Murmur from before it knew this app takes it for one opened from the home screen, which is how it should behave.
@@ -301,6 +326,37 @@ object Bridge {
       }
     })()
   """.trimIndent()
+
+  /**
+   * How the page asks the app something and waits (`notifications`): a promise that the app's answer, `{id, value}` (Page's
+   * `reply`), resolves, by the listener's reply or, on a web view without it, the event `reply` dispatches.
+   */
+  private val ASK = """
+    const waiting = new Map()
+    const answered = (answer) => {
+      const done = answer && 'value' in answer ? waiting.get(answer.id) : undefined
+      if (!done) return
+      waiting.delete(answer.id)
+      done(answer.value)
+    }
+    try { bridge.addEventListener('message', (event) => { try { answered(JSON.parse(event.data)) } catch {} }) } catch {}
+    addEventListener('murmur:answer', (event) => answered(event.detail))
+    const ask = (message) => new Promise((resolve) => {
+      const id = crypto.randomUUID()
+      waiting.set(id, resolve)
+      post({ ...message, type: 'notifications', id })
+    })
+  """.trimIndent()
+
+  /** Notifications with the app closed, as iOS's bridge has them (docs/IOS.md, "The bridge"). */
+  private const val NOTIFICATIONS =
+    "Object.freeze({ permission: () => ask({ call: 'permission' }), request: () => ask({ call: 'request' }), subscribe: (key) => ask({ call: 'subscribe', key: String(key) }) })"
+
+  /** An answer the page waits on (`ask`), for a web view that can't reply through androidx.webkit's listener. */
+  fun reply(answer: String): String = "dispatchEvent(new CustomEvent('murmur:answer', { detail: $answer }))"
+
+  /** Something the page listens for on window (`murmur:notifications`: what the device says may have changed). */
+  fun event(name: String): String = "dispatchEvent(new Event(${quoted(name)}))"
 
   /** An answer to a page's question (a share), for a web view that can't reply through androidx.webkit's listener. */
   fun answer(id: String, ok: Boolean): String =

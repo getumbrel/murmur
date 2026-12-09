@@ -1,11 +1,11 @@
 // Murmur's notification forwarder: how a note from someone's own Murmur reaches
-// Murmur's iPhone app while it's closed. Apple only takes notifications for an
-// app from its developer, so this is the one small piece Umbrel runs for
-// everyone: Murmur's server sends it each note as to any push service, already
-// encrypted for one device, and it hands that on to Apple (forwarder.ts,
-// apns.ts). It sees a device's Apple token and ciphertext, keeps nothing, and
-// can read nothing: only a Live Activity's one word (working, asking, done),
-// which iOS reads itself. See push/README.md.
+// Murmur's iPhone and Android apps while they're closed. Apple and Google only
+// take notifications for an app from its developer, so this is the one small
+// piece Umbrel runs for everyone: Murmur's server sends it each note as to any
+// push service, already encrypted for one device, and it hands that on to Apple
+// or Google (forwarder.ts, apns.ts, fcm.ts). It sees a device's token and
+// ciphertext, keeps nothing, and can read nothing: only a Live Activity's one
+// word (working, asking, done), which iOS reads itself. See push/README.md.
 //
 // Settings, from the environment only:
 //   PORT                     where it listens (8080)
@@ -14,12 +14,21 @@
 //   APNS_KEY_ID              that key's id
 //   APNS_TEAM_ID             the developer team's id
 //   APNS_TOPIC               the app's bundle id (com.umbrel.murmur)
-//   APNS_HOST                api.push.apple.com, or api.sandbox.push.apple.com for development builds
+//   APNS_HOST                Apple's address, if not api.push.apple.com
+//   APNS_OTHER_HOST          Apple's other address, for builds the first doesn't know (a build from Xcode's tokens are
+//                            the development service's): api.sandbox.push.apple.com unless given; "none" for neither
 //   MURMUR_PUSH_SIMULATOR    a simulator's UDID: notes go to it through `xcrun simctl push` instead of to Apple
+//   FCM_KEY | FCM_KEY_FILE   Google's service account key (JSON), as its text or the file it's in
+//   FCM_HOST                 Google's address, if not fcm.googleapis.com
+//
+// Under systemd, a key can come as a credential instead (LoadCredential=apns:… and LoadCredential=fcm:…): the files
+// `apns` and `fcm` in $CREDENTIALS_DIRECTORY, read when the variables above don't say otherwise. Either service may be
+// left out; at least one must be there.
 
 import http from 'node:http'
 import { readFileSync } from 'node:fs'
 import { createApns, createSimulator } from './apns.ts'
+import { createFcm } from './fcm.ts'
 import { createForwarder } from './forwarder.ts'
 
 const env = (name: string) => process.env[name]?.trim() || undefined
@@ -32,39 +41,68 @@ function fail(message: string): never {
 const port = Number(env('PORT') ?? 8080)
 const topic = env('APNS_TOPIC') ?? 'com.umbrel.murmur'
 const simulator = env('MURMUR_PUSH_SIMULATOR')
-const keyFile = env('APNS_KEY_FILE')
-const key = env('APNS_KEY') ?? (keyFile && readFileSync(keyFile, 'utf8'))
+/** A key: as text, else from the file named, else from systemd's credential of that name, else nothing. */
+function secret(text: string, file: string, credential: string) {
+  if (env(text)) return env(text)
+  const named = env(file) ?? (env('CREDENTIALS_DIRECTORY') && `${env('CREDENTIALS_DIRECTORY')}/${credential}`)
+  if (!named) return undefined
+  try {
+    return readFileSync(named, 'utf8').trim() || undefined
+  } catch (error) {
+    // (A file named outright must be there; a credential is there only if the unit loads it.)
+    if (env(file)) fail(`couldn’t read ${file} (${(error as NodeJS.ErrnoException).code ?? 'unreadable'}).`)
+    return undefined
+  }
+}
+const key = secret('APNS_KEY', 'APNS_KEY_FILE', 'apns')
+const fcmKey = secret('FCM_KEY', 'FCM_KEY_FILE', 'fcm')
 const publicOrigin = env('PUBLIC_ORIGIN')
 if (publicOrigin && !URL.canParse(publicOrigin)) fail(`PUBLIC_ORIGIN isn’t an address (${publicOrigin}).`)
 
 // One or the other: a simulator stands in for Apple, never beside it.
 if (simulator && key) fail('Set APNS_KEY or MURMUR_PUSH_SIMULATOR, not both.')
 let apple: string | undefined
-let to: ReturnType<typeof createApns>
+let to: ReturnType<typeof createApns> | undefined
 if (simulator) to = createSimulator({ udid: simulator, topic })
-else {
+else if (key || !fcmKey) {
   const [keyId, teamId] = [env('APNS_KEY_ID'), env('APNS_TEAM_ID')]
-  if (!key || !keyId || !teamId) fail('Set APNS_KEY (or APNS_KEY_FILE), APNS_KEY_ID and APNS_TEAM_ID, or MURMUR_PUSH_SIMULATOR to use a simulator.')
+  if (!key || !keyId || !teamId) fail('Set APNS_KEY (or APNS_KEY_FILE), APNS_KEY_ID and APNS_TEAM_ID, or MURMUR_PUSH_SIMULATOR to use a simulator, or FCM_KEY (or FCM_KEY_FILE) for Android alone.')
   // A whole address is a stand-in's, for trying it out.
   const host = env('APNS_HOST') ?? 'api.push.apple.com'
   apple = host.includes('://') ? host : `https://${host}`
-  to = createApns({ origin: apple, key, keyId, teamId, topic })
+  // (A stand-in has no other; Apple's own has its development service, unless told not to.)
+  const otherHost = env('APNS_OTHER_HOST') ?? (env('APNS_HOST') ? 'none' : 'api.sandbox.push.apple.com')
+  const other = otherHost === 'none' ? undefined : otherHost.includes('://') ? otherHost : `https://${otherHost}`
+  to = createApns({ origin: apple, ...(other && { other }), key, keyId, teamId, topic })
 }
 
-const forwarder = createForwarder({ deliver: to.send, update: to.update, origin: publicOrigin && new URL(publicOrigin).origin })
+let google: ReturnType<typeof createFcm> | undefined
+if (fcmKey) {
+  const host = env('FCM_HOST')
+  try {
+    google = createFcm({ key: fcmKey, ...(host && { origin: host.includes('://') ? host : `https://${host}` }) })
+  } catch (error) {
+    fail((error as Error).message)
+  }
+}
+
+const forwarder = createForwarder({ deliver: to?.send, update: to?.update, fcm: google?.send, origin: publicOrigin && new URL(publicOrigin).origin })
 const server = http.createServer((req, res) => {
   forwarder.handle(req, res).catch(() => {
     if (!res.headersSent) res.writeHead(500).end()
   })
 })
-server.listen(port, () =>
-  console.log(`Murmur push listening on :${port} → ${simulator ? `the simulator ${simulator}` : `Apple at ${new URL(apple!).host}`}, for ${topic}`),
-)
+const ways = [
+  to && (simulator ? `the simulator ${simulator}, for ${topic}` : `Apple at ${new URL(apple!).host}, for ${topic}`),
+  google && `Google, for the Firebase project ${google.project}`,
+].filter(Boolean)
+server.listen(port, () => console.log(`Murmur push listening on :${port} → ${ways.join(', and ')}`))
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     forwarder.stop()
-    to.close()
+    to?.close()
+    google?.close()
     server.close(() => process.exit(0))
   })
 }

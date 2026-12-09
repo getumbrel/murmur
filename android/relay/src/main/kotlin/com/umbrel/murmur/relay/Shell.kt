@@ -1,21 +1,22 @@
 // The app's own page, and the little it asks of the relay.
 //
-// Before a Murmur is chosen, and when the chosen one can't be reached with
-// nothing kept, there is no Murmur to show. The page that stands in is built
-// from the web app's own parts (src/features/native/, `npm run android:shell`),
-// bundled with the app and served here under /__app/. It finds a Murmur, or
-// takes an address, through these calls:
+// Before this device has a Murmur, and when the one it opens can't be reached
+// with nothing kept, there is no Murmur to show. The page that stands in is
+// built from the web app's own parts (src/features/native/, `npm run
+// android:shell`), bundled with the app and served here under /__app/. A
+// Murmur comes to be this device's by the code it shows, through these calls
+// (src/features/native/relay.ts):
 //
-//   GET  /__app/api/state    → {app, server, reach}: reach is why the page is here in Murmur's place
-//                              ("unreachable", "local-network-denied", "identity-changed"), or null
-//   POST /__app/api/find     → {found, denied}: Murmurs on this network
-//   POST /__app/api/probe    {address} → {found} or 422 {error}
-//   POST /__app/api/connect  {origin}  → {ok} or 422 {error}: this device's Murmur from now on
-//   POST /__app/api/forget   → {ok}
+//   GET  /__app/api/state    → {app, murmur, murmurs, reach, removed}: reach is why the page is here in Murmur's place
+//                              ("unreachable", "app-too-old", "murmur-too-old"), or null; removed is {name} of a
+//                              Murmur that no longer knows this device and was let go of, or null
+//   POST /__app/api/pair     {code} → {ok, id} or 422 {error}: shown to its Murmur, which is this device's from now on
+//   POST /__app/api/open     {id}   → {ok}: another of the Murmurs this device knows
+//   POST /__app/api/forget   {id?}  → {ok}
 //
 // Any other /__app/api/<name> is the app's to answer, if it wants it (`Relay.own`).
 //
-// A page opened at /__app/ asks to change which Murmur this device opens;
+// A page opened at /__app/ asks about the Murmurs this device knows;
 // the page at any other address is Murmur's, or this one standing in for it.
 // The twin of ios/MurmurKit/Sources/MurmurKit/Shell.swift.
 
@@ -142,19 +143,10 @@ private fun Exchange.shellFile(path: String): KeptStore.Item? {
 
 // ── The API ───────────────────────────────────────────────────────────────
 
-private fun json(found: Found): JsonObject = buildJsonObject {
-  put("origin", found.origin)
-  put("host", found.host)
-  put("where", found.where.raw)
-  put("signIn", found.signIn)
-}
-
-private fun error(result: Probe.Result?): String = when (result) {
-  null -> "invalid"
-  Probe.Result.Hermes -> "hermes"
-  Probe.Result.Other -> "not-murmur"
-  Probe.Result.Denied -> "local-network-denied"
-  Probe.Result.Unreachable, is Probe.Result.Murmur -> "unreachable"
+private fun json(server: Server): JsonObject = buildJsonObject {
+  put("id", server.id)
+  put("name", server.name?.let { JsonPrimitive(it) } ?: JsonNull)
+  put("added", server.added)
 }
 
 private fun field(body: ByteArray, name: String): String {
@@ -166,70 +158,42 @@ private fun Exchange.call(name: String) {
   val relay = relay
   when (request.method to name) {
     "GET" to "state" -> {
-      val server = relay.server
       respond(buildJsonObject {
         putJsonObject("app") {
           put("platform", relay.app.platform)
           put("device", relay.app.device)
           put("version", relay.app.version)
         }
-        if (server == null) {
-          put("server", JsonNull)
-        } else {
-          // (`anywhere`: it can be reached away from home too, and the page may say so.)
-          putJsonObject("server") {
-            put("origin", server.upstream.origin)
-            put("host", server.host)
-            put("where", server.where.raw)
-            put("anywhere", server.remote != null && relay.carrier != null)
-          }
-        }
+        put("murmur", relay.server?.let { json(it) } ?: JsonNull)
+        putJsonArray("murmurs") { for (server in relay.servers) add(json(server)) }
         put("reach", relay.reach?.raw?.let { JsonPrimitive(it) } ?: JsonNull)
+        // A Murmur that no longer knows this device, let go of: said until a Murmur is opened or added.
+        put("removed", relay.removed?.let { removed -> buildJsonObject { put("name", removed.name?.let { JsonPrimitive(it) } ?: JsonNull) } } ?: JsonNull)
       })
     }
 
-    "POST" to "find" -> {
-      val result = Discovery.find()
-      respond(buildJsonObject {
-        putJsonArray("found") { for (found in result.found) add(json(found)) }
-        put("denied", result.denied)
-      })
+    "POST" to "pair" -> {
+      val body = readBody() ?: return
+      val code = Code.parse(field(body, "code")) ?: return respond(buildJsonObject { put("error", "invalid") }, 422)
+      when (val result = relay.pair(code)) {
+        is Paired.Led -> respond(buildJsonObject {
+          put("ok", true)
+          put("id", result.server.id)
+        })
+        is Paired.Failed -> respond(buildJsonObject { put("error", result.error.raw) }, 422)
+      }
     }
 
-    "POST" to "probe" -> {
+    "POST" to "open" -> {
       val body = readBody() ?: return
-      val address = field(body, "address")
-      // A code from a Murmur's Settings (Anywhere › Add a phone) instead of an address: it's shown to that Murmur, once.
-      val code = Code.parse(address)
-      if (code != null) {
-        return when (val result = relay.introduce(code)) {
-          is Introduced.Led -> respond(buildJsonObject { put("found", json(result.found)) })
-          is Introduced.Failed -> respond(buildJsonObject { put("error", result.error.raw) }, 422)
-        }
-      }
-      val result = Probe.look(address)
-      if (result is Probe.Result.Murmur) return respond(buildJsonObject { put("found", json(result.found)) })
-      respond(buildJsonObject { put("error", error(result)) }, 422)
-    }
-
-    "POST" to "connect" -> {
-      val body = readBody() ?: return
-      val upstream = Upstream.parse(field(body, "origin")) ?: return respond(buildJsonObject { put("error", "invalid") }, 422)
-      // One a code just led to has already let this device in: there's nothing more to ask it.
-      val introduced = relay.takeIntroduced(upstream.origin)
-      if (introduced != null) {
-        relay.connect(introduced)
-        return respond(buildJsonObject { put("ok", true) })
-      }
-      // Looked at again, so what's saved is what answers now.
-      val result = Probe.look(upstream)
-      if (result !is Probe.Result.Murmur) return respond(buildJsonObject { put("error", error(result)) }, 422)
-      relay.connect(result.found)
+      val id = field(body, "id")
+      if (id.isEmpty() || !relay.turn(id)) return respond(404, "Not Found")
       respond(buildJsonObject { put("ok", true) })
     }
 
     "POST" to "forget" -> {
-      relay.forget()
+      val body = readBody() ?: return
+      relay.forget(field(body, "id").ifEmpty { null })
       respond(buildJsonObject { put("ok", true) })
     }
 

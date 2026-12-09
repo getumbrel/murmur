@@ -3,8 +3,10 @@
   xmlns:tools="http://schemas.android.com/tools">
 
   <uses-permission android:name="android.permission.INTERNET" />
+  <!-- Whether there's a connection at all: with none, Murmur's kept copy opens at once. -->
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-  <!-- Finding the Murmur at home, and reaching it there (Android 17 asks the person first). -->
+  <!-- Reaching a Murmur straight across the home network (Android 17 asks the person, once, after the first Murmur is
+       open; without it a Murmur is still reached, the long way round). -->
   <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
   <!-- Calling an agent, and dictating a message. -->
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -12,9 +14,10 @@
   <!-- A call goes on when the app leaves the screen, as a phone call does (CallService). -->
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-  <!-- The quiet notification while a call goes on off the screen (asked once, at the first open). -->
+  <!-- What agents did, with the app closed (Notifications.kt), and the quiet notification while a call goes on off the
+       screen (asked once, at the first open). -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-  <!-- Scanning the code a Murmur shows (Settings › Anywhere › Add a phone), on the app's own page only, asked at that
+  <!-- Scanning the code a Murmur shows (Settings › Devices › Add a device), on the app's own page only, asked at that
        moment. A device without a camera still installs the app: it just isn't offered scanning. -->
   <uses-permission android:name="android.permission.CAMERA" />
   <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -53,8 +56,8 @@
     <meta-data
       android:name="android.webkit.WebView.MetricsOptOut"
       android:value="true" />
-    <!-- No Safe Browsing lookups: the only pages are the person's own Murmur and their own sign-in page, and everything
-         else opens in their browser. -->
+    <!-- No Safe Browsing lookups: the only pages are the person's own Murmur and the few a page sends the window to on
+         its way somewhere (a sign-in), and everything else opens in their browser. -->
     <meta-data
       android:name="android.webkit.WebView.EnableSafeBrowsing"
       android:value="false" />
@@ -73,19 +76,48 @@
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
-      <!-- A code from a Murmur's Settings (Anywhere › Add a phone): murmur://anywhere/… -->
+      <!-- A code from a Murmur's Settings (Anywhere › Add a device): murmur://anywhere/…, or the compact form all in
+           capitals (MURMUR://ANYWHERE/…/FRA), which Android matches case by case, so it's named as well. -->
       <intent-filter>
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
-        <data
-          android:host="anywhere"
-          android:scheme="murmur" />
+        <data android:scheme="murmur" />
+        <data android:scheme="MURMUR" />
+        <data android:host="anywhere" />
+        <data android:host="ANYWHERE" />
       </intent-filter>
       <meta-data
         android:name="android.app.shortcuts"
         android:resource="@xml/shortcuts" />
     </activity>
+
+    <!-- Notifications with the app closed: Google hands each note, still encrypted, to this (Notifications.kt). Only in a
+         build given Firebase's values; in any other, Firebase is never started and this is never called. -->
+    <service
+      android:name=".Messages"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+      </intent-filter>
+    </service>
+    <!-- Firebase is started by hand (MurmurApp), from the build's own values: not at every launch by its own provider,
+         which would look for a config file this app doesn't have. -->
+    <provider
+      android:name="com.google.firebase.provider.FirebaseInitProvider"
+      android:authorities="${applicationId}.firebaseinitprovider"
+      tools:node="remove" />
+    <!-- No registration with Google until the person allows notifications (the app turns it on then), no analytics, and
+         no delivery figures sent anywhere. -->
+    <meta-data
+      android:name="firebase_messaging_auto_init_enabled"
+      android:value="false" />
+    <meta-data
+      android:name="firebase_analytics_collection_deactivated"
+      android:value="true" />
+    <meta-data
+      android:name="delivery_metrics_exported_to_big_query_enabled"
+      android:value="false" />
 
     <service
       android:name=".CallService"

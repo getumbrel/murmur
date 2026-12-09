@@ -191,7 +191,10 @@ function Intro({ agent }: { agent: Agent }) {
               role="radio"
               aria-checked={on}
               data-has-icon=""
-              onClick={() => setMode(m.mode)}
+              onClick={() => {
+                if (!on) haptic('select')
+                setMode(m.mode)
+              }}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.38, ease, delay: 0.08 + i * 0.05 }}

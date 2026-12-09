@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A debug build only: a way to hand the app a note as Google would, from adb (DebugNotes.kt). Only the shell may. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <receiver
+      android:name=".DebugNotes"
+      android:exported="true"
+      android:permission="android.permission.DUMP" />
+  </application>
+</manifest>

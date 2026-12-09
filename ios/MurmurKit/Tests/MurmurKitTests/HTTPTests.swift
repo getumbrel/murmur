@@ -73,36 +73,13 @@ final class HTTPTests: XCTestCase {
   }
 }
 
-final class AddressTests: XCTestCase {
-  private func origins(_ typed: String) -> [String] { Address.candidates(typed).map(\.origin) }
-
-  func testANameAloneIsTriedWhereMurmurUsuallyIs() {
-    XCTAssertEqual(origins("umbrel.local"), ["http://umbrel.local:18793", "https://umbrel.local", "http://umbrel.local:3000", "http://umbrel.local"])
-    XCTAssertEqual(origins(" Umbrel.local/ "), origins("umbrel.local"))
-    XCTAssertEqual(origins("http://umbrel.local"), ["http://umbrel.local:18793", "http://umbrel.local", "http://umbrel.local:3000"])
-  }
-
-  func testAnAddressWithAPortOrASchemeIsTakenAtItsWord() {
-    XCTAssertEqual(origins("192.168.1.20:3000"), ["http://192.168.1.20:3000", "https://192.168.1.20:3000"])
-    XCTAssertEqual(origins("https://murmur.example.com"), ["https://murmur.example.com"])
-    XCTAssertEqual(origins("murmur.example.com:443"), ["https://murmur.example.com"])
-    XCTAssertEqual(origins("http://umbrel.local:18793/chat/abc?x=1#y"), ["http://umbrel.local:18793"])
-    XCTAssertEqual(origins("[fd00::1]:3000").first, "http://[fd00::1]:3000")
-  }
-
-  func testWhatIsNotAnAddressIsNothing() {
-    for typed in ["", "   ", "my umbrel", "ftp://umbrel.local", "http://", "umbrel.local:99999", "user@umbrel.local", "a<b>"] {
-      XCTAssertEqual(origins(typed), [], typed)
-    }
-  }
-
+final class UpstreamTests: XCTestCase {
   func testAnOriginRoundTrips() {
     XCTAssertEqual(Upstream(origin: "http://umbrel.local:18793")?.origin, "http://umbrel.local:18793")
     XCTAssertEqual(Upstream(origin: "HTTPS://Murmur.Example.com:443/")?.origin, "https://murmur.example.com")
     XCTAssertEqual(Upstream(origin: "http://[fd00::1]:3000")?.authority, "[fd00::1]:3000")
     XCTAssertNil(Upstream(origin: "http://umbrel.local/path"))
     XCTAssertNil(Upstream(origin: "umbrel.local"))
-    XCTAssertEqual(Upstream(origin: "http://umbrel.local:18793")?.key, "http-umbrel.local-18793")
   }
 }
 
@@ -113,25 +90,6 @@ final class BuildTests: XCTestCase {
     XCTAssertNil(Build.read(worker: "const SHELL = null\n"))
     XCTAssertNil(Build.read(worker: "const SHELL = {\"version\":\"../x\",\"files\":[]}\n"))
     XCTAssertNil(Build.read(worker: "const SHELL = {\"version\":\"v\",\"files\":[\"/../etc/passwd\"]}\n"))
-  }
-}
-
-final class HopeTests: XCTestCase {
-  func testAHomeAddressIsKnownFromOneOnTheInternet() {
-    for host in ["umbrel.local", "umbrel-2.local", "192.168.1.20", "10.0.0.5", "172.16.4.1", "169.254.1.1", "nas", "[fe80::1]", "[fd00::1]"] {
-      XCTAssertTrue(Hope.isLocal(host), host)
-    }
-    for host in ["murmur.example.com", "umbrel.tail1234.ts.net", "8.8.8.8", "172.32.0.1", "localhost", "127.0.0.1", "[::1]", "[2001:db8::1]", "192.168.1"] {
-      XCTAssertFalse(Hope.isLocal(host), host)
-    }
-  }
-
-  func testOnMobileDataAloneAHomesMurmurIsNotWaitedFor() {
-    XCTAssertTrue(Hope.none(for: "umbrel.local", wifi: false, wired: false, other: false))
-    XCTAssertFalse(Hope.none(for: "umbrel.local", wifi: true, wired: false, other: false))
-    // A VPN (Tailscale) may well lead home.
-    XCTAssertFalse(Hope.none(for: "umbrel.local", wifi: false, wired: false, other: true))
-    XCTAssertFalse(Hope.none(for: "murmur.example.com", wifi: false, wired: false, other: false))
   }
 }
 

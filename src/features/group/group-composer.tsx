@@ -203,6 +203,12 @@ export function GroupComposer({
   const hasContent = text.trim().length > 0 || quotes.length > 0 || picked.length > 0
   const mode: 'send' | 'stop' = busy && !hasContent ? 'stop' : 'send'
 
+  // Stop takes hold under your finger, as Send does.
+  const stopNow = () => {
+    haptic()
+    onStop?.()
+  }
+
   const send = () => {
     if (disabled || !hasContent) return
     haptic()
@@ -375,7 +381,7 @@ export function GroupComposer({
 
               <button
                 type="button"
-                onClick={mode === 'stop' ? onStop : send}
+                onClick={mode === 'stop' ? stopNow : send}
                 disabled={disabled || (mode === 'send' && !hasContent) || (mode === 'stop' && !onStop)}
                 aria-label={mode === 'stop' ? 'Stop' : 'Send'}
                 title={mode === 'stop' ? 'Stop' : 'Send'}

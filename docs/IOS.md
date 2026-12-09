@@ -3,30 +3,30 @@
 Murmur's iOS app is a small native app that shows the person's own Murmur: the same web app their server serves in a browser, in a web view, with the few things only a native app can do around it. Nothing of Murmur's interface is written twice, and the app always shows exactly the version its server runs.
 
 - **The page comes from the person's Murmur**, on their Umbrel or wherever it runs, never from the App Store build. A Murmur update reaches iPhones the moment the server has it.
-- **A relay inside the app puts that Murmur on a local address**, `http://127.0.0.1:28687`. A web view only gives a page the microphone, the clipboard and the share sheet in a secure context. At home a Murmur is plain http, or on an Umbrel HTTPS with a certificate from the Umbrel's own authority, which no phone trusts by itself. A page from the device itself is always secure, so Calls, dictation, Copy and Share work on a home network with nothing to set up. It's the desktop app's arrangement, with the server at the other end of the network instead of inside the app.
-- **To an Umbrel, the relay speaks HTTPS**, trusting that Umbrel's own authority and nothing else, so a sign-in and the chats don't cross the Wi-Fi in the clear.
+- **A relay inside the app puts that Murmur on a local address**, `http://127.0.0.1:28687`. A web view needs an address to open, and a Murmur is reached by a key, not at an address (How it reaches Murmur). A web view also only gives a page the microphone, the clipboard and the share sheet in a secure context. A page from the device itself is always secure, so Calls, dictation, Copy and Share work with nothing to set up. It's the desktop app's arrangement, with the server at the other end of a connection instead of inside the app.
+- **One way to Murmur, at home and away.** Murmur's server and the app each hold a key, and every request goes between them through a library that connects two keys, encrypted from the phone to Murmur's server. A Murmur comes to be this device's by a code it shows in its Settings.
 - **Murmur always opens.** The relay keeps the app itself on the device and opens it when the server doesn't answer, as the service worker does in a browser, and Murmur's own "out of reach" takes over from there.
-- **The app's own first screens** (the welcome, finding a Murmur, scanning its code, entering an address, "can't reach") are built from the web app's components and bundled with the app.
+- **The app's own first screens** (the welcome, where the code is, scanning it, entering it, "can't reach", and the ones that ask for an update) are built from the web app's components and bundled with the app.
 
 The code lives in `ios/` and `src/`:
 
 | | |
 |---|---|
-| `ios/MurmurKit/` | A Swift package with no dependencies: the relay, the kept copy of the app, and finding a Murmur. It builds for macOS too, so its tests run with `swift test` |
-| `ios/Murmur/` | The app: the window, the web view, the bridge, links, downloads, sign-in |
+| `ios/MurmurKit/` | A Swift package with no dependencies: the relay, the kept copy of the app, and the Murmurs this device knows. It builds for macOS too, so its tests run with `swift test` |
+| `ios/Murmur/` | The app: the window, the web view, the bridge, links, downloads, and the way to Murmur (`Away.swift`) |
 | `ios/Murmur.xcodeproj` | The Xcode project. Its folders are synchronized, so adding a file to `ios/Murmur/` adds it to the app |
 | `ios/MurmurNotifications/` | The extension that opens a notification on the phone (Notifications) |
 | `ios/MurmurLive/`, `ios/Shared/` | The Dynamic Island and the Lock Screen: a call, and an agent at work |
 | `ios/Shell/` | The app's own page, built by `npm run ios:shell` (generated, gitignored) |
 | `src/features/native/`, `native.html` | That page's source |
 | `src/lib/native.ts` | The web app's side of the bridge |
-| `dev/fake-gateway.ts` | A pretend umbrelOS sign-in in front of a Murmur, for working on sign-in without an Umbrel |
+| `shared/native-app.ts` | How far the app and a Murmur may drift apart (Staying in sync) |
 
 ## How a request travels
 
 ```
-web view ── http://127.0.0.1:28687/… ──▶ relay ──▶ http://umbrel.local:18793/… (the person's Murmur)
-                                           │
+web view ── http://127.0.0.1:28687/… ──▶ relay ── a stream, by key ──▶ Murmur's server ──▶ http://127.0.0.1:<Murmur's port>/…
+                                           │      (Away.swift)           (server/anywhere.ts)
                                            ├─ /__app/…        the app's own page and its API (Shell.swift)
                                            └─ the app's files, kept on the device (Kept.swift)
 ```
@@ -35,36 +35,24 @@ The relay (`Relay.swift`, `Exchange.swift`) passes bytes along and never parses 
 
 | Going to Murmur | |
 |---|---|
-| `Host` | Murmur's own |
+| `Host` | `localhost:<Murmur's port>`, the name Murmur knows itself by on its own machine |
 | `Origin`, `Referer` | The local address becomes Murmur's, so Murmur's own cross-site check (`server/http.ts`) sees its own page. Any other origin is left as it is, and Murmur refuses it |
-| `Cookie` | The app's own cookie is taken off. Sign-in cookies the relay holds are added |
-| `Connection` | `close`, except for an upgrade: one request to a connection |
+| `Cookie` | The app's own cookie is taken off |
+| `Connection` | `close`, except for an upgrade: one request to a stream |
 
 | Coming back | |
 |---|---|
-| `Set-Cookie` | `Domain` and `Secure` are dropped, since the page is at a plain local address. A `__Host-` or `__Secure-` cookie, which only a secure origin may hold, is held by the relay instead and sent back with every request |
+| `Set-Cookie` | `Domain` and `Secure` are dropped, since the page is at a plain local address. A `__Host-` or `__Secure-` cookie, which only a secure origin may hold, is dropped: Murmur sets none, and the page couldn't use one |
 | `Location` | A redirect to Murmur's own address stays on the local one. Any other goes where it says |
 | `Strict-Transport-Security`, `Alt-Svc` | Dropped: promises about Murmur's address that mean nothing at this one |
 
-Everything is Network.framework. App Transport Security doesn't sit in front of it, so a Murmur on plain http needs no exception for the relay. The exceptions in `Info.plist` are for the one page the web view loads from elsewhere: a sign-in page in front of someone's Murmur.
-
-### An Umbrel's own HTTPS
-
-umbrelOS answers on every app's port over HTTPS as well as plain http, with a certificate from an authority each Umbrel makes for itself, and says what that authority is at `GET /trpc/system.localHttpsIdentity` on its own page's port. When the app finds a Murmur on an Umbrel (`Probe.look` in `Find.swift`), it asks for the authority once, checks that Murmur answers over HTTPS under it, and remembers it for that Umbrel alone (`Trust.swift`). From then on:
-
-- The relay dials `https://`, and accepts only certificates that authority issued, at whatever address the Umbrel is reached by. The authority is never installed for the rest of the device.
-- The sign-in page, which the web view loads from the Umbrel itself, is trusted the same way and for that host only (`WebScreen.swift`).
-- umbrelOS's HTTPS sign-in cookie is `__Host-`, which a page at a plain local address can't hold, so the relay holds it.
-
-The first asking is on trust: it's over plain http, at the moment the person chooses that Umbrel on their own network. After it, something answering at the Umbrel's address with any other certificate gets nothing. An Umbrel whose certificate was reset (umbrelOS's Reset certificate) is told apart from one that isn't answering: the app's own page says it can't confirm this is their Umbrel, and **Connect again** asks for the authority afresh, which is how the person says the new one is theirs.
-
-A Murmur that isn't on an Umbrel is reached as its address says: plain http, or HTTPS with a certificate the device already trusts.
+Everything is Network.framework and the carrier's streams, so App Transport Security doesn't sit in front of the relay.
 
 ### Only the app's own web view
 
 Another app, or a page in Safari, can reach a local port while Murmur is open. So every request must carry a cookie that only the app's web view has (`murmur_app`), made new each launch, and must have been asked for by a local name (`127.0.0.1` or `localhost`, which stops another site pointing its own name at the device). It's what the desktop app's server does with its header (`requireHeader` in `server/app.ts`).
 
-Two addresses are let through without the cookie, because Murmur's server keeps them public for the same reason (`server/oauth-return.ts`, `server/sso.ts`): where an app's sign-in comes back (`GET /hermes/api/mcp/oauth/callback/<app>`) and where a single sign-on to Hermes comes back (`GET /murmur/sign-in/return`). They often arrive in Safari's own view. The relay matches them exactly as the server does, takes no body with them, and refuses anything deeper, so the sign-in it holds for the person is never lent to another address.
+Two addresses are let through without the cookie, because Murmur's server keeps them public for the same reason (`server/oauth-return.ts`, `server/sso.ts`): where an app's sign-in comes back (`GET /hermes/api/mcp/oauth/callback/<app>`) and where a single sign-on to Hermes comes back (`GET /murmur/sign-in/return`). They often arrive in Safari's own view. The relay matches them exactly as the server does, takes no body with them, and refuses anything deeper, so the way in to the person's Murmur that this device holds is never lent to another address.
 
 ### The kept copy
 
@@ -78,23 +66,20 @@ Keep `public/sw.js` and `Kept.swift` in step: they are the same promise on two p
 
 ### Signing in
 
-Murmur's own password (`MURMUR_PASSWORD`) is Murmur's own screen, through the relay like everything else.
+Murmur's own password (`MURMUR_PASSWORD`) is Murmur's own screen, through the relay like everything else. Its cookie lives in the web view, as it would in a browser.
 
-A sign-in in front of Murmur, which is umbrelOS's on an Umbrel, happens on its own page:
+Nothing else stands in front of Murmur on the way. Murmur's server hands each request to its own listener on its own machine (`docs/ANYWHERE.md`), so a sign-in in front of Murmur in a browser, such as umbrelOS's, is never on the app's path.
 
-1. The page asks for Murmur and umbrelOS answers with a redirect to its sign-in page, at another address. The web view goes there, and the app shows whose page it is in a bar above it, with Cancel.
-2. After signing in, umbrelOS sends the web view back to Murmur's own address with its cookie set.
-3. The app catches that navigation (`WebScreen.swift`), hands the cookies for that host to the relay (`Relay.adopt`), and opens Murmur at the local address instead. The relay sends them with every request from then on, and keeps them in the app's own storage.
+### Several Murmurs, each its own storage
 
-When that session runs out, Murmur's calls start being redirected to the sign-in page. The relay notices the first one (`onSignedOut`) and the app loads the page again, which leads through the sign-in.
+A device can know several Murmurs, and opens one at a time. The relay keeps them in `murmurs.json` in the app's own folder, by each one's id (its key's public half), with which it opens and where each said it's opened in a browser (`Relay.swift`). Each Murmur, and the app's own page, has a web view storage of its own (`WKWebsiteDataStore(forIdentifier:)`, named from the Murmur's id) and a kept copy of its own (`kept/<id>/`), so chats kept on the device, drafts and sign-ins never meet another's.
 
-Nothing here is umbrelOS's API: it works the same for any sign-in page that ends back at Murmur's address.
+- **Opening another** (on the app's own page) takes nothing from the one that was open: going back to it later finds it as it was.
+- **A notification** opens the Murmur it came from, when this device knows it: the note says which it was for.
+- **Forgetting one** removes its storage, its kept copy, and the keys its notifications are opened with. That Murmur is told this device is no longer one to let in (`DELETE /murmur/anywhere/phones/<this device's id>`), if it can be reached to hear it; forgetting doesn't wait on that. Another the device knows, if there is one, is opened in its place, and with none left the app's own page asks for a code.
+- **Removed by that Murmur** (Settings › Devices › Remove, there or on another device), this device finds out on its next request to it, whatever asked: the page loading at launch, a request while it's open, or the first one after coming back to the front. Murmur answers it `403` with `murmur-anywhere: unknown` (ANYWHERE.md, "Who may come in"), never Murmur's own answer, so nothing from it is ever painted. The relay lets go of that Murmur exactly as forgetting does (storage, kept copy, notification keys) but doesn't tell it, since it already knows (`Relay.wasRemoved`, the check in `Exchange.readAnswer`). The request that found out gets the app's own page if it was a page, or no answer at all. The app's own page then says so once, by that Murmur's name: "This iPhone was removed. To open umbrel.local here again, add this iPhone with a new code." With no other Murmur, **Add this iPhone again** goes to Connect to your Murmur. With another, that one is already open underneath, and the page offers **Open studio.local** first, with "Add this iPhone again" quietly under it. The notice is held by the relay alone, so it lasts until a Murmur is opened, added or forgotten, or the app is closed. A plain `403` from Murmur or Hermes is passed on as it is, and `429 busy` only means can't reach for now. Away from home, over Umbrel's relays, a removed device usually can't get through to hear this (the gate stops letting it in) and shows "Can't reach your Murmur" instead; it hears it the next time it reaches its Murmur directly.
 
-### One Murmur, its own storage
-
-The app opens one Murmur. Each Murmur, and the app's own page, has a web view storage of its own (`WKWebsiteDataStore(forIdentifier:)`, named from the Murmur's address), so chats kept on the device, drafts and sign-ins never meet another's. Forgetting a Murmur removes its storage.
-
-Going to `/__app/` from Murmur (Settings does) brings the app's own page up over it, in a web view of its own, and leaving it takes it back down: Murmur underneath is as it was. Connecting to a different Murmur there is the one thing that replaces it. That is all the "navigation" the app has.
+Going to `/__app/` from Murmur (Settings does) brings the app's own page up over it, in a web view of its own, and leaving it takes it back down: Murmur underneath is as it was. Opening a different Murmur there, adding one with its code, or forgetting this one is the one thing that replaces it. That is all the "navigation" the app has.
 
 ### Never a blank moment
 
@@ -105,7 +90,7 @@ A web view takes a moment to start and a page a moment to draw, and neither is e
 - **The app's mark and the page's are one mark.** Murmur's own splash draws the same mark in the same place while it finds out where things stand (`src/ui/splash.tsx`). The app tells the page when the wait began (`coveredSince` on the bridge, set again each time Murmur's page is about to load), and both rise on that clock by the same numbers (`.splash-mark` in `src/styles.css`, `Cover` in `MurmurApp.swift`), so whenever the colour lifts the mark is exactly where it was. On a folding iPhone part open, both stand on one page, never across the fold: the right page like a book, the half that stands like a laptop. A Murmur from before this starts its own rise afresh.
 - **A Murmur chosen on the app's own page starts loading under it at once**, while the button turns to a check and the lockup hops. By the time that page is done with, Murmur has usually drawn and the page gives way to it; if it hasn't, the colour covers the rest of the wait, on the clock of that loading.
 - **The app's own page, opened over Murmur, rises once it has drawn.** Until then Murmur stays as it is. With Reduce Motion it fades in and out instead.
-- A page that never says it has drawn (it couldn't load) is shown anyway after a moment, so the colour is never stuck.
+- A page that never says it has drawn (it couldn't load) is shown anyway after a moment, so the colour is never stuck. Murmur's page that hasn't even answered is given longer (fourteen seconds), since a Murmur that isn't answering is waited on for ten before the relay answers with "Can't reach your Murmur": lifted sooner, the colour would leave an empty window until then.
 
 ### Links, new windows and downloads
 
@@ -122,14 +107,15 @@ A web view takes a moment to start and a page a moment to draw, and neither is e
 window.murmurNative = {
   platform: 'ios',
   version: '0.1.0',                           // the app's
-  haptic(kind: 'tick' | 'success' | 'warning'): void,
-  openSettings(): void,                       // iOS Settings on Murmur's page (to allow Local Network)
+  haptic(kind: 'tick' | 'select' | 'soft' | 'medium' | 'success' | 'warning'): void,  // a tap you can feel: see below
+  openSettings(): void,                       // iOS Settings on Murmur's page (to allow the camera)
+  update(): void,                             // the App Store's page for this app: only in a build that knows it (Staying in sync)
   address: 'http://umbrel.local:18793',       // where the person's Murmur is, as a browser would open it
   coveredSince: 1796700000000,                // when the wait for this page began: the clock its splash keeps (Never a blank moment)
   whole(): void,                              // "I lay myself out by the shape of the window": see below
   settled(): void,                            // "Murmur itself is on screen": the app's moment to ask about notifications
   camera: true,                               // on the app's own page only: it may use the camera, to scan a code
-  anywhere: { id: '9eb8…5cd7' },              // this device's own id, as a Murmur's Settings › Anywhere lists it
+  anywhere: { id: '9eb8…5cd7' },              // this device's own id, as a Murmur's Settings › Devices lists it
   notifications: {                            // only in a build that has a forwarder to use: see Notifications
     permission(): Promise<'default' | 'granted' | 'denied'>,
     request(): Promise<'default' | 'granted' | 'denied'>,
@@ -140,7 +126,9 @@ window.murmurNative = {
 }
 ```
 
-`address` is for whatever the page works out from where Murmur lives, since its own address is the phone's: which Umbrel a card's arrow opens, whether a Hermes is "on this computer" (`home()` in `src/lib/native.ts`). It's the plain address even when the relay speaks HTTPS to an Umbrel, because the links it's used for open in Safari, which doesn't trust the Umbrel's authority. The app's own page doesn't have it.
+`haptic` plays the phone's own, by what the page means (docs/MOTION.md, "Haptics"; `Haptics.swift`): light, soft and medium impacts, selection, and the success and warning notifications. The generators live as long as the app and are prepared again after each tap, so the next isn't late; a tap asked for while the app is in the background plays nothing; and the app lets haptics play while the microphone records, so a call's moments are felt mid-call. A kind the app doesn't know plays a light tap, which is what every build before `select`, `soft` and `medium` does with them. A debug build logs each one (`Haptic: soft`), since a simulator can't play them.
+
+`address` is for whatever the page works out from where Murmur lives, since its own address is the phone's: which Umbrel a card's arrow opens, whether a Hermes is "on this computer" (`home()` in `src/lib/native.ts`). It's what Murmur said of itself when it let this device in (`address` in its answer to a code, `docs/ANYWHERE.md`), and the relay never calls it there. It's missing when Murmur couldn't say, and the app's own page doesn't have it.
 
 The app and a person's Murmur update on their own schedules, so:
 
@@ -154,11 +142,24 @@ The app's own page talks to the relay over plain same-origin requests rather tha
 
 | | |
 |---|---|
-| `GET /__app/api/state` | `{app, server, reach}`: this device's Murmur, and why the app's page is standing in for it (`unreachable`, `local-network-denied`, `identity-changed`, or null) |
-| `POST /__app/api/find` | `{found, denied}`: Murmurs on this network (every Umbrel that advertises `_umbrel._tcp`, and `umbrel.local`, on Murmur's umbrelOS port), with whatever answered inside about three seconds |
-| `POST /__app/api/probe` `{address}` | `{found}`, or `422 {error}`: `invalid`, `unreachable`, `not-murmur`, `hermes`, `local-network-denied` |
-| `POST /__app/api/connect` `{origin}` | `{ok}`: this device's Murmur from now on |
-| `POST /__app/api/forget` | `{ok}` |
+| `GET /__app/api/state` | `{app, murmur, murmurs, reach, removed}`: the Murmur this device opens, every one it knows (each `{id, name, added}`, oldest first), why the app's page is standing in for Murmur (`unreachable`, `app-too-old`, `murmur-too-old`, or null), and the Murmur that removed this device (`{name}`), until another is opened, added or forgotten, or null |
+| `POST /__app/api/pair` `{code}` | `{ok, id}`: the code was shown to its Murmur, which let this device in, and it's the one this device opens from now on. Or `422 {error}`: `invalid` (not a Murmur code), `code` (its Murmur wouldn't take it), `busy` (its Murmur takes no code for a minute after too many wrong ones), `unreachable` |
+| `POST /__app/api/open` `{id}` | `{ok}`: another of the Murmurs this device knows is the one it opens. `404` for one it doesn't know |
+| `POST /__app/api/forget` `{id?}` | `{ok}`: forgets one, the one this device opens unless told which |
+
+`name` is where a Murmur said it's opened in a browser, without the port ("umbrel.local"), or null. Once `pair` or `open` has answered, `/` is that Murmur.
+
+## Staying in sync
+
+The app and a person's Murmur update apart: Murmur where it runs, the app from the App Store. The bridge only growing covers most of that. For the rest, each side says how far apart they may drift (`shared/native-app.ts`).
+
+- **Murmur says two things on every page**: `Murmur-App-Floor`, the oldest app it works with (`APP_FLOOR`), and `Murmur-Version`, its own version, when it was built with one (`version.json`, `server/app.ts`).
+- **The app knows the oldest Murmur it works with** (`Relay.murmurFloor`).
+- **Each screen Murmur answers is checked** (`Relay.apart`). An app older than Murmur's floor, or a Murmur older than the app's, gets the app's own page in Murmur's place, kept copy or not, with `reach` saying which (`app-too-old`, `murmur-too-old`): a page that would only fail in ways nobody could explain says what to update instead. A Murmur that says neither is taken as it is. A version that isn't numbers ("dev") is never older.
+- **Update Murmur on this iPhone** has **Open the App Store** when the bridge has `update()`, and the page tries again when the person comes back. A build knows where it's updated from `MurmurAppStoreID` in `Info.plist` (the build setting `MURMUR_APP_STORE_ID`, the number in the app's App Store address). Without it there's no `update()`, and the page offers only Try again.
+- **A newer app is offered quietly.** When the app's version is older than the newest app Murmur knows of (`APP_LATEST`), Murmur's Settings shows an update row under This iPhone's Murmur, where the bridge has `update()`. Everything still works meanwhile.
+
+Raise `APP_FLOOR` only when a change in Murmur would break an app that's out there, and `APP_LATEST` with each app release.
 
 ## The shape of the window
 
@@ -173,7 +174,7 @@ A page knows its width, its height and the safe areas. On an iPhone that folds (
 
 What the page does with it:
 
-- **Every screen keeps to the column beside the camera's side** (`safe-x`), its colour still edge to edge, and **stands its bar's buttons down that side** under the clock (`Rail` in `src/ui/rail.tsx`): the way back first, then the rest, with Settings at the foot on Home. Buttons that are words stay in the row, as iOS keeps them. A sheet's own buttons stay on the sheet and the sidebar's over its list.
+- **Every screen keeps to the column beside the camera's side** (`safe-x`), except one that's a single composition in the middle (the welcome, the loading mark and the launch cover, the app's own page, sign-in, the first run's heroes, the scanner's words), which is centred on the screen with the far side keeping as much room as the camera's side (`safe-x-centred`): centred on the column, it sat 42 points left of the middle closed and left an empty strip under the clock. Every screen keeps its colour edge to edge, and **stands its bar's buttons down that side** under the clock (`Rail` in `src/ui/rail.tsx`): the way back first, then the rest, with Settings at the foot on Home. Buttons that are words stay in the row, as iOS keeps them. A sheet's own buttons stay on the sheet and the sidebar's over its list.
 - **What takes over the whole screen** (a call, a photo, an agent's screen) isn't a page, and its controls are the strip's. A call's three buttons stand at the strip's foot with End last; a viewer's stand under the clock. A picture is fitted beside the device's corner or below it, whichever is bigger (`fitPicture` in `src/lib/shape.ts`), so a landscape photo runs the screen's width under the clock; an agent's screen is fitted clear of the strip's buttons too, since it's tapped on.
 - **Part open like a book**, the list takes the left page and what's open the right, meeting at the fold; a sheet rises on the right page as it does on a phone, and a call puts the agent's face on one page and the words on the other. **Like a laptop**, a sheet rises as far as the fold, and a call's face has the half that stands up.
 - **Open and held tall**, nothing is at the sides and bars are ordinary rows, under a tall top safe area.
@@ -184,17 +185,18 @@ The measurements behind it, from the iPhone Duo simulator (iOS 27.2): closed, 46
 
 On an iPhone that doesn't fold, and on an iPad that fills its screen, none of it is set and nothing changes. In an iPad window, the bars leave the window's buttons their corner (`WindowControlsGap` in `src/ui/titlebar.tsx`), as they do in the desktop app. Without a device, `--edge-right`, `--rail-top`, `data-rail` and the rest can be set by hand on `<html>` in any browser to see a screen as a Duo would show it.
 
-## Away from home
+## How it reaches Murmur
 
-At home the relay dials Murmur at its address on the home network. Away from home there's no such address, so the app and Murmur's server each hold a key, and a library that connects two keys (iroh) carries the relay's requests between them: directly where the two networks allow, through one of its makers' relay servers where they don't, encrypted from the phone to Murmur's server either way. `docs/ANYWHERE.md` has the whole feature and the server's half; this is the app's.
+A Murmur has no address a phone can count on: at home it's on one network, away it's on none the phone can see. So the app and Murmur's server each hold a key, and a library that connects two keys (iroh) carries the relay's requests between them: straight across the Wi-Fi when both are on it, directly across the internet where the two networks allow, through one of Umbrel's relay servers where they don't, encrypted from the phone to Murmur's server every way. It's the app's only way to Murmur, at home too. `docs/ANYWHERE.md` has the whole feature and the server's half; this is the app's.
 
-- **The library is the app's, not the relay's.** MurmurKit has no dependencies and builds for the Mac's tests as it is. It knows only a `Carrier` that opens a stream of bytes to a Murmur by its id (`Anywhere.swift`), and its `Wire` is a connection on the network or one of those streams. The app brings the carrier (`ios/Murmur/Away.swift`, on the `IrohLib` package, which sets the app's minimum at iOS 17.5). One stream carries one request and its answer, exactly as a connection does at home, so everything above it (cookies, uploads, streamed replies, the live connection, the kept copy) is unchanged.
-- **Nothing to set up.** The first time Murmur answers at home, the relay tells its server this device is one to let in and keeps what the server says of itself (`POST /murmur/anywhere/phones`, `Relay.learn`). A Murmur from before it could do this says nothing, and nothing changes.
-- **Home first.** With both ways known, a request goes to Murmur's address at home and gets a second and a half to be picked up, which on the home Wi-Fi takes a few milliseconds. When it isn't, the other way takes the request and every one after it at once, and home is tried again quietly every twenty seconds and whenever the network changes, so walking back in the door moves the phone back onto the Wi-Fi unnoticed (`Relay.dial`). Reached the other way, Murmur is named as it knows itself (`Host: localhost:<its port>`), which its own checks of a request's address accept as they stand.
-- **A code, for a Murmur the app can't find.** Murmur's Settings › Anywhere › Add a phone shows a code (`murmur://anywhere/…`: the server's id and a secret that works once, for ten minutes). The app scans it itself (below), "Enter an address" takes it in an address's place, and the Camera opens it in the app (the `murmur` link type in `Info.plist`). The app shows the code to that Murmur, which lets the device in, and from then on it's this device's Murmur with no address on any network (`Where.anywhere`, `Relay.introduce`).
-- **This device's key** is made once and kept in the app's own folder, unreadable while the phone has never been unlocked. Only its public half, the id, is ever told.
+- **The library is the app's, not the relay's.** MurmurKit has no dependencies and builds for the Mac's tests as it is. It knows only a `Carrier` that opens a stream of bytes to a Murmur by its id (`Anywhere.swift`), and its `Wire` is a connection on this device (the page's, to the relay) or one of those streams. The app brings the carrier (`ios/Murmur/Away.swift`, on the `IrohLib` package, which sets the app's minimum at iOS 17.5). It makes one connection to a Murmur, however many requests ask for it at once, and opens a stream on it for each, and lets every connection go when the relay stops. One stream carries one request and its answer, so everything above it (cookies, uploads, streamed replies, the live connection, the kept copy) behaves as it does in a browser. Murmur is named as it knows itself (`Host: localhost:<its port>`), which its own checks of a request's address accept as they stand.
+- **A code, once.** Murmur's Settings › Devices › Add a device shows a code (`murmur://anywhere/…`: the server's id and a secret that works once, for ten minutes). The app scans it itself (below), and **Enter the code** takes it pasted. Opened as a link it comes to the app too (the `murmur` link type in `Info.plist`): from the Camera, or from the sheet's **Open in Murmur's app** when Murmur is open in the same phone's browser. The relay shows the code to that Murmur (`POST /murmur/anywhere/pair`, `Relay.pair`), which lets the device in and says its port and where it's opened in a browser. From then on it's one of this device's Murmurs, and the one it opens.
+- **A link asks first.** Any page or message can open a code's link, so one for a Murmur this device doesn't know, when it has one already, asks before it's used ("Open a different Murmur?", with Keep my Murmur as the button that stands out). A code for a Murmur it knows, or on a first run, goes straight on, as if pasted in (`codeLands` in `src/features/native/flow.ts`).
+- **Wrong codes.** After too many in a minute, Murmur takes no code from anyone it doesn't know for the next minute and answers `429 busy`. The page says to wait a minute, rather than that a code that may be good was wrong.
+- **The Local Network permission** is declared (`NSLocalNetworkUsageDescription` in `Info.plist`), since at home the library goes straight across the Wi-Fi, which is faster. Nothing waits on it and no screen mentions it.
+- **This device's key** is made once and kept in the app's own folder (`device.key`), unreadable while the phone has never been unlocked. Only its public half, the id, is ever told: to a Murmur as it's let in, and to the page as `anywhere.id` on the bridge.
 
-In the Simulator both ends are on the Mac, so the connection is direct and quick. To see the other way take over, put something between the app and a Murmur's address that can be taken away while the Murmur stays up (a port forwarded to it), connect the app through that, and take it away.
+In the Simulator both ends are on the Mac, so the connection is direct and quick.
 
 ### Scanning a code
 
@@ -245,6 +247,7 @@ Murmur's server ── the note, encrypted for this phone ──▶ the forwarde
 - **The app makes what a browser's subscription has** for each Murmur: a key pair and a secret (`Push.swift` in MurmurKit), kept in a folder the app shares with its notification extension. Its push address is the forwarder's, naming this device's Apple token and which keys to use. The page hands that to Murmur's server as it would a browser's (`subscribe` on the bridge, `src/features/notifications/notifications.ts`), so the server needed no change, and who is told what, and when, is still the server's.
 - **The forwarder reads nothing.** It passes the ciphertext to Apple under a notification that says only "Something new from your agents", keeps nothing and logs nothing of anyone's (`push/README.md`).
 - **On the phone, the extension opens the note** (`ios/MurmurNotifications`, RFC 8291 in `Push.swift`) and puts its own title and words in place of the general ones. If it can't, the general ones stand. A tap opens the app at the chat the note is about.
+- **With the app in front, a note is quiet**: Murmur's server holds back the one about the chat on screen, so what arrives is another chat's. It slides down as a banner with no sound and no buzz, there to be tapped across.
 - **The question is asked once, when Murmur itself is first on screen**: not on the app's own page, not over the loading mark, not during a first run or while the agents gather. The page says when (`settled` on the bridge, `src/features/onboarding/first-open.ts`), and the app holds the question while the page is anywhere under `/welcome`. A Murmur from before it could say is asked a few seconds after its page has drawn. Allowed, the page signs the device up by itself and Settings › Notifications shows it on; refused, that row says so and leads to iOS's Settings. The app never asks again.
 - **A build with no forwarder has none of this.** The forwarder's address is `MurmurPushURL` in `Info.plist`, empty in the repo, or `MURMUR_PUSH` in the environment of a debug build. Without one the bridge has no `notifications`, nothing is asked, and Murmur's Settings has no row.
 
@@ -265,21 +268,13 @@ Or from the command line:
 xcodebuild -project ios/Murmur.xcodeproj -scheme Murmur -destination 'platform=iOS Simulator,name=iPhone 17' build
 ```
 
-A simulator shares the Mac's network, so a Murmur you're running with `npm start` is at `localhost:3000` there. Launch with `MURMUR_FIND=localhost:3000` (in the scheme's environment, or `SIMCTL_CHILD_MURMUR_FIND=localhost:3000 xcrun simctl launch …`) and the first screen finds it.
-
-To work on sign-in the way it happens on an Umbrel:
+To give the app a Murmur, run one with `MURMUR_APP_STORES=ios,android npm start` (until the app is in a store, Murmur shows no Devices row to a Murmur with no device yet: this tells it the app is out) and open Settings › Devices › Add a device there (the first code asked for turns Anywhere on). Copy the code and paste it under **Enter the code**, or hand it to the app as the Camera would:
 
 ```sh
-node dev/fake-gateway.ts --murmur http://localhost:3000    # Murmur behind a pretend umbrelOS sign-in, on :18793
+xcrun simctl openurl booted 'murmur://anywhere/…'
 ```
 
-Then enter the Mac's address on the network as the address in the app (not `localhost`: the sign-in page would be at another of the device's own ports, which the app's web views never open; a debug build launched with `MURMUR_LOOPBACK_OPEN=1` leaves that off). `GET http://localhost:2000/forget` ends everyone's session, to see the app lead back through signing in. Add `--https` and it answers HTTPS too, with an authority of its own, as an Umbrel does.
-
-To check finding and trusting against a real Umbrel on your network, without signing in to it:
-
-```sh
-cd ios/MurmurKit && MURMUR_LIVE_UMBREL=umbrel.local swift test --filter Live
-```
+The Simulator has no camera to scan with.
 
 ### Without a simulator
 
@@ -287,11 +282,11 @@ The relay runs on a Mac, where a browser stands in for the web view:
 
 ```sh
 cd ios/MurmurKit
-swift test                                                     # the relay, the kept copy, finding, the API
-MURMUR_FIND=localhost:3000 swift run murmur-relay --shell ../Shell   # then open http://127.0.0.1:28687
+swift test                                                     # the relay, the kept copy, codes, the API
+MURMUR_AT=localhost:3000 swift run murmur-relay --shell ../Shell   # then open http://127.0.0.1:28687
 ```
 
-`murmur-relay` asks for no cookie, so it's for development only. Stop it before running the app in a simulator: they would both want the same port, and the app would take the next one, where its page has other storage.
+`murmur-relay` reaches a Murmur at a plain address instead of by its key (`MURMUR_AT`, `localhost:3000` unless told), whatever Murmur a code names, through a stand-in carrier (`DirectCarrier` in `Direct.swift`, which the tests use too). It asks for no cookie, so it's for development only. Stop it before running the app in a simulator: they would both want the same port, and the app would take the next one, where its page has other storage.
 
 The app's own page also runs under `npm run dev:web` at `/native.html`, against a pretend relay (`?mock=…`).
 
@@ -304,15 +299,14 @@ The simulator can't show these, so they are checked on a phone before a release:
 - Scanning a code with the real camera: iOS's question with its reason, a code read from a screen at arm's length and at an angle, in a dim room, and what the app says after Don't Allow.
 - A notification arriving with the app closed: the extension putting the note's own words on it, a tap opening that chat, and Apple's real service in place of the Simulator's stand-in (the Simulator shows the general words, since it starts no extension for a handed-over note).
 - An agent at work reaching the Dynamic Island with the app away: Apple delivering "asking" and "done" to a real activity, the island's smallest form beside another app's, and a tap on the Lock Screen's card.
-- iOS's Local Network permission: the alert on the first look, the notifications question following it and never over it, and what the app says when either is refused.
-- Finding an Umbrel over mDNS on a real network.
+- Reaching Murmur from another network, over mobile data: the Simulator shares the Mac's network, so its connection is always direct.
 - Launch time, and scrolling and keyboard feel at 120 Hz.
-- Haptics.
+- Haptics: each kind on a real phone (the list in docs/MOTION.md, "Haptics"), and that a call's pickup, mute and end are felt with the microphone open.
 
 ## Not yet
 
 - **Notifications, switched on.** Everything is built (above), and waits on two things only someone with the developer account can give: the forwarder running somewhere with an Apple push key, and its address in the build. A device that was off when several notes came is told the latest only (Apple keeps one), and the app doesn't yet ask Murmur for the ones it missed, as a browser does.
 - **An agent at work in the Dynamic Island, switched on.** Built (above), and waiting on the same forwarder and push key.
 - **Sharing into Murmur** from other apps (a share extension), Siri and Shortcuts.
-- **A Hermes with no Murmur.** The app opens a Murmur. Someone with only a bare Hermes is told so, and how to get Murmur.
-- **Signing and the App Store.** The project builds unsigned for the simulator. A release needs a development team, the bundle identifier registered, and a Murmur that App Review can reach.
+- **A Hermes with no Murmur.** The app opens a Murmur. Someone with only a bare Hermes is shown how to get Murmur, under where the code is.
+- **Signing and the App Store.** The project builds unsigned for the simulator. A release needs a development team, the bundle identifier registered, the app's App Store id in the build (`MURMUR_APP_STORE_ID`, for the way to an update), and a Murmur that App Review can reach.

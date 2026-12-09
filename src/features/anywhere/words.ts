@@ -1,36 +1,47 @@
 import { plural } from '@/state/setup'
 import type { Anywhere, Phone } from '@/state/anywhere'
+import { addedWords } from '@/lib/added-words'
+import type { DesktopPlatform } from '@/lib/desktop'
+import { phonesFor } from '@/features/get-app/words'
+import type { AppStore } from '@shared/native-app'
 
-// The words of Settings › Anywhere, kept apart from the screens so they can be
-// tested. On screen it's "Anywhere", a phone is "a phone" or its name, and
-// what's scanned or pasted is "a code". Nothing here names what it runs on.
+// The words of Settings › Devices, kept apart from the screens so they can be
+// tested. On screen it's "Devices": the phones and tablets Murmur's own app
+// runs on. One is "a device" or its name, and what's scanned or pasted is
+// "a code". Nothing here names what it runs on. (In the code it's Anywhere,
+// for what it does: docs/ANYWHERE.md.)
 
-/** What Anywhere is, under its switch. */
+/** Murmur's app, named for the phones it can be got for yet: "Murmur’s app for iPhone", or just "Murmur’s app" before it's out. */
+const theApp = (stores: readonly AppStore[]) => {
+  const phones = phonesFor(stores)
+  return phones ? `Murmur’s app for ${phones}` : 'Murmur’s app'
+}
+
+/** What it is, under the list, with both apps out. */
 export const WHAT_IT_IS =
-  'Use Murmur away from home. Murmur’s app on your phone reaches this Murmur wherever you are, and nothing in between can read what’s said.'
+  'Murmur’s app for iPhone and Android connects to this Murmur and works from anywhere, on any network. Nothing in between can read what’s said.'
 
-/** Beside "Anywhere" in Settings, what's true: nothing while it's off, "On" with no phones, then how many. */
+/**
+ * What it is in the desktop app, where this Murmur lives in an app on the
+ * computer in front of the person, not on a server that's always on: a device
+ * reaches it only while the computer is awake and Murmur is running. On a Mac
+ * that's so with its window closed too (closing it only hides it; quitting is
+ * what stops Murmur), and elsewhere closing the window quits it, so "open" is
+ * true of both (desktop/main.ts).
+ */
+export function whatItIs(desktop?: DesktopPlatform, stores: readonly AppStore[] = ['ios', 'android']) {
+  const computer = desktop === 'darwin' ? 'this Mac' : 'this computer'
+  const when = desktop ? `, while ${computer} is awake and Murmur is open` : ''
+  return `${theApp(stores)} connects to this Murmur and works from anywhere, on any network${when}. Nothing in between can read what’s said.`
+}
+
+/** Beside "Devices" in Settings: how many, once there are any. */
 export function anywhereDetail(anywhere: Anywhere | undefined) {
   if (!anywhere?.available || !anywhere.on) return undefined
-  return anywhere.phones.length ? plural(anywhere.phones.length, 'phone') : 'On'
+  return anywhere.phones.length ? plural(anywhere.phones.length, 'device') : undefined
 }
 
-/** Under the switch while it's off: the phones it knew are still there. */
-export function keptWords(phones: number) {
-  if (!phones) return undefined
-  return `${phones === 1 ? 'Your phone is' : `Your ${phones} phones are`} kept for when you turn it back on.`
-}
-
-const day = (t: number) => new Date(t).setHours(0, 0, 0, 0)
-
-/** "Added today", "Added yesterday", then the date ("Added 12 Oct", with the year once it's not this one). */
-export function addedWords(added: number, now = Date.now()) {
-  const days = Math.round((day(now) - day(added)) / 86_400_000)
-  if (days <= 0) return 'Added today'
-  if (days === 1) return 'Added yesterday'
-  const sameYear = new Date(added).getFullYear() === new Date(now).getFullYear()
-  return `Added ${new Date(added).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: sameYear ? undefined : 'numeric' })}`
-}
+export { addedWords }
 
 /**
  * The line under a phone's name. The one this is running on says so, in the
@@ -40,16 +51,6 @@ export function phoneWords(phone: Pick<Phone, 'added' | 'here'>, { mine, now }: 
   const added = addedWords(phone.added, now)
   if (mine) return { lead: mine.charAt(0).toUpperCase() + mine.slice(1), rest: added }
   return phone.here ? { lead: 'Here now', rest: added, here: true } : { rest: added }
-}
-
-/**
- * Said once, when a phone has added itself at home: nobody was asked, so
- * whoever opens Murmur next is told, and shown where to take it back.
- * `mine`: this is that phone ("this iPhone").
- */
-export function addedItselfWords(phone: Pick<Phone, 'name'>, mine?: string) {
-  const who = mine ? mine.charAt(0).toUpperCase() + mine.slice(1) : phone.name
-  return `${who} can use Murmur away from home now`
 }
 
 /** How long a code still works, a minute at a time; null once it doesn't. */

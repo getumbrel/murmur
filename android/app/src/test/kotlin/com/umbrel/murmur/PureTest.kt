@@ -52,26 +52,15 @@ class ShapeTest {
   }
 }
 
-class CookiesTest {
+class PageTest {
   @Test
-  fun theSignInsCookiesAreTakenAndTheAppsOwnLeft() {
-    assertEquals(
-      mapOf("UMBREL_APP_SESSION" to "abc=def", "other" to "1"),
-      pick("murmur_app=secret; UMBREL_APP_SESSION=abc=def;  other=1 ; murmur_session=x; =nameless; lone"),
-    )
-    assertEquals(emptyMap(), pick(null))
-    assertEquals(emptyMap(), pick(""))
-  }
-
-  @Test
-  fun aCertificatesHostIsTheSavedMurmursOrUnderIt() {
-    assertTrue(covers("umbrel.local", "umbrel.local"))
-    assertTrue(covers("umbrel.local", "UMBREL.local"))
-    assertTrue(covers(".umbrel.local", "app.umbrel.local"))
-    assertTrue(covers("[fd12::1]", "fd12::1"))
-    assertFalse(covers("umbrel.local", "notumbrel.local"))
-    assertFalse(covers("umbrel.local", "umbrel.local.evil.example"))
-    assertFalse(covers("192.168.1.20", "192.168.1.2"))
+  fun aMurmursStorageIsItsOwnIdTheSameEveryTime() {
+    val id = "c3".repeat(32)
+    assertEquals(id, Page(Page.Kind.Murmur(id), "/").profile)
+    assertEquals(id, Page(Page.Kind.Murmur(id), "/chat/abc", turn = 4).profile)
+    assertEquals("shell", Page(Page.Kind.Shell, "/__app/").profile)
+    // Another Murmur is other storage: one Murmur's chats never meet another's.
+    assertTrue(Page(Page.Kind.Murmur("ab".repeat(32)), "/").profile != id)
   }
 }
 
@@ -148,6 +137,17 @@ class DownloadTest {
 }
 
 class KindTest {
+  @Test
+  fun aDeviceIsListedByTheNameThePersonGaveItElseByMakerAndModelNeverByABuildsOwnWord() {
+    assertEquals("Craig’s phone", deviceName("  Craig’s phone ", "Google", "Pixel 9", "phone"))
+    assertEquals("Google Pixel 9", deviceName(null, "Google", "Pixel 9", "phone"))
+    assertEquals("Samsung SM-S931B", deviceName("", "samsung", "SM-S931B", "phone"))
+    assertEquals("Galaxy Tab S10", deviceName(null, "unknown", "Galaxy Tab S10", "tablet"))
+    // An emulator says its build's word for itself, as its name and as its model.
+    assertEquals("Android phone", deviceName("sdk_gphone64_arm64", "Google", "sdk_gphone64_arm64", "phone"))
+    assertEquals("Google Pixel Tablet", deviceName("sdk_gtablet_x86_64", "Google", "Pixel Tablet", "tablet"))
+  }
+
   @Test
   fun aDeviceWithAHingeIsAPhoneHoweverLargeItOpens() {
     assertEquals("phone", kind(hinge = true, widthPx = 2076, heightPx = 2152, density = 2.4375f))

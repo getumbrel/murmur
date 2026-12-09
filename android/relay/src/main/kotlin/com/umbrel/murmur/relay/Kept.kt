@@ -1,5 +1,5 @@
 // The app, kept on the device, so Murmur opens when its server can't be
-// reached: away from home, or while the Umbrel restarts. It's what Murmur's
+// reached: with no connection, or while its computer restarts. It's what Murmur's
 // service worker does in a browser (public/sw.js), done here in the relay so
 // it holds whatever becomes of a worker in the app's web view. Only the app
 // itself is kept, never anything of anyone's; what it shows then is what the
@@ -8,7 +8,7 @@
 // A build is kept whole or not at all: every file first, the page last, so a
 // kept page always has all it needs. The newest whole build is the one used.
 //
-// On disk, in one Murmur's folder (`kept/<Upstream.key>/`):
+// On disk, in one Murmur's folder (`kept/<Server.id>/`):
 //
 //   current.json        {"version": "<build>", "types": {"<path>": "<content type>", …}}: the build kept whole
 //   <build>/<sha256>    each file, named by the lowercase hex SHA-256 of its path ("/assets/app-1.js")

@@ -1,20 +1,23 @@
-// Reaching a Murmur from anywhere.
+// Reaching a Murmur.
 //
-// At home the relay dials Murmur at its address on the home network. Away
-// from home there is no such address, so Murmur's server and this device each
-// hold a key, and a library that connects two keys carries the same bytes
-// between them: directly where the networks allow, through a relay server of
-// its makers' where they don't, encrypted end to end either way
-// (docs/ANYWHERE.md). Murmur's server only lets in the devices it knows.
+// A Murmur has no address a phone can count on: at home it's on one network,
+// away it's on none the phone can see. So Murmur's server and this device
+// each hold a key, and a library that connects two keys carries the bytes
+// between them: straight across the home network when both are on it,
+// directly across the internet where the networks allow, through a relay
+// server where they don't, encrypted end to end every way (docs/ANYWHERE.md).
+// Murmur's server only lets in the devices it knows, and a device comes to be
+// one by showing it a code (Settings › Devices › Add a device).
 //
 // The library isn't part of this package, which has no dependencies and
 // builds for the Mac's tests as it is. The app brings it, as a `Carrier`
 // (ios/Murmur/Away.swift), and the relay asks nothing more of it than a
 // stream of bytes each way.
 
+import CryptoKit
 import Foundation
 
-/// Where a Murmur is from anywhere: what its server says of itself at home (`GET /murmur/anywhere`), or what a code carried.
+/// Where a Murmur is: what its code carried, and what it said when it took the code.
 public struct Remote: Codable, Hashable, Sendable {
   /// The server's own id, 64 hex characters. It never changes.
   public var id: String
@@ -48,7 +51,7 @@ public protocol Carried: AnyObject, Sendable {
   func cancel()
 }
 
-/// The way to a Murmur from anywhere, which the app brings.
+/// The way to a Murmur, which the app brings.
 public protocol Carrier: Sendable {
   /// This device's own id, which a Murmur's server knows it by.
   var id: String { get }
@@ -56,12 +59,41 @@ public protocol Carrier: Sendable {
   func open(to remote: Remote, timeout: TimeInterval) async throws -> any Carried
 }
 
-/// The code a Murmur shows for a phone that can't find it by itself (Settings › Anywhere › Add a phone):
-/// `murmur://anywhere/<base32>` with the server's id and a secret that works once, for ten minutes.
+/// Murmur's own relays, and the gate they ask who to let in.
+///
+/// Umbrel runs the relay servers Murmur's app and server meet through when they can't reach each other directly. They're
+/// for Murmur, so each asks a gate about whoever connects, and the gate knows only who a Murmur has vouched for
+/// (server/vouch.ts, gate/README.md). A device its Murmur knows is vouched for by that Murmur. One with only a code
+/// isn't known yet, so it shows the gate a scramble of the code, which its Murmur left there when it made it, and is
+/// let in for the few minutes it takes to be known. The gate can't turn the scramble back into the code.
+public enum Gate {
+  /// The relays, nearest first by the library's own measure.
+  public static let relays = ["https://murmur-relay-fra.umbrel.com/", "https://murmur-relay-nyc.umbrel.com/", "https://murmur-relay-sgp.umbrel.com/"]
+  /// Where a device with a new code says so.
+  public static let address = URL(string: "https://murmur-gate.umbrel.com")!
+  /// The relays by the short names a code calls them (`MURMUR://ANYWHERE/…/FRA`), lowercase.
+  public static let named: [String: String] = ["fra": relays[0], "nyc": relays[1], "sgp": relays[2]]
+
+  /// Whether a relay a code names is one of Murmur's own: nobody else's has a gate to tell.
+  static func runs(_ relay: String?) -> Bool {
+    guard let relay, let host = URL(string: relay)?.host else { return true }
+    return relays.contains { URL(string: $0)?.host == host }
+  }
+
+  /// What a device shows for a code: its letters, scrambled.
+  static func proof(of code: Code) -> String {
+    SHA256.hash(data: Data("murmur-gate-proof:\(code.text)".utf8)).map { String(format: "%02x", $0) }.joined()
+  }
+}
+
+/// The code a Murmur shows to let a phone in (Settings › Devices › Add a device):
+/// `murmur://anywhere/<base32>` with the server's id and a secret that works once, for ten minutes, then maybe
+/// where to start looking: one of Murmur's own relays by name (`MURMUR://ANYWHERE/<BASE32>/FRA`, the compact form,
+/// all in capitals) or anyone else's (`?r=<URL>`). Read in any case.
 public struct Code: Equatable, Sendable {
   /// The server it leads to. Its port isn't known until the server has answered.
   public var remote: Remote
-  /// What the server is handed back, whole.
+  /// What the server is handed back: the 69 letters, lowercase.
   public var text: String
 
   public init?(_ typed: String) {
@@ -76,6 +108,12 @@ public struct Code: Equatable, Sendable {
       text = String(text.dropFirst(prefix.count))
     }
     text = text.lowercased()
+    // One of Murmur's own relays, by name.
+    if let slash = text.firstIndex(of: "/") {
+      guard relay == nil, let named = Gate.named[String(text[text.index(after: slash)...])] else { return nil }
+      relay = named
+      text = String(text[..<slash])
+    }
     guard let bytes = Code.base32(text), bytes.count == 43, bytes[0] == 1 else { return nil }
     if let given = relay, URL(string: given)?.scheme != "https" { relay = nil }
     remote = Remote(id: bytes[1..<33].map { String(format: "%02x", $0) }.joined(), relay: relay, port: 0)

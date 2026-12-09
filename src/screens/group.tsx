@@ -28,13 +28,17 @@ import {
 } from '@/state/groups'
 import { passGroupPlace } from '@/state/sections'
 import { GROUP_LIMITS, useGroupTakesFiles } from '@/state/group-files'
+import { useGroupArrivals } from '@/features/chat/arrivals'
 
 // A group chat: like talking to one agent, except several take turns.
 
 const HUE = 278
 
 export function GroupScreen({ groupId }: { groupId: string }) {
-  const { group, items, loaded, missing, working, stopping, active } = useGroup(groupId)
+  const view = useGroup(groupId)
+  const { group, items, loaded, missing, working, stopping, active } = view
+  // The round ending, or an agent asking, is felt while you're here.
+  useGroupArrivals(groupId, view)
   const wide = useIsWide()
   const fine = useFinePointer()
   const [, navigate] = useLocation()

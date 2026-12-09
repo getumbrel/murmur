@@ -345,6 +345,27 @@ export function AnywhereIcon(props: IconProps) {
   )
 }
 
+/** Devices (Murmur's app on phones and tablets): a tablet, and a phone standing in front of it, cut out where it overlaps. */
+export function DevicesIcon(props: IconProps) {
+  const id = useCut()
+  const phone = { x: 13.25, y: 9, width: 7.75, height: 12, rx: 2.25 }
+  return (
+    <Icon {...props}>
+      <mask id={id} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+        <rect width="24" height="24" fill="#fff" />
+        <rect {...phone} fill="#000" stroke="#000" strokeWidth="3.5" />
+      </mask>
+      <g mask={`url(#${id})`}>
+        <rect className="mi-tint" x="3" y="3" width="14" height="17.5" rx="3" />
+        <rect x="3" y="3" width="14" height="17.5" rx="3" />
+      </g>
+      <rect className="mi-tint" {...phone} />
+      <rect {...phone} />
+      <path d="M16.25 18.25h1.75" />
+    </Icon>
+  )
+}
+
 /** A server the agent plugs into by its address (MCP): a plug, its pins up, its light on, its cord trailing. */
 export function PlugIcon(props: IconProps) {
   return (

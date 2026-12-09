@@ -1,30 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import type { Anywhere, Phone } from '@/state/anywhere'
-import { addedWords, anywhereDetail, arrived, codeWords, keptWords, phoneWords, WHAT_IT_IS, addedItselfWords } from './words'
+import { addedWords, anywhereDetail, arrived, codeWords, phoneWords, WHAT_IT_IS, whatItIs } from './words'
 
 const NBSP = ' '
 const phone = (id: string, over: Partial<Phone> = {}): Phone => ({ id, name: 'Craig’s iPhone', added: 1000, seen: null, here: false, ...over })
 const on = (phones: Phone[] = []): Anywhere => ({ available: true, on: true, id: 'f'.repeat(64), relay: null, port: 3000, phones })
 
-describe('beside Anywhere in Settings', () => {
-  it('says nothing while it’s off, or can’t be had', () => {
+describe('beside Devices in Settings', () => {
+  it('says nothing until there’s a device, or where it can’t be had', () => {
     expect(anywhereDetail(undefined)).toBeUndefined()
     expect(anywhereDetail({ available: false })).toBeUndefined()
     expect(anywhereDetail({ available: true, on: false, relay: null, port: 3000, phones: [phone('a')] })).toBeUndefined()
+    expect(anywhereDetail(on())).toBeUndefined()
   })
 
-  it('says it’s on, then how many phones', () => {
-    expect(anywhereDetail(on())).toBe('On')
-    expect(anywhereDetail(on([phone('a')]))).toBe(`1${NBSP}phone`)
-    expect(anywhereDetail(on([phone('a'), phone('b'), phone('c')]))).toBe(`3${NBSP}phones`)
-  })
-})
-
-describe('while it’s off', () => {
-  it('says the phones are kept, when there are any', () => {
-    expect(keptWords(0)).toBeUndefined()
-    expect(keptWords(1)).toBe('Your phone is kept for when you turn it back on.')
-    expect(keptWords(3)).toBe('Your 3 phones are kept for when you turn it back on.')
+  it('says how many', () => {
+    expect(anywhereDetail(on([phone('a')]))).toBe(`1${NBSP}device`)
+    expect(anywhereDetail(on([phone('a'), phone('b'), phone('c')]))).toBe(`3${NBSP}devices`)
   })
 })
 
@@ -92,25 +84,38 @@ describe('the phone a code brought', () => {
   })
 })
 
-describe('what Anywhere is', () => {
-  it('speaks of a phone of either kind', () => {
-    expect(WHAT_IT_IS).toBe('Use Murmur away from home. Murmur’s app on your phone reaches this Murmur wherever you are, and nothing in between can read what’s said.')
-    expect(WHAT_IT_IS).not.toMatch(/iPhone|Android/)
+describe('what it is', () => {
+  it('names both apps, and what they’re for', () => {
+    expect(WHAT_IT_IS).toBe('Murmur’s app for iPhone and Android connects to this Murmur and works from anywhere, on any network. Nothing in between can read what’s said.')
+    expect(whatItIs(undefined)).toBe(WHAT_IT_IS)
+  })
+
+  it('says when, in the desktop app: only while the computer is awake and Murmur is open', () => {
+    expect(whatItIs('darwin')).toBe(
+      'Murmur’s app for iPhone and Android connects to this Murmur and works from anywhere, on any network, while this Mac is awake and Murmur is open. Nothing in between can read what’s said.',
+    )
+    for (const platform of ['win32', 'linux'] as const) {
+      expect(whatItIs(platform)).toBe(
+        'Murmur’s app for iPhone and Android connects to this Murmur and works from anywhere, on any network, while this computer is awake and Murmur is open. Nothing in between can read what’s said.',
+      )
+    }
+  })
+
+  it('names only the phones the app is out for, and none before it is (someone on a test build)', () => {
+    expect(whatItIs(undefined, ['ios'])).toBe('Murmur’s app for iPhone connects to this Murmur and works from anywhere, on any network. Nothing in between can read what’s said.')
+    expect(whatItIs(undefined, ['android'])).toBe('Murmur’s app for Android connects to this Murmur and works from anywhere, on any network. Nothing in between can read what’s said.')
+    expect(whatItIs(undefined, ['ios', 'android'])).toBe(WHAT_IT_IS)
+    expect(whatItIs(undefined, [])).toBe('Murmur’s app connects to this Murmur and works from anywhere, on any network. Nothing in between can read what’s said.')
+    expect(whatItIs('darwin', ['android'])).toBe(
+      'Murmur’s app for Android connects to this Murmur and works from anywhere, on any network, while this Mac is awake and Murmur is open. Nothing in between can read what’s said.',
+    )
   })
 })
 
 describe('what it never says', () => {
   it('keeps to Murmur’s words', () => {
-    for (const words of [WHAT_IT_IS, keptWords(2)!, codeWords(Date.now() + 60_000)!]) {
-      expect(words).not.toMatch(/iroh|relay|tunnel|endpoint|node|\bkey\b|peer|p2p|nat\b|\bport\b|session|token/i)
+    for (const words of [WHAT_IT_IS, whatItIs('darwin'), whatItIs('win32'), codeWords(Date.now() + 60_000)!]) {
+      expect(words).not.toMatch(/iroh|relay|tunnel|endpoint|node|\bkey\b|peer|p2p|nat\b|\bport\b|session|token|server|\bhost\b|\bqr\b|pairing/i)
     }
-  })
-})
-
-describe('a phone that added itself', () => {
-  it('is said by its name, or as this device when that’s the one', () => {
-    expect(addedItselfWords({ name: 'Sam’s iPhone' })).toBe('Sam’s iPhone can use Murmur away from home now')
-    expect(addedItselfWords({ name: 'iPhone' }, 'this iPad')).toBe('This iPad can use Murmur away from home now')
-    expect(addedItselfWords({ name: 'Pixel 9' }, 'this phone')).toBe('This phone can use Murmur away from home now')
   })
 })

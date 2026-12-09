@@ -1,20 +1,24 @@
 import http from 'node:http'
 import type net from 'node:net'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   CODE_MS,
+  MARK,
   MAX_FAILURES,
   OffError,
   PAIR_PATH,
   PAIR_PATIENCE_MS,
+  RELAYS,
+  RELAY_NAMES,
   UnavailableError,
   WINDOW_MS,
   codeMatches,
   createAnywhere,
+  fallsBack,
   handleAnywhere,
   readCode,
   startAnywhere,
@@ -27,7 +31,10 @@ import {
   type Stream,
 } from './anywhere.ts'
 import { loadIroh } from './anywhere-iroh.ts'
+import { createRegistry } from '../gate/registry.ts'
+import { claimOf, hashed, idOf, proofOf, readVouch, type Vouch } from './vouch.ts'
 import { useEnv } from './config.ts'
+import { startServer } from './app.ts'
 
 // Comparing secrets is watched, to see that it's never skipped.
 vi.mock('node:crypto', async (original) => {
@@ -40,6 +47,8 @@ const hex = (byte: number) => byte.toString(16).padStart(2, '0').repeat(32)
 const PHONE = hex(0xa1)
 const OTHER = hex(0xb2)
 const STRANGER = hex(0xc3)
+/** A public relay of the library's makers', as the stand-in endpoint names it. */
+const PUBLIC_RELAY = 'https://euc1-1.relay.n0.iroh.link./'
 
 // ── The library's part, played here ─────────────────────────────────────────
 // Endpoints that open and close, and phones that call them: connections with
@@ -124,11 +133,20 @@ function wire(slow = 0) {
 }
 
 function standIn() {
-  const bound: { options: Parameters<Library['bind']>[0]; serve: (connection: Connection) => void; open: boolean; hangUps: (() => void)[] }[] = []
+  type Bound = {
+    options: Parameters<Library['bind']>[0]
+    serve: (connection: Connection) => void
+    open: boolean
+    hangUps: (() => void)[]
+    /** Whoever is watching its home relays, and whether the public ones are in use. */
+    home: ((relays: string[]) => void) | null
+    public: boolean
+  }
+  const bound: Bound[] = []
   const library: Library = {
     idOf: (key) => createHash('sha256').update(key).digest('hex'),
     async bind(options, serve) {
-      const endpoint = { options, serve, open: true, hangUps: [] as (() => void)[] }
+      const endpoint: Bound = { options, serve, open: true, hangUps: [], home: null, public: false }
       bound.push(endpoint)
       return {
         relay: () => 'https://relay.example/',
@@ -138,6 +156,14 @@ function standIn() {
           endpoint.open = false
           for (const hangUp of endpoint.hangUps) hangUp()
         },
+        watchHome(told) {
+          endpoint.home = told
+          return () => void (endpoint.home = null)
+        },
+        async usePublic(on) {
+          endpoint.public = on
+        },
+        publicRelays: () => [PUBLIC_RELAY],
       }
     },
   }
@@ -208,6 +234,8 @@ beforeAll(async () => {
     if (path === '/hello') return say(res, 'hello')
     if (path === '/slow') return void setTimeout(() => say(res, 'worth the wait'), 80)
     if (path === '/big') return say(res, BIG)
+    // Murmur's (or Hermes's) own refusal, which looks like Anywhere's in every way but the mark.
+    if (path === '/forbidden') return say(res, '{"error":"unknown"}', 403)
     if (path === '/never') return
     if (path === '/drop') return void res.socket!.resetAndDestroy()
     if (path === '/silent') return void res.socket!.destroy()
@@ -246,7 +274,8 @@ afterAll(async () => {
 })
 
 let file: string
-const make = (deps: Partial<Deps> = {}) => createAnywhere({ library: async () => transport.library, file: () => file, port, host: '127.0.0.1', ...deps })
+const make = (deps: Partial<Deps> = {}) =>
+  createAnywhere({ library: async () => transport.library, file: () => file, port, host: '127.0.0.1', machine: () => 'Studio.local', ...deps })
 
 beforeEach(() => {
   file = join(dir, `anywhere-${++files}.json`)
@@ -262,7 +291,7 @@ afterEach(async () => {
 })
 
 const on = async () => (await anywhere.status()) as Extract<Status, { available: true }>
-const kept = () => JSON.parse(readFileSync(file, 'utf8')) as { key?: string; on?: boolean; phones?: { id: string; name: string }[] }
+const kept = () => JSON.parse(readFileSync(file, 'utf8')) as { key?: string; on?: boolean; phones?: { id: string; name: string }[]; address?: string }
 
 const get = (path: string, headers: Record<string, string> = {}) =>
   `GET ${path} HTTP/1.1\r\nHost: localhost:${port}\r\n${Object.entries(headers)
@@ -279,7 +308,7 @@ const post = (path: string, body: string | Buffer, headers: Record<string, strin
   ])
 const pairWith = (code: string, name = 'Craig’s iPhone') => post(PAIR_PATH, JSON.stringify({ code, name }), { 'Content-Type': 'application/json' })
 /** The part of a code a phone sends back. */
-const middle = (code: string) => code.slice('murmur://anywhere/'.length).split('?')[0]
+const middle = (code: string) => code.slice('murmur://anywhere/'.length).split(/[?/]/)[0]
 
 function parse(raw: Buffer) {
   const end = raw.indexOf('\r\n\r\n')
@@ -306,34 +335,61 @@ const answerTo = async (stream: ReturnType<ReturnType<typeof standIn>['call']>['
 // ── The code ────────────────────────────────────────────────────────────────
 
 describe('the code a phone scans or pastes', () => {
-  it('is the server’s id and a secret, in lowercase base32 with no padding', () => {
+  it('is the server’s id and a secret, in base32 with no padding, all in capitals', () => {
     // One version byte (1), then 42 bytes, is 344 bits: 69 letters.
-    expect(writeCode(hex(0), Buffer.alloc(10))).toBe(`murmur://anywhere/ae${'a'.repeat(67)}`)
-    expect(writeCode(hex(0xff), Buffer.alloc(10, 0xff))).toBe(`murmur://anywhere/ah${'7'.repeat(66)}6`)
-    // RFC 4648's own example ("fooba" is mzxw6ytb), sat on a five-byte boundary in the secret.
+    expect(writeCode(hex(0), Buffer.alloc(10))).toBe(`MURMUR://ANYWHERE/AE${'A'.repeat(67)}`)
+    expect(writeCode(hex(0xff), Buffer.alloc(10, 0xff))).toBe(`MURMUR://ANYWHERE/AH${'7'.repeat(66)}6`)
+    // RFC 4648's own example ("fooba" is MZXW6YTB), sat on a five-byte boundary in the secret.
     const code = writeCode(hex(0), Buffer.concat([Buffer.alloc(2), Buffer.from('fooba'), Buffer.alloc(3)]))
-    expect(middle(code).slice(56, 64)).toBe('mzxw6ytb')
+    expect(middle(code).slice(56, 64)).toBe('MZXW6YTB')
   })
 
-  it('says where to start looking, when there’s a relay', () => {
+  it('names Murmur’s own relays in a word, so it’s all characters a compact code picture holds', () => {
+    expect(Object.values(RELAY_NAMES)).toEqual(RELAYS)
+    for (const [name, url] of Object.entries(RELAY_NAMES)) {
+      expect(writeCode(PHONE, Buffer.alloc(10, 7), url)).toMatch(new RegExp(`^MURMUR://ANYWHERE/[A-Z2-7]{69}/${name}$`))
+      // However the library writes it back.
+      expect(writeCode(PHONE, Buffer.alloc(10, 7), url.replace(/\/$/, ''))).toMatch(new RegExp(`/${name}$`))
+    }
+    // Only the characters of the QR alphanumeric set.
+    expect(writeCode(PHONE, Buffer.alloc(10, 7), RELAYS[0])).toMatch(/^[0-9A-Z $%*+\-./:]+$/)
+  })
+
+  it('says where to start looking, when it’s a relay of someone’s own', () => {
     const code = writeCode(PHONE, Buffer.alloc(10, 7), 'https://relay.example/a b')
     expect(code).toMatch(/^murmur:\/\/anywhere\/[a-z2-7]{69}\?r=https%3A%2F%2Frelay\.example%2Fa%20b$/)
     expect(writeCode(PHONE, Buffer.alloc(10, 7), null)).not.toContain('?')
+    expect(writeCode(PHONE, Buffer.alloc(10, 7), null)).toMatch(/^MURMUR:\/\/ANYWHERE\/[A-Z2-7]{69}$/)
   })
 
-  it('reads back from the whole of it, or only its middle', () => {
+  it('reads back from the whole of it, or only its middle, in either form and any case', () => {
     const secret = randomBytes(10)
-    const code = writeCode(PHONE, secret, 'https://relay.example/')
-    for (const given of [code, middle(code), ` ${middle(code).toUpperCase()}\n`]) {
-      const read = readCode(given)
-      expect(read?.id).toBe(PHONE)
-      expect(read?.secret.equals(secret)).toBe(true)
+    for (const relay of ['https://relay.example/', RELAYS[1], null]) {
+      const code = writeCode(PHONE, secret, relay)
+      for (const given of [code, code.toLowerCase(), middle(code), ` ${middle(code).toUpperCase()}\n`, middle(code).toLowerCase()]) {
+        const read = readCode(given)
+        expect(read?.id).toBe(PHONE)
+        expect(read?.secret.equals(secret)).toBe(true)
+      }
     }
+    // The form before the short one.
+    const old = `murmur://anywhere/${middle(writeCode(PHONE, secret)).toLowerCase()}?r=${encodeURIComponent(RELAYS[0])}`
+    expect(readCode(old)?.secret.equals(secret)).toBe(true)
+  })
+
+  it('is scrambled for the gate from its lowercase letters, whichever form it was written in', () => {
+    // The pinned vector every reader agrees on (vouch.ts; Swift and Kotlin pin the same).
+    const letters = 'ahb4hq6dypb4hq6dypb4hq6dypb4hq6dypb4hq6dypb4hq6dypb4gaabaibqibiga4eas'
+    const proof = '3370fdf94318102a2127a103ff947ccffd52860f856dc575614b068412a0c944'
+    expect(proofOf(letters)).toBe(proof)
+    expect(proofOf(letters.toUpperCase())).toBe(proof)
+    const read = readCode(`MURMUR://ANYWHERE/${letters.toUpperCase()}/FRA`)
+    expect(read).not.toBeNull()
   })
 
   it('isn’t one when it’s anything else', () => {
     const good = middle(writeCode(PHONE, Buffer.alloc(10, 7)))
-    for (const junk of ['', 'hello', good.slice(1), `${good}a`, good.replace(/^a/, 'b'), good.replace(/.$/, '1'), 'x'.repeat(600), 7, null, undefined, {}]) {
+    for (const junk of ['', 'hello', good.slice(1), `${good}a`, good.replace(/^a/i, 'B'), good.replace(/.$/, '1'), 'x'.repeat(600), 7, null, undefined, {}]) {
       expect(readCode(junk)).toBeNull()
     }
   })
@@ -687,7 +743,7 @@ describe('a phone it knows', () => {
     const phone = transport.call(PHONE)
     expect(await answerTo(phone.ask(pairWith('nonsense')))).toMatchObject({ status: 403, text: '{"error":"code"}' })
     const good = await answerTo(phone.ask(pairWith(middle(code), 'Pocket')))
-    expect(good).toMatchObject({ status: 200, text: JSON.stringify({ ok: true, port }) })
+    expect(good).toMatchObject({ status: 200, text: JSON.stringify({ ok: true, port, address: `http://studio.local:${port}` }) })
     expect(seen).toHaveLength(0)
     // Still connected, and renamed by the pair.
     expect(phone.caller.closed).toBeNull()
@@ -702,13 +758,38 @@ describe('someone it doesn’t know', () => {
     const { code } = await anywhere.newCode()
     const phone = transport.call(STRANGER)
     const paired = await answerTo(phone.ask(pairWith(middle(code))))
-    expect(paired).toMatchObject({ status: 200, text: JSON.stringify({ ok: true, port }) })
+    expect(paired).toMatchObject({ status: 200, text: JSON.stringify({ ok: true, port, address: `http://studio.local:${port}` }) })
     expect(paired.head).toContain('content-type: application/json')
     expect((await on()).phones).toMatchObject([{ id: STRANGER, name: 'Craig’s iPhone', here: true }])
     expect((await on()).phones[0].seen).not.toBeNull()
     expect(await answerTo(phone.ask(get('/hello')))).toMatchObject({ status: 200, text: 'hello' })
     expect(seen.map((s) => s.path)).toEqual(['/hello'])
     expect(phone.caller.closed).toBeNull()
+  })
+
+  it('tells the phone where it was open when the code was asked for, and remembers', async () => {
+    const pairedAt = async (origin?: string, id = STRANGER) => {
+      const { code } = await anywhere.newCode(origin)
+      return JSON.parse((await answerTo(transport.call(id).ask(pairWith(middle(code))))).text) as { address?: string }
+    }
+    expect((await pairedAt('http://umbrel.local:18793')).address).toBe('http://umbrel.local:18793')
+    expect(kept().address).toBe('http://umbrel.local:18793')
+    // A code asked for on the machine itself, or from a phone's own app, says nothing new of where Murmur is.
+    expect((await pairedAt(`http://localhost:${port}`, OTHER)).address).toBe('http://umbrel.local:18793')
+    expect((await pairedAt('https://murmur.example.com/', hex(0xe1))).address).toBe('https://murmur.example.com')
+    // After a restart it still knows.
+    await anywhere.stop()
+    anywhere = make()
+    await anywhere.turn(true)
+    expect((await pairedAt(undefined, hex(0xe2))).address).toBe('https://murmur.example.com')
+  })
+
+  it('names nowhere when it has only a container’s made-up name to go by', async () => {
+    await anywhere.stop()
+    anywhere = make({ machine: () => '3f2a9c0d1e4b' })
+    await anywhere.turn(true)
+    const { code } = await anywhere.newCode('http://127.0.0.1:3000')
+    expect((await answerTo(transport.call(STRANGER).ask(pairWith(middle(code))))).text).toBe(JSON.stringify({ ok: true, port }))
   })
 
   it('takes the whole code too, as it was scanned', async () => {
@@ -790,13 +871,14 @@ describe('someone it doesn’t know', () => {
       const phone = transport.call(hex(0xd0 + i))
       expect((await answerTo(phone.ask(pairWith(middle(writeCode((await on()).id!, randomBytes(10))))))).status).toBe(403)
     }
-    // Not so much as read: even the right code waits.
-    const shut = transport.call(STRANGER)
-    expect(shut.caller.closed).toBe('busy')
+    // Not so much as looked at: even the right code is told to wait, and is still good afterwards.
+    const shut = await answerTo(transport.call(STRANGER).ask(pairWith(middle(code))))
+    expect(shut.status).toBe(429)
+    expect(JSON.parse(String(shut.body))).toEqual({ error: 'busy' })
     expect((await answerTo(transport.call(PHONE).ask(get('/hello')))).status).toBe(200)
 
     vi.setSystemTime(Date.now() + WINDOW_MS - 1)
-    expect(transport.call(STRANGER).caller.closed).toBe('busy')
+    expect((await answerTo(transport.call(STRANGER).ask(pairWith(middle(code))))).status).toBe(429)
     vi.setSystemTime(Date.now() + 1)
     expect((await answerTo(transport.call(STRANGER).ask(pairWith(middle(code))))).status).toBe(200)
   })
@@ -807,22 +889,74 @@ describe('someone it doesn’t know', () => {
       await answerTo(transport.call(hex(0xd0 + i)).ask(pairWith('nonsense')))
       vi.setSystemTime(Date.now() + WINDOW_MS / (MAX_FAILURES - 1))
     }
-    expect(transport.call(STRANGER).caller.closed).toBeNull()
+    expect((await answerTo(transport.call(STRANGER).ask(pairWith('nonsense')))).status).toBe(403)
+  })
+})
+
+// ── The mark ────────────────────────────────────────────────────────────────
+
+/** The mark on an answer's head, or null. */
+const markOf = (head: string) => new RegExp(`^${MARK}: (.*)$`, 'im').exec(head)?.[1]?.trim() ?? null
+
+describe('the mark on Anywhere’s own answers', () => {
+  beforeEach(() => anywhere.turn(true))
+
+  it('says "unknown" to a device it doesn’t know, whatever it asks for, so an app can tell it’s been let go', async () => {
+    for (const request of [get('/'), get('/murmur/session'), post('/murmur/chat', '{}'), 'gibberish\r\n\r\n']) {
+      const phone = transport.call(STRANGER)
+      const answer = await answerTo(phone.ask(request))
+      expect(answer.status).toBe(403)
+      expect(markOf(answer.head)).toBe('unknown')
+      expect(JSON.parse(answer.text)).toEqual({ error: 'unknown' })
+      await vi.waitFor(() => expect(phone.caller.closed).toBe('refused'))
+    }
+  })
+
+  it('says it to a phone the moment it’s removed, on its next connection, first page and all', async () => {
+    await anywhere.addPhone(PHONE, 'Craig’s iPhone')
+    expect(markOf((await answerTo(transport.call(PHONE).ask(get('/hello')))).head)).toBeNull()
+    anywhere.removePhone(PHONE)
+    const back = await answerTo(transport.call(PHONE).ask(get('/', { Accept: 'text/html' })))
+    expect([back.status, markOf(back.head)]).toEqual([403, 'unknown'])
+  })
+
+  it('is never on what Murmur itself answers, not even a 403 that reads the same', async () => {
+    await anywhere.addPhone(PHONE, 'Craig’s iPhone')
+    const phone = transport.call(PHONE)
+    const refused = await answerTo(phone.ask(get('/forbidden')))
+    expect([refused.status, refused.text]).toEqual([403, '{"error":"unknown"}'])
+    expect(markOf(refused.head)).toBeNull()
+    for (const path of ['/hello', '/missing']) expect(markOf((await answerTo(phone.ask(get(path)))).head)).toBeNull()
+  })
+
+  it('says which of its own answers each is: a code that didn’t work, a door that’s shut, a pair', async () => {
+    const wrong = await answerTo(transport.call(STRANGER).ask(pairWith('nonsense')))
+    expect([wrong.status, markOf(wrong.head)]).toEqual([403, 'code'])
+
+    const { code } = await anywhere.newCode()
+    const paired = await answerTo(transport.call(OTHER).ask(pairWith(middle(code))))
+    expect([paired.status, markOf(paired.head)]).toEqual([200, 'paired'])
+
+    vi.useFakeTimers({ toFake: ['Date'] })
+    for (let i = 0; i < MAX_FAILURES; i++) await answerTo(transport.call(hex(0xd0 + i)).ask(pairWith('nonsense')))
+    // While the door is shut, a removed device asking for a page is told to wait, never that it's unknown: it isn't let go of for that.
+    const shut = await answerTo(transport.call(STRANGER).ask(get('/')))
+    expect([shut.status, markOf(shut.head)]).toEqual([429, 'busy'])
   })
 })
 
 // ── HTTP ────────────────────────────────────────────────────────────────────
 
-describe('the API for Settings, and for a phone at home', () => {
-  const api = async (method: string, path: string, body?: unknown) => {
-    const res = await fetch(`http://127.0.0.1:${port}${path}`, {
-      method,
-      headers: body === undefined ? {} : { 'content-type': 'application/json' },
-      body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
-    })
-    return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null }
-  }
+const api = async (method: string, path: string, body?: unknown) => {
+  const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+    method,
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+  })
+  return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null }
+}
 
+describe('the API for Settings', () => {
   it('says where things stand', async () => {
     expect(await api('GET', '/murmur/anywhere')).toEqual({ status: 200, body: { available: true, on: false, relay: null, port, phones: [] } })
   })
@@ -835,48 +969,28 @@ describe('the API for Settings, and for a phone at home', () => {
     for (const bad of [{}, { on: 'yes' }, 'not json']) expect((await api('PUT', '/murmur/anywhere', bad)).status).toBe(400)
   })
 
-  it('makes a phone known, which turns it on the first time, and renames one that is', async () => {
-    const added = await api('POST', '/murmur/anywhere/phones', { id: PHONE.toUpperCase(), name: 'Craig’s iPhone' })
-    expect(added).toMatchObject({ status: 200, body: { on: true, phones: [{ id: PHONE, name: 'Craig’s iPhone', seen: null, here: false }] } })
-    const renamed = await api('POST', '/murmur/anywhere/phones', { id: PHONE, name: 'Pocket' })
-    expect(renamed.body?.phones).toMatchObject([{ id: PHONE, name: 'Pocket' }])
-    for (const bad of [{}, { id: 'abc' }, { id: `${PHONE}0` }, { id: 7 }]) expect((await api('POST', '/murmur/anywhere/phones', bad)).status).toBe(400)
+  it('takes no phone without a code: there’s no asking to be let in over HTTP', async () => {
+    await api('PUT', '/murmur/anywhere', { on: true })
+    expect((await api('POST', '/murmur/anywhere/phones', { id: PHONE, name: 'Craig’s iPhone' })).status).toBe(404)
+    expect((await api('POST', `/murmur/anywhere/phones/${PHONE}/told`)).status).toBe(404)
+    expect((await api('GET', '/murmur/anywhere')).body).toMatchObject({ on: true, phones: [] })
   })
 
-  it('answers 409 "off" to a phone or a code once it’s been turned off by hand', async () => {
+  it('answers 409 "off" to a code once it’s been turned off by hand', async () => {
     await api('PUT', '/murmur/anywhere', { on: true })
     await api('PUT', '/murmur/anywhere', { on: false })
-    expect(await api('POST', '/murmur/anywhere/phones', { id: PHONE, name: 'x' })).toEqual({ status: 409, body: { error: 'off' } })
     expect(await api('POST', '/murmur/anywhere/code')).toEqual({ status: 409, body: { error: 'off' } })
     expect((await api('GET', '/murmur/anywhere')).body).toMatchObject({ on: false, phones: [] })
   })
 
   it('forgets a phone', async () => {
-    await api('POST', '/murmur/anywhere/phones', { id: PHONE, name: 'Craig’s iPhone' })
+    await anywhere.addPhone(PHONE, 'Craig’s iPhone')
     const phone = transport.call(PHONE)
     expect(await api('DELETE', `/murmur/anywhere/phones/${PHONE}`)).toMatchObject({ status: 200, body: { on: true, phones: [] } })
     expect(phone.caller.closed).toBe('forgotten')
     // One that isn't there is as gone as it was asked to be.
     expect((await api('DELETE', `/murmur/anywhere/phones/${OTHER}`)).status).toBe(200)
     expect((await api('DELETE', '/murmur/anywhere/phones/nope')).status).toBe(400)
-  })
-
-  it('marks a phone that added itself until it’s been said, once for every device', async () => {
-    const added = await api('POST', '/murmur/anywhere/phones', { id: PHONE, name: 'Craig’s iPhone' })
-    expect((added.body!.phones as { told?: boolean }[])[0].told).toBe(false)
-    // Adding itself again (the app does, daily) doesn't make it news again, nor does it stop being news.
-    await api('POST', '/murmur/anywhere/phones', { id: PHONE, name: 'Craig’s iPhone' })
-    expect(((await api('GET', '/murmur/anywhere')).body!.phones as { told?: boolean }[])[0].told).toBe(false)
-
-    const told = await api('POST', `/murmur/anywhere/phones/${PHONE}/told`)
-    expect(told.status).toBe(200)
-    expect((told.body!.phones as { told?: boolean }[])[0].told).toBe(true)
-    await api('POST', '/murmur/anywhere/phones', { id: PHONE, name: 'Craig’s iPhone' })
-    expect(((await api('GET', '/murmur/anywhere')).body!.phones as { told?: boolean }[])[0].told).toBe(true)
-
-    // One that isn't there has nothing to say, and something that isn't an id isn't asked about.
-    expect((await api('POST', `/murmur/anywhere/phones/${OTHER}/told`)).status).toBe(200)
-    expect((await api('POST', '/murmur/anywhere/phones/nope/told')).status).toBe(400)
   })
 
   it('makes a code, which turns it on the first time', async () => {
@@ -907,7 +1021,6 @@ describe('the API for Settings, and for a phone at home', () => {
     expect(await api('GET', '/murmur/anywhere')).toEqual({ status: 200, body: { available: false } })
     for (const [method, path, body] of [
       ['PUT', '/murmur/anywhere', { on: true }],
-      ['POST', '/murmur/anywhere/phones', { id: PHONE, name: 'x' }],
       ['POST', '/murmur/anywhere/code', undefined],
     ] as const) {
       expect(await api(method, path, body)).toEqual({ status: 409, body: { error: 'unavailable' } })
@@ -924,25 +1037,314 @@ describe('the API for Settings, and for a phone at home', () => {
 })
 
 describe('inside an app that keeps the server to itself', () => {
-  it('says it isn’t available, with or without the library, and carries on', async () => {
+  // The desktop app's server answers only requests that carry its header (app.ts, requireHeader). A known phone's are
+  // passed on with it, put there by Anywhere: the phone never says it, and never learns it.
+  const ACCESS = { name: 'x-murmur-desktop', value: 'the-app-s-own-header-for-this-launch' }
+  beforeEach(async () => {
+    await anywhere.stop()
+    anywhere = make({ access: ACCESS })
+    await anywhere.addPhone(PHONE, 'Craig’s iPhone')
+  })
+
+  it('passes a known phone’s request on with the app’s header in place of any it sent', async () => {
+    const phone = transport.call(PHONE)
+    const request = get('/hello', { 'X-Murmur-Desktop': 'a guess', 'x-murmur-desktop ': 'another', Origin: `http://localhost:${port}` })
+    expect(await answerTo(phone.ask(request))).toMatchObject({ status: 200, text: 'hello' })
+    expect(seen[0].headers['x-murmur-desktop']).toBe(ACCESS.value)
+    expect(seen[0].headers.origin).toBe(`http://localhost:${port}`)
+  })
+
+  it('does the same for a stream that becomes a socket', async () => {
+    const phone = transport.call(PHONE)
+    const stream = phone.ask(get('/hermes/api/ws', { Upgrade: 'websocket', Connection: 'Upgrade', 'X-MURMUR-DESKTOP': 'a guess' }), { finish: false })
+    expect(await stream.got('\r\n\r\n')).toMatch(/^HTTP\/1\.1 101 /)
+    expect(seen[0].headers['x-murmur-desktop']).toBe(ACCESS.value)
+    stream.finish()
+    await stream.answer()
+  })
+
+  it('passes on nothing with a line ending inside a line, which could carry a header past it', async () => {
+    const phone = transport.call(PHONE)
+    for (const request of [
+      `GET /hello HTTP/1.1\r\nHost: localhost:${port}\r\nX-Note: hi\nX-Murmur-Desktop: a guess\r\n\r\n`,
+      `GET /hello HTTP/1.1\r\nHost: localhost:${port}\r\nX-Note: hi\rX-Murmur-Desktop: a guess\r\n\r\n`,
+    ]) {
+      const stream = phone.ask(request)
+      await stream.answer()
+      expect(stream.state.reset).toBe(true)
+    }
+    expect(seen).toHaveLength(0)
+  })
+
+  it('never gives a stranger’s request anything: it isn’t passed on at all', async () => {
+    const stranger = transport.call(STRANGER)
+    expect((await answerTo(stranger.ask(get('/hello', { 'X-Murmur-Desktop': ACCESS.value })))).status).toBe(403)
+    expect(seen).toHaveLength(0)
+  })
+
+  it('gets a phone through the desktop app’s own server, which still turns away everyone else', async () => {
+    const data = mkdtempSync(join(tmpdir(), 'murmur-desktop-'))
+    const murmur = await startServer({ port: 0, host: '127.0.0.1', dataDir: data, staticDir: data, env: { MURMUR_APP_STORES: 'none' }, requireHeader: ACCESS })
+    try {
+      await anywhere.stop()
+      anywhere = make({ port: murmur.port, access: ACCESS })
+      await anywhere.addPhone(PHONE, 'Craig’s iPhone')
+      const phone = transport.call(PHONE)
+      // Without the header, nothing on this computer gets in, and with a guess, nothing either.
+      expect((await fetch(`${murmur.url}/murmur/anywhere`)).status).toBe(403)
+      expect((await fetch(`${murmur.url}/murmur/anywhere`, { headers: { 'x-murmur-desktop': 'a guess' } })).status).toBe(403)
+      // Through Anywhere, the phone is answered as the app's window is, whatever it says of the header.
+      const through = await answerTo(phone.ask(get('/murmur/anywhere', { 'X-Murmur-Desktop': 'a guess' })))
+      expect(through.status).toBe(200)
+      expect(JSON.parse(through.text)).toHaveProperty('available')
+      // And what comes back never says it.
+      expect(`${through.head}${through.text}`).not.toContain(ACCESS.value)
+    } finally {
+      await murmur.close()
+      useEnv(process.env)
+      rmSync(data, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('where the library isn’t where the app says it is', () => {
+  it('says it isn’t available, and carries on', async () => {
     useEnv({ DATA_DIR: dir })
+    const empty = mkdtempSync(join(tmpdir(), 'murmur-iroh-'))
     const own = http.createServer(async (req, res) => {
       if (!(await handleAnywhere(req, res, new URL(req.url!, 'http://x').pathname))) res.writeHead(404).end()
     })
     await new Promise<void>((ready) => own.listen(0, '127.0.0.1', ready))
     const at = `http://127.0.0.1:${(own.address() as net.AddressInfo).port}/murmur/anywhere`
     try {
-      // Before the listener has said it's up, and after, in an app.
-      expect(await (await fetch(at)).json()).toEqual({ available: false })
-      startAnywhere({ port: 1, embedded: true })
-      expect(await (await fetch(at)).json()).toEqual({ available: false })
+      // Before the listener has said it's up, and after, in an app built for a machine the library has no binary for.
+      // (With which stores have Murmur's app: none, as nothing has said so here.)
+      const closed = { ios: false, android: false }
+      expect(await (await fetch(at)).json()).toEqual({ available: false, stores: closed })
+      startAnywhere({ port: 1, irohDir: empty, access: { name: 'x-murmur-desktop', value: 'launch' } })
+      expect(await (await fetch(at)).json()).toEqual({ available: false, stores: closed })
       const turned = await fetch(at, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{"on":true}' })
       expect([turned.status, await turned.json()]).toEqual([409, { error: 'unavailable' }])
     } finally {
-      stopAnywhere()
+      await stopAnywhere()
       useEnv(process.env)
+      rmSync(empty, { recursive: true, force: true })
       await new Promise((done) => own.close(done))
     }
+  })
+})
+
+describe.skipIf(!(await loadIroh()))('the library carried beside an app', () => {
+  it('loads from a folder that holds it, and is quietly missing from one that doesn’t', async () => {
+    const from = mkdtempSync(join(tmpdir(), 'murmur-iroh-'))
+    const empty = mkdtempSync(join(tmpdir(), 'murmur-iroh-'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const modules = join(process.cwd(), 'node_modules/@number0')
+      cpSync(join(modules, 'iroh/index.js'), join(from, 'index.js'))
+      for (const pkg of readdirSync(modules).filter((name) => name.startsWith('iroh-'))) {
+        for (const file of readdirSync(join(modules, pkg)).filter((name) => name.endsWith('.node'))) cpSync(join(modules, pkg, file), join(from, file))
+      }
+      const lib = await loadIroh(from)
+      expect(lib).not.toBeNull()
+      const key = randomBytes(32)
+      expect(lib!.idOf(key)).toBe(idOf(key))
+      expect(await loadIroh(empty)).toBeNull()
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+      rmSync(from, { recursive: true, force: true })
+      rmSync(empty, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('when none of Murmur’s own relays can be reached', () => {
+  const PUBLIC = PUBLIC_RELAY
+  /** Whether Murmur's own relays answer when asked, and whether the public ones do (false for both: no network). */
+  let answering: boolean
+  let publicUp: boolean
+  let probe: ReturnType<typeof vi.fn<(relay: string) => Promise<boolean>>>
+  let elapsed: number
+  const endpoint = () => transport.bound.find((b) => b.open)!
+  /** On to that many minutes after it was turned on. */
+  const until = async (minutes: number) => {
+    await vi.advanceTimersByTimeAsync(minutes * 60_000 - elapsed)
+    elapsed = minutes * 60_000
+  }
+
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    answering = false
+    publicUp = true
+    elapsed = 0
+    probe = vi.fn(async (relay: string) => (relay === PUBLIC ? publicUp : answering))
+    anywhere = make({ relays: () => RELAYS, fallback: () => true, probe })
+    await anywhere.turn(true)
+  })
+
+  it('uses the public relays as well after two minutes with none of its own at home, and lets them go once its own have answered for three', async () => {
+    await until(1.75)
+    expect(endpoint().public).toBe(false)
+    // Nothing is asked anything until then.
+    expect(probe).not.toHaveBeenCalled()
+    await until(2.25)
+    // It asked first: its own didn't answer, and a public one did.
+    expect(probe.mock.calls.map(([relay]) => relay)).toEqual([...RELAYS, PUBLIC])
+    expect(endpoint().public).toBe(true)
+    // At home on a public one, which isn't Murmur's.
+    endpoint().home!([PUBLIC])
+    await until(12.25)
+    expect(endpoint().public).toBe(true)
+    expect(probe.mock.calls.map(([relay]) => relay).slice(4, 7)).toEqual(RELAYS)
+    answering = true
+    await until(15.25)
+    expect(endpoint().public).toBe(true)
+    await until(15.75)
+    expect(endpoint().public).toBe(false)
+  })
+
+  it('never does while one of its own is home, whichever it is', async () => {
+    endpoint().home!([RELAYS[2]])
+    await until(30)
+    expect(endpoint().public).toBe(false)
+    expect(probe).not.toHaveBeenCalled()
+  })
+
+  it('counts again from the start when its own don’t answer, even once', async () => {
+    await until(2.25)
+    answering = true
+    await until(4.75)
+    expect(endpoint().public).toBe(true)
+    answering = false
+    await until(5.25)
+    answering = true
+    await until(8.25)
+    expect(endpoint().public).toBe(true)
+    await until(8.75)
+    expect(endpoint().public).toBe(false)
+  })
+
+  it('waits twice as long after going back didn’t last, and as long as before once it has', async () => {
+    await until(2.25)
+    answering = true
+    await until(5.75)
+    expect(endpoint().public).toBe(false)
+    // None of its own becomes home, and they stop answering: back on the public ones two minutes later.
+    answering = false
+    await until(7.75)
+    expect(endpoint().public).toBe(true)
+    answering = true
+    await until(13.75)
+    expect(endpoint().public).toBe(true)
+    await until(14.25)
+    expect(endpoint().public).toBe(false)
+    // This time one does, and stays for ten minutes and more.
+    endpoint().home!([RELAYS[0]])
+    await until(25)
+    endpoint().home!([])
+    answering = false
+    await until(27.25)
+    answering = true
+    expect(endpoint().public).toBe(true)
+    await until(30.25)
+    expect(endpoint().public).toBe(true)
+    await until(30.75)
+    expect(endpoint().public).toBe(false)
+  })
+
+  it('goes back without waiting for a home that’s its own already', async () => {
+    await until(2.25)
+    // The library may pick one of Murmur's own as home while the public ones are there too, if it's quicker.
+    endpoint().home!([RELAYS[1]])
+    answering = true
+    await until(5.75)
+    expect(endpoint().public).toBe(false)
+    await until(60)
+    expect(endpoint().public).toBe(false)
+  })
+
+  it('doesn’t fall back for a network that’s down, for however long, and never once it’s back with its own', async () => {
+    publicUp = false
+    await until(10)
+    expect(endpoint().public).toBe(false)
+    // It asked, every half minute from two minutes on, and nothing answered.
+    expect(probe.mock.calls.filter(([relay]) => relay === PUBLIC)).toHaveLength(17)
+    answering = true
+    publicUp = true
+    // A look finds its own answering, and the library settles on one of them moments later.
+    await until(10.75)
+    endpoint().home!([RELAYS[0]])
+    await until(30)
+    expect(endpoint().public).toBe(false)
+  })
+
+  it('falls back when its own answer but turn it away for two minutes, and waits longer each time that doesn’t change', async () => {
+    // The gate's list is down, say: the relays are up, but none will carry a Murmur it can't vouch for.
+    answering = true
+    await until(3.75)
+    expect(endpoint().public).toBe(false)
+    await until(4.25)
+    expect(endpoint().public).toBe(true)
+    // They answer for three minutes, so it goes back; none becomes home, so two minutes on it asks again, and two after that it's back.
+    await until(7.25)
+    expect(endpoint().public).toBe(true)
+    await until(7.75)
+    expect(endpoint().public).toBe(false)
+    await until(11.25)
+    expect(endpoint().public).toBe(false)
+    await until(11.75)
+    expect(endpoint().public).toBe(true)
+    // Six minutes this time, then twelve.
+    await until(17.75)
+    expect(endpoint().public).toBe(true)
+    await until(18.25)
+    expect(endpoint().public).toBe(false)
+    await until(22.25)
+    expect(endpoint().public).toBe(true)
+    await until(34.25)
+    expect(endpoint().public).toBe(true)
+    await until(34.75)
+    expect(endpoint().public).toBe(false)
+  })
+
+  it('falls back at the first look a public relay answers, once the network is back and its own still aren’t', async () => {
+    publicUp = false
+    await until(6.25)
+    expect(endpoint().public).toBe(false)
+    publicUp = true
+    await until(6.4)
+    expect(endpoint().public).toBe(false)
+    await until(6.6)
+    expect(endpoint().public).toBe(true)
+  })
+
+  it('stops watching once it’s turned off', async () => {
+    const was = endpoint()
+    expect(was.home).not.toBeNull()
+    await anywhere.turn(false)
+    expect(was.home).toBeNull()
+    await until(10)
+    expect(was.public).toBe(false)
+  })
+
+  it('keeps no watch on relays that aren’t Murmur’s own', async () => {
+    await anywhere.stop()
+    anywhere = make({ relays: () => ['https://relay.mine.example/'], fallback: () => fallsBack(['https://relay.mine.example/']), probe })
+    await anywhere.turn(true)
+    expect(endpoint().home).toBeNull()
+    await until(10)
+    expect(endpoint().public).toBe(false)
+  })
+
+  it('falls back only from Umbrel’s own list, however it’s written, and not from someone’s own or the public ones', () => {
+    expect(fallsBack(RELAYS)).toBe(true)
+    expect(fallsBack(['https://murmur-relay-sgp.umbrel.com.', 'HTTPS://MURMUR-RELAY-FRA.UMBREL.COM', 'https://murmur-relay-nyc.umbrel.com/'])).toBe(true)
+    expect(fallsBack(RELAYS.slice(1))).toBe(false)
+    expect(fallsBack([...RELAYS, 'https://relay.mine.example/'])).toBe(false)
+    expect(fallsBack(['https://relay.mine.example/'])).toBe(false)
+    // `MURMUR_ANYWHERE_RELAYS=iroh`: the public ones already.
+    expect(fallsBack(null)).toBe(false)
   })
 })
 
@@ -951,6 +1353,97 @@ describe('inside an app that keeps the server to itself', () => {
 // where Murmur is listening. Skipped where the library isn't installed.
 
 const real = await loadIroh()
+
+describe('telling the gate who’s its own', () => {
+  const GATE_AT = 'https://gate.example'
+  let list: ReturnType<typeof createRegistry>
+  let told: Vouch[]
+  let up: boolean
+  /** The gate's list itself, behind what the server sends. */
+  const tell: typeof fetch = async (url, init) => {
+    if (!up) throw new Error('out of reach')
+    expect(String(url)).toBe(`${GATE_AT}/vouch`)
+    const said = readVouch(JSON.parse(String(init!.body)))
+    expect(said).not.toBeNull()
+    told.push(said!)
+    return new Response(null, { status: list.vouch(JSON.parse(String(init!.body)), '203.0.113.9') })
+  }
+
+  beforeEach(() => {
+    list = createRegistry({ secret: 's'.repeat(32) })
+    told = []
+    up = true
+    anywhere = make({ gate: () => GATE_AT, tell })
+  })
+  afterEach(() => list.stop())
+
+  it('says nothing until it’s on, then vouches for itself before its relays are called', async () => {
+    expect(told).toHaveLength(0)
+    await api('PUT', '/murmur/anywhere', { on: true })
+    expect(told).toHaveLength(1)
+    // Signed by its own key: the id is the key's, whatever the library calls it.
+    expect(told[0].id).toBe(idOf(Buffer.from(kept().key!, 'hex')))
+    expect(told[0]).toMatchObject({ phones: [], claims: [] })
+    expect(list.allowed(hashed(told[0].id))).toBe(true)
+  })
+
+  it('leaves a code’s scramble with the gate, which lets the phone that shows it in, once', async () => {
+    const { body } = await api('POST', '/murmur/anywhere/code')
+    const letters = middle(body!.code as string)
+    const murmur = told.at(-1)!.id
+    expect(told.at(-1)!.claims).toEqual([claimOf(proofOf(letters))])
+    // The gate never saw the code, and what it holds isn't what the phone shows.
+    expect(JSON.stringify(told)).not.toContain(letters)
+    expect(told.at(-1)!.claims[0]).not.toBe(proofOf(letters))
+
+    expect(list.allowed(hashed(STRANGER))).toBe(false)
+    expect(list.claim({ murmur, phone: STRANGER, proof: proofOf(`${letters[0] === 'b' ? 'c' : 'b'}${letters.slice(1)}`) })).toBe(403)
+    expect(list.claim({ murmur, phone: STRANGER, proof: proofOf(letters) })).toBe(200)
+    expect(list.allowed(hashed(STRANGER))).toBe(true)
+    expect(list.claim({ murmur, phone: OTHER, proof: proofOf(letters) })).toBe(403)
+  })
+
+  it('vouches for a phone the moment its code is taken, and stops when it’s removed', async () => {
+    const { body } = await api('POST', '/murmur/anywhere/code')
+    expect((await answerTo(transport.call(PHONE).ask(pairWith(middle(body!.code as string))))).status).toBe(200)
+    await vi.waitFor(() => expect(told.at(-1)!.phones).toEqual([PHONE]))
+    expect(list.allowed(hashed(PHONE))).toBe(true)
+
+    await api('DELETE', `/murmur/anywhere/phones/${PHONE}`)
+    await vi.waitFor(() => expect(told.at(-1)!.phones).toEqual([]))
+    expect(list.allowed(hashed(PHONE))).toBe(false)
+  })
+
+  it('goes on as it was when the gate can’t be told, and tells it again shortly', async () => {
+    vi.useFakeTimers()
+    up = false
+    expect((await api('PUT', '/murmur/anywhere', { on: true })).body).toMatchObject({ on: true })
+    expect((await api('POST', '/murmur/anywhere/code')).status).toBe(200)
+    expect(told).toHaveLength(0)
+    up = true
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(told).toHaveLength(1)
+    // And again twice a day, so its word never lapses.
+    await vi.advanceTimersByTimeAsync(12 * 60 * 60_000 + 1000)
+    expect(told).toHaveLength(2)
+  })
+
+  it('tells nobody once it’s turned off', async () => {
+    vi.useFakeTimers()
+    await api('PUT', '/murmur/anywhere', { on: true })
+    await api('PUT', '/murmur/anywhere', { on: false })
+    const before = told.length
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60_000)
+    expect(told).toHaveLength(before)
+  })
+
+  it('tells no gate where the relays aren’t Murmur’s own', async () => {
+    await anywhere.stop()
+    anywhere = make({ gate: () => null, tell })
+    await api('POST', '/murmur/anywhere/code')
+    expect(told).toHaveLength(0)
+  })
+})
 
 describe.skipIf(!real)('with the library itself', () => {
   type Iroh = typeof import('@number0/iroh')
@@ -997,7 +1490,7 @@ describe.skipIf(!real)('with the library itself', () => {
     const connection = await dial()
     const myId = Buffer.from(phone.id().toBytes()).toString('hex')
 
-    expect(await ask(connection, pairWith(middle(code), 'Test iPhone'))).toEqual({ status: 200, text: JSON.stringify({ ok: true, port }) })
+    expect(await ask(connection, pairWith(middle(code), 'Test iPhone'))).toEqual({ status: 200, text: JSON.stringify({ ok: true, port, address: `http://studio.local:${port}` }) })
     expect((await on()).phones).toMatchObject([{ id: myId, name: 'Test iPhone', here: true }])
 
     expect(await ask(connection, get('/hello', { 'X-Forwarded-Proto': 'https' }))).toEqual({ status: 200, text: 'hello' })
@@ -1038,6 +1531,11 @@ describe.skipIf(!real)('with the library itself', () => {
     expect((await on()).phones).toEqual([])
   })
 
+  it('has the id the gate works out from its key', async () => {
+    const key = randomBytes(32)
+    expect(idOf(key)).toBe(real!.idOf(key))
+  })
+
   it('brings a megabyte each way through whole', async () => {
     const { code } = await anywhere.newCode()
     const connection = await dial()
@@ -1049,5 +1547,6 @@ describe.skipIf(!real)('with the library itself', () => {
     const { status, body } = parse(Buffer.from(await stream.recv.readToEnd(2_000_000)))
     expect(status).toBe(200)
     expect(body.equals(BIG)).toBe(true)
-  })
+    // (A machine busy with other things takes its time over two megabytes of encryption.)
+  }, 20_000)
 })

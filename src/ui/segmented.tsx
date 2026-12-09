@@ -1,6 +1,7 @@
 import { motion, useReducedMotion } from 'motion/react'
 import { useId, type KeyboardEvent, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
+import { haptic } from '@/lib/haptics'
 
 /** `name` says what a label that isn't words stands for (a glyph), for screen readers. */
 type Option<T extends string> = { value: T; label: ReactNode; name?: string }
@@ -53,7 +54,11 @@ export function Segmented<T extends string>({
             aria-label={o.name}
             tabIndex={active || (i === 0 && !options.some((x) => x.value === value)) ? 0 : -1}
             data-value={o.value}
-            onClick={() => onChange(o.value)}
+            onClick={() => {
+              // Moving to another choice is felt; pressing the one you're on isn't.
+              if (!active) haptic('select')
+              onChange(o.value)
+            }}
             className={cn(
               'group relative h-8 min-w-0 flex-1 rounded-full px-3 text-footnote select-none transition-[color,font-weight] duration-200',
               active ? 'font-semibold text-ink' : 'font-medium text-ink-2 hover:text-ink',

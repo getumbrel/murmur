@@ -17,6 +17,7 @@ import { create } from 'zustand'
 import { gateway, stateOfAll, useAway as useHermesAway, useConnection } from '@/hermes/gateway'
 import { hermesIds, onHermesIds } from '@/hermes/instance'
 import { openedKept } from '@/lib/keep-app'
+import { isNative } from '@/lib/native'
 
 export type Away = 'offline' | 'murmur' | 'hermes'
 
@@ -28,7 +29,18 @@ const online = () => typeof navigator === 'undefined' || navigator.onLine !== fa
  * connection drops when the device or Murmur is out of reach, and after the
  * few seconds a restart takes when it's only Hermes.
  */
-export const useReach = create<{ away?: Away }>(() => ({ away: openedKept ? (online() ? 'murmur' : 'offline') : undefined }))
+export const useReach = create<{ away?: Away }>(() => ({ away: startsAway() }))
+
+/**
+ * In a browser the saved page opens only because the server didn't answer. Murmur's app opens it sooner than that,
+ * while its way to Murmur is still being made, so there it says nothing by itself: the connection says so if it
+ * doesn't come up, a moment later, like any other drop.
+ */
+function startsAway(): Away | undefined {
+  if (!openedKept) return undefined
+  if (!online()) return 'offline'
+  return isNative ? undefined : 'murmur'
+}
 
 /** What's out of reach for every agent right now, if anything. */
 export const useAway = () => useReach((s) => s.away)

@@ -367,6 +367,15 @@ const scrims = new Map<string, MotionValue<number>>()
 const listeners = new Set<() => void>()
 const subscribe = (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn))
 
+/** Whether any sheet is open, for something that waits for the screen to be clear (What's new). */
+export function useAnySheet() {
+  return useSyncExternalStore(
+    subscribe,
+    () => stack.length > 0,
+    () => false,
+  )
+}
+
 function useCovered(id: string) {
   return useSyncExternalStore(
     subscribe,

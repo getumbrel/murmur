@@ -21,6 +21,7 @@ import { FindPhotos, StagePhotos, type StagePhoto } from './stage-photos'
 import { endCall, finishTurn, setMinimized, setMuted, useTalk, voicePosition, type Phase, type StageItem, type Step } from './talk'
 import { voiceChip, type VoiceChoice } from './voice-setup'
 import { useNativeCall } from './native-call'
+import { haptic } from '@/lib/haptics'
 import './talk.css'
 
 const PreviewFrame = lazy(() => import('@/features/media/preview-frame').then((m) => ({ default: m.PreviewFrame })))
@@ -637,7 +638,10 @@ function Controls({ onType }: { onType: () => void }) {
         aria-pressed={muted}
         aria-label={muted ? 'Unmute' : 'Mute'}
         title={muted ? 'Unmute' : 'Mute'}
-        onClick={() => setMuted(!muted)}
+        onClick={() => {
+          haptic()
+          setMuted(!muted)
+        }}
       >
         {muted ? <MicOff size={24} strokeWidth={1.9} /> : <Mic size={24} strokeWidth={1.9} />}
       </button>

@@ -57,7 +57,7 @@ vi.mock('./instance', () => ({
   HERMES_GONE: 'hermes-gone',
   HERMES_PARAM: 'hermes',
   noteHome: () => {},
-  onHermesIds: () => {},
+  onHermesIds: () => () => {},
 }))
 vi.mock('./route', () => ({
   routeCall: (_method: string, params: Record<string, unknown>, on?: string | null) => ({ hermes: on ?? null, params }),

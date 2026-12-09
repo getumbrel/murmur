@@ -87,7 +87,7 @@ export function useAgentActions() {
         hermes,
       )
       const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
-      haptic()
+      haptic('success')
       setBusy(false)
       setBorn(true)
       await wait(calm ? 0 : 650)

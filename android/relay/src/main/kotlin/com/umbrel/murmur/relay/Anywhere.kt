@@ -1,23 +1,28 @@
-// Reaching a Murmur from anywhere.
+// Reaching a Murmur.
 //
-// At home the relay dials Murmur at its address on the home network. Away
-// from home there is no such address, so Murmur's server and this device each
-// hold a key, and a library that connects two keys carries the same bytes
-// between them: directly where the networks allow, through a relay server of
-// its makers' where they don't, encrypted end to end either way
-// (docs/ANYWHERE.md). Murmur's server only lets in the devices it knows.
+// A Murmur has no address a phone can count on: at home it's on one network,
+// away it's on none the phone can see. So Murmur's server and this device
+// each hold a key, and a library that connects two keys carries the bytes
+// between them: straight across the home network when both are on it,
+// directly across the internet where the networks allow, through a relay
+// server where they don't, encrypted end to end every way (docs/ANYWHERE.md).
+// Murmur's server only lets in the devices it knows, and a device comes to be
+// one by showing it a code (Settings › Devices › Add a device).
 //
 // The library isn't part of this one, which needs nothing but Kotlin's own and
-// builds and tests on a computer as it is. The app brings it, as a `Carrier`,
-// and the relay asks nothing more of it than a stream of bytes each way.
+// builds and tests on a computer as it is. The app brings it, as a `Carrier`
+// (app's Away.kt), and the relay asks nothing more of it than a stream of
+// bytes each way.
 // The twin of ios/MurmurKit/Sources/MurmurKit/Anywhere.swift.
 
 package com.umbrel.murmur.relay
 
 import java.io.IOException
+import java.net.HttpURLConnection
 import java.net.URI
+import java.security.MessageDigest
 
-/** Where a Murmur is from anywhere: what its server says of itself at home (`GET /murmur/anywhere`), or what a code carried. */
+/** Where a Murmur is: what its code carried, and what it said when it took the code. */
 public class Remote(id: String, relay: String? = null, port: Int) {
   /** The server's own id, 64 hex characters. It never changes. */
   public val id: String = id.lowercase()
@@ -57,7 +62,7 @@ public interface Carried {
   public fun cancel()
 }
 
-/** The way to a Murmur from anywhere, which the app brings. */
+/** The way to a Murmur, which the app brings. */
 public interface Carrier {
   /** This device's own id, which a Murmur's server knows it by. */
   public val id: String
@@ -68,13 +73,72 @@ public interface Carrier {
 }
 
 /**
- * The code a Murmur shows for a phone that can't find it by itself (Settings › Anywhere › Add a phone):
- * `murmur://anywhere/<base32>` with the server's id and a secret that works once, for ten minutes.
+ * Murmur's own relays, and the gate they ask who to let in.
+ *
+ * Umbrel runs the relay servers Murmur's app and server meet through when they can't reach each other directly. They're
+ * for Murmur, so each asks a gate about whoever connects, and the gate knows only who a Murmur has vouched for
+ * (server/vouch.ts, gate/README.md). A device its Murmur knows is vouched for by that Murmur. One with only a code
+ * isn't known yet, so it shows the gate a scramble of the code, which its Murmur left there when it made it, and is
+ * let in for the few minutes it takes to be known. The gate can't turn the scramble back into the code.
+ */
+public object Gate {
+  /** The relays, nearest first by the library's own measure. */
+  @JvmField public val RELAYS: List<String> = listOf("https://murmur-relay-fra.umbrel.com/", "https://murmur-relay-nyc.umbrel.com/", "https://murmur-relay-sgp.umbrel.com/")
+
+  /** Where a device with a new code says so. */
+  public const val ADDRESS: String = "https://murmur-gate.umbrel.com"
+
+  /** The relays by the short names a code calls them (`MURMUR://ANYWHERE/…/FRA`), lowercase. */
+  @JvmField public val NAMED: Map<String, String> = mapOf("fra" to RELAYS[0], "nyc" to RELAYS[1], "sgp" to RELAYS[2])
+
+  /** How long the gate is waited for before the code is tried anyway. */
+  internal const val PATIENCE_MS = 4_000
+
+  /** Whether a relay a code names is one of Murmur's own: nobody else's has a gate to tell. */
+  internal fun runs(relay: String?): Boolean {
+    val host = relay?.let { runCatching { URI(it).host }.getOrNull() } ?: return true
+    return RELAYS.any { URI(it).host == host }
+  }
+
+  /** What a device shows for a code: its letters, scrambled. */
+  internal fun proof(code: Code): String =
+    MessageDigest.getInstance("SHA-256").digest("murmur-gate-proof:${code.text}".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+  /**
+   * Shows the gate at `address` this code's scramble, so Murmur's relays let this device through to the Murmur that
+   * made it. Whatever the gate says, the code is tried next: its Murmur may be reachable without a relay, and says no
+   * for itself.
+   */
+  internal fun claim(address: String, code: Code, phone: String) {
+    if (!runs(code.remote.relay)) return
+    val body = "{\"murmur\":\"${code.remote.id}\",\"phone\":\"$phone\",\"proof\":\"${proof(code)}\"}".toByteArray(Charsets.UTF_8)
+    runCatching {
+      val connection = URI("${address.trimEnd('/')}/claim").toURL().openConnection() as HttpURLConnection
+      try {
+        connection.requestMethod = "POST"
+        connection.connectTimeout = PATIENCE_MS
+        connection.readTimeout = PATIENCE_MS
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.outputStream.use { it.write(body) }
+        connection.responseCode
+      } finally {
+        connection.disconnect()
+      }
+    }
+  }
+}
+
+/**
+ * The code a Murmur shows to let a phone in (Settings › Devices › Add a device):
+ * `murmur://anywhere/<base32>` with the server's id and a secret that works once, for ten minutes, then maybe where to
+ * start looking: one of Murmur's own relays by name (`MURMUR://ANYWHERE/<BASE32>/FRA`, the compact form, all in
+ * capitals) or anyone else's (`?r=<URL>`). Read in any case.
  */
 public class Code private constructor(
   /** The server it leads to. Its port isn't known until the server has answered. */
   public val remote: Remote,
-  /** What the server is handed back, whole. */
+  /** What the server is handed back: the 69 letters, lowercase. */
   public val text: String,
 ) {
   override fun equals(other: Any?): Boolean = other is Code && other.remote == remote && other.text == text
@@ -94,6 +158,13 @@ public class Code private constructor(
         if (text.lowercase().startsWith(prefix)) text = text.substring(prefix.length)
       }
       text = text.lowercase()
+      // One of Murmur's own relays, by name.
+      val slash = text.indexOf('/')
+      if (slash >= 0) {
+        if (relay != null) return null
+        relay = Gate.NAMED[text.substring(slash + 1)] ?: return null
+        text = text.substring(0, slash)
+      }
       val bytes = base32(text) ?: return null
       if (bytes.size != 43 || bytes[0].toInt() != 1) return null
       // A hint that isn't a relay's address is no hint.

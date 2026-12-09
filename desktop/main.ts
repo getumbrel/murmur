@@ -26,8 +26,11 @@ import {
   type WebContents,
 } from 'electron'
 import { randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { startServer, type RunningServer, type ServerOptions } from '../server/app.ts'
+import { stopAnywhere } from '../server/anywhere.ts'
+import { loadIroh } from '../server/anywhere-iroh.ts'
 import type { NativeNote } from '../server/notifications.ts'
 import { contextMenu, onNewWindow } from './menu.ts'
 import { readState, saveState, type Bounds } from './state.ts'
@@ -54,8 +57,18 @@ if (SMOKE && isMac) app.commandLine.appendSwitch('use-mock-keychain')
 // Only this app's own pages send the header, so nothing else on the computer
 // can use the server through its port. A new one every launch. Not a cookie:
 // cookies ignore the port, so the page would hand one to any other loopback
-// server it loads an image from.
+// server it loads an image from. The one other way in is a device added in
+// Settings › Devices: the server's Anywhere adds the header to that device's
+// requests itself, from inside this process, and the device never learns it
+// (server/anywhere.ts, docs/DESKTOP.md).
 const ACCESS = { name: 'x-murmur-desktop', value: randomBytes(32).toString('base64url') }
+
+// The library Devices runs on, with the binary for the machine this build is
+// for, carried beside the app's bundle (desktop/scripts/after-pack.cjs): never
+// inside app.asar, since a binary can't be loaded from there. A build for a
+// machine the library has no binary for (an Intel Mac) carries none, and
+// Settings has no Devices. In development it's node_modules'.
+const IROH_DIR = app.isPackaged ? join(process.resourcesPath, 'app.asar.unpacked', 'iroh') : undefined
 
 const TITLE_BAR_HEIGHT = 44
 const theme = () =>
@@ -86,6 +99,7 @@ async function serve() {
     env: {},
     requireHeader: ACCESS,
     notify,
+    irohDir: IROH_DIR,
   }
   // The last port again if it's free: the app's local storage belongs to its origin, port included.
   const wanted = DEV_SERVER_PORT ?? readState().port
@@ -388,7 +402,10 @@ function smoke(window: BrowserWindow) {
     for (let i = 0; i < 100; i++) {
       if (await window.webContents.executeJavaScript(rendered).catch(() => false)) {
         clearTimeout(timer)
-        console.log(`murmur-smoke-ok ${app.getVersion()} ${process.platform}-${process.arch}`)
+        // The library Devices runs on, where this build carries it: it must load here, in the packaged app.
+        const carried = IROH_DIR ? existsSync(join(IROH_DIR, 'index.js')) : false
+        if (carried && !(await loadIroh(IROH_DIR))) return fail('this build carries the library Devices runs on, and it doesn’t load')
+        console.log(`murmur-smoke-ok ${app.getVersion()} ${process.platform}-${process.arch} devices=${carried ? 'yes' : 'no'}`)
         return app.exit(0)
       }
       await new Promise((done) => setTimeout(done, 200))
@@ -441,6 +458,10 @@ if (!app.requestSingleInstanceLock()) {
   })
   app.on('before-quit', () => {
     quitting = true
+    // A device that's connected through Devices is hung up on now, and told why, while the windows close: the app
+    // doesn't wait on it (holding a quit back here keeps a Mac app from quitting on SIGTERM), and hanging up is sent
+    // at once, so it's gone before the app is.
+    void stopAnywhere()
   })
   // Installing an update closes the windows before 'before-quit'.
   if (isMac) autoUpdater.on('before-quit-for-update', () => (quitting = true))

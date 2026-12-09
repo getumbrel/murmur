@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Check, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { haptic } from '@/lib/haptics'
 
 // Grouped inset lists, the way Settings does it. Separators are inset to
 // where the text starts (past the icon, when a row has one), so the left
@@ -89,7 +90,10 @@ export function CheckRow({
       role="checkbox"
       aria-checked={on}
       disabled={disabled}
-      onClick={onToggle}
+      onClick={() => {
+        haptic('select')
+        onToggle()
+      }}
       data-has-icon=""
       className="flex min-h-13 w-full items-center gap-3 px-4 py-2.5 text-left transition-colors select-none focus-visible:-outline-offset-2 enabled:hover:bg-fill-1 enabled:active:bg-fill-2 disabled:cursor-default"
     >

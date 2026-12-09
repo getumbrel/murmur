@@ -79,7 +79,8 @@ private struct Window: View {
       if model.covered {
         // (Never in the way of a tap: it's on its way out the moment there's something to tap. And it fades as one
         // layer: faded piece by piece, its colour would hide the page's mark halfway while its own mark fades.)
-        Cover(since: model.coveredSince, mark: model.murmur != nil).compositingGroup().transition(.opacity).zIndex(2).allowsHitTesting(false)
+        Cover(since: model.coveredSince, mark: model.murmur != nil, whole: model.murmur.map { model.whole.contains($0.store) } ?? true)
+          .compositingGroup().transition(.opacity).zIndex(2).allowsHitTesting(false)
       }
     }
     .animation(.easeOut(duration: 0.24), value: model.covered)
@@ -129,6 +130,10 @@ private struct Cover: View {
   /// A Murmur is being waited on. Before there's one it's the colour alone: the app's own page opens on the mark forming
   /// out of it, and a mark already standing there would spoil that.
   let mark: Bool
+  /// The page lays itself out by the window's shape (AppModel.whole), so its splash is centred on the screen: beside a
+  /// folding iPhone's camera, the other side keeps the same room (`safe-x-centred` in src/styles.css). A Murmur from
+  /// before that centres it between the safe area's sides, and so does this.
+  let whole: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   /// The window's fold, while a folding iPhone is part open.
   @State private var fold: Shape.Fold?
@@ -174,8 +179,9 @@ private struct Cover: View {
           .accessibilityHidden(true)
       }
     }
-    // (Centred between the sides that are the page's, as the page's own is: beside a folding iPhone's camera, not under it.)
-    .ignoresSafeArea(.container, edges: .vertical)
+    // (Centred where the page's own is: on the screen, clear of a folding iPhone's camera by as much on the other side; or,
+    // for a Murmur from before that, between the safe area's sides.)
+    .ignoresSafeArea(.container, edges: whole ? .all : .vertical)
     .background(Color("Background").ignoresSafeArea())
     .background(FoldReader(fold: $fold, known: $known).ignoresSafeArea())
     .accessibilityElement()

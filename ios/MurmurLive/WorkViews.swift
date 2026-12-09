@@ -179,10 +179,14 @@ private struct WorkTitle: View {
         .fixedSize(horizontal: false, vertical: true)
     } else {
       VStack(alignment: .leading, spacing: 2) {
+        // Whole words before a cut: on a narrow card (a folding iPhone's outer screen, beside Open) it closes up and
+        // comes down a size rather than lose its last word ("Scout is askin…").
         Text(look.headline)
           .font(.system(size: nameSize, weight: .semibold))
           .foregroundStyle(.white)
           .lineLimit(1)
+          .allowsTightening(true)
+          .minimumScaleFactor(0.8)
           .contentTransition(.opacity)
         ChatTitle(title: look.title, size: lineSize)
       }
@@ -263,10 +267,11 @@ struct ExpandedWork: View {
       // As the call's: the row sits a little further in than the mock-ups have it, inside where iOS clips the island.
       WorkBuddy(look: look, size: 52, light: 40, shift: CGSize(width: 3, height: 4))
         .accessibilityHidden(true)
+      // (The words take all the room up to what's at the right, not a spacer's: on a narrow island every point is theirs.)
       WorkTitle(look: look, nameSize: 15, lineSize: 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(look.spoken)
-      Spacer(minLength: 8)
       if !look.lost {
         switch look.phase {
         case .working: WorkTime(since: look.since, size: 15, tint: look.tint).padding(.trailing, 4).accessibilityHidden(true)
@@ -288,10 +293,11 @@ struct LockScreenWork: View {
   var body: some View {
     HStack(alignment: .center, spacing: 12) {
       BuddyView(hue: look.hue, seed: look.seed, state: look.pose, size: 52)
+      // (Up to what's at the right, as in the island: a folding iPhone's outer screen leaves the card about 350 points.)
       WorkTitle(look: look, nameSize: 17, lineSize: 15)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(look.spoken)
-      Spacer(minLength: 8)
       if !look.lost {
         switch look.phase {
         case .working:

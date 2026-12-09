@@ -1,37 +1,38 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/ui/button'
 import type { BuddyState } from '@/ui/buddy'
 import { haptic } from '@/lib/haptics'
 import { native, type MurmurNative } from '@/lib/native'
 import { usePrefersReducedMotion } from '@/lib/use-media'
-import { useShape } from '@/lib/shape'
 import { Welcome } from '@/features/onboarding/welcome'
-import { AddressField } from './address'
-import { codeHeld, framed, fromScan, looked, looksNow, scanFrom, screenOf, sendCode, startOf, tidyAddress, type Screen, type Search, type View } from './flow'
-import { FoundCards, OpenButton } from './found'
+import { Agreement } from './agreement'
+import { CodeField } from './code'
+import { codeHeld, doneFrom, framed, fromScan, scanFrom, screenOf, sendCode, startOf, tidyCode, type Screen, type View } from './flow'
 import { Frame, QuietLink } from './frame'
 import { carryMark, markMet, metBefore } from './meet'
-import { Note } from '@/features/connection/fields'
-import { problemOf, relay, type Found, type Problem, type RelayState } from './relay'
+import { OpenButton } from './open-button'
+import { problemOf, relay, type Murmur, type Problem, type RelayState } from './relay'
 import { HOLD_MS, Scanner, useCamera, useCanScan } from './scanner'
 import { ThisDevice } from './this-device'
-import { openProblem, scanWords, screenWords, switchWords, welcomeWords } from './words'
+import { WhereTheCodeIs } from './where'
+import { addAnotherWords, anotherWords, removedWords, scanWords, screenWords, standingWords, thisDeviceTitle, updateWords, welcomeWords } from './words'
 
 // The app's own page (iPhone or Android): what the relay inside the app shows when there's
-// no Murmur to show. The very first time, it's Meet Murmur (the murmuration,
-// then Find my Murmur), and nothing is looked for until that's pressed, so the
-// device's question about the network comes because the person asked for
-// something. Every other time it looks at once, with nothing to press: on most
-// networks the next thing on screen is "On your Umbrel" and a button. It also
-// stands in for a Murmur that isn't answering, and it's where Murmur's
-// Settings sends someone who wants this device to open a different one.
+// no Murmur to show. A Murmur comes to be this device's one way: by the code
+// it shows in its own Settings, scanned or pasted. So the very first time it's
+// Meet Murmur (the murmuration, then Connect my Murmur), and then one screen
+// that shows where the code is, with the camera a tap away. It also stands in
+// for a Murmur that isn't answering, or that this app is too old or too new
+// for, says so when a Murmur has removed this device (the relay has let it go
+// by then), and it's where Murmur's Settings sends someone who wants this
+// device to open a different one.
 //
 // It's bundled into the app (npm run ios:shell, android:shell) and talks only to the relay
 // (relay.ts). /native.html shows every screen in a browser, against answers
 // made up in mock.ts.
 
 /** Resolves once the page is in front (at once if it is). */
-const seen = () =>
+const inFront = () =>
   new Promise<void>((resolve) => {
     if (!document.hidden) return resolve()
     const onShow = () => {
@@ -42,10 +43,6 @@ const seen = () =>
     document.addEventListener('visibilitychange', onShow)
   })
 
-/** Looking stays up at least this long, so a quick answer doesn't flash a screen past. */
-const LOOK_MS = 800
-/** Found: the Buddy is glad this long before it makes way for the card (which is at rest well inside a second). */
-const GLAD_MS = 420
 /** How long the camera's screen takes to fade out (shell.css, scan-out). */
 const SCAN_OUT_MS = 230
 /** How long the camera's screen waits for the camera before it comes up anyway. */
@@ -57,7 +54,7 @@ export type ShellProps = {
   /** The app's bridge. The playground passes a stand-in. */
   bridge?: MurmurNative
   /** Playground only: start on a given screen. `met`: whether this device has met Murmur, in place of what it remembers. */
-  initial?: { view?: View; address?: string; problem?: Problem | 'unknown'; opened?: string; met?: boolean }
+  initial?: { view?: View; code?: string; problem?: Problem | 'unknown'; opened?: boolean; met?: boolean }
 }
 
 export function Shell({ bridge = native, initial }: ShellProps) {
@@ -80,14 +77,14 @@ export function Shell({ bridge = native, initial }: ShellProps) {
 
 /** How each screen's Buddy is doing. The screens without one have something of their own to show. */
 const HEROES: Partial<Record<Screen, BuddyState>> = {
-  looking: 'working',
-  nothing: 'idle',
-  'not-allowed': 'waiting',
   'cant-reach': 'offline',
-  // It needs the person: only they know whether the Umbrel was reset.
-  changed: 'waiting',
-  // So does a code for another Murmur: only they know whether it's theirs.
-  switch: 'waiting',
+  // Nothing's wrong and nothing's waiting on anyone: the Buddy is simply there while it's said what happened.
+  removed: 'idle',
+  // They need the person: only they can update the app, or Murmur.
+  'update-app': 'waiting',
+  'update-murmur': 'waiting',
+  // So does a code for a Murmur this device doesn't know: only they know whether they asked for it.
+  another: 'waiting',
   // And the camera, when the device won't let Murmur use it: only they can allow it.
   'camera-denied': 'waiting',
   'camera-unavailable': 'idle',
@@ -96,15 +93,14 @@ const HEROES: Partial<Record<Screen, BuddyState>> = {
 function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: MurmurNative; initial?: ShellProps['initial'] }) {
   const reduced = usePrefersReducedMotion()
   const device = state?.app.device
-  // The Murmur this device opens. Forgetting it leaves none.
-  const [server, setServer] = useState(state?.server ?? null)
+  // The Murmurs this device knows, and the one it opens. Forgetting the last leaves none.
+  const [murmurs, setMurmurs] = useState(state?.murmurs ?? [])
+  const [murmur, setMurmur] = useState(state?.murmur ?? null)
   // Where the person is, and how they got there: Back goes down the stack.
-  // A code scanned with the Camera, or opened from a link, arrives in the address (AppModel.take): it's entered as if pasted,
-  // or asked about first when this device already has a Murmur (codeLands).
+  // A code scanned with the Camera, or opened from a link, arrives in the address (AppModel.take): it's sent as if pasted,
+  // or asked about first when it's for a Murmur this device doesn't know and it has one already (codeLands).
   const [linked] = useState(() => new URLSearchParams(location.search).get('code') ?? undefined)
-  const [stack, setStack] = useState<View[]>(() =>
-    startOf(state, { linked: !!linked, met: initial?.met ?? metBefore(), first: initial?.view }),
-  )
+  const [stack, setStack] = useState<View[]>(() => startOf(state, { linked, met: initial?.met ?? metBefore(), first: initial?.view }))
   const view = stack[stack.length - 1]
   const [step, setStep] = useState(0)
   const go = (next: View[] | ((stack: View[]) => View[])) => {
@@ -113,46 +109,32 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
   }
   // A device that has had a Murmur has met Murmur, whatever happens to it next (Forget, say).
   useEffect(() => {
-    if (state?.server) markMet()
+    if (state?.murmur) markMet()
   }, [state])
 
   // ── Meeting Murmur ──
 
-  // Find my Murmur pressed: the search is under it, and Meet Murmur is leaving, its mark on its way up into the lockup.
+  // Connect my Murmur pressed: where the code is, under it, and Meet Murmur is leaving, its mark on its way up into the lockup.
   const [leaving, setLeaving] = useState(false)
   const welcome = useRef<HTMLDivElement>(null)
   const welcomeMark = useRef<HTMLDivElement>(null)
   const page = useRef<HTMLDivElement>(null)
-  // Looking waits for the mark to land: the system's question about the network comes then, over a Buddy already
-  // looking, not over the glide.
-  const [landing, setLanding] = useState(false)
-  const findMine = () => {
+  const begin = () => {
     markMet()
     setLeaving(true)
-    setLanding(true)
-    go(['search'])
+    go(['connect'])
   }
   useLayoutEffect(() => {
     if (!leaving || !welcome.current || !page.current) return
-    return carryMark({
-      welcome: welcome.current,
-      mark: welcomeMark.current,
-      page: page.current,
-      reduced,
-      landed: () => {
-        setLeaving(false)
-        setLanding(false)
-      },
-    })
+    return carryMark({ welcome: welcome.current, mark: welcomeMark.current, page: page.current, reduced, landed: () => setLeaving(false) })
   }, [leaving])
 
   // ── Opening ──
 
-  // The Murmur being connected to, by its origin (or the address as typed), and whether it has been.
-  const [opening, setOpening] = useState(initial?.opened)
+  // A Murmur is being asked to let this device in, or another it knows is being opened; and whether it has been.
+  const [opening, setOpening] = useState(!!initial?.opened)
   const [opened, setOpened] = useState(!!initial?.opened)
-  const [note, setNote] = useState<{ origin: string; words: string }>()
-  const busy = !!opening
+  const busy = opening
 
   /** It's this device's Murmur now: the two in the lockup hop, and once they've landed the app opens it. */
   const arrive = () => {
@@ -161,76 +143,23 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
     setTimeout(() => location.replace('/'), reduced ? 0 : HOP_MS)
   }
 
-  const open = async (found: Found) => {
-    if (busy) return
-    setOpening(found.origin)
-    setNote(undefined)
-    try {
-      await relay.connect(found.origin)
-      arrive()
-    } catch (e) {
-      setOpening(undefined)
-      haptic('warning')
-      setNote({ origin: found.origin, words: openProblem(problemOf(e), found, device) })
-    }
-  }
-
-  // ── Looking ──
-
-  const [search, setSearch] = useState<Search>({ is: 'looking' })
-  const round = useRef(0)
-  // Found while the Buddy was on screen looking: it's glad for a beat, then makes way for the card.
-  const [glad, setGlad] = useState(false)
-  const showing = useRef(view)
-  showing.current = view
-  const gladFor = useRef(0)
-  const look = useCallback(async () => {
-    const mine = ++round.current
-    setSearch({ is: 'looking' })
-    setGlad(false)
-    setNote(undefined)
-    const [answer] = await Promise.all([relay.find().catch(() => undefined), new Promise((r) => setTimeout(r, LOOK_MS))])
-    // Asked again since: that answer is the one to show.
-    if (round.current !== mine) return
-    const now = looked(answer)
-    setSearch(now)
-    if (now.is === 'found' && showing.current === 'search') {
-      haptic('tick')
-      setGlad(true)
-      window.clearTimeout(gladFor.current)
-      gladFor.current = window.setTimeout(() => setGlad(false), GLAD_MS)
-    }
-  }, [])
-  useEffect(() => () => window.clearTimeout(gladFor.current), [])
-  // Nothing to press (looksNow says when).
-  const searching = looksNow(stack, { linked: !!linked, landing })
-  useEffect(() => {
-    if (searching && round.current === 0) void look()
-  }, [searching, look])
-  /** Asked for by hand: the screen it leads to starts at its title, like any other. */
-  const lookAgain = () => {
-    setStep((n) => n + 1)
-    void look()
-  }
-
-  // ── An address ──
+  // ── A code ──
 
   const field = useRef<HTMLInputElement>(null)
-  const [address, setAddress] = useState(linked ?? initial?.address ?? '')
+  const [code, setCode] = useState(linked ?? initial?.code ?? '')
   const [problem, setProblem] = useState<Problem | 'unknown' | undefined>(initial?.problem)
 
   /** `given`: a code the camera saw, sent as if pasted. */
   const connect = async (given?: string) => {
-    const typed = tidyAddress(given ?? address)
+    const typed = tidyCode(given ?? code)
     if (!typed || busy) return
-    setOpening(typed)
+    setOpening(true)
     setProblem(undefined)
     try {
-      const found = await relay.probe(typed)
-      await relay.connect(found.origin)
+      await relay.pair(typed)
       arrive()
     } catch (e) {
-      setOpening(undefined)
+      setOpening(false)
       haptic('warning')
       setProblem(problemOf(e) ?? 'unknown')
       // Back where the fix is typed, once the field takes typing again.
@@ -241,8 +170,8 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
   // (Once: a page opened again from the same link mustn't show a used code a second time, or ask about it again.)
   const spend = () => history.replaceState(null, '', location.pathname)
   const sent = useRef(false)
-  // Until Switch, or the person's own Connect, when it's held (codeHeld).
-  const [held, setHeld] = useState(() => codeHeld(state))
+  // Until Open the other one, or the person's own Connect, when it's held (codeHeld).
+  const [held, setHeld] = useState(() => !!linked && codeHeld(state, linked))
   useEffect(() => {
     if (!linked || sent.current || held) return
     sent.current = true
@@ -258,14 +187,22 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
   // ── The other ways through ──
 
   const settings = bridge?.openSettings ? () => bridge.openSettings?.() : undefined
-  // Gone to Settings from a Murmur the device wouldn't let the app reach: coming back is the moment to try it again.
-  const awayToAllow = useRef(false)
+  const update = bridge?.update ? () => bridge.update?.() : undefined
   const reload = () => location.reload()
   const [reloading, setReloading] = useState(false)
   const tryAgain = () => {
     setReloading(true)
     reload()
   }
+  // Back from wherever the app is updated: the moment to see whether it's enough now.
+  const awayToUpdate = useRef(false)
+  useEffect(() => {
+    const onReturn = () => {
+      if (document.visibilityState === 'visible' && awayToUpdate.current) reload()
+    }
+    document.addEventListener('visibilitychange', onReturn)
+    return () => document.removeEventListener('visibilitychange', onReturn)
+  }, [])
 
   // ── Scanning a code ──
 
@@ -283,35 +220,35 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
   }
   const unscan = () => {
     go((s) => s.slice(0, -1))
-    if (stack[stack.length - 2] === 'address') requestAnimationFrame(() => field.current?.focus({ preventScroll: true }))
+    if (stack[stack.length - 2] === 'code') requestAnimationFrame(() => field.current?.focus({ preventScroll: true }))
   }
-  /** Typed instead (Enter the code): the address, as for a pasted code. */
+  /** Typed instead (Enter the code): where a code is typed, as for a pasted one. */
   const typeInstead = () => go(fromScan)
   /**
    * Murmur's code, caught: it's used right there, over the held picture, never shown as text. In, and the window says
-   * so for a beat before Murmur takes over; anything else, and it's the address, with the code in the field and what
-   * went wrong under it, as for a pasted code (to try again, or paste another).
+   * so for a beat before Murmur takes over; anything else, and it's where a code is typed, with the code in the field
+   * and what went wrong under it, as for a pasted one (to try again, or paste another).
    */
-  const onCode = (code: string) => {
-    setCaught(code)
-    setOpening(code)
-    setNote(undefined)
+  const onCode = (seen: string) => {
+    setCaught(seen)
+    setOpening(true)
     // (However quick the answer, the corners have closed and the picture has held still first.)
     const beat = new Promise((r) => setTimeout(r, HOLD_MS))
     void (async () => {
       try {
-        const found = await relay.probe(tidyAddress(code))
-        await relay.connect(found.origin)
+        await relay.pair(tidyCode(seen))
         await beat
         // Put away meanwhile: the window says it worked when the person's back to see it, then Murmur.
-        await seen()
-        arrive()
+        await inFront()
+        setOpened(true)
+        haptic('success')
+        setTimeout(() => location.replace('/'), reduced ? 0 : HOP_MS)
       } catch (e) {
         await beat
         haptic('warning')
-        setOpening(undefined)
+        setOpening(false)
         setCaught(undefined)
-        setAddress(code)
+        setCode(seen)
         setProblem(problemOf(e) ?? 'unknown')
         go(fromScan)
         requestAnimationFrame(() => field.current?.select())
@@ -349,81 +286,66 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
     return () => window.clearTimeout(t)
   }, [overlaid])
 
-  const screen = screenOf(under, search, camera)
-  // Back from Settings, where the app is let onto the network: look again (or try the Murmur again) without being asked.
-  useEffect(() => {
-    if (screen !== 'not-allowed') return
-    const onReturn = () => {
-      if (document.visibilityState !== 'visible') return
-      if (view === 'search') void look()
-      else if (awayToAllow.current) reload()
-    }
-    document.addEventListener('visibilitychange', onReturn)
-    return () => document.removeEventListener('visibilitychange', onReturn)
-  }, [screen, view, look])
+  const screen = screenOf(under, camera)
 
-  const different = () => {
-    go([...stack, 'search'])
-    void look()
+  // ── The Murmurs this device knows ──
+
+  /** Opens another of them: it's this device's Murmur from now on, and the rest are kept. */
+  const openOther = async (other: Murmur) => {
+    await relay.open(other.id)
+    setMurmur(other)
+    arrive()
   }
+  /** Forgets the one it opens. Another it knows takes its place; with none left, it's back to where a code goes. */
   const forget = async () => {
     await relay.forget()
-    setServer(null)
-    go(['search'])
-    void look()
+    const now = await relay.state().catch(() => null)
+    setMurmurs(now?.murmurs ?? [])
+    setMurmur(now?.murmur ?? null)
+    if (!now?.murmur) go(['connect'])
+  }
+  const another = () => go([...stack, 'connect'])
+  // Still the Murmur the page was opened for (not another opened, or one left after a Forget): what the relay said of it holds.
+  const same = !!murmur && murmur.id === state?.murmur?.id
+  /** Done: back to the screen it was opened over, when that's about this Murmur (it isn't answering, say); else open Murmur. */
+  const done = () => {
+    const back = doneFrom(stack, same)
+    if (back) go(back)
+    else location.replace('/')
   }
 
   // ── The screen ──
 
-  const words = screenWords(screen, {
-    device,
-    found: search.is === 'found' ? search.found : [],
-    server: under === 'search' ? null : server,
-  })
-  const enterAddress = (
-    <QuietLink onClick={() => go([...stack, 'address'])} hidden={busy}>
-      Enter an address
+  const words = screenWords(screen, { device, murmur, known: murmurs.length, removed: state?.removed })
+  // Removed, with another Murmur on this device: that one's already the one it opens, and loading underneath.
+  const carryOn = screen === 'removed' && murmur ? murmur : null
+  const addAgain = () => go([...stack, 'connect'])
+  const typeCode = (
+    <QuietLink onClick={scanning ? typeInstead : () => go([...stack, 'code'])} hidden={busy}>
+      {scanWords.type}
     </QuietLink>
   )
-  const connectDifferent = (
-    <QuietLink onClick={different} hidden={busy || reloading}>
-      Connect to a different Murmur
+  const addAnother = (
+    <QuietLink onClick={another} hidden={busy || reloading}>
+      {addAnotherWords}
     </QuietLink>
   )
-  // Then it's as a code is on a first run: shown to its Murmur, from the address.
-  const switchOther = (
+  const theseMurmurs = (
+    <QuietLink onClick={() => go([...stack, 'this-device'])} hidden={busy || reloading}>
+      {thisDeviceTitle(device, murmurs.length)}
+    </QuietLink>
+  )
+  // Then it's as a code is on a first run: shown to its Murmur, from where one is typed.
+  const openTheOther = (
     <QuietLink
       onClick={() => {
         setHeld(false)
         go(sendCode(state))
       }}
     >
-      {switchWords.other}
+      {anotherWords.other}
     </QuietLink>
   )
-  const openSettings = settings && (
-    <Button
-      size="lg"
-      variant="accent"
-      onClick={() => {
-        awayToAllow.current = true
-        settings()
-      }}
-    >
-      Open Settings
-    </Button>
-  )
-
-  const typeCode = <QuietLink onClick={typeInstead}>{scanWords.type}</QuietLink>
-  // Stood like a laptop, the one Murmur found is its card on the half that stands and its Open on the half that lies flat.
-  const laptop = useShape().fold === 'horizontal'
-  const only = search.is === 'found' && search.found.length === 1 ? search.found[0] : undefined
-  const gladNow = screen === 'found' && glad
-  // Whether this found screen began with the Buddy's glad beat (so the card comes up through its place, straight away).
-  const wasGlad = useRef(false)
-  if (gladNow) wasGlad.current = true
-  else if (screen !== 'found') wasGlad.current = false
-  const cameGlad = wasGlad.current
 
   return (
     <>
@@ -433,17 +355,15 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
           <Frame
             screen={screen}
             {...words}
-            shimmer={screen === 'looking'}
-            hero={gladNow ? 'done' : HEROES[screen]}
-            rings={screen === 'looking'}
-            centred={screen === 'found'}
+            hero={HEROES[screen]}
+            centred={screen === 'connect'}
             arriving={leaving}
             hop={opened}
             step={step}
             busy={busy || reloading}
             onBack={stack.length > 1 ? (scanning ? unscan : () => go(stack.slice(0, -1))) : undefined}
             onSubmit={
-              screen === 'address'
+              screen === 'code'
                 ? () => {
                     // A held code, sent by the person's own tap: spent from the address as one sent by itself is.
                     if (linked) spend()
@@ -452,41 +372,17 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
                 : undefined
             }
             actions={
-              screen === 'found' && laptop && only && !gladNow ? (
-                <>
-                  <OpenButton
-                    size="lg"
-                    label="Open Murmur"
-                    busy={opening === only.origin && !opened}
-                    done={opening === only.origin && opened}
-                    onClick={() => void open(only)}
-                  />
-                </>
-              ) : screen === 'nothing' ? (
-                <>
-                  <Button size="lg" variant="accent" onClick={lookAgain}>
-                    Look again
+              screen === 'connect' ? (
+                // The camera is the way in, where there is one; without it, the code is typed.
+                canScan ? (
+                  <Button size="lg" variant="accent" onClick={scan}>
+                    {scanWords.offer}
                   </Button>
-                  {canScan && (
-                    <Button size="lg" variant="secondary" onClick={scan}>
-                      {scanWords.offer}
-                    </Button>
-                  )}
-                </>
-              ) : screen === 'not-allowed' ? (
-                <>
-                  {openSettings}
-                  {/* With no way into Settings from here (an older build of the app), trying again is the one thing to do. */}
-                  {under === 'search' ? (
-                    <Button size="lg" variant={settings ? 'secondary' : 'accent'} onClick={lookAgain}>
-                      Look again
-                    </Button>
-                  ) : (
-                    <Button size="lg" variant={settings ? 'secondary' : 'accent'} loading={reloading} onClick={tryAgain}>
-                      Try again
-                    </Button>
-                  )}
-                </>
+                ) : (
+                  <Button size="lg" variant="accent" onClick={() => go([...stack, 'code'])}>
+                    {scanWords.type}
+                  </Button>
+                )
               ) : screen === 'camera-denied' ? (
                 // Coming back from Settings tries the camera again by itself (useCamera); without a way there, a tap does.
                 settings ? (
@@ -502,79 +398,106 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
                 <Button size="lg" variant="accent" onClick={again}>
                   Try again
                 </Button>
-              ) : screen === 'cant-reach' ? (
+              ) : screen === 'removed' ? (
+                carryOn ? (
+                  <Button size="lg" variant="accent" loading={busy} onClick={() => {
+                      setOpening(true)
+                      openOther(carryOn).catch(() => setOpening(false))
+                    }}
+                  >
+                    {removedWords.carryOn(carryOn)}
+                  </Button>
+                ) : (
+                  <Button size="lg" variant="accent" onClick={addAgain}>
+                    {removedWords.again(device)}
+                  </Button>
+                )
+              ) : screen === 'cant-reach' || screen === 'update-murmur' ? (
                 <Button size="lg" variant="accent" loading={reloading} onClick={tryAgain}>
                   Try again
                 </Button>
-              ) : screen === 'changed' && server ? (
+              ) : screen === 'update-app' ? (
                 <>
-                  {/* Choosing it again is how someone says the new certificate is theirs: the app takes the Umbrel at its word afresh. */}
-                  <OpenButton
-                    size="lg"
-                    label="Connect again"
-                    busy={busy}
-                    done={opened}
-                    onClick={() => void open({ ...server, signIn: false })}
-                  />
-                  <Button size="lg" variant="secondary" loading={reloading} disabled={busy} onClick={tryAgain}>
+                  {update && (
+                    <Button
+                      size="lg"
+                      variant="accent"
+                      onClick={() => {
+                        awayToUpdate.current = true
+                        update()
+                      }}
+                    >
+                      {updateWords(device)}
+                    </Button>
+                  )}
+                  {/* With no way to the update from here (the app doesn't know one), trying again is the one thing to do. */}
+                  <Button size="lg" variant={update ? 'secondary' : 'accent'} loading={reloading} onClick={tryAgain}>
                     Try again
                   </Button>
-                  <Note tone="danger">{note?.words}</Note>
                 </>
-              ) : screen === 'address' ? (
-                <OpenButton type="submit" size="lg" label="Connect" busy={busy} done={opened} disabled={!tidyAddress(address)} />
+              ) : screen === 'code' ? (
+                <OpenButton type="submit" size="lg" label="Connect" busy={busy} done={opened} disabled={!tidyCode(code)} />
               ) : screen === 'this-device' ? (
-                <Button size="lg" variant="accent" onClick={() => location.replace('/')}>
+                <Button size="lg" variant="accent" disabled={busy} onClick={done}>
                   Done
                 </Button>
-              ) : screen === 'switch' ? (
+              ) : screen === 'another' ? (
                 <Button size="lg" variant="accent" onClick={keep}>
-                  {switchWords.keep}
+                  {anotherWords.keep}
                 </Button>
               ) : undefined
             }
             link={
-              screen === 'address'
+              screen === 'code'
                 ? undefined
-                : screen === 'camera-denied' || screen === 'camera-unavailable'
-                  ? typeCode
-                  : screen === 'switch'
-                    ? switchOther
-                    : screen === 'cant-reach' || screen === 'changed' || screen === 'this-device'
-                      ? connectDifferent
-                      : enterAddress
+                : screen === 'connect'
+                  ? // (Where there's no camera, typing is the button above.)
+                    canScan
+                    ? typeCode
+                    : undefined
+                  : screen === 'camera-denied' || screen === 'camera-unavailable'
+                    ? typeCode
+                    : screen === 'removed'
+                      ? // With another Murmur to carry on to, adding this device back is the quiet way.
+                        carryOn && (
+                          <QuietLink onClick={addAgain} hidden={busy}>
+                            {removedWords.again(device)}
+                          </QuietLink>
+                        )
+                    : screen === 'another'
+                      ? openTheOther
+                      : screen === 'this-device'
+                        ? addAnother
+                        : // Not answering, or grown apart: the way to another of this device's Murmurs, or to let go of this one.
+                          theseMurmurs
             }
           >
-            {screen === 'found' && search.is === 'found' && !gladNow ? (
-              <FoundCards
-                found={search.found}
-                device={device}
-                current={server?.origin}
-                opening={opening}
-                opened={opened}
-                note={note}
-                onOpen={(found) => void open(found)}
-                // Straight after the Buddy's glad beat it rises as the Buddy fades, through the same place.
-                after={cameGlad ? 0.05 : undefined}
-                apart={laptop}
-              />
-            ) : screen === 'address' ? (
-              <AddressField
+            {screen === 'connect' ? (
+              <WhereTheCodeIs />
+            ) : screen === 'code' ? (
+              <CodeField
                 field={field}
-                value={address}
+                value={code}
                 onChange={(value) => {
-                  setAddress(value)
-                  // A fresh edit clears the complaint about the old address.
+                  setCode(value)
+                  // A fresh edit clears the complaint about the old code.
                   setProblem(undefined)
                 }}
                 busy={busy}
                 problem={problem}
                 device={device}
-                onSettings={settings}
                 onScan={canScan ? scan : undefined}
+                arriving={!!linked && !held && !sent.current}
               />
-            ) : screen === 'this-device' && server ? (
-              <ThisDevice server={server} device={device} onForget={forget} />
+            ) : screen === 'this-device' && murmur ? (
+              <ThisDevice
+                murmurs={murmurs}
+                current={murmur}
+                device={device}
+                standing={same ? standingWords(state?.reach ?? null) : undefined}
+                onOpen={openOther}
+                onForget={forget}
+              />
             ) : undefined}
           </Frame>
         </div>
@@ -585,10 +508,11 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
           <Welcome
             line={welcomeWords.line}
             action={welcomeWords.action}
-            onContinue={findMine}
+            onContinue={begin}
             onAwake={() => haptic('tick')}
             leaving={leaving}
             markRef={welcomeMark}
+            fine={<Agreement />}
           />
         </div>
       )}

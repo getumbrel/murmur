@@ -19,7 +19,7 @@ export function Done({ name, hue, seed, onStart }: { name: string; hue: number; 
 
   return (
     <main
-      className="hue-scope relative flex min-h-dvh flex-col items-center overflow-hidden text-center safe-top safe-x md:justify-center"
+      className="hue-scope relative flex min-h-dvh flex-col items-center overflow-hidden text-center safe-top safe-x-centred-5 md:justify-center"
       style={{ '--hue': hue } as CSSProperties}
     >
       <div className="flex w-full flex-1 flex-col items-center justify-center px-5 md:flex-none">

@@ -24,6 +24,7 @@ import { focusSearch, registerSearch } from '@/features/commands/shortcuts'
 import { InstallTip, useInstallTip } from '@/features/home/install-tip'
 import { Rail } from '@/ui/rail'
 import { WindowControlsGap } from '@/ui/titlebar'
+import { AppBanner, PocketCard } from '@/features/get-app/offers'
 
 // Home: everyone you can talk to. Phones get a full screen with a large
 // title; wide screens keep the list in the sidebar and show a calm prompt.
@@ -133,6 +134,9 @@ function PhoneHome() {
           </div>
         </header>
       )}
+
+      {/* In a phone's browser: Murmur's own app, one tap from its store (features/get-app). */}
+      {!active && <AppBanner />}
 
       {!active && (
         <motion.div className="origin-bottom-left px-5 pt-1 pb-4" style={{ opacity: titleOpacity, scale: titleScale }}>
@@ -409,6 +413,8 @@ export function Sidebar() {
             </div>
           )}
         </motion.div>
+        {/* Murmur's own app, offered until a device has been added (features/get-app). */}
+        <PocketCard />
         {/* Signed, quietly, at the foot of the list, with the version across from it. */}
         <footer className="flex flex-none items-baseline justify-between gap-3 px-6 pt-2 pb-4">
           <ByUmbrel />

@@ -393,6 +393,7 @@ export function EmailForm({
       haptic('success')
       onConnected({ provider: result.account.provider, newest: result.newest })
     } catch (error) {
+      haptic('warning')
       if (!(error instanceof MailError)) return void setFailure({ field: null, message: 'Couldn’t reach Hermes. Check that it’s running, then try again.' })
       const field = fieldFor(provider, error.kind, error.where, { address: looksLikeAddress(address), password: !!password })
       if (field === 'incoming' || field === 'outgoing') setAdvanced(true)

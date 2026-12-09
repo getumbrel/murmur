@@ -17,21 +17,15 @@ final class Upstairs: @unchecked Sendable {
   var requests: [HTTPHead] { queue.sync { seen.map(\.0) } }
   var bodies: [Data] { queue.sync { seen.map(\.1) } }
 
-  /// - Parameters:
-  ///   - identity: A certificate to answer with over TLS; plain http without one.
-  ///   - port: The port to answer on (one that another stand-in had, to come back where it was); any, without one.
-  init(identity: SecIdentity? = nil, port wanted: UInt16? = nil) throws {
-    var parameters = NWParameters.tcp
-    if let identity {
-      let tls = NWProtocolTLS.Options()
-      sec_protocol_options_set_local_identity(tls.securityProtocolOptions, sec_identity_create(identity)!)
-      parameters = NWParameters(tls: tls)
-    }
+  init() throws {
+    let parameters = NWParameters.tcp
     parameters.allowLocalEndpointReuse = true
-    listener = try NWListener(using: parameters, on: wanted.flatMap { NWEndpoint.Port(rawValue: $0) } ?? .any)
+    listener = try NWListener(using: parameters, on: .any)
     let ready = DispatchSemaphore(value: 0)
     listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
-    listener.newConnectionHandler = { [unowned self] connection in
+    // A stand-in whose test is over turns away what still comes (the app looked at for keeping, a moment late).
+    listener.newConnectionHandler = { [weak self] connection in
+      guard let self else { return connection.cancel() }
       connection.start(queue: queue)
       read(Wire(connection), Data())
     }
@@ -41,7 +35,7 @@ final class Upstairs: @unchecked Sendable {
   }
 
   /// Stops answering, and is gone by the time it returns. A listener's cancel takes a moment, and in that moment it still
-  /// takes connections and never answers them: a test that stops "home" and asks again would find home there, answering
+  /// takes connections and never answers them: a test that stops a Murmur and asks again would find it there, answering
   /// nothing, instead of gone.
   func stop() {
     guard !stopped else { return }
@@ -156,11 +150,8 @@ struct Page {
 }
 
 extension XCTestCase {
-  /// Whatever is on this Mac's port 80 (a pretend Umbrel, while developing) is nobody's authority here.
-  func noUmbrelHere() {
-    Trust.port = 9
-    addTeardownBlock { Trust.port = 80 }
-  }
+  /// The id of the Murmur `relay(to:)` opens.
+  static let murmurID = String(repeating: "c3", count: 32)
 
   func folder() -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("murmur-tests-\(UUID().uuidString)", isDirectory: true)
@@ -168,14 +159,26 @@ extension XCTestCase {
     return url
   }
 
-  /// A relay on its own storage, connected to a stand-in Murmur if one is given.
-  func relay(to upstairs: Upstairs? = nil, shell: URL? = nil, guarded: Bool = true) throws -> Relay {
-    if Trust.port == 80 { noUmbrelHere() }
-    let relay = Relay(app: .init(platform: "ios", device: "iPhone", version: "1.0"), shell: shell, storage: folder(), guarded: guarded)
+  /// The app's own built page, as `npm run ios:shell` leaves it: a page and one file.
+  func ownPage() throws -> URL {
+    let folder = folder()
+    try FileManager.default.createDirectory(at: folder.appendingPathComponent("assets"), withIntermediateDirectories: true)
+    try Data("<!doctype html>own".utf8).write(to: folder.appendingPathComponent("index.html"))
+    try Data("own()".utf8).write(to: folder.appendingPathComponent("assets/own-1.js"))
+    return folder
+  }
+
+  /// A relay on its own storage, with a carrier that reaches Murmurs on this Mac (`relay.direct`), and opening a
+  /// stand-in Murmur, by `id`, if one is given.
+  func relay(to upstairs: Upstairs? = nil, id: String = murmurID, shell: URL? = nil, storage: URL? = nil, guarded: Bool = true) throws -> Relay {
+    let relay = Relay(app: .init(platform: "ios", device: "iPhone", version: "1.0"), shell: shell, storage: storage ?? folder(), guarded: guarded)
+    let carrier = DirectCarrier()
+    relay.carrier = carrier
     try relay.start()
     addTeardownBlock { relay.stop() }
     if let upstairs {
-      relay.queue.sync { relay.connect(Found(upstream: upstairs.upstream, where: .network, signIn: false)) }
+      carrier.place(id, at: upstairs.upstream)
+      relay.queue.sync { relay.open(Server(remote: Remote(id: id, port: upstairs.port))) }
     }
     return relay
   }
@@ -188,4 +191,13 @@ extension XCTestCase {
     }
     XCTFail("never happened: \(what)")
   }
+}
+
+extension Relay {
+  /// The carrier `relay(to:)` gave it: where each Murmur is, to take one away or bring it back.
+  var direct: DirectCarrier { carrier as! DirectCarrier }
+}
+
+extension Answer {
+  var text: String { String(decoding: body, as: UTF8.self) }
 }

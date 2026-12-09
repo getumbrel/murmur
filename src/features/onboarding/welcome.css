@@ -73,7 +73,7 @@
    colour alone; like a laptop, the flock, the mark and the words are on the half that stands, and the button on the
    half that lies flat. */
 html[data-fold='vertical'] .welcome-page {
-  padding-left: calc(var(--fold-start) + var(--fold-size));
+  padding-left: calc(var(--fold-start) + var(--fold-size) + max(0px, max(var(--edge-left), var(--edge-right)) - 1.25rem));
 }
 html[data-fold='vertical'] .welcome-page > canvas {
   left: calc(var(--fold-start) + var(--fold-size));

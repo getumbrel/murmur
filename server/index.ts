@@ -21,6 +21,8 @@
 //                          before it replaces one that works (voice-keys.ts).
 //   /murmur/anywhere     → reaching this Murmur from away from home: on or off,
 //                          and the phones that may come in (anywhere.ts).
+//   /murmur/news         → the last release whose "What's new" was seen here, kept
+//                          once per Murmur rather than per browser (news.ts).
 //   everything else      → the built web app, with SPA fallback.
 //
 // No dependencies: node:http for serving, raw sockets for WebSocket upgrades.

@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { Screen } from './flow'
-import type { Found, Problem } from './relay'
-import { addressProblem, androidDevice, anywhereWords, appName, choiceWords, currentWords, forgetWords, murmurWords, openProblem, openWords, scanWords, screenWords, signInWords, switchWords, thisDevice, thisDeviceTitle, welcomeWords } from './words'
+import type { Murmur, Problem } from './relay'
+import { APP_POLICY_LINKS } from '@shared/native-app'
+import { addAnotherWords, agreeSentence, agreeWords, androidDevice, anotherWords, appName, codeProblem, forgetWords, murmurWords, openProblem, removedWords, scanWords, screenWords, standingWords, thisDevice, thisDeviceTitle, updateWords, welcomeWords, whereWords } from './words'
 
-const umbrel: Found = { origin: 'http://umbrel.local:18793', host: 'umbrel.local', where: 'umbrel', signIn: true }
-const studio: Found = { origin: 'http://studio.local:3000', host: 'studio.local:3000', where: 'network', signIn: false }
-// One a code led to: the address is the app's own name for it, never shown.
-const coded: Found = { origin: 'http://c3c3c3c3c3c3c3c3c3c3.anywhere:3000', host: 'c3c3c3c3c3c3c3c3c3c3.anywhere:3000', where: 'anywhere', signIn: false }
+const NOW = new Date(2026, 11, 9, 12).getTime()
+const umbrel: Murmur = { id: 'a1'.repeat(32), name: 'umbrel.local', added: NOW - 40 * 86_400_000 }
+const studio: Murmur = { id: 'b2'.repeat(32), name: 'studio.local', added: NOW - 86_400_000 }
+// One that couldn't say where its person opens it.
+const unnamed: Murmur = { id: 'c3'.repeat(32), name: null, added: NOW }
 
 describe('the device', () => {
   it('is named from what the app says, never assumed', () => {
@@ -34,212 +36,154 @@ describe('the device', () => {
 })
 
 describe('each screen’s words', () => {
-  it('looking says what’s happening, for the alert iOS shows over it', () => {
-    expect(screenWords('looking', { device: 'iPhone' })).toEqual({
-      title: 'Looking for your Murmur',
-      body: 'Checking your Wi-Fi for your Umbrel, or wherever your Murmur lives.',
+  it('connecting says what the code is for; the picture under it says where it is', () => {
+    expect(screenWords('connect', { device: 'iPhone' })).toEqual({
+      title: 'Connect to your Murmur',
+      body: 'Your Murmur shows a code that lets this iPhone in. Here’s where to find it.',
+    })
+    expect(whereWords.trail).toEqual(['Settings', 'Devices', 'Add a device'])
+  })
+  it('typing the code says where to copy it', () => {
+    expect(screenWords('code', { device: 'iPhone' })).toEqual({
+      title: 'Enter the code',
+      body: 'Copy it in Murmur’s Settings, under Devices, then Add a device, and paste it here.',
     })
   })
-  it('one found is the answer; several are a question', () => {
-    expect(screenWords('found', { device: 'iPad', found: [umbrel] })).toEqual({
-      title: 'Found your Murmur',
-      body: 'Open it to talk to your agents from this iPad.',
+  it('can’t reach names where it lives when it knows, and what to check either way', () => {
+    expect(screenWords('cant-reach', { device: 'iPhone', murmur: umbrel }).body).toBe(
+      'umbrel.local isn’t answering. Check that Murmur is running there and this iPhone is online, then try again.',
+    )
+    expect(screenWords('cant-reach', { device: 'iPad', murmur: unnamed }).body).toBe('Check that it’s running and this iPad is online, then try again.')
+  })
+  it('removed says what happened to this device, from which Murmur when it knows, and the way back, in one sentence', () => {
+    expect(screenWords('removed', { device: 'iPhone', removed: umbrel })).toEqual({
+      title: 'This iPhone was removed',
+      body: 'To open umbrel.local here again, add this iPhone with a new code.',
     })
-    expect(screenWords('found', { device: 'iPhone', found: [umbrel, studio] })).toEqual({
-      title: 'Which Murmur is yours?',
-      body: 'This iPhone found 2 on your Wi-Fi.',
+    expect(screenWords('removed', { device: 'phone', removed: unnamed })).toEqual({
+      title: 'This phone was removed',
+      body: 'To open your Murmur here again, add this phone with a new code.',
+    })
+    // Whoever removed it: never "you", nobody blamed, nothing assumed about where Murmur runs.
+    for (const removed of [umbrel, unnamed, null]) {
+      const { title, body } = screenWords('removed', { device: 'iPad', removed, murmur: studio, known: 2 })
+      expect(`${title} ${body}`).not.toMatch(/\b(you|someone|error|failed|sorry|forgot)\b/i)
+      if (removed !== umbrel) expect(`${title} ${body}`).not.toMatch(/umbrel/i)
+      expect(body.match(/[.?!](\s|$)/g)).toHaveLength(1)
+    }
+    expect(removedWords.again('iPhone')).toBe('Add this iPhone again')
+    expect(removedWords.again('tablet')).toBe('Add this tablet again')
+    expect(removedWords.carryOn(studio)).toBe('Open studio.local')
+    expect(removedWords.carryOn(unnamed)).toBe('Open your other Murmur')
+  })
+  it('never asks for the same Wi-Fi: a Murmur is reached wherever the device is', () => {
+    for (const murmur of [umbrel, unnamed]) expect(screenWords('cant-reach', { device: 'iPhone', murmur }).body).not.toMatch(/Wi-Fi|network/i)
+  })
+  it('grown apart, says which of the two to update', () => {
+    expect(screenWords('update-app', { device: 'iPhone' })).toEqual({
+      title: 'Update Murmur on this iPhone',
+      body: 'Your Murmur is newer than this app. Update the app to open it again.',
+    })
+    expect(screenWords('update-app', { device: 'tablet' }).title).toBe('Update Murmur on this tablet')
+    expect(screenWords('update-murmur', { device: 'iPhone' })).toEqual({
+      title: 'Your Murmur needs an update',
+      body: 'This app is newer than your Murmur. Update Murmur where it runs, then try again.',
     })
   })
-  it('nothing found says what to check', () => {
-    expect(screenWords('nothing', { device: 'iPhone' }).body).toBe(
-      'Check that it’s running and this iPhone is on the same Wi-Fi, then look again.',
-    )
-  })
-  it('not allowed names the switch, and the Murmur it would open when there is one', () => {
-    expect(screenWords('not-allowed', { device: 'iPhone' }).body).toBe(
-      'To look for your Murmur, turn on Local Network for Murmur in Settings.',
-    )
-    expect(screenWords('not-allowed', { device: 'iPhone', server: umbrel }).body).toBe(
-      'To open the Murmur on your Umbrel, turn on Local Network for Murmur in Settings.',
-    )
-    expect(screenWords('not-allowed', { device: 'iPhone', server: studio }).body).toBe(
-      'To open your Murmur at studio.local:3000, turn on Local Network for Murmur in Settings.',
-    )
-  })
-  it('can’t reach names where it is, and what to check there', () => {
-    expect(screenWords('cant-reach', { device: 'iPhone', server: umbrel }).body).toBe(
-      'umbrel.local isn’t answering. Check that your Umbrel is on and this iPhone is on the same Wi-Fi, then try again.',
-    )
-    expect(screenWords('cant-reach', { device: 'iPad', server: studio }).body).toBe(
-      'studio.local:3000 isn’t answering. Check that Murmur is running there and this iPad is online, then try again.',
-    )
+  it('names the way to the update by where the device’s apps come from, when it knows', () => {
+    expect(updateWords('iPhone')).toBe('Open the App Store')
+    expect(updateWords('iPad')).toBe('Open the App Store')
+    expect(updateWords('phone')).toBe('Update')
+    expect(updateWords(undefined)).toBe('Update')
   })
   it('this device’s Murmur is the device’s own, on its screen and on the row in Settings that leads there', () => {
-    expect(screenWords('this-device', { device: 'iPad', server: umbrel }).title).toBe('This iPad’s Murmur')
-    expect(screenWords('this-device', { server: umbrel }).title).toBe('This device’s Murmur')
+    expect(screenWords('this-device', { device: 'iPad', murmur: umbrel }).title).toBe('This iPad’s Murmur')
+    expect(screenWords('this-device', { murmur: umbrel }).title).toBe('This device’s Murmur')
     expect(thisDeviceTitle('iPhone')).toBe('This iPhone’s Murmur')
   })
-  it('on Android, not allowed names Nearby devices, Android’s word for it', () => {
-    for (const device of ['phone', 'tablet'] as const) {
-      expect(screenWords('not-allowed', { device }).body).toBe('To look for your Murmur, allow Nearby devices for Murmur in Settings.')
-      expect(screenWords('not-allowed', { device, server: umbrel }).body).toBe('To open the Murmur on your Umbrel, allow Nearby devices for Murmur in Settings.')
-    }
-    expect(screenWords('not-allowed', { device: 'iPad', server: umbrel }).body).toBe('To open the Murmur on your Umbrel, turn on Local Network for Murmur in Settings.')
+  it('and says so when it has several', () => {
+    expect(screenWords('this-device', { device: 'iPhone', murmur: umbrel, known: 2 }).title).toBe('This iPhone’s Murmurs')
+    expect(thisDeviceTitle('phone', 3)).toBe('This phone’s Murmurs')
   })
   it('on Android, every screen names the device as a phone or a tablet', () => {
-    expect(screenWords('looking', { device: 'phone' }).body).toBe('Checking your Wi-Fi for your Umbrel, or wherever your Murmur lives.')
-    expect(screenWords('found', { device: 'phone', found: [umbrel] }).body).toBe('Open it to talk to your agents from this phone.')
-    expect(screenWords('found', { device: 'tablet', found: [umbrel, studio] }).body).toBe('This tablet found 2 on your Wi-Fi.')
-    expect(screenWords('nothing', { device: 'tablet' }).body).toBe('Check that it’s running and this tablet is on the same Wi-Fi, then look again.')
-    expect(screenWords('cant-reach', { device: 'phone', server: umbrel }).body).toBe(
-      'umbrel.local isn’t answering. Check that your Umbrel is on and this phone is on the same Wi-Fi, then try again.',
+    expect(screenWords('connect', { device: 'phone' }).body).toBe('Your Murmur shows a code that lets this phone in. Here’s where to find it.')
+    expect(screenWords('cant-reach', { device: 'phone', murmur: umbrel }).body).toBe(
+      'umbrel.local isn’t answering. Check that Murmur is running there and this phone is online, then try again.',
     )
-    expect(screenWords('changed', { device: 'phone', server: umbrel }).body).toBe(
-      'umbrel.local answered, but not as the Umbrel this phone knows. If you reset its certificate, connect to it again.',
-    )
-    expect(screenWords('this-device', { device: 'tablet', server: umbrel })).toEqual({ title: 'This tablet’s Murmur', body: 'Where this tablet finds your agents.' })
-    expect(currentWords('phone')).toBe('This phone opens this one now.')
+    expect(screenWords('this-device', { device: 'tablet', murmur: umbrel })).toEqual({ title: 'This tablet’s Murmur', body: 'Where this tablet finds your agents.' })
     expect(forgetWords('tablet').body).toBe('This tablet will stop opening it. Your agents and chats stay where they are.')
-  })
-  it('a Mac may be on a cable: it’s on a network, not Wi-Fi', () => {
-    expect(screenWords('looking', { device: 'Mac' }).body).toBe('Checking your network for your Umbrel, or wherever your Murmur lives.')
   })
 })
 
 describe('a Murmur, in the person’s words', () => {
-  it('is “On your Umbrel” with where under it', () => {
-    expect(murmurWords(umbrel)).toEqual({ title: 'On your Umbrel', detail: 'umbrel.local' })
+  it('the only one is “Your Murmur”, with where it lives under it', () => {
+    expect(murmurWords(umbrel)).toEqual({ title: 'Your Murmur', detail: 'umbrel.local' })
+    expect(murmurWords(unnamed)).toEqual({ title: 'Your Murmur', detail: undefined })
   })
-  it('is just where it is anywhere else', () => {
-    expect(murmurWords(studio)).toEqual({ title: 'studio.local:3000' })
+  it('among several, goes by where it lives, with when it was added', () => {
+    expect(murmurWords(umbrel, 3, NOW)).toEqual({ title: 'umbrel.local', detail: expect.stringMatching(/^Added (30 Oct|Oct 30)$/) })
+    expect(murmurWords(studio, 3, NOW)).toEqual({ title: 'studio.local', detail: 'Added yesterday' })
+    expect(murmurWords(unnamed, 3, NOW)).toEqual({ title: 'Murmur', detail: 'Added today' })
   })
-
-  it('goes by where it is among several Umbrels, when none is “yours” yet', () => {
-    const home = { host: 'umbrel-home.local', where: 'umbrel' as const }
-    expect(choiceWords(umbrel, [umbrel, studio])).toEqual({ title: 'On your Umbrel', detail: 'umbrel.local' })
-    expect(choiceWords(umbrel, [umbrel, home, studio])).toEqual({ title: 'umbrel.local', detail: 'An Umbrel' })
-    expect(choiceWords(studio, [umbrel, home, studio])).toEqual({ title: 'studio.local:3000' })
-    expect(openWords(home, [umbrel, home])).toBe('Open the Murmur on umbrel-home.local')
-    expect(openWords(umbrel, [umbrel, studio])).toBe('Open the Murmur on your Umbrel')
+  it('never goes by the id the app knows it by', () => {
+    for (const m of [umbrel, studio, unnamed]) for (const words of Object.values(murmurWords(m, 3, NOW))) expect(words).not.toMatch(/a1a1|b2b2|c3c3/)
   })
-  it('says who it’ll ask to sign in to', () => {
-    expect(signInWords(umbrel)).toBe('You’ll sign in to your Umbrel next.')
-    expect(signInWords(studio)).toBe('You’ll sign in next.')
-  })
-  it('names its Open button where there are several', () => {
-    expect(openWords(umbrel)).toBe('Open the Murmur on your Umbrel')
-    expect(openWords(studio)).toBe('Open your Murmur at studio.local:3000')
-  })
-  it('says so when it’s the one in use', () => {
-    expect(currentWords('iPhone')).toBe('This iPhone opens this one now.')
+  it('one more is added quietly', () => {
+    expect(addAnotherWords).toBe('Add another Murmur')
   })
 })
 
-describe('why an address didn’t work', () => {
+describe('why a code didn’t work', () => {
   it('says what happened and what to do', () => {
-    expect(addressProblem('unreachable', 'iPhone')).toBe(
-      'Couldn’t reach that address. Check that Murmur is running and the address is right.',
-    )
-    expect(addressProblem('not-murmur', 'iPhone')).toBe(
-      'That doesn’t look like Murmur. Use the address you open Murmur at in a browser.',
-    )
-    expect(addressProblem('invalid', 'iPhone')).toBe(
-      'That doesn’t look like an address. It’s usually something like umbrel.local:18793.',
-    )
+    expect(codeProblem('invalid', 'iPhone')).toBe('That isn’t a Murmur code. Copy the whole code from Murmur’s Settings, under Devices.')
+    expect(codeProblem('unreachable', 'iPhone')).toBe('Couldn’t reach your Murmur. Check that it’s running and this iPhone is online, then try again.')
+    expect(codeProblem('unreachable', 'phone')).toContain('this phone is online')
+    expect(codeProblem('code', 'iPhone')).toBe('That code didn’t work. A code works once, for ten minutes. Get a new one in Murmur’s Settings, under Devices.')
   })
-  it('a Hermes typed in by mistake hears what the app opens, on this device', () => {
-    expect(addressProblem('hermes', 'iPad')).toBe(
-      'That’s Hermes itself. Murmur for iPad opens Murmur, which talks to Hermes for you. Murmur can be installed beside your Hermes.',
-    )
+  it('says to wait when its Murmur has had too many wrong ones, since this one may be good', () => {
+    expect(codeProblem('busy', 'iPhone')).toBe('Your Murmur has had too many wrong codes. Wait a minute, then try again.')
   })
   it('has something to say whatever went wrong', () => {
-    expect(addressProblem(undefined, 'iPhone')).toBe('Something went wrong. Try again.')
-  })
-  it('on Android, names the app and the permission as Android does', () => {
-    expect(addressProblem('hermes', 'phone')).toBe(
-      'That’s Hermes itself. Murmur for Android opens Murmur, which talks to Hermes for you. Murmur can be installed beside your Hermes.',
-    )
-    expect(addressProblem('local-network-denied', 'tablet')).toBe(
-      'Murmur isn’t allowed on your network. Allow Nearby devices for Murmur in Settings, then try again.',
-    )
-    expect(addressProblem('local-network-denied', 'iPhone')).toBe(
-      'Murmur isn’t allowed on your network. Turn on Local Network for Murmur in Settings, then try again.',
-    )
+    expect(codeProblem(undefined, 'iPhone')).toBe('Something went wrong. Try again.')
+    expect(openProblem).toBe('Couldn’t open it. Try again.')
   })
 })
 
-describe('why a found Murmur didn’t open', () => {
-  it('names the Umbrel when that’s where it is', () => {
-    expect(openProblem('unreachable', umbrel)).toBe('It stopped answering. Check that your Umbrel is on, then try again.')
-    expect(openProblem('unreachable', studio)).toBe('It stopped answering. Check that it’s running, then try again.')
-  })
-  it('not allowed on the network says how to allow it, on the device it’s on', () => {
-    expect(openProblem('local-network-denied', umbrel, 'iPhone')).toBe(
-      'Murmur isn’t allowed on your network. Turn on Local Network for Murmur in Settings, then try again.',
-    )
-    expect(openProblem('local-network-denied', umbrel, 'phone')).toBe(
-      'Murmur isn’t allowed on your network. Allow Nearby devices for Murmur in Settings, then try again.',
-    )
-  })
-  it('otherwise asks for another try', () => {
-    expect(openProblem(undefined, umbrel)).toBe('Couldn’t open it. Try again.')
-  })
-})
-
-describe('a Murmur a code led to', () => {
-  it('goes by what’s true of it, never by an address it doesn’t have', () => {
-    expect(murmurWords(coded)).toEqual({ title: 'Your Murmur', detail: 'Wherever you are' })
-    expect(openWords(coded)).toBe('Open your Murmur')
-    expect(screenWords('cant-reach', { device: 'iPhone', server: coded }).body).toBe('Check that it’s running and this iPhone is online, then try again.')
-    for (const words of [...Object.values(murmurWords(coded)), openWords(coded), openProblem('unreachable', coded)]) expect(words).not.toMatch(/c3c3|anywhere:/)
-  })
-  it('says what a code is good for when one isn’t taken', () => {
-    expect(addressProblem('code', 'iPhone')).toBe('That code didn’t work. A code works once, for ten minutes. Get a new one in Murmur’s Settings, under Anywhere.')
-    expect(screenWords('address', { device: 'iPhone' }).body).toBe('The one you open Murmur at in a browser, or a code from its Settings.')
-  })
-})
-
-describe('a code for another Murmur, with one chosen already', () => {
-  it('asks, naming the device and the Murmur it would stop opening', () => {
-    expect(screenWords('switch', { device: 'iPhone', server: umbrel })).toEqual({
-      title: 'Switch to a different Murmur?',
-      body: 'This code is for another Murmur. This iPhone would stop opening the Murmur on your Umbrel.',
+describe('a code for a Murmur this device doesn’t know, with one of its own', () => {
+  it('asks, says only to go on with a code they asked for, and that theirs is kept', () => {
+    expect(screenWords('another', { device: 'iPhone', murmur: umbrel })).toEqual({
+      title: 'Open a different Murmur?',
+      body: 'This code is for a Murmur this iPhone hasn’t opened before. Go on only if you asked for the code yourself. Yours stays on this iPhone too.',
     })
-    expect(screenWords('switch', { device: 'phone', server: studio }).body).toBe(
-      'This code is for another Murmur. This phone would stop opening your Murmur at studio.local:3000.',
-    )
-    expect(screenWords('switch', { device: 'iPad', server: coded }).body).toBe(
-      'This code is for another Murmur. This iPad would stop opening your Murmur.',
-    )
-    expect(screenWords('switch', { device: 'tablet', server: umbrel }).body).toBe(
-      'This code is for another Murmur. This tablet would stop opening the Murmur on your Umbrel.',
-    )
+    expect(screenWords('another', { device: 'tablet' }).body).toContain('this tablet hasn’t opened before')
+    expect(screenWords('another', {}).body).toContain('this device')
   })
-  it('names the device as the app says, and still reads with nothing to go on', () => {
-    expect(screenWords('switch', { server: umbrel }).body).toBe(
-      'This code is for another Murmur. This device would stop opening the Murmur on your Umbrel.',
-    )
-    expect(screenWords('switch', { device: 'iPhone', server: null }).body).toBe(
-      'This code is for another Murmur. This iPhone would stop opening the one it opens now.',
-    )
-  })
-  it('has keeping as the answer, and switching as the other one', () => {
-    expect(switchWords).toEqual({ keep: 'Keep my Murmur', other: 'Switch to the other one' })
+  it('has keeping as the answer, and the other one as the other', () => {
+    expect(anotherWords).toEqual({ keep: 'Keep my Murmur', other: 'Open the other one' })
   })
 })
 
 describe('meeting Murmur', () => {
   it('says what Murmur is for, and the one thing to do', () => {
-    expect(welcomeWords).toEqual({ line: 'Your agents, in your pocket.', action: 'Find my Murmur' })
+    expect(welcomeWords).toEqual({ line: 'Your agents, in your pocket.', action: 'Connect my Murmur' })
+  })
+  it('says quietly under the button what going on agrees to, with nothing to tick', () => {
+    expect(agreeSentence).toBe('By continuing, you agree to Murmur’s terms and privacy policy.')
+    expect(agreeWords.terms).toBe('terms')
+    expect(agreeWords.privacy).toBe('privacy policy')
+    expect(agreeSentence).not.toMatch(/\b(tick|check|accept|I agree)\b/i)
+  })
+  it('links the terms and the privacy policy to their own pages, over https', () => {
+    expect(APP_POLICY_LINKS).toEqual({ terms: 'https://umbrel.com/murmur/terms', privacy: 'https://umbrel.com/murmur/privacy' })
   })
 })
 
 describe('scanning a code', () => {
   it('is offered as a code to scan', () => {
-    expect(scanWords.offer).toBe('Scan a code')
+    expect(scanWords.offer).toBe('Scan the code')
   })
   it('says what to point at, and where to find it', () => {
-    expect(screenWords('scan', { device: 'iPhone' })).toEqual({ title: 'Scan the code', body: 'It’s in Murmur’s Settings, under Anywhere, then Add a phone.' })
+    expect(screenWords('scan', { device: 'iPhone' })).toEqual({ title: 'Scan the code', body: 'It’s in Murmur’s Settings, under Devices, then Add a device.' })
   })
   it('says what’s happening once a code is caught, in place, never the code itself', () => {
     expect(scanWords.connecting).toBe('Connecting to your Murmur…')
@@ -268,28 +212,48 @@ describe('scanning a code', () => {
 
 describe('Murmur’s words', () => {
   const said = (): string[] => {
-    const screens: Screen[] = ['looking', 'found', 'nothing', 'not-allowed', 'address', 'cant-reach', 'changed', 'this-device', 'switch', 'scan', 'camera-denied', 'camera-unavailable']
-    const problems: (Problem | undefined)[] = ['invalid', 'unreachable', 'not-murmur', 'hermes', 'local-network-denied', 'code', undefined]
+    const screens: Screen[] = ['connect', 'code', 'cant-reach', 'removed', 'update-app', 'update-murmur', 'this-device', 'another', 'scan', 'camera-denied', 'camera-unavailable']
+    const problems: (Problem | undefined)[] = ['invalid', 'unreachable', 'code', 'busy', undefined]
+    const devices = ['iPhone', 'phone', 'tablet', undefined] as const
     return [
-      ...screens.flatMap((s) => [umbrel, studio, coded, null].flatMap((server) => Object.values(screenWords(s, { device: 'iPhone', found: [umbrel, studio], server })))),
-      ...screens.flatMap((s) => Object.values(screenWords(s, { found: [umbrel] }))),
-      ...screens.flatMap((s) => [umbrel, studio, coded, null].flatMap((server) => Object.values(screenWords(s, { device: 'phone', found: [umbrel, studio], server })))),
-      ...problems.flatMap((p) => [addressProblem(p, 'tablet'), openProblem(p, umbrel, 'phone')]),
-      ...problems.flatMap((p) => [addressProblem(p, 'iPhone'), openProblem(p, umbrel), openProblem(p, studio)]),
-      ...Object.values(forgetWords('iPhone')),
-      signInWords(umbrel),
-      currentWords('iPhone'),
-      anywhereWords,
-      ...Object.values(murmurWords(coded)),
-      ...Object.values(switchWords),
+      ...screens.flatMap((s) => devices.flatMap((device) => [umbrel, unnamed, null].flatMap((murmur) => Object.values(screenWords(s, { device, murmur, known: 2, removed: murmur }))))),
+      ...devices.map((device) => removedWords.again(device)),
+      ...[umbrel, unnamed].map((m) => removedWords.carryOn(m)),
+      ...problems.flatMap((p) => devices.map((device) => codeProblem(p, device))),
+      ...devices.flatMap((device) => [...Object.values(forgetWords(device)), updateWords(device)]),
+      ...[umbrel, unnamed].flatMap((m) => [1, 3].flatMap((known) => Object.values(murmurWords(m, known, NOW)).filter((w): w is string => !!w))),
+      openProblem,
+      addAnotherWords,
+      ...whereWords.trail,
+      whereWords.said,
+      ...(['unreachable', 'app-too-old', 'murmur-too-old'] as const).map((r) => standingWords(r)!),
+      whereWords.none,
+      whereWords.get,
+      ...Object.values(anotherWords),
       ...Object.values(welcomeWords),
+      agreeSentence,
       ...Object.values(scanWords),
     ]
   }
   it('never name the machinery', () => {
-    for (const words of said()) expect(words).not.toMatch(/\b(server|host|port|proxy|relay|LAN|session|token|URL)\b/i)
+    for (const words of said()) expect(words).not.toMatch(/\b(server|host|port|proxy|relay|LAN|session|token|URL|QR|pair|pairing|iroh|key)\b/i)
+  })
+  it('never ask for the same Wi-Fi, or for the device to be let onto the network', () => {
+    for (const words of said()) expect(words).not.toMatch(/Wi-Fi|Local Network|Nearby devices/i)
   })
   it('never shout', () => {
     for (const words of said()) expect(words).not.toMatch(/!/)
+  })
+})
+
+describe('how the Murmur this device opens stands, on its row', () => {
+  it('says so only when the page is standing in for it', () => {
+    expect(standingWords('unreachable')).toBe('Isn’t answering')
+    expect(standingWords('app-too-old')).toBe('Needs a newer app')
+    expect(standingWords('murmur-too-old')).toBe('Needs an update')
+    expect(standingWords(null)).toBeUndefined()
+  })
+  it('the picture of the trail is said as the trail goes', () => {
+    for (const step of whereWords.trail) expect(whereWords.said).toContain(step)
   })
 })

@@ -246,7 +246,7 @@ final class Notifier: NSObject {
   // ── The page's side (the bridge's `notifications`) ───────────────────────
 
   /// One of the three calls, from Murmur's own page; its answer is what the page's promise resolves to.
-  func answer(_ call: String, key: String?, for murmur: Upstream) async -> Any {
+  func answer(_ call: String, key: String?, for murmur: String) async -> Any {
     guard available, let forwarder, let subscriptions else { return NSNull() }
     switch call {
     case "permission":
@@ -258,7 +258,7 @@ final class Notifier: NSObject {
       guard let key, let point = Data(base64url: key), point.count == 65,
         Self.allowed(await center.notificationSettings().authorizationStatus), let token = await deviceToken()
       else { return NSNull() }
-      let (id, subscription) = subscriptions.subscription(murmur: murmur.origin, key: key)
+      let (id, subscription) = subscriptions.subscription(murmur: murmur, key: key)
       guard let p256dh = subscription.p256dh else { return NSNull() }
       return ["endpoint": "\(forwarder)/apns/\(token)/\(id)", "keys": ["p256dh": p256dh, "auth": subscription.auth]] as [String: Any]
     default:
@@ -267,13 +267,14 @@ final class Notifier: NSObject {
   }
 
   /// A Murmur forgotten: what it sends from now on can't be opened here.
-  func forget(_ murmur: Upstream) {
-    subscriptions?.forget(murmur: murmur.origin)
+  func forget(_ murmur: String) {
+    subscriptions?.forget(murmur: murmur)
   }
 }
 
 extension Notifier: UNUserNotificationCenterDelegate {
-  /// With the app in front, a note still shows: Murmur's server already holds back the ones about what the person is looking at.
+  /// With the app in front, a note still shows, quietly: Murmur's server already holds back the ones about what the person is
+  /// looking at, so this is another chat's, and they're here to see it slide down. No sound, and so no buzz.
   nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
     #if DEBUG
       // Whether the extension had it: its title is the note's, not the forwarder's.
@@ -285,15 +286,24 @@ extension Notifier: UNUserNotificationCenterDelegate {
         log.debug("Notifications: the extension would show \"\(note?.title ?? "(couldn't open it)", privacy: .public)\": \"\(note?.body ?? "", privacy: .public)\", thread \(note?.tag ?? "", privacy: .public), opening \(Push.place(note?.href), privacy: .public)")
       }
     #endif
-    return [.banner, .list, .sound]
+    return [.banner, .list]
   }
 
-  /// A tap: the app opens where the note says, or at Murmur's home. The extension put the place in; if it couldn't open the
-  /// note, the app tries once more here.
-  nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+  /// A tap: the app opens where the note says, or at Murmur's home, in the Murmur that sent it (the note says which of
+  /// this device's it was for). The extension put the place in; if it couldn't open the note, the app tries once more here.
+  ///
+  /// Not the `async` form: that one tells iOS it's done from a background thread, and iOS, which then takes its
+  /// picture of the app, stops the app for it. Done is said on the main thread.
+  nonisolated func userNotificationCenter(
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping @Sendable () -> Void
+  ) {
     let payload = response.notification.request.content.userInfo
     let href = payload["href"] as? String ?? Subscriptions.shared.flatMap { Push.note(payload, in: $0)?.href }
     let place = Push.place(href)
-    await MainActor.run { AppModel.shared.open(place) }
+    let from = (payload["k"] as? String).flatMap { Subscriptions.shared?.subscription($0)?.murmur }
+    Task { @MainActor in
+      AppModel.shared.open(place, in: from)
+      done()
+    }
   }
 }

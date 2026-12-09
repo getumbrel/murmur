@@ -5,6 +5,7 @@ import { ByUmbrel } from '@/ui/brand'
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import { BrandHeader } from './brand-header'
 import { Note, PasswordField } from './fields'
+import { haptic } from '@/lib/haptics'
 
 // Murmur's own sign-in, shown only when the server has MURMUR_PASSWORD set
 // (standalone installs). One field, one button. A wrong password shakes.
@@ -32,17 +33,20 @@ export function LoginScreen({ onSubmit, error, onEdit, onSignedIn }: Props) {
     setPhase('busy')
     const ok = await onSubmit(password)
     if (ok) {
+      haptic('success')
       setPhase('done')
       setTimeout(() => onSignedIn?.(), 650)
       return
     }
     setPhase('idle')
+    // A wrong password shakes, and is felt as one.
+    haptic('warning')
     if (!reduced) void animate(scope.current, { x: [0, -9, 8, -5, 3, 0] }, { duration: 0.42, ease: 'easeOut' })
     ;(scope.current as HTMLElement | null)?.querySelector('input')?.select()
   }
 
   return (
-    <main className="flex min-h-dvh flex-col bg-bg safe-top safe-x md:justify-center md:py-12" style={{ '--hue': HUE } as React.CSSProperties}>
+    <main className="flex min-h-dvh flex-col bg-bg safe-top safe-x-centred-5 md:justify-center md:py-12" style={{ '--hue': HUE } as React.CSSProperties}>
       {/* Laid out like Connect to Hermes: the same column, header and signature, so the two read as one place. */}
       <form onSubmit={submit} className="mx-auto w-full max-w-[30rem] flex-1 px-5 pt-14 md:flex-none md:pt-0">
         <motion.div

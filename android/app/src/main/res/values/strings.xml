@@ -13,4 +13,11 @@
   <string name="listening">Murmur is listening</string>
   <string name="saved">Saved to Downloads</string>
   <string name="not_saved">Couldn’t save that file</string>
+  <!-- What agents did, with the app closed (Notifications.kt): the two kinds Android's settings list for the app, and the
+       line a note shows when it can't be opened (the same as on iPhone). -->
+  <string name="agents">Agents</string>
+  <string name="agents_about">When an agent finishes, needs you or has news from a routine</string>
+  <string name="agents_quiet">Agents, with Murmur open</string>
+  <string name="agents_quiet_about">The same, without a sound, while you’re in Murmur</string>
+  <string name="something_new">Something new from your agents.</string>
 </resources>

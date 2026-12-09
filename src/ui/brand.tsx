@@ -114,6 +114,13 @@ type MarkProps = {
   className?: string
   /** Accessible name; pass '' when the name is printed right beside it. */
   label?: string
+  /**
+   * Colour mark only. How the two look: `wide` eyes (something's happening), `happy` (∩ ∩, a job done), or `asleep`
+   * (lids down, as a code that's run out). Unset: as ever, blinking.
+   */
+  expression?: 'wide' | 'happy' | 'asleep'
+  /** Colour mark only: now and then the two glance about together, as a Buddy does. */
+  glance?: boolean
 }
 
 export function MurmurMark({
@@ -126,6 +133,8 @@ export function MurmurMark({
   safe = false,
   className,
   label = 'Murmur',
+  expression,
+  glance = false,
 }: MarkProps) {
   const raw = useId()
   const id = 'mm' + raw.replace(/[^a-zA-Z0-9_-]/g, '')
@@ -143,6 +152,8 @@ export function MurmurMark({
       data-theme={theme}
       data-still={still || undefined}
       data-breathe={(breathe && !still) || undefined}
+      data-expression={expression}
+      data-glance={(glance && !still) || undefined}
       style={{ flex: 'none' } as CSSProperties}
       {...a11y}
     >
@@ -151,13 +162,31 @@ export function MurmurMark({
       ) : variant === 'glyph' ? (
         <Glyph id={id} eyes={size >= 24} />
       ) : (
-        <Color id={id} tile={tile} theme={theme} safe={safe} />
+        <Color id={id} tile={tile} theme={theme} safe={safe} expression={expression} />
       )}
     </svg>
   )
 }
 
-function Eyes({ glints = true, ink }: { glints?: boolean; ink: [string, string] }) {
+function Eyes({ glints = true, ink, expression }: { glints?: boolean; ink: [string, string]; expression?: MarkProps['expression'] }) {
+  // ∩ ∩ when happy, lids down when asleep: drawn over the same places, with the eyes' own ink.
+  if (expression === 'happy' || expression === 'asleep') {
+    return (
+      <>
+        {(['left', 'right'] as const).map((side, i) => (
+          <g key={side} className={`mm-eyes mm-eyes-${side} mm-eyes-${expression}`} fill="none" stroke={ink[i]} strokeLinecap="round">
+            {EYES[side].map((e) =>
+              expression === 'happy' ? (
+                <path key={e.cx} d={`M${f(e.cx - e.rx * 1.25)} ${f(e.cy + e.ry * 0.35)}Q${e.cx} ${f(e.cy - e.ry * 1.25)} ${f(e.cx + e.rx * 1.25)} ${f(e.cy + e.ry * 0.35)}`} strokeWidth={f(e.rx * 0.95)} />
+              ) : (
+                <path key={e.cx} d={`M${f(e.cx - e.rx * 1.2)} ${f(e.cy + e.ry * 0.2)}Q${e.cx} ${f(e.cy + e.ry * 0.85)} ${f(e.cx + e.rx * 1.2)} ${f(e.cy + e.ry * 0.2)}`} strokeWidth={f(e.rx * 0.8)} />
+              ),
+            )}
+          </g>
+        ))}
+      </>
+    )
+  }
   return (
     <>
       {(['left', 'right'] as const).map((side, i) => (
@@ -184,7 +213,7 @@ function Eyes({ glints = true, ink }: { glints?: boolean; ink: [string, string] 
   )
 }
 
-function Color({ id, tile, theme, safe }: { id: string; tile: boolean; theme: 'light' | 'dark' | 'auto'; safe?: boolean }) {
+function Color({ id, tile, theme, safe, expression }: { id: string; tile: boolean; theme: 'light' | 'dark' | 'auto'; safe?: boolean; expression?: MarkProps['expression'] }) {
   const dark = theme === 'dark'
   return (
     <>
@@ -288,7 +317,9 @@ function Color({ id, tile, theme, safe }: { id: string; tile: boolean; theme: 'l
           <ellipse cx="68" cy="30.5" rx="12" ry="7" fill={`url(#${id}glowR)`} transform="rotate(-14 68 30.5)" />
         </g>
       </g>
-      <Eyes ink={['#2E1B46', '#4E1F2A']} />
+      <g className="mm-look">
+        <Eyes ink={['#2E1B46', '#4E1F2A']} expression={expression} />
+      </g>
       </g>
     </>
   )

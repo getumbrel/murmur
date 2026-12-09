@@ -1,19 +1,20 @@
 // The app's own page, and the little it asks of the relay.
 //
-// Before a Murmur is chosen, and when the chosen one can't be reached with
-// nothing kept, there is no Murmur to show. The page that stands in is built
-// from the web app's own parts (src/features/native/, `npm run ios:shell`),
-// bundled with the app and served here under /__app/. It finds a Murmur, or
-// takes an address, through these calls:
+// Before this device has a Murmur, and when the one it opens can't be reached
+// with nothing kept, there is no Murmur to show. The page that stands in is
+// built from the web app's own parts (src/features/native/, `npm run
+// ios:shell`), bundled with the app and served here under /__app/. A Murmur
+// comes to be this device's by the code it shows, through these calls
+// (src/features/native/relay.ts):
 //
-//   GET  /__app/api/state    → {app, server, reach}: reach is why the page is here in Murmur's place
-//                              ("unreachable", "local-network-denied", "identity-changed"), or null
-//   POST /__app/api/find     → {found, denied}: Murmurs on this network
-//   POST /__app/api/probe    {address} → {found} or 422 {error}
-//   POST /__app/api/connect  {origin}  → {ok} or 422 {error}: this device's Murmur from now on
-//   POST /__app/api/forget   → {ok}
+//   GET  /__app/api/state    → {app, murmur, murmurs, reach, removed}: reach is why the page is here in Murmur's place
+//                              ("unreachable", "app-too-old", "murmur-too-old"), or null; removed is {name} of a
+//                              Murmur that no longer knows this device and was let go of, or null
+//   POST /__app/api/pair     {code} → {ok, id} or 422 {error}: shown to its Murmur, which is this device's from now on
+//   POST /__app/api/open     {id}   → {ok}: another of the Murmurs this device knows
+//   POST /__app/api/forget   {id?}  → {ok}
 //
-// A page opened at /__app/ asks to change which Murmur this device opens;
+// A page opened at /__app/ asks about the Murmurs this device knows;
 // the page at any other address is Murmur's, or this one standing in for it.
 
 import Foundation
@@ -59,89 +60,47 @@ extension Exchange {
 
   // ── The API ───────────────────────────────────────────────────────────────
 
-  private static func json(_ found: Found) -> [String: Any] {
-    ["origin": found.origin, "host": found.host, "where": found.where.rawValue, "signIn": found.signIn]
-  }
-
-  private static func error(_ result: Probe.Result?) -> String {
-    switch result {
-    case nil: "invalid"
-    case .hermes: "hermes"
-    case .other: "not-murmur"
-    case .denied: "local-network-denied"
-    case .unreachable, .murmur: "unreachable"
-    }
+  private static func json(_ server: Server) -> [String: Any] {
+    ["id": server.id, "name": server.name ?? NSNull(), "added": Int(server.added.timeIntervalSince1970 * 1000)]
   }
 
   private func call(_ name: String) {
     let relay = self.relay
-    let queue = relay.queue
+    let field = { (body: Data, name: String) in ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?[name] as? String }
     switch (request.method, name) {
     case ("GET", "state"):
-      // (`anywhere`: it can be reached away from home too, and the page may say so.)
-      let server: Any = relay.saved.map { ["origin": $0.upstream.origin, "host": $0.host, "where": $0.where.rawValue, "anywhere": $0.remote != nil && relay.carrier != nil] } ?? NSNull()
+      // A Murmur that no longer knows this device, let go of: said until a Murmur is opened or added.
+      let removed: Any = relay.removed.map { ["name": $0.name ?? NSNull()] as [String: Any] } ?? NSNull()
       respond(json: [
         "app": ["platform": relay.app.platform, "device": relay.app.device, "version": relay.app.version],
-        "server": server,
+        "murmur": relay.saved.map { Self.json($0) as Any } ?? NSNull(),
+        "murmurs": relay.all.map(Self.json),
         "reach": relay.reach.map { $0.rawValue as Any } ?? NSNull(),
+        "removed": removed,
       ])
 
-    case ("POST", "find"):
-      Task {
-        let result = await Discovery.find()
-        queue.async {
-          self.respond(json: ["found": result.found.map(Self.json), "denied": result.denied])
-          relay.looked()
-        }
-      }
-
-    case ("POST", "probe"):
+    case ("POST", "pair"):
       readBody { body in
-        let address = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["address"] as? String ?? ""
-        // A code from a Murmur's Settings (Anywhere › Add a phone) instead of an address: it's shown to that Murmur, once.
-        if let code = Code(address) {
-          return relay.introduce(code) { result in
-            defer { relay.looked() }
-            switch result {
-            case .success(let found): self.respond(json: ["found": Self.json(found)])
-            case .failure(let error): self.respond(json: ["error": error.rawValue], status: 422)
-            }
-          }
-        }
-        Task {
-          let result = await Probe.look(typed: address)
-          queue.async {
-            defer { relay.looked() }
-            if case .murmur(let found) = result { return self.respond(json: ["found": Self.json(found)]) }
-            self.respond(json: ["error": Self.error(result)], status: 422)
+        guard let code = Code(field(body, "code") ?? "") else { return self.respond(json: ["error": "invalid"], status: 422) }
+        relay.pair(code) { result in
+          switch result {
+          case .success(let server): self.respond(json: ["ok": true, "id": server.id])
+          case .failure(let error): self.respond(json: ["error": error.rawValue], status: 422)
           }
         }
       }
 
-    case ("POST", "connect"):
+    case ("POST", "open"):
       readBody { body in
-        let origin = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["origin"] as? String ?? ""
-        guard let upstream = Upstream(origin: origin) else { return self.respond(json: ["error": "invalid"], status: 422) }
-        // One a code just led to has already let this device in: there's nothing more to ask it.
-        if let found = relay.introduced[upstream.origin] {
-          relay.introduced = [:]
-          relay.connect(found)
-          return self.respond(json: ["ok": true])
-        }
-        Task {
-          // Looked at again, so what's saved is what answers now.
-          let result = await Probe.look(upstream)
-          queue.async {
-            guard case .murmur(let found) = result else { return self.respond(json: ["error": Self.error(result)], status: 422) }
-            relay.connect(found)
-            self.respond(json: ["ok": true])
-          }
-        }
+        guard let id = field(body, "id"), relay.turn(to: id) else { return self.respond(404, "Not Found") }
+        self.respond(json: ["ok": true])
       }
 
     case ("POST", "forget"):
-      relay.forget()
-      respond(json: ["ok": true])
+      readBody { body in
+        relay.forget(field(body, "id"))
+        self.respond(json: ["ok": true])
+      }
 
     default:
       respond(404, "Not Found")

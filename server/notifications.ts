@@ -75,7 +75,12 @@ type Tab = { device?: string; hermes?: string; active: boolean; here: boolean; v
 /** A question told and not yet answered: who was told it, and whether that was every device. */
 type Ask = { note: Note; hermes: string; told: Set<string>; everyone: boolean }
 /** A note told only where the person was, away from Murmur there, for the others once they've gone: who was told it. */
-type Held = { note: Note; hermes: string; told: Set<string>; at: number }
+/**
+ * `watched`: the tabs that had it on screen as it arrived, so it was told to nobody. A tab says so every 20 seconds, and
+ * a phone's app put away is stopped before it can say it left: until one of them is heard from again, on screen is only
+ * what it last said.
+ */
+type Held = { note: Note; hermes: string; told: Set<string>; at: number; watched?: Set<string> }
 /** A note as one device was sent it. */
 type Sent = { id: string; note: Note; hermes: string; ask: boolean; at: number; until: number }
 /** A Live Activity: where it's told, about which chat or group (and Hermes, where there are several), until when. */
@@ -229,6 +234,13 @@ export function createNotifications(options: NotifyOptions = {}) {
       held.clear()
     }
     wasHere = here
+    // A reply that arrived with its chat on screen, and no tab that had it there was heard from again before it was
+    // given up on (TAB_TTL_MS): nobody was looking after all. It's told now, as it would have been.
+    for (const [key, kept] of held) {
+      if (!kept.watched || [...kept.watched].some((id) => tabs.has(id))) continue
+      held.delete(key)
+      if (kept.at > Date.now() - TTL.note * 1000) tell(kept.note, kept.hermes)
+    }
   }
 
   // ── Telling ───────────────────────────────────────────────────────────────
@@ -311,13 +323,27 @@ export function createNotifications(options: NotifyOptions = {}) {
       asks.set(key, now)
       keepAsked(key, now)
     }
-    // Held while they're at a device but not in Murmur: they may miss it there. Not a question (asks), nor one looked at.
-    const key = `${hermes}\n${moment.note.tag}`
+    if (ask) {
+      held.delete(`${hermes}\n${moment.note.tag}`)
+      if (heard) send(moment.note, hermes, heard.to, true)
+    } else tell(moment.note, hermes, heard)
+  }
+
+  /** A reply, told to whoever hears it now, and kept for whoever may yet need to (settle). */
+  function tell(note: Note, hermes: string, heard = audience(note, hermes)) {
+    const key = `${hermes}\n${note.tag}`
     held.delete(key)
-    if (heard && !heard.everyone && !ask && !liveTabs().some((t) => t.active)) {
-      held.set(key, { note: moment.note, hermes, told: new Set(heard.to.map(targetId)), at: Date.now() })
+    if (!heard) {
+      // On screen, as far as its tabs last said: kept until one of them says anything again.
+      const watched = new Set([...tabs].filter(([, t]) => t.active && t.viewing && about(t.viewing, t.hermes)(note, hermes)).map(([id]) => id))
+      held.set(key, { note, hermes, told: new Set(), at: Date.now(), watched })
+      return
     }
-    if (heard) send(moment.note, hermes, heard.to, ask)
+    // Held while they're at a device but not in Murmur: they may miss it there. Not one looked at.
+    if (!heard.everyone && !liveTabs().some((t) => t.active)) {
+      held.set(key, { note, hermes, told: new Set(heard.to.map(targetId)), at: Date.now() })
+    }
+    send(note, hermes, heard.to, false)
   }
 
   // ── Catching up ───────────────────────────────────────────────────────────
@@ -464,6 +490,8 @@ export function createNotifications(options: NotifyOptions = {}) {
       const body = (await readJson(req, 4096).catch(() => ({}))) as Record<string, unknown>
       const tab = text(body.tab, 64)
       if (!tab) return reply(res, 422, { error: 'Say which tab.' })
+      // Heard from, so its page was running: what arrived with a chat on its screen was seen there.
+      for (const [key, kept] of held) if (kept.watched?.has(tab)) held.delete(key)
       if (body.gone === true) tabs.delete(tab)
       else {
         const active = body.active === true

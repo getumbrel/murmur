@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { haptic } from '@/lib/haptics'
 
 /**
  * Put text on the clipboard. Murmur is often served over plain http (e.g.
@@ -61,6 +62,8 @@ export function useCopy(timeout = 1600) {
   const copy = useCallback(
     async (text: string) => {
       if (!(await copyText(text))) return false
+      // Copied: felt as the check appears.
+      haptic()
       setCopied(true)
       window.clearTimeout(timer.current)
       timer.current = window.setTimeout(() => setCopied(false), timeout)

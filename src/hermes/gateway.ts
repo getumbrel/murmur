@@ -54,6 +54,7 @@ type Link = {
 }
 
 const key = (hermes: string | null) => hermes ?? ''
+const NOT_CONNECTED = 'Not connected to Hermes'
 const links = new Map<string, Link>()
 
 type EventHandler = (event: GatewayEvent) => void
@@ -144,7 +145,7 @@ function linkTo(hermes: string | null): Link {
   const client = new JsonRpcGatewayClient({
     requestIdPrefix: 'm',
     closedErrorMessage: 'Lost connection to Hermes',
-    notConnectedErrorMessage: 'Not connected to Hermes',
+    notConnectedErrorMessage: NOT_CONNECTED,
   })
   const link: Link = { hermes, client, attempt: 0, timer: undefined, awayTimer: undefined, live: false, ready: false, readyWaiters: [], open: new Map() }
   links.set(key(hermes), link)
@@ -354,17 +355,31 @@ export function stopGateway() {
   for (const link of links.values()) hangUp(link)
 }
 
-/** Resolves once the socket to a Hermes is open (immediately if it already is). */
+/**
+ * A Hermes the app doesn't have: once the server has named them, the stand-in
+ * for "the first" from before it had (instance.ts), or one that's been removed.
+ * Its socket is never dialed.
+ */
+const unlisted = (hermes: string | null) => hermesIds().length > 0 && !hermesIds().includes(hermes ?? '')
+
+/**
+ * Resolves once the socket to a Hermes is open (immediately if it already is).
+ * Fails for a Hermes the app doesn't have, or stops having while this waits:
+ * no socket will open, and waiting would be for ever.
+ */
 export function whenOpen(hermes: string | null = firstHermes()): Promise<void> {
+  if (unlisted(hermes)) return Promise.reject(new Error(NOT_CONNECTED))
   const link = linkTo(hermes)
   if (link.client.connectionState === 'open') return Promise.resolve()
-  return new Promise((resolve) => {
-    const off = link.client.onState((state) => {
-      if (state === 'open') {
-        off()
-        resolve()
-      }
-    })
+  return new Promise((resolve, reject) => {
+    const settle = (error?: Error) => {
+      offState()
+      offList()
+      if (error) reject(error)
+      else resolve()
+    }
+    const offState = link.client.onState((state) => state === 'open' && settle())
+    const offList = onHermesIds(() => unlisted(hermes) && settle(new Error(NOT_CONNECTED)))
   })
 }
 
@@ -385,7 +400,7 @@ export const isOpen = (hermes: string | null) => linkTo(hermes).client.connectio
 export function openSoon(hermes: string | null, ms: number): Promise<boolean> {
   if (hermes && benched.has(hermes)) return Promise.resolve(false)
   if (linkTo(hermes).client.connectionState === 'open') return Promise.resolve(true)
-  return Promise.race([whenOpen(hermes).then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms))])
+  return Promise.race([whenOpen(hermes).then(() => true, () => false), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms))])
 }
 
 /**

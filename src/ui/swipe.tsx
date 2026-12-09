@@ -67,7 +67,7 @@ export function useSwipe<T extends HTMLElement>({
     const next = !far ? null : trailing && v <= -far ? 'trailing' : leading && v >= far ? 'leading' : null
     if (next === armed) return
     setArmed(next)
-    if (next && dragging.current) haptic()
+    if (next && dragging.current) haptic('select')
   })
 
   useEffect(() => {

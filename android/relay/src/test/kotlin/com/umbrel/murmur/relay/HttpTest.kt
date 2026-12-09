@@ -94,32 +94,7 @@ class HttpTest {
   }
 }
 
-class AddressTest {
-  private fun origins(typed: String): List<String> = Address.candidates(typed).map { it.origin }
-
-  @Test
-  fun aNameAloneIsTriedWhereMurmurUsuallyIs() {
-    assertEquals(listOf("http://umbrel.local:18793", "https://umbrel.local", "http://umbrel.local:3000", "http://umbrel.local"), origins("umbrel.local"))
-    assertEquals(origins("umbrel.local"), origins(" Umbrel.local/ "))
-    assertEquals(listOf("http://umbrel.local:18793", "http://umbrel.local", "http://umbrel.local:3000"), origins("http://umbrel.local"))
-  }
-
-  @Test
-  fun anAddressWithAPortOrASchemeIsTakenAtItsWord() {
-    assertEquals(listOf("http://192.168.1.20:3000", "https://192.168.1.20:3000"), origins("192.168.1.20:3000"))
-    assertEquals(listOf("https://murmur.example.com"), origins("https://murmur.example.com"))
-    assertEquals(listOf("https://murmur.example.com"), origins("murmur.example.com:443"))
-    assertEquals(listOf("http://umbrel.local:18793"), origins("http://umbrel.local:18793/chat/abc?x=1#y"))
-    assertEquals("http://[fd00::1]:3000", origins("[fd00::1]:3000").first())
-  }
-
-  @Test
-  fun whatIsNotAnAddressIsNothing() {
-    for (typed in listOf("", "   ", "my umbrel", "ftp://umbrel.local", "http://", "umbrel.local:99999", "user@umbrel.local", "a<b>")) {
-      assertEquals(emptyList(), origins(typed), typed)
-    }
-  }
-
+class UpstreamTest {
   @Test
   fun anOriginRoundTrips() {
     assertEquals("http://umbrel.local:18793", Upstream.parse("http://umbrel.local:18793")?.origin)
@@ -127,7 +102,6 @@ class AddressTest {
     assertEquals("[fd00::1]:3000", Upstream.parse("http://[fd00::1]:3000")?.authority)
     assertNull(Upstream.parse("http://umbrel.local/path"))
     assertNull(Upstream.parse("umbrel.local"))
-    assertEquals("http-umbrel.local-18793", Upstream.parse("http://umbrel.local:18793")?.key)
   }
 }
 
@@ -139,37 +113,5 @@ class BuildTest {
     assertNull(Build.read("const SHELL = null\n"))
     assertNull(Build.read("const SHELL = {\"version\":\"../x\",\"files\":[]}\n"))
     assertNull(Build.read("const SHELL = {\"version\":\"v\",\"files\":[\"/../etc/passwd\"]}\n"))
-  }
-}
-
-class HopeTest {
-  @Test
-  fun aHomeAddressIsKnownFromOneOnTheInternet() {
-    for (host in listOf("umbrel.local", "umbrel-2.local", "192.168.1.20", "10.0.0.5", "172.16.4.1", "169.254.1.1", "nas", "[fe80::1]", "[fd00::1]")) {
-      assertTrue(Hope.isLocal(host), host)
-    }
-    for (host in listOf("murmur.example.com", "umbrel.tail1234.ts.net", "8.8.8.8", "172.32.0.1", "localhost", "127.0.0.1", "[::1]", "[2001:db8::1]", "192.168.1")) {
-      assertFalse(Hope.isLocal(host), host)
-    }
-  }
-
-  /** New here (Android's local-network permission): what asks for it, and what doesn't. */
-  @Test
-  fun whatIsOnTheLocalNetworkAndWhatIsNot() {
-    val table = mapOf(
-      "100.100.1.1" to false, "100.64.0.1" to false, "machine.tailnet.ts.net" to false, "10.0.2.2" to true, "umbrel.local" to true,
-      "umbrel" to true, "192.168.1.5" to true, "172.20.0.1" to true, "172.32.0.1" to false, "8.8.8.8" to false, "localhost" to false,
-      "127.0.0.1" to false, "[::1]" to false, "[fe80::1]" to true, "[fd12::1]" to true, "[fc00::1]" to true, "[2001:db8::1]" to false,
-    )
-    for ((host, local) in table) assertEquals(local, Hope.isLocal(host), host)
-  }
-
-  @Test
-  fun onMobileDataAloneAHomesMurmurIsNotWaitedFor() {
-    assertTrue(Hope.none("umbrel.local", wifi = false, wired = false, other = false))
-    assertFalse(Hope.none("umbrel.local", wifi = true, wired = false, other = false))
-    // A VPN (Tailscale) may well lead home.
-    assertFalse(Hope.none("umbrel.local", wifi = false, wired = false, other = true))
-    assertFalse(Hope.none("murmur.example.com", wifi = false, wired = false, other = false))
   }
 }

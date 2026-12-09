@@ -34,6 +34,8 @@ class MurmurApp : Application() {
 
   override fun onCreate() {
     super.onCreate()
+    // (First: Google may have started the process to hand over a note, which Messages opens once Firebase has started.)
+    Notifier.start(this)
     model = Model(this)
   }
 }

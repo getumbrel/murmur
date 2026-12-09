@@ -7,6 +7,7 @@ import { TextField } from '@/ui/field'
 import { cn } from '@/lib/cn'
 import type { ChatItem, ClarifyQuestion } from './types'
 import { Swap, arrive } from './collapse'
+import { haptic } from '@/lib/haptics'
 
 type Item = Extract<ChatItem, { kind: 'clarify' }>
 type Answer = { picked: string[]; other: string; otherOpen: boolean }
@@ -67,6 +68,8 @@ function Card({
   const submit = (e?: FormEvent) => {
     e?.preventDefault()
     if (!ready || sent) return
+    // Answered: felt as sending is.
+    haptic()
     setSent(true)
     onAnswer(item.requestId, Object.fromEntries(item.questions.map((q) => [q.qid, valueOf(get(q.qid))])))
   }
@@ -214,7 +217,10 @@ function Chip({
       role={multi ? 'checkbox' : 'radio'}
       aria-checked={on}
       disabled={disabled}
-      onClick={onClick}
+      onClick={() => {
+        haptic('select')
+        onClick()
+      }}
       className={cn(
         // 36px to look at; the hit area reaches into the 8px gaps for 44.
         'pressable relative inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-left text-subhead leading-5 select-none after:absolute after:-inset-1',

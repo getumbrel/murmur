@@ -1,15 +1,12 @@
-// Anywhere: using Murmur away from home. Murmur's server keeps it
-// (server/anywhere.ts, docs/ANYWHERE.md): whether it's on, and the phones that
-// may come in. Murmur's iPhone app is the phone's half.
+// Anywhere: how Murmur's own app on a phone reaches this Murmur, at home and
+// away. Murmur's server keeps it (server/anywhere.ts, docs/ANYWHERE.md):
+// whether it's on, and the phones that may come in. A phone comes to be one
+// of them by a code. Murmur's app is the phone's half.
 //
-//   GET    /murmur/anywhere              → Anywhere
+//   GET    /murmur/anywhere              → Anywhere (with which stores the app can be got from yet)
 //   PUT    /murmur/anywhere {on}         → Anywhere, turned on or off (off keeps the phones)
 //   DELETE /murmur/anywhere/phones/<id>  → Anywhere, without that phone
-//   POST   /murmur/anywhere/code         → Code: a one-time code for a phone that's away, good for ten minutes
-//   POST   /murmur/anywhere/phones/<id>/told → Anywhere: it's been said that this phone added itself
-//
-// (A phone at home adds itself, POST /murmur/anywhere/phones: the iPhone app's
-// own call, not this one's.)
+//   POST   /murmur/anywhere/code         → Code: a one-time code that lets a phone in, good for ten minutes
 //
 // API for the screens:
 //
@@ -20,6 +17,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { SESSION_CHECK } from '@/hermes/rest'
+import type { AppStore } from '@shared/native-app'
 
 export type Phone = {
   /** Its own id: 64 hex. */
@@ -30,11 +28,12 @@ export type Phone = {
   seen: number | null
   /** Connected right now. */
   here: boolean
-  /** False for one that added itself at home, until Murmur has said so (src/features/anywhere/notice.ts). */
-  told?: boolean
 }
 
-export type Anywhere =
+/** Which stores Murmur's app can be got from yet (server/stores.ts): it's offered only from those. */
+export type StoresOpen = Record<AppStore, boolean>
+
+export type Anywhere = (
   /** This Murmur can't do it (the desktop app, say): nothing is offered. */
   | { available: false }
   | {
@@ -46,6 +45,7 @@ export type Anywhere =
       port: number
       phones: Phone[]
     }
+) & { stores?: StoresOpen }
 
 export type Code = {
   /** What's scanned or pasted: murmur://anywhere/… */
@@ -79,13 +79,16 @@ async function murmur<T>(method: string, path: string, body?: unknown): Promise<
   return data
 }
 
+/** While a store the app isn't in yet could open, an open page asks this often, so the app is offered there when it does. */
+const STORES_EVERY_MS = 15 * 60_000
+
 /** Where Anywhere stands. `every`: ask again that often, while a screen is waiting on a phone. */
 export function useAnywhere({ every }: { every?: number } = {}) {
   return useQuery({
     queryKey: anywhereKey,
     queryFn: () => murmur<Anywhere>('GET', ROOT),
     staleTime: 10_000,
-    refetchInterval: every ?? false,
+    refetchInterval: (query) => every ?? (query.state.data?.available && !(query.state.data.stores?.ios && query.state.data.stores.android) ? STORES_EVERY_MS : false),
     retry: 1,
   })
 }
@@ -98,9 +101,6 @@ export function useAnywhereActions() {
   const forget = useMutation({ mutationFn: (id: string) => murmur<Anywhere>('DELETE', `${ROOT}/phones/${id}`), onSuccess: settle })
   return { turn, forget }
 }
-
-/** It's been said that a phone added itself: it isn't said again, on any device. */
-export const toldOf = (id: string) => murmur<Anywhere>('POST', `${ROOT}/phones/${id}/told`)
 
 /** A new code for a phone to scan or paste. Making one stops the last from working. */
 export const newCode = () => murmur<Code>('POST', `${ROOT}/code`)
