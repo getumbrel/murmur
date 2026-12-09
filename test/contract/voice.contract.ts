@@ -233,7 +233,9 @@ describe('voice settings', () => {
     expect(said.data_url).toMatch(/^data:audio\//)
     const mime = said.data_url!.slice(5, said.data_url!.indexOf(';'))
     const heard = await api.post<{ transcript?: string }>(`/api/audio/transcribe?${p}`, { data_url: said.data_url, mime_type: mime })
-    expect(heard.transcript).toMatch(/buen[oa]s d[ií]as/i)
+    // On some of CI's machines Whisper's base model hears “Buenos 10” here, and once “el calendario Dolly”
+    // (2026-11-10 on Hermes 0.23, 2026-12-09 on 1.0; right again on a rerun): what every machine hears is the proof.
+    expect(heard.transcript).toMatch(/qu[eé] hay en el calendario/i)
     // A cough, or the TV: nothing to send, and no error.
     const quiet = await api.post<{ transcript?: string }>(`/api/audio/transcribe?${p}`, { data_url: silence(), mime_type: 'audio/wav' })
     expect(quiet.transcript ?? '').toBe('')
