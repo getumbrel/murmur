@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The cream Murmur's tile stands on (design/icon/murmur-icon.svg), a touch lighter where the mark is. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:aapt="http://schemas.android.com/aapt"
+  android:width="108dp"
+  android:height="108dp"
+  android:viewportWidth="108"
+  android:viewportHeight="108">
+  <path android:pathData="M0 0h108v108h-108z">
+    <aapt:attr name="android:fillColor">
+      <gradient
+        android:type="radial"
+        android:centerX="54"
+        android:centerY="45.4"
+        android:gradientRadius="81">
+        <item android:color="#FFFFFDF6" android:offset="0" />
+        <item android:color="#FFFAF2DE" android:offset="1" />
+      </gradient>
+    </aapt:attr>
+  </path>
+</vector>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Folders in the app's cache another app may be handed a file from (Files.kt). -->
+<paths>
+  <cache-path name="shared" path="shared/" />
+  <cache-path name="camera" path="camera/" />
+</paths>

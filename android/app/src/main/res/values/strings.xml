@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Every word Murmur's own app says, outside the pages (docs/DESIGN.md: plain words, never more than is true). -->
+<resources>
+  <string name="app_name">Murmur</string>
+  <string name="new_chat">New chat</string>
+  <!-- The bar over someone else's page (a sign-in in front of Murmur). -->
+  <string name="cancel">Cancel</string>
+  <string name="signing_in_at">Signing in at %1$s</string>
+  <!-- The cover over a page that hasn't drawn yet. -->
+  <string name="loading">Loading Murmur</string>
+  <!-- A call that goes on with the app off the screen. -->
+  <string name="calls">Calls</string>
+  <string name="listening">Murmur is listening</string>
+  <string name="saved">Saved to Downloads</string>
+  <string name="not_saved">Couldn’t save that file</string>
+</resources>

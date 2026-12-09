@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Light here and dark in values-night, so a web view's prefers-color-scheme follows the device (it reads isLightTheme). -->
+  <style name="Theme.Murmur" parent="android:Theme.Material.Light.NoActionBar">
+    <item name="android:isLightTheme">true</item>
+    <item name="android:windowBackground">@color/background</item>
+    <item name="android:colorBackground">@color/background</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:windowLightNavigationBar">true</item>
+    <item name="android:enforceNavigationBarContrast">false</item>
+    <item name="android:enforceStatusBarContrast">false</item>
+    <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+  </style>
+
+  <!-- Android's splash: Murmur's colour alone, from the tap. The window's cover takes over at its first frame, and draws
+       the mark on the wait's clock where the page's own splash draws it (MainActivity's Cover). -->
+  <style name="Theme.Murmur.Starting" parent="Theme.SplashScreen">
+    <item name="windowSplashScreenBackground">@color/background</item>
+    <item name="windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    <item name="postSplashScreenTheme">@style/Theme.Murmur</item>
+  </style>
+</resources>

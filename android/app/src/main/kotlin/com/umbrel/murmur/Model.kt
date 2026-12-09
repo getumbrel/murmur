@@ -1,0 +1,579 @@
+// What the window is showing, and the relay behind it.
+// The twin of ios/Murmur/AppModel.swift.
+
+package com.umbrel.murmur
+
+import android.app.Application
+import android.app.UiModeManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Point
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.WindowManager
+import android.util.Log
+import androidx.core.content.edit
+import androidx.core.content.getSystemService
+import com.umbrel.murmur.relay.Relay
+import com.umbrel.murmur.relay.Server
+import com.umbrel.murmur.relay.ShellFiles
+import com.umbrel.murmur.relay.Upstream
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+
+/** A page the window can be on: the app's own (finding a Murmur), or the person's Murmur. */
+data class Page(
+  val kind: Kind,
+  /** Where in it to open: a path, with its query. */
+  val path: String,
+  /** Changes to open the same page afresh. */
+  val turn: Int = 0,
+) {
+  sealed interface Kind {
+    data object Shell : Kind
+
+    data class Murmur(val upstream: Upstream) : Kind
+  }
+
+  /**
+   * The web view's storage for this page (Profiles, in Page.kt): the same one every time for the same Murmur. Each has
+   * its own, so one Murmur's chats, drafts and sign-in never meet another's, though all are at the same local address.
+   */
+  val profile: String
+    get() = when (kind) {
+      Kind.Shell -> "shell"
+      is Kind.Murmur -> kind.upstream.key
+    }
+}
+
+/** Whose page the window is on, when it isn't Murmur's: a sign-in in front of it. */
+data class Elsewhere(val host: String, val secure: Boolean)
+
+/** Everything the window draws from. */
+data class Shown(
+  /** The person's Murmur, once this device has one. */
+  val murmur: Page? = null,
+  /** The app's own page, while it's up: before there's a Murmur, or over it, opened from Murmur's Settings. */
+  val own: Page? = null,
+  /** Murmur's colour is still over the page, until the page has drawn. */
+  val covered: Boolean = true,
+  /**
+   * When that wait began, in milliseconds since 1970. It's the clock the cover's mark rises by, and Murmur's own splash
+   * after it (the bridge's `coveredSince`), so the one becomes the other wherever the rise has got to.
+   */
+  val coveredSince: Long = launched,
+  /** Over Murmur, the app's own page rises once it has drawn, not before: a page coming up empty is a blank moment. */
+  val ownUp: Boolean = true,
+  /**
+   * The Murmur under the app's own page is one just chosen there: the page gives way to it, where from over a Murmur
+   * that was already open it goes back down.
+   */
+  val chosen: Boolean = false,
+  val elsewhere: Elsewhere? = null,
+  /** Counts up when Murmur's page should be loaded again where it is. */
+  val again: Int = 0,
+  /** The page's own choice of light or dark (Settings › Appearance). Null follows the device. */
+  val theme: String? = null,
+  /** The pages (by their storage) that lay themselves out by the window's shape, so are given the whole window. */
+  val whole: Set<String> = emptySet(),
+  /** The app is off the screen and nothing needs its pages to run: they rest. */
+  val asleep: Boolean = false,
+)
+
+/**
+ * A phone or a tablet: one with a hinge is a phone, always; otherwise a tablet when the smaller side of the largest
+ * window it can give is 600 dp or more.
+ */
+fun kind(hinge: Boolean, widthPx: Int, heightPx: Int, density: Float): String =
+  if (!hinge && minOf(widthPx, heightPx) / density >= 600) "tablet" else "phone"
+
+class Model(private val app: Application) {
+  val version: String = BuildConfig.VERSION_NAME
+
+  private val prefs = app.getSharedPreferences("murmur", Context.MODE_PRIVATE)
+  private val main = Handler(Looper.getMainLooper())
+
+  val relay: Relay
+
+  /** The way to a Murmur when home is out of reach (Away.kt). */
+  val carrier: Away
+
+  /** What the pages share and save (Files.kt). */
+  val files: Files
+
+  private val state: MutableStateFlow<Shown>
+  val shown: StateFlow<Shown>
+
+  /** Storage of Murmurs this device has forgotten, removed once nothing is showing them (Profiles). */
+  val forgotten: MutableSet<String> = prefs.getStringSet("forgotten", null).orEmpty().toMutableSet()
+
+  /** The notifications question has been put, at the first open (MainActivity). It's never put again. */
+  var askedNotifications: Boolean
+    get() = prefs.getBoolean("askedNotifications", false)
+    set(value) = prefs.edit { putBoolean("askedNotifications", value) }
+
+  /** How Murmur's page looks (its theme and text size, as it set them on itself), for the app's own page to match. */
+  var look: Map<String, String> = prefs.getString("look", null)?.let { read(it) }.orEmpty()
+    set(value) {
+      if (value == field) return
+      field = value
+      prefs.edit { putString("look", JSONObject(value).toString()) }
+      val theme = theme(value["theme"])
+      if (theme == state.value.theme) return
+      update { it.copy(theme = theme) }
+      follow(theme)
+    }
+
+  private var known: Server?
+  private var turn = 0
+  /** Murmur's page as it is now: when it began loading, and whether it has drawn (or never will). */
+  private var began = launched
+  private var drawn = false
+  /** Murmur's page has painted something real (its first contentful paint), so showing it anyway shows something. */
+  private var painted = false
+  /** The app's own page is done with, and goes once the cover is over it (leaveOwn). */
+  private var leaving = false
+  /** Counts the times the cover has gone up, so a moment later it's known whether it's still the same wait. */
+  private var coverings = 0
+  /** The app is off the screen. */
+  private var away = false
+
+  init {
+    val storage = File(app.filesDir, "Murmur")
+    carrier = Away(app, storage)
+    relay = Relay(Relay.App("android", device(app), version, name(app)), assets(app), storage)
+    // (Once this device's key is known, which is at once from the second launch on.)
+    carrier.ready.thenAccept { id -> if (id.isNotEmpty()) relay.carrier = carrier }
+    Network.watch(app, relay)
+    files = Files(app, relay)
+    relay.own = files::take
+    // Only this app's own process is served, once its web view is seen to connect from here (relay's `Relay.admits`).
+    relay.admits = { socket -> checked(socket) }
+    relay.onAdmission = { strict ->
+      if (strict) Log.i(TAG, "The web view connects from this process: only this process reaches the relay from now on")
+      else Log.w(TAG, "The web view connects from another process: the relay goes by its cookie alone this launch")
+    }
+    known = relay.server
+    val first = known
+    state = MutableStateFlow(
+      Shown(
+        murmur = first?.let { Page(Page.Kind.Murmur(it.upstream), "/") },
+        own = if (first == null) Page(Page.Kind.Shell, "/__app/") else null,
+        theme = theme(look["theme"]),
+        whole = prefs.getStringSet("whole", null).orEmpty(),
+      ),
+    )
+    shown = state.asStateFlow()
+    unstick()
+    relay.onServerChange = { server -> main.post { changed(server) } }
+    relay.onSignedOut = { main.post { update { it.copy(again = it.again + 1) } } }
+    // A request carried from anywhere while the app is off the screen woke the carrier: it rests again a while later.
+    carrier.opened = {
+      main.post {
+        if (away && !listeningIn && !main.hasCallbacks(rest)) {
+          Log.d(TAG, "The carrier was used off the screen: it rests again in a while")
+          main.postDelayed(rest, REST_MS)
+        }
+      }
+    }
+    // Android doesn't take a sleeping app's listening socket back the way iOS does, so the relay is started once and
+    // stays up for as long as the process lives: there's no stopping and starting it on every trip off the screen.
+    listen()
+    Files.tidy(app)
+  }
+
+  /** How long the process check takes, while developing: logged every 200 connections. */
+  private var checks = 0
+  private var checkNanos = 0L
+  private var checkMost = 0L
+
+  private fun checked(socket: java.net.Socket): Boolean {
+    if (!BuildConfig.DEBUG) return OwnSockets.connects(socket)
+    val started = System.nanoTime()
+    val ours = OwnSockets.connects(socket)
+    val took = System.nanoTime() - started
+    synchronized(this) {
+      checks++
+      checkNanos += took
+      checkMost = maxOf(checkMost, took)
+      if (checks % 200 == 0) {
+        val fds = java.io.File("/proc/self/fd").list()?.size ?: -1
+        Log.d(TAG, "Process check, the last 200 connections: ${checkNanos / 200 / 1000} µs on average, ${checkMost / 1000} µs at most, $fds open files now")
+        checkNanos = 0
+        checkMost = 0
+      }
+    }
+    if (!ours) Log.d(TAG, "A connection from outside this process")
+    return ours
+  }
+
+  /** Starts the relay, if it isn't listening. True if it is now. */
+  private fun listen(): Boolean {
+    if (relay.port != 0) return true
+    return try {
+      relay.start()
+      Log.i(TAG, "Listening at ${sinceLaunch()} ms")
+      // Browser storage is filed by address: at another port the page has none of its kept chats or drafts this time.
+      if (relay.port != Relay.PORT) Log.w(TAG, "Listening at another port than usual: the page’s storage there is new")
+      true
+    } catch (_: IOException) {
+      Log.e(TAG, "No port to listen on")
+      false
+    }
+  }
+
+  // ── Which page ────────────────────────────────────────────────────────────
+
+  private fun next(kind: Page.Kind, path: String): Page = Page(kind, path, ++turn)
+
+  /** Every change to what's shown comes through here: a different page of Murmur's is a new wait, and hasn't drawn. */
+  private fun update(change: (Shown) -> Shown) {
+    val before = state.value.murmur
+    state.update(change)
+    if (state.value.murmur != before) {
+      drawn = false
+      painted = false
+      began = System.currentTimeMillis()
+    }
+  }
+
+  /** Brings up the app's own page: which Murmur this device opens, and choosing another. Murmur stays as it is underneath. */
+  fun showOwn(path: String = "/__app/") {
+    leaving = false
+    update { it.copy(own = next(Page.Kind.Shell, path), ownUp = if (it.own == null) it.murmur == null else it.ownUp, chosen = false) }
+  }
+
+  /** The app's own page is done with. Back to the Murmur that was there, as it was, or on to the one just chosen. */
+  fun leaveOwn(path: String = "/") {
+    val server = relay.server ?: return
+    if (state.value.own == null || leaving) return
+    val kind = Page.Kind.Murmur(server.upstream)
+    if (state.value.murmur?.kind != kind) update { it.copy(elsewhere = null, chosen = true, murmur = next(kind, path)) }
+    // The one just chosen has been loading under this page since it was (changed), so it's usually there. If it hasn't
+    // drawn yet, the cover takes the rest of the wait on the clock of that loading, and this page goes once it's under it.
+    val murmur = state.value.murmur
+    if (murmur == null || drawn || state.value.elsewhere != null) {
+      Log.d(TAG, "The app's own page gives way to Murmur")
+      return update { it.copy(own = null) }
+    }
+    Log.d(TAG, "Murmur hasn't drawn yet: the cover takes the rest of its wait, ${System.currentTimeMillis() - began} ms in")
+    cover(began)
+    leaving = true
+    main.postDelayed({ if (leaving && state.value.murmur == murmur) left() }, UNDER_MS)
+  }
+
+  private fun left() {
+    leaving = false
+    update { it.copy(own = null) }
+  }
+
+  /**
+   * A code from a Murmur's Settings (Anywhere › Add a phone), opened from a link or scanned: the app's own page takes it
+   * from there, as if it had been pasted in.
+   */
+  fun take(code: Uri) {
+    if (code.scheme?.lowercase() != "murmur" || code.host?.lowercase() != "anywhere") return
+    showOwn("/__app/?code=" + Uri.encode(code.toString()))
+  }
+
+  /** Opens a place in Murmur from outside it: the launcher's New chat. */
+  fun open(path: String) {
+    val server = relay.server ?: return
+    cover()
+    leaving = false
+    update { it.copy(elsewhere = null, murmur = next(Page.Kind.Murmur(server.upstream), path), own = null) }
+  }
+
+  /**
+   * A new window, its pages opened afresh: the process lived on while the person was away from it (swiped from Recents,
+   * say) and is back. The cover goes up over them as at a launch, and the app's own page, over Murmur, rises once drawn.
+   */
+  fun windowMade() {
+    cover()
+    update { it.copy(murmur = it.murmur?.let { page -> next(page.kind, page.path) }, own = it.own?.let { page -> next(page.kind, page.path) }, ownUp = it.own == null || it.murmur == null) }
+  }
+
+  /** When pages' renderers went away lately, by the page's storage. */
+  private val ended = HashMap<String, ArrayDeque<Long>>()
+
+  /**
+   * The page's renderer was ended by Android: it's built again where it was. A page that ends its renderer again and
+   * again (more than three times in a minute) isn't: Murmur's page gives way to the app's own, where opening Murmur
+   * again is the person's choice; the app's own page, over Murmur, just goes.
+   */
+  fun reopen(page: Page, path: String) {
+    val now = System.nanoTime()
+    val times = ended.getOrPut(page.profile) { ArrayDeque() }
+    times.addLast(now)
+    while (times.isNotEmpty() && now - times.first() > 60_000_000_000L) times.removeFirst()
+    val again = times.size <= REBUILDS
+    if (!again) Log.w(TAG, "A page keeps ending its renderer: it isn't built again")
+    if (page == state.value.murmur && again) cover()
+    update {
+      when {
+        page == it.murmur && again -> it.copy(murmur = next(page.kind, path))
+        page == it.murmur -> it.copy(covered = false, elsewhere = null, murmur = null, own = it.own ?: next(Page.Kind.Shell, "/__app/"))
+        page == it.own && again -> it.copy(own = next(page.kind, path))
+        page == it.own && it.murmur != null -> it.copy(own = null)
+        else -> it
+      }
+    }
+  }
+
+  private fun changed(server: Server?) {
+    // A Murmur forgotten takes what this device kept of it along: its chats as last seen, its drafts, its sign-in.
+    val known = known
+    if (known != null && known.upstream != server?.upstream) {
+      val kind = Page.Kind.Murmur(known.upstream)
+      forgotten.add(Page(kind, "/").profile)
+      prefs.edit { putStringSet("forgotten", forgotten.toSet()) }
+      update { if (it.murmur?.kind == kind) it.copy(murmur = null, elsewhere = null) else it }
+    }
+    this.known = server
+    // A Murmur chosen on the app's own page starts loading under it at once, so it's there, or nearly, by the time that
+    // page is done with (leaveOwn).
+    if (server != null && state.value.own != null && state.value.murmur?.kind != Page.Kind.Murmur(server.upstream)) {
+      update { it.copy(elsewhere = null, chosen = true, murmur = next(Page.Kind.Murmur(server.upstream), "/")) }
+    }
+  }
+
+  /** A forgotten Murmur's storage is gone (Profiles). */
+  fun cleared(profile: String) {
+    forgotten.remove(profile)
+    prefs.edit { putStringSet("forgotten", forgotten.toSet()) }
+  }
+
+  // ── What the pages say ────────────────────────────────────────────────────
+
+  /** Murmur's page is about to load in its window. Says when the wait for it began: the clock its splash keeps. */
+  fun loading(page: Page): Long {
+    if (page != state.value.murmur) return System.currentTimeMillis()
+    began = if (state.value.covered) state.value.coveredSince else System.currentTimeMillis()
+    return began
+  }
+
+  /** A page is on screen as far as it's going to be: it has drawn, or it never will. */
+  fun shown(page: Page) {
+    val now = state.value
+    when (page.kind) {
+      is Page.Kind.Murmur -> {
+        if (page != now.murmur) return
+        drawn = true
+        if (leaving) left()
+        uncover()
+      }
+      Page.Kind.Shell -> {
+        if (page != now.own) return
+        update { it.copy(ownUp = true) }
+        // (Over Murmur, the cover isn't this page's to lift.)
+        if (now.murmur == null) uncover()
+      }
+    }
+  }
+
+  /**
+   * The app's own page has painted anything at all. With no Murmur chosen the cover is Murmur's colour alone, which is
+   * what the page paints first, so it goes now, and the page's opening (the flock rising) is seen from its first frame.
+   */
+  fun painted(page: Page) {
+    val now = state.value
+    if (page == now.murmur) painted = true
+    if (page != now.own || now.murmur != null) return
+    uncover()
+  }
+
+  /**
+   * A page hasn't said it has drawn in the moment it's given (Page's timer): it's shown anyway. Except Murmur's page
+   * while it hasn't painted anything at all: that would only take the cover's mark away for an empty page, so the cover
+   * waits on, until it paints or a long while has gone by.
+   */
+  fun late(page: Page, since: Long = System.currentTimeMillis()) {
+    if (page == state.value.murmur && !painted && System.currentTimeMillis() - since < STUCK_MS) {
+      main.postDelayed({ late(page, since) }, 1_000)
+      return
+    }
+    shown(page)
+  }
+
+  /** Puts Murmur's colour over its page while it loads, on the clock of that wait. */
+  fun cover(since: Long = System.currentTimeMillis()) {
+    if (state.value.covered) return
+    update { it.copy(covered = true, coveredSince = since) }
+    unstick()
+  }
+
+  /** The cover is never stuck: a page that never says it has drawn (it couldn't load) is shown anyway after a moment. */
+  private fun unstick() {
+    val wait = ++coverings
+    val since = System.currentTimeMillis()
+    lateally(wait, since, SHOWN_MS)
+  }
+
+  /** The cover's own moment: shown anyway, but not onto a Murmur page that hasn't painted at all (late), within reason. */
+  private fun lateally(wait: Int, since: Long, delay: Long) {
+    main.postDelayed({
+      val now = state.value
+      if (wait != coverings || !now.covered) return@postDelayed
+      if (now.murmur != null && !painted && System.currentTimeMillis() - since < STUCK_MS) return@postDelayed lateally(wait, since, 1_000)
+      Log.w(TAG, "The page never said it drew: shown anyway")
+      now.murmur?.let { shown(it) } ?: now.own?.let { shown(it) }
+      uncover()
+    }, delay)
+  }
+
+  private fun uncover() {
+    if (!state.value.covered) return
+    Log.i(TAG, "Page shown at ${sinceLaunch()} ms")
+    update { it.copy(covered = false) }
+  }
+
+  /** Whose page the window is on: null back at the local address. */
+  fun moved(elsewhere: Elsewhere?) {
+    if (state.value.elsewhere == elsewhere) return
+    update { it.copy(elsewhere = elsewhere) }
+  }
+
+  /** Someone else's page (a sign-in in front of Murmur) is on screen: nothing of Murmur's to wait for, so the cover lifts. */
+  fun elsewhereShown() {
+    if (state.value.elsewhere == null) return
+    if (leaving) left()
+    uncover()
+  }
+
+  fun whole(profile: String, yes: Boolean) {
+    val whole = if (yes) state.value.whole + profile else state.value.whole - profile
+    if (whole == state.value.whole) return
+    prefs.edit { putStringSet("whole", whole) }
+    update { it.copy(whole = whole) }
+  }
+
+  /**
+   * The page has the microphone: a call, or a message being spoken. With the app off the screen it goes on, so a
+   * foreground service keeps the process (CallService), the pages keep running and the carrier stays up.
+   */
+  var listeningIn: Boolean = false
+    set(value) {
+      if (value == field) return
+      field = value
+      Log.d(TAG, "Page ${if (value) "has" else "let go of"} the microphone")
+      if (value) {
+        CallService.start(app)
+        main.removeCallbacks(rest)
+      } else {
+        CallService.stop()
+        if (away) main.postDelayed(rest, REST_MS)
+      }
+      update { it.copy(asleep = away && !value) }
+    }
+
+  // ── Coming and going ──────────────────────────────────────────────────────
+
+  private val rest = Runnable {
+    Log.d(TAG, "The carrier rests")
+    carrier.rest()
+  }
+
+  fun foreground() {
+    away = false
+    main.removeCallbacks(rest)
+    relay.networkChanged()
+    // Every port it tries was taken at launch: tried again, and the pages opened afresh at the address it has now.
+    if (relay.port == 0 && listen()) {
+      update { it.copy(murmur = it.murmur?.let { page -> next(page.kind, page.path) }, own = it.own?.let { page -> next(page.kind, page.path) }) }
+    }
+    update { it.copy(asleep = false) }
+  }
+
+  /** The pages rest, and so does the carrier a little later, unless a call is going on. */
+  fun background() {
+    away = true
+    Log.d(TAG, "Off the screen${if (listeningIn) ", with the microphone" else ""}")
+    if (listeningIn) return
+    main.postDelayed(rest, REST_MS)
+    update { it.copy(asleep = true) }
+  }
+
+  /**
+   * The page's choice of light or dark, for the whole app: on Android 12 and later the system's own setting for this
+   * app, so the page's `prefers-color-scheme`, the system bars and the window all agree with it. (Below that the window
+   * follows it by itself, MainActivity.)
+   */
+  private fun follow(theme: String?) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    val mode = when (theme) {
+      "light" -> UiModeManager.MODE_NIGHT_NO
+      "dark" -> UiModeManager.MODE_NIGHT_YES
+      else -> UiModeManager.MODE_NIGHT_AUTO
+    }
+    app.getSystemService<UiModeManager>()?.setApplicationNightMode(mode)
+  }
+
+  private companion object {
+    /** How long after the app leaves the screen its carrier lets its connections go. */
+    const val REST_MS = 30_000L
+
+    /** How many times in a minute a page is built again after its renderer went away. */
+    const val REBUILDS = 3
+
+    /** How long the cover takes to come up over the app's own page, which then goes from under it (MainActivity's cover). */
+    const val UNDER_MS = 260L
+
+    /** How long a page has to say it has drawn before it's shown anyway. */
+    const val SHOWN_MS = 5_000L
+
+    /** How long the cover waits on a Murmur page that hasn't painted anything at all, before it goes anyway. */
+    const val STUCK_MS = 20_000L
+
+    fun theme(value: String?): String? = value?.takeIf { it == "light" || it == "dark" }
+
+    fun read(json: String): Map<String, String>? = runCatching {
+      val value = JSONObject(json)
+      value.keys().asSequence().associateWith { value.getString(it) }
+    }.getOrNull()
+
+    /**
+     * The kind of device, in the page's words, decided once from the device itself rather than from whatever window the
+     * app happens to start in: a phone that folds is still a phone to the person holding it, opened or not, and a tablet
+     * is a tablet even when the app starts in half its screen.
+     */
+    fun device(context: Context): String {
+      val hinge = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && context.packageManager.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE)
+      val (width, height) = largest(context)
+      return kind(hinge, width, height, context.resources.displayMetrics.density)
+    }
+
+    /** The largest window the device can give, in pixels: the whole screen, whatever the app's own window is now. */
+    private fun largest(context: Context): Pair<Int, Int> {
+      val windows = context.getSystemService<WindowManager>() ?: return 0 to 0
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val bounds = windows.maximumWindowMetrics.bounds
+        return bounds.width() to bounds.height()
+      }
+      val size = Point()
+      @Suppress("DEPRECATION")
+      windows.defaultDisplay.getRealSize(size)
+      return size.x to size.y
+    }
+
+    /** What a Murmur's Settings lists this device as: the name the person gave it, else its model. */
+    fun name(context: Context): String =
+      Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.trim()?.takeIf { it.isNotEmpty() } ?: Build.MODEL
+
+    /** The app's own page, as `npm run android:shell` built it into the app's assets. */
+    fun assets(context: Context): ShellFiles = ShellFiles { path ->
+      try {
+        context.assets.open("shell$path").use { it.readBytes() }
+      } catch (_: IOException) {
+        null
+      }
+    }
+  }
+}

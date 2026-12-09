@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Murmur's own background (src/styles.css, its bg token), which the window, the cover and the splash all are. -->
+  <color name="background">#FBFBFA</color>
+  <!-- The bar's ink, the lock beside a host and the hairline under it: the page's own ink, ink-2 and line tokens. -->
+  <color name="ink">#0E0E10</color>
+  <color name="ink_2">#B30E0E10</color>
+  <color name="line">#14000000</color>
+  <color name="shortcut_ground">#EBEBFA</color>
+  <color name="shortcut_ink">#5A5AD9</color>
+</resources>

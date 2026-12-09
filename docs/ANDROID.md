@@ -1,0 +1,87 @@
+# Murmur for Android
+
+Murmur's Android app is the iPhone app's arrangement on Android: the person's own Murmur, served by their own server, in a web view at a local address that a relay inside the app puts it on, with the few things only a native app can do around it. Read [`IOS.md`](IOS.md) first: what it says holds here, from how a request travels to the kept copy, signing in, one storage per Murmur, the bridge and Anywhere, except where this page says otherwise (notifications, for one, are the call's alone: see "Not on Android"). This page says only what's different, and how to build and run it.
+
+| | |
+|---|---|
+| `android/relay/` | The relay, the kept copy of the app and finding a Murmur: the Kotlin twin of `ios/MurmurKit`, plain Kotlin with no Android classes, so its tests run on a computer (`./gradlew -p relay test`) |
+| `android/app/` | The app: the window, the web views, the bridge, links, files, calls and the way from anywhere |
+| `android/app/src/main/assets/shell/` | The app's own page, built by `npm run android:shell` (generated, gitignored) |
+| `android/gradle/libs.versions.toml` | Every version, for both builds |
+
+The app's files, each one thing: `MurmurApp.kt` (the process), `Model.kt` (which pages exist; the twin of `AppModel.swift`), `MainActivity.kt` (the window), `Page.kt` (a web view and everything a page asks of the device; the twin of `WebScreen.swift`), `Bridge.kt` (`window.murmurNative` and what Android's web view lacks), `Shape.kt` (the fold), `Network.kt` (what the device is connected by, finding Umbrels, the local-network permission), `Away.kt` (iroh) with `Ways.kt` (its connections, one to each Murmur), `CallService.kt` (a call off the screen) and `Files.kt` (sharing, saving and picking files).
+
+## Where Android differs
+
+- **The relay starts with the process and stays up.** Android doesn't take a sleeping app's listening socket back as iOS does, so there's no stopping and starting it on every trip off the screen. Off the screen the web views rest (`WebView.onPause`, never `pauseTimers`) and the carrier lets its connections go after 30 seconds, unless a call is on; a page that wakes it while off the screen (its live connection coming back) has it let go again 30 seconds later. If every port it tries is taken at launch, it tries again each time the app comes back on screen.
+- **The window isn't made again for a change of the device's settings.** Rotating, folding, resizing, dark mode, the text size and bold text, the language and a keyboard plugged in are handled in place (`android:configChanges`), so a page and a draft in it are never lost to them. (Swiping the app away from Recents, or Android ending it in the background, does make it again, and the page opens afresh; the link or shortcut that first opened it isn't acted on a second time.) Phones are held portrait; Android ignores that on tablets and unfolded foldables, which take any size and any split.
+- **The page gets the whole window from WebView 144**, which tells it where the bars, the cutout and the keyboard are through `env(safe-area-inset-*)` and the visual viewport. An older web view is kept inside the bars and above the keyboard by the app instead. A page that hasn't said `whole()` keeps between the sides, as on iPhone.
+- **Storage per Murmur** is an androidx.webkit profile, named for the Murmur (`shell` for the app's own page). Forgetting a Murmur wipes its storage at once; the profile itself goes at the next launch, since a web view holds on to a profile it has used for as long as the process lives. A web view too old for profiles has one storage for every page, so forgetting a Murmur wipes all of it, and the app's own cookie is put back straight after.
+- **Only the app's own web view, and only from the app's own process.** iPhone's rule holds (a cookie only the app's web view has, new each launch, asked for by a local name). Android adds two things, because a cookie isn't kept to a port: the relay's cookie goes along to any other port of this device, where any app may be listening, and on Android an app in the background can keep listening there.
+  - The app's web views refuse every request and navigation to a loopback address, `localhost` or `0.0.0.0` other than the relay's exact origin (relay's `Loopback`), and the relay refuses a redirect from Murmur to one. That stops most ways the cookie could reach another port, but not all: a picture whose address redirects there still takes it, since the web view doesn't let an app see a picture's redirects.
+  - So a cookie that got out is made worth nothing: the relay serves a connection only if its other end is the very connection in the app's own process (both ends' addresses and ports), which is where Android's web view does its networking (`Relay.admits`, `OwnSockets` in `Network.kt`). Which way it works is decided once a launch, by the first request carrying the cookie, which can only be the app's own: if that one came from this process, from then on a connection from anywhere else is let go without a word, the right cookie or not. If it didn't (a web view that one day does its networking in a process of its own), the check turns itself off for that launch, says so in the log, and the cookie alone decides, as before. A sign-in coming back from the person's browser still arrives, as on iPhone. The check costs a few hundred microseconds a connection on the emulator once warm, more while a page is loading.
+  - The relay also lets only Murmur's own page change anything: any request but a GET or HEAD, and every `/__app/api/` call, needs `Sec-Fetch-Site: same-origin` (or `none`), or else no `Origin` or the relay's own, as on iPhone.
+- **The way in.** The app puts the relay's cookie into the page's storage and opens the page directly. In storage that has once gone past a certificate error (an Umbrel's own HTTPS sign-in), the web view was seen to send no cookies at all on the hop after the relay's way in (`Relay.entry`), which hands the cookie over in a redirect; the way in is still used when the cookie can't be put.
+- **What a browser has and a web view doesn't**, filled in by the bridge so Murmur's own buttons work as they do in one:
+  - `navigator.share` and `canShare`: files go to the app (`PUT /__app/api/share`) and the system's share sheet opens with them, or with the words and link.
+  - Saving: an `<a download>` at a `blob:` or `data:` address is read by the page's script and handed over (`PUT /__app/api/save`); one at the relay's address is handed over as its address and the name the page gave it, and the app fetches it, under that name (what the person saw; else the answer's own); a page that turns into a download at the relay's address is fetched the same way; anything else goes to the person's browser. All of it lands in Downloads, said with a toast. The app fetches only the relay's own address and never follows a redirect, since the request carries the app's cookie and the person's sign-ins.
+  - Whether the page has the microphone, which Android's web view doesn't say: `getUserMedia`'s audio tracks are followed until they end.
+  - The bridge has two more parts on Android: `haptic` plays Android's own feedback, and `openSettings` opens Murmur's App info.
+- **The system bars over the scanner.** The app watches `data-chrome` on the app's own page as it watches the theme: while it's `dark` (the scanner's camera, always dark), the status and navigation bars' icons are light; when it's cleared, or the page goes, they're the theme's again.
+- **The camera, for scanning a code**, is the app's own page's alone. The app declares `CAMERA`, with the camera not a required feature, so a tablet or any device without one still installs it. The app's own page is told `camera: true` only on a device that says it has a camera (`FEATURE_CAMERA_ANY`) and has one to show now (`CameraManager`); its `getUserMedia` for video is granted after the system's own question, asked at that moment through the one queue of questions, and refused after a no. Murmur's own page never gets the camera, the app's own page never gets the microphone, and a request for both at once is refused.
+- **Never a blank moment** (IOS.md) holds, in Android's own way (`Model.kt`, `Cover` in `MainActivity.kt`):
+  - Android's splash is Murmur's colour alone, from the tap, and the system takes it down at the window's first frame, which is the cover: the same colour, with the mark on the clock while a Murmur is being waited on (with none chosen yet the cover is the colour alone, out of which the app's own page has the mark form) (0.35 seconds in, a 0.7-second rise on Murmur's curve; with animations off a 0.15-second fade), worked out from the clock each frame, across the page's column and 47% of the way down, where the page's splash draws it; on a folding phone part open it stands on one page, as the page's does (like a book centred on the right-hand page, like a laptop 47% of the way down the half that stands), never across the fold. The mark is the page's own, taken from it at each density, light and dark (`cover_mark`). The launch's clock starts when the process was asked for (Android 13 and later), else when it started, and the bridge's `coveredSince` hands it to the page each time Murmur's page is about to load.
+  - The pages are made only once the cover's first frame is on its way: the first web view a process makes ties up the main thread for a moment, a second or more on a busy device.
+  - Drawn means the page has painted something real: `#root` has something to see (words, or a picture: the desktop app's strip comes first and doesn't count), and its `first-contentful-paint` has happened, and then the web view has the frame ready to draw (`postVisualStateCallback`). A page with no `#root` at all (an error) is shown a moment after it has loaded, and any page five seconds after its web view was made.
+  - With no Murmur chosen, the cover (Murmur's colour alone) lifts at the app's own page's first paint of anything, since that page paints the same colour first and its opening, the flock forming the mark, is drawn on a canvas that a first contentful paint can trail by seconds.
+  - Someone else's page (a sign-in) lifts the cover once it's ready to draw, not when its address is known. Whenever the cover goes up, the keyboard goes down: nothing under it takes typing (a sign-in's password, just sent).
+  - With animations off, which Android scales every animation down to nothing for, the cover and the app's own page fade, worked out from the clock, rather than jump or move: the app's own page fades in once drawn and out at Done.
+  - The notifications question waits for Murmur itself: see "When each question is asked".
+- **The bar over a sign-in page** is Android's own shape, like a Custom Tab's: a close (which brings up the app's own page, as Cancel does on iPhone), a lock for https, and the host.
+- **Links to other sites** open in a Custom Tab (the person's browser, light or dark as the app is), or in the browser itself where no browser offers Custom Tabs. `mailto:`, `tel:`, `sms:` and `geo:` go to the device; no other kind of link is ever fired from a page.
+- **The local network.** From Android 17 an app needs the person's leave to reach any address on the local network (`ACCESS_LOCAL_NETWORK`, which Settings shows as "Nearby devices"), and a connection it isn't allowed waits out its time rather than failing. The relay asks before every dial to a home address, by its name or by where the name leads. The system's question is put the first time the person looks for a Murmur, from the window on screen. The page at `127.0.0.1` never needs it.
+- **Finding Umbrels** is `NsdManager`, handing on each one's address with its name, since a device whose system can't look `.local` names up still gets there.
+- **A call off the screen** is a foreground service with the microphone as its reason, started the moment the page starts listening (always on screen) and stopped when it stops (or its page goes away: a reload, a renderer that died, the window closed), under a quiet "Murmur is listening" notification on a channel named Calls (no sound, no pop-up; tapping it returns to the call). Where notifications were refused it runs all the same, and the notification only shows in the list of running apps.
+- **When each question is asked.** One at a time, never over each other. On Android 17 the local network, put by the first look for a Murmur, which starts only when the person presses Find my Murmur; notifications doesn't follow it on the app's own page. Notifications (Android 13 and later) comes once Murmur itself is up: when Murmur's page says `settled` on the bridge (its own screens are up, not its loading mark, not its welcome), a moment after, through the same queue. A Murmur from before the app (its page never says `whole()`, so it never says `settled` either) is asked 8 seconds after its page is on screen and past its welcome, and 8 seconds after it leaves its welcome; one that knows the app is waited for, however long it takes to load. Under `/welcome` it always waits. Someone who never reaches a Murmur is never asked. Notifications is asked once, whatever the answer, and never again by the app; Android itself gives the local-network question a second chance on the next look. The microphone is asked at the first call or dictation, and the camera when the app's own page opens the scanner.
+- **The device's name** that a Murmur's Settings › Anywhere lists is the phone's own (`Settings.Global` `device_name`), else its model.
+- **Phone or tablet** ("this phone", "This tablet’s Murmur") is decided once, as the app starts, from the device rather than from the window it starts in: one that folds is a phone, always; otherwise it's a tablet when the smaller side of its whole screen is 600 dp or more.
+- **Nothing is backed up or moved to a new phone**: what's kept is a sign-in and this device's own key, and a key copied to a second phone would make two phones one to a Murmur.
+- **Murmur's address at home, remembered.** When the system can't look a Murmur's name up (an Android that doesn't look `.local` names up, a VPN in the way), the relay dials where the name last led: what finding Umbrels heard in this run of the app, and, for an Umbrel known by its own certificate, the address saved from earlier runs, since whatever answers there has to prove it's that Umbrel. A plain-http Murmur is never dialed at an address from an earlier run, which might be anyone's on another network.
+- **Not on Android:** the shape's `data-rail` and `--corner-*` (Android stands nothing down a side of the screen). (A `murmur://anywhere/…` link opens the app too; whether a phone's camera app offers to open one is up to that app.) Nor the iPhone's notifications: there's no notification forwarder, no notification service extension and no `murmurNative.notifications`. The only notification is the call's, and the only question about notifications is the one asked at the first open, for it.
+
+## Develop
+
+You need JDK 21, the Android SDK with platform 37 and build-tools 37, and Node, as for the rest of Murmur.
+
+```sh
+npm run android:shell                         # the app's own page, into android/app/src/main/assets/shell
+cd android
+./gradlew -p relay test                       # the relay, on this computer
+./gradlew :app:testDebugUnitTest              # the app's arithmetic and words
+./gradlew :app:installDebug                   # onto a running emulator or a phone
+```
+
+From an emulator this computer is `10.0.2.2`. A debug build takes where to look for a Murmur as an extra, so the first screen finds one you're running:
+
+```sh
+adb shell am start -n com.umbrel.murmur/.MainActivity --es find 10.0.2.2:3000
+```
+
+A debug build also takes a fold to pretend the window has, delivered to the running app, so the page's fold layouts can be seen on an emulator with no hinge (`--es fold vertical`, `horizontal` or `none`): it's a seamless fold, half open, across the middle of the window. With `adb shell wm size` and `wm density` the one emulator stands in for a Fold's inner screen or a tablet, and the app takes each new size without being made again.
+
+A debug build also turns on web debugging: `adb forward tcp:9333 localabstract:webview_devtools_remote_$(adb shell pidof com.umbrel.murmur)`, then open `chrome://inspect` or connect a DevTools client to `http://127.0.0.1:9333`.
+
+To work on signing in, run `dev/fake-gateway.ts` as [`IOS.md`](IOS.md) says and enter `10.0.2.2` (or `10.0.2.2:<its --port>`) in the app.
+
+The relay runs on a computer too, with a browser in the web view's place: `./gradlew -p relay run --args="--shell ../app/src/main/assets/shell --port 28700"`.
+
+### A release
+
+`./gradlew :app:assembleRelease` builds a minified, unsigned APK: a release is signed with someone's own key, which isn't in the repo. iroh's generated Kotlin and JNA find their classes by name, so `app/proguard-rules.pro` keeps them. Every native library in the APK is 16 KB aligned (iroh-android 1.2.0, and JNA 5.19.1 in place of the 5.15.0 it asks for).
+
+## What only a device shows
+
+- A call with the app off the screen, heard both ways, on a real phone.
+- Finding an Umbrel over mDNS on a real network, and the local-network question there.
+- Phones that fold, and tablets (the fold's arithmetic is unit-tested; it hasn't met a foldable).
+- Launch time and scrolling at 120 Hz, and haptics.

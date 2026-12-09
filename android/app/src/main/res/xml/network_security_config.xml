@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain http is let through everywhere, and has to be: the page itself is this device's own address
+     (the relay), a sign-in page in front of someone's Murmur (umbrelOS's, at home) is plain http, and a
+     page that sends the window on may lead to any of the person's own hosts. Which hosts the app's web
+     views may load is decided in Page.kt, not here. -->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

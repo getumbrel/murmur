@@ -1,0 +1,316 @@
+package com.umbrel.murmur
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The parts of the app that are arithmetic and words, with no device to ask. */
+class ShapeTest {
+  @Test
+  fun aSeamlessFoldGetsRoomEitherSide() {
+    // A crease 1080 device pixels from the left of a 2208-wide window, at density 2.625: 411.4 CSS pixels in.
+    val fold = Fold.of("vertical", 1080, 1080, 0, 2208, 2.625f)
+    assertEquals("vertical", fold?.axis)
+    assertEquals(1080 / 2.625 - 12, fold!!.start, 0.001)
+    assertEquals(24.0, fold.size, 0.001)
+  }
+
+  @Test
+  fun aHingeKeepsItsOwnWidthAndIsMeasuredInTheWebViewsFrame() {
+    // A 40px hinge across the middle; the web view starts 100px down (under a bar, say).
+    val fold = Fold.of("horizontal", 900, 940, 100, 1600, 2f)!!
+    assertEquals(800 / 2.0 - 12, fold.start, 0.001)
+    assertEquals(40 / 2.0 + 24, fold.size, 0.001)
+  }
+
+  @Test
+  fun aFoldTheWebViewDoesntReachIsNone() {
+    assertNull(Fold.of("vertical", 1200, 1200, 0, 1000, 2f))
+    assertNull(Fold.of("horizontal", 10, 20, 100, 1000, 2f))
+  }
+
+  @Test
+  fun theScriptSetsTheFoldOrTakesItOff() {
+    val on = Shape.script(Fold("vertical", 401.5, 64.0))
+    assertTrue(on.contains("const fold = 'vertical'"))
+    assertTrue(on.contains("['--fold-start', '401.5px']"))
+    assertTrue(on.contains("['--fold-size', '64.0px']"))
+    val off = Shape.script(null)
+    assertTrue(off.contains("const fold = null"))
+    assertTrue(off.contains("['--fold-start', null]"))
+  }
+}
+
+class CookiesTest {
+  @Test
+  fun theSignInsCookiesAreTakenAndTheAppsOwnLeft() {
+    assertEquals(
+      mapOf("UMBREL_APP_SESSION" to "abc=def", "other" to "1"),
+      pick("murmur_app=secret; UMBREL_APP_SESSION=abc=def;  other=1 ; murmur_session=x; =nameless; lone"),
+    )
+    assertEquals(emptyMap(), pick(null))
+    assertEquals(emptyMap(), pick(""))
+  }
+
+  @Test
+  fun aCertificatesHostIsTheSavedMurmursOrUnderIt() {
+    assertTrue(covers("umbrel.local", "umbrel.local"))
+    assertTrue(covers("umbrel.local", "UMBREL.local"))
+    assertTrue(covers(".umbrel.local", "app.umbrel.local"))
+    assertTrue(covers("[fd12::1]", "fd12::1"))
+    assertFalse(covers("umbrel.local", "notumbrel.local"))
+    assertFalse(covers("umbrel.local", "umbrel.local.evil.example"))
+    assertFalse(covers("192.168.1.20", "192.168.1.2"))
+  }
+}
+
+class FilesTest {
+  @Test
+  fun aFileIsNamedAsThePageNamedIt() {
+    assertEquals("Lisbon in May.md", Files.fileName("Lisbon in May.md", "md"))
+    assertEquals("chart.png", Files.fileName("chart", "png"))
+    assertEquals("notes", Files.fileName("notes", null))
+  }
+
+  @Test
+  fun nothingInANameLeadsOutOfItsFolderOrTroublesAFileSystem() {
+    assertEquals("passwd", Files.fileName("../../etc/passwd", null))
+    assertEquals("report.pdf", Files.fileName("C:\\Users\\me\\report.pdf", null))
+    assertEquals("ab.txt", Files.fileName("a\u0000b?.txt", null))
+    assertEquals("what is this.txt", Files.fileName("what: is* this.txt", null))
+    assertEquals("Download.bin", Files.fileName("...", "bin"))
+    assertEquals("Download", Files.fileName(null, null))
+    assertEquals("Download.jpg", Files.fileName("  ", "jpg"))
+  }
+
+  @Test
+  fun aLongNameKeepsItsExtension() {
+    val name = Files.fileName("x".repeat(300) + ".csv", null)
+    assertEquals(120, name.length)
+    assertTrue(name.endsWith(".csv"))
+  }
+
+  @Test
+  fun aBatchIsAPagesRandomIdAndNothingElse() {
+    assertTrue(Files.isBatch("1b4e28ba-2fa1-41d2-883f-0016d3cca427"))
+    assertFalse(Files.isBatch("../../../../data/data/com.umbrel.murmur"))
+    assertFalse(Files.isBatch(""))
+  }
+}
+
+class TextScaleTest {
+  @Test
+  fun theDevicesTextSizeIsTheScaleUpToTheLargestEverydaySize() {
+    assertEquals(1.0, Bridge.textScale(1f), 0.0001)
+    assertEquals(0.85, Bridge.textScale(0.85f), 0.0001)
+    assertEquals(1.15, Bridge.textScale(1.15f), 0.0001)
+    assertEquals(1.3, Bridge.textScale(1.3f), 0.0001)
+    assertEquals(23.0 / 17, Bridge.textScale(1.5f), 0.0001)
+    assertEquals(23.0 / 17, Bridge.textScale(2f), 0.0001)
+    assertEquals("1.353", Bridge.scale(Bridge.textScale(2f)))
+  }
+}
+
+class DownloadTest {
+  private val relay = "http://127.0.0.1:28687"
+
+  @Test
+  fun onlyTheRelaysOwnAddressIsFetchedWithTheAppsCookie() {
+    assertTrue(Files.isRelays("http://127.0.0.1:28687/hermes/api/fs/file?path=a.csv", relay))
+    assertTrue(Files.isRelays("http://127.0.0.1:28687/", relay))
+    assertFalse(Files.isRelays("http://127.0.0.1:28688/x", relay))
+    assertFalse(Files.isRelays("https://127.0.0.1:28687/x", relay))
+    assertFalse(Files.isRelays("http://localhost:28687/x", relay))
+    assertFalse(Files.isRelays("http://evil@127.0.0.1:28687/x", relay))
+    assertFalse(Files.isRelays("http://127.0.0.1.evil.example:28687/x", relay))
+    assertFalse(Files.isRelays("http://10.0.2.2:3222/x", relay))
+    assertFalse(Files.isRelays("not an address", relay))
+  }
+
+  @Test
+  fun thePagesNameWinsWhereItGaveOne() {
+    assertEquals("Trip plan.csv", Files.downloadName("Trip plan.csv", "file.csv"))
+    assertEquals("file.csv", Files.downloadName("", "file.csv"))
+    assertEquals("file.csv", Files.downloadName("  ", "file.csv"))
+    assertEquals("file.csv", Files.downloadName(null, "file.csv"))
+  }
+}
+
+class KindTest {
+  @Test
+  fun aDeviceWithAHingeIsAPhoneHoweverLargeItOpens() {
+    assertEquals("phone", kind(hinge = true, widthPx = 2076, heightPx = 2152, density = 2.4375f))
+    assertEquals("phone", kind(hinge = true, widthPx = 1080, heightPx = 2424, density = 2.625f))
+  }
+
+  @Test
+  fun withoutOneItsATabletFrom600dpOnTheSmallerSide() {
+    assertEquals("phone", kind(hinge = false, widthPx = 1080, heightPx = 2424, density = 2.625f))
+    assertEquals("phone", kind(hinge = false, widthPx = 720, heightPx = 1560, density = 2f))
+    assertEquals("tablet", kind(hinge = false, widthPx = 1600, heightPx = 2560, density = 2f))
+    assertEquals("tablet", kind(hinge = false, widthPx = 2560, heightPx = 1600, density = 2f))
+    assertEquals("tablet", kind(hinge = false, widthPx = 1200, heightPx = 1920, density = 2f))
+    assertEquals("phone", kind(hinge = false, widthPx = 1198, heightPx = 1920, density = 2f))
+  }
+}
+
+/** The carrier's connections (Ways), with connections stood in for by numbered objects. */
+class WaysTest {
+  private class Made(val number: Int) {
+    @Volatile
+    var closed = false
+  }
+
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  private val count = AtomicInteger()
+  private val ways = Ways<Made>(scope) { it.closed = true }
+
+  private fun made() = Made(count.incrementAndGet())
+
+  @Test
+  fun requestsForOneMurmurShareTheConnectionBeingMade() = runBlocking {
+    val all = (1..8).map { async(Dispatchers.Default) { ways.get("a", 5_000) { delay(300); made() } } }.awaitAll()
+    assertEquals(1, count.get())
+    assertTrue(all.all { it === all[0] })
+    // And the one made carries the next at once.
+    assertTrue(ways.get("a", 50) { made() } === all[0])
+    assertEquals(1, count.get())
+  }
+
+  @Test
+  fun aSlowMurmurHoldsNoOtherUp() = runBlocking {
+    val slow = async(Dispatchers.Default) { runCatching { ways.get("a", 2_000) { delay(1_500); made() } } }
+    delay(50)
+    val started = System.nanoTime()
+    ways.get("b", 1_000) { made() }
+    assertTrue((System.nanoTime() - started) / 1_000_000 < 300)
+    slow.await()
+    Unit
+  }
+
+  @Test
+  fun nobodyWaitsLongerThanTheirOwnTime() = runBlocking {
+    val first = async(Dispatchers.Default) { runCatching { ways.get("a", 1_500) { delay(10_000); made() } } }
+    delay(100)
+    val started = System.nanoTime()
+    val second = runCatching { ways.get("a", 300) { made() } }
+    val waited = (System.nanoTime() - started) / 1_000_000
+    assertTrue(second.exceptionOrNull() is TimeoutCancellationException)
+    assertTrue(waited in 250..700, "waited $waited ms")
+    assertTrue(first.await().exceptionOrNull() is TimeoutCancellationException)
+    // The second waited for the first's connection rather than making its own.
+    assertEquals(0, count.get())
+  }
+
+  @Test
+  fun aConnectionThatFailedIsTriedAfreshNextTime() = runBlocking {
+    val failed = (1..3).map { async(Dispatchers.Default) { runCatching { ways.get("a", 2_000) { delay(100); error("nothing there") } } } }.awaitAll()
+    assertTrue(failed.all { it.isFailure })
+    assertEquals(1, ways.get("a", 1_000) { made() }.number)
+  }
+
+  @Test
+  fun oneMadeAfterItsAskerGaveUpIsKeptForTheNext() = runBlocking {
+    assertTrue(runCatching { ways.get("a", 600) { delay(300); made() } }.isSuccess)
+    val gaveUp = runCatching { ways.get("b", 100) { delay(300); made() } }
+    assertTrue(gaveUp.isFailure)
+    // (Its connecting has its asker's own time, 100 ms here, so it gives up too.)
+    val next = ways.get("b", 1_000) { made() }
+    assertEquals(2, next.number)
+  }
+
+  @Test
+  fun aConnectionFoundGoneIsLetGoAndReplaced() = runBlocking {
+    val first = ways.get("a", 1_000) { made() }
+    ways.drop("a", first)
+    assertTrue(first.closed)
+    val second = ways.get("a", 1_000) { made() }
+    assertTrue(second !== first)
+    // Dropped again by someone holding the old one: the new one stays.
+    ways.drop("a", first)
+    assertFalse(second.closed)
+    assertTrue(ways.get("a", 1_000) { made() } === second)
+  }
+
+  @Test
+  fun restingLetsEverythingGoEvenWhatsBeingMade() = runBlocking {
+    val kept = ways.get("a", 1_000) { made() }
+    val making = async(Dispatchers.Default) { runCatching { ways.get("b", 2_000) { delay(300); made() } } }
+    delay(50)
+    ways.rest()
+    assertTrue(kept.closed)
+    assertTrue(making.await().isFailure)
+    eventually { count.get() == 2 }
+    // What was being made was let go of as it arrived, and nothing old is handed out.
+    val after = ways.get("a", 1_000) { made() }
+    assertEquals(3, after.number)
+  }
+
+  private suspend fun eventually(condition: () -> Boolean) {
+    repeat(100) {
+      if (condition()) return
+      delay(20)
+    }
+    error("never happened")
+  }
+}
+
+/** The process check matches the very connection: both ends' addresses and ports (OwnSockets.same). */
+class OwnSocketsTest {
+  private fun at(address: String, port: Int) = java.net.InetSocketAddress(java.net.InetAddress.getByName(address), port)
+
+  @Test
+  fun theSameAddressAndPortIsTheSameEnd() {
+    assertTrue(OwnSockets.same(at("127.0.0.1", 41000), at("127.0.0.1", 41000)))
+  }
+
+  @Test
+  fun anotherLoopbackAddressAtTheSamePortIsNot() {
+    assertFalse(OwnSockets.same(at("127.0.0.2", 41000), at("127.0.0.1", 41000)))
+    assertFalse(OwnSockets.same(at("::1", 41000), at("127.0.0.1", 41000)))
+  }
+
+  @Test
+  fun anIPv4AddressInsideAnIPv6OneIsTheSame() {
+    val mapped = java.net.InetSocketAddress(java.net.Inet6Address.getByAddress(null, byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 127, 0, 0, 1), null as java.net.NetworkInterface?), 41000)
+    assertTrue(OwnSockets.same(mapped, at("127.0.0.1", 41000)))
+    assertTrue(OwnSockets.same(at("127.0.0.1", 41000), mapped))
+    val mappedOther = java.net.InetSocketAddress(java.net.Inet6Address.getByAddress(null, byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 127, 0, 0, 2), null as java.net.NetworkInterface?), 41000)
+    assertFalse(OwnSockets.same(mappedOther, at("127.0.0.1", 41000)))
+  }
+
+  @Test
+  fun anotherPortIsNot() {
+    assertFalse(OwnSockets.same(at("127.0.0.1", 41001), at("127.0.0.1", 41000)))
+  }
+}
+
+class CameraOfferTest {
+  @Test
+  fun theAppsOwnPageOnADeviceWithACamera() {
+    assertTrue(Bridge.offersCamera(murmurPage = false, feature = true, cameras = 1))
+  }
+
+  @Test
+  fun neverMurmursOwnPage() {
+    assertFalse(Bridge.offersCamera(murmurPage = true, feature = true, cameras = 2))
+  }
+
+  @Test
+  fun notOnADeviceWithoutOne() {
+    assertFalse(Bridge.offersCamera(murmurPage = false, feature = false, cameras = 0))
+    // An emulator whose system says it has a camera but that has none to show.
+    assertFalse(Bridge.offersCamera(murmurPage = false, feature = true, cameras = 0))
+  }
+}

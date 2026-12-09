@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Holding the app's icon: New chat, with the main agent (as the web app's manifest offers it). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut
+    android:icon="@mipmap/ic_new_chat"
+    android:shortcutId="new-chat"
+    android:shortcutShortLabel="@string/new_chat">
+    <intent
+      android:action="com.umbrel.murmur.NEW_CHAT"
+      android:targetClass="com.umbrel.murmur.MainActivity"
+      android:targetPackage="com.umbrel.murmur" />
+  </shortcut>
+</shortcuts>

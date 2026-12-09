@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
+
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <!-- Finding the Murmur at home, and reaching it there (Android 17 asks the person first). -->
+  <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+  <!-- Calling an agent, and dictating a message. -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+  <!-- A call goes on when the app leaves the screen, as a phone call does (CallService). -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <!-- The quiet notification while a call goes on off the screen (asked once, at the first open). -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <!-- Scanning the code a Murmur shows (Settings › Anywhere › Add a phone), on the app's own page only, asked at that
+       moment. A device without a camera still installs the app: it just isn't offered scanning. -->
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
+  <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+
+  <!-- What the app hands on: a camera app for a photo to send, a browser for links, and Custom Tabs. -->
+  <queries>
+    <intent>
+      <action android:name="android.media.action.IMAGE_CAPTURE" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <category android:name="android.intent.category.BROWSABLE" />
+      <data android:scheme="https" />
+    </intent>
+    <intent>
+      <action android:name="android.support.customtabs.action.CustomTabsService" />
+    </intent>
+  </queries>
+
+  <!-- Nothing here is backed up or moved to another phone. What's kept is a sign-in and this device's own key, which a
+       Murmur lets in by: copied onto a second phone, two phones would be one to it, and removing one would remove both. -->
+  <application
+    android:name=".MurmurApp"
+    android:allowBackup="false"
+    android:dataExtractionRules="@xml/data_extraction_rules"
+    android:fullBackupContent="false"
+    android:icon="@mipmap/ic_launcher"
+    android:label="@string/app_name"
+    android:networkSecurityConfig="@xml/network_security_config"
+    android:supportsRtl="true"
+    android:theme="@style/Theme.Murmur"
+    tools:targetApi="37">
+
+    <!-- The web views' usage reports to Google stay off: the pages are the person's own. -->
+    <meta-data
+      android:name="android.webkit.WebView.MetricsOptOut"
+      android:value="true" />
+    <!-- No Safe Browsing lookups: the only pages are the person's own Murmur and their own sign-in page, and everything
+         else opens in their browser. -->
+    <meta-data
+      android:name="android.webkit.WebView.EnableSafeBrowsing"
+      android:value="false" />
+
+    <!-- One window, never made again: a rotation, a fold, a resize, dark mode or a text size leaves the page as it is. -->
+    <activity
+      android:name=".MainActivity"
+      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale|fontWeightAdjustment|uiMode|keyboard|keyboardHidden|navigation|touchscreen|colorMode|locale|layoutDirection|grammaticalGender|mcc|mnc"
+      android:exported="true"
+      android:launchMode="singleTask"
+      android:screenOrientation="portrait"
+      android:theme="@style/Theme.Murmur.Starting"
+      android:windowSoftInputMode="adjustResize"
+      tools:ignore="DiscouragedApi,LockedOrientationActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <!-- A code from a Murmur's Settings (Anywhere › Add a phone): murmur://anywhere/… -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data
+          android:host="anywhere"
+          android:scheme="murmur" />
+      </intent-filter>
+      <meta-data
+        android:name="android.app.shortcuts"
+        android:resource="@xml/shortcuts" />
+    </activity>
+
+    <service
+      android:name=".CallService"
+      android:exported="false"
+      android:foregroundServiceType="microphone" />
+
+    <!-- Files handed to another app: what's shared, and the photo a camera app takes for the page. -->
+    <provider
+      android:name="androidx.core.content.FileProvider"
+      android:authorities="${applicationId}.files"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/file_paths" />
+    </provider>
+  </application>
+</manifest>

@@ -1,0 +1,680 @@
+// The web view a page lives in, and everything a page asks of the device
+// around it: where a link goes, a sign-in in front of Murmur, the microphone,
+// a file to save or pick, a window it opens, a tap you can feel.
+// The twin of ios/Murmur/WebScreen.swift.
+
+package com.umbrel.murmur
+
+import android.annotation.SuppressLint
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.hardware.camera2.CameraManager
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Build
+import android.os.Message
+import android.provider.Settings
+import android.util.Log
+import android.view.HapticFeedbackConstants
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.core.net.toUri
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.ProfileStore
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.umbrel.murmur.relay.Loopback
+import com.umbrel.murmur.relay.Relay
+import com.umbrel.murmur.relay.Trust
+import com.umbrel.murmur.relay.Upstream
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.util.UUID
+
+// (androidx.webkit's features are checked once, as `modern` here and `supported` in Profiles, which lint can't follow.)
+@SuppressLint("SetJavaScriptEnabled", "ViewConstructor", "RequiresFeature")
+class PageView(private val window: MainActivity, val page: Page) : WebView(window) {
+  private val model = window.model
+  private val relay = model.relay
+
+  /** Through androidx.webkit, limited to the relay's origin; or, on a web view without it, the older way (Bridge.post). */
+  private val modern = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
+    WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+  private val token = if (modern) null else UUID.randomUUID().toString()
+  private val rules = setOf(relay.origin)
+  private var core: ScriptHandler? = null
+  private var shaped: ScriptHandler? = null
+
+  /**
+   * The page on screen has said it lays itself out by the window's shape (`whole()`): a Murmur that knows this app, and
+   * so says `settled` itself when its own screens are up.
+   */
+  var whole = false
+    private set
+  /** When the wait for the page now loading began (Model.loading), in milliseconds since 1970. */
+  private var since = 0L
+  private var retries = 0
+  private var scale = Bridge.textScale(resources.configuration.fontScale)
+  private var fold: Fold? = null
+  /** Windows the page opened, which nobody sees: what they're sent to opens in a Custom Tab instead. */
+  private val windows = ArrayList<WebView>()
+  /** The page's scripts are in place and it's loading (`begin`). (Declared before `init`, which may set it.) */
+  private var begun = false
+  private var gone = false
+
+  init {
+    // Before anything else touches it: which storage is this page's.
+    Profiles.attach(this, page.profile)
+    setUp(this, model.version)
+    overScrollMode = OVER_SCROLL_NEVER
+    isVerticalScrollBarEnabled = false
+    isHorizontalScrollBarEnabled = false
+    setBackgroundColor(window.colors.background)
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, false)
+    webViewClient = Client()
+    webChromeClient = Chrome()
+    setDownloadListener { url, _, disposition, mime, _ -> download(url, disposition, mime) }
+    addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> reshape() }
+
+    if (modern) {
+      WebViewCompat.addWebMessageListener(this, Bridge.NAME, rules) { _, message, origin, main, reply ->
+        if (main && origin(origin) == relay.origin) received(message.data, reply)
+      }
+    } else {
+      addJavascriptInterface(Fallback(), Bridge.NAME)
+    }
+    // A page that never says it has drawn (it couldn't load at all) still gets shown.
+    postDelayed({ model.late(page) }, 5_000)
+    // The bridge tells the page this device's id from its first moment: at the very first launch, that waits for the key
+    // to be made (Away.ready), behind the splash.
+    if (model.carrier.ready.isDone) begin() else model.carrier.ready.thenRun { post { if (!gone) begin() } }
+  }
+
+  private fun begin() {
+    begun = true
+    since = model.loading(page)
+    if (modern) {
+      core = WebViewCompat.addDocumentStartJavaScript(this, coreScript(), rules)
+      for (script in scripts()) WebViewCompat.addDocumentStartJavaScript(this, script, rules)
+      shaped = WebViewCompat.addDocumentStartJavaScript(this, Shape.script(fold), rules)
+    }
+    // The relay answers only to its own web view, which carries the cookie that says so, new each launch. It's put in
+    // the page's storage first and the page opened directly: in storage that has once gone past a certificate error (an
+    // Umbrel's own HTTPS sign-in), the web view later sends no cookies at all on the hop after the relay's way in
+    // (Relay.entry), which hands the cookie over in a redirect. The way in is still there for when it can't be put.
+    Profiles.cookies(this).setCookie(relay.origin, Profiles.relayCookie(relay)) { set ->
+      if (!gone) loadUrl(if (set) relay.origin + page.path else relay.entry(page.path))
+    }
+  }
+
+  private val isMurmur: Boolean get() = page.kind is Page.Kind.Murmur
+
+  private fun coreScript(): String {
+    val server = relay.server
+    // As a browser would open it: an Umbrel's own HTTPS is the relay's to trust, and no browser's.
+    val address = if (!isMurmur || server == null) null else if (server.anchor == null) server.upstream.origin else Upstream(false, server.upstream.host, server.upstream.port).origin
+    // The app's own page has storage of its own, so it's told how Murmur looks.
+    val look = if (isMurmur) emptyMap() else model.look
+    // The camera, for scanning a code: the app's own page alone, on a device that has one.
+    val camera = Bridge.offersCamera(isMurmur, context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY), cameras())
+    return Bridge.core(token, model.version, model.carrier.id, address, look, scale, if (isMurmur) since else null, camera)
+  }
+
+  /**
+   * Murmur's page is about to load here again: reloaded, or back from a sign-in. It's told when the wait for it began,
+   * so its own splash carries on from the mark the cover has been drawing over it (MainActivity's Cover).
+   */
+  private fun began() {
+    if (!isMurmur || !begun) return
+    since = model.loading(page)
+    if (modern) {
+      core?.remove()
+      core = WebViewCompat.addDocumentStartJavaScript(this, coreScript(), rules)
+    }
+  }
+
+  /** How many cameras the device has now (a tablet's plugged-in one included). Listing them needs no permission. */
+  private fun cameras(): Int = try {
+    context.getSystemService(CameraManager::class.java)?.cameraIdList?.size ?: 0
+  } catch (_: Exception) {
+    0
+  }
+
+  private fun scripts(): List<String> =
+    listOfNotNull(if (BuildConfig.DEBUG) Bridge.console(token) else null, Bridge.share(token), Bridge.save(token), Bridge.listening(token))
+
+  private fun isLocal(url: String?): Boolean = url != null && origin(url.toUri()) == relay.origin
+
+  /** Runs on the page now, only if it's the relay's (not a sign-in the window is on for a while). */
+  private fun evaluate(script: String) {
+    if (isLocal(url)) evaluateJavascript("if (location.origin === ${Bridge.quoted(relay.origin)}) { $script }", null)
+  }
+
+  // ── What the window tells the page ────────────────────────────────────────
+
+  /** The page, loaded again where it is: its sign-in ran out, and loading is what leads back through signing in. */
+  fun loadAgain() {
+    if (!isLocal(url)) return
+    began()
+    reload()
+  }
+
+  /** The device's text size changed. */
+  fun rescale() {
+    val now = Bridge.textScale(resources.configuration.fontScale)
+    if (now == scale) return
+    scale = now
+    evaluate(Bridge.rescale(scale))
+    if (modern && begun) {
+      core?.remove()
+      core = WebViewCompat.addDocumentStartJavaScript(this, coreScript(), rules)
+    }
+  }
+
+  /** The fold, measured in this web view's own frame, each time the window's layout or the view's place changes. */
+  fun reshape() {
+    val now = Shape.read(window.layout, this, window.pretend)
+    if (now == fold) return
+    fold = now
+    evaluate(Shape.script(now))
+    if (modern && begun) {
+      shaped?.remove()
+      shaped = WebViewCompat.addDocumentStartJavaScript(this, Shape.script(now), rules)
+    }
+  }
+
+  /** The person came back from a Custom Tab: the windows the page was holding are gone too, which is how the page knows. */
+  fun closeWindows() {
+    windows.forEach { it.destroy() }
+    windows.clear()
+  }
+
+  override fun destroy() {
+    gone = true
+    closeWindows()
+    // A page that goes away mid-call never says it let the microphone go.
+    if (isMurmur) model.listeningIn = false
+    super.destroy()
+  }
+
+  // ── What the page says ────────────────────────────────────────────────────
+
+  private fun received(data: String?, reply: JavaScriptReplyProxy?) {
+    val message = runCatching { JSONObject(data.orEmpty()) }.getOrNull() ?: return
+    when (message.optString("type")) {
+      "ready" -> {
+        Log.d(TAG, "Page drew at ${sinceLaunch()} ms")
+        // A Murmur from before it knew a window's shape keeps to the safe area's sides, as a page in a browser does.
+        if (!whole) model.whole(page.profile, false)
+        // Shown once what it has drawn is in the web view's next frame: the page says so as soon as it's in its document,
+        // and on a busy device the web view can take most of a second more to show it.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.VISUAL_STATE_CALLBACK)) {
+          WebViewCompat.postVisualStateCallback(this, 0) {
+            Log.d(TAG, "Page ready to draw at ${sinceLaunch()} ms")
+            model.shown(page)
+          }
+        } else {
+          model.shown(page)
+        }
+      }
+      // The app's own page has painted anything at all: with no Murmur waited on, the cover (the colour alone) can go.
+      "painted" -> if (!isMurmur) model.painted(page)
+      // Murmur's page has painted something real (its mark, some words): worth showing, if it's slow to say it has drawn.
+      "contentful" -> if (isMurmur) model.painted(page)
+      // The app's own page says what's behind the system bars (`data-chrome`): "dark" over the scanner's camera.
+      "chrome" -> if (!isMurmur) window.chrome(this, message.optString("value") == "dark")
+      // Murmur's own screens are up (not its loading mark, not its welcome): the moment for the notifications question.
+      "settled" -> if (isMurmur) window.settled(page)
+      "whole" -> {
+        if (BuildConfig.DEBUG && !whole && isMurmur) Log.d(TAG, "Murmur's page knows the app (whole): it will say settled itself")
+        whole = true
+        model.whole(page.profile, true)
+      }
+      // Murmur's own page says how it looks. The app's own page was told, and doesn't say.
+      "look" -> if (isMurmur) {
+        val value = message.optJSONObject("value") ?: return
+        model.look = value.keys().asSequence().associateWith { value.optString(it) }
+      }
+      "haptic" -> performHapticFeedback(
+        // (While developing: each tick in the log, for matching a recording's frames to the moment the page felt it.)
+        message.optString("kind").also { if (BuildConfig.DEBUG) Log.d(TAG, "Tick: $it") }.let { kind ->
+        when (kind) {
+          "success" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY
+          "warning" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
+          else -> HapticFeedbackConstants.CLOCK_TICK
+        }
+        },
+      )
+      // App info, where Murmur is let onto the network.
+      "settings" -> window.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+      // (While developing only: what a page logs may be anyone's words.)
+      "console" -> if (BuildConfig.DEBUG) Log.d(TAG, "Page ${message.optString("level")}: ${message.optString("text")}")
+      "listening" -> if (isMurmur) model.listeningIn = message.optBoolean("value")
+      "share" -> {
+        val ok = Files.sheet(window, message.optString("batch"), message.optString("title"), message.optString("text"), message.optString("url"))
+        val id = message.optString("id")
+        if (reply != null) reply.postMessage(JSONObject().put("id", id).put("ok", ok).toString()) else evaluate(Bridge.answer(id, ok))
+      }
+      "unsaved" -> model.files.said(false)
+      // An `<a download>` at the relay's address, with the name the page gave it (Bridge.save).
+      "download" -> {
+        val address = message.optString("url")
+        if (isLocal(address)) model.files.download(address, null, null, Profiles.cookies(this).getCookie(address), message.optString("name"))
+      }
+    }
+  }
+
+  /** The older way in: an object every frame can see, which only acts for the window's own page, with its secret. */
+  private inner class Fallback {
+    @JavascriptInterface
+    fun postMessage(secret: String, data: String) {
+      if (secret != token) return
+      post { if (isLocal(url)) received(data, null) }
+    }
+  }
+
+  // ── A file to save ────────────────────────────────────────────────────────
+
+  private fun download(url: String, disposition: String?, mime: String?) {
+    val uri = url.toUri()
+    when {
+      // The page's own script reads these and hands them over (Bridge.save); one that got past it can't be read here.
+      uri.scheme == "blob" || uri.scheme == "data" -> model.files.said(false)
+      isLocal(url) -> model.files.download(url, disposition, mime, Profiles.cookies(this).getCookie(url))
+      // From anywhere else, the person's browser saves it.
+      else -> window.openOutside(uri)
+    }
+  }
+
+  // ── Where a page may go ───────────────────────────────────────────────────
+
+  private inner class Client : WebViewClient() {
+    /** Nothing on this device but the relay is ever asked for anything (relay's Loopback): it would be handed the cookie. */
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = refusal(request)
+
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+      // Not even a frame goes to another port of this device, nor any page however it got there.
+      if (Loopback.isOther(request.url.toString(), relay.origin)) return true
+      // A frame inside the page (something an agent made) goes where it likes.
+      if (!request.isForMainFrame) return false
+      val uri = request.url
+      val scheme = uri.scheme?.lowercase()
+      if (scheme != "http" && scheme != "https") {
+        if (scheme in listOf("about", "blob", "data")) return false
+        // mailto:, tel:, sms:, geo: are the device's to open. Anything else (an intent: link) is never fired from a page.
+        if (scheme in listOf("mailto", "tel", "sms", "geo")) window.openOutside(uri)
+        return true
+      }
+      val rest = (uri.encodedPath ?: "/") + (uri.encodedQuery?.let { "?$it" } ?: "") + (uri.encodedFragment?.let { "#$it" } ?: "")
+
+      if (isLocal(uri.toString())) {
+        // The way in (Relay.entry) belongs to whichever page is being opened.
+        if (uri.path == "/__app/enter") return false
+        // The app's own page and the person's Murmur each have a web view of their own. Going from one to the other swaps them.
+        val own = uri.path == "/__app" || uri.path?.startsWith("/__app/") == true
+        if (isMurmur && own) {
+          model.showOwn(rest)
+          return true
+        }
+        if (!isMurmur && !own && relay.server != null) {
+          model.leaveOwn(rest)
+          return true
+        }
+        // (A place further down the page it's on is no new page.)
+        val within = uri.fragment != null && url?.toUri()?.let { it.path == uri.path && it.query == uri.query } == true
+        if (!within) began()
+        return false
+      }
+
+      val kind = page.kind
+      if (kind is Page.Kind.Murmur && origin(uri) == kind.upstream.origin && request.method == "GET") {
+        // Back at Murmur's own address: a sign-in in front of it (umbrelOS's) has just let the person through. What it
+        // gave them goes to the relay, and Murmur opens at the local address, where it's whole.
+        relay.adopt(pick(Profiles.cookies(view).getCookie(uri.toString())))
+        model.cover()
+        // (Once this navigation has been let go of.)
+        view.post {
+          began()
+          view.loadUrl(relay.origin + rest)
+        }
+        return true
+      }
+      // On someone else's page already (a sign-in on its way through): it stays in the window, a link tapped there
+      // included. (The iPhone sends a tapped link to Safari's view even here. Kept in the window, a sign-in that goes
+      // through a chain of pages, a single sign-on's, comes back to Murmur at the end.)
+      if (window.elsewhere) return false
+      // A link someone tapped leaves the app's window; a page sending them on (a sign-in on its way) stays in it.
+      if (isMurmur && request.hasGesture() && !request.isRedirect) {
+        window.openTab(uri)
+        return true
+      }
+      return false
+    }
+
+    /**
+     * The sign-in page of the person's own Umbrel, over its HTTPS: its certificate comes from the Umbrel's own
+     * authority, which the relay already trusts for that Umbrel and nothing else (relay's Trust.kt). The same holds
+     * here, for the same host. Nothing else is ever let through.
+     *
+     * Android hands over the server's own certificate alone, not the chain it sent, so it's checked as issued by the
+     * authority directly. That's how umbrelOS issues it today; an Umbrel that put an intermediate between them would be
+     * refused here though the relay (and the iPhone) take it.
+     */
+    @SuppressLint("WebViewClientOnReceivedSslError")
+    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+      val server = relay.server
+      val anchor = server?.anchor
+      val host = error.url?.toUri()?.host
+      val leaf = error.certificate?.x509Certificate
+      if (anchor != null && host != null && leaf != null && covers(server.upstream.host, host) && Trust.holds(listOf(leaf), anchor)) {
+        handler.proceed()
+      } else {
+        handler.cancel()
+      }
+    }
+
+    override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+      whole = false
+      // A new page from the start (a reload, a sign-in on its way): whatever had the microphone has gone with the old one.
+      if (isMurmur) model.listeningIn = false
+      moved(url)
+      if (!modern && isLocal(url)) {
+        view.evaluateJavascript((listOf(coreScript()) + scripts() + Shape.script(fold)).joinToString("\n"), null)
+      }
+    }
+
+    /** Someone else's page is about to show (a sign-in): once it's ready to draw, it lifts the cover. */
+    override fun onPageCommitVisible(view: WebView, url: String?) {
+      if (!isMurmur || isLocal(url)) return
+      if (WebViewFeature.isFeatureSupported(WebViewFeature.VISUAL_STATE_CALLBACK)) {
+        WebViewCompat.postVisualStateCallback(view, 0) { model.elsewhereShown() }
+      } else {
+        model.elsewhereShown()
+      }
+    }
+
+    override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+      moved(url)
+      window.updateBack()
+    }
+
+    override fun onPageFinished(view: WebView, url: String?) {
+      retries = 0
+      // A page with no #root (an error the relay answered with) never says it has drawn: a moment after loading is the
+      // next best thing. Any page of Murmur's says so through the bridge, whatever its age, however long it takes.
+      if (isLocal(url)) view.evaluateJavascript("!document.getElementById('root')") { none ->
+        if (none == "true") postDelayed({ model.shown(page) }, 600)
+      }
+    }
+
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+      // The relay may be a beat behind the window: the page is asked for again, a little later each time.
+      if (!request.isForMainFrame || !isLocal(request.url.toString()) || retries >= 5) return
+      retries++
+      val address = request.url.toString()
+      postDelayed({
+        began()
+        view.loadUrl(address)
+      }, 300L * retries)
+    }
+
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+      if (request.isForMainFrame) Log.w(TAG, "A page answered ${response.statusCode}")
+    }
+
+    /** Android ended the page's renderer: it's built again where it was. */
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+      Log.w(TAG, "A page's renderer went away (crashed: ${detail.didCrash()})")
+      if (isMurmur) model.listeningIn = false
+      window.rebuild(this@PageView)
+      return true
+    }
+  }
+
+  /** Whose page the window is on, kept in step however it got there. Only Murmur's page ever leaves for someone else's. */
+  private fun moved(url: String?) {
+    val uri = url?.toUri() ?: return
+    if (!isMurmur || (uri.scheme != "http" && uri.scheme != "https")) return
+    model.moved(if (isLocal(url)) null else uri.host?.let { Elsewhere(it, uri.scheme == "https") })
+    if (isLocal(url)) window.murmurAt(uri.path ?: "/")
+  }
+
+  /** An empty "Forbidden" for a request to another port of this device; null lets anything else go as it would. (On the web view's own thread.) */
+  private fun refusal(request: WebResourceRequest): WebResourceResponse? {
+    if (!Loopback.isOther(request.url.toString(), relay.origin)) return null
+    if (BuildConfig.DEBUG) Log.d(TAG, "Refused a request to another port of this device")
+    return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0)))
+  }
+
+  /** Where the page is in its history, for back. */
+  val path: String
+    get() {
+      val uri = url?.toUri()
+      if (uri == null || !isLocal(url)) return page.path
+      return (uri.encodedPath ?: "/") + (uri.encodedQuery?.let { "?$it" } ?: "")
+    }
+
+  // ── What the page asks for ────────────────────────────────────────────────
+
+  private inner class Chrome : WebChromeClient() {
+    /**
+     * A new tab or window. There are none here: what it's sent to opens over the app, in a Custom Tab. The page still
+     * gets a window to hold (a sign-in is often opened empty at the tap and sent on its way a moment later, and the page
+     * that opened it asks whether it's still there), so it's a web view nobody sees, kept until the page closes it or
+     * the person comes back.
+     */
+    override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+      val opened = WebView(context)
+      Profiles.attach(opened, page.profile)
+      setUp(opened, model.version)
+      opened.webViewClient = object : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = refusal(request)
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+          if (Loopback.isOther(request.url.toString(), relay.origin)) return true
+          val scheme = request.url.scheme?.lowercase()
+          // The empty page it starts as, which the opener may write a word or two on.
+          if (scheme == "about" || scheme == "blob" || scheme == "data") return false
+          if (scheme == "http" || scheme == "https") window.openTab(request.url)
+          else if (scheme in listOf("mailto", "tel", "sms", "geo")) window.openOutside(request.url)
+          return true
+        }
+
+        // A window nobody sees isn't worth building again: it's let go of, as if the page had closed it.
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+          windows.remove(view)
+          view.destroy()
+          return true
+        }
+      }
+      // The page closing the window it opened (`win.close()`) is told to the window's own client, not the opener's.
+      opened.webChromeClient = object : WebChromeClient() {
+        override fun onCloseWindow(window: WebView) {
+          windows.remove(window)
+          window.destroy()
+        }
+      }
+      windows.add(opened)
+      (resultMsg.obj as WebViewTransport).webView = opened
+      resultMsg.sendToTarget()
+      return true
+    }
+
+    /**
+     * Only Murmur's own page, only the microphone; only the app's own page, only the camera. Android asks the person the
+     * first time, and once is enough. (The iPhone also asks that it's the main frame. Android doesn't say which frame
+     * asked; Murmur's agents' frames are sandboxed, with an origin of their own, so they're refused by the origin anyway,
+     * and the app's own page has none.)
+     */
+    override fun onPermissionRequest(request: PermissionRequest) {
+      val own = origin(request.origin) == relay.origin
+      fun only(resource: String) = request.resources.isNotEmpty() && request.resources.all { it == resource }
+      // The microphone for Murmur's own page (a call, dictation); the camera for the app's own page (scanning a code).
+      // Never the other way round, never both at once, never for anything else.
+      val audio = own && isMurmur && only(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+      val video = own && !isMurmur && only(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+      Log.d(TAG, "Page asked for ${request.resources.joinToString()}: ${if (audio || video) "its own" else "refused"}")
+      when {
+        audio -> window.microphone { granted -> if (granted) request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else request.deny() }
+        video -> window.camera { granted -> if (granted) request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) else request.deny() }
+        else -> request.deny()
+      }
+    }
+
+    override fun onShowFileChooser(view: WebView, answer: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+      window.chooser.choose(params, answer)
+      return true
+    }
+
+    // An alert or a confirm from the page is a plain one of the system's, with the page's words alone.
+    override fun onJsAlert(view: WebView, url: String?, message: String?, result: android.webkit.JsResult): Boolean {
+      AlertDialog.Builder(window)
+        .setMessage(message)
+        .setPositiveButton(android.R.string.ok) { _, _ -> result.confirm() }
+        .setOnCancelListener { result.confirm() }
+        .show()
+      return true
+    }
+
+    override fun onJsConfirm(view: WebView, url: String?, message: String?, result: android.webkit.JsResult): Boolean {
+      AlertDialog.Builder(window)
+        .setMessage(message)
+        .setNegativeButton(android.R.string.cancel) { _, _ -> result.cancel() }
+        .setPositiveButton(android.R.string.ok) { _, _ -> result.confirm() }
+        .setOnCancelListener { result.cancel() }
+        .show()
+      return true
+    }
+  }
+
+  companion object {
+    /** What every web view here is, the windows nobody sees included. */
+    private fun setUp(web: WebView, version: String) {
+      with(web.settings) {
+        javaScriptEnabled = true
+        domStorageEnabled = true
+        // An agent's voice on a call starts by itself, as a phone call's does.
+        mediaPlaybackRequiresUserGesture = false
+        // The page follows the device's text size itself (Bridge.textScale), so the web view doesn't scale it again.
+        textZoom = 100
+        setSupportZoom(false)
+        builtInZoomControls = false
+        displayZoomControls = false
+        allowFileAccess = false
+        allowContentAccess = false
+        setSupportMultipleWindows(true)
+        javaScriptCanOpenWindowsAutomatically = true
+        safeBrowsingEnabled = false
+        userAgentString = WebSettings.getDefaultUserAgent(web.context) + " MurmurApp/$version"
+      }
+    }
+  }
+}
+
+/** An origin as the relay writes them: scheme, host, and the port only when it isn't the scheme's own. */
+fun origin(uri: Uri): String? {
+  val scheme = uri.scheme?.lowercase() ?: return null
+  val host = uri.host?.lowercase()?.ifEmpty { null } ?: return null
+  val named = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+  val standard = if (scheme == "https") 443 else 80
+  return if (uri.port == -1 || uri.port == standard) "$scheme://$named" else "$scheme://$named:${uri.port}"
+}
+
+/**
+ * The sign-in cookies a page has for Murmur's own address (a Cookie header's worth, HttpOnly ones included), for the
+ * relay to send along: all of them but the app's own, which are the relay's business.
+ */
+fun pick(cookies: String?): Map<String, String> =
+  cookies.orEmpty().split(';').mapNotNull { part ->
+    val pair = part.trim()
+    val equals = pair.indexOf('=')
+    if (equals <= 0) null else pair.substring(0, equals).trim() to pair.substring(equals + 1).trim()
+  }.filter { !it.first.startsWith("murmur_") }.toMap()
+
+/** Whether a host is a domain or under it: the saved Murmur's host, and the host a certificate was presented for. */
+fun covers(domain: String, host: String): Boolean {
+  val inner = domain.lowercase().trim('.').trim('[', ']')
+  val outer = host.lowercase().trim('[', ']')
+  return outer == inner || outer.endsWith(".$inner")
+}
+
+/**
+ * Each page's storage, apart from every other's, as on iPhone: every Murmur is at the same local address, so without
+ * this one Murmur's kept chats would meet another's. Where the web view can't keep profiles, the storage is wiped
+ * instead whenever the Murmur changes.
+ */
+@SuppressLint("RequiresFeature")
+object Profiles {
+  private val supported: Boolean get() = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+
+  fun attach(web: WebView, name: String) {
+    if (supported) WebViewCompat.setProfile(web, name)
+  }
+
+  /** The cookies of the page's own storage. */
+  fun cookies(web: WebView): CookieManager = if (supported) WebViewCompat.getProfile(web).cookieManager else CookieManager.getInstance()
+
+  /** The cookie that says a request is the app's own web view's (relay's `Relay.COOKIE`). */
+  fun relayCookie(relay: Relay): String = "${Relay.COOKIE}=${relay.secret}; Path=/; HttpOnly; SameSite=Lax"
+
+  /**
+   * Removes the storage of every Murmur this device has forgotten that no page is using now. Called once the new page is
+   * there. Without profiles that's everything every page kept, the app's own cookie included: it's put back, then
+   * `refreshed` is told, so a page that asked for something in between can ask again.
+   */
+  fun clear(model: Model, using: Set<String>, refreshed: () -> Unit) {
+    if (!supported) {
+      val names = model.forgotten.filter { it !in using }
+      if (names.isEmpty()) return
+      WebStorage.getInstance().deleteAllData()
+      val cookies = CookieManager.getInstance()
+      cookies.removeAllCookies { cookies.setCookie(model.relay.origin, relayCookie(model.relay)) { refreshed() } }
+      names.forEach { model.cleared(it) }
+      return
+    }
+    for (name in model.forgotten.toList()) {
+      if (name in using) continue
+      try {
+        ProfileStore.getInstance().deleteProfile(name)
+        model.cleared(name)
+        Log.i(TAG, "A forgotten Murmur’s storage is gone")
+      } catch (_: IllegalArgumentException) {
+        // There was nothing kept.
+        model.cleared(name)
+      } catch (_: IllegalStateException) {
+        // A web view holds on to a profile it has used for as long as the process lives. What's in it is wiped now,
+        // and the profile itself goes at the next launch, before any web view is made.
+        if (wiped.add(name)) {
+          ProfileStore.getInstance().getProfile(name)?.let {
+            it.webStorage.deleteAllData()
+            it.cookieManager.removeAllCookies(null)
+          }
+          Log.i(TAG, "A forgotten Murmur’s storage is wiped, and goes at the next launch")
+        }
+      }
+    }
+  }
+
+  private val wiped = HashSet<String>()
+}
+
+/** The web view's major version, which says what it does for the page by itself (MainActivity's insets). */
+fun webViewVersion(context: Context): Int =
+  WebViewCompat.getCurrentWebViewPackage(context)?.versionName?.substringBefore('.')?.toIntOrNull() ?: 0
