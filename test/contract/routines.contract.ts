@@ -28,13 +28,15 @@ import {
 import { parseSchedule, toSchedule, WEEKDAYS, type When } from '@/features/routines/schedule'
 import { startGateway as openSocket, stopGateway as closeSocket } from '@/hermes/gateway'
 import { startGateway } from '@/state/hermes-gateway'
-import { chatOfRoutine, fetchRoutineRuns, fetchRunResult, reportHere, runOf, runRoutineNow } from '@/state/routines'
+import { chatOfRoutine, deleteRoutine, fetchRoutineRuns, fetchRunResult, reportHere, runOf, runRoutineNow, type Routine } from '@/state/routines'
+import { reload } from '@/state/apps'
+import { shotOf } from '@/features/machine/shots'
 import { clearUnread } from '@/state/chats'
 import { isUnread, useSeen } from '@/state/seen'
 import { placeLastChats, toAgent, type Profile } from '@/state/agents'
 import { parseUserMessage } from '@/features/media/parse'
 import { GATEWAY, agentName, api, connect, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
-import { toolsTag } from './fake-model'
+import { toolsTag, UMBREL_KEY, UMBREL_MACHINE } from './fake-model'
 
 const agent = agentName('routines')
 const p = q(agent)
@@ -450,4 +452,39 @@ describe('a failed run', () => {
     expect(failingOf(await api.get(job(made.id)))).toMatchObject({ times: 1, why: 'The Gmail sign-in expired.' })
     await api.delete(job(made.id))
   })
+})
+
+describe('a routine removed while it runs', () => {
+  // Hermes 1.0 stops a removed routine's run on the thread it ran on, also once the run is over, and
+  // its stop outlived that thread: the next thread given the ended one's number started out stopped. So
+  // a step of any agent's, seconds or hours later, failed at once, an app's with "MCP call interrupted:
+  // user sent a new message" (patch-umbrel-thread-interrupts in the Hermes image keeps a stop with its thread).
+  const server = 'umbrel'
+  beforeAll(async () => {
+    const url = `${inject('model').forHermes.replace(/\/v1$/, '')}/mcp/umbrel`
+    await api.post(`/api/mcp/servers?${p}`, { name: server, url, auth: 'header', bearer_token: UMBREL_KEY, profile: agent })
+    await api.put(`/api/config?${p}`, { config: { mcp_servers: { [server]: { trust: 'full' } } } })
+    await reload(agent)
+  })
+  afterAll(() => api.call('DELETE', `/api/mcp/servers/${server}?${p}`).catch(() => {}))
+
+  it('leaves the agent’s steps after it alone', async () => {
+    const look = `[[tool: tool_call ${JSON.stringify({ calls: [{ name: `mcp__${server}__get_machine_screenshot`, arguments: { machineId: UMBREL_MACHINE } }] })}]]`
+    const missed: string[] = []
+    for (let round = 0; round < 3; round++) {
+      const made: Job[] = []
+      for (let i = 0; i < 3; i++) made.push(await create(`Removed ${round}.${i}`, 'Look [[slow: 150]] [[say: Nothing new today, nothing at all]]'))
+      await Promise.all(made.map((r) => api.post(job(r.id, 'trigger'))))
+      await sleep(300)
+      // Removed from the routines screen, as Murmur removes one.
+      await Promise.all(made.map((r) => deleteRoutine({ id: r.id, agentId: agent } as Routine)))
+      for (let i = 0; i < 8; i++) {
+        const { runtime } = await newChat(socket, agent)
+        await turn(socket, runtime, look, agent)
+        const step = socket.of(runtime).find((e) => e.type === 'tool.complete')?.payload as { name?: string; args?: unknown; result?: unknown } | undefined
+        if (!step?.name || !shotOf(step.name, step.args, step.result)) missed.push(`round ${round}, look ${i}: ${JSON.stringify(step?.result ?? null)}`)
+      }
+    }
+    expect(missed).toEqual([])
+  }, 180_000)
 })
