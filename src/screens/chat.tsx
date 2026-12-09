@@ -154,6 +154,8 @@ let startCount = 0
 // message, and /chat/:agent/:id is a stored chat.
 
 
+type Making = { made: Promise<string>; more: Set<string>; stop?: boolean }
+
 export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: string }) {
   const agents = useAgents()
   const agent = agents.data?.find((a) => a.id === agentId)
@@ -190,8 +192,22 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   const [starting, setStarting] = useState<ChatItem | null>(null)
   // More sent while the chat is still being made: shown at once, and sent the moment it exists.
   const [startingMore, setStartingMore] = useState<ChatItem[]>([])
-  const making = useRef<Promise<string>>(undefined)
+  // The chat being made for this blank chat, the messages sent meanwhile that follow its first, and
+  // whether Stop was pressed meanwhile (it's stopped as soon as it exists).
+  const making = useRef<Making>(undefined)
   const born = useRef<string>(undefined)
+  // Each place the screen is taken to. Left before it's made, a blank chat's first message carries on
+  // into a chat of its own, in the list, without pulling you back to it, and a blank chat opened then
+  // is a new one.
+  const visit = useRef(0)
+  useEffect(() => {
+    visit.current++
+    if (id && id === born.current) return
+    making.current = undefined
+    setStarting(null)
+    setStartingMore([])
+  }, [agentId, id])
+  useEffect(() => () => void visit.current++, [])
   useEffect(() => {
     if (!isDraft) return
     setDraftPick(undefined)
@@ -235,13 +251,12 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
 
   // The blank chat is a stored one now. Same component, new URL: the thread carries on
   // without a flash, and what's been typed meanwhile stays in the box.
-  const bornAs = (newId: string) => {
-    carryDraft(newChatDraft(agentId), newId)
+  const bornAs = (newId: string, from: string, at: number) => {
+    carryDraft(newChatDraft(from), newId)
+    if (visit.current !== at) return
     born.current = newId
-    navigate(`/chat/${agentId}/${newId}`, { replace: true })
+    navigate(`/chat/${from}/${newId}`, { replace: true })
   }
-  // Stop pressed while the chat is still being made: stop it as soon as it exists.
-  const stopEarly = useRef(false)
   const start = async (text: string, files: File[]) => {
     if (!agent) return
     const attachments = attachmentsOf(files)
@@ -254,31 +269,43 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
     }
     // Another message before the chat exists: it follows the first, as it would a moment later.
     if (making.current) {
+      making.current.more.add(local.id)
       setStartingMore((more) => [...more, local])
-      return making.current.then((newId) => send(newId, text, files, { itemId: local.id, attachments }), () => {})
+      return making.current.made.then((newId) => send(newId, text, files, { itemId: local.id, attachments }), () => {})
     }
-    stopEarly.current = false
     setStarting(local)
-    const made = createChat(agentId, {
+    const from = agentId
+    const at = visit.current
+    const made = createChat(from, {
       speaker: speakerOf(agent),
       ...draftPick,
       reasoning: draftEffort,
     })
-    making.current = made
+    const more = new Set<string>()
+    const entry: Making = { made, more }
+    making.current = entry
+    // Made (or not): the chat holds what was sent, and from here a message goes by the chat's own
+    // id. A blank chat opened meanwhile, while a file is still on its way, is a new one.
+    const settle = () => {
+      if (making.current?.made === made) making.current = undefined
+      setStarting((s) => (s === local ? null : s))
+      setStartingMore((shown) => shown.filter((m) => !more.has(m.id)))
+    }
     try {
       const newId = await made
-      bornAs(newId)
-      await send(newId, text, files, { itemId: local.id, attachments })
-      if (stopEarly.current) void stop(newId)
+      bornAs(newId, from, at)
+      const sent = send(newId, text, files, { itemId: local.id, attachments })
+      settle()
+      await sent
+      if (entry.stop) void stop(newId)
     } catch {
+      settle()
       attachments.forEach((a) => a.kind === 'image' && a.url && URL.revokeObjectURL(a.url))
       toast.error('Can’t start a chat right now. Check that Hermes is running, then try again.')
-    } finally {
-      making.current = undefined
-      setStarting(null)
-      setStartingMore([])
     }
   }
+
+  const stopMaking = () => void (making.current && (making.current.stop = true))
 
   const composer = useRef<ComposerHandle>(null)
 
@@ -656,7 +683,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   // Esc stops the reply (listed as "Stop reply" in src/features/commands/shortcuts.tsx),
   // unless it's closing something first: a sheet, a menu, the palette, an edit, dictation.
   const stopNow = useRef<() => void>(undefined)
-  stopNow.current = busy ? (id ? () => void stop(id) : starting ? () => (stopEarly.current = true) : undefined) : undefined
+  stopNow.current = busy ? (id ? () => void stop(id) : starting ? stopMaking : undefined) : undefined
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !stopNow.current) return
@@ -779,8 +806,9 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
       newChat: id
         ? undefined
         : async () => {
+            const at = visit.current
             const newId = await createChat(agentId, { speaker: speakerOf(agent), ...draftPick, reasoning: draftEffort })
-            bornAs(newId)
+            bornAs(newId, agentId, at)
             return newId
           },
     })
@@ -1085,7 +1113,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
                 handle={composer}
                 files
                 onSend={onSend}
-                onStop={id ? () => void stop(id) : starting ? () => (stopEarly.current = true) : undefined}
+                onStop={id ? () => void stop(id) : starting ? stopMaking : undefined}
                 busy={busy}
                 disabled={!typable}
                 placeholder={agent ? `Message ${clip(agent.name)}` : 'Message'}
