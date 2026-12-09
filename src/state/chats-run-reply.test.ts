@@ -9,6 +9,8 @@ import type { GatewayEvent, ServerRequest } from '@/hermes/gateway'
 type Row = { id: number; role: string; content: string }
 type Session = { id: string; source: string; parent_session_id: string; model_config: string; messages: Row[]; [key: string]: unknown }
 
+let said: 'legacy' | 'gateway' | undefined
+let up = true
 let onGateway = false
 const run = (id: string) => ({
   id,
@@ -62,7 +64,9 @@ vi.mock('@/hermes/gateway', () => ({
     onModel: () => {},
   },
   rpc: (method: string, params?: Record<string, unknown>) => rpc(method, params),
-  wireOf: async () => (onGateway ? {} : undefined),
+  // Undefined until a connection has said; the wire once one is up.
+  chatModel: () => said,
+  wireOf: () => (up ? Promise.resolve(onGateway ? {} : undefined) : new Promise(() => {})),
   useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
   whenOpen: async () => {},
 }))
@@ -83,6 +87,8 @@ beforeAll(() => wireChats())
 beforeEach(() => {
   rpc.mockClear()
   imported.length = 0
+  said = undefined
+  up = true
 })
 
 describe('a reply in a routine’s run', () => {
@@ -113,5 +119,14 @@ describe('a reply in a routine’s run', () => {
     // Your message goes there, never into the run, and the chat says where it came from.
     await vi.waitFor(() => expect(submits()).toEqual([[copy, 'And after?']]))
     expect(getChat(copy!)?.from).toMatchObject({ id: 'run-2', title: 'Forecast · Dec 08 07:00' })
+  })
+
+  it('shows at once while the connection’s down, held, where Hermes has said it takes it in the run', async () => {
+    onGateway = false
+    await openChat('run-3', 'default')
+    said = 'legacy'
+    up = false
+    void replyInRun('run-3', 'And after?')
+    await vi.waitFor(() => expect(getChat('run-3')!.items.at(-1)).toMatchObject({ kind: 'user', text: 'And after?', pending: true }))
   })
 })

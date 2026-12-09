@@ -7,7 +7,7 @@
 // runtime id is only used to talk to Hermes and to route its events.
 
 import { create } from 'zustand'
-import { gateway, rpc, useConnection, whenOpen, wireOf, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
+import { chatModel, gateway, rpc, useConnection, whenOpen, wireOf, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
 import { api, HermesError, on } from '@/hermes/rest'
 import { isMissingMethod } from '@/hermes/compat'
 import { attachmentsDir, fitPhoto, isPhoto, upload } from '@/features/media/upload'
@@ -1918,7 +1918,9 @@ export async function copyChat(id: string, profile: string, rowId?: number, { ru
 export async function replyInRun(id: string, text: string, files: File[] = []) {
   const chat = getChat(id)
   if (!chat) return undefined
-  if (!(await wireOf(hermesOfChat(id)))) return void (await send(id, text, files))
+  // (Known without waiting once the connection has said it: offline, the message shows at once, held.)
+  const kind = chatModel(hermesOfChat(id))
+  if (!(kind ? kind === 'gateway' : await wireOf(hermesOfChat(id)))) return void (await send(id, text, files))
   const { profile, speaker } = chat
   const made = await copyChat(id, profile, undefined, { run: true })
   ensure(made.id, profile)
