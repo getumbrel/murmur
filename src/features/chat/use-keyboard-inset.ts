@@ -101,8 +101,9 @@ function set(next: number) {
   if (next) {
     root.style.setProperty('--keyboard', `${next}px`)
     root.dataset.keyboard = ''
-    // The page gets no taller than what's left, so there's nothing to scroll away to.
-    window.scrollTo(0, 0)
+    // The page gets no taller than what's left, so there's nothing to scroll away to. A sheet stays its height,
+    // though: the browser has moved the page to show the field being typed in, and that's where it stays.
+    if (!document.activeElement?.closest('[data-sheet]')) window.scrollTo(0, 0)
   } else {
     root.style.removeProperty('--keyboard')
     delete root.dataset.keyboard
