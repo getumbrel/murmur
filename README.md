@@ -220,7 +220,7 @@ npm run dev:web                                        # the app on :5173, with 
 ```
 
 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) covers the architecture, server settings, tests, releases and updating the Hermes client. [`docs/DESKTOP.md`](docs/DESKTOP.md) covers the desktop app, [`docs/IOS.md`](docs/IOS.md) the app for iPhone and iPad, and [`docs/DESIGN.md`](docs/DESIGN.md) and [`docs/BRAND.md`](docs/BRAND.md) cover design and brand.
-[`docs/ANDROID.md`](docs/ANDROID.md) covers the Android app.
+[`docs/ANDROID.md`](docs/ANDROID.md) covers the Android app. [`docs/APPS.md`](docs/APPS.md) says where both apps stand: why they're built as they are, and what's left before they ship.
 
 ## Contributing
 

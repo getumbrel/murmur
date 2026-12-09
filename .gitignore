@@ -20,3 +20,7 @@ xcuserdata
 /android/**/.kotlin
 /android/local.properties
 /android/app/src/main/assets/shell
+
+# A handover package from earlier work on the apps: private notes and screenshots, never for the repository
+/murmur-native-apps-handover
+/murmur-native-apps-handover.zip
