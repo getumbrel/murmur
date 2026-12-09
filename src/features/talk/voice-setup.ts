@@ -135,17 +135,45 @@ export async function readVoice(profile: string): Promise<Voice> {
   }
 }
 
-/**
- * Where speech stays when it's local, in a sentence: "your Umbrel" only where it really is one, which
- * the image's plugin says. A Hermes without it (null) is "this Hermes"; still asking (undefined)
- * reads as most people's.
- */
-export const localPlace = (plugin: LocalVoice | null | undefined) => (plugin === null ? 'this Hermes' : 'your Umbrel')
+/** Where an agent's Hermes runs, as far as Murmur can tell (voice-place.ts asks). */
+export type Whereabouts = {
+  /** On an Umbrel: its main agent has the Umbrel context. Undefined while that's asked. */
+  umbrel?: boolean
+  /** The Hermes that comes with Murmur, on the computer Murmur's server runs on. */
+  builtin?: boolean
+  /** Where Murmur's server reaches it. */
+  url?: string
+  /** The host this page was opened at. */
+  page?: string
+}
 
-/** What the agent talks with, in a word or two: "On your Umbrel", "ChatGPT plan". */
-export function voiceName(voice: Voice) {
+const isLoopback = (host: string) => host === 'localhost' || /^127\./.test(host) || host === '[::1]'
+
+/**
+ * Where speech stays when it's local, in a sentence: the machine the agent's Hermes runs on. "your
+ * Umbrel" only where it really is one (the Hermes Agent app's address says so till that's asked). One
+ * on the computer Murmur's server runs on (the one that comes with Murmur, one at its own address, or
+ * one beside it in Docker) is "this computer" when this page is open on it too, else the name it was
+ * reached by; one elsewhere goes by its own name, as a Hermes found nearby does (connection/nearby.tsx).
+ */
+export function localPlace({ umbrel, builtin, url, page }: Whereabouts) {
+  let host = ''
+  try {
+    host = url ? new URL(url).hostname : ''
+  } catch {
+    // Named by what's known.
+  }
+  if (umbrel ?? (host.startsWith('hermes-agent_web_1') || /(^|\.)umbrel\.local$/.test(host))) return 'your Umbrel'
+  // (A name with no dots is one on Murmur's own network: a container beside it.)
+  const here = builtin || !host || isLoopback(host) || host === 'host.docker.internal' || !/[.[]/.test(host)
+  if (here) return !page || isLoopback(page) ? 'this computer' : page
+  return host
+}
+
+/** What the agent talks with, in a word or two: "On your Umbrel", "ChatGPT plan". `place`: localPlace. */
+export function voiceName(voice: Voice, place: string) {
   if (voice.unset) return 'Automatic'
-  const names: Record<VoiceChoice, string> = { local: `On ${localPlace(voice.plugin)}`, ...VOICE_NAMES }
+  const names: Record<VoiceChoice, string> = { local: `On ${place}`, ...VOICE_NAMES }
   return voice.choice ? names[voice.choice] : 'Hermes’s own'
 }
 
@@ -226,12 +254,18 @@ export const removeVoiceKey = (profile: string, id: 'openai' | 'elevenlabs') => 
  * use or it still works (OpenAI also runs on the key the agent's models use), otherwise to the
  * agent's own machine if it can talk there. `voice` is how things stand afterwards.
  */
-export function afterRemoving(id: Exclude<VoiceChoice, 'local'>, voice: Voice, inUse: boolean, name: string): { to?: 'local' | 'none'; note: string } {
+export function afterRemoving(
+  id: Exclude<VoiceChoice, 'local'>,
+  voice: Voice,
+  inUse: boolean,
+  name: string,
+  place: string,
+): { to?: 'local' | 'none'; note: string } {
   const done = id === 'chatgpt' ? 'Signed out.' : 'Key removed.'
   if (id !== 'chatgpt' && voice.keys[id]) return { note: `${done} The voice still works with the key your models use.` }
   if (!inUse) return { note: done }
   if (!voice.localWorks) return { to: 'none', note: `${done} Choose another voice for ${name}.` }
-  return { to: 'local', note: `${done} ${name} now talks on ${localPlace(voice.plugin)}.` }
+  return { to: 'local', note: `${done} ${name} now talks on ${place}.` }
 }
 
 export async function setLanguage(profile: string, lang: Language) {

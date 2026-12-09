@@ -139,19 +139,35 @@ describe('the voice sheet', () => {
 })
 
 describe('where a local voice lives', () => {
-  const plugin = {} as Voice['plugin']
-  it('is an Umbrel only where the image’s plugin says so', () => {
-    expect(localPlace(plugin)).toBe('your Umbrel')
-    expect(localPlace(null)).toBe('this Hermes')
-    // Still asking: most people's, so nothing flickers for them.
-    expect(localPlace(undefined)).toBe('your Umbrel')
+  const umbrelApp = 'http://hermes-agent_web_1:9119'
+  it('is an Umbrel only where the agent’s Hermes is on one', () => {
+    expect(localPlace({ umbrel: true, url: umbrelApp, page: 'umbrel.local' })).toBe('your Umbrel')
+    expect(localPlace({ umbrel: true, builtin: true, url: 'http://hermes:9119', page: 'umbrel.local' })).toBe('your Umbrel')
+    // Umbrel's own Hermes image, run off an Umbrel (the root compose): it has the voice, not the Umbrel.
+    expect(localPlace({ umbrel: false, builtin: true, url: 'http://hermes:9119', page: 'localhost' })).toBe('this computer')
+    // Still asking: the Hermes Agent app's address says so, so nothing flickers on an Umbrel.
+    expect(localPlace({ url: umbrelApp, page: 'umbrel.local' })).toBe('your Umbrel')
+    expect(localPlace({ url: 'http://umbrel.local:18789', page: 'localhost' })).toBe('your Umbrel')
+  })
+  it('is the computer Murmur runs on, by the name it was reached at from another device', () => {
+    expect(localPlace({ umbrel: false, builtin: true, url: 'http://hermes:9119', page: '127.0.0.1' })).toBe('this computer')
+    expect(localPlace({ umbrel: false, builtin: true, url: 'http://hermes:9119', page: '192.168.1.20' })).toBe('192.168.1.20')
+    expect(localPlace({ umbrel: false, url: 'http://host.docker.internal:9119', page: 'localhost' })).toBe('this computer')
+    expect(localPlace({ umbrel: false, url: 'http://127.0.0.1:9119', page: 'studio.local' })).toBe('studio.local')
+    // Beside it in Docker, by the container's name.
+    expect(localPlace({ umbrel: false, url: 'http://hermes:9119', page: 'localhost' })).toBe('this computer')
+  })
+  it('is another machine by its own name', () => {
+    expect(localPlace({ umbrel: false, url: 'https://hermes.example.com', page: 'localhost' })).toBe('hermes.example.com')
+    expect(localPlace({ umbrel: false, url: 'http://192.168.1.30:9119', page: 'localhost' })).toBe('192.168.1.30')
   })
   it('reads the same in Settings', () => {
-    expect(voiceName({ unset: false, choice: 'openai', plugin } as Voice)).toBe('OpenAI API')
-    expect(voiceName({ unset: false, choice: 'elevenlabs', plugin } as Voice)).toBe('ElevenLabs API')
-    expect(voiceName({ unset: false, choice: 'chatgpt', plugin } as Voice)).toBe('ChatGPT')
-    expect(voiceName({ unset: false, choice: 'local', plugin } as Voice)).toBe('On your Umbrel')
-    expect(voiceName({ unset: false, choice: 'local', plugin: null } as Voice)).toBe('On this Hermes')
+    const plugin = {} as Voice['plugin']
+    expect(voiceName({ unset: false, choice: 'openai', plugin } as Voice, 'your Umbrel')).toBe('OpenAI API')
+    expect(voiceName({ unset: false, choice: 'elevenlabs', plugin } as Voice, 'your Umbrel')).toBe('ElevenLabs API')
+    expect(voiceName({ unset: false, choice: 'chatgpt', plugin } as Voice, 'your Umbrel')).toBe('ChatGPT')
+    expect(voiceName({ unset: false, choice: 'local', plugin } as Voice, 'your Umbrel')).toBe('On your Umbrel')
+    expect(voiceName({ unset: false, choice: 'local', plugin: null } as Voice, 'this computer')).toBe('On this computer')
   })
 })
 

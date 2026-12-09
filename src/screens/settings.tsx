@@ -36,6 +36,7 @@ import { AgentsIcon, ImportIcon, ModelsIcon, ServerIcon, SignOutIcon } from '@/u
 import { Waveform } from '@/features/talk/call-button'
 import { VoiceSheet } from '@/features/talk/voice-sheet'
 import { useVoice, voiceName } from '@/features/talk/voice-setup'
+import { useLocalPlace } from '@/features/talk/voice-place'
 
 // Settings, the Apple way: a short list of sections, each its own page.
 
@@ -101,6 +102,7 @@ function Root() {
   const several = useSeveral()
   const main = mainAgent(agents) ?? agents?.find((a) => a.isDefault)
   const voice = useVoice(main?.id).data
+  const voicePlace = useLocalPlace(main?.id)
   const [voiceOpen, setVoiceOpen] = useState(false)
   const connection = useHermesConnection().connection
   const session = useMurmurSession()
@@ -155,7 +157,7 @@ function Root() {
               </Tile>
             }
             title="Voice"
-            detail={voice ? voiceName(voice) : undefined}
+            detail={voice ? voiceName(voice, voicePlace) : undefined}
             chevron
             onClick={() => setVoiceOpen(true)}
           />
