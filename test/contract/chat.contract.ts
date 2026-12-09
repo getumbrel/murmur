@@ -15,7 +15,7 @@ import { askRead, isUnread, useSeen } from '@/state/seen'
 import { errandsOf, isYours, sentItems, wakeItems, type SavedRow } from '@/features/chat/wake'
 import { holdsSummary } from '@/features/chat/compaction'
 import { limitLiftsAt, limitWait } from '@/features/chat/errors'
-import { api, connect, GATEWAY, modelRequests, MURMUR, newChat, q, sleep, turn, whenIdle, type Socket } from './client'
+import { api, connect, GATEWAY, modelRequests, MURMUR, newChat, q, sleep, turn, UMBREL_IMAGE, whenIdle, type Socket } from './client'
 import type { GatewayEvent } from '@/hermes/gateway'
 import { toolsTag } from './fake-model'
 
@@ -408,6 +408,57 @@ describe('a running turn', () => {
     await expect(socket.request('session.steer', { session_id: runtime, text: 'Shorter please' })).resolves.toMatchObject({ status: 'rejected' })
     await sleep(1500)
     expect((await history(stored)).map((r) => r.content)).not.toContain('Shorter please')
+  })
+
+  // A nudge as the reply wraps up, after its last word: Hermes 1.0 took it in there and kept it until
+  // the next message, answered only then. Umbrel's image turns it away instead (patch-umbrel-late-steer.py
+  // in hermes-agent-umbrel), as 0.23 did, so Murmur asks it next (src/state/chats.ts deliver). Each
+  // nudge sent through the wrap-up is either answered with this reply or turned away: none is kept.
+  // (Stock 1.0 still keeps one: Murmur can't tell, and the person sees it answered after their next message.)
+  it.skipIf(!UMBREL_IMAGE)('answers a nudge as a reply wraps up, or turns it away, never keeping it for later', async () => {
+    const { runtime, stored } = await newChat(socket)
+    const running = async () =>
+      (await socket.request<{ sessions?: { id?: string; running?: boolean }[] }>('session.list', { profile: 'default', limit: 10, include_hidden: true })).sessions?.find(
+        (r) => r.id === stored,
+      )?.running === true
+    const quiet = async () => {
+      for (let i = 0; i < 60 && (await running()); i++) await sleep(250)
+    }
+    const kept: number[] = []
+    let turnedAway = 0
+    // A reply, then a nudge a little later each time: from its last word until well after Hermes lets the chat go.
+    for (let wait = 0; wait <= 400; wait += 40) {
+      const from = socket.events.length
+      const words = `w${wait} x y z`
+      await socket.request('prompt.submit', { session_id: runtime, text: `Go [[slow: 30]] [[say: ${words}]]` })
+      await socket.until('the whole reply', () =>
+        socket.events
+          .slice(from)
+          .filter((e) => e.session_id === runtime && e.type === 'message.delta')
+          .map((e) => String((e.payload as { text?: unknown }).text ?? ''))
+          .join('')
+          .trim() === words
+          ? true
+          : undefined,
+      )
+      await sleep(wait)
+      const res = await socket.request<{ status?: string }>('session.steer', { session_id: runtime, text: `Nudge [[say: Got ${wait}]]` })
+      await quiet()
+      if (res.status !== 'queued') {
+        turnedAway++
+        continue
+      }
+      // Taken in: answered with nothing else sent (in this reply, or as a turn of its own just after it).
+      const answered = async () =>
+        (await history(stored)).some((r) => r.role === 'assistant' && (r.content ?? '').includes(`Got ${wait}`))
+      let found = await answered()
+      for (let i = 0; i < 20 && !found; i++) found = (await sleep(250), await answered())
+      if (!found) kept.push(wait)
+      await quiet()
+    }
+    expect(kept).toEqual([])
+    // (The nudges did go on past the reply's end at Hermes, where they were turned away.)
+    expect(turnedAway).toBeGreaterThan(0)
   })
 
   // Ask next (/queue): Murmur holds the message while a reply is under way, and sends it the moment
