@@ -273,6 +273,14 @@ describe('sending', () => {
     })
     expect(h.asked('prompt.submit')[0]).not.toHaveProperty('truncate_before_row_id')
   })
+
+  it('says the chat was cut when the edit then doesn’t go', async () => {
+    const h = hermes({ 'session.info': { revision: 5, execution_generation: 2 }, 'session.mutate': { revision: 6 }, 'prompt.submit': [new Error('Lost connection to Hermes'), new Error('Lost connection to Hermes')] })
+    const wire = gatewayWire(h.send)
+    await expect(wire.call('prompt.submit', { session_id: 's1', text: 'Make it Porto', truncate_before_row_id: 41 })).rejects.toMatchObject({ rewound: true })
+    // (A message of its own that doesn't go cut nothing.)
+    await expect(wire.call('prompt.submit', { session_id: 's1', text: 'Hi' })).rejects.not.toHaveProperty('rewound')
+  })
 })
 
 describe('changes made against a version of the chat', () => {

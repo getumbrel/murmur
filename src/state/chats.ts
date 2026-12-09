@@ -1545,6 +1545,13 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
   } catch (e) {
     // A picture queued for this try mustn't ride along with your next message.
     for (const path of queued) void onChat(id, 'image.detach', { path }).catch(() => {})
+    // Hermes forgot it and what came after already (a gateway Hermes cuts the chat, then asks): the
+    // chat stays as Hermes has it, the new words there to try again.
+    if ((e as { rewound?: boolean } | null)?.rewound)
+      return patch(id, () => ({
+        items: [...before.slice(0, index), next, { kind: 'error', id: uid('e'), message: errorText(e), retryable: true }],
+        status: 'error',
+      }))
     patch(id, () => ({ items: before, status: chat.status }))
     throw e
   }

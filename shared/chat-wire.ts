@@ -609,6 +609,8 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
           return { ...res, submission_id: res.submission_id ?? out.submission_id } as T
         } catch (e) {
           c.photos.unshift(...photos)
+          // Cut already: the chat is as Hermes has it now, the edit still to send.
+          if (row !== undefined && e && typeof e === 'object') Object.assign(e, { rewound: true })
           throw e
         }
       }
