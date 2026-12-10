@@ -67,6 +67,7 @@ import {
   type Voice,
 } from '@/features/talk/voice-setup'
 import { useConnection } from '@/hermes/gateway'
+import { useRestarting } from '@/hermes/restarts'
 import { askAgainAt, dontAskAgain, isKept, refreshAskAgain, useAskAgain } from '@/state/ask-again'
 import { useAwayOn } from '@/state/reach'
 import { useChatUsage } from '@/state/insights'
@@ -227,8 +228,10 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   const hermes = hermesOf(agentId)
   const away = useAwayOn(hermes)
   const online = useConnection((s) => s.state === 'open' || !s.everOpened, hermes) && !away
-  // Your message is waiting for the connection: Hermes hasn't got it, so nothing's thinking about it yet.
-  const connected = useConnection((s) => s.state === 'open', hermes)
+  // Your message is waiting for the connection (or for Hermes to be back from a restart under way):
+  // Hermes hasn't got it, so nothing's thinking about it yet.
+  const restarting = useRestarting(hermes)
+  const connected = useConnection((s) => s.state === 'open', hermes) && !restarting
   const held = !connected && !!run.items.findLast((i) => i.kind === 'user' && i.pending)
   const busy = (status === 'thinking' || status === 'working' || status === 'waiting') && !held
   // What the routines set up here have found since, each where it came in.

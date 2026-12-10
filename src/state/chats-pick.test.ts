@@ -15,6 +15,7 @@ vi.mock('@/hermes/gateway', () => ({
   rpc: (method: string, params: Record<string, unknown>) => rpc(method, params),
   useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
   whenOpen: async () => {},
+  whenRestarted: async () => {},
   wireOf: async () => (onGateway ? {} : undefined),
 }))
 vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })

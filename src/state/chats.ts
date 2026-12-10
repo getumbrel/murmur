@@ -7,7 +7,8 @@
 // runtime id is only used to talk to Hermes and to route its events.
 
 import { create } from 'zustand'
-import { chatModel, gateway, rpc, useConnection, whenOpen, wireOf, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
+import { chatModel, gateway, rpc, useConnection, whenRestarted, wireOf, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
+import { noteRestart, openedSince } from '@/hermes/restarts'
 import type { GatewayWire } from '@shared/chat-wire.ts'
 import { api, HermesError, on } from '@/hermes/rest'
 import { isMissingMethod } from '@/hermes/compat'
@@ -217,6 +218,10 @@ export type Row = {
 /** The agent's tapbacks land on the message itself; a step saying so would narrate it. */
 const QUIET_TOOLS = new Set(['react_to_message'])
 const INTERRUPTED = /^\s*Operation interrupted\b/
+/** Hermes 1.0's note on a reply its restart (or shutdown) cut off: "Gateway restarting: this turn was interrupted…". */
+const RESTARTED = /^\s*Gateway (?:restarting|shutting down):/
+/** What a reply cut off by Hermes restarting says. */
+const CUT_BY_RESTART = 'Hermes restarted before this reply finished.'
 const STEER = /^\s*\[OUT-OF-BAND USER MESSAGE[^\]]*\]\s*([\s\S]*?)\s*\[\/OUT-OF-BAND USER MESSAGE\]\s*$/
 
 /** A stored call, or the calls a "tool_call" made: `{"calls":[{"name":"mcp__umbrel__…","arguments":{…}}]}`. */
@@ -304,7 +309,11 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
         items.push(
           restingUntil
             ? { kind: 'error', id: key, message: RESTING, retryable: true, restingUntil }
-            : { kind: 'notice', id: key, text: 'This reply was stopped before it finished.' },
+            : {
+                kind: 'notice',
+                id: key,
+                text: RESTARTED.test(row.content ?? '') ? CUT_BY_RESTART : 'This reply was stopped before it finished.',
+              },
         )
         continue
       }
@@ -1276,8 +1285,8 @@ async function deliver(
   if (!chat || !message) return
   const { text, files } = message
   try {
-    // Held while the connection's down; it's thinking from when it goes.
-    await whenOpen(hermesOf(chat.profile))
+    // Held while the connection's down, or about to go with a restart; it's thinking from when it goes.
+    await whenRestarted(hermesOf(chat.profile))
     // (A nudge for the reply under way starts nothing of its own: it's asked when it goes as a message.)
     const asking = () => {
       asked.set(id, Date.now())
@@ -1560,6 +1569,56 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
       }))
     patch(id, () => ({ items: before, status: chat.status }))
     throw e
+  }
+}
+
+/** Messages (by the one first sent) already asked again after a restart cut them off: once only. */
+const askedAfterRestart = new Set<string>()
+
+/**
+ * Your message, which Hermes restarting cut off before the agent did anything
+ * with it: asked again in its place once Hermes is back, as Hermes itself says
+ * to. It waits the way a message sent while Hermes is away does. Should the
+ * chat have moved on meanwhile (a message from elsewhere), or the asking fail,
+ * it says the restart stopped it, as a reply that had got further does.
+ */
+async function askWhenBack(id: string, itemId: string) {
+  const chat = getChat(id)
+  if (!chat) return
+  const mineThen = chat.items.find((i) => i.id === itemId)
+  if (mineThen?.kind === 'user') askedAfterRestart.add(mineThen.was ?? mineThen.id)
+  // Said where its reply would be: after it and what the agent got to, before anything said since.
+  const stop = () =>
+    patch(id, (c) => {
+      const at = c.items.findIndex((i) => i.id === itemId)
+      if (at < 0) return undefined
+      const next = c.items.findIndex((i, n) => n > at && startsTurn(i))
+      const end = next < 0 ? c.items.length : next
+      const items = c.items.map((i) => (i.id === itemId && i.kind === 'user' ? { ...i, pending: undefined } : i))
+      if (items[end - 1]?.kind !== 'notice') items.splice(end, 0, { kind: 'notice', id: uid('n'), text: CUT_BY_RESTART })
+      return { items }
+    })
+  try {
+    await whenRestarted(hermesOf(chat.profile))
+  } catch {
+    return stop()
+  }
+  const now = getChat(id)
+  const mine = now?.items.find((i) => i.id === itemId)
+  if (!now || mine?.kind !== 'user' || now.items.findLast((i) => i.kind === 'user') !== mine || isBusy(now)) return stop()
+  // Saved, though the turn's end didn't say where: Hermes's own rows do. (Not found there as sent, it
+  // isn't asked again: in the wrong place, asking again would take an earlier exchange with it.)
+  const prompt = prompts.get(itemId) ?? mine.text
+  const saved =
+    mine.rowId == null
+      ? (await readRows(id, now.profile, 0, { limit: 40, pictures: false }).catch(() => [] as Row[])).findLast((r) => isYours(r))
+      : undefined
+  const rowId = mine.rowId ?? (saved?.content?.trim() === prompt.trim() ? saved.id : undefined)
+  if (rowId == null) return stop()
+  try {
+    await askAgain(id, { ...mine, rowId, pending: undefined }, prompt, mine.text)
+  } catch {
+    stop()
   }
 }
 
@@ -2900,6 +2959,10 @@ function onEvent(ev: GatewayEvent) {
 
     case 'message.complete': {
       const status = String(payload.status ?? 'complete')
+      // Cut off by Hermes restarting, as it says (Hermes 1.0).
+      const restarted = status === 'interrupted' && typeof payload.warning === 'string' && RESTARTED.test(payload.warning)
+      // Your message, from this page, which the restart cut off before the agent did anything with it.
+      let again: string | undefined
       runningCalls.delete(id)
       const persisted = payload.persisted_turn as
         | { user_row_id?: number; final_assistant_row_id?: number; submission_id?: string }
@@ -2910,6 +2973,9 @@ function onEvent(ev: GatewayEvent) {
       pendingReasoning.delete(id)
       const began = turnBegan.get(id)
       turnBegan.delete(id)
+      // Its connection goes a second or two after it says so; it's restarting till it's back.
+      // (Heard only now, after a reconnect, the restart is over already.)
+      if (restarted && !openedSince(hermesOfChat(id), began ?? asked.get(id) ?? 0)) noteRestart(hermesOfChat(id))
       patch(id, (c) => {
         let items = closeThinking(c.items).map((i) =>
           i.kind === 'tool' && i.status === 'running' ? { ...i, status: 'done' as const, endedAt: Date.now() } : i,
@@ -2932,6 +2998,22 @@ function onEvent(ev: GatewayEvent) {
         const named = byRow >= 0 || !sent ? byRow : items.findIndex((i) => startsTurn(i) && i.id === sent)
         const start =
           named >= 0 ? named : items.findLastIndex((i) => startsTurn(i) && !(i.kind === 'user' && i.rowId == null && began != null && i.at > began))
+        // Hermes says to send it again once it's back, and nothing's happened that asking again could
+        // repeat (no step run, no question asked: words alone). So it waits for Hermes, as a message
+        // sent while it's away does, and goes again in its place (askWhenBack). Not with messages
+        // queued for after it: asking again would drop them.
+        const cut = items[start]
+        if (
+          restarted &&
+          cut?.kind === 'user' &&
+          prompts.has(cut.id) &&
+          !askedAfterRestart.has(cut.was ?? cut.id) &&
+          !items.some((i) => i.kind === 'next') &&
+          items.slice(start + 1).every((i) => i.kind === 'thinking' || i.kind === 'assistant')
+        ) {
+          again = cut.id
+          items = replaceAt(items, start, { ...cut, pending: true })
+        }
         // Real reasoning (not the answer echoed back) goes before the reply.
         if (
           reasoning &&
@@ -2963,8 +3045,8 @@ function onEvent(ev: GatewayEvent) {
             items = [...items, { kind: 'error', id: uid('e'), message, retryable: payload.recoverable !== false, restingUntil }]
           // (Hermes can say it failed before it says why: the note it left learns when.)
           else if (restingUntil) items = replaceAt(items, tailAt, { ...tail, message, restingUntil })
-        } else if (status === 'interrupted' && !replying.has(id)) {
-          items = [...items, { kind: 'notice', id: uid('n'), text: 'Stopped' }]
+        } else if (status === 'interrupted' && !replying.has(id) && !again) {
+          items = [...items, { kind: 'notice', id: uid('n'), text: restarted ? CUT_BY_RESTART : 'Stopped' }]
         }
         items = settleHelpers(items, status === 'interrupted', Date.now())
         // The reply is saved now too: it can take a reaction.
@@ -2985,8 +3067,9 @@ function onEvent(ev: GatewayEvent) {
         const ended = status === 'complete' || status === 'error' ? status : 'interrupted'
         return { items: takeIn(items), status: status === 'error' ? 'error' : 'idle', turns: (c.turns ?? 0) + 1, ended }
       })
+      if (again) void askWhenBack(id, again)
       // (Stopped only to take your answer to its question, it goes on with that: they wait for it.)
-      if (!(status === 'interrupted' && replying.has(id))) afterReply(id, status === 'complete')
+      else if (!(status === 'interrupted' && replying.has(id))) afterReply(id, status === 'complete')
       // Begun elsewhere, before its message was saved (Hermes saves a wake as its turn starts):
       // now that it is, bring it in. (Named or not: a reply that came whole names no row on some Hermes.)
       const saved = persisted?.user_row_id

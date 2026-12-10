@@ -22,7 +22,7 @@ import type { ServerRequest as WireRequest } from './vendor/json-rpc-channel'
 import { chatModelOf, gatewayWire, READY_WAIT_MS, type ChatModel, type GatewayWire, type Prompt } from '@shared/chat-wire.ts'
 import { SESSION_CHECK } from './rest'
 import { browserServers, firstHermes, HERMES_GONE, HERMES_PARAM, hermesIds, noteHome, onHermesIds } from './instance'
-import { noteOpened } from './restarts'
+import { endRestart, isRestarting, noteOpened, onRestarts } from './restarts'
 import { noteAnswer, routeCall } from './route'
 
 /** An event from Hermes, and which Hermes. */
@@ -384,6 +384,37 @@ export function whenOpen(hermes: string | null = firstHermes()): Promise<void> {
     const offList = onHermesIds(() => unlisted(hermes) && settle(new Error(NOT_CONNECTED)))
   })
 }
+
+/**
+ * Open, and past any restart under way: one asked for (restarts.ts) takes the connection down a
+ * second or two later, so until it's gone and back, a message sent would be cut off with it.
+ * Should the connection not go within `grace`, the restart left it be, and isn't waited for.
+ */
+export function whenRestarted(hermes: string | null = firstHermes(), grace = RESTART_GRACE_MS): Promise<void> {
+  if (!isRestarting(hermes)) return whenOpen(hermes)
+  const link = linkTo(hermes)
+  return new Promise<void>((resolve) => {
+    let dropped = link.client.connectionState !== 'open'
+    const done = () => {
+      offRestarts()
+      offState()
+      clearTimeout(timer)
+      resolve()
+    }
+    const offRestarts = onRestarts(() => !isRestarting(hermes) && done())
+    const offState = link.client.onState((state) => {
+      if (state !== 'open') dropped = true
+    })
+    const timer = setTimeout(() => {
+      if (dropped) return
+      endRestart(hermes)
+      done()
+    }, grace)
+  }).then(() => whenOpen(hermes))
+}
+
+/** How long a restart has to take the connection down before it's taken not to (Hermes 1.0: 1.3–2.1 s). */
+export const RESTART_GRACE_MS = 8000
 
 /**
  * Every Hermes's socket as one: 'open' while any is, 'down' while none is and

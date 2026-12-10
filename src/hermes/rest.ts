@@ -3,7 +3,7 @@
 
 import { redialNow } from './gateway'
 import { firstHermes, HERMES_GONE, HERMES_HEADER, HERMES_PARAM } from './instance'
-import { noteRestart } from './restarts'
+import { endRestart, noteRestart } from './restarts'
 import { noteAnswer, routePath } from './route'
 
 export class HermesError extends Error {
@@ -44,7 +44,8 @@ async function request<T>(method: string, path: string, body?: unknown, init?: I
   // To the Hermes of the agent the path names (route.ts), or the one said.
   const to = routePath(path, body, said)
   // Its connection is about to drop for a few seconds: that's the restart, not Hermes gone (restarts.ts).
-  if (method === 'POST' && /^\/api\/gateway\/restart(?:[?#]|$)/.test(to.path)) noteRestart(to.hermes)
+  const restart = method === 'POST' && /^\/api\/gateway\/restart(?:[?#]|$)/.test(to.path)
+  if (restart) noteRestart(to.hermes)
   let res: Response
   try {
     res = await fetch(`/hermes${to.path}`, {
@@ -60,11 +61,14 @@ async function request<T>(method: string, path: string, body?: unknown, init?: I
       ),
     })
   } catch {
+    // (Refused, the restart isn't happening.)
+    if (restart) endRestart(to.hermes)
     throw new HermesError(0, 'Can’t reach Hermes. Check that it’s running.')
   }
   const text = await res.text()
   const data = text ? safeJson(text) : null
   if (!res.ok) {
+    if (restart) endRestart(to.hermes)
     const signedOut = res.status === 401 && (data as { error?: unknown } | null)?.error === 'signed_out'
     if (signedOut) window.dispatchEvent(new Event(SESSION_CHECK))
     if (res.status === 409 && (data as { error?: unknown } | null)?.error === 'hermes_gone') window.dispatchEvent(new Event(HERMES_GONE))

@@ -18,6 +18,7 @@ vi.mock('@/hermes/gateway', () => ({
   rpc: (method: string, params: unknown) => rpc(method, params),
   useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
   whenOpen: async () => {},
+  whenRestarted: async () => {},
 }))
 vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
 vi.stubGlobal('window', { addEventListener: () => {}, setTimeout })

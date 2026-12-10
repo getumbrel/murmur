@@ -36,6 +36,12 @@ export function noteRestarts(list: unknown) {
   for (const [hermes, ago] of Object.entries(list)) if (typeof ago === 'number' && ago >= 0) noteRestart(hermes, ago)
 }
 
+/** A restart that isn't happening after all: Hermes refused it, or it left this page's connection be. */
+export function endRestart(hermes: string | null | undefined) {
+  const k = key(hermes)
+  if (k in useRestarts.getState()) over(k)
+}
+
 /** A Hermes's connection opened: whatever restart was asked before now is over. */
 export function noteOpened(hermes: string | null) {
   const k = key(hermes)
@@ -49,6 +55,9 @@ function over(k: string) {
   const { [k]: _, ...rest } = useRestarts.getState()
   useRestarts.setState(rest, true)
 }
+
+/** Whether a Hermes's connection has opened again since `at` (a restart from before then is over). */
+export const openedSince = (hermes: string | null | undefined, at: number) => (opened.get(key(hermes)) ?? 0) > at
 
 /** Whether a Hermes is restarting at Murmur's asking right now. */
 export const isRestarting = (hermes: string | null | undefined) => key(hermes) in useRestarts.getState()

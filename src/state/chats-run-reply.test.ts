@@ -69,6 +69,7 @@ vi.mock('@/hermes/gateway', () => ({
   wireOf: () => (up ? Promise.resolve(onGateway ? {} : undefined) : new Promise(() => {})),
   useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
   whenOpen: async () => {},
+  whenRestarted: async () => {},
 }))
 vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
 vi.stubGlobal('window', { addEventListener: () => {}, setTimeout, clearTimeout })
