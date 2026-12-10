@@ -561,8 +561,8 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   const known = (i: ChatItem): ChatItem => {
     const was = shown.get(rowOf(i) ?? -1)
     const mine = saved.get(i.id)
-    // (Said when you sent it, not when Hermes got to it.)
-    return was ?? (mine && i.kind === 'user' ? { ...i, id: mine.id, at: mine.at } : i)
+    // (Said when you sent it, not when Hermes got to it; and asked again, still the one first sent.)
+    return was ?? (mine && i.kind === 'user' ? { ...i, id: mine.id, at: mine.at, ...(mine.was && { was: mine.was }) } : i)
   }
   const earlier = said.map(known)
   const prompt = asking.map(known)
@@ -917,6 +917,7 @@ async function resume(id: string, first: boolean) {
       if (!c || isBusy(c) || (asked.get(id) ?? 0) >= since) return
       void catchUp(id, false).then((caught) => {
         if (!caught && wasBusy && (getChat(id)?.turns ?? 0) === turns) return takeSavedTurn(id, since)
+        if (wasBusy && askAgainIfCut(id)) return
         // What waited for the reply is asked now that it's over (a nudge it turned away, say).
         afterReply(id, true)
       })
@@ -950,6 +951,7 @@ async function takeSavedTurn(id: string, since: number) {
       // Helpers this page watched keep what it saw of them.
       return { items: withSeenHelpers(items, c.items) }
     })
+  if (askAgainIfCut(id)) return
   // Ended with its answer, as far as Hermes saved it: what waited for it is asked now.
   afterReply(id, saved.at(-1)?.kind === 'assistant')
 }
@@ -1620,6 +1622,36 @@ async function askWhenBack(id: string, itemId: string) {
   } catch {
     stop()
   }
+}
+
+/**
+ * The same, when this page heard only the restart's note in what Hermes saved (the connection
+ * went before the turn's end could say so, or Hermes went before the agent got the message at
+ * all): the turn this page sent is your message, words the agent got to at most, and that note.
+ * Says whether it's asked again.
+ */
+function askAgainIfCut(id: string) {
+  const items = getChat(id)?.items ?? []
+  const start = items.findLastIndex(startsTurn)
+  const cut = items[start]
+  const after = items.slice(start + 1).filter((i) => !isSide(i))
+  const note = after.at(-1)
+  if (
+    cut?.kind !== 'user' ||
+    !prompts.has(cut.id) ||
+    askedAfterRestart.has(cut.was ?? cut.id) ||
+    items.some((i) => i.kind === 'next') ||
+    note?.kind !== 'notice' ||
+    note.text !== CUT_BY_RESTART ||
+    !after.slice(0, -1).every((i) => i.kind === 'thinking' || i.kind === 'assistant')
+  )
+    return false
+  // Waiting as it would have from the start; the note comes back only if it isn't asked again.
+  patch(id, (c) => ({
+    items: c.items.flatMap((i) => (i.id === note.id ? [] : i.id === cut.id && i.kind === 'user' ? [{ ...i, pending: true }] : [i])),
+  }))
+  void askWhenBack(id, cut.id)
+  return true
 }
 
 /**
