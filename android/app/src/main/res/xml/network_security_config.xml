@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Plain http is let through everywhere, and has to be: the page itself is this device's own address
-     (the relay), and a page that sends the window on may lead to any of the person's own hosts. Which hosts the app's web
-     views may load is decided in Page.kt, not here. -->
+<!-- Plain http is permitted only to this device's own loopback relay; all other traffic requires https. -->
 <network-security-config>
-  <base-config cleartextTrafficPermitted="true" />
+  <base-config cleartextTrafficPermitted="false" />
+  <domain-config cleartextTrafficPermitted="true">
+    <domain includeSubdomains="false">127.0.0.1</domain>
+    <domain includeSubdomains="false">localhost</domain>
+  </domain-config>
 </network-security-config>

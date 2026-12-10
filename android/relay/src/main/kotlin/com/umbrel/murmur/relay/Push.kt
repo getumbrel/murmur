@@ -94,6 +94,7 @@ public object Push {
 
   /** HKDF-SHA256 (RFC 5869), for up to one block of output, which is all Web Push asks for. */
   internal fun hkdf(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray {
+    require(length in 1..32) { "HKDF length must be in 1..32, got $length" }
     val prk = Mac.getInstance("HmacSHA256").run {
       init(SecretKeySpec(if (salt.isEmpty()) ByteArray(32) else salt, "HmacSHA256"))
       doFinal(ikm)
@@ -153,6 +154,11 @@ public object Push {
    */
   public fun note(data: Map<String, String>, subscriptions: Subscriptions): Opened? {
     val subscription = data["k"]?.let { subscriptions.subscription(it) } ?: return null
+    return note(data, subscription)
+  }
+
+  /** Opens a message from the forwarder using an already-loaded subscription. */
+  public fun note(data: Map<String, String>, subscription: Subscription): Opened? {
     val body = data["m"]?.let { unb64(it) } ?: return null
     val note = try {
       Note.of(subscription.decrypt(body))
@@ -162,9 +168,16 @@ public object Push {
     return Opened(note, subscription.murmur)
   }
 
-  /** Where a tap may open: a path of Murmur's own (not `//`, which is another host). Anything else is Murmur's home. */
+  /** Where a tap may open: a path of Murmur's own (never `//`, another host, control bytes, or internal/API routes). Anything else is Murmur's home. */
   public fun place(href: String?): String {
     if (href == null || !href.startsWith("/") || href.startsWith("//") || href.contains('\\') || href.length > 2048) return "/"
+    if (href.any { it.code < 0x20 || it.code == 0x7f }) return "/"
+    val rawPath = href.substringBefore('?').substringBefore('#').lowercase()
+    val decoded = Query.decode(rawPath)?.lowercase() ?: return "/"
+    if (decoded.startsWith("//") || decoded.contains('\\') || decoded.any { it.code < 0x20 || it.code == 0x7f }) return "/"
+    for (blocked in listOf("/__app", "/murmur", "/hermes")) {
+      if (rawPath == blocked || rawPath.startsWith("$blocked/") || decoded == blocked || decoded.startsWith("$blocked/")) return "/"
+    }
     return href
   }
 
@@ -302,19 +315,8 @@ public class Subscriptions(private val file: File, private val seal: Seal = Seal
   }
 
   private fun write(all: Map<String, Subscription>) {
-    file.parentFile?.mkdirs()
     val json = JsonObject(all.mapValues { it.value.json() }).toString().toByteArray()
-    val next = File(file.parentFile, file.name + ".new")
-    next.writeBytes(seal.close(json))
-    // Only the app reads it (and the folder is the app's own anyway).
-    next.setReadable(false, false)
-    next.setReadable(true, true)
-    next.setWritable(false, false)
-    next.setWritable(true, true)
-    if (!next.renameTo(file)) {
-      file.delete()
-      next.renameTo(file)
-    }
+    Storage.write(file, seal.close(json))
   }
 
   public val all: Map<String, Subscription> get() = synchronized(lock) { read() }

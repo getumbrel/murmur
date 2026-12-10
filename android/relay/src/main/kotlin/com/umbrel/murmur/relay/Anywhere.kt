@@ -17,6 +17,8 @@
 
 package com.umbrel.murmur.relay
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -96,8 +98,9 @@ public object Gate {
 
   /** Whether a relay a code names is one of Murmur's own: nobody else's has a gate to tell. */
   internal fun runs(relay: String?): Boolean {
-    val host = relay?.let { runCatching { URI(it).host }.getOrNull() } ?: return true
-    return RELAYS.any { URI(it).host == host }
+    if (relay == null) return true
+    val host = runCatching { URI(relay).host }.getOrNull()?.lowercase()?.removeSuffix(".") ?: return false
+    return RELAYS.any { URI(it).host?.lowercase()?.removeSuffix(".") == host }
   }
 
   /** What a device shows for a code: its letters, scrambled. */
@@ -111,11 +114,16 @@ public object Gate {
    */
   internal fun claim(address: String, code: Code, phone: String) {
     if (!runs(code.remote.relay)) return
-    val body = "{\"murmur\":\"${code.remote.id}\",\"phone\":\"$phone\",\"proof\":\"${proof(code)}\"}".toByteArray(Charsets.UTF_8)
-    runCatching {
+    val body = buildJsonObject {
+      put("murmur", code.remote.id)
+      put("phone", phone)
+      put("proof", proof(code))
+    }.toString().toByteArray(Charsets.UTF_8)
+    try {
       val connection = URI("${address.trimEnd('/')}/claim").toURL().openConnection() as HttpURLConnection
       try {
         connection.requestMethod = "POST"
+        connection.instanceFollowRedirects = false
         connection.connectTimeout = PATIENCE_MS
         connection.readTimeout = PATIENCE_MS
         connection.doOutput = true
@@ -125,6 +133,7 @@ public object Gate {
       } finally {
         connection.disconnect()
       }
+    } catch (_: Exception) {
     }
   }
 }
@@ -167,8 +176,11 @@ public class Code private constructor(
       }
       val bytes = base32(text) ?: return null
       if (bytes.size != 43 || bytes[0].toInt() != 1) return null
-      // A hint that isn't a relay's address is no hint.
-      if (relay != null && runCatching { URI(relay).scheme }.getOrNull() != "https") relay = null
+      // A hint that isn't a public https relay origin is no hint.
+      if (relay != null) {
+        val parsed = Upstream.parse(relay)
+        if (parsed == null || !parsed.secure || Loopback.isPrivateOrLocal(parsed.host)) relay = null
+      }
       return Code(Remote(bytes.copyOfRange(1, 33).hex(), relay, 0), text)
     }
 

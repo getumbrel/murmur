@@ -216,7 +216,7 @@ object Bridge {
         waiting.delete(answer.id)
         done(answer.ok)
       }
-      try { bridge.addEventListener('message', (event) => answered(JSON.parse(event.data))) } catch {}
+      try { bridge.addEventListener('message', (event) => { try { answered(JSON.parse(event.data)) } catch {} }) } catch {}
       addEventListener('murmur:answer', (event) => answered(event.detail))
       const fail = () => new DOMException('Share canceled', 'AbortError')
       const has = (data) => !!data && (data.files?.length > 0 || !!data.text || !!data.url || !!data.title)

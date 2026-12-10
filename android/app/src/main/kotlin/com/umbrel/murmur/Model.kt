@@ -18,6 +18,7 @@ import android.util.Log
 import androidx.core.content.edit
 import androidx.core.content.getSystemService
 import com.umbrel.murmur.relay.Gate
+import com.umbrel.murmur.relay.Push
 import com.umbrel.murmur.relay.Relay
 import com.umbrel.murmur.relay.Server
 import com.umbrel.murmur.relay.ShellFiles
@@ -170,11 +171,11 @@ class Model(private val app: Application) {
 
   init {
     val storage = File(app.filesDir, "Murmur")
-    carrier = Away(app, storage)
     relay = Relay(Relay.App("android", device(app), version, name(app)), assets(app), storage)
-    // (Once this device's key is known, which is at once from the second launch on.)
     relay.gate = Gate.ADDRESS
-    carrier.ready.thenAccept { id -> if (id.isNotEmpty()) relay.carrier = carrier }
+    // Assign `relay.carrier` before `carrier.ready` completes so the first page load never races against a null carrier.
+    carrier = Away(app, storage) { relay.carrier = it }
+    for (known in relay.servers) unforget(known.id)
     Network.watch(app, relay)
     files = Files(app, relay)
     relay.own = files::take
@@ -306,13 +307,17 @@ class Model(private val app: Application) {
     showOwn("/__app/?code=" + Uri.encode(code.toString()))
   }
 
-  /** Opens a place in Murmur from outside it: the launcher's New chat. In a given Murmur, if it's one this device knows. */
+  /** Opens a place in Murmur from outside it: the launcher's New chat or a tapped notification. */
   fun open(path: String, id: String? = null) {
-    if (id != null) relay.choose(id)
+    val normalized = path.substringBefore('?').substringBefore('#').lowercase()
+    if (normalized == "/__app" || normalized.startsWith("/__app/")) return
+    if (id != null && !relay.choose(id)) return
     val server = relay.server ?: return
+    val safe = Push.place(path)
+    unforget(server.id)
     cover()
     leaving = false
-    update { it.copy(elsewhere = null, murmur = next(Page.Kind.Murmur(server.id), path), own = null) }
+    update { it.copy(elsewhere = null, murmur = next(Page.Kind.Murmur(server.id), safe), own = null) }
   }
 
   /**
@@ -357,11 +362,18 @@ class Model(private val app: Application) {
       update { it.copy(murmur = null, elsewhere = null, own = it.own ?: next(Page.Kind.Shell, "/__app/"), ownUp = true) }
       return
     }
+    unforget(server.id)
     // A Murmur chosen on the app's own page starts loading under it at once, so it's there, or nearly, by the time that
     // page is done with (leaveOwn).
     if (state.value.own != null && state.value.murmur?.kind != Page.Kind.Murmur(server.id)) {
       update { it.copy(elsewhere = null, chosen = true, murmur = next(Page.Kind.Murmur(server.id), "/")) }
     }
+  }
+
+  /** A Murmur was re-paired or opened: clear any pending deletion/wipe marker for its WebView profile. */
+  private fun unforget(id: String) {
+    Profiles.unforget(id)
+    if (forgotten.remove(id)) prefs.edit { putStringSet("forgotten", forgotten.toSet()) }
   }
 
   /**
@@ -509,7 +521,7 @@ class Model(private val app: Application) {
       field = value
       Log.d(TAG, "Page ${if (value) "has" else "let go of"} the microphone")
       if (value) {
-        CallService.start(app)
+        CallService.start(app, inForeground = !away)
         main.removeCallbacks(rest)
       } else {
         CallService.stop()
@@ -528,6 +540,7 @@ class Model(private val app: Application) {
   fun foreground() {
     away = false
     main.removeCallbacks(rest)
+    if (listeningIn && !CallService.isRunning) CallService.start(app, inForeground = true)
     // Every port it tries was taken at launch: tried again, and the pages opened afresh at the address it has now.
     if (relay.port == 0 && listen()) {
       update { it.copy(murmur = it.murmur?.let { page -> next(page.kind, page.path) }, own = it.own?.let { page -> next(page.kind, page.path) }) }

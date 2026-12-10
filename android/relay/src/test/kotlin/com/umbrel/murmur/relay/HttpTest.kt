@@ -29,6 +29,13 @@ class HttpTest {
     // A space before the colon is how one server is made to read a request differently from another.
     assertEquals(HttpHead.Parsed.Malformed, HttpHead.parse("GET / HTTP/1.1\r\nTransfer-Encoding : chunked\r\n\r\n".toByteArray()))
     assertEquals(HttpHead.Parsed.Malformed, HttpHead.parse(ByteArray(HttpHead.LIMIT + 1) { 0x61 }))
+    // Bare CR/LF, duplicate Host, and conflicting/signed Content-Length are rejected.
+    assertEquals(HttpHead.Parsed.Malformed, HttpHead.parse("GET / HTTP/1.1\nHost: x\r\n\r\n".toByteArray()))
+    assertEquals(HttpHead.Parsed.Malformed, HttpHead.parse("GET / HTTP/1.1\r\nHost: x\rFoo: bar\r\n\r\n".toByteArray()))
+    assertEquals(HttpHead.Parsed.Malformed, HttpHead.parse("GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n".toByteArray()))
+    assertEquals(HttpHead.Parsed.Malformed, HttpHead.parse("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\n".toByteArray()))
+    assertEquals(HttpHead.Parsed.Malformed, HttpHead.parse("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: +5\r\n\r\n".toByteArray()))
+    assertEquals(HttpHead.Parsed.Malformed, HttpHead.parse("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5, 6\r\n\r\n".toByteArray()))
   }
 
   @Test
@@ -45,6 +52,8 @@ class HttpTest {
     assertEquals(BodyFraming.Length(12), BodyFraming.response(ok(listOf(header("Content-Length", "12"))), "GET"))
     assertEquals(BodyFraming.None, BodyFraming.response(ok(listOf(header("Content-Length", "12"))), "HEAD"))
     assertEquals(BodyFraming.Chunked, BodyFraming.response(ok(listOf(header("Transfer-Encoding", "gzip, chunked"), header("Content-Length", "12"))), "GET"))
+    // Non-chunked Transfer-Encoding still overrides Content-Length (RFC 9112 §6.3).
+    assertEquals(BodyFraming.UntilClose, BodyFraming.response(ok(listOf(header("Transfer-Encoding", "gzip"), header("Content-Length", "12"))), "GET"))
     assertEquals(BodyFraming.UntilClose, BodyFraming.response(ok(emptyList()), "GET"))
     assertEquals(BodyFraming.None, BodyFraming.response(HttpHead.response(304, "Not Modified", listOf(header("Content-Length", "12"))), "GET"))
 
@@ -73,6 +82,21 @@ class HttpTest {
     val bad = BodyTracker(BodyFraming.Chunked)
     bad.consume("zz\r\n".toByteArray())
     assertTrue(bad.malformed)
+    // Signed hex chunk sizes, bare LF, and invalid chunk data terminators are rejected.
+    val signed = BodyTracker(BodyFraming.Chunked)
+    signed.consume("+4\r\nWiki\r\n0\r\n\r\n".toByteArray())
+    assertTrue(signed.malformed)
+    val badEnd = BodyTracker(BodyFraming.Chunked)
+    badEnd.consume("4\r\nWikiXX0\r\n\r\n".toByteArray())
+    assertTrue(badEnd.malformed)
+    // Trailer lines (> 8 KB) and total trailer bytes (> 64 KB) are capped against OOM.
+    val longLine = BodyTracker(BodyFraming.Chunked)
+    longLine.consume(("0\r\nX-Big: " + "a".repeat(9 * 1024) + "\r\n\r\n").toByteArray())
+    assertTrue(longLine.malformed)
+    val bigTotal = BodyTracker(BodyFraming.Chunked)
+    val line = "X-Pad: " + "b".repeat(4000) + "\r\n"
+    bigTotal.consume(("0\r\n" + line.repeat(20) + "\r\n").toByteArray())
+    assertTrue(bigTotal.malformed)
   }
 
   @Test
@@ -113,5 +137,27 @@ class BuildTest {
     assertNull(Build.read("const SHELL = null\n"))
     assertNull(Build.read("const SHELL = {\"version\":\"../x\",\"files\":[]}\n"))
     assertNull(Build.read("const SHELL = {\"version\":\"v\",\"files\":[\"/../etc/passwd\"]}\n"))
+    // Reject CRLF/whitespace, API/internal paths, non-ASCII version, and excessive file counts.
+    assertNull(Build.read("const SHELL = {\"version\":\"v1\",\"files\":[\"/a\\r\\nX-Bad: 1\"]}\n"))
+    assertNull(Build.read("const SHELL = {\"version\":\"v1\",\"files\":[\"/a b.js\"]}\n"))
+    assertNull(Build.read("const SHELL = {\"version\":\"v1\",\"files\":[\"/murmur/session\"]}\n"))
+    assertNull(Build.read("const SHELL = {\"version\":\"v1\",\"files\":[\"/hermes/api/sessions\"]}\n"))
+    assertNull(Build.read("const SHELL = {\"version\":\"v1\",\"files\":[\"/__app/api/state\"]}\n"))
+    assertNull(Build.read("const SHELL = {\"version\":\"v١\",\"files\":[\"/a.js\"]}\n"))
+    val tooMany = (1..501).joinToString(",") { "\"/assets/f$it.js\"" }
+    assertNull(Build.read("const SHELL = {\"version\":\"v1\",\"files\":[$tooMany]}\n"))
+  }
+
+  @Test
+  fun readsAndValidatesShellJsonManifest() {
+    val h1 = "a".repeat(64)
+    val h2 = "b".repeat(64)
+    val manifest = """{"version":"abc123","files":[{"path":"/assets/app.js","sha256":"$h1"},{"path":"/index.html","sha256":"$h2"}]}"""
+    val parsed = Build.readManifest(manifest)
+    assertEquals(Build("abc123", listOf("/assets/app.js"), mapOf("/assets/app.js" to h1, "/index.html" to h2)), parsed)
+    // Invalid digest, forbidden path, and duplicate path are rejected.
+    assertNull(Build.readManifest("""{"version":"abc123","files":[{"path":"/assets/app.js","sha256":"short"}]}"""))
+    assertNull(Build.readManifest("""{"version":"abc123","files":[{"path":"/murmur/session","sha256":"$h1"}]}"""))
+    assertNull(Build.readManifest("""{"version":"abc123","files":[{"path":"/assets/app.js","sha256":"$h1"},{"path":"/assets/app.js","sha256":"$h2"}]}"""))
   }
 }

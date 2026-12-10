@@ -7,6 +7,7 @@ package com.umbrel.murmur
 
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -33,6 +34,8 @@ import androidx.core.net.toUri
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ProfileStore
 import androidx.webkit.ScriptHandler
+import androidx.webkit.ServiceWorkerClientCompat
+import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -40,6 +43,7 @@ import com.umbrel.murmur.relay.Loopback
 import com.umbrel.murmur.relay.Relay
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.security.MessageDigest
 import java.util.UUID
 
 // (androidx.webkit's features are checked once, as `modern` here and `supported` in Profiles, which lint can't follow.)
@@ -69,13 +73,16 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
   private var fold: Fold? = null
   /** Windows the page opened, which nobody sees: what they're sent to opens in a Custom Tab instead. */
   private val windows = ArrayList<WebView>()
+  /** Active JS alert/confirm dialogs opened by this view, dismissed cleanly on destroy(). */
+  private val dialogs = ArrayList<AlertDialog>()
   /** The page's scripts are in place and it's loading (`begin`). (Declared before `init`, which may set it.) */
   private var begun = false
   private var gone = false
 
   init {
-    // Before anything else touches it: which storage is this page's.
+    // Before anything else touches it: which storage is this page's, and guard ServiceWorker loopback fetches.
     Profiles.attach(this, page.profile)
+    installServiceWorkerGuard(relay.origin)
     setUp(this, model.version)
     overScrollMode = OVER_SCROLL_NEVER
     isVerticalScrollBarEnabled = false
@@ -95,7 +102,7 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
       addJavascriptInterface(Fallback(), Bridge.NAME)
     }
     // A page that never says it has drawn (it couldn't load at all) still gets shown.
-    postDelayed({ model.late(page) }, 5_000)
+    postDelayed({ if (!gone) model.late(page) }, 5_000)
     // The bridge tells the page this device's id from its first moment: at the very first launch, that waits for the key
     // to be made (Away.ready), behind the splash.
     if (model.carrier.ready.isDone) begin() else model.carrier.ready.thenRun { post { if (!gone) begin() } }
@@ -205,6 +212,8 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
 
   override fun destroy() {
     gone = true
+    dialogs.toList().forEach { quietly { it.dismiss() } }
+    dialogs.clear()
     closeWindows()
     // A page that goes away mid-call never says it let the microphone go.
     if (isMurmur) model.listeningIn = false
@@ -224,8 +233,10 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
         // and on a busy device the web view can take most of a second more to show it.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.VISUAL_STATE_CALLBACK)) {
           WebViewCompat.postVisualStateCallback(this, 0) {
-            Log.d(TAG, "Page ready to draw at ${sinceLaunch()} ms")
-            model.shown(page)
+            if (!gone) {
+              Log.d(TAG, "Page ready to draw at ${sinceLaunch()} ms")
+              model.shown(page)
+            }
           }
         } else {
           model.shown(page)
@@ -252,7 +263,10 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
       // A tap you can feel, by what it means (Haptics.kt).
       "haptic" -> Haptics.play(this, message.optString("kind"))
       // App info, where what Murmur may use is changed.
-      "settings" -> window.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+      "settings" -> try {
+        window.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+      } catch (_: ActivityNotFoundException) {
+      }
       // Google Play's page for this app, where it's updated (offered only when Play installed it, Bridge.updatable).
       "update" -> if (Bridge.updatable(context)) window.openStore()
       // (While developing only: what a page logs may be anyone's words.)
@@ -287,9 +301,11 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
   /** The older way in: an object every frame can see, which only acts for the window's own page, with its secret. */
   private inner class Fallback {
     @JavascriptInterface
-    fun postMessage(secret: String, data: String) {
-      if (secret != token) return
-      post { if (isLocal(url)) received(data, null) }
+    fun postMessage(secret: String?, data: String?) {
+      val expected = token ?: return
+      if (secret == null || data == null) return
+      if (!MessageDigest.isEqual(secret.toByteArray(Charsets.UTF_8), expected.toByteArray(Charsets.UTF_8))) return
+      post { if (!gone && isLocal(url)) received(data, null) }
     }
   }
 
@@ -349,13 +365,14 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
       // On someone else's page already (a sign-in on its way through): it stays in the window, a link tapped there
       // included. (The iPhone sends a tapped link to Safari's view even here. Kept in the window, a sign-in that goes
       // through a chain of pages, a single sign-on's, comes back to Murmur at the end.)
-      if (window.elsewhere) return false
-      // A link someone tapped leaves the app's window; a page sending them on (a sign-in on its way) stays in it.
-      if (isMurmur && request.hasGesture() && !request.isRedirect) {
+      if (isMurmur && window.elsewhere) return false
+      // A link someone tapped leaves the app's window (from Murmur's page or the app's own page); a page sending
+      // Murmur's window on (a sign-in on its way) stays in it.
+      if (request.hasGesture() && !request.isRedirect) {
         window.openTab(uri)
         return true
       }
-      return false
+      return !isMurmur
     }
 
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
@@ -364,15 +381,16 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
       if (isMurmur) model.listeningIn = false
       moved(url)
       if (!modern && isLocal(url)) {
-        view.evaluateJavascript((listOf(coreScript()) + scripts() + Shape.script(fold)).joinToString("\n"), null)
+        val bundle = (listOf(coreScript()) + scripts() + Shape.script(fold)).joinToString("\n")
+        view.evaluateJavascript("if (location.origin === ${Bridge.quoted(relay.origin)}) {\n$bundle\n}", null)
       }
     }
 
     /** Someone else's page is about to show (a sign-in): once it's ready to draw, it lifts the cover. */
     override fun onPageCommitVisible(view: WebView, url: String?) {
-      if (!isMurmur || isLocal(url)) return
+      if (gone || !isMurmur || isLocal(url)) return
       if (WebViewFeature.isFeatureSupported(WebViewFeature.VISUAL_STATE_CALLBACK)) {
-        WebViewCompat.postVisualStateCallback(view, 0) { model.elsewhereShown() }
+        WebViewCompat.postVisualStateCallback(view, 0) { if (!gone) model.elsewhereShown() }
       } else {
         model.elsewhereShown()
       }
@@ -387,17 +405,18 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
       retries = 0
       // A page with no #root (an error the relay answered with) never says it has drawn: a moment after loading is the
       // next best thing. Any page of Murmur's says so through the bridge, whatever its age, however long it takes.
-      if (isLocal(url)) view.evaluateJavascript("!document.getElementById('root')") { none ->
-        if (none == "true") postDelayed({ model.shown(page) }, 600)
+      if (!gone && isLocal(url)) view.evaluateJavascript("!document.getElementById('root')") { none ->
+        if (!gone && none == "true") postDelayed({ if (!gone) model.shown(page) }, 600)
       }
     }
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
       // The relay may be a beat behind the window: the page is asked for again, a little later each time.
-      if (!request.isForMainFrame || !isLocal(request.url.toString()) || retries >= 5) return
+      if (gone || !request.isForMainFrame || !isLocal(request.url.toString()) || retries >= 5) return
       retries++
       val address = request.url.toString()
       postDelayed({
+        if (gone) return@postDelayed
         began()
         view.loadUrl(address)
       }, 300L * retries)
@@ -449,6 +468,7 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
      * the person comes back.
      */
     override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+      if (!isUserGesture || gone || windows.size >= MAX_WINDOWS) return false
       val opened = WebView(context)
       Profiles.attach(opened, page.profile)
       setUp(opened, model.version)
@@ -457,9 +477,12 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
           if (Loopback.isOther(request.url.toString(), relay.origin)) return true
+          if (!request.isForMainFrame) return false
           val scheme = request.url.scheme?.lowercase()
           // The empty page it starts as, which the opener may write a word or two on.
           if (scheme == "about" || scheme == "blob" || scheme == "data") return false
+          // Never send the app's local address out to an external Custom Tab.
+          if (isLocal(request.url.toString())) return true
           if (scheme == "http" || scheme == "https") window.openTab(request.url)
           else if (scheme in listOf("mailto", "tel", "sms", "geo")) window.openOutside(request.url)
           return true
@@ -511,28 +534,78 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
       return true
     }
 
-    // An alert or a confirm from the page is a plain one of the system's, with the page's words alone.
+    // An alert or a confirm from the page is a plain one of the system's, naming who asked.
+    private fun dialogTitle(url: String?): String? =
+      if (isLocal(url)) context.getString(R.string.app_name) else url?.toUri()?.host?.takeIf { it.isNotEmpty() }
+
     override fun onJsAlert(view: WebView, url: String?, message: String?, result: android.webkit.JsResult): Boolean {
-      AlertDialog.Builder(window)
+      if (gone || window.isFinishing || window.isDestroyed) {
+        result.cancel()
+        return true
+      }
+      var settled = false
+      val builder = AlertDialog.Builder(window)
         .setMessage(message)
-        .setPositiveButton(android.R.string.ok) { _, _ -> result.confirm() }
-        .setOnCancelListener { result.confirm() }
-        .show()
+        .setPositiveButton(android.R.string.ok) { _, _ -> if (!settled) { settled = true; result.confirm() } }
+        .setOnCancelListener { if (!settled) { settled = true; result.confirm() } }
+      dialogTitle(url)?.let { builder.setTitle(it) }
+      val dialog = builder.create()
+      dialog.setOnDismissListener {
+        dialogs.remove(dialog)
+        if (!settled) { settled = true; result.cancel() }
+      }
+      dialogs.add(dialog)
+      dialog.show()
       return true
     }
 
     override fun onJsConfirm(view: WebView, url: String?, message: String?, result: android.webkit.JsResult): Boolean {
-      AlertDialog.Builder(window)
+      if (gone || window.isFinishing || window.isDestroyed) {
+        result.cancel()
+        return true
+      }
+      var settled = false
+      val builder = AlertDialog.Builder(window)
         .setMessage(message)
-        .setNegativeButton(android.R.string.cancel) { _, _ -> result.cancel() }
-        .setPositiveButton(android.R.string.ok) { _, _ -> result.confirm() }
-        .setOnCancelListener { result.cancel() }
-        .show()
+        .setNegativeButton(android.R.string.cancel) { _, _ -> if (!settled) { settled = true; result.cancel() } }
+        .setPositiveButton(android.R.string.ok) { _, _ -> if (!settled) { settled = true; result.confirm() } }
+        .setOnCancelListener { if (!settled) { settled = true; result.cancel() } }
+      dialogTitle(url)?.let { builder.setTitle(it) }
+      val dialog = builder.create()
+      dialog.setOnDismissListener {
+        dialogs.remove(dialog)
+        if (!settled) { settled = true; result.cancel() }
+      }
+      dialogs.add(dialog)
+      dialog.show()
       return true
     }
   }
 
   companion object {
+    private const val MAX_WINDOWS = 4
+
+    @Volatile
+    private var swGuardedOrigin: String? = null
+
+    /** Applies the same loopback-isolation check to ServiceWorker subresource fetches. */
+    private fun installServiceWorkerGuard(relayOrigin: String) {
+      if (swGuardedOrigin == relayOrigin) return
+      if (!WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE)) return
+      try {
+        ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(object : ServiceWorkerClientCompat() {
+          override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+            if (!Loopback.isOther(request.url.toString(), relayOrigin)) return null
+            if (BuildConfig.DEBUG) Log.d(TAG, "Refused a service worker request to another port of this device")
+            return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0)))
+          }
+        })
+        swGuardedOrigin = relayOrigin
+      } catch (e: Exception) {
+        Log.w(TAG, "Couldn’t install service worker guard (${e.javaClass.simpleName})")
+      }
+    }
+
     /** What every web view here is, the windows nobody sees included. */
     private fun setUp(web: WebView, version: String) {
       with(web.settings) {
@@ -548,7 +621,7 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
         allowFileAccess = false
         allowContentAccess = false
         setSupportMultipleWindows(true)
-        javaScriptCanOpenWindowsAutomatically = true
+        javaScriptCanOpenWindowsAutomatically = false
         safeBrowsingEnabled = false
         userAgentString = WebSettings.getDefaultUserAgent(web.context) + " MurmurApp/$version"
       }
@@ -584,12 +657,24 @@ object Profiles {
   /** The cookie that says a request is the app's own web view's (relay's `Relay.COOKIE`). */
   fun relayCookie(relay: Relay): String = "${Relay.COOKIE}=${relay.secret}; Path=/; HttpOnly; SameSite=Lax"
 
+  /** A previously forgotten Murmur was paired again: never wipe or delete its live profile. */
+  fun unforget(profile: String) {
+    wiped.remove(profile)
+  }
+
   /**
    * Removes the storage of every Murmur this device has forgotten that no page is using now. Called once the new page is
    * there. Without profiles that's everything every page kept, the app's own cookie included: it's put back, then
    * `refreshed` is told, so a page that asked for something in between can ask again.
    */
   fun clear(model: Model, using: Set<String>, refreshed: () -> Unit) {
+    val known = model.relay.servers.map { it.id }.toSet()
+    for (name in model.forgotten.toList()) {
+      if (name in known) {
+        wiped.remove(name)
+        model.cleared(name)
+      }
+    }
     if (!supported) {
       val names = model.forgotten.filter { it !in using }
       if (names.isEmpty()) return
@@ -603,10 +688,12 @@ object Profiles {
       if (name in using) continue
       try {
         ProfileStore.getInstance().deleteProfile(name)
+        wiped.remove(name)
         model.cleared(name)
         Log.i(TAG, "A forgotten Murmur’s storage is gone")
       } catch (_: IllegalArgumentException) {
         // There was nothing kept.
+        wiped.remove(name)
         model.cleared(name)
       } catch (_: IllegalStateException) {
         // A web view holds on to a profile it has used for as long as the process lives. What's in it is wiped now,

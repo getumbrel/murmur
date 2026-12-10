@@ -68,24 +68,23 @@
       android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale|fontWeightAdjustment|uiMode|keyboard|keyboardHidden|navigation|touchscreen|colorMode|locale|layoutDirection|grammaticalGender|mcc|mnc"
       android:exported="true"
       android:launchMode="singleTask"
-      android:screenOrientation="portrait"
       android:theme="@style/Theme.Murmur.Starting"
-      android:windowSoftInputMode="adjustResize"
-      tools:ignore="DiscouragedApi,LockedOrientationActivity">
+      android:windowSoftInputMode="adjustResize">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
       <!-- A code from a Murmur's Settings (Anywhere › Add a device): murmur://anywhere/…, or the compact form all in
-           capitals (MURMUR://ANYWHERE/…/FRA), which Android matches case by case, so it's named as well. -->
+           capitals (MURMUR://ANYWHERE/…/FRA). Android matches intent-filter schemes and hosts case-sensitively, so the
+           uppercase entries are required for compact alphanumeric QR codes. -->
       <intent-filter>
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
         <data android:scheme="murmur" />
-        <data android:scheme="MURMUR" />
+        <data android:scheme="MURMUR" tools:ignore="AppLinkUrlError" />
         <data android:host="anywhere" />
-        <data android:host="ANYWHERE" />
+        <data android:host="ANYWHERE" tools:ignore="AppLinkUrlError" />
       </intent-filter>
       <meta-data
         android:name="android.app.shortcuts"

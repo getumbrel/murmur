@@ -16,12 +16,15 @@ package com.umbrel.murmur
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import com.umbrel.murmur.relay.Carried
 import com.umbrel.murmur.relay.Carrier
 import com.umbrel.murmur.relay.Fallback
 import com.umbrel.murmur.relay.Gate
 import com.umbrel.murmur.relay.Remote
+import com.umbrel.murmur.relay.Seal
+import com.umbrel.murmur.relay.Storage
 import computer.iroh.BiStream
 import computer.iroh.Connection
 import computer.iroh.Endpoint
@@ -37,23 +40,36 @@ import computer.iroh.SecretKey
 import computer.iroh.SendStream
 import computer.iroh.WatchHandle
 import computer.iroh.presetN0
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicReference
 
-class Away(private val context: Context, storage: File) : Carrier {
-  private val keyFile = File(storage, "device.key")
+class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit)? = null) : Carrier {
+  private val legacyKeyFile = File(storage, "device.key")
+  private val legacyIdFile = File(storage, "device.id")
+  private val keyDir = File(context.noBackupFilesDir, "Murmur")
+  private val keyFile = File(keyDir, "device.key")
+  private val idFile = File(keyDir, "device.id")
+  private val seal: Seal = KeystoreSeal("murmur.device")
+  private val keyLock = Any()
+  private val currentId = AtomicReference<String?>(null)
   /** Where streams are let go of, off the thread that let go, and where connections are made. */
   private val tidy = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val link = Link()
@@ -68,38 +84,77 @@ class Away(private val context: Context, storage: File) : Carrier {
   init {
     val started = System.nanoTime()
     storage.mkdirs()
-    // The id is kept beside the key, so the app knows it at launch without loading iroh's library.
-    val idFile = File(storage, "device.id")
-    val kept = runCatching { idFile.readText().trim() }.getOrNull()?.takeIf { keyFile.exists() && isId(it) }
+    keyDir.mkdirs()
+    // The id is kept beside the sealed key in noBackupFilesDir, so the app knows it at launch without loading iroh's library.
+    val kept = runCatching { idFile.readText().trim() }.getOrNull()?.takeIf { keyFile.exists() && isId(it) && !legacyKeyFile.exists() }
     if (kept != null) {
+      currentId.set(kept)
+      onReady?.invoke(this)
       ready.complete(kept)
       Log.i(TAG, "This device’s key was read in ${(System.nanoTime() - started) / 1_000_000} ms")
     } else {
       Thread({
         val made = try {
-          loaded {
-            val key = runCatching { SecretKey.fromBytes(keyFile.readBytes()) }.getOrNull() ?: SecretKey.generate().also {
-              // The app's alone, in its own folder, which Android keeps from every other app and encrypts until the phone is
-              // first unlocked. It never leaves the device: only its public half is told.
-              keep(keyFile, it.toBytes())
-            }
-            val made = key.use { secret -> secret.`public`().use { it.toString() } }
-            keep(idFile, made.toByteArray())
-            made
-          }
+          loaded { loadOrMakeKey().second }
         } catch (e: Throwable) {
           // Without the library there's no way to a Murmur: only what's kept of one opens.
           Log.e(TAG, "No way to a Murmur: ${e.javaClass.simpleName}")
           ""
         }
         Log.i(TAG, "This device’s key was made in ${(System.nanoTime() - started) / 1_000_000} ms, off the main thread")
+        if (made.isNotEmpty()) onReady?.invoke(this)
         ready.complete(made)
       }, "murmur-key").start()
     }
   }
 
+  /**
+   * Loads the sealed device key from `noBackupFilesDir/Murmur/device.key`, migrating any legacy plaintext copy from
+   * `filesDir/Murmur/device.key` (and deleting the plaintext copy once sealed), or generating a fresh key if none
+   * exists or the stored key is corrupt/unreadable. Must be called inside `loaded { ... }`.
+   */
+  private fun loadOrMakeKey(): Pair<ByteArray, String> = synchronized(keyLock) {
+    keyDir.mkdirs()
+    if (keyFile.exists()) {
+      val opened = runCatching { seal.open(keyFile.readBytes()) }.getOrNull()
+      val validId = opened?.let { raw -> runCatching { SecretKey.fromBytes(raw).use { s -> s.`public`().use { it.toString() } } }.getOrNull() }
+      if (opened != null && validId != null && isId(validId)) {
+        if (legacyKeyFile.exists()) runCatching { legacyKeyFile.delete() }
+        if (legacyIdFile.exists()) runCatching { legacyIdFile.delete() }
+        if (!idFile.exists()) runCatching { Storage.write(idFile, validId.toByteArray(Charsets.UTF_8)) }
+        currentId.set(validId)
+        return@synchronized opened to validId
+      }
+      Log.w(TAG, "This device’s sealed key couldn’t be opened; recovering")
+    }
+    if (legacyKeyFile.exists()) {
+      val legacy = runCatching { legacyKeyFile.readBytes() }.getOrNull()
+      val validId = legacy?.let { raw -> runCatching { SecretKey.fromBytes(raw).use { s -> s.`public`().use { it.toString() } } }.getOrNull() }
+      if (legacy != null && validId != null && isId(validId)) {
+        Storage.write(keyFile, seal.close(legacy))
+        Storage.write(idFile, validId.toByteArray(Charsets.UTF_8))
+        runCatching { legacyKeyFile.delete() }
+        runCatching { legacyIdFile.delete() }
+        currentId.set(validId)
+        Log.i(TAG, "Migrated this device’s key into Keystore-sealed storage")
+        return@synchronized legacy to validId
+      }
+      runCatching { legacyKeyFile.delete() }
+      runCatching { legacyIdFile.delete() }
+    }
+    if (keyFile.exists()) runCatching { keyFile.delete() }
+    if (idFile.exists()) runCatching { idFile.delete() }
+    val (raw, madeId) = SecretKey.generate().use { secret ->
+      secret.toBytes() to secret.`public`().use { it.toString() }
+    }
+    Storage.write(keyFile, seal.close(raw))
+    Storage.write(idFile, madeId.toByteArray(Charsets.UTF_8))
+    currentId.set(madeId)
+    raw to madeId
+  }
+
   /** (Waits for it the first time, on whatever thread asks: the relay's, or a page made once it's known.) */
-  override val id: String get() = ready.get()
+  override val id: String get() = currentId.get() ?: ready.get()
 
   /** It has a key, so it can carry: false only when iroh's library couldn't be loaded. */
   val able: Boolean get() = id.isNotEmpty()
@@ -137,7 +192,21 @@ class Away(private val context: Context, storage: File) : Carrier {
       repeat(2) {
         val connection = ways.get(remote.id, timeoutMs) { connect(remote) }
         // One its Murmur has since closed (a code it wouldn't take ends the call) would open a stream that leads nowhere.
-        val stream = if (connection.closeReason() != null) null else runCatching { withTimeout(4_000) { connection.openBi() } }.getOrNull()
+        if (connection.closeReason() != null) {
+          ways.drop(remote.id, connection)
+          return@repeat
+        }
+        val stream = try {
+          withTimeout(4_000) { connection.openBi() }
+        } catch (_: TimeoutCancellationException) {
+          // Outer timeout/cancellation must propagate without dropping a healthy shared QUIC connection.
+          ensureActive()
+          null
+        } catch (e: CancellationException) {
+          throw e
+        } catch (_: Exception) {
+          null
+        }
         if (stream != null) return@withTimeout Stream(stream)
         ways.drop(remote.id, connection)
       }
@@ -155,7 +224,7 @@ class Away(private val context: Context, storage: File) : Carrier {
       endpoint?.takeIf { !it.isClosed() }?.let { return@withLock it }
       endpoint?.close()
       // Murmur's own relays (`Gate`), with the library's makers' lookup of where a key is now.
-      val key = loaded { keyFile.readBytes() }
+      val (key, _) = loaded { loadOrMakeKey() }
       val made = Endpoint.bind(EndpointOptions(preset = presetN0(), secretKey = key, alpns = listOf(ALPN), relayMode = RelayMode.customFromUrls(Gate.RELAYS)))
       Log.i(TAG, "The way to a Murmur is up")
       endpoint = made
@@ -179,10 +248,10 @@ class Away(private val context: Context, storage: File) : Carrier {
         quietly { it.stop() }
         it.close()
       }
-      val rule = Fallback(now = System.currentTimeMillis())
+      val rule = Fallback(now = SystemClock.elapsedRealtime())
       watching = endpoint.watchHomeRelay(object : HomeRelayCallback {
         override suspend fun onChange(relayUrls: List<String>) {
-          synchronized(rule) { rule.home(relayUrls, System.currentTimeMillis()) }
+          synchronized(rule) { rule.home(relayUrls, SystemClock.elapsedRealtime()) }
         }
       })
       minding = tidy.launch {
@@ -191,15 +260,16 @@ class Away(private val context: Context, storage: File) : Carrier {
           // (Held up a call with the app away, say: nothing's asked, and nothing changes, until it's back on screen.)
           if (away()) continue
           if (synchronized(rule) { rule.using }) {
-            val answering = Fallback.answering()
-            synchronized(rule) { rule.answered(answering, System.currentTimeMillis()) }
-          } else if (synchronized(rule) { rule.due(System.currentTimeMillis()) }) {
-            val ours = async { Fallback.answering() }
-            val anyPublic = Fallback.answering(publicRelays.ifEmpty { listOf(Fallback.A_PUBLIC_RELAY) })
+            val answering = runInterruptible(Dispatchers.IO) { Fallback.answering() }
+            synchronized(rule) { rule.answered(answering, SystemClock.elapsedRealtime()) }
+          } else if (synchronized(rule) { rule.due(SystemClock.elapsedRealtime()) }) {
+            val ours = async { runInterruptible(Dispatchers.IO) { Fallback.answering() } }
+            val pub = async { runInterruptible(Dispatchers.IO) { Fallback.answering(publicRelays.ifEmpty { listOf(Fallback.A_PUBLIC_RELAY) }) } }
             val own = ours.await()
-            synchronized(rule) { rule.checked(own, anyPublic, System.currentTimeMillis()) }
+            val anyPublic = pub.await()
+            synchronized(rule) { rule.checked(own, anyPublic, SystemClock.elapsedRealtime()) }
           }
-          val step = synchronized(rule) { rule.step(System.currentTimeMillis()) } ?: continue
+          val step = synchronized(rule) { rule.step(SystemClock.elapsedRealtime()) } ?: continue
           binding.withLock {
             // (Not for an endpoint that has been let go of while Murmur's relays were being asked.)
             if (this@Link.endpoint !== endpoint) return@launch
@@ -223,22 +293,27 @@ class Away(private val context: Context, storage: File) : Carrier {
     private val publicRelays: List<String> by lazy { RelayMode.defaultMode().use { mode -> mode.relayMap().use { it.urls() } } }
 
     suspend fun rest() {
-      ways.rest()
-      binding.withLock {
+      // Swap out `endpoint` and drain `ways` atomically under `binding` so no concurrent `connect()` can bind a new
+      // connection onto an endpoint that is being shut down.
+      val (oldEndpoint, oldWatching) = binding.withLock {
         minding?.cancel()
         minding = null
-        watching?.let {
-          quietly { it.stop() }
-          it.close()
-        }
+        val prevWatching = watching
         watching = null
-        // (`shutdown` ends it; `close` only frees what Kotlin held of it.)
-        endpoint?.let {
-          quietly { it.shutdown() }
-          it.close()
-          Log.i(TAG, "The way to a Murmur let its connections go")
-        }
+        val prevEndpoint = endpoint
         endpoint = null
+        ways.rest()
+        prevEndpoint to prevWatching
+      }
+      oldWatching?.let {
+        quietly { it.stop() }
+        it.close()
+      }
+      // (`shutdown` ends it; `close` only frees what Kotlin held of it.)
+      oldEndpoint?.let {
+        quietly { it.shutdown() }
+        it.close()
+        Log.i(TAG, "The way to a Murmur let its connections go")
       }
     }
 
@@ -252,6 +327,13 @@ class Away(private val context: Context, storage: File) : Carrier {
   private inner class Stream(stream: BiStream) : Carried {
     private val send: SendStream
     private val recv: RecvStream
+    private val lock = Any()
+    private var activeReads = 0
+    private var activeWrites = 0
+    private var readDone = false
+    private var writeDone = false
+    private var cancelled = false
+    private var closed = false
 
     init {
       stream.use {
@@ -260,22 +342,101 @@ class Away(private val context: Context, storage: File) : Carrier {
       }
     }
 
-    override fun read(): ByteArray = runBlocking { recv.read(READ_SIZE) }
+    private fun shouldCloseLocked(): Boolean {
+      if (closed || activeReads > 0 || activeWrites > 0) return false
+      if (!cancelled && !(readDone && writeDone)) return false
+      closed = true
+      return true
+    }
+
+    private fun closeHandles() {
+      quietly { send.close() }
+      quietly { recv.close() }
+    }
+
+    override fun read(): ByteArray {
+      synchronized(lock) {
+        if (cancelled || closed || readDone) return ByteArray(0)
+        activeReads++
+      }
+      try {
+        val bytes = runBlocking { recv.read(READ_SIZE) }
+        if (bytes.isEmpty()) synchronized(lock) { readDone = true }
+        return bytes
+      } catch (e: Throwable) {
+        synchronized(lock) { readDone = true }
+        throw e
+      } finally {
+        val closeNow = synchronized(lock) {
+          activeReads--
+          shouldCloseLocked()
+        }
+        if (closeNow) closeHandles()
+      }
+    }
 
     override fun write(bytes: ByteArray) {
-      runBlocking { send.writeAll(bytes) }
+      synchronized(lock) {
+        if (cancelled || closed || writeDone) throw IOException("Stream closed")
+        activeWrites++
+      }
+      try {
+        runBlocking { send.writeAll(bytes) }
+      } catch (e: Throwable) {
+        synchronized(lock) { writeDone = true }
+        throw e
+      } finally {
+        val closeNow = synchronized(lock) {
+          activeWrites--
+          shouldCloseLocked()
+        }
+        if (closeNow) closeHandles()
+      }
     }
 
     override fun finish() {
-      runBlocking { quietly { send.finish() } }
+      synchronized(lock) {
+        if (cancelled || closed || writeDone) return
+        activeWrites++
+      }
+      try {
+        runBlocking { quietly { send.finish() } }
+      } finally {
+        val closeNow = synchronized(lock) {
+          writeDone = true
+          activeWrites--
+          shouldCloseLocked()
+        }
+        if (closeNow) closeHandles()
+      }
     }
 
     override fun cancel() {
+      val first = synchronized(lock) {
+        if (cancelled) false
+        else {
+          cancelled = true
+          true
+        }
+      }
+      if (!first) return
       tidy.launch {
-        quietly { send.reset(0uL) }
-        quietly { recv.stop(0uL) }
-        send.close()
-        recv.close()
+        synchronized(lock) {
+          if (closed) return@launch
+          activeWrites++
+          activeReads++
+        }
+        try {
+          quietly { send.reset(0uL) }
+          quietly { recv.stop(0uL) }
+        } finally {
+          val closeNow = synchronized(lock) {
+            activeWrites--
+            activeReads--
+            shouldCloseLocked()
+          }
+          if (closeNow) closeHandles()
+        }
       }
     }
   }
@@ -286,14 +447,6 @@ class Away(private val context: Context, storage: File) : Carrier {
     const val READ_SIZE = 64u * 1024u
 
     fun isId(text: String): Boolean = text.length == 64 && text.all { it in '0'..'9' || it in 'a'..'f' }
-
-    private fun keep(file: File, bytes: ByteArray) {
-      val part = File(file.parentFile, ".${file.name}.part")
-      part.writeBytes(bytes)
-      part.setReadable(false, false)
-      part.setReadable(true, true)
-      part.renameTo(file)
-    }
   }
 
   /** iroh's library, told about the app before its first use (it reaches the device's DNS settings through it). */

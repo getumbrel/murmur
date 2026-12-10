@@ -33,7 +33,6 @@ import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URI
-import java.net.URL
 import java.util.concurrent.Executors
 
 /**
@@ -46,7 +45,9 @@ import java.util.concurrent.Executors
  */
 class Files(private val context: Context, private val relay: Relay) {
   private val main = Handler(Looper.getMainLooper())
-  private val fetching = Executors.newSingleThreadExecutor()
+  private val fetching = Executors.newFixedThreadPool(4) { work ->
+    Thread(work, "murmur-download").apply { isDaemon = true }
+  }
 
   /** Runs on the relay's thread for the call, which waits while the file arrives. */
   fun take(call: Call): Boolean {
@@ -63,7 +64,11 @@ class Files(private val context: Context, private val relay: Relay) {
     val batch = call.query.firstOrNull { it.first == "batch" }?.second.orEmpty()
     if (!isBatch(batch)) return call.respond(400, "Bad Request")
     val folder = File(context.cacheDir, "$SHARED/$batch").apply { mkdirs() }
-    val file = unused(folder, name(call))
+    val file = try {
+      unused(folder, name(call))
+    } catch (_: IOException) {
+      return call.respond(500, "Internal Server Error")
+    }
     val taken = try {
       file.outputStream().use { call.body(LIMIT, it) }
     } catch (_: IOException) {
@@ -103,7 +108,7 @@ class Files(private val context: Context, private val relay: Relay) {
     fetching.execute {
       val saved = try {
         // Straight to the relay, never through a proxy the Wi-Fi names; and a download that stalls doesn't hold up the next.
-        val connection = URL(url).openConnection(Proxy.NO_PROXY) as HttpURLConnection
+        val connection = URI(url).toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
         connection.instanceFollowRedirects = false
         connection.connectTimeout = 10_000
         connection.readTimeout = 30_000
@@ -111,11 +116,22 @@ class Files(private val context: Context, private val relay: Relay) {
         connection.setRequestProperty("Cookie", if (cookies?.contains(ours) == true) cookies else listOfNotNull(ours, cookies).joinToString("; "))
         try {
           if (connection.responseCode != 200) throw IOException("Not saved")
-          val type = connection.contentType?.substringBefore(';')?.trim()?.ifEmpty { null } ?: mime
+          if (connection.contentLengthLong > LIMIT) throw IOException("Too large")
+          val type = (connection.contentType ?: mime)?.substringBefore(';')?.trim()?.ifEmpty { null }
           val theirs = URLUtil.guessFileName(url, connection.getHeaderField("Content-Disposition") ?: disposition, type)
           val name = fileName(downloadName(given, theirs), extension(type))
           downloads(name, type ?: typeOf(name)) { out ->
-            connection.inputStream.use { it.copyTo(out) }
+            connection.inputStream.use { input ->
+              val buffer = ByteArray(64 * 1024)
+              var total = 0L
+              while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > LIMIT) return@downloads false
+                out.write(buffer, 0, count)
+              }
+            }
             true
           }
         } finally {
@@ -211,16 +227,19 @@ class Files(private val context: Context, private val relay: Relay) {
     private fun typeOf(name: String): String =
       MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
 
+    private val naming = Any()
+
     /** The name in that folder, or "name (2).ext" when it's taken, as two files of the same name may be shared together. */
-    private fun unused(folder: File, name: String): File {
+    private fun unused(folder: File, name: String): File = synchronized(naming) {
       var file = File(folder, name)
       var count = 2
-      while (file.exists()) {
+      while (!file.createNewFile()) {
+        if (count > 10_000) throw IOException("Too many files")
         val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
         file = File(folder, "${name.substring(0, dot)} ($count)${name.substring(dot)}")
         count++
       }
-      return file
+      file
     }
 
     /** What was shared, or photographed for the page, more than a day ago: the other app has long had it. */

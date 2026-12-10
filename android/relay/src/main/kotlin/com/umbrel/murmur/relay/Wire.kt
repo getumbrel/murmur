@@ -44,6 +44,9 @@ internal interface Wire {
   /** Writes, and says whether it went. Waiting for it is what holds a fast side back for a slow one. */
   fun write(bytes: ByteArray): Boolean
 
+  /** Says there's no more to come from this side, while keeping the read side open. */
+  fun finishWrite()
+
   /** Says there's no more to come, lets what's written go out, then lets go. */
   fun finish()
 
@@ -60,6 +63,7 @@ internal class SocketWire(private val socket: Socket) : Wire {
   /** One reader at a time, so one buffer. */
   private val buffer = ByteArray(READ_SIZE)
   private val closed = AtomicBoolean()
+  private val writeClosed = AtomicBoolean()
 
   override fun read(): ByteArray {
     if (closed.get()) return EMPTY
@@ -72,7 +76,7 @@ internal class SocketWire(private val socket: Socket) : Wire {
   }
 
   override fun write(bytes: ByteArray): Boolean {
-    if (closed.get()) return false
+    if (closed.get() || writeClosed.get()) return false
     return try {
       output.write(bytes)
       output.flush()
@@ -82,8 +86,17 @@ internal class SocketWire(private val socket: Socket) : Wire {
     }
   }
 
+  override fun finishWrite() {
+    if (!writeClosed.compareAndSet(false, true) || closed.get()) return
+    quietly {
+      output.flush()
+      socket.shutdownOutput()
+    }
+  }
+
   override fun finish() {
     if (!closed.compareAndSet(false, true)) return
+    writeClosed.set(true)
     try {
       output.flush()
       socket.shutdownOutput()
@@ -93,6 +106,7 @@ internal class SocketWire(private val socket: Socket) : Wire {
   }
 
   override fun cancel() {
+    writeClosed.set(true)
     if (closed.compareAndSet(false, true)) quietly { socket.close() }
   }
 }
@@ -100,6 +114,7 @@ internal class SocketWire(private val socket: Socket) : Wire {
 /** A stream the app's carrier opened, as a wire. Whatever the app's library throws is the stream ending. */
 internal class CarriedWire(private val carried: Carried) : Wire {
   private val closed = AtomicBoolean()
+  private val writeClosed = AtomicBoolean()
 
   override fun read(): ByteArray {
     if (closed.get()) return EMPTY
@@ -111,7 +126,7 @@ internal class CarriedWire(private val carried: Carried) : Wire {
   }
 
   override fun write(bytes: ByteArray): Boolean {
-    if (closed.get()) return false
+    if (closed.get() || writeClosed.get()) return false
     return try {
       carried.write(bytes)
       true
@@ -120,11 +135,18 @@ internal class CarriedWire(private val carried: Carried) : Wire {
     }
   }
 
+  override fun finishWrite() {
+    if (!writeClosed.compareAndSet(false, true) || closed.get()) return
+    quietly { carried.finish() }
+  }
+
   override fun finish() {
+    writeClosed.set(true)
     if (closed.compareAndSet(false, true)) quietly { carried.finish() }
   }
 
   override fun cancel() {
+    writeClosed.set(true)
     if (closed.compareAndSet(false, true)) quietly { carried.cancel() }
   }
 }
@@ -221,6 +243,12 @@ internal object Ask {
    * aren't followed: where one points is the answer. Throws a `DialException` when there's no answer.
    */
   fun send(dial: Dialer, method: String, target: String, body: ByteArray? = null, cookies: String? = null, timeoutMs: Long = 8_000): Answer {
+    if (method.isEmpty() || method.any { it.isUnicodeWhitespace() || it.code < 0x21 || it.code >= 0x7f }) {
+      throw DialException(DialError.UNREACHABLE)
+    }
+    if (target.isEmpty() || !target.startsWith("/") || target.any { it.isUnicodeWhitespace() || it.code < 0x21 || it.code >= 0x7f }) {
+      throw DialException(DialError.UNREACHABLE)
+    }
     val deadline = now() + timeoutMs
     val dialed = dial.dial(timeoutMs)
     val up = dialed.wire
@@ -245,10 +273,11 @@ internal object Ask {
         request.set("Origin", upstream.origin)
       }
       request.set("Connection", "close")
-      up.write(request.serialized + (body ?: EMPTY))
+      if (!up.write(request.serialized + (body ?: EMPTY))) throw DialException(DialError.UNREACHABLE)
 
-      var buffer = EMPTY
+      val buffer = ByteArrayOutputStream()
       var head: HttpHead? = null
+      var framing: BodyFraming? = null
       var tracker: BodyTracker? = null
       val answer = ByteArrayOutputStream()
       while (true) {
@@ -256,20 +285,35 @@ internal object Ask {
         if (late.get()) throw DialException(DialError.UNREACHABLE)
         val ended = data.isEmpty()
         if (head == null) {
-          buffer += data
-          when (val parsed = HttpHead.parse(buffer)) {
-            is HttpHead.Parsed.Head -> {
-              head = parsed.head
-              tracker = BodyTracker(BodyFraming.response(parsed.head, method)).also { answer.write(it.consume(parsed.rest)) }
+          if (data.isNotEmpty()) buffer.write(data)
+          while (head == null) {
+            when (val parsed = HttpHead.parse(buffer.toByteArray())) {
+              is HttpHead.Parsed.Head -> {
+                if (parsed.head.status in 100 until 200 && parsed.head.status != 101) {
+                  buffer.reset()
+                  if (parsed.rest.isNotEmpty()) buffer.write(parsed.rest)
+                  continue
+                }
+                head = parsed.head
+                val f = BodyFraming.response(parsed.head, method)
+                framing = f
+                tracker = BodyTracker(f).also { answer.write(it.consume(parsed.rest)) }
+              }
+              HttpHead.Parsed.Malformed -> throw DialException(DialError.UNREACHABLE)
+              HttpHead.Parsed.Incomplete -> break
             }
-            HttpHead.Parsed.Malformed -> throw DialException(DialError.UNREACHABLE)
-            HttpHead.Parsed.Incomplete -> {}
           }
         } else {
-          answer.write(tracker!!.consume(data))
+          if (data.isNotEmpty()) answer.write(tracker!!.consume(data))
         }
         if (answer.size() > LIMIT || tracker?.malformed == true) throw DialException(DialError.UNREACHABLE)
-        if (head != null && (tracker!!.finished || ended)) return Answer(head, answer.toByteArray())
+        if (head != null) {
+          if (tracker!!.finished) return Answer(head, answer.toByteArray())
+          if (ended) {
+            if (framing is BodyFraming.UntilClose) return Answer(head, answer.toByteArray())
+            throw DialException(DialError.UNREACHABLE)
+          }
+        }
         if (ended) throw DialException(DialError.UNREACHABLE)
       }
     } finally {

@@ -21,6 +21,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -31,6 +32,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.content.getSystemService
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailabilityLight
@@ -46,7 +48,12 @@ import com.umbrel.murmur.relay.Subscriptions
 import org.json.JSONObject
 import java.io.File
 import java.net.URI
+import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.ProviderException
+import java.security.SecureRandom
+import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -79,16 +86,50 @@ object Notifier {
   @Volatile
   var inFront = false
 
+  /** Called on the main thread when Firebase renews this device's push token, so an open page re-subscribes. */
+  @Volatile
+  var onTokenRefreshed: (() -> Unit)? = null
+
   private lateinit var app: Application
   private val main = Handler(Looper.getMainLooper())
   /** The keys, the Keystore and Google's token are worked with here, one thing at a time, never on the main thread. */
   private val work = Executors.newSingleThreadExecutor { Thread(it, "Murmur notifications") }
 
-  /** This device's keys, one set for each Murmur, in a file sealed with a key of the Keystore's (Sealed). */
-  internal val subscriptions: Subscriptions by lazy { Subscriptions(File(app.noBackupFilesDir, "Push/subscriptions"), Sealed) }
+  /** This device's keys, one set for each Murmur, in a file sealed with a key of the Keystore's (KeystoreSeal). */
+  internal val subscriptions: Subscriptions by lazy { Subscriptions(File(app.noBackupFilesDir, "Push/subscriptions"), KeystoreSeal("murmur.notifications")) }
 
   /** Firebase has started, or never will in this process. */
   private val started = CountDownLatch(1)
+
+  private val nonceLock = Any()
+  @Volatile
+  private var cachedNonce: String? = null
+
+  /** App-private nonce guarding `OPEN` intents against forged third-party launches of MainActivity. */
+  internal fun openToken(context: Context): String {
+    cachedNonce?.let { return it }
+    return synchronized(nonceLock) {
+      cachedNonce?.let { return@synchronized it }
+      val prefs = context.applicationContext.getSharedPreferences("murmur_push", Context.MODE_PRIVATE)
+      val existing = prefs.getString("open_nonce", null)?.takeIf { it.length >= 32 }
+      val token = existing ?: ByteArray(32).also { SecureRandom().nextBytes(it) }
+        .let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
+        .also { prefs.edit { putString("open_nonce", it) } }
+      cachedNonce = token
+      token
+    }
+  }
+
+  /** Whether an `OPEN` intent carries this app's own nonce. */
+  fun isOwnOpen(context: Context, intent: Intent): Boolean {
+    val given = intent.getStringExtra(NONCE) ?: return false
+    val expected = openToken(context)
+    return MessageDigest.isEqual(given.toByteArray(Charsets.UTF_8), expected.toByteArray(Charsets.UTF_8))
+  }
+
+  internal fun tokenRefreshed() {
+    main.post { onTokenRefreshed?.invoke() }
+  }
 
   /**
    * At launch, before anything else: Firebase is started by hand, and only in a build that has all it needs. Off the main
@@ -111,9 +152,10 @@ object Notifier {
     val began = SystemClock.uptimeMillis()
     work.execute {
       try {
-        FirebaseApp.initializeApp(app, options)
+        if (FirebaseApp.getApps(app).isEmpty()) FirebaseApp.initializeApp(app, options)
         Log.d(TAG, "Notifications: Firebase started in ${SystemClock.uptimeMillis() - began} ms")
       } catch (e: Exception) {
+        available = false
         Log.e(TAG, "Notifications: Firebase didn't start (${e.javaClass.simpleName})")
       } finally {
         started.countDown()
@@ -225,7 +267,7 @@ object Notifier {
       Log.i(TAG, "Notifications: one for keys this device no longer has, let go")
       return
     }
-    val opened = Push.note(data, subscriptions)
+    val opened = Push.note(data, keys)
     if (opened == null) Log.w(TAG, "Notifications: one couldn't be opened, so it says only that there's something new")
     val note = opened?.note
     val murmur = keys.murmur
@@ -236,8 +278,10 @@ object Notifier {
     val tag = murmur + "\n" + (note?.tag ?: "general")
     val open = Intent(context, MainActivity::class.java)
       .setAction(OPEN)
+      .setData(Uri.fromParts("murmur-note", tag, null))
       .putExtra(MURMUR, murmur)
       .putExtra(PLACE, note?.let { Push.place(it) } ?: "/")
+      .putExtra(NONCE, openToken(context))
     val tap = PendingIntent.getActivity(context, tag.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     val title = note?.title ?: context.getString(R.string.app_name)
     val body = note?.body ?: context.getString(R.string.something_new)
@@ -290,6 +334,7 @@ object Notifier {
   const val OPEN = "com.umbrel.murmur.OPEN"
   const val MURMUR = "murmur"
   const val PLACE = "place"
+  private const val NONCE = "nonce"
 
   private const val AGENTS = "agents"
   private const val QUIET = "agents-quiet"
@@ -299,35 +344,46 @@ object Notifier {
 
 /** Google hands each note here, still encrypted, whether the app is open or not. */
 class Messages : FirebaseMessagingService() {
-  override fun onCreate() {
-    // (Google may have started the process for this: Firebase is started off the main thread, MurmurApp.)
-    Notifier.whenStarted()
-    super.onCreate()
-  }
-
   override fun onMessageReceived(message: RemoteMessage) {
+    // Wait for hand-started Firebase off the main thread (never in Service.onCreate, which runs on main).
+    Notifier.whenStarted()
     Notifier.show(this, message.data)
   }
 
-  /** Google renewed this device's token: the next time Murmur's page asks, it gets a new address, which replaces the old. */
+  /** Google renewed this device's token: notify any active page so it registers the new address with Murmur. */
   override fun onNewToken(token: String) {
+    Notifier.whenStarted()
     Log.i(TAG, "Notifications: Google renewed this device's token")
+    Notifier.tokenRefreshed()
   }
 }
 
 /**
- * The file of keys, sealed with an AES key that Android's Keystore makes and never lets out (in the phone's secure
- * hardware, where it has some). The file is in the app's own folder, which no other app reads, and is never backed up;
- * sealed as well, a copy of that folder taken off the phone holds no key in the clear. Should the Keystore lose its key,
- * the file reads as empty, and the page signs this device up again with new keys.
+ * Seals local secret files with an AES-256-GCM key held in Android's Keystore (in hardware where available).
+ * Shared by push subscriptions (`murmur.notifications`) and this device's Anywhere key (`murmur.device`).
+ * If the Keystore entry is ever invalidated or broken, `close` deletes the broken alias, generates a fresh key,
+ * and retries once; `open` returns null so the caller recovers cleanly.
  */
-private object Sealed : Seal {
-  private const val ALIAS = "murmur.notifications"
+internal class KeystoreSeal(private val alias: String) : Seal {
+  private val lock = Any()
 
-  private fun key(): SecretKey {
+  private fun key(reset: Boolean = false): SecretKey {
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
-    val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+    if (reset) {
+      runCatching { store.deleteEntry(alias) }
+    } else {
+      val existing = try {
+        store.getKey(alias, null) as? SecretKey
+      } catch (_: GeneralSecurityException) {
+        runCatching { store.deleteEntry(alias) }
+        null
+      } catch (_: ProviderException) {
+        runCatching { store.deleteEntry(alias) }
+        null
+      }
+      if (existing != null) return existing
+    }
+    val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
       .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
       .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
       .setKeySize(256)
@@ -335,18 +391,33 @@ private object Sealed : Seal {
     return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
   }
 
-  override fun close(plain: ByteArray): ByteArray {
-    val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
-    return cipher.iv + cipher.doFinal(plain)
+  override fun close(plain: ByteArray): ByteArray = synchronized(lock) {
+    fun encrypt(secret: SecretKey): ByteArray {
+      val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, secret) }
+      return cipher.iv + cipher.doFinal(plain)
+    }
+    try {
+      encrypt(key())
+    } catch (e: Exception) {
+      if (e is GeneralSecurityException || e is ProviderException) {
+        Log.w(TAG, "Keystore key ($alias) unusable (${e.javaClass.simpleName}); regenerating")
+        encrypt(key(reset = true))
+      } else {
+        throw e
+      }
+    }
   }
 
-  override fun open(sealed: ByteArray): ByteArray? = try {
-    Cipher.getInstance("AES/GCM/NoPadding").run {
-      init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed.copyOfRange(0, 12)))
-      doFinal(sealed, 12, sealed.size - 12)
+  override fun open(sealed: ByteArray): ByteArray? = synchronized(lock) {
+    if (sealed.size < 12 + 16) return null
+    try {
+      Cipher.getInstance("AES/GCM/NoPadding").run {
+        init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed.copyOfRange(0, 12)))
+        doFinal(sealed, 12, sealed.size - 12)
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Sealed data ($alias) couldn't be opened (${e.javaClass.simpleName})")
+      null
     }
-  } catch (e: Exception) {
-    Log.w(TAG, "Notifications: the keys' file couldn't be opened (${e.javaClass.simpleName}), so it's as if there were none")
-    null
   }
 }

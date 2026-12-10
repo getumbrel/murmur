@@ -10,15 +10,17 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.os.Build
-import android.os.ParcelFileDescriptor
-import android.system.Os
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
+import com.sun.jna.Library
+import com.sun.jna.Native
+import com.sun.jna.ptr.IntByReference
 import com.umbrel.murmur.relay.Relay
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicReference
 import android.net.Network as Link
 
@@ -26,7 +28,7 @@ object Network {
   /** Tells the relay whether the device has any connection at all: with none, a Murmur isn't waited for. */
   fun watch(context: Context, relay: Relay) {
     val connectivity = context.getSystemService<ConnectivityManager>() ?: return
-    val online = AtomicReference<Boolean?>()
+    val online = AtomicReference<Boolean?>(runCatching { connectivity.activeNetwork != null }.getOrNull())
     relay.online = { online.get() }
     connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
       override fun onAvailable(network: Link) {
@@ -57,12 +59,27 @@ object Leave {
 /**
  * Whether a connection to the relay comes from a socket in this app's own process, which is where Android's web view
  * does its networking (relay's `Relay.admits`). The accepted socket's other end is the client's own address: the
- * process's open files are looked through for the socket that is that end, with that very address and port, connected
- * to the very address and port the relay took it at. Both, exactly: a connection is its two ends and no two share
- * them, where a port alone can be had by anyone on another of this device's own addresses (127.0.0.2). Each is looked
- * at through a copy of its descriptor, so nothing of the web view's is touched. Never throws.
+ * process's open descriptors are queried directly with libc `getsockname`/`getpeername` (via JNA, never `dup` or
+ * `close`, so no descriptor lifetime or POSIX `fcntl` lock on WebView's SQLite/LevelDB files is ever disturbed).
+ * Both ends are matched exactly: a connection is its two ends and no two share them. Never throws.
  */
 object OwnSockets {
+  interface LibC : Library {
+    fun getsockname(fd: Int, addr: ByteArray, len: IntByReference): Int
+    fun getpeername(fd: Int, addr: ByteArray, len: IntByReference): Int
+  }
+
+  internal const val AF_INET = 2
+  internal const val AF_INET6 = 10
+
+  private val libc: LibC? by lazy {
+    try {
+      Native.load("c", LibC::class.java)
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
   /**
    * Descriptors that were the web view's connection to the relay lately. Each request is a connection of its own, and a
    * new descriptor takes the lowest number free, so the next one is most often at one of these: they're looked at first,
@@ -74,24 +91,22 @@ object OwnSockets {
   fun connects(socket: Socket): Boolean = try {
     val theirs = socket.remoteSocketAddress as? InetSocketAddress
     val relays = socket.localSocketAddress as? InetSocketAddress
-    theirs != null && relays != null && theirs.address.isLoopbackAddress && find(theirs, relays)
+    theirs != null && relays != null && theirs.address.isLoopbackAddress && !same(theirs, relays) && find(theirs, relays)
   } catch (_: Throwable) {
     false
   }
 
   private fun find(theirs: InetSocketAddress, relays: InetSocketAddress): Boolean {
+    val c = libc ?: return false
+    val buf = ByteArray(128)
+    val len = IntByReference()
     val first = synchronized(lately) { lately.copyOf() }
-    for (number in first) if (number >= 0 && isIt(number, theirs, relays)) return true
+    for (number in first) if (number >= 0 && isIt(c, number, theirs, relays, buf, len)) return true
     val names = File("/proc/self/fd").list() ?: return false
     for (name in names) {
       val number = name.toIntOrNull() ?: continue
       if (number in first) continue
-      val target = try {
-        Os.readlink("/proc/self/fd/$number")
-      } catch (_: Exception) {
-        continue
-      }
-      if (!target.startsWith("socket:") || !isIt(number, theirs, relays)) continue
+      if (!isIt(c, number, theirs, relays, buf, len)) continue
       synchronized(lately) {
         lately[next] = number
         next = (next + 1) % lately.size
@@ -102,21 +117,50 @@ object OwnSockets {
   }
 
   /** Whether that descriptor is the other end of the connection: at their address and port, connected to the relay's. */
-  private fun isIt(number: Int, theirs: InetSocketAddress, relays: InetSocketAddress): Boolean {
-    val copy = try {
-      ParcelFileDescriptor.fromFd(number)
-    } catch (_: Exception) {
-      return false
+  private fun isIt(
+    c: LibC,
+    number: Int,
+    theirs: InetSocketAddress,
+    relays: InetSocketAddress,
+    buf: ByteArray,
+    len: IntByReference,
+  ): Boolean {
+    len.value = buf.size
+    if (c.getsockname(number, buf, len) != 0) return false
+    val own = parseSockaddr(buf, len.value) ?: return false
+    if (!same(own, theirs)) return false
+    len.value = buf.size
+    if (c.getpeername(number, buf, len) != 0) return false
+    val peer = parseSockaddr(buf, len.value) ?: return false
+    return same(peer, relays)
+  }
+
+  /** Parses a Linux/Android `sockaddr_in` (`AF_INET`) or `sockaddr_in6` (`AF_INET6`) buffer into an `InetSocketAddress`. */
+  internal fun parseSockaddr(
+    bytes: ByteArray,
+    length: Int,
+    bigEndianFamily: Boolean = ByteOrder.nativeOrder() == ByteOrder.BIG_ENDIAN,
+  ): InetSocketAddress? {
+    if (length < 2 || length > bytes.size) return null
+    val family = if (bigEndianFamily) {
+      ((bytes[0].toInt() and 0xff) shl 8) or (bytes[1].toInt() and 0xff)
+    } else {
+      (bytes[0].toInt() and 0xff) or ((bytes[1].toInt() and 0xff) shl 8)
     }
-    return try {
-      val own = Os.getsockname(copy.fileDescriptor) as? InetSocketAddress
-      if (own == null || !same(own, theirs)) return false
-      val peer = Os.getpeername(copy.fileDescriptor) as? InetSocketAddress
-      peer != null && same(peer, relays)
-    } catch (_: Exception) {
-      false
-    } finally {
-      quietly { copy.close() }
+    return when (family) {
+      AF_INET -> {
+        if (length < 8) return null
+        val port = ((bytes[2].toInt() and 0xff) shl 8) or (bytes[3].toInt() and 0xff)
+        val address = InetAddress.getByAddress(bytes.copyOfRange(4, 8))
+        InetSocketAddress(address, port)
+      }
+      AF_INET6 -> {
+        if (length < 24) return null
+        val port = ((bytes[2].toInt() and 0xff) shl 8) or (bytes[3].toInt() and 0xff)
+        val address = InetAddress.getByAddress(bytes.copyOfRange(8, 24))
+        InetSocketAddress(address, port)
+      }
+      else -> null
     }
   }
 

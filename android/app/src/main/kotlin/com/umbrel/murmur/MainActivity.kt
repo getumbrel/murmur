@@ -53,6 +53,7 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.Insets
 import androidx.core.graphics.drawable.toDrawable
+import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.doOnPreDraw
@@ -102,13 +103,15 @@ class MainActivity : ComponentActivity() {
   private var tabbed = false
 
   /** The system's questions, one at a time: a second never goes up over the first. */
-  private class Question(val permission: String, val answered: (Boolean) -> Unit)
+  private class Question(val permission: String, val answered: (granted: Boolean, asked: Boolean) -> Unit) {
+    var launched = false
+  }
   private val questions = ArrayDeque<Question>()
   private var asking: Question? = null
   private val ask = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     val answered = asking
     asking = null
-    answered?.answered?.invoke(granted)
+    answered?.answered?.invoke(granted, answered.launched)
     nextQuestion()
   }
   /** Murmur's page is on screen (murmurOnScreen), as last seen: what the notifications question's timing goes by. */
@@ -167,8 +170,8 @@ class MainActivity : ComponentActivity() {
     // first frame draws: the same colour, with the mark on the wait's clock. (Not handed to the window to take down: that
     // waits on the main thread, busy making the first web view, and the splash would stand over the cover meanwhile.)
     splash.setKeepOnScreenCondition { false }
-    // Made again while the process lived on: the pages open afresh, under the cover.
-    if (savedInstanceState == null && model.shown.value.let { !it.covered && (it.murmur != null || it.own != null) }) model.windowMade()
+    // Made again while the process lived on (recreated or reopened from Recents): the pages open afresh, under the cover.
+    if (model.shown.value.let { !it.covered && (it.murmur != null || it.own != null) }) model.windowMade()
 
     onBackPressedDispatcher.addCallback(this, back)
     // Only an intent that's new: made again after the process was ended, or opened from Recents, the window gets the one
@@ -222,10 +225,10 @@ class MainActivity : ComponentActivity() {
     when {
       intent.action == Intent.ACTION_VIEW && data?.scheme?.lowercase() == "murmur" -> model.take(data)
       intent.action == NEW_CHAT -> model.open("/new")
-      // A notification: the chat it's about, in the Murmur that sent it (Notifications.kt). (Checked again: another app
-      // could send this too, and may only open a place of Murmur's own, in a Murmur this device knows.)
+      // A notification: the chat it's about, in the Murmur that sent it (Notifications.kt). Reject forged third-party intents.
       intent.action == Notifier.OPEN -> {
-        val murmur = intent.getStringExtra(Notifier.MURMUR)?.takeIf { id -> model.relay.servers.any { it.id == id } }
+        if (!Notifier.isOwnOpen(this, intent)) return
+        val murmur = intent.getStringExtra(Notifier.MURMUR)?.takeIf { id -> model.relay.servers.any { it.id == id } } ?: return
         model.open(Push.place(intent.getStringExtra(Notifier.PLACE)), murmur)
       }
     }
@@ -235,6 +238,7 @@ class MainActivity : ComponentActivity() {
     super.onStart()
     model.foreground()
     Notifier.inFront = true
+    Notifier.onTokenRefreshed = { notificationsChanged() }
     // Notifications may have been turned on or off in Settings meanwhile: Murmur's page looks again.
     notificationsChanged()
     // A question that came up while the window was away is put now.
@@ -248,6 +252,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onStop() {
     super.onStop()
+    Notifier.onTokenRefreshed = null
     Notifier.inFront = false
     model.background()
   }
@@ -258,7 +263,7 @@ class MainActivity : ComponentActivity() {
     val waiting = listOfNotNull(asking) + questions
     asking = null
     questions.clear()
-    waiting.forEach { it.answered(false) }
+    waiting.forEach { it.answered(false, false) }
     listOfNotNull(murmurView, ownView, leaving).forEach { it.destroy() }
   }
 
@@ -488,9 +493,9 @@ class MainActivity : ComponentActivity() {
   /** Google Play's page for this app, where it's updated (Bridge.updatable). */
   fun openStore() {
     try {
-      startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName")).setPackage(Bridge.PLAY))
+      startActivity(Intent(Intent.ACTION_VIEW, "market://details?id=$packageName".toUri()).setPackage(Bridge.PLAY))
     } catch (_: ActivityNotFoundException) {
-      openOutside(Uri.parse("https://play.google.com/store/apps/details?id=$packageName"))
+      openOutside("https://play.google.com/store/apps/details?id=$packageName".toUri())
     }
   }
 
@@ -517,8 +522,8 @@ class MainActivity : ComponentActivity() {
     }
   }
 
-  private fun question(permission: String, answered: (Boolean) -> Unit) {
-    if (isDestroyed) return answered(false)
+  private fun question(permission: String, answered: (granted: Boolean, asked: Boolean) -> Unit) {
+    if (isDestroyed) return answered(false, false)
     questions.addLast(Question(permission, answered))
     nextQuestion()
   }
@@ -528,19 +533,20 @@ class MainActivity : ComponentActivity() {
     if (asking != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
     val next = questions.removeFirstOrNull() ?: return
     asking = next
+    next.launched = true
     ask.launch(next.permission)
   }
 
   /** The camera for the app's own page: Android asks the person when they first open the scanner. */
   fun camera(answer: (Boolean) -> Unit) {
     if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) return answer(true)
-    question(Manifest.permission.CAMERA, answer)
+    question(Manifest.permission.CAMERA) { granted, _ -> answer(granted) }
   }
 
   /** The microphone for the page: Android asks the person at the first call or dictation. */
   fun microphone(answer: (Boolean) -> Unit) {
     if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return answer(true)
-    question(Manifest.permission.RECORD_AUDIO, answer)
+    question(Manifest.permission.RECORD_AUDIO) { granted, _ -> answer(granted) }
   }
 
   /**
@@ -589,14 +595,16 @@ class MainActivity : ComponentActivity() {
    * shows (CallService). Then, once it's answered, the local network (askLocalNetwork). Whatever the answers, neither is
    * ever asked again by the app.
    */
-  private fun askNotifications() {
+  private fun askNotifications(userInitiated: Boolean = false) {
     if (isDestroyed) return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !model.askedNotifications) {
-      model.askedNotifications = true
-      if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+      val canAsk = !granted && (!model.askedNotifications || (userInitiated && shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)))
+      if (canAsk) {
         Log.d(TAG, "The notifications question")
         askingNotifications = true
-        return question(Manifest.permission.POST_NOTIFICATIONS) {
+        return question(Manifest.permission.POST_NOTIFICATIONS) { _, asked ->
+          if (asked) model.askedNotifications = true
           askingNotifications = false
           val waiting = heard.toList()
           heard.clear()
@@ -605,6 +613,7 @@ class MainActivity : ComponentActivity() {
           askLocalNetwork()
         }
       }
+      if (granted && !model.askedNotifications) model.askedNotifications = true
     }
     askLocalNetwork()
   }
@@ -615,20 +624,24 @@ class MainActivity : ComponentActivity() {
   private val heard = ArrayList<() -> Unit>()
 
   /**
-   * The page's `request`: the question, if it hasn't been put (and the one the app puts at the first open, if it's up
-   * or waiting its turn), and then `done`. It's never put twice.
+   * The page's `request`: the question, if it hasn't been put (or if Android still allows asking again after a first
+   * refusal, when the person asks for it), and then `done`.
    */
   fun requestNotifications(done: () -> Unit) {
     if (askingNotifications) {
       heard += done
       return
     }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !model.askedNotifications &&
-      ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+      (!model.askedNotifications || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))
     ) {
       heard += done
-      askNotifications()
-      if (!askingNotifications) heard.remove(done).also { done() }
+      askNotifications(userInitiated = true)
+      if (!askingNotifications) {
+        heard.remove(done)
+        done()
+      }
       return
     }
     done()
@@ -645,10 +658,14 @@ class MainActivity : ComponentActivity() {
    */
   private fun askLocalNetwork() {
     if (Build.VERSION.SDK_INT < 37 || model.askedLocalNetwork || isDestroyed) return
-    model.askedLocalNetwork = true
-    if (Leave.granted(this)) return
+    if (Leave.granted(this)) {
+      model.askedLocalNetwork = true
+      return
+    }
     Log.d(TAG, "The local network question")
-    question(Leave.PERMISSION) {}
+    question(Leave.PERMISSION) { _, asked ->
+      if (asked) model.askedLocalNetwork = true
+    }
   }
 
   /** The window's colours, from the page's own tokens (res/values/colors.xml). */

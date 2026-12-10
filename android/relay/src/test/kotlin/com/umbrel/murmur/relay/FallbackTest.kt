@@ -151,15 +151,64 @@ class FallbackTest {
   }
 
   @Test
-  fun `falls back when ours answer but turn it away for two minutes, and waits longer each time`() {
-    // The gate's list is down, say: the relays are up, but none will carry a Murmur it can't vouch for.
+  fun `falls back when ours answer but turn it away for two minutes, and avoids blackout loop`() {
+    // The gate's list is down, say: the relays answer `/ping` (200 OK), but none will carry a Murmur it can't vouch for.
     answering = true
-    val expected = listOf(3.75 to false, 4.25 to true, 7.25 to true, 7.75 to false, 11.25 to false, 11.75 to true,
-      17.75 to true, 18.25 to false, 22.25 to true, 34.25 to true, 34.75 to false)
-    for ((time, using) in expected) {
+    until(3.75)
+    assertFalse(rule.using)
+    until(4.25)
+    assertTrue(rule.using)
+    // Stays on public relays without flapping off into 4-minute blackout loops every 3/6/12 minutes on `/ping` alone.
+    for (time in listOf(7.75, 18.25, 34.75, 64.0)) {
       until(time)
-      assertEquals(using, rule.using, "at $time minutes")
+      assertTrue(rule.using, "should stay on public relays at $time minutes")
     }
+    // Eventually probes back after `UP_MOST_MS` (60 min after first `answered(true)` at 4.5 -> 64.5).
+    until(64.75)
+    assertFalse(rule.using)
+  }
+
+  @Test
+  fun `refused fallback goes back promptly once one of ours becomes home`() {
+    answering = true
+    until(4.25)
+    assertTrue(rule.using)
+    // Once the gate accepts us and one of ours becomes home, recovers within `UP_MS` (3 min).
+    rule.home(listOf(ours[0]), at(4.25))
+    until(7.25)
+    assertTrue(rule.using)
+    until(7.75)
+    assertFalse(rule.using)
+  }
+
+  @Test
+  fun `requires continuous home after going back to reset backoff`() {
+    until(2.25)
+    answering = true
+    until(5.75)
+    assertFalse(rule.using)
+    answering = false
+    until(7.75)
+    assertTrue(rule.using)
+    answering = true
+    until(14.25)
+    assertFalse(rule.using)
+    // Home drops briefly at 22.0 and returns at 22.5, so continuous home before 25.0 is only 2.5 min (< 10 min HELD_MS).
+    rule.home(listOf(ours[0]), at(14.25))
+    until(22.0)
+    rule.home(emptyList(), at(22.0))
+    rule.home(listOf(ours[0]), at(22.5))
+    until(25.0)
+    rule.home(emptyList(), at(25.0))
+    answering = false
+    until(27.25)
+    assertTrue(rule.using)
+    answering = true
+    // Backoff did not reset, so this third fallback doubled patience from 6m to 12m.
+    until(33.75)
+    assertTrue(rule.using)
+    until(39.75)
+    assertFalse(rule.using)
   }
 
   @Test
@@ -187,5 +236,21 @@ class FallbackTest {
     assertTrue(Fallback.isOurs("HTTPS://MURMUR-RELAY-FRA.UMBREL.COM", ours))
     assertFalse(Fallback.isOurs(publicOne, ours))
     assertFalse(Fallback.isOurs("not a relay", ours))
+  }
+
+  @Test
+  fun `backward clock jumps do not stall fallback`() {
+    val jumped = Fallback(now = 1_000_000L)
+    assertFalse(jumped.due(1_060_000L))
+    // Clock steps backwards by 10 minutes: elapsed does not become negative.
+    jumped.home(emptyList(), 460_000L)
+    assertFalse(jumped.due(520_000L))
+    assertTrue(jumped.due(580_000L))
+  }
+
+  @Test
+  fun `answers refuses non-https relay probes`() {
+    assertFalse(Fallback.answers("http://127.0.0.1:1/"))
+    assertFalse(Fallback.answers("not a url"))
   }
 }

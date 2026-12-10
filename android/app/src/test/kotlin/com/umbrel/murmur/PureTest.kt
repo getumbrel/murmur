@@ -294,6 +294,70 @@ class OwnSocketsTest {
   fun anotherPortIsNot() {
     assertFalse(OwnSockets.same(at("127.0.0.1", 41001), at("127.0.0.1", 41000)))
   }
+
+  private fun sockaddrIn(port: Int, ip: ByteArray, family: Int = OwnSockets.AF_INET, bigEndianFamily: Boolean = false): ByteArray {
+    val buf = ByteArray(16)
+    if (bigEndianFamily) {
+      buf[0] = ((family ushr 8) and 0xff).toByte()
+      buf[1] = (family and 0xff).toByte()
+    } else {
+      buf[0] = (family and 0xff).toByte()
+      buf[1] = ((family ushr 8) and 0xff).toByte()
+    }
+    buf[2] = ((port ushr 8) and 0xff).toByte()
+    buf[3] = (port and 0xff).toByte()
+    ip.copyInto(buf, 4)
+    return buf
+  }
+
+  private fun sockaddrIn6(port: Int, ip6: ByteArray, family: Int = OwnSockets.AF_INET6, bigEndianFamily: Boolean = false): ByteArray {
+    val buf = ByteArray(28)
+    if (bigEndianFamily) {
+      buf[0] = ((family ushr 8) and 0xff).toByte()
+      buf[1] = (family and 0xff).toByte()
+    } else {
+      buf[0] = (family and 0xff).toByte()
+      buf[1] = ((family ushr 8) and 0xff).toByte()
+    }
+    buf[2] = ((port ushr 8) and 0xff).toByte()
+    buf[3] = (port and 0xff).toByte()
+    ip6.copyInto(buf, 8)
+    return buf
+  }
+
+  @Test
+  fun parsesSockaddrInAndSockaddrIn6Buffers() {
+    val v4 = OwnSockets.parseSockaddr(sockaddrIn(28687, byteArrayOf(127, 0, 0, 1)), 16, bigEndianFamily = false)
+    assertEquals(at("127.0.0.1", 28687), v4)
+    // High-bit port (> 32767) is read as unsigned 16-bit big-endian.
+    val highPort = OwnSockets.parseSockaddr(sockaddrIn(54321, byteArrayOf(127, 0, 0, 1)), 16, bigEndianFamily = false)
+    assertEquals(at("127.0.0.1", 54321), highPort)
+    // Big-endian family encoding also parses cleanly when requested.
+    val v4Be = OwnSockets.parseSockaddr(sockaddrIn(28687, byteArrayOf(127, 0, 0, 1), bigEndianFamily = true), 16, bigEndianFamily = true)
+    assertEquals(at("127.0.0.1", 28687), v4Be)
+
+    // IPv6 loopback ::1.
+    val v6Loop = byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)
+    val parsedV6 = OwnSockets.parseSockaddr(sockaddrIn6(41000, v6Loop), 28, bigEndianFamily = false)
+    assertEquals(at("::1", 41000), parsedV6)
+    assertTrue(OwnSockets.same(parsedV6!!, at("::1", 41000)))
+    assertFalse(OwnSockets.same(parsedV6, at("127.0.0.1", 41000)))
+
+    // IPv4-mapped IPv6 ::ffff:127.0.0.1 matches plain 127.0.0.1.
+    val mapped = byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 127, 0, 0, 1)
+    val parsedMapped = OwnSockets.parseSockaddr(sockaddrIn6(41000, mapped), 28, bigEndianFamily = false)
+    assertTrue(OwnSockets.same(parsedMapped!!, at("127.0.0.1", 41000)))
+    val mappedOther = byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 127, 0, 0, 2)
+    val parsedMappedOther = OwnSockets.parseSockaddr(sockaddrIn6(41000, mappedOther), 28, bigEndianFamily = false)
+    assertFalse(OwnSockets.same(parsedMappedOther!!, at("127.0.0.1", 41000)))
+
+    // Non-IP families and truncated lengths return null.
+    assertNull(OwnSockets.parseSockaddr(sockaddrIn(28687, byteArrayOf(127, 0, 0, 1), family = 1), 16, bigEndianFamily = false))
+    assertNull(OwnSockets.parseSockaddr(sockaddrIn(28687, byteArrayOf(127, 0, 0, 1)), 7, bigEndianFamily = false))
+    assertNull(OwnSockets.parseSockaddr(sockaddrIn6(41000, v6Loop), 23, bigEndianFamily = false))
+    assertNull(OwnSockets.parseSockaddr(ByteArray(1), 1, bigEndianFamily = false))
+    assertNull(OwnSockets.parseSockaddr(ByteArray(16), 32, bigEndianFamily = false))
+  }
 }
 
 class CameraOfferTest {

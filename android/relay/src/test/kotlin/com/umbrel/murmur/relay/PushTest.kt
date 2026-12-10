@@ -106,7 +106,11 @@ class PushTest {
   fun aTapOnlyOpensMurmursOwnPaths() {
     assertEquals("/chat/basil/1", Push.place("/chat/basil/1"))
     assertEquals("/group/g?x=1", Push.place("/group/g?x=1"))
-    for (elsewhere in listOf(null, "", "chat/basil", "//evil.example/x", "https://evil.example/", "javascript:alert(1)", "/\\evil.example")) {
+    for (elsewhere in listOf(
+      null, "", "chat/basil", "//evil.example/x", "https://evil.example/", "javascript:alert(1)", "/\\evil.example",
+      "/__app", "/__app/", "/__app/api/forget", "/%5f%5fapp/api/forget", "/murmur", "/murmur/logout", "/hermes", "/hermes/api/sessions",
+      "/chat/a\r\nb", "/chat/a\u0000b", "/chat/a\u007fb", "/chat/a%0d%0ab",
+    )) {
       assertEquals("/", Push.place(elsewhere), elsewhere.toString())
     }
     fun note(href: String?, hermes: String?) = Push.Note("t", "", null, href, hermes, null)
@@ -190,6 +194,12 @@ class PushTest {
     opens = false
     assertNull(store.subscription(id))
     assertNotEquals(id, store.subscription("murmur-1", "k").first)
+  }
+
+  @Test
+  fun hkdfGuardsSingleBlockLength() {
+    assertFailsWith<IllegalArgumentException> { Push.hkdf(ByteArray(32), ByteArray(16), ByteArray(4), 0) }
+    assertFailsWith<IllegalArgumentException> { Push.hkdf(ByteArray(32), ByteArray(16), ByteArray(4), 33) }
   }
 
   /** RFC 8291's sending side, as server/web-push.ts does it, for keys made here. */

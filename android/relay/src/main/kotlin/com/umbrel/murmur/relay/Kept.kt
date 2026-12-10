@@ -26,15 +26,49 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 
-/** What a build of the web app is made of, as its service worker lists it (`const SHELL = {…}` in sw.js, written by vite.config.ts). */
-internal data class Build(val version: String, val files: List<String>) {
+/** What a build of the web app is made of, from `/murmur/shell.json` (with per-file SHA-256) or `const SHELL = {…}` in sw.js. */
+internal data class Build(
+  val version: String,
+  val files: List<String>,
+  /** Expected lowercase hex SHA-256 per path (including `/index.html` when present), from `/murmur/shell.json`. */
+  val hashes: Map<String, String> = emptyMap(),
+) {
   companion object {
+    const val MAX_FILES: Int = 500
+    const val MAX_TOTAL_BYTES: Long = 100L * 1024 * 1024
+    private const val MAX_VERSION = 128
+    private val PATH_REGEX = Regex("^/[A-Za-z0-9._/@~+-]+$")
+    private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
+
+    /** Reads `/murmur/shell.json` (`{ version, files: [{ path, sha256 }] }`). Null if invalid. */
+    fun readManifest(text: String): Build? {
+      val json = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
+      val version = (json["version"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+      if (!validVersion(version)) return null
+      val entries = json["files"] as? JsonArray ?: return null
+      if (entries.size > MAX_FILES) return null
+      val files = ArrayList<String>(entries.size)
+      val hashes = LinkedHashMap<String, String>(entries.size)
+      for (entry in entries) {
+        val obj = entry as? JsonObject ?: return null
+        val path = (obj["path"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+        val sha256 = (obj["sha256"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+        if (!validPath(path) || !SHA256_REGEX.matches(sha256)) return null
+        if (hashes.put(path, sha256.lowercase()) != null) return null
+        if (path != KeptStore.PAGE) files.add(path)
+      }
+      return Build(version, files, hashes)
+    }
+
     /** Reads it out of the worker's source. Null for a server from before the app was kept, or a development build. */
     fun read(worker: String): Build? {
       val start = worker.indexOf("const SHELL = {")
@@ -44,38 +78,51 @@ internal data class Build(val version: String, val files: List<String>) {
       val json = runCatching { Json.parseToJsonElement(line) as? JsonObject }.getOrNull() ?: return null
       val version = (json["version"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
       val files = (json["files"] as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: return null } ?: return null
-      if (version.isEmpty() || !version.all { it.isLetter() || it.isNumber() || it == '-' || it == '_' }) return null
-      if (!files.all { it.startsWith("/") && !it.contains("..") }) return null
+      if (!validVersion(version)) return null
+      if (files.size > MAX_FILES || !files.all(::validPath)) return null
       return Build(version, files)
     }
 
-    private fun Char.isNumber(): Boolean = Character.getType(this).toByte().let {
-      it == Character.DECIMAL_DIGIT_NUMBER || it == Character.LETTER_NUMBER || it == Character.OTHER_NUMBER
+    internal fun validVersion(version: String): Boolean =
+      version.isNotEmpty() && version.length <= MAX_VERSION && version.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' }
+
+    internal fun validPath(path: String): Boolean {
+      if (!PATH_REGEX.matches(path) || path.contains("..")) return false
+      val lower = path.lowercase()
+      for (prefix in listOf("/murmur", "/hermes", "/__app")) {
+        if (lower == prefix || lower.startsWith("$prefix/")) return false
+      }
+      return true
     }
   }
 }
 
 /** Where the relay's own files go: written whole and swapped in, so a file is never seen half written. */
-internal object Storage {
+public object Storage {
   /**
    * Writes a file whole: beside it first, then moved into its place. Only this app may read it. (An Android app's own
    * folder is private to it already, and encrypted until the phone is first unlocked; this narrows it on file systems
    * that say who may read what.)
    */
-  fun write(file: File, bytes: ByteArray) {
+  public fun write(file: File, bytes: ByteArray) {
     val folder = file.absoluteFile.parentFile
+    folder?.mkdirs()
     val temporary = File.createTempFile(".${file.name}.", ".part", folder)
     try {
-      temporary.writeBytes(bytes)
       ownerOnly(temporary)
-      Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+      temporary.writeBytes(bytes)
+      try {
+        Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+      } catch (_: AtomicMoveNotSupportedException) {
+        Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+      }
     } catch (e: IOException) {
       temporary.delete()
       throw e
     }
   }
 
-  fun ownerOnly(file: File) {
+  public fun ownerOnly(file: File) {
     file.setReadable(false, false)
     file.setReadable(true, true)
     file.setWritable(false, false)
@@ -89,6 +136,14 @@ internal class KeptStore(private val root: File) {
   class Item(val type: String, val data: ByteArray)
 
   private class Manifest(val version: String, /** Each file's path, and its content type. */ val types: Map<String, String>)
+
+  private val writeLock = Any()
+  private val forgotten = AtomicBoolean(false)
+
+  /** Stable key for per-store cooldown tracking. */
+  val key: String get() = root.absolutePath
+
+  val isForgotten: Boolean get() = forgotten.get()
 
   @Volatile
   private var manifest: Manifest? = read(File(root, "current.json"))?.let { json ->
@@ -122,16 +177,32 @@ internal class KeptStore(private val root: File) {
 
   // ── Keeping a build ───────────────────────────────────────────────────────
 
-  /** The files of a build still to fetch. */
-  fun missing(build: Build): List<String> = build.files.filter { !place(it, build.version).exists() }
+  /** The files of a build still to fetch (or whose stored type/digest is missing or mismatched). */
+  fun missing(build: Build): List<String> {
+    val known = noted(build.version)
+    return build.files.filter { path ->
+      if (known[path] == null) return@filter true
+      val target = place(path, build.version)
+      if (!target.exists()) return@filter true
+      val expected = build.hashes[path] ?: return@filter false
+      runCatching { sha256(target.readBytes()) == expected }.getOrDefault(false).not()
+    }
+  }
 
-  fun store(path: String, data: ByteArray, version: String) {
+  /** Total bytes already stored for files of `build` that are not missing. */
+  fun storedSize(build: Build, missing: Set<String>): Long =
+    build.files.filter { it !in missing }.sumOf { place(it, build.version).length() }
+
+  fun store(path: String, data: ByteArray, version: String): Boolean = synchronized(writeLock) {
+    if (forgotten.get()) return false
     folder(version).mkdirs()
     Storage.write(place(path, version), data)
+    true
   }
 
   /** Makes a build the kept one, once all of it is here (its page last), and lets earlier builds go. */
-  fun finish(build: Build, types: Map<String, String>) {
+  fun finish(build: Build, types: Map<String, String>): Boolean = synchronized(writeLock) {
+    if (forgotten.get()) return false
     // Files stored on an earlier, interrupted try keep the type they came with then.
     val known = noted(build.version) + types
     val next = Manifest(build.version, known)
@@ -143,6 +214,7 @@ internal class KeptStore(private val root: File) {
     for (name in root.list() ?: emptyArray()) {
       if (name != build.version && name != "current.json") File(root, name).deleteRecursively()
     }
+    true
   }
 
   /**
@@ -150,25 +222,32 @@ internal class KeptStore(private val root: File) {
    * tries remembered: the next try fetches only what's missing, and knows only those types.
    */
   fun note(types: Map<String, String>, version: String) {
-    if (!folder(version).isDirectory) return
-    try {
-      Storage.write(File(folder(version), "types.json"), json(typesJson(noted(version) + types)))
-    } catch (_: IOException) {
-      // Not remembered: those files are fetched again next time.
+    synchronized(writeLock) {
+      if (forgotten.get() || types.isEmpty() || !folder(version).isDirectory) return
+      try {
+        Storage.write(File(folder(version), "types.json"), json(typesJson(noted(version) + types)))
+      } catch (_: IOException) {
+        // Not remembered: those files are fetched again next time.
+      }
     }
   }
 
   private fun noted(version: String): Map<String, String> = read(File(folder(version), "types.json"))?.let { strings(it) } ?: emptyMap()
 
   fun forget() {
-    root.deleteRecursively()
-    manifest = null
+    forgotten.set(true)
+    synchronized(writeLock) {
+      root.deleteRecursively()
+      manifest = null
+    }
   }
 
   companion object {
     const val PAGE = "/index.html"
 
-    private fun sha256(path: String): String = MessageDigest.getInstance("SHA-256").digest(path.toByteArray(Charsets.UTF_8)).hex()
+    internal fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).hex()
+
+    private fun sha256(path: String): String = sha256(path.toByteArray(Charsets.UTF_8))
 
     private fun read(file: File): JsonObject? =
       runCatching { Json.parseToJsonElement(file.readText()) as? JsonObject }.getOrNull()
@@ -184,20 +263,26 @@ internal class KeptStore(private val root: File) {
 
 /** Fetches a build's files from its Murmur into the store, a few at a time. */
 internal class Keeper(private val pool: ExecutorService) {
-  private var running = false
-  private var lookedAt: Long? = null
+  private val running = HashSet<String>()
+  private val lookedAt = HashMap<String, Long>()
+
+  /** Clears per-store cooldown when a Murmur is forgotten. */
+  fun forget(storeKey: String) {
+    synchronized(this) { lookedAt.remove(storeKey) }
+  }
 
   /** Looks at what build the Murmur is serving and keeps it, unless it's kept already. Waits until it's done. */
   fun keep(dial: Dialer, cookies: String?, store: KeptStore) {
+    val key = store.key
     synchronized(this) {
-      if (running || !longerThan(lookedAt, pauseMs)) return
-      running = true
-      lookedAt = System.nanoTime()
+      if (store.isForgotten || key in running || !longerThan(lookedAt[key], pauseMs)) return
+      running.add(key)
+      lookedAt[key] = System.nanoTime()
     }
     try {
       run(dial, cookies, store)
     } finally {
-      synchronized(this) { running = false }
+      synchronized(this) { running.remove(key) }
     }
   }
 
@@ -208,39 +293,75 @@ internal class Keeper(private val pool: ExecutorService) {
   }
 
   private fun run(dial: Dialer, cookies: String?, store: KeptStore) {
-    val worker = ask(dial, "/sw.js", cookies) ?: return
-    if (worker.status != 200) return
-    val build = Build.read(worker.body.decodeToString()) ?: return
-    if (store.version == build.version) return
+    if (store.isForgotten) return
+    val manifest = ask(dial, "/murmur/shell.json", cookies)
+    val build = if (manifest != null && manifest.status == 200 && manifest.isJSON) {
+      Build.readManifest(manifest.body.decodeToString()) ?: return
+    } else {
+      val worker = ask(dial, "/sw.js", cookies) ?: return
+      if (worker.status != 200) return
+      Build.read(worker.body.decodeToString()) ?: return
+    }
+    if (store.isForgotten || store.version == build.version) return
 
     val types = LinkedHashMap<String, String>()
     val missing = store.missing(build)
+    var totalBytes = store.storedSize(build, missing.toSet())
+    if (totalBytes > Build.MAX_TOTAL_BYTES) return
     // A few at a time: a phone on a slow connection shouldn't be asked for 150 files at once.
     for (batch in missing.chunked(6)) {
-      val asked: List<Pair<String, Future<Answer?>>> = batch.map { path -> path to pool.submit<Answer?> { ask(dial, path, cookies, 30_000) } }
+      if (store.isForgotten) return
+      val asked = ArrayList<Pair<String, Future<Answer?>>>(batch.size)
+      try {
+        for (path in batch) {
+          asked.add(path to pool.submit<Answer?> { ask(dial, path, cookies, 30_000) })
+        }
+      } catch (_: RejectedExecutionException) {
+        asked.forEach { it.second.cancel(true) }
+        store.note(types, build.version)
+        return
+      }
+      var failed = false
       for ((path, future) in asked) {
+        if (failed || store.isForgotten) {
+          future.cancel(true)
+          continue
+        }
         val answer = runCatching { future.get() }.getOrNull()
         val type = answer?.head?.get("Content-Type")
-        // Whatever stops it (the connection dropping, a sign-in page answering in a file's place) leaves it for next time.
-        if (answer == null || !theApps(answer, path.endsWith(".html")) || (type ?: "").lowercase().contains("text/html") && !path.endsWith(".html")) {
-          store.note(types, build.version)
-          return
+        val expectedHash = build.hashes[path]
+        val hashOk = expectedHash == null || (answer != null && KeptStore.sha256(answer.body) == expectedHash)
+        val sizeOk = answer != null && totalBytes + answer.body.size <= Build.MAX_TOTAL_BYTES
+        // Whatever stops it (the connection dropping, a digest mismatch, a sign-in page answering in a file's place) leaves it for next time.
+        if (answer == null || !theApps(answer, path.endsWith(".html")) || (type ?: "").lowercase().contains("text/html") && !path.endsWith(".html") || !hashOk || !sizeOk) {
+          failed = true
+          continue
         }
+        totalBytes += answer.body.size
         types[path] = type ?: "application/octet-stream"
         try {
-          store.store(path, answer.body, build.version)
+          if (!store.store(path, answer.body, build.version)) {
+            failed = true
+            continue
+          }
         } catch (_: IOException) {
-          return
+          failed = true
+          continue
         }
       }
       store.note(types, build.version)
+      if (failed || store.isForgotten) return
     }
+    if (store.isForgotten) return
     val page = ask(dial, KeptStore.PAGE, cookies) ?: return
-    if (!theApps(page, true)) return
+    if (!theApps(page, true) || totalBytes + page.body.size > Build.MAX_TOTAL_BYTES) return
+    val pageHash = build.hashes[KeptStore.PAGE]
+    if (pageHash != null && KeptStore.sha256(page.body) != pageHash) return
     types[KeptStore.PAGE] = page.head["Content-Type"] ?: "text/html; charset=utf-8"
     try {
-      store.store(KeptStore.PAGE, page.body, build.version)
-      store.finish(build, types)
+      if (store.store(KeptStore.PAGE, page.body, build.version)) {
+        store.finish(build, types)
+      }
     } catch (_: IOException) {
     }
   }

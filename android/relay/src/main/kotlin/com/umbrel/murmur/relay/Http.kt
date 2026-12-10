@@ -98,16 +98,33 @@ public class HttpHead(public var startLine: String, headers: List<Header> = empt
       if (end < 0) return if (data.size > LIMIT) Parsed.Malformed else Parsed.Incomplete
       if (end > LIMIT) return Parsed.Malformed
       val lines = String(data, 0, end, Charsets.ISO_8859_1).split("\r\n")
+      // Bare CR or LF inside a head is how one parser disagrees with another about where headers end.
+      if (lines.any { it.contains('\r') || it.contains('\n') }) return Parsed.Malformed
       val startLine = lines.first()
+      if (startLine.any { it.code < 0x20 || it.code == 0x7f }) return Parsed.Malformed
       if (startLine.split(' ').count { it.isNotEmpty() } < 2) return Parsed.Malformed
       val headers = ArrayList<Header>()
+      var hosts = 0
+      var contentLength: Long? = null
       for (line in lines.drop(1)) {
         val colon = line.indexOf(':')
         if (colon <= 0) return Parsed.Malformed
         val name = line.substring(0, colon)
-        // A space before the colon is how request smuggling starts; nothing honest sends one.
-        if (name.any { it.isUnicodeWhitespace() }) return Parsed.Malformed
-        headers.add(Header(name, line.substring(colon + 1).trimSpaces()))
+        // A space before the colon or a control byte is how request smuggling starts; nothing honest sends one.
+        if (name.any { it.isUnicodeWhitespace() || it.code < 0x21 || it.code >= 0x7f }) return Parsed.Malformed
+        val value = line.substring(colon + 1).trimSpaces()
+        if (name.equals("Host", ignoreCase = true) && ++hosts > 1) return Parsed.Malformed
+        if (name.equals("Content-Length", ignoreCase = true)) {
+          val parts = value.split(',').map { it.trimSpaces() }
+          if (parts.isEmpty()) return Parsed.Malformed
+          for (part in parts) {
+            if (part.isEmpty() || !part.all { it in '0'..'9' }) return Parsed.Malformed
+            val parsed = part.toLongOrNull() ?: return Parsed.Malformed
+            if (contentLength != null && contentLength != parsed) return Parsed.Malformed
+            contentLength = parsed
+          }
+        }
+        headers.add(Header(name, value))
       }
       return Parsed.Head(HttpHead(startLine, headers), data.copyOfRange(end + END.size, data.size))
     }
@@ -150,9 +167,21 @@ public sealed class BodyFraming {
     public fun response(head: HttpHead, method: String): BodyFraming {
       val status = head.status
       if (method == "HEAD" || status / 100 == 1 || status == 204 || status == 304) return None
-      if (head.lists("Transfer-Encoding", "chunked")) return Chunked
-      val length = head["Content-Length"]?.trimSpaces()?.toLongOrNull()
-      if (length != null && length >= 0) return if (length == 0L) None else Length(length)
+      // Transfer-Encoding always overrides Content-Length (RFC 9112 §6.3).
+      val transfer = head.all("Transfer-Encoding")
+      if (transfer.isNotEmpty()) {
+        val codings = transfer.flatMap { it.split(',') }.map { it.trimSpaces().lowercase() }.filter { it.isNotEmpty() }
+        return if (codings.lastOrNull() == "chunked") Chunked else UntilClose
+      }
+      val lengths = head.all("Content-Length").flatMap { it.split(',') }.map { it.trimSpaces() }
+      if (lengths.isNotEmpty()) {
+        val parsed = lengths.map { if (it.isNotEmpty() && it.all { c -> c in '0'..'9' }) it.toLongOrNull() else null }
+        if (parsed.all { it != null } && parsed.distinct().size == 1) {
+          val length = parsed.first()!!
+          return if (length == 0L) None else Length(length)
+        }
+        return UntilClose
+      }
       return UntilClose
     }
   }
@@ -171,10 +200,16 @@ public class BodyTracker(framing: BodyFraming) {
 
   private var remaining: Long? = null
   private var chunk: Chunk? = null
+  private var trailerBytes: Int = 0
   public var finished: Boolean = false
     private set
   public var malformed: Boolean = false
     private set
+
+  private companion object {
+    const val TRAILER_LINE_LIMIT = 8 * 1024
+    const val TRAILER_TOTAL_LIMIT = 64 * 1024
+  }
 
   init {
     when (framing) {
@@ -203,9 +238,15 @@ public class BodyTracker(framing: BodyFraming) {
         is Chunk.Size -> {
           val byte = data[index++].toInt() and 0xff
           if (byte == 0x0A) {
-            // "1a;ext=1\r": the size, in hex, up to any extension.
-            val hex = state.line.toString().substringBefore(';').trim()
-            val size = hex.toLongOrNull(16)
+            // "1a;ext=1\r": strict hex size, up to any extension, ended with CRLF.
+            val raw = state.line.toString()
+            if (!raw.endsWith('\r')) {
+              malformed = true
+              finished = true
+              return body.toByteArray()
+            }
+            val hex = raw.dropLast(1).substringBefore(';').trimSpaces()
+            val size = if (hex.isNotEmpty() && hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) hex.toLongOrNull(16) else null
             if (size == null || size < 0) {
               malformed = true
               finished = true
@@ -228,15 +269,38 @@ public class BodyTracker(framing: BodyFraming) {
           chunk = if (state.left == take.toLong()) Chunk.DataEnd(2) else Chunk.Data(state.left - take)
         }
         is Chunk.DataEnd -> {
-          index++
-          chunk = if (state.left == 1) Chunk.Size(StringBuilder()) else Chunk.DataEnd(state.left - 1)
+          val byte = data[index++].toInt() and 0xff
+          val expected = if (state.left == 2) 0x0D else 0x0A
+          if (byte != expected) {
+            malformed = true
+            finished = true
+            return body.toByteArray()
+          }
+          chunk = if (state.left == 1) Chunk.Size(StringBuilder()) else Chunk.DataEnd(1)
         }
         is Chunk.Trailer -> {
           val byte = data[index++].toInt() and 0xff
+          trailerBytes++
+          if (trailerBytes > TRAILER_TOTAL_LIMIT) {
+            malformed = true
+            finished = true
+            return body.toByteArray()
+          }
           if (byte == 0x0A) {
-            if (state.line.toString().trim().isEmpty()) finished = true else chunk = Chunk.Trailer(StringBuilder())
+            val raw = state.line.toString()
+            if (!raw.endsWith('\r')) {
+              malformed = true
+              finished = true
+              return body.toByteArray()
+            }
+            if (raw.length == 1) finished = true else chunk = Chunk.Trailer(StringBuilder())
           } else {
             state.line.append(byte.toChar())
+            if (state.line.length > TRAILER_LINE_LIMIT) {
+              malformed = true
+              finished = true
+              return body.toByteArray()
+            }
           }
         }
       }

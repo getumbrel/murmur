@@ -52,6 +52,9 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.Semaphore
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /** A Murmur this device knows: one whose code it was shown, and that lets it in. */
@@ -205,6 +208,13 @@ public class Relay(
     @Volatile
     internal var headTimeoutMs: Long = 30_000
 
+    /** How long an `/__app/api/` request gets between body reads before it's let go. */
+    @Volatile
+    internal var bodyTimeoutMs: Long = 30_000
+
+    /** The most local connections served at once, capping thread and memory use against local DoS. */
+    internal const val MAX_CONNECTIONS: Int = 128
+
     private val LOOPBACK: InetAddress = InetAddress.getByAddress("localhost", byteArrayOf(127, 0, 0, 1))
 
     /** The header Anywhere puts on every answer it gives itself, never on one of Murmur's own (server/anywhere.ts, `MARK`). */
@@ -262,9 +272,10 @@ public class Relay(
   public var own: ((Call) -> Boolean)? = null
 
   /**
-   * Whether a connection comes from the app's own process: asked once for each accepted connection, before anything of
-   * it is read. A cookie is sent to every port of this device, so it can end up somewhere else on the phone; where the
-   * web view connects from inside the app's process, this makes a cookie taken elsewhere worth nothing.
+   * Whether a connection comes from the app's own process: asked lazily once a request carries the app's cookie (or
+   * `/__app/enter` with the launch secret), never on unauthenticated traffic. A cookie is sent to every port of this
+   * device, so it can end up somewhere else on the phone; where the web view connects from inside the app's process,
+   * this makes a cookie taken elsewhere worth nothing.
    *
    * What's decided from it (`Admission`): the first request of the launch that carries the app's cookie (which only the
    * app's own web view has at that moment) says whether the web view connects from this process. If it does, every
@@ -282,8 +293,13 @@ public class Relay(
 
   internal val admission = Admission { strict -> onAdmission?.invoke(strict) }
 
-  /** Each connection's thread, and the threads that pass a request on and keep the app. */
-  internal val pool: ExecutorService = Executors.newCachedThreadPool(threads("murmur-relay"))
+  /** Active local connections cap; prevents unauthenticated local apps from exhausting threads. */
+  private val connections = Semaphore(MAX_CONNECTIONS)
+
+  /** Bounded worker pool: enough for MAX_CONNECTIONS exchanges + pumpUp threads + keeper/background work, shrinking to 0 when idle. */
+  internal val pool: ExecutorService = ThreadPoolExecutor(
+    0, MAX_CONNECTIONS * 2 + 32, 60L, TimeUnit.SECONDS, SynchronousQueue(), threads("murmur-relay"),
+  )
   private val timer = Executors.newSingleThreadScheduledExecutor(threads("murmur-relay-timer"))
   private val keeper = Keeper(pool)
   private val exchanges: MutableSet<Exchange> = ConcurrentHashMap.newKeySet()
@@ -296,6 +312,7 @@ public class Relay(
   private val known = ArrayList<Server>()
   /** The one it opens, by its id. */
   private var current: String? = null
+  private val stores = HashMap<String, KeptStore>()
   private var keptStore: KeptStore?
   private var reachNow: Reach? = null
   /**
@@ -336,7 +353,8 @@ public class Relay(
 
   private val file: File get() = File(storage, "murmurs.json")
 
-  private fun store(id: String): KeptStore = KeptStore(File(File(storage, "kept"), id))
+  /** Behind `lock`: returns the live KeptStore for `id`, so forgetting marks the exact instance any Keeper holds. */
+  private fun store(id: String): KeptStore = stores.getOrPut(id) { KeptStore(File(File(storage, "kept"), id)) }
 
   /** The Murmur this device opens. Behind `lock`. */
   private val saved: Server? get() = known.firstOrNull { it.id == current }
@@ -438,12 +456,18 @@ public class Relay(
   }
 
   private fun letGo(id: String?, tell: Boolean) {
-    val (server, cookies, wasCurrent) = synchronized(lock) {
+    val target: Server
+    val cookies: String?
+    val wasCurrent: Boolean
+    val droppedStore: KeptStore?
+    synchronized(lock) {
       val server = known.firstOrNull { it.id == (id ?: current) } ?: return
-      val wasCurrent = server.id == current
+      target = server
+      wasCurrent = server.id == current
       // (Asked as the page is signed in, when it's the one that was open.)
-      val cookies = if (wasCurrent) pageCookies else null
+      cookies = if (wasCurrent) pageCookies else null
       known.removeAll { it.id == server.id }
+      droppedStore = stores.remove(server.id)
       if (wasCurrent) {
         current = known.lastOrNull()?.id
         keptStore = current?.let { store(it) }
@@ -451,7 +475,6 @@ public class Relay(
         failedAt = null
         pageCookies = null
       }
-      Triple(server, cookies, wasCurrent)
     }
     val carrier = carrier
     if (tell && carrier != null) {
@@ -459,16 +482,18 @@ public class Relay(
       try {
         pool.execute {
           try {
-            Ask.send(Dial.to(server.remote, carrier), "DELETE", "/murmur/anywhere/phones/${carrier.id}", "{}".toByteArray(), cookies)
+            Ask.send(Dial.to(target.remote, carrier), "DELETE", "/murmur/anywhere/phones/${carrier.id}", "{}".toByteArray(), cookies)
           } catch (_: Exception) {
           }
         }
       } catch (_: RejectedExecutionException) {
       }
     }
-    store(server.id).forget()
+    val toForget = droppedStore ?: KeptStore(File(File(storage, "kept"), target.id))
+    toForget.forget()
+    keeper.forget(toForget.key)
     save()
-    val gone = server.id
+    val gone = target.id
     onForgotten?.let { told -> tell { told(gone) } }
     if (wasCurrent) announce()
   }
@@ -498,7 +523,7 @@ public class Relay(
         }
         listener = socket
         port = candidate
-        pool.execute { accept(socket) }
+        Thread({ accept(socket) }, "murmur-relay-accept").apply { isDaemon = true }.start()
         return
       }
       throw last ?: IOException("No port to listen on")
@@ -535,13 +560,21 @@ public class Relay(
       } catch (_: IOException) {
         return
       }
+      if (!connections.tryAcquire()) {
+        quietly { socket.close() }
+        continue
+      }
+      val check = admits
+      val checkOurs: (() -> Boolean)? = check?.let { fn ->
+        { try { fn(socket) } catch (_: Throwable) { false } }
+      }
       val exchange = try {
         socket.tcpNoDelay = true
-        // A connection that says nothing isn't kept waiting on for long: each one holds a thread. Once its request's head
-        // is in, it may be as slow as it likes (an upload, a live connection).
+        // A connection that says nothing isn't kept waiting on for long: each one holds a thread.
         socket.soTimeout = headTimeoutMs.toInt()
-        Exchange(this, SocketWire(socket)) { quietly { socket.soTimeout = 0 } }
+        Exchange(this, SocketWire(socket), { ms -> quietly { socket.soTimeout = ms } }, checkOurs)
       } catch (_: IOException) {
+        connections.release()
         quietly { socket.close() }
         continue
       }
@@ -549,17 +582,17 @@ public class Relay(
       try {
         pool.execute {
           try {
-            // Who's at the other end, before a byte of it is read.
-            exchange.ours = admits?.let { check -> try { check(socket) } catch (_: Throwable) { false } }
             exchange.run()
           } finally {
             exchanges.remove(exchange)
+            connections.release()
           }
         }
       } catch (_: RejectedExecutionException) {
         exchanges.remove(exchange)
+        connections.release()
         quietly { socket.close() }
-        return
+        if (pool.isShutdown) return
       }
     }
   }
@@ -612,10 +645,11 @@ public class Relay(
   /** Whether Murmur failed to answer a moment ago: the rest of a page's requests needn't each wait to find out. */
   internal val justFailed: Boolean get() = synchronized(lock) { failedAt != null && !longerThan(failedAt, 1_500) }
 
-  /** Notes whether the Murmur this device opens answered the last time a page asked. Saved only when that changes. */
-  private fun note(away: Boolean?) {
+  /** Notes whether `serverId` answered the last time a page asked. Saved only when that changes. */
+  private fun note(serverId: String, away: Boolean?) {
     val changed = synchronized(lock) {
-      val index = known.indexOfFirst { it.id == current }
+      if (current != serverId) return
+      val index = known.indexOfFirst { it.id == serverId }
       if (index < 0 || known[index].away == away) {
         false
       } else {
@@ -626,9 +660,18 @@ public class Relay(
     if (changed) save()
   }
 
-  internal fun noteFailed() {
-    synchronized(lock) { failedAt = System.nanoTime() }
-    note(away = true)
+  internal fun noteFailed(serverId: String) {
+    synchronized(lock) {
+      if (current != serverId) return
+      failedAt = System.nanoTime()
+    }
+    note(serverId, away = true)
+  }
+
+  internal fun noteReach(serverId: String, value: Reach?) {
+    synchronized(lock) {
+      if (current == serverId) reachNow = value
+    }
   }
 
   /** A device with no connection at all can't reach anything: its kept page opens at once. */
@@ -646,15 +689,16 @@ public class Relay(
   internal val patienceMs: Long get() = if (hopeless) 0 else if (server?.away == true) minOf(1_000, Relay.patienceMs) else Relay.patienceMs
 
   /** Murmur answered a page: it's in reach, and its app is worth keeping. */
-  internal fun noteReached(cookies: String?) {
+  internal fun noteReached(serverId: String, cookies: String?) {
     val (server, kept) = synchronized(lock) {
+      if (current != serverId) return
       reachNow = null
       failedAt = null
       if (cookies != null) pageCookies = cookies
       saved to keptStore
     }
-    note(away = null)
-    if (server == null || kept == null) return
+    note(serverId, away = null)
+    if (server == null || server.id != serverId || kept == null) return
     val dial = dial(server) ?: return
     after(keepAfterMs) { keeper.keep(dial, cookies, kept) }
   }

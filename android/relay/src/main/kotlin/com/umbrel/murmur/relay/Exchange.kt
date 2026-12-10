@@ -16,13 +16,25 @@ import kotlinx.serialization.json.JsonElement
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.security.MessageDigest
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
 
-/** @param headRead Called once the request's head has all arrived: the page may take its time from then on. */
-internal class Exchange(val relay: Relay, private val down: Wire, private val headRead: () -> Unit = {}) {
-  /** Guards `up`, `answered` and `over`, which the exchange's thread, the one passing the request on and a timer all touch. */
+/**
+ * @param setTimeout Updates the local socket's read timeout (0 for streaming/upgraded exchanges).
+ * @param checkOurs Lazily asks whether this connection belongs to the app's own process (`Relay.admits`), only after the launch secret is verified.
+ */
+internal class Exchange(
+  val relay: Relay,
+  private val down: Wire,
+  private val setTimeout: (Int) -> Unit = {},
+  private val checkOurs: (() -> Boolean)? = null,
+) {
+  /** Guards `up`, `answered`, `over`, and `dialingThread`, which the exchange's thread, the one passing the request on and a timer all touch. */
   private val lock = Any()
+  /** Serializes writes to `down` between 1xx informational heads and the final response head, without holding `lock` across blocking I/O. */
+  private val writeLock = Any()
   private var up: Wire? = null
+  private var dialingThread: Thread? = null
   /** An answer is on its way down, from somewhere: nothing else may start one. */
   private var answered = false
   private var over = false
@@ -38,10 +50,8 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
   private var pending = EMPTY
   /** The request is its head alone: nothing more is read from whoever sent it. */
   private var headOnly = false
-
-  /** Whether the connection comes from the app's own process (`Relay.admits`), set before `run`; null when nobody asks. */
-  @Volatile
-  var ours: Boolean? = null
+  /** An unauthenticated OAuth/SSO return from another browser: stripped of incoming/outgoing credentials. */
+  private var strangerReturn = false
 
   /** Runs the whole exchange, on the calling thread. */
   fun run() {
@@ -57,11 +67,12 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
 
   /** Lets both sides go at once. */
   fun close() {
-    val up = synchronized(lock) {
+    val (up, dialing) = synchronized(lock) {
       over = true
-      this.up
+      this.up to this.dialingThread
     }
     patience?.cancel(false)
+    if (dialing != null && dialing !== Thread.currentThread()) dialing.interrupt()
     down.cancel()
     up?.cancel()
   }
@@ -80,25 +91,25 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
 
   /** The answer is all down: say so to the page, and let Murmur go. */
   private fun end() {
-    val up = synchronized(lock) {
+    val (up, dialing) = synchronized(lock) {
       over = true
-      this.up
+      this.up to this.dialingThread
     }
     patience?.cancel(false)
+    if (dialing != null && dialing !== Thread.currentThread()) dialing.interrupt()
     down.finish()
     up?.cancel()
   }
 
   private fun readRequest() {
-    var buffer = EMPTY
+    val buffer = ByteArrayOutputStream()
     while (true) {
       val data = down.read()
-      buffer += data
-      when (val parsed = HttpHead.parse(buffer)) {
+      if (data.isNotEmpty()) buffer.write(data)
+      when (val parsed = HttpHead.parse(buffer.toByteArray())) {
         is HttpHead.Parsed.Head -> {
           request = parsed.head
           pending = parsed.rest
-          headRead()
           return route()
         }
         HttpHead.Parsed.Incomplete -> if (data.isEmpty()) return close()
@@ -121,12 +132,14 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
     if (head["Cache-Control"] == null) head.set("Cache-Control", "no-store")
     head.set("X-Content-Type-Options", "nosniff")
     head.set("Connection", "close")
-    val sent = if (request.method == "HEAD" || body.isEmpty()) {
-      down.write(head.serialized)
-    } else if (body.size < READ_SIZE) {
-      down.write(head.serialized + body)
-    } else {
-      down.write(head.serialized) && down.write(body)
+    val sent = synchronized(writeLock) {
+      if (request.method == "HEAD" || body.isEmpty()) {
+        down.write(head.serialized)
+      } else if (body.size < READ_SIZE) {
+        down.write(head.serialized + body)
+      } else {
+        down.write(head.serialized) && down.write(body)
+      }
     }
     if (sent) end() else close()
   }
@@ -145,8 +158,25 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
 
   /** The rest of a request's body, for the app's own API: small, and all of it. Null when it was answered or let go instead. */
   fun readBody(limit: Int = 64 * 1024): ByteArray? {
-    // (A length that isn't a number is none.)
-    val length = (request["Content-Length"]?.toIntOrNull() ?: 0).coerceAtLeast(0)
+    if (request["Transfer-Encoding"] != null) {
+      respond(400, "Bad Request")
+      return null
+    }
+    val rawLength = request["Content-Length"]?.trimSpaces()
+    val length = if (rawLength == null) {
+      0
+    } else {
+      if (rawLength.isEmpty() || !rawLength.all { it in '0'..'9' }) {
+        respond(400, "Bad Request")
+        return null
+      }
+      val parsed = rawLength.toLongOrNull()
+      if (parsed == null || parsed > limit) {
+        respond(413, "Content Too Large")
+        return null
+      }
+      parsed.toInt()
+    }
     if (length > limit) {
       respond(413, "Content Too Large")
       return null
@@ -227,41 +257,55 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
       return app.isNotEmpty() && app[0].isAsciiLetterOrDigit() && app.all { it.isAsciiLetterOrDigit() || it in "._-" }
     }
 
+  private val isUpgrade: Boolean get() = request.lists("Connection", "upgrade") || request["Upgrade"] != null
+
   /**
    * Whether the page asking is the one at this address: the web view says where a request comes from (`Sec-Fetch-Site`),
-   * and where it doesn't, a request from another page names it (`Origin`).
+   * and where it doesn't, a request from another page names it (`Origin`). Fails closed when neither is present.
    */
   private val isOwnPages: Boolean
     get() {
-      val site = request["Sec-Fetch-Site"]
-      if (site != null) return site.lowercase() == "same-origin" || site.lowercase() == "none"
-      val origin = request["Origin"] ?: return true
-      return origin.lowercase() == local
+      val site = request["Sec-Fetch-Site"]?.lowercase()
+      val origin = request["Origin"]?.lowercase()
+      if (site != null) {
+        if (site != "same-origin" && site != "none") return false
+        return origin == null || origin == local
+      }
+      if (origin != null) return origin == local
+      return false
     }
 
   private fun route() {
+    // Ambiguous framing on a request is refused before anything else (RFC 9112 §6.3).
+    if (request["Transfer-Encoding"] != null && request["Content-Length"] != null) return respond(400, "Bad Request")
     // The name the page was asked by must be this device's own: no other site can point its name here and be let in.
-    val host = request["Host"]
-    if (host == null || host.lowercase() !in relay.authorities()) return respond(403, "Forbidden")
-    // From outside the app's process, once that's known to be where the web view isn't: no answer at all (Relay.admits).
-    val ours = ours
-    if (ours != null && !relay.admission.stranger(ours, isReturn)) return close()
+    val hosts = request.all("Host")
+    if (hosts.size != 1 || hosts[0].lowercase() !in relay.authorities()) return respond(403, "Forbidden")
     if (path == "/__app/enter") return enter()
     val carries = Cookies.pairs(request["Cookie"]).any { it.first == Relay.COOKIE && same(it.second, relay.secret) }
-    if (carries && ours != null && !relay.admission.cookie(ours)) return close()
+    // Check process ownership lazily, ONLY after the request proves it carries the launch cookie (prevents unauthenticated local DoS).
+    if (carries && checkOurs != null && relay.admission.mode != Admission.Mode.OFF) {
+      if (!relay.admission.cookie(checkOurs.invoke())) return close()
+    }
     if (relay.isGuarded && !carries && !isReturn) return respond(403, "Forbidden")
     if (relay.isGuarded && !carries) {
-      // A stranger's return is its address and nothing more: no body to carry a second request in behind it.
-      if (pending.isNotEmpty() || request["Content-Length"] != null || request["Transfer-Encoding"] != null) return respond(403, "Forbidden")
+      // A stranger's return is its address and nothing more: no upgrade, no body to carry a second request in behind it.
+      if (isUpgrade || pending.isNotEmpty() || request["Content-Length"] != null || request["Transfer-Encoding"] != null) {
+        return respond(403, "Forbidden")
+      }
+      strangerReturn = true
       headOnly = true
     }
     // A cookie goes to every port of this device, so a page from another one, shown in the window for a while, carries
-    // it too. Whatever changes something, and every call of the app's own, has to come from Murmur's own page.
-    if (relay.isGuarded && (request.method != "GET" && request.method != "HEAD" || path.startsWith("/__app/api/")) && !isOwnPages) {
+    // it too. Whatever changes something, any protocol upgrade, and every call of the app's own, has to come from Murmur's own page.
+    if (relay.isGuarded && (request.method != "GET" && request.method != "HEAD" || isUpgrade || path.startsWith("/__app/api/")) && !isOwnPages) {
       return respond(403, "Forbidden")
     }
 
-    if (isApp) return shell()
+    if (isApp) {
+      setTimeout(Relay.bodyTimeoutMs.toInt())
+      return shell()
+    }
     // No Murmur yet: every screen is the app's own first one.
     val server = relay.server
       ?: return if (isPage) respond(302, "Found", headers = listOf(HttpHead.Header("Location", "/__app/"))) else respond(503, "Service Unavailable")
@@ -281,6 +325,10 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
     if (request.method != "GET" || !same(value("key"), relay.secret) || !to.startsWith("/") || to.startsWith("//") || to.contains('\\')) {
       return respond(403, "Forbidden")
     }
+    // In strict mode, even with the launch secret, only this process may enter.
+    if (checkOurs != null && relay.admission.mode == Admission.Mode.STRICT) {
+      if (!relay.admission.stranger(checkOurs.invoke(), isReturn = false)) return close()
+    }
     // As a URL may hold it, so nothing in it can end the header and start another.
     val target = Query.encode(to, "!$&'()*+,-./:;=?@_~#%")
     respond(302, "Found", headers = listOf(
@@ -291,7 +339,7 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
 
   // ── To Murmur and back ────────────────────────────────────────────────────
 
-  private val local: String get() = "http://${request["Host"] ?: ""}"
+  private val local: String get() = "http://${(request["Host"] ?: "").lowercase()}"
 
   /** The request as Murmur should get it, and the cookies it carries. */
   private class Addressed(val head: HttpHead, val cookies: String)
@@ -300,31 +348,47 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
   private fun addressed(upstream: Upstream, upgrade: Boolean): Addressed {
     val outgoing = request.copy()
     outgoing.set("Host", upstream.authority)
-    // Murmur checks that a request comes from its own page (server/http.ts): it does.
-    val origin = outgoing["Origin"]
-    if (origin != null && origin.lowercase() == local) outgoing.set("Origin", upstream.origin)
-    val referer = outgoing["Referer"]
-    if (referer != null && referer.lowercase().startsWith(local)) outgoing.set("Referer", upstream.origin + referer.substring(local.length))
-    val cookies = Cookies.pairs(outgoing["Cookie"]).filter { it.first != Relay.COOKIE }
-    val cookieHeader = Cookies.header(cookies)
-    if (cookies.isEmpty()) outgoing.remove("Cookie") else outgoing.set("Cookie", cookieHeader)
+    val cookieHeader: String
+    if (strangerReturn) {
+      // Unauthenticated OAuth/SSO returns from another browser carry no credentials or origin claims upstream.
+      outgoing.remove("Cookie")
+      outgoing.remove("Origin")
+      outgoing.remove("Referer")
+      outgoing.remove("X-Murmur-Hermes")
+      cookieHeader = ""
+    } else {
+      // Murmur checks that a request comes from its own page (server/http.ts): it does.
+      val origin = outgoing["Origin"]
+      if (origin != null && origin.lowercase() == local) outgoing.set("Origin", upstream.origin)
+      val referer = outgoing["Referer"]
+      if (referer != null && referer.regionMatches(0, local, 0, local.length, ignoreCase = true) && (referer.length == local.length || referer[local.length] in "/?#")) {
+        outgoing.set("Referer", upstream.origin + referer.substring(local.length))
+      }
+      val cookies = Cookies.pairs(outgoing["Cookie"]).filter { it.first != Relay.COOKIE }
+      cookieHeader = Cookies.header(cookies)
+      if (cookies.isEmpty()) outgoing.remove("Cookie") else outgoing.set("Cookie", cookieHeader)
+    }
     // One request to a stream: where each answer ends is then never in doubt.
-    if (!upgrade) outgoing.set("Connection", "close")
+    if (!upgrade) {
+      outgoing.set("Connection", "close")
+      outgoing.remove("Upgrade")
+    }
     outgoing.remove("Keep-Alive")
     outgoing.remove("Proxy-Connection")
     return Addressed(outgoing, cookieHeader)
   }
 
   private fun proxy(server: Server) {
+    setTimeout(0)
     val page = isPage
     val keptPage = if (page) relay.kept?.page else null
     val upgrade = request.lists("Connection", "upgrade")
 
     val away = { _: DialError ->
       if (claim()) {
-        relay.noteFailed()
+        relay.noteFailed(server.id)
         // Why, for the app's own page to say when it stands in here.
-        if (page && keptPage == null) relay.reach = Relay.Reach.UNREACHABLE
+        if (page && keptPage == null) relay.noteReach(server.id, Relay.Reach.UNREACHABLE)
         when {
           keptPage != null -> serve(keptPage, kept = true, claimed = true)
           // As a browser sees a server that's away: no answer at all.
@@ -333,14 +397,26 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
         }
       }
     }
+    if (relay.hopeless && keptPage != null) return away(DialError.UNREACHABLE)
     val dial = relay.dial(server) ?: return away(DialError.UNREACHABLE)
     if ((relay.justFailed || relay.hopeless) && !page) return close()
     if (keptPage != null) patience = relay.after(relay.patienceMs) { away(DialError.UNREACHABLE) }
 
+    val proceed = synchronized(lock) {
+      if (answered || over) false
+      else {
+        dialingThread = Thread.currentThread()
+        true
+      }
+    }
+    if (!proceed) return
     val dialed = try {
       dial.dial(Dial.PATIENCE_MS)
     } catch (e: DialException) {
       return away(e.error)
+    } finally {
+      synchronized(lock) { dialingThread = null }
+      Thread.interrupted()
     }
     val wire = dialed.wire
     val taken = synchronized(lock) {
@@ -354,33 +430,46 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
     if (!taken) return wire.cancel()
     val outgoing = addressed(dialed.upstream, upgrade)
     val sent = wire.write(outgoing.head.serialized + pending)
+    val sentBodyBytes = pending.size.toLong()
     pending = EMPTY
     if (!sent) return away(DialError.UNREACHABLE)
-    if (!headOnly) relay.pool.execute { pumpUp(wire) }
+    val chunked = request["Transfer-Encoding"] != null
+    val contentLength = request["Content-Length"]?.trimSpaces()?.toLongOrNull() ?: 0L
+    if (!headOnly && (upgrade || chunked || contentLength > sentBodyBytes)) {
+      try {
+        relay.pool.execute { pumpUp(wire, upgrade) }
+      } catch (_: RejectedExecutionException) {
+        return close()
+      }
+    }
     readAnswer(server, wire, page, keptPage, dialed.upstream, outgoing.cookies, away)
   }
 
   /** The request's body, and after an upgrade whatever the page says: on to Murmur as it comes. On a thread of its own. */
-  private fun pumpUp(up: Wire) {
+  private fun pumpUp(up: Wire, upgrade: Boolean) {
     while (true) {
       val data = down.read()
       if (isOver) return
-      // The page went away (a fetch given up on, a tab closed): so does its request.
-      if (data.isEmpty() || !up.write(data)) return close()
+      if (data.isEmpty()) {
+        // After an upgrade, either side closing ends the tunnel; on a normal HTTP request, TCP half-close only ends the request body.
+        if (upgrade) close() else up.finishWrite()
+        return
+      }
+      if (!up.write(data)) return close()
     }
   }
 
   private fun readAnswer(server: Server, up: Wire, page: Boolean, keptPage: KeptStore.Item?, upstream: Upstream, cookies: String, away: (DialError) -> Unit) {
-    var buffer = EMPTY
+    val buffer = ByteArrayOutputStream()
     var ended = false
     while (true) {
-      when (val parsed = HttpHead.parse(buffer)) {
+      when (val parsed = HttpHead.parse(buffer.toByteArray())) {
         HttpHead.Parsed.Incomplete -> {
           if (ended) return away(DialError.UNREACHABLE)
           val data = up.read()
           if (synchronized(lock) { answered || over }) return
           ended = data.isEmpty()
-          buffer += data
+          if (data.isNotEmpty()) buffer.write(data)
         }
         HttpHead.Parsed.Malformed -> return away(DialError.UNREACHABLE)
         is HttpHead.Parsed.Head -> {
@@ -403,12 +492,15 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
             if (claim()) serve(keptPage, kept = true, claimed = true)
             return
           }
-          // "Early hints" and the like: passed on, and the real answer follows. (Held to the lock, so the kept page
-          // can't start down in the middle of it.)
+          // "Early hints" and the like: passed on, and the real answer follows. Serialized by `writeLock` (never `lock`,
+          // so `close()` can cancel the socket without blocking on a stalled write).
           if (head.status in 100 until 200 && head.status != 101) {
-            val passed = synchronized(lock) { if (answered || over) null else down.write(head.serialized) }
-            if (passed == null) return
-            buffer = parsed.rest
+            val passed = synchronized(writeLock) {
+              if (synchronized(lock) { answered || over }) false else down.write(head.serialized)
+            }
+            if (!passed) return
+            buffer.reset()
+            if (parsed.rest.isNotEmpty()) buffer.write(parsed.rest)
             continue
           }
           if (!claim()) return
@@ -417,21 +509,25 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
             // app would only fail in ways nobody could explain).
             val apart = relay.apart(head)
             if (apart != null) {
-              relay.reach = apart
+              relay.noteReach(server.id, apart)
               up.cancel()
               return shellPage(claimed = true)
             }
           }
           // Sent on to another port of this device, the page would take the relay's cookie there (Loopback). (Murmur's own
           // address is the local one to the page, whatever it is: that's rewritten below.)
-          val pointed = head["Location"]?.takeIf { !isUpstreams(it, upstream) }?.let { if (it.startsWith("//")) "http:$it" else it }
+          val pointed = head["Location"]?.takeIf { !isUpstreams(it, upstream) }?.let { raw ->
+            val cleaned = raw.trim { c -> c.code <= 0x20 }.filterNot { c -> c == '\t' || c == '\r' || c == '\n' }.replace('\\', '/')
+            if (cleaned.startsWith("//")) "http:$cleaned" else cleaned
+          }
           if (pointed != null && Loopback.isOther(pointed, relay.origin)) {
             up.cancel()
             return respond(403, "Forbidden", claimed = true)
           }
-          if (page && head.status in 200 until 400) relay.noteReached(cookies.ifEmpty { null })
+          if (page && head.status in 200 until 400) relay.noteReached(server.id, cookies.ifEmpty { null })
           val tracker = if (head.status == 101) null else BodyTracker(BodyFraming.response(head, request.method))
-          if (!down.write(rewritten(head, upstream))) return close()
+          val wroteHead = synchronized(writeLock) { down.write(rewritten(head, upstream, stripCookies = strangerReturn)) }
+          if (!wroteHead) return close()
           return pass(up, parsed.rest, tracker)
         }
       }
@@ -448,6 +544,7 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
     while (true) {
       if (isOver) return
       tracker?.consume(data)
+      if (tracker?.malformed == true) return close()
       val last = ended || tracker?.finished == true
       if (data.isNotEmpty() && !down.write(data)) return close()
       if (isOver) return
@@ -458,17 +555,25 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
   }
 
   /** The answer's head, as the page at its local address should see it. */
-  private fun rewritten(head: HttpHead, upstream: Upstream): ByteArray {
+  private fun rewritten(head: HttpHead, upstream: Upstream, stripCookies: Boolean = false): ByteArray {
     val out = head.copy()
     out.remove("Set-Cookie")
-    for (line in head.all("Set-Cookie")) {
-      val cookie = Cookies.parse(line) ?: continue
-      // Only a secure page may hold these, and the page here is plain http on this device. Murmur sets none; one from
-      // something else on the way is nothing the page could use.
-      if (cookie.name.startsWith("__Host-") || cookie.name.startsWith("__Secure-")) continue
-      // The cookie is for the address the page is at, which isn't Murmur's own name and isn't https.
-      val attributes = cookie.attributes.filter { !it.lowercase().startsWith("domain=") && it.lowercase() != "secure" }
-      out.headers.add(HttpHead.Header("Set-Cookie", (listOf("${cookie.name}=${cookie.value}") + attributes).joinToString("; ")))
+    if (!stripCookies) {
+      for (line in head.all("Set-Cookie")) {
+        val cookie = Cookies.parse(line) ?: continue
+        // Never allow upstream to overwrite or clear the relay's own admission cookie.
+        if (cookie.name.equals(Relay.COOKIE, ignoreCase = true)) continue
+        // Only a secure page may hold these, and the page here is plain http on this device. Murmur sets none; one from
+        // something else on the way is nothing the page could use.
+        val lowerName = cookie.name.lowercase()
+        if (lowerName.startsWith("__host-") || lowerName.startsWith("__secure-")) continue
+        // The cookie is for the address the page is at, which isn't Murmur's own name and isn't https.
+        val attributes = cookie.attributes.filter { attr ->
+          val attrName = attr.substringBefore('=').trimSpaces().lowercase()
+          attrName != "domain" && attrName != "secure" && attrName != "partitioned"
+        }
+        out.headers.add(HttpHead.Header("Set-Cookie", (listOf("${cookie.name}=${cookie.value}") + attributes).joinToString("; ")))
+      }
     }
     // A redirect to Murmur's own address stays on the local one. Any other goes where it says.
     val location = head["Location"]
@@ -477,9 +582,10 @@ internal class Exchange(val relay: Relay, private val down: Wire, private val he
       out.set("Connection", "close")
       out.remove("Keep-Alive")
     }
-    // Promises about Murmur's own address that mean nothing at this one.
+    // Promises about Murmur's own address that mean nothing at this one, and internal relay timing markers.
     out.remove("Strict-Transport-Security")
     out.remove("Alt-Svc")
+    out.remove("Server-Timing")
     return out.serialized
   }
 

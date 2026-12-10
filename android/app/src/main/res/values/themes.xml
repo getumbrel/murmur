@@ -11,7 +11,7 @@
     <item name="android:windowLightNavigationBar">true</item>
     <item name="android:enforceNavigationBarContrast">false</item>
     <item name="android:enforceStatusBarContrast">false</item>
-    <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+    <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
   </style>
 
   <!-- Android's splash: Murmur's colour alone, from the tap. The window's cover takes over at its first frame, and draws

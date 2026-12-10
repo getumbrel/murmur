@@ -98,11 +98,24 @@ class RelayTest : Quick() {
     assertEquals(403, page.get("/__app/api/state", cookie = false)?.status)
     assertTrue(upstairs.requests.isEmpty())
 
-    // Where an app's sign-in comes back, in another browser: let through, as Murmur's own server lets it.
-    val back = page.get("/hermes/api/mcp/oauth/callback/notion?code=1&state=2", cookie = false)
+    // Where an app's sign-in comes back, in another browser: let through, as Murmur's own server lets it,
+    // but stripped of incoming credentials/origin headers, stripped of outgoing Set-Cookie, and never upgraded.
+    upstairs.answer { Reply(200, listOf(header("Set-Cookie", "murmur_session=leaked; Path=/")), "ok") }
+    val back = page.get("/hermes/api/mcp/oauth/callback/notion?code=1&state=2", listOf(
+      header("Cookie", "other=secret"), header("Origin", "http://${page.host}"),
+      header("Referer", "http://${page.host}/x"), header("X-Murmur-Hermes", "env"),
+    ), cookie = false)
     assertEquals(200, back?.status)
-    assertEquals("/hermes/api/mcp/oauth/callback/notion", upstairs.requests.lastOrNull()?.path)
+    assertEquals(emptyList(), back?.head?.all("Set-Cookie"))
+    val seenReturn = assertNotNull(upstairs.requests.lastOrNull())
+    assertEquals("/hermes/api/mcp/oauth/callback/notion", seenReturn.path)
+    assertNull(seenReturn["Cookie"])
+    assertNull(seenReturn["Origin"])
+    assertNull(seenReturn["Referer"])
+    assertNull(seenReturn["X-Murmur-Hermes"])
     val asked = upstairs.requests.size
+    assertEquals(403, page.get("/hermes/api/mcp/oauth/callback/notion", listOf(header("Connection", "Upgrade"), header("Upgrade", "websocket")), cookie = false)?.status)
+    assertEquals(403, page.get("/hermes/api/mcp/oauth/callback/notion", listOf(header("Upgrade", "websocket")), cookie = false)?.status)
     assertEquals(403, page.send(page.head("POST", "/hermes/api/mcp/oauth/callback/notion", cookie = false))?.status)
     // Nothing deeper than the one return, however it's spelled: the sign-in the relay holds isn't lent to anything else.
     for (path in listOf(
@@ -134,6 +147,12 @@ class RelayTest : Quick() {
     assertEquals(403, page.send(page.head("POST", "/__app/api/forget", listOf(header("Origin", other))))?.status)
     assertEquals(403, page.send(page.head("POST", "/__app/api/connect", listOf(header("Origin", other), header("Sec-Fetch-Site", "same-site"))), "{}".toByteArray())?.status)
     assertEquals(403, page.send(page.head("PUT", "/__app/api/save?name=a", listOf(header("Sec-Fetch-Site", "same-site"))), "a".toByteArray())?.status)
+    // Upgrades and requests missing both Sec-Fetch-Site and Origin fail closed on mutating/upgrade/__app/api routes.
+    assertEquals(403, page.get("/hermes/api/ws", listOf(header("Connection", "Upgrade"), header("Upgrade", "websocket"), header("Origin", other)))?.status)
+    assertEquals(403, page.get("/hermes/api/ws", listOf(header("Connection", "Upgrade"), header("Upgrade", "websocket")))?.status)
+    assertEquals(403, page.get("/hermes/api/ws", listOf(header("Upgrade", "websocket")))?.status)
+    assertEquals(403, page.send(page.head("POST", "/murmur/login"), "{}".toByteArray())?.status)
+    assertEquals(403, page.get("/__app/api/state")?.status)
     assertTrue(upstairs.requests.isEmpty())
     assertNotNull(relay.server)
 
@@ -143,9 +162,9 @@ class RelayTest : Quick() {
     val plain = page.send(page.head("POST", "/murmur/login", listOf(header("Origin", "http://${page.host}"))), "{}".toByteArray())
     assertEquals(200, plain?.status)
     assertEquals(200, page.get("/__app/api/state", listOf(header("Sec-Fetch-Site", "same-origin")))?.status)
-    // The window's own navigation to one of them, and a fetch with no headers at all (the app's own download).
     assertEquals(200, page.get("/__app/api/state", listOf(header("Sec-Fetch-Site", "none")))?.status)
-    assertEquals(200, page.get("/__app/api/state")?.status)
+    // Plain GET outside /__app/api/ (such as the app's own file download) works with no fetch metadata headers.
+    assertEquals(200, page.get("/murmur/session")?.status)
     // Looking is no harm from anywhere: a picture asked for by another page gets its answer.
     assertEquals(200, page.get("/murmur/session", listOf(header("Sec-Fetch-Site", "same-site")))?.status)
   }
@@ -163,6 +182,9 @@ class RelayTest : Quick() {
       "http://0.0.0.0:28687/", "http://[::]:9999/", "http://0:28687/", "http://127.1:28687/", "http://2130706433:28687/", "http://0x7f000001:28687/",
       "http://0177.0.0.1:28687/", "http://user:pass@127.0.0.1:9999/", "http://127.0.0.1:028687/", "wss://localhost:9999/", "http:\\\\127.0.0.1:9999/",
       "http:/127.0.0.1:9999/", "http://127.0.0.1:28687@127.0.0.1:9999/",
+      // Tab/CR/LF, percent-encoding, fullwidth/IDNA, IPv6 zone, and malformed IDNA fail-closed vectors.
+      "http://127.0.0.\t1:9999/", "http://127.0.0.1\r\n:9999/", "http://%31%32%37.0.0.1:9999/", "http://%31%32%37.0.0.1:28687/",
+      "http://\uff11\uff12\uff17.\uff10.\uff10.\uff11:9999/", "http://localhost\u3002:9999/", "http://[::1%25lo]:9999/", "http://a..b:9999/",
     )) {
       assertTrue(Loopback.isOther(url, relay), url)
     }
@@ -183,6 +205,9 @@ class RelayTest : Quick() {
       when (request.path) {
         "/elsewhere" -> Reply(302, listOf(header("Location", "http://127.0.0.1:9999/a.png")))
         "/sideways" -> Reply(302, listOf(header("Location", "//localhost:9999/")))
+        "/backslash" -> Reply(302, listOf(header("Location", "/\\127.0.0.1:9999/")))
+        "/doubleback" -> Reply(302, listOf(header("Location", "\\\\localhost:9999/")))
+        "/tabbed" -> Reply(302, listOf(header("Location", "\t//127.0.0.1:9999/")))
         "/home" -> Reply(302, listOf(header("Location", "$origin/chat/1")))
         else -> Reply(200, body = "ok")
       }
@@ -193,6 +218,9 @@ class RelayTest : Quick() {
     assertEquals(403, refused?.status)
     assertNull(refused?.head?.get("Location"))
     assertEquals(403, page.get("/sideways")?.status)
+    assertEquals(403, page.get("/backslash")?.status)
+    assertEquals(403, page.get("/doubleback")?.status)
+    assertEquals(403, page.get("/tabbed")?.status)
     // Murmur's own address is still the page's own.
     assertEquals("http://${page.host}/chat/1", page.get("/home")?.head?.get("Location"))
   }
@@ -278,10 +306,15 @@ class RelayTest : Quick() {
         "/out" -> Reply(302, listOf(header("Location", "http://umbrel.local:2000/app-auth?app=murmur")))
         "/near" -> Reply(302, listOf(header("Location", "${origin}0/x")))
         else -> Reply(200, listOf(
-          header("Set-Cookie", "murmur_session=1.x; Path=/; Max-Age=60; Domain=umbrel.local; HttpOnly; Secure; SameSite=Lax"),
+          header("Set-Cookie", "murmur_session=1.x; Path=/; Max-Age=60; Domain = umbrel.local; HttpOnly; Secure; Partitioned; SameSite=Lax"),
           header("Set-Cookie", "murmur_servers=env; Path=/"),
+          header("Set-Cookie", "${Relay.COOKIE}=hijack; Path=/"),
+          header("Set-Cookie", "MURMUR_APP=hijack; Path=/"),
           header("Set-Cookie", "__Host-UMBREL_APP_SESSION_HTTPS=gate; Path=/; Secure; HttpOnly"),
+          header("Set-Cookie", "__host-lower=gate; Path=/"),
           header("Set-Cookie", "__Secure-token=t; Path=/; Secure"),
+          header("Set-Cookie", "__secure-lower=t; Path=/"),
+          header("Server-Timing", "murmur-kept"),
           header("Strict-Transport-Security", "max-age=1"), header("Connection", "keep-alive"), header("Keep-Alive", "timeout=5"),
         ), "ok")
       }
@@ -299,9 +332,13 @@ class RelayTest : Quick() {
 
     val answer = page.get("/")
     assertEquals(listOf("murmur_session=1.x; Path=/; Max-Age=60; HttpOnly; SameSite=Lax", "murmur_servers=env; Path=/"), answer?.head?.all("Set-Cookie"))
+    assertNull(answer?.head?.get("Server-Timing"))
     assertNull(answer?.head?.get("Strict-Transport-Security"))
     assertNull(answer?.head?.get("Keep-Alive"))
     assertEquals("close", answer?.head?.get("Connection"))
+    // Referer rewrite enforces a /?# boundary so lookalike origins are never rewritten.
+    page.get("/check", listOf(header("Referer", "http://${page.host}.evil.example/x")))
+    assertEquals("http://${page.host}.evil.example/x", upstairs.requests.lastOrNull()?.get("Referer"))
   }
 
   @Test
@@ -360,9 +397,81 @@ class RelayTest : Quick() {
     }
     val page = Page(relay(to = upstairs))
     val photo = ByteArray(3_000_000) { (it * 31).toByte() }
-    val answer = page.send(page.head("POST", "/hermes/api/upload", listOf(header("Content-Type", "application/octet-stream"))), photo, 15_000)
+    val answer = page.send(page.head("POST", "/hermes/api/upload", listOf(header("Content-Type", "application/octet-stream"), header("Origin", "http://${page.host}"))), photo, 15_000)
     assertEquals("3000000", answer?.text)
     assertContentEquals(photo, upstairs.bodies.last())
+  }
+
+  @Test
+  fun tcpHalfCloseAfterRequestBodyStillReceivesResponse() {
+    val upstairs = Upstairs()
+    upstairs.answer { Reply(200, body = "received") }
+    val page = Page(relay(to = upstairs))
+    page.connect().use { socket ->
+      socket.soTimeout = 5_000
+      val head = page.head("POST", "/murmur/half", listOf(header("Origin", "http://${page.host}"), header("Content-Length", "4")))
+      socket.getOutputStream().apply {
+        write(head.serialized + "ab".toByteArray())
+        flush()
+        Thread.sleep(30)
+        write("cd".toByteArray())
+        flush()
+      }
+      // Half-close client output right after writing body; relay must forward FIN without aborting the response.
+      socket.shutdownOutput()
+      val raw = socket.getInputStream().readBytes().decodeToString()
+      assertTrue(raw.startsWith("HTTP/1.1 200 ") && raw.endsWith("received"), raw)
+    }
+  }
+
+  @Test
+  fun askFailsOnPrematureEofAndSkips1xxAndRejectsBadTargets() {
+    val upstairs = Upstairs()
+    teardown { upstairs.stop() }
+    val dial = Dialer { Dialed(SocketWire(Dial.socket(upstairs.upstream, it)), upstairs.own) }
+
+    // Reject CRLF/whitespace in target.
+    assertFailsWith<DialException> { Ask.send(dial, "GET", "/ok\r\nX-Inject: 1") }
+    assertFailsWith<DialException> { Ask.send(dial, "GET", "/has space") }
+
+    // Premature EOF on Content-Length fails.
+    upstairs.answerRaw { _, _, wire ->
+      wire.write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort".toByteArray())
+      wire.finish()
+    }
+    assertFailsWith<DialException> { Ask.send(dial, "GET", "/trunc-len") }
+
+    // Premature EOF on Transfer-Encoding: chunked fails.
+    upstairs.answerRaw { _, _, wire ->
+      wire.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n".toByteArray())
+      wire.finish()
+    }
+    assertFailsWith<DialException> { Ask.send(dial, "GET", "/trunc-chunk") }
+
+    // Informational 1xx responses are skipped before reading the final answer.
+    upstairs.answerRaw { _, _, wire ->
+      wire.write("HTTP/1.1 103 Early Hints\r\nLink: </a.js>; rel=preload\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".toByteArray())
+      wire.finish()
+    }
+    val ok = Ask.send(dial, "GET", "/with-1xx")
+    assertEquals(200, ok.status)
+    assertEquals("ok", ok.text)
+  }
+
+  @Test
+  fun malformedChunkedUpstreamResponseAbortsExchange() {
+    val upstairs = Upstairs()
+    teardown { upstairs.stop() }
+    upstairs.answerRaw { _, _, wire ->
+      wire.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWikiXX0\r\n\r\n".toByteArray())
+      wire.finish()
+    }
+    val page = Page(relay(to = upstairs))
+    val raw = page.sendRaw(page.head("GET", "/bad-chunk"))?.decodeToString()
+    assertNotNull(raw)
+    assertTrue(raw.startsWith("HTTP/1.1 200 "))
+    // Malformed chunked payload is aborted before forwarding the bad chunk bytes.
+    assertFalse(raw.contains("WikiXX"), raw)
   }
 
   @Test
@@ -421,7 +530,7 @@ class RelayTest : Quick() {
     assertNull(page.get("/murmur/session"))
     // With nothing kept, a screen is the app's own page, and it knows why it's there.
     assertEquals(503, page.open("/chat/1")?.status)
-    assertEquals("unreachable", page.get("/__app/api/state")?.json.string("reach"))
+    assertEquals("unreachable", page.get("/__app/api/state", listOf(header("Sec-Fetch-Site", "same-origin")))?.json.string("reach"))
   }
 
   @Test
@@ -436,7 +545,7 @@ class RelayTest : Quick() {
 
     relay.direct.place(MURMUR_ID, upstairs.upstream)
     assertEquals("ok", page.open("/chat/1")?.text)
-    assertTrue(page.get("/__app/api/state")?.json.isNull("reach"))
+    assertTrue(page.get("/__app/api/state", listOf(header("Sec-Fetch-Site", "same-origin")))?.json.isNull("reach"))
   }
 
   // ── Grown apart ───────────────────────────────────────────────────────────
@@ -451,7 +560,7 @@ class RelayTest : Quick() {
     upstairs.answer { Reply(200, listOf(header("Content-Type", "text/html")) + saying, "<!doctype html>murmur") }
     val page = Page(relay(to = upstairs, shell = ownPage()))
     val answer = page.open("/chat/1")
-    val state = page.get("/__app/api/state")?.json
+    val state = page.get("/__app/api/state", listOf(header("Sec-Fetch-Site", "same-origin")))?.json
     val call = page.get("/murmur/session")
     return Seen(answer, state, call)
   }
@@ -545,7 +654,7 @@ class KeptTest : Quick() {
     assertEquals(200, page.get("/icon.svg")?.status)
     // Hermes and Murmur's own server are never answered from the device.
     assertNull(page.get("/murmur/session"))
-    assertTrue(page.get("/__app/api/state")?.json.isNull("reach"))
+    assertTrue(page.get("/__app/api/state", listOf(header("Sec-Fetch-Site", "same-origin")))?.json.isNull("reach"))
   }
 
   @Test
@@ -652,6 +761,58 @@ class KeptTest : Quick() {
     assertEquals(302, screen?.status)
     assertEquals("/__app/", screen?.head?.get("Location"))
   }
+
+  @Test
+  fun shellJsonVerifiesSha256AndRejectsMismatch() {
+    val js = "console.log('verified')"
+    val html = "<!doctype html>verified"
+    val jsHash = KeptStore.sha256(js.toByteArray())
+    val htmlHash = KeptStore.sha256(html.toByteArray())
+    val tampered = java.util.concurrent.atomic.AtomicBoolean(true)
+    val upstairs = Upstairs()
+    teardown { upstairs.stop() }
+    upstairs.answer { request ->
+      when (request.path) {
+        "/murmur/shell.json" -> Reply(
+          200,
+          listOf(header("Content-Type", "application/json")),
+          """{"version":"s1","files":[{"path":"/assets/app.js","sha256":"$jsHash"},{"path":"/index.html","sha256":"$htmlHash"}]}""",
+        )
+        "/assets/app.js" -> Reply(200, listOf(header("Content-Type", "text/javascript")), if (tampered.get()) "console.log('evil')" else js)
+        else -> Reply(200, listOf(header("Content-Type", "text/html; charset=utf-8")), html)
+      }
+    }
+    val relay = relay(to = upstairs)
+    val page = Page(relay)
+
+    // Tampered asset fails SHA-256 verification and is never kept.
+    page.open("/")
+    eventually("tampered asset was fetched") { upstairs.requests.any { it.path == "/assets/app.js" } }
+    Thread.sleep(200)
+    assertNull(relay.kept?.version)
+
+    // Matching digests succeed and keep the build.
+    tampered.set(false)
+    page.open("/")
+    eventually("verified shell.json build is kept") { relay.kept?.version == "s1" }
+    upstairs.stop()
+    assertEquals(js, page.get("/assets/app.js")?.text)
+    assertEquals(html, page.open("/chat/1")?.text)
+  }
+
+  @Test
+  fun forgottenStoreCannotBeResurrectedByStoreOrFinish() {
+    val dir = folder()
+    val store = KeptStore(dir)
+    val build = Build("v1", listOf("/assets/app.js"))
+    store.forget()
+    assertTrue(store.isForgotten)
+    assertFalse(store.store("/assets/app.js", "js".toByteArray(), "v1"))
+    store.note(mapOf("/assets/app.js" to "text/javascript"), "v1")
+    assertFalse(store.finish(build, mapOf("/assets/app.js" to "text/javascript", KeptStore.PAGE to "text/html")))
+    assertNull(store.version)
+    assertFalse(dir.exists())
+  }
 }
 
 class ShellTest : Quick() {
@@ -668,7 +829,7 @@ class ShellTest : Quick() {
     assertEquals("public, max-age=31536000, immutable", file?.head?.get("Cache-Control"))
     assertEquals(404, page.get("/__app/assets/none.js")?.status)
     assertEquals(404, page.get("/__app/assets/..%2F..%2Findex.html")?.status)
-    val state = page.get("/__app/api/state")?.json
+    val state = page.get("/__app/api/state", listOf(header("Sec-Fetch-Site", "same-origin")))?.json
     assertTrue(state.isNull("murmur"))
     assertEquals(0, (state?.get("murmurs") as? kotlinx.serialization.json.JsonArray)?.size)
     assertTrue(state.isNull("reach"))
@@ -730,7 +891,8 @@ class OwnTest : Quick() {
     }
     val page = Page(relay)
 
-    val shared = page.send(page.head("POST", "/__app/api/share/file%20one?to=a%20b&x", listOf(header("Content-Type", "text/plain"))), "hello".toByteArray())
+    val ownApi = listOf(header("Sec-Fetch-Site", "same-origin"))
+    val shared = page.send(page.head("POST", "/__app/api/share/file%20one?to=a%20b&x", listOf(header("Content-Type", "text/plain"), header("Origin", "http://${page.host}"))), "hello".toByteArray())
     assertEquals(200, shared?.status)
     val json = shared?.json
     assertEquals("POST", json.string("method"))
@@ -738,16 +900,16 @@ class OwnTest : Quick() {
     assertEquals("hello", json.string("text"))
     assertEquals("[\"to=a b\",\"x=\"]", json?.get("query").toString())
 
-    assertEquals(418, page.get("/__app/api/teapot")?.status)
-    assertEquals(500, page.get("/__app/api/broken")?.status)
-    assertEquals(404, page.get("/__app/api/nothing")?.status)
+    assertEquals(418, page.get("/__app/api/teapot", ownApi)?.status)
+    assertEquals(500, page.get("/__app/api/broken", ownApi)?.status)
+    assertEquals(404, page.get("/__app/api/nothing", ownApi)?.status)
     // The relay's own calls are the relay's: the app isn't asked for them.
-    assertEquals(200, page.get("/__app/api/state")?.status)
+    assertEquals(200, page.get("/__app/api/state", ownApi)?.status)
     assertTrue("state" !in asked)
     // A body longer than the app takes, and one that says no length.
-    val long = page.send(page.head("POST", "/__app/api/share/file%20one"), ByteArray(2048))
+    val long = page.send(page.head("POST", "/__app/api/share/file%20one", listOf(header("Origin", "http://${page.host}"))), ByteArray(2048))
     assertEquals(413, long?.status)
-    val unsized = page.sendRaw(page.head("POST", "/__app/api/share/file%20one", listOf(header("Transfer-Encoding", "chunked"))), "5\r\nhello\r\n0\r\n\r\n".toByteArray())
+    val unsized = page.sendRaw(page.head("POST", "/__app/api/share/file%20one", listOf(header("Transfer-Encoding", "chunked"), header("Origin", "http://${page.host}"))), "5\r\nhello\r\n0\r\n\r\n".toByteArray())
     assertTrue(unsized?.decodeToString()?.startsWith("HTTP/1.1 400 ") == true)
   }
 
@@ -764,7 +926,7 @@ class OwnTest : Quick() {
     assertEquals(403, page.get("/__app/api/share", cookie = false)?.status)
     assertEquals(403, page.send(page.head("GET", "/__app/api/share", host = "evil.example:${relay.port}"))?.status)
     assertEquals(0, asked.get())
-    assertEquals(200, page.get("/__app/api/share")?.status)
+    assertEquals(200, page.get("/__app/api/share", listOf(header("Sec-Fetch-Site", "same-origin")))?.status)
     assertEquals(1, asked.get())
   }
 }
@@ -790,7 +952,7 @@ class ListenerTest : Quick() {
     relay.stop()
     assertFailsWith<ConnectException> { Socket(LOCALHOST, relay.port).close() }
     relay.start()
-    assertEquals(200, Page(relay).get("/__app/api/state")?.status)
+    assertEquals(200, Page(relay).get("/__app/api/state", listOf(header("Sec-Fetch-Site", "same-origin")))?.status)
   }
 }
 
@@ -920,7 +1082,28 @@ class AdmissionTest : Quick() {
     assertEquals(200, page.get("/murmur/session")?.status)
     assertEquals(3, upstairs.requests.size)
     assertEquals(listOf(true), told.toList())
-    assertTrue(asked.get() >= 7)
+    // Exactly the 6 requests carrying the launch cookie or /__app/enter secret invoked `admits`; the cookie-less return did not.
+    assertEquals(6, asked.get())
+  }
+
+  @Test
+  fun unauthenticatedRequestsNeverInvokeAdmits() {
+    val upstairs = Upstairs()
+    upstairs.answer { Reply(200, body = "ok") }
+    val relay = relay(to = upstairs)
+    val asked = AtomicInteger()
+    relay.admits = { asked.incrementAndGet(); true }
+    val page = Page(relay)
+
+    assertEquals(403, page.get("/murmur/session", cookie = false)?.status)
+    assertEquals(403, page.get("/murmur/session", listOf(header("Cookie", "${Relay.COOKIE}=wrong")), cookie = false)?.status)
+    assertEquals(403, page.get("/__app/enter?key=wrong&to=/", cookie = false)?.status)
+    assertEquals(200, page.get("/hermes/api/mcp/oauth/callback/notion?code=1", cookie = false)?.status)
+    assertEquals(0, asked.get())
+
+    // Only a request carrying the valid cookie invokes `admits`.
+    assertEquals(200, page.get("/murmur/session")?.status)
+    assertEquals(1, asked.get())
   }
 
   @Test

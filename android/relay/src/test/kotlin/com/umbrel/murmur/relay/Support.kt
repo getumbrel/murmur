@@ -186,7 +186,7 @@ internal class Page(val relay: Relay) {
     get(target, listOf(header("Sec-Fetch-Mode", "navigate"), header("Accept", "text/html")) + headers)
 
   fun post(target: String, json: JsonObject): Answer? =
-    send(head("POST", target, listOf(header("Content-Type", "application/json"))), json.toString().toByteArray())
+    send(head("POST", target, listOf(header("Content-Type", "application/json"), header("Origin", "http://$host"), header("Sec-Fetch-Site", "same-origin"))), json.toString().toByteArray())
 }
 
 internal val Answer.text: String get() = body.decodeToString()

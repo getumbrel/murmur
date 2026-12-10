@@ -3,6 +3,9 @@
 
 package com.umbrel.murmur.relay
 
+import java.net.IDN
+import java.net.InetAddress
+
 /** An origin: scheme, host and port, never a path (Murmur's app is always at the root). */
 public class Upstream(public val secure: Boolean, host: String, public val port: Int) {
   /** As it goes in a URL: a name, an IPv4 address, or an IPv6 address in brackets. */
@@ -91,24 +94,38 @@ public object Loopback {
    * relay's origin. Anything that isn't http(s) or ws(s), or isn't on this device, is no business of this.
    */
   public fun isOther(url: String, relayOrigin: String): Boolean {
-    // (As a browser reads one: a backslash is a slash, and any number of them may come before the host.)
-    val text = url.trim().replace('\\', '/')
+    // (As a browser reads one: strip ASCII tabs and newlines anywhere, normalize backslashes to slashes,
+    // and accept any number of slashes before the host.)
+    val text = url.trim { it.code <= 0x20 }.filterNot { it == '\t' || it == '\r' || it == '\n' }.replace('\\', '/')
     val separator = text.indexOf(':')
     if (separator <= 0) return false
     val scheme = text.substring(0, separator).lowercase()
     if (scheme !in listOf("http", "https", "ws", "wss")) return false
     var authority = text.substring(separator + 1).trimStart('/').takeWhile { it != '/' && it != '?' && it != '#' }
     authority = authority.substringAfterLast('@')
-    val host: String
+    val rawHost: String
     val port: String
     if (authority.startsWith("[")) {
       val close = authority.indexOf(']')
-      if (close < 0) return false
-      host = authority.substring(0, close + 1)
+      if (close < 0) return true
+      rawHost = authority.substring(0, close + 1)
       port = authority.substring(close + 1).removePrefix(":")
     } else {
-      host = authority.substringBefore(':')
+      rawHost = authority.substringBefore(':')
       port = if (authority.contains(':')) authority.substringAfter(':') else ""
+    }
+    val host = if (rawHost.startsWith("[")) {
+      val inside = rawHost.substring(1, rawHost.length - 1)
+      val decoded = Query.decode(inside) ?: return true
+      // Strip any IPv6 zone identifier (%eth0 / %25eth0) before checking loopback.
+      "[" + decoded.substringBefore('%') + "]"
+    } else {
+      val decoded = Query.decode(rawHost) ?: return true
+      try {
+        IDN.toASCII(decoded, IDN.ALLOW_UNASSIGNED)
+      } catch (_: Exception) {
+        return true
+      }
     }
     if (!isDevice(host)) return false
     // The relay's own origin, written exactly as the relay writes it, and nothing like it.
@@ -117,7 +134,7 @@ public object Loopback {
       "wss" -> "https"
       else -> scheme
     }
-    return "$web://$host:${port.ifEmpty { if (web == "https") "443" else "80" }}" != relayOrigin
+    return "$web://$rawHost:${port.ifEmpty { if (web == "https") "443" else "80" }}" != relayOrigin
   }
 
   /** A host that is this device, however it's written. */
@@ -125,18 +142,56 @@ public object Loopback {
     val host = written.lowercase().trimEnd('.')
     if (host == "localhost" || host.endsWith(".localhost")) return true
     val inside = if (host.startsWith("[") && host.endsWith("]")) host.substring(1, host.length - 1) else host
-    val literal = when {
-      inside.contains(':') -> inside.all { it in '0'..'9' || it in 'a'..'f' || it in ":." }
-      else -> inside.isNotEmpty() && inside.split('.').let { parts -> parts.size <= 4 && parts.all { part -> part.isNotEmpty() && isNumber(part) } }
-    }
-    if (!literal) return false
+    if (!isLiteral(inside)) return false
     val address = numeric(inside) ?: return false
     return address.isLoopbackAddress || address.isAnyLocalAddress
   }
 
+  /** Whether a host is a loopback, link-local, private (RFC 1918 / ULA / CGNAT), or non-public literal address. */
+  internal fun isPrivateOrLocal(written: String): Boolean {
+    if (isDevice(written)) return true
+    val host = written.lowercase().trimEnd('.')
+    val inside = if (host.startsWith("[") && host.endsWith("]")) host.substring(1, host.length - 1) else host
+    if (!isLiteral(inside)) return false
+    val address = numeric(inside) ?: return true
+    if (address.isLoopbackAddress || address.isAnyLocalAddress || address.isLinkLocalAddress || address.isSiteLocalAddress || address.isMulticastAddress) {
+      return true
+    }
+    val bytes = address.address
+    return when (bytes.size) {
+      4 -> isPrivateIPv4(bytes[0].toInt() and 0xff, bytes[1].toInt() and 0xff, bytes[2].toInt() and 0xff)
+      16 -> {
+        val b0 = bytes[0].toInt() and 0xff
+        val b1 = bytes[1].toInt() and 0xff
+        // IPv6 ULA (fc00::/7), link-local (fe80::/10), site-local (fec0::/10), multicast (ff00::/8).
+        if ((b0 and 0xfe) == 0xfc || (b0 == 0xfe && (b1 and 0xc0) in listOf(0x80, 0xc0)) || b0 == 0xff) return true
+        val mapped = (0 until 10).all { bytes[it].toInt() == 0 } && (bytes[10].toInt() and 0xff) == 0xff && (bytes[11].toInt() and 0xff) == 0xff
+        mapped && isPrivateIPv4(bytes[12].toInt() and 0xff, bytes[13].toInt() and 0xff, bytes[14].toInt() and 0xff)
+      }
+      else -> false
+    }
+  }
+
+  private fun isPrivateIPv4(b0: Int, b1: Int, b2: Int): Boolean =
+    b0 == 0 ||
+      b0 == 10 ||
+      (b0 == 100 && (b1 and 0xc0) == 64) ||
+      b0 == 127 ||
+      (b0 == 169 && b1 == 254) ||
+      (b0 == 172 && (b1 and 0xf0) == 16) ||
+      (b0 == 192 && b1 == 168) ||
+      (b0 == 192 && b1 == 0 && b2 == 0) ||
+      (b0 == 198 && (b1 and 0xfe) == 18) ||
+      b0 >= 224
+
+  private fun isLiteral(inside: String): Boolean = when {
+    inside.contains(':') -> inside.all { it in '0'..'9' || it in 'a'..'f' || it in ":." }
+    else -> inside.isNotEmpty() && inside.split('.').let { parts -> parts.size <= 4 && parts.all { part -> part.isNotEmpty() && isNumber(part) } }
+  }
+
   /** An address written as numbers: IPv6, or IPv4 in any of the ways a URL may write it (127.1, 0x7f000001, 2130706433). */
-  private fun numeric(text: String): java.net.InetAddress? {
-    if (text.contains(':')) return runCatching { java.net.InetAddress.getByName(text) }.getOrNull()
+  private fun numeric(text: String): InetAddress? {
+    if (text.contains(':')) return runCatching { InetAddress.getByName(text) }.getOrNull()
     val parts = text.split('.').map { part ->
       when {
         part.startsWith("0x") -> part.substring(2).ifEmpty { "0" }.toLongOrNull(16)
@@ -152,7 +207,7 @@ public object Loopback {
     var value = last
     head.forEachIndexed { index, part -> value += part shl (8 * (3 - index)) }
     val bytes = ByteArray(4) { ((value shr (8 * (3 - it))) and 0xff).toByte() }
-    return java.net.InetAddress.getByAddress(bytes)
+    return InetAddress.getByAddress(bytes)
   }
 
   private fun isNumber(part: String): Boolean =

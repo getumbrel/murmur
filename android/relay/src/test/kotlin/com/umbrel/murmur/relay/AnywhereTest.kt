@@ -107,8 +107,32 @@ class AnywhereTest : Harness() {
       assertNull(code?.remote?.relay)
     }
     assertEquals("https://relay.example/", Code.parse("murmur://anywhere/$text?r=https%3A%2F%2Frelay.example%2F")?.remote?.relay)
-    // A hint that isn't a relay's address is no hint.
-    assertNull(Code.parse("murmur://anywhere/$text?r=javascript%3Aalert(1)")?.remote?.relay)
+    // A hint that isn't a public https relay origin is no hint.
+    for (badRelay in listOf(
+      "javascript:alert(1)",
+      "http://relay.example/",
+      "https://127.0.0.1/",
+      "https://localhost/",
+      "https://10.0.0.1/",
+      "https://172.16.0.1/",
+      "https://192.168.1.1/",
+      "https://169.254.169.254/",
+      "https://100.64.0.1/",
+      "https://[::1]/",
+      "https://[fc00::1]/",
+      "https://[fe80::1]/",
+      "https://user:pass@relay.example/",
+      "https://relay.example/path",
+      "https://relay.example?a=1",
+    )) {
+      val encoded = Query.encode(badRelay, "")
+      assertNull(Code.parse("murmur://anywhere/$text?r=$encoded")?.remote?.relay, badRelay)
+    }
+    // Gate.runs normalizes case & trailing dots and returns false for invalid non-null URLs.
+    assertTrue(Gate.runs(null))
+    assertTrue(Gate.runs("https://MURMUR-RELAY-FRA.UMBREL.COM./"))
+    assertFalse(Gate.runs("https://relay.example/"))
+    assertFalse(Gate.runs("not a url"))
     // The compact form: all in capitals, with one of Murmur's own relays by name.
     for ((name, url) in listOf("FRA" to Gate.RELAYS[0], "NYC" to Gate.RELAYS[1], "SGP" to Gate.RELAYS[2])) {
       val compact = Code.parse("MURMUR://ANYWHERE/${text.uppercase()}/$name")
@@ -156,7 +180,7 @@ class AnywhereTest : Harness() {
     val server = assertNotNull(relay.server)
     assertEquals(Remote(id(0xc3), "https://relay.example", 3000), server.remote)
     assertEquals("http://umbrel.local:18793", server.address)
-    val state = page.get("/__app/api/state")?.json
+    val state = page.get("/__app/api/state", listOf(header("Sec-Fetch-Site", "same-origin")))?.json
     val murmur = assertNotNull(state.obj("murmur"))
     assertEquals(id(0xc3), murmur.string("id"))
     assertEquals("umbrel.local", murmur.string("name"))
@@ -187,7 +211,7 @@ class AnywhereTest : Harness() {
       assertEquals(name, relay.server?.name, said)
       // What isn't an address isn't kept at all: it would only ever be shown.
       if (name == null) assertNull(relay.server?.address, said)
-      assertEquals(name, page.get("/__app/api/state")?.json.obj("murmur").string("name"), said)
+      assertEquals(name, page.get("/__app/api/state", listOf(header("Sec-Fetch-Site", "same-origin")))?.json.obj("murmur").string("name"), said)
     }
     // And one that says nothing is known all the same.
     val quiet = murmur("far", address = null)
@@ -319,7 +343,7 @@ class MurmursTest : Harness() {
     val two = two()
     assertEquals(listOf(id(0xa1), id(0xb2)), two.relay.servers.map { it.id })
     assertEquals(id(0xb2), two.relay.server?.id)
-    val state = two.page.get("/__app/api/state")?.json
+    val state = two.page.get("/__app/api/state", listOf(header("Sec-Fetch-Site", "same-origin")))?.json
     assertEquals("b.local", state.obj("murmur").string("name"))
     assertEquals(listOf("a.local", "b.local"), state.murmurs.map { it.string("name") })
     assertEquals("b", two.page.get("/murmur/session")?.text)
@@ -552,7 +576,7 @@ class RemovedTest : Harness() {
     return Known(relay, page, doors, murmurs)
   }
 
-  private fun Page.said(): JsonObject? = get("/__app/api/state")?.json
+  private fun Page.said(): JsonObject? = get("/__app/api/state", listOf(header("Sec-Fetch-Site", "same-origin")))?.json
 
   @Test
   fun theFirstScreenAfterBeingRemovedIsTheAppsOwnPageNeverWhatTheMurmurSaid() {

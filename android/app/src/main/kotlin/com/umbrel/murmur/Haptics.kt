@@ -1,5 +1,6 @@
 package com.umbrel.murmur
 
+import android.annotation.SuppressLint
 import android.os.Build
 import android.util.Log
 import android.view.HapticFeedbackConstants
@@ -15,6 +16,7 @@ import android.view.View
  */
 object Haptics {
   /** Android's feedback for Murmur's `kind`, on Android `sdk`. */
+  @SuppressLint("InlinedApi")
   fun constant(kind: String, sdk: Int = Build.VERSION.SDK_INT): Int =
     when (kind) {
       "select" -> if (sdk >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.CLOCK_TICK
