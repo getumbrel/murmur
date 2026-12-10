@@ -1720,8 +1720,9 @@ describe('telling the gate who’s its own', () => {
   it('goes on as it was when the gate can’t be told, and tells it again shortly', async () => {
     vi.useFakeTimers()
     up = false
-    expect((await api('PUT', '/murmur/anywhere', { on: true })).body).toMatchObject({ on: true })
-    expect((await api('POST', '/murmur/anywhere/code')).status).toBe(200)
+    await anywhere.turn(true)
+    expect(await anywhere.status()).toMatchObject({ on: true })
+    expect((await anywhere.newCode()).code).toBeTruthy()
     expect(told).toHaveLength(0)
     up = true
     await vi.advanceTimersByTimeAsync(61_000)
@@ -1733,8 +1734,8 @@ describe('telling the gate who’s its own', () => {
 
   it('tells nobody once it’s turned off', async () => {
     vi.useFakeTimers()
-    await api('PUT', '/murmur/anywhere', { on: true })
-    await api('PUT', '/murmur/anywhere', { on: false })
+    await anywhere.turn(true)
+    await anywhere.turn(false)
     const before = told.length
     await vi.advanceTimersByTimeAsync(24 * 60 * 60_000)
     expect(told).toHaveLength(before)

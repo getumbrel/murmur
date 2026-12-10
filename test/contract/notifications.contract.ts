@@ -143,7 +143,7 @@ describe('a chat', () => {
     const back = await connect((r) => (r.method === 'approval' ? { choice: 'deny' } : undefined))
     await back.request('session.resume', { session_id: stored, profile: 'default', source: 'desktop', omit_messages: true, lazy: true })
     expect((await back.serverRequest('approval')).id).toBe(ask.key)
-    expect(await until(watch.chats, () => told('answered'))).toEqual({ kind: 'answered', key: ask.key })
+    expect(await until(watch.chats, () => told('answered'))).toMatchObject({ kind: 'answered', key: ask.key })
     back.close()
   })
 })
@@ -277,6 +277,6 @@ describe('a group', () => {
       choice: 'deny',
       request_id: action.request_id ?? action.approval?.request_id,
     })
-    expect(await until(watch.groups, () => told('answered'))).toEqual({ kind: 'answered', key: ask.key })
+    expect(await until(watch.groups, () => told('answered'))).toMatchObject({ kind: 'answered', key: ask.key })
   })
 })

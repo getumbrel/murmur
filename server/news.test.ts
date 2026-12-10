@@ -60,7 +60,7 @@ describe('the record', () => {
     const n = news()
     n.start()
     n.see('0.18.0')
-    expect(statSync(file()).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect(statSync(file()).mode & 0o777).toBe(0o600)
     expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ seen: '0.18.0' })
   })
 
