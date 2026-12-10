@@ -50,6 +50,8 @@ jobs:
           curl -fsS http://localhost:3000/ | grep -q 'id="root"'
           curl -fsS -o /dev/null http://localhost:3000/manifest.webmanifest
           test "$(docker exec murmur stat -c '%a %u' /data)" = '700 1000'
+          # The library Devices runs on, built per platform, loads in the image.
+          curl -fsS http://localhost:3000/murmur/anywhere | grep -q '"available":true'
       - if: failure()
         run: docker logs murmur
 
