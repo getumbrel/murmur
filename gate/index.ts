@@ -36,7 +36,21 @@ function fail(message: string): never {
   process.exit(1)
 }
 
+const validPort = (value: number) => Number.isInteger(value) && value >= 1 && value <= 65535
+const isTruthy = (value: string | undefined) => value !== undefined && ['1', 'true', 'yes'].includes(value.toLowerCase())
+const isWildcardHost = (host: string) => {
+  const clean = host.toLowerCase().replace(/^\[|\]$/g, '')
+  if (!clean || clean === '0.0.0.0' || clean === '*') return true
+  return clean.includes(':') && clean.split(':').every((group) => group === '' || /^0+$/.test(group))
+}
+const configureServer = (s: http.Server) => {
+  s.headersTimeout = 10_000
+  s.requestTimeout = 15_000
+  s.keepAliveTimeout = 65_000
+}
+
 const port = Number(env('PORT') ?? 8090)
+if (!validPort(port)) fail(`PORT has to be a port number between 1 and 65535 (${env('PORT')}).`)
 const secretFile = env('GATE_SECRET_FILE')
 const secret = env('GATE_SECRET') ?? (secretFile && readFileSync(secretFile, 'utf8').trim())
 if (!secret || secret.length < 32) fail('Set GATE_SECRET (or GATE_SECRET_FILE) to at least 32 characters.')
@@ -49,7 +63,7 @@ let stop: () => void
 if (file) {
   const stats = createStats({ file: env('GATE_STATS_FILE') })
   const list = createRegistry({ file, secret, stats })
-  const proxied = Boolean(env('GATE_PROXIED'))
+  const proxied = isTruthy(env('GATE_PROXIED'))
   stop = () => {
     list.stop()
     stats.stop()
@@ -61,20 +75,28 @@ if (file) {
       if (!res.headersSent) res.writeHead(500).end()
     })
   })
+  configureServer(server)
   server.listen(port, proxied ? '127.0.0.1' : undefined, () => console.log(`Murmur gate: keeping the list on :${port}`))
 
   const dashPort = env('GATE_DASH_PORT')
   if (dashPort) {
     // Its own listener, never the public one, on a private address only: nobody is asked for a secret here.
     const dashHost = env('GATE_DASH_HOST') ?? '127.0.0.1'
-    if (!Number.isInteger(Number(dashPort)) || Number(dashPort) === port) fail(`GATE_DASH_PORT has to be a port of its own (${dashPort}).`)
-    if (['0.0.0.0', '::', ''].includes(dashHost)) fail('GATE_DASH_HOST has to be one private address, not every address.')
+    const dashPortNum = Number(dashPort)
+    if (!validPort(dashPortNum) || dashPortNum === port) fail(`GATE_DASH_PORT has to be a port of its own (${dashPort}).`)
+    if (isWildcardHost(dashHost)) fail('GATE_DASH_HOST has to be one private address, not every address.')
     const page = createDash(stats)
     dash = http.createServer(page)
-    dash.listen(Number(dashPort), dashHost, () => console.log(`Murmur gate: the relays’ dashboard on http://${dashHost.includes(':') ? `[${dashHost}]` : dashHost}:${dashPort}/`))
+    configureServer(dash)
+    dash.listen(dashPortNum, dashHost, () => console.log(`Murmur gate: the relays’ dashboard on http://${dashHost.includes(':') ? `[${dashHost}]` : dashHost}:${dashPortNum}/`))
   }
 } else {
   if (!URL.canParse(registry!)) fail(`GATE_REGISTRY isn’t an address (${registry}).`)
+  const registryUrl = new URL(registry!)
+  const localRegistry = ['127.0.0.1', 'localhost', '[::1]'].includes(registryUrl.hostname)
+  if (registryUrl.protocol !== 'https:' && !(registryUrl.protocol === 'http:' && localRegistry)) {
+    fail(`GATE_REGISTRY has to use https (${registry}).`)
+  }
   const relay = env('GATE_RELAY_NAME')
   if (relay && !/^[a-z0-9][a-z0-9-]{0,31}$/.test(relay)) fail(`GATE_RELAY_NAME is a short name in small letters, digits and dashes (${relay}).`)
   const metrics = env('GATE_RELAY_METRICS')
@@ -86,14 +108,31 @@ if (file) {
       if (!res.headersSent) res.writeHead(500).end()
     })
   })
+  configureServer(server)
   // The relay beside it is the only one who asks.
-  server.listen(port, '127.0.0.1', () => console.log(`Murmur gate: a relay’s door on 127.0.0.1:${port}, asking ${new URL(registry!).host}`))
+  server.listen(port, '127.0.0.1', () => console.log(`Murmur gate: a relay’s door on 127.0.0.1:${port}, asking ${registryUrl.host}`))
 }
 
+let shuttingDown = false
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
-    stop()
-    dash?.close()
-    server.close(() => process.exit(0))
+    if (shuttingDown) return
+    shuttingDown = true
+    const hard = setTimeout(() => {
+      stop()
+      process.exit(1)
+    }, 5000)
+    hard.unref?.()
+    const closeOne = (s?: http.Server) =>
+      new Promise<void>((done) => {
+        if (!s) return done()
+        s.close(() => done())
+        s.closeIdleConnections()
+      })
+    void Promise.all([closeOne(dash), closeOne(server)]).then(() => {
+      clearTimeout(hard)
+      stop()
+      process.exit(0)
+    })
   })
 }

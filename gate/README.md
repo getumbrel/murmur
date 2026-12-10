@@ -52,8 +52,8 @@ A Murmur that uses other relays (`MURMUR_ANYWHERE_RELAYS`) tells the gate nothin
 | `PORT` | Where it listens. 8090 |
 | `GATE_SECRET`, or `GATE_SECRET_FILE` | What a door shows the list. The same on both, 32 characters or more |
 | `GATE_FILE` | Set to keep **the list**: where it's saved |
-| `GATE_PROXIED` | The list: a proxy on the same machine is in front (HTTPS), so the caller's address is the one it reports. Listens on 127.0.0.1 only |
-| `GATE_REGISTRY` | Set to be **a door**: the list's `https` address. Listens on 127.0.0.1 only |
+| `GATE_PROXIED` | The list: set to `1`, `true`, or `yes` when a proxy on the same machine is in front (HTTPS), so the caller's address is the one it reports. Listens on 127.0.0.1 only |
+| `GATE_REGISTRY` | Set to be **a door**: the list's `https` address (`http` is accepted only for `127.0.0.1`/`localhost`). Listens on 127.0.0.1 only |
 | `GATE_DOOR_FILE` | A door: where it keeps what it was told |
 | `GATE_STATS_FILE` | The list: where the day's numbers are kept. Without it they're only in memory |
 | `GATE_DASH_PORT` | The list: where the dashboard listens. Without it there's no dashboard |

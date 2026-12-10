@@ -1,13 +1,13 @@
 import http from 'node:http'
 import type net from 'node:net'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { claimOf, hashed, idOf, MAX_PHONES, proofOf, readVouch, signVouch, SKEW_MS } from '../server/vouch.ts'
-import { createDoor, FRESH_MS, NO_MS, STALE_MS } from './door.ts'
-import { CLAIM_MS, createRegistry, GUEST_MS, VOUCH_MS } from './registry.ts'
+import { COOLDOWN_MS, createDoor, FRESH_MS, NO_MS, STALE_MS } from './door.ts'
+import { CLAIM_MS, createRegistry, GUEST_MS, normalizeAddress, VOUCH_MS } from './registry.ts'
 
 const SECRET = 'a-secret-only-the-relays-know-0123456789'
 const hex = (byte: number) => byte.toString(16).padStart(2, '0').repeat(32)
@@ -178,6 +178,136 @@ describe('the list', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('normalizes IPv6 to /64 per minute, /48 per day, and IPv4-mapped addresses to IPv4', () => {
+    expect(normalizeAddress('::ffff:203.0.113.9', 'minute')).toBe('203.0.113.9')
+    expect(normalizeAddress('::ffff:cb00:7109', 'day')).toBe('203.0.113.9')
+    expect(normalizeAddress('2001:db8:abcd:1234::1', 'minute')).toBe('2001:db8:abcd:1234::/64')
+    expect(normalizeAddress('2001:db8:abcd:1234::ffff', 'minute')).toBe('2001:db8:abcd:1234::/64')
+    expect(normalizeAddress('2001:db8:abcd:1234::1', 'day')).toBe('2001:db8:abcd::/48')
+    expect(normalizeAddress('2001:db8:abcd:9999::2', 'day')).toBe('2001:db8:abcd::/48')
+
+    list = createRegistry({ secret: SECRET, now, newPerDay: 2 })
+    expect(list.vouch(murmur().vouch(), '2001:db8:abcd:0001::1')).toBe(200)
+    expect(list.vouch(murmur().vouch(), '2001:db8:abcd:0002::2')).toBe(200)
+    // Same /48 allocation hits the daily cap even across different /64s.
+    expect(list.vouch(murmur().vouch(), '2001:db8:abcd:0003::3')).toBe(429)
+    // IPv4-mapped IPv6 shares the IPv4 bucket.
+    expect(list.vouch(murmur().vouch(), '198.51.100.1')).toBe(200)
+    expect(list.vouch(murmur().vouch(), '::ffff:198.51.100.1')).toBe(200)
+    expect(list.vouch(murmur().vouch(), '198.51.100.1')).toBe(429)
+  })
+
+  it('tombstones consumed claims so repeat vouches cannot resurrect them', () => {
+    const m = murmur()
+    const claim = claimOf(proofOf(LETTERS))
+    expect(list.vouch(m.vouch([], [claim]), from)).toBe(200)
+    expect(list.claim({ murmur: m.id, phone: PHONE, proof: proofOf(LETTERS) })).toBe(200)
+    // Repeat vouch listing the same claim (and another omitting then re-listing it) must not resurrect it.
+    tick(1000)
+    expect(list.vouch(m.vouch([], [claim]), from)).toBe(200)
+    expect(list.claim({ murmur: m.id, phone: OTHER, proof: proofOf(LETTERS) })).toBe(403)
+    tick(1000)
+    expect(list.vouch(m.vouch([], []), from)).toBe(200)
+    tick(1000)
+    expect(list.vouch(m.vouch([], [claim]), from)).toBe(200)
+    expect(list.claim({ murmur: m.id, phone: OTHER, proof: proofOf(LETTERS) })).toBe(403)
+  })
+
+  it('prunes expired murmurs’ phones immediately on allowed(), totals(), and load()', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-gate-exp-'))
+    const file = join(dir, 'list.json')
+    try {
+      const m = murmur()
+      list = createRegistry({ secret: SECRET, now, file })
+      list.vouch(m.vouch([PHONE]), from)
+      list.stop()
+      // Even without calling prune(), expired murmur's phone is rejected on allowed() and excluded from totals().
+      tick(VOUCH_MS + 1)
+      expect(list.allowed(hashed(PHONE))).toBe(false)
+      expect(list.totals()).toEqual({ murmurs: 0, withDevices: 0, devices: 0 })
+      // Reloading an already-expired file drops the expired murmur and its phones immediately.
+      const reloaded = createRegistry({ secret: SECRET, now, file })
+      expect(reloaded.allowed(hashed(m.id))).toBe(false)
+      expect(reloaded.allowed(hashed(PHONE))).toBe(false)
+      expect(reloaded.totals()).toEqual({ murmurs: 0, withDevices: 0, devices: 0 })
+      reloaded.stop()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps what a save under way was carrying when it’s stopped mid-save', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-gate-'))
+    const file = join(dir, 'list.json')
+    vi.useFakeTimers()
+    try {
+      const m = murmur()
+      list = createRegistry({ secret: SECRET, now, file })
+      list.vouch(m.vouch([PHONE]), from)
+      // The save begins (its file work is still to come), and the stop lands in the middle of it.
+      vi.advanceTimersByTime(10_000)
+      list.stop()
+      vi.useRealTimers()
+      await new Promise((done) => setTimeout(done, 100))
+      const reloaded = createRegistry({ secret: SECRET, now, file })
+      expect(reloaded.allowed(hashed(PHONE))).toBe(true)
+      reloaded.stop()
+    } finally {
+      vi.useRealTimers()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('ignores malformed claim lengths loaded from disk without crashing timingSafeEqual', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-gate-bad-'))
+    const file = join(dir, 'list.json')
+    try {
+      const m = murmur()
+      writeFileSync(
+        file,
+        JSON.stringify({
+          murmurs: {
+            [hashed(m.id)]: {
+              until: clock + VOUCH_MS,
+              at: clock,
+              phones: ['not-a-hash', hashed(PHONE)],
+              claims: [{ claim: 'abcd', until: clock + CLAIM_MS }],
+            },
+          },
+          guests: {},
+        }),
+      )
+      list = createRegistry({ secret: SECRET, now, file })
+      expect(list.allowed(hashed(PHONE))).toBe(true)
+      expect(list.claim({ murmur: m.id, phone: OTHER, proof: proofOf(LETTERS) })).toBe(403)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('enforces global caps on murmurs and guests by evicting the oldest entries', () => {
+    list = createRegistry({ secret: SECRET, now, maxMurmurs: 2, maxGuests: 2, newPerDay: 100 })
+    const [a, b, c] = [murmur(), murmur(), murmur()]
+    list.vouch(a.vouch([], [claimOf(proofOf(LETTERS))]), from)
+    tick(1000)
+    list.vouch(b.vouch([], [claimOf(proofOf('cd'.repeat(34) + 'e'))]), from)
+    tick(1000)
+    list.vouch(c.vouch([], [claimOf(proofOf('ef'.repeat(34) + 'g'))]), from)
+    expect(list.allowed(hashed(a.id))).toBe(false)
+    expect(list.allowed(hashed(b.id))).toBe(true)
+    expect(list.allowed(hashed(c.id))).toBe(true)
+
+    const [p1, p2, p3] = [hex(0x01), hex(0x02), hex(0x03)]
+    expect(list.claim({ murmur: b.id, phone: p1, proof: proofOf('cd'.repeat(34) + 'e') })).toBe(200)
+    expect(list.claim({ murmur: c.id, phone: p2, proof: proofOf('ef'.repeat(34) + 'g') })).toBe(200)
+    tick(1000)
+    list.vouch(c.vouch([], [claimOf(proofOf('gh'.repeat(34) + 'i'))]), from)
+    expect(list.claim({ murmur: c.id, phone: p3, proof: proofOf('gh'.repeat(34) + 'i') })).toBe(200)
+    expect(list.allowed(hashed(p1))).toBe(false)
+    expect(list.allowed(hashed(p2))).toBe(true)
+    expect(list.allowed(hashed(p3))).toBe(true)
+  })
 })
 
 describe('over HTTP, and a relay’s door', () => {
@@ -337,6 +467,70 @@ describe('over HTTP, and a relay’s door', () => {
         second.stop()
       } finally {
         rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
+    it('bounds cached yes/no entries with FIFO eviction and opens a circuit breaker on consecutive failures', async () => {
+      const m1 = murmur()
+      const m2 = murmur()
+      const m3 = murmur()
+      list.vouch(m1.vouch(), '203.0.113.9')
+      list.vouch(m2.vouch(), '203.0.113.9')
+      list.vouch(m3.vouch(), '203.0.113.9')
+
+      const redirectsSeen: string[] = []
+      const trackedAsk: typeof fetch = async (url, init) => {
+        if (init?.redirect) redirectsSeen.push(init.redirect)
+        return ask(url, init)
+      }
+
+      const capped = createDoor({ registry: origin, secret: SECRET, now, ask: trackedAsk, maxYes: 2, maxNo: 2 })
+      try {
+        expect(await capped.allowed(m1.id)).toBe(true)
+        expect(await capped.allowed(m2.id)).toBe(true)
+        expect(await capped.allowed(m3.id)).toBe(true)
+        expect(redirectsSeen.every((r) => r === 'manual')).toBe(true)
+
+        // m1 was evicted from the 2-slot yes cache, so re-checking m1 asks the list again while m2/m3 stay cached.
+        const before = asked
+        expect(await capped.allowed(m2.id)).toBe(true)
+        expect(await capped.allowed(m3.id)).toBe(true)
+        expect(asked).toBe(before)
+        expect(await capped.allowed(m1.id)).toBe(true)
+        expect(asked).toBe(before + 1)
+
+        // FIFO eviction on `no` keeps the newest denials cached instead of wiping the whole map.
+        const [d1, d2, d3] = [hex(0x11), hex(0x12), hex(0x13)]
+        expect(await capped.allowed(d1)).toBe(false)
+        expect(await capped.allowed(d2)).toBe(false)
+        expect(await capped.allowed(d3)).toBe(false)
+        const afterNo = asked
+        expect(await capped.allowed(d2)).toBe(false)
+        expect(await capped.allowed(d3)).toBe(false)
+        expect(asked).toBe(afterNo)
+        expect(await capped.allowed(d1)).toBe(false)
+        expect(asked).toBe(afterNo + 1)
+
+        // Three consecutive registry failures open the circuit breaker for COOLDOWN_MS.
+        reachable = false
+        const failStart = asked
+        expect(await capped.allowed(hex(0x21))).toBe(false)
+        expect(await capped.allowed(hex(0x22))).toBe(false)
+        expect(await capped.allowed(hex(0x23))).toBe(false)
+        expect(asked).toBe(failStart + 3)
+        // While circuit is open, lookups short-circuit immediately without hitting `ask`.
+        expect(await capped.allowed(hex(0x24))).toBe(false)
+        expect(asked).toBe(failStart + 3)
+        // After COOLDOWN_MS, circuit closes on the next successful probe.
+        reachable = true
+        tick(COOLDOWN_MS + 1)
+        expect(await capped.allowed(m2.id)).toBe(true)
+        expect(asked).toBe(failStart + 4)
+        // Subsequent fresh lookup hits cache without asking again.
+        expect(await capped.allowed(m2.id)).toBe(true)
+        expect(asked).toBe(failStart + 4)
+      } finally {
+        capped.stop()
       }
     })
   })

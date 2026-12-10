@@ -9,16 +9,69 @@
 // a private network. Even so it holds only counts.
 
 import type http from 'node:http'
+import { isIP } from 'node:net'
 import type { Stats } from './stats.ts'
+
+function isPrivateIpv4(ip: string) {
+  const [a, b] = ip.split('.').map(Number)
+  return (
+    a === 127 ||
+    a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254)
+  )
+}
+
+function isLocalHost(hostHeader: string | undefined) {
+  if (!hostHeader) return true
+  if (!URL.canParse(`http://${hostHeader}`)) return false
+  const name = new URL(`http://${hostHeader}`).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  if (!name) return false
+  const family = isIP(name)
+  if (family === 4) return isPrivateIpv4(name)
+  if (family === 6) {
+    if (name === '::1') return true
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(name)
+    if (mapped) return isPrivateIpv4(mapped[1])
+    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(name)
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1], 16)
+      const lo = parseInt(mappedHex[2], 16)
+      return isPrivateIpv4(`${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`)
+    }
+    const first = parseInt(name.split(':')[0] || '0', 16)
+    return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80
+  }
+  return !name.includes('.') || /\.(localhost|local|ts\.net)$/.test(name)
+}
 
 export function createDash(stats: Pick<Stats, 'snapshot'>) {
   return function handle(req: http.IncomingMessage, res: http.ServerResponse) {
+    const headers = {
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': "frame-ancestors 'none'",
+    }
+    if (!isLocalHost(req.headers.host)) {
+      res.writeHead(403, headers).end()
+      return
+    }
     const path = (req.url ?? '/').split('?')[0]
-    const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }
     if (req.method === 'GET' && path === '/stats.json') {
       res.writeHead(200, { ...headers, 'Content-Type': 'application/json' }).end(JSON.stringify(stats.snapshot()))
     } else if (req.method === 'GET' && path === '/') {
-      res.writeHead(200, { ...headers, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:" }).end(PAGE)
+      res
+        .writeHead(200, {
+          ...headers,
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy':
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'",
+        })
+        .end(PAGE)
     } else {
       res.writeHead(404, headers).end()
     }
@@ -301,6 +354,7 @@ footer a { color: inherit; }
     const cross = svgEl.querySelector(kind === 'bar' ? '.band' : '.cross')
     function show(clientX) {
       const box = svgEl.getBoundingClientRect()
+      if (!box.width) return
       const px = (clientX - box.left) * (width / box.width)
       const i = Math.max(0, Math.min(n - 1, Math.floor((px - pad.left) / band)))
       if (kind === 'bar') { cross.setAttribute('x', x(i) - band / 2); } else { cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)) }
@@ -394,7 +448,12 @@ footer a { color: inherit; }
         const note = document.createElement('span')
         note.className = 'note'
         note.style.margin = '0'
-        note.textContent = 'not heard from since ' + new Date(r.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+        const atDate = new Date(r.at)
+        const time = atDate.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+        const when = atDate.toDateString() === updated.toDateString()
+          ? time
+          : atDate.toLocaleDateString('en', { day: 'numeric', month: 'short' }) + ', ' + time
+        note.textContent = 'not heard from since ' + when
         row.append(note)
       }
       box.append(row)

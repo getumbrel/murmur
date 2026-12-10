@@ -9,8 +9,8 @@
 // packets it couldn't hand on. Never an id, scrambled or not, never an address,
 // never a row for one Murmur or one device. Kept for 400 days.
 
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { writeAtomicSync } from '../server/atomic-file.ts'
 
 /**
  * What a relay's own numbers are called, as iroh-relay v1.6.0 says them on its
@@ -77,15 +77,18 @@ export type Day = {
 export type Totals = { murmurs: number; withDevices: number; devices: number }
 
 /** What a door sends: its relay's counters as they stand, and its own answers since it last sent. */
-export type Report = { relay: string; at: number; connected?: number; counters?: Partial<Record<Counter, number>>; admitted?: number; turnedAway?: number }
+export type Report = { relay: string; at: number; id?: string; connected?: number; counters?: Partial<Record<Counter, number>>; admitted?: number; turnedAway?: number }
 
-type Last = { at: number; connected: number | null; counters: Partial<Record<Counter, number>> }
+type Last = { at: number; connected: number | null; counters: Partial<Record<Counter, number>>; reportId?: string }
 type Kept = { days: Day[]; last: Record<string, Last> }
 
 export const KEEP_DAYS = 400
+/** A relay not heard from in this long is retired from `kept.last`. */
+export const RETIRE_DAYS = 14
 const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
 const MOST_RELAYS = 16
 const DAY_MS = 24 * 60 * 60_000
+const RETIRE_MS = RETIRE_DAYS * DAY_MS
 /** How recent a relay's word on how many are connected has to be to count towards everyone connected at once. The dashboard calls one quiet this long not heard from. */
 export const FRESH_MS = 3 * 60_000
 
@@ -115,16 +118,21 @@ export type StatsOptions = { file?: string; now?: () => number }
 
 export function createStats(options: StatsOptions = {}) {
   const now = options.now ?? Date.now
+  let lastWritten = ''
   let kept: Kept = load()
   let totals: (() => Totals) | undefined
   let saving: ReturnType<typeof setTimeout> | undefined
 
   function load(): Kept {
+    if (!options.file) return { days: [], last: {} }
     try {
-      const saved = JSON.parse(readFileSync(options.file!, 'utf8')) as Partial<Kept>
+      const raw = readFileSync(options.file, 'utf8')
+      const saved = JSON.parse(raw) as Partial<Kept>
       // A file from before a number was counted loads as it is: what it lacks is left out, not taken as zero.
       const days = (Array.isArray(saved.days) ? saved.days : []).filter((d) => isObject(d) && typeof d.day === 'string' && isObject(d.perRelay))
-      return { days, last: isObject(saved.last) ? saved.last : {} }
+      const loaded: Kept = { days, last: isObject(saved.last) ? saved.last : {} }
+      lastWritten = JSON.stringify(loaded)
+      return loaded
     } catch {
       return { days: [], last: {} }
     }
@@ -133,34 +141,57 @@ export function createStats(options: StatsOptions = {}) {
   function write() {
     saving = undefined
     if (!options.file) return
+    const serialized = JSON.stringify(kept)
+    if (serialized === lastWritten) return
     try {
-      mkdirSync(dirname(options.file), { recursive: true, mode: 0o700 })
-      const tmp = `${options.file}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify(kept), { mode: 0o600 })
-      chmodSync(tmp, 0o600)
-      renameSync(tmp, options.file)
+      writeAtomicSync(options.file, serialized, 0o600)
+      lastWritten = serialized
     } catch (error) {
       console.warn(`Murmur gate: couldn’t save the numbers (${(error as Error).message}).`)
     }
   }
 
   function save() {
+    if (!options.file) return
     saving ??= setTimeout(write, 5000)
     saving.unref?.()
   }
 
+  /** Drops relays that haven't reported in RETIRE_DAYS so retired names don't linger forever. */
+  function pruneRelays(at: number) {
+    let changed = false
+    for (const [name, last] of Object.entries(kept.last)) {
+      if (at - last.at > RETIRE_MS) {
+        delete kept.last[name]
+        changed = true
+      }
+    }
+    return changed
+  }
+
   /** Today's row, started if it's a new day (and the oldest let go). It carries today's totals as they stand. */
   function today() {
-    const day = dayOf(now())
-    let row = kept.days.at(-1)
-    if (row?.day !== day) {
-      row = { day, murmurs: row?.murmurs ?? 0, withDevices: row?.withDevices ?? 0, devices: row?.devices ?? 0, newMurmurs: 0, claims: 0, refusedClaims: 0, perRelay: {} }
+    const at = now()
+    let changed = pruneRelays(at)
+    const day = dayOf(at)
+    let row = kept.days.find((d) => d.day === day)
+    if (!row) {
+      const prev = kept.days.at(-1)
+      row = { day, murmurs: prev?.murmurs ?? 0, withDevices: prev?.withDevices ?? 0, devices: prev?.devices ?? 0, newMurmurs: 0, claims: 0, refusedClaims: 0, perRelay: {} }
       kept.days.push(row)
-      const oldest = dayOf(now() - (KEEP_DAYS - 1) * DAY_MS)
+      kept.days.sort((a, b) => a.day.localeCompare(b.day))
+      const oldest = dayOf(at - (KEEP_DAYS - 1) * DAY_MS)
       kept.days = kept.days.filter((d) => d.day >= oldest)
+      changed = true
     }
-    if (totals) Object.assign(row, totals())
-    return row
+    if (totals) {
+      const next = totals()
+      if (row.murmurs !== next.murmurs || row.withDevices !== next.withDevices || row.devices !== next.devices) {
+        Object.assign(row, next)
+        changed = true
+      }
+    }
+    return { row, changed }
   }
 
   /** Who's vouched for right now: the list says (registry.ts). */
@@ -170,16 +201,16 @@ export function createStats(options: StatsOptions = {}) {
 
   /** Something the list saw happen today. */
   function counted(what: 'newMurmurs' | 'claims' | 'refusedClaims') {
-    today()[what]++
+    today().row[what]++
     save()
   }
 
   /** A door's report. False when it isn't one. */
   function report(sent: unknown) {
-    const { relay, at, connected, counters, admitted, turnedAway } = (sent ?? {}) as Record<string, unknown>
+    const { relay, at, id, connected, counters, admitted, turnedAway } = (sent ?? {}) as Record<string, unknown>
     if (typeof relay !== 'string' || !NAME.test(relay) || count(at) === undefined) return false
+    const { row } = today()
     if (!kept.last[relay] && Object.keys(kept.last).length >= MOST_RELAYS) return false
-    const row = today()
     const mine = (row.perRelay[relay] ??= emptyRelay())
     const last = (kept.last[relay] ??= { at: 0, connected: null, counters: {} })
     const given = (counters && typeof counters === 'object' ? counters : {}) as Record<string, unknown>
@@ -194,8 +225,13 @@ export function createStats(options: StatsOptions = {}) {
     }
     const current = count(connected) ?? null
     if (current !== null) mine.peakConnected = Math.max(mine.peakConnected, current)
-    mine.admitted += count(admitted) ?? 0
-    mine.turnedAway += count(turnedAway) ?? 0
+    const reportId = typeof id === 'string' && id.length > 0 && id.length <= 64 ? id : undefined
+    const duplicate = Boolean(reportId && last.reportId === reportId)
+    if (!duplicate) {
+      mine.admitted += count(admitted) ?? 0
+      mine.turnedAway += count(turnedAway) ?? 0
+      if (reportId) last.reportId = reportId
+    }
     last.at = now()
     last.connected = current
     // Everyone connected at once: what each relay last said, if it's said so lately. Each relay's
@@ -213,10 +249,9 @@ export function createStats(options: StatsOptions = {}) {
     return { now: now(), days: kept.days, relays }
   }
 
-  // Today's totals are written down at least once a minute, so a quiet day still has its row.
+  // Today's totals are written down once a minute when anything changed, so a quiet day still has its row without thrashing disk.
   const ticking = setInterval(() => {
-    today()
-    save()
+    if (today().changed) save()
   }, 60_000)
   ticking.unref?.()
 

@@ -15,8 +15,9 @@
 // If that fails it's tried again the next minute, and it never holds up an answer.
 
 import type http from 'node:http'
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { writeAtomicSync } from '../server/atomic-file.ts'
 import { hashed } from '../server/vouch.ts'
 import { readMetrics } from './stats.ts'
 
@@ -31,6 +32,9 @@ export type DoorOptions = {
   /** This relay's name, to tell the list how much it's used; and where the relay shows its counters (`http://127.0.0.1:9090/metrics`). */
   relay?: string
   metrics?: string
+  /** Hard caps on cached entries (defaults below; overridable in tests). */
+  maxYes?: number
+  maxNo?: number
 }
 
 /** How often the list is told how much the relay is used. */
@@ -42,53 +46,114 @@ export const FRESH_MS = 60 * 60_000
 export const STALE_MS = 35 * 24 * 60 * 60_000
 /** A no, before asking again. */
 export const NO_MS = 5_000
+/** Circuit-breaker cooldown after consecutive registry failures so reconnects don't each stall for ASK_MS. */
+export const COOLDOWN_MS = 15_000
+export const MAX_YES = 200_000
+export const MAX_NO = 10_000
+const FAIL_THRESHOLD = 3
 const ASK_MS = 4_000
 const ID = /^[0-9a-f]{64}$/
+const HASH = /^[0-9a-f]{64}$/
+
+type PendingReport = { id: string; admitted: number; turnedAway: number }
 
 export function createDoor(options: DoorOptions) {
   const now = options.now ?? Date.now
   const ask = options.ask ?? fetch
+  const maxYes = options.maxYes ?? MAX_YES
+  const maxNo = options.maxNo ?? MAX_NO
   /** When each was last said yes to, by its scrambled id. */
   const yes = new Map<string, number>(load())
   const no = new Map<string, number>()
   const asking = new Map<string, Promise<boolean | null>>()
   let saving: ReturnType<typeof setTimeout> | undefined
-  /** Answers given since the list was last told. */
+  /** Circuit breaker for an unreachable registry. */
+  let failures = 0
+  let openUntil = 0
+  /** Answers given since the list was last told, plus any unacknowledged batch being retried idempotently. */
   let admitted = 0
   let turnedAway = 0
+  let pending: PendingReport | null = null
   let reporting = false
 
   function load(): [string, number][] {
+    if (!options.file) return []
     try {
-      return Object.entries(JSON.parse(readFileSync(options.file!, 'utf8')) as Record<string, number>)
+      const at = now()
+      const entries = Object.entries(JSON.parse(readFileSync(options.file, 'utf8')) as Record<string, unknown>)
+      return entries
+        .filter((entry): entry is [string, number] => HASH.test(entry[0]) && typeof entry[1] === 'number' && Number.isFinite(entry[1]) && at - entry[1] <= STALE_MS)
+        .slice(-maxYes)
     } catch {
       return []
     }
   }
 
-  function write() {
-    saving = undefined
-    if (!options.file) return
+  function prune() {
     const at = now()
     for (const [hash, when] of yes) if (at - when > STALE_MS) yes.delete(hash)
+    for (const [hash, when] of no) if (at - when >= NO_MS) no.delete(hash)
+  }
+
+  const pruning = setInterval(prune, 60_000)
+  pruning.unref?.()
+
+  function write() {
+    saving = undefined
+    prune()
+    if (!options.file) return
     try {
-      mkdirSync(dirname(options.file), { recursive: true, mode: 0o700 })
-      const tmp = `${options.file}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify(Object.fromEntries(yes)), { mode: 0o600 })
-      chmodSync(tmp, 0o600)
-      renameSync(tmp, options.file)
+      writeAtomicSync(options.file, JSON.stringify(Object.fromEntries(yes)), 0o600)
     } catch (error) {
       console.warn(`Murmur gate: couldn’t save what the door knows (${(error as Error).message}).`)
     }
   }
 
+  function rememberYes(hash: string, at: number) {
+    yes.delete(hash)
+    yes.set(hash, at)
+    if (yes.size > maxYes) {
+      prune()
+      while (yes.size > maxYes) {
+        const oldest = yes.keys().next().value
+        if (oldest === undefined) break
+        yes.delete(oldest)
+      }
+    }
+  }
+
+  function rememberNo(hash: string, at: number) {
+    no.delete(hash)
+    no.set(hash, at)
+    while (no.size > maxNo) {
+      const oldest = no.keys().next().value
+      if (oldest === undefined) break
+      no.delete(oldest)
+    }
+  }
+
   /** What the list says, or null when it can't be asked. One asking at a time for each. */
   function listSays(hash: string) {
+    if (now() < openUntil) return Promise.resolve(null)
     let going = asking.get(hash)
     if (!going) {
-      going = ask(`${options.registry.replace(/\/$/, '')}/allowed/${hash}`, { headers: { Authorization: `Bearer ${options.secret}` }, signal: AbortSignal.timeout(ASK_MS) })
+      going = ask(`${options.registry.replace(/\/$/, '')}/allowed/${hash}`, {
+        headers: { Authorization: `Bearer ${options.secret}` },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(ASK_MS),
+      })
         .then(async (res) => (res.ok ? ((await res.json()) as { allowed?: unknown }).allowed === true : null))
         .catch(() => null)
+        .then((result) => {
+          if (result === null) {
+            failures++
+            if (failures >= FAIL_THRESHOLD) openUntil = now() + COOLDOWN_MS
+          } else {
+            failures = 0
+            openUntil = 0
+          }
+          return result
+        })
         .finally(() => asking.delete(hash))
       asking.set(hash, going)
     }
@@ -105,12 +170,11 @@ export function createDoor(options: DoorOptions) {
     const said = await listSays(hash)
     if (said === null) return known !== undefined && at - known < STALE_MS
     if (said) {
-      yes.set(hash, now())
+      rememberYes(hash, now())
       no.delete(hash)
     } else {
       yes.delete(hash)
-      no.set(hash, now())
-      if (no.size > 10_000) no.clear()
+      rememberNo(hash, now())
     }
     if (said || known !== undefined) {
       saving ??= setTimeout(write, 5000)
@@ -129,7 +193,23 @@ export function createDoor(options: DoorOptions) {
     res.writeHead(ok ? 200 : 403, { 'Content-Type': 'text/plain' }).end(ok ? 'true' : 'false')
   }
 
-  /** Tells the list how much the relay is used. Quietly does nothing when it can't, and the next try sends what this one didn't. */
+  async function sendReport(payload: Record<string, unknown>) {
+    const res = await ask(`${options.registry.replace(/\/$/, '')}/report`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${options.secret}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(ASK_MS),
+    })
+    await res.body?.cancel().catch(() => {})
+    return res.ok
+  }
+
+  /**
+   * Tells the list how much the relay is used. Quietly does nothing when it can't,
+   * and retries an unacknowledged batch with the same id so a timeout after the
+   * list processed it never double-counts answers.
+   */
   async function report() {
     if (!options.relay || reporting) return
     reporting = true
@@ -137,24 +217,46 @@ export function createDoor(options: DoorOptions) {
       let counters: ReturnType<typeof readMetrics> | undefined
       if (options.metrics) {
         try {
-          const res = await ask(options.metrics, { signal: AbortSignal.timeout(ASK_MS) })
+          const res = await ask(options.metrics, { redirect: 'manual', signal: AbortSignal.timeout(ASK_MS) })
           if (res.ok) counters = readMetrics(await res.text())
+          else await res.body?.cancel().catch(() => {})
         } catch {}
       }
-      const [yes, no] = [admitted, turnedAway]
       const connected = counters?.accepts !== undefined && counters.disconnects !== undefined ? Math.max(0, counters.accepts - counters.disconnects) : undefined
-      const sent = { relay: options.relay, at: now(), connected, counters, admitted: yes, turnedAway: no }
-      const res = await ask(`${options.registry.replace(/\/$/, '')}/report`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${options.secret}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(sent),
-        signal: AbortSignal.timeout(ASK_MS),
-      })
-      if (res.ok) {
-        admitted -= yes
-        turnedAway -= no
+
+      // Retry any previously unacknowledged batch first with its original id.
+      if (pending) {
+        const hasNew = admitted > 0 || turnedAway > 0
+        const ok = await sendReport({
+          relay: options.relay,
+          at: now(),
+          id: pending.id,
+          ...(hasNew ? {} : { connected, counters }),
+          admitted: pending.admitted,
+          turnedAway: pending.turnedAway,
+        })
+        if (!ok) return
+        pending = null
+        // If there were no newer counts, we already sent connected + counters above.
+        if (!hasNew) return
       }
+
+      const batch: PendingReport = { id: randomBytes(8).toString('hex'), admitted, turnedAway }
+      admitted -= batch.admitted
+      turnedAway -= batch.turnedAway
+      pending = batch
+      const ok = await sendReport({
+        relay: options.relay,
+        at: now(),
+        id: batch.id,
+        connected,
+        counters,
+        admitted: batch.admitted,
+        turnedAway: batch.turnedAway,
+      })
+      if (ok) pending = null
     } catch {
+      // Unreachable or timed out: `pending` stays queued for the next report with the same id.
     } finally {
       reporting = false
     }
@@ -163,6 +265,7 @@ export function createDoor(options: DoorOptions) {
   reports?.unref?.()
 
   function stop() {
+    clearInterval(pruning)
     if (reports) clearInterval(reports)
     if (saving) {
       clearTimeout(saving)
@@ -170,5 +273,5 @@ export function createDoor(options: DoorOptions) {
     }
   }
 
-  return { handle, allowed, report, stop }
+  return { handle, allowed, report, prune, stop }
 }

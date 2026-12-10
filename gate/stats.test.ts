@@ -9,7 +9,7 @@ import { claimOf, idOf, proofOf, signVouch } from '../server/vouch.ts'
 import { createDash } from './dash.ts'
 import { createDoor } from './door.ts'
 import { createRegistry } from './registry.ts'
-import { createStats, FRESH_MS, KEEP_DAYS, readMetrics } from './stats.ts'
+import { createStats, FRESH_MS, KEEP_DAYS, readMetrics, RETIRE_DAYS } from './stats.ts'
 
 const SECRET = 'a-secret-only-the-relays-know-0123456789'
 const PHONE = 'a1'.repeat(32)
@@ -170,6 +170,23 @@ describe('the day’s numbers', () => {
     for (let i = 0; i < 15; i++) stats.report({ relay: `r${i}`, at: clock })
     expect(stats.report({ relay: 'one-too-many', at: clock })).toBe(false)
   })
+
+  it('prunes retired relays after 14 days and prevents duplicate day rows when the clock steps backward', () => {
+    stats.report({ relay: 'old', at: clock, connected: 2 })
+    // Advance to the next day, then step clock backward across UTC midnight.
+    clock = Date.UTC(2027, 2, 5, 0, 5)
+    stats.counted('claims')
+    clock = Date.UTC(2027, 2, 4, 23, 55)
+    stats.counted('claims')
+    const days = stats.snapshot().days
+    expect(days.map((d) => d.day)).toEqual(['2027-03-04', '2027-03-05'])
+    expect(days[0].claims).toBe(1)
+    expect(days[1].claims).toBe(1)
+
+    // Advance past RETIRE_DAYS without hearing from 'old': it is pruned from relays.
+    tick((RETIRE_DAYS + 1) * DAY)
+    expect(stats.snapshot().relays).toEqual({})
+  })
 })
 
 describe('a file kept before the newer numbers', () => {
@@ -305,6 +322,8 @@ describe('over HTTP', () => {
     const page = await fetch(`${dash}/`)
     expect(page.status).toBe(200)
     expect(page.headers.get('content-type')).toContain('text/html')
+    expect(page.headers.get('x-frame-options')).toBe('DENY')
+    expect(page.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
     const html = await page.text()
     expect(html).toContain('Murmur’s relays')
     for (const id of ['c-people', 'c-new', 'c-bytes', 'c-each', 'c-peak', 'c-door', 'c-drop']) expect(html).toContain(`id="${id}"`)
@@ -312,10 +331,24 @@ describe('over HTTP', () => {
     expect(html).not.toMatch(/(src|href)="(https?:)?\/\//)
     const numbers = await fetch(`${dash}/stats.json`)
     expect(numbers.status).toBe(200)
+    expect(numbers.headers.get('x-frame-options')).toBe('DENY')
+    expect(numbers.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
     expect(((await numbers.json()) as { days: unknown[] }).days).toHaveLength(1)
     expect((await fetch(`${origin}/stats.json`)).status).toBe(404)
     expect(await (await fetch(`${origin}/`)).text()).not.toContain('<html')
     expect((await fetch(`${dash}/report`, { method: 'POST' })).status).toBe(404)
+
+    // DNS-rebinding guard: rejects non-local Host headers on the dashboard listener.
+    const dashPort = new URL(dash).port
+    const rebind = await new Promise<number>((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: Number(dashPort), path: '/stats.json', headers: { Host: 'evil.example' } }, (res) => {
+        res.resume()
+        resolve(res.statusCode ?? 0)
+      })
+      req.on('error', reject)
+      req.end()
+    })
+    expect(rebind).toBe(403)
   })
 
   it('hears from a door once a minute: its relay’s numbers and its own answers', async () => {
@@ -356,6 +389,34 @@ describe('over HTTP', () => {
       await fetch(doorway, { method: 'POST', headers: { 'X-Iroh-Endpoint-Id': PHONE } })
       await door.report()
       expect(stats.snapshot().days.at(-1)!.perRelay.fra).toMatchObject({ turnedAway: 2, peakConnected: 0 })
+      await door.report()
+      expect(stats.snapshot().days.at(-1)!.perRelay.fra.turnedAway).toBe(2)
+    } finally {
+      door.stop()
+    }
+  })
+
+  it('does not double-count door answers when a /report request times out after the list applied it', async () => {
+    const origin = await listen((req, res) => void list.handle(req, res, '203.0.113.9'))
+    let dropOnce = true
+    const ask: typeof fetch = async (url, init) => {
+      const res = await fetch(url, init)
+      if (dropOnce && String(url).endsWith('/report')) {
+        dropOnce = false
+        await res.body?.cancel()
+        throw new Error('timed out after server applied report')
+      }
+      return res
+    }
+    const door = createDoor({ registry: origin, secret: SECRET, now, ask, relay: 'fra' })
+    const doorway = await listen((req, res) => void door.handle(req, res))
+    try {
+      await fetch(doorway, { method: 'POST', headers: { 'X-Iroh-Endpoint-Id': PHONE } })
+      await door.report()
+      // Server already recorded 1, even though the door saw a timeout.
+      expect(stats.snapshot().days.at(-1)!.perRelay.fra.turnedAway).toBe(1)
+      // Another knock arrives, and the door retries the timed-out batch + sends the new count.
+      await fetch(doorway, { method: 'POST', headers: { 'X-Iroh-Endpoint-Id': PHONE } })
       await door.report()
       expect(stats.snapshot().days.at(-1)!.perRelay.fra.turnedAway).toBe(2)
     } finally {
