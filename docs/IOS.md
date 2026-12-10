@@ -56,7 +56,7 @@ Two addresses are let through without the cookie, because Murmur's server keeps 
 
 ### The kept copy
 
-`Kept.swift` reads what a build is made of from the same place the service worker does (`const SHELL = {…}` in `/sw.js`, written by `vite.config.ts`), fetches every file, then the page, and only then makes that build the kept one. After that:
+`Kept.swift` reads what a build is made of from Murmur's shell manifest (`/murmur/shell.json`, falling back to `const SHELL = {…}` in `/sw.js` for older Murmurs, both written by `vite.config.ts`), fetches every file, then the page, and only then makes that build the kept one. After that:
 
 - A file of the kept build is answered from the device.
 - A screen is asked of Murmur first. If no answer comes within three seconds, or something in front of Murmur answers 502, 503 or 504, the kept page opens, marked `Server-Timing: murmur-kept` so the page knows from its first moment that it's on its own (`src/lib/keep-app.ts`).
@@ -194,7 +194,7 @@ A Murmur has no address a phone can count on: at home it's on one network, away 
 - **A link asks first.** Any page or message can open a code's link, so one for a Murmur this device doesn't know, when it has one already, asks before it's used ("Open a different Murmur?", with Keep my Murmur as the button that stands out). A code for a Murmur it knows, or on a first run, goes straight on, as if pasted in (`codeLands` in `src/features/native/flow.ts`).
 - **Wrong codes.** After too many in a minute, Murmur takes no code from anyone it doesn't know for the next minute and answers `429 busy`. The page says to wait a minute, rather than that a code that may be good was wrong.
 - **The Local Network permission** is declared (`NSLocalNetworkUsageDescription` in `Info.plist`), since at home the library goes straight across the Wi-Fi, which is faster. Nothing waits on it and no screen mentions it.
-- **This device's key** is made once and kept in the app's own folder (`device.key`), unreadable while the phone has never been unlocked. Only its public half, the id, is ever told: to a Murmur as it's let in, and to the page as `anywhere.id` on the bridge.
+- **This device's key** is made once and stored in the iOS Keychain with `ThisDeviceOnly` accessibility (unreadable before first unlock, never synced via iCloud Keychain or restored to another device), and the app's data directory is excluded from device backups (`isExcludedFromBackup = true`). Only its public half, the id, is ever told: to a Murmur as it's let in, and to the page as `anywhere.id` on the bridge.
 
 In the Simulator both ends are on the Mac, so the connection is direct and quick.
 
@@ -218,7 +218,7 @@ The Simulator can't show the microphone staying on: its WebKit isn't allowed the
 
 ## In the Dynamic Island and on the Lock Screen
 
-Two things of Murmur's go on while the phone is doing something else, and each is a Live Activity (`ios/MurmurLive`, a widget extension; what an activity is made of is in `ios/Shared`, compiled into both). Both are the agent's Buddy, in its colour, doing what the agent is doing: the same poses as the web app's, ported to SwiftUI number for number (`Buddy.swift`, `BuddyPose.swift`). `docs/DESIGN.md` has what each shows.
+Two things of Murmur's go on while the phone is doing something else, and each is a Live Activity (`ios/MurmurLive`, a widget extension; what an activity is made of is in `ios/Shared`, compiled into both). Both show a simplified SwiftUI Buddy (`Buddy.swift`) in the agent's colour, covering the poses Live Activities need (call states and working/asking/done). `docs/DESIGN.md` has what each shows.
 
 **A call.** The page says what its call is doing (`murmurNative.call(now)`, `src/features/talk/native-call.ts`: the agent, the state, when it began, whether it's muted, or null once it's over), and the app starts, updates and ends the activity (`Live.swift`). Mute and End there are App Intents; a press comes back to the page as `murmur:call` on `window`, and the page does it, so the page stays the one place a call is run from. A call left over from an app that was quit ends at launch.
 
@@ -244,18 +244,18 @@ Murmur's server already tells a person's devices what their agents did, with eve
 Murmur's server ── the note, encrypted for this phone ──▶ the forwarder ──▶ Apple ──▶ the phone, where the app's extension opens it
 ```
 
-- **The app makes what a browser's subscription has** for each Murmur: a key pair and a secret (`Push.swift` in MurmurKit), kept in a folder the app shares with its notification extension. Its push address is the forwarder's, naming this device's Apple token and which keys to use. The page hands that to Murmur's server as it would a browser's (`subscribe` on the bridge, `src/features/notifications/notifications.ts`), so the server needed no change, and who is told what, and when, is still the server's.
+- **The app makes what a browser's subscription has** for each Murmur: a key pair and a secret (`Push.swift` in MurmurKit), stored in the shared Keychain access group with `ThisDeviceOnly` accessibility so the app and its notification extension share them without syncing to iCloud or backups. Its push address is the forwarder's, naming this device's Apple token and which keys to use. The page hands that to Murmur's server as it would a browser's (`subscribe` on the bridge, `src/features/notifications/notifications.ts`), so the server needed no change, and who is told what, and when, is still the server's.
 - **The forwarder reads nothing.** It passes the ciphertext to Apple under a notification that says only "Something new from your agents", keeps nothing and logs nothing of anyone's (`push/README.md`).
 - **On the phone, the extension opens the note** (`ios/MurmurNotifications`, RFC 8291 in `Push.swift`) and puts its own title and words in place of the general ones. If it can't, the general ones stand. A tap opens the app at the chat the note is about.
 - **With the app in front, a note is quiet**: Murmur's server holds back the one about the chat on screen, so what arrives is another chat's. It slides down as a banner with no sound and no buzz, there to be tapped across.
 - **The question is asked once, when Murmur itself is first on screen**: not on the app's own page, not over the loading mark, not during a first run or while the agents gather. The page says when (`settled` on the bridge, `src/features/onboarding/first-open.ts`), and the app holds the question while the page is anywhere under `/welcome`. A Murmur from before it could say is asked a few seconds after its page has drawn. Allowed, the page signs the device up by itself and Settings › Notifications shows it on; refused, that row says so and leads to iOS's Settings. The app never asks again.
-- **A build with no forwarder has none of this.** The forwarder's address is `MurmurPushURL` in `Info.plist`, empty in the repo, or `MURMUR_PUSH` in the environment of a debug build. Without one the bridge has no `notifications`, nothing is asked, and Murmur's Settings has no row.
+- **A build with no forwarder has none of this.** The forwarder's address is `MurmurPushURL` in `Info.plist` (pointed at `https://murmur-push.umbrel.com` in the repo), overridable via `MURMUR_PUSH` in the environment of a debug build. Clearing it produces a build with no `notifications` on the bridge, nothing asked, and no row in Murmur's Settings.
 
 To work on it in the Simulator, run the forwarder with `MURMUR_PUSH_SIMULATOR=<the simulator's id>`, which hands each note to `xcrun simctl push` in Apple's place. Murmur's server only posts to `https:` addresses, so put https in front of it with a certificate the server is told to trust (`NODE_EXTRA_CA_CERTS`), and launch the app with `SIMCTL_CHILD_MURMUR_PUSH=https://localhost:<port>`. Build without `CODE_SIGNING_ALLOWED=NO`: the app group and the extension need the entitlements Xcode signs in for the Simulator, which it does with no developer team.
 
 ## Develop
 
-You need Xcode 16 or newer (the project uses synchronized folders) and Node, as for the rest of Murmur.
+You need Xcode 27.1 or newer (the project uses synchronized folders and iOS 27 window-shape APIs for folding iPhones) and Node, as for the rest of Murmur.
 
 ```sh
 npm run ios:shell                 # builds the app's own page into ios/Shell/
@@ -305,8 +305,8 @@ The simulator can't show these, so they are checked on a phone before a release:
 
 ## Not yet
 
-- **Notifications, switched on.** Everything is built (above), and waits on two things only someone with the developer account can give: the forwarder running somewhere with an Apple push key, and its address in the build. A device that was off when several notes came is told the latest only (Apple keeps one), and the app doesn't yet ask Murmur for the ones it missed, as a browser does.
-- **An agent at work in the Dynamic Island, switched on.** Built (above), and waiting on the same forwarder and push key.
+- **Notifications, verified on a real device.** Everything is built (above) and `MurmurPushURL` in `Info.plist` already points at `https://murmur-push.umbrel.com`; it waits on developer signing/entitlements and end-to-end confirmation on a physical iPhone. A device that was off when several notes came is told the latest only (Apple keeps one), and the app doesn't yet ask Murmur for the ones it missed, as a browser does.
+- **An agent at work in the Dynamic Island, verified on a real device.** Built (above) and wired to the same forwarder; waiting on signing and physical-device confirmation.
 - **Sharing into Murmur** from other apps (a share extension), Siri and Shortcuts.
 - **A Hermes with no Murmur.** The app opens a Murmur. Someone with only a bare Hermes is shown how to get Murmur, under where the code is.
 - **Signing and the App Store.** The project builds unsigned for the simulator. A release needs a development team, the bundle identifier registered, the app's App Store id in the build (`MURMUR_APP_STORE_ID`, for the way to an update), and a Murmur that App Review can reach.

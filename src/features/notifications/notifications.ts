@@ -147,12 +147,14 @@ async function askApp(ask = false): Promise<Permission> {
   }
 }
 
+type NativeSubscription = { endpoint: string; keys: { p256dh: string; auth: string } }
+
 /** Subscribe this browser and tell Murmur's server about it. Throws Unreachable, or a push error. */
-async function signUp() {
+async function signUp(given?: { key?: string; subscription?: NativeSubscription | null }) {
   if (support === 'desktop') return saveDevice((await server<{ device: string }>('POST', '/murmur/notifications/devices', { native: true })).device)
   if (support === 'app') {
-    const { key } = await server<{ key: string }>('GET', '/murmur/notifications')
-    const subscription = await native!.notifications!.subscribe(key).catch(() => null)
+    const key = given?.key ?? (await server<{ key: string }>('GET', '/murmur/notifications')).key
+    const subscription = given && 'subscription' in given ? given.subscription : await native!.notifications!.subscribe(key).catch(() => null)
     if (!subscription) throw new Error('The app has no subscription')
     // A new address (the device's own token changed) replaces the old one, as a browser's renewed subscription does.
     const previous = read(ENDPOINT_KEY)
@@ -164,7 +166,7 @@ async function signUp() {
     return saveDevice(device)
   }
   const registration = await worker()
-  const { key } = await server<{ key: string }>('GET', '/murmur/notifications')
+  const key = given?.key ?? (await server<{ key: string }>('GET', '/murmur/notifications')).key
   let subscription = await registration.pushManager.getSubscription()
   if (subscription && !madeFor(subscription, key)) {
     await subscription.unsubscribe().catch(() => {})
@@ -218,15 +220,10 @@ export async function setNotifications(on: boolean) {
 }
 
 let synced = false
+let syncing: Promise<void> | null = null
+let pendingResync = false
 
-/**
- * On load: get ready, and make sure Murmur's server still knows this device
- * (its data may have been reset, or a push service said the subscription had
- * gone). Follows the permission when it's changed in the browser's settings.
- */
-export async function syncNotifications() {
-  if (synced || (support !== 'push' && support !== 'desktop' && support !== 'app')) return
-  synced = true
+async function runSync() {
   watchChanges()
   // Ready before a tap needs it, so turning them on asks at once.
   if (support === 'push') void worker().catch(() => {})
@@ -237,9 +234,9 @@ export async function syncNotifications() {
     if (choice === undefined && permission === 'granted') {
       try {
         await signUp()
-        saveChoice('on')
+        if (useNotifications.getState().choice === undefined) saveChoice('on')
       } catch {
-        // Murmur or the device can't just now: the next load tries again.
+        // Murmur or the device can't just now: the next load or foreground tries again.
       }
       return
     }
@@ -248,17 +245,51 @@ export async function syncNotifications() {
   const { device } = useNotifications.getState()
   try {
     const status = await server<{ key: string; known: boolean }>('GET', `/murmur/notifications?device=${encodeURIComponent(device ?? '')}`)
+    if (support === 'app') {
+      const subscription = await native!.notifications!.subscribe(status.key).catch(() => null)
+      const current = !!subscription && subscription.endpoint === read(ENDPOINT_KEY)
+      if (!status.known || !current) await signUp({ key: status.key, subscription })
+      return
+    }
     const subscription = support === 'push' ? await (await worker()).pushManager.getSubscription() : null
-    const current =
-      support === 'desktop'
-        ? device === DESKTOP
-        : support === 'app'
-          ? (await native!.notifications!.subscribe(status.key).catch(() => null))?.endpoint === read(ENDPOINT_KEY)
-          : subscription && madeFor(subscription, status.key)
-    if (!status.known || !current) await signUp()
+    const current = support === 'desktop' ? device === DESKTOP : subscription && madeFor(subscription, status.key)
+    if (!status.known || !current) await signUp({ key: status.key })
   } catch {
-    // Murmur or the push service is away: the next load tries again.
+    // Murmur or the push service is away: the next load or foreground tries again.
   }
+}
+
+/**
+ * On load: get ready, and make sure Murmur's server still knows this device
+ * (its data may have been reset, or a push service said the subscription had
+ * gone). Follows the permission when it's changed in the browser's settings.
+ * Serialized so foreground re-checks never overlap an in-flight sync.
+ */
+export function syncNotifications(): Promise<void> {
+  if (support !== 'push' && support !== 'desktop' && support !== 'app') return Promise.resolve()
+  if (syncing) return syncing
+  if (synced) return Promise.resolve()
+  synced = true
+  syncing = (async () => {
+    try {
+      do {
+        pendingResync = false
+        await runSync()
+      } while (pendingResync)
+    } finally {
+      syncing = null
+    }
+  })()
+  return syncing
+}
+
+function resync() {
+  if (syncing) {
+    pendingResync = true
+    return
+  }
+  synced = false
+  void syncNotifications()
 }
 
 let watching = false
@@ -268,13 +299,14 @@ function watchChanges() {
   if (watching || (support !== 'push' && support !== 'app')) return
   watching = true
   if (support === 'app') {
-    // The app says when the permission may have changed (it's back in front, from the device's Settings, say).
+    // The app says when the permission or push token may have changed (it's back in front, from Settings, or a token rotated).
+    // Never return early while granted: cold-start retries, APNs/FCM token rotations, and post-410 recoveries self-heal here.
     window.addEventListener('murmur:notifications', () => {
       void askApp().then((permission) => {
-        if (permission === useNotifications.getState().permission) return
+        const current = useNotifications.getState().permission
+        if (permission === current && permission !== 'granted') return
         useNotifications.setState({ permission })
-        synced = false
-        void syncNotifications()
+        resync()
       })
     })
     return
@@ -287,10 +319,7 @@ function watchChanges() {
     const permission = permissionNow()
     if (permission === useNotifications.getState().permission) return
     useNotifications.setState({ permission })
-    if (isOn()) {
-      synced = false
-      void syncNotifications()
-    }
+    if (isOn()) resync()
   }
   document.addEventListener('visibilitychange', sync)
   navigator.permissions

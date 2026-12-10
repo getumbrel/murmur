@@ -14,7 +14,7 @@ vi.mock('@/hermes/instance', async (original) => ({
 }))
 
 const { workingNow, watchWorking } = await import('./native-working')
-const { localActivities } = await import('./status')
+const { localActivities, useStatus } = await import('./status')
 const { useChats } = (await import('@/state/chats')) as unknown as { useChats: import('zustand').StoreApi<{ chats: Record<string, unknown> }> }
 
 const scout = { id: 'scout', name: 'Scout', hue: 250, lastChat: { id: 'c9', title: 'Heat pump for an older house' } }
@@ -32,7 +32,10 @@ const chat = (id: string, profile: string, status: string, extra: Record<string,
 })
 
 describe('the agents at work, for the island', () => {
-  beforeEach(() => useChats.setState({ chats: {} }))
+  beforeEach(() => {
+    useChats.setState({ chats: {} })
+    useStatus.setState({ remote: {}, owners: {}, finished: {} })
+  })
 
   it('says each chat with one of your agents working or asking first, from what the lists read', () => {
     const seen = new Map()
@@ -94,54 +97,100 @@ describe('the agents at work, for the island', () => {
     expect(now({ c3: chat('c3', 'scout', 'working', { items: [user(1)] }) }, 45 * 60_000, fresh)[0].since).toBe(45 * 60_000)
   })
 
-  it('tells the app only when what the island shows changes, and all of it again when the page comes back', async () => {
+  it('does not record unseen chats in seen before their agent is known', () => {
+    const seen = new Map()
+    const chats = { c1: chat('c1', 'scout', 'working', { items: [user(1_000)] }) }
+    // Agents not loaded yet: c1 is skipped and NOT recorded in seen.
+    expect(workingNow(chats as never, localActivities(chats as never), [], seen, 5_000)).toEqual([])
+    expect(seen.has('c1')).toBe(false)
+    // Once agents load, c1 still picks up its real user message timestamp instead of `now`.
+    expect(workingNow(chats as never, localActivities(chats as never), agents, seen, 8_000)[0].since).toBe(1_000)
+  })
+
+  it('tells the app only when what the island shows changes, reads remote straight from status on launch, and refreshes on return', async () => {
     const working = vi.fn()
     const page = Object.assign(new EventTarget(), { visibilityState: 'visible' as DocumentVisibilityState })
     let now = 1_000
     let heard!: () => void
-    const watch = watchWorking({ working }, page as never, new Promise<void>((done) => (heard = done)), () => now)
+    let finishRefresh: (() => void) | undefined
+    const refresh = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRefresh = resolve
+        }),
+    )
+    const watch = watchWorking({ working }, page as never, new Promise<void>((done) => (heard = done)), () => now, refresh)
     // Nothing until it knows the agents, and the page has heard from Hermes what's mid-turn (an empty list before then
     // would end every activity the app has).
     useChats.setState({ chats: { c1: chat('c1', 'scout', 'idle', { runtimeId: 'r' }) } })
+    // Simulate refreshActivity() populating useStatus.remote right before `ready` resolves — never racing React commit.
+    useStatus.setState({ remote: { c9: { status: 'working', title: 'Heat pump for an older house' } } })
     watch.with(agents)
     expect(working).not.toHaveBeenCalled()
     heard()
     await Promise.resolve()
     await Promise.resolve()
+    expect(working).toHaveBeenCalledTimes(1)
+    expect(working).toHaveBeenLastCalledWith([expect.objectContaining({ tag: 'murmur:chat:c9', state: 'working', since: 1_000 })])
+
+    // Clear remote back to idle.
+    useStatus.setState({ remote: {} })
     expect(working).toHaveBeenLastCalledWith([])
 
     now = 2_000
     useChats.setState({ chats: { c1: chat('c1', 'scout', 'working', { runtimeId: 'r', items: [user(2_000)] }) } })
-    expect(working).toHaveBeenCalledTimes(2)
+    expect(working).toHaveBeenCalledTimes(3)
     // A reply streaming in, word by word: nothing the island shows.
     for (let i = 0; i < 40; i++) {
       now += 100
       useChats.setState({ chats: { c1: chat('c1', 'scout', 'working', { runtimeId: 'r', items: [user(2_000), { kind: 'assistant', id: 'a', text: 'x'.repeat(i), streaming: true, at: 2_100 }] }) } })
     }
-    expect(working).toHaveBeenCalledTimes(2)
+    expect(working).toHaveBeenCalledTimes(3)
     useChats.setState({ chats: { c1: chat('c1', 'scout', 'waiting', { runtimeId: 'r' }) } })
     useChats.setState({ chats: { c1: chat('c1', 'scout', 'waiting', { runtimeId: 'r', title: 'Heat pump for an older house' }) } })
-    expect(working.mock.calls.map(([now]) => now.map((w: { state: string; since: number }) => `${w.state} ${w.since}`))).toEqual([[], ['working 2000'], ['asking 2000']])
+    expect(working.mock.calls.slice(1).map(([now]) => now.map((w: { state: string; since: number }) => `${w.state} ${w.since}`))).toEqual([[], ['working 2000'], ['asking 2000']])
 
-    // Back to the front: the same, said again, as the app's "what's true now".
+    // Back to the front: refreshes before emitting so stale pre-sleep state is never sent.
     page.visibilityState = 'hidden'
     page.dispatchEvent(new Event('visibilitychange'))
-    expect(working).toHaveBeenCalledTimes(3)
+    expect(working).toHaveBeenCalledTimes(4)
+    expect(refresh).not.toHaveBeenCalled()
     page.visibilityState = 'visible'
     page.dispatchEvent(new Event('visibilitychange'))
+    expect(refresh).toHaveBeenCalledTimes(1)
+    // Still waiting for refresh: stale state was not emitted yet.
     expect(working).toHaveBeenCalledTimes(4)
+    finishRefresh!()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(working).toHaveBeenCalledTimes(5)
     expect(working).toHaveBeenLastCalledWith([expect.objectContaining({ tag: 'murmur:chat:c1', state: 'asking', since: 2_000 })])
 
     useChats.setState({ chats: { c1: chat('c1', 'scout', 'idle', { runtimeId: 'r' }) } })
     expect(working).toHaveBeenLastCalledWith([])
-    expect(working).toHaveBeenCalledTimes(5)
-    // Hermes's list, polled: a chat busy elsewhere, then a chat here at rest though the list still says busy (here wins).
-    watch.with(agents, { c9: 'working', c1: 'working' })
-    expect(working).toHaveBeenLastCalledWith([expect.objectContaining({ tag: 'murmur:chat:c9', title: 'Heat pump for an older house', since: now })])
     expect(working).toHaveBeenCalledTimes(6)
+    // Hermes's list, polled via useStatus: a chat busy elsewhere, then a chat here at rest though the list still says busy (here wins).
+    useStatus.setState({ remote: { c9: { status: 'working', title: 'Heat pump for an older house' }, c1: { status: 'working', title: 'Other' } } })
+    expect(working).toHaveBeenLastCalledWith([expect.objectContaining({ tag: 'murmur:chat:c9', title: 'Heat pump for an older house', since: now })])
+    expect(working).toHaveBeenCalledTimes(7)
     watch.stop()
     useChats.setState({ chats: { c1: chat('c1', 'scout', 'working', { runtimeId: 'r' }) } })
+    useStatus.setState({ remote: {} })
     page.dispatchEvent(new Event('visibilitychange'))
-    expect(working).toHaveBeenCalledTimes(6)
+    expect(working).toHaveBeenCalledTimes(7)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('never emits if stopped before ready resolves', async () => {
+    const working = vi.fn()
+    const page = Object.assign(new EventTarget(), { visibilityState: 'visible' as DocumentVisibilityState })
+    let heard!: () => void
+    const watch = watchWorking({ working }, page as never, new Promise<void>((done) => (heard = done)))
+    watch.with(agents)
+    watch.stop()
+    heard()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(working).not.toHaveBeenCalled()
   })
 })

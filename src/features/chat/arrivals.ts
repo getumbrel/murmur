@@ -68,8 +68,10 @@ type Watch = { play?: (kind: Arrival) => unknown; quiet?: () => boolean }
 export function watchChat(id: string, { store = useChats, play = arrival, quiet = () => false }: Watch & { store?: Store } = {}) {
   let prev: Look | undefined
   let queued = false
+  let stopped = false
   const look = () => {
     queued = false
+    if (stopped) return
     const chat = store.getState().chats[id]
     // (Still reading its history: what it was doing when it opened is where it starts.)
     if (!chat?.ready) return void (prev = undefined)
@@ -79,11 +81,15 @@ export function watchChat(id: string, { store = useChats, play = arrival, quiet 
     if (kind && !quiet()) play(kind)
   }
   look()
-  return store.subscribe(() => {
-    if (queued) return
+  const unsubscribe = store.subscribe(() => {
+    if (queued || stopped) return
     queued = true
     queueMicrotask(look)
   })
+  return () => {
+    stopped = true
+    unsubscribe()
+  }
 }
 
 /** The chat on screen's arrivals, felt. */

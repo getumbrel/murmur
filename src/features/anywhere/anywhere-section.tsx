@@ -112,8 +112,9 @@ export function AnywhereSection() {
               <Plus size={16} strokeWidth={2.25} />
             </Tile>
           }
-          title={<span className="text-accent">Add a device</span>}
-          onClick={() => void add()}
+          title={<span className={starting ? 'text-ink-3' : 'text-accent'}>Add a device</span>}
+          trailing={starting ? <Spinner size={16} /> : undefined}
+          onClick={starting ? undefined : () => void add()}
         />
       </ListGroup>
 

@@ -64,11 +64,16 @@ export type Stores = { open: AppStore[]; announced: AppStore[] }
  * inside the app, and not before the server has said whether a device has
  * been added.
  */
-export function appsNews(stores: Stores, where: Pick<Where, 'native' | 'devices'> & { paired: boolean | undefined }): News | { quietly: AppStore[] } | null {
+export function appsNews(
+  stores: Stores,
+  where: Pick<Where, 'native' | 'devices'> & { paired: boolean | undefined; phone?: AppStore | null },
+): News | { quietly: AppStore[] } | null {
   const arriving = stores.open.filter((store) => !stores.announced.includes(store))
   if (!arriving.length || where.devices !== true || where.native || where.paired === undefined) return null
   const first = !stores.announced.length
   if (!first && where.paired) return { quietly: arriving }
+  // On a phone browser, don't announce an app that isn't out for that phone yet (e.g. iPhone-only on Android).
+  if (where.phone && !arriving.includes(where.phone)) return null
   const slides = slidesFor(first ? appsSlides(arriving) : [appSlide(arriving)], where)
   return slides.length ? { version: APPS_VERSION, slides, stores: arriving } : null
 }

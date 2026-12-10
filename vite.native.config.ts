@@ -1,7 +1,6 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import { readFileSync } from 'node:fs'
 import app from './vite.config.ts'
 
 // The app's own page (native.html, src/features/native/), the same in the
@@ -14,10 +13,7 @@ import app from './vite.config.ts'
 // address while it stands in for a Murmur, so every file is asked for by its
 // full path under /__app/ and nothing comes from the network.
 
-/** What the page uses from public/, which the web app serves from its root: only these go in the app. */
-const PUBLIC = ['umbrel-icon.webp']
-
-/** The page is the folder's index.html, with the few public files it uses beside it. */
+/** The page is the folder's index.html. */
 function shellFiles(): Plugin {
   return {
     name: 'murmur:shell-files',
@@ -28,9 +24,6 @@ function shellFiles(): Plugin {
       if (page?.type !== 'asset') throw new Error('native.html wasn’t built')
       delete bundle['native.html']
       this.emitFile({ type: 'asset', fileName: 'index.html', source: page.source })
-      for (const name of PUBLIC) {
-        this.emitFile({ type: 'asset', fileName: name, source: readFileSync(new URL(`./public/${name}`, import.meta.url)) })
-      }
     },
   }
 }

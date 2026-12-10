@@ -56,9 +56,15 @@ export function Adding({ onDone, heading }: { onDone: () => void; /** Its name o
   const live = !!asked.code && !asked.renewing && asked.code.expires > now
   // Looked for every half second while a live code is on screen and the page is in front, so the moment comes as soon as it can.
   const phones = useAnywhere({ every: watchEvery({ live, visible }) }).data
-  // Who was there when the sheet opened: anyone else is who the code brought.
-  const [before] = useState<Phone[]>(() => known(qc.getQueryData<Anywhere>(anywhereKey)))
-  const joined = arrived(before, known(phones))
+  // Who was there when the sheet opened: null until the list is known so a cold cache never triggers a false arrival.
+  const [before, setBefore] = useState<Phone[] | null>(() => {
+    const cached = qc.getQueryData<Anywhere>(anywhereKey)
+    return cached ? known(cached) : null
+  })
+  useEffect(() => {
+    if (before === null && phones) setBefore(known(phones))
+  }, [before, phones])
+  const joined = before && phones ? arrived(before, known(phones)) : undefined
 
   // Only the latest code asked for is shown: making one cancels the last, so an earlier answer arriving late is stale.
   const asking = useRef(0)
@@ -78,7 +84,14 @@ export function Adding({ onDone, heading }: { onDone: () => void; /** Its name o
   // the code's own effects ask for it; it touches nothing until something flies.)
   const [made] = useState(createFlight)
   const flight = useRef<Flight | null>(made)
-  useEffect(() => () => made.dispose(), [made])
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      made.dispose()
+    }
+  }, [made])
   const parts = useRef<Parts>({ tile: null, ink: null, paper: null, small: null, art: null })
 
   // ── The moment ──
@@ -124,7 +137,7 @@ export function Adding({ onDone, heading }: { onDone: () => void; /** Its name o
         if (beat === 'landed' && !buzzed.current) {
           buzzed.current = true
           reach('landed')
-          haptic('success')
+          if (mounted.current) haptic('success')
         }
       },
     })

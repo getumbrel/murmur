@@ -35,7 +35,7 @@ async function call(method: 'GET' | 'POST', body?: unknown): Promise<Stores> {
 
 /** The stores as they were when last asked; `enabled` once there's a reason to. */
 export function useStores({ enabled = true }: { enabled?: boolean } = {}) {
-  return useQuery({ queryKey: storesKey, queryFn: () => call('GET'), staleTime: Infinity, refetchOnWindowFocus: false, retry: 1, enabled })
+  return useQuery({ queryKey: storesKey, queryFn: () => call('GET'), staleTime: 60_000, refetchOnWindowFocus: true, retry: 1, enabled })
 }
 
 /** Said once, whatever the answer: an arrival that couldn't be marked is at worst announced once more, on another visit. */

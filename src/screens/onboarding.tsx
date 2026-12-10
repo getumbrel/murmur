@@ -46,10 +46,11 @@ export function OnboardingScreen({ step: param }: { step?: string }) {
   // Past the welcome, the steps are for a new Hermes (or one with no model yet).
   // Anywhere else they'd overwrite someone's main agent, so they lead home.
   const [cleared, setCleared] = useState(false)
+  const handingOff = step === 'welcome' && welcomed
   const allowed =
-    (step === 'welcome' && !welcomed) ||
+    step === 'welcome' ||
     cleared ||
-    (step === 'here' ? !!arrived : step === 'connect' ? readiness === 'needs-setup' || fresh : step !== 'welcome' && fresh)
+    (step === 'here' ? !!arrived : step === 'connect' ? readiness === 'needs-setup' || fresh : fresh)
   useEffect(() => {
     if (step === 'welcome' || cleared) return
     if (allowed) setCleared(true)
@@ -57,21 +58,27 @@ export function OnboardingScreen({ step: param }: { step?: string }) {
   }, [step, cleared, allowed, readiness, fresh, navigate])
 
   // In Murmur's own app the welcome has just played: passed as soon as it's known where things stand.
+  // Navigate immediately alongside markWelcomed() (and keep Splash shown while handing off) so there is never a 1-frame blank flash.
   const welcoming = step === 'welcome' && !welcomed ? atWelcome(readiness, fresh) : undefined
   useEffect(() => {
-    if (welcoming === 'pass') markWelcomed()
-    else if (welcoming === 'leave') navigate('/', { replace: true })
-  }, [welcoming, navigate])
+    if (welcoming === 'pass') {
+      markWelcomed()
+      if (ready && fresh !== undefined) afterReady()
+      else if (readiness === 'needs-setup') navigate('/welcome/connect', { replace: true })
+    } else if (welcoming === 'leave') {
+      navigate('/', { replace: true })
+    }
+  }, [welcoming, ready, readiness, fresh, navigate])
 
   // Someone who has seen the welcome before only needs what's missing.
   useEffect(() => {
-    if (step !== 'welcome' || !welcomed) return
+    if (!handingOff) return
     if (ready && fresh !== undefined) afterReady()
     else if (readiness === 'needs-setup') navigate('/welcome/connect', { replace: true })
     else if (readiness === 'unknown') navigate('/', { replace: true })
-  }, [step, welcomed, ready, readiness, fresh, navigate])
+  }, [handingOff, ready, readiness, fresh, navigate])
 
-  const splashing = welcoming !== undefined && welcoming !== 'play'
+  const splashing = handingOff || (welcoming !== undefined && welcoming !== 'play')
 
   const screen = {
     // (Meanwhile, the splash it came from, on the same clock: one mark.)

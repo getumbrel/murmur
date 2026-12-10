@@ -57,8 +57,14 @@ export function watchCall(app: Pick<MurmurNative, 'call'>, events: EventTarget) 
     else if (action === 'mute') setMuted(true)
     else if (action === 'unmute') setMuted(false)
   }
+  const gone = () => {
+    if (said === 'null') return
+    said = 'null'
+    app.call?.(null)
+  }
   const stop = useTalk.subscribe(speak)
   events.addEventListener('murmur:call', pressed)
+  events.addEventListener('pagehide', gone)
   return {
     with(next: CallAgent) {
       agent = next
@@ -67,6 +73,7 @@ export function watchCall(app: Pick<MurmurNative, 'call'>, events: EventTarget) 
     stop() {
       stop()
       events.removeEventListener('murmur:call', pressed)
+      events.removeEventListener('pagehide', gone)
     },
   }
 }

@@ -174,7 +174,7 @@ describe('meeting Murmur', () => {
     expect(agreeSentence).not.toMatch(/\b(tick|check|accept|I agree)\b/i)
   })
   it('links the terms and the privacy policy to their own pages, over https', () => {
-    expect(APP_POLICY_LINKS).toEqual({ terms: 'https://umbrel.com/murmur/terms', privacy: 'https://umbrel.com/murmur/privacy' })
+    expect(APP_POLICY_LINKS).toEqual({ terms: 'https://umbrel.com/legal/murmur/tos', privacy: 'https://umbrel.com/legal/murmur/privacy' })
   })
 })
 

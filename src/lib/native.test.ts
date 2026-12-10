@@ -14,8 +14,14 @@ describe('where Murmur is', () => {
     expect(home(page, app('https://murmur.example.com'))).toEqual({ protocol: 'https:', hostname: 'murmur.example.com' })
   })
 
-  it('stays the page’s on a build of the app that doesn’t say, or says nonsense', () => {
+  it('stays the page’s on a build of the app that doesn’t say, or says nonsense or a non-http(s) URL', () => {
     expect(home(page, app())).toEqual(page)
     expect(home(page, app('umbrel.local'))).toEqual(page)
+    expect(home(page, app('javascript:alert(1)'))).toEqual(page)
+    expect(home(page, app('data:text/html,hi'))).toEqual(page)
+    expect(home(page, app('file:///etc/passwd'))).toEqual(page)
+    expect(home(page, app('mailto:user@example.com'))).toEqual(page)
+    expect(home(page, app('blob:https://example.com/123'))).toEqual(page)
+    expect(home(page, app('http://'))).toEqual(page)
   })
 })

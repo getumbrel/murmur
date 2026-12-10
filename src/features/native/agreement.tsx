@@ -14,11 +14,11 @@ export function Agreement() {
   return (
     <p className="mx-auto mt-3 max-w-[19rem] text-center text-caption text-balance text-ink-3">
       {agreeWords.before}{' '}
-      <a href={APP_POLICY_LINKS.terms} target="_blank" rel="noopener" className={LINK}>
+      <a href={APP_POLICY_LINKS.terms} target="_blank" rel="noopener noreferrer" className={LINK}>
         {agreeWords.terms}
       </a>{' '}
       {agreeWords.and}{' '}
-      <a href={APP_POLICY_LINKS.privacy} target="_blank" rel="noopener" className={LINK}>
+      <a href={APP_POLICY_LINKS.privacy} target="_blank" rel="noopener noreferrer" className={LINK}>
         {agreeWords.privacy}
       </a>
       {agreeWords.after}

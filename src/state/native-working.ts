@@ -13,11 +13,11 @@
 // One-agent chats only, for now: a group's round is several agents taking turns, not one agent at work. Groups are
 // kept in their own store (state/groups.ts), and Hermes's list leaves their rooms out, so none is ever read here.
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { native, type MurmurNative, type NativeWork } from '@/lib/native'
 import { whenOpen } from '@/hermes/gateway'
 import { useChats, type Chat } from '@/state/chats'
-import { localActivities, mergeActivities, refreshActivity, useChatActivities, type ChatActivity } from '@/state/status'
+import { localActivities, mergeActivities, refreshActivity, useStatus, wireStatus, type ChatActivity } from '@/state/status'
 import { hermesOf } from '@/hermes/instance'
 import { chatHref, chatTag } from '@shared/notes.ts'
 import type { Agent } from '@/state/agents'
@@ -57,10 +57,10 @@ export function workingNow(
     // Not open on this page: its agent's latest chat is the only way to know whose it is, and what it's called.
     const latest = chat ? undefined : agents?.find((a) => a.lastChat?.id === id)
     const agent = agents?.find((a) => a.id === (chat?.profile ?? latest?.id))
+    if (!agent) continue
     const was = seen.get(id)
     const since = was?.busy && was.since ? was.since : startOf(chat?.items ?? [], was !== undefined, now)
     seen.set(id, { busy: true, since })
-    if (!agent) continue
     const hermes = hermesOf(agent.id)
     out.push({
       tag: chatTag(id),
@@ -80,58 +80,94 @@ export function workingNow(
 
 type Page = Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>
 
+/** Remote mid-turn activities read directly from the status store so launches never race a React commit. */
+function remoteActivities(): Record<string, ChatActivity> {
+  const out: Record<string, ChatActivity> = {}
+  for (const [id, r] of Object.entries(useStatus.getState().remote)) out[id] = r.status
+  return out
+}
+
 /**
- * Watches the chats and tells `app` each change (not every word of a reply as it streams), and says it all again
- * whenever the page comes back to the front. Says nothing until `ready` (the page has heard from Hermes what's mid-turn:
- * before that, a page opened afresh would say nothing's working while it is). Returns how to stop, and a way to say who
- * the agents are and what Hermes's list says.
+ * Watches the chats and tells `app` each change (not every word of a reply as it streams), and refreshes then says it
+ * all again whenever the page comes back to the front. Says nothing until `ready` (the page has heard from Hermes
+ * what's mid-turn: before that, a page opened afresh would say nothing's working while it is). Returns how to stop,
+ * and a way to say who the agents are.
  */
-export function watchWorking(app: Pick<MurmurNative, 'working'>, page: Page, ready: Promise<unknown>, clock: () => number = Date.now) {
+export function watchWorking(
+  app: Pick<MurmurNative, 'working'>,
+  page: Page,
+  ready: Promise<unknown>,
+  clock: () => number = Date.now,
+  refresh: () => Promise<unknown> = refreshActivity,
+) {
   let agents: readonly WorkingAgent[] | undefined
-  let listed: Readonly<Record<string, ChatActivity>> = {}
+  let extra: Readonly<Record<string, ChatActivity>> | undefined
   let settled = false
+  let stopped = false
   const seen: Seen = new Map()
   let said: string | undefined
   const speak = (again = false) => {
-    if (!agents || !settled) return
+    if (stopped || !agents || !settled) return
     const { chats } = useChats.getState()
-    const now = workingNow(chats, mergeActivities(localActivities(chats), listed), agents, seen, clock())
+    const remote = extra ? { ...remoteActivities(), ...extra } : remoteActivities()
+    const now = workingNow(chats, mergeActivities(localActivities(chats), remote), agents, seen, clock())
     const words = JSON.stringify(now)
     if (words === said && !again) return
     said = words
     app.working?.(now)
   }
-  const back = () => page.visibilityState === 'visible' && speak(true)
-  const stop = useChats.subscribe(() => speak())
+  const back = () => {
+    if (stopped || page.visibilityState !== 'visible') return
+    void refresh().finally(() => {
+      if (!stopped && page.visibilityState === 'visible') speak(true)
+    })
+  }
+  const stopChats = useChats.subscribe(() => speak())
+  const stopStatus = useStatus.subscribe(() => speak())
   page.addEventListener('visibilitychange', back)
   void ready.finally(() => {
+    if (stopped) return
     settled = true
     speak()
   })
   return {
-    with(next: readonly WorkingAgent[] | undefined, list: Readonly<Record<string, ChatActivity>> = listed) {
+    with(next: readonly WorkingAgent[] | undefined, list?: Readonly<Record<string, ChatActivity>>) {
       agents = next
-      listed = list
+      extra = list
       speak()
     },
     stop() {
-      stop()
+      if (stopped) return
+      stopped = true
+      stopChats()
+      stopStatus()
       page.removeEventListener('visibilitychange', back)
     },
   }
 }
 
-let watcher: ReturnType<typeof watchWorking> | undefined
+const compactAgents = (agents: readonly Agent[] | undefined): WorkingAgent[] | undefined =>
+  agents?.map(({ id, name, hue, lastChat }) => ({ id, name, hue, ...(lastChat && { lastChat: { id: lastChat.id, title: lastChat.title } }) }))
 
 /** Tells Murmur's iPhone app which agents are at work, for its Dynamic Island. Mounted once, with the agents (app.tsx). */
 export function useNativeWorking(agents: readonly Agent[] | undefined) {
-  const listed = useChatActivities()
+  const watcher = useRef<ReturnType<typeof watchWorking>>(undefined)
+  const latest = useRef(agents)
+  latest.current = agents
+
   useEffect(() => {
     if (!native?.working || typeof document === 'undefined') return
-    watcher ??= watchWorking(native, document, whenOpen().then(() => refreshActivity()))
-    watcher.with(
-      agents?.map(({ id, name, hue, lastChat }) => ({ id, name, hue, ...(lastChat && { lastChat: { id: lastChat.id, title: lastChat.title } }) })),
-      listed,
-    )
-  }, [agents, listed])
+    wireStatus()
+    const w = watchWorking(native, document, whenOpen().then(() => refreshActivity()))
+    watcher.current = w
+    w.with(compactAgents(latest.current))
+    return () => {
+      w.stop()
+      if (watcher.current === w) watcher.current = undefined
+    }
+  }, [])
+
+  useEffect(() => {
+    watcher.current?.with(compactAgents(agents))
+  }, [agents])
 }

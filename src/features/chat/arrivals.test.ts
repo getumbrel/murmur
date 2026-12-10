@@ -163,6 +163,16 @@ describe('the chat on screen', () => {
     await settle()
     expect(felt).toEqual([])
   })
+
+  it('drops an already-queued microtask arrival when unsubscribed before it runs', async () => {
+    chat('c1', 'working')
+    await settle()
+    ends('c1', 'complete')
+    // Unsubscribe synchronously before the microtask flushes.
+    stop()
+    await settle()
+    expect(felt).toEqual([])
+  })
 })
 
 describe('a group on screen', () => {

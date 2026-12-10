@@ -1,11 +1,11 @@
 
 // Meet Murmur, in the app: a first run opens on the web app's own welcome (the
-// murmuration, then "Meet Murmur" and Find my Murmur), and that's remembered
+// murmuration, then "Meet Murmur" and Connect my Murmur), and that's remembered
 // here, in the page's own storage, so it's once per device. Then the way in:
 // the mark is carried up into the lockup at the top of the page while
-// "murmur" fades in beside it, the words change and the Buddy rises where the
-// mark was. One mark the whole way: the welcome's own, until the moment it
-// lands on the lockup's and gives way to it. With reduced motion, a fade.
+// "murmur" fades in beside it, the words change and where the code is rises
+// where the mark was. One mark the whole way: the welcome's own, until the
+// moment it lands on the lockup's and gives way to it. With reduced motion, a fade.
 
 const MET = 'murmur:met'
 

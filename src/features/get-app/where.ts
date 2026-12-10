@@ -42,6 +42,13 @@ export function phoneStore(userAgent: string): AppStore | null {
   return null
 }
 
+/** Which store a tablet gets its apps from, by its browser: an iPad's (including desktop-mode Safari with touch) or an Android tablet's. */
+export function tabletStore(userAgent: string, maxTouchPoints = 0): AppStore | null {
+  if (/\biPad\b/.test(userAgent) || (/\bMacintosh\b/.test(userAgent) && maxTouchPoints > 1)) return 'ios'
+  if (/\bAndroid\b/.test(userAgent) && !/\bMobile\b/.test(userAgent)) return 'android'
+  return null
+}
+
 /**
  * "Get Murmur's app", at the top of Home in a phone's browser: which store it
  * sends to, or null for no banner. Only where that phone's own store has the

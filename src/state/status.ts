@@ -29,7 +29,7 @@ type Store = {
   finished: Record<string, true>
 }
 
-const useStatus = create<Store>(() => ({ remote: {}, owners: {}, finished: {} }))
+export const useStatus = create<Store>(() => ({ remote: {}, owners: {}, finished: {} }))
 
 const BUSY = new Set(['thinking', 'working', 'waiting'])
 const DONE_MS = 2400

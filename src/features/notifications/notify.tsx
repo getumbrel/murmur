@@ -264,7 +264,7 @@ export function NotificationsSetting() {
           />
         }
       />
-      {/* In Murmur's own app the way there is a tap, as on the app's own page when the network isn't allowed. Its words sit under the title (an empty icon). */}
+      {/* In Murmur's own app the way there is a tap, as on the app's own page when the camera isn't allowed. Its words sit under the title (an empty icon). */}
       {blocked && support === 'app' && native?.openSettings && (
         <ListRow icon={<span />} title={<span className="text-accent">Open Settings</span>} onClick={() => native?.openSettings?.()} />
       )}

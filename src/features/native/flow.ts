@@ -1,4 +1,4 @@
-import type { Murmur, RelayState } from './relay'
+import type { RelayState } from './relay'
 
 // Which screen the app's own page is on, kept apart from the screens so
 // it can be tested. The page starts where the relay's answer puts it. A
@@ -54,12 +54,14 @@ export function startOf(
 
 /**
  * Where a code from a link lands. On a first run it's sent at once, from
- * where a code is typed, as if pasted in. So is one for a Murmur this device
- * already knows: nothing is lost by it. One for a Murmur it doesn't know,
- * when it has one already, asks first, on its own with no way round it: any
- * page or message can open such a link, and one tap mustn't put someone
- * else's Murmur in front of the person as if it were theirs. When the relay
- * couldn't say, it waits where a code is typed for the person's own Connect.
+ * where a code is typed, as if pasted in. So is a plain or built-in-relay
+ * code for the Murmur this device already opens: nothing is lost by it. One
+ * for any other Murmur (even another this device already knows), or one that
+ * points at a custom relay, asks first when this device has a Murmur already,
+ * on its own with no way round it: any page or message can open such a link,
+ * and one tap mustn't silently switch Murmurs or dial an attacker's relay.
+ * When the relay couldn't say, it waits where a code is typed for the person's
+ * own Connect.
  */
 export const codeLands = (state: (Standing & Pick<RelayState, 'murmurs'>) | null, code: string): View[] =>
   asksFirst(state, code) ? ['another'] : sendCode(state)
@@ -67,17 +69,19 @@ export const codeLands = (state: (Standing & Pick<RelayState, 'murmurs'>) | null
 /** Where a code is sent from: where one is typed, over where the page starts, so Back and a code that didn't work are as for one pasted in. */
 export const sendCode = (state: Standing | null): View[] => [homeFor(state), 'code']
 
-/** Whether a code from a link is for a Murmur this device doesn't know, when it has one of its own. */
-export const asksFirst = (state: Pick<RelayState, 'murmur' | 'murmurs'> | null, code: string) =>
-  !!state?.murmur && !knows(state.murmurs, code)
+/**
+ * Whether a code from a link asks first, when this device has a Murmur of its
+ * own: always for a different Murmur (even one already in `murmurs`), for an
+ * invalid code, or for any code carrying a custom `?r=` relay URL.
+ */
+export const asksFirst = (state: Pick<RelayState, 'murmur' | 'murmurs'> | null, code: string) => {
+  if (!state?.murmur) return false
+  const id = codeId(code)
+  return !id || id !== state.murmur.id || hasCustomRelay(code)
+}
 
 /** A code from a link is held for the person's own tap unless the page knows for certain nothing's lost by sending it. */
 export const codeHeld = (state: Pick<RelayState, 'murmur' | 'murmurs'> | null, code: string) => !state || asksFirst(state, code)
-
-const knows = (murmurs: Pick<Murmur, 'id'>[], code: string) => {
-  const id = codeId(code)
-  return !!id && murmurs.some((m) => m.id === id)
-}
 
 /**
  * The one screen showing, by name: what the words and the Buddy go by.
@@ -139,25 +143,52 @@ export function framed(stack: View[], camera: Camera): View {
 
 // ── The code ──
 
-const CODE = /^murmur:(?:\/\/)?anywhere\/([a-z2-7]{69})(?:\/[a-z]{3}|\?\S*)?$/i
+const CODE = /^murmur:(?:\/\/)?anywhere\/([a-z2-7]{69})(?:\/(?:fra|nyc|sgp)|\?r=([^\s#]+))?$/i
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567'
+const UMBREL_RELAY_HOSTS = new Set([
+  'murmur-relay-fra.umbrel.com',
+  'murmur-relay-nyc.umbrel.com',
+  'murmur-relay-sgp.umbrel.com',
+])
+
+/** Whether a code carries a `?r=` relay URL other than Murmur's own three relays. */
+function hasCustomRelay(text: string): boolean {
+  const raw = CODE.exec(text.trim())?.[2]
+  if (!raw) return false
+  try {
+    const url = new URL(decodeURIComponent(raw))
+    return !(
+      url.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      (url.pathname === '' || url.pathname === '/') &&
+      !url.search &&
+      !url.hash &&
+      UMBREL_RELAY_HOSTS.has(url.hostname.toLowerCase())
+    )
+  } catch {
+    return true
+  }
+}
 
 /**
  * A Murmur's code, as its picture holds it: murmur://anywhere/ and 69
  * letters (Settings › Devices › Add a device; server/anywhere.ts writes it),
  * maybe with where to start looking: one of Murmur's own relays by its short
  * name after a "/" (MURMUR://ANYWHERE/…/FRA, all in capitals, the compact
- * form), or someone else's after a "?". Any case. Anything else a camera sees
+ * form), or someone else's after "?r=". Any case. Anything else a camera sees
  * is someone else's code. The relay judges the rest, as it does a pasted one.
  */
 export function isCode(text: string) {
-  return CODE.test(text.trim())
+  return codeId(text) !== null
 }
 
 /**
  * Which Murmur a code is for: the id the app knows it by (64 hex), which the
- * code carries in the open after one byte that says what kind of code it is.
- * Null when it isn't a code.
+ * code carries in the open after one byte that says what kind of code it is
+ * (version 1) and before the ten-byte secret, with zero trailing base32
+ * padding bits. Null when it isn't a valid code.
  */
 export function codeId(text: string) {
   const letters = CODE.exec(text.trim())?.[1].toLowerCase()
@@ -173,6 +204,7 @@ export function codeId(text: string) {
     bytes.push((held >>> bits) & 255)
     held &= (1 << bits) - 1
   }
+  if (held !== 0 || bytes.length !== 43 || bytes[0] !== 1) return null
   return bytes
     .slice(1, 33)
     .map((byte) => byte.toString(16).padStart(2, '0'))

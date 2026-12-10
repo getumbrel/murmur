@@ -29,7 +29,7 @@ export type MurmurNative = Readonly<{
   update?(): void
   /**
    * The app lets its own page use the camera (and has told the device why), to scan the code a Murmur shows in Settings ›
-   * Anywhere › Add a device. The page asks with the ordinary getUserMedia, and the device puts its question then. Only on the
+   * Devices › Add a device. The page asks with the ordinary getUserMedia, and the device puts its question then. Only on the
    * app's own page, and missing in older builds: without it the page offers no scanning.
    */
   camera?: true
@@ -142,5 +142,6 @@ export function home(page: Pick<Location, 'protocol' | 'hostname'> = location, a
   const address = app?.address
   if (!address || !URL.canParse(address)) return page
   const { protocol, hostname } = new URL(address)
+  if ((protocol !== 'http:' && protocol !== 'https:') || !hostname) return page
   return { protocol, hostname }
 }

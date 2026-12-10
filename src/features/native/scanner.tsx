@@ -7,7 +7,7 @@ import { haptic } from '@/lib/haptics'
 import type { MurmurNative } from '@/lib/native'
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import { isCode, type Camera } from './flow'
-import { reader, type Reader, type Region, type Seen } from './decode'
+import { reader, release, type Reader, type Region, type Seen } from './decode'
 import { scanWords } from './words'
 import './shell.css'
 
@@ -84,8 +84,9 @@ export function useCamera(on: boolean) {
     let held: MediaStream | undefined
     let asking = false
     const stop = () => {
-      held?.getTracks().forEach((track) => track.stop())
+      const closing = held
       held = undefined
+      closing?.getTracks().forEach((track) => track.stop())
       if (live) setStream(undefined)
     }
     const start = async () => {
@@ -96,6 +97,12 @@ export function useCamera(on: boolean) {
         // Left, or put away, while the device was asking: it goes straight off again.
         if (!live || held || away()) return got.getTracks().forEach((track) => track.stop())
         held = got
+        const onEnded = () => {
+          if (!live || held !== got) return
+          stop()
+          if (!away()) setCamera('unavailable')
+        }
+        got.getTracks().forEach((track) => track.addEventListener('ended', onEnded, { once: true }))
         setStream(got)
         setCamera('on')
       } catch (e) {
@@ -152,6 +159,10 @@ export type ScannerProps = {
   onBack: () => void
   /** Murmur's code, seen: the picture has been held, the corners are closing, and the camera can go. */
   onCode: (code: string) => void
+  /** Fallback when the reader fails: type or paste the code instead. */
+  onTypeInstead?: () => void
+  /** The app's bridge, for haptics. */
+  bridge?: MurmurNative
   /** The code is being shown to its Murmur, here, over the held picture. */
   connecting?: boolean
   /** It let this device in: the window says so for a beat before Murmur takes over. */
@@ -160,7 +171,7 @@ export type ScannerProps = {
   leaving?: boolean
 }
 
-export function Scanner({ stream, onBack, onCode, connecting, joined, leaving }: ScannerProps) {
+export function Scanner({ stream, onBack, onCode, onTypeInstead, bridge, connecting, joined, leaving }: ScannerProps) {
   const reduced = usePrefersReducedMotion()
   const video = useRef<HTMLVideoElement>(null)
   const still = useRef<HTMLCanvasElement>(null)
@@ -177,7 +188,14 @@ export function Scanner({ stream, onBack, onCode, connecting, joined, leaving }:
   // Where the code was caught, on screen: the middle of the window once it has closed onto it, where a check settles.
   const [caughtAt, setCaughtAt] = useState<{ x: number; y: number; size: number }>()
   const [notOurs, setNotOurs] = useState(false)
+  const [readerFailed, setReaderFailed] = useState(false)
   const done = useRef(false)
+  const pendingPresent = useRef<(() => void) | undefined>(undefined)
+
+  const cancelPresent = () => {
+    pendingPresent.current?.()
+    pendingPresent.current = undefined
+  }
 
   // This screen is dark whatever the theme: the app is told, so the clock and battery over it turn light
   // (<html data-chrome="dark">, which the apps watch as they watch the theme).
@@ -206,16 +224,40 @@ export function Scanner({ stream, onBack, onCode, connecting, joined, leaving }:
    * a blank surface of its own; where the web view can't say when a frame is presented, two frames after.
    */
   const present = () => {
-    const v = video.current as (HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }) | null
+    cancelPresent()
+    const v = video.current as (HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number
+      cancelVideoFrameCallback?: (id: number) => void
+    }) | null
     if (!v) return
-    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(() => !away() && setPresented(true))
-    else requestAnimationFrame(() => requestAnimationFrame(() => !away() && setPresented(true)))
+    if (v.requestVideoFrameCallback) {
+      const id = v.requestVideoFrameCallback(() => {
+        pendingPresent.current = undefined
+        if (!away()) setPresented(true)
+      })
+      pendingPresent.current = () => v.cancelVideoFrameCallback?.(id)
+    } else {
+      let id2 = 0
+      const id1 = requestAnimationFrame(() => {
+        id2 = requestAnimationFrame(() => {
+          pendingPresent.current = undefined
+          if (!away()) setPresented(true)
+        })
+      })
+      pendingPresent.current = () => {
+        cancelAnimationFrame(id1)
+        cancelAnimationFrame(id2)
+      }
+    }
   }
 
   // Put away, the picture is hidden at once, before the camera has even stopped; back, it's shown with its first real
   // frame (a new one if the camera started again, or the same picture's next).
   useEffect(() => {
-    const hide = () => setPresented(false)
+    const hide = () => {
+      cancelPresent()
+      setPresented(false)
+    }
     const onVisibility = () => {
       if (away()) return hide()
       const v = video.current
@@ -224,6 +266,7 @@ export function Scanner({ stream, onBack, onCode, connecting, joined, leaving }:
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('pagehide', hide)
     return () => {
+      cancelPresent()
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('pagehide', hide)
     }
@@ -231,6 +274,7 @@ export function Scanner({ stream, onBack, onCode, connecting, joined, leaving }:
 
   // The picture, as the camera gives it.
   useLayoutEffect(() => {
+    cancelPresent()
     const v = video.current
     // A new picture, or none: nothing of the video shows until it's playing again.
     setPlaying(false)
@@ -239,6 +283,7 @@ export function Scanner({ stream, onBack, onCode, connecting, joined, leaving }:
     v.srcObject = stream
     void v.play().catch(() => {})
     return () => {
+      cancelPresent()
       v.srcObject = null
     }
   }, [stream])
@@ -309,6 +354,7 @@ export function Scanner({ stream, onBack, onCode, connecting, joined, leaving }:
   const where = (pass: Pass): Region => {
     const v = video.current!
     const page = v.getBoundingClientRect()
+    if (!page.width || !page.height || !v.videoWidth || !v.videoHeight) return { x: 0, y: 0, width: 0, height: 0, zoom: 1 }
     const fit = cover(v, page.width, page.height)
     const toVideo = (x: number, y: number) => ({ x: (x - page.left - fit.x) / fit.scale, y: (y - page.top - fit.y) / fit.scale })
     const box = pass === 'all' ? page : window_.current?.getBoundingClientRect() ?? page
@@ -322,8 +368,8 @@ export function Scanner({ stream, onBack, onCode, connecting, joined, leaving }:
     return {
       x,
       y,
-      width: Math.min(v.videoWidth, b.x) - x,
-      height: Math.min(v.videoHeight, b.y) - y,
+      width: Math.max(0, Math.min(v.videoWidth, b.x) - x),
+      height: Math.max(0, Math.min(v.videoHeight, b.y) - y),
       zoom: pass === 'window-closer' ? 2 : 1,
     }
   }
@@ -333,17 +379,26 @@ export function Scanner({ stream, onBack, onCode, connecting, joined, leaving }:
     const v = video.current
     if (!v || !stream || !playing) return
     let live = true
+    let acquired = false
     let read: Reader | undefined
     let lastNotOurs = 0
     let timer = 0
     let quiet = 0
     let pass = 0
+    setReaderFailed(false)
     reader().then(
       (r) => {
+        if (!live) {
+          release()
+          return
+        }
+        acquired = true
         read = r
         next()
       },
-      () => {},
+      () => {
+        if (live) setReaderFailed(true)
+      },
     )
     const next = () => {
       if (!live) return
@@ -351,11 +406,23 @@ export function Scanner({ stream, onBack, onCode, connecting, joined, leaving }:
     }
     const look = async () => {
       if (!live || !read || done.current) return
-      const seen = await read(v, where(PASSES[pass++ % PASSES.length])).catch(() => undefined)
+      let seen: Seen | undefined
+      try {
+        seen = await read(v, where(PASSES[pass++ % PASSES.length]))
+      } catch {
+        if (live && !done.current) setReaderFailed(true)
+        return
+      }
       if (!live || done.current) return
       if (seen && isCode(seen.text)) {
         done.current = true
-        haptic('tick')
+        if (bridge) {
+          try {
+            if (!away()) bridge.haptic('tick')
+          } catch {}
+        } else {
+          haptic('tick')
+        }
         hold()
         closeOn(seen)
         setNotOurs(false)
@@ -374,6 +441,7 @@ export function Scanner({ stream, onBack, onCode, connecting, joined, leaving }:
       live = false
       window.clearTimeout(timer)
       window.clearTimeout(quiet)
+      if (acquired) release()
     }
   }, [stream, playing])
 
@@ -456,13 +524,36 @@ export function Scanner({ stream, onBack, onCode, connecting, joined, leaving }:
         </div>
 
         {/* A line box that's always there, so nothing moves when it speaks. */}
-        <p className="relative z-10 mt-6 h-5 text-subhead font-medium text-white/85" aria-live="polite">
-          {notOurs && !held && (
-            <span key="not" className="block animate-rise">
-              {scanWords.notOurs}
-            </span>
+        <div className="relative z-10 mt-6 flex min-h-5 flex-col items-center gap-2 text-center" aria-live="polite">
+          {readerFailed && !held ? (
+            <>
+              <p key="failed" className="animate-rise text-subhead font-medium text-white/85">
+                Couldn’t scan right now.
+              </p>
+              {onTypeInstead && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (done.current || leaving) return
+                    done.current = true
+                    hold()
+                    onTypeInstead()
+                  }}
+                  className="pressable animate-rise rounded-full bg-white/18 px-4 py-1.5 text-footnote font-medium text-white backdrop-blur-md"
+                >
+                  {scanWords.type}
+                </button>
+              )}
+            </>
+          ) : (
+            notOurs &&
+            !held && (
+              <p key="not" className="animate-rise text-subhead font-medium text-white/85">
+                {scanWords.notOurs}
+              </p>
+            )
           )}
-        </p>
+        </div>
       </div>
 
       {/* In: a check settles in the middle of the held code, the corners round it turned green. The beat is the hop. */}

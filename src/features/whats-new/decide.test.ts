@@ -100,6 +100,16 @@ describe('the apps’ arrival', () => {
     expect(appsNews({ open: ['ios'], announced: [] }, { ...here, devices: undefined })).toBeNull()
     expect(appsNews({ open: ['ios'], announced: [] }, { ...here, paired: undefined })).toBeNull()
   })
+  it('never shows an iPhone-only announcement on an Android phone browser, or Android-only on an iPhone browser', () => {
+    expect(appsNews({ open: ['ios'], announced: [] }, { ...here, phone: 'android' })).toBeNull()
+    expect(appsNews({ open: ['android'], announced: [] }, { ...here, phone: 'ios' })).toBeNull()
+    expect(appsNews({ open: ['ios', 'android'], announced: ['ios'] }, { ...here, phone: 'ios' })).toBeNull()
+    // Matching phone or both stores arriving: shown normally.
+    expect(titles(appsNews({ open: ['android'], announced: [] }, { ...here, phone: 'android' }))?.[0]).toBe('Murmur for Android')
+    expect(titles(appsNews({ open: ['ios', 'android'], announced: [] }, { ...here, phone: 'android' }))?.[0]).toBe('Murmur for iPhone and Android')
+    // Desktop / tablet (phone: null): shown for any store.
+    expect(titles(appsNews({ open: ['ios'], announced: [] }, { ...here, phone: null }))?.[0]).toBe('Murmur for iPhone')
+  })
 })
 
 describe('Settings’ What’s new', () => {

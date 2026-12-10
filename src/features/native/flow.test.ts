@@ -7,10 +7,11 @@ const studio: Murmur = { id: 'b2'.repeat(32), name: 'studio.local', added: 2 }
 
 // A code as server/anywhere.ts writes one: a byte that says what kind, the Murmur's id, and ten secret bytes, in base32.
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567'
-function codeFor(id: string) {
-  const bytes = [1, ...(id.match(/../g) ?? []).map((pair) => parseInt(pair, 16)), ...Array.from({ length: 10 }, (_, i) => i * 7)]
+function codeFor(id: string, { version = 1, badPad = false }: { version?: number; badPad?: boolean } = {}) {
+  const bytes = [version, ...(id.match(/../g) ?? []).map((pair) => parseInt(pair, 16)), ...Array.from({ length: 10 }, (_, i) => i * 7)]
   let bits = ''
   for (const byte of bytes) bits += byte.toString(2).padStart(8, '0')
+  if (badPad) bits += '1'
   let letters = ''
   for (let i = 0; i < bits.length; i += 5) letters += ALPHABET[parseInt(bits.slice(i, i + 5).padEnd(5, '0'), 2)]
   return `murmur://anywhere/${letters}`
@@ -76,12 +77,31 @@ describe('a code from a link', () => {
       expect(codeLands(withUmbrel({ reach }), forStudio)).toEqual(['another'])
     }
   })
-  it('for a Murmur this device knows already, is sent at once: nothing is lost by it', () => {
+  it('for the Murmur this device currently opens (with no custom relay), is sent at once: nothing is lost by it', () => {
     expect(codeLands(withUmbrel(), forUmbrel)).toEqual(['this-device', 'code'])
     expect(codeHeld(withUmbrel(), forUmbrel)).toBe(false)
+    expect(codeLands(withUmbrel(), `${forUmbrel}/FRA`)).toEqual(['this-device', 'code'])
+    expect(codeHeld(withUmbrel(), `${forUmbrel}?r=${encodeURIComponent('https://murmur-relay-fra.umbrel.com/')}`)).toBe(false)
+  })
+  it('asks first for any other Murmur, even one this device already knows, so a link never switches Murmurs silently', () => {
     const both = state({ murmur: umbrel, murmurs: [umbrel, studio] })
-    expect(codeLands(both, forStudio)).toEqual(['this-device', 'code'])
-    expect(codeHeld(both, forStudio)).toBe(false)
+    expect(asksFirst(both, forStudio)).toBe(true)
+    expect(codeLands(both, forStudio)).toEqual(['another'])
+    expect(codeHeld(both, forStudio)).toBe(true)
+  })
+  it('asks first when a link carries a custom ?r= relay, even for the current Murmur', () => {
+    for (const relay of [
+      'https://evil.example/',
+      'http://murmur-relay-fra.umbrel.com/',
+      'https://murmur-relay-fra.umbrel.com:8443/',
+      'https://murmur-relay-fra.umbrel.com/evil',
+      '%ZZ',
+    ]) {
+      const code = `${forUmbrel}?r=${relay === '%ZZ' ? relay : encodeURIComponent(relay)}`
+      expect(asksFirst(withUmbrel(), code)).toBe(true)
+      expect(codeLands(withUmbrel(), code)).toEqual(['another'])
+      expect(codeHeld(withUmbrel(), code)).toBe(true)
+    }
   })
   it('that isn’t a code at all is asked about like any stranger’s, never sent unasked', () => {
     expect(codeLands(withUmbrel(), 'murmur://anywhere/nonsense')).toEqual(['another'])
@@ -187,7 +207,22 @@ describe('a Murmur code, as a camera sees it', () => {
     expect(isCode(`MURMUR://ANYWHERE/${letters.toUpperCase()}`)).toBe(true)
     expect(isCode(`murmur://anywhere/${letters}/fra`)).toBe(true)
     expect(isCode(`MURMUR://ANYWHERE/${letters.toUpperCase()}/FR`)).toBe(false)
+    expect(isCode(`MURMUR://ANYWHERE/${letters.toUpperCase()}/XYZ`)).toBe(false)
     expect(isCode(`MURMUR://ANYWHERE/${letters.toUpperCase()}/FRA/X`)).toBe(false)
+    expect(isCode(`murmur://anywhere/${letters}?foo=bar`)).toBe(false)
+    expect(isCode(`murmur://anywhere/${letters}?r=`)).toBe(false)
+    expect(isCode(`murmur://anywhere/${letters}?r=https://example.com#frag`)).toBe(false)
+  })
+  it('rejects wrong version bytes and non-zero base32 padding bits', () => {
+    const v0 = codeFor(umbrel.id, { version: 0 })
+    const v2 = codeFor(umbrel.id, { version: 2 })
+    const badPad = codeFor(umbrel.id, { badPad: true })
+    expect(isCode(v0)).toBe(false)
+    expect(codeId(v0)).toBeNull()
+    expect(isCode(v2)).toBe(false)
+    expect(codeId(v2)).toBeNull()
+    expect(isCode(badPad)).toBe(false)
+    expect(codeId(badPad)).toBeNull()
   })
   it('isn’t anyone else’s code', () => {
     expect(isCode('https://example.com/menu')).toBe(false)

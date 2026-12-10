@@ -1,15 +1,13 @@
-/* The app's own page on an iPhone that folds, part open (styles.css, "The shape of the window"; docs/DESIGN.md,
-   "On an iPhone that folds"). Nothing of substance lies across the fold. Closed, and open flat, none of this applies,
-   and in a browser there's never a fold.
+/* The app's own page on a folding phone (iPhone or Android), part open (styles.css, "The shape of the window";
+   docs/DESIGN.md, "On an iPhone that folds"). Nothing of substance lies across the fold. Closed, and open flat, none
+   of this applies, and in a browser there's never a fold.
 
-   Like a book: the page's whole column (the lockup, the words, the Buddy or what was found, the buttons) is on the
-   right page, as a sheet is there, and the left page is Murmur's colour with nothing on it. The camera's picture runs
-   across both pages; its window, its words and the way back are on the right page.
+   Like a book: the page's whole column (the lockup, the words, the Buddy or the screen's content, the buttons) is on
+   the right page, as a sheet is there, and the left page is Murmur's colour with nothing on it. The camera's picture
+   runs across both pages; its window, its words and the way back are on the right page.
 
-   Like a laptop: the half that stands has the lockup, the words and the Buddy or what was found (or the camera's
-   window and words), and the half that lies flat has the buttons, in the middle of it, under the thumbs. The one
-   Murmur found is its card above, and its Open below with the other buttons (shell.tsx); several are a choice, and
-   each keeps its own Open on its card. */
+   Like a laptop: the half that stands has the lockup, the words and the Buddy or the screen's content (or the camera's
+   window and words), and the half that lies flat has the buttons, in the middle of it, under the thumbs. */
 
 html[data-fold='vertical'] [data-frame] {
   /* (Centred on the right page: the fold's side keeps as much room as the camera's side has, as across the whole screen.) */
@@ -62,7 +60,7 @@ html[data-fold='horizontal'] [data-scan-window] {
   height: max(10rem, min(70vw, 17.5rem, calc(var(--fold-start) - 12.5rem - env(safe-area-inset-top, 0px))));
 }
 
-/* What looking found, rising in (found.tsx): a keyframe that fills backwards, so from the frame the card is first in the
+/* Rising card entrance (where.tsx): a keyframe that fills backwards, so from the frame the card is first in the
    page it's already at the start of its rise (transparent, 8px down, a touch small), never at rest for a frame before
    its entrance takes hold. One owner of the box's opacity and transform for its whole life. */
 @keyframes found-rise {

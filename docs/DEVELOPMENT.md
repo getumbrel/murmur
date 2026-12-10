@@ -73,7 +73,7 @@ MURMUR_FIND_HERMES='Hermes Agent=http://localhost:18789' \
 - **`/murmur/setup`** (`server/setup.ts`, `server/discovery.ts`) is the first-run question of where agents live: the Hermes built into Murmur, or one it found (the Hermes Agent app on umbrelOS, or a Hermes nearby, read briefly and in parallel; a password-protected one is sent nothing). The app's side is `src/state/setup.ts`.
 - **App sign-ins come back through the server.** Before an app's OAuth sign-in, Murmur points its `redirect_uri` at `/hermes/api/mcp/oauth/callback/<app>`. `server/oauth-return.ts` lets that one GET through without Murmur's password cookie or the desktop app's header, since it often lands in the person's own browser; Hermes checks the one-time state, and Murmur shows its own page. See [`hermes/apps-messaging-insights.md`](hermes/apps-messaging-insights.md).
 - **`/murmur/local`** looks for model servers such as Ollama on the Umbrel network, because the browser can't reach other containers. One that answers with no models is still listed, so the app can say it's there but empty.
-- **`/murmur/anywhere`** (`server/anywhere.ts`) lets Murmur's iPhone app reach this server from away from home, with nothing to set up on a router. It runs on the one library the server may load and never needs (`server/anywhere-iroh.ts`, in `optionalDependencies`), and passes each of a phone's requests to the server's own port. The app's side is `src/state/anywhere.ts` and `src/features/anywhere/`. See [`ANYWHERE.md`](ANYWHERE.md).
+- **`/murmur/anywhere`** (`server/anywhere.ts`) lets Murmur's iPhone and Android apps reach this server from away from home, with nothing to set up on a router. It runs on the one library the server may load and never needs (`server/anywhere-iroh.ts`, in `optionalDependencies`), and passes each of a phone's requests to the server's own port. The app's side is `src/state/anywhere.ts` and `src/features/anywhere/`. See [`ANYWHERE.md`](ANYWHERE.md).
 - **Running a model on Hermes's own machine** uses Hermes 0.22's local runtime (`/api/local-models`, through the usual `/hermes` proxy). `src/state/local-tiers.ts` is the table of models Murmur offers, priced the way Hermes's estimator prices a launch; `src/state/local-runtime.ts` installs the runtime if needed, downloads, switches the main agent, and picks a setup up again from Hermes's jobs after a reload. The onboarding playground shows every state (`onboarding.html?screen=connect&open=device&device=downloading`).
 - **`src/hermes/`** talks to Hermes over the same JSON-RPC socket that Hermes Desktop uses:
   - `gateway.ts` owns one connection per Hermes and redials each, and exposes `rpc()`.
@@ -87,7 +87,7 @@ MURMUR_FIND_HERMES='Hermes Agent=http://localhost:18789' \
   - `apps.ts` (MCP apps and their sign-ins), `mail.ts` and `mail-chat.ts` (an agent's email, through the `murmur-mail` plugin), `hosted-apps.ts`, `hosted-apps-consent.ts` and `hosted-apps-chat.ts` (apps through Nous Research, asked once), `vault.ts` (an agent's saved logins, cards and addresses), `whatsapp.ts` (linking, run from the tab), `access.ts` (who can message an agent), `limits.ts` and `insights.ts` (plan gauges, a chat's room and spend, the week), `backups.ts` (export and import an agent), `toolsets.ts` (keeps desktop-only tools off every agent, and Nous's `connections` until the person agrees) and `long-chats.ts` (every agent summarizes a long chat sooner and trims old tool output, which `toolsets.ts` writes with the rest).
   - The live moments inside a turn (plan, helpers, reactions, previews) are pure reducers in `src/features/chat/live.ts`, which `chats.ts` routes events to.
 - **`src/features/`** holds the pieces each screen is built from: `chat/` (thread, composer, tool and approval cards), `group/`, `agents/` (the agent editor and new-group sheets), `agent-page/` with its `routines/`, `memory/`, `telegram/`, `whatsapp/`, `apps/`, `vault/` and `access/` sections, `voice/` (dictation and read aloud), `talk/` (calls with an agent, on Hermes's voice API: [`hermes/voice.md`](hermes/voice.md)), `umbrel/` (what agents find on the Umbrel), `media/`, `settings/`, `connection/` and `onboarding/`. **`src/screens/`** assembles them into routes (wouter, with screen transitions in `src/lib/transitions.ts`), and **`src/ui/`** has the primitives (Button, Sheet, ListRow, Buddy and others).
-- **Dev-only pages** (`playground.html`, `onboarding.html`, `connection.html`, `routines.html`, `ui.html`, `buddy.html`) work under `npm run dev:web` and are never part of `vite build`. `native.html` is the iPhone app's own page: under `npm run dev:web` it runs against a made-up relay (`?mock=…`), and `npm run ios:shell` builds it into the app by itself (`vite.native.config.ts`, [`IOS.md`](IOS.md)).
+- **Dev-only pages** (`playground.html`, `onboarding.html`, `connection.html`, `routines.html`, `ui.html`, `buddy.html`) work under `npm run dev:web` and are never part of `vite build`. `native.html` is the shared native app page for both iPhone and Android: under `npm run dev:web` it runs against a made-up relay (`?mock=…`), and `npm run ios:shell` / `npm run android:shell` build it into each app (`vite.native.config.ts`, [`IOS.md`](IOS.md), [`ANDROID.md`](ANDROID.md)).
 - The design rules are in [`DESIGN.md`](DESIGN.md). The Hermes integration specs and the live probe scripts that back them are in [`hermes/`](hermes).
 
 ## Hermes contract tests
@@ -141,7 +141,7 @@ npm run desktop:dist -- --mac --x64 --arm64  # or name the platforms and archite
 
 `.github/workflows/desktop.yml` builds and smoke-tests all three platforms on every pull request that touches the app. On a version tag, it attaches the installers to the release.
 
-## iPhone and iPad
+## iPhone, iPad and Android
 
 Murmur's iOS app (`ios/`) is a small native app around this same web app: it shows the person's own Murmur, served by their own server, through a relay inside the app that puts it on a local address. Its own first screens are built from `src/features/native/`. See [`IOS.md`](IOS.md) for how it works and how to run it.
 
@@ -149,6 +149,7 @@ Murmur's Android app (`android/`) is the same arrangement in Kotlin, with a rela
 
 ```sh
 npm run ios:shell                      # the app's own page, into ios/Shell/
+npm run android:shell                  # the app's own page, into android/app/src/main/assets/shell/
 open ios/Murmur.xcodeproj              # then Run, on a simulator
 (cd ios/MurmurKit && swift test)       # the relay's tests, on this Mac
 ```

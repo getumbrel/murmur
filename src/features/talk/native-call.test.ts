@@ -92,4 +92,29 @@ describe('the call in the island', () => {
     press('end')
     expect(talk.endCall).toHaveBeenCalledTimes(1)
   })
+
+  it('clears an active call on pagehide so a reload never leaves a zombie Live Activity', () => {
+    const call = vi.fn()
+    const events = new EventTarget()
+    const watch = watchCall({ call }, events)
+    // No active call: pagehide says nothing.
+    events.dispatchEvent(new Event('pagehide'))
+    expect(call).not.toHaveBeenCalled()
+    // Active call: pagehide clears it once.
+    useTalk.setState({ open: true, profile: 'basil', phase: 'listening', startedAt: 1000 })
+    watch.with(basil)
+    expect(call).toHaveBeenCalledTimes(1)
+    events.dispatchEvent(new Event('pagehide'))
+    expect(call).toHaveBeenLastCalledWith(null)
+    expect(call).toHaveBeenCalledTimes(2)
+    // Already cleared: a second pagehide does nothing.
+    events.dispatchEvent(new Event('pagehide'))
+    expect(call).toHaveBeenCalledTimes(2)
+    // Stopped: pagehide listener is removed.
+    useTalk.setState({ phase: 'speaking' })
+    expect(call).toHaveBeenCalledTimes(3)
+    watch.stop()
+    events.dispatchEvent(new Event('pagehide'))
+    expect(call).toHaveBeenCalledTimes(3)
+  })
 })

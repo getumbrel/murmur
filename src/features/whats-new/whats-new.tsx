@@ -17,7 +17,7 @@ import { useSpeech } from '@/features/voice/speech'
 import { useOffering } from '@/features/notifications/notify'
 import { useDark } from '@/features/settings/theme'
 import { openGetApp } from '@/features/get-app/get-app-sheet'
-import { getAppHere, paired as isPaired, storesOpen } from '@/features/get-app/where'
+import { getAppHere, paired as isPaired, phoneStore, storesOpen } from '@/features/get-app/where'
 import { APP_STORE_LINKS, type AppStore } from '@shared/native-app'
 import { appsNews, lastButton, newsToShow, quiet, replayable, type News, type Where } from './decide'
 import { pictureOf, RELEASES } from './releases'
@@ -54,26 +54,40 @@ function decodePictures(news: News, dark: boolean) {
 }
 
 /** Where this page is, as the news is filtered by it: and which stores have the app, and whether it can be got from here. */
-function useWhere(): Where & { paired: boolean | undefined; open: AppStore[]; offer: boolean } {
+function useWhere(): Where & { paired: boolean | undefined; open: AppStore[]; offer: boolean; phone: AppStore | null } {
   const anywhere = useAnywhere().data
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : ''
   return {
     current: VERSION,
     native: isNative,
     devices: anywhere?.available,
     paired: isPaired(anywhere),
     open: storesOpen(anywhere),
-    offer: getAppHere(anywhere, navigator.userAgent),
+    offer: getAppHere(anywhere, ua),
+    phone: phoneStore(ua),
   }
 }
 
 const STORES = Object.keys(APP_STORE_LINKS) as AppStore[]
+let replaying = false
 
 /** Settings' row: the newest release with something to show here, or null (then there's no row). */
 export function useReplay() {
   const where = useWhere()
   const dark = useDark()
   const news = where.devices === undefined ? null : replayable(RELEASES, where, where.open)
-  return news && (() => void decodePictures(news, dark).then(() => useShowing.setState({ news, open: true })))
+  return (
+    news &&
+    (() => {
+      if (replaying || useShowing.getState().open) return
+      replaying = true
+      void decodePictures(news, dark)
+        .then(() => useShowing.setState({ news, open: true }))
+        .finally(() => {
+          replaying = false
+        })
+    })
+  )
 }
 
 /** Mounted once Murmur is in (not over the splash or the first run): rises when there's news and Home is quiet. */
@@ -106,19 +120,32 @@ export function WhatsNewHost() {
 
   // Rises once Home has been quiet a moment, with its pictures ready.
   const calm = useQuietHome()
-  const asked = useRef(false)
+  const asked = useRef(new Set<string>())
+  const dueKey = due ? `${due.version}:${due.stores?.join(',') ?? ''}` : ''
   useEffect(() => {
-    if (!due || !calm || asked.current || showing.open) return
+    if (!due || !calm || !dueKey || asked.current.has(dueKey) || showing.open) return
     let live = true
     const t = setTimeout(() => {
-      asked.current = true
-      void decodePictures(due, dark).then(() => live && useShowing.setState({ news: due, open: true }))
+      void decodePictures(due, dark).then(() => {
+        if (!live || useShowing.getState().open) return
+        asked.current.add(dueKey)
+        useShowing.setState({ news: due, open: true })
+      })
     }, QUIET_MS)
     return () => {
       live = false
       clearTimeout(t)
     }
-  }, [due?.version, due?.stores?.join(), calm])
+  }, [dueKey, calm, dark, showing.open])
+
+  // Clear `showing.news` once the closing animation finishes so a later opening with fewer slides starts clean.
+  useEffect(() => {
+    if (showing.open || !showing.news) return
+    const t = setTimeout(() => {
+      if (!useShowing.getState().open) useShowing.setState({ news: null })
+    }, 350)
+    return () => clearTimeout(t)
+  }, [showing.open, showing.news])
 
   const close = () => {
     const news = useShowing.getState().news
@@ -184,14 +211,15 @@ export function WhatsNewSheet({
   const dark = useDark()
   const count = news.slides.length
   const [index, setIndex] = useState(0)
+  const safeIndex = Math.min(index, Math.max(0, count - 1))
   /** The width the track was last put in place for: until it's been placed, it jumps rather than springs. */
   const placed = useRef(0)
-  // Every opening starts at the first slide.
+  // Every opening (or new announcement) starts at the first slide.
   useEffect(() => {
     if (!open) return
     setIndex(0)
     placed.current = 0
-  }, [open])
+  }, [open, news])
 
   // The track: one slide wide, moved by index, and by a finger in between.
   // (Measured once the sheet has put it on screen, and whenever the sheet changes width.)
@@ -214,42 +242,42 @@ export function WhatsNewSheet({
     if (!width) return
     if (reduce || placed.current !== width) {
       placed.current = width
-      x.jump(at(index))
+      x.jump(at(safeIndex))
     } else {
-      const controls = animate(x, at(index), settle)
+      const controls = animate(x, at(safeIndex), settle)
       return () => controls.stop()
     }
-  }, [index, width, reduce])
+  }, [safeIndex, width, reduce])
 
   const go = (i: number) => setIndex(Math.max(0, Math.min(count - 1, i)))
-  const next = () => (index < count - 1 ? go(index + 1) : onClose())
+  const next = () => (safeIndex < count - 1 ? go(safeIndex + 1) : onClose())
 
   // Arrow keys, while it's open (Escape is the sheet's own).
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowRight') go(index + 1)
-      else if (e.key === 'ArrowLeft') go(index - 1)
+      if (e.key === 'ArrowRight') go(safeIndex + 1)
+      else if (e.key === 'ArrowLeft') go(safeIndex - 1)
       else return
       e.preventDefault()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, index, count])
+  }, [open, safeIndex, count])
 
   // A finger (or a pointer) drags the track, giving at the ends, and a flick or half a slide goes on.
   const panned = useRef(false)
   const onPan = (_: unknown, info: PanInfo) => {
     panned.current = true
     const pull = info.offset.x
-    const edge = (index === 0 && pull > 0) || (index === count - 1 && pull < 0)
-    x.set(at(index) + (edge ? pull * 0.25 : pull))
+    const edge = (safeIndex === 0 && pull > 0) || (safeIndex === count - 1 && pull < 0)
+    x.set(at(safeIndex) + (edge ? pull * 0.25 : pull))
   }
   const onPanEnd = (_: unknown, info: PanInfo) => {
     const { offset, velocity } = info
     const step = offset.x < -width / 3 || velocity.x < -400 ? 1 : offset.x > width / 3 || velocity.x > 400 ? -1 : 0
-    const to = Math.max(0, Math.min(count - 1, index + step))
-    if (to === index) void animate(x, at(index), settle)
+    const to = Math.max(0, Math.min(count - 1, safeIndex + step))
+    if (to === safeIndex) void animate(x, at(safeIndex), settle)
     else setIndex(to)
     // (The click a drag ends in isn't a tap.)
     setTimeout(() => (panned.current = false), 0)
@@ -258,11 +286,12 @@ export function WhatsNewSheet({
   const onTap = (e: React.MouseEvent<HTMLElement>) => {
     if (panned.current) return
     const box = e.currentTarget.getBoundingClientRect()
-    go(e.clientX - box.left > box.width / 2 ? index + 1 : index - 1)
+    go(e.clientX - box.left > box.width / 2 ? safeIndex + 1 : safeIndex - 1)
   }
 
-  const slide = news.slides[index]
-  const button = lastButton(slide, { last: index === count - 1, paired, native: isNative, offer })
+  const slide = news.slides[safeIndex]
+  if (!slide) return null
+  const button = lastButton(slide, { last: safeIndex === count - 1, paired, native: isNative, offer })
 
   return (
     <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={whatsNewWords.title} hideTitle width={440}>
@@ -278,11 +307,11 @@ export function WhatsNewSheet({
           {news.slides.map((s, i) => (
             <section
               key={s.picture}
-              className={cn('w-full flex-none pr-(--sheet-r) pl-(--sheet-l) text-center', reduce && i === index && 'animate-fade')}
+              className={cn('w-full flex-none pr-(--sheet-r) pl-(--sheet-l) text-center', reduce && i === safeIndex && 'animate-fade')}
               aria-roledescription="slide"
               aria-label={whatsNewWords.position(i, count)}
-              aria-hidden={i !== index}
-              inert={i !== index}
+              aria-hidden={i !== safeIndex}
+              inert={i !== safeIndex}
             >
               <div
                 className="relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-fill-1 ring-[0.5px] ring-line ring-inset"
@@ -306,7 +335,7 @@ export function WhatsNewSheet({
       {/* Where you are, and (with a pointer) the way back and on. */}
       <div className="mt-5 flex items-center justify-center gap-1">
         {fine && count > 1 && (
-          <IconButton size="sm" label={whatsNewWords.showPrevious} onClick={() => go(index - 1)} disabled={index === 0} className="text-ink-2 disabled:opacity-0">
+          <IconButton size="sm" label={whatsNewWords.showPrevious} onClick={() => go(safeIndex - 1)} disabled={safeIndex === 0} className="text-ink-2 disabled:opacity-0">
             <ChevronLeft size={17} strokeWidth={2.25} />
           </IconButton>
         )}
@@ -317,14 +346,14 @@ export function WhatsNewSheet({
                 key={s.picture}
                 type="button"
                 aria-label={whatsNewWords.position(i, count)}
-                aria-current={i === index ? 'step' : undefined}
+                aria-current={i === safeIndex ? 'step' : undefined}
                 onClick={() => go(i)}
                 className="touch-target relative grid h-4 place-items-center"
               >
                 <span
                   className={cn(
                     'block h-[7px] rounded-full transition-[width,background-color] duration-300 ease-[var(--ease-out)]',
-                    i === index ? 'w-[18px] bg-accent' : 'w-[7px] bg-fill-3',
+                    i === safeIndex ? 'w-[18px] bg-accent' : 'w-[7px] bg-fill-3',
                   )}
                 />
               </button>
@@ -332,7 +361,7 @@ export function WhatsNewSheet({
           </div>
         )}
         {fine && count > 1 && (
-          <IconButton size="sm" label={whatsNewWords.showNext} onClick={() => go(index + 1)} disabled={index === count - 1} className="text-ink-2 disabled:opacity-0">
+          <IconButton size="sm" label={whatsNewWords.showNext} onClick={() => go(safeIndex + 1)} disabled={safeIndex === count - 1} className="text-ink-2 disabled:opacity-0">
             <ChevronRight size={17} strokeWidth={2.25} />
           </IconButton>
         )}
@@ -341,7 +370,7 @@ export function WhatsNewSheet({
       <div className="mt-5 flex gap-2">
         {button === 'get-app' && (
           <Button variant="secondary" size="lg" className="flex-1" onClick={next}>
-            {index === count - 1 ? whatsNewWords.done : whatsNewWords.next}
+            {safeIndex === count - 1 ? whatsNewWords.done : whatsNewWords.next}
           </Button>
         )}
         <Button variant="accent" size="lg" className="flex-1" onClick={button === 'get-app' ? onGetApp : next}>

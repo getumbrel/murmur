@@ -51,7 +51,7 @@ export function WhereTheCodeIs() {
       </div>
       <p className="mt-3 text-center text-footnote text-ink-3">
         {whereWords.none}{' '}
-        <a href={GET_MURMUR_URL} target="_blank" rel="noopener" className="font-medium whitespace-nowrap text-accent underline-offset-2 hover:underline">
+        <a href={GET_MURMUR_URL} target="_blank" rel="noopener noreferrer" className="font-medium whitespace-nowrap text-accent underline-offset-2 hover:underline">
           {whereWords.get}
         </a>
       </p>

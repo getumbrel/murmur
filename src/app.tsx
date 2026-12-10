@@ -247,7 +247,7 @@ function Gate({ children }: { children: ReactNode }) {
   // questions now (src/features/onboarding/first-open.ts).
   useEffect(() => {
     if (arrived) settle({ booting, onboarding })
-  }, [arrived])
+  }, [arrived, booting, onboarding])
   if (booting) return <Splash />
   return <>{children}</>
 }

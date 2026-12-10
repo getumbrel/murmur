@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/ui/button'
 import type { BuddyState } from '@/ui/buddy'
-import { haptic } from '@/lib/haptics'
+import { haptic, type Haptic } from '@/lib/haptics'
 import { native, type MurmurNative } from '@/lib/native'
 import { usePrefersReducedMotion } from '@/lib/use-media'
+import { Note } from '@/features/connection/fields'
 import { Welcome } from '@/features/onboarding/welcome'
 import { Agreement } from './agreement'
 import { CodeField } from './code'
@@ -15,7 +16,7 @@ import { problemOf, relay, type Murmur, type Problem, type RelayState } from './
 import { HOLD_MS, Scanner, useCamera, useCanScan } from './scanner'
 import { ThisDevice } from './this-device'
 import { WhereTheCodeIs } from './where'
-import { addAnotherWords, anotherWords, removedWords, scanWords, screenWords, standingWords, thisDeviceTitle, updateWords, welcomeWords } from './words'
+import { addAnotherWords, anotherWords, openProblem, removedWords, scanWords, screenWords, standingWords, thisDeviceTitle, updateWords, welcomeWords } from './words'
 
 // The app's own page (iPhone or Android): what the relay inside the app shows when there's
 // no Murmur to show. A Murmur comes to be this device's one way: by the code
@@ -131,15 +132,31 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
 
   // ── Opening ──
 
-  // A Murmur is being asked to let this device in, or another it knows is being opened; and whether it has been.
+  // A Murmur is being asked to let this device in, another it knows is being opened, or one is being forgotten.
   const [opening, setOpening] = useState(!!initial?.opened)
   const [opened, setOpened] = useState(!!initial?.opened)
-  const busy = opening
+  const [forgetting, setForgetting] = useState(false)
+  const [removedFailed, setRemovedFailed] = useState(false)
+  const busy = opening || forgetting
+
+  /** Plays a haptic through the injected bridge when present (so mocks work too), else falls back to lib/haptics. */
+  const tap = (kind: Haptic) => {
+    if (bridge) {
+      if (document.visibilityState === 'hidden') return
+      try {
+        bridge.haptic(kind)
+      } catch {
+        // An app build that doesn't know this kind: carry on.
+      }
+    } else {
+      haptic(kind)
+    }
+  }
 
   /** It's this device's Murmur now: the two in the lockup hop, and once they've landed the app opens it. */
   const arrive = () => {
     setOpened(true)
-    haptic('success')
+    tap('success')
     setTimeout(() => location.replace('/'), reduced ? 0 : HOP_MS)
   }
 
@@ -148,6 +165,12 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
   const field = useRef<HTMLInputElement>(null)
   const [code, setCode] = useState(linked ?? initial?.code ?? '')
   const [problem, setProblem] = useState<Problem | 'unknown' | undefined>(initial?.problem)
+
+  // Clear stale error feedback once the person leaves the screen it belonged to.
+  useEffect(() => {
+    if (view !== 'code') setProblem(undefined)
+    if (view !== 'removed') setRemovedFailed(false)
+  }, [view])
 
   /** `given`: a code the camera saw, sent as if pasted. */
   const connect = async (given?: string) => {
@@ -160,7 +183,7 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
       arrive()
     } catch (e) {
       setOpening(false)
-      haptic('warning')
+      tap('warning')
       setProblem(problemOf(e) ?? 'unknown')
       // Back where the fix is typed, once the field takes typing again.
       requestAnimationFrame(() => field.current?.select())
@@ -241,11 +264,11 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
         // Put away meanwhile: the window says it worked when the person's back to see it, then Murmur.
         await inFront()
         setOpened(true)
-        haptic('success')
+        tap('success')
         setTimeout(() => location.replace('/'), reduced ? 0 : HOP_MS)
       } catch (e) {
         await beat
-        haptic('warning')
+        tap('warning')
         setOpening(false)
         setCaught(undefined)
         setCode(seen)
@@ -276,12 +299,16 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
   // Gone from the story, the camera's screen stays the moment it takes to fade out over the screen it opened from.
   const [scannerKept, setScannerKept] = useState(false)
   // (Each opening is a screen of its own, even one opened again while the last is still fading.)
-  const openings = useRef(0)
+  const [openings, setOpenings] = useState(0)
   const wasOverlaid = useRef(false)
-  if (overlaid && !wasOverlaid.current) openings.current += 1
-  wasOverlaid.current = overlaid
-  useEffect(() => {
-    if (overlaid) return setScannerKept(true)
+  useLayoutEffect(() => {
+    if (overlaid) {
+      if (!wasOverlaid.current) setOpenings((n) => n + 1)
+      wasOverlaid.current = true
+      setScannerKept(true)
+      return
+    }
+    wasOverlaid.current = false
     const t = window.setTimeout(() => setScannerKept(false), SCAN_OUT_MS)
     return () => window.clearTimeout(t)
   }, [overlaid])
@@ -292,17 +319,45 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
 
   /** Opens another of them: it's this device's Murmur from now on, and the rest are kept. */
   const openOther = async (other: Murmur) => {
-    await relay.open(other.id)
-    setMurmur(other)
-    arrive()
+    if (busy) return
+    setOpening(true)
+    setRemovedFailed(false)
+    try {
+      await relay.open(other.id)
+      setMurmur(other)
+      arrive()
+    } catch (e) {
+      setOpening(false)
+      tap('warning')
+      throw e
+    }
   }
   /** Forgets the one it opens. Another it knows takes its place; with none left, it's back to where a code goes. */
   const forget = async () => {
-    await relay.forget()
-    const now = await relay.state().catch(() => null)
-    setMurmurs(now?.murmurs ?? [])
-    setMurmur(now?.murmur ?? null)
-    if (!now?.murmur) go(['connect'])
+    if (busy) return
+    setForgetting(true)
+    try {
+      await relay.forget()
+      const now = await relay.state().catch(() => null)
+      if (!now) {
+        // Relay forgot it, but couldn't report the updated list: derive what's left locally instead of wiping it.
+        const rest = murmurs.filter((m) => m.id !== murmur?.id)
+        const next = rest[0] ?? null
+        setMurmurs(rest)
+        setMurmur(next)
+        go(next ? ['this-device'] : ['connect'])
+        return
+      }
+      setMurmurs(now.murmurs)
+      setMurmur(now.murmur)
+      // Replace the stack so Back can never land on a stale stand-in screen (like cant-reach) for the forgotten Murmur.
+      go(now.murmur ? ['this-device'] : ['connect'])
+    } catch (e) {
+      tap('warning')
+      throw e
+    } finally {
+      setForgetting(false)
+    }
   }
   const another = () => go([...stack, 'connect'])
   // Still the Murmur the page was opened for (not another opened, or one left after a Forget): what the relay said of it holds.
@@ -400,9 +455,12 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
                 </Button>
               ) : screen === 'removed' ? (
                 carryOn ? (
-                  <Button size="lg" variant="accent" loading={busy} onClick={() => {
-                      setOpening(true)
-                      openOther(carryOn).catch(() => setOpening(false))
+                  <Button
+                    size="lg"
+                    variant="accent"
+                    loading={busy}
+                    onClick={() => {
+                      openOther(carryOn).catch(() => setRemovedFailed(true))
                     }}
                   >
                     {removedWords.carryOn(carryOn)}
@@ -498,6 +556,10 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
                 onOpen={openOther}
                 onForget={forget}
               />
+            ) : screen === 'removed' && removedFailed ? (
+              <div className="text-center">
+                <Note tone="danger">{openProblem}</Note>
+              </div>
             ) : undefined}
           </Frame>
         </div>
@@ -509,7 +571,7 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
             line={welcomeWords.line}
             action={welcomeWords.action}
             onContinue={begin}
-            onAwake={() => haptic('tick')}
+            onAwake={() => tap('tick')}
             leaving={leaving}
             markRef={welcomeMark}
             fine={<Agreement />}
@@ -517,7 +579,17 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
         </div>
       )}
       {(overlaid || scannerKept) && (
-        <Scanner key={openings.current} stream={stream} onBack={unscan} onCode={onCode} connecting={!!caught} joined={!!caught && opened} leaving={!overlaid} />
+        <Scanner
+          key={openings}
+          stream={stream}
+          bridge={bridge}
+          onBack={unscan}
+          onCode={onCode}
+          onTypeInstead={typeInstead}
+          connecting={!!caught}
+          joined={!!caught && opened}
+          leaving={!overlaid}
+        />
       )}
     </>
   )

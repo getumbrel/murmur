@@ -30,6 +30,7 @@ async function load({
   const stored = new Map(Object.entries(storage))
   const device = app && {
     permission: app.permission,
+    token: app.token,
     asked: 0,
     subscribed: [] as string[],
   }
@@ -46,7 +47,7 @@ async function load({
       },
       subscribe: async (key) => {
         device!.subscribed.push(key)
-        return app.token === null ? null : { endpoint: address(app.token ?? 'aa'), keys }
+        return device!.token === null ? null : { endpoint: address(device!.token ?? 'aa'), keys }
       },
     },
   }
@@ -63,15 +64,16 @@ async function load({
     setItem: (key: string, value: string) => void stored.set(key, value),
     removeItem: (key: string) => void stored.delete(key),
   })
+  let isKnown = known
   vi.stubGlobal('fetch', async (path: string, init: { method: string; body?: string }) => {
     sent.push({ method: init.method, path, body: init.body ? JSON.parse(init.body) : undefined })
     const reply = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
-    if (init.method === 'GET') return reply({ key: KEY, known, native: false })
+    if (init.method === 'GET') return reply({ key: KEY, known: isKnown, native: false })
     if (init.method === 'POST') return reply({ device: 'phone-1' })
     return reply({ ok: true })
   })
   const notifications = await import('./notifications')
-  return { ...notifications, device, stored }
+  return { ...notifications, device, stored, setKnown: (next: boolean) => (isKnown = next) }
 }
 
 const signUps = () => sent.filter((s) => s.method === 'POST')
@@ -147,6 +149,9 @@ describe('in Murmur’s own app', () => {
     expect(signUps()).toEqual([
       { method: 'POST', path: '/murmur/notifications/devices', body: { subscription: { endpoint: address('bb'), keys }, previous: address('aa') } },
     ])
+    // Reuses the key and subscription already fetched during sync: no duplicate GET or subscribe().
+    expect(sent.filter((s) => s.method === 'GET')).toHaveLength(1)
+    expect(page.device!.subscribed).toEqual([KEY])
     expect(page.stored.get('murmur:notifications-endpoint')).toBe(address('bb'))
     expect(page.useNotifications.getState().device).toBe('phone-1')
   })
@@ -156,6 +161,52 @@ describe('in Murmur’s own app', () => {
     const page = await load({ app: { permission: 'granted', token: 'aa' }, storage, known: false })
     await page.syncNotifications()
     expect(signUps()).toEqual([{ method: 'POST', path: '/murmur/notifications/devices', body: { subscription: { endpoint: address('aa'), keys } } }])
+    expect(sent.filter((s) => s.method === 'GET')).toHaveLength(1)
+    expect(page.device!.subscribed).toEqual([KEY])
+  })
+
+  it('self-heals cold-start failure, token rotation, and post-410 loss on foreground while granted', async () => {
+    // 1. Cold start: granted, but APNs/FCM token wasn't ready yet.
+    const page = await load({ app: { permission: 'granted', token: null } })
+    await page.syncNotifications()
+    expect(page.isOn()).toBe(false)
+    expect(signUps()).toEqual([])
+
+    // Token arrives and app comes to foreground (permission is still 'granted').
+    page.device!.token = 'aa'
+    events.get('murmur:notifications')!()
+    await vi.waitFor(() => expect(page.isOn()).toBe(true))
+    expect(signUps()).toHaveLength(1)
+
+    // 2. Token rotates while granted: foreground event re-registers with previous endpoint, no duplicate calls.
+    page.device!.token = 'bb'
+    const getsBefore = sent.filter((s) => s.method === 'GET').length
+    const subsBefore = page.device!.subscribed.length
+    events.get('murmur:notifications')!()
+    await vi.waitFor(() => expect(page.stored.get('murmur:notifications-endpoint')).toBe(address('bb')))
+    expect(signUps().at(-1)?.body).toEqual({ subscription: { endpoint: address('bb'), keys }, previous: address('aa') })
+    expect(sent.filter((s) => s.method === 'GET').length - getsBefore).toBe(1)
+    expect(page.device!.subscribed.length - subsBefore).toBe(1)
+
+    // 3. Server forgot device (e.g. post-410): foreground event re-registers.
+    page.setKnown(false)
+    const signUpsBefore = signUps().length
+    events.get('murmur:notifications')!()
+    await vi.waitFor(() => expect(signUps().length).toBe(signUpsBefore + 1))
+  })
+
+  it('serializes overlapping syncs when foreground fires mid-sync, and respects user opt-out while granted', async () => {
+    const page = await load({ app: { permission: 'granted', token: 'aa' }, storage: { 'murmur:notifications': 'off' } })
+    await page.syncNotifications()
+    events.get('murmur:notifications')!()
+    await settle()
+    expect(sent).toEqual([])
+    expect(page.isOn()).toBe(false)
+
+    // Concurrent syncNotifications calls share the in-flight lock.
+    const fresh = await load({ app: { permission: 'granted', token: 'aa' } })
+    await Promise.all([fresh.syncNotifications(), fresh.syncNotifications()])
+    expect(signUps()).toHaveLength(1)
   })
 
   it('says so when the device can’t get an address, and tries again on the next load', async () => {

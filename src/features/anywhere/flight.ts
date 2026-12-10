@@ -608,15 +608,33 @@ export function createFlight() {
       if (big) big.style.opacity = String(smooth(t, LIFT.land - 0.11, LIFT.land - 0.03))
       if (t >= LIFT.end || (swapped && !bodies && t >= LIFT.pour[1])) {
         if (big) big.style.opacity = ''
-        if (!clear) onBeat('clear')
-        if (!landed) onBeat('landed')
+        if (!clear) {
+          clear = true
+          onBeat('clear')
+        }
+        if (!landed) {
+          landed = true
+          onBeat('landed')
+        }
         return false
       }
       return true
     }, () => {
-      // (Stopped part way, by Done: the larger mark is simply there.)
+      // Stopped part way (Done, unmount, or a frame error): restore the mark and invoke any missing beats so Joined is never stranded hidden.
       const big = mark()
       if (big) big.style.opacity = ''
+      if (!swapped) {
+        swapped = true
+        onBeat('swap')
+      }
+      if (!clear) {
+        clear = true
+        onBeat('clear')
+      }
+      if (!landed) {
+        landed = true
+        onBeat('landed')
+      }
     })
 
     /** Seats for the birds, by angle round each buddy's middle, so their paths don't cross. Spares fade on the way. */

@@ -42,21 +42,21 @@ export type AppStore = keyof typeof APP_STORE_LINKS
  * The apps' terms and privacy policy, which the app's first screen links to
  * under its button (src/features/native/agreement.tsx), opened in the phone's
  * browser.
- *
- * PLACEHOLDERS, to be confirmed by the owner before the apps ship: neither page
- * is up yet, and their text is still being drafted.
  */
 export const APP_POLICY_LINKS = {
-  terms: 'https://umbrel.com/murmur/terms',
-  privacy: 'https://umbrel.com/murmur/privacy',
+  terms: 'https://umbrel.com/legal/murmur/tos',
+  privacy: 'https://umbrel.com/legal/murmur/privacy',
 } as const
 
 /** "1.2.0" against "1.10.0": whether a version came before another, part by part. One that isn't numbers ("dev") is never older. */
 export function olderThan(version: string | undefined, than: string) {
-  const parts = (text: string) => text.split('-')[0].split('.').map(Number)
+  const parts = (text: string) => {
+    const raw = text.split(/[-+]/)[0].split('.')
+    return raw.length && raw.every((part) => /^\d+$/.test(part)) ? raw.map(Number) : null
+  }
   if (!version) return false
   const [a, b] = [parts(version), parts(than)]
-  if ([...a, ...b].some((n) => !Number.isInteger(n))) return false
+  if (!a || !b) return false
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0)
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Anywhere } from '@/state/anywhere'
 import { APP_STORE_LINKS } from '@shared/native-app'
-import { appsOut, devicesShown, getAppHere, paired, phoneBanner, phoneStore, pocketCard, storesOpen } from './where'
+import { appsOut, devicesShown, getAppHere, paired, phoneBanner, phoneStore, pocketCard, storesOpen, tabletStore } from './where'
 import { PHONES, bannerWords, getAppWords, murmurFor, phonesFor, pocketWords } from './words'
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'
@@ -130,6 +130,17 @@ describe('the phone a browser is on', () => {
     expect(phoneStore(ANDROID)).toBe('android')
     expect(phoneStore(IPAD)).toBeNull()
     expect(phoneStore(MAC)).toBeNull()
+  })
+})
+
+describe('the tablet a browser is on', () => {
+  it('recognizes iPads (including desktop-mode Safari with touch) and Android tablets, never phones or desktops', () => {
+    expect(tabletStore(IPAD)).toBe('ios')
+    expect(tabletStore(MAC, 5)).toBe('ios')
+    expect(tabletStore(ANDROID_TABLET)).toBe('android')
+    expect(tabletStore(MAC, 0)).toBeNull()
+    expect(tabletStore(IPHONE, 5)).toBeNull()
+    expect(tabletStore(ANDROID, 5)).toBeNull()
   })
 })
 
