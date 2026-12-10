@@ -5,7 +5,9 @@ name: Desktop
 # get unsigned builds as workflow artifacts. A version tag builds them signed
 # (when the secrets exist, docs/DESKTOP.md) and attaches them, with the update
 # metadata the installed apps read, to the GitHub release that release.yml also
-# writes to.
+# writes to. Run by hand on master with "signed" ticked, it builds them the way
+# a tag would, signed and notarized, and publishes nothing: a release build to
+# try before the tag.
 on:
   push:
     branches: [master]
@@ -37,6 +39,11 @@ on:
       - tsconfig*.json
       - .github/workflows/desktop.yml
   workflow_dispatch:
+    inputs:
+      signed:
+        description: Sign and notarize, as for a release (on master only; publishes nothing)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -72,6 +79,11 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      # Built as a release: a version tag, or a run started by hand on master
+      # with "signed" ticked. Only these get the signing secrets; pull requests,
+      # branches and other manual runs never do.
+      RELEASE_BUILD: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.signed) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -96,31 +108,30 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-      # Signed only for a version tag, and only with the secrets; without them
+      # Signed only for a release build, and only with the secrets; without them
       # the build is unsigned (desktop/scripts/dist.ts) and still released.
       - name: Package
         env:
-          TAGGED: ${{ github.ref_type == 'tag' }}
-          CSC_LINK: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.MAC_CSC_LINK || '' }}
-          CSC_KEY_PASSWORD: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
-          APPLE_ID: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.APPLE_ID || '' }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          CSC_LINK: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'macOS' && secrets.MAC_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'macOS' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'macOS' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
           # Or, to notarize as the team and not as one person: an App Store Connect API key.
-          APPLE_API_KEY_P8: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.APPLE_API_KEY_P8 || '' }}
-          APPLE_API_KEY_ID: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.APPLE_API_KEY_ID || '' }}
-          APPLE_API_ISSUER: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
-          AZURE_TENANT_ID: ${{ github.ref_type == 'tag' && runner.os == 'Windows' && secrets.AZURE_TENANT_ID || '' }}
-          AZURE_CLIENT_ID: ${{ github.ref_type == 'tag' && runner.os == 'Windows' && secrets.AZURE_CLIENT_ID || '' }}
-          AZURE_CLIENT_SECRET: ${{ github.ref_type == 'tag' && runner.os == 'Windows' && secrets.AZURE_CLIENT_SECRET || '' }}
-          WIN_CSC_LINK: ${{ github.ref_type == 'tag' && runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
-          WIN_CSC_KEY_PASSWORD: ${{ github.ref_type == 'tag' && runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+          APPLE_API_KEY_P8: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'macOS' && secrets.APPLE_API_KEY_P8 || '' }}
+          APPLE_API_KEY_ID: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'macOS' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
+          AZURE_TENANT_ID: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'Windows' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'Windows' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'Windows' && secrets.AZURE_CLIENT_SECRET || '' }}
+          WIN_CSC_LINK: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
           ARGS: ${{ matrix.args }}
         run: |
           # Release builds update themselves, except an unsigned Mac app: macOS
           # won't let one replace itself.
           export MURMUR_UPDATES=0
-          if [ "$TAGGED" = true ]; then
+          if [ "$RELEASE_BUILD" = true ]; then
             MURMUR_UPDATES=1
             if [ "$RUNNER_OS" = macOS ] && [ -z "$CSC_LINK" ]; then
               MURMUR_UPDATES=0
@@ -138,6 +149,36 @@ jobs:
           unset APPLE_API_KEY_P8
           # shellcheck disable=SC2086 # ARGS is a list of options.
           npm run desktop:dist -- $ARGS
+
+      # A Mac release build with the certificate must come out signed by us,
+      # notarized and stapled, native modules included: never quietly ad hoc.
+      - name: Signed and notarized
+        if: runner.os == 'macOS' && env.RELEASE_BUILD == 'true'
+        env:
+          HAS_CERTIFICATE: ${{ secrets.MAC_CSC_LINK != '' }}
+        run: |
+          if [ "$HAS_CERTIFICATE" != true ]; then
+            echo "::notice::No MAC_CSC_LINK secret: nothing to check."
+            exit 0
+          fi
+          for app in desktop/release/mac-arm64/Murmur.app desktop/release/mac/Murmur.app; do
+            echo "::group::$app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            team="$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+            if [ -z "$team" ] || [ "$team" = "not set" ]; then
+              echo "::error::$app isn't signed with a Developer ID."
+              exit 1
+            fi
+            spctl --assess --type execute --verbose=2 "$app" 2>&1 | tee "$RUNNER_TEMP/spctl.txt"
+            grep -q 'source=Notarized Developer ID' "$RUNNER_TEMP/spctl.txt" || { echo "::error::$app isn't notarized."; exit 1; }
+            xcrun stapler validate "$app"
+            while IFS= read -r -d '' module; do
+              codesign --verify --strict "$module"
+              [ "$(codesign -dv "$module" 2>&1 | sed -n 's/^TeamIdentifier=//p')" = "$team" ] || { echo "::error::$module isn't signed by $team."; exit 1; }
+              echo "$module: signed by $team"
+            done < <(find "$app/Contents/Resources" -name '*.node' -print0)
+            echo "::endgroup::"
+          done
 
       # Each build that can run here starts on throwaway data and renders its
       # first screen, by itself (MURMUR_SMOKE) and through Playwright, which
