@@ -119,3 +119,28 @@ describe('a message sent just after a restart was asked for', () => {
     expect(isRestarting('env')).toBe(false)
   })
 })
+
+describe('a connection that drops for a restart Murmur’s server knows of', () => {
+  it('says so at once, though this page never asked for it (another page did, or the server)', async () => {
+    vi.useFakeTimers({ now: Date.now() + (later += 3_600_000) })
+    const asked: string[] = []
+    const fetching = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      asked.push(String(url))
+      return new Response(JSON.stringify({ restarting: { env: 40 } }))
+    })
+    try {
+      expect(isRestarting('env')).toBe(false)
+      down = true
+      socket().set('closed')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(asked).toEqual(['/murmur/session'])
+      expect(isRestarting('env')).toBe(true)
+      // Back: over.
+      down = false
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(isRestarting('env')).toBe(false)
+    } finally {
+      fetching.mockRestore()
+    }
+  })
+})

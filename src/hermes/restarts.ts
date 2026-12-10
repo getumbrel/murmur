@@ -42,6 +42,20 @@ export function endRestart(hermes: string | null | undefined) {
   if (k in useRestarts.getState()) over(k)
 }
 
+/**
+ * Asks Murmur's server which Hermes it's restarting (asked by another page, or by the server
+ * itself): a connection that just dropped may be one of them. (With several Hermes, the others'
+ * connections stay up, so nothing else would ask.)
+ */
+export async function readRestarts() {
+  try {
+    const res = await fetch('/murmur/session', { cache: 'no-store', signal: AbortSignal.timeout(4000) })
+    if (res.ok) noteRestarts(((await res.json().catch(() => null)) as { restarting?: unknown } | null)?.restarting)
+  } catch {
+    // (Murmur's server away too: the connection says the rest, state/reach.ts.)
+  }
+}
+
 /** A Hermes's connection opened: whatever restart was asked before now is over. */
 export function noteOpened(hermes: string | null) {
   const k = key(hermes)

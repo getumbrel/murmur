@@ -22,7 +22,7 @@ import type { ServerRequest as WireRequest } from './vendor/json-rpc-channel'
 import { chatModelOf, gatewayWire, READY_WAIT_MS, type ChatModel, type GatewayWire, type Prompt } from '@shared/chat-wire.ts'
 import { SESSION_CHECK } from './rest'
 import { browserServers, firstHermes, HERMES_GONE, HERMES_PARAM, hermesIds, noteHome, onHermesIds } from './instance'
-import { endRestart, isRestarting, noteOpened, onRestarts } from './restarts'
+import { endRestart, isRestarting, noteOpened, onRestarts, readRestarts } from './restarts'
 import { noteAnswer, routeCall } from './route'
 
 /** An event from Hermes, and which Hermes. */
@@ -181,6 +181,9 @@ function linkTo(hermes: string | null): Link {
       noteOpened(hermes)
       set({ state, everOpened: true, away: false })
     } else {
+      // Just dropped: a restart Murmur's server knows of, maybe (one this page asked for is noted already).
+      if (useLinks.getState()[key(hermes)]?.state === 'open' && state !== 'idle' && link.live && !isRestarting(hermes))
+        void readRestarts()
       set({ state })
       if (state !== 'idle' && link.live) {
         link.awayTimer ??= setTimeout(() => {
