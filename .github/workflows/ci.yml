@@ -52,8 +52,30 @@ jobs:
           test "$(docker exec murmur stat -c '%a %u' /data)" = '700 1000'
           # The library Devices runs on, built per platform, loads in the image.
           curl -fsS http://localhost:3000/murmur/anywhere | grep -q '"available":true'
+
+      # The key the Hermes Agent app's package gives Murmur stays in its
+      # server: in nothing it serves (the page and every file the page loads),
+      # keeps (/data) or logs.
+      - name: The Hermes Agent app's key stays in the server
+        run: |
+          key=ci-key-for-the-hermes-agent-app-0f3b9a
+          docker run -d --name murmur-keyed -p 3001:3000 \
+            -e MURMUR_HERMES_KEY_URL=http://hermes-agent_web_1:9120 -e MURMUR_HERMES_KEY="$key" murmur:ci
+          for i in $(seq 30); do
+            curl -fsS http://localhost:3001/healthz && break
+            sleep 1
+          done
+          curl -fsS http://localhost:3001/ > served
+          for path in $(grep -oE '(src|href)="/[^"]+"' served | cut -d'"' -f2 | sort -u) /sw.js /manifest.webmanifest /murmur/setup /murmur/session; do
+            curl -sS "http://localhost:3001$path" >> served
+          done
+          test "$(wc -c < served)" -gt 100000
+          docker logs murmur-keyed > logged 2>&1
+          # (`! grep` wouldn't fail the step: errexit ignores a negated command.)
+          if grep -q "$key" served logged; then echo "The key got out"; exit 1; fi
+          if docker exec murmur-keyed grep -rqs "$key" /data /app/dist; then echo "The key was written down"; exit 1; fi
       - if: failure()
-        run: docker logs murmur
+        run: docker logs murmur; docker logs murmur-keyed || true
 
   # Murmur's expectations of Hermes, checked against the Hermes it ships
   # (test/contract). A fake model stands in for a real one, so no key is needed.

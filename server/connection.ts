@@ -34,6 +34,7 @@ import {
   addTarget,
   builtinConfig,
   cleanName,
+  keyed,
   listTargets,
   memo,
   normalizeUrl,
@@ -46,7 +47,7 @@ import {
 } from './config.ts'
 import { createHermes, MIN_HERMES_VERSION, type ConnectionInfo, type Hermes } from './hermes.ts'
 import { appendCookie, readCookie, readJson, secure, sendJson } from './http.ts'
-import { candidateById } from './discovery.ts'
+import { candidateById, publicStatus } from './discovery.ts'
 import { takeGrant, type Grant } from './sso.ts'
 
 export const HERMES_COOKIE = 'murmur_hermes'
@@ -129,6 +130,53 @@ export const requestTarget = (req: http.IncomingMessage): Target | null => targe
 export function hermesById(id: string): Hermes | null {
   const target = find(id)
   return target ? instance(target) : null
+}
+
+// ── The keyed Hermes's address ────────────────────────────────────────────
+
+/** How often a saved Hermes is checked for having moved to the keyed address. */
+const FOLLOW_MS = 60_000
+
+/**
+ * A saved Hermes on the keyed Hermes's host at another port moves to the
+ * keyed address (keyFor) once that answers: when it's the same Hermes (the
+ * same install), or the old port no longer answers at all. That's the Hermes
+ * Agent app on umbrelOS, whose face moved from its dashboard (:18789) to its
+ * Webapp, which lets Murmur in with the key alone. It keeps its id, its name
+ * and its place, so the app carries on with its chats.
+ */
+export async function followKeyed() {
+  const given = keyed()
+  if (!given) return
+  const host = new URL(given.url).hostname
+  const movable = knownTargets().filter((t) => t.source === 'saved' && t.url !== given.url && new URL(t.url).hostname === host)
+  if (!movable.length) return
+  const there = await publicStatus(given.url)
+  if (!there) return
+  for (const target of movable) {
+    if (targets().some((t) => t.url === given.url)) return
+    const here = await publicStatus(target.url)
+    if (here && !(here.installId && here.installId === there.installId)) continue
+    updateTarget(target.id, { url: given.url, credentials: null, sso: null })
+    reload(target.id)
+    console.log(`Murmur: ${target.name} moved to ${given.url}.`)
+  }
+}
+
+let following: ReturnType<typeof setInterval> | null = null
+
+/** Check now, then every minute. */
+export function startFollowing() {
+  if (following || !keyed()) return
+  const check = () => void followKeyed().catch((error) => console.warn(`Murmur: ${(error as Error).message}`))
+  following = setInterval(check, FOLLOW_MS)
+  following.unref?.()
+  check()
+}
+
+export function stopFollowing() {
+  if (following) clearInterval(following)
+  following = null
 }
 
 /** The first Hermes, for the startup line. */

@@ -28,6 +28,7 @@ import {
   builtinConfig,
   builtinTarget,
   decided,
+  keyFor,
   listTargets,
   managedName,
   noteSetupSeen,
@@ -60,19 +61,25 @@ export function startSetup() {
     settled = adoptUmbrelApp().catch((error) => console.warn(`Murmur: ${(error as Error).message}`))
 }
 
-/** An update on umbrelOS: keep using the Hermes Agent app it used before, when it answers. */
+/**
+ * An update on umbrelOS: keep using the Hermes Agent app it used before, when
+ * it answers, at the first of its addresses that lets Murmur in (its Webapp
+ * with Murmur's key, or its dashboard before the Webapp).
+ */
 async function adoptUmbrelApp() {
-  const app = candidates().find((c) => c.where === 'umbrel')
-  if (!app) return
-  const status = await publicStatus(app.url, 3000)
-  if (!status || status.authRequired) return
-  const hermes = createHermes({ id: 'adopt', name: '', url: app.url, source: 'saved' })
-  const info = await hermes.check()
-  if (info.status !== 'connected' || info.outdated || decided()) return
-  // Under the name the person gave it, if they renamed it while it was pinned.
-  addTarget({ name: managedName() ?? app.label, url: app.url })
-  reload()
-  console.log(`Murmur: carrying on with ${app.name} at ${app.url}, as before this update.`)
+  for (const app of candidates().filter((c) => c.where === 'umbrel')) {
+    const status = await publicStatus(app.url, 3000)
+    if (!status || (status.authRequired && !keyFor(app.url))) continue
+    const hermes = createHermes({ id: 'adopt', name: '', url: app.url, source: 'saved' })
+    const info = await hermes.check()
+    if (info.status !== 'connected' || info.outdated) continue
+    if (decided()) return
+    // Under the name the person gave it, if they renamed it while it was pinned.
+    addTarget({ name: managedName() ?? app.label, url: app.url })
+    reload()
+    console.log(`Murmur: carrying on with ${app.name} at ${app.url}, as before this update.`)
+    return
+  }
 }
 
 // ── Answering ───────────────────────────────────────────────────────────────

@@ -4,7 +4,8 @@
 //   token     The dashboard puts its session token in its page (loopback
 //             binds, and the Umbrel image behind umbrelOS's own auth). REST
 //             sends it as X-Hermes-Session-Token; the socket as ?token=.
-//             Or it is given explicitly as HERMES_TOKEN.
+//             Or it is given: HERMES_TOKEN, or the key for its address
+//             (MURMUR_HERMES_KEY), as the Hermes Agent app's Webapp needs.
 //   password  The dashboard is gated (auth_required). Sign in at
 //             /auth/password-login, keep the access token in memory, rotate it
 //             at /auth/native/refresh, send it as a Bearer token, and mint a
@@ -17,7 +18,7 @@
 //
 // Nothing here ever reaches the browser.
 
-import type { Sso, Target } from './config.ts'
+import { keyFor, type Sso, type Target } from './config.ts'
 
 export type Mode = 'token' | 'password' | 'sso' | 'unknown'
 /** How a gated Hermes lets people in. */
@@ -106,7 +107,9 @@ export function createHermes(target: Target) {
   let mode: Mode = 'unknown'
   let version: string | undefined
   let fromImage = false
-  let token: string | null = target.token ?? null
+  // A key Murmur was given for this Hermes: HERMES_TOKEN, or the one for its address.
+  const given = target.token ?? keyFor(target.url)
+  let token: string | null = given ?? null
   // A single sign-on starts from its refresh token, or straight from a fresh sign-in's access token.
   let session: Session | null = target.sso
     ? { access: target.sso.access ?? '', refresh: target.sso.refresh, expiresAt: target.sso.expiresAt ?? 0 }
@@ -151,7 +154,7 @@ export function createHermes(target: Target) {
       version = body.version
       // Hermes says so when it's in a container, where `hermes update` can't apply.
       fromImage = body.can_update_hermes === false
-      if (target.token || !body.auth_required) return (mode = 'token')
+      if (given || !body.auth_required) return (mode = 'token')
       signIns = await offered(Array.isArray(body.auth_flows) && body.auth_flows.includes('native_pkce'))
       mode = target.credentials ? 'password' : target.sso ? 'sso' : (signIns[0] ?? 'password')
       return mode
@@ -296,7 +299,7 @@ export function createHermes(target: Target) {
   /** Hermes turned this credential away: forget it so the next call gets a fresh one. */
   function reject(credential: string) {
     if (session?.access === credential) session.expiresAt = 0
-    if (token === credential && !target.token) {
+    if (token === credential && !given) {
       token = null
       mode = 'unknown' // re-detect: the dashboard may have restarted gated
     }
@@ -363,7 +366,7 @@ export function createHermes(target: Target) {
         if (attempt || (res.status !== 401 && res.status !== 403)) {
           if (res.status === 401 || res.status === 403) {
             if (mode === 'sso') throw new ConnectError('needs-login', COPY.ssoEnded)
-            throw new ConnectError('bad-login', mode === 'password' ? COPY.badLogin : target.token ? COPY.badToken : COPY.noToken)
+            throw new ConnectError('bad-login', mode === 'password' ? COPY.badLogin : given ? COPY.badToken : COPY.noToken)
           }
           throw new ConnectError('unreachable', `Hermes isn’t answering properly (${res.status}). Try again in a moment.`)
         }
@@ -454,7 +457,11 @@ export function createHermes(target: Target) {
     return new Promise((done) => {
       const answered = new Set<number>()
       let socket: WebSocket | undefined
+      let finished = false
+      // Once: closing a socket whose handshake was refused fires its error and close again, at once.
       const finish = () => {
+        if (finished) return
+        finished = true
         clearTimeout(timer)
         try {
           socket?.close()

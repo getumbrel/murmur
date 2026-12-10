@@ -14,7 +14,7 @@ import { handleMade, stopMade } from './made.ts'
 import { handleNews, startNews } from './news.ts'
 import { handleStores, startStores, stopStores, storesOpened, type StoresOptions } from './stores.ts'
 import { handleAskAgain, startAskAgain, stopAskAgain } from './ask-again.ts'
-import { handleConnection, hermesFor, onDrop, requestTarget, syncHermesCookie } from './connection.ts'
+import { handleConnection, hermesFor, onDrop, requestTarget, startFollowing, stopFollowing, syncHermesCookie } from './connection.ts'
 import { accepted, hostAllowed, originAllowed, requestUrl, sendJson } from './http.ts'
 import { APP_FLOOR } from '../shared/native-app.ts'
 import { handleNotifications, startNotifications, stopNotifications, type NativeNote } from './notifications.ts'
@@ -249,6 +249,8 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
   // Where Murmur's apps can be got yet, which a fresh one also needs to know it is (stores.ts); checked in the background.
   startStores(options.stores)
   startSetup()
+  // A saved Hermes Agent app at its dashboard moves to its Webapp, once that's there (connection.ts).
+  void setupSettled().then(startFollowing)
   // Telegram setups a restart interrupted carry on once the Hermes is settled.
   void setupSettled().then(startTelegram)
   // Notifications, for the devices that asked, from every Hermes Murmur knows.
@@ -362,6 +364,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
     await new Promise<void>((done) => {
       for (const fn of unsubscribe) fn()
       stopTelegram()
+      stopFollowing()
       stopMatrix()
       stopNotifications()
       stopAskAgain()
