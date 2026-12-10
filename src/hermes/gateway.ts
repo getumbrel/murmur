@@ -52,6 +52,8 @@ type Link = {
   wire?: GatewayWire
   /** On a Hermes that keeps its chats the old way, the ones open on this connection (which they last as long as), by agent. */
   open: Map<string, string>
+  /** A restart under way: whether the connection has gone since it was asked, and how long it has to (watchRestart). */
+  restart?: { went: boolean; grace: ReturnType<typeof setTimeout> }
 }
 
 const key = (hermes: string | null) => hermes ?? ''
@@ -175,10 +177,10 @@ function linkTo(hermes: string | null): Link {
       // Every Hermes says it at once; one that stays silent is one from before there was anything to say.
       link.silence = setTimeout(() => settleModel(link, link.model ?? 'legacy'), READY_WAIT_MS)
     }
+    if (state !== 'open' && link.restart) link.restart.went = true
     if (state === 'open') {
       clearTimeout(link.awayTimer)
       link.awayTimer = undefined
-      noteOpened(hermes)
       set({ state, everOpened: true, away: false })
     } else {
       // Just dropped: a restart Murmur's server knows of, maybe (one this page asked for is noted already).
@@ -224,6 +226,9 @@ function settleModel(link: Link, model: ChatModel) {
   }
   if (model === 'legacy') link.wire = undefined
   link.ready = true
+  // Back, and talking: a restart from before now is over. (Not merely open: where Hermes keeps its
+  // dashboard apart, the connection opens again at once and stays silent until Hermes is back.)
+  noteOpened(link.hermes)
   for (const resolve of link.readyWaiters.splice(0)) resolve()
   if (was !== model) for (const handler of [...modelHandlers]) handler(model, link.hermes, was)
 }
@@ -391,33 +396,43 @@ export function whenOpen(hermes: string | null = firstHermes()): Promise<void> {
 /**
  * Open, and past any restart under way: one asked for (restarts.ts) takes the connection down a
  * second or two later, so until it's gone and back, a message sent would be cut off with it.
- * Should the connection not go within `grace`, the restart left it be, and isn't waited for.
  */
-export function whenRestarted(hermes: string | null = firstHermes(), grace = RESTART_GRACE_MS): Promise<void> {
+export function whenRestarted(hermes: string | null = firstHermes()): Promise<void> {
   if (!isRestarting(hermes)) return whenOpen(hermes)
-  const link = linkTo(hermes)
+  linkTo(hermes)
   return new Promise<void>((resolve) => {
-    let dropped = link.client.connectionState !== 'open'
-    const done = () => {
-      offRestarts()
-      offState()
-      clearTimeout(timer)
+    const off = onRestarts(() => {
+      if (isRestarting(hermes)) return
+      off()
       resolve()
-    }
-    const offRestarts = onRestarts(() => !isRestarting(hermes) && done())
-    const offState = link.client.onState((state) => {
-      if (state !== 'open') dropped = true
     })
-    const timer = setTimeout(() => {
-      if (dropped) return
-      endRestart(hermes)
-      done()
-    }, grace)
   }).then(() => whenOpen(hermes))
 }
 
 /** How long a restart has to take the connection down before it's taken not to (Hermes 1.0: 1.3–2.1 s). */
 export const RESTART_GRACE_MS = 8000
+
+/**
+ * A restart under way is over once the connection is back and talking (settleModel). One that
+ * leaves it up and talking for `RESTART_GRACE_MS` left it be (Hermes refused, or restarted without
+ * dropping this page): it isn't waited on, nor said to be happening.
+ */
+function watchRestart(link: Link) {
+  if (!isRestarting(link.hermes)) {
+    clearTimeout(link.restart?.grace)
+    link.restart = undefined
+    return
+  }
+  if (link.restart) return
+  const restart = {
+    went: false,
+    grace: setTimeout(() => {
+      if (!restart.went && link.ready && link.client.connectionState === 'open') endRestart(link.hermes)
+    }, RESTART_GRACE_MS),
+  }
+  link.restart = restart
+}
+onRestarts(() => links.forEach(watchRestart))
 
 /**
  * Every Hermes's socket as one: 'open' while any is, 'down' while none is and

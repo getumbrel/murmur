@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 type Listener<T> = (value: T) => void
 let down = false
+/** Hermes keeping its dashboard apart: a redial opens at once, and says nothing until Hermes is back. */
+let silent = false
 
 class FakeClient {
   static all: FakeClient[] = []
@@ -37,6 +39,9 @@ class FakeClient {
       throw new Error('refused')
     }
     this.set('open')
+    if (!silent) this.ready()
+  }
+  ready() {
     for (const fn of [...this.events]) fn({ type: 'gateway.ready', payload: {} })
   }
   close() {
@@ -117,6 +122,25 @@ describe('a message sent just after a restart was asked for', () => {
     expect(isSent()).toBe(true)
     // Nothing goes on saying Hermes is restarting.
     expect(isRestarting('env')).toBe(false)
+  })
+})
+
+describe('a restart where Hermes keeps its dashboard apart', () => {
+  it('lasts until the connection, open again at once, says Hermes is back', async () => {
+    restartNow()
+    const isSent = settled(whenRestarted('env'))
+    silent = true
+    socket().set('closed')
+    await vi.advanceTimersByTimeAsync(RESTART_GRACE_MS + 2000)
+    // Open, but silent: Hermes isn't back yet.
+    expect(socket().connectionState).toBe('open')
+    expect(isRestarting('env')).toBe(true)
+    expect(isSent()).toBe(false)
+    silent = false
+    socket().ready()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(isRestarting('env')).toBe(false)
+    expect(isSent()).toBe(true)
   })
 })
 

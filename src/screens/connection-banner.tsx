@@ -63,7 +63,8 @@ export function ConnectionBanner({ inset = 0, hold = false }: { inset?: number; 
   const trouble = several ? troubleOf(server) : undefined
   const restarting = useAllRestarting(about)
   const phase = usePhase(
-    about.every(down),
+    // (Restarting from the moment it's asked: where Hermes keeps its dashboard apart, the connection hardly drops.)
+    about.every(down) || restarting,
     about.some((id) => !!links[id ?? '']?.everOpened),
     hold,
     !!away,

@@ -1,11 +1,12 @@
 // A Hermes that Murmur is restarting (server/restarts.ts says when it does).
-// From the moment it's asked until that Hermes's connection is back, losing
-// the connection is the restart: the island says so (screens/
-// connection-banner.tsx) and nothing calls Hermes out of reach (state/
-// reach.ts), unless it's still not back long after (RESTART_MS).
+// From the moment it's asked until that Hermes's connection is back and
+// talking (hermes/gateway.ts), it's restarting: the island says so (screens/
+// connection-banner.tsx), a message sent waits (state/chats.ts), and nothing
+// calls Hermes out of reach (state/reach.ts), unless it's still not back long
+// after (RESTART_MS).
 //
 // This page's own restarts are noted as they're asked (rest.ts); another
-// page's, from Murmur's server, when this one's connection goes quiet.
+// page's, from Murmur's server, when this one's connection drops (gateway.ts).
 
 import { create } from 'zustand'
 
@@ -16,7 +17,7 @@ export const RESTART_MS = 90_000
 const useRestarts = create<Record<string, number>>(() => ({}))
 const key = (hermes: string | null | undefined) => hermes ?? ''
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
-/** When each Hermes's connection last opened: a restart asked before then is over. */
+/** When each Hermes's connection last came back (open, and talking): a restart asked before then is over. */
 const opened = new Map<string, number>()
 
 /** A Hermes was asked to restart, `ago` ms ago (this page: now). */
@@ -56,7 +57,7 @@ export async function readRestarts() {
   }
 }
 
-/** A Hermes's connection opened: whatever restart was asked before now is over. */
+/** A Hermes's connection is back and talking: whatever restart was asked before now is over. */
 export function noteOpened(hermes: string | null) {
   const k = key(hermes)
   opened.set(k, Date.now())
