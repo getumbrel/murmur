@@ -146,13 +146,22 @@ struct CallTime: View {
       } else {
         Text(timerInterval: look.since...Date.distantFuture, countsDown: false)
           .foregroundStyle(look.tint)
+          .multilineTextAlignment(.trailing)
+          // A running timer takes the room of its longest text: held to what it shows now.
+          .frame(width: width, alignment: .trailing)
       }
     }
     .font(.system(size: size, weight: .semibold))
     .monospacedDigit()
     .lineLimit(1)
-    .multilineTextAlignment(.trailing)
-    .fixedSize()
+  }
+
+  /// m:ss, mm:ss or h:mm:ss at this size (the app looks again as the call crosses ten minutes and an hour).
+  private var width: CGFloat {
+    let s = max(0, Date().timeIntervalSince(look.since))
+    let digits: CGFloat = s < 590 ? 3 : s < 3590 ? 4 : s < 35990 ? 5 : 6
+    let colons: CGFloat = s < 3590 ? 1 : 2
+    return ceil((digits * 0.62 + colons * 0.3) * size) + 1
   }
 }
 

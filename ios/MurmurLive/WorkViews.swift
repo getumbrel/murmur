@@ -104,7 +104,15 @@ struct WorkTime: View {
       .foregroundStyle(tint)
       .lineLimit(1)
       .multilineTextAlignment(.trailing)
-      .fixedSize()
+      // A running timer takes the room of its longest text: held to what it shows now (as the call's, CallTime).
+      .frame(width: width, alignment: .trailing)
+  }
+
+  private var width: CGFloat {
+    let s = max(0, Date().timeIntervalSince(since))
+    let digits: CGFloat = s < 590 ? 3 : s < 3590 ? 4 : s < 35990 ? 5 : 6
+    let colons: CGFloat = s < 3590 ? 1 : 2
+    return ceil((digits * 0.62 + colons * 0.3) * size) + 1
   }
 }
 
