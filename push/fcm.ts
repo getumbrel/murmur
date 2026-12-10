@@ -18,6 +18,10 @@ export type FcmOptions = {
   key: string
   /** Google's address for sending: https://fcm.googleapis.com. Tests pass a stand-in's. */
   origin?: string
+  /** Clock for token expiry and sign-in backoff. Default: `Date.now`. */
+  now?: () => number
+  /** How long to pause after a permanent 4xx OAuth sign-in failure before asking Google again. */
+  authBackoffMs?: number
 }
 
 /** The parts of a service account's key the forwarder uses. */
@@ -28,8 +32,12 @@ const SCOPE = 'https://www.googleapis.com/auth/firebase.messaging'
 const TOKEN_URI = 'https://oauth2.googleapis.com/token'
 /** An access token is good for an hour; one is got again this long before it runs out. */
 const EARLY_MS = 5 * 60 * 1000
+/** Short negative-cache pause after a permanent 4xx OAuth refusal (e.g. invalid_grant / invalid_client). */
+const AUTH_BACKOFF_MS = 15_000
 /** Longer than Google ever takes to answer. */
 const PATIENCE_MS = 10_000
+/** OAuth token errors that point at a broken credential or configuration rather than a transient blip. */
+const PERMANENT_AUTH_ERRORS = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client', 'invalid_scope'])
 
 /**
  * The most a data message carries (FCM's own limit is 4,096 bytes of keys and values): the note as base64url, beside
@@ -49,10 +57,14 @@ export function serviceAccount(text: string): ServiceAccount {
   if (typeof project_id !== 'string' || typeof client_email !== 'string' || typeof private_key !== 'string' || !project_id || !client_email || !private_key) {
     throw new Error('FCM_KEY is missing project_id, client_email or private_key: it should be a service account key.')
   }
+  let signing: KeyObject
   try {
-    createPrivateKey(private_key)
+    signing = createPrivateKey(private_key)
   } catch {
     throw new Error('FCM_KEY’s private_key isn’t a key Node can read.')
+  }
+  if (signing.asymmetricKeyType !== 'rsa') {
+    throw new Error('FCM_KEY’s private_key isn’t an RSA key: it should be a service account key.')
   }
   const token_uri = typeof parsed.token_uri === 'string' && /^https?:\/\//.test(parsed.token_uri) ? parsed.token_uri : undefined
   return { project_id, client_email, private_key, ...(token_uri && { token_uri }) }
@@ -127,15 +139,17 @@ const b64 = (data: Uint8Array | string) => Buffer.from(data).toString('base64url
  */
 export function createFcm(options: FcmOptions) {
   const account = serviceAccount(options.key)
-  const origin = options.origin ?? 'https://fcm.googleapis.com'
+  const origin = (options.origin ?? 'https://fcm.googleapis.com').replace(/\/+$/, '')
   const tokenUri = account.token_uri ?? TOKEN_URI
   const sendTo = `${origin}/v1/projects/${encodeURIComponent(account.project_id)}/messages:send`
-  let signing: KeyObject | undefined
+  const clock = options.now ?? (() => Date.now())
+  const authBackoffMs = options.authBackoffMs ?? AUTH_BACKOFF_MS
+  const signing = createPrivateKey(account.private_key)
   let access: { value: string; until: number } | undefined
   let asking: Promise<string | undefined> | undefined
+  let backoffUntil = 0
 
   function assertion(now: number) {
-    signing ??= createPrivateKey(account.private_key)
     const iat = Math.floor(now / 1000)
     const unsigned = `${b64(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${b64(JSON.stringify({ iss: account.client_email, scope: SCOPE, aud: tokenUri, iat, exp: iat + 3600 }))}`
     return `${unsigned}.${b64(createSign('RSA-SHA256').update(unsigned).sign(signing))}`
@@ -143,24 +157,31 @@ export function createFcm(options: FcmOptions) {
 
   /** The access token, got if there's none or it's nearly out. Undefined when Google wouldn't give one. */
   async function accessToken(): Promise<string | undefined> {
-    if (access && Date.now() < access.until) return access.value
+    const now = clock()
+    if (access && now < access.until) return access.value
+    if (now < backoffUntil) return undefined
     asking ??= (async () => {
       try {
-        const now = Date.now()
+        const at = clock()
         const res = await fetch(tokenUri, {
           method: 'POST',
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: assertion(now) }).toString(),
+          body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: assertion(at) }).toString(),
           signal: AbortSignal.timeout(PATIENCE_MS),
         })
         const answer = (await res.json().catch(() => ({}))) as { access_token?: unknown; expires_in?: unknown; error?: unknown }
         if (!res.ok || typeof answer.access_token !== 'string') {
+          const code = typeof answer.error === 'string' ? answer.error : undefined
+          if ((res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) || (code && PERMANENT_AUTH_ERRORS.has(code))) {
+            backoffUntil = at + authBackoffMs
+          }
           // (Google's error is a word like invalid_grant; its description, which could say more, isn't logged.)
-          console.warn(`Murmur push: Google wouldn’t sign the forwarder in (${res.status}${typeof answer.error === 'string' ? ` ${answer.error}` : ''}). Check FCM_KEY and the service account’s role.`)
+          console.warn(`Murmur push: Google wouldn’t sign the forwarder in (${res.status}${code ? ` ${code}` : ''}). Check FCM_KEY and the service account’s role.`)
           return undefined
         }
+        backoffUntil = 0
         const lasts = typeof answer.expires_in === 'number' && answer.expires_in > 0 ? answer.expires_in * 1000 : 3600_000
-        access = { value: answer.access_token, until: now + Math.max(lasts - EARLY_MS, lasts / 2) }
+        access = { value: answer.access_token, until: at + Math.max(lasts - EARLY_MS, lasts / 2) }
         return access.value
       } catch (error) {
         console.warn(`Murmur push: Google couldn’t be reached to sign in (${(error as Error).name}).`)
@@ -181,7 +202,8 @@ export function createFcm(options: FcmOptions) {
         body: payload,
         signal: AbortSignal.timeout(PATIENCE_MS),
       })
-      const body = res.ok ? (await res.body?.cancel().catch(() => {}), undefined) : ((await res.json().catch(() => undefined)) as GoogleError | undefined)
+      // Drain 2xx bodies rather than canceling them so Undici preserves TCP/TLS keep-alive pooling.
+      const body = res.ok ? (await res.arrayBuffer().catch(() => {}), undefined) : ((await res.json().catch(() => undefined)) as GoogleError | undefined)
       return [res.status, body, seconds(res.headers.get('retry-after'))]
     } catch {
       return [0, undefined, undefined]

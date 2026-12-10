@@ -18,7 +18,7 @@ It also moves the app's Live Activity, "an agent at work", once the app is off t
 - **It sees** a device's Apple token (in the address), which of that device's keys a note is for, and the note encrypted for that device alone (RFC 8291). It can't read it: only the device has the key.
 - **Apple sees** the same, plus one line every notification carries ("Something new from your agents."), which the device replaces with the note itself once it has read it. If it can't, that line is what shows.
 - **Google sees** the same as Apple, without even that line: a phone's Google token, the key id and the ciphertext, as a data message that only the app's own code reads (it has no `notification` part for Android to show by itself). The app opens it with the device's keys and shows it; if it can't, it shows that same general line.
-- **It keeps nothing.** No database, nothing on disk. In memory it counts each device's notes for the last minute (at most 120 a minute go through).
+- **It keeps nothing.** No database, nothing on disk. In memory it keeps a bounded count of hashed tokens for the last minute (at most 120 a minute per device, and 60 per key so one Murmur can't crowd out another).
 - **It logs nothing of anyone's**: no token, key id or note. Only what happened, such as Apple turning one away and why.
 - **A Live Activity is the one exception to the encryption**, as iOS reads its updates itself and no code of the app's runs. So it passes one word and nothing else: `working`, `asking` or `done`.
 
@@ -61,7 +61,7 @@ POST https://<forwarder>/fcm/<registration token>/<key id>
 
 Google's answers become a push service's: `UNREGISTERED`, `SENDER_ID_MISMATCH` (a token of another Firebase project's), and `INVALID_ARGUMENT` about the token itself are `410`, so Murmur forgets the device; `429` and `5xx` are passed on as Google said them, with its `Retry-After` (`60` for a `429` without one); anything else, the forwarder's own sign-in turned away included, is `502`, and Google not answering at all is `503`.
 
-The forwarder signs in to Google as a service account: a JWT the account's key signs (RS256, for the `firebase.messaging` scope), traded at `https://oauth2.googleapis.com/token` for an access token, which is kept until five minutes before it runs out, and got again at once if Google says it no longer takes it. However many notes are waiting, only one is asked for at a time. If Google won't sign it in, the log says so in a word (`400 invalid_grant`, say) and nothing of the key. Neither the token nor Google's own message about a failure (which can quote the token) is ever logged.
+The forwarder signs in to Google as a service account: a JWT the account's key signs (RS256, for the `firebase.messaging` scope), traded at `https://oauth2.googleapis.com/token` for an access token, which is kept until five minutes before it runs out, and got again at once if Google says it no longer takes it. However many notes are waiting, only one is asked for at a time. If Google refuses sign-in permanently (`400 invalid_grant`, say), the log says so in a word — nothing of the key — and the forwarder pauses briefly before asking again. Neither the token nor Google's own message about a failure (which can quote the token) is ever logged.
 
 ## A Live Activity
 
@@ -103,8 +103,9 @@ Murmur only sends to an `https` address, so put it behind HTTPS: a reverse proxy
 
 | Setting | |
 |---|---|
-| `PORT` | Where it listens. `8080` by default. |
-| `PUBLIC_ORIGIN` | The `https` address Murmur reaches it at, which Murmur's signature must be for. Without it, each request's `Host`, over https. Set it whenever a proxy or tunnel changes the `Host`. |
+| `PORT` | Where it listens (`1`–`65535`). `8080` by default. |
+| `HOST` | The one address it listens on. Every address by default, which a container needs; `127.0.0.1` when a proxy on the same machine is in front. |
+| `PUBLIC_ORIGIN` | The `https` address Murmur reaches it at, which Murmur's signature must be for (must be `https://`). Without it, each request's `Host`, normalized over https. Set it whenever a proxy or tunnel changes the `Host`. |
 | `APNS_KEY` or `APNS_KEY_FILE` | The key from Apple's developer account (Certificates, Identifiers & Profiles › Keys, with Apple Push Notifications service), as the `.p8`'s text or the path to it. |
 | `APNS_KEY_ID` | That key's id. |
 | `APNS_TEAM_ID` | The developer team's id. |

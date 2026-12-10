@@ -9,6 +9,7 @@
 //
 // Settings, from the environment only:
 //   PORT                     where it listens (8080)
+//   HOST                     the one address it listens on (every address when unset); 127.0.0.1 behind a proxy on the same machine
 //   PUBLIC_ORIGIN            the https address Murmur reaches it at (default: each request's Host)
 //   APNS_KEY | APNS_KEY_FILE Apple's .p8 key, as its text or the file it's in
 //   APNS_KEY_ID              that key's id
@@ -38,7 +39,11 @@ function fail(message: string): never {
   process.exit(1)
 }
 
-const port = Number(env('PORT') ?? 8080)
+const rawPort = env('PORT')
+const port = rawPort === undefined ? 8080 : Number(rawPort)
+if ((rawPort !== undefined && !/^\d+$/.test(rawPort)) || !Number.isInteger(port) || port < 1 || port > 65535) {
+  fail(`PORT must be a whole number from 1 to 65535 (${rawPort}).`)
+}
 const topic = env('APNS_TOPIC') ?? 'com.umbrel.murmur'
 const simulator = env('MURMUR_PUSH_SIMULATOR')
 /** A key: as text, else from the file named, else from systemd's credential of that name, else nothing. */
@@ -57,7 +62,17 @@ function secret(text: string, file: string, credential: string) {
 const key = secret('APNS_KEY', 'APNS_KEY_FILE', 'apns')
 const fcmKey = secret('FCM_KEY', 'FCM_KEY_FILE', 'fcm')
 const publicOrigin = env('PUBLIC_ORIGIN')
-if (publicOrigin && !URL.canParse(publicOrigin)) fail(`PUBLIC_ORIGIN isn’t an address (${publicOrigin}).`)
+let origin: string | undefined
+if (publicOrigin) {
+  let parsed: URL
+  try {
+    parsed = new URL(publicOrigin)
+  } catch {
+    fail(`PUBLIC_ORIGIN isn’t an address (${publicOrigin}).`)
+  }
+  if (parsed.protocol !== 'https:') fail(`PUBLIC_ORIGIN must be an https address (${publicOrigin}).`)
+  origin = parsed.origin
+}
 
 // One or the other: a simulator stands in for Apple, never beside it.
 if (simulator && key) fail('Set APNS_KEY or MURMUR_PUSH_SIMULATOR, not both.')
@@ -73,7 +88,11 @@ else if (key || !fcmKey) {
   // (A stand-in has no other; Apple's own has its development service, unless told not to.)
   const otherHost = env('APNS_OTHER_HOST') ?? (env('APNS_HOST') ? 'none' : 'api.sandbox.push.apple.com')
   const other = otherHost === 'none' ? undefined : otherHost.includes('://') ? otherHost : `https://${otherHost}`
-  to = createApns({ origin: apple, ...(other && { other }), key, keyId, teamId, topic })
+  try {
+    to = createApns({ origin: apple, ...(other && { other }), key, keyId, teamId, topic })
+  } catch (error) {
+    fail((error as Error).message)
+  }
 }
 
 let google: ReturnType<typeof createFcm> | undefined
@@ -86,23 +105,34 @@ if (fcmKey) {
   }
 }
 
-const forwarder = createForwarder({ deliver: to?.send, update: to?.update, fcm: google?.send, origin: publicOrigin && new URL(publicOrigin).origin })
+const forwarder = createForwarder({ deliver: to?.send, update: to?.update, fcm: google?.send, origin })
 const server = http.createServer((req, res) => {
   forwarder.handle(req, res).catch(() => {
     if (!res.headersSent) res.writeHead(500).end()
   })
 })
+server.headersTimeout = 10_000
+server.requestTimeout = 15_000
+server.keepAliveTimeout = 65_000
 const ways = [
   to && (simulator ? `the simulator ${simulator}, for ${topic}` : `Apple at ${new URL(apple!).host}, for ${topic}`),
   google && `Google, for the Firebase project ${google.project}`,
 ].filter(Boolean)
-server.listen(port, () => console.log(`Murmur push listening on :${port} → ${ways.join(', and ')}`))
+// Behind a proxy on the same machine, HOST=127.0.0.1 leaves nothing for anyone else to reach, whatever the firewall says.
+const host = env('HOST')
+server.once('error', (error) => fail(`couldn’t listen on ${host ?? 'every address'}, port ${port} (${(error as NodeJS.ErrnoException).code ?? error.message}).`))
+server.listen(port, host, () => console.log(`Murmur push listening on ${host ? (host.includes(':') ? `[${host}]` : host) : ''}:${port} → ${ways.join(', and ')}`))
 
+let stopping = false
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
+    if (stopping) return
+    stopping = true
     forwarder.stop()
     to?.close()
     google?.close()
     server.close(() => process.exit(0))
+    server.closeIdleConnections()
+    setTimeout(() => process.exit(0), 5_000).unref()
   })
 }

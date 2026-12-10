@@ -58,9 +58,13 @@ const QUARTER_HOUR = 15 * 60
  * What Apple is sent for a Live Activity: the word alone. iOS reads it itself,
  * so it can't be encrypted, and the phone has the rest from when the activity
  * began. Done ends it: it leaves the island and stays on the Lock Screen.
+ * When `after` is given (the previous timestamp sent for this activity), the
+ * new timestamp strictly advances past it so rapid updates within one second
+ * never collide.
  */
-export function livePayloadFor(state: State, now = Date.now()) {
-  const timestamp = Math.floor(now / 1000)
+export function livePayloadFor(state: State, now = Date.now(), after?: number) {
+  const floor = Math.floor(now / 1000)
+  const timestamp = after !== undefined && after >= floor ? after + 1 : floor
   const aps =
     state === 'done'
       ? { timestamp, event: 'end', 'content-state': { state }, 'dismissal-date': timestamp + QUARTER_HOUR }
@@ -88,12 +92,23 @@ export type ApnsOptions = {
   teamId: string
   /** The app's bundle id. */
   topic: string
+  /** How long to wait for Apple to answer one request before dropping the connection. */
+  timeoutMs?: number
+  /** How long a quiet connection waits before pinging Apple to confirm it's still alive. */
+  idleMs?: number
 }
 
 /** Apple asks for a new provider token at most every 20 minutes, and takes one for an hour. */
 const TOKEN_MS = 50 * 60 * 1000
+/** Minimum spacing between forced provider-token refreshes so clock skew can't trigger a regeneration storm. */
+const REFRESH_BACKOFF_MS = 30_000
 /** Longer than Apple ever takes to answer. */
 const PATIENCE_MS = 10_000
+/** Quiet connections are pinged on this cadence to catch half-open TCP sockets before traffic hits them. */
+const IDLE_MS = 60_000
+const PING_TIMEOUT_MS = 5_000
+/** Apple's JSON error bodies are a single short object; cap what we buffer. */
+const MAX_RESPONSE_BYTES = 4096
 
 /** How many tokens it remembers the right address for (a development build's, mostly: a handful, ever). */
 const REMEMBERED = 10_000
@@ -117,16 +132,33 @@ export function answerFor(status: number, reason?: string): Answer {
  * and renewed before it expires.
  */
 export function createApns(options: ApnsOptions) {
-  let signing: KeyObject | undefined
+  // Validate the .p8 key eagerly at startup rather than masking bad keys as 503 on send.
+  let signing: KeyObject
+  try {
+    signing = createPrivateKey(options.key)
+  } catch {
+    throw new Error('APNS_KEY isn’t a key Node can read.')
+  }
+  if (signing.asymmetricKeyType !== 'ec' || signing.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+    throw new Error('APNS_KEY isn’t a P-256 key: it should be the .p8 key Apple issued.')
+  }
+
+  const patienceMs = options.timeoutMs ?? PATIENCE_MS
+  const idleMs = options.idleMs ?? IDLE_MS
+  const pingTimeoutMs = Math.min(patienceMs, PING_TIMEOUT_MS)
+
   let token: { value: string; at: number } | undefined
+  let refreshedAt = -Infinity
   const sessions = new Map<string, http2.ClientHttp2Session>()
+  const pingTimers = new Set<ReturnType<typeof setTimeout>>()
   /** Tokens the other address took: asked there first from then on. Only in memory, and only so many. */
   const elsewhere = new Set<string>()
+  /** Last Live Activity timestamp sent per activity token, so rapid updates within one second stay strictly monotonic. */
+  const liveTimestamps = new Map<string, number>()
 
   function providerToken() {
     const now = Date.now()
     if (token && now - token.at < TOKEN_MS) return token.value
-    signing ??= createPrivateKey(options.key)
     const unsigned = `${b64(JSON.stringify({ alg: 'ES256', kid: options.keyId }))}.${b64(JSON.stringify({ iss: options.teamId, iat: Math.floor(now / 1000) }))}`
     // JWTs take the signature as r‖s, not DER.
     const signature = createSign('SHA256').update(unsigned).sign({ key: signing, dsaEncoding: 'ieee-p1363' })
@@ -134,18 +166,62 @@ export function createApns(options: ApnsOptions) {
     return token.value
   }
 
+  /**
+   * Rotates past an expired provider token without letting concurrent 403s stomp on a fresher one,
+   * and refuses rapid back-to-back regenerations. Returns the token to retry with, or undefined if backed off.
+   */
+  function rotateToken(usedToken: string): string | undefined {
+    const now = Date.now()
+    if (token?.value === usedToken) {
+      if (now - refreshedAt < REFRESH_BACKOFF_MS) return undefined
+      token = undefined
+      refreshedAt = now
+    }
+    return providerToken()
+  }
+
   function connection(origin: string) {
     const session = sessions.get(origin)
     if (session && !session.closed && !session.destroyed) return session
     const opened = http2.connect(origin)
-    // A request on it fails, and the next one opens another.
-    opened.on('error', (error) => console.warn(`Murmur push: the connection to Apple failed (${error.message}).`))
+    let pingTimer: ReturnType<typeof setTimeout> | undefined
+    const clearPing = () => {
+      if (!pingTimer) return
+      clearTimeout(pingTimer)
+      pingTimers.delete(pingTimer)
+      pingTimer = undefined
+    }
     const drop = () => {
       if (sessions.get(origin) === opened) sessions.delete(origin)
     }
-    opened.on('close', drop)
+    const kill = () => {
+      clearPing()
+      drop()
+      if (!opened.destroyed) opened.destroy()
+    }
+    // A request on it fails, and the next one opens another.
+    opened.on('error', (error) => console.warn(`Murmur push: the connection to Apple failed (${error.message}).`))
+    opened.on('close', () => {
+      clearPing()
+      drop()
+    })
     // Apple is closing it: what's under way finishes, and what's next goes on a new one.
     opened.on('goaway', drop)
+    // Probe quiet connections with an HTTP/2 PING so half-open/blackholed sockets are evicted proactively.
+    opened.setTimeout(idleMs, () => {
+      if (opened.closed || opened.destroyed || pingTimer) return
+      pingTimer = setTimeout(kill, pingTimeoutMs)
+      pingTimer.unref?.()
+      pingTimers.add(pingTimer)
+      try {
+        opened.ping((error) => {
+          clearPing()
+          if (error) kill()
+        })
+      } catch {
+        kill()
+      }
+    })
     sessions.set(origin, opened)
     return opened
   }
@@ -156,58 +232,106 @@ export function createApns(options: ApnsOptions) {
    */
   async function post(to: string, headers: http2.OutgoingHttpHeaders, payload: string): Promise<Answer> {
     const { other } = options
-    if (!other) return answerFor(...(await ask(options.origin, to, headers, payload)))
+    if (!other) {
+      const answer = answerFor(...(await ask(options.origin, to, headers, payload)))
+      if (answer.status === 410) liveTimestamps.delete(to)
+      return answer
+    }
     const [first, second] = elsewhere.has(to) ? [other, options.origin] : [options.origin, other]
     const [status, reason] = await ask(first, to, headers, payload)
-    if (!(status === 400 && reason === 'BadDeviceToken')) return answerFor(status, reason)
+    if (!(status === 400 && reason === 'BadDeviceToken')) {
+      const answer = answerFor(status, reason)
+      if (answer.status === 410) {
+        elsewhere.delete(to)
+        liveTimestamps.delete(to)
+      }
+      return answer
+    }
     const [again, why] = await ask(second, to, headers, payload)
+    const answer = answerFor(again, why)
     if (again === 200) {
       if (second === other) {
-        if (elsewhere.size >= REMEMBERED) elsewhere.clear()
+        if (!elsewhere.has(to) && elsewhere.size >= REMEMBERED) {
+          const oldest = elsewhere.values().next().value
+          if (oldest !== undefined) elsewhere.delete(oldest)
+        }
         elsewhere.add(to)
       } else elsewhere.delete(to)
+    } else if (answer.status === 410) {
+      elsewhere.delete(to)
+      liveTimestamps.delete(to)
     }
-    return answerFor(again, why)
+    return answer
   }
 
-  /** One request to one of Apple's addresses: its status (0 when it couldn't be reached) and its reason, if it gave one. */
-  function ask(origin: string, to: string, headers: http2.OutgoingHttpHeaders, payload: string): Promise<[number, string | undefined]> {
+  /** One HTTP/2 request attempt to one of Apple's addresses using a specific provider token. */
+  function askOnce(origin: string, to: string, headers: http2.OutgoingHttpHeaders, payload: string, usedToken: string): Promise<[number, string | undefined]> {
     return new Promise((resolve) => {
       let status = 0
+      let settled = false
+      let buffered = 0
       const chunks: Buffer[] = []
       const done = () => {
+        if (settled) return
+        settled = true
         let reason: string | undefined
         try {
           reason = (JSON.parse(Buffer.concat(chunks).toString() || '{}') as { reason?: string }).reason
         } catch {
           // Not Apple's JSON: the status says enough.
         }
-        if (status === 403 && reason === 'ExpiredProviderToken') token = undefined
-        // (A token of the other address's is no news: only the answer that's passed on is worth a line.)
-        const quiet = options.other && status === 400 && reason === 'BadDeviceToken' && origin === (elsewhere.has(to) ? options.other : options.origin)
-        if (status !== 200 && !quiet) console.warn(`Murmur push: Apple ${status ? `answered ${status}${reason ? ` (${reason})` : ''}` : 'couldn’t be reached'}.`)
         resolve([status, reason])
       }
+      let session: http2.ClientHttp2Session | undefined
       let stream: http2.ClientHttp2Stream
       try {
-        stream = connection(origin).request({
+        session = connection(origin)
+        stream = session.request({
           ':method': 'POST',
           ':path': `/3/device/${to}`,
-          authorization: `bearer ${providerToken()}`,
+          authorization: `bearer ${usedToken}`,
           ...headers,
           'content-type': 'application/json',
         })
       } catch {
+        if (session && sessions.get(origin) === session) sessions.delete(origin)
         return done()
       }
-      stream.setTimeout(PATIENCE_MS, () => stream.close(http2.constants.NGHTTP2_CANCEL))
+      stream.setTimeout(patienceMs, () => {
+        status = 0
+        stream.close(http2.constants.NGHTTP2_CANCEL)
+        // A timed-out stream often means a blackholed/half-open socket: evict and destroy it so the next push opens fresh.
+        if (sessions.get(origin) === session) sessions.delete(origin)
+        if (session && !session.destroyed) session.destroy()
+      })
       stream.on('response', (headers) => (status = Number(headers[':status']) || 0))
-      stream.on('data', (chunk: Buffer) => chunks.push(chunk))
+      stream.on('data', (chunk: Buffer) => {
+        if (buffered >= MAX_RESPONSE_BYTES) return
+        chunks.push(chunk)
+        buffered += chunk.length
+      })
       // Once, whichever way it ends: answered, cut off or timed out.
       stream.on('close', done)
       stream.on('error', () => {})
       stream.end(payload)
     })
+  }
+
+  /** One request to one of Apple's addresses: its status (0 when it couldn't be reached) and its reason, if it gave one. */
+  async function ask(origin: string, to: string, headers: http2.OutgoingHttpHeaders, payload: string): Promise<[number, string | undefined]> {
+    // Compute the provider token outside stream-creation error handling so signing errors aren't masked as 503.
+    const usedToken = providerToken()
+    let [status, reason] = await askOnce(origin, to, headers, payload, usedToken)
+    if (status === 403 && reason === 'ExpiredProviderToken') {
+      const fresh = rotateToken(usedToken)
+      if (fresh) {
+        ;[status, reason] = await askOnce(origin, to, headers, payload, fresh)
+      }
+    }
+    // (A token of the other address's is no news: only the answer that's passed on is worth a line.)
+    const quiet = options.other && status === 400 && reason === 'BadDeviceToken' && origin === (elsewhere.has(to) ? options.other : options.origin)
+    if (status !== 200 && !quiet) console.warn(`Murmur push: Apple ${status ? `answered ${status}${reason ? ` (${reason})` : ''}` : 'couldn’t be reached'}.`)
+    return [status, reason]
   }
 
   const send = (alert: Alert) =>
@@ -226,25 +350,39 @@ export function createApns(options: ApnsOptions) {
     )
 
   /** A Live Activity's new state, to the activity's own token. */
-  const update = (update: Update) =>
-    post(
-      update.token,
+  const update = (u: Update) => {
+    const now = Date.now()
+    const prev = liveTimestamps.get(u.token)
+    const floor = Math.floor(now / 1000)
+    const timestamp = prev !== undefined && prev >= floor ? prev + 1 : floor
+    liveTimestamps.delete(u.token)
+    if (liveTimestamps.size >= REMEMBERED) {
+      const oldest = liveTimestamps.keys().next().value
+      if (oldest !== undefined) liveTimestamps.delete(oldest)
+    }
+    liveTimestamps.set(u.token, timestamp)
+    return post(
+      u.token,
       {
         'apns-push-type': 'liveactivity',
         'apns-topic': `${options.topic}.push-type.liveactivity`,
         // At once too: a state held back for a better moment is the wrong one by then.
         'apns-priority': '10',
-        'apns-expiration': expiration(update.ttl),
+        'apns-expiration': expiration(u.ttl),
       },
-      livePayloadFor(update.state),
+      livePayloadFor(u.state, now, prev),
     )
+  }
 
   return {
     send,
     update,
     close() {
+      for (const timer of pingTimers) clearTimeout(timer)
+      pingTimers.clear()
       for (const session of sessions.values()) session.close()
       sessions.clear()
+      liveTimestamps.clear()
     },
   }
 }
@@ -258,6 +396,10 @@ export type SimulatorOptions = {
   topic: string
   /** The command that reaches it. Tests pass a stand-in. */
   xcrun?: string
+  /** How long to wait for simctl before killing it. */
+  timeoutMs?: number
+  /** The most simctl processes allowed to run at once. */
+  maxConcurrent?: number
 }
 
 /**
@@ -265,21 +407,48 @@ export type SimulatorOptions = {
  * `xcrun simctl push`, as Apple would deliver it. The device token is the
  * app's made-up one and goes nowhere.
  */
-export function createSimulator({ udid, topic, xcrun = 'xcrun' }: SimulatorOptions) {
+export function createSimulator({ udid, topic, xcrun = 'xcrun', timeoutMs = PATIENCE_MS, maxConcurrent = 8 }: SimulatorOptions) {
+  let active = 0
+
   function send(alert: Alert): Promise<Answer> {
+    if (active >= maxConcurrent) {
+      console.warn('Murmur push: too many simulator notifications at once.')
+      return Promise.resolve({ status: 503 })
+    }
+    active++
     return new Promise((resolve) => {
-      const child = spawn(xcrun, ['simctl', 'push', udid, topic, '-'], { stdio: ['pipe', 'ignore', 'ignore'] })
+      let settled = false
+      let child: ReturnType<typeof spawn> | undefined
+      const finish = (answer: Answer) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        active--
+        resolve(answer)
+      }
+      const timer = setTimeout(() => {
+        console.warn('Murmur push: the simulator took too long to answer.')
+        child?.kill('SIGKILL')
+        finish({ status: 503 })
+      }, timeoutMs)
+      timer.unref?.()
+      try {
+        child = spawn(xcrun, ['simctl', 'push', udid, topic, '-'], { stdio: ['pipe', 'ignore', 'ignore'] })
+      } catch (error) {
+        console.warn(`Murmur push: couldn’t reach the simulator (${(error as Error).message}).`)
+        return finish({ status: 503 })
+      }
       // No xcrun here (not a Mac with Xcode): as good as Apple being away.
       child.on('error', (error) => {
         console.warn(`Murmur push: couldn’t reach the simulator (${error.message}).`)
-        resolve({ status: 503 })
+        finish({ status: 503 })
       })
       child.on('exit', (code) => {
         if (code !== 0) console.warn(`Murmur push: the simulator turned a notification away (simctl exited ${code}).`)
-        resolve({ status: code === 0 ? 201 : 502 })
+        finish({ status: code === 0 ? 201 : 502 })
       })
-      child.stdin.on('error', () => {})
-      child.stdin.end(payloadFor(alert))
+      child.stdin?.on('error', () => {})
+      child.stdin?.end(payloadFor(alert))
     })
   }
   /** simctl push takes only an app's own notifications, not a Live Activity's (`xcrun simctl help push`): let go, as if sent. */

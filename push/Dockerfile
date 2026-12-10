@@ -8,7 +8,7 @@
 # links) and the forwarder's four .ts files. Nothing installs at runtime and
 # nothing is written: it keeps nothing.
 
-FROM node:22-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS node
+FROM node:22-alpine3.24@sha256:c61d3350ca158f233d0089b94230c2225bbad04cf25d7c7b9f7dd1a113ff8a75 AS node
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 # Alpine fixes newer than the digest above, as in Murmur's own: delete this
@@ -27,5 +27,5 @@ ENV NODE_ENV=production \
 USER 1000:1000
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
-  CMD wget -qO- http://127.0.0.1:8080/ || exit 1
+  CMD wget -qO- "http://127.0.0.1:${PORT}/" || exit 1
 CMD ["node", "index.ts"]

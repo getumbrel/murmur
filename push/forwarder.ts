@@ -18,7 +18,7 @@
 // of each device's last minute, in memory; nothing anyone sent is logged.
 
 import type http from 'node:http'
-import { createPublicKey, createVerify } from 'node:crypto'
+import { createHash, createPublicKey, createVerify } from 'node:crypto'
 import { STATES, type Alert, type Answer, type State, type Update } from './apns.ts'
 
 export type ForwarderOptions = {
@@ -32,6 +32,10 @@ export type ForwarderOptions = {
   origin?: string
   /** The most notes one device is sent in a minute. */
   limit?: number
+  /** The most notes one Murmur key may send one device in a minute, so one can't starve another. */
+  keyLimit?: number
+  /** The most rate-limit buckets kept in memory at once. */
+  maxTracked?: number
 }
 
 /** Apple and Google take 4 KB, and the body goes as base64, a third bigger, beside a few words of Murmur's. */
@@ -41,6 +45,8 @@ const MAX_TTL = 28 * 24 * 60 * 60
 /** Murmur's server signs for 12 hours; a push service takes up to a day. */
 const MAX_SIGNED_MS = 24 * 60 * 60 * 1000
 const MINUTE = 60_000
+/** Hard cap on in-memory rate-limit entries so random tokens can't exhaust RAM. */
+export const MAX_TRACKED = 100_000
 
 /** `{"state":"working"}` with room to spare, and nothing as long as a sentence. */
 export const MAX_LIVE_BODY = 64
@@ -51,7 +57,20 @@ const FCM = /^\/fcm\/([A-Za-z0-9_:-]{64,1024})\/([A-Za-z0-9_-]{1,32})$/
 const URGENCIES = ['very-low', 'low', 'normal', 'high'] as const
 /** A Live Activity's token is longer than a device's. */
 const LIVE = /^\/apns-live\/([0-9a-fA-F]{64,400})$/
+const B64URL = /^[A-Za-z0-9_-]+$/
 const unb64 = (text: string) => Buffer.from(text, 'base64url')
+const digest = (value: string) => createHash('sha256').update(value).digest('base64url')
+
+/** Normalizes a request's Host header to an https origin, or undefined if malformed. */
+function originFrom(host: string | undefined): string | undefined {
+  if (!host || /[/?#@\\\s]/.test(host)) return undefined
+  try {
+    const url = new URL(`https://${host}`)
+    return url.origin !== 'null' ? url.origin : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * Whether a request is signed as a push service asks (VAPID, RFC 8292): a
@@ -60,31 +79,41 @@ const unb64 = (text: string) => Buffer.from(text, 'base64url')
  * make a key), but it keeps junk out; the device's token is the secret.
  */
 export function signed(authorization: string | undefined, origin: string, now = Date.now()) {
+  if (!origin) return false
   const scheme = /^vapid\s+(.+)$/i.exec(authorization ?? '')
   if (!scheme) return false
-  const params = new Map(scheme[1].split(',').map((part) => {
-    const at = part.indexOf('=')
-    return [part.slice(0, at).trim().toLowerCase(), part.slice(at + 1).trim()] as const
-  }))
+  const params = new Map(
+    scheme[1].split(',').map((part) => {
+      const at = part.indexOf('=')
+      return at > 0 ? ([part.slice(0, at).trim().toLowerCase(), part.slice(at + 1).trim()] as const) : (['', ''] as const)
+    }),
+  )
   const [t, k] = [params.get('t'), params.get('k')]
-  if (!t || !k || !/^[A-Za-z0-9_-]+$/.test(k)) return false
+  if (!t || !k || !B64URL.test(k)) return false
   const [head, claims, signature, ...more] = t.split('.')
   if (!head || !claims || !signature || more.length) return false
+  if (!B64URL.test(head) || !B64URL.test(claims) || !B64URL.test(signature)) return false
   try {
-    if ((JSON.parse(unb64(head).toString()) as { alg?: unknown }).alg !== 'ES256') return false
-    const { aud, exp } = JSON.parse(unb64(claims).toString()) as { aud?: unknown; exp?: unknown }
-    if (aud !== origin || typeof exp !== 'number' || exp * 1000 <= now || exp * 1000 > now + MAX_SIGNED_MS) return false
+    if ((JSON.parse(unb64(head).toString()) as { alg?: unknown } | null)?.alg !== 'ES256') return false
+    const { aud, exp } = (JSON.parse(unb64(claims).toString()) as { aud?: unknown; exp?: unknown } | null) ?? {}
+    if (aud !== origin || typeof exp !== 'number' || !Number.isFinite(exp) || exp * 1000 <= now || exp * 1000 > now + MAX_SIGNED_MS) return false
+    const sig = unb64(signature)
+    if (sig.length !== 64) return false
     const point = unb64(k)
     if (point.length !== 65 || point[0] !== 4) return false
     const key = createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: point.subarray(1, 33).toString('base64url'), y: point.subarray(33).toString('base64url') }, format: 'jwk' })
-    return createVerify('SHA256').update(`${head}.${claims}`).verify({ key, dsaEncoding: 'ieee-p1363' }, unb64(signature))
+    return createVerify('SHA256').update(`${head}.${claims}`).verify({ key, dsaEncoding: 'ieee-p1363' }, sig)
   } catch {
     return false
   }
 }
 
-/** A Web Push body's shape (RFC 8291): salt, record size, the sender's key (65 bytes of it), then at least the tag. */
-const sealed = (body: Buffer) => body.length >= 21 + 65 + 17 && body.readUInt32BE(16) >= 18 && body[20] === 65
+/** A Web Push body's shape (RFC 8291): salt, record size, the sender's uncompressed P-256 key (65 bytes), then one record. */
+function sealed(body: Buffer) {
+  if (body.length < 21 + 65 + 17) return false
+  const rs = body.readUInt32BE(16)
+  return rs >= 18 && body[20] === 65 && body[21] === 0x04 && body.length - 86 <= rs
+}
 
 /** The word in a Live Activity's body, when the body is exactly `{"state": <one of them>}` and nothing more. */
 export function stateOf(body: Buffer): State | undefined {
@@ -101,37 +130,92 @@ export function stateOf(body: Buffer): State | undefined {
 
 export function createForwarder(options: ForwarderOptions) {
   const limit = options.limit ?? 120
-  /** Notes each device was sent this minute, by token. */
+  const keyLimit = options.keyLimit ?? (options.limit === undefined ? 60 : limit)
+  const maxTracked = Math.max(2, options.maxTracked ?? MAX_TRACKED)
+  const configuredOrigin = options.origin ? new URL(options.origin).origin : undefined
+  /** Notes each hashed device (and device+key pair) was sent this minute. */
   const counts = new Map<string, { since: number; count: number }>()
   const sweep = setInterval(() => {
     const cutoff = Date.now() - MINUTE
-    for (const [token, count] of counts) if (count.since <= cutoff) counts.delete(token)
+    for (const [key, count] of counts) if (count.since <= cutoff) counts.delete(key)
   }, MINUTE)
   sweep.unref?.()
 
-  /** Seconds until a device may be sent another, or 0 now (and counted). */
-  function wait(token: string) {
+  function active(key: string, now: number) {
+    const entry = counts.get(key)
+    if (entry && entry.since > now - MINUTE) return entry
+    if (entry) counts.delete(key)
+    return undefined
+  }
+
+  function bump(key: string, existing: { since: number; count: number } | undefined, now: number) {
+    if (existing) {
+      existing.count++
+      return
+    }
+    while (counts.size >= maxTracked) {
+      const oldest = counts.keys().next().value
+      if (oldest === undefined) break
+      counts.delete(oldest)
+    }
+    counts.set(key, { since: now, count: 1 })
+  }
+
+  /** Seconds until a device (or device+key pair) may be sent another, or 0 now (and counted). */
+  function wait(token: string, kid?: string) {
     const now = Date.now()
-    let count = counts.get(token)
-    if (!count || count.since <= now - MINUTE) counts.set(token, (count = { since: now, count: 0 }))
-    if (count.count >= limit) return Math.ceil((count.since + MINUTE - now) / 1000)
-    count.count++
+    const tokenKey = digest(`t\0${token}`)
+    const tokenEntry = active(tokenKey, now)
+    if (tokenEntry && tokenEntry.count >= limit) return Math.ceil((tokenEntry.since + MINUTE - now) / 1000)
+    const pairKey = kid ? digest(`k\0${token}\0${kid}`) : undefined
+    const pairEntry = pairKey ? active(pairKey, now) : undefined
+    if (pairEntry && pairEntry.count >= keyLimit) return Math.ceil((pairEntry.since + MINUTE - now) / 1000)
+    bump(tokenKey, tokenEntry, now)
+    if (pairKey) bump(pairKey, pairEntry, now)
     return 0
   }
 
   const reply = (res: http.ServerResponse, status: number, headers: http.OutgoingHttpHeaders = {}) =>
     void res.writeHead(status, { 'cache-control': 'no-store', ...headers }).end()
 
-  /** The body, or null once it's longer than `max`. */
-  async function read(req: http.IncomingMessage, max: number) {
-    const chunks: Buffer[] = []
-    let size = 0
-    for await (const chunk of req) {
-      size += (chunk as Buffer).length
-      if (size > max) return null
-      chunks.push(chunk as Buffer)
-    }
-    return Buffer.concat(chunks)
+  /** The body, `'too-large'` once it passes `max`, or `null` if the stream fails before ending. */
+  function read(req: http.IncomingMessage, max: number): Promise<Buffer | 'too-large' | null> {
+    if (req.readableEnded) return Promise.resolve(Buffer.alloc(0))
+    return new Promise((resolve) => {
+      const chunks: Buffer[] = []
+      let size = 0
+      let settled = false
+      const finish = (value: Buffer | 'too-large' | null) => {
+        if (settled) return
+        settled = true
+        req.off('data', onData)
+        req.off('end', onEnd)
+        req.off('error', onError)
+        req.off('close', onClose)
+        if (value === 'too-large') req.on('error', () => {})
+        resolve(value)
+      }
+      const onData = (chunk: Buffer | string) => {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        size += buf.length
+        if (size > max) {
+          // Pause instead of destroying req so the 413 response flushes before the socket closes.
+          req.pause()
+          finish('too-large')
+          return
+        }
+        chunks.push(buf)
+      }
+      const onEnd = () => finish(Buffer.concat(chunks))
+      const onError = () => finish(null)
+      const onClose = () => {
+        if (!req.complete) finish(null)
+      }
+      req.on('data', onData)
+      req.on('end', onEnd)
+      req.on('error', onError)
+      req.on('close', onClose)
+    })
   }
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -149,7 +233,9 @@ export function createForwarder(options: ForwarderOptions) {
     // signed up here, for a forwarder that's only set up wrong.)
     const to = live ? options.update : google ? options.fcm : options.deliver
     if (!to) return reply(res, 501)
-    const [, token, kid] = (route ?? live)!
+    const [, rawToken, kid] = (route ?? live)!
+    // Apple's hex tokens are case-insensitive; normalize early so mixed case can't bypass limits or split caches.
+    const token = google ? rawToken : rawToken.toLowerCase()
     const max = live ? MAX_LIVE_BODY : MAX_BODY
 
     const ttl = Number(req.headers.ttl)
@@ -161,18 +247,24 @@ export function createForwarder(options: ForwarderOptions) {
     if (!/^\d+$/.test(String(req.headers.ttl)) || ttl > MAX_TTL) return reply(res, 400)
     if (topic !== undefined && !/^[A-Za-z0-9_-]{1,32}$/.test(topic)) return reply(res, 400)
     if (Number(req.headers['content-length']) > max) return reply(res, 413, { connection: 'close' })
-    const origin = options.origin ?? (req.headers.host ? `https://${req.headers.host}` : '')
+    const origin = configuredOrigin ?? originFrom(req.headers.host)
     // (Not 401: Murmur's server forgets a device its push service keeps refusing, and a forwarder set up with the wrong
     // address of its own would then make every Murmur forget its phones.)
-    if (!signed(req.headers.authorization, origin)) return reply(res, 400)
+    if (!origin || !signed(req.headers.authorization, origin)) return reply(res, 400)
 
-    // (Apple's and Google's tokens never look alike, so they share the count.)
-    const later = wait(token)
-    if (later) return reply(res, 429, { 'retry-after': String(later) })
-    const body = await read(req, max).catch(() => null)
-    if (!body) return reply(res, 413, { connection: 'close' })
-    const state = live && stateOf(body)
+    const body = await read(req, max)
+    if (body === 'too-large') return reply(res, 413, { connection: 'close' })
+    if (!body) {
+      if (!res.writableEnded && !res.destroyed) reply(res, 400, { connection: 'close' })
+      return
+    }
+    const state = live ? stateOf(body) : undefined
     if (live ? !state : !sealed(body)) return reply(res, 400)
+
+    // Count only after the request and body are valid so malformed traffic can't pollute rate-limit state.
+    // (Apple's and Google's tokens never look alike, so they share the map.)
+    const later = wait(token, kid)
+    if (later) return reply(res, 429, { 'retry-after': String(later) })
 
     const answer = state
       ? await options.update!({ token, state, ttl })

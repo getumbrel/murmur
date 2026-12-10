@@ -106,6 +106,21 @@ describe('what a Live Activity is sent', () => {
     expect(JSON.parse(livePayloadFor('asking', now))).toEqual({ aps: { timestamp: at, event: 'update', 'content-state': { state: 'asking' }, 'stale-date': at + 900 } })
     expect(JSON.parse(livePayloadFor('working', now))).toEqual({ aps: { timestamp: at, event: 'update', 'content-state': { state: 'working' }, 'stale-date': at + 900 } })
     expect(JSON.parse(livePayloadFor('done', now))).toEqual({ aps: { timestamp: at, event: 'end', 'content-state': { state: 'done' }, 'dismissal-date': at + 900 } })
+    expect(JSON.parse(livePayloadFor('done', now, at))).toEqual({ aps: { timestamp: at + 1, event: 'end', 'content-state': { state: 'done' }, 'dismissal-date': at + 901 } })
+  })
+
+  it('monotonically advances Live Activity timestamps per activity token within the same wall-clock second', async () => {
+    const apns = createApns({ origin, key, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur' })
+    const liveA = 'cd'.repeat(80)
+    const liveB = 'ef'.repeat(80)
+    const frozen = Date.UTC(2026, 11, 8, 12, 0, 0, 250)
+    vi.spyOn(Date, 'now').mockReturnValue(frozen)
+    expect(await apns.update({ token: liveA, state: 'asking', ttl: 300 })).toEqual({ status: 201 })
+    expect(await apns.update({ token: liveA, state: 'done', ttl: 300 })).toEqual({ status: 201 })
+    expect(await apns.update({ token: liveB, state: 'working', ttl: 300 })).toEqual({ status: 201 })
+    const timestamps = seen.map((s) => JSON.parse(s.body).aps.timestamp as number)
+    expect(timestamps).toEqual([Math.floor(frozen / 1000), Math.floor(frozen / 1000) + 1, Math.floor(frozen / 1000)])
+    apns.close()
   })
 
   it('goes at once, to the activity’s token, as a Live Activity of the app’s', async () => {
@@ -180,6 +195,92 @@ describe('Apple', () => {
     apns.close()
     // Murmur's server forgets a device on 404 and 410 (server/web-push.ts), and nothing else.
     expect(answerFor(404)).toEqual({ status: 502 })
+  })
+
+  it('validates APNS_KEY eagerly at startup without repeating the key', () => {
+    const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
+    const p384 = generateKeyPairSync('ec', { namedCurve: 'P-384' }).privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
+    for (const bad of ['not-a-pem-secret', rsa, p384]) {
+      expect(() => createApns({ origin, key: bad, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur' })).toThrow(/APNS_KEY/)
+      try {
+        createApns({ origin, key: bad, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur' })
+      } catch (error) {
+        expect((error as Error).message).not.toMatch(/BEGIN|not-a-pem-secret/)
+      }
+    }
+  })
+
+  it('rotates once without stomping on concurrent 403 ExpiredProviderToken responses, and retries transparently', async () => {
+    const seenTokens: string[] = []
+    let expiredToken: string | undefined
+    const waiting: http2.ServerHttp2Stream[] = []
+    const server = http2.createServer()
+    server.on('stream', (stream: http2.ServerHttp2Stream, headers) => {
+      stream.on('data', () => {})
+      stream.on('end', () => {
+        const auth = String(headers.authorization)
+        seenTokens.push(auth)
+        if (!expiredToken) {
+          stream.respond({ ':status': 200, 'content-type': 'application/json' })
+          stream.end()
+          return
+        }
+        if (auth === expiredToken) {
+          waiting.push(stream)
+          if (waiting.length === 5) {
+            for (const s of waiting.splice(0)) {
+              s.respond({ ':status': 403, 'content-type': 'application/json' })
+              s.end(JSON.stringify({ reason: 'ExpiredProviderToken' }))
+            }
+          }
+          return
+        }
+        stream.respond({ ':status': 200, 'content-type': 'application/json' })
+        stream.end()
+      })
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    const addr = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`
+    const apns = createApns({ origin: addr, key, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur' })
+    try {
+      expect(await apns.send(alert())).toEqual({ status: 201 })
+      expiredToken = seenTokens[0]
+      const results = await Promise.all(Array.from({ length: 5 }, () => apns.send(alert())))
+      expect(results).toEqual(Array.from({ length: 5 }, () => ({ status: 201 })))
+      // Exactly 2 distinct provider tokens total: the original expired one and one replacement shared by all 5 retries.
+      expect(new Set(seenTokens).size).toBe(2)
+    } finally {
+      apns.close()
+      server.close()
+    }
+  })
+
+  it('destroys and evicts a blackholed HTTP/2 session on stream timeout so the next push opens a fresh connection', async () => {
+    let blackholeSessions = 0
+    let requests = 0
+    const server = http2.createServer()
+    server.on('session', () => blackholeSessions++)
+    server.on('stream', (stream: http2.ServerHttp2Stream) => {
+      stream.on('data', () => {})
+      stream.on('end', () => {
+        requests++
+        if (requests === 1) return // Hang forever to simulate a blackholed/half-open connection.
+        stream.respond({ ':status': 200, 'content-type': 'application/json' })
+        stream.end()
+      })
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    const addr = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`
+    const apns = createApns({ origin: addr, key, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur', timeoutMs: 80 })
+    try {
+      expect(await apns.send(alert())).toEqual({ status: 503 })
+      expect(blackholeSessions).toBe(1)
+      expect(await apns.send(alert())).toEqual({ status: 201 })
+      expect(blackholeSessions).toBe(2)
+    } finally {
+      apns.close()
+      server.close()
+    }
   })
 
   it('is unreachable when Apple doesn’t answer', async () => {
@@ -258,6 +359,38 @@ describe('a build from Xcode', () => {
     apns.close()
     other.close()
   })
+
+  it('evicts a remembered token from elsewhere on 410 or BadDeviceToken on both hosts', async () => {
+    answer = () => ({ status: 400, reason: 'BadDeviceToken' })
+    let otherAnswer: { status: number; reason?: string } = { status: 200 }
+    const other = await standIn(() => otherAnswer)
+    const apns = createApns({ origin, other: other.origin, key, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur' })
+    // Learned at `other`.
+    expect(await apns.send(alert())).toEqual({ status: 201 })
+    expect([seen.length, other.asked.length]).toEqual([1, 1])
+    // `other` says 410 Unregistered: evicted from `elsewhere`.
+    otherAnswer = { status: 410, reason: 'Unregistered' }
+    expect(await apns.send(alert())).toEqual({ status: 410 })
+    expect([seen.length, other.asked.length]).toEqual([1, 2])
+    // Next send tries `origin` first again, not `other`.
+    answer = () => ({ status: 200 })
+    expect(await apns.send(alert())).toEqual({ status: 201 })
+    expect([seen.length, other.asked.length]).toEqual([2, 2])
+
+    // Re-learn at `other`, then return BadDeviceToken on both hosts: evicted from `elsewhere`.
+    answer = () => ({ status: 400, reason: 'BadDeviceToken' })
+    otherAnswer = { status: 200 }
+    expect(await apns.send(alert())).toEqual({ status: 201 })
+    expect([seen.length, other.asked.length]).toEqual([3, 3])
+    otherAnswer = { status: 400, reason: 'BadDeviceToken' }
+    expect(await apns.send(alert())).toEqual({ status: 410 })
+    expect([seen.length, other.asked.length]).toEqual([4, 4])
+    answer = () => ({ status: 200 })
+    expect(await apns.send(alert())).toEqual({ status: 201 })
+    expect([seen.length, other.asked.length]).toEqual([5, 4])
+    apns.close()
+    other.close()
+  })
 })
 
 describe('a simulator', () => {
@@ -295,5 +428,20 @@ describe('a simulator', () => {
     const missing = join(dir, 'nothing-here')
     expect(await createSimulator({ udid: 'SIM-UDID', topic: 'com.umbrel.murmur', xcrun: missing }).send(alert())).toEqual({ status: 503 })
     expect(existsSync(missing)).toBe(false)
+  })
+
+  it.skipIf(process.platform === 'win32')('enforces a timeout and concurrency cap on simctl processes', async () => {
+    const slow = join(dir, 'xcrun-slow')
+    writeFileSync(slow, '#!/bin/sh\nexec sleep 2\n')
+    chmodSync(slow, 0o755)
+    expect(await createSimulator({ udid: 'SIM-UDID', topic: 'com.umbrel.murmur', xcrun: slow, timeoutMs: 80 }).send(alert())).toEqual({ status: 503 })
+
+    const brief = join(dir, 'xcrun-brief')
+    writeFileSync(brief, '#!/bin/sh\ncat > /dev/null\nsleep 0.15\n')
+    chmodSync(brief, 0o755)
+    const simulator = createSimulator({ udid: 'SIM-UDID', topic: 'com.umbrel.murmur', xcrun: brief, maxConcurrent: 1 })
+    const [first, second] = await Promise.all([simulator.send(alert()), simulator.send(alert())])
+    expect([first.status, second.status]).toEqual([201, 503])
+    expect(await simulator.send(alert())).toEqual({ status: 201 })
   })
 })

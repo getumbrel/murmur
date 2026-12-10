@@ -114,6 +114,39 @@ describe('what Google is sent', () => {
     expect(JSON.parse(sent.body)).toEqual(messageFor(alert({ topic: 'chat-c1' })))
     expect(fcm.project).toBe('murmur-test')
   })
+
+  it('strips trailing slashes from FCM_HOST / origin before appending the send path', async () => {
+    const fcm = createFcm({ key: key(), origin: `${origin}///` })
+    expect(await fcm.send(alert())).toEqual({ status: 201 })
+    expect(sends()[0].path).toBe('/v1/projects/murmur-test/messages:send')
+  })
+
+  it('reuses keep-alive connections across 200 OK sends by draining the response body', async () => {
+    let connections = 0
+    const server = http.createServer((req, res) => {
+      req.resume()
+      req.on('end', () => {
+        if (req.url === '/token') {
+          res.writeHead(200, { 'content-type': 'application/json' }).end('{"access_token":"ya29.ka","expires_in":3599}')
+          return
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"name":"projects/murmur-test/messages/1"}')
+      })
+    })
+    server.on('connection', () => connections++)
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    const addr = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`
+    try {
+      const fcm = createFcm({ key: key({ token_uri: `${addr}/token` }), origin: addr })
+      expect(await fcm.send(alert())).toEqual({ status: 201 })
+      const afterFirst = connections
+      for (let i = 0; i < 5; i++) expect(await fcm.send(alert())).toEqual({ status: 201 })
+      expect(connections).toBe(afterFirst)
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
+  })
 })
 
 describe('signing in', () => {
@@ -154,15 +187,33 @@ describe('signing in', () => {
     expect(sends().map((s) => s.headers.authorization)).toEqual(['Bearer ya29.access-1', 'Bearer ya29.access-1', 'Bearer ya29.access-2'])
   })
 
-  it('turned away, sends nothing, refuses quietly, and asks again next time', async () => {
+  it('turned away permanently, sends nothing, pauses briefly, and asks again once backoff elapses', async () => {
+    let now = Date.UTC(2026, 11, 8, 12)
     grant = () => ({ status: 400, body: { error: 'invalid_grant', error_description: 'Invalid JWT Signature for forwarder@murmur-test' } })
-    const fcm = createFcm({ key: key(), origin })
+    const fcm = createFcm({ key: key(), origin, now: () => now })
     expect(await fcm.send(alert())).toEqual({ status: 502 })
+    expect(granted).toBe(1)
     expect(sends()).toHaveLength(0)
     expect(String(warn.mock.calls[0][0])).toMatch(/400 invalid_grant/)
     expect(String(warn.mock.calls[0][0])).not.toMatch(/forwarder@|Signature|BEGIN/)
+    // During the negative-cache backoff window, Google is not hammered again.
+    grant = () => ({ status: 200, body: { access_token: 'ya29.access-1', expires_in: 3599 } })
+    expect(await fcm.send(alert())).toEqual({ status: 502 })
+    expect(granted).toBe(1)
+    // Once the backoff passes, it asks Google again and recovers.
+    now += 16_000
+    expect(await fcm.send(alert())).toEqual({ status: 201 })
+    expect(granted).toBe(2)
+  })
+
+  it('does not negative-cache transient 5xx OAuth failures', async () => {
+    grant = () => ({ status: 503, body: { error: 'temporarily_unavailable' } })
+    const fcm = createFcm({ key: key(), origin })
+    expect(await fcm.send(alert())).toEqual({ status: 502 })
+    expect(granted).toBe(1)
     grant = () => ({ status: 200, body: { access_token: 'ya29.access-1', expires_in: 3599 } })
     expect(await fcm.send(alert())).toEqual({ status: 201 })
+    expect(granted).toBe(2)
   })
 })
 
@@ -218,7 +269,8 @@ describe('Google’s answers', () => {
 describe('the key', () => {
   it('is a service account’s, read without repeating it', () => {
     expect(serviceAccount(key()).project_id).toBe('murmur-test')
-    for (const bad of ['not json', '{}', key({ private_key: 'nope' }), key({ client_email: '' })]) {
+    const ecKey = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
+    for (const bad of ['not json', '{}', key({ private_key: 'nope' }), key({ private_key: ecKey }), key({ client_email: '' })]) {
       expect(() => serviceAccount(bad)).toThrow(/FCM_KEY/)
       try {
         serviceAccount(bad)

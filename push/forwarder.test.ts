@@ -57,10 +57,16 @@ let answer: Answer
 let keys: VapidKeys
 const phone = device()
 
-async function start(origin: string | null = ORIGIN, limit?: number, { apple = true, google = true } = {}) {
+async function start(
+  origin: string | null = ORIGIN,
+  limit?: number,
+  { apple = true, google = true, keyLimit, maxTracked }: { apple?: boolean; google?: boolean; keyLimit?: number; maxTracked?: number } = {},
+) {
   const forwarder = createForwarder({
     origin: origin ?? undefined,
     limit,
+    keyLimit,
+    maxTracked,
     ...(apple && {
       deliver: async (alert: Alert) => {
         delivered.push(alert)
@@ -161,6 +167,14 @@ describe('the route', () => {
     expect((await push(path, { headers: { topic: 'not a topic!' } })).status).toBe(400)
     expect((await push(path, { body: Buffer.alloc(0) })).status).toBe(400)
     expect((await push(path, { body: Buffer.alloc(120, 0xff) })).status).toBe(400)
+    // Sender public key must be an uncompressed P-256 point (0x04), and ciphertext must fit in a single record.
+    const valid = encrypt(phone.subscription(ORIGIN + path), Buffer.from('{"notification":{}}'))
+    const badPrefix = Buffer.from(valid)
+    badPrefix[21] = 0x02
+    expect((await push(path, { body: badPrefix })).status).toBe(400)
+    const tinyRecord = Buffer.from(valid)
+    tinyRecord.writeUInt32BE(18, 16)
+    expect((await push(path, { body: tinyRecord })).status).toBe(400)
     expect(delivered).toEqual([])
   })
 
@@ -172,6 +186,39 @@ describe('the route', () => {
     const longer = encrypt(phone.subscription(ORIGIN + path), Buffer.alloc(MAX_BODY - 102, 'x'))
     expect((await push(path, { body: longer })).status).toBe(413)
     expect(delivered).toHaveLength(1)
+  })
+
+  it('returns 413 cleanly when a chunked body without Content-Length exceeds MAX_BODY', async () => {
+    await start()
+    const port = (server.address() as net.AddressInfo).port
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port,
+          method: 'POST',
+          path,
+          headers: {
+            authorization: vapidAuthorization(ORIGIN + path, keys),
+            'content-encoding': 'aes128gcm',
+            'content-type': 'application/octet-stream',
+            ttl: '3600',
+            'transfer-encoding': 'chunked',
+          },
+        },
+        (res) => {
+          res.resume()
+          res.on('end', () => resolve(res.statusCode ?? 0))
+        },
+      )
+      req.on('error', reject)
+      req.write(Buffer.alloc(1200, 0x04))
+      req.write(Buffer.alloc(1200, 0x04))
+      req.write(Buffer.alloc(1200, 0x04))
+      req.end()
+    })
+    expect(status).toBe(413)
+    expect(delivered).toEqual([])
   })
 
   it('answers as Apple did, in a push service’s words', async () => {
@@ -306,6 +353,43 @@ describe('the signature', () => {
     expect((await push(path, { audience: base })).status).toBe(400)
   })
 
+  it('normalizes Host with uppercase or default :443 when origin is unset, and rejects malformed Host', async () => {
+    await start(null)
+    const port = (server.address() as net.AddressInfo).port
+    const body = encrypt(phone.subscription(ORIGIN + path), Buffer.from('{"notification":{}}'))
+    const raw = (host: string, audience = 'https://push.test') =>
+      new Promise<number>((resolve, reject) => {
+        const req = http.request(
+          {
+            hostname: '127.0.0.1',
+            port,
+            method: 'POST',
+            path,
+            headers: {
+              host,
+              authorization: vapidAuthorization(audience + path, keys),
+              'content-encoding': 'aes128gcm',
+              'content-type': 'application/octet-stream',
+              'content-length': String(body.length),
+              ttl: '3600',
+            },
+          },
+          (res) => {
+            res.resume()
+            res.on('end', () => resolve(res.statusCode ?? 0))
+          },
+        )
+        req.on('error', reject)
+        req.end(body)
+      })
+    expect(await raw('PUSH.TEST:443')).toBe(201)
+    expect(await raw('push.test:443')).toBe(201)
+    expect(await raw('PUSH.TEST:8443', 'https://push.test:8443')).toBe(201)
+    expect(await raw('user@push.test')).toBe(400)
+    expect(await raw('push.test/evil')).toBe(400)
+    expect(await raw('push.test:99999')).toBe(400)
+  })
+
   it('wants ES256, and its claims in order', () => {
     const now = Date.UTC(2026, 11, 8)
     const header = vapidAuthorization(ORIGIN + path, keys, now)
@@ -314,6 +398,12 @@ describe('the signature', () => {
     expect(signed(header, ORIGIN, now + 12 * 60 * 60 * 1000)).toBe(false)
     expect(signed('vapid t=a.b.c.d, k=x', ORIGIN, now)).toBe(false)
     expect(signed('vapid k=' + keys.publicKey + ', t=' + /t=([^,]+)/.exec(header)![1], ORIGIN, now)).toBe(true)
+    // Non-base64url padding/characters and non-64-byte signatures are rejected.
+    const jwt = /t=([^,]+)/.exec(header)![1]
+    const [h, c, s] = jwt.split('.')
+    expect(signed(`vapid t=${h}.${c}.${s}=, k=${keys.publicKey}`, ORIGIN, now)).toBe(false)
+    expect(signed(`vapid t=${h}.${c}.${s.slice(0, -4)}, k=${keys.publicKey}`, ORIGIN, now)).toBe(false)
+    expect(signed(`vapid t=${h}.${c}.${Buffer.alloc(70, 1).toString('base64url')}, k=${keys.publicKey}`, ORIGIN, now)).toBe(false)
   })
 })
 
@@ -331,6 +421,66 @@ describe('the limit', () => {
     vi.spyOn(Date, 'now').mockReturnValue(now + 61_000)
     expect((await push(path, { now })).status).toBe(201)
     vi.restoreAllMocks()
+  })
+
+  it('normalizes mixed-case APNs device and Live Activity tokens so case flips can’t bypass limits', async () => {
+    await start(ORIGIN, 2)
+    const upper = 'AB'.repeat(32)
+    const mixed = 'Ab'.repeat(32)
+    expect((await push(`/apns/${upper}/k1`)).status).toBe(201)
+    expect((await push(`/apns/${mixed}/k1`)).status).toBe(201)
+    expect((await push(`/apns/${token}/k1`)).status).toBe(429)
+    expect(delivered.map((a) => a.token)).toEqual([token, token])
+
+    const liveUpper = 'CD'.repeat(80)
+    const liveLower = 'cd'.repeat(80)
+    expect((await live(`/apns-live/${liveUpper}`)).status).toBe(201)
+    expect((await live(`/apns-live/${liveLower}`)).status).toBe(201)
+    expect((await live(`/apns-live/${liveUpper}`)).status).toBe(429)
+    expect(updated.map((u) => u.token)).toEqual([liveLower, liveLower])
+  })
+
+  it('does not count malformed or oversized bodies against a device’s rate limit', async () => {
+    await start(ORIGIN, 2)
+    for (let i = 0; i < 5; i++) {
+      expect((await push(path, { body: Buffer.alloc(0) })).status).toBe(400)
+      expect((await push(path, { body: Buffer.alloc(120, 0xff) })).status).toBe(400)
+      expect((await live(undefined, '{"state":"invalid"}')).status).toBe(400)
+    }
+    expect((await push()).status).toBe(201)
+    expect((await push()).status).toBe(201)
+    expect((await push()).status).toBe(429)
+  })
+
+  it('enforces per-(token, kid) fairness so one Murmur can’t starve another sharing the same phone', async () => {
+    await start(ORIGIN, 4, { keyLimit: 2 })
+    // k1 hits its per-key limit of 2; further k1 requests get 429 and do not burn the device's remaining budget.
+    expect((await push(`/apns/${token}/k1`)).status).toBe(201)
+    expect((await push(`/apns/${token}/k1`)).status).toBe(201)
+    expect((await push(`/apns/${token}/k1`)).status).toBe(429)
+    expect((await push(`/apns/${token}/k1`)).status).toBe(429)
+    // k2 on the same device still gets its full share up to the device ceiling of 4.
+    expect((await push(`/apns/${token}/k2`)).status).toBe(201)
+    expect((await push(`/apns/${token}/k2`)).status).toBe(201)
+    expect((await push(`/apns/${token}/k2`)).status).toBe(429)
+    // A third key k3 is stopped by the per-device ceiling of 4.
+    expect((await push(`/apns/${token}/k3`)).status).toBe(429)
+    expect(delivered).toHaveLength(4)
+  })
+
+  it('caps tracked buckets in memory via FIFO eviction', async () => {
+    // 4 tracked entries = 2 devices (each device+kid uses 2 buckets).
+    await start(ORIGIN, 1, { maxTracked: 4 })
+    const t1 = '11'.repeat(32)
+    const t2 = '22'.repeat(32)
+    const t3 = '33'.repeat(32)
+    expect((await push(`/apns/${t1}/k1`)).status).toBe(201)
+    expect((await push(`/apns/${t1}/k1`)).status).toBe(429)
+    // Adding t2 and t3 exceeds maxTracked (4) and evicts t1's oldest buckets.
+    expect((await push(`/apns/${t2}/k1`)).status).toBe(201)
+    expect((await push(`/apns/${t3}/k1`)).status).toBe(201)
+    expect((await push(`/apns/${t3}/k1`)).status).toBe(429)
+    expect((await push(`/apns/${t1}/k1`)).status).toBe(201)
   })
 })
 
