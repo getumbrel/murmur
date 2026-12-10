@@ -274,6 +274,8 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
       text,
       at: Date.now(),
       attachments: attachments.length ? attachments : undefined,
+      // Hermes hasn't got it: with Hermes away or restarting, it shows it's waiting, as any message does.
+      pending: true,
     }
     // Another message before the chat exists: it follows the first, as it would a moment later.
     if (making.current) {
@@ -299,8 +301,9 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
       setStarting((s) => (s === local ? null : s))
       setStartingMore((shown) => shown.filter((m) => !more.has(m.id)))
     }
+    let newId: string | undefined
     try {
-      const newId = await made
+      newId = await made
       bornAs(newId, from, at)
       const sent = send(newId, text, files, { itemId: local.id, attachments })
       settle()
@@ -309,6 +312,11 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
     } catch {
       settle()
       attachments.forEach((a) => a.kind === 'image' && a.url && URL.revokeObjectURL(a.url))
+      // No chat to hold it: what was written stays to send again, unless something new is in the box.
+      if (newId === undefined && !composer.current?.text().trim()) {
+        composer.current?.setText(text)
+        if (files.length) composer.current?.addFiles(files)
+      }
       toast.error('Can’t start a chat right now. Check that Hermes is running, then try again.')
     }
   }

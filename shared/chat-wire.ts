@@ -53,6 +53,11 @@ export type WireHooks = {
   prompt?: (prompt: Prompt) => void
   /** Something the dashboard said by itself that a gateway Hermes doesn't (where a chat stands on asking first). */
   event?: (event: WireEvent) => void
+  /**
+   * A message's send failed: true once it can go again, the connection it went down with back
+   * (Hermes restarting, say); false for any other failure, which stands.
+   */
+  again?: (error: unknown) => Promise<boolean>
 }
 
 /** A refusal from Hermes, in the codes Murmur reads elsewhere (4001 gone, 4009 busy). */
@@ -177,6 +182,17 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
     const subscription = str(f.subscription_id)
     if (subscription) c.subscription = subscription
   }
+
+  /**
+   * Asked once more, the same way, should the connection go down with it: Hermes has it or it
+   * doesn't, and under the same name it's taken once either way (a message by its submission, a
+   * new chat by its request).
+   */
+  const once = <T>(ask: () => Promise<T>) =>
+    ask().catch(async (e: unknown) => {
+      if (await hooks.again?.(e)) return ask()
+      throw e
+    })
 
   const withProfile = (method: string, params: Params): Params => {
     // (An app card's calls name their chat as their owner.)
@@ -456,19 +472,16 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
       case 'session.create': {
         if (params.messages !== undefined) throw missing('Starting a chat from messages')
         const profile = str(params.profile)
-        const res = await raw<Params>(
-          'session.create',
-          {
-            ...(profile && { profile }),
-            request_id: requestId(),
-            source: 'gui',
-            ...(str(params.model) && str(params.provider) && { model: params.model, provider: params.provider }),
-            ...(str(params.reasoning_effort) && { reasoning: params.reasoning_effort }),
-            ...(str(params.title) && { title: params.title }),
-            ...(params.hidden === true && { hidden: true }),
-          },
-          timeoutMs,
-        )
+        const out: Params = {
+          ...(profile && { profile }),
+          request_id: requestId(),
+          source: 'gui',
+          ...(str(params.model) && str(params.provider) && { model: params.model, provider: params.provider }),
+          ...(str(params.reasoning_effort) && { reasoning: params.reasoning_effort }),
+          ...(str(params.title) && { title: params.title }),
+          ...(params.hidden === true && { hidden: true }),
+        }
+        const res = await once(() => raw<Params>('session.create', out, timeoutMs))
         const sid = String(res.session_id ?? '')
         if (profile) chat(sid).profile = profile
         note(sid, res)
@@ -610,7 +623,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         for (const key of SUBMIT_KEYS) if (params[key] !== undefined) out[key] = params[key]
         if (photos.length) out.attachments = photos
         try {
-          const res = await raw<Params>('prompt.submit', out, timeoutMs)
+          const res = await once(() => raw<Params>('prompt.submit', out, timeoutMs))
           note(id, res)
           // Under the name it went as: a turn's end names its message by it (persisted_turn.submission_id),
           // where the receipt can't say which saved message is yours yet.

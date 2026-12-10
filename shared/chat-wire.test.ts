@@ -242,6 +242,47 @@ describe('sending', () => {
     expect(h.asked('prompt.submit')[1]).toMatchObject({ attachments: [{ path: '/att/a.png', mime: 'image/png' }] })
   })
 
+  it('sends a message the connection went down with again once it’s back, under the same name', async () => {
+    const h = hermes({ 'image.attach_bytes': { path: '/att/a.png' }, 'prompt.submit': [new Error('Lost connection to Hermes'), { status: 'queued' }] })
+    let back!: () => void
+    const again = vi.fn((e: unknown) => new Promise<boolean>((resolve) => (back = () => resolve((e as Error).message.startsWith('Lost')))))
+    const wire = gatewayWire(h.send, { again })
+    await wire.call('image.attach_bytes', { session_id: 's1', data: 'AAA' })
+    const sending = wire.call<Params>('prompt.submit', { session_id: 's1', text: 'Look' })
+    await vi.waitFor(() => expect(again).toHaveBeenCalledTimes(1))
+    // Not until the connection is back.
+    expect(h.asked('prompt.submit')).toHaveLength(1)
+    back()
+    const res = await sending
+    const [first, second] = h.asked('prompt.submit')
+    // The same message, by the same name: Hermes takes it once, whether or not the first got there.
+    expect(second).toEqual(first)
+    expect(second).toMatchObject({ attachments: [{ path: '/att/a.png', mime: 'image/png' }] })
+    expect(res).toMatchObject({ status: 'queued', submission_id: first.submission_id })
+  })
+
+  it('starts a new chat the connection went down with once it’s back, under the same request', async () => {
+    const h = hermes({ 'session.create': [new Error('Lost connection to Hermes'), { session_id: 's9', stored_session_id: 's9' }] })
+    const wire = gatewayWire(h.send, { again: async () => true })
+    const res = await wire.call<Params>('session.create', { profile: 'atlas' })
+    const [first, second] = h.asked('session.create')
+    // Hermes makes one chat per request: the same chat, whether or not the first got there.
+    expect(second).toEqual(first)
+    expect(first.request_id).toEqual(expect.any(String))
+    expect(res).toMatchObject({ stored_session_id: 's9' })
+  })
+
+  it('lets any other failure of a send stand, and asks again only once', async () => {
+    const refused = refusal('busy')
+    const h = hermes({ 'prompt.submit': [refused, new Error('Lost connection to Hermes'), new Error('Lost connection to Hermes'), {}] })
+    const again = vi.fn(async (e: unknown) => (e as Error).message.startsWith('Lost'))
+    const wire = gatewayWire(h.send, { again })
+    await expect(wire.call('prompt.submit', { session_id: 's1', text: 'One' })).rejects.toThrow('busy')
+    expect(h.asked('prompt.submit')).toHaveLength(1)
+    await expect(wire.call('prompt.submit', { session_id: 's1', text: 'Two' })).rejects.toThrow('Lost connection')
+    expect(h.asked('prompt.submit')).toHaveLength(3)
+  })
+
   it('says a failed reply can be tried again when Hermes says the failure can', () => {
     const wire = gatewayWire(hermes({}).send)
     const failed = (retryable: boolean) =>

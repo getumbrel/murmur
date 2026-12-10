@@ -58,6 +58,7 @@ type Link = {
 
 const key = (hermes: string | null) => hermes ?? ''
 const NOT_CONNECTED = 'Not connected to Hermes'
+const LOST = 'Lost connection to Hermes'
 const links = new Map<string, Link>()
 
 type EventHandler = (event: GatewayEvent) => void
@@ -147,7 +148,7 @@ function linkTo(hermes: string | null): Link {
   if (had) return had
   const client = new JsonRpcGatewayClient({
     requestIdPrefix: 'm',
-    closedErrorMessage: 'Lost connection to Hermes',
+    closedErrorMessage: LOST,
     notConnectedErrorMessage: NOT_CONNECTED,
   })
   const link: Link = { hermes, client, attempt: 0, timer: undefined, awayTimer: undefined, live: false, ready: false, readyWaiters: [], open: new Map() }
@@ -221,6 +222,13 @@ function settleModel(link: Link, model: ChatModel) {
       {
         prompt: (prompt) => void offer(promptRequest(prompt, link.hermes)),
         event: (ev) => heard(link, ev as GatewayEvent),
+        again: async (e) => {
+          const message = e instanceof Error ? e.message : ''
+          if (!message.startsWith(LOST) && message !== NOT_CONNECTED) return false
+          await whenRestarted(link.hermes)
+          await whenReady(link)
+          return true
+        },
       },
     )
   }
