@@ -11,11 +11,15 @@
 //
 // While anything is, the Buddies sleep, the island says which (screens/
 // connection-banner.tsx), and chats show as they were last seen (state/kept.ts).
+//
+// A Hermes that Murmur is restarting isn't away: the island says it's
+// restarting, for as long as that takes (hermes/restarts.ts).
 
 import { useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { gateway, stateOfAll, useAway as useHermesAway, useConnection } from '@/hermes/gateway'
 import { hermesIds, onHermesIds } from '@/hermes/instance'
+import { isRestarting, noteRestarts, useRestarting } from '@/hermes/restarts'
 import { openedKept } from '@/lib/keep-app'
 import { isNative } from '@/lib/native'
 
@@ -53,15 +57,19 @@ export function useAwayOn(hermes: string | null | undefined): Away | undefined {
   const all = useAway()
   const alone = useHermesAway(hermes)
   const many = useSyncExternalStore(onHermesIds, several)
-  return all ?? (alone && many ? 'hermes' : undefined)
+  const restarting = useRestarting(hermes)
+  return all ?? (alone && many && !restarting ? 'hermes' : undefined)
 }
 
 /** The same, now. */
 export const awayOn = (hermes: string | null | undefined): Away | undefined =>
-  away() ?? (several() && useConnection.getState(hermes).away ? 'hermes' : undefined)
+  away() ?? (several() && useConnection.getState(hermes).away && !isRestarting(hermes) ? 'hermes' : undefined)
+
+/** Every Hermes, or the one there will be before the server has named any. */
+const everyHermes = () => (hermesIds().length ? hermesIds() : [null])
 
 /** Whether any Hermes has ever been reached on this page. */
-const everOpened = () => (hermesIds().length ? hermesIds() : [null]).some((hermes) => useConnection.getState(hermes).everOpened)
+const everOpened = () => everyHermes().some((hermes) => useConnection.getState(hermes).everOpened)
 
 /** Blips shorter than this are never mentioned. */
 const BLIP_MS = 1500
@@ -75,7 +83,10 @@ async function whatsAway(): Promise<Away> {
   try {
     const res = await fetch('/murmur/session', { cache: 'no-store', signal: AbortSignal.timeout(4000) })
     // Something in front of Murmur answering for it (a proxy's error page) isn't Murmur.
-    return res.ok ? 'hermes' : 'murmur'
+    if (!res.ok) return 'murmur'
+    // Which Hermes Murmur is restarting, from whichever page asked.
+    noteRestarts(((await res.json().catch(() => null)) as { restarting?: unknown } | null)?.restarting)
+    return 'hermes'
   } catch {
     return online() ? 'murmur' : 'offline'
   }
@@ -105,10 +116,12 @@ export function wireReach() {
     const found = await whatsAway()
     if (mine !== looks || !since) return
     const waited = Date.now() - since
-    const patience = found === 'hermes' && !away() ? hermesPatience(everOpened()) : 0
+    // Every Hermes restarting is nothing away: the island says so, and this looks again until it's back.
+    const restarting = found === 'hermes' && everyHermes().every(isRestarting)
+    const patience = restarting ? Infinity : found === 'hermes' && !away() ? hermesPatience(everOpened()) : 0
     if (waited >= patience) say(found)
     // Seen less often in a hidden tab; coming back looks at once.
-    lookIn(waited < patience ? patience - waited : document.visibilityState === 'visible' ? LOOK_AGAIN_MS : 60_000)
+    lookIn(waited < patience && !restarting ? patience - waited : document.visibilityState === 'visible' ? LOOK_AGAIN_MS : 60_000)
   }
   // Every Hermes as one: down while none is open and one is being dialled.
   const follow = () => {

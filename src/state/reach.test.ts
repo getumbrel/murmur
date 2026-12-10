@@ -28,6 +28,7 @@ vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: vi.fn(
 vi.stubGlobal('fetch', () => answers())
 
 const { awayOn, useReach, wireReach } = await import('./reach')
+const { isRestarting, noteOpened, noteRestart } = await import('@/hermes/restarts')
 
 const settle = async (ms: number) => {
   await vi.advanceTimersByTimeAsync(ms)
@@ -37,8 +38,12 @@ const change = (next: typeof overall) => {
   for (const fn of heard) fn()
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers()
+  // Both reached just now: no restart from before is still under way.
+  noteOpened('main')
+  noteOpened('k3f9')
+  await settle(1)
   ids = ['main', 'k3f9']
   links.main = { state: 'open', everOpened: true, away: false }
   links.k3f9 = { state: 'open', everOpened: true, away: false }
@@ -92,6 +97,45 @@ describe('what’s out of reach, with several Hermes', () => {
     expect(useReach.getState().away).toBe('offline')
     onLine = true
     change('open')
+  })
+})
+
+describe('a Hermes that Murmur is restarting', () => {
+  it('is never away while it restarts, and is once it’s long overdue', async () => {
+    noteRestart('main')
+    noteRestart('k3f9')
+    change('down')
+    await settle(30_000)
+    expect(useReach.getState().away).toBeUndefined()
+    await settle(70_000)
+    expect(useReach.getState().away).toBe('hermes')
+    change('open')
+  })
+
+  it('is one another page asked to restart, as Murmur’s server says', async () => {
+    answers = () => Promise.resolve(new Response(JSON.stringify({ restarting: { main: 400, k3f9: 400 } })))
+    change('down')
+    await settle(20_000)
+    expect(isRestarting('main')).toBe(true)
+    expect(useReach.getState().away).toBeUndefined()
+    change('open')
+  })
+
+  it('isn’t one that was asked before this page last reached it', async () => {
+    noteOpened('main')
+    await settle(5000)
+    answers = () => Promise.resolve(new Response(JSON.stringify({ restarting: { main: 30_000 } })))
+    change('down')
+    await settle(20_000)
+    expect(isRestarting('main')).toBe(false)
+    expect(useReach.getState().away).toBe('hermes')
+    change('open')
+  })
+
+  it('leaves its agents awake when it’s one of several', () => {
+    links.k3f9 = { state: 'closed', everOpened: true, away: true }
+    noteRestart('k3f9')
+    expect(awayOn('k3f9')).toBeUndefined()
   })
 })
 

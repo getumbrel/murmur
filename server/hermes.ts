@@ -19,6 +19,7 @@
 // Nothing here ever reaches the browser.
 
 import { keyFor, type Sso, type Target } from './config.ts'
+import { noteIfRestart } from './restarts.ts'
 
 export type Mode = 'token' | 'password' | 'sso' | 'unknown'
 /** How a gated Hermes lets people in. */
@@ -417,6 +418,7 @@ export function createHermes(target: Target) {
    * ConnectError when Hermes couldn't be reached or signed in to (telegram.ts).
    */
   async function send<T>(method: string, path: string, body?: unknown, timeout = 15_000): Promise<{ status: number; body: T | null }> {
+    noteIfRestart(target.id, method, path)
     for (let attempt = 0; ; attempt++) {
       const { headers, credential } = await restAuth()
       const init: RequestInit =

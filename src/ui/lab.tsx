@@ -36,7 +36,7 @@ function Lab() {
   const [on, setOn] = useState(true)
   const [seg, setSeg] = useState('day')
   const [loading, setLoading] = useState(false)
-  const [island, setIsland] = useState<'hidden' | 'reconnecting' | 'lost' | 'back'>(
+  const [island, setIsland] = useState<'hidden' | 'reconnecting' | 'restarting' | 'lost' | 'back'>(
     (param.get('island') as never) ?? 'hidden',
   )
 
@@ -183,6 +183,7 @@ function Lab() {
             options={[
               { value: 'hidden', label: 'Hidden' },
               { value: 'reconnecting', label: 'Retry' },
+              { value: 'restarting', label: 'Restart' },
               { value: 'lost', label: 'Lost' },
               { value: 'back', label: 'Back' },
             ]}

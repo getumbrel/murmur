@@ -22,6 +22,7 @@ import type { ServerRequest as WireRequest } from './vendor/json-rpc-channel'
 import { chatModelOf, gatewayWire, READY_WAIT_MS, type ChatModel, type GatewayWire, type Prompt } from '@shared/chat-wire.ts'
 import { SESSION_CHECK } from './rest'
 import { browserServers, firstHermes, HERMES_GONE, HERMES_PARAM, hermesIds, noteHome, onHermesIds } from './instance'
+import { noteOpened } from './restarts'
 import { noteAnswer, routeCall } from './route'
 
 /** An event from Hermes, and which Hermes. */
@@ -177,6 +178,7 @@ function linkTo(hermes: string | null): Link {
     if (state === 'open') {
       clearTimeout(link.awayTimer)
       link.awayTimer = undefined
+      noteOpened(hermes)
       set({ state, everOpened: true, away: false })
     } else {
       set({ state })

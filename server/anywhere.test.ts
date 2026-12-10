@@ -1557,6 +1557,7 @@ describe('production hardening regressions', () => {
     await new Promise<void>((done) => hermesServer.listen(0, '127.0.0.1', done))
     const hermesPort = (hermesServer.address() as net.AddressInfo).port
     const target: Hermes = {
+      target: { id: 'hermes' },
       url: new URL(`http://127.0.0.1:${hermesPort}`),
       prefix: '',
       restAuth: async () => ({ headers: {}, credential: 'c' }),

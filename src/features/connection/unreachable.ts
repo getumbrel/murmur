@@ -6,6 +6,7 @@
 // no one server is to blame.
 
 import { useAway } from '@/hermes/gateway'
+import { useRestarting } from '@/hermes/restarts'
 import { troubleOf, useServer, useSeveral } from '@/state/connection'
 import { useAway as useAwayAll } from '@/state/reach'
 
@@ -13,6 +14,7 @@ import { useAway as useAwayAll } from '@/state/reach'
 export function useUnreachable(hermes: string | null | undefined): string | undefined {
   const several = useSeveral()
   const away = useAway(hermes)
+  const restarting = useRestarting(hermes)
   const all = useAwayAll()
   const server = useServer(hermes)
   if (!several || all === 'offline' || all === 'murmur') return undefined
@@ -21,5 +23,6 @@ export function useUnreachable(hermes: string | null | undefined): string | unde
   const trouble = troubleOf(server)
   if (trouble === 'outdated') return `${name} needs an update`
   if (trouble === 'sign-in') return `${name} needs signing in`
-  return away ? `Can’t reach ${name}` : undefined
+  if (!away) return undefined
+  return restarting ? `${name} is restarting` : `Can’t reach ${name}`
 }

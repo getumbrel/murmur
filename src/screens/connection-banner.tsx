@@ -2,6 +2,7 @@ import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation } from 'wouter'
 import { useConnections } from '@/hermes/gateway'
+import { useAllRestarting } from '@/hermes/restarts'
 import { firstHermes, hermesOf, homeOf } from '@/hermes/instance'
 import { troubleOf, useHermesIds, useServers, type HermesConnection, type Trouble } from '@/state/connection'
 import { useAway, type Away } from '@/state/reach'
@@ -17,6 +18,8 @@ import { useAwayWords } from '@/features/connection/away-words'
 // what to check; if it's this device that's offline, or Murmur itself that
 // can't be reached (away from home, say), it says that instead, and that the
 // chats on screen are as they were last seen (state/reach.ts, state/kept.ts).
+// When Murmur is restarting Hermes, it says just that until Hermes is back
+// (hermes/restarts.ts).
 // When Hermes is back it says "Connected" with a tick, folds
 // back into the capsule, and goes. It hangs just below the header bar, so the
 // chat's name stays readable, centred on the conversation (beside the sidebar
@@ -28,7 +31,7 @@ import { useAwayWords } from '@/features/connection/away-words'
 // say so where they are (features/home/roster.tsx), so the island stays out of
 // it unless none of them can be reached.
 
-type Phase = 'hidden' | 'connecting' | 'reconnecting' | 'lost' | 'back'
+type Phase = 'hidden' | 'connecting' | 'reconnecting' | 'restarting' | 'lost' | 'back'
 
 /** The Hermes the screen in view is about; none on a screen that's about them all. */
 function hermesInView(location: string): string | null | undefined {
@@ -58,12 +61,14 @@ export function ConnectionBanner({ inset = 0, hold = false }: { inset?: number; 
   const server = inView ? servers.find((s) => s.id === inView) : undefined
   // One the app can't use as it is (too old, signed out) isn't dialed: said at once, and for as long as it's so.
   const trouble = several ? troubleOf(server) : undefined
+  const restarting = useAllRestarting(about)
   const phase = usePhase(
     about.every(down),
     about.some((id) => !!links[id ?? '']?.everOpened),
     hold,
     !!away,
     several,
+    restarting,
   )
   return (
     <Island
@@ -80,12 +85,13 @@ export function ConnectionBanner({ inset = 0, hold = false }: { inset?: number; 
 /**
  * `away`: it's known what's out of reach for everything, and that it's worth
  * saying (state/reach.ts). `alone`: one of several Hermes may be away by itself,
- * which only time tells.
+ * which only time tells. `restarting`: Murmur is restarting it, which is all
+ * there is to say until it's back.
  */
-function usePhase(down: boolean, everOpened: boolean, hold: boolean, away: boolean, alone: boolean) {
+function usePhase(down: boolean, everOpened: boolean, hold: boolean, away: boolean, alone: boolean, restarting: boolean) {
   const [phase, setPhase] = useState<Phase>('hidden')
   const shown = useRef(false)
-  shown.current = phase === 'connecting' || phase === 'reconnecting' || phase === 'lost'
+  shown.current = phase !== 'hidden' && phase !== 'back'
   // Counted from when Hermes went away, not from when the splash let go, so a
   // cold start that already waited on the splash doesn't wait all over again.
   const since = useRef(0)
@@ -109,15 +115,16 @@ function usePhase(down: boolean, everOpened: boolean, hold: boolean, away: boole
     // Still away: say what's out of reach and what to check, not just "reconnecting".
     if (away) return setPhase('lost')
     const waited = Date.now() - since.current
-    const trying = everOpened ? 'reconnecting' : 'connecting'
+    const trying = restarting ? 'restarting' : everOpened ? 'reconnecting' : 'connecting'
     const show = setTimeout(() => setPhase((p) => (p === 'lost' ? p : trying)), Math.max(0, 1500 - waited))
     // Still away by itself: say what to check, not just "reconnecting". Sooner when it was never reached at all.
-    const give = alone ? setTimeout(() => setPhase('lost'), Math.max(0, (everOpened ? 12_000 : 6000) - waited)) : undefined
+    const give =
+      alone && !restarting ? setTimeout(() => setPhase('lost'), Math.max(0, (everOpened ? 12_000 : 6000) - waited)) : undefined
     return () => {
       clearTimeout(show)
       clearTimeout(give)
     }
-  }, [down, everOpened, hold, away, alone])
+  }, [down, everOpened, hold, away, alone, restarting])
 
   return phase
 }
@@ -249,6 +256,8 @@ export function Island({
                         </span>
                       ) : phase === 'back' ? (
                         'Connected'
+                      ) : phase === 'restarting' ? (
+                        `${name} is restarting…`
                       ) : phase === 'connecting' ? (
                         `Connecting to ${name}…`
                       ) : (

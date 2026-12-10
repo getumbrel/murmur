@@ -9,6 +9,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import type http from 'node:http'
 import { memo, sessionSecret, setting } from './config.ts'
 import { appendCookie, readCookie, readJson, secure, sendJson } from './http.ts'
+import { restarting } from './restarts.ts'
 
 const COOKIE = 'murmur_session'
 const MAX_AGE_S = 30 * 24 * 60 * 60
@@ -63,7 +64,9 @@ function rateLimited(ip: string) {
 /** Handles /murmur/session, /murmur/login and /murmur/logout. Returns false for other paths. */
 export async function handleAccess(req: http.IncomingMessage, res: http.ServerResponse, path: string) {
   if (path === '/murmur/session' && req.method === 'GET') {
-    sendJson(res, 200, { required: accessRequired(), signedIn: isSignedIn(req) })
+    const signedIn = isSignedIn(req)
+    // Which Hermes Murmur is restarting, so a page that's lost its connection says so (src/state/reach.ts).
+    sendJson(res, 200, { required: accessRequired(), signedIn, ...(signedIn && { restarting: restarting() }) })
     return true
   }
   if (path === '/murmur/logout' && req.method === 'POST') {

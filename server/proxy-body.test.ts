@@ -26,6 +26,7 @@ async function proxied() {
     }),
   )
   const target = {
+    target: { id: 'hermes' },
     url: new URL(`http://127.0.0.1:${hermesPort}`),
     prefix: '',
     restAuth: async () => ({ headers: {}, credential: 'c' }),

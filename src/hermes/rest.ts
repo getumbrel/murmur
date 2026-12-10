@@ -3,6 +3,7 @@
 
 import { redialNow } from './gateway'
 import { firstHermes, HERMES_GONE, HERMES_HEADER, HERMES_PARAM } from './instance'
+import { noteRestart } from './restarts'
 import { noteAnswer, routePath } from './route'
 
 export class HermesError extends Error {
@@ -42,6 +43,8 @@ async function request<T>(method: string, path: string, body?: unknown, init?: I
   const { hermes: said, ...rest } = init ?? {}
   // To the Hermes of the agent the path names (route.ts), or the one said.
   const to = routePath(path, body, said)
+  // Its connection is about to drop for a few seconds: that's the restart, not Hermes gone (restarts.ts).
+  if (method === 'POST' && /^\/api\/gateway\/restart(?:[?#]|$)/.test(to.path)) noteRestart(to.hermes)
   let res: Response
   try {
     res = await fetch(`/hermes${to.path}`, {

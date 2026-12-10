@@ -11,6 +11,7 @@ import type { Hermes } from './hermes.ts'
 import { HERMES_PARAM } from './connection.ts'
 import { accepted, sendJson } from './http.ts'
 import { sendReturnPage } from './oauth-return.ts'
+import { noteIfRestart } from './restarts.ts'
 
 const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer'])
 // Browser-side identity never reaches Hermes; Murmur speaks for the browser.
@@ -94,6 +95,7 @@ export function createProxy(pick: Pick, { maxBody = MAX_PROXY_BODY }: { maxBody?
       body = Buffer.concat(chunks)
     }
     if (!mayReadKey(url, body)) return sendJson(res, 403, { error: 'not_for_browsers' })
+    noteIfRestart(hermes.target.id, req.method, url.pathname.replace(/^\/hermes/, ''))
     const send = async (retried: boolean) => {
       let auth: Awaited<ReturnType<Hermes['restAuth']>>
       try {
