@@ -397,6 +397,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
+				MURMUR_APP_STORE_ID = 6845656244;
 				PRODUCT_BUNDLE_IDENTIFIER = com.umbrel.murmur;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -422,6 +423,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
+				MURMUR_APP_STORE_ID = 6845656244;
 				PRODUCT_BUNDLE_IDENTIFIER = com.umbrel.murmur;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
