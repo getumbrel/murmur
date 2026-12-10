@@ -23,8 +23,13 @@ const ANYWHERE_MARK = 'murmur-anywhere'
 const ANYWHERE_MARK_LINE = /^murmur-anywhere\s*:/i
 const HEAD_END = Buffer.from('\r\n\r\n')
 const MAX_UPGRADE_HEAD = 32 * 1024
-/** Upper bound on a buffered non-GET request body so a replayable upload cannot exhaust server memory. */
-export const MAX_PROXY_BODY = 64 * 1024 * 1024
+/** The biggest file Hermes takes in one upload (the composer says so too). */
+export const HERMES_MAX_FILE = 100 * 1024 * 1024
+/**
+ * Upper bound on a buffered non-GET request body so a replayable upload cannot exhaust server memory:
+ * the biggest file Hermes takes, with room for the form it's sent in.
+ */
+export const MAX_PROXY_BODY = HERMES_MAX_FILE + 1024 * 1024
 
 // Hermes pages carry its session token; only files the person asked for may be markup.
 const MARKUP = /^\s*(text\/html|application\/xhtml|image\/svg|text\/xml|application\/xml)/i
