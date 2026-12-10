@@ -48,7 +48,7 @@ const ALERT = { title: 'Murmur', body: 'Something new from your agents.' }
 
 /** What Apple is sent. `m` is the note, still encrypted; `k`, the key it's for. */
 export function payloadFor({ body, kid }: Pick<Alert, 'body' | 'kid'>) {
-  return JSON.stringify({ aps: { alert: ALERT, 'mutable-content': 1, sound: 'default' }, m: body.toString('base64url'), k: kid })
+  return JSON.stringify({ aps: { alert: ALERT, 'mutable-content': 1, sound: 'murmur.caf' }, m: body.toString('base64url'), k: kid })
 }
 
 /** How long a Live Activity's state holds: then it shows as out of touch, or, done, leaves the Lock Screen. */

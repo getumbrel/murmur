@@ -36,7 +36,7 @@ What Apple gets:
 
 ```json
 {
-  "aps": { "alert": { "title": "Murmur", "body": "Something new from your agents." }, "mutable-content": 1, "sound": "default" },
+  "aps": { "alert": { "title": "Murmur", "body": "Something new from your agents." }, "mutable-content": 1, "sound": "murmur.caf" },
   "m": "<the note, still encrypted, base64url>",
   "k": "<key id>"
 }

@@ -26,6 +26,7 @@ final class NotificationService: UNNotificationServiceExtension {
     let note = opened.note
     content.title = note.title
     content.body = note.body
+    content.sound = UNNotificationSound(named: UNNotificationSoundName("murmur.caf"))
     if let tag = note.tag { content.threadIdentifier = tag }
     var place: [AnyHashable: Any] = ["k": opened.key, "murmur": opened.murmur]
     if let href = note.href { place["href"] = href }

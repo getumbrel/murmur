@@ -567,7 +567,7 @@ describe('from Murmur’s server to Apple and Google', () => {
     const [{ headers, payload }] = sent
     expect(headers).toMatchObject({ ':path': `/3/device/${token}`, 'apns-push-type': 'alert', 'apns-priority': '10', 'apns-topic': 'com.umbrel.murmur' })
     expect(Number(headers['apns-expiration'])).toBeGreaterThan(Date.now() / 1000 + 23 * 60 * 60)
-    expect(payload.aps).toEqual({ alert: { title: 'Murmur', body: 'Something new from your agents.' }, 'mutable-content': 1, sound: 'default' })
+    expect(payload.aps).toEqual({ alert: { title: 'Murmur', body: 'Something new from your agents.' }, 'mutable-content': 1, sound: 'murmur.caf' })
     expect(payload.k).toBe('k1')
     // Nothing of the note shows outside the ciphertext.
     expect(JSON.stringify(payload)).not.toMatch(/Atlas|Lisbon|chat/)

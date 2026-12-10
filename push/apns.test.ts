@@ -56,7 +56,7 @@ afterEach(() => vi.restoreAllMocks())
 describe('what Apple is sent', () => {
   it('is an alert in Murmur’s own words, carrying the note as it came and the key it’s for', () => {
     expect(JSON.parse(payloadFor({ body: Buffer.from([1, 2, 250]), kid: 'k1' }))).toEqual({
-      aps: { alert: { title: 'Murmur', body: 'Something new from your agents.' }, 'mutable-content': 1, sound: 'default' },
+      aps: { alert: { title: 'Murmur', body: 'Something new from your agents.' }, 'mutable-content': 1, sound: 'murmur.caf' },
       m: 'AQL6',
       k: 'k1',
     })
