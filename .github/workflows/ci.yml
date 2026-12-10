@@ -75,7 +75,7 @@ jobs:
           if grep -q "$key" served logged; then echo "The key got out"; exit 1; fi
           if docker exec murmur-keyed grep -rqs "$key" /data /app/dist; then echo "The key was written down"; exit 1; fi
       - if: failure()
-        run: docker logs murmur; docker logs murmur-keyed || true
+        run: docker logs murmur || true; docker logs murmur-keyed || true
 
   # Murmur's expectations of Hermes, checked against the Hermes it ships
   # (test/contract). A fake model stands in for a real one, so no key is needed.

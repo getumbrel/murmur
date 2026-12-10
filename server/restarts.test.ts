@@ -66,6 +66,32 @@ describe('Hermes that Murmur is restarting', () => {
     expect(Object.keys(restarting())).toContain('own-restart')
   })
 
+  it('are listed under a Hermes chosen in the app from its first restart, not only after Murmur restarts', async () => {
+    const fresh = mkdtempSync(join(tmpdir(), 'murmur-restarts-added-'))
+    // (As on umbrelOS: a key given for the Hermes Agent app's address, which the app then chooses.)
+    const env = { MURMUR_HERMES_KEY_URL: url, MURMUR_HERMES_KEY: TOKEN }
+    const other = await startServer({ port: 0, host: '127.0.0.1', dataDir: fresh, env })
+    try {
+      const ask = async (method: string, path: string, body?: unknown) => {
+        const res = await fetch(`${other.url}${path}`, {
+          method,
+          headers: { 'content-type': 'application/json', origin: other.url },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        })
+        return (await res.json()) as Record<string, unknown>
+      }
+      const added = await ask('POST', '/murmur/connections', { url, activate: true })
+      const id = (added.connection as { id?: string } | undefined)?.id
+      expect(id).toMatch(/^(?!new$)./)
+      await ask('POST', `/hermes/api/gateway/restart?hermes=${id}`)
+      expect(Object.keys((await ask('GET', '/murmur/session')).restarting as object)).toContain(id)
+      expect(Object.keys(restarting())).not.toContain('new')
+    } finally {
+      await other.close()
+      rmSync(fresh, { recursive: true, force: true })
+    }
+  })
+
   it('are over after a while, whether or not they came back', () => {
     const later = Date.now() + RESTART_MS
     expect(restarting(later)).toEqual({})

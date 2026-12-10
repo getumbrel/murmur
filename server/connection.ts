@@ -320,8 +320,12 @@ async function add(res: http.ServerResponse, body: Body) {
   return target
 }
 
-/** A trial that became a saved Hermes keeps its sign-in there from now on. */
+/**
+ * A trial that became a saved Hermes keeps its sign-in there from now on, and goes by its saved
+ * id: what's noted of it (a restart it's asked for, say) is for that Hermes, not for "new".
+ */
 function keepingAs(hermes: Hermes, id: string) {
+  hermes.target.id = id
   hermes.keepSignIn((sso: Sso) => updateTarget(id, { sso }))
   return hermes
 }
