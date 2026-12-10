@@ -1,6 +1,8 @@
-// A pretend umbrelOS sign-in in front of a Murmur you're running, for working
-// on what happens behind it without an Umbrel: the iPhone app's sign-in
-// (docs/IOS.md), or a session that runs out under an open page.
+// A pretend umbrelOS sign-in in front of a Murmur you're running, for testing
+// browser-behind-umbrelOS sessions without an Umbrel (such as a session that
+// runs out under an open browser page). Murmur's native iPhone and Android apps
+// connect straight to Murmur's own listener over Anywhere and never pass through
+// umbrelOS's app gateway.
 //
 //   node dev/fake-gateway.ts [--murmur http://localhost:3000] [--port 18793] [--login 2000] [--password umbrel] [--https] [--reset-certificate]
 //

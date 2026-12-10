@@ -48,10 +48,12 @@ export function validVapidKeys(keys: unknown): keys is VapidKeys {
   }
 }
 
-/** A browser's push key: a point on P-256, which a made-up one isn't. */
+/** A browser's push key: an uncompressed point on P-256 (65 bytes starting with 0x04), which a made-up one isn't. */
 export function validPushKey(key: string) {
   try {
-    ECDH.convertKey(unb64(key), 'prime256v1')
+    const raw = unb64(key)
+    if (raw.length !== 65 || raw[0] !== 4) return false
+    ECDH.convertKey(raw, 'prime256v1')
     return true
   } catch {
     return false
@@ -85,6 +87,10 @@ export function vapidAuthorization(endpoint: string, keys: VapidKeys, now = Date
  * salt and Murmur's one-time key pair are fresh each time; tests pass them in.
  */
 export function encrypt(subscription: Subscription, payload: Buffer, fixed?: { salt: Buffer; privateKey: Buffer }) {
+  // Single aes128gcm record: plaintext + 1-byte delimiter (0x02) + 16-byte GCM tag must fit in RECORD_SIZE.
+  if (payload.length > RECORD_SIZE - 17) {
+    throw new RangeError(`Push payload too large (${payload.length} bytes; max ${RECORD_SIZE - 17})`)
+  }
   const receiver = unb64(subscription.keys.p256dh)
   const auth = unb64(subscription.keys.auth)
   const salt = fixed?.salt ?? randomBytes(16)
@@ -114,6 +120,7 @@ export async function sendPush(subscription: Subscription, payload: string, keys
   try {
     const res = await fetch(subscription.endpoint, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         authorization: vapidAuthorization(subscription.endpoint, keys),
         'content-encoding': 'aes128gcm',
@@ -124,7 +131,8 @@ export async function sendPush(subscription: Subscription, payload: string, keys
       body: encrypt(subscription, Buffer.from(payload)),
       signal: AbortSignal.timeout(15_000),
     })
-    await res.body?.cancel().catch(() => {})
+    if (res.status >= 200 && res.status < 300) await res.arrayBuffer().catch(() => {})
+    else await res.body?.cancel().catch(() => {})
     // 404 and 410: the browser unsubscribed, or the subscription expired.
     return { status: res.status, gone: res.status === 404 || res.status === 410 }
   } catch {

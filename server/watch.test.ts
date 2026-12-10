@@ -132,6 +132,31 @@ describe('chats', () => {
     expect(told).toEqual([{ kind: 'ended', tag: 'murmur:chat:c3' }])
   })
 
+  it('emits ended when a busy turn 2+ is cancelled or fails without a new assistant reply', async () => {
+    const { state, told, watcher } = fakeHermes()
+    state.sessions.atlas = [{ id: 'c3' }]
+    // Turn 1 finishes normally and records chat.told = 100.
+    state.live = [{ id: 'rt3', session_key: 'c3', status: 'working' }]
+    await watcher.chats()
+    state.messages.c3 = [
+      { role: 'user', content: 'First', timestamp: 90 },
+      { role: 'assistant', content: 'First reply.', timestamp: 100 },
+    ]
+    state.live = [{ id: 'rt3', session_key: 'c3', status: 'idle' }]
+    await watcher.chats()
+    expect(told).toEqual([
+      { kind: 'note', note: { title: 'Atlas', body: 'First reply.', tag: 'murmur:chat:c3', href: '/chat/atlas/c3' } },
+    ])
+
+    // Turn 2 starts working, then stops without writing a new assistant reply.
+    state.live = [{ id: 'rt3', session_key: 'c3', status: 'working' }]
+    await watcher.chats()
+    state.messages.c3.push({ role: 'user', content: 'Second', timestamp: 110 })
+    state.live = [{ id: 'rt3', session_key: 'c3', status: 'idle' }]
+    await watcher.chats()
+    expect(told.slice(1)).toEqual([{ kind: 'ended', tag: 'murmur:chat:c3' }])
+  })
+
   it('never tells a chat that was idle all along', async () => {
     const { state, told, watcher } = fakeHermes()
     state.sessions.atlas = [{ id: 'c4' }]

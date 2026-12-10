@@ -16,6 +16,7 @@ type IrohConnection = import('@number0/iroh').Connection
 type IrohStream = import('@number0/iroh').BiStream
 
 const READ_BYTES = 64 * 1024
+const MAX_CONCURRENT_BI_STREAMS = 64n
 const hex = (bytes: number[]) => Buffer.from(bytes).toString('hex')
 const bytesOf = (text: string) => Array.from(Buffer.from(text))
 
@@ -43,6 +44,11 @@ function stream({ send, recv }: IrohStream): Stream {
 }
 
 function connection(conn: IrohConnection): Connection {
+  try {
+    conn.setMaxConcurrentBiStreams?.(MAX_CONCURRENT_BI_STREAMS)
+  } catch {
+    // Ignore if closed or unsupported.
+  }
   return {
     remoteId: hex(conn.remoteId().toBytes()),
     accept: () =>
@@ -114,6 +120,27 @@ function library(iroh: Iroh): Library {
   }
 }
 
+/** True when the library simply has no binary for this machine (e.g. a universal Mac build on Intel), not a broken binary failing to load. */
+function missingBinary(error: unknown): boolean {
+  const err = error as NodeJS.ErrnoException & { cause?: unknown }
+  if (err?.code === 'ERR_MODULE_NOT_FOUND' || err?.code === 'MODULE_NOT_FOUND') return true
+  if (typeof err?.message === 'string' && err.message.startsWith('Cannot find native binding')) {
+    let cur: unknown = err.cause
+    if (!cur) return true
+    while (cur && typeof cur === 'object') {
+      const cause = cur as NodeJS.ErrnoException & { cause?: unknown }
+      const notFound =
+        cause.code === 'MODULE_NOT_FOUND' ||
+        cause.code === 'ERR_MODULE_NOT_FOUND' ||
+        (typeof cause.message === 'string' && /^Unsupported (architecture|OS)/.test(cause.message))
+      if (!notFound) return false
+      cur = cause.cause
+    }
+    return true
+  }
+  return false
+}
+
 /**
  * The library, or null where it can't be loaded. `from`: a folder that holds it, for an app that carries it beside
  * itself rather than in node_modules (the desktop app: desktop/scripts/after-pack.cjs puts it there, with the binary
@@ -132,10 +159,9 @@ export async function loadIroh(from?: string): Promise<Library | null> {
     }
     return library(loaded.default ?? loaded)
   } catch (error) {
-    // Not installed is expected somewhere (an app built for a machine the library has no binary for carries none);
-    // installed and not loading is worth a line.
-    const code = (error as NodeJS.ErrnoException).code
-    if (code !== 'ERR_MODULE_NOT_FOUND' && code !== 'MODULE_NOT_FOUND') {
+    // Not installed (or no binary for this platform/arch, e.g. universal Mac on Intel) is expected;
+    // a binary present and failing to load is worth a line.
+    if (!missingBinary(error)) {
       console.warn(`Murmur: Anywhere isn’t available on this machine (${(error as Error).message.split('\n')[0]}).`)
     }
     return null

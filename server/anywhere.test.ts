@@ -1,7 +1,7 @@
 import http from 'node:http'
-import type net from 'node:net'
+import net from 'node:net'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,6 +9,8 @@ import {
   CODE_MS,
   MARK,
   MAX_FAILURES,
+  MAX_STRANGER_CONNECTIONS,
+  MAX_STREAMS_PER_CONNECTION,
   OffError,
   PAIR_PATH,
   PAIR_PATIENCE_MS,
@@ -32,9 +34,11 @@ import {
 } from './anywhere.ts'
 import { loadIroh } from './anywhere-iroh.ts'
 import { createRegistry } from '../gate/registry.ts'
-import { claimOf, hashed, idOf, proofOf, readVouch, type Vouch } from './vouch.ts'
+import { claimOf, hashed, idOf, MAX_PHONES, proofOf, readVouch, type Vouch } from './vouch.ts'
 import { useEnv } from './config.ts'
 import { startServer } from './app.ts'
+import { createProxy } from './proxy.ts'
+import type { Hermes } from './hermes.ts'
 
 // Comparing secrets is watched, to see that it's never skipped.
 vi.mock('node:crypto', async (original) => {
@@ -236,12 +240,25 @@ beforeAll(async () => {
     if (path === '/big') return say(res, BIG)
     // Murmur's (or Hermes's) own refusal, which looks like Anywhere's in every way but the mark.
     if (path === '/forbidden') return say(res, '{"error":"unknown"}', 403)
+    if (path === '/spoof-mark') {
+      const body = '{"error":"unknown"}'
+      res.writeHead(403, {
+        'content-type': 'application/json',
+        'content-length': Buffer.byteLength(body),
+        'Murmur-Anywhere': 'unknown',
+      })
+      return void res.end(body)
+    }
     if (path === '/never') return
     if (path === '/drop') return void res.socket!.resetAndDestroy()
     if (path === '/silent') return void res.socket!.destroy()
     if (path === '/echo') {
       const chunks: Buffer[] = []
-      for await (const chunk of req) chunks.push(chunk as Buffer)
+      try {
+        for await (const chunk of req) chunks.push(chunk as Buffer)
+      } catch {
+        return
+      }
       entry.body = Buffer.concat(chunks).toString('latin1')
       return say(res, createHash('sha256').update(Buffer.concat(chunks)).digest('hex'))
     }
@@ -926,6 +943,10 @@ describe('the mark on Anywhere’s own answers', () => {
     const refused = await answerTo(phone.ask(get('/forbidden')))
     expect([refused.status, refused.text]).toEqual([403, '{"error":"unknown"}'])
     expect(markOf(refused.head)).toBeNull()
+    // Even if a backend response attempts to spoof Murmur-Anywhere, exchange() strips it.
+    const spoofed = await answerTo(phone.ask(get('/spoof-mark')))
+    expect([spoofed.status, spoofed.text]).toEqual([403, '{"error":"unknown"}'])
+    expect(markOf(spoofed.head)).toBeNull()
     for (const path of ['/hello', '/missing']) expect(markOf((await answerTo(phone.ask(get(path)))).head)).toBeNull()
   })
 
@@ -1279,32 +1300,25 @@ describe('when none of Murmur’s own relays can be reached', () => {
     expect(endpoint().public).toBe(false)
   })
 
-  it('falls back when its own answer but turn it away for two minutes, and waits longer each time that doesn’t change', async () => {
-    // The gate's list is down, say: the relays are up, but none will carry a Murmur it can't vouch for.
+  it('falls back when its own answer but turn it away for two minutes, and stays on public relays until one of its own becomes home', async () => {
+    // The gate's list is down (or clock skew > 5m): the relays answer /ping, but none will carry this Murmur.
     answering = true
     await until(3.75)
     expect(endpoint().public).toBe(false)
     await until(4.25)
     expect(endpoint().public).toBe(true)
-    // They answer for three minutes, so it goes back; none becomes home, so two minutes on it asks again, and two after that it's back.
-    await until(7.25)
-    expect(endpoint().public).toBe(true)
+    // /ping returning 200 OK while refused must NOT tear down public relays and cause recurring 4-minute blackouts.
     await until(7.75)
-    expect(endpoint().public).toBe(false)
-    await until(11.25)
-    expect(endpoint().public).toBe(false)
-    await until(11.75)
-    expect(endpoint().public).toBe(true)
-    // Six minutes this time, then twelve.
-    await until(17.75)
     expect(endpoint().public).toBe(true)
     await until(18.25)
-    expect(endpoint().public).toBe(false)
-    await until(22.25)
-    expect(endpoint().public).toBe(true)
-    await until(34.25)
     expect(endpoint().public).toBe(true)
     await until(34.75)
+    expect(endpoint().public).toBe(true)
+    // Once one of its own relays actually becomes home again, it stays for three minutes and then drops public relays cleanly.
+    endpoint().home!([RELAYS[0]])
+    await until(37.25)
+    expect(endpoint().public).toBe(true)
+    await until(38.25)
     expect(endpoint().public).toBe(false)
   })
 
@@ -1341,10 +1355,299 @@ describe('when none of Murmur’s own relays can be reached', () => {
     expect(fallsBack(RELAYS)).toBe(true)
     expect(fallsBack(['https://murmur-relay-sgp.umbrel.com.', 'HTTPS://MURMUR-RELAY-FRA.UMBREL.COM', 'https://murmur-relay-nyc.umbrel.com/'])).toBe(true)
     expect(fallsBack(RELAYS.slice(1))).toBe(false)
+    expect(fallsBack([RELAYS[0], RELAYS[0], RELAYS[0]])).toBe(false)
     expect(fallsBack([...RELAYS, 'https://relay.mine.example/'])).toBe(false)
     expect(fallsBack(['https://relay.mine.example/'])).toBe(false)
     // `MURMUR_ANYWHERE_RELAYS=iroh`: the public ones already.
     expect(fallsBack(null)).toBe(false)
+  })
+
+  it('rolls back fallback state when usePublic fails, and retries on the next tick', async () => {
+    await anywhere.stop()
+    let failOnce = true
+    const flakyLibrary: Library = {
+      idOf: transport.library.idOf,
+      async bind(options, serve) {
+        const ep = await transport.library.bind(options, serve)
+        return {
+          ...ep,
+          async usePublic(enable) {
+            if (failOnce) {
+              failOnce = false
+              throw new Error('transient relay error')
+            }
+            await ep.usePublic(enable)
+          },
+        }
+      },
+    }
+    anywhere = make({ library: async () => flakyLibrary, relays: () => RELAYS, fallback: () => true, probe })
+    elapsed = 0
+    await anywhere.turn(true)
+    // At 2.25m the first usePublic(true) throws -> state rolls back, endpoint stays non-public.
+    await until(2.25)
+    expect(endpoint().public).toBe(false)
+    // Next tick retries and succeeds.
+    await until(2.75)
+    expect(endpoint().public).toBe(true)
+  })
+
+  it('resets fallback timers on sleep/wake clock jumps and seeds initial home from endpoint.relay()', async () => {
+    await anywhere.stop()
+    const seededLibrary: Library = {
+      idOf: transport.library.idOf,
+      async bind(options, serve) {
+        const ep = await transport.library.bind(options, serve)
+        return { ...ep, relay: () => RELAYS[0] }
+      },
+    }
+    anywhere = make({ library: async () => seededLibrary, relays: () => RELAYS, fallback: () => true, probe })
+    elapsed = 0
+    await anywhere.turn(true)
+    // Seeded as home on RELAYS[0]: even without watchHome firing, never falls back.
+    await until(10)
+    expect(endpoint().public).toBe(false)
+    expect(probe).not.toHaveBeenCalled()
+
+    // Lose home, then simulate a 10-minute sleep jump (wall clock jumps without intermediate 30s ticks).
+    endpoint().home!([])
+    vi.setSystemTime(Date.now() + 10 * 60_000)
+    await vi.advanceTimersByTimeAsync(30_000)
+    // Sleep jump reset lostSince to now, so it must NOT immediately fall back.
+    expect(endpoint().public).toBe(false)
+  })
+})
+
+describe('production hardening regressions', () => {
+  it('refuses to overwrite a corrupt anywhere.json with a freshly generated key', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const corrupt = '{not valid json'
+    writeFileSync(file, corrupt)
+    anywhere = make()
+    expect(warn).toHaveBeenCalled()
+    await expect(anywhere.turn(true)).rejects.toThrow(/couldn’t be read|refusing to overwrite/i)
+    expect(readFileSync(file, 'utf8')).toBe(corrupt)
+    warn.mockRestore()
+  })
+
+  it('enforces strict request-line, Content-Length, HEAD_LIMIT, and Upgrade header rules', async () => {
+    await anywhere.addPhone(PHONE, 'iPhone')
+    const phone = transport.call(PHONE)
+    for (const bad of [
+      `GET /a /b HTTP/1.1\r\nHost: localhost:${port}\r\n\r\n`,
+      `get /hello HTTP/1.1\r\nHost: localhost:${port}\r\n\r\n`,
+      `GET /hello HTTP/2.0\r\nHost: localhost:${port}\r\n\r\n`,
+      `POST /echo HTTP/1.1\r\nHost: localhost:${port}\r\nContent-Length: 5abc\r\n\r\nhello`,
+      `POST /echo HTTP/1.1\r\nHost: localhost:${port}\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello`,
+      `GET /hello HTTP/1.1\r\nHost: localhost:${port}\r\nX-Pad: ${'a'.repeat(33 * 1024)}\r\n\r\n`,
+    ]) {
+      const stream = phone.ask(bad)
+      await stream.answer()
+      expect(stream.state.reset).toBe(true)
+    }
+    expect(seen).toHaveLength(0)
+
+    // Upgrade header without `Connection: upgrade` is NOT treated as an upgrade.
+    const fakeUpgrade = await answerTo(phone.ask(get('/hello', { Upgrade: 'websocket', Connection: 'keep-alive' })))
+    expect(fakeUpgrade.status).toBe(200)
+    expect(seen[0].headers.connection).toBe('close')
+  })
+
+  it('destroys the loopback socket on truncated Content-Length and chunked POST bodies', async () => {
+    await anywhere.addPhone(PHONE, 'iPhone')
+    const phone = transport.call(PHONE)
+
+    const truncatedCL = phone.ask(`POST /echo HTTP/1.1\r\nHost: localhost:${port}\r\nContent-Length: 100\r\n\r\nshort`, { finish: false })
+    await vi.waitFor(() => expect(seen).toHaveLength(1))
+    truncatedCL.finish()
+    await truncatedCL.answer()
+    expect(truncatedCL.state.reset).toBe(true)
+    await vi.waitFor(() => expect(seen[0].aborted).toBe(true))
+
+    const truncatedChunked = phone.ask(`POST /echo HTTP/1.1\r\nHost: localhost:${port}\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhel`, { finish: false })
+    await vi.waitFor(() => expect(seen).toHaveLength(2))
+    truncatedChunked.finish()
+    await truncatedChunked.answer()
+    expect(truncatedChunked.state.reset).toBe(true)
+    await vi.waitFor(() => expect(seen[1].aborted).toBe(true))
+  })
+
+  it('caps stranger connections and per-connection streams, evicts oldest phone past MAX_PHONES, and keeps known pair failures from locking strangers out', async () => {
+    await anywhere.addPhone(PHONE, 'First')
+    // Known phone sending wrong codes does NOT trigger stranger lockout.
+    const knownPhone = transport.call(PHONE)
+    for (let i = 0; i < MAX_FAILURES + 2; i++) {
+      expect((await answerTo(knownPhone.ask(pairWith('nonsense')))).status).toBe(403)
+    }
+    const { code } = await anywhere.newCode()
+    expect((await answerTo(transport.call(STRANGER).ask(pairWith(middle(code))))).status).toBe(200)
+
+    // Stranger connection cap closes excess strangers with 'busy'.
+    const strangers = Array.from({ length: MAX_STRANGER_CONNECTIONS }, (_, i) => transport.call(hex(0x40 + i)))
+    const overflow = transport.call(hex(0x99))
+    expect(overflow.caller.closed).toBe('busy')
+    for (const s of strangers) s.hangUp()
+
+    // Per-connection stream cap resets excess concurrent streams.
+    const streams = Array.from({ length: MAX_STREAMS_PER_CONNECTION }, () => knownPhone.ask(get('/never'), { finish: false }))
+    await vi.waitFor(() => expect(seen.length).toBeGreaterThanOrEqual(MAX_STREAMS_PER_CONNECTION))
+    const extra = knownPhone.ask(get('/hello'))
+    await extra.answer()
+    expect(extra.state.reset).toBe(true)
+    for (const s of streams) s.reset()
+
+    // Adding phones past MAX_PHONES evicts the oldest phone and closes its active connection.
+    for (let i = 0; i < MAX_PHONES; i++) {
+      await anywhere.addPhone(hex(0x60 + i), `Phone ${i}`)
+    }
+    expect((await on()).phones).toHaveLength(MAX_PHONES)
+    expect((await on()).phones.some((p) => p.id === PHONE)).toBe(false)
+    expect(knownPhone.caller.closed).toBe('forgotten')
+  })
+
+  it('handles stop() racing with lib.bind() and newCode() without leaking endpoints or throwing TypeError', async () => {
+    let resolveBind!: () => void
+    const slowBind = new Promise<void>((done) => (resolveBind = done))
+    const racingLibrary: Library = {
+      idOf: transport.library.idOf,
+      async bind(options, serve) {
+        await slowBind
+        return transport.library.bind(options, serve)
+      },
+    }
+    anywhere = make({ library: async () => racingLibrary })
+    const turning = anywhere.turn(true)
+    await sleep(5)
+    const stopping = anywhere.stop()
+    resolveBind()
+    await Promise.all([turning, stopping])
+    expect(transport.bound.every((b) => !b.open)).toBe(true)
+
+    // stop() during newCode()'s await vouch() must not throw TypeError on cleared code.
+    let releaseGate!: () => void
+    const slowGate = new Promise<void>((done) => (releaseGate = done))
+    anywhere = make({
+      gate: () => 'https://gate.example',
+      tell: async () => {
+        await slowGate
+        return new Response('{"ok":true}', { status: 200 })
+      },
+    })
+    const codeReq = anywhere.newCode()
+    await sleep(5)
+    const stopReq = anywhere.stop()
+    releaseGate()
+    const [result] = await Promise.all([codeReq, stopReq])
+    expect(result.code).toMatch(/^murmur:\/\/anywhere\//i)
+  })
+
+  it('strips Murmur-Anywhere in proxyHttp/proxyUpgrade, caps proxyHttp bodies, rejects OAuth WS upgrades, and serves /murmur/shell.json', async () => {
+    const hermesServer = http.createServer((req, res) => {
+      res.writeHead(403, { 'content-type': 'application/json', 'Murmur-Anywhere': 'unknown' })
+      res.end('{"error":"unknown"}')
+    })
+    hermesServer.on('upgrade', (_req, socket) => {
+      socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nMurmur-Anywhere: unknown\r\n\r\n')
+      socket.end()
+    })
+    await new Promise<void>((done) => hermesServer.listen(0, '127.0.0.1', done))
+    const hermesPort = (hermesServer.address() as net.AddressInfo).port
+    const target: Hermes = {
+      url: new URL(`http://127.0.0.1:${hermesPort}`),
+      prefix: '',
+      restAuth: async () => ({ headers: {}, credential: 'c' }),
+      socketAuth: async () => ({ param: ['token', 't'] as [string, string], credential: 'c' }),
+      reject: () => {},
+    } as unknown as Hermes
+    const proxy = createProxy(() => target, { maxBody: 1024 })
+    const proxyServer = http.createServer((req, res) => void proxy.proxyHttp(req, res, new URL(req.url!, 'http://x')))
+    proxyServer.on('upgrade', (req, socket: net.Socket, head) => void proxy.proxyUpgrade(req, socket, head, new URL(req.url!, 'http://x'), null))
+    await new Promise<void>((done) => proxyServer.listen(0, '127.0.0.1', done))
+    const proxyPort = (proxyServer.address() as net.AddressInfo).port
+
+    const staticDir = mkdtempSync(join(tmpdir(), 'murmur-shell-'))
+    const dataDir = mkdtempSync(join(tmpdir(), 'murmur-data-'))
+    const manifest = { version: 'abc123def456', files: [{ path: '/index.html', sha256: 'a'.repeat(64) }] }
+    writeFileSync(join(staticDir, 'murmur-shell.json'), JSON.stringify(manifest))
+    const murmur = await startServer({
+      port: 0,
+      host: '127.0.0.1',
+      dataDir,
+      staticDir,
+      env: { MURMUR_PASSWORD: 'secret', MURMUR_APP_STORES: 'none' },
+    })
+
+    try {
+      // proxyHttp strips Murmur-Anywhere
+      const httpRes = await fetch(`http://127.0.0.1:${proxyPort}/hermes/api/test`)
+      expect(httpRes.status).toBe(403)
+      expect(httpRes.headers.get('murmur-anywhere')).toBeNull()
+
+      // proxyHttp caps non-GET body size with 413
+      const bigRes = await fetch(`http://127.0.0.1:${proxyPort}/hermes/api/upload`, { method: 'POST', body: 'x'.repeat(2048) })
+      expect(bigRes.status).toBe(413)
+
+      // proxyUpgrade strips Murmur-Anywhere from raw 101 response headers
+      const rawUpgrade = await new Promise<string>((resolve, reject) => {
+        const sock = net.connect(proxyPort, '127.0.0.1', () => {
+          sock.write(`GET /hermes/api/ws HTTP/1.1\r\nHost: 127.0.0.1:${proxyPort}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`)
+        })
+        let out = ''
+        sock.on('data', (chunk) => (out += chunk.toString('latin1')))
+        sock.on('end', () => resolve(out))
+        sock.on('error', reject)
+      })
+      expect(rawUpgrade).toMatch(/^HTTP\/1\.1 101 /)
+      expect(rawUpgrade.toLowerCase()).not.toContain('murmur-anywhere')
+
+      // app.ts rejects WebSocket upgrade requests on OAuth callback paths
+      const oauthUpgrade = await new Promise<string>((resolve, reject) => {
+        const sock = net.connect(murmur.port, '127.0.0.1', () => {
+          sock.write(
+            `GET /hermes/api/mcp/oauth/callback/notion HTTP/1.1\r\nHost: 127.0.0.1:${murmur.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`,
+          )
+        })
+        let out = ''
+        sock.on('data', (chunk) => (out += chunk.toString('latin1')))
+        sock.on('end', () => resolve(out))
+        sock.on('error', reject)
+      })
+      expect(oauthUpgrade).toMatch(/^HTTP\/1\.1 404 /)
+
+      // app.ts serves /murmur/shell.json with Content-Type: application/json and Cache-Control: no-cache even when signed out
+      const shellRes = await fetch(`${murmur.url}/murmur/shell.json`)
+      expect(shellRes.status).toBe(200)
+      expect(shellRes.headers.get('content-type')).toBe('application/json')
+      expect(shellRes.headers.get('cache-control')).toBe('no-cache')
+      expect(await shellRes.json()).toEqual(manifest)
+    } finally {
+      await murmur.close()
+      useEnv(process.env)
+      proxyServer.closeAllConnections()
+      hermesServer.closeAllConnections()
+      await Promise.all([new Promise((done) => proxyServer.close(done)), new Promise((done) => hermesServer.close(done))])
+      rmSync(staticDir, { recursive: true, force: true })
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('quietly returns null from loadIroh when no native binary exists for this platform without logging npm bug warnings', async () => {
+    const fakeDir = mkdtempSync(join(tmpdir(), 'murmur-iroh-missing-'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      writeFileSync(
+        join(fakeDir, 'index.js'),
+        `const err = new Error('Cannot find native binding. npm has a bug related to optional dependencies.');
+         const cause = Object.assign(new Error("Cannot find module './iroh.darwin-x64.node'"), { code: 'MODULE_NOT_FOUND' });
+         err.cause = cause;
+         throw err;`,
+      )
+      expect(await loadIroh(fakeDir)).toBeNull()
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+      rmSync(fakeDir, { recursive: true, force: true })
+    }
   })
 })
 

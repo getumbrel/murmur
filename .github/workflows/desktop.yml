@@ -14,6 +14,7 @@ on:
     paths:
       - desktop/**
       - server/**
+      - shared/**
       - src/**
       - public/**
       - '*.html'
@@ -26,6 +27,7 @@ on:
     paths:
       - desktop/**
       - server/**
+      - shared/**
       - src/**
       - public/**
       - '*.html'
@@ -142,6 +144,7 @@ jobs:
           BUILDS: ${{ matrix.smoke }}
           SHOT: smoke/${{ matrix.name }}.png
         run: |
+          set -o pipefail
           display=()
           if [ "$RUNNER_OS" = Linux ]; then
             # Ubuntu's AppArmor keeps Chromium's sandbox from starting an unpacked build.

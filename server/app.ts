@@ -18,7 +18,7 @@ import { handleConnection, hermesFor, onDrop, requestTarget, syncHermesCookie } 
 import { accepted, hostAllowed, originAllowed, requestUrl, sendJson } from './http.ts'
 import { APP_FLOOR } from '../shared/native-app.ts'
 import { handleNotifications, startNotifications, stopNotifications, type NativeNote } from './notifications.ts'
-import { isOAuthReturn } from './oauth-return.ts'
+import { isOAuthReturn, OAUTH_RETURN } from './oauth-return.ts'
 import { handleSignIn, isSignInReturn, signInReturn } from './sso.ts'
 import { createProxy, refuse } from './proxy.ts'
 import { handleSetup, setupSettled, startSetup } from './setup.ts'
@@ -283,6 +283,22 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       // A notification's link opens on the Hermes it's from (?hermes=<id>).
       syncHermesCookie(req, res, page ? url : undefined)
       if (page) return serveStatic(staticDir, req, res, url)
+      if (path === '/murmur/shell.json' && (req.method === 'GET' || req.method === 'HEAD')) {
+        const manifest = join(staticDir, 'murmur-shell.json')
+        const stat = statSafe(manifest)
+        if (!stat?.isFile()) return sendJson(res, 404, { error: 'not_found' })
+        res.writeHead(200, {
+          ...STATIC_HEADERS,
+          'content-type': 'application/json',
+          'content-length': stat.size,
+          'cache-control': 'no-cache',
+        })
+        if (req.method === 'HEAD') return void res.end()
+        createReadStream(manifest)
+          .on('error', () => res.destroy())
+          .pipe(res)
+        return
+      }
       const mutating = req.method !== 'GET' && req.method !== 'HEAD'
       if ((isHermes(path) || mutating) && !originAllowed(req)) return sendJson(res, 403, { error: 'cross_origin' })
       if (isHermes(path) && !isHermesApi(path)) return sendJson(res, 404, { error: 'not_found' })
@@ -298,7 +314,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       if (await handleMatrix(req, res, path)) return
       if (await handleNotifications(req, res, path)) return
       if (await handleAskAgain(req, res, path)) return
-      if (req.method === 'GET' && path === '/murmur/anywhere') await storesOpened()
+      if (req.method === 'GET' && path === '/murmur/anywhere') storesOpened()
       if (await handleAnywhere(req, res, path)) return
       if (await handleNews(req, res, path)) return
       if (await handleStores(req, res, path)) return
@@ -322,7 +338,9 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
     socket.on('error', () => socket.destroy())
     const url = requestUrl(req)
     if (!url) return refuse(socket, 400, 'Bad Request')
-    if (!isHermesApi(url.pathname)) return refuse(socket, 404, 'Not Found')
+    if (!isHermesApi(url.pathname) || isOAuthReturn(req, url.pathname) || url.pathname.startsWith(OAUTH_RETURN)) {
+      return refuse(socket, 404, 'Not Found')
+    }
     if (!carriesHeader(req) || !hostAllowed(req) || !originAllowed(req)) return refuse(socket, 403, 'Forbidden')
     if (!isSignedIn(req)) return refuse(socket, 401, 'Unauthorized')
     setupSettled()

@@ -18,6 +18,12 @@
 // be vouched for). When nothing answers, the network is down, and it asks
 // again next time.
 //
+// When fallback happened because Murmur's own relays answered `/ping` yet
+// refused connections (`refused`), `/ping` returning 200 OK is no sign they've
+// stopped refusing: public relays stay up until one of Murmur's own actually
+// becomes home again, avoiding recurring blackouts during a gate outage or
+// clock skew.
+//
 // The apps follow the same rule (MurmurKit's Fallback.swift, the relay's
 // Fallback.kt), though they don't need to for the two to meet: a phone finds
 // a Murmur on any relay through the lookup by id, whatever relays it uses
@@ -40,6 +46,7 @@ export const FALLBACK = {
 
 export type Times = typeof FALLBACK
 export type Step = 'fall back' | 'go back' | null
+export type Reason = 'unreachable' | 'refused' | null
 
 /** A relay's host, without the dot the library sometimes ends one with ("relay.example." is "relay.example"). */
 const hostOf = (relay: string) => {
@@ -56,27 +63,43 @@ export const isOurs = (relay: string, ours: string[]) => {
   return !!host && ours.some((own) => hostOf(own) === host)
 }
 
-/** Whether two lists name the same relays, in any order and spelling. */
-export const sameRelays = (a: string[] | null, b: string[]) =>
-  !!a && a.length === b.length && a.every((relay) => isOurs(relay, b))
+/** Whether two lists name the same set of relays, in any order and spelling (ignoring duplicates). */
+export function sameRelays(a: string[] | null, b: string[]) {
+  if (!a) return false
+  const hosts = (list: string[]) => {
+    const set = new Set<string>()
+    for (const relay of list) {
+      const host = hostOf(relay)
+      if (!host) return null
+      set.add(host)
+    }
+    return set
+  }
+  const setA = hosts(a)
+  const setB = hosts(b)
+  if (!setA || !setB || setA.size !== setB.size) return false
+  for (const host of setA) if (!setB.has(host)) return false
+  return true
+}
 
 /**
  * The rule, with no clock or network of its own: it's told what the endpoint's home is, what asking the relays found,
  * and the time, and says what to do. It starts with nothing home yet, as an endpoint does.
  */
 export function fallback(ours: string[], now: number, times: Times = FALLBACK) {
-  /** The public relays are in use. */
+  /** The public relays are in use, and why they were added. */
   let using = false
+  let reason: Reason = null
   /** One of ours is home right now; since when none has been. */
   let ourHome = false
   let lostSince: number | null = now
-  /** Since when ours have answered every time they were asked (while the public ones are in use). */
+  /** Since when ours have been ready to take over again (answering for `unreachable`, or actually home for `refused`). */
   let answeringSince: number | null = null
-  /** When it last went back, until that has lasted; and how long ours must answer before going back. */
+  /** When it last went back, until that has lasted; and how long ours must hold before going back. */
   let backAt: number | null = null
   let patience = times.upMs
   /** What asking found when it was last due to fall back: a reason to, and a public relay that answered. */
-  let confirmed = false
+  let confirmed: Reason = null
   /** Since when ours have answered at every look while it was due, with none of them home (they're turning it away). */
   let refusedSince: number | null = null
 
@@ -87,24 +110,70 @@ export function fallback(ours: string[], now: number, times: Times = FALLBACK) {
     get using() {
       return using
     },
+    get reason() {
+      return reason
+    },
     /** The relays the endpoint is at home on now. */
     home(relays: string[], at: number) {
       ourHome = relays.some((relay) => isOurs(relay, ours))
       if (ourHome) {
         lostSince = null
         refusedSince = null
-      } else lostSince ??= at
+        if (using && reason === 'refused') answeringSince ??= at
+      } else {
+        lostSince ??= at
+        if (using && reason === 'refused') answeringSince = null
+      }
     },
     /** Whether any of ours answered just now, while the public ones are in use. */
     answered(yes: boolean, at: number) {
-      answeringSince = yes ? (answeringSince ?? at) : null
+      if (using && reason === 'refused') {
+        // When ours were up but refusing, `/ping` returning 200 OK proves nothing; wait until one of ours is home again.
+        answeringSince = ourHome && yes ? (answeringSince ?? at) : null
+      } else {
+        answeringSince = yes ? (answeringSince ?? at) : null
+      }
     },
     due,
     /** What asking found, when it was due: whether any of ours answered, and whether any public one did. */
     checked(own: boolean, anyPublic: boolean, at: number) {
       refusedSince = own ? (refusedSince ?? at) : null
       // None of ours answers; or they do, and have at every look for two minutes, and none has become home.
-      confirmed = anyPublic && (!own || at - refusedSince! >= times.downMs)
+      if (!anyPublic) confirmed = null
+      else if (!own) confirmed = 'unreachable'
+      else if (at - refusedSince! >= times.downMs) confirmed = 'refused'
+      else confirmed = null
+    },
+    /** Re-anchors active timers after a sleep/wake or clock jump so elapsed wall time doesn't trigger a false switch. */
+    resetTimers(at: number) {
+      if (lostSince !== null) lostSince = at
+      if (answeringSince !== null) answeringSince = at
+      if (refusedSince !== null) refusedSince = at
+      if (backAt !== null) backAt = at
+    },
+    snapshot() {
+      return { using, reason, ourHome, lostSince, answeringSince, backAt, patience, confirmed, refusedSince }
+    },
+    restore(snap: {
+      using: boolean
+      reason: Reason
+      ourHome: boolean
+      lostSince: number | null
+      answeringSince: number | null
+      backAt: number | null
+      patience: number
+      confirmed: Reason
+      refusedSince: number | null
+    }) {
+      using = snap.using
+      reason = snap.reason
+      ourHome = snap.ourHome
+      lostSince = snap.lostSince
+      answeringSince = snap.answeringSince
+      backAt = snap.backAt
+      patience = snap.patience
+      confirmed = snap.confirmed
+      refusedSince = snap.refusedSince
     },
     /** What to do now, if anything. */
     step(at: number): Step {
@@ -113,10 +182,11 @@ export function fallback(ours: string[], now: number, times: Times = FALLBACK) {
         patience = times.upMs
       }
       // (Asked afresh each time: nothing answering is a network that's down, which is no reason, and still counts as lost.)
-      const fallBack = confirmed && due(at)
-      confirmed = false
-      if (fallBack) {
+      const fallBackReason = due(at) ? confirmed : null
+      confirmed = null
+      if (fallBackReason) {
         using = true
+        reason = fallBackReason
         answeringSince = null
         refusedSince = null
         // Going back didn't last (ours stopped answering, or answer but still won't carry it): it waits longer next time.
@@ -126,6 +196,7 @@ export function fallback(ours: string[], now: number, times: Times = FALLBACK) {
       }
       if (using && answeringSince !== null && at - answeringSince >= patience) {
         using = false
+        reason = null
         answeringSince = null
         backAt = at
         // Ours have as long again to become home before it falls back once more.
@@ -156,8 +227,34 @@ const WENT_BACK = 'Murmur: Murmur’s relays answer again; Anywhere has stopped 
 /** One that's well known, where the library's own list of public relays can't be had. */
 export const A_PUBLIC_RELAY = 'https://euc1-1.relay.n0.iroh.link./'
 
-const anyAnswers = async (relays: string[], probe: (relay: string) => Promise<boolean>) =>
-  (await Promise.all(relays.map(probe))).some(Boolean)
+/** Probes all relays concurrently and resolves `true` as soon as any one answers, without waiting on slower or dead relays. */
+function anyAnswers(relays: string[], probe: (relay: string) => Promise<boolean>) {
+  if (!relays.length) return Promise.resolve(false)
+  return new Promise<boolean>((resolve) => {
+    let pending = relays.length
+    let settled = false
+    for (const relay of relays) {
+      void probe(relay).then(
+        (ok) => {
+          if (settled) return
+          if (ok) {
+            settled = true
+            resolve(true)
+          } else if (--pending === 0) {
+            settled = true
+            resolve(false)
+          }
+        },
+        () => {
+          if (!settled && --pending === 0) {
+            settled = true
+            resolve(false)
+          }
+        },
+      )
+    }
+  })
+}
 
 /**
  * Keeps to the rule for an endpoint that uses `ours`: watches its home, asks the relays whether they answer when it's
@@ -165,14 +262,22 @@ const anyAnswers = async (relays: string[], probe: (relay: string) => Promise<bo
  * isn't rebuilt. Returns how to stop.
  */
 export function mind(endpoint: Endpoint, ours: string[], { probe = answers, times = FALLBACK } = {}) {
-  const rule = fallback(ours, Date.now(), times)
+  const startedAt = Date.now()
+  const rule = fallback(ours, startedAt, times)
+  // Seed initial home from the endpoint in case it already settled on one of ours before watchHome fires.
+  const initial = endpoint.relay()
+  if (initial) rule.home([initial], startedAt)
   const unwatch = endpoint.watchHome((relays) => rule.home(relays, Date.now()))
   let stopped = false
   let looking = false
+  let lastLook = startedAt
   async function look() {
     if (looking || stopped) return
     looking = true
     try {
+      const at = Date.now()
+      if (at < lastLook || at - lastLook > 2 * times.everyMs) rule.resetTimers(at)
+      lastLook = at
       if (rule.using) rule.answered(await anyAnswers(ours, probe), Date.now())
       else if (rule.due(Date.now())) {
         const spare = endpoint.publicRelays()
@@ -183,13 +288,22 @@ export function mind(endpoint: Endpoint, ours: string[], { probe = answers, time
         rule.checked(own, open, Date.now())
       }
       if (stopped) return
+      const snap = rule.snapshot()
       const step = rule.step(Date.now())
-      if (step === 'fall back') console.warn(FELL_BACK)
-      if (step === 'go back') console.log(WENT_BACK)
-      if (step) await endpoint.usePublic(step === 'fall back')
+      if (step) {
+        try {
+          await endpoint.usePublic(step === 'fall back')
+        } catch (error) {
+          rule.restore(snap)
+          throw error
+        }
+        if (step === 'fall back') console.warn(FELL_BACK)
+        if (step === 'go back') console.log(WENT_BACK)
+      }
     } catch {
-      // Closed under it: it's being stopped.
+      // Closed under it or transient endpoint failure: rolled back above, next tick retries.
     } finally {
+      lastLook = Date.now()
       looking = false
     }
   }

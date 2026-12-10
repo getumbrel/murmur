@@ -35,7 +35,26 @@ import { builtinConfig, dataDir, decided } from './config.ts'
 import { firstTarget } from './connection.ts'
 import { setupSettled } from './setup.ts'
 
-const { port } = await startServer()
+const { port, close } = await startServer()
+let shuttingDown = false
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    if (shuttingDown) return
+    shuttingDown = true
+    const hard = setTimeout(() => process.exit(1), 5000)
+    hard.unref?.()
+    void close().then(
+      () => {
+        clearTimeout(hard)
+        process.exit(0)
+      },
+      () => {
+        clearTimeout(hard)
+        process.exit(1)
+      },
+    )
+  })
+}
 // An update's first start may still be settling on the Hermes it used before.
 await setupSettled()
 const target = firstTarget()

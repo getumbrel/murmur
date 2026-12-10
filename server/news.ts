@@ -20,8 +20,9 @@
 // its own version, and until then nothing is shown.
 
 import type http from 'node:http'
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { writeAtomicSync } from './atomic-file.ts'
 import { dataDir } from './config.ts'
 import { readJson, sendJson } from './http.ts'
 import { olderThan } from '../shared/native-app.ts'
@@ -52,12 +53,7 @@ export function createNews({ file, usedBefore }: Deps) {
 
   /** Atomic, owner-only, like every file in the data folder. */
   const write = (saved: Saved) => {
-    const path = file()
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-    const tmp = `${path}.${process.pid}.tmp`
-    writeFileSync(tmp, JSON.stringify(saved) + '\n', { mode: 0o600 })
-    chmodSync(tmp, 0o600)
-    renameSync(tmp, path)
+    writeAtomicSync(file(), JSON.stringify(saved) + '\n', 0o600)
   }
 
   const answer = (saved: Saved | null): News => ({

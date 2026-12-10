@@ -81,8 +81,13 @@ async function nodeVersions(digest: string, platforms: string[]) {
 }
 
 async function checkNode() {
-  const digests = [...read('Dockerfile').matchAll(/^FROM\s.*\bnode:\S*@(sha256:[0-9a-f]{64})/gm)].map((m) => m[1])
-  if (!digests.length) throw new Error('The Dockerfile has no node image pinned by digest')
+  const dockerfiles = ['Dockerfile', 'push/Dockerfile']
+  const pinned: { file: string; digests: string[] }[] = []
+  for (const file of dockerfiles) {
+    const digests = [...read(file).matchAll(/^FROM\s.*\bnode:\S*@(sha256:[0-9a-f]{64})/gm)].map((m) => m[1])
+    if (!digests.length) throw new Error(`${file} has no node image pinned by digest`)
+    pinned.push({ file, digests: [...new Set(digests)] })
+  }
   // The build's os/arch list, not QEMU's bare one (platforms: arm64) above it.
   const platforms = read('.github/workflows/release.yml')
     .match(/^\s*platforms:\s*(linux\/\S+)/m)?.[1]
@@ -94,34 +99,46 @@ async function checkNode() {
     json<Record<string, { end: string }>>('https://raw.githubusercontent.com/nodejs/Release/main/schedule.json'),
   ])
 
-  const found = new Map<string, string[]>()
-  for (const digest of new Set(digests)) {
-    for (const [platform, version] of await nodeVersions(digest, platforms)) {
-      found.set(version, [...(found.get(version) ?? []), platform])
+  const cached = new Map<string, Map<string, string>>()
+  const versionsFor = async (digest: string) => {
+    let found = cached.get(digest)
+    if (!found) {
+      found = await nodeVersions(digest, platforms)
+      cached.set(digest, found)
     }
+    return found
   }
-  for (const [version, where] of found) {
-    const line = `v${parse(version)[0]}`
-    const label = `Node ${version} in the image (${where.join(', ')})`
-    const fixes = releases.filter((r) => r.security && r.version.startsWith(`${line}.`) && newer(r.version, version))
-    const end = schedule[line]?.end
-    if (fixes.length) {
-      const latest = fixes[0]
-      fail(
-        `${label} is missing security fixes: Node ${latest.version.slice(1)} (${latest.date}) has them. Pin the node lines in the Dockerfile to it.`,
-      )
-    } else if (!end) {
-      warn(`${label}: Node's release schedule doesn't list ${line}.`)
-    } else if (days(end) <= 0) {
-      fail(
-        `${label}: Node ${line.slice(1)} reached its end of life on ${end} and gets no more fixes. Move to the current LTS.`,
-      )
-    } else if (days(end) <= 90) {
-      warn(
-        `${label}: Node ${line.slice(1)} reaches its end of life on ${end}, in ${days(end)} days. Move to the current LTS before then.`,
-      )
-    } else {
-      ok(`${label} has every security release for Node ${line.slice(1)}, which gets fixes until ${end}.`)
+
+  for (const { file, digests } of pinned) {
+    const found = new Map<string, string[]>()
+    for (const digest of digests) {
+      for (const [platform, version] of await versionsFor(digest)) {
+        found.set(version, [...(found.get(version) ?? []), platform])
+      }
+    }
+    for (const [version, where] of found) {
+      const line = `v${parse(version)[0]}`
+      const label = `Node ${version} in ${file} (${where.join(', ')})`
+      const fixes = releases.filter((r) => r.security && r.version.startsWith(`${line}.`) && newer(r.version, version))
+      const end = schedule[line]?.end
+      if (fixes.length) {
+        const latest = fixes[0]
+        fail(
+          `${label} is missing security fixes: Node ${latest.version.slice(1)} (${latest.date}) has them. Pin the node lines in ${file} to it.`,
+        )
+      } else if (!end) {
+        warn(`${label}: Node's release schedule doesn't list ${line}.`)
+      } else if (days(end) <= 0) {
+        fail(
+          `${label}: Node ${line.slice(1)} reached its end of life on ${end} and gets no more fixes. Move to the current LTS.`,
+        )
+      } else if (days(end) <= 90) {
+        warn(
+          `${label}: Node ${line.slice(1)} reaches its end of life on ${end}, in ${days(end)} days. Move to the current LTS before then.`,
+        )
+      } else {
+        ok(`${label} has every security release for Node ${line.slice(1)}, which gets fixes until ${end}.`)
+      }
     }
   }
 }
@@ -132,13 +149,18 @@ async function checkNode() {
 // them, and desktop/scripts/build.ts bundles electron-updater into them.
 const DESKTOP = ['electron', 'electron-updater']
 
-type Lock = { packages: Record<string, { version?: string; dependencies?: Record<string, string> }> }
+type Lock = {
+  packages: Record<string, { version?: string; dependencies?: Record<string, string>; optionalDependencies?: Record<string, string> }>
+}
 
 // The lockfile paths of everything that ships, found the way Node resolves
 // each dependency: the nearest node_modules up from the one asking for it.
 function shippedPaths() {
   const lock = JSON.parse(read('package-lock.json')) as Lock
-  const pkg = JSON.parse(read('package.json')) as { dependencies: Record<string, string> }
+  const pkg = JSON.parse(read('package.json')) as {
+    dependencies?: Record<string, string>
+    optionalDependencies?: Record<string, string>
+  }
   const resolve = (from: string, name: string) => {
     for (let dir = from; ; dir = dir.slice(0, Math.max(0, dir.lastIndexOf('/node_modules/')))) {
       const path = `${dir ? `${dir}/` : ''}node_modules/${name}`
@@ -150,9 +172,21 @@ function shippedPaths() {
   const visit = (path: string | undefined) => {
     if (!path || shipped.has(path)) return
     shipped.add(path)
-    for (const name of Object.keys(lock.packages[path].dependencies ?? {})) visit(resolve(path, name))
+    const entry = lock.packages[path]
+    for (const name of [
+      ...Object.keys(entry.dependencies ?? {}),
+      ...Object.keys(entry.optionalDependencies ?? {}),
+    ]) {
+      visit(resolve(path, name))
+    }
   }
-  for (const name of [...Object.keys(pkg.dependencies), ...DESKTOP]) visit(resolve('', name))
+  for (const name of [
+    ...Object.keys(pkg.dependencies ?? {}),
+    ...Object.keys(pkg.optionalDependencies ?? {}),
+    ...DESKTOP,
+  ]) {
+    visit(resolve('', name))
+  }
   return { shipped, lock }
 }
 

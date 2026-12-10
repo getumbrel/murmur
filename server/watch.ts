@@ -278,15 +278,19 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
       // A chat opened again isn't a reply: its newest answer is older than the last look.
       const answeredAt = messages.findLast((m) => m.role === 'assistant')?.timestamp ?? 0
       if (since && answeredAt * 1000 < since - SLACK_MS) return
-      // Told once, however many ways it's seen.
-      if (answeredAt && answeredAt === chat.told) return
+      // Told once, however many ways it's seen. On a busy turn (!since), Hermes may still be saving a new reply;
+      // if none arrives across attempts, fall through and emit `ended` so Live Activities never stick on "Working...".
+      if (answeredAt && answeredAt === chat.told) {
+        if (since) return
+        continue
+      }
       const note = replyNote(await nameOf(owner.profile), { id: chat.key, profile: owner.profile }, messages)
       if (!note) continue
       chat.told = answeredAt
       return tell({ kind: 'note', note })
     }
     // Stopped, or failed: no note, but the turn's over.
-    tell({ kind: 'ended', tag: chatTag(chat.key) })
+    if (!since) tell({ kind: 'ended', tag: chatTag(chat.key) })
   }
 
   /** A routine the agent set up in this chat (one Murmur may not have seen made) reports to it. */

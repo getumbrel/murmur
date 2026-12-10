@@ -86,13 +86,18 @@ function keepApp(): Plugin {
         const hash = createHash('sha256')
         const files = walk(outDir)
           .map((file) => ({ file, path: '/' + relative(outDir, file).split(sep).join('/') }))
-          .filter(({ path }) => !['/index.html', '/sw.js'].includes(path) && !/\.(map|br|gz)$/.test(path))
+          .filter(({ path }) => !['/index.html', '/sw.js', '/murmur-shell.json'].includes(path) && !/\.(map|br|gz)$/.test(path))
           .sort((a, b) => a.path.localeCompare(b.path))
+        const manifestFiles: { path: string; sha256: string }[] = []
         for (const { file, path } of [...files, { file: join(outDir, 'index.html'), path: '/index.html' }]) {
-          hash.update(path).update(readFileSync(file))
+          const content = readFileSync(file)
+          hash.update(path).update(content)
+          manifestFiles.push({ path, sha256: createHash('sha256').update(content).digest('hex') })
         }
-        const shell = { version: hash.digest('hex').slice(0, 12), files: files.map((f) => f.path) }
+        const shellVersion = hash.digest('hex').slice(0, 12)
+        const shell = { version: shellVersion, files: files.map((f) => f.path) }
         writeFileSync(worker, source.replace(HOLE, `const SHELL = ${JSON.stringify(shell)}`))
+        writeFileSync(join(outDir, 'murmur-shell.json'), JSON.stringify({ version: shellVersion, files: manifestFiles }))
       },
     },
   }

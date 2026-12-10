@@ -9,9 +9,10 @@
 //
 // The check: one plain GET of each link not yet known to be open, sent nowhere
 // else, with no cookies and nothing about this Murmur but a user agent of
-// "Murmur", and redirects not followed. 2xx or 3xx is open (a published app's
-// link sends on to its store); any other answer isn't yet; no answer at all
-// (offline, a timeout) changes nothing. Shortly after start, then every six
+// "Murmur", and redirects not followed. A 3xx redirect pointing to that app's
+// real store (apps.apple.com or play.google.com) is open; any other answer
+// (including a captive portal's 200 or 302 elsewhere) isn't yet; no answer at
+// all (offline, a timeout) changes nothing. Shortly after start, then every six
 // hours or so, only for the stores not yet open. A store found open is
 // written down in DATA_DIR/stores.json and never asked about again; once
 // both are, the checks stop for good.
@@ -25,8 +26,9 @@
 // this module, before setup.ts touches the data folder (as news.ts does).
 
 import type http from 'node:http'
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { writeAtomicSync } from './atomic-file.ts'
 import { dataDir, setting } from './config.ts'
 import { readJson, sendJson } from './http.ts'
 import { APP_STORE_LINKS, type AppStore } from '../shared/native-app.ts'
@@ -46,9 +48,13 @@ export const EVERY_MS = 6 * 60 * 60_000
 /** Each wait is this much longer or shorter, at random, so Murmurs started together don't ask together. */
 const JITTER = 0.2
 const TIMEOUT_MS = 10_000
-/** As Murmur is opened: asked again unless it was within this, and the answer waited for no longer than this. */
+/** As Murmur is opened: asked again in the background unless it was within this. */
 const OPENED_GAP_MS = 30_000
-const OPENED_WAIT_MS = 2_500
+
+const STORE_TARGETS: Record<AppStore, string> = {
+  ios: 'https://apps.apple.com/',
+  android: 'https://play.google.com/',
+}
 
 /** `MURMUR_APP_STORES`: null when it isn't set (then the links are checked), else the stores it names. */
 export function storesSaid(value: string | undefined): AppStore[] | null {
@@ -57,8 +63,12 @@ export function storesSaid(value: string | undefined): AppStore[] | null {
   return STORES.filter((store) => words.includes(store))
 }
 
-/** One link: true for open, false for not yet, null for no answer. */
-export async function linkOpen(url: string, { fetch: get = fetch, timeoutMs = TIMEOUT_MS }: { fetch?: typeof fetch; timeoutMs?: number } = {}) {
+/** One link: true for a 3xx redirect to that store's real origin, false for not yet, null for no answer. */
+export async function linkOpen(
+  url: string,
+  store: AppStore,
+  { fetch: get = fetch, timeoutMs = TIMEOUT_MS }: { fetch?: typeof fetch; timeoutMs?: number } = {},
+) {
   try {
     const res = await get(url, {
       method: 'GET',
@@ -69,7 +79,10 @@ export async function linkOpen(url: string, { fetch: get = fetch, timeoutMs = TI
       signal: AbortSignal.timeout(timeoutMs),
     })
     void res.body?.cancel().catch(() => {})
-    return res.status >= 200 && res.status < 400
+    if (res.status < 300 || res.status >= 400) return false
+    const location = res.headers.get('location')
+    if (!location) return false
+    return location.startsWith(STORE_TARGETS[store])
   } catch {
     return null
   }
@@ -117,12 +130,7 @@ export function createStores(deps: Deps) {
 
   /** Atomic, owner-only, like every file in the data folder. */
   const write = (saved: Saved) => {
-    const path = deps.file()
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-    const tmp = `${path}.${process.pid}.tmp`
-    writeFileSync(tmp, JSON.stringify(saved) + '\n', { mode: 0o600 })
-    chmodSync(tmp, 0o600)
-    renameSync(tmp, path)
+    writeAtomicSync(deps.file(), JSON.stringify(saved) + '\n', 0o600)
   }
   const keep = (saved: Saved) => {
     try {
@@ -159,7 +167,7 @@ export function createStores(deps: Deps) {
       asked = now()
       try {
         const asking = STORES.filter((store) => !(read().open ?? []).includes(store))
-        const answers = await Promise.all(asking.map((store) => linkOpen(links[store], { fetch: deps.fetch })))
+        const answers = await Promise.all(asking.map((store) => linkOpen(links[store], store, { fetch: deps.fetch })))
         if (stopped) return
         heard(Object.fromEntries(asking.map((store, i) => [store, answers[i]])), { record: true })
       } finally {
@@ -201,17 +209,15 @@ export function createStores(deps: Deps) {
     check,
 
     /**
-     * As Murmur is opened: asks again, so an app that came out an hour ago is
-     * there now and not at the next check, and waits a moment for the answer
-     * so this very page has it. Not when told, when both are out, or when
-     * asked a moment ago (a page asks a few times as it loads).
+     * As Murmur is opened: returns what's cached right away and kicks off a
+     * background check when stale, so an opening page never waits on external
+     * links. Skipped when told, when both are out, or when asked a moment ago.
      */
-    async opened(waitMs = OPENED_WAIT_MS) {
-      if (stopped || said() || done()) return
-      if (!checking && now() - asked < OPENED_GAP_MS) return
-      let timer: ReturnType<typeof setTimeout> | undefined
-      await Promise.race([check().catch(() => {}), new Promise<void>((over) => (timer = setTimeout(over, waitMs)))])
-      clearTimeout(timer)
+    opened(): ByStore {
+      if (!stopped && !said() && !done() && !checking && now() - asked >= OPENED_GAP_MS) {
+        void check().catch(() => {})
+      }
+      return by(open())
     },
 
     open: () => by(open()),
@@ -220,7 +226,7 @@ export function createStores(deps: Deps) {
     /** These stores' arrival has been announced. The record never moves back. */
     announce(stores: AppStore[]): Stores {
       const saved = read()
-      keep({ ...saved, announced: [...new Set([...(saved.announced ?? []), ...stores])] })
+      write({ ...saved, announced: [...new Set([...(saved.announced ?? []), ...stores])] })
       return answer()
     },
   }
@@ -250,8 +256,8 @@ export function stopStores() {
   stores = null
 }
 
-/** As a page asks where Devices stand, which it does when it opens: a fresh look at the links first. */
-export const storesOpened = () => stores?.opened()
+/** As a page asks where Devices stand: returns cached stores at once and refreshes stale links in the background. */
+export const storesOpened = (): ByStore => stores?.opened() ?? by()
 
 /** Which stores are open, for `/murmur/anywhere` (none, before the server has started this). */
 export const storesOpen = (): ByStore => stores?.open() ?? by()

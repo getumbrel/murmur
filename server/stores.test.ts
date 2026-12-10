@@ -1,9 +1,9 @@
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStores, linkOpen, storesSaid, type Deps } from './stores.ts'
 import { startServer, type RunningServer } from './app.ts'
 
@@ -15,19 +15,27 @@ let dir: string
 let links: http.Server | undefined
 /** What each store's stand-in link answers (a status, or 'hang' for no answer), and every request it was sent. */
 let answers: Record<string, number | 'hang'>
+let locations: Record<string, string | undefined>
 let asked: { path: string; method: string; headers: http.IncomingHttpHeaders }[]
 let base: string
+
+const STORE_URLS = {
+  ios: 'https://apps.apple.com/app/murmur/id123456',
+  android: 'https://play.google.com/store/apps/details?id=com.umbrel.murmur',
+} as const
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'murmur-stores-'))
   answers = { ios: 404, android: 404 }
+  locations = { ios: STORE_URLS.ios, android: STORE_URLS.android }
   asked = []
   links = http.createServer((req, res) => {
     const store = req.url!.slice(1)
     asked.push({ path: req.url!, method: req.method!, headers: req.headers })
     const status = answers[store]
     if (status === 'hang') return
-    res.writeHead(status, status >= 300 && status < 400 ? { location: 'https://apps.example/murmur' } : {})
+    const loc = locations[store]
+    res.writeHead(status, status >= 300 && status < 400 && loc ? { location: loc } : {})
     res.end(status < 300 ? 'the store' : '')
   })
   await new Promise<void>((done) => links!.listen(0, '127.0.0.1', done))
@@ -54,22 +62,43 @@ const none = { ios: false, android: false }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 describe('a link', () => {
-  it('is open when it answers or sends on, and not yet on anything else', async () => {
-    for (const [status, open] of [[200, true], [204, true], [301, true], [302, true], [307, true], [404, false], [410, false], [403, false], [500, false], [503, false]] as const) {
+  it('is open only on a 3xx redirect to that store’s real origin, and not yet on anything else', async () => {
+    for (const [status, open] of [[200, false], [204, false], [301, true], [302, true], [307, true], [404, false], [410, false], [403, false], [500, false], [503, false]] as const) {
       answers.ios = status
-      expect([status, await linkOpen(`${base}/ios`)]).toEqual([status, open])
+      expect([status, await linkOpen(`${base}/ios`, 'ios')]).toEqual([status, open])
     }
+    answers.android = 302
+    expect(await linkOpen(`${base}/android`, 'android')).toBe(true)
+  })
+
+  it('turns away captive-portal 200/302 answers and redirects to the wrong host or store', async () => {
+    answers.ios = 200
+    expect(await linkOpen(`${base}/ios`, 'ios')).toBe(false)
+    answers.ios = 302
+    for (const bad of [
+      undefined,
+      'https://captive.hotel.wifi/login',
+      'https://apps.apple.com.evil.example/app/murmur',
+      'http://apps.apple.com/app/murmur',
+      'https://play.google.com/store/apps/details?id=com.umbrel.murmur',
+    ]) {
+      locations.ios = bad
+      expect(await linkOpen(`${base}/ios`, 'ios'), String(bad)).toBe(false)
+    }
+    answers.android = 302
+    locations.android = 'https://apps.apple.com/app/murmur/id123456'
+    expect(await linkOpen(`${base}/android`, 'android')).toBe(false)
   })
 
   it('says nothing when there’s no answer: nothing listening, or too slow', async () => {
-    expect(await linkOpen('http://127.0.0.1:9/ios')).toBeNull()
+    expect(await linkOpen('http://127.0.0.1:9/ios', 'ios')).toBeNull()
     answers.ios = 'hang'
-    expect(await linkOpen(`${base}/ios`, { timeoutMs: 200 })).toBeNull()
+    expect(await linkOpen(`${base}/ios`, 'ios', { timeoutMs: 200 })).toBeNull()
   })
 
   it('sends a plain GET with nothing about this Murmur, and doesn’t follow the store’s redirect', async () => {
     answers.ios = 302
-    await linkOpen(`${base}/ios`)
+    await linkOpen(`${base}/ios`, 'ios')
     expect(asked).toHaveLength(1)
     expect(asked[0].method).toBe('GET')
     expect(asked[0].headers['user-agent']).toBe('Murmur')
@@ -122,40 +151,42 @@ describe('MURMUR_APP_STORES', () => {
 })
 
 describe('the check', () => {
-  it('asks again as Murmur is opened, but not twice in a moment, and never when told or once both are out', async () => {
+  it('returns cached stores right away and refreshes stale links in the background, never twice in a moment', async () => {
     updated()
     let time = 0
     const s = stores({ now: () => time })
     s.start()
-    await s.opened()
-    expect(asked).toHaveLength(2)
-    await s.opened()
+    expect(s.opened()).toEqual(none)
+    await vi.waitFor(() => expect(asked).toHaveLength(2))
+    expect(s.opened()).toEqual(none)
     expect(asked).toHaveLength(2)
     time += 31_000
     answers.ios = answers.android = 302
-    await s.opened()
-    expect(s.get().open).toEqual({ ios: true, android: true })
+    expect(s.opened()).toEqual(none)
+    await vi.waitFor(() => expect(s.get().open).toEqual({ ios: true, android: true }))
     time += 31_000
-    await s.opened()
+    expect(s.opened()).toEqual({ ios: true, android: true })
+    await wait(20)
     expect(asked).toHaveLength(4)
     s.stop()
 
     asked = []
     const told = stores({ said: () => 'none', now: () => time })
     told.start()
-    await told.opened()
+    expect(told.opened()).toEqual(none)
+    await wait(20)
     expect(asked).toHaveLength(0)
     told.stop()
   })
 
-  it('doesn’t keep a page waiting on a link that won’t answer', async () => {
+  it('never blocks waiting on a link that won’t answer', () => {
     updated()
     answers.ios = answers.android = 'hang'
     const s = stores()
     s.start()
     const began = Date.now()
-    await s.opened(50)
-    expect(Date.now() - began).toBeLessThan(1000)
+    expect(s.opened()).toEqual(none)
+    expect(Date.now() - began).toBeLessThan(100)
     s.stop()
   })
 
@@ -180,7 +211,7 @@ describe('the check', () => {
     updated()
     const s = stores({ links: { ios: 'http://127.0.0.1:9/ios', android: `${base}/android` } })
     s.start()
-    answers.android = 200
+    answers.android = 302
     await s.check()
     expect(s.open()).toEqual({ ios: false, android: true })
     s.stop()
@@ -213,7 +244,7 @@ describe('the check', () => {
     const s = stores()
     s.start()
     answers.ios = 302
-    answers.android = 200
+    answers.android = 302
     await s.check()
     expect(s.get()).toEqual({ open: { ios: true, android: true }, announced: none })
     s.stop()
@@ -226,15 +257,12 @@ describe('the check', () => {
     s.start()
     await wait(15)
     expect(asked).toEqual([])
-    await wait(60)
-    expect(asked.length).toBe(2)
+    await vi.waitFor(() => expect(asked.length).toBe(2))
     answers.ios = 302
-    await wait(100)
-    expect(asked.length).toBe(4)
+    await vi.waitFor(() => expect(asked.length).toBe(4))
     expect(s.open()).toEqual({ ios: true, android: false })
     answers.android = 302
-    await wait(100)
-    expect(asked.length).toBe(5)
+    await vi.waitFor(() => expect(asked.length).toBe(5))
     expect(s.open()).toEqual({ ios: true, android: true })
     await wait(150)
     expect(asked.length).toBe(5)
@@ -296,7 +324,7 @@ describe('/murmur/stores, and /murmur/anywhere', () => {
     expect((await get('/murmur/anywhere')).stores).toEqual({ ios: false, android: true })
   })
 
-  it('looks again as Murmur is opened, so the page that opens has it', async () => {
+  it('looks again in the background as Murmur is opened without blocking /murmur/anywhere', async () => {
     updated()
     murmur = await startServer({
       port: 0,
@@ -306,10 +334,11 @@ describe('/murmur/stores, and /murmur/anywhere', () => {
       stores: { links: { ios: `${base}/ios`, android: `${base}/android` }, firstMs: 60_000, everyMs: 60_000 },
     })
     expect((await get('/murmur/anywhere')).stores).toEqual({ ios: false, android: false })
-    expect(asked.map((a) => a.path).sort()).toEqual(['/android', '/ios'])
+    await vi.waitFor(() => expect(asked.map((a) => a.path).sort()).toEqual(['/android', '/ios']))
     // Asked a moment ago: a page's second question doesn't ask the links again.
     answers.ios = 302
     expect((await get('/murmur/anywhere')).stores).toEqual({ ios: false, android: false })
+    await wait(20)
     expect(asked).toHaveLength(2)
   })
 
@@ -341,5 +370,14 @@ describe('/murmur/stores, and /murmur/anywhere', () => {
     murmur = undefined
     await start({ MURMUR_APP_STORES: 'none' })
     expect(await get()).toEqual({ open: none, announced: { ios: true, android: false } })
+  })
+
+  it('answers 500 when announced stores cannot be written to disk', async () => {
+    updated()
+    await start({ MURMUR_APP_STORES: 'ios' })
+    // Replace stores.json with a directory so atomic rename into place fails.
+    rmSync(file(), { force: true })
+    mkdirSync(file())
+    expect((await post({ announced: ['ios'] })).status).toBe(500)
   })
 })

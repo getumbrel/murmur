@@ -1,6 +1,8 @@
 import { createDecipheriv, createECDH, createPublicKey, createVerify, hkdfSync, randomBytes } from 'node:crypto'
+import http from 'node:http'
+import type net from 'node:net'
 import { describe, expect, it } from 'vitest'
-import { encrypt, generateVapidKeys, validVapidKeys, vapidAuthorization, type Subscription } from './web-push.ts'
+import { encrypt, generateVapidKeys, sendPush, validPushKey, validVapidKeys, vapidAuthorization, type Subscription } from './web-push.ts'
 
 const b = (text: string) => Buffer.from(text, 'base64url')
 
@@ -42,6 +44,59 @@ describe('encrypt', () => {
     const plain = Buffer.concat([decipher.update(sealed.subarray(0, -16)), decipher.final()])
     expect(plain.at(-1)).toBe(2)
     expect(plain.subarray(0, -1).toString()).toBe(note)
+  })
+
+  it('rejects payloads that exceed a single aes128gcm record', () => {
+    const browser = createECDH('prime256v1')
+    browser.generateKeys()
+    const subscription = {
+      endpoint: 'https://push.example/x',
+      keys: { p256dh: browser.getPublicKey('base64url'), auth: randomBytes(16).toString('base64url') },
+    }
+    expect(() => encrypt(subscription, Buffer.alloc(4096 - 17))).not.toThrow()
+    expect(() => encrypt(subscription, Buffer.alloc(4096 - 16))).toThrow(RangeError)
+  })
+})
+
+describe('validPushKey', () => {
+  it('requires an uncompressed 65-byte P-256 point starting with 0x04', () => {
+    const ecdh = createECDH('prime256v1')
+    ecdh.generateKeys()
+    expect(validPushKey(ecdh.getPublicKey('base64url'))).toBe(true)
+    // Compressed P-256 point (33 bytes starting with 0x02/0x03) must be rejected.
+    expect(validPushKey(ecdh.getPublicKey('base64url', 'compressed'))).toBe(false)
+    expect(validPushKey(Buffer.alloc(65, 2).toString('base64url'))).toBe(false)
+  })
+})
+
+describe('sendPush', () => {
+  it('rejects HTTP redirects rather than following them with VAPID credentials', async () => {
+    const browser = createECDH('prime256v1')
+    browser.generateKeys()
+    const keys = generateVapidKeys()
+    let followed = false
+    const srv = http.createServer((req, res) => {
+      if (req.url === '/redirect') {
+        res.writeHead(302, { location: '/target' }).end()
+      } else {
+        followed = true
+        res.writeHead(200).end('ok')
+      }
+    })
+    await new Promise<void>((done) => srv.listen(0, '127.0.0.1', done))
+    const port = (srv.address() as net.AddressInfo).port
+    try {
+      const subscription: Subscription = {
+        endpoint: `http://127.0.0.1:${port}/redirect`,
+        keys: { p256dh: browser.getPublicKey('base64url'), auth: randomBytes(16).toString('base64url') },
+      }
+      const result = await sendPush(subscription, '{"ok":true}', keys, { ttl: 60, urgency: 'high' })
+      expect(result).toEqual({ status: 0, gone: false })
+      expect(followed).toBe(false)
+    } finally {
+      srv.closeAllConnections()
+      await new Promise((done) => srv.close(done))
+    }
   })
 })
 

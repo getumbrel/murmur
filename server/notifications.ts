@@ -38,9 +38,11 @@
 
 import type http from 'node:http'
 import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { isIP } from 'node:net'
+import { join } from 'node:path'
 import { chatTag, groupTag, type Note } from '../shared/notes.ts'
+import { writeAtomicSync } from './atomic-file.ts'
 import { dataDir } from './config.ts'
 import { hermesById, knownTargets, onDrop } from './connection.ts'
 import type { Hermes } from './hermes.ts'
@@ -92,6 +94,8 @@ export const TAB_TTL_MS = 50_000
 const SWEEP_MS = 15_000
 /** More than anyone signs up; past it, the device signed up longest ago makes room. */
 const MAX_DEVICES = 24
+/** Upper bound on tracked presence tabs so stale/flooded tab ids cannot grow memory without limit. */
+const MAX_TABS = 256
 /** A question is worth an hour; a finished reply, a day. */
 const TTL = { ask: 60 * 60, note: 24 * 60 * 60 }
 /** The most a device catching up is shown at once. */
@@ -104,10 +108,90 @@ const ACTIVITY_MS = 8 * 60 * 60 * 1000
 const deviceId = (endpoint: string) => createHash('sha256').update(endpoint).digest('base64url').slice(0, 22)
 const base64url = (value: unknown, bytes: number) => typeof value === 'string' && /^[A-Za-z0-9_-]+={0,2}$/.test(value) && Buffer.from(value, 'base64url').length === bytes
 
-/** Where pushes go: an https address, not too long. */
-function pushAddress(value: unknown) {
+function isBlockedIpv4(ip: string) {
+  const [a, b] = ip.split('.').map(Number)
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    a >= 224
+  )
+}
+
+function parseIpv6Words(ip: string): number[] | null {
+  let text = ip
+  let ipv4Tail: number[] | null = null
+  const lastColon = text.lastIndexOf(':')
+  if (lastColon >= 0 && text.slice(lastColon + 1).includes('.')) {
+    const tail = text.slice(lastColon + 1)
+    if (isIP(tail) !== 4) return null
+    const octets = tail.split('.').map(Number)
+    ipv4Tail = [(octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]]
+    text = text.slice(0, lastColon)
+    if (text.endsWith(':')) text += '0'
+  }
+  const halves = text.split('::')
+  if (halves.length > 2) return null
+  const parsePart = (part: string) => {
+    if (!part) return []
+    const groups = part.split(':')
+    if (groups.some((g) => !/^[0-9a-f]{1,4}$/i.test(g))) return null
+    return groups.map((g) => parseInt(g, 16))
+  }
+  const left = parsePart(halves[0])
+  const right = halves.length === 2 ? parsePart(halves[1]) : null
+  if (!left || (halves.length === 2 && !right)) return null
+  const target = ipv4Tail ? 6 : 8
+  if (halves.length === 1) {
+    if (left.length !== target) return null
+    return ipv4Tail ? [...left, ...ipv4Tail] : left
+  }
+  const missing = target - left.length - right!.length
+  if (missing < 1) return null
+  const words = [...left, ...Array<number>(missing).fill(0), ...right!]
+  return ipv4Tail ? [...words, ...ipv4Tail] : words
+}
+
+function isBlockedIpv6(ip: string) {
+  const words = parseIpv6Words(ip)
+  if (!words) return true
+  const zeroPrefix = words[0] === 0 && words[1] === 0 && words[2] === 0 && words[3] === 0
+  if (zeroPrefix && words[4] === 0 && words[5] === 0 && words[6] === 0 && (words[7] === 0 || words[7] === 1)) return true
+  // IPv4-mapped (::ffff:0:0/96) or NAT64 (64:ff9b::/96).
+  if (
+    (zeroPrefix && words[4] === 0 && words[5] === 0xffff) ||
+    (words[0] === 0x0064 && words[1] === 0xff9b && words[2] === 0 && words[3] === 0 && words[4] === 0 && words[5] === 0)
+  ) {
+    return isBlockedIpv4(`${words[6] >> 8}.${words[6] & 0xff}.${words[7] >> 8}.${words[7] & 0xff}`)
+  }
+  // ULA (fc00::/7), link-local (fe80::/10), multicast (ff00::/8).
+  return (words[0] & 0xfe00) === 0xfc00 || (words[0] & 0xffc0) === 0xfe80 || (words[0] & 0xff00) === 0xff00
+}
+
+/** Where pushes go: a public https address with no embedded credentials, not too long. */
+export function pushAddress(value: unknown) {
   if (typeof value !== 'string' || value.length > 2048 || !URL.canParse(value)) return undefined
-  return new URL(value).protocol === 'https:' ? value : undefined
+  const url = new URL(value)
+  if (url.protocol !== 'https:' || url.username || url.password) return undefined
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  if (!host) return undefined
+  const family = isIP(host)
+  if (family === 4) return isBlockedIpv4(host) ? undefined : value
+  if (family === 6) return isBlockedIpv6(host) ? undefined : value
+  if (!host.includes('.') || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return undefined
+  return value
+}
+
+/** An http(s) origin where notification links may open. */
+function validOrigin(value: unknown) {
+  const raw = text(value, 512)
+  if (!raw || !URL.canParse(raw)) return undefined
+  const url = new URL(raw)
+  return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : undefined
 }
 
 /** A subscription a browser could have made: an https push service, and its keys. */
@@ -143,7 +227,7 @@ export function createNotifications(options: NotifyOptions = {}) {
   } catch {
     // None yet.
   }
-  stored.devices = (stored.devices ?? []).filter((d) => d && typeof d.id === 'string' && subscriptionOf(d))
+  stored.devices = (stored.devices ?? []).filter((d) => d && typeof d.id === 'string' && subscriptionOf(d) && validOrigin(d.origin))
   stored.asked = (Array.isArray(stored.asked) ? stored.asked : []).filter(
     (a) => a && typeof a.key === 'string' && Array.isArray(a.told) && typeof a.at === 'number',
   )
@@ -153,11 +237,7 @@ export function createNotifications(options: NotifyOptions = {}) {
     if (stopped) return
     const path = file()
     try {
-      mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-      const tmp = `${path}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify(stored, null, 2) + '\n', { mode: 0o600 })
-      chmodSync(tmp, 0o600)
-      renameSync(tmp, path)
+      writeAtomicSync(path, JSON.stringify(stored, null, 2) + '\n', 0o600)
     } catch (error) {
       console.warn(`Murmur: couldn’t save notification settings to ${path} (${(error as Error).message}).`)
     }
@@ -279,7 +359,16 @@ export function createNotifications(options: NotifyOptions = {}) {
       }
       const { device } = target
       const ttl = ask ? TTL.ask : TTL.note
-      void push(device, payloadFor(note, hermes, device.origin, keep(device.id, note, hermes, ask)), vapid(), {
+      let payload: string
+      let keys: VapidKeys
+      try {
+        payload = payloadFor(note, hermes, device.origin, keep(device.id, note, hermes, ask))
+        keys = vapid()
+      } catch (error) {
+        console.warn(`Murmur: couldn’t prepare a push for a device (${(error as Error).message}).`)
+        continue
+      }
+      void push(device, payload, keys, {
         ttl,
         // Every note is shown, and is about something the person started: worth
         // waking a phone for. At `normal`, Android holds it while the phone dozes.
@@ -387,6 +476,8 @@ export function createNotifications(options: NotifyOptions = {}) {
 
   /** By address, oldest first. */
   const activities = new Map<string, Activity>()
+  /** Serializes APNs updates per activity address so a late 'asking' never overwrites a newer 'done'. */
+  const activityQueues = new Map<string, { inFlight: boolean; pending?: { activity: Activity; state: ActivityState } }>()
 
   function liveActivities() {
     const now = Date.now()
@@ -403,16 +494,61 @@ export function createNotifications(options: NotifyOptions = {}) {
     reconcile()
   }
 
+  function sendActivity(activity: Activity, state: ActivityState) {
+    const address = activity.address
+    let queue = activityQueues.get(address)
+    if (queue?.inFlight) {
+      // Coalesce while a previous update is in flight; 'done' supersedes any earlier pending state.
+      if (queue.pending?.state !== 'done' || state === 'done') {
+        queue.pending = { activity, state }
+      }
+      return
+    }
+    if (!queue) {
+      queue = { inFlight: false }
+      activityQueues.set(address, queue)
+    }
+    queue.inFlight = true
+    const run = (item: { activity: Activity; state: ActivityState }) => {
+      void update(item.activity.address, item.state, vapid())
+        .catch((): PushResult => ({ status: 0, gone: false }))
+        .then((result) => {
+          if (stopped) {
+            activityQueues.delete(address)
+            return
+          }
+          // Ended on the phone, or the app's gone: nothing reaches it again.
+          if (result.gone && activities.get(address) === item.activity) {
+            activities.delete(address)
+            reconcile()
+            activityQueues.delete(address)
+            return
+          }
+          const next = queue!.pending
+          queue!.pending = undefined
+          if (next) {
+            run(next)
+          } else {
+            queue!.inFlight = false
+            activityQueues.delete(address)
+          }
+        })
+    }
+    run({ activity, state })
+  }
+
   /** Each Live Activity on this chat or group, from this Hermes, is told `state`; done, they're forgotten. */
   function tellActivities(state: ActivityState, hermes: string, tag: string) {
+    let removed = false
     for (const activity of liveActivities()) {
       if (activity.tag !== tag || (activity.hermes && activity.hermes !== hermes)) continue
-      if (state === 'done') activities.delete(activity.address)
-      void update(activity.address, state, vapid()).then((result) => {
-        // Ended on the phone, or the app's gone: nothing reaches it again.
-        if (!stopped && result.gone && activities.get(activity.address) === activity) activities.delete(activity.address)
-      })
+      if (state === 'done') {
+        activities.delete(activity.address)
+        removed = true
+      }
+      sendActivity(activity, state)
     }
+    if (removed) reconcile()
   }
 
   // ── Watching ──────────────────────────────────────────────────────────────
@@ -461,11 +597,23 @@ export function createNotifications(options: NotifyOptions = {}) {
   function remember(subscription: Subscription, origin: string, previous?: string) {
     const id = deviceId(subscription.endpoint)
     const replaced = previous ? deviceId(previous) : undefined
-    const others = devices()
+    const prior = devices()
+    const others = prior
       .filter((d) => d.id !== id && d.id !== replaced)
       .sort((a, b) => a.since - b.since)
       .slice(-(MAX_DEVICES - 1))
     stored.devices = [...others, { id, ...subscription, origin, since: Date.now() }]
+    const keptIds = new Set(stored.devices.map((d) => d.id))
+    for (const old of prior) {
+      if (!keptIds.has(old.id)) {
+        refusals.delete(old.id)
+        unshown.delete(old.id)
+      }
+    }
+    if (replaced && !keptIds.has(replaced)) {
+      refusals.delete(replaced)
+      unshown.delete(replaced)
+    }
     save()
     reconcile()
     return id
@@ -504,7 +652,16 @@ export function createNotifications(options: NotifyOptions = {}) {
           viewing: text(body.viewing, 512),
           at: Date.now(),
         }
+        tabs.delete(tab)
         tabs.set(tab, seen)
+        if (tabs.size > MAX_TABS) {
+          liveTabs()
+          while (tabs.size > MAX_TABS) {
+            const oldest = tabs.keys().next().value
+            if (oldest === undefined) break
+            tabs.delete(oldest)
+          }
+        }
         if (seen.active && seen.viewing) {
           const looked = about(seen.viewing, seen.hermes)
           unsee((sent) => looked(sent.note, sent.hermes))
@@ -534,7 +691,8 @@ export function createNotifications(options: NotifyOptions = {}) {
       }
       const subscription = subscriptionOf(body.subscription)
       if (!subscription) return reply(res, 422, { error: 'That isn’t a push subscription.' })
-      const origin = text(req.headers.origin, 512) ?? `${secure(req) ? 'https' : 'http'}://${req.headers.host}`
+      const origin = validOrigin(req.headers.origin) ?? validOrigin(`${secure(req) ? 'https' : 'http'}://${req.headers.host ?? ''}`)
+      if (!origin) return reply(res, 422, { error: 'Say where this page is.' })
       return reply(res, 200, { device: remember(subscription, origin, text(body.previous, 2048)) })
     }
 
@@ -551,8 +709,10 @@ export function createNotifications(options: NotifyOptions = {}) {
       const body = (await readJson(req, 4096).catch(() => ({}))) as { address?: unknown; tag?: unknown; hermes?: unknown }
       const address = pushAddress(body.address)
       if (!address) return reply(res, 422, { error: 'That isn’t a push address.' })
-      if (req.method === 'DELETE') activities.delete(address)
-      else {
+      if (req.method === 'DELETE') {
+        activities.delete(address)
+        reconcile()
+      } else {
         const tag = tagOf(body.tag)
         if (!tag) return reply(res, 422, { error: 'Say which chat.' })
         track({ address, tag, hermes: text(body.hermes, 64), until: Date.now() + ACTIVITY_MS })
@@ -623,11 +783,13 @@ export async function sendState(address: string, state: ActivityState, keys: Vap
   try {
     const res = await fetch(address, {
       method: 'POST',
+      redirect: 'error',
       headers: { authorization: vapidAuthorization(address, keys), 'content-type': 'application/json', ttl: String(STATE_TTL) },
       body: JSON.stringify({ state }),
       signal: AbortSignal.timeout(15_000),
     })
-    await res.body?.cancel().catch(() => {})
+    if (res.status >= 200 && res.status < 300) await res.arrayBuffer().catch(() => {})
+    else await res.body?.cancel().catch(() => {})
     // 404 and 410: the activity ended on the phone, or the app was removed.
     return { status: res.status, gone: res.status === 404 || res.status === 410 }
   } catch {

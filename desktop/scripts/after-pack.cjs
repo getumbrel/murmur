@@ -19,7 +19,7 @@
 // A build that should carry it and can't get it stops.
 
 const { execFileSync } = require('node:child_process')
-const { createHash } = require('node:crypto')
+const { createHash, randomBytes } = require('node:crypto')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -59,13 +59,31 @@ async function tarball(name) {
   const file = path.join(cache, `${name}-${version}.tgz`)
   const matches = (bytes) => `sha512-${createHash('sha512').update(bytes).digest('base64')}` === integrity
   if (fs.existsSync(file) && matches(fs.readFileSync(file))) return file
-  const res = await fetch(resolved)
+  const res = await fetch(resolved, { signal: AbortSignal.timeout(30_000) })
   if (!res.ok) throw new Error(`Couldn’t fetch ${resolved}: ${res.status}`)
   const bytes = Buffer.from(await res.arrayBuffer())
   if (!matches(bytes)) throw new Error(`${resolved} isn’t what package-lock.json says it is`)
   fs.mkdirSync(cache, { recursive: true })
-  fs.writeFileSync(file, bytes)
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+  try {
+    fs.writeFileSync(tmp, bytes)
+    fs.renameSync(tmp, file)
+  } catch (error) {
+    try {
+      fs.unlinkSync(tmp)
+    } catch {}
+    throw error
+  }
   return file
+}
+
+/** Windows ships bsdtar in System32; prefer it over any GNU tar in PATH that misparses drive letters. */
+function tarCommand() {
+  if (process.platform === 'win32') {
+    const systemTar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+    if (fs.existsSync(systemTar)) return systemTar
+  }
+  return 'tar'
 }
 
 /** One file of a pinned package: from node_modules when that's the pinned version, else from its tarball. */
@@ -81,7 +99,10 @@ async function packageFile(name, file, to) {
   }
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'murmur-iroh-'))
   try {
-    execFileSync('tar', ['-xzf', await tarball(name), '-C', out, `package/${file}`])
+    const tgz = await tarball(name)
+    const member = `package/${file.replace(/\\/g, '/')}`
+    // Stream via stdin with cwd=out so no Windows drive-letter path is ever passed to tar as -f or -C.
+    execFileSync(tarCommand(), ['-xzf', '-', '-C', '.', member], { cwd: out, input: fs.readFileSync(tgz) })
     fs.copyFileSync(path.join(out, 'package', file), to)
   } finally {
     fs.rmSync(out, { recursive: true, force: true })

@@ -319,18 +319,24 @@ function guardSession() {
   ses.setPermissionCheckHandler((_contents, permission, requestingOrigin) => ours(requestingOrigin) && PERMISSIONS.has(permission))
 
   // The access header, on requests to Murmur's server from its own pages only: not from
-  // an agent's sandboxed preview, whose origin is opaque.
-  const ownPage = (frame: Electron.WebFrameMain | null | undefined) => {
-    try {
-      return !frame || frame.origin === origin
-    } catch {
-      return false
+  // an agent's sandboxed preview (whose origin is opaque) or a Blob Worker it spawned.
+  const ownRequest = (details: Electron.OnBeforeSendHeadersListenerDetails) => {
+    if (details.resourceType === 'mainFrame') return true
+    const frame = details.frame
+    if (frame) {
+      try {
+        return frame.origin === origin
+      } catch {
+        return false
+      }
     }
+    // `initiatorOrigin` is `'null'` for an opaque-origin sandboxed preview's worker and `undefined` only for browser-started requests.
+    return !details.initiatorOrigin || details.initiatorOrigin === origin
   }
   const wsOrigin = origin.replace(/^http/, 'ws')
   ses.webRequest.onBeforeSendHeaders({ urls: [`${origin}/*`, `${wsOrigin}/*`] }, (details, done) => {
     const headers = { ...details.requestHeaders }
-    if (details.resourceType === 'mainFrame' || ownPage(details.frame)) headers[ACCESS.name] = ACCESS.value
+    if (ownRequest(details)) headers[ACCESS.name] = ACCESS.value
     done({ requestHeaders: headers })
   })
 
@@ -402,8 +408,16 @@ function smoke(window: BrowserWindow) {
     for (let i = 0; i < 100; i++) {
       if (await window.webContents.executeJavaScript(rendered).catch(() => false)) {
         clearTimeout(timer)
-        // The library Devices runs on, where this build carries it: it must load here, in the packaged app.
-        const carried = IROH_DIR ? existsSync(join(IROH_DIR, 'index.js')) : false
+        // The library Devices runs on, where this build carries a binary for this machine: it must load here, in the packaged app.
+        // A universal Mac build carries Apple silicon's binary beside index.js; an Intel Mac has no binary to load.
+        const hasOwnBinary = (dir: string) => {
+          if (!existsSync(join(dir, 'index.js'))) return false
+          if (process.platform === 'darwin' && process.arch === 'x64') {
+            return existsSync(join(dir, 'iroh.darwin-x64.node')) || existsSync(join(dir, 'iroh.darwin-universal.node'))
+          }
+          return true
+        }
+        const carried = IROH_DIR ? hasOwnBinary(IROH_DIR) : false
         if (carried && !(await loadIroh(IROH_DIR))) return fail('this build carries the library Devices runs on, and it doesn’t load')
         console.log(`murmur-smoke-ok ${app.getVersion()} ${process.platform}-${process.arch} devices=${carried ? 'yes' : 'no'}`)
         return app.exit(0)
@@ -464,11 +478,36 @@ if (!app.requestSingleInstanceLock()) {
     void stopAnywhere()
   })
   // Installing an update closes the windows before 'before-quit'.
-  if (isMac) autoUpdater.on('before-quit-for-update', () => (quitting = true))
+  if (isMac) {
+    autoUpdater.on('before-quit-for-update', () => {
+      quitting = true
+      void stopAnywhere()
+    })
+  }
   app.on('window-all-closed', () => {
     if (!isMac) app.quit()
   })
-  app.on('will-quit', () => void server?.close())
+  let closing = false
+  app.on('will-quit', (event) => {
+    if (!server || closing) return
+    closing = true
+    event.preventDefault()
+    const running = server
+    server = null
+    const exit = () => app.exit(0)
+    const timer = setTimeout(exit, 400)
+    timer.unref?.()
+    void running.close().then(
+      () => {
+        clearTimeout(timer)
+        exit()
+      },
+      () => {
+        clearTimeout(timer)
+        exit()
+      },
+    )
+  })
 
   void app.whenReady().then(start)
 }

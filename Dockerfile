@@ -9,7 +9,7 @@
 # ── Build ───────────────────────────────────────────────────────────────────
 # The web build is platform-independent, so it always runs natively on the
 # build machine (no emulation when cross-building arm64/amd64).
-FROM --platform=$BUILDPLATFORM node:22-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS build
+FROM --platform=$BUILDPLATFORM node:22-alpine3.24@sha256:c61d3350ca158f233d0089b94230c2225bbad04cf25d7c7b9f7dd1a113ff8a75 AS build
 # An empty folder for the runtime stage's /data, which it copies in.
 RUN mkdir /data
 WORKDIR /app
@@ -18,17 +18,50 @@ RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
 
-# The Node binary for the target platform, and the one thing the server loads
-# that's built per platform: the library Anywhere runs on (server/anywhere-iroh.ts).
-# Its binary is chosen for the machine npm runs on, and the build stage runs on
-# the build machine, so it's fetched here, where that machine is the target
-# (Alpine: the musl build). npm ci takes exactly what package-lock.json names,
-# checked against its hashes; of what it installs, only node_modules/@number0
-# goes into the image.
-FROM node:22-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS node
+# The one thing the server loads that's built per platform: the library Anywhere
+# runs on (server/anywhere-iroh.ts). Extracted natively on $BUILDPLATFORM using
+# package-lock.json's resolved URLs and SHA-512 integrity hashes, pulling only
+# @number0/iroh and the target Alpine musl binary (no dead -gnu binary and no
+# slow QEMU npm ci).
+FROM --platform=$BUILDPLATFORM node:22-alpine3.24@sha256:c61d3350ca158f233d0089b94230c2225bbad04cf25d7c7b9f7dd1a113ff8a75 AS iroh
+ARG TARGETARCH
 WORKDIR /anywhere
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+COPY package-lock.json ./
+RUN node -e ' \
+  const { execFileSync } = require("node:child_process"); \
+  const { createHash } = require("node:crypto"); \
+  const fs = require("node:fs"); \
+  const os = require("node:os"); \
+  const path = require("node:path"); \
+  const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8")).packages; \
+  const bin = { amd64: "iroh-linux-x64-musl", arm64: "iroh-linux-arm64-musl", arm: "iroh-linux-arm-musleabihf" }[process.env.TARGETARCH]; \
+  const root = "/anywhere/node_modules/@number0"; \
+  fs.mkdirSync(root, { recursive: true }); \
+  if (!bin) process.exit(0); \
+  (async () => { \
+    for (const name of ["iroh", bin]) { \
+      const entry = lock["node_modules/@number0/" + name]; \
+      if (!entry || !entry.resolved || !entry.integrity || !entry.integrity.startsWith("sha512-")) { \
+        throw new Error("Missing lockfile pin for @number0/" + name); \
+      } \
+      const res = await fetch(entry.resolved, { signal: AbortSignal.timeout(60_000) }); \
+      if (!res.ok) throw new Error("Failed to fetch " + entry.resolved + ": " + res.status); \
+      const bytes = Buffer.from(await res.arrayBuffer()); \
+      const actual = "sha512-" + createHash("sha512").update(bytes).digest("base64"); \
+      if (actual !== entry.integrity) throw new Error("Integrity mismatch for @number0/" + name); \
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "iroh-")); \
+      try { \
+        execFileSync("tar", ["-xzf", "-", "-C", tmp], { input: bytes }); \
+        fs.renameSync(path.join(tmp, "package"), path.join(root, name)); \
+      } finally { \
+        fs.rmSync(tmp, { recursive: true, force: true }); \
+      } \
+    } \
+  })().catch((err) => { console.error(err); process.exit(1); }); \
+'
+
+# The Node binary and C++ runtime libraries for the target platform.
+FROM node:22-alpine3.24@sha256:c61d3350ca158f233d0089b94230c2225bbad04cf25d7c7b9f7dd1a113ff8a75 AS node
 
 # ── Runtime ─────────────────────────────────────────────────────────────────
 # The server has no dependencies but one optional library, for Anywhere alone,
@@ -52,7 +85,7 @@ COPY --from=build /app/dist ./dist
 COPY server ./server
 COPY shared ./shared
 # Without it the server runs just the same, and says Anywhere isn't available.
-COPY --from=node /anywhere/node_modules/@number0 ./node_modules/@number0
+COPY --from=iroh /anywhere/node_modules/@number0 ./node_modules/@number0
 # MIT asks for these notices to travel with every copy, and the bundle in
 # dist/ contains the vendored Hermes client.
 COPY LICENSE ./LICENSE

@@ -9,7 +9,7 @@ import type { Note } from '../shared/notes.ts'
 import { startServer } from './app.ts'
 import { useEnv } from './config.ts'
 import { reload } from './connection.ts'
-import { createNotifications, sendState, TAB_TTL_MS, type ActivityState, type NativeNote } from './notifications.ts'
+import { createNotifications, pushAddress, sendState, TAB_TTL_MS, type ActivityState, type NativeNote } from './notifications.ts'
 import type { Moment } from './watch.ts'
 import { generateVapidKeys, type PushResult, type Subscription } from './web-push.ts'
 
@@ -134,8 +134,22 @@ describe('devices', () => {
       { ...subscription(1), endpoint: 'http://push.example/x' },
       { ...subscription(1), keys: { p256dh: 'short', auth: 'x' } },
       { ...subscription(1), keys: offCurve },
+      { ...subscription(1), endpoint: 'https://user:pass@push.example/x' },
+      { ...subscription(1), endpoint: 'https://127.0.0.1/x' },
+      { ...subscription(1), endpoint: 'https://localhost/x' },
+      { ...subscription(1), endpoint: 'https://[::1]/x' },
+      { ...subscription(1), endpoint: 'https://0.0.0.0/x' },
+      { ...subscription(1), endpoint: 'https://10.0.0.1/x' },
+      { ...subscription(1), endpoint: 'https://172.16.0.1/x' },
+      { ...subscription(1), endpoint: 'https://192.168.1.1/x' },
+      { ...subscription(1), endpoint: 'https://169.254.169.254/latest/meta-data/' },
+      { ...subscription(1), endpoint: 'https://[fd00::1]/x' },
+      { ...subscription(1), endpoint: 'https://[fe80::1]/x' },
+      { ...subscription(1), endpoint: 'https://[::ffff:127.0.0.1]/x' },
+      { ...subscription(1), endpoint: 'https://intranet/x' },
     ]
     for (const subscription of bad) expect((await post('/murmur/notifications/devices', { subscription })).status).toBe(422)
+    expect(pushAddress('https://push.example/send/ok')).toBe('https://push.example/send/ok')
     expect((await post('/murmur/notifications/devices', { native: true })).status).toBe(404)
   })
 
@@ -568,33 +582,98 @@ describe('Live Activities', () => {
     await track(4, 'murmur:chat:c2', { hermes: 'elsewhere' })
     await track(5, 'murmur:chat:c2', { hermes: 'env' })
     tell!({ kind: 'ask', key: 'q1', note: ask })
+    await settle()
     expect(told()).toEqual(['01 asking', '02 asking', '05 asking'])
     updates = []
     tell!({ kind: 'answered', key: 'q1', going: true })
+    await settle()
     expect(told()).toEqual(['01 working', '02 working', '05 working'])
     updates = []
     // Answered by the turn ending, or by another question: the next moment says which.
     tell!({ kind: 'ask', key: 'q2', note: ask })
     tell!({ kind: 'answered', key: 'q2' })
     tell!({ kind: 'answered', key: 'unknown', going: true })
+    await settle()
     expect(told()).toEqual(['01 asking', '02 asking', '05 asking'])
     updates = []
     tell!({ kind: 'note', note: { ...note, tag: ask.tag } })
+    await settle()
     expect(told()).toEqual(['01 done', '02 done', '05 done'])
     updates = []
     tell!({ kind: 'ended', tag: 'murmur:chat:c1' })
+    await settle()
     expect(told()).toEqual(['03 done'])
+  })
+
+  it('serializes updates per activity address and coalesces superseded states while one is in flight', async () => {
+    const release: (() => void)[] = []
+    const order: string[] = []
+    const notifications = createNotifications({
+      file: () => join(dir, 'notifications.json'),
+      watch: (_hermes, onMoment) => {
+        watching++
+        tell = onMoment
+        return { stop: () => void watching-- }
+      },
+      update: async (_address, state) => {
+        order.push(`start:${state}`)
+        await new Promise<void>((resolve) => release.push(resolve))
+        order.push(`end:${state}`)
+        return { status: 200, gone: false }
+      },
+    })
+    server = http.createServer(async (req, res) => {
+      if (!(await notifications.handle(req, res, new URL(req.url!, 'http://x').pathname))) res.writeHead(404).end()
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    base = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`
+    stop = () => {
+      notifications.stop()
+      server.close()
+    }
+
+    await track(1)
+    tell!({ kind: 'ask', key: 'q1', note: ask })
+    // While 'asking' is still in flight, 'working' and then 'done' arrive: 'working' is coalesced away.
+    tell!({ kind: 'answered', key: 'q1', going: true })
+    tell!({ kind: 'note', note: { ...note, tag: ask.tag } })
+    expect(order).toEqual(['start:asking'])
+    // Activity was removed on 'done', so reconcile() stopped watching right away.
+    expect(watching).toBe(0)
+    release.shift()!()
+    await settle()
+    expect(order).toEqual(['start:asking', 'end:asking', 'start:done'])
+    release.shift()!()
+    await settle()
+    expect(order).toEqual(['start:asking', 'end:asking', 'start:done', 'end:done'])
+  })
+
+  it('stops watching Hermes immediately when the last Live Activity is deleted', async () => {
+    await start()
+    await track(1)
+    expect(watching).toBe(1)
+    await fetch(base + '/murmur/notifications/activities', {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ address: activity(1) }),
+    })
+    expect(watching).toBe(0)
   })
 
   it('forgets them once they’re done, with a reply or without', async () => {
     await start()
     await track(1)
     await track(2, 'murmur:chat:c1')
+    await track(3, 'murmur:chat:other')
     tell!({ kind: 'note', note: { ...note, tag: ask.tag } })
     tell!({ kind: 'ended', tag: 'murmur:chat:c1' })
     tell!({ kind: 'ask', key: 'q1', note: ask })
     tell!({ kind: 'ask', key: 'q2', note: { ...ask, tag: 'murmur:chat:c1' } })
+    await settle()
     expect(told()).toEqual(['01 done', '02 done'])
+    expect(watching).toBe(1)
+    tell!({ kind: 'ended', tag: 'murmur:chat:other' })
+    expect(watching).toBe(0)
   })
 
   it('tells them whoever’s looking, and the note still goes as it would', async () => {
@@ -661,7 +740,7 @@ describe('telling a Live Activity', () => {
       let body = ''
       for await (const chunk of req) body += chunk
       seen.push({ method: req.method, url: req.url, headers: req.headers, body })
-      res.writeHead(status).end()
+      res.writeHead(status, status === 302 ? { location: '/other' } : {}).end()
     })
     await new Promise<void>((done) => forwarder.listen(0, '127.0.0.1', done))
     const origin = `http://127.0.0.1:${(forwarder.address() as net.AddressInfo).port}`
@@ -683,6 +762,9 @@ describe('telling a Live Activity', () => {
     expect((await sendState(address, 'done', keys)).gone).toBe(true)
     status = 500
     expect(await sendState(address, 'working', keys)).toEqual({ status: 500, gone: false })
+    // Redirects are refused so VAPID tokens are never forwarded to another host.
+    status = 302
+    expect(await sendState(address, 'working', keys)).toEqual({ status: 0, gone: false })
     await new Promise((done) => forwarder.close(done))
     expect(await sendState(address, 'working', keys)).toEqual({ status: 0, gone: false })
   })
