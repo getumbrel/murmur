@@ -1174,7 +1174,11 @@ describe.skipIf(!(await loadIroh()))('the library carried beside an app', () => 
       expect(warn).not.toHaveBeenCalled()
     } finally {
       warn.mockRestore()
-      rmSync(from, { recursive: true, force: true })
+      try {
+        rmSync(from, { recursive: true, force: true })
+      } catch {
+        // Windows locks loaded .node DLLs until the test process exits.
+      }
       rmSync(empty, { recursive: true, force: true })
     }
   })

@@ -131,12 +131,15 @@ Tag builds are signed when these repository secrets exist (Settings → Secrets 
 | `APPLE_API_KEY_P8` | Instead of the three above: an App Store Connect API key (Users and Access › Integrations, a team key with the Developer role), as the text of its `.p8` |
 | `APPLE_API_KEY_ID` | That key's ID |
 | `APPLE_API_ISSUER` | The issuer ID shown above the keys |
-| `WIN_CSC_LINK` | A Windows code-signing certificate as a base64 `.pfx` |
+| `AZURE_TENANT_ID` | Microsoft Entra ID directory (tenant) ID for [Azure Artifact Signing](https://learn.microsoft.com/azure/trusted-signing/) (formerly Trusted Signing) |
+| `AZURE_CLIENT_ID` | App registration client ID with the **Artifact Signing Certificate Profile Signer** role on the certificate profile |
+| `AZURE_CLIENT_SECRET` | Client secret for that app registration |
+| `WIN_CSC_LINK` | Instead of Azure: a Windows code-signing certificate as a base64 `.pfx` |
 | `WIN_CSC_KEY_PASSWORD` | Its password |
 
 A Mac build is notarized only when it's signed and one whole set is there: the three API key secrets (the team notarizes, and nobody's own password is kept), or the Apple Account's three. If only some of a set are there, electron-builder stops with an error. Set one of them, not both: with both, the Apple Account is the one used.
 
-Most new Windows certificates are issued on hardware tokens or in the cloud and can't be exported as a `.pfx`. [Azure Trusted Signing](https://learn.microsoft.com/azure/trusted-signing/) is the usual route for that. electron-builder supports it through `win.azureSignOptions` in `package.json` and the `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` environment variables. Add those to the Package step in `desktop.yml` in place of `WIN_CSC_*`.
+Windows tag builds sign through Azure Artifact Signing when all three `AZURE_*` secrets are present (if only some are set, `desktop/scripts/dist.ts` stops with an error). `dist.ts` attaches `win.azureSignOptions` dynamically only when signing — leaving it out of `package.json` keeps PR, `master`, and local builds cleanly unsigned. Forks signing with a different Azure account can override the defaults via `AZURE_SIGN_ENDPOINT`, `AZURE_SIGN_ACCOUNT`, `AZURE_SIGN_PROFILE`, and `AZURE_SIGN_PUBLISHER`.
 
 To sign locally, set the same variables, without the `MAC_` prefix on a Mac (`CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_*`). `CSC_NAME` can also name a Developer ID identity already in your keychain. Then run `npm run desktop:dist`.
 

@@ -110,6 +110,9 @@ jobs:
           APPLE_API_KEY_P8: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.APPLE_API_KEY_P8 || '' }}
           APPLE_API_KEY_ID: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.APPLE_API_KEY_ID || '' }}
           APPLE_API_ISSUER: ${{ github.ref_type == 'tag' && runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
+          AZURE_TENANT_ID: ${{ github.ref_type == 'tag' && runner.os == 'Windows' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ github.ref_type == 'tag' && runner.os == 'Windows' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ github.ref_type == 'tag' && runner.os == 'Windows' && secrets.AZURE_CLIENT_SECRET || '' }}
           WIN_CSC_LINK: ${{ github.ref_type == 'tag' && runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
           WIN_CSC_KEY_PASSWORD: ${{ github.ref_type == 'tag' && runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
           ARGS: ${{ matrix.args }}
@@ -123,8 +126,8 @@ jobs:
               MURMUR_UPDATES=0
               echo "::warning::No MAC_CSC_LINK secret: the Mac build is unsigned, not notarized, and won't update itself."
             fi
-            if [ "$RUNNER_OS" = Windows ] && [ -z "$WIN_CSC_LINK" ]; then
-              echo "::warning::No WIN_CSC_LINK secret: the Windows installer is unsigned, so SmartScreen will warn."
+            if [ "$RUNNER_OS" = Windows ] && [ -z "$AZURE_CLIENT_SECRET" ] && [ -z "$WIN_CSC_LINK" ]; then
+              echo "::warning::No Azure signing or WIN_CSC_LINK secret: the Windows installer is unsigned, so SmartScreen will warn."
             fi
           fi
           # The API key goes to electron-builder as a file, kept out of the workspace and gone with the runner.
