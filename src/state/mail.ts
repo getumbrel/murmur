@@ -24,6 +24,7 @@ import { create } from 'zustand'
 import { api, HermesError } from '@/hermes/rest'
 import { rpc } from '@/hermes/gateway'
 import { isMain, profileOf } from '@/hermes/instance'
+import { togglePlugin } from '@/hermes/plugins'
 
 export const MAIL_PLUGIN = 'murmur-mail'
 
@@ -402,7 +403,7 @@ async function installMailPlugin(qc: QueryClient, profile: string) {
   try {
     const { plugins } = await rpc<{ plugins?: PluginRow[] | null }>('plugins.manage', { action: 'list', profile })
     if (plugins?.some((p) => p.name === MAIL_PLUGIN || p.key === MAIL_PLUGIN))
-      await rpc('plugins.manage', { action: 'toggle', key: MAIL_PLUGIN, enable: true, profile })
+      await togglePlugin(profile, MAIL_PLUGIN, true)
     else
       await rpc('plugins.manage', { action: 'install', identifier: SOURCE, ref: MAIL_PLUGIN_SOURCE.ref, enable: true, profile }, INSTALL_MS)
   } catch (e) {
@@ -657,7 +658,7 @@ async function deleteEnv(profile: string, key: string) {
 export async function ensureMailPlugin(profile: string, status?: MailStatus | null) {
   const current = status === undefined ? await fetchMailStatus(profile) : status
   if (!current || current.enabled) return
-  await rpc('plugins.manage', { action: 'toggle', key: MAIL_PLUGIN, enable: true, profile })
+  await togglePlugin(profile, MAIL_PLUGIN, true)
 }
 
 /**

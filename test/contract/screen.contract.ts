@@ -19,6 +19,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import { rpc, startGateway, stopGateway } from '@/hermes/gateway'
+import { togglePlugin } from '@/hermes/plugins'
 import type { PluginsManageResult } from '@/hermes/vendor/gateway-contract.generated'
 import type { GatewayEvent } from '@/hermes/vendor/json-rpc-gateway'
 import { createAgent } from '@/state/agents'
@@ -418,7 +419,7 @@ describe('a Hermes made for this (the screen and murmur-screen)', () => {
   it('shows it even where an older Murmur’s switch turned it off: there’s no switch now', async (ctx) => {
     if (!ready()) return ctx.skip()
     // Off, as that switch left it: the plugin disabled (Hermes doesn't keep a headed: false, its default).
-    await rpc('plugins.manage', { action: 'toggle', key: SCREEN_PLUGIN, enable: false, profile: 'default' })
+    await togglePlugin('default', SCREEN_PLUGIN, false)
     await syncScreens(['default'])
     expect(await shownFor('default')).toEqual({ headed: true, autoStart: true })
     expect(await pluginOn('default')).toBe(true)
@@ -437,7 +438,7 @@ describe('a Hermes made for this (the screen and murmur-screen)', () => {
 
   it('catches up an agent left half-done (Murmur closed between its browser and its tool)', async (ctx) => {
     if (!ready() || !other) return ctx.skip()
-    await rpc('plugins.manage', { action: 'toggle', key: SCREEN_PLUGIN, enable: false, profile: other })
+    await togglePlugin(other, SCREEN_PLUGIN, false)
     await syncScreens(['default', other])
     expect(await pluginOn(other)).toBe(true)
   })
