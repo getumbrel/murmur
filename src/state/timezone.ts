@@ -5,9 +5,12 @@
 //
 // Hermes reads `timezone` from each agent's own config.yaml (the multiplexed
 // background service routes every agent through its own file) and caches it
-// for the life of the process. So after filling one in, Murmur restarts the
-// background service that runs routines, once, when it's idle. Until it has,
-// Murmur pins each routine's next run itself (see state/routines.ts).
+// for the life of the process. So after filling one in for an agent Hermes
+// has already read, Murmur restarts the background service, once: when this
+// page is out of sight and nothing's running, since from Hermes 1.0 a restart
+// takes every conversation down for its few seconds (and interrupts any reply
+// under way). Until then, Murmur pins each routine's next run itself (see
+// state/routines.ts); an agent made here has its zone before Hermes reads it.
 
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/hermes/rest'
@@ -84,28 +87,54 @@ function clearStale(hermes: string | null) {
 
 type Status = { gateway_running?: boolean; gateway_busy?: boolean }
 
-const restartTimers = new Map<string | null, ReturnType<typeof setTimeout>>()
+/** The Hermes whose runner wants refreshing, at the next quiet moment. */
+const due = new Set<string | null>()
 const restarting = new Set<string | null>()
+/** Looked at again this often while the page stays out of sight and a Hermes is busy. */
+const QUIET_AGAIN_MS = 60_000
+let quietTimer: ReturnType<typeof setTimeout> | undefined
+let watching = false
 
-/** Restart a Hermes's routine runner so it re-reads timezones, waiting until it's idle. */
-async function refreshRunner(hermes: string | null, attempt = 0) {
-  clearTimeout(restartTimers.get(hermes))
+/**
+ * Refresh a Hermes's routine runner so it re-reads timezones, at a quiet
+ * moment: the page out of sight (put away, switched from, closed) and Hermes
+ * idle. Not one this time: the next, or the next start (the flag is kept).
+ */
+function refreshRunner(hermes: string | null) {
+  due.add(hermes)
+  if (!watching) {
+    watching = true
+    document.addEventListener('visibilitychange', () => void whenQuiet())
+    window.addEventListener('pagehide', () => void whenQuiet())
+  }
+  void whenQuiet()
+}
+
+async function whenQuiet() {
+  clearTimeout(quietTimer)
+  if (document.visibilityState !== 'hidden') return
+  for (const hermes of [...due]) await restartIfIdle(hermes)
+  if (due.size) quietTimer = setTimeout(() => void whenQuiet(), QUIET_AGAIN_MS)
+}
+
+async function restartIfIdle(hermes: string | null) {
   if (restarting.has(hermes)) return
+  restarting.add(hermes)
   const h = at(hermes)
   try {
     const status = await h.get<Status>('/api/status')
     // Nothing running (a desktop backend ticks in-process): nothing to refresh.
-    if (!status?.gateway_running) return clearStale(hermes)
-    if (status.gateway_busy) {
-      // Someone's mid-conversation on another app: try again shortly.
-      if (attempt < 20) restartTimers.set(hermes, setTimeout(() => void refreshRunner(hermes, attempt + 1), 30_000))
-      return
+    if (!status?.gateway_running) {
+      due.delete(hermes)
+      return clearStale(hermes)
     }
-    restarting.add(hermes)
+    // Someone's mid-conversation, here or on another app: another time.
+    if (status.gateway_busy) return
     await h.post('/api/gateway/restart')
+    due.delete(hermes)
     clearStale(hermes)
   } catch {
-    // Best effort: it's retried on the next start, and Hermes's own restart fixes it too.
+    // Best effort: it's tried again, and on the next start, and Hermes's own restart fixes it too.
   } finally {
     restarting.delete(hermes)
   }
@@ -120,6 +149,11 @@ type Options = {
   restart?: boolean
 }
 
+/** Agents being given a zone right now: one at a time each, so a read racing the write can't write again. */
+const filling = new Map<string, Promise<string>>()
+/** Agents made on this page: Hermes hadn't read theirs when it was filled in, so it never asks for a restart. */
+const fresh = new Set<string>()
+
 /**
  * Give one agent a timezone if it has none: its Hermes's main agent's when it
  * has one, else this browser's. Returns the zone the agent schedules in.
@@ -127,7 +161,16 @@ type Options = {
  * Call it with `{ restart: false }` right after creating an agent: the runner
  * hasn't looked at the new agent yet, so no restart is needed.
  */
-export async function ensureAgentTimezone(profile: string, { restart = true }: Options = {}): Promise<string> {
+export function ensureAgentTimezone(profile: string, options: Options = {}): Promise<string> {
+  if (options.restart === false) fresh.add(profile)
+  const running = filling.get(profile)
+  if (running) return running
+  const fill = fillTimezone(profile, options).finally(() => filling.delete(profile))
+  filling.set(profile, fill)
+  return fill
+}
+
+async function fillTimezone(profile: string, { restart = true }: Options): Promise<string> {
   const own = await agentZone(profile)
   if (own) {
     checked.add(profile)
@@ -135,9 +178,10 @@ export async function ensureAgentTimezone(profile: string, { restart = true }: O
   }
   const main = isMain(profile) ? '' : await agentZone(mainFor(profile)).catch(() => '')
   const zone = main || browserTimeZone()
-  await writeTimezone(profile, zone, { stale: restart })
+  const stale = restart && !fresh.has(profile)
+  await writeTimezone(profile, zone, { stale })
   checked.add(profile)
-  if (restart) void refreshRunner(hermesOf(profile))
+  if (stale) refreshRunner(hermesOf(profile))
   return zone
 }
 
@@ -179,7 +223,7 @@ export function ensureTimezone(options: Options = {}) {
           }
           checked.add(name)
         }
-        if (restart && isStale(hermes)) void refreshRunner(hermes)
+        if (restart && isStale(hermes)) refreshRunner(hermes)
       } catch (error) {
         failure = error
       }
