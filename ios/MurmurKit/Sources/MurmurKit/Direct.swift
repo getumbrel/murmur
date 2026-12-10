@@ -30,10 +30,26 @@ public final class DirectCarrier: Carrier, @unchecked Sendable {
 
   private final class Stream: Carried, @unchecked Sendable {
     let wire: Wire
+    private let lock = NSLock()
+    private var failed = false
     init(wire: Wire) { self.wire = wire }
 
     func read() async throws -> Data {
-      await withCheckedContinuation { continuation in wire.read { data, _ in continuation.resume(returning: data) } }
+      if lock.withLock({ failed }) { throw DialError.unreachable }
+      return try await withCheckedThrowingContinuation { continuation in
+        wire.read { data, end in
+          if end == .error {
+            if data.isEmpty {
+              continuation.resume(throwing: DialError.unreachable)
+            } else {
+              self.lock.withLock { self.failed = true }
+              continuation.resume(returning: data)
+            }
+          } else {
+            continuation.resume(returning: data)
+          }
+        }
+      }
     }
 
     func write(_ data: Data) async throws {
@@ -41,7 +57,7 @@ public final class DirectCarrier: Carrier, @unchecked Sendable {
       if !sent { throw DialError.unreachable }
     }
 
-    func finish() async { wire.finish() }
+    func finish() async { wire.finishWriting() }
     func cancel() { wire.cancel() }
   }
 }

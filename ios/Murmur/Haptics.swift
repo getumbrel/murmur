@@ -16,11 +16,26 @@ final class Haptics {
   private let selection = UISelectionFeedbackGenerator()
   private let notification = UINotificationFeedbackGenerator()
 
+  private var interruption: NSObjectProtocol?
+
   private init() {
     // A call has the microphone open, and iOS holds haptics back while an app records unless it's told otherwise:
     // the call picking up, the agent asking, mute, are all felt mid-call.
-    try? AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(true)
+    allowDuringRecording()
+    interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+      guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+        AVAudioSession.InterruptionType(rawValue: raw) == .ended
+      else { return }
+      MainActor.assumeIsolated { self?.allowDuringRecording() }
+    }
     prepare()
+  }
+
+  /// Re-asserts that haptics stay enabled while the microphone records (WebKit can reconfigure the audio session).
+  func allowDuringRecording() {
+    let session = AVAudioSession.sharedInstance()
+    guard !session.allowHapticsAndSystemSoundsDuringRecording else { return }
+    try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
   }
 
   /// Wakes the engine for whatever the page asks next. Cheap: the system lets it idle again after a few seconds.
@@ -32,6 +47,7 @@ final class Haptics {
   func play(_ kind: String) {
     // Only for the page in front of the person: a page still running with the app gone to the background is felt by nobody.
     guard UIApplication.shared.applicationState == .active else { return }
+    if AppModel.shared.listeningIn { allowDuringRecording() }
     switch kind {
     case "select":
       selection.selectionChanged()

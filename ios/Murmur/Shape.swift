@@ -143,11 +143,21 @@ final class PageView: WKWebView {
   private var settling: [DispatchWorkItem] = []
   private var watching: [NSObjectProtocol] = []
 
+  deinit {
+    settling.forEach { $0.cancel() }
+    watching.forEach(NotificationCenter.default.removeObserver)
+  }
+
   override func didMoveToWindow() {
     super.didMoveToWindow()
     watching.forEach(NotificationCenter.default.removeObserver)
     watching = []
-    guard let scene = window?.windowScene else { return }
+    if window == nil {
+      settling.forEach { $0.cancel() }
+      settling = []
+      return
+    }
+    guard #available(iOS 27.1, *), let scene = window?.windowScene else { return }
     watching = [UIScene.didActivateNotification, UIScene.willDeactivateNotification].map {
       NotificationCenter.default.addObserver(forName: $0, object: scene, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.setNeedsLayout() }
@@ -157,6 +167,7 @@ final class PageView: WKWebView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    guard #available(iOS 27.1, *) else { return }
     update()
     settling.forEach { $0.cancel() }
     settling = [0.3, 1.0].map { delay in

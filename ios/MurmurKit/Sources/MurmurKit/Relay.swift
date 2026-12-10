@@ -19,8 +19,10 @@
 // only the app's own web view has, new each launch, the way the desktop app's
 // server wants its header (server/app.ts, `requireHeader`).
 
+import Darwin
 import Foundation
 import Network
+import Security
 
 /// A Murmur this device knows: one whose code it was shown, and that lets it in.
 public struct Server: Codable, Equatable, Sendable {
@@ -47,11 +49,101 @@ public struct Server: Codable, Equatable, Sendable {
   public var name: String? { address.flatMap { Upstream(origin: $0)?.host } }
 }
 
+/// Cryptographically secure random bytes, checking `SecRandomCopyBytes` and never silently returning zeroes.
+enum SecureRandom {
+  static func bytes(_ count: Int) -> Data {
+    var buf = [UInt8](repeating: 0, count: count)
+    let status = SecRandomCopyBytes(kSecRandomDefault, count, &buf)
+    if status != errSecSuccess {
+      assertionFailure("SecRandomCopyBytes failed with OSStatus \(status)")
+      var rng = SystemRandomNumberGenerator()
+      for i in 0..<count {
+        buf[i] = UInt8.random(in: 0...255, using: &rng)
+      }
+    }
+    return Data(buf)
+  }
+
+  static func token(bytes count: Int = 24) -> String {
+    bytes(count).base64EncodedString()
+      .replacingOccurrences(of: "+", with: "-")
+      .replacingOccurrences(of: "/", with: "_")
+      .replacingOccurrences(of: "=", with: "")
+  }
+}
+
+/// Atomic file writes whose temporary file is created with mode `0o600` before any sensitive bytes are written.
+enum SecureFile {
+  static func write(_ data: Data, to destination: URL) throws {
+    let dir = destination.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let tempURL = dir.appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).tmp")
+    let fd = open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o600))
+    guard fd >= 0 else {
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+    var moved = false
+    defer {
+      if !moved { _ = unlink(tempURL.path) }
+    }
+    do {
+      try data.withUnsafeBytes { raw in
+        guard let base = raw.baseAddress else { return }
+        var written = 0
+        while written < raw.count {
+          let n = Darwin.write(fd, base.advanced(by: written), raw.count - written)
+          if n < 0 {
+            if errno == EINTR { continue }
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+          }
+          written += n
+        }
+      }
+      _ = fsync(fd)
+      _ = close(fd)
+    } catch {
+      _ = close(fd)
+      throw error
+    }
+    _ = chmod(tempURL.path, mode_t(0o600))
+    #if os(iOS)
+      try? FileManager.default.setAttributes(
+        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+        ofItemAtPath: tempURL.path
+      )
+    #endif
+    guard rename(tempURL.path, destination.path) == 0 else {
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+    moved = true
+  }
+
+  static func isNotFound(_ error: Error) -> Bool {
+    let ns = error as NSError
+    return (ns.domain == NSCocoaErrorDomain && ns.code == NSFileReadNoSuchFileError)
+      || (ns.domain == NSPOSIXErrorDomain && ns.code == Int(ENOENT))
+  }
+}
+
 /// "0.18.2" against "0.19.0": which of two versions came first, part by part. One that isn't numbers ("dev") is never old.
 enum Version {
   static func parts(_ text: String) -> [Int]? {
-    let parts = text.split(separator: "-")[0].split(separator: ".").map { Int($0) }
-    return parts.isEmpty || parts.contains(nil) ? nil : parts.compactMap { $0 }
+    let trimmed = text.trimmingCharacters(in: .whitespaces)
+    guard !trimmed.isEmpty else { return nil }
+    // Drop pre-release ("-beta.1") or build metadata ("+build.42"), matching shared/native-app.ts.
+    let core = trimmed.prefix { $0 != "-" && $0 != "+" }
+    guard !core.isEmpty else { return nil }
+    let pieces = core.split(separator: ".", omittingEmptySubsequences: false)
+    guard !pieces.isEmpty else { return nil }
+    var parsed: [Int] = []
+    parsed.reserveCapacity(pieces.count)
+    for piece in pieces {
+      guard !piece.isEmpty, piece.unicodeScalars.allSatisfy({ (0x30...0x39).contains($0.value) }),
+        let value = Int(piece), value >= 0
+      else { return nil }
+      parsed.append(value)
+    }
+    return parsed
   }
 
   static func older(_ version: String?, than floor: String?) -> Bool {
@@ -68,10 +160,12 @@ public final class Relay: @unchecked Sendable {
   public struct App: Sendable {
     public var platform: String
     public var device: String
+    public var name: String
     public var version: String
-    public init(platform: String, device: String, version: String) {
+    public init(platform: String, device: String, name: String? = nil, version: String) {
       self.platform = platform
       self.device = device
+      self.name = name ?? device
       self.version = version
     }
   }
@@ -89,6 +183,11 @@ public final class Relay: @unchecked Sendable {
   public static let cookie = "murmur_app"
   /// The port the page's address is built on. Browser storage is filed by address, so it has to stay put.
   public static let port: UInt16 = 28687
+  /// Maximum concurrent client connections accepted by the local relay.
+  static let maxConnections = 128
+  /// How long a single-use `/__app/enter` nonce stays valid.
+  private static let entryNonceTTL: TimeInterval = 60
+  private static let maxEntryNonces = 64
   /// The oldest Murmur this app works with, by the version it says on every page (`Murmur-Version`).
   static var murmurFloor = "0.18.0"
   /// How long a page waits on Murmur before the kept one opens instead (sw.js's PATIENCE).
@@ -98,24 +197,36 @@ public final class Relay: @unchecked Sendable {
 
   public let secret: String
   public let app: App
+
   /// The port it's listening on, once started.
-  public private(set) var port: UInt16 = 0
+  public var port: UInt16 { queue.sync { _port } }
   /// Called on the main queue when the Murmur this device opens changes: a code was taken, another it knows was chosen,
   /// or it was forgotten (nil with none left).
-  public var onServerChange: (@Sendable (Server?) -> Void)?
+  public var onServerChange: (@Sendable (Server?) -> Void)? {
+    get { queue.sync { _onServerChange } }
+    set { queue.sync { _onServerChange = newValue } }
+  }
   /// Called on the main queue when a Murmur is forgotten, with its id: what the app holds for it can go.
-  public var onForgotten: (@Sendable (String) -> Void)?
+  public var onForgotten: (@Sendable (String) -> Void)? {
+    get { queue.sync { _onForgotten } }
+    set { queue.sync { _onForgotten = newValue } }
+  }
   /// The way to a Murmur, which the app brings (Anywhere.swift). Set before `start`.
-  public var carrier: (any Carrier)?
+  public var carrier: (any Carrier)? {
+    get { queue.sync { _carrier } }
+    set { queue.sync { _carrier = newValue } }
+  }
   /// The gate Murmur's own relays ask who to let in (`Gate`), told of each new code before its Murmur is called.
   /// Nil where the carrier doesn't go through those relays (the tests, a Murmur at a plain address). Set before `start`.
-  public var gate: URL?
+  public var gate: URL? {
+    get { queue.sync { _gate } }
+    set { queue.sync { _gate = newValue } }
+  }
 
   let queue = DispatchQueue(label: "murmur.relay")
   let shell: URL?
   private let storage: URL
   private let guarded: Bool
-  private var listener: NWListener?
   private let keeper: Keeper
   private let monitor = NWPathMonitor()
   private var path: NWPath?
@@ -126,8 +237,19 @@ public final class Relay: @unchecked Sendable {
     var murmurs: [Server] = []
   }
 
-  // On `queue`:
+  // All mutable state below is accessed exclusively on `queue` (after `init`):
+  private var _port: UInt16 = 0
+  private var _onServerChange: (@Sendable (Server?) -> Void)?
+  private var _onForgotten: (@Sendable (String) -> Void)?
+  private var _carrier: (any Carrier)?
+  private var _gate: URL?
+  private var listener: NWListener?
+  private var exchanges: [ObjectIdentifier: Exchange] = [:]
+  /// Single-use `/__app/enter` nonces mapped to their monotonic expiration uptime.
+  private var entryNonces: [String: TimeInterval] = [:]
   private var known = Saved()
+  /// True if `murmurs.json` existed on disk at launch but could not be read or decoded: never silently wipe it.
+  private var storageUnreadable = false
   private(set) var kept: KeptStore?
   var reach: Reach?
   /// A Murmur that no longer knows this device (it was removed in that Murmur's Settings), let go of here: the app's own
@@ -153,9 +275,7 @@ public final class Relay: @unchecked Sendable {
     self.storage = storage
     self.guarded = guarded
     keeper = Keeper(queue: queue)
-    var bytes = [UInt8](repeating: 0, count: 24)
-    _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-    secret = Data(bytes).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    secret = SecureRandom.token(bytes: 24)
     try? FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
     // What a build from before a device could know several Murmurs saved: the one it opened at an address, and the
     // sign-in it held for it. None of it is any use now, and the held sign-in isn't left lying here.
@@ -168,7 +288,16 @@ public final class Relay: @unchecked Sendable {
     }
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .millisecondsSince1970
-    known = (try? Data(contentsOf: file)).flatMap { try? decoder.decode(Saved.self, from: $0) } ?? Saved()
+    do {
+      let data = try Data(contentsOf: file)
+      known = try decoder.decode(Saved.self, from: data)
+    } catch where SecureFile.isNotFound(error) {
+      known = Saved()
+    } catch {
+      // Distinguish ENOENT from read/decode error: never silently wipe a corrupt or temporarily unreadable file.
+      known = Saved()
+      storageUnreadable = true
+    }
     if saved == nil { known.current = known.murmurs.first?.id }
     kept = saved.map { store(for: $0.id) }
     monitor.pathUpdateHandler = { [weak self] path in self?.path = path }
@@ -177,6 +306,7 @@ public final class Relay: @unchecked Sendable {
 
   deinit {
     monitor.cancel()
+    listener?.cancel()
   }
 
   // ── The Murmurs this device knows ─────────────────────────────────────────
@@ -199,24 +329,62 @@ public final class Relay: @unchecked Sendable {
   /// The page's address.
   public var origin: String { "http://127.0.0.1:\(port)" }
 
-  /// The way in for the app's own web view: an address that gives it the cookie and sends it on to a path.
-  /// Opening it is the web view's first request, so nothing waits on a cookie being set from outside first.
+  /// The way in for the app's own web view: an address carrying a freshly minted single-use nonce that gives it the cookie
+  /// and sends it on to a path (without exposing `secret` in any URL).
   public func entry(to path: String) -> URL {
-    var url = URLComponents(string: origin + "/__app/enter")!
-    url.queryItems = [URLQueryItem(name: "key", value: secret), URLQueryItem(name: "to", value: path)]
+    let (currentPort, nonce): (UInt16, String) = queue.sync { (_port, mintEntryNonce()) }
+    var url = URLComponents(string: "http://127.0.0.1:\(currentPort)/__app/enter")!
+    url.queryItems = [URLQueryItem(name: "key", value: nonce), URLQueryItem(name: "to", value: path)]
     return url.url!
+  }
+
+  private func mintEntryNonce() -> String {
+    let now = ProcessInfo.processInfo.systemUptime
+    entryNonces = entryNonces.filter { $0.value > now }
+    if entryNonces.count >= Self.maxEntryNonces, let oldest = entryNonces.min(by: { $0.value < $1.value })?.key {
+      entryNonces.removeValue(forKey: oldest)
+    }
+    let nonce = SecureRandom.token(bytes: 24)
+    entryNonces[nonce] = now + Self.entryNonceTTL
+    return nonce
+  }
+
+  /// Consumes a single-use `/__app/enter` nonce in constant time. On `queue`.
+  func consumeEntryNonce(_ candidate: String) -> Bool {
+    let now = ProcessInfo.processInfo.systemUptime
+    entryNonces = entryNonces.filter { $0.value > now }
+    guard !candidate.isEmpty else { return false }
+    var matched: String?
+    for key in entryNonces.keys {
+      if Exchange.same(key, candidate) {
+        matched = key
+      }
+    }
+    guard let matched else { return false }
+    entryNonces.removeValue(forKey: matched)
+    return true
   }
 
   private func save() {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .millisecondsSince1970
-    guard !known.murmurs.isEmpty, let data = try? encoder.encode(known) else {
+    if known.murmurs.isEmpty {
+      // Never delete an unreadable/corrupt file that wasn't explicitly emptied from a loaded state.
+      guard !storageUnreadable else { return }
       try? FileManager.default.removeItem(at: file)
       return
     }
-    // The app's alone, and unreadable while the phone has never been unlocked.
-    try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    guard let data = try? encoder.encode(known) else { return }
+    if storageUnreadable {
+      // Preserve the unreadable file before writing newly paired state so recovery data isn't silently lost.
+      let backup = storage.appendingPathComponent("murmurs.json.corrupt")
+      if !FileManager.default.fileExists(atPath: backup.path) {
+        try? FileManager.default.copyItem(at: file, to: backup)
+      }
+      storageUnreadable = false
+    }
+    // Created with 0o600 before writing and atomically renamed: no world-readable TOCTOU window.
+    try? SecureFile.write(data, to: file)
   }
 
   /// A Murmur took this device's code, or is chosen from the ones it knows: it's the one this device opens. On `queue`.
@@ -274,16 +442,21 @@ public final class Relay: @unchecked Sendable {
 
   private func letGo(_ id: String?, tell: Bool) {
     guard let server = known.murmurs.first(where: { $0.id == id ?? known.current }) else { return }
-    if tell, let carrier {
+    if tell, let carrier = _carrier {
       // (Asked as the page is signed in, when it's the one that was open. Not waited on: forgetting works with no way out too.)
       let cookies = server.id == known.current ? pageCookies : nil
       Ask.send(via: Dial.to(server.remote, by: carrier), "DELETE", "/murmur/anywhere/phones/\(carrier.id)", body: Data("{}".utf8), cookies: cookies, queue: queue) { _ in }
     }
+    // Cancel any in-flight keep task for this server before removing disk state so it can never resurrect deleted files.
+    keeper.cancel(for: server.id)
+    if server.id == known.current {
+      kept?.forget()
+    }
     store(for: server.id).forget()
     known.murmurs.removeAll { $0.id == server.id }
     let gone = server.id
-    let tell = onForgotten
-    DispatchQueue.main.async { tell?(gone) }
+    let notifyForgotten = _onForgotten
+    DispatchQueue.main.async { notifyForgotten?(gone) }
     guard server.id == known.current else { return save() }
     known.current = known.murmurs.last?.id
     kept = known.current.map { store(for: $0) }
@@ -296,28 +469,44 @@ public final class Relay: @unchecked Sendable {
 
   private func announce() {
     let server = saved
-    let tell = onServerChange
-    DispatchQueue.main.async { tell?(server) }
+    let notifyChange = _onServerChange
+    DispatchQueue.main.async { notifyChange?(server) }
   }
 
   // ── Listening ─────────────────────────────────────────────────────────────
 
   /// Starts listening on this device alone. The usual port, or one of the next few if something has it.
   public func start() throws {
-    try queue.sync {
-      guard listener == nil else { return }
-      var last: Error = NWError.posix(.EADDRINUSE)
-      for candidate in Relay.port...(Relay.port + 4) {
+    try queue.sync { try startOnQueue() }
+  }
+
+  /// Starts listening off the caller's actor/main thread so `@MainActor` never blocks waiting for bind readiness.
+  public func startAsync() async throws {
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+      queue.async {
         do {
-          listener = try listen(on: candidate)
-          port = candidate
-          return
+          try self.startOnQueue()
+          continuation.resume()
         } catch {
-          last = error
+          continuation.resume(throwing: error)
         }
       }
-      throw last
     }
+  }
+
+  private func startOnQueue() throws {
+    guard listener == nil else { return }
+    var last: Error = NWError.posix(.EADDRINUSE)
+    for candidate in Relay.port...(Relay.port + 4) {
+      do {
+        listener = try listen(on: candidate)
+        _port = candidate
+        return
+      } catch {
+        last = error
+      }
+    }
+    throw last
   }
 
   /// Stops listening and lets every connection go. iOS takes a suspended app's sockets back anyway; `start` opens it again.
@@ -325,37 +514,112 @@ public final class Relay: @unchecked Sendable {
     queue.sync {
       listener?.cancel()
       listener = nil
+      let active = Array(exchanges.values)
+      exchanges.removeAll()
+      for exchange in active {
+        exchange.close()
+      }
+      keeper.cancelAll()
+    }
+  }
+
+  /// Called on `queue` when an exchange finishes or closes.
+  func exchangeClosed(_ exchange: Exchange) {
+    exchanges.removeValue(forKey: ObjectIdentifier(exchange))
+  }
+
+  /// Synchronizes initial bind settlement for `NWListener` without racing between listener and relay queues.
+  private final class ListenerWait: @unchecked Sendable {
+    private let lock = NSLock()
+    private let semaphore = DispatchSemaphore(value: 0)
+    private var settled = false
+    private var error: NWError?
+
+    @discardableResult
+    func succeed() -> Bool {
+      let first: Bool = lock.withLock {
+        guard !settled else { return false }
+        settled = true
+        return true
+      }
+      if first { semaphore.signal() }
+      return first
+    }
+
+    @discardableResult
+    func fail(_ err: NWError) -> Bool {
+      let first: Bool = lock.withLock {
+        guard !settled else { return false }
+        settled = true
+        error = err
+        return true
+      }
+      if first { semaphore.signal() }
+      return first
+    }
+
+    func wait(timeout: DispatchTime) -> NWError? {
+      if semaphore.wait(timeout: timeout) == .timedOut {
+        lock.withLock {
+          if !settled {
+            settled = true
+            error = NWError.posix(.ETIMEDOUT)
+          }
+        }
+      }
+      return lock.withLock { error }
     }
   }
 
   private func listen(on port: UInt16) throws -> NWListener {
     let parameters = NWParameters.tcp
-    parameters.allowLocalEndpointReuse = true
+    // Disable SO_REUSEPORT so no other local process can bind alongside the relay's port.
+    parameters.allowLocalEndpointReuse = false
     parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!)
     let listener = try NWListener(using: parameters)
-    // A port that's taken says so here, not from the initializer.
-    let ready = DispatchSemaphore(value: 0)
-    var failure: NWError?
-    listener.stateUpdateHandler = { state in
+    let wait = ListenerWait()
+    listener.stateUpdateHandler = { [weak self, weak listener] state in
       switch state {
-      case .ready: ready.signal()
-      case .failed(let error), .waiting(let error):
-        failure = error
-        ready.signal()
+      case .ready:
+        wait.succeed()
+      case .waiting(let error):
+        _ = wait.fail(error)
+      case .failed(let error):
+        if !wait.fail(error) {
+          // Socket died after startup (e.g. reclaimed while suspended): clear `listener` so future `start()` recovers.
+          self?.queue.async {
+            guard let self, let listener, self.listener === listener else { return }
+            self.listener = nil
+          }
+        }
+      case .cancelled:
+        if !wait.fail(NWError.posix(.ECANCELED)) {
+          self?.queue.async {
+            guard let self, let listener, self.listener === listener else { return }
+            self.listener = nil
+          }
+        }
       default: break
       }
     }
     listener.newConnectionHandler = { [weak self] connection in
       guard let self else { return connection.cancel() }
-      Exchange(relay: self, down: Wire(connection)).start()
+      self.queue.async {
+        guard self.listener != nil, self.exchanges.count < Relay.maxConnections else {
+          return connection.cancel()
+        }
+        let exchange = Exchange(relay: self, down: Wire(connection))
+        self.exchanges[ObjectIdentifier(exchange)] = exchange
+        exchange.start()
+      }
     }
     // Its own queue for the state, so waiting here on the relay's doesn't hold it up.
     listener.start(queue: DispatchQueue(label: "murmur.relay.listener"))
-    guard ready.wait(timeout: .now() + 3) == .success, failure == nil else {
+    if let failure = wait.wait(timeout: .now() + 3) {
+      listener.stateUpdateHandler = nil
       listener.cancel()
-      throw failure ?? NWError.posix(.ETIMEDOUT)
+      throw failure
     }
-    listener.stateUpdateHandler = nil
     return listener
   }
 
@@ -363,7 +627,9 @@ public final class Relay: @unchecked Sendable {
 
   var isGuarded: Bool { guarded }
 
-  func authorities() -> [String] { ["127.0.0.1:\(port)", "localhost:\(port)"] }
+  func authorities() -> [String] {
+    guarded ? ["127.0.0.1:\(_port)"] : ["127.0.0.1:\(_port)", "localhost:\(_port)"]
+  }
 
   /// Whether Murmur failed to answer a moment ago: the rest of a page's requests needn't each wait to find out.
   var justFailed: Bool { Date().timeIntervalSince(failedAt) < 1.5 }
@@ -374,7 +640,13 @@ public final class Relay: @unchecked Sendable {
     save()
   }
 
-  func noteFailed() {
+  func noteReach(_ next: Reach?, for id: String) {
+    guard id == known.current else { return }
+    reach = next
+  }
+
+  func noteFailed(for id: String) {
+    guard id == known.current else { return }
     failedAt = Date()
     note(away: true)
   }
@@ -387,14 +659,18 @@ public final class Relay: @unchecked Sendable {
   var patience: TimeInterval { hopeless ? 0 : saved?.away == true ? min(1, Relay.patience) : Relay.patience }
 
   /// Murmur answered a page: it's in reach, and its app is worth keeping.
-  func noteReached(cookies: String?) {
+  func noteReached(for id: String, cookies: String?) {
+    guard id == known.current else { return }
     reach = nil
     failedAt = .distantPast
     note(away: nil)
     if let cookies { pageCookies = cookies }
-    guard let saved, let kept, let dial = dial(saved) else { return }
+    guard let saved, saved.id == id, let kept, let dial = dial(saved) else { return }
     let keeper = self.keeper
-    queue.asyncAfter(deadline: .now() + Relay.keepAfter) { keeper.keep(via: dial, cookies: cookies, into: kept) }
+    queue.asyncAfter(deadline: .now() + Relay.keepAfter) { [weak self] in
+      guard let self, self.known.current == id, let currentKept = self.kept, currentKept === kept else { return }
+      keeper.keep(for: id, via: dial, cookies: cookies, into: currentKept)
+    }
   }
 
   /// Whether a page Murmur answered with says the two have grown apart: Murmur says its own version and the oldest app
@@ -408,9 +684,9 @@ public final class Relay: @unchecked Sendable {
 
   // ── The way to a Murmur ───────────────────────────────────────────────────
 
-  /// The way to a Murmur: by its key, whichever network either is on. Nil with no carrier to take it (the app always brings one).
+  /// The way to a Murmur: by its key, whichever network either is on. Nil with no carrier to take it (the app always brings one). On `queue`.
   func dial(_ server: Server) -> Dialer? {
-    carrier.map { Dial.to(server.remote, by: $0) }
+    _carrier.map { Dial.to(server.remote, by: $0) }
   }
 
   /// Why a code didn't lead to a Murmur.
@@ -426,8 +702,8 @@ public final class Relay: @unchecked Sendable {
   /// Shows a code to the Murmur it names. If the Murmur takes it, this device is one it lets in from then on, and the
   /// Murmur is the one this device opens. Called on `queue`.
   func pair(_ code: Code, _ done: @escaping (Result<Server, CodeError>) -> Void) {
-    guard let carrier else { return done(.failure(.unreachable)) }
-    let body = try? JSONSerialization.data(withJSONObject: ["code": code.text, "name": app.device])
+    guard let carrier = _carrier else { return done(.failure(.unreachable)) }
+    let body = try? JSONSerialization.data(withJSONObject: ["code": code.text, "name": app.name])
     claim(code, as: carrier.id) { [weak self] in
       guard let self else { return }
       Ask.send(via: Dial.to(code.remote, by: carrier), "POST", "/murmur/anywhere/pair", body: body, queue: self.queue, timeout: 20) { [weak self] result in
@@ -451,7 +727,7 @@ public final class Relay: @unchecked Sendable {
   /// Shows the gate this code's scramble, so Murmur's relays let this device through to the Murmur that made it. Then
   /// goes on, on `queue`, whatever the gate said: its Murmur may be reachable without a relay, and says no for itself.
   private func claim(_ code: Code, as id: String, then: @escaping @Sendable () -> Void) {
-    guard let gate, Gate.runs(code.remote.relay) else { return then() }
+    guard let gate = _gate, Gate.runs(code.remote.relay) else { return then() }
     var request = URLRequest(url: gate.appendingPathComponent("claim"), timeoutInterval: Relay.gatePatience)
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -463,21 +739,43 @@ public final class Relay: @unchecked Sendable {
     }.resume()
   }
 
-  /// Tells this device's Murmur where one of its agent-at-work Live Activities can be reached (`POST`, with the chat's tag
+  /// Tells a Murmur where one of its agent-at-work Live Activities can be reached (`POST`, with the chat's tag
   /// and which Hermes), or that it's gone (`DELETE`): `POST|DELETE /murmur/notifications/activities` (server/notifications.ts).
-  /// Signed in as the page is. Says Murmur's answer's status, or nil when it couldn't be reached (or there's no Murmur).
-  public func activity(_ method: String, address: String, tag: String? = nil, hermes: String? = nil) async -> Int? {
+  /// Signed in as the page is (when targeting the currently open Murmur). Says Murmur's answer's status, or nil when unreachable.
+  public func activity(_ method: String, address: String, tag: String? = nil, hermes: String? = nil, for serverId: String? = nil) async -> Int? {
     var body: [String: String] = ["address": address]
     if method == "POST" {
       body["tag"] = tag
       body["hermes"] = hermes
     }
     guard ["POST", "DELETE"].contains(method), let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else { return nil }
-    let ask: (Dialer, String?)? = queue.sync { saved.flatMap { dial($0) }.map { ($0, pageCookies) } }
+    return await sendActivity(method: method, body: data, for: serverId)
+  }
+
+  /// Sends a pre-encoded Live Activity registration/removal JSON body to `serverId` (or the currently open Murmur when `nil`).
+  /// Returns the HTTP status code, or `0` if the method is invalid, the target server is no longer known, or it couldn't be reached.
+  public func activity(method: String, body: Data, for serverId: String? = nil) async -> Int {
+    guard ["POST", "DELETE"].contains(method) else { return 0 }
+    return await sendActivity(method: method, body: body, for: serverId) ?? 0
+  }
+
+  private func sendActivity(method: String, body: Data, for serverId: String?) async -> Int? {
+    let ask: (Dialer, String?)? = queue.sync {
+      let target: Server?
+      if let serverId {
+        target = known.murmurs.first { $0.id == serverId }
+      } else {
+        target = saved
+      }
+      guard let target, let dial = dial(target) else { return nil }
+      // Never send the currently open Murmur's session cookies to a different Murmur.
+      let cookies = target.id == known.current ? pageCookies : nil
+      return (dial, cookies)
+    }
     guard let (dial, cookies) = ask else { return nil }
     return await withCheckedContinuation { continuation in
       queue.async {
-        Ask.send(via: dial, method, LiveWork.route, body: data, cookies: cookies, queue: self.queue) { result in
+        Ask.send(via: dial, method, LiveWork.route, body: body, cookies: cookies, queue: self.queue) { result in
           continuation.resume(returning: (try? result.get())?.status)
         }
       }

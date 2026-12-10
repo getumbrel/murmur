@@ -24,7 +24,11 @@ struct MurmurApp: App {
         .preferredColorScheme(model.scheme)
         .onOpenURL { url in
           // A tap on an agent's activity opens its chat (Working.swift); anything else is a code from a Murmur's Settings.
-          if let place = Working.place(for: url) { model.open(place) } else { model.take(code: url) }
+          if let destination = Working.destination(for: url) {
+            model.open(destination.place, in: destination.murmurId)
+          } else {
+            model.take(code: url)
+          }
         }
         .onChange(of: phase) { _, phase in
           switch phase {
@@ -53,7 +57,7 @@ private struct Window: View {
       if model.listening && model.guarded {
         // Each page is a web view of its own, with storage of its own: a different Murmur is a different one.
         if let murmur = model.murmur {
-          WebScreen(model: model, page: murmur, again: model.again)
+          WebScreen(model: model, page: murmur)
             .id(murmur)
             .ignoresSafeArea(.container, edges: model.elsewhere != nil ? .bottom : model.whole.contains(murmur.store) ? .all : .vertical)
             .ignoresSafeArea(.keyboard)
@@ -63,7 +67,7 @@ private struct Window: View {
         }
         // The app's own page comes up over Murmur and goes back down, leaving Murmur where it was.
         if let own = model.own {
-          WebScreen(model: model, page: own, again: 0)
+          WebScreen(model: model, page: own)
             .id(own)
             .ignoresSafeArea(.container, edges: model.whole.contains(own.store) ? .all : .vertical)
             .ignoresSafeArea(.keyboard)
@@ -74,6 +78,25 @@ private struct Window: View {
             .transition(.asymmetric(insertion: .identity, removal: model.murmur == nil || model.covered ? .identity : model.chosen || still ? .opacity : .move(edge: .bottom)))
             .zIndex(1)
         }
+      } else if let title = model.startError {
+        VStack(spacing: 14) {
+          Image("Mark")
+            .resizable()
+            .frame(width: 55, height: 38)
+            .opacity(0.75)
+            .accessibilityHidden(true)
+          Text(title)
+            .font(.headline)
+          Text("Something got in the way on this device. Try opening it again.")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 280)
+          Button("Try again") { model.foreground() }
+            .buttonStyle(.borderedProminent)
+            .padding(.top, 6)
+        }
+        .padding(24)
       }
       // The first frame is already Murmur's colour, and the page comes in over it once it has drawn.
       if model.covered {
@@ -90,7 +113,7 @@ private struct Window: View {
   }
 }
 
-/// Shown over a page that isn't Murmur's: the sign-in page of whatever sits in front of it (umbrelOS's).
+/// Shown over a page that isn't Murmur's: a sign-in page Murmur redirected to.
 /// It says whose page this is, as a browser's address bar would, and offers the way back.
 private struct ElsewhereBar: View {
   let host: String
@@ -140,9 +163,13 @@ private struct Cover: View {
   /// The window's shape has been read with it on the screen: until then a fold may still be on its way, and a mark
   /// standing in the middle would hop to its page.
   @State private var known = false
+  /// True once the mark has finished rising so the animation timeline pauses instead of ticking at 120Hz while idle.
+  @State private var settled = false
 
   /// Quick loads see nothing: the mark starts this long into the wait.
   private static let delay = AppModel.markDelay
+
+  private var duration: Double { reduceMotion ? 0.15 : 0.7 }
 
   /// How far in the mark is, from 0 to 1, at a moment: the page's own timing, to the number.
   private func risen(at moment: Date) -> Double {
@@ -166,8 +193,8 @@ private struct Cover: View {
   }
 
   var body: some View {
-    TimelineView(.animation) { clock in
-      let risen = mark && known ? risen(at: clock.date) : 0
+    TimelineView(.animation(paused: !mark || (known && settled))) { clock in
+      let risen = mark && known ? (settled ? 1 : risen(at: clock.date)) : 0
       GeometryReader { screen in
         Image("Mark")
           .resizable()
@@ -190,6 +217,13 @@ private struct Cover: View {
       // (Never without its mark for want of being told: by the time the mark is due, the shape is taken as read.)
       try? await Task.sleep(for: .seconds(AppModel.markDelay * 0.85))
       known = true
+    }
+    .task(id: since) {
+      settled = false
+      guard mark else { return }
+      let remaining = since.addingTimeInterval(Self.delay + duration + 0.05).timeIntervalSinceNow
+      if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
+      if !Task.isCancelled { settled = true }
     }
   }
 }
@@ -218,6 +252,10 @@ private struct FoldReader: UIViewRepresentable {
   final class Reader: UIView {
     var read: ((Shape.Fold?, Bool) -> Void)?
     private var watching: NSObjectProtocol?
+
+    deinit {
+      if let watching { NotificationCenter.default.removeObserver(watching) }
+    }
 
     private func look() {
       guard window != nil else { return }

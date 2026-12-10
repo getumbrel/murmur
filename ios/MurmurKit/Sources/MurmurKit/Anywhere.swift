@@ -15,6 +15,7 @@
 // stream of bytes each way.
 
 import CryptoKit
+import Darwin
 import Foundation
 
 /// Where a Murmur is: what its code carried, and what it said when it took the code.
@@ -76,8 +77,13 @@ public enum Gate {
 
   /// Whether a relay a code names is one of Murmur's own: nobody else's has a gate to tell.
   static func runs(_ relay: String?) -> Bool {
-    guard let relay, let host = URL(string: relay)?.host else { return true }
-    return relays.contains { URL(string: $0)?.host == host }
+    guard let relay else { return true }
+    func normalizedHost(_ text: String) -> String? {
+      guard let host = URLComponents(string: text)?.host?.lowercased(), !host.isEmpty else { return nil }
+      return host.hasSuffix(".") ? String(host.dropLast()) : host
+    }
+    guard let host = normalizedHost(relay) else { return false }
+    return relays.contains { normalizedHost($0) == host }
   }
 
   /// What a device shows for a code: its letters, scrambled.
@@ -106,6 +112,7 @@ public struct Code: Equatable, Sendable {
     }
     for prefix in ["murmur://anywhere/", "murmur:anywhere/"] where text.lowercased().hasPrefix(prefix) {
       text = String(text.dropFirst(prefix.count))
+      break
     }
     text = text.lowercased()
     // One of Murmur's own relays, by name.
@@ -115,9 +122,26 @@ public struct Code: Equatable, Sendable {
       text = String(text[..<slash])
     }
     guard let bytes = Code.base32(text), bytes.count == 43, bytes[0] == 1 else { return nil }
-    if let given = relay, URL(string: given)?.scheme != "https" { relay = nil }
+    if let given = relay, !Self.isValidRelayURL(given) { relay = nil }
     remote = Remote(id: bytes[1..<33].map { String(format: "%02x", $0) }.joined(), relay: relay, port: 0)
     self.text = text
+  }
+
+  /// Validates an explicit `?r=` relay hint: HTTPS only, non-empty public host, no userinfo/path/query/fragment.
+  static func isValidRelayURL(_ raw: String) -> Bool {
+    guard !raw.isEmpty, raw.count <= 512 else { return false }
+    guard raw.unicodeScalars.allSatisfy({ (0x21...0x7E).contains($0.value) }),
+      !raw.contains("?"), !raw.contains("#"), !raw.contains("@"), !raw.contains("\\"), !raw.contains("%")
+    else { return false }
+    guard let components = URLComponents(string: raw),
+      components.scheme?.lowercased() == "https",
+      let host = components.host, !host.isEmpty,
+      components.user == nil, components.password == nil,
+      components.query == nil, components.fragment == nil,
+      components.path.isEmpty || components.path == "/"
+    else { return false }
+    if let port = components.port, !(1...65535).contains(port) { return false }
+    return !IPAddress.isNonPublic(host: host)
   }
 
   /// RFC 4648 base32, lowercase, no padding.
@@ -139,5 +163,137 @@ public struct Code: Equatable, Sendable {
     // What's left over must be padding bits, not half a byte of something.
     guard bits < 5, value == 0 else { return nil }
     return bytes
+  }
+}
+
+/// Host / IP address classification shared by relay hint validation and loopback redirect blocking.
+enum IPAddress {
+  /// Parses IPv4 in standard dotted-quad as well as WHATWG/inet_aton decimal, hex (`0x`), octal, and shorthand forms.
+  static func parseIPv4(_ host: String) -> UInt32? {
+    let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+    guard (1...4).contains(parts.count) else { return nil }
+    var values: [UInt64] = []
+    values.reserveCapacity(parts.count)
+    for part in parts {
+      guard !part.isEmpty else { return nil }
+      let parsed: UInt64?
+      if part.hasPrefix("0x") || part.hasPrefix("0X") {
+        let hex = part.dropFirst(2)
+        guard !hex.isEmpty, hex.count <= 16,
+          hex.unicodeScalars.allSatisfy({ s in
+            let v = s.value
+            return (0x30...0x39).contains(v) || (0x41...0x46).contains(v) || (0x61...0x66).contains(v)
+          })
+        else { return nil }
+        parsed = UInt64(hex, radix: 16)
+      } else if part.count > 1 && part.first == "0" {
+        guard part.count <= 22, part.unicodeScalars.allSatisfy({ (0x30...0x37).contains($0.value) }) else { return nil }
+        parsed = UInt64(part, radix: 8)
+      } else {
+        guard part.count <= 20, part.unicodeScalars.allSatisfy({ (0x30...0x39).contains($0.value) }) else { return nil }
+        parsed = UInt64(part, radix: 10)
+      }
+      guard let value = parsed else { return nil }
+      values.append(value)
+    }
+    for i in 0..<(values.count - 1) {
+      guard values[i] <= 0xFF else { return nil }
+    }
+    let last = values[values.count - 1]
+    let maxLast: UInt64 = 1 << (8 * (5 - values.count))
+    guard last < maxLast else { return nil }
+    var result: UInt64 = 0
+    for i in 0..<(values.count - 1) {
+      result |= values[i] << (8 * (3 - i))
+    }
+    result |= last
+    return UInt32(truncatingIfNeeded: result)
+  }
+
+  /// Parses an IPv6 literal (with or without surrounding `[...]`, ignoring any `%zone` suffix).
+  static func parseIPv6(_ host: String) -> [UInt8]? {
+    var text = host
+    if text.hasPrefix("[") && text.hasSuffix("]") {
+      text = String(text.dropFirst().dropLast())
+    }
+    if let zone = text.firstIndex(of: "%") {
+      text = String(text[..<zone])
+    }
+    guard !text.isEmpty else { return nil }
+    var addr = in6_addr()
+    guard inet_pton(AF_INET6, text, &addr) == 1 else { return nil }
+    return withUnsafeBytes(of: &addr) { Array($0) }
+  }
+
+  private static func embeddedIPv4(in v6: [UInt8]) -> UInt32? {
+    guard v6.count == 16 else { return nil }
+    let first8Zero = v6[0..<8].allSatisfy { $0 == 0 }
+    guard first8Zero else { return nil }
+    let ipv4Mapped = v6[8] == 0 && v6[9] == 0 && v6[10] == 0xFF && v6[11] == 0xFF
+    let ipv4Compatible = v6[8] == 0 && v6[9] == 0 && v6[10] == 0 && v6[11] == 0
+    let ipv4Translated = v6[8] == 0xFF && v6[9] == 0xFF && v6[10] == 0 && v6[11] == 0
+    guard ipv4Mapped || ipv4Compatible || ipv4Translated else { return nil }
+    return (UInt32(v6[12]) << 24) | (UInt32(v6[13]) << 16) | (UInt32(v6[14]) << 8) | UInt32(v6[15])
+  }
+
+  private static func isLoopbackOrUnspecifiedIPv4(_ ip: UInt32) -> Bool {
+    let first = ip >> 24
+    return first == 0 || first == 127
+  }
+
+  private static func isNonPublicIPv4(_ ip: UInt32) -> Bool {
+    let first = (ip >> 24) & 0xFF
+    let second = (ip >> 16) & 0xFF
+    if first == 0 || first == 10 || first == 127 || first >= 224 { return true }
+    if first == 100 && (second & 0xC0) == 64 { return true } // 100.64.0.0/10 CGNAT
+    if first == 169 && second == 254 { return true } // 169.254.0.0/16 link-local
+    if first == 172 && (second & 0xF0) == 16 { return true } // 172.16.0.0/12 RFC 1918
+    if first == 192 && second == 168 { return true } // 192.168.0.0/16 RFC 1918
+    return false
+  }
+
+  /// Whether a host resolves directly to loopback or the unspecified address (`127.0.0.0/8`, `0.0.0.0/8`, `localhost`, `*.localhost`, `::1`, `::`, IPv4-mapped loopback).
+  static func isLoopbackOrUnspecified(host raw: String) -> Bool {
+    var host = raw.lowercased()
+    while host.hasSuffix(".") { host.removeLast() }
+    guard !host.isEmpty else { return true }
+    if host == "localhost" || host.hasSuffix(".localhost") || host == "ip6-localhost" || host == "ip6-loopback" {
+      return true
+    }
+    if host.contains(":") || host.hasPrefix("[") {
+      guard let v6 = parseIPv6(host) else { return true }
+      if v6.allSatisfy({ $0 == 0 }) { return true } // ::
+      if v6[0..<15].allSatisfy({ $0 == 0 }) && v6[15] == 1 { return true } // ::1
+      if let v4 = embeddedIPv4(in: v6) { return isLoopbackOrUnspecifiedIPv4(v4) }
+      return false
+    }
+    if let v4 = parseIPv4(host) {
+      return isLoopbackOrUnspecifiedIPv4(v4)
+    }
+    return false
+  }
+
+  /// Whether a host is loopback, link-local, RFC 1918, ULA, multicast, or otherwise non-public.
+  static func isNonPublic(host raw: String) -> Bool {
+    var host = raw.lowercased()
+    while host.hasSuffix(".") { host.removeLast() }
+    guard !host.isEmpty else { return true }
+    if host == "localhost" || host.hasSuffix(".localhost") || host == "ip6-localhost" || host == "ip6-loopback" {
+      return true
+    }
+    if host.contains(":") || host.hasPrefix("[") {
+      guard let v6 = parseIPv6(host) else { return true }
+      if v6.allSatisfy({ $0 == 0 }) { return true } // ::
+      if v6[0..<15].allSatisfy({ $0 == 0 }) && v6[15] == 1 { return true } // ::1
+      if v6[0] == 0xFE && (v6[1] & 0xC0) == 0x80 { return true } // fe80::/10 link-local
+      if (v6[0] & 0xFE) == 0xFC { return true } // fc00::/7 ULA
+      if v6[0] == 0xFF { return true } // ff00::/8 multicast
+      if let v4 = embeddedIPv4(in: v6) { return isNonPublicIPv4(v4) }
+      return false
+    }
+    if let v4 = parseIPv4(host) {
+      return isNonPublicIPv4(v4)
+    }
+    return false
   }
 }

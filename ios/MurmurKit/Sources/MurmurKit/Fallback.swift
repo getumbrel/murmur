@@ -41,69 +41,124 @@ public struct Fallback: Sendable {
   /// How often to look, and, when it's about to fall back or while the public ones are in use, to ask whether relays answer.
   public static let every: TimeInterval = 30
 
+  private enum Reason: Equatable, Sendable {
+    /// None of Murmur's own relays answered `/ping`.
+    case unreachable
+    /// Murmur's relays answered `/ping`, yet none accepted this device as home (gate refusal).
+    case refused
+  }
+
   /// The public relays are in use.
   public private(set) var using = false
   private let ours: [String]
-  /// One of ours is home right now; since when none has been.
+  /// One of ours is home right now; since when it has stayed home continuously; since when none has been.
   private var ourHome = false
-  private var lostSince: Date?
+  private var ourHomeSince: TimeInterval?
+  private var lostSince: TimeInterval?
   /// Since when ours have answered every time they were asked (while the public ones are in use).
-  private var answeringSince: Date?
+  private var answeringSince: TimeInterval?
   /// When it last went back, until that has lasted; and how long ours must answer before going back.
-  private var backAt: Date?
+  private var backAt: TimeInterval?
   private var patience = Fallback.up
   /// What asking found when it was last due to fall back: a reason to, and a public relay that answered.
-  private var confirmed = false
+  private var confirmedReason: Reason?
+  /// Why the public relays are currently in use.
+  private var activeReason: Reason?
   /// Since when ours have answered at every look while it was due, with none of them home (they're turning it away).
-  private var refusedSince: Date?
+  private var refusedSince: TimeInterval?
+  /// Highest clock reading observed so far, protecting against backward wall-clock jumps.
+  private var lastTime: TimeInterval
   /// A public relay that's well known, where the library's own list of them can't be had.
   public static let aPublicRelay = "https://euc1-1.relay.n0.iroh.link./"
 
-  public init(ours: [String] = Gate.relays, now: Date) {
+  /// Starts with monotonic uptime (`ProcessInfo.processInfo.systemUptime`) by default.
+  public init(ours: [String] = Gate.relays, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
     self.ours = ours
     lostSince = now
+    lastTime = now
+  }
+
+  public init(ours: [String] = Gate.relays, now: Date) {
+    self.init(ours: ours, now: now.timeIntervalSinceReferenceDate)
+  }
+
+  private mutating func advance(_ now: TimeInterval) -> TimeInterval {
+    let t = max(lastTime, now)
+    lastTime = t
+    return t
   }
 
   /// The relays the endpoint is at home on now.
-  public mutating func home(_ relays: [String], at now: Date) {
+  public mutating func home(_ relays: [String], at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    let t = advance(now)
+    let wasHome = ourHome
     ourHome = relays.contains { Fallback.isOurs($0, ours) }
     if ourHome {
+      if !wasHome { ourHomeSince = t }
       lostSince = nil
       refusedSince = nil
-    } else if lostSince == nil {
-      lostSince = now
+    } else {
+      ourHomeSince = nil
+      if lostSince == nil { lostSince = t }
     }
   }
 
+  public mutating func home(_ relays: [String], at now: Date) {
+    home(relays, at: now.timeIntervalSinceReferenceDate)
+  }
+
   /// Whether any of ours answered just now, while the public ones are in use.
+  public mutating func answered(_ yes: Bool, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    let t = advance(now)
+    answeringSince = yes ? (answeringSince ?? t) : nil
+  }
+
   public mutating func answered(_ yes: Bool, at now: Date) {
-    answeringSince = yes ? (answeringSince ?? now) : nil
+    answered(yes, at: now.timeIntervalSinceReferenceDate)
   }
 
   /// It would fall back now, if asking the relays says it's ours that are out of reach and not the network.
-  public func due(at now: Date) -> Bool {
+  public func due(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
     guard !using, let lost = lostSince else { return false }
-    return now.timeIntervalSince(lost) >= Fallback.down
+    let t = max(lastTime, now)
+    return t - lost >= Fallback.down
+  }
+
+  public func due(at now: Date) -> Bool {
+    due(at: now.timeIntervalSinceReferenceDate)
   }
 
   /// What asking found, when it was due: whether any of ours answered, and whether any public one did.
-  public mutating func checked(ours own: Bool, anyPublic: Bool, at now: Date) {
-    refusedSince = own ? (refusedSince ?? now) : nil
+  public mutating func checked(ours own: Bool, anyPublic: Bool, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    let t = advance(now)
+    refusedSince = own ? (refusedSince ?? t) : nil
     // None of ours answers; or they do, and have at every look for two minutes, and none has become home.
-    confirmed = anyPublic && (!own || now.timeIntervalSince(refusedSince ?? now) >= Fallback.down)
+    if anyPublic, !own {
+      confirmedReason = .unreachable
+    } else if anyPublic, let since = refusedSince, t - since >= Fallback.down {
+      confirmedReason = .refused
+    } else {
+      confirmedReason = nil
+    }
+  }
+
+  public mutating func checked(ours own: Bool, anyPublic: Bool, at now: Date) {
+    checked(ours: own, anyPublic: anyPublic, at: now.timeIntervalSinceReferenceDate)
   }
 
   /// What to do now, if anything.
-  public mutating func step(at now: Date) -> Step? {
-    if !using, let back = backAt, ourHome, now.timeIntervalSince(back) >= Fallback.held {
+  public mutating func step(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Step? {
+    let t = advance(now)
+    if !using, let back = backAt, let homeSince = ourHomeSince, t - max(back, homeSince) >= Fallback.held {
       backAt = nil
       patience = Fallback.up
     }
     // (Asked afresh each time: nothing answering is a network that's down, which is no reason, and still counts as lost.)
-    let fallBack = confirmed && due(at: now)
-    confirmed = false
-    if fallBack {
+    let reason = confirmedReason
+    confirmedReason = nil
+    if let reason, due(at: t) {
       using = true
+      activeReason = reason
       answeringSince = nil
       refusedSince = nil
       // Going back didn't last (ours stopped answering, or answer but still won't carry it): it waits longer next time.
@@ -111,16 +166,28 @@ public struct Fallback: Sendable {
       backAt = nil
       return .fallBack
     }
-    if using, let since = answeringSince, now.timeIntervalSince(since) >= patience {
-      using = false
-      answeringSince = nil
-      backAt = now
-      // Ours have as long again to become home before it falls back once more.
-      lostSince = ourHome ? nil : now
-      refusedSince = nil
-      return .goBack
+    if using, let since = answeringSince {
+      // When fallback was triggered by gate refusal (/ping already returned 200 OK while refusing home),
+      // don't churn back every few minutes on `/ping` alone; recover promptly once one of ours becomes home,
+      // or probe again only after the maximum wait (`upMost`).
+      let required = (activeReason == .refused && !ourHome) ? Fallback.upMost : patience
+      if t - since >= required {
+        using = false
+        activeReason = nil
+        answeringSince = nil
+        backAt = t
+        ourHomeSince = ourHome ? t : nil
+        // Ours have as long again to become home before it falls back once more.
+        lostSince = ourHome ? nil : t
+        refusedSince = nil
+        return .goBack
+      }
     }
     return nil
+  }
+
+  public mutating func step(at now: Date) -> Step? {
+    step(at: now.timeIntervalSinceReferenceDate)
   }
 
   /// Whether a relay is one of `ours`, by its host, without the dot the library sometimes ends one with.

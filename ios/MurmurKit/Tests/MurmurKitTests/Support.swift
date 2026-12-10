@@ -66,10 +66,10 @@ final class Upstairs: @unchecked Sendable {
   }
 
   private func read(_ wire: Wire, _ buffer: Data) {
-    wire.read { [self] data, ended in
+    wire.read { [self] data, end in
       var buffer = buffer
       buffer.append(data)
-      guard case .head(let head, let rest) = HTTPHead.parse(buffer) else { return ended ? wire.cancel() : read(wire, buffer) }
+      guard case .head(let head, let rest) = HTTPHead.parse(buffer) else { return end != .none ? wire.cancel() : read(wire, buffer) }
       body(wire, head, rest, Int(head["Content-Length"] ?? "0") ?? 0)
     }
   }
@@ -79,8 +79,8 @@ final class Upstairs: @unchecked Sendable {
       seen.append((head, body))
       return handler(head, body, wire)
     }
-    wire.read { [self] data, ended in
-      ended && data.isEmpty ? wire.cancel() : self.body(wire, head, body + data, length)
+    wire.read { [self] data, end in
+      end != .none && data.isEmpty ? wire.cancel() : self.body(wire, head, body + data, length)
     }
   }
 }
@@ -122,9 +122,9 @@ struct Page {
         wire.write(head.serialized + body)
         var buffer = Data()
         func next() {
-          wire.read { data, ended in
+          wire.read { data, end in
             buffer.append(data)
-            guard ended else { return next() }
+            guard end != .none else { return next() }
             guard case .head(let head, let rest) = HTTPHead.parse(buffer) else { return finish(nil) }
             var tracker = BodyTracker(BodyFraming.response(head, to: "GET"))
             finish(Answer(head: head, body: tracker.consume(rest)))
@@ -136,7 +136,15 @@ struct Page {
   }
 
   func get(_ target: String, _ headers: [HTTPHead.Header] = [], cookie: Bool = true) async -> Answer? {
-    await send(head("GET", target, headers, cookie: cookie))
+    var headers = headers
+    let hasSiteInfo = headers.contains {
+      let lower = $0.name.lowercased()
+      return lower == "sec-fetch-site" || lower == "origin" || lower == "referer"
+    }
+    if cookie, !hasSiteInfo, target.hasPrefix("/__app/api/") {
+      headers.append(.init("Sec-Fetch-Site", "same-origin"))
+    }
+    return await send(head("GET", target, headers, cookie: cookie))
   }
 
   /// A screen of the app, as a web view asks for one.
@@ -145,7 +153,14 @@ struct Page {
   }
 
   func post(_ target: String, json: [String: Any]) async -> Answer? {
-    await send(head("POST", target, [.init("Content-Type", "application/json")]), body: try! JSONSerialization.data(withJSONObject: json))
+    await send(
+      head("POST", target, [
+        .init("Content-Type", "application/json"),
+        .init("Origin", "http://\(host)"),
+        .init("Sec-Fetch-Site", "same-origin"),
+      ]),
+      body: try! JSONSerialization.data(withJSONObject: json)
+    )
   }
 }
 

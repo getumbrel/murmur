@@ -22,15 +22,21 @@ struct WorkAttributes: ActivityAttributes {
   var href: String
   /// When this turn began: the time runs from here.
   var since: Date
+  /// Which Murmur this chat belongs to (`Server.id`), so tapping opens the right one.
+  var murmurId: String = ""
 }
 
 extension WorkAttributes {
-  /// Where a tap on the activity goes: the app, at the chat (`murmur://open?to=<the chat's path>`, read by `Working.opens`).
+  /// Where a tap on the activity goes: the app, at the chat (`murmur://open?to=<the chat's path>&in=<murmur id>`, read by `Working.destination(for:)`).
   var link: URL? {
     var url = URLComponents()
     url.scheme = "murmur"
     url.host = "open"
-    url.queryItems = [URLQueryItem(name: "to", value: Push.place(href))]
+    var items = [URLQueryItem(name: "to", value: Push.place(href) ?? "/")]
+    if !murmurId.isEmpty {
+      items.append(URLQueryItem(name: "in", value: murmurId))
+    }
+    url.queryItems = items
     return url.url
   }
 }

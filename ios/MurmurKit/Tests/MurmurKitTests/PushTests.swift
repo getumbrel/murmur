@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import XCTest
 @testable import MurmurKit
 
@@ -104,9 +105,30 @@ final class PushTests: XCTestCase {
   func testATapOnlyOpensMurmursOwnPaths() {
     XCTAssertEqual(Push.place("/chat/basil/1"), "/chat/basil/1")
     XCTAssertEqual(Push.place("/group/g?x=1"), "/group/g?x=1")
-    for elsewhere in [nil, "", "chat/basil", "//evil.example/x", "https://evil.example/", "javascript:alert(1)", "/\\evil.example"] {
-      XCTAssertEqual(Push.place(elsewhere), "/", String(describing: elsewhere))
+    XCTAssertEqual(Push.place("/chat/basil/1", hermes: "h1"), "/chat/basil/1?hermes=h1")
+    XCTAssertEqual(Push.place("/group/g?x=1", hermes: "h1"), "/group/g?x=1&hermes=h1")
+    XCTAssertEqual(Push.place("/chat/basil/1#top", hermes: "h1"), "/chat/basil/1?hermes=h1#top")
+    XCTAssertEqual(Push.place("/chat/basil/1?a=1#top", hermes: "h1"), "/chat/basil/1?a=1&hermes=h1#top")
+    XCTAssertEqual(Push.place("/chat/basil/1", hermes: ""), "/chat/basil/1")
+    XCTAssertEqual(Push.place("/chat/basil/1", hermes: "bad&x=1"), "/chat/basil/1")
+    for elsewhere in [
+      nil, "", "chat/basil", "//evil.example/x", "https://evil.example/", "javascript:alert(1)", "/\\evil.example",
+      "/__app", "/__app/", "/__app/enter?key=x&to=/", "/%5f%5fapp/enter",
+      "/murmur", "/murmur/logout", "/hermes", "/hermes/api/sessions",
+      "/chat/../__app/enter", "/chat/a\nb", "/chat/a\rb", "/chat/a\u{00}b", "/chat/a\u{7f}b", "/chat/a%0ab",
+    ] {
+      XCTAssertNil(Push.place(elsewhere), String(describing: elsewhere))
+      XCTAssertNil(Push.place(elsewhere, hermes: "h1"), String(describing: elsewhere))
     }
+  }
+
+  func testBase64URLRejectsEmbeddedEqualsAndBadPadding() {
+    XCTAssertEqual(Data(base64url: "YQ=="), Data("a".utf8))
+    XCTAssertEqual(Data(base64url: "YQ"), Data("a".utf8))
+    XCTAssertNil(Data(base64url: "ab=cd"))
+    XCTAssertNil(Data(base64url: "==="))
+    XCTAssertNil(Data(base64url: "YQ="))
+    XCTAssertNil(Data(base64url: "A"))
   }
 
   func testANoteThatIsntOneIsNothing() {
@@ -122,13 +144,16 @@ final class PushTests: XCTestCase {
     let file = folder.appendingPathComponent("subscriptions.json")
     let store = Subscriptions(file: file)
 
-    let (id, made) = store.subscription(murmur: "http://umbrel.local:18793", key: "push-key-1")
+    let (id, made) = try XCTUnwrap(store.subscription(murmur: "http://umbrel.local:18793", key: "push-key-1"))
     XCTAssertTrue(id.count >= 1 && id.count <= 32 && id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" })
     XCTAssertEqual(try bytes(XCTUnwrap(made.p256dh)).count, 65)
     XCTAssertEqual(try bytes(made.auth).count, 16)
+    let excluded = (try? folder.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup == true
+      || getxattr(folder.path, "com.apple.metadata:com_apple_backup_excludeItem", nil, 0, 0, 0) > 0
+    XCTAssertTrue(excluded)
 
     // The same each time it's asked for, and from another reader of the same file (the extension).
-    XCTAssertEqual(store.subscription(murmur: "http://umbrel.local:18793", key: "push-key-1").id, id)
+    XCTAssertEqual(store.subscription(murmur: "http://umbrel.local:18793", key: "push-key-1")?.id, id)
     let other = Subscriptions(file: file)
     XCTAssertEqual(other.subscription(id), made)
 
@@ -140,12 +165,12 @@ final class PushTests: XCTestCase {
     XCTAssertEqual(try made.decrypt(body), Data("hello".utf8))
 
     // A new push key: a new subscription, in place of the old.
-    let (renewed, _) = store.subscription(murmur: "http://umbrel.local:18793", key: "push-key-2")
+    let (renewed, _) = try XCTUnwrap(store.subscription(murmur: "http://umbrel.local:18793", key: "push-key-2"))
     XCTAssertNotEqual(renewed, id)
     XCTAssertNil(other.subscription(id))
 
     // Another Murmur's are its own; forgetting one leaves the other.
-    let (elsewhere, _) = store.subscription(murmur: "http://studio.local:3000", key: "k")
+    let (elsewhere, _) = try XCTUnwrap(store.subscription(murmur: "http://studio.local:3000", key: "k"))
     store.forget(murmur: "http://umbrel.local:18793")
     XCTAssertNil(other.subscription(renewed))
     XCTAssertNotNil(other.subscription(elsewhere))
@@ -155,13 +180,46 @@ final class PushTests: XCTestCase {
     let mine = try XCTUnwrap(other.subscription(elsewhere))
     let note = try Self.encrypt(Data(served.payload.utf8), shared: sender.sharedSecretFromKeyAgreement(with: XCTUnwrap(mine.keyPair).publicKey).withUnsafeBytes { Data($0) },
       sender: sender.publicKey, receiver: XCTUnwrap(mine.keyPair).publicKey, auth: bytes(mine.auth))
+    let opened = try XCTUnwrap(Push.open(["m": note.base64url, "k": elsewhere], in: store))
+    XCTAssertEqual(opened.note.title, "Basil")
+    XCTAssertEqual(opened.key, elsewhere)
+    XCTAssertEqual(opened.murmur, "http://studio.local:3000")
     XCTAssertEqual(Push.note(["m": note.base64url, "k": elsewhere], in: store)?.title, "Basil")
+    XCTAssertNil(Push.open(["m": note.base64url, "k": renewed], in: store))
     XCTAssertNil(Push.note(["m": note.base64url, "k": renewed], in: store))
     XCTAssertNil(Push.note(["m": "not base64!", "k": elsewhere], in: store))
     XCTAssertNil(Push.note(["k": elsewhere], in: store))
 
     let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
     XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+  }
+
+  func testCorruptSubscriptionsFileIsNotWipedAndWriteFailureReturnsNil() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("murmur-push-corrupt-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let file = folder.appendingPathComponent("subscriptions.json")
+    let corrupt = Data("{not valid json".utf8)
+    try corrupt.write(to: file)
+
+    let store = Subscriptions(file: file)
+    XCTAssertNil(store.subscription(murmur: "m1", key: "k1"))
+    store.forget(murmur: "m1")
+    // Corrupt file must remain intact on disk (never silently wiped).
+    XCTAssertEqual(try Data(contentsOf: file), corrupt)
+
+    // When destination path is a directory or in a read-only folder, write fails and subscription(murmur:key:) returns nil.
+    let dirAsFile = folder.appendingPathComponent("dir-as-file", isDirectory: true)
+    try FileManager.default.createDirectory(at: dirAsFile, withIntermediateDirectories: true)
+    let failing = Subscriptions(file: dirAsFile)
+    XCTAssertNil(failing.subscription(murmur: "m2", key: "k2"))
+
+    let readOnlyDir = folder.appendingPathComponent("ro", isDirectory: true)
+    try FileManager.default.createDirectory(at: readOnlyDir, withIntermediateDirectories: true)
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: readOnlyDir.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: readOnlyDir.path) }
+    let readOnlyStore = Subscriptions(file: readOnlyDir.appendingPathComponent("subscriptions.json"))
+    XCTAssertNil(readOnlyStore.subscription(murmur: "m3", key: "k3"))
   }
 
   /// RFC 8291's sending side, as server/web-push.ts does it, for keys made here.

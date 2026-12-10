@@ -71,6 +71,77 @@ final class HTTPTests: XCTestCase {
     XCTAssertEqual(cookie?.value, "1.x")
     XCTAssertEqual(cookie?.attributes, ["Path=/", "Domain=umbrel.local", "HttpOnly", "Secure", "SameSite=Lax"])
   }
+
+  func testStrictHTTPParsingRejectsSmugglingAndMalformedHeads() {
+    // Bare CR or bare LF inside head
+    XCTAssertEqual(HTTPHead.parse(Data("GET / HTTP/1.1\nHost: 127.0.0.1\r\n\r\n".utf8)), .malformed)
+    XCTAssertEqual(HTTPHead.parse(Data("GET / HTTP/1.1\rHost: 127.0.0.1\r\n\r\n".utf8)), .malformed)
+    XCTAssertEqual(HTTPHead.parse(Data("GET / HTTP/1.1\r\nHost: a\nEvil: b\r\n\r\n".utf8)), .malformed)
+    XCTAssertEqual(HTTPHead.parse(Data("GET / HTTP/1.1\r\nHost: a\rEvil: b\r\n\r\n".utf8)), .malformed)
+    // Invalid header name tokens (RFC 9110 tchar)
+    XCTAssertEqual(HTTPHead.parse(Data("GET / HTTP/1.1\r\nBad(Name): 1\r\n\r\n".utf8)), .malformed)
+    XCTAssertEqual(HTTPHead.parse(Data("GET / HTTP/1.1\r\nBad\tName: 1\r\n\r\n".utf8)), .malformed)
+    XCTAssertEqual(HTTPHead.parse(Data("GET / HTTP/1.1\r\n Obs-Fold: 1\r\n\r\n".utf8)), .malformed)
+    // Malformed start-lines
+    XCTAssertEqual(HTTPHead.parse(Data("GET /\r\nHost: x\r\n\r\n".utf8)), .malformed)
+    XCTAssertEqual(HTTPHead.parse(Data("GET / HTTP/2.0\r\nHost: x\r\n\r\n".utf8)), .malformed)
+    XCTAssertEqual(HTTPHead.parse(Data("GET  / HTTP/1.1\r\nHost: x\r\n\r\n".utf8)), .malformed)
+    XCTAssertEqual(HTTPHead.parse(Data("GET /a b HTTP/1.1\r\nHost: x\r\n\r\n".utf8)), .malformed)
+    XCTAssertEqual(HTTPHead.parse(Data("HTTP/1.1 999 Bad\r\n\r\n".utf8)), .malformed)
+    // Duplicate Host
+    XCTAssertEqual(HTTPHead.parse(Data("GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n".utf8)), .malformed)
+    // Conflicting, duplicate, or signed Content-Length
+    XCTAssertEqual(HTTPHead.parse(Data("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\nContent-Length: 10\r\n\r\n".utf8)), .malformed)
+    XCTAssertEqual(HTTPHead.parse(Data("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\n".utf8)), .malformed)
+    XCTAssertEqual(HTTPHead.parse(Data("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 10\r\n\r\n".utf8)), .malformed)
+    XCTAssertEqual(HTTPHead.parse(Data("HTTP/1.1 200 OK\r\nContent-Length: 5, 10\r\n\r\n".utf8)), .malformed)
+    XCTAssertEqual(HTTPHead.parse(Data("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: +5\r\n\r\n".utf8)), .malformed)
+    XCTAssertEqual(HTTPHead.parse(Data("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: -1\r\n\r\n".utf8)), .malformed)
+    // Safe method property on empty/whitespace startLine (no [0] crash)
+    XCTAssertEqual(HTTPHead(startLine: "").method, "")
+    XCTAssertEqual(HTTPHead(startLine: "   ").method, "")
+  }
+
+  func testTransferEncodingPrecedenceAndChunkedHardening() {
+    let ok = { (headers: [HTTPHead.Header]) in HTTPHead.response(200, "OK", headers) }
+    // Transfer-Encoding overrides Content-Length; chunked must be final coding.
+    XCTAssertEqual(BodyFraming.response(ok([.init("Transfer-Encoding", "chunked, gzip"), .init("Content-Length", "12")]), to: "GET"), .untilClose)
+    XCTAssertEqual(BodyFraming.response(ok([.init("Transfer-Encoding", "gzip"), .init("Content-Length", "12")]), to: "GET"), .untilClose)
+    XCTAssertEqual(BodyFraming.response(ok([.init("Content-Length", "+12")]), to: "GET"), .untilClose)
+
+    // Reject +N, -0, leading space, bare LF, and invalid data CRLF in chunked framing.
+    for badChunk in ["+4\r\nWiki\r\n0\r\n\r\n", "-0\r\n\r\n", " 4\r\nWiki\r\n0\r\n\r\n", "4\nWiki\r\n0\r\n\r\n", "4\r\nWikiXX0\r\n\r\n"] {
+      var tracker = BodyTracker(.chunked)
+      _ = tracker.consume(Data(badChunk.utf8))
+      XCTAssertTrue(tracker.malformed, badChunk)
+      XCTAssertTrue(tracker.finished, badChunk)
+    }
+
+    // Cap single trailer line at 8 KB to prevent OOM.
+    var longLine = BodyTracker(.chunked)
+    _ = longLine.consume(Data("0\r\n".utf8))
+    _ = longLine.consume(Data(repeating: 0x41, count: BodyTracker.maxTrailerLine + 16))
+    XCTAssertTrue(longLine.malformed)
+    XCTAssertTrue(longLine.finished)
+
+    // Cap total trailer bytes at 64 KB to prevent OOM across many short trailer lines.
+    var manyLines = BodyTracker(.chunked)
+    _ = manyLines.consume(Data("0\r\n".utf8))
+    let line = Data(("X-Pad: " + String(repeating: "a", count: 1000) + "\r\n").utf8)
+    for _ in 0..<70 {
+      _ = manyLines.consume(line)
+      if manyLines.malformed { break }
+    }
+    XCTAssertTrue(manyLines.malformed)
+    XCTAssertTrue(manyLines.finished)
+
+    // Exact consumed byte count truncates excess trailing data.
+    var len = BodyTracker(.length(5))
+    let res = len.consumeCounting(Data("helloTRAILING".utf8))
+    XCTAssertEqual(res.body, Data("hello".utf8))
+    XCTAssertEqual(res.consumed, 5)
+    XCTAssertTrue(len.finished)
+  }
 }
 
 final class UpstreamTests: XCTestCase {
@@ -90,6 +161,53 @@ final class BuildTests: XCTestCase {
     XCTAssertNil(Build.read(worker: "const SHELL = null\n"))
     XCTAssertNil(Build.read(worker: "const SHELL = {\"version\":\"../x\",\"files\":[]}\n"))
     XCTAssertNil(Build.read(worker: "const SHELL = {\"version\":\"v\",\"files\":[\"/../etc/passwd\"]}\n"))
+  }
+
+  func testRejectsUnsafePathsVersionsAndOversizedFileLists() {
+    // Reject CRLF, query, fragment, backslash, API/relay prefixes, spaces, non-ASCII, and >500 files.
+    let badPaths = [
+      "/assets/a.js\r\nEvil: 1",
+      "/assets/a.js?x=1",
+      "/assets/a.js#frag",
+      "/assets\\a.js",
+      "/assets/a b.js",
+      "//evil.example/a.js",
+      "/murmur/session",
+      "/MURMUR/anywhere/pair",
+      "/hermes/api/sessions",
+      "/__app/api/state",
+      "/%5f%5fapp/enter",
+      "/assets/%2e%2e/secret",
+    ]
+    for path in badPaths {
+      let encoded = try! JSONSerialization.data(withJSONObject: ["version": "v1", "files": [path]])
+      let worker = "const SHELL = \(String(decoding: encoded, as: UTF8.self))\n"
+      XCTAssertNil(Build.read(worker: worker), "should reject path: \(path)")
+    }
+    // Non-ASCII version or version > 64 chars rejected
+    XCTAssertNil(Build.read(worker: "const SHELL = {\"version\":\"v1é\",\"files\":[]}\n"))
+    XCTAssertNil(Build.read(worker: "const SHELL = {\"version\":\"\(String(repeating: "a", count: 65))\",\"files\":[]}\n"))
+    // >500 files rejected
+    let tooMany = (0...Build.maxFiles).map { "/assets/f-\($0).js" }
+    let bigJSON = try! JSONSerialization.data(withJSONObject: ["version": "v1", "files": tooMany])
+    XCTAssertNil(Build.read(worker: "const SHELL = \(String(decoding: bigJSON, as: UTF8.self))\n"))
+  }
+
+  func testReadsAndValidatesShellManifestJSON() {
+    let shaA = Build.sha256Hex(Data("app()".utf8))
+    let shaPage = Build.sha256Hex(Data("<!doctype html>".utf8))
+    let raw = #"{"version":"abc_123-def","files":[{"path":"/assets/app.js","sha256":"\#(shaA)"},{"path":"/index.html","sha256":"\#(shaPage)"}]}"#
+    let build = Build.read(manifest: Data(raw.utf8))
+    XCTAssertEqual(build?.version, "abc_123-def")
+    // /index.html is excluded from `files` (fetched last) while keeping its expected SHA-256 in `hashes`.
+    XCTAssertEqual(build?.files, ["/assets/app.js"])
+    XCTAssertEqual(build?.hashes["/assets/app.js"], shaA)
+    XCTAssertEqual(build?.hashes["/index.html"], shaPage)
+
+    // Rejects invalid sha256 or API paths in shell.json
+    XCTAssertNil(Build.read(manifest: Data(#"{"version":"v1","files":[{"path":"/assets/a.js","sha256":"not-hex"}]}"#.utf8)))
+    XCTAssertNil(Build.read(manifest: Data(#"{"version":"v1","files":[{"path":"/hermes/api/x","sha256":"\#(shaA)"}]}"#.utf8)))
+    XCTAssertNil(Build.read(manifest: Data(#"{"version":"v1","files":[{"path":"/assets/a.js","sha256":"\#(shaA)"},{"path":"/assets/a.js","sha256":"\#(shaPage)"}]}"#.utf8)))
   }
 }
 

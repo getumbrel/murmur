@@ -5,13 +5,6 @@
 // are (CallViews.swift), with the same light, sizes and margins, and the same care for where iOS clips the island.
 
 import SwiftUI
-#if canImport(UIKit)
-  import UIKit
-  private typealias SystemFont = UIFont
-#else
-  import AppKit
-  private typealias SystemFont = NSFont
-#endif
 
 /// One moment of an agent's work, as the activity knows it.
 struct WorkLook {
@@ -110,57 +103,22 @@ struct WorkTime: View {
       .monospacedDigit()
       .foregroundStyle(tint)
       .lineLimit(1)
-      // A running timer takes the room of its longest text: held to what it shows now (as the call's, CallTime).
-      .frame(width: width, alignment: .trailing)
-  }
-
-  private var width: CGFloat {
-    let s = Date().timeIntervalSince(since)
-    let digits: CGFloat = s < 590 ? 3 : s < 3590 ? 4 : 5
-    let colons: CGFloat = s < 3590 ? 1 : 2
-    return ceil((digits * 0.62 + colons * 0.3) * size) + 1
+      .multilineTextAlignment(.trailing)
+      .fixedSize()
   }
 }
 
-/// The chat's title in one line, cut with a proper ellipsis straight after the last word it keeps ("Heat pump for an
-/// older…", never "older …"), at whatever width it's given.
+/// The chat's title in one line, truncated cleanly at the tail.
 struct ChatTitle: View {
   let title: String
   let size: CGFloat
 
   var body: some View {
-    GeometryReader { room in
-      Text(Self.fit(title, in: room.size.width, size: size))
-        .font(.system(size: size))
-        .foregroundStyle(.white.opacity(0.6))
-        .lineLimit(1)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    .frame(height: ceil(size * 1.34))
-  }
-
-  /// The title, or as much of it as fits with an ellipsis, measured in the system font at that size.
-  static func fit(_ title: String, in width: CGFloat, size: CGFloat) -> String {
-    let font = SystemFont.systemFont(ofSize: size)
-    let measure = { (text: String) in ceil((text as NSString).size(withAttributes: [.font: font]).width) }
-    let whole = title.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard width > 0, measure(whole) > width else { return whole }
-    let characters = Array(whole)
-    var lo = 0, hi = characters.count
-    var best = "…"
-    while lo <= hi {
-      let mid = (lo + hi) / 2
-      // No space (or dangling punctuation) left before the ellipsis.
-      let kept = String(characters.prefix(mid)).trimmingCharacters(in: .whitespacesAndNewlines.union(.init(charactersIn: ",;:-–—")))
-      let candidate = kept + "…"
-      if measure(candidate) <= width {
-        best = candidate
-        lo = mid + 1
-      } else {
-        hi = mid - 1
-      }
-    }
-    return best
+    Text(title.trimmingCharacters(in: .whitespacesAndNewlines))
+      .font(.system(size: size))
+      .foregroundStyle(.white.opacity(0.6))
+      .lineLimit(1)
+      .truncationMode(.tail)
   }
 }
 

@@ -1,6 +1,7 @@
 // What the window is showing, and the relay behind it.
 
 import CryptoKit
+import Darwin
 import MurmurKit
 import SwiftUI
 import UIKit
@@ -62,17 +63,37 @@ final class AppModel: ObservableObject {
     }
   }
   /// The app's own page, while it's up: before there's a Murmur, or over it, opened from Murmur's Settings.
-  @Published private(set) var own: Page?
+  @Published private(set) var own: Page? {
+    didSet {
+      if own == nil {
+        ownUnstickTask?.cancel()
+        ownUnstickTask = nil
+      }
+    }
+  }
   /// Over Murmur, the app's own page rises once it has drawn, not before: a page coming up empty is a blank moment.
-  @Published private(set) var ownUp = true
+  @Published private(set) var ownUp = true {
+    didSet {
+      if ownUp {
+        ownUnstickTask?.cancel()
+        ownUnstickTask = nil
+      }
+    }
+  }
   /// The Murmur under the app's own page is one just chosen there: the page gives way to it, where from over a Murmur
   /// that was already open it goes back down.
   @Published private(set) var chosen = false
   /// The relay is up: there's an address to open.
   @Published private(set) var listening = false
+  /// Set when the app couldn't finish starting up (relay or loopback rules failed); offers a Retry button instead of a blank screen.
+  @Published private(set) var startError: String?
   /// The launch colour is still over the page, until the page has drawn.
   @Published private(set) var covered = true {
     didSet {
+      if !covered {
+        unstickTask?.cancel()
+        unstickTask = nil
+      }
       guard oldValue, !covered else { return }
       log.info("Page shown at \(sinceLaunch(), privacy: .public) ms")
     }
@@ -91,6 +112,8 @@ final class AppModel: ObservableObject {
   private var leaving = false
   /// Counts each time the launch colour goes up, so a wait that's over isn't mistaken for the one that's on.
   private var coverings = 0
+  private var unstickTask: Task<Void, Never>?
+  private var ownUnstickTask: Task<Void, Never>?
   /// The page's own choice of light or dark (Settings › Appearance), which the status bar and keyboard follow. Nil follows the device.
   @Published var theme: ColorScheme?
   /// The pages showing a screen that's dark whatever the theme (the scanner, which says so with `<html data-chrome="dark">`).
@@ -105,13 +128,13 @@ final class AppModel: ObservableObject {
   /// The host of a page that isn't Murmur's, while the window is on one.
   @Published var elsewhere: String?
   @Published var elsewhereSecure = false
-  /// Counts up when Murmur's page should be loaded again where it is.
-  @Published private(set) var again = 0
   /// The rules that keep every web view off this device's other loopback ports (Loopback.swift) are ready for the relay's
   /// address: no web view is made before they are.
   @Published private(set) var guarded = false
   private(set) var loopbackRules: WKContentRuleList?
   private var rulesFor: String?
+  private var lastOrigin: String?
+  private var starting: Task<Void, Never>?
 
   /// The pages (by their storage) that lay themselves out by the window's shape (Shape.swift), so are given the whole window
   /// from the start. Any other keeps to the safe area's sides: beside a folding iPhone's camera and clock, not under them.
@@ -139,6 +162,7 @@ final class AppModel: ObservableObject {
   /// audio mode keeps the app and its microphone running), so the relay stays up to carry it, and comes down once it's over.
   var listeningIn = false {
     didSet {
+      bg.setListeningIn(listeningIn)
       guard oldValue, !listeningIn, away else { return }
       log.info("Call over with the app away: the relay stops after a moment")
       background()
@@ -164,20 +188,94 @@ final class AppModel: ObservableObject {
     #endif
   }()
 
-  private var task: UIBackgroundTaskIdentifier = .invalid
+  /// Thread-safe holder for the active UIBackgroundTaskIdentifier and proactive shutdown timer so iOS's expiration
+  /// handler always ends the background task synchronously and at most once.
+  private final class BackgroundState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var id: UIBackgroundTaskIdentifier = .invalid
+    private var timer: Task<Void, Never>?
+    private var listeningIn = false
+
+    func setListeningIn(_ value: Bool) {
+      lock.withLock { listeningIn = value }
+    }
+
+    var isListeningIn: Bool {
+      lock.withLock { listeningIn }
+    }
+
+    var hasTask: Bool {
+      lock.withLock { id != .invalid }
+    }
+
+    @MainActor
+    func begin(_ newId: UIBackgroundTaskIdentifier, timer: Task<Void, Never>) {
+      let old: (UIBackgroundTaskIdentifier, Task<Void, Never>?) = lock.withLock {
+        let prev = (id, self.timer)
+        id = newId
+        self.timer = timer
+        return prev
+      }
+      old.1?.cancel()
+      if old.0 != .invalid { UIApplication.shared.endBackgroundTask(old.0) }
+    }
+
+    @MainActor
+    @discardableResult
+    func end() -> Bool {
+      let prev: (UIBackgroundTaskIdentifier, Task<Void, Never>?) = lock.withLock {
+        let current = (id, timer)
+        id = .invalid
+        timer = nil
+        return current
+      }
+      prev.1?.cancel()
+      if prev.0 != .invalid {
+        UIApplication.shared.endBackgroundTask(prev.0)
+        return true
+      }
+      return false
+    }
+  }
+
+  private let bg = BackgroundState()
   /// The app is off the screen.
   private var away = false
   private var known: Server?
   private var turn = 0
 
+  private static var deviceName: String {
+    let name = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !name.isEmpty { return name }
+    var system = utsname()
+    uname(&system)
+    let machine = withUnsafePointer(to: &system.machine) {
+      $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(cString: $0) }
+    }
+    return machine.isEmpty ? UIDevice.current.model : machine
+  }
+
+  private static func excludeFromBackup(_ url: URL) {
+    var target = url
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? target.setResourceValues(values)
+  }
+
   private init() {
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Murmur", isDirectory: true)
+    try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+    Self.excludeFromBackup(support)
     let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
     relay = Relay(
-      app: .init(platform: "ios", device: device, version: Self.version),
+      app: .init(platform: "ios", device: device, name: Self.deviceName, version: Self.version),
       shell: Bundle.main.url(forResource: "Shell", withExtension: nil),
       storage: support
     )
+    let kept = support.appendingPathComponent("kept", isDirectory: true)
+    try? FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+    Self.excludeFromBackup(kept)
+
     carrier = Away(storage: support)
     relay.carrier = carrier
     relay.gate = Gate.address
@@ -192,11 +290,12 @@ final class AppModel: ObservableObject {
     case "dark": theme = .dark
     default: break
     }
+    // Preserve FIFO callback ordering on the main queue (Relay dispatches both via DispatchQueue.main.async).
     relay.onServerChange = { [weak self] server in
-      Task { @MainActor in self?.changed(to: server) }
+      MainActor.assumeIsolated { self?.changed(to: server) }
     }
     relay.onForgotten = { [weak self] id in
-      Task { @MainActor in self?.forgot(id) }
+      MainActor.assumeIsolated { self?.forgot(id) }
     }
     unstick()
     foreground()
@@ -214,7 +313,16 @@ final class AppModel: ObservableObject {
     leaving = false
     chosen = false
     if own == nil { ownUp = murmur == nil }
-    own = next(.shell, path)
+    let page = next(.shell, path)
+    own = page
+    if !ownUp {
+      ownUnstickTask?.cancel()
+      ownUnstickTask = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(5))
+        guard let self, !Task.isCancelled, self.own == page, !self.ownUp else { return }
+        self.shown(page)
+      }
+    }
   }
 
   /// The app's own page is done with. Back to the Murmur that was there, as it was, or on to the one just chosen.
@@ -266,19 +374,30 @@ final class AppModel: ObservableObject {
 
   /// The launch colour is never stuck: a page that never says it has drawn (it couldn't load) is shown anyway after a while.
   private func unstick() {
+    unstickTask?.cancel()
     coverings += 1
     let wait = coverings
-    Task {
+    unstickTask = Task { [weak self] in
+      guard let self else { return }
       // (A Murmur that isn't answering is waited on for ten seconds before the relay says so, and what it says is a
       // screen of the app's own. Lifted sooner, the colour would leave an empty screen until then.)
-      try? await Task.sleep(for: .seconds(murmur != nil && !answered ? 11 : 5))
+      let waitingOnShell = self.own != nil && !self.leaving
+      let initial: Duration = waitingOnShell ? .seconds(5) : (self.murmur != nil && !self.answered ? .seconds(11) : .seconds(5))
+      try? await Task.sleep(for: initial)
+      guard !Task.isCancelled, wait == self.coverings, self.covered else { return }
       // (One that has answered and is on its way, on a slow device or a slow day, is given longer: lifted now, the colour
       // would leave an empty screen where the mark was.)
-      if answered { try? await Task.sleep(for: .seconds(10)) }
-      guard wait == coverings, covered else { return }
+      if self.answered, !waitingOnShell {
+        try? await Task.sleep(for: .seconds(10))
+        guard !Task.isCancelled, wait == self.coverings, self.covered else { return }
+      }
       log.info("The page never said it drew: shown anyway")
-      if let murmur { shown(murmur) } else if let own { shown(own) }
-      covered = false
+      if let own = self.own, !self.leaving {
+        self.shown(own)
+      } else if let murmur = self.murmur {
+        self.shown(murmur)
+      }
+      self.covered = false
     }
   }
 
@@ -304,8 +423,8 @@ final class AppModel: ObservableObject {
     case .shell:
       guard page == own else { return }
       ownUp = true
-      // (Over Murmur, the launch colour isn't this page's to lift.)
-      if murmur == nil { covered = false }
+      // Lift the launch cover whenever the app's own page is actively shown on top (including cold-launch deep links).
+      if !leaving { covered = false }
     }
   }
 
@@ -321,25 +440,35 @@ final class AppModel: ObservableObject {
   }
 
   /// A code from a Murmur's Settings (Anywhere › Add a device), scanned with the Camera or opened from a link: the app's own
-  /// page takes it from there, as if it had been pasted in.
+  /// page takes it from there, as if it had been pasted in. Accepts both `murmur://anywhere/...` and `murmur:anywhere/...`.
   func take(code url: URL) {
-    guard url.scheme?.lowercased() == "murmur", url.host?.lowercased() == "anywhere" else { return }
+    guard url.scheme?.lowercased() == "murmur" else { return }
+    let isAnywhere = url.host?.lowercased() == "anywhere"
+      || (url.host == nil && url.path.lowercased().hasPrefix("anywhere/"))
+    guard isAnywhere else { return }
     var page = URLComponents()
     page.path = "/__app/"
     page.queryItems = [URLQueryItem(name: "code", value: url.absoluteString)]
     showOwn(at: page.string ?? "/__app/")
   }
 
-  /// Opens a place in Murmur from outside it: the Home Screen's New chat, a notification.
-  /// - Parameter id: The Murmur it's in, when it's known (a notification's): if this device knows it, that's the one opened.
+  /// Opens a place in Murmur from outside it: the Home Screen's New chat, a notification, a Live Activity.
+  /// - Parameter id: The Murmur it's in, when it's known: if this device no longer knows it, ignores the request instead
+  ///   of opening that chat path inside a different Murmur.
   func open(_ path: String, in id: String? = nil) {
-    if let id, id != relay.server?.id { relay.choose(id) }
+    if let id, id != relay.server?.id {
+      guard relay.choose(id) else {
+        log.info("Ignoring open for unknown Murmur")
+        return
+      }
+    }
     guard let server = relay.server else { return }
     cover()
     elsewhere = nil
     murmur = next(.murmur(server.id), path)
     leaving = false
     own = nil
+    if !listening { start() }
   }
 
   private func changed(to server: Server?) {
@@ -361,11 +490,13 @@ final class AppModel: ObservableObject {
   }
 
   /// A Murmur forgotten takes what this device kept of it along: its chats as last seen, its drafts, its sign-in, its
-  /// notifications. (Opening another of the Murmurs this device knows takes nothing from the one that was open.)
+  /// notifications, and any Live Activities.
   private func forgot(_ id: String) {
     Notifier.shared.forget(id)
+    Working.shared.forget(id)
     let page = Page(kind: .murmur(id), path: "/")
     whole.remove(page.store)
+    darkChrome = darkChrome.filter { $0.kind != page.kind }
     if murmur?.kind == page.kind {
       murmur = nil
       // Let go of from under the person (that Murmur removed this device: Relay.wasRemoved), not on the app's own page:
@@ -377,39 +508,79 @@ final class AppModel: ObservableObject {
         own = next(.shell, "/__app/")
       }
     }
-    Task { try? await WKWebsiteDataStore.remove(forIdentifier: page.store) }
+    let storeId = page.store
+    Task { @MainActor in
+      // Immediately clear all stored website data so credentials/drafts vanish even while WebKit tears down the view.
+      let store = WKWebsiteDataStore(forIdentifier: storeId)
+      await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+      // Defer removing the container until SwiftUI has finished dismantling any WKWebView referencing it.
+      try? await Task.sleep(for: .milliseconds(300))
+      do {
+        try await WKWebsiteDataStore.remove(forIdentifier: storeId)
+      } catch {
+        try? await Task.sleep(for: .seconds(1))
+        try? await WKWebsiteDataStore.remove(forIdentifier: storeId)
+      }
+    }
   }
 
   // ── Coming and going ──────────────────────────────────────────────────────
 
   /// iOS takes a suspended app's listening socket back without saying so, so the relay is never left up while the app sleeps.
-  /// It stops when the app has been away a moment, and starts again here. Murmur's page redials by itself.
+  /// It stops when the app has been away a moment, and starts again here without blocking the main thread.
   func foreground() {
     away = false
-    if task != .invalid {
-      UIApplication.shared.endBackgroundTask(task)
-      task = .invalid
-    }
-    let origin = listening ? relay.origin : nil
-    do {
-      try relay.start()
-      if !listening { log.info("Listening on \(self.relay.port, privacy: .public) at \(sinceLaunch(), privacy: .public) ms") }
-      listening = true
-      // A different port is a different address: the pages there are opened afresh.
-      if let origin, origin != relay.origin {
-        murmur = murmur.map { next($0.kind, $0.path) }
-        own = own.map { next($0.kind, $0.path) }
-      }
-      guardLoopback()
-    } catch {
-      listening = false
-    }
+    bg.end()
+    startError = nil
     // Notifications may have been turned on or off in Settings meanwhile.
     NotificationCenter.default.post(name: Notifier.changed, object: nil)
+    start()
+  }
+
+  func start() {
+    guard starting == nil else { return }
+    let wasListening = listening
+    let previousOrigin = lastOrigin
+    if !wasListening, murmur != nil || own != nil {
+      cover()
+    }
+    starting = Task { @MainActor [weak self] in
+      guard let self else { return }
+      defer { self.starting = nil }
+      do {
+        try await self.relay.startAsync()
+        if self.away, !self.listeningIn, !Self.held {
+          self.relay.stop()
+          self.listening = false
+          return
+        }
+        let origin = self.relay.origin
+        if !self.listening { log.info("Listening on \(self.relay.port, privacy: .public) at \(sinceLaunch(), privacy: .public) ms") }
+        self.listening = true
+        self.startError = nil
+        // A different port is a different address: cover the reload and reopen the pages afresh.
+        if let previousOrigin, previousOrigin != origin {
+          self.cover()
+          self.murmur = self.murmur.map { self.next($0.kind, $0.path) }
+          self.own = self.own.map { self.next($0.kind, $0.path) }
+        } else if !wasListening, previousOrigin != nil {
+          // Restarted after stopping in background: reset draw flags so the newly mounted view lifts the cover cleanly.
+          self.murmur = self.murmur.map { self.next($0.kind, $0.path) }
+          self.own = self.own.map { self.next($0.kind, $0.path) }
+        }
+        self.lastOrigin = origin
+        self.guardLoopback()
+      } catch {
+        log.error("Relay failed to start: \(error.localizedDescription, privacy: .public)")
+        self.listening = false
+        self.startError = "Couldn't open Murmur"
+        self.covered = false
+      }
+    }
   }
 
   /// Has the loopback rules made for the relay's address, once per address: found ready from an earlier launch, that's a
-  /// moment, and the relay coming up takes longer anyway. Until then no web view is shown, so none loads without them.
+  /// moment. Until they are loaded, no web view is shown; if WebKit fails to compile them, retry once and refuse to fail open.
   private func guardLoopback() {
     let origin = relay.origin
     guard rulesFor != origin else { return }
@@ -421,33 +592,82 @@ final class AppModel: ObservableObject {
       guarded = true
       return
     }
-    Task {
-      let rules = await Loopback.prepare(relay: origin)
-      guard rulesFor == origin else { return }
-      loopbackRules = rules
-      // (Should WebKit ever refuse them, the pages still open, and each navigation is still checked.)
-      guarded = true
+    Task { [weak self] in
+      guard let self else { return }
+      var rules = await Loopback.prepare(relay: origin)
+      if rules == nil {
+        try? await Task.sleep(for: .milliseconds(200))
+        guard self.rulesFor == origin else { return }
+        rules = await Loopback.prepare(relay: origin)
+      }
+      guard self.rulesFor == origin else { return }
+      guard let rules else {
+        log.error("Loopback rules unavailable; refusing to open web view unprotected")
+        self.rulesFor = nil
+        self.loopbackRules = nil
+        self.guarded = false
+        self.startError = "Couldn't open Murmur"
+        self.covered = false
+        return
+      }
+      self.loopbackRules = rules
+      self.startError = nil
+      self.guarded = true
     }
   }
 
   func background() {
     away = true
-    guard task == .invalid else { return }
-    // A reply on its way gets the moments iOS allows to finish arriving.
-    task = UIApplication.shared.beginBackgroundTask { [weak self] in
-      Task { @MainActor in
-        guard let self, self.task != .invalid else { return }
-        // (Not in the middle of a call: iOS lets an app that's listening run on, and the relay is what the call travels by.)
-        if self.listeningIn || Self.held {
-          log.info("On a call with the app away: the relay stays up")
-        } else {
-          self.relay.stop()
-          self.carrier.rest()
+    if listeningIn || Self.held {
+      log.info("On a call with the app away: the relay stays up")
+      bg.end()
+      return
+    }
+    guard !bg.hasTask else { return }
+    let relay = self.relay
+    let carrier = self.carrier
+    let bg = self.bg
+    let held = Self.held
+    // A reply on its way gets a brief grace window before we cleanly shut down the relay and connections.
+    let taskId = UIApplication.shared.beginBackgroundTask(withName: "murmur.relay.grace") { [weak self] in
+      let finish = {
+        MainActor.assumeIsolated {
+          if bg.isListeningIn || held {
+            log.info("On a call with the app away: the relay stays up")
+          } else {
+            relay.stop()
+            self?.listening = false
+            Task { await carrier.rest() }
+          }
+          // Must call endBackgroundTask synchronously before the expiration handler returns.
+          bg.end()
         }
-        UIApplication.shared.endBackgroundTask(self.task)
-        self.task = .invalid
+      }
+      if Thread.isMainThread {
+        finish()
+      } else {
+        DispatchQueue.main.sync(execute: finish)
       }
     }
+    if taskId == .invalid {
+      relay.stop()
+      listening = false
+      Task { await carrier.rest() }
+      return
+    }
+    let timer = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(15))
+      guard let self, !Task.isCancelled, self.away else { return }
+      if self.listeningIn || Self.held {
+        log.info("On a call with the app away: the relay stays up")
+      } else {
+        self.relay.stop()
+        self.listening = false
+        await self.carrier.rest()
+      }
+      self.bg.end()
+    }
+    bg.begin(taskId, timer: timer)
   }
 }
 

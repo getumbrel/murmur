@@ -11,10 +11,8 @@ import WebKit
 struct WebScreen: UIViewRepresentable {
   let model: AppModel
   let page: Page
-  /// Changes when the page should be loaded again where it is.
-  let again: Int
 
-  func makeCoordinator() -> Coordinator { Coordinator(model: model, page: page, again: again) }
+  func makeCoordinator() -> Coordinator { Coordinator(model: model, page: page) }
 
   func makeUIView(context: Context) -> WKWebView {
     log.debug("Window up at \(sinceLaunch(), privacy: .public) ms")
@@ -48,7 +46,6 @@ struct WebScreen: UIViewRepresentable {
     web.allowsLinkPreview = false
     web.navigationDelegate = context.coordinator
     web.uiDelegate = context.coordinator
-    web.hideInputAccessory()
     #if DEBUG
       web.isInspectable = true
     #endif
@@ -76,7 +73,6 @@ struct WebScreen: UIViewRepresentable {
   }
 
   func updateUIView(_ web: WKWebView, context: Context) {
-    context.coordinator.load(again: again)
     // Under a dark screen the window goes dark, for the status bar's sake (AppModel.scheme). The pages keep the look
     // they had: one that follows the device would otherwise turn dark underneath and back again.
     let pinned: UIUserInterfaceStyle =
@@ -93,6 +89,9 @@ struct WebScreen: UIViewRepresentable {
 
   @MainActor
   final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, @preconcurrency SFSafariViewControllerDelegate {
+    private static let externalSchemes: Set<String> = ["mailto", "tel", "sms", "facetime", "facetime-audio"]
+    private static let maxTabs = 4
+
     private let model: AppModel
     private let page: Page
     private var address: NSKeyValueObservation?
@@ -102,29 +101,18 @@ struct WebScreen: UIViewRepresentable {
     private var presses: NSObjectProtocol?
     private var downloads: [WKDownload: URL] = [:]
     private var retries = 0
-    private var again: Int
+    private var terminations: [Date] = []
     private var tabs: [Tab] = []
     /// The page on screen has said it lays itself out by the window's shape.
     private var whole = false
     /// Murmur's page is at a path under /welcome (moved(to:)).
     private var welcoming = false
-    /// The page has answered, and has said it has drawn (the bridge's ready).
-    private var answered = false
-    private var said = false
     private var safari: SFSafariViewController?
     private weak var web: WKWebView?
 
-    init(model: AppModel, page: Page, again: Int) {
+    init(model: AppModel, page: Page) {
       self.model = model
       self.page = page
-      self.again = again
-    }
-
-    /// The page, loaded again where it is: its sign-in ran out, and loading is what leads back through signing in.
-    func load(again count: Int) {
-      guard count != again else { return }
-      again = count
-      if isLocal(web?.url) { web?.reload() }
     }
 
     deinit {
@@ -149,6 +137,22 @@ struct WebScreen: UIViewRepresentable {
 
     private func isLocal(_ url: URL?) -> Bool { url.flatMap(origin) == relay.origin }
 
+    /// Strict bridge origin check: exact web view, main frame, and exact security origin (never falling back to web.url).
+    private func isOwnMessage(_ message: WKScriptMessage) -> Bool {
+      guard let web, message.webView === web, message.frameInfo.isMainFrame else { return false }
+      let origin = message.frameInfo.securityOrigin
+      return "\(origin.protocol.lowercased())://\(origin.host.lowercased()):\(origin.port)" == relay.origin
+    }
+
+    /// Sanitizes a download filename to a single safe path component.
+    static func safeFilename(_ suggested: String) -> String {
+      let clean = (suggested as NSString).lastPathComponent
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .replacingOccurrences(of: "\0", with: "")
+      if clean.isEmpty || clean == "." || clean == ".." || clean == "/" { return "download" }
+      return clean
+    }
+
     func observe(_ web: WKWebView) {
       self.web = web
       // Whose page the window is on, kept in step however it got there.
@@ -160,6 +164,7 @@ struct WebScreen: UIViewRepresentable {
         microphone = web.observe(\.microphoneCaptureState, options: [.new]) { [weak self] web, _ in
           Task { @MainActor in
             let listening = web.microphoneCaptureState != .none
+            if listening { Haptics.shared.allowDuringRecording() }
             guard let self, self.model.listeningIn != listening else { return }
             log.debug("Page \(listening ? "has" : "let go of", privacy: .public) the microphone")
             self.model.listeningIn = listening
@@ -169,7 +174,7 @@ struct WebScreen: UIViewRepresentable {
       sizes = NotificationCenter.default.addObserver(forName: UIContentSizeCategory.didChangeNotification, object: nil, queue: .main) { [weak web] _ in
         MainActor.assumeIsolated {
           // (Said as a resize too: what was measured at the old size is measured again.)
-          web?.evaluateJavaScript("document.documentElement.style.setProperty('--device-text-scale', '\(String(format: "%.3f", WebScreen.textScale()))'); dispatchEvent(new Event('resize'))")
+          web?.evaluateJavaScript(Bridge.only("document.documentElement.style.setProperty('--device-text-scale', '\(String(format: "%.3f", WebScreen.textScale()))'); dispatchEvent(new Event('resize'))"))
         }
       }
       // What the device says about notifications may have changed (the app came back to the front, the question was answered):
@@ -195,28 +200,6 @@ struct WebScreen: UIViewRepresentable {
           }
         }
       }
-      // A page that never says it has drawn (it couldn't load at all) still gets shown. One that has answered and is on
-      // its way, on a slow device or a slow day, is given longer: shown now, it would be an empty screen where the mark was.
-      // Murmur's page that hasn't answered at all is waited on longer still: a Murmur that isn't answering is given ten
-      // seconds before the relay says so, with a screen of the app's own (can't reach). Shown sooner, the colour would
-      // lift onto an empty window until then.
-      unstick(after: 5, patient: true)
-    }
-
-    private func unstick(after seconds: Double, patient: Bool) {
-      DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
-        guard let self, !self.said else { return }
-        if self.answered {
-          DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
-            guard let self else { return }
-            self.model.shown(self.page)
-          }
-        } else if patient, case .murmur = self.page.kind {
-          self.unstick(after: 9, patient: false)
-        } else {
-          self.model.shown(self.page)
-        }
-      }
     }
 
     private func moved(to url: URL?) {
@@ -239,16 +222,23 @@ struct WebScreen: UIViewRepresentable {
 
     /// The window is going: whatever it held up isn't held up by it any more.
     func gone() {
+      for tab in tabs { tab.close() }
+      tabs.removeAll()
       if welcoming { Notifier.shared.hold(false, for: self) }
       welcoming = false
       model.chrome(dark: false, on: page)
+      if case .murmur = page.kind {
+        model.listeningIn = false
+        Working.shared.looking = nil
+        Live.shared.page(nil)
+      }
     }
 
     // ── What the page says ──────────────────────────────────────────────────
 
     func received(_ message: WKScriptMessage) {
       // Only Murmur's own page, in the window itself, has the bridge.
-      guard message.frameInfo.isMainFrame, isLocal(message.frameInfo.request.url ?? web?.url),
+      guard isOwnMessage(message),
         let body = message.body as? [String: Any], let type = body["type"] as? String
       else { return }
       switch type {
@@ -256,7 +246,6 @@ struct WebScreen: UIViewRepresentable {
         log.debug("Page drew at \(sinceLaunch(), privacy: .public) ms")
         // A Murmur from before it knew a window's shape keeps to the safe area's sides, as a page in Safari does.
         if !whole { model.whole.remove(page.store) }
-        said = true
         model.shown(page, painted: true)
       case "whole":
         whole = true
@@ -290,8 +279,10 @@ struct WebScreen: UIViewRepresentable {
       case "update":
         // The App Store's page for this app, where it's updated.
         if let url = Bridge.store { UIApplication.shared.open(url) }
-      case "console":
-        log.debug("Page \(body["level"] as? String ?? "", privacy: .public): \(body["text"] as? String ?? "", privacy: .public)")
+      #if DEBUG
+        case "console":
+          log.debug("Page \(body["level"] as? String ?? "", privacy: .public): \(body["text"] as? String ?? "", privacy: .public)")
+      #endif
       default:
         break
       }
@@ -299,7 +290,7 @@ struct WebScreen: UIViewRepresentable {
 
     /// What the page asks and waits on (the bridge's `notifications`): its promise resolves to the answer.
     func asked(_ message: WKScriptMessage) async -> (Any?, String?) {
-      guard case .murmur(let id) = page.kind, message.frameInfo.isMainFrame, isLocal(message.frameInfo.request.url ?? web?.url),
+      guard case .murmur(let id) = page.kind, isOwnMessage(message),
         let body = message.body as? [String: Any], body["type"] as? String == "notifications", let call = body["call"] as? String
       else { return (nil, "Not Murmur's own page") }
       return (await Notifier.shared.answer(call, key: body["key"] as? String, for: id), nil)
@@ -319,9 +310,12 @@ struct WebScreen: UIViewRepresentable {
       guard action.targetFrame?.isMainFrame == true else { return decisionHandler(.allow) }
 
       guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
-        if ["about", "blob", "data"].contains(url.scheme?.lowercased() ?? "") { return decisionHandler(.allow) }
-        // mailto:, tel:, another app's link: the device's to open.
-        UIApplication.shared.open(url)
+        let raw = url.scheme?.lowercased() ?? ""
+        if ["about", "blob", "data"].contains(raw) { return decisionHandler(.allow) }
+        // Only explicit user-tapped links with allowlisted communication schemes may leave to another app.
+        if action.navigationType == .linkActivated, Self.externalSchemes.contains(raw) {
+          UIApplication.shared.open(url)
+        }
         return decisionHandler(.cancel)
       }
       let rest = url.path + (url.query.map { "?\($0)" } ?? "") + (url.fragment.map { "#\($0)" } ?? "")
@@ -373,10 +367,14 @@ struct WebScreen: UIViewRepresentable {
     /// The page still gets a window to hold (a sign-in is often opened empty at the tap and sent on its way a moment later,
     /// and the page that opened it asks whether it's still there), so it's a web view nobody sees, kept until that view is closed.
     func webView(_ web: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-      let url = action.request.url
-      if let url, let scheme = url.scheme?.lowercased(), !["http", "https", "about"].contains(scheme), !url.absoluteString.isEmpty {
-        UIApplication.shared.open(url)
+      if let url = action.request.url, let scheme = url.scheme?.lowercased(), !["http", "https", "about"].contains(scheme) {
+        if action.navigationType == .linkActivated, Self.externalSchemes.contains(scheme) {
+          UIApplication.shared.open(url)
+        }
         return nil
+      }
+      while tabs.count >= Self.maxTabs {
+        tabs.removeFirst().close()
       }
       // Where it's going comes to the window itself next, as its first navigation, and opens from there (Tab).
       let tab = Tab(configuration: configuration) { [weak self] url in self?.open(url) }
@@ -385,20 +383,26 @@ struct WebScreen: UIViewRepresentable {
     }
 
     func webViewDidClose(_ web: WKWebView) {
-      tabs.removeAll { $0.web === web }
+      if let index = tabs.firstIndex(where: { $0.web === web }) {
+        tabs.remove(at: index).close()
+      }
     }
 
     private func open(_ url: URL) {
-      guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
-        UIApplication.shared.open(url)
-        return
-      }
-      let show = { [self] in
+      guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+        let host = url.host, !host.isEmpty
+      else { return }
+      let show = { [weak self] in
+        guard let self, let presenter = self.presenter,
+          presenter.presentedViewController == nil,
+          !presenter.isBeingDismissed,
+          !presenter.isBeingPresented
+        else { return }
         let view = SFSafariViewController(url: url)
         view.dismissButtonStyle = .done
         view.delegate = self
-        safari = view
-        presenter?.present(view, animated: true)
+        self.safari = view
+        presenter.present(view, animated: true)
       }
       // One view at a time: a window sent on to its next page takes the place of the one that's up, once that has gone.
       if let safari, safari.presentingViewController != nil {
@@ -412,13 +416,13 @@ struct WebScreen: UIViewRepresentable {
     /// Closed by the person: the windows the page was holding are gone too, which is how the page knows.
     func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
       safari = nil
+      for tab in tabs { tab.close() }
       tabs.removeAll()
     }
 
     func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) {
       log.debug("Page answered at \(sinceLaunch(), privacy: .public) ms")
       whole = false
-      answered = true
       model.answered(page)
     }
 
@@ -450,12 +454,35 @@ struct WebScreen: UIViewRepresentable {
       guard isLocal(web.url ?? relay.entry(to: page.path)), retries < 5, (error as NSError).code != NSURLErrorCancelled else { return }
       retries += 1
       let address = web.url ?? relay.entry(to: page.path)
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3 * Double(retries)) { web.load(URLRequest(url: address)) }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3 * Double(retries)) { [weak web] in
+        web?.load(URLRequest(url: address))
+      }
     }
 
-    /// iOS ended the page's process while the app was away. The page opens again where it was.
+    /// iOS ended the page's process while the app was away. The page opens again where it was,
+    /// bounded so a crashing page doesn't reload forever.
     func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
-      web.reload()
+      if case .murmur = page.kind {
+        model.listeningIn = false
+        Working.shared.looking = nil
+        Live.shared.page(nil)
+      }
+      let now = Date()
+      terminations = terminations.filter { now.timeIntervalSince($0) < 30 }
+      guard terminations.count < 3 else {
+        log.error("Web content process terminated repeatedly; stopping automatic reload")
+        model.uncover()
+        return
+      }
+      terminations.append(now)
+      let delay = terminations.count == 1 ? 0.0 : Double(terminations.count - 1)
+      if delay == 0 {
+        web.reload()
+      } else {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak web] in
+          web?.reload()
+        }
+      }
     }
 
     // ── What the page asks for ──────────────────────────────────────────────
@@ -464,7 +491,7 @@ struct WebScreen: UIViewRepresentable {
       // Only from the window's own page at the relay's address, and iOS has asked the person: once is enough. Murmur's
       // page has the microphone (a call, a message spoken); the app's own page has the camera (scanning a code). Neither
       // has the other's.
-      let here = "\(origin.protocol)://\(origin.host):\(origin.port)" == relay.origin && frame.isMainFrame
+      let here = "\(origin.protocol.lowercased())://\(origin.host.lowercased()):\(origin.port)" == relay.origin && frame.isMainFrame
       let what = type == .microphone ? "microphone" : type == .camera ? "camera" : "camera and microphone"
       let granted: Bool
       switch (page.kind, type) {
@@ -476,21 +503,30 @@ struct WebScreen: UIViewRepresentable {
       decisionHandler(granted ? .grant : .deny)
     }
 
+    private func alertTitle(for frame: WKFrameInfo) -> String? {
+      let host = frame.securityOrigin.host
+      return host.isEmpty ? nil : host
+    }
+
     func webView(_ web: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
-      let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+      let alert = UIAlertController(title: alertTitle(for: frame), message: message, preferredStyle: .alert)
       alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
       present(alert, else: completionHandler)
     }
 
     func webView(_ web: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
-      let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+      let alert = UIAlertController(title: alertTitle(for: frame), message: message, preferredStyle: .alert)
       alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
       alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
       present(alert) { completionHandler(false) }
     }
 
     private func present(_ alert: UIAlertController, else fallback: () -> Void) {
-      guard let presenter else { return fallback() }
+      guard let presenter,
+        presenter.presentedViewController == nil,
+        !presenter.isBeingDismissed,
+        !presenter.isBeingPresented
+      else { return fallback() }
       presenter.present(alert, animated: true)
     }
 
@@ -507,18 +543,28 @@ struct WebScreen: UIViewRepresentable {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
       let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
       try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      let file = folder.appendingPathComponent(suggestedFilename.isEmpty ? "Download" : suggestedFilename)
+      let file = folder.appendingPathComponent(Self.safeFilename(suggestedFilename))
       downloads[download] = file
       completionHandler(file)
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-      guard let file = downloads.removeValue(forKey: download), let presenter, let web else { return }
+      guard let file = downloads.removeValue(forKey: download) else { return }
+      let cleanup = { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+      guard let presenter,
+        presenter.presentedViewController == nil,
+        !presenter.isBeingDismissed,
+        !presenter.isBeingPresented,
+        let web
+      else {
+        cleanup()
+        return
+      }
       // The share sheet: Save to Files, AirDrop, another app.
       let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
       sheet.popoverPresentationController?.sourceView = web
       sheet.popoverPresentationController?.sourceRect = CGRect(x: web.bounds.midX, y: web.bounds.maxY - 80, width: 1, height: 1)
-      sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+      sheet.completionWithItemsHandler = { _, _, _, _ in cleanup() }
       presenter.present(sheet, animated: true)
     }
 
@@ -681,7 +727,7 @@ enum Bridge {
       // screen: WebKit holds a new page back until it has enough to show, and a loading screen that's one small mark is
       // not enough for a while. So it's the page's first paint of anything real that says so (a mark, some words), and a
       // page whose WebKit doesn't tell is taken at its word once it's in #root. (One that never paints is shown anyway,
-      // after a few seconds: observe's last resort.)
+      // after a few seconds: AppModel.unstick.)
       const drawn = () => (document.getElementById('root')?.childElementCount ?? 0) > 0
       let mounted = false
       let painted = false
@@ -767,42 +813,27 @@ final class Tab: NSObject, WKNavigationDelegate {
     web.navigationDelegate = self
   }
 
+  func close() {
+    web.stopLoading()
+    web.navigationDelegate = nil
+  }
+
   func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-    guard let url = action.request.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
-      // The empty page it starts as, which the opener may write a word or two on.
+    guard let url = action.request.url else { return decisionHandler(.cancel) }
+    // Only the empty about:blank page it starts as, or http(s) destinations opened in Safari's view.
+    if url.absoluteString.lowercased() == "about:blank" {
       return decisionHandler(.allow)
+    }
+    guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+      let host = url.host, !host.isEmpty
+    else {
+      return decisionHandler(.cancel)
     }
     // Nor from here to another of this device's loopback ports (Loopback.swift).
     if !AppModel.loopbackOpen, !Loopback.allowed(url, relay: AppModel.shared.relay.origin) { return decisionHandler(.cancel) }
     open(url)
     decisionHandler(.cancel)
   }
-}
-
-// ── The bar above the keyboard ──────────────────────────────────────────────
-
-extension WKWebView {
-  /// Takes away the bar of arrows and Done that a web view puts above the keyboard: a message box doesn't have one.
-  /// The view that owns it isn't public, so it's handed a subclass of itself that has no such bar.
-  func hideInputAccessory() {
-    guard let content = scrollView.subviews.first(where: { String(describing: type(of: $0)).hasPrefix("WKContent") }),
-      let original = object_getClass(content)
-    else { return }
-    let name = "\(NSStringFromClass(original))_MurmurNoAccessory"
-    var bare: AnyClass? = NSClassFromString(name)
-    if bare == nil, let made = objc_allocateClassPair(original, name, 0),
-      let method = class_getInstanceMethod(NoAccessory.self, #selector(getter: NoAccessory.inputAccessoryView))
-    {
-      class_addMethod(made, #selector(getter: UIResponder.inputAccessoryView), method_getImplementation(method), method_getTypeEncoding(method))
-      objc_registerClassPair(made)
-      bare = made
-    }
-    if let bare { object_setClass(content, bare) }
-  }
-}
-
-private final class NoAccessory: NSObject {
-  @objc var inputAccessoryView: UIView? { nil }
 }
 
 #if DEBUG

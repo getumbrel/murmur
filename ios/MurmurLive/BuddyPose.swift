@@ -11,19 +11,17 @@ import Foundation
 enum BuddyPose: String, CaseIterable {
   case idle, listening, thinking, speaking, working, waiting, done, offline
 
-  /// When each loop is held, in milliseconds into it: the mock-ups' own picks (report-mock.md), chosen so every pose reads.
-  func moment(seed: String) -> Double {
+  /// When each loop is held, in milliseconds into it, chosen so every pose reads clearly.
+  var moment: Double {
     switch self {
     case .listening: 1500
     case .thinking: 3500
     case .speaking: 3900
-    // Held a little earlier for Basil, whose glance would otherwise be on its way back.
-    case .idle: seed == "basil" ? 1500 : 2300
+    case .idle: 2300
     case .working: 1900
     case .done: 2300
-    // Between two "hey!" bobs, at rest and perked, for each agent's own rhythm.
-    case .waiting: seed == "basil" ? 3100 : seed == "scout" ? 5900 : 3900
-    case .offline: seed == "scout" || seed == "basil" ? 1500 : 2300
+    case .waiting: 3900
+    case .offline: 2300
     }
   }
 }
@@ -207,8 +205,8 @@ struct BuddyFrame {
   var asleep = false
   var opacity = 1.0
 
-  init(pose: BuddyPose, traits t: BuddyTraits, seed: String) {
-    let ms = pose.moment(seed: seed)
+  init(pose: BuddyPose, traits t: BuddyTraits) {
+    let ms = pose.moment
     // The seed's rhythm, rounded as the page writes it into its styles.
     let delay = f(-t.phase * 10)
     let side = t.side

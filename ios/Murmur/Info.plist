@@ -26,8 +26,6 @@
 		     shows is a page Murmur sent the person to (an app's sign-in, which on a home network may be plain http too). -->
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
-		<key>NSAllowsArbitraryLoadsInWebContent</key>
-		<true/>
 	</dict>
 	<!-- A code from a Murmur's Settings (Anywhere › Add a device) is a link of this kind: the Camera offers to open it here. -->
 	<key>CFBundleURLTypes</key>
@@ -42,7 +40,7 @@
 		</dict>
 	</array>
 	<!-- Where this build signs up for notifications: the forwarder that hands Murmur's notes to Apple (push/ in the repository).
-	     Empty here, so a build without one has no notifications and asks for nothing. Debug builds also take MURMUR_PUSH. -->
+	     Set to https://murmur-push.umbrel.com for release builds (empty disables notifications); debug builds also take MURMUR_PUSH. -->
 	<key>MurmurPushURL</key>
 	<string>https://murmur-push.umbrel.com</string>
 	<!-- A call with an agent shows in the Dynamic Island and on the Lock Screen (ios/MurmurLive). -->
@@ -72,6 +70,8 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>

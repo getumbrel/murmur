@@ -37,7 +37,15 @@ extension Exchange {
     // One of the page's own files, or the page itself for anything else.
     if rest.hasPrefix("/assets/") || (rest.split(separator: "/").last ?? "").contains(".") {
       guard let file = shellFile(rest) else { return respond(404, "Not Found") }
-      return respond(200, "OK", type: file.type, headers: [.init("Cache-Control", rest.hasPrefix("/assets/") ? "public, max-age=31536000, immutable" : "no-cache")], body: file.data)
+      let csp = file.type == "image/svg+xml" ? "sandbox; frame-ancestors 'none'" : "frame-ancestors 'none'"
+      return respond(
+        200, "OK", type: file.type,
+        headers: [
+          .init("Cache-Control", rest.hasPrefix("/assets/") ? "public, max-age=31536000, immutable" : "no-cache"),
+          .init("Content-Security-Policy", csp),
+        ],
+        body: file.data
+      )
     }
     shellPage()
   }
@@ -51,10 +59,15 @@ extension Exchange {
   }
 
   private func shellFile(_ path: String) -> KeptStore.File? {
-    guard let root = relay.shell?.standardizedFileURL else { return nil }
-    let decoded = path.removingPercentEncoding ?? path
-    let file = root.appendingPathComponent(decoded).standardizedFileURL
-    guard file.path.hasPrefix(root.path + "/"), let data = try? Data(contentsOf: file) else { return nil }
+    guard let root = relay.shell?.resolvingSymlinksInPath().standardizedFileURL else { return nil }
+    guard let decoded = path.removingPercentEncoding, !decoded.contains("\0"), !decoded.contains("\\") else { return nil }
+    let relative = decoded.hasPrefix("/") ? String(decoded.dropFirst()) : decoded
+    guard !relative.isEmpty else { return nil }
+    let file = root.appendingPathComponent(relative).resolvingSymlinksInPath().standardizedFileURL
+    let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+    guard file.path.hasPrefix(rootPrefix) else { return nil }
+    guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey]), values.isRegularFile == true else { return nil }
+    guard let data = try? Data(contentsOf: file) else { return nil }
     return KeptStore.File(type: Self.types[file.pathExtension.lowercased()] ?? "application/octet-stream", data: data)
   }
 

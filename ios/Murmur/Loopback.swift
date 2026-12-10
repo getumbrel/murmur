@@ -2,9 +2,10 @@
 // cookie, and a cookie isn't tied to a port: asked for an image at http://127.0.0.1:<some other port>, the web view would
 // hand that cookie to whatever else listens there (another app), which could then use the relay as Murmur's own page.
 // So every web view the app makes carries these content rules: block anything at a loopback address (127.0.0.0/8,
-// localhost and its subdomains, [::1], [::], 0.0.0.0, IPv4 in IPv6), of any kind (pages, frames, images, fetches,
+// localhost and its subdomains, [::1], [::], 0.0.0.0/8, IPv4 in IPv6), of any kind (pages, frames, images, fetches,
 // WebSockets), except the relay's own origin. `allowed(_:relay:)` says the same for navigations, as a second net.
 
+import Darwin
 import Foundation
 import WebKit
 
@@ -16,11 +17,13 @@ enum Loopback {
     let hosts = [
       #"127\.[0-9]+\.[0-9]+\.[0-9]+"#,
       #"([^/:?#]*\.)?localhost\.?"#,
-      #"0\.0\.0\.0"#,
+      #"0\.[0-9]+\.[0-9]+\.[0-9]+"#,
       #"\[::1\]"#,
       #"\[::\]"#,
       #"\[::ffff:127\.[^\]]*\]"#,
       #"\[::ffff:7f[0-9a-f]*:[0-9a-f]*\]"#,
+      #"\[::ffff:0:0\]"#,
+      #"\[::ffff:0\.0\.0\.0\]"#,
       #"\[0:0:0:0:0:0:0:1\]"#,
     ]
     var rules: [[String: Any]] = hosts.map { host in
@@ -72,13 +75,34 @@ enum Loopback {
     return ["http", "ws"].contains(url.scheme?.lowercased() ?? "") && "http://\(host)\(port)" == origin
   }
 
-  static func isLoopback(_ host: String) -> Bool {
-    let host = host.hasSuffix(".") ? String(host.dropLast()) : host
+  /// Recognizes loopback and unspecified hosts in any IPv4/IPv6 notation (`127.0.0.0/8`, `0.0.0.0/8`, `::1`, `::`,
+  /// IPv4-mapped/compatible forms, zone IDs, shorthand/hex/octal IPv4, `localhost` and subdomains).
+  static func isLoopback(_ rawHost: String) -> Bool {
+    var host = rawHost.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+    if let zone = host.firstIndex(of: "%") { host = String(host[..<zone]) }
+    if host.hasSuffix(".") { host.removeLast() }
+    guard !host.isEmpty else { return false }
     if host == "localhost" || host.hasSuffix(".localhost") { return true }
-    if host == "::1" || host == "::" || host == "0:0:0:0:0:0:0:1" || host.hasPrefix("::ffff:127.") || host.hasPrefix("::ffff:7f") { return true }
-    let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-    if parts.count == 4, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) {
-      return parts[0] == "127" || host == "0.0.0.0"
+
+    var v6 = in6_addr()
+    if inet_pton(AF_INET6, host, &v6) == 1 {
+      let bytes = withUnsafeBytes(of: &v6) { Array($0) }
+      // :: (unspecified) or ::1 (loopback)
+      if bytes[0..<15].allSatisfy({ $0 == 0 }) && (bytes[15] == 0 || bytes[15] == 1) { return true }
+      // IPv4-mapped (::ffff:0:0/96) or deprecated IPv4-compatible (::a.b.c.d)
+      let mapped = bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xff && bytes[11] == 0xff
+      let compat = bytes[0..<12].allSatisfy({ $0 == 0 })
+      if mapped || compat {
+        return bytes[12] == 127 || bytes[12] == 0
+      }
+      return false
+    }
+
+    var v4 = in_addr()
+    if !host.contains(where: \.isWhitespace), inet_aton(host, &v4) == 1 {
+      let ip = UInt32(bigEndian: v4.s_addr)
+      let firstOctet = (ip >> 24) & 0xff
+      return firstOctet == 127 || firstOctet == 0
     }
     return false
   }

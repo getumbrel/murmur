@@ -1,96 +1,250 @@
 // The way to a Murmur (MurmurKit's Anywhere.swift, docs/ANYWHERE.md).
 //
-// This device has a key of its own, made once and kept. Murmur's server has
-// one too. The library that connects two keys (iroh) carries the relay's
-// requests between them: straight across the home network when both are on
-// it, directly across the internet where the two networks allow it, through
-// a relay server where they don't, and encrypted from this device to
-// Murmur's server every way. The server only lets in the devices it knows,
-// by their keys.
+// This device has a key of its own, made once and kept in the Keychain. Murmur's
+// server has one too. The library that connects two keys (iroh) carries the
+// relay's requests between them: straight across the home network when both are
+// on it, directly across the internet where the two networks allow it, through a
+// relay server where they don't, and encrypted from this device to Murmur's
+// server every way. The server only lets in the devices it knows, by their keys.
 
 import Foundation
 import IrohLib
-import UIKit
 import MurmurKit
+import Security
+import UIKit
 
 final class Away: Carrier, @unchecked Sendable {
   /// What both ends call what they speak to each other (server/anywhere.ts).
   private static let alpn = Data("murmur/1".utf8)
+  private static let keychainService = "com.umbrel.murmur.device"
+  private static let keychainAccount = "iroh.secret"
 
-  let id: String
-  private let key: Data
+  enum KeyError: Error {
+    case keychain(OSStatus)
+    case unreadable
+  }
+
+  private let storage: URL
+  private let stateLock = NSLock()
+  private var cachedSecret: (key: Data, id: String)?
   private let link = Link()
 
-  /// - Parameter storage: Where this device's key is kept, beside which Murmur it opens.
+  /// - Parameter storage: Where this device's legacy `device.key` file may exist for migration to the Keychain.
   init(storage: URL) {
-    let file = storage.appendingPathComponent("device.key")
+    self.storage = storage
     try? FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
-    var secret = (try? Data(contentsOf: file)).flatMap { try? SecretKey.fromBytes(bytes: $0) }
-    if secret == nil {
-      let made = SecretKey.generate()
-      // The app's alone, and unreadable while the phone has never been unlocked. It never leaves the device: only its public half is told.
-      try? made.toBytes().write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-      try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-      secret = made
-    }
-    key = secret!.toBytes()
-    id = secret!.public().description
+    // Eagerly resolve on normal launches; if the Keychain is temporarily locked (e.g. pre-first-unlock),
+    // leave cachedSecret nil and retry cleanly on later access without generating or overwriting a key.
+    _ = try? loadOrCreate()
+  }
+
+  var id: String {
+    (try? loadOrCreate())?.id ?? ""
   }
 
   func open(to remote: Remote, timeout: TimeInterval) async throws -> any Carried {
-    try await link.open(to: remote, key: key, timeout: timeout)
+    let secret = try loadOrCreate()
+    return try await link.open(to: remote, key: secret.key, timeout: timeout)
   }
 
   /// Lets every connection go: the app is leaving the screen, and iOS takes a sleeping app's sockets anyway.
-  func rest() {
-    Task { await link.rest() }
+  func rest() async {
+    await link.rest()
+  }
+
+  // ── Device key in Keychain (with one-time migration from legacy file) ────
+
+  private func loadOrCreate() throws -> (key: Data, id: String) {
+    try stateLock.withLock {
+      if let cachedSecret { return cachedSecret }
+      let resolved = try Self.resolveKey(legacyFile: storage.appendingPathComponent("device.key"))
+      cachedSecret = resolved
+      return resolved
+    }
+  }
+
+  private static func keychainBaseQuery() -> [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: keychainAccount,
+    ]
+  }
+
+  private static func readKeychain() -> (status: OSStatus, data: Data?) {
+    var query = keychainBaseQuery()
+    query[kSecReturnData as String] = true
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+    var result: AnyObject?
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    return (status, result as? Data)
+  }
+
+  private static func saveKeychain(_ data: Data) -> OSStatus {
+    var query = keychainBaseQuery()
+    query[kSecValueData as String] = data
+    query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    return SecItemAdd(query as CFDictionary, nil)
+  }
+
+  private static func decodeSecret(_ data: Data) throws -> (key: Data, id: String) {
+    guard let secret = try? SecretKey.fromBytes(bytes: data) else { throw KeyError.unreadable }
+    return (secret.toBytes(), secret.public().description)
+  }
+
+  private static func resolveKey(legacyFile: URL) throws -> (key: Data, id: String) {
+    let existing = readKeychain()
+    switch existing.status {
+    case errSecSuccess:
+      guard let data = existing.data else { throw KeyError.unreadable }
+      return try decodeSecret(data)
+    case errSecItemNotFound:
+      // Migrate a legacy device.key file if present; never generate a new key if the file exists but can't be read yet.
+      if FileManager.default.fileExists(atPath: legacyFile.path) {
+        let legacyData = try Data(contentsOf: legacyFile)
+        let decoded = try decodeSecret(legacyData)
+        let saved = saveKeychain(decoded.key)
+        if saved == errSecSuccess {
+          try? FileManager.default.removeItem(at: legacyFile)
+          return decoded
+        }
+        if saved == errSecDuplicateItem {
+          let retry = readKeychain()
+          if retry.status == errSecSuccess, let data = retry.data {
+            try? FileManager.default.removeItem(at: legacyFile)
+            return try decodeSecret(data)
+          }
+        }
+        log.error("Device key migration to Keychain failed with status \(saved, privacy: .public)")
+        throw KeyError.keychain(saved)
+      }
+      // First launch on this device: generate and persist in Keychain.
+      let made = SecretKey.generate()
+      let bytes = made.toBytes()
+      let saved = saveKeychain(bytes)
+      if saved == errSecSuccess {
+        return (bytes, made.public().description)
+      }
+      if saved == errSecDuplicateItem {
+        let retry = readKeychain()
+        if retry.status == errSecSuccess, let data = retry.data {
+          return try decodeSecret(data)
+        }
+      }
+      log.error("Device key save to Keychain failed with status \(saved, privacy: .public)")
+      throw KeyError.keychain(saved)
+    default:
+      // CRITICAL: On errSecInteractionNotAllowed or any other error, never generate or overwrite a key.
+      log.error("Device key Keychain read failed with status \(existing.status, privacy: .public)")
+      throw KeyError.keychain(existing.status)
+    }
   }
 
   /// The endpoint and its connections, one caller at a time.
   private actor Link {
     private var endpoint: Endpoint?
+    /// An endpoint bind in flight: concurrent callers wait on the same bind instead of leaking duplicate endpoints.
+    private var binding: Task<Endpoint, Error>?
     private var connections: [String: Connection] = [:]
     /// A connection on its way, by the Murmur it's to: a page asks for many things at once, and they all wait on the one.
     private var connecting: [String: Task<Connection, Error>] = [:]
+    /// Incremented on every `rest()` so stale in-flight binds and connects are discarded and closed.
+    private var generation = 0
 
     func open(to remote: Remote, key: Data, timeout: TimeInterval) async throws -> any Carried {
+      let gen = generation
       // A connection made before carries every request after it: a new stream is all each one costs.
       // One its Murmur has since closed (a code it wouldn't take ends the call) would open a stream that leads nowhere.
       if let connection = connections[remote.id] {
-        if connection.closeReason() == nil, let stream = try? await within(min(timeout, 4), { try await connection.openBi() }) { return Stream(stream) }
+        if connection.closeReason() == nil, let stream = try? await within(min(timeout, 4), { try await connection.openBi() }) {
+          guard gen == generation else {
+            Stream(stream).cancel()
+            throw CancellationError()
+          }
+          return Stream(stream)
+        }
         // (Only if it's still the one that failed: another request may have replaced it while this one waited.)
         if connections[remote.id] === connection {
           connections[remote.id] = nil
           try? connection.close(errorCode: 0, reason: Data())
         }
       }
+      guard gen == generation else { throw CancellationError() }
       let connection = try await connect(to: remote, key: key, timeout: timeout)
-      return Stream(try await within(timeout) { try await connection.openBi() })
+      let stream = try await within(timeout) { try await connection.openBi() }
+      guard gen == generation else {
+        Stream(stream).cancel()
+        throw CancellationError()
+      }
+      return Stream(stream)
     }
 
     /// The one connection to a Murmur: made once, however many ask for it while it's being made.
     private func connect(to remote: Remote, key: Data, timeout: TimeInterval) async throws -> Connection {
-      if let connection = connections[remote.id] { return connection }
-      if let waiting = connecting[remote.id] { return try await waiting.value }
-      let making = Task {
-        let endpoint = try await self.bound(key)
-        let address = EndpointAddr(id: try EndpointId.fromString(s: remote.id), relayUrl: remote.relay, addresses: [])
-        return try await self.within(timeout) { try await endpoint.connect(addr: address, alpn: Away.alpn) }
+      if let connection = connections[remote.id], connection.closeReason() == nil { return connection }
+      let gen = generation
+      let making: Task<Connection, Error>
+      let owner: Bool
+      if let waiting = connecting[remote.id] {
+        making = waiting
+        owner = false
+      } else {
+        let task = Task {
+          let endpoint = try await self.bound(key)
+          let address = EndpointAddr(id: try EndpointId.fromString(s: remote.id), relayUrl: remote.relay, addresses: [])
+          return try await self.within(timeout) { try await endpoint.connect(addr: address, alpn: Away.alpn) }
+        }
+        connecting[remote.id] = task
+        making = task
+        owner = true
       }
-      connecting[remote.id] = making
-      defer { if connecting[remote.id] == making { connecting[remote.id] = nil } }
+      defer { if owner, connecting[remote.id] == making { connecting[remote.id] = nil } }
       let connection = try await making.value
-      connections[remote.id] = connection
+      guard gen == generation else {
+        if owner { try? connection.close(errorCode: 0, reason: Data()) }
+        throw CancellationError()
+      }
+      if owner {
+        if let previous = connections[remote.id], previous !== connection {
+          try? previous.close(errorCode: 0, reason: Data())
+        }
+        connections[remote.id] = connection
+      }
       return connection
     }
 
     private func bound(_ key: Data) async throws -> Endpoint {
       if let endpoint, !endpoint.isClosed() { return endpoint }
-      // Murmur's own relays (`Gate`), with the library's makers' lookup of where a key is now.
-      let relays = try RelayMode.customFromUrls(urls: Gate.relays)
-      let made = try await Endpoint.bind(options: EndpointOptions(preset: presetN0(), secretKey: key, alpns: [Away.alpn], relayMode: relays))
-      endpoint = made
-      mind(made)
+      let gen = generation
+      let making: Task<Endpoint, Error>
+      let owner: Bool
+      if let existing = binding {
+        making = existing
+        owner = false
+      } else {
+        let task = Task {
+          // Murmur's own relays (`Gate`), with the library's makers' lookup of where a key is now.
+          let relays = try RelayMode.customFromUrls(urls: Gate.relays)
+          return try await Endpoint.bind(options: EndpointOptions(preset: presetN0(), secretKey: key, alpns: [Away.alpn], relayMode: relays))
+        }
+        binding = task
+        making = task
+        owner = true
+      }
+      defer { if owner, binding == making { binding = nil } }
+      let made = try await making.value
+      guard gen == generation else {
+        if owner { try? await made.close() }
+        throw CancellationError()
+      }
+      if owner {
+        if let existing = endpoint, !existing.isClosed() {
+          try? await made.close()
+          return existing
+        }
+        endpoint = made
+        await mind(made, generation: gen)
+      }
       return made
     }
 
@@ -105,9 +259,14 @@ final class Away: Carrier, @unchecked Sendable {
     private var minding: Task<Void, Never>?
     private static let publicRelays = RelayMode.defaultMode().relayMap().urls()
 
-    private func mind(_ endpoint: Endpoint) {
+    private func mind(_ endpoint: Endpoint, generation gen: Int) async {
       // (Anew for each endpoint, which starts out on Murmur's own relays only.)
       minding?.cancel()
+      minding = nil
+      let previousWatch = watching
+      watching = nil
+      await previousWatch?.stop()
+      guard gen == generation, self.endpoint === endpoint else { return }
       fallback = Fallback(now: Date())
       watching = endpoint.watchHomeRelay(callback: Home { [weak self] relays in await self?.home(relays) })
       minding = Task { [weak self] in
@@ -154,48 +313,126 @@ final class Away: Carrier, @unchecked Sendable {
     }
 
     func rest() async {
+      generation += 1
       minding?.cancel()
       minding = nil
-      await watching?.stop()
+      let previousWatch = watching
       watching = nil
-      for connection in connections.values { try? connection.close(errorCode: 0, reason: Data()) }
-      connections = [:]
-      for making in connecting.values { making.cancel() }
+      let previousBinding = binding
+      binding = nil
+      previousBinding?.cancel()
+      let previousConnecting = connecting
       connecting = [:]
-      try? await endpoint?.close()
+      for making in previousConnecting.values { making.cancel() }
+      let previousConnections = connections
+      connections = [:]
+      let previousEndpoint = endpoint
       endpoint = nil
+
+      await previousWatch?.stop()
+      for connection in previousConnections.values { try? connection.close(errorCode: 0, reason: Data()) }
+      try? await previousEndpoint?.close()
     }
 
     private struct TimedOut: Error {}
 
     /// The work's answer, or `TimedOut` once the time is up: whichever comes first. The library's calls don't stop when
-    /// they're cancelled, so nothing here waits for the loser (a task group would, for as long as the library took).
+    /// they're cancelled, so nothing here waits for the loser, and the timer is cancelled immediately once work completes.
     private nonisolated func within<T: Sendable>(_ seconds: TimeInterval, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
       let once = Once<T>()
-      return try await withCheckedThrowingContinuation { continuation in
-        let working = Task {
-          do { once.finish(continuation, .success(try await work())) } catch { once.finish(continuation, .failure(error)) }
+      return try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+          guard once.arm(continuation) else { return }
+          let timer = Task {
+            try? await Task.sleep(nanoseconds: UInt64(max(0.1, seconds) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            once.finish(.failure(TimedOut()))
+          }
+          let working = Task {
+            do {
+              once.finish(.success(try await work()))
+            } catch {
+              once.finish(.failure(error))
+            }
+          }
+          once.attach(working: working, timer: timer)
         }
-        Task {
-          try? await Task.sleep(nanoseconds: UInt64(max(0.1, seconds) * 1_000_000_000))
-          if once.finish(continuation, .failure(TimedOut())) { working.cancel() }
-        }
+      } onCancel: {
+        once.cancel()
       }
     }
 
-    /// Whichever of the two finishes first answers, and the other is ignored.
+    /// Whichever of work, timeout, or outer cancellation finishes first answers, cancelling the rest.
     private final class Once<T: Sendable>: @unchecked Sendable {
       private let lock = NSLock()
       private var done = false
+      private var cancelled = false
+      private var continuation: CheckedContinuation<T, Error>?
+      private var working: Task<Void, Never>?
+      private var timer: Task<Void, Never>?
 
-      @discardableResult
-      func finish(_ continuation: CheckedContinuation<T, Error>, _ result: Result<T, Error>) -> Bool {
-        let first: Bool = lock.withLock {
-          defer { done = true }
-          return !done
+      func arm(_ continuation: CheckedContinuation<T, Error>) -> Bool {
+        let alreadyCancelled: Bool = lock.withLock {
+          if cancelled || Task.isCancelled {
+            done = true
+            return true
+          }
+          self.continuation = continuation
+          return false
         }
-        if first { continuation.resume(with: result) }
-        return first
+        if alreadyCancelled {
+          continuation.resume(throwing: CancellationError())
+          return false
+        }
+        return true
+      }
+
+      func attach(working: Task<Void, Never>, timer: Task<Void, Never>) {
+        let cancelNow: Bool = lock.withLock {
+          if done { return true }
+          self.working = working
+          self.timer = timer
+          return false
+        }
+        if cancelNow {
+          working.cancel()
+          timer.cancel()
+        }
+      }
+
+      func finish(_ result: Result<T, Error>) {
+        let resolved: (CheckedContinuation<T, Error>, Task<Void, Never>?, Task<Void, Never>?)? = lock.withLock {
+          guard !done, let continuation else { return nil }
+          done = true
+          self.continuation = nil
+          let w = working
+          let t = timer
+          working = nil
+          timer = nil
+          return (continuation, w, t)
+        }
+        guard let (continuation, w, t) = resolved else { return }
+        w?.cancel()
+        t?.cancel()
+        continuation.resume(with: result)
+      }
+
+      func cancel() {
+        let resolved: (CheckedContinuation<T, Error>, Task<Void, Never>?, Task<Void, Never>?)? = lock.withLock {
+          cancelled = true
+          guard !done, let continuation else { return nil }
+          done = true
+          self.continuation = nil
+          let w = working
+          let t = timer
+          working = nil
+          timer = nil
+          return (continuation, w, t)
+        }
+        guard let (continuation, w, t) = resolved else { return }
+        w?.cancel()
+        t?.cancel()
+        continuation.resume(throwing: CancellationError())
       }
     }
   }

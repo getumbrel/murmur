@@ -35,7 +35,7 @@ struct Everywhere: Carrier {
 }
 
 let relay = Relay(app: .init(platform: "macos", device: "Mac", version: "dev"), shell: shell, storage: storage, guarded: false)
-let says = { (server: Server?) in print(server.map { "Opens \($0.name ?? "a Murmur") (\($0.id.prefix(8))…)" } ?? "Opens no Murmur") }
+let says: @Sendable (Server?) -> Void = { server in print(server.map { "Opens \($0.name ?? "a Murmur") (\($0.id.prefix(8))…)" } ?? "Opens no Murmur") }
 relay.onServerChange = says
 relay.carrier = Everywhere(at: ProcessInfo.processInfo.environment["MURMUR_AT"] ?? "localhost:3000")
 do {

@@ -98,6 +98,64 @@ final class AnywhereTests: XCTestCase {
     XCTAssertNil(Code("umbrel.local"))
     XCTAssertNil(Code("192.168.1.20:3000"))
     XCTAssertNil(Code(""))
+    // Prefix loop stops after stripping one scheme prefix (no double-prefix stripping).
+    XCTAssertNil(Code("murmur://anywhere/murmur:anywhere/\(text)"))
+  }
+
+  func testRelayHintRejectsPrivateLoopbackAndMalformedURLsAndGateRunsNormalizesHosts() {
+    let text = code()
+    let rejected = [
+      "http://relay.example/",
+      "https://user:pass@relay.example/",
+      "https://relay.example/path",
+      "https://relay.example/?q=1",
+      "https://relay.example/#frag",
+      "https://127.0.0.1/",
+      "https://127.0.0.1:443/",
+      "https://127.1/",
+      "https://2130706433/",
+      "https://0x7f000001/",
+      "https://localhost/",
+      "https://sub.localhost/",
+      "https://0.0.0.0/",
+      "https://10.0.0.1/",
+      "https://172.16.0.1/",
+      "https://192.168.1.1/",
+      "https://169.254.169.254/",
+      "https://[::1]/",
+      "https://[::]/",
+      "https://[fe80::1]/",
+      "https://[fd00::1]/",
+      "https://[::ffff:127.0.0.1]/",
+      "https://[::ffff:10.0.0.1]/",
+    ]
+    for bad in rejected {
+      let encoded = bad.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)!
+      XCTAssertNil(Code("murmur://anywhere/\(text)?r=\(encoded)")?.remote.relay, "should reject relay hint: \(bad)")
+    }
+    XCTAssertEqual(Code("murmur://anywhere/\(text)?r=https%3A%2F%2Frelay.example%3A8443%2F")?.remote.relay, "https://relay.example:8443/")
+
+    // Gate.runs normalizes case and trailing dot, and returns false for malformed non-nil relays.
+    XCTAssertTrue(Gate.runs(nil))
+    XCTAssertTrue(Gate.runs("HTTPS://MURMUR-RELAY-FRA.UMBREL.COM./"))
+    XCTAssertTrue(Gate.runs("https://Murmur-Relay-NYC.Umbrel.com"))
+    XCTAssertFalse(Gate.runs("https://relay.example/"))
+    XCTAssertFalse(Gate.runs("not a valid url"))
+    XCTAssertFalse(Gate.runs(""))
+  }
+
+  func testCustomAppNameIsSentWhenPairing() async throws {
+    let far = try murmur("far")
+    let custom = Relay(app: .init(platform: "ios", device: "iPhone", name: "Ada's iPhone", version: "1.0"), shell: nil, storage: folder())
+    let carrier = DirectCarrier()
+    carrier.place(id(0xc3), at: far.upstream)
+    custom.carrier = carrier
+    try custom.start()
+    addTeardownBlock { custom.stop() }
+
+    let paired = await Page(relay: custom).post("/__app/api/pair", json: ["code": code()])
+    XCTAssertEqual(paired?.status, 200)
+    XCTAssertEqual(try JSONSerialization.jsonObject(with: try XCTUnwrap(far.bodies.first)) as? [String: String], ["code": code(), "name": "Ada's iPhone"])
   }
 
   func testACodeItsMurmurTakesMakesItThisDevicesOwn() async throws {
@@ -407,6 +465,7 @@ final class KeptForEachTests: XCTestCase {
     upstairs.answer { request in
       switch request.path {
       case "/murmur/anywhere/pair": return (200, [.init("Content-Type", "application/json")], #"{"ok":true,"port":\#(port)}"#)
+      case "/murmur/shell.json": return (404, [], "")
       case "/sw.js": return (200, [.init("Content-Type", "text/javascript")], "const SHELL = {\"version\":\"\(name)\",\"files\":[\"/assets/app-1.js\"]}\n")
       case "/assets/app-1.js": return (200, [.init("Content-Type", "text/javascript")], "app(\(name))")
       default: return (200, [.init("Content-Type", "text/html; charset=utf-8")], "<!doctype html>\(name)")

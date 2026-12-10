@@ -9,6 +9,7 @@
 // The forwarder and Apple only ever carry ciphertext.
 
 import CryptoKit
+import Darwin
 import Foundation
 
 public enum Push {
@@ -36,7 +37,12 @@ public enum Push {
     guard let sender = try? P256.KeyAgreement.PublicKey(x963Representation: body.subdata(in: 21..<(21 + idLength))) else { throw Failure.malformed }
 
     let receiver = privateKey.publicKey.x963Representation
-    let shared = try privateKey.sharedSecretFromKeyAgreement(with: sender).withUnsafeBytes { Data($0) }
+    let shared: Data
+    do {
+      shared = try privateKey.sharedSecretFromKeyAgreement(with: sender).withUnsafeBytes { Data($0) }
+    } catch {
+      throw Failure.malformed
+    }
     let ikm = hkdf(shared, salt: auth, info: Data("WebPush: info\0".utf8) + receiver + sender.x963Representation, length: 32)
     let key = hkdf(ikm, salt: salt, info: Data("Content-Encoding: aes128gcm\0".utf8), length: 16)
     let nonce = hkdf(ikm, salt: salt, info: Data("Content-Encoding: nonce\0".utf8), length: 12)
@@ -84,19 +90,67 @@ public enum Push {
     }
   }
 
+  /// What a notification carries once opened: the note, the subscription key id it arrived under, and which Murmur sent it.
+  public struct Opened: Equatable, Sendable {
+    public let note: Note
+    public let key: String
+    public let murmur: String
+
+    public init(note: Note, key: String, murmur: String) {
+      self.note = note
+      self.key = key
+      self.murmur = murmur
+    }
+  }
+
+  /// Opens a notification payload from the forwarder (`m`: base64url ciphertext, `k`: subscription key id) with that subscription.
+  /// Nil when it isn't one, or can't be opened.
+  public static func open(_ payload: [AnyHashable: Any], in subscriptions: Subscriptions) -> Opened? {
+    guard let sealed = payload["m"] as? String, let id = payload["k"] as? String, let body = Data(base64url: sealed),
+      let subscription = subscriptions.subscription(id), let opened = try? subscription.decrypt(body),
+      let note = Note(payload: opened)
+    else { return nil }
+    return Opened(note: note, key: id, murmur: subscription.murmur)
+  }
+
   /// What a notification from the forwarder carries (push/: `m`, the body as Murmur's server sent it, base64url; `k`, the key id in
   /// the address it was sent to), opened with that subscription. Nil when it isn't one, or can't be opened.
   public static func note(_ payload: [AnyHashable: Any], in subscriptions: Subscriptions) -> Note? {
-    guard let sealed = payload["m"] as? String, let id = payload["k"] as? String, let body = Data(base64url: sealed),
-      let subscription = subscriptions.subscription(id), let opened = try? subscription.decrypt(body)
-    else { return nil }
-    return Note(payload: opened)
+    open(payload, in: subscriptions)?.note
   }
 
-  /// Where a tap may open: a path of Murmur's own (not `//`, which is another host). Anything else is Murmur's home.
-  public static func place(_ href: String?) -> String {
-    guard let href, href.hasPrefix("/"), !href.hasPrefix("//"), !href.contains("\\"), href.count <= 2048 else { return "/" }
-    return href
+  /// Where a tap may open: a safe path of Murmur's own UI (never `//`, `\`, control chars, or `/__app`, `/murmur/`, `/hermes/`),
+  /// with `?hermes=<id>` / `&hermes=<id>` appended when a valid `hermes` id is given. Nil when invalid or rejected.
+  public static func place(_ href: String?, hermes: String? = nil) -> String? {
+    guard let href, href.hasPrefix("/"), !href.hasPrefix("//"), !href.contains("\\"), href.count <= 2048 else { return nil }
+    guard !href.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else { return nil }
+    let pathEnd = href.firstIndex(where: { $0 == "?" || $0 == "#" }) ?? href.endIndex
+    let rawPath = String(href[..<pathEnd])
+    var candidates = [rawPath.lowercased()]
+    if let decoded = rawPath.removingPercentEncoding {
+      guard !decoded.contains("\\"), !decoded.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else { return nil }
+      candidates.append(decoded.lowercased())
+    } else if rawPath.contains("%") {
+      return nil
+    }
+    for candidate in candidates {
+      if candidate.hasPrefix("//") { return nil }
+      if candidate.split(separator: "/").contains("..") { return nil }
+      for forbidden in ["/__app", "/murmur", "/hermes"] {
+        if candidate == forbidden || candidate.hasPrefix(forbidden + "/") { return nil }
+      }
+    }
+    guard let hermes, !hermes.isEmpty, hermes.count <= 64,
+      hermes.unicodeScalars.allSatisfy({ s in
+        let v = s.value
+        return (0x30...0x39).contains(v) || (0x41...0x5A).contains(v) || (0x61...0x7A).contains(v) || v == 0x2D || v == 0x5F
+      })
+    else { return href }
+    let hashIndex = href.firstIndex(of: "#") ?? href.endIndex
+    let before = href[..<hashIndex]
+    let after = href[hashIndex...]
+    let separator = before.contains("?") ? "&" : "?"
+    return "\(before)\(separator)hermes=\(hermes)\(after)"
   }
 }
 
@@ -114,9 +168,8 @@ public struct Subscription: Codable, Equatable, Sendable {
   public var auth: String
 
   public static func make(murmur: String, key: String) -> Subscription {
-    var secret = [UInt8](repeating: 0, count: 16)
-    _ = SecRandomCopyBytes(kSecRandomDefault, secret.count, &secret)
-    return Subscription(murmur: murmur, key: key, privateKey: P256.KeyAgreement.PrivateKey().rawRepresentation.base64url, auth: Data(secret).base64url)
+    let secret = SecureRandom.bytes(16)
+    return Subscription(murmur: murmur, key: key, privateKey: P256.KeyAgreement.PrivateKey().rawRepresentation.base64url, auth: secret.base64url)
   }
 
   public var keyPair: P256.KeyAgreement.PrivateKey? {
@@ -141,10 +194,8 @@ public final class Subscriptions: @unchecked Sendable {
 
   /// The ones in the app group's folder, which the extension reads. Nil where there's no such folder: a build that wasn't
   /// signed with the group.
-  public static var shared: Subscriptions? {
-    FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group).map {
-      Subscriptions(file: $0.appendingPathComponent("Push", isDirectory: true).appendingPathComponent("subscriptions.json"))
-    }
+  public static let shared: Subscriptions? = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group).map {
+    Subscriptions(file: $0.appendingPathComponent("Push", isDirectory: true).appendingPathComponent("subscriptions.json"))
   }
 
   private let file: URL
@@ -154,49 +205,133 @@ public final class Subscriptions: @unchecked Sendable {
     self.file = file
   }
 
-  private func read() -> [String: Subscription] {
-    (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: Subscription].self, from: $0) } ?? [:]
+  private func ensureFolder() throws {
+    var folder = file.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? folder.setResourceValues(values)
+    #if os(iOS)
+      try? FileManager.default.setAttributes(
+        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+        ofItemAtPath: folder.path
+      )
+    #endif
   }
 
-  private func write(_ all: [String: Subscription]) {
-    let folder = file.deletingLastPathComponent()
-    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    guard let data = try? JSONEncoder().encode(all) else { return }
-    try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+  private func readRaw(at url: URL) -> Result<[String: Subscription], Error> {
+    do {
+      let data = try Data(contentsOf: url)
+      let decoded = try JSONDecoder().decode([String: Subscription].self, from: data)
+      return .success(decoded)
+    } catch where SecureFile.isNotFound(error) {
+      return .success([:])
+    } catch {
+      return .failure(error)
+    }
+  }
+
+  /// Coordinates cross-process access via `NSFileCoordinator`, falling back to `flock` only if `filecoordinationd` is unavailable.
+  private func coordinateRead(_ body: (URL) -> Void) {
+    var coordinatorError: NSError?
+    var ran = false
+    let coordinator = NSFileCoordinator(filePresenter: nil)
+    coordinator.coordinate(readingItemAt: file, options: [], error: &coordinatorError) { url in
+      ran = true
+      body(url)
+    }
+    guard !ran else { return }
+    withFlock(exclusive: false) { body(file) }
+  }
+
+  private func coordinateWrite(_ body: (URL) -> Void) {
+    var coordinatorError: NSError?
+    var ran = false
+    let coordinator = NSFileCoordinator(filePresenter: nil)
+    coordinator.coordinate(writingItemAt: file, options: [], error: &coordinatorError) { url in
+      ran = true
+      body(url)
+    }
+    guard !ran else { return }
+    withFlock(exclusive: true) { body(file) }
+  }
+
+  private func withFlock(exclusive: Bool, _ body: () -> Void) {
+    let lockURL = file.deletingLastPathComponent().appendingPathComponent(".\(file.lastPathComponent).lock")
+    let fd = open(lockURL.path, O_CREAT | O_RDWR | O_NOFOLLOW, mode_t(0o600))
+    if fd >= 0 {
+      _ = flock(fd, exclusive ? LOCK_EX : LOCK_SH)
+      defer {
+        _ = flock(fd, LOCK_UN)
+        _ = close(fd)
+      }
+      body()
+    } else {
+      body()
+    }
+  }
+
+  private func coordinatedRead() -> [String: Subscription] {
+    var result: [String: Subscription] = [:]
+    coordinateRead { url in
+      if case .success(let decoded) = readRaw(at: url) {
+        result = decoded
+      }
+    }
+    return result
   }
 
   public var all: [String: Subscription] {
-    lock.withLock { read() }
+    lock.withLock { coordinatedRead() }
   }
 
   public func subscription(_ id: String) -> Subscription? {
-    lock.withLock { read()[id] }
+    lock.withLock { coordinatedRead()[id] }
   }
 
   /// This Murmur's subscription for that push key, made the first time it's asked for. One made for an older key goes:
-  /// Murmur no longer sends with it.
-  public func subscription(murmur: String, key: String) -> (id: String, subscription: Subscription) {
+  /// Murmur no longer sends with it. Returns `nil` if the store cannot be read or written safely.
+  public func subscription(murmur: String, key: String) -> (id: String, subscription: Subscription)? {
     lock.withLock {
-      var all = read()
-      if let found = all.first(where: { $0.value.murmur == murmur && $0.value.key == key }) { return (found.key, found.value) }
-      all = all.filter { $0.value.murmur != murmur }
-      var bytes = [UInt8](repeating: 0, count: 16)
-      _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-      let id = Data(bytes).base64url
-      let made = Subscription.make(murmur: murmur, key: key)
-      all[id] = made
-      write(all)
-      return (id, made)
+      do {
+        try ensureFolder()
+      } catch {
+        return nil
+      }
+      var output: (id: String, subscription: Subscription)?
+      coordinateWrite { url in
+        // Distinguish ENOENT from read/decode errors: never wipe other Murmurs' subscriptions on transient read failure.
+        guard case .success(var all) = readRaw(at: url) else { return }
+        if let found = all.first(where: { $0.value.murmur == murmur && $0.value.key == key }) {
+          output = (found.key, found.value)
+          return
+        }
+        all = all.filter { $0.value.murmur != murmur }
+        let id = SecureRandom.bytes(16).base64url
+        let made = Subscription.make(murmur: murmur, key: key)
+        all[id] = made
+        guard let data = try? JSONEncoder().encode(all) else { return }
+        do {
+          try SecureFile.write(data, to: url)
+          output = (id, made)
+        } catch {
+          output = nil
+        }
+      }
+      return output
     }
   }
 
   /// A Murmur forgotten takes its subscriptions along: what it sends from then on can't be opened.
   public func forget(murmur: String) {
     lock.withLock {
-      let all = read()
-      let kept = all.filter { $0.value.murmur != murmur }
-      if kept.count != all.count { write(kept) }
+      coordinateWrite { url in
+        guard case .success(let all) = readRaw(at: url) else { return }
+        let kept = all.filter { $0.value.murmur != murmur }
+        if kept.count != all.count, let data = try? JSONEncoder().encode(kept) {
+          try? SecureFile.write(data, to: url)
+        }
+      }
     }
   }
 }
@@ -206,10 +341,23 @@ extension Data {
     base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
   }
 
-  /// Base64url, with or without its padding (as Murmur's server and a push payload write it). Nil when it isn't.
+  /// Base64url, with or without its trailing padding (as Murmur's server and a push payload write it). Nil when it isn't.
   public init?(base64url text: String) {
-    guard text.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == "=") }) else { return nil }
-    var plain = text.replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+    var stripped = text[...]
+    var padCount = 0
+    while stripped.last == "=" {
+      stripped = stripped.dropLast()
+      padCount += 1
+    }
+    guard padCount <= 2 else { return nil }
+    // Only base64url alphabet characters allowed; embedded '=' is rejected.
+    guard stripped.unicodeScalars.allSatisfy({ s in
+      let v = s.value
+      return (0x30...0x39).contains(v) || (0x41...0x5A).contains(v) || (0x61...0x7A).contains(v) || v == 0x2D || v == 0x5F
+    }) else { return nil }
+    if padCount > 0, (stripped.count + padCount) % 4 != 0 { return nil }
+    if stripped.count % 4 == 1 { return nil }
+    var plain = String(stripped).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
     plain += String(repeating: "=", count: (4 - plain.count % 4) % 4)
     self.init(base64Encoded: plain)
   }

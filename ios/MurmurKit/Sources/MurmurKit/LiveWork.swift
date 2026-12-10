@@ -43,7 +43,12 @@ public struct LiveUpdate: Equatable, Sendable {
       JSONSerialization.isValidJSONObject(state), let data = try? JSONSerialization.data(withJSONObject: state),
       let content = try? JSONDecoder().decode(WorkState.self, from: data)
     else { return nil }
-    let date = { (key: String) in (aps[key] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) } }
+    let date = { (key: String) -> Date? in
+      guard let num = aps[key] as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() else { return nil }
+      let seconds = num.doubleValue
+      guard seconds.isFinite else { return nil }
+      return Date(timeIntervalSince1970: seconds)
+    }
     self.event = event
     self.content = content
     timestamp = date("timestamp")
@@ -55,7 +60,9 @@ public struct LiveUpdate: Equatable, Sendable {
 public enum LiveWork {
   /// Where Murmur's server reaches one activity: the forwarder's Live Activity door, with the activity's push token as hex.
   public static func address(forwarder: String, token: Data) -> String {
-    "\(forwarder)/apns-live/\(token.map { String(format: "%02x", $0) }.joined())"
+    var base = forwarder
+    while base.hasSuffix("/") { base.removeLast() }
+    return "\(base)/apns-live/\(token.map { String(format: "%02x", $0) }.joined())"
   }
 
   /// Murmur's route for them (server/notifications.ts).

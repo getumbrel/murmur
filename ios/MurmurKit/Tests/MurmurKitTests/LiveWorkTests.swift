@@ -59,6 +59,47 @@ final class LiveWorkTests: XCTestCase {
 
   func testAnActivitysAddressIsTheForwardersDoorWithItsToken() {
     XCTAssertEqual(LiveWork.address(forwarder: "https://push.example", token: Data([0x0a, 0xff, 0x10])), "https://push.example/apns-live/0aff10")
+    XCTAssertEqual(LiveWork.address(forwarder: "https://push.example///", token: Data([0x0a, 0xff, 0x10])), "https://push.example/apns-live/0aff10")
+  }
+
+  func testRejectsJSONBooleansInDateFields() throws {
+    let payload = #"{ "aps": { "timestamp": true, "stale-date": false, "dismissal-date": true, "event": "update", "content-state": { "state": "working" } } }"#
+    let update = try XCTUnwrap(LiveUpdate(payload: Data(payload.utf8)))
+    XCTAssertNil(update.timestamp)
+    XCTAssertNil(update.staleDate)
+    XCTAssertNil(update.dismissalDate)
+  }
+
+  func testActivityForSpecificServerTargetsOnlyThatServerAndIsolatesCookies() async throws {
+    let a = try standIn()
+    let b = try standIn()
+    let ok: (HTTPHead) -> (Int, [HTTPHead.Header], String) = { _ in (200, [.init("Content-Type", "application/json")], #"{"ok":true}"#) }
+    a.answer(ok)
+    b.answer(ok)
+    let idA = String(repeating: "a1", count: 32)
+    let idB = String(repeating: "b2", count: 32)
+    let relay = try relay()
+    relay.direct.place(idA, at: a.upstream)
+    relay.direct.place(idB, at: b.upstream)
+    relay.queue.sync {
+      relay.open(Server(remote: Remote(id: idA, port: a.port)))
+      relay.open(Server(remote: Remote(id: idB, port: b.port)))
+    }
+    // Current server is B; open a page on B with B's session cookie.
+    _ = await Page(relay: relay).open("/", [.init("Cookie", "murmur_session=secret-b")])
+
+    let body = Data(#"{"address":"https://push.example/apns-live/aa"}"#.utf8)
+    // Targeting A explicitly sends ONLY to A and MUST NOT send B's cookies.
+    let statusA = await relay.activity(method: "DELETE", body: body, for: idA)
+    XCTAssertEqual(statusA, 200)
+    XCTAssertEqual(a.requests.count, 1)
+    XCTAssertEqual(a.requests.first?.method, "DELETE")
+    XCTAssertNil(a.requests.first?["Cookie"])
+    XCTAssertFalse(b.requests.contains { $0.method == "DELETE" })
+
+    // Targeting an unknown server returns 0 without dialing anything.
+    let unknown = await relay.activity(method: "DELETE", body: body, for: String(repeating: "ff", count: 32))
+    XCTAssertEqual(unknown, 0)
   }
 
   func testTellsMurmurWhereAnActivityIsSignedInAsThePageIs() async throws {

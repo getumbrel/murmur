@@ -15,12 +15,23 @@ public enum DialError: Error, Equatable, Sendable {
 /// One end of a conversation: reads and writes happen one at a time, on the queue it was started on.
 /// It's a connection on this device, or a stream the app's carrier opened to a Murmur (Anywhere.swift).
 final class Wire: @unchecked Sendable {
+  /// Why a read reached the end of what the peer will send.
+  enum ReadEnd: Equatable, Sendable {
+    /// More bytes may follow.
+    case none
+    /// The peer closed its write side cleanly (FIN).
+    case eof
+    /// Transport error, reset, or local cancellation.
+    case error
+  }
+
   private let connection: NWConnection?
   private let carried: (any Carried)?
   private let queue: DispatchQueue?
   /// What's being written to a carried stream, in the order it was handed over.
   private var writing: Task<Bool, Never>?
   private(set) var closed = false
+  private(set) var writeClosed = false
 
   init(_ connection: NWConnection) {
     self.connection = connection
@@ -40,24 +51,35 @@ final class Wire: @unchecked Sendable {
     connection?.start(queue: queue)
   }
 
-  /// The next bytes. `data` is empty only at the end (`ended`), or when it broke.
-  func read(_ handler: @escaping (_ data: Data, _ ended: Bool) -> Void) {
-    guard !closed else { return handler(Data(), true) }
+  /// The next bytes, and whether the peer cleanly finished (`.eof`) or broke (`.error`).
+  func read(_ handler: @escaping (_ data: Data, _ end: ReadEnd) -> Void) {
+    guard !closed else { return handler(Data(), .error) }
     if let connection {
       return connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, complete, error in
-        handler(data ?? Data(), complete || error != nil)
+        let bytes = data ?? Data()
+        if error != nil {
+          handler(bytes, .error)
+        } else if complete {
+          handler(bytes, .eof)
+        } else {
+          handler(bytes, .none)
+        }
       }
     }
-    guard let carried, let queue else { return handler(Data(), true) }
+    guard let carried, let queue else { return handler(Data(), .error) }
     Task {
-      let data = (try? await carried.read()) ?? Data()
-      queue.async { handler(data, data.isEmpty) }
+      do {
+        let data = try await carried.read()
+        queue.async { handler(data, data.isEmpty ? .eof : .none) }
+      } catch {
+        queue.async { handler(Data(), .error) }
+      }
     }
   }
 
   /// Writes, then says whether it went. One write at a time is what holds a fast side back for a slow one.
   func write(_ data: Data, then: @escaping (_ sent: Bool) -> Void = { _ in }) {
-    guard !closed else { return then(false) }
+    guard !closed, !writeClosed else { return then(false) }
     if let connection {
       return connection.send(content: data, completion: .contentProcessed { error in then(error == nil) })
     }
@@ -74,10 +96,26 @@ final class Wire: @unchecked Sendable {
     }
   }
 
+  /// Half-closes only the write side (sends FIN) while keeping reads open for the peer's answer.
+  func finishWriting() {
+    guard !closed, !writeClosed else { return }
+    writeClosed = true
+    if let connection {
+      return connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+    }
+    guard let carried else { return }
+    let before = writing
+    Task {
+      _ = await before?.value
+      await carried.finish()
+    }
+  }
+
   /// Says there's no more to come, lets what's written go out, then lets go.
   func finish() {
     guard !closed else { return }
     closed = true
+    writeClosed = true
     if let connection {
       return connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [connection] _ in
         connection.cancel()
@@ -94,6 +132,7 @@ final class Wire: @unchecked Sendable {
   func cancel() {
     guard !closed else { return }
     closed = true
+    writeClosed = true
     connection?.cancel()
     carried?.cancel()
   }
@@ -200,33 +239,63 @@ enum Ask {
         request.set("Origin", upstream.origin)
       }
       request.set("Connection", "close")
-      up.write(request.serialized + (body ?? Data()))
+      up.write(request.serialized + (body ?? Data())) { sent in
+        if !sent { settle(.failure(.unreachable)) }
+      }
 
       var buffer = Data()
+      var scanOffset = 0
+      var infoCount = 0
       var head: HTTPHead?
+      var framing: BodyFraming?
       var tracker: BodyTracker?
       var answer = Data()
       func next() {
-        up.read { data, ended in
+        up.read { data, end in
           if head == nil {
             buffer.append(data)
-            switch HTTPHead.parse(buffer) {
-            case .head(let parsed, let rest):
-              head = parsed
-              tracker = BodyTracker(BodyFraming.response(parsed, to: method))
-              answer.append(tracker!.consume(rest))
-            case .malformed:
-              return settle(.failure(.unreachable))
-            case .incomplete:
-              break
+            while head == nil {
+              switch HTTPHead.parse(buffer, scanningFrom: &scanOffset) {
+              case .head(let parsed, let rest):
+                buffer = Data()
+                scanOffset = 0
+                // Skip interim 1xx responses (not 101 Switching Protocols, which Ask never negotiates).
+                if (100..<200).contains(parsed.status) {
+                  guard parsed.status != 101 else { return settle(.failure(.unreachable)) }
+                  infoCount += 1
+                  guard infoCount <= 8 else { return settle(.failure(.unreachable)) }
+                  buffer = rest
+                  continue
+                }
+                head = parsed
+                let detected = BodyFraming.response(parsed, to: method)
+                framing = detected
+                tracker = BodyTracker(detected)
+                answer.append(tracker!.consume(rest))
+              case .malformed:
+                return settle(.failure(.unreachable))
+              case .incomplete:
+                break
+              }
+              if head == nil { break }
             }
           } else {
             answer.append(tracker!.consume(data))
           }
           guard answer.count <= limit, tracker?.malformed != true else { return settle(.failure(.unreachable)) }
-          if let head, tracker!.finished || ended { return settle(.success(Answer(head: head, body: answer))) }
-          if ended { return settle(.failure(.unreachable)) }
-          next()
+          if let head, tracker!.finished { return settle(.success(Answer(head: head, body: answer))) }
+          switch end {
+          case .none:
+            next()
+          case .eof:
+            // Only unframed close-delimited responses succeed on clean EOF; truncated Content-Length or chunked bodies fail.
+            if let head, framing == .untilClose {
+              return settle(.success(Answer(head: head, body: answer)))
+            }
+            return settle(.failure(.unreachable))
+          case .error:
+            return settle(.failure(.unreachable))
+          }
         }
       }
       next()

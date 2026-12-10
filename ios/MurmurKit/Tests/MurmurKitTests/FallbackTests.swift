@@ -138,15 +138,76 @@ final class FallbackTests: XCTestCase {
     XCTAssertFalse(rule.using)
   }
 
-  func testFallsBackWhenOursAnswerButTurnItAwayForTwoMinutesAndWaitsLongerEachTime() {
-    // The gate's list is down, say: the relays are up, but none will carry a Murmur it can't vouch for.
+  func testFallsBackWhenOursAnswerButTurnItAwayForTwoMinutesAndAvoidsBlackoutLoop() {
+    // The gate's list is down, say: the relays answer `/ping` (200 OK), but none will carry a Murmur it can't vouch for.
     answering = true
-    let expected: [(Double, Bool)] = [(3.75, false), (4.25, true), (7.25, true), (7.75, false), (11.25, false), (11.75, true),
-                                      (17.75, true), (18.25, false), (22.25, true), (34.25, true), (34.75, false)]
-    for (when, using) in expected {
+    until(3.75)
+    XCTAssertFalse(rule.using)
+    until(4.25)
+    XCTAssertTrue(rule.using)
+    // Stays on public relays without flapping off into 4-minute blackout loops every 3/6/12 minutes on `/ping` alone.
+    for when in [7.75, 18.25, 34.75, 64.0] {
       until(when)
-      XCTAssertEqual(rule.using, using, "at \(when) minutes")
+      XCTAssertTrue(rule.using, "should stay on public relays at \(when) minutes")
     }
+    // Eventually probes back after `upMost` (60 min after first `answered(true)` at 4.5 -> 64.5).
+    until(64.75)
+    XCTAssertFalse(rule.using)
+  }
+
+  func testRefusedFallbackGoesBackPromptlyOnceOneOfOursBecomesHome() {
+    answering = true
+    until(4.25)
+    XCTAssertTrue(rule.using)
+    // Once the gate accepts us and one of ours becomes home, recovers within `Fallback.up` (3 min).
+    rule.home([ours[0]], at: at(4.25))
+    until(7.25)
+    XCTAssertTrue(rule.using)
+    until(7.75)
+    XCTAssertFalse(rule.using)
+  }
+
+  func testRequiresContinuousHomeAfterGoingBackToResetBackoff() {
+    // First fallback -> goBack (backAt = 5.5, patience starts at 3m).
+    until(2.25)
+    answering = true
+    until(5.75)
+    XCTAssertFalse(rule.using)
+    // Fails again quickly -> patience doubles to 6m; goes back at 14.0.
+    answering = false
+    until(7.75)
+    XCTAssertTrue(rule.using)
+    answering = true
+    until(14.25)
+    XCTAssertFalse(rule.using)
+    // One of ours becomes home at 14.25, drops briefly at 22.0, returns at 22.5, then drops at 25.0.
+    // Continuous home after 22.5 was only 2.5 min (< 10 min held), so patience MUST stay doubled (6m, not 3m)!
+    rule.home([ours[0]], at: at(14.25))
+    until(22.0)
+    rule.home([], at: at(22.0))
+    rule.home([ours[0]], at: at(22.5))
+    until(25.0)
+    rule.home([], at: at(25.0))
+    answering = false
+    until(27.25)
+    XCTAssertTrue(rule.using)
+    answering = true
+    // Because backoff never reset (and doubled again on the 27.0 fallback from 6m to 12m),
+    // it stays on public relays past 3m (30.75) and past 6m (33.75), only going back after 12m (39.5).
+    until(33.75)
+    XCTAssertTrue(rule.using)
+    until(39.75)
+    XCTAssertFalse(rule.using)
+  }
+
+  func testMonotonicClockIgnoresBackwardWallClockJumps() {
+    var mono = Fallback(now: 100.0)
+    XCTAssertFalse(mono.due(at: 219.0))
+    XCTAssertTrue(mono.due(at: 220.0))
+    // Backward jump cannot move internal state backwards or un-due it.
+    mono.checked(ours: false, anyPublic: true, at: 220.0)
+    XCTAssertEqual(mono.step(at: 50.0), .fallBack)
+    XCTAssertTrue(mono.using)
   }
 
   func testFallsBackAtTheFirstLookAPublicRelayAnswersOnceTheNetworkIsBackAndOursStillArent() {

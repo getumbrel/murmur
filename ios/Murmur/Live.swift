@@ -31,6 +31,12 @@ final class Live {
   private var state: CallAttributes.ContentState?
   private var keeping: Task<Void, Never>?
   private var leaving: Task<Void, Never>?
+  private var observing: Task<Void, Never>?
+  /// Serialized tail task per activity id so update/end calls never reorder.
+  private var tails: [String: Task<Void, Never>] = [:]
+  /// Incremented for each call so a previous call's async `letGo()` can never end a newer call's background task.
+  private var generation = 0
+  private var taskGeneration = 0
   private var task: UIBackgroundTaskIdentifier = .invalid
 
   /// At launch: the buttons are heard, and a call the app didn't see to its end (it was quit, or it crashed) leaves nothing behind.
@@ -49,7 +55,7 @@ final class Live {
     if call.state.phase == .ended { return over(at: Date()) }
     // A new call while the last one is still saying goodbye: that one goes now.
     if let activity, activity.attributes.agent != call.attributes.agent || leaving != nil {
-      finish(activity, now: true)
+      finish(activity, now: true, generation: generation)
     }
     if activity == nil { begin(call) } else { show(call.state) }
   }
@@ -57,18 +63,63 @@ final class Live {
   private func begin(_ call: Call) {
     guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
     do {
-      activity = try Activity.request(attributes: call.attributes, content: content(call.state), pushType: nil)
+      generation += 1
+      let made = try Activity.request(attributes: call.attributes, content: content(call.state), pushType: nil)
+      activity = made
       state = call.state
+      observe(made)
       keep()
     } catch {
       log.info("Call activity: iOS didn't start it (\(error.localizedDescription, privacy: .public))")
     }
   }
 
+  private func observe(_ current: Activity<CallAttributes>) {
+    observing?.cancel()
+    let gen = generation
+    observing = Task { [weak self] in
+      for await activityState in current.activityStateUpdates where activityState == .ended || activityState == .dismissed {
+        guard let self, !Task.isCancelled else { return }
+        self.dismissed(current, generation: gen)
+        return
+      }
+    }
+  }
+
+  private func dismissed(_ old: Activity<CallAttributes>, generation gen: Int) {
+    guard activity?.id == old.id else { return }
+    leaving?.cancel()
+    leaving = nil
+    keeping?.cancel()
+    keeping = nil
+    observing?.cancel()
+    observing = nil
+    activity = nil
+    state = nil
+    letGo(generation: gen)
+  }
+
+  private func enqueue(for id: String, cleanup: Bool = false, then done: (@MainActor () -> Void)? = nil, _ work: @escaping @Sendable () async -> Void) {
+    let previous = tails[id]
+    let next = Task {
+      await previous?.value
+      await work()
+    }
+    tails[id] = next
+    if cleanup || done != nil {
+      Task { @MainActor [weak self] in
+        await next.value
+        if cleanup, self?.tails[id] == next { self?.tails.removeValue(forKey: id) }
+        done?()
+      }
+    }
+  }
+
   private func show(_ next: CallAttributes.ContentState) {
     guard let activity, next != state else { return }
     state = next
-    Task { await activity.update(content(next)) }
+    let payload = content(next)
+    enqueue(for: activity.id) { await activity.update(payload) }
   }
 
   private func content(_ state: CallAttributes.ContentState) -> ActivityContent<CallAttributes.ContentState> {
@@ -83,7 +134,8 @@ final class Live {
       while !Task.isCancelled {
         try? await Task.sleep(for: .seconds(60))
         guard let self, let activity = self.activity, let state = self.state, state.phase != .ended, !Task.isCancelled else { return }
-        await activity.update(self.content(state))
+        let payload = self.content(state)
+        self.enqueue(for: activity.id) { await activity.update(payload) }
       }
     }
   }
@@ -94,36 +146,52 @@ final class Live {
   private func over(at moment: Date = Date()) {
     guard let activity, var ended = state, leaving == nil else { return }
     keeping?.cancel()
+    keeping = nil
     ended.phase = .ended
     ended.ended = ended.ended ?? moment
     state = ended
+    let gen = generation
     // Off the screen the app may have only moments left once the call's audio stops: enough for these few seconds.
-    if task == .invalid { task = UIApplication.shared.beginBackgroundTask { [weak self] in self?.letGo() } }
+    if task != .invalid, taskGeneration != gen {
+      UIApplication.shared.endBackgroundTask(task)
+      task = .invalid
+    }
+    if task == .invalid {
+      taskGeneration = gen
+      task = UIApplication.shared.beginBackgroundTask(withName: "murmur.call.ended") { [weak self] in
+        MainActor.assumeIsolated { self?.letGo(generation: gen) }
+      }
+    }
+    let finalContent = ActivityContent(state: ended, staleDate: nil)
+    enqueue(for: activity.id) { await activity.update(finalContent) }
     leaving = Task { [weak self] in
-      await activity.update(ActivityContent(state: ended, staleDate: nil))
       try? await Task.sleep(for: Self.lingering)
       guard let self, !Task.isCancelled else { return }
-      self.finish(activity, now: false)
+      self.finish(activity, now: false, generation: gen)
     }
   }
 
-  private func finish(_ old: Activity<CallAttributes>, now: Bool) {
+  private func finish(_ old: Activity<CallAttributes>, now: Bool, generation gen: Int) {
     if now { leaving?.cancel() }
     let last = state.map { ActivityContent(state: $0, staleDate: nil) }
-    Task {
-      await old.end(last, dismissalPolicy: .immediate)
-      await MainActor.run { self.letGo() }
-    }
     if activity?.id == old.id {
       activity = nil
       state = nil
       leaving = nil
       keeping?.cancel()
+      keeping = nil
+      observing?.cancel()
+      observing = nil
+    }
+    enqueue(for: old.id, cleanup: true, then: { [weak self] in
+      self?.letGo(generation: gen)
+    }) {
+      await old.end(last, dismissalPolicy: .immediate)
     }
   }
 
-  private func letGo() {
-    guard task != .invalid else { return }
+  private func letGo(generation gen: Int) {
+    guard task != .invalid, taskGeneration == gen else { return }
     UIApplication.shared.endBackgroundTask(task)
     task = .invalid
   }

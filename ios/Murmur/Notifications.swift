@@ -21,7 +21,7 @@ final class Notifier: NSObject {
   /// Said whenever what the device says about notifications may have changed: the page is told (`murmur:notifications`).
   static let changed = Notification.Name("murmur.notifications.changed")
 
-  /// The forwarder this build signs up at, from Info.plist's `MurmurPushURL` (empty in the repository) or, while developing,
+  /// The forwarder this build signs up at, from Info.plist's `MurmurPushURL` or, while developing,
   /// the `MURMUR_PUSH` environment variable. Murmur's server only sends to an https address.
   let forwarder: String? = {
     var address = Bundle.main.object(forInfoDictionaryKey: "MurmurPushURL") as? String ?? ""
@@ -42,11 +42,13 @@ final class Notifier: NSObject {
   /// The device's own address at Apple, as hex, once iOS has given it.
   private var token: String?
   private var registering = false
+  /// Continuations waiting for the APNs token to arrive (woken immediately by `registered(_:)` / `failed(_:)`).
+  private var tokenWaiters: [UUID: CheckedContinuation<String?, Never>] = [:]
   /// The system's question, while it's up.
   private var asking: Task<UNAuthorizationStatus, Never>?
   private var waiting = false
 
-  /// The app puts the system's question once, ever. Asked again, iOS would say nothing anyway.
+  /// Gates only the automatic prompt (`askOnce`). Never blocks explicit user-initiated `request()` while status is `.notDetermined`.
   private var asked: Bool {
     get { UserDefaults.standard.bool(forKey: "notifications.asked") }
     set { UserDefaults.standard.set(newValue, forKey: "notifications.asked") }
@@ -80,7 +82,7 @@ final class Notifier: NSObject {
 
   // ── Asking, once Murmur is on the screen ──────────────────────────────────
   //
-  // Asked once, ever, and only with Murmur itself on the screen: when its page says it has settled (the bridge's
+  // Asked once automatically, and only with Murmur itself on the screen: when its page says it has settled (the bridge's
   // `settled`: its own screens are up, not its loading mark, not its welcome). Someone who never reaches a Murmur is
   // never asked; there'd be nothing to tell them. A Murmur from before the app (its page never says `whole`) is asked a
   // while after its page has drawn instead. Never two questions at once, and never over Murmur's greeting and first-run steps (a path under
@@ -119,7 +121,7 @@ final class Notifier: NSObject {
   }
 
   private func later() {
-    // (From the first time it's said: the page is said to have drawn again a few seconds in, by WebScreen's last resort.)
+    // (From the first time it's said: the page is said to have drawn again a few seconds in.)
     guard waitingOut == nil, !said else { return }
     waitingOut = Task {
       try? await Task.sleep(for: Self.unsaid)
@@ -175,6 +177,7 @@ final class Notifier: NSObject {
         try? await Task.sleep(nanoseconds: 600_000_000)
       } while UIApplication.shared.applicationState != .active
       waiting = false
+      guard !asked else { return }
       // Murmur's page went on to its greeting meanwhile: after that.
       guard !holding else {
         owed = true
@@ -184,17 +187,16 @@ final class Notifier: NSObject {
     }
   }
 
-  /// Puts the system's question if it hasn't been put, and says what the device says now.
+  /// Puts the system's question if it hasn't been determined yet, and says what the device says now.
   private func request() async -> UNAuthorizationStatus {
     if let asking { return await asking.value }
     log.debug("Notifications: asking iOS where things stand")
     let status = await center.notificationSettings().authorizationStatus
     log.debug("Notifications: iOS says \(Self.permission(status), privacy: .public)")
-    guard status == .notDetermined, !asked else {
-      if status != .notDetermined { asked = true }
+    guard status == .notDetermined else {
+      asked = true
       return status
     }
-    asked = true
     let task = Task { () -> UNAuthorizationStatus in
       log.info("Notifications: asking")
       _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
@@ -203,6 +205,7 @@ final class Notifier: NSObject {
     asking = task
     let answer = await task.value
     asking = nil
+    if answer != .notDetermined { asked = true }
     log.info("Notifications: \(Self.permission(answer), privacy: .public)")
     if Self.allowed(answer) { register() }
     NotificationCenter.default.post(name: Self.changed, object: nil)
@@ -219,28 +222,66 @@ final class Notifier: NSObject {
 
   func registered(_ deviceToken: Data) {
     registering = false
-    token = deviceToken.map { String(format: "%02x", $0) }.joined()
+    let next = deviceToken.map { String(format: "%02x", $0) }.joined()
+    let didChange = token != next
+    token = next
     log.info("Notifications: registered with Apple")
+    wakeTokenWaiters(with: next)
+    if didChange { NotificationCenter.default.post(name: Self.changed, object: nil) }
   }
 
   func failed(_ error: Error) {
     registering = false
     log.error("Notifications: couldn't register with Apple (\(error.localizedDescription, privacy: .public))")
     #if DEBUG
-      // The Simulator often can't (its build isn't signed for push). A made-up address lets the rest be worked on: the forwarder's
-      // simulator mode hands each notification to the Simulator itself, whatever the address says.
-      let made = ProcessInfo.processInfo.environment["MURMUR_PUSH_TOKEN"] ?? String(repeating: "5e", count: 32)
-      if made.count >= 64, made.count <= 200, made.allSatisfy(\.isHexDigit) { token = made.lowercased() }
+      // Only synthesize a Simulator token when an explicit dev forwarder (MURMUR_PUSH) is configured so dev Simulators
+      // never send fake tokens to the production forwarder.
+      if ProcessInfo.processInfo.environment["MURMUR_PUSH"] != nil {
+        let made = ProcessInfo.processInfo.environment["MURMUR_PUSH_TOKEN"] ?? String(repeating: "5e", count: 32)
+        if made.count >= 64, made.count <= 200, made.allSatisfy(\.isHexDigit) { token = made.lowercased() }
+      }
     #endif
+    wakeTokenWaiters(with: token)
   }
 
-  /// The device's address, waiting a few seconds for iOS to give it if it hasn't yet.
+  /// The device's address, waiting up to 5 seconds for iOS to deliver it via `registered(_:)` / `failed(_:)`.
   private func deviceToken() async -> String? {
+    if let token { return token }
     register()
-    for _ in 0..<25 where token == nil {
-      try? await Task.sleep(nanoseconds: 200_000_000)
+    if let token { return token }
+    let id = UUID()
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+        if let token {
+          continuation.resume(returning: token)
+          return
+        }
+        if Task.isCancelled {
+          continuation.resume(returning: nil)
+          return
+        }
+        tokenWaiters[id] = continuation
+        Task { @MainActor [weak self] in
+          try? await Task.sleep(for: .seconds(5))
+          self?.finishTokenWaiter(id, returning: self?.token)
+        }
+      }
+    } onCancel: {
+      Task { @MainActor [weak self] in
+        self?.finishTokenWaiter(id, returning: nil)
+      }
     }
-    return token
+  }
+
+  private func finishTokenWaiter(_ id: UUID, returning value: String?) {
+    guard let waiter = tokenWaiters.removeValue(forKey: id) else { return }
+    waiter.resume(returning: value)
+  }
+
+  private func wakeTokenWaiters(with value: String?) {
+    let waiters = tokenWaiters
+    tokenWaiters.removeAll()
+    for waiter in waiters.values { waiter.resume(returning: value) }
   }
 
   // ── The page's side (the bridge's `notifications`) ───────────────────────
@@ -254,12 +295,13 @@ final class Notifier: NSObject {
     case "request":
       return Self.permission(await request())
     case "subscribe":
-      // Murmur's push key, as GET /murmur/notifications says it: a P-256 point.
-      guard let key, let point = Data(base64url: key), point.count == 65,
+      // Murmur's push key, as GET /murmur/notifications says it: an uncompressed P-256 point (0x04 || X || Y).
+      guard let key, let point = Data(base64url: key), point.count == 65, point.first == 4,
         Self.allowed(await center.notificationSettings().authorizationStatus), let token = await deviceToken()
       else { return NSNull() }
-      let (id, subscription) = subscriptions.subscription(murmur: murmur, key: key)
-      guard let p256dh = subscription.p256dh else { return NSNull() }
+      guard let (id, subscription) = subscriptions.subscription(murmur: murmur, key: key),
+        let p256dh = subscription.p256dh
+      else { return NSNull() }
       return ["endpoint": "\(forwarder)/apns/\(token)/\(id)", "keys": ["p256dh": p256dh, "auth": subscription.auth]] as [String: Any]
     default:
       return NSNull()
@@ -282,15 +324,16 @@ extension Notifier: UNUserNotificationCenterDelegate {
       log.debug("Notifications: showing \"\(content.title, privacy: .public)\" (thread \(content.threadIdentifier, privacy: .public))")
       // Not opened (a push from `simctl push` never reaches the extension): the extension's own way of opening it, here.
       if content.userInfo["m"] != nil, let subscriptions = Subscriptions.shared {
-        let note = Push.note(content.userInfo, in: subscriptions)
-        log.debug("Notifications: the extension would show \"\(note?.title ?? "(couldn't open it)", privacy: .public)\": \"\(note?.body ?? "", privacy: .public)\", thread \(note?.tag ?? "", privacy: .public), opening \(Push.place(note?.href), privacy: .public)")
+        let note = Push.open(content.userInfo, in: subscriptions)?.note
+        let place = Push.place(note?.href, hermes: note?.hermes) ?? "/"
+        log.debug("Notifications: the extension would show \"\(note?.title ?? "(couldn't open it)", privacy: .public)\": \"\(note?.body ?? "", privacy: .public)\", thread \(note?.tag ?? "", privacy: .public), opening \(place, privacy: .public)")
       }
     #endif
     return [.banner, .list]
   }
 
   /// A tap: the app opens where the note says, or at Murmur's home, in the Murmur that sent it (the note says which of
-  /// this device's it was for). The extension put the place in; if it couldn't open the note, the app tries once more here.
+  /// this device's it was for). The extension put the place and Murmur id in; if it couldn't open the note, the app tries once more here.
   ///
   /// Not the `async` form: that one tells iOS it's done from a background thread, and iOS, which then takes its
   /// picture of the app, stops the app for it. Done is said on the main thread.
@@ -298,9 +341,14 @@ extension Notifier: UNUserNotificationCenterDelegate {
     _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping @Sendable () -> Void
   ) {
     let payload = response.notification.request.content.userInfo
-    let href = payload["href"] as? String ?? Subscriptions.shared.flatMap { Push.note(payload, in: $0)?.href }
-    let place = Push.place(href)
-    let from = (payload["k"] as? String).flatMap { Subscriptions.shared?.subscription($0)?.murmur }
+    let opened: Push.Opened? = payload["href"] == nil ? Subscriptions.shared.flatMap { Push.open(payload, in: $0) } : nil
+    let href = (payload["href"] as? String) ?? opened?.note.href
+    let hermes = (payload["hermes"] as? String) ?? opened?.note.hermes
+    let place = Push.place(href, hermes: hermes) ?? "/"
+    let from =
+      (payload["murmur"] as? String)
+      ?? opened?.murmur
+      ?? (payload["k"] as? String).flatMap { Subscriptions.shared?.subscription($0)?.murmur }
     Task { @MainActor in
       AppModel.shared.open(place, in: from)
       done()
