@@ -188,8 +188,8 @@ export function Island({
   const umbrel = isUmbrelHermes(server as HermesConnection | undefined)
   // Murmur's own: nothing to check but Murmur itself.
   const builtin = isBuiltinHermes(server as HermesConnection | undefined)
-  // By name where there's more than one to tell apart.
-  const name = (named && server?.name) || 'Hermes'
+  // By name where there's more than one to tell apart (Murmur's own goes by what it is).
+  const name = (named && (builtin ? 'Built-in Hermes' : server?.name)) || 'Hermes'
   const [title, body] = words ?? [
     trouble === 'outdated'
       ? `${name} needs an update`
