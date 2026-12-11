@@ -19,6 +19,7 @@ export type GroupRow = {
   name: string
   memberHues: number[]
   memberIds: string[]
+  memberNames: string[]
   /** "Atlas: Sounds good"; empty for a brand-new group. */
   subtitle?: string
   /** Last activity, ms. */
@@ -50,6 +51,7 @@ export function useGroupRows(): GroupRow[] {
           name: g.name,
           memberHues: g.memberHues,
           memberIds: g.memberIds,
+          memberNames: g.memberNames,
           subtitle: lead.lastLine || undefined,
           at: lead.lastActivityAt,
           live: g.chats.some((c) => c.live),

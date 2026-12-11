@@ -19,7 +19,7 @@
 // then (a reply, a question waiting, a run, a round) is told as it would be.
 
 import { agentName, titleCase, type NamedProfile } from '../shared/agents.ts'
-import { joinNames, lastLine, liveFromLog, TERMINAL, type RoomEvent } from '../shared/groups.ts'
+import { guestName, isGuest, joinNames, lastLine, liveFromLog, TERMINAL, type RoomEvent } from '../shared/groups.ts'
 import { askNote, askText, chatTag, groupAskNote, groupNote, groupTag, replyNote, runNote, type Note, type StoredMessage } from '../shared/notes.ts'
 import {
   couldntRun,
@@ -84,7 +84,14 @@ type SessionRow = {
 }
 type MessageRow = StoredMessage & { id?: number; timestamp?: number; tool_name?: string | null }
 type JobRow = Reporting & { id: string; name?: string; prompt?: string; deliver?: unknown; last_status?: unknown; last_error?: unknown; last_failure?: unknown; failure_streak?: unknown; last_run_at?: unknown }
-type WireMember = { member_id: string; profile: string; handle: string; display_name?: string }
+type WireMember = {
+  member_id: string
+  profile: string
+  handle: string
+  display_name?: string
+  /** Where Hermes runs the member's turns: a "peer" is on another Hermes. */
+  target?: { kind?: string }
+}
 type WireRoom = { room_id: string; name?: string; members: WireMember[]; latest_seq?: number }
 type PendingAction = { kind: string; task_id?: string; request_id?: string; member_id?: string; approval?: { request_id?: string } }
 
@@ -403,7 +410,11 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
     const events = await tailOf(room.room_id, seq)
     const isLive = liveFromLog(events, now())
     const roster = await Promise.all(
-      room.members.map(async (m) => ({ id: m.member_id, handle: m.handle, name: await nameOf(m.profile, m.display_name) })),
+      room.members.map(async (m) => ({
+        id: m.member_id,
+        handle: m.handle,
+        name: isGuest(m) ? guestName(m) : await nameOf(m.profile, m.display_name),
+      })),
     )
     const group = { id: room.room_id, name: room.name?.trim() || joinNames(roster.map((m) => m.name)) }
     // While a round runs, the OKs it waits on.

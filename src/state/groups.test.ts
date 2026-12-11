@@ -1,0 +1,153 @@
+import { describe, expect, it, vi } from 'vitest'
+import { hueFor } from '@/lib/hues'
+import type { Agent } from './agents'
+
+// Who's who in a group that spans two servers. Every Hermes calls its first
+// agent `default`, so an agent that joined from another one (Hermes seats it
+// as a "peer") can carry the very name one of yours has. It's still its own.
+
+const rpc = vi.fn(async (..._: unknown[]): Promise<unknown> => ({}))
+vi.mock('@/hermes/rest', () => ({
+  api: { get: async () => ({}) },
+  hermesHeaders: () => ({}),
+  HermesError: class extends Error {},
+  on: () => undefined,
+}))
+vi.mock('@/hermes/gateway', () => ({
+  gateway: { onEvent: () => {}, onRequest: () => {}, onState: () => {} },
+  rpc: (method: string, params: unknown) => rpc(method, params),
+  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
+  whenOpen: async () => {},
+  whenRestarted: async () => {},
+}))
+vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
+vi.stubGlobal('window', { addEventListener: () => {}, setTimeout })
+vi.stubGlobal('addEventListener', () => {})
+vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
+
+const { foldGroups, newGroupChat, renameGroup, summarize, toGroup } = await import('./groups')
+
+// As Hermes lists a room it hosts with an agent of another server in it (Hermes Desktop seats them so).
+const elsewhere = {
+  kind: 'peer',
+  peer_id: 'inst-b',
+  installation_id: 'inst-b',
+  profile: 'default',
+  capability_digest: 'f'.repeat(64),
+}
+const ours = {
+  member_id: 'hermes',
+  profile: 'default',
+  handle: 'hermes',
+  display_name: 'Nico',
+  target: { kind: 'local', profile: 'default' },
+}
+const guest = { member_id: 'alice', profile: 'default', handle: 'alice', display_name: 'Alice', target: elsewhere }
+const room = (members: (typeof ours)[], name = '', room_id = 'r1') => ({
+  room_id,
+  name,
+  members,
+  created_at: 1,
+  updated_at: 1,
+})
+// Yours, and an agent of the other server's that its own Hermes calls the same.
+const atlas = {
+  member_id: 'atlas',
+  profile: 'atlas',
+  handle: 'atlas',
+  display_name: 'Atlas',
+  target: { kind: 'local', profile: 'atlas' },
+}
+const atlasThere = { ...atlas, target: { ...elsewhere, profile: 'atlas' } }
+// The first agent of a third server.
+const carol = {
+  ...guest,
+  member_id: 'carol',
+  handle: 'carol',
+  display_name: 'Carol',
+  target: { ...elsewhere, peer_id: 'inst-c', installation_id: 'inst-c' },
+}
+const apart = (a: number, b: number) => 180 - Math.abs((Math.abs(a - b) % 360) - 180)
+
+// Yours, in the very colour the guest would pick first.
+const nico = { id: 'default', name: 'Nico', hue: hueFor('inst-b/default'), role: 'Plans our trips' } as Agent
+
+describe('an agent from another server in a group', () => {
+  it('goes by its own name and colour, not those of the agent of yours it shares a name with', () => {
+    const [mine, theirs] = toGroup(room([ours, guest]), [nico]).members
+    expect(mine).toMatchObject({ name: 'Nico', hue: nico.hue, role: 'Plans our trips' })
+    expect(mine.guest).toBeUndefined()
+    expect(theirs).toMatchObject({ id: 'alice', name: 'Alice', role: '', guest: true })
+    // Not a neighbour of Nico's colour either: as far from it as the palette goes.
+    expect(apart(theirs.hue, nico.hue)).toBeGreaterThan(120)
+  })
+
+  it('is never taken for one of yours, or another server’s, with the same name', () => {
+    const chats = [
+      room([ours, atlasThere], 'Trips', 'with-theirs'),
+      room([ours, atlas], 'Trips', 'with-yours'),
+      room([ours, guest], 'Trips', 'with-b'),
+      room([ours, carol], 'Trips', 'with-c'),
+    ].map((r) => summarize(r, [], [nico]))
+    expect(foldGroups(chats).map((g) => g.id)).toEqual(['with-theirs', 'with-yours', 'with-b', 'with-c'])
+  })
+
+  it('is the same agent in every chat its group has', () => {
+    const again = { ...guest, member_id: 'alice-2' }
+    const chats = [room([ours, guest], 'Two homes', 'first'), room([ours, again], 'Two homes', 'second')]
+    expect(foldGroups(chats.map((r) => summarize(r, [], [nico])))).toHaveLength(1)
+  })
+
+  it('names a group with no name of its own after both', () => {
+    expect(toGroup(room([ours, guest]), [nico]).name).toBe('Nico & Alice')
+  })
+
+  it('goes by its handle when the room gave it no name', () => {
+    const unnamed = { ...guest, handle: 'trip-planner', display_name: undefined } as unknown as typeof ours
+    expect(toGroup(room([ours, unnamed]), [nico]).members[1].name).toBe('Trip Planner')
+  })
+
+  it('leaves your own agents as they are now, not as the room first wrote them down', () => {
+    // Renamed since the group began: the group follows.
+    const before = { ...ours, display_name: 'Hermes' }
+    expect(toGroup(room([before, guest]), [nico]).members[0].name).toBe('Nico')
+  })
+})
+
+describe('a group that shares its name with another', () => {
+  const lists = (...rooms: ReturnType<typeof room>[]) =>
+    rpc.mockImplementation(async (method) => (method === 'groups.list' ? { rooms } : {}))
+
+  it('renames itself alone, when the other has your agent where it has another server’s', async () => {
+    lists(room([ours, atlasThere], 'Trips', 'theirs'), room([ours, atlas], 'Trips', 'yours'))
+    rpc.mockClear()
+    await renameGroup('theirs', 'Holidays')
+    const renamed = rpc.mock.calls.filter(([method]) => method === 'groups.rename').map(([, p]) => p)
+    expect(renamed).toEqual([expect.objectContaining({ room_id: 'theirs', name: 'Holidays' })])
+  })
+
+  it('renames itself alone, when the other has a guest from a third server', async () => {
+    lists(room([ours, guest], 'Trips', 'with-b'), room([ours, carol], 'Trips', 'with-c'))
+    rpc.mockClear()
+    await renameGroup('with-b', 'Holidays')
+    const renamed = rpc.mock.calls.filter(([method]) => method === 'groups.rename').map(([, p]) => p)
+    expect(renamed).toEqual([expect.objectContaining({ room_id: 'with-b' })])
+  })
+
+  it('doesn’t open the other’s empty chat for a new one of its own', async () => {
+    const said = { ...room([ours, guest], 'Trips', 'with-b'), latest_seq: 40 }
+    const blank = { ...room([ours, carol], 'Trips', 'with-c'), latest_seq: 0 }
+    rpc.mockImplementation(async (method) =>
+      method === 'groups.list' ? { rooms: [said, blank] } : method === 'groups.log' ? { events: [] } : {},
+    )
+    await expect(newGroupChat('with-b')).resolves.not.toBe('with-c')
+  })
+})
+
+describe('a member whose seat Murmur doesn’t know', () => {
+  it('is taken for a guest, not for one of yours', () => {
+    const odd = { ...guest, target: { kind: 'relay', profile: 'default' } } as unknown as typeof ours
+    const [, theirs] = toGroup(room([ours, odd]), [nico]).members
+    expect(theirs).toMatchObject({ name: 'Alice', guest: true })
+  })
+})

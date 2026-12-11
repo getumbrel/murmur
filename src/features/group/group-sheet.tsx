@@ -131,16 +131,26 @@ export function GroupSheet({ open, onOpenChange, group, chats, onOpenChat, onRen
         </form>
 
         <ListGroup title="Members" className="mt-7" footer="To change who’s here, start a new group.">
-          {group.members.map((m) => (
-            <ListRow
-              key={m.id}
-              icon={<Buddy hue={m.hue} size={28} seed={m.id} />}
-              title={m.name}
-              subtitle={m.role || undefined}
-              onClick={() => onOpenMember(m.profile)}
-              chevron
-            />
-          ))}
+          {group.members.map((m) =>
+            m.guest ? (
+              // Not one of yours: it has no page here to open.
+              <ListRow
+                key={m.id}
+                icon={<Buddy hue={m.hue} size={28} seed={m.id} />}
+                title={m.name}
+                subtitle="From another server"
+              />
+            ) : (
+              <ListRow
+                key={m.id}
+                icon={<Buddy hue={m.hue} size={28} seed={m.id} />}
+                title={m.name}
+                subtitle={m.role || undefined}
+                onClick={() => onOpenMember(m.profile)}
+                chevron
+              />
+            ),
+          )}
         </ListGroup>
 
         {several && (

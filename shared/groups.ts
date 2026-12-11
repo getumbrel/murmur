@@ -2,6 +2,7 @@
 // the server (server/watch.ts): whether a round is running, and the last
 // thing said. Each group is a Hermes "hosted room" whose log is a list of events.
 
+import { titleCase } from './agents.ts'
 import { toNames, type Mentionable } from './mentions.ts'
 
 type Actor = { kind: string; id: string; profile?: string; display_name?: string }
@@ -27,6 +28,20 @@ export const TERMINAL = new Set(['room.activity', 'room.stop_requested', 'room.d
 
 /** The member an event is from. */
 export const memberOf = (ev: RoomEvent) => String(ev.payload.member_id ?? ev.actor.id ?? '')
+
+/** Where Hermes runs a member's turns: on itself (`local`, or no seat on an older Hermes), or on another Hermes (`peer`). */
+type Seat = { kind?: string }
+
+/**
+ * A member that joined from another Hermes. It's none of this Hermes's agents,
+ * even when its own Hermes calls it by the same name (every Hermes calls its
+ * first agent `default`), so it goes by the name the room gave it. Any seat but
+ * this Hermes's own counts, so one Murmur doesn't know yet is never taken for yours.
+ */
+export const isGuest = (m: { target?: Seat | null }) => Boolean(m.target?.kind) && m.target?.kind !== 'local'
+
+/** A guest's name: what the room calls it, else its handle, readably. */
+export const guestName = (m: { handle: string; display_name?: string }) => m.display_name?.trim() || titleCase(m.handle)
 
 /** Hide a reply while it's still on its way to being "(pass)". */
 export function visibleText(text: string) {

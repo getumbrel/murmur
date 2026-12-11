@@ -59,7 +59,6 @@ export function ShareSheet() {
     ...(agents ?? []).map((agent) => ({ kind: 'agent' as const, agent })),
     ...groups.map((group) => ({ kind: 'group' as const, group })),
   ].sort((a, b) => at(b) - at(a) || main(b) - main(a))
-  const names = new Map(agents?.map((a) => [a.id, a.name]))
 
   return (
     <Sheet open={choosing} onOpenChange={(open) => !open && takeShare()} title="Share with" width={400}>
@@ -74,7 +73,7 @@ export function ShareSheet() {
               onClick={() => put(to)}
               icon={<BuddyStack hues={to.group.memberHues} seeds={to.group.memberIds} size={28} />}
               title={to.group.name}
-              subtitle={joinNames(to.group.memberIds.map((id) => names.get(id) ?? id))}
+              subtitle={joinNames(to.group.memberNames)}
             />
           ),
         )}

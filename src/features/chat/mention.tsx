@@ -19,7 +19,11 @@ import './mention.css'
 // chip in that agent's colour, and a tap shows who it is. The words stay
 // words, so selecting and copying a message still gives "@Atlas".
 
-export type MentionMember = Mentionable & { hue: number }
+export type MentionMember = Mentionable & {
+  hue: number
+  /** None of your agents (a group's guest from another server): there's no card of it to open. */
+  still?: boolean
+}
 
 type Directory = {
   members: MentionMember[]
@@ -36,16 +40,26 @@ export const useMentions = () => useContext(Context)
 /**
  * Everyone who can be mentioned, built once per change to the agents
  * themselves (not each time their chats move), so streaming never rebuilds it.
+ * A group passes its own `members`: in there, a name means one of them first,
+ * guests from another server included.
  */
-export function MentionsProvider({ children }: { children: ReactNode }) {
+export function MentionsProvider({ members: own, children }: { members?: MentionMember[]; children: ReactNode }) {
   const { data } = useAgents()
   // People write names; Hermes writes handles: its profile name, "hermes" for the main agent.
-  const key = (data ?? []).map((a) => [a.id, a.isDefault ? 'hermes' : a.id, a.hue, a.name].join('\u0000')).join('\u0001')
+  const agents: MentionMember[] = (data ?? []).map((a) => ({
+    id: a.id,
+    handle: a.isDefault ? 'hermes' : a.id,
+    hue: a.hue,
+    name: a.name,
+  }))
+  // The last of a name wins, so a group's own come after everyone else.
+  const all = own ? [...agents.filter((a) => !own.some((m) => m.id === a.id)), ...own] : agents
+  const key = all.map((m) => [m.id, m.handle, m.hue, m.name, m.still ? 1 : ''].join('\u0000')).join('\u0001')
   const value = useMemo<Directory>(() => {
     if (!key) return EMPTY
     const members = key.split('\u0001').map((row) => {
-      const [id, handle, hue, name] = row.split('\u0000')
-      return { id, handle, hue: Number(hue), name }
+      const [id, handle, hue, name, still] = row.split('\u0000')
+      return { id, handle, hue: Number(hue), name, ...(still && { still: true }) }
     })
     return { members, byId: new Map(members.map((m) => [m.id, m])), key }
   }, [key])
@@ -92,7 +106,7 @@ export function Mention({ agentId, still, children }: { agentId: string; still?:
   if (!member) return children
 
   const style = { '--hue': member.hue } as CSSProperties
-  if (still) return <span className="mention hue-scope" style={style}>{children}</span>
+  if (still || member.still) return <span className="mention hue-scope" style={style}>{children}</span>
 
   const onClick = (e: MouseEvent) => {
     // Dragging across it to select words isn't a tap.

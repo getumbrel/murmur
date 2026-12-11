@@ -11,7 +11,7 @@ import { create } from 'zustand'
 import { useEffect, useMemo, useRef } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { gateway, openSoon, rpc, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
-import { hueFor } from '@/lib/hues'
+import { freeHue, hueFor } from '@/lib/hues'
 import { toAgent, useAgents, type Agent, type Profile } from '@/state/agents'
 import { forgetFrames } from '@/state/browser-frames'
 import { keptByHome } from '@/hermes/kept'
@@ -22,6 +22,8 @@ import type { ApprovalChoice, ChatItem, Speaker } from '@/features/chat/types'
 import { mentionedIds, toHandles, toNames } from '@shared/mentions.ts'
 import {
   foldChats,
+  guestName,
+  isGuest,
   joinNames,
   lastLine,
   liveFromLog,
@@ -41,8 +43,17 @@ import { photoBudget, uploadError, uploadToGroup, type RoomFile } from '@/state/
 
 // ── Wire shapes (groups.* JSON-RPC) ─────────────────────────────────────────
 
-/** `profile` is the agent's id here (hermes/instance.ts): `homed` makes it so as a room arrives. */
-type WireMember = { member_id: string; profile: string; handle: string; display_name?: string }
+/**
+ * `profile` is the agent's id here (hermes/instance.ts): `homed` makes it so as a room arrives.
+ * A guest's (`target.kind` "peer") is what its own Hermes calls it, and names no agent here.
+ */
+type WireMember = {
+  member_id: string
+  profile: string
+  handle: string
+  display_name?: string
+  target?: { kind?: string; installation_id?: string }
+}
 type WireRoom = {
   room_id: string
   name: string
@@ -72,7 +83,15 @@ type LogResult = { events: RoomEvent[]; cursor?: number; latest_seq?: number; ha
 
 // ── Public shapes ───────────────────────────────────────────────────────────
 
-export type GroupMember = Speaker & { profile: string; handle: string; role: string }
+type Seated = Speaker & { handle: string; role: string }
+/** One of your agents: `profile` is its id. */
+type Yours = Seated & { guest?: false; profile: string }
+/**
+ * Joined from another server: none of your agents, so there's nothing of it
+ * to open here. `key` is who it is from chat to chat (see `memberKey`).
+ */
+type Guest = Seated & { guest: true; key: string }
+export type GroupMember = Yours | Guest
 
 export type Group = {
   id: string
@@ -95,6 +114,7 @@ export type GroupSummary = {
   name: string
   memberIds: string[]
   memberHues: number[]
+  memberNames: string[]
   lastActivityAt: number
   /** A round is running. */
   live: boolean
@@ -118,6 +138,7 @@ export type GroupTeam = {
   name: string
   memberIds: string[]
   memberHues: number[]
+  memberNames: string[]
   /** Newest first. */
   chats: GroupSummary[]
 }
@@ -126,7 +147,8 @@ export type GroupTeam = {
 export const foldGroups = (chats: GroupSummary[]): GroupTeam[] =>
   foldChats(chats).map((all) => {
     const first = all.reduce((a, b) => (b.createdAt < a.createdAt ? b : a))
-    return { id: first.id, name: first.name, memberIds: first.memberIds, memberHues: first.memberHues, chats: all }
+    const { id, name, memberIds, memberHues, memberNames } = first
+    return { id, name, memberIds, memberHues, memberNames, chats: all }
   })
 
 export const MIN_MEMBERS = 2
@@ -150,13 +172,25 @@ export const handleFor = (agentId: string) => {
 const homed = (room: WireRoom, hermes: string | null): WireRoom =>
   hermes === firstHermes()
     ? room
-    : { ...room, members: room.members.map((m) => ({ ...m, profile: agentIdOn(hermes, m.profile) })) }
+    : { ...room, members: room.members.map((m) => (isGuest(m) ? m : { ...m, profile: agentIdOn(hermes, m.profile) })) }
+
+/**
+ * Who a member is from chat to chat: the agent of yours it is, or for a guest,
+ * its server and its own name there (a "/" no agent of yours can have).
+ */
+const memberKey = (m: WireMember) =>
+  isGuest(m) ? `${m.target?.installation_id || m.member_id}/${m.profile}` : m.profile
 
 /** The Hermes a room is on. */
 const hermesOfRoom = (id: string) => homeOf(id) ?? firstHermes()
 const several = () => hermesIds().length > 1
 
 function toMember(m: WireMember, agents?: Agent[]): GroupMember {
+  if (isGuest(m)) {
+    // Its own Hermes may call it `default` too, but it isn't yours: it keeps the name the room gave it.
+    const key = memberKey(m)
+    return { id: m.member_id, key, handle: m.handle, name: guestName(m), hue: hueFor(key), role: '', guest: true }
+  }
   const agent = agents?.find((a) => a.id === m.profile)
   const profile = profileOf(m.profile)
   return {
@@ -169,8 +203,8 @@ function toMember(m: WireMember, agents?: Agent[]): GroupMember {
   }
 }
 
-function toGroup(room: WireRoom, agents?: Agent[]): Group {
-  const members = room.members.map((m) => toMember(m, agents))
+export function toGroup(room: WireRoom, agents?: Agent[]): Group {
+  const members = ownHues(room.members.map((m) => toMember(m, agents)))
   return {
     id: room.room_id,
     name: room.name?.trim() || joinNames(members.map((m) => m.name)),
@@ -178,6 +212,17 @@ function toGroup(room: WireRoom, agents?: Agent[]): Group {
     createdAt: room.created_at * 1000,
     updatedAt: room.updated_at * 1000,
   }
+}
+
+/** Each guest takes a colour no one else in the group wears, so it can't be taken for one of yours. */
+function ownHues(members: GroupMember[]) {
+  const worn = new Set(members.filter((m) => !m.guest).map((m) => m.hue))
+  return members.map((m) => {
+    if (!m.guest) return m
+    const hue = freeHue(m.hue, worn)
+    worn.add(hue)
+    return hue === m.hue ? m : { ...m, hue }
+  })
 }
 
 // ── Query client hook-up ────────────────────────────────────────────────────
@@ -322,14 +367,7 @@ export async function createGroup({ name, memberIds }: { name?: string; memberId
 
 /** The same agents, by whatever ids each room gave them. */
 const sameTeam = (a: WireRoom, b: WireRoom) =>
-  teamKey(
-    a.name,
-    a.members.map((m) => m.profile),
-  ) ===
-  teamKey(
-    b.name,
-    b.members.map((m) => m.profile),
-  )
+  teamKey(a.name, a.members.map(memberKey)) === teamKey(b.name, b.members.map(memberKey))
 
 const spoken = (events: RoomEvent[]) => events.some((e) => e.kind === 'message.user' || e.kind === 'message.member')
 
@@ -404,7 +442,8 @@ export async function deleteGroup(id: string) {
   })
   qc?.setQueryData<WireRoom[]>(LIST, (rooms) => rooms?.filter((r) => r.room_id !== id))
   refreshLists()
-  void Promise.all(members.map((m) => forgetMemberCopy(id, m.profile))).catch(() => {})
+  // A guest's copy is on its own Hermes.
+  void Promise.all(members.filter((m) => !isGuest(m)).map((m) => forgetMemberCopy(id, m.profile))).catch(() => {})
   // The pictures of its agents' browsers go with it.
   void forgetFrames(id)
   forgetSteps(id)
@@ -808,7 +847,8 @@ async function listenIn(id: string) {
   const attached = new Set([...runtimes.values()].filter((r) => r.room === id).map((r) => r.member))
   await Promise.all(
     room.members
-      .filter((m) => !attached.has(m.member_id))
+      // A guest's copy of the room is on its own Hermes: its words come by the log.
+      .filter((m) => !isGuest(m) && !attached.has(m.member_id))
       .map(async (m) => {
         const key = `${id}/${m.member_id}`
         if (Date.now() - (listening.get(key) ?? 0) < 1500) return
@@ -1027,6 +1067,8 @@ function followSteps(id: string): Promise<unknown> {
     (live.driver?.member_activity ?? []).filter((a) => a.status === 'running').map((a) => a.member_id),
   )
   for (const m of live.room.members) {
+    // A guest works on its own Hermes, and its steps stay there.
+    if (isGuest(m)) continue
     const key = `${id}/${m.member_id}`
     if (unnamed.has(key) || reading.has(key)) continue
     // Their turns that are over (said, or failed) and haven't been read whole.
@@ -1772,7 +1814,8 @@ async function fetchHead(room: WireRoom, tail: RoomEvent[]) {
   return text
 }
 
-function summarize(
+/** A chat as the lists show it. */
+export function summarize(
   room: WireRoom,
   events: RoomEvent[],
   agents: Agent[] | undefined,
@@ -1787,8 +1830,10 @@ function summarize(
   return {
     id: group.id,
     name: group.name,
-    memberIds: group.members.map((m) => m.profile),
+    // A guest by its server too, so it's never taken for an agent of yours, or another server's, with the same name.
+    memberIds: room.members.map(memberKey),
     memberHues: group.members.map((m) => m.hue),
+    memberNames: group.members.map((m) => m.name),
     // When something was last said or done. A new name isn't that (Hermes stamps the room
     // with it), or renaming a group would shuffle its chats.
     lastActivityAt: said ? said.created_at * 1000 : renamed ? group.createdAt : group.updatedAt,

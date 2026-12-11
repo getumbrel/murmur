@@ -38,7 +38,7 @@ import { ApprovalCard } from './approval-card'
 import { ClarifyCard } from './clarify-card'
 import { SecretCard } from './secret-card'
 import { MessageActions } from './message-actions'
-import { MentionText, MentionsProvider } from './mention'
+import { MentionText, MentionsProvider, type MentionMember } from './mention'
 import { MessageMenu, useLongPress, type MenuAction } from './message-menu'
 import { useCopy } from './use-copy'
 import { AsideCard, CommandCard } from './side-cards'
@@ -457,6 +457,8 @@ type Props = Handlers &
     className?: string
     /** Which chat the files in it belong to, and how widgets talk back. */
     media?: MediaContext
+    /** A group's members, who its messages' @names mean before anyone else. */
+    mentions?: MentionMember[]
   }
 
 /**
@@ -537,6 +539,7 @@ export function Thread({
   footer,
   className,
   media = NO_MEDIA,
+  mentions,
   editableId,
   editingId,
   onEdit,
@@ -961,7 +964,7 @@ export function Thread({
   return (
     <MotionConfig reducedMotion="user">
       <MediaProvider value={media}>
-        <MentionsProvider>
+        <MentionsProvider members={mentions}>
           <div className={cn('hue-scope relative h-full min-h-0', className)}>
             <div ref={scrollRef} className="h-full overflow-y-auto overscroll-contain" role="log" aria-label="Messages">
               <div ref={contentRef} className="flex min-h-full flex-col">

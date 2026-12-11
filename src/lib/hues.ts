@@ -9,6 +9,28 @@ export function hueFor(seed: string): number {
   return HUES[Math.abs(h) % HUES.length]
 }
 
+/** How far apart two hues are, round the wheel: 0 to 180. */
+const apart = (a: number, b: number) => 180 - Math.abs((Math.abs(a - b) % 360) - 180)
+
+/**
+ * `hue` if `worn` doesn't have it, else the palette hue that stands furthest
+ * from every worn one (the first such round from `hue`), so it can't be taken
+ * for any of them. `hue` itself if every one is worn.
+ */
+export function freeHue(hue: number, worn: ReadonlySet<number>): number {
+  if (!worn.has(hue)) return hue
+  const from = Math.max(0, (HUES as readonly number[]).indexOf(hue))
+  let best = hue
+  let most = 0
+  for (let i = 1; i < HUES.length; i++) {
+    const next = HUES[(from + i) % HUES.length]
+    if (worn.has(next)) continue
+    const gap = Math.min(...[...worn].map((w) => apart(next, w)))
+    if (gap > most) [best, most] = [next, gap]
+  }
+  return best
+}
+
 /** Deterministic 0..1 for staggering per-agent animations (blinks etc). */
 export function phaseFor(seed: string): number {
   let h = 0

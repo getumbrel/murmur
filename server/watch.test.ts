@@ -30,7 +30,12 @@ function fakeHermes() {
     jobs: { atlas: [] } as Record<string, ({ id: string; name?: string; deliver?: unknown } & Record<string, unknown>)[]>,
     /** What was written to Hermes: the records an agent was given to keep. */
     writes: [] as { agent: string; records: Record<string, unknown> }[],
-    rooms: [] as { room_id: string; name?: string; members: { member_id: string; profile: string; handle: string }[]; latest_seq: number }[],
+    rooms: [] as {
+      room_id: string
+      name?: string
+      members: { member_id: string; profile: string; handle: string; display_name?: string; target?: Record<string, string> }[]
+      latest_seq: number
+    }[],
     logs: {} as Record<string, { seq: number; event_id: string; kind: string; actor: { kind: string; id: string }; payload: Record<string, unknown>; created_at: number }[]>,
     pending: {} as Record<string, { kind: string; task_id: string; request_id?: string; member_id?: string }[]>,
     /** REST reads Hermes doesn't answer. */
@@ -529,6 +534,36 @@ describe('groups', () => {
     state.rooms[0].latest_seq = 31
     await watcher.groups()
     expect(told).toEqual([{ kind: 'note', note: { title: 'Debate', body: 'Hermes: Point 30', tag: 'murmur:group:room-2', href: '/group/room-2' } }])
+  })
+
+  it('names an agent from another server by its own name, though one of ours shares it', async () => {
+    // Every Hermes calls its first agent `default`: Hermes seats the other server's as a peer.
+    const { state, told, watcher } = fakeHermes()
+    const elsewhere = { kind: 'peer', peer_id: 'b', installation_id: 'b', profile: 'default', capability_digest: 'f'.repeat(64) }
+    state.rooms = [
+      {
+        room_id: 'room-4',
+        name: 'Two homes',
+        members: [
+          // The room wrote ours down under the name it had then: ours goes by the one it has now.
+          { member_id: 'hermes', profile: 'default', handle: 'hermes', display_name: 'Old name', target: { kind: 'local', profile: 'default' } },
+          { member_id: 'alice', profile: 'default', handle: 'alice', display_name: 'Alice', target: elsewhere },
+        ],
+        latest_seq: 1,
+      },
+    ]
+    state.logs['room-4'] = [ev(1, 'message.user', { text: 'Can you both hear me?' })]
+    await watcher.groups()
+    state.rooms[0].latest_seq = 3
+    state.logs['room-4'].push(ev(2, 'message.member', { member_id: 'alice', text: 'Here, loud and clear.' }), ev(3, 'room.activity'))
+    await watcher.groups()
+    state.rooms[0].latest_seq = 4
+    state.logs['room-4'].push(ev(4, 'message.user', { text: 'And you?' }))
+    await watcher.groups()
+    state.rooms[0].latest_seq = 6
+    state.logs['room-4'].push(ev(5, 'message.member', { member_id: 'hermes', text: 'Same here.' }), ev(6, 'room.activity'))
+    await watcher.groups()
+    expect(told.map((m) => m.kind === 'note' && m.note.body)).toEqual(['Alice: Here, loud and clear.', 'Hermes: Same here.'])
   })
 
   it('needs no groups at all on a Hermes from before them', async () => {

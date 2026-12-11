@@ -66,6 +66,14 @@ export function GroupScreen({ groupId }: { groupId: string }) {
   if (missing) return <Gone />
 
   const members = group?.members ?? []
+  // Its @names are its members, a guest from another server as much as one of yours.
+  const mentions = members.map((m) => ({
+    id: m.guest ? m.key : m.profile,
+    handle: m.handle,
+    name: m.name,
+    hue: m.hue,
+    still: m.guest,
+  }))
   // While you type, whoever you're addressing looks down to listen.
   const listening =
     draft.typing && !working ? (draft.mentioned.length ? draft.mentioned : members.map((m) => m.id)) : []
@@ -114,6 +122,7 @@ export function GroupScreen({ groupId }: { groupId: string }) {
           busy={working && Boolean(active)}
           agent={active?.member}
           media={media}
+          mentions={mentions}
           emptyState={
             loaded && group ? (
               <GroupEmpty group={group} listening={listening} mentioned={draft.mentioned} onStart={send} />

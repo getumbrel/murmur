@@ -255,4 +255,57 @@ describe('a group showing its agents’ steps', () => {
     await vi.waitFor(() => expect(useGroupLive.getState().rooms.g3.opening).toBe(false))
     expect(ids(useGroupLive.getState().rooms.g3.steps['dtask:9'])).toEqual(['tool-call_z done'])
   })
+
+  it('takes no agent of yours for a guest from another server that shares its name', async () => {
+    // Both are `default`, each on its own Hermes: only ours has a copy of the room here.
+    const two = {
+      room_id: 'g4',
+      name: 'Two homes',
+      members: [
+        { member_id: 'hermes', profile: 'default', handle: 'hermes', target: { kind: 'local', profile: 'default' } },
+        {
+          member_id: 'alice',
+          profile: 'default',
+          handle: 'alice',
+          display_name: 'Alice',
+          target: {
+            kind: 'peer',
+            peer_id: 'b',
+            installation_id: 'b',
+            profile: 'default',
+            capability_digest: 'f'.repeat(64),
+          },
+        },
+      ],
+      created_at: 1,
+      updated_at: 1,
+    }
+    const asked: string[] = []
+    rpc.mockImplementation(async (method: string, params: { profile?: string }) => {
+      if (method === 'groups.state')
+        return {
+          room: two,
+          driver_status: { working: true, member_activity: [{ member_id: 'alice', status: 'running' }] },
+        }
+      if (method === 'groups.log')
+        return { events: [ev(1, 'message.user', { text: '@alice hi' }, 'desktop')], cursor: 1 }
+      if (method === 'session.list') {
+        asked.push(`${params.profile}`)
+        return { sessions: [{ id: 'our-copy', title: 'Group: g4' }] }
+      }
+      if (method === 'session.resume') return { session_id: 'our-runtime' }
+      return {}
+    })
+    // What our agent did in its own copy, earlier.
+    get.mockImplementation(async () => ({
+      messages: [request(30, 'dtask:ours'), call(31, 'call_o', 'https://ours.com')],
+    }))
+    prefetchGroup('g4')
+    await vi.waitFor(() => expect(useGroupLive.getState().rooms.g4?.loaded).toBe(true))
+    await vi.waitFor(() => expect(asked).toEqual(['default']))
+    await new Promise((settle) => setTimeout(settle, 50))
+    // Alice is at work on her own server: nothing of ours is shown as hers.
+    expect(asked).toEqual(['default'])
+    expect(useGroupLive.getState().rooms.g4.streams.alice).toBeUndefined()
+  })
 })
