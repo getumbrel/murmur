@@ -371,6 +371,9 @@ const sameTeam = (a: WireRoom, b: WireRoom) =>
 
 const spoken = (events: RoomEvent[]) => events.some((e) => e.kind === 'message.user' || e.kind === 'message.member')
 
+/** Why a new chat with a group can't start from here, in words to show the person. */
+export class NewChatProblem extends Error {}
+
 /**
  * A new chat with a group: the same agents under the same name, starting clean.
  * Hermes keeps one memory per agent per room, so a clean start is a room of its
@@ -384,6 +387,13 @@ export async function newGroupChat(id: string) {
   for (const room of [from, ...rooms.filter((r) => r !== from && sameTeam(r, from))]) {
     // The tail is the whole log only while the log is that short.
     if ((room.latest_seq ?? 0) <= 16 && !spoken(await fetchTail(room))) return room.room_id
+  }
+  // An agent from another server joins a chat only when its own server lets it in, which Murmur can't ask.
+  const visitors = from.members.filter(isGuest)
+  if (visitors.length) {
+    const names = joinNames(visitors.map(guestName))
+    const where = new Set(visitors.map((m) => m.target?.installation_id)).size > 1 ? 'other servers' : 'another server'
+    throw new NewChatProblem(`A new chat can’t include ${names}, who joined from ${where}.`)
   }
   const next = roomId()
   const hermes = hermesOfRoom(id)

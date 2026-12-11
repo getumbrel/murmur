@@ -19,6 +19,7 @@ import {
   approveInGroup,
   deleteGroup,
   newGroupChat,
+  NewChatProblem,
   renameGroup,
   retryGroup,
   sendToGroup,
@@ -82,8 +83,9 @@ export function GroupScreen({ groupId }: { groupId: string }) {
     try {
       const next = await newGroupChat(groupId)
       if (next !== groupId) navigate(`/group/${next}`)
-    } catch {
-      toast.error('Couldn’t start a new chat. Try again.')
+    } catch (error) {
+      if (error instanceof NewChatProblem) toast(error.message)
+      else toast.error('Couldn’t start a new chat. Try again.')
     }
   }
 

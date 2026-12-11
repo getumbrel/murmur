@@ -25,7 +25,7 @@ vi.stubGlobal('window', { addEventListener: () => {}, setTimeout })
 vi.stubGlobal('addEventListener', () => {})
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
 
-const { foldGroups, newGroupChat, renameGroup, summarize, toGroup } = await import('./groups')
+const { foldGroups, newGroupChat, NewChatProblem, renameGroup, summarize, toGroup } = await import('./groups')
 
 // As Hermes lists a room it hosts with an agent of another server in it (Hermes Desktop seats them so).
 const elsewhere = {
@@ -114,6 +114,37 @@ describe('an agent from another server in a group', () => {
   })
 })
 
+describe('a new chat with a group that has an agent from another server', () => {
+  it('says why it can’t bring that agent along, and makes nothing', async () => {
+    const said = { ...room([ours, guest], 'Two homes'), latest_seq: 40 }
+    rpc.mockImplementation(async (method) => (method === 'groups.list' ? { rooms: [said] } : {}))
+    const tried = newGroupChat('r1')
+    await expect(tried).rejects.toBeInstanceOf(NewChatProblem)
+    await expect(tried).rejects.toThrow('A new chat can’t include Alice, who joined from another server.')
+    expect(rpc.mock.calls.map(([method]) => method)).not.toContain('groups.create')
+  })
+
+  it('names every one of them, and their servers', async () => {
+    const bob = {
+      ...guest,
+      member_id: 'bob',
+      profile: 'bob',
+      handle: 'bob',
+      display_name: 'Bob',
+      target: { ...elsewhere, profile: 'bob' },
+    }
+    const said = (members: (typeof ours)[]) => ({ ...room(members, 'Many homes'), latest_seq: 40 })
+    rpc.mockImplementation(async (method) => (method === 'groups.list' ? { rooms: [said([ours, guest, bob])] } : {}))
+    await expect(newGroupChat('r1')).rejects.toThrow(
+      'A new chat can’t include Alice & Bob, who joined from another server.',
+    )
+    rpc.mockImplementation(async (method) => (method === 'groups.list' ? { rooms: [said([ours, guest, carol])] } : {}))
+    await expect(newGroupChat('r1')).rejects.toThrow(
+      'A new chat can’t include Alice & Carol, who joined from other servers.',
+    )
+  })
+})
+
 describe('a group that shares its name with another', () => {
   const lists = (...rooms: ReturnType<typeof room>[]) =>
     rpc.mockImplementation(async (method) => (method === 'groups.list' ? { rooms } : {}))
@@ -140,7 +171,7 @@ describe('a group that shares its name with another', () => {
     rpc.mockImplementation(async (method) =>
       method === 'groups.list' ? { rooms: [said, blank] } : method === 'groups.log' ? { events: [] } : {},
     )
-    await expect(newGroupChat('with-b')).resolves.not.toBe('with-c')
+    await expect(newGroupChat('with-b')).rejects.toBeInstanceOf(NewChatProblem)
   })
 })
 

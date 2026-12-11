@@ -26,7 +26,7 @@ import { fetchAgentChats, useAgentChats, useAgents, type Agent } from '@/state/a
 import { useAway } from '@/state/reach'
 import { settledAt, useAgentStatus, useBusyAgents, useChatUnread, useNeedsYou, useUnreadCount } from '@/state/status'
 import { sectionOf, setFolded, useFoldedMap, type Section } from '@/state/sections'
-import { newGroupChat, prefetchGroup, useGroupSummaries } from '@/state/groups'
+import { newGroupChat, NewChatProblem, prefetchGroup, useGroupSummaries } from '@/state/groups'
 import { useAccessRequests } from '@/state/access'
 import { useServerTags } from '@/features/connection/tag'
 import { hermesOf } from '@/hermes/instance'
@@ -645,7 +645,8 @@ function GroupRowView({
   const newChat = () =>
     newGroupChat(group.lead).then(
       (id) => navigate(`/group/${id}`),
-      () => toast.error('Couldn’t start a new chat. Try again.'),
+      (error) =>
+        error instanceof NewChatProblem ? toast(error.message) : toast.error('Couldn’t start a new chat. Try again.'),
     )
 
   const subtitle = group.live ? (
