@@ -64,7 +64,8 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => void stored.delete(k),
 })
 
-const { ensureAgentTimezone } = await import('./timezone')
+const { ensureAgentTimezone, ensureTimezone, madeHere } = await import('./timezone')
+const { listProfiles } = await import('@/hermes/compat')
 
 const restarts = () => calls.filter((c) => c === '/api/gateway/restart').length
 const hide = async () => {
@@ -122,6 +123,20 @@ describe('an agent’s timezone, filled in', () => {
     const making = ensureAgentTimezone('coder', { restart: false })
     await Promise.all([reading, making])
     expect(calls).toEqual(['zone coder'])
+    await hide()
+    expect(restarts()).toBe(0)
+  })
+
+  it('never restarts for an agent made here that the pass at start-up fills in first', async () => {
+    config.default = 'Asia/Bangkok'
+    vi.mocked(listProfiles).mockResolvedValueOnce([
+      { name: 'default', is_default: true },
+      { name: 'scout', is_default: false },
+    ])
+    madeHere('scout')
+    await ensureTimezone()
+    expect(calls).toEqual(['zone scout'])
+    expect(config.scout).toBe('Asia/Bangkok')
     await hide()
     expect(restarts()).toBe(0)
   })

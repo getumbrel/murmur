@@ -155,6 +155,15 @@ const filling = new Map<string, Promise<string>>()
 const fresh = new Set<string>()
 
 /**
+ * Call just before Hermes makes an agent here. Its routine runner hasn't read
+ * the new agent's zone, so filling it in needs no restart, whichever gets there
+ * first: this page's pass at start-up, or the fill-in after it's made.
+ */
+export function madeHere(profile: string) {
+  fresh.add(profile)
+}
+
+/**
  * Give one agent a timezone if it has none: its Hermes's main agent's when it
  * has one, else this browser's. Returns the zone the agent schedules in.
  *
@@ -162,7 +171,7 @@ const fresh = new Set<string>()
  * hasn't looked at the new agent yet, so no restart is needed.
  */
 export function ensureAgentTimezone(profile: string, options: Options = {}): Promise<string> {
-  if (options.restart === false) fresh.add(profile)
+  if (options.restart === false) madeHere(profile)
   const running = filling.get(profile)
   if (running) return running
   const fill = fillTimezone(profile, options).finally(() => filling.delete(profile))
@@ -218,7 +227,7 @@ export function ensureTimezone(options: Options = {}) {
           if (own === undefined) continue
           if (!own) {
             const zone = name === main ? '' : await agentZone(main).catch(() => '')
-            await writeTimezone(name, zone || browserTimeZone())
+            await writeTimezone(name, zone || browserTimeZone(), { stale: !fresh.has(name) })
             updated.push(name)
           }
           checked.add(name)

@@ -15,7 +15,7 @@ vi.mock('@/hermes/rest', () => ({
 }))
 vi.mock('@/hermes/compat', () => ({ listProfileNames: vi.fn(), listProfiles: vi.fn() }))
 vi.mock('@/hermes/gateway', () => ({ rpc: vi.fn(), gateway: {} }))
-vi.mock('./timezone', () => ({ ensureAgentTimezone: vi.fn(() => Promise.resolve()) }))
+vi.mock('./timezone', () => ({ ensureAgentTimezone: vi.fn(() => Promise.resolve()), madeHere: vi.fn() }))
 vi.mock('./toolsets', () => ({ hideDesktopToolsets: vi.fn(() => Promise.resolve()) }))
 vi.mock('./umbrel-context', () => ({ ensureUmbrelContext: vi.fn(() => Promise.resolve()) }))
 vi.mock('./umbrel-mcp', () => ({ ensureUmbrelMcp: vi.fn(() => Promise.resolve()) }))

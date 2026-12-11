@@ -10,7 +10,7 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { api } from '@/hermes/rest'
 import { useEffect, useMemo } from 'react'
 import { gateway, openSoon, rpc } from '@/hermes/gateway'
-import { ensureAgentTimezone } from '@/state/timezone'
+import { ensureAgentTimezone, madeHere } from '@/state/timezone'
 import { forgetInheritedMail } from '@/state/mail'
 import { hideDesktopToolsets } from '@/state/toolsets'
 import { ensureUmbrelContext } from '@/state/umbrel-context'
@@ -589,6 +589,7 @@ export async function createAgent(input: AgentInput, hermes: string | null = fir
   // As Hermes will list it: Hermes starts a new agent on the main agent's model.
   const { model, provider } = profiles.find((p) => p.is_default) ?? {}
   hatching.set(id, toAgent({ name: id, is_default: false, description: input.role, ui_meta: meta, model, provider }))
+  madeHere(id)
   try {
     // The socket twin of POST /api/profiles: unlike REST it also carries over
     // API keys, so the new agent can think straight away. From 1.0, Hermes

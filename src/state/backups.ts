@@ -9,7 +9,7 @@ import { at } from '@/hermes/at'
 import { agentIdOn, hermesOf, profileOf } from '@/hermes/instance'
 import { listProfileNames } from '@/hermes/compat'
 import { slugFor, updateAgent, type Agent } from './agents'
-import { ensureAgentTimezone } from './timezone'
+import { ensureAgentTimezone, madeHere } from './timezone'
 import { hideDesktopToolsets } from './toolsets'
 import { ensureUmbrelContext } from './umbrel-context'
 import { ensureUmbrelMcp } from './umbrel-mcp'
@@ -99,6 +99,7 @@ export async function importAgent(file: File, takenNames: readonly string[], her
   const staged = ((await up.json()) as { path: string }).path
 
   let path: string
+  madeHere(id)
   try {
     path = (await h.post<{ path: string }>('/api/profiles/import', { archive: staged, name })).path
   } catch (e) {

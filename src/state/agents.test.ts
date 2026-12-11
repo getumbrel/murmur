@@ -5,7 +5,7 @@ import type { Agent } from './agents'
 vi.mock('@/hermes/rest', () => ({ api: {} }))
 vi.mock('@/hermes/compat', () => ({ listProfiles: vi.fn(), listProfileNames: vi.fn() }))
 vi.mock('@/hermes/gateway', () => ({ rpc: vi.fn(), gateway: {} }))
-vi.mock('./timezone', () => ({ ensureAgentTimezone: vi.fn(async () => '') }))
+vi.mock('./timezone', () => ({ ensureAgentTimezone: vi.fn(async () => ''), madeHere: vi.fn() }))
 vi.mock('./toolsets', () => ({ hideDesktopToolsets: vi.fn(async () => {}) }))
 vi.mock('./umbrel-context', () => ({ ensureUmbrelContext: vi.fn(async () => {}) }))
 vi.mock('./umbrel-mcp', () => ({ ensureUmbrelMcp: vi.fn(async () => {}) }))
