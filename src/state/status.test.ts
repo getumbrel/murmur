@@ -8,7 +8,7 @@ vi.mock('@/state/chats', () => ({
   clearUnread: vi.fn(async () => {}),
 }))
 
-const { localActivities, mergeActivities, settledAt, shareSeen } = await import('./status')
+const { busiest, localActivities, mergeActivities, settledAt, shareSeen } = await import('./status')
 const { clearUnread } = (await import('@/state/chats')) as unknown as { clearUnread: ReturnType<typeof vi.fn> }
 
 describe('chats mid-turn', () => {
@@ -87,5 +87,22 @@ describe('telling Hermes a chat was read', () => {
     vi.advanceTimersByTime(1_200)
     expect(clearUnread).toHaveBeenCalledWith('porto', 'atlas')
     vi.useRealTimers()
+  })
+})
+
+describe('what an agent is doing', () => {
+  const chat = (id: string, status: string, items: unknown[] = []) => ({ id, profile: 'atlas', status, items }) as never
+  const held = [{ kind: 'user', id: 'u1', text: 'Plan my week', pending: true }]
+
+  it('isn’t thinking about a message Hermes hasn’t got while it’s away or restarting', () => {
+    const chats = { a: chat('a', 'thinking', held), b: chat('b', 'idle') }
+    expect(busiest(chats, 'atlas', false)).toBeUndefined()
+    // Back, the message goes: it's thinking about it.
+    expect(busiest(chats, 'atlas', true)?.id).toBe('a')
+  })
+
+  it('still says a chat needs you, or a reply that was under way, while Hermes is away', () => {
+    expect(busiest({ a: chat('a', 'thinking', held), c: chat('c', 'waiting') }, 'atlas', false)?.id).toBe('c')
+    expect(busiest({ a: chat('a', 'thinking', [{ kind: 'user', id: 'u1', text: 'Hi' }]) }, 'atlas', false)?.id).toBe('a')
   })
 })

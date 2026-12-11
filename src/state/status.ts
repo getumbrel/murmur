@@ -16,6 +16,8 @@ import { hermesOf } from '@/hermes/instance'
 import { everyHermes } from '@/hermes/kept'
 import { listEveryProfile } from '@/hermes/compat'
 import { useAwayOn } from '@/state/reach'
+import { useConnection } from '@/hermes/gateway'
+import { useRestarting } from '@/hermes/restarts'
 import { isUnread, useSeen } from '@/state/seen'
 
 type Remote = { status: 'working' | 'waiting'; title: string }
@@ -195,17 +197,32 @@ function activityOf(chat: Chat): string {
   return 'Thinking'
 }
 
+/**
+ * The agent's chat that says most about it: waiting beats working beats error. A chat whose only
+ * news is a message Hermes hasn't got (held while it's away or restarting) isn't working on it:
+ * it rests, as the chat itself shows (screens/chat.tsx), and the island says why.
+ */
+export function busiest(chats: Record<string, Chat>, agentId: string, connected: boolean): Chat | undefined {
+  let best: Chat | undefined
+  for (const chat of Object.values(chats)) {
+    if (chat.profile !== agentId || !RANK[chat.status]) continue
+    if (!connected && (chat.status === 'thinking' || chat.status === 'working') && chat.items.some((i) => i.kind === 'user' && i.pending))
+      continue
+    if (!best || RANK[chat.status] > RANK[best.status]) best = chat
+  }
+  return best
+}
+
 /** The agent's state across all its chats: waiting beats working beats error. */
 export function useAgentStatus(agentId: string): AgentStatus {
   wireStatus()
-  const away = useAwayOn(hermesOf(agentId))
+  const hermes = hermesOf(agentId)
+  const away = useAwayOn(hermes)
+  const restarting = useRestarting(hermes)
+  const connected = useConnection((s) => s.state === 'open', hermes) && !restarting
   const local = useChats(
     useShallow((s) => {
-      let best: Chat | undefined
-      for (const chat of Object.values(s.chats)) {
-        if (chat.profile !== agentId || !RANK[chat.status]) continue
-        if (!best || RANK[chat.status] > RANK[best.status]) best = chat
-      }
+      const best = busiest(s.chats, agentId, connected)
       if (!best) return { state: undefined, activity: undefined, chatId: undefined }
       const state = best.status === 'thinking' ? 'thinking' : best.status
       return { state: state as OrbState, activity: best.status === 'error' ? undefined : activityOf(best), chatId: best.id }
