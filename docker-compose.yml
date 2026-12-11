@@ -30,7 +30,7 @@ services:
       - "host.docker.internal:host-gateway"
 
   hermes:
-    image: ghcr.io/getumbrel/hermes-agent-umbrel:v1.0.0-2@sha256:f0c2fd00e2440f20f5e27ad80b8085cf6de01a28b197f2b09da99ce72f12f88f
+    image: ghcr.io/getumbrel/hermes-agent-umbrel:v1.0.0-3@sha256:f2f8d6e75d8c5bd850361af6086ffade784ef8463b41b8b5abe9422a1ec8fd0c
     restart: on-failure
     stop_grace_period: 1m
     volumes:
