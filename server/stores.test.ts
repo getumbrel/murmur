@@ -260,10 +260,11 @@ describe('the check', () => {
     await vi.waitFor(() => expect(asked.length).toBe(2))
     answers.ios = 302
     await vi.waitFor(() => expect(asked.length).toBe(4))
-    expect(s.open()).toEqual({ ios: true, android: false })
+    // (Asked is when it goes out; open, once its answer is read.)
+    await vi.waitFor(() => expect(s.open()).toEqual({ ios: true, android: false }))
     answers.android = 302
     await vi.waitFor(() => expect(asked.length).toBe(5))
-    expect(s.open()).toEqual({ ios: true, android: true })
+    await vi.waitFor(() => expect(s.open()).toEqual({ ios: true, android: true }))
     await wait(150)
     expect(asked.length).toBe(5)
     // And a restart doesn't ask again either.
