@@ -141,9 +141,44 @@ type Mark = {
   said: number
   fade: Faded
   saying: Faded
+  /** Where its words sit (by the side they're set from, and halfway down). */
+  at: Point | null
   /** Old copies of it, or of its words, still fading out. */
   ghosts: Element[]
   unsaid: Element[]
+}
+type Point = { x: number; y: number }
+/** Where words sit in their part: the side they're set from (their start, middle or end), halfway down. */
+function anchorOf(texts: Element[]): Point | null {
+  let box: { l: number; t: number; r: number; b: number } | null = null
+  try {
+    for (const t of texts) {
+      const b = (t as SVGGraphicsElement).getBBox()
+      box = box
+        ? {
+            l: Math.min(box.l, b.x),
+            t: Math.min(box.t, b.y),
+            r: Math.max(box.r, b.x + b.width),
+            b: Math.max(box.b, b.y + b.height),
+          }
+        : { l: b.x, t: b.y, r: b.x + b.width, b: b.y + b.height }
+    }
+  } catch {
+    return null // (Not laid out: in a part of the page that's hidden.)
+  }
+  if (!box) return null
+  const side = texts[0].getAttribute('text-anchor') ?? getComputedStyle(texts[0]).textAnchor
+  return { x: side === 'middle' ? (box.l + box.r) / 2 : side === 'end' ? box.r : box.l, y: (box.t + box.b) / 2 }
+}
+/** Old copies of words, moved along with where the words are now going, so they never fade out somewhere else. */
+function follow(copies: Element[], from: Point | null, to: Point | null, steps: ((e: number) => void)[]) {
+  if (!copies.length || !from || !to || (Math.abs(to.x - from.x) < 0.5 && Math.abs(to.y - from.y) < 0.5)) return
+  for (const c of copies) {
+    const el = c as SVGElement
+    // (From wherever an earlier line had moved it to.)
+    const [x = 0, y = 0] = (el.style.translate.match(NUM) ?? []).map(Number)
+    steps.push((e) => (el.style.translate = `${x + (to.x - from.x) * e}px ${y + (to.y - from.y) * e}px`))
+  }
 }
 type Faded = (Fade & { elapsed: number }) | null
 type Marks = Map<string, Mark>
@@ -174,6 +209,7 @@ function marksOf(svg: SVGSVGElement): Marks {
       texts,
       opacity: shows ?? (parseFloat(getComputedStyle(el).opacity) || 0),
       said: says ?? 1,
+      at: anchorOf(texts),
       fade,
       saying,
       ghosts: [],
@@ -251,18 +287,24 @@ function ease(box: HTMLElement, was: DOMRect, marks: Marks, after: SVGSVGElement
     if (bends && (!afresh || !own.shapes.length)) {
       steps.push(...bends)
       const words = bend(then.words, own.words)
+      const texts = own.words.filter((t) => t.localName === 'text')
       if (words) {
         steps.push(...words)
         el.append(...then.unsaid)
+        follow(then.unsaid, then.at, anchorOf(texts), steps)
         if (then.saying)
           for (const t of own.words)
             if (t.localName === 'text') fadeIn(t, then.saying.delay, 0, then.saying.elapsed, true)
       } else {
         // Its words set out another way (on two lines now): they go, and come back as they are now.
-        if (then.said > 0.05)
-          for (const t of then.texts)
-            el.append(ghost(t, `w:${key}`, then.said, (o) => [{ opacity: o }, { opacity: 0 }], 140))
-        for (const t of own.words) if (t.localName === 'text') fadeIn(t, 140, 0, 0, true)
+        if (then.said > 0.05) {
+          const copies = then.texts.map((t) =>
+            ghost(t, `w:${key}`, then.said, (o) => [{ opacity: o }, { opacity: 0 }], 140),
+          )
+          el.append(...copies)
+          follow(copies, then.at, anchorOf(texts), steps)
+        }
+        for (const t of texts) fadeIn(t, 140, 0, 0, true)
       }
     } else if (then.fade?.redrawn) {
       // Drawn afresh again before it had come through: it carries on coming through (its old copy is fading still).
@@ -273,7 +315,13 @@ function ease(box: HTMLElement, was: DOMRect, marks: Marks, after: SVGSVGElement
       // coming through, so there's never a moment with neither.)
       if (then.opacity > 0.05)
         el.before(
-          ghost(then.el, key, then.opacity, (o) => [{ opacity: o }, { opacity: o, offset: 0.3 }, { opacity: 0 }], 300),
+          ghost(
+            then.el,
+            `p:${key}`,
+            then.opacity,
+            (o) => [{ opacity: o }, { opacity: o, offset: 0.3 }, { opacity: 0 }],
+            300,
+          ),
         )
       redrawn.push(el)
       continue
