@@ -29,9 +29,11 @@ function textOf(content: unknown): string {
  * Whether a saved message holds Hermes's summary of the chat so far: as a
  * message of its own, or folded into one of the chat's messages when one of
  * its own wouldn't fit the conversation's turns. (Hermes then shows that
- * message without it, as `display_content`.)
+ * message without it, as `display_content`.) Hermes flags every such message
+ * as it saves it; one read back without the flag is known by its words.
  */
-export function holdsSummary(row: { content?: unknown }) {
+export function holdsSummary(row: { content?: unknown; _compressed_summary?: unknown }) {
+  if (row._compressed_summary === true) return true
   const text = textOf(row.content).trimStart()
   const at = text.indexOf(FOLDED)
   const from = at >= 0 ? text.slice(at + FOLDED.length).trimStart() : text

@@ -12,7 +12,7 @@ import { createWatcher, type Moment } from '../../server/watch.ts'
 import { branchChat, canContinue, clearUnread, ContinueError, copyChat, nameCopy, titleTaken, updateChat } from '@/state/chats'
 import { fetchChatRows } from '@/state/agents'
 import { askRead, isUnread, useSeen } from '@/state/seen'
-import { errandsOf, isYours, sentItems, wakeItems, type SavedRow } from '@/features/chat/wake'
+import { errandsOf, isYours, sentItems, wakeItems, wakeReason, type SavedRow } from '@/features/chat/wake'
 import { holdsSummary } from '@/features/chat/compaction'
 import { limitLiftsAt, limitWait } from '@/features/chat/errors'
 import { agentName, api, connect, GATEWAY, modelRequests, MURMUR, newChat, q, removeAgent, sleep, turn, UMBREL_IMAGE, whenIdle, type Socket } from './client'
@@ -25,7 +25,7 @@ beforeAll(async () => {
 })
 afterAll(() => socket?.close())
 
-type Row = { id: number; role: string; content: string | null; timestamp: number; tool_calls?: unknown[]; tool_call_id?: string; tool_name?: string; display_kind?: string | null; display_metadata?: unknown; display_content?: string | null }
+type Row = { id: number; role: string; content: string | null; timestamp: number; tool_calls?: unknown[]; tool_call_id?: string; tool_name?: string; display_kind?: string | null; display_metadata?: unknown; display_content?: string | null; _compressed_summary?: boolean }
 
 /** A chat's saved messages, the way the app loads them (oldest first). */
 async function history(stored: string, agent = 'default') {
@@ -515,6 +515,30 @@ describe('a running turn', () => {
   })
 })
 
+// A widget's answer goes as a hidden message (chats.ts sendHidden): never shown, so Murmur keeps its row to
+// know the turn's end isn't naming a message it's missing.
+describe('a hidden message', () => {
+  it('is named when Hermes takes it, and its turn’s end names it too', async () => {
+    const { runtime, stored } = await newChat(socket)
+    await turn(socket, runtime, 'Hello [[say: Hi]]')
+    const from = socket.events.length
+    const res = await socket.request<{ status?: string; user_row_id?: number }>('prompt.submit', {
+      session_id: runtime,
+      text: 'Picked Tuesday [[say: Tuesday it is]]',
+      profile: 'default',
+      display_kind: 'hidden',
+    })
+    const end = await socket.until('its reply', () =>
+      socket.events.slice(from).find((e): e is GatewayEvent<'message.complete'> => e.type === 'message.complete' && e.session_id === runtime),
+    )
+    const hidden = (await history(stored)).find((r) => r.display_kind === 'hidden')
+    expect(hidden).toBeDefined()
+    expect(end.payload).toMatchObject({ status: 'complete', persisted_turn: { user_row_id: hidden!.id } })
+    // (A gateway Hermes may not say when it takes it: then the turn's end reads the chat again.)
+    if (res.user_row_id != null) expect(res.user_row_id).toBe(hidden!.id)
+  })
+})
+
 describe('a helper sent off', () => {
   // The chat's own agent is named with every call about it (another agent's chats live with that agent on
   // a gateway Hermes): calling a helper back is one of them, else Hermes looks for it with the main agent.
@@ -532,6 +556,8 @@ describe('a helper sent off', () => {
       await expect(socket.request('subagent.interrupt', { session_id: runtime, subagent_id: helper })).resolves.toMatchObject({ found: true })
       const back = await socket.until('the helper to stop', () => socket.of(runtime).find((e) => e.type === 'subagent.complete'), 60_000)
       expect((back.payload as { status?: string }).status).not.toBe('completed')
+      // No longer at work, it isn't found, and that's no error: Murmur asks again how it is (chats.ts stopHelper).
+      await expect(socket.request('subagent.interrupt', { session_id: runtime, subagent_id: helper })).resolves.toMatchObject({ found: false })
     } finally {
       await removeAgent(agent)
     }
@@ -592,6 +618,68 @@ describe('a helper sent off', () => {
     const [card] = sentItems(dispatch, errands)
     expect(card).toMatchObject({ kind: 'helper', goal, status: 'done', subagentId: subagent_id, summary: summary?.trim() })
     expect(card.endedAt! - card.startedAt).toBeGreaterThan(0)
+  })
+
+  /**
+   * A helper sent off with a reply too long to keep word for word, and back. The goal comes back in the wake,
+   * so the agent's answer to it says the chat is full, and Hermes summarizes it before the next turn starts.
+   */
+  async function backThenSummarized(first: string) {
+    const { runtime, stored } = await newChat(socket)
+    await turn(socket, runtime, first)
+    const goal = 'Look it up [[say: Found it]] [[tokens: 230000]]'
+    // (Words that don't repeat: Hermes cuts a reply that loops.)
+    const long = Array.from({ length: 30_000 }, (_, n) => ((n * 7919) % 104_729).toString(36)).join(' ')
+    const asked = await turn(socket, runtime, `Ask a helper ${toolsTag([{ name: 'delegate_task', args: { goal } }])} [[say: ${long}]]`)
+    expect(asked.payload).toMatchObject({ status: 'complete' })
+    await socket.until('the helper to be back and answered', () =>
+      socket.of(runtime).filter((e) => e.type === 'message.complete').at(2),
+    )
+    await turn(socket, runtime, 'And now? [[say: Done]]')
+
+    const path = `/api/sessions/${stored}/messages?${q('default')}&order=latest&limit=500&include_compacted=true`
+    const rows = (await api.get<{ messages: (Row & SavedRow)[] }>(path)).messages
+    expect(rows.some((r) => holdsSummary(r))).toBe(true)
+    const wake = rows.find((r) => r.role === 'user' && /^\[ASYNC DELEGATION/.test(r.display_content ?? r.content ?? ''))!
+    expect(wake).toBeDefined()
+    return { rows, wake }
+  }
+
+  /** What Murmur makes of it: the helper back, and the wake never a message of yours. */
+  function readsBack(rows: (Row & SavedRow)[], wake: Row & SavedRow) {
+    expect(isYours(wake)).toBe(false)
+    expect(wakeReason(wake, true)).toBe('helpers')
+    const yours = rows.filter((r) => r.role === 'user' && isYours(r)).map((r) => (r.display_content ?? r.content ?? '').split(' ')[0])
+    expect(yours).toEqual(['Hello', 'Ask', 'And'])
+    const dispatch = rows.find((r) => r.role === 'tool' && r.tool_name === 'delegate_task')!
+    expect(sentItems(dispatch, errandsOf(rows)).map((h) => h.status)).toEqual(['done'])
+  }
+
+  it('is back once Hermes has summarized the chat it came back in', async () => {
+    // A chat that opens on a step of the agent's: its summary is a message of its own, and Hermes 1.0 saves
+    // the messages it keeps again with no mark or notes, the wake among them (0.23 and the Umbrel image keep them).
+    const { rows, wake } = await backThenSummarized('Hello [[tool: terminal {"command":"echo hi"}]]')
+    readsBack(rows, wake)
+  })
+
+  it('is back once Hermes has folded its summary of the chat into the message that woke the agent', async () => {
+    // With nothing kept as it was at the head of the chat, the summary opens it as a message of yours, and
+    // when the wake is the first message it keeps, Hermes folds the summary into it (agent/context_compressor.py).
+    const config = `/api/config?${q('default')}`
+    const before = (await api.get<{ compression?: Record<string, unknown> }>(`${config}&include_defaults=false`)).compression ?? {}
+    await api.put(config, { config: { compression: { ...before, protect_first_n: 0 } } })
+    try {
+      const { rows, wake } = await backThenSummarized('Hello [[tool: terminal {"command":"echo hi"}]]')
+      // Hermes shows it without the summary, and unmarked: 0.23 keeps its notes, 1.0 saves it without them
+      // too. The Umbrel image keeps both, and gives it back as what it said.
+      expect(holdsSummary(wake)).toBe(true)
+      expect(wake.display_content).toMatch(/^\[ASYNC DELEGATION/)
+      if (wake.display_kind) expect([wake.display_kind, wake.content]).toEqual(['async_delegation_complete', wake.display_content])
+      else expect(wake.content).not.toMatch(/^\[ASYNC DELEGATION/)
+      readsBack(rows, wake)
+    } finally {
+      await api.put(config, { config: { compression: { ...before, protect_first_n: before.protect_first_n ?? 3 } } })
+    }
   })
 })
 
@@ -758,6 +846,11 @@ describe('coming back to a chat', () => {
     expect(older.pagination.returned).toBe(2)
     const ids = (p: { messages: Row[] }) => p.messages.map((r) => r.id).sort((a, b) => a - b)
     expect(ids(older).at(-1)).toBeLessThan(ids(newest)[0])
+    // Its newest message alone: how an open tells whether anything was saved since it read the chat (chats.ts missed).
+    const last = await api.get<{ messages: Row[] }>(
+      `/api/sessions/${stored}/messages?${q('default')}&order=latest&limit=1&include_compacted=true&inline_images=false`,
+    )
+    expect(last.messages.map((r) => r.id)).toEqual([ids(newest).at(-1)])
     expect([...older.messages, ...newest.messages].map((r) => r.content).sort()).toEqual(
       ['Reply 1', 'Reply 2', 'Reply 3', 'Turn 1 [[say: Reply 1]]', 'Turn 2 [[say: Reply 2]]', 'Turn 3 [[say: Reply 3]]'],
     )

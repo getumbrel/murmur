@@ -203,11 +203,19 @@ async function thin(on: string) {
   if (old.length) await run(CHATS, 'readwrite', (s) => old.forEach((row) => void s.delete(row.key)))
 }
 
-/** A conversation of an agent's as this device last saw it, if it kept it. */
+/**
+ * A conversation of an agent's as this device last saw it, if it kept it. Helpers
+ * that were out read as sent, no more: whether they're at work now, or have been
+ * heard from, is Hermes's to say once it can be asked.
+ */
 export async function keptChat(id: string, agentId: string): Promise<KeptChat | undefined> {
   const key = filedUnder(hermesOf(agentId)) + id
   const row = await run<KeptChatRow | undefined>(CHATS, 'readonly', (s) => s.get(key)).catch(() => undefined)
-  return row && row.version === VERSION && row.items.length ? row : undefined
+  if (!row || row.version !== VERSION || !row.items.length) return undefined
+  const items = row.items.map((i): ChatItem =>
+    i.kind === 'helper' && (i.status === 'running' || i.status === 'unheard') ? { ...i, status: 'unasked', line: undefined, endedAt: undefined } : i,
+  )
+  return { ...row, items }
 }
 
 /** A chat of an agent's was deleted: its kept copy goes too. */

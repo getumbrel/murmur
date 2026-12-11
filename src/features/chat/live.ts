@@ -84,6 +84,11 @@ export const ENDED: Record<string, Of<'helper'>['status']> = {
   completed: 'done',
   success: 'done',
   interrupted: 'stopped',
+  cancelled: 'stopped',
+  // Hermes went down with it out, how far it got unknown; or Hermes stopped it as stuck (as it would a
+  // helper you stop: agent/subagents/background.py).
+  unknown: 'stopped',
+  stalled: 'stopped',
   failed: 'error',
   error: 'error',
   timeout: 'error',
@@ -122,8 +127,8 @@ export function withHelper(items: ChatItem[], type: string, p: P, now: number): 
   const goal = typeof p.goal === 'string' && p.goal.trim() ? p.goal.trim() : (was?.goal ?? 'Helping out')
   const tools = typeof p.tool_count === 'number' ? p.tool_count : (was?.tools ?? 0)
   const ended = type === 'subagent.complete' ? (ENDED[String(p.status ?? 'completed')] ?? 'done') : undefined
-  // A helper that's finished stays finished, whatever straggles in after.
-  if (was && was.status !== 'running' && !ended) return items
+  // A helper that's finished stays finished, whatever straggles in after. (One not heard from is heard now.)
+  if (was && !['running', 'unasked', 'unheard'].includes(was.status) && !ended) return items
   const next: Of<'helper'> = {
     ...(was ?? { kind: 'helper', id: `helper-${key}`, subagentId: key, startedAt: now }),
     goal,

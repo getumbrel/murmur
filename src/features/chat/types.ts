@@ -251,8 +251,13 @@ export type ChatItem =
       id: string
       subagentId: string
       goal: string
-      /** `back`: home, but how it went isn't known (read back later, one of several that didn't all finish). */
-      status: 'running' | 'done' | 'error' | 'stopped' | 'back'
+      /**
+       * `back`: home, but how it went isn't known (read back later, one of several that didn't all finish).
+       * `unasked`: read back with no word from it, and Hermes not yet asked whether it's at work.
+       * `unheard`: not at work, as Hermes tells it, and no word back from it yet. Its report may still
+       *   come, so it shows as `unasked` does: sent, nothing more.
+       */
+      status: 'running' | 'done' | 'error' | 'stopped' | 'back' | 'unasked' | 'unheard'
       /** What it's doing right now, in a few words. */
       line?: string
       tools: number

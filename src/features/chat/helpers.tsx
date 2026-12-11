@@ -22,6 +22,8 @@ const FACE: Record<HelperItem['status'], OrbState> = {
   error: 'error',
   stopped: 'idle',
   back: 'idle',
+  unasked: 'idle',
+  unheard: 'idle',
 }
 
 const took = (h: HelperItem) =>
@@ -42,16 +44,31 @@ const firstLine = (summary = '') =>
     .find(Boolean)
 
 /** The line under a helper's goal: what it's doing, or how it went. */
-function lineOf(h: HelperItem, now: number) {
+export function lineOf(h: HelperItem, now: number) {
   // Until it says what it's on: just sent, it's getting started; any later (the chat opened mid-errand), it's at work.
   if (h.status === 'running') return h.line ?? (now - h.startedAt < 15_000 ? 'Getting started' : 'Working')
   if (h.status === 'stopped') return 'Stopped'
   if (h.status === 'error') return ['Couldn’t finish', h.line].filter(Boolean).join(' · ')
   if (h.status === 'back') return ['Back', took(h)].filter(Boolean).join(' · ')
+  // (Until Hermes says whether it's at work, or while its report may still come.)
+  if (h.status === 'unasked' || h.status === 'unheard') return ''
   return firstLine(h.summary) || ['Done', took(h)].filter(Boolean).join(' · ')
 }
 
 const howMany = (n: number) => (n === 1 ? 'a helper' : `${n} helpers`)
+
+/**
+ * "Zaira is working with 2 helpers" while any is out; "sent" while none is
+ * and one's report isn't in (it may still come); "worked with" once all are.
+ */
+export function titleOf(items: HelperItem[], agent?: Speaker) {
+  const out = items.some((h) => h.status === 'running')
+  const sent = !out && items.some((h) => h.status === 'unasked' || h.status === 'unheard')
+  const who = howMany(items.length)
+  return agent
+    ? `${agent.name} ${out ? 'is working with' : sent ? 'sent' : 'worked with'} ${who}`
+    : `${out ? 'Working with' : sent ? 'Sent' : 'Worked with'} ${who}`
+}
 
 /** "3 helpers finished", or how many didn't. */
 function doneLine(all: number, ok: number) {
@@ -61,10 +78,14 @@ function doneLine(all: number, ok: number) {
   return `${ok} of ${all} helpers finished`
 }
 
-/** How long helpers were away, from the first one leaving to the last one back (or now). */
+/** How long helpers were away, from the first one leaving to the last one back (or now, while one's out). */
 function awayFor(items: HelperItem[], now = 0) {
+  // (With none out, one not heard from leaves it unknown: no time, not even one that stands still.)
+  if (!items.some((h) => h.status === 'running') && items.some((h) => h.status === 'unasked' || h.status === 'unheard'))
+    return ''
   const left = Math.min(...items.map((h) => h.startedAt))
-  const back = Math.max(...items.map((h) => h.endedAt ?? Math.max(now, h.startedAt)))
+  // (One not heard from since says nothing of when it was done.)
+  const back = Math.max(...items.map((h) => h.endedAt ?? (h.status === 'running' ? Math.max(now, h.startedAt) : h.startedAt)))
   return back - left >= 1000 ? formatDuration(back - left) : ''
 }
 
@@ -167,10 +188,7 @@ export function Helpers({
   const [arriving] = useState(live)
   const out = items.some((h) => h.status === 'running')
   const now = useNow(out)
-  const who = howMany(items.length)
-  const title = agent
-    ? `${agent.name} ${out ? 'is working' : 'worked'} with ${who}`
-    : `${out ? 'Working' : 'Worked'} with ${who}`
+  const title = titleOf(items, agent)
   return (
     <motion.section
       data-helpers=""
@@ -252,7 +270,7 @@ function Tile({
           </div>
         ) : (
           <p className={cn('mt-0.5 line-clamp-2 text-caption', h.status === 'error' ? 'text-danger' : 'text-ink-3')}>
-            {line}
+            {line || '\u00a0'}
           </p>
         )}
       </div>

@@ -21,6 +21,12 @@ describe('a chat Hermes has summarized', () => {
     expect(holdsSummary({ content: `${HANDOFF}\n\n${END}\n\nAnd now the itinerary?` })).toBe(true)
   })
 
+  it('knows one by Hermes’s flag, however it’s shown', () => {
+    // As a reader that shows a folded message as only the message it came with gives it back.
+    expect(holdsSummary({ content: 'And now the itinerary?', _compressed_summary: true })).toBe(true)
+    expect(holdsSummary({ content: 'And now the itinerary?', _compressed_summary: false })).toBe(false)
+  })
+
   it('leaves the person’s own words alone, even ones that quote it', () => {
     expect(holdsSummary({ content: 'What does [CONTEXT COMPACTION mean?' })).toBe(false)
     expect(holdsSummary({ content: `${FOLDED} is what I saw` })).toBe(false)

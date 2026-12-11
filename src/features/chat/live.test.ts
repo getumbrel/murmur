@@ -147,6 +147,15 @@ describe('helpers sent off in the background', () => {
     expect(withErrand(items, sent, 3000)).toHaveLength(3)
   })
 
+  it('not heard from, are heard from again by what they do next', () => {
+    let items = withErrand([user('u1')], sent, 2000)
+    items = items.map((i) => (i.kind === 'helper' ? { ...i, status: 'unheard' as const } : i))
+    items = withHelper(items, 'subagent.tool', { ...start, tool_name: 'web_search', tool_preview: 'LIS fares' }, 3000)
+    expect(items.slice(1).map((i) => i.kind === 'helper' && i.status)).toEqual(['running', 'unheard'])
+    items = withHelper(items, 'subagent.complete', { ...start, subagent_id: 'sa-2', status: 'completed' }, 4000)
+    expect(items.slice(1).map((i) => i.kind === 'helper' && i.status)).toEqual(['running', 'done'])
+  })
+
   it('are keyed by their place when the call names no one', () => {
     const items = withErrand([user('u1')], { ...sent, subagent_ids: undefined }, 0)
     expect(items.map((i) => i.kind === 'helper' && i.subagentId)).toEqual([false, 'deleg_1-0', 'deleg_1-1'])
@@ -158,6 +167,12 @@ describe('helpers sent off in the background', () => {
     expect(late[1]).toMatchObject({ status: 'error', line: 'Ran out of time', endedAt: 9000 })
     const failed = withHelper(items, 'subagent.complete', { ...start, status: 'failed' }, 9000)
     expect(failed[1]).toMatchObject({ status: 'error', line: undefined })
+  })
+
+  it('stopped when Hermes went down with them out, gave up on one as stuck, or called one off', () => {
+    const items = withHelper([user('u1')], 'subagent.start', start, 1000)
+    for (const status of ['unknown', 'stalled', 'cancelled'])
+      expect(withHelper(items, 'subagent.complete', { ...start, status }, 9000)[1]).toMatchObject({ status: 'stopped' })
   })
 
   it('are told from what else delegate_task says by the call’s answer', () => {
