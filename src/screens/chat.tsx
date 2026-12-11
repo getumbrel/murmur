@@ -36,8 +36,6 @@ import { chatOptions } from '@/features/agent-page/chat-list'
 import { RenameChatSheet } from '@/features/agent-page/rename-chat'
 import { transcript } from '@/features/chat-screen/transcript'
 import { ModelChip } from '@/features/model/model-chip'
-import { ModelSheet } from '@/features/model/model-sheet'
-import { useModelPlusItem } from '@/features/model/plus-item'
 import { EFFORT, thinkingOf, type Thinking } from '@/features/model/names'
 import { useThinkingDefault, type ModelPick } from '@/features/model/use-models'
 import { commandList, isCurated, type CommandName } from '@/features/commands/commands'
@@ -553,8 +551,6 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
     [id, busy],
   )
   const [modelSheet, setModelSheet] = useState(false)
-  // On a phone the model is a row in the composer's +, and its sheet opens from here.
-  const modelItem = useModelPlusItem(agent, pick, effort, () => setModelSheet(true))
   // What the agent remembers of this chat and what it's cost, in a sheet from the menu.
   const usage = useChatUsage(chat).data
   const [info, setInfo] = useState(false)
@@ -1202,11 +1198,10 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
                   </>
                 )}
                 onBeforeSend={umbrelKey.beforeSend}
-                // A phone keeps the row for words, so the model is the first thing + offers; wide, it's a chip by the mic.
-                more={appsItem && [...(modelItem && !wide ? [modelItem] : []), appsItem, ...vaultItems]}
+                more={appsItem && [appsItem, ...vaultItems]}
+                // What the chat thinks with, in sight by the mic at every width: a tap away from changing it.
                 accessory={
-                  agent &&
-                  wide && (
+                  agent && (
                     <ModelChip
                       agent={agent}
                       pick={pick}
@@ -1224,18 +1219,6 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
         </AskAgainContext.Provider>
 
         <ChatMenu menu={menu} />
-        {/* (Wide, the chip by the mic brings its own.) */}
-        {agent && !wide && (
-          <ModelSheet
-            open={modelSheet}
-            onOpenChange={setModelSheet}
-            agent={agent}
-            pick={pick}
-            effort={effort}
-            onPick={onPick}
-            onThinking={onThinking}
-          />
-        )}
         <StopAskingSheet
           open={!!stopAsking}
           agent={agent}

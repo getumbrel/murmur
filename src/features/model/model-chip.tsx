@@ -34,9 +34,10 @@ export function ModelChip({ agent, pick, effort, onPick, onThinking, open: shown
         className="pressable relative flex h-9 min-w-0 items-center gap-1 rounded-full pr-2.5 pl-2.5 text-footnote select-none font-medium text-ink-2 after:absolute after:-inset-y-1 after:inset-x-0 hover:bg-fill-2 hover:text-ink"
       >
         <Morph id={`${model}:${thinking}`}>
-          <span className="truncate">{model ? prettyModel(model) : 'Model'}</span>
+          {/* On the narrowest phones the name keeps to a short line and thinking is left to the sheet, so the words still have room. */}
+          <span className="truncate max-[22rem]:max-w-[5.5rem]">{model ? prettyModel(model) : 'Model'}</span>
           {thinking !== 'auto' && (
-            <span className="flex-none text-ink-3">
+            <span className="flex-none text-ink-3 max-[22rem]:hidden">
               <span aria-hidden> · </span>
               {thinkingLabel(thinking)}
             </span>

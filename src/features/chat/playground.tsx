@@ -33,8 +33,6 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Composer, useKeyboardInset, type ComposerHandle, type PlusItem } from './composer'
 import { GroupComposer } from '@/features/group/group-composer'
 import { ModelChip } from '@/features/model/model-chip'
-import { ModelSheet } from '@/features/model/model-sheet'
-import { useModelPlusItem } from '@/features/model/plus-item'
 import type { ModelGroup, ModelPick } from '@/features/model/use-models'
 import { EFFORT } from '@/features/model/names'
 import { AppStack } from '@/features/apps/apps-glyph'
@@ -1047,12 +1045,11 @@ function Chat({ scene }: { scene: Scene }) {
     startFinding.current?.()
     startFinding.current = undefined
   }, [])
-  // The model, as the chat screen offers it: a row in + on a phone, a chip by the mic when wide.
+  // The model, as the chat screen offers it: a chip by the mic.
   useFakeModels()
   const [pick, setPick] = useState<ModelPick>()
   const [effort, setEffort] = useState<string | undefined>(EFFORT.deep)
   const [modelSheet, setModelSheet] = useState(false)
-  const modelItem = useModelPlusItem(ATLAS, pick, effort, () => setModelSheet(true))
   const model = {
     agent: ATLAS,
     pick,
@@ -1124,7 +1121,6 @@ function Chat({ scene }: { scene: Scene }) {
         />
       )}
       {!group && <ChatMenu menu={menu} />}
-      {!group && !wide && <ModelSheet {...model} />}
       {!group && (
         <StopAskingSheet
           open={!!stopAsking}
@@ -1212,8 +1208,8 @@ function Chat({ scene }: { scene: Scene }) {
                 above={() => <StillRunning running={busy ? undefined : running} stopping={stopping} onStop={stopRunning} />}
                 // (A long name is cut as the chat screen cuts it.)
                 placeholder={`Message ${agent.name.length > 22 ? `${agent.name.slice(0, 21).trimEnd()}…` : agent.name}`}
-                more={[...(modelItem && !wide ? [modelItem] : []), ...MORE]}
-                accessory={wide && <ModelChip {...model} />}
+                more={MORE}
+                accessory={<ModelChip {...model} />}
                 // Dictation transcribes with the main agent's speech settings.
                 voice="default"
               />
