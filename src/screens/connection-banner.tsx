@@ -117,7 +117,8 @@ function usePhase(down: boolean, everOpened: boolean, hold: boolean, away: boole
     if (away) return setPhase('lost')
     const waited = Date.now() - since.current
     const trying = restarting ? 'restarting' : everOpened ? 'reconnecting' : 'connecting'
-    const show = setTimeout(() => setPhase((p) => (p === 'lost' ? p : trying)), Math.max(0, 1500 - waited))
+    // (A restart is no blip: said at once, as a message waiting on it shows it's waiting.)
+    const show = setTimeout(() => setPhase((p) => (p === 'lost' ? p : trying)), restarting ? 0 : Math.max(0, 1500 - waited))
     // Still away by itself: say what to check, not just "reconnecting". Sooner when it was never reached at all.
     const give =
       alone && !restarting ? setTimeout(() => setPhase('lost'), Math.max(0, (everOpened ? 12_000 : 6000) - waited)) : undefined

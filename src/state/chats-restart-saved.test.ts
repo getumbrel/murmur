@@ -175,3 +175,39 @@ describe('a turn the restart cut off, found only in what Hermes saved', () => {
     ])
   })
 })
+
+describe('a message on its way as Hermes went', () => {
+  it('stays thinking once Hermes is back and has it, until its reply begins', async () => {
+    const id = 'onway'
+    onScreen.push(id)
+    history(FIRST)
+    await openChat(id, 'default')
+    // Hermes takes it only once it's back (the connection went with it, and it went again).
+    let take!: () => void
+    let answer!: () => void
+    rpc.mockImplementation(async (method: string) => {
+      if (method === 'prompt.submit') return new Promise((resolve) => (take = () => resolve({ status: 'queued' })))
+      // Answered after the message is in, from before its turn began.
+      if (method === 'session.resume') return new Promise((resolve) => (answer = () => resolve({ session_id: `${id}-1`, running: false })))
+      return {}
+    })
+    void send(id, 'Plan my week')
+    await settle()
+    expect(getChat(id)!.status).toBe('thinking')
+    await vi.advanceTimersByTimeAsync(15_000)
+    history([...FIRST, ASKED])
+    reconnect()
+    await settle()
+    take()
+    await settle()
+    answer()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(getChat(id)!.status).toBe('thinking')
+    emit('message.start', `${id}-1`)
+    emit('message.delta', `${id}-1`, { text: 'Here’s your week.' })
+    emit('message.complete', `${id}-1`, { status: 'complete', text: 'Here’s your week.' })
+    await settle()
+    expect(said(getChat(id)!.items).slice(2)).toEqual(['user: Plan my week', 'assistant: Here’s your week.'])
+    expect(getChat(id)!.status).toBe('idle')
+  })
+})

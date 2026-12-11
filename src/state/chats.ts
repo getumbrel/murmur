@@ -1388,6 +1388,8 @@ async function deliver(
       const submit = () =>
         onChat<SubmitResult>(id, 'prompt.submit', { text: prompt, profile: chat.profile, ...spoken, ...(queued && { queued: true }) })
       const res = question ? await whileSettling(submit) : await submit()
+      // Taken only now (sent again, say, once Hermes was back): an answer asked for meanwhile can't know of it.
+      asked.set(id, Date.now())
       taking(id, itemId, res)
     }
     unsent.delete(itemId)
