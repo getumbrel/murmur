@@ -1,6 +1,6 @@
 // Dev-only playground: Thread + Composer with fake data and simulated
 // streaming, so the chat can be designed and reviewed without Hermes.
-// Scenes: ?scene=solo | live | group | empty | media | cards | helpers | wakes | running | days | errors. Sending anything plays a reply.
+// Scenes: ?scene=solo | live | group | empty | media | cards | helpers | wakes | running | days | diagrams | errors. Sending anything plays a reply.
 // (media shows files from the connected Hermes: /opt/data/murmur-media-test.)
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
@@ -72,6 +72,7 @@ type Scene =
   | 'wakes'
   | 'running'
   | 'days'
+  | 'diagrams'
   | 'errors'
 
 let n = 0
@@ -135,6 +136,204 @@ const WEEKEND = `Here’s a relaxed plan for **Saturday in Lisbon**:
 - **Evening:** sunset at Miradouro da Senhora do Monte.
 
 Want me to book a table for dinner?`
+
+// ── Diagrams ─────────────────────────────────────────────────────────────────
+
+const fence = (body: string) => '```mermaid\n' + body.trim() + '\n```'
+
+const MORNING = `Here’s how your morning routine runs now:
+
+${fence(`
+flowchart LR
+  A[7:00 alarm] --> B{Weekday?}
+  B -- Yes --> C[Check your calendar]
+  B -- No --> D[Let you sleep in]
+  C --> E[Send you a summary]
+`)}
+
+Want me to add the weather to the summary?`
+
+const STORAGE = `Most of the space goes to photos:
+
+${fence(`
+pie title Where your 2 TB goes
+  "Photos" : 912
+  "Backups" : 486
+  "Movies" : 301
+  "Apps" : 122
+  "Free" : 179
+`)}`
+
+const SIGN_IN = `When you sign in somewhere for me, this is what happens:
+
+${fence(`
+sequenceDiagram
+  participant You
+  participant Atlas
+  participant Site as The shop
+  You->>Atlas: Order more coffee
+  Atlas->>Site: Sign in with your saved login
+  Site-->>Atlas: Asks for a code
+  Atlas->>You: What’s the code?
+  You->>Atlas: 482913
+  Atlas->>Site: Places the order
+`)}
+
+You stay in charge: I always ask before a code or a payment.`
+
+const MOVE = `The plan for the move, week by week:
+
+${fence(`
+timeline
+  title Moving to Porto
+  May : Give notice : Book movers
+  June : Pack the books : Change your address
+  July : Moving day : Set up the Wi-Fi
+`)}`
+
+const BROKEN = `I tried to sketch it, but got the syntax wrong:
+
+${fence(`
+flowchart LR
+  A[Start --> B{{Oops
+`)}`
+
+const HOSTILE = `A page I read had this in it:
+
+${fence(`
+flowchart LR
+  A["<img src=x onerror=alert('img')>"] --> B["<script>alert('script')</script>"]
+  B --> C["javascript:alert(1)"]
+  click A "javascript:alert('click')"
+  click B "https://example.com/phish"
+  classDef bait fill:#f00,stroke:#0f0
+  class C bait
+`)}`
+
+/** Every other kind an agent might reach for (?scene=diagrams&more), to check each against the theme. */
+const MORE_DIAGRAMS = [
+  // A long flow: across on a desktop, down a phone.
+  fence(`
+flowchart LR
+  A[Wake up] --> B[Check the weather] --> C{Raining?}
+  C -- Yes --> D[Take the bus]
+  C -- No --> E[Cycle in]
+  D --> F[Coffee on the way]
+  E --> F
+  F --> G[Read the summary] --> H[Plan the day] --> I[First meeting]
+  I --> J[Lunch] --> K[Focus time] --> L[Head home]
+`),
+  // Words in other alphabets, which the picture carries its own font for.
+  fence(`
+flowchart LR
+  A[Zażółć gęślą jaźń] --> B[Привет, мир] --> C[Καλημέρα] --> D[Xin chào]
+`),
+  fence(`
+gantt
+  title Getting the garden ready
+  dateFormat YYYY-MM-DD
+  section Beds
+  Clear the weeds :done, a1, 2026-03-02, 4d
+  Add compost :active, a2, after a1, 3d
+  section Planting
+  Tomatoes :a3, after a2, 5d
+  Herbs :crit, a4, after a2, 2d
+`),
+  fence(`
+mindmap
+  root((Trip to Japan))
+    Tokyo
+      Sushi breakfast
+      Shibuya at night
+    Kyoto
+      Temples
+      Tea ceremony
+    Osaka
+      Street food
+`),
+  fence(`
+stateDiagram-v2
+  [*] --> Waiting
+  Waiting --> Working: you ask
+  Working --> Asking: needs a yes
+  Asking --> Working: you answer
+  Working --> Done
+  Done --> [*]
+`),
+  fence(`
+xychart-beta
+  title "Replies this week"
+  x-axis [Mon, Tue, Wed, Thu, Fri, Sat, Sun]
+  y-axis "Replies" 0 --> 60
+  bar [12, 30, 22, 41, 38, 8, 15]
+  line [12, 30, 22, 41, 38, 8, 15]
+`),
+  fence(`
+journey
+  title Your Saturday
+  section Morning
+    Coffee: 5: You
+    Groceries: 3: You, Atlas
+  section Afternoon
+    Laundry: 2: You
+    Park: 5: You
+`),
+  fence(`
+erDiagram
+  PERSON ||--o{ AGENT : owns
+  AGENT ||--o{ CHAT : keeps
+  CHAT ||--|{ MESSAGE : holds
+`),
+  fence(`
+quadrantChart
+  title What to do first
+  x-axis Little effort --> Lots of effort
+  y-axis Small payoff --> Big payoff
+  Book flights: [0.2, 0.85]
+  Renew passport: [0.7, 0.9]
+  Pack: [0.6, 0.3]
+  Buy adapters: [0.15, 0.2]
+`),
+]
+
+function diagramsHistory(): ChatItem[] {
+  const t = T0
+  const said = (at: number, ask: string, answer: string): ChatItem[] => [
+    { kind: 'user', id: uid('u'), text: ask, at },
+    { kind: 'assistant', id: uid('a'), text: answer, streaming: false, at: at + 6000 },
+  ]
+  const hostile = new URLSearchParams(location.search).has('hostile')
+  const more = new URLSearchParams(location.search).has('more')
+  return [
+    ...said(t, 'How does my morning routine work again?', MORNING),
+    ...said(t + 60_000, 'What’s taking up all my space?', STORAGE),
+    ...said(t + 120_000, 'What happens when you sign in for me?', SIGN_IN),
+    ...said(t + 180_000, 'Lay out the move for me.', MOVE),
+    ...said(t + 240_000, 'And the budget?', BROKEN),
+    ...(hostile ? said(t + 300_000, 'What did that page say?', HOSTILE) : []),
+    ...(more ? MORE_DIAGRAMS.flatMap((d, i) => said(t + 360_000 + i * 60_000, 'And another?', d)) : []),
+  ]
+}
+
+/** A reply with a diagram in it, written out the way an agent streams one. */
+function diagramScript(asked = ''): Step[] {
+  const aId = uid('a')
+  // (Which one is written follows what's asked: signing in, the space, the move, or the morning.)
+  const reply = /sign/i.test(asked) ? SIGN_IN : /space/i.test(asked) ? STORAGE : /mov/i.test(asked) ? MOVE : MORNING
+  const steps: Step[] = [{ wait: 400, run: (it) => [...it, { kind: 'assistant', id: aId, text: '', streaming: true, at: Date.now() }] }]
+  for (const chunk of reply.match(/[\s\S]{1,4}/g) ?? []) {
+    steps.push({
+      // (Slow over the diagram, the way a model writes one, so the frame waiting for it can be seen.)
+      wait: 34,
+      run: (it) => it.map((i) => (i.id === aId && i.kind === 'assistant' ? { ...i, text: i.text + chunk } : i)),
+    })
+  }
+  steps.push({
+    wait: 100,
+    run: (it) => it.map((i) => (i.id === aId && i.kind === 'assistant' ? { ...i, streaming: false } : i)),
+  })
+  return steps
+}
 
 /** A chat picked up over several days: where the thread tells the time. */
 function daysHistory(): ChatItem[] {
@@ -602,6 +801,8 @@ function Chat({ scene }: { scene: Scene }) {
                     ? runningHistory()
                   : scene === 'days'
                     ? daysHistory()
+                  : scene === 'diagrams'
+                    ? diagramsHistory()
                   : scene === 'helpers'
                     ? helpersHistory()
                     : scene === 'pay'
@@ -631,7 +832,7 @@ function Chat({ scene }: { scene: Scene }) {
   const send = (text: string, files: File[]) => {
     const images = files.map((f) => URL.createObjectURL(f))
     setItems((it) => [...it, { kind: 'user', id: uid('u'), text, images, at: Date.now() }])
-    play(replyScript(group ? JUNIPER : undefined))
+    play(scene === 'diagrams' ? diagramScript(text) : replyScript(group ? JUNIPER : undefined))
   }
 
   const approve = (requestId: string, choice: ApprovalChoice) => {
@@ -950,6 +1151,7 @@ const SCENES: { value: Scene; label: string }[] = [
   { value: 'wakes', label: 'Wakes' },
   { value: 'running', label: 'Running' },
   { value: 'days', label: 'Days' },
+  { value: 'diagrams', label: 'Diagrams' },
   { value: 'errors', label: 'Errors' },
 ]
 

@@ -43,6 +43,12 @@ export type LightboxProps = {
   origin: HTMLElement
   /** The thumbnail's corner radius, so the morph starts from its exact shape. */
   radius?: number
+  /**
+   * How big the picture is, whatever its pixels say: one drawn several times
+   * over to stay sharp when zoomed opens at this size. (Unlike an album
+   * photo's `size`, a guess until it loads, this one stands.)
+   */
+  fixedSize?: Size
   /** Photos to swipe through, this one among them, starting at `start`. */
   album?: AlbumPhoto[]
   start?: number
@@ -114,7 +120,7 @@ export function Lightbox(props: LightboxProps) {
   return createPortal(<Viewer {...props} />, document.body)
 }
 
-function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, total, thumbnail, onClose, onDownload, onShare, openIn }: LightboxProps) {
+function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, start = 0, total, thumbnail, onClose, onDownload, onShare, openIn }: LightboxProps) {
   const reduced = usePrefersReducedMotion()
   const img = origin instanceof HTMLImageElement ? origin : origin.querySelector('img')
   const photos = album ?? [{ src, name }]
@@ -122,7 +128,7 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
   const here = photos[at]
   const opens = openIn?.(at)
   const there = opens && { label: opens.label, link: { href: opens.href, target: opens.target, rel: opens.rel } }
-  const [sizes, setSizes] = useState<Record<string, Size>>({ [src]: { w: img?.naturalWidth || 1200, h: img?.naturalHeight || 900 } })
+  const [sizes, setSizes] = useState<Record<string, Size>>({ [src]: fixedSize ?? { w: img?.naturalWidth || 1200, h: img?.naturalHeight || 900 } })
   const sizeOf = (p: AlbumPhoto) => sizes[p.src] ?? p.size ?? { w: 1200, h: 900 }
   const [view, setView] = useState(() => viewOf(null))
   const frame = fit(sizeOf(here), view)
@@ -589,7 +595,10 @@ function Viewer({ src, alt = '', name, origin, radius = 12, album, start = 0, to
               inputs={inputs}
               geometry={geometry}
               opacity={imageOpacity}
-              onSize={(size) => setSizes((all) => ({ ...all, [photos[i].src]: size }))}
+              onSize={(natural) => {
+                if (fixedSize && photos[i].src === src) return
+                setSizes((all) => ({ ...all, [photos[i].src]: natural }))
+              }}
             />
           ),
       )}

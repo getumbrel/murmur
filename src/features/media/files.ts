@@ -312,6 +312,20 @@ export async function shareBlob(blob: Blob, name: string) {
   return true
 }
 
+/** Save bytes already here with the browser's download (the desktop app asks where). */
+export function downloadBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.rel = 'noopener'
+  document.body.append(a)
+  a.click()
+  a.remove()
+  // (Once the browser has had time to start reading it.)
+  setTimeout(() => URL.revokeObjectURL(url), 30_000)
+}
+
 /**
  * Murmur opened from an iPhone's Home Screen, or as Murmur's own iPhone app,
  * is one window with no browser around it. A download has nowhere to go

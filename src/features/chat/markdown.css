@@ -188,6 +188,152 @@
   color: var(--shiki-dark) !important;
 }
 
+/* Diagrams (```mermaid, drawn by Pele: diagram.tsx). A picture in the reply,
+   framed like a photo and opened like one. Pele colours everything from these
+   variables, so a change of theme, or of agent, recolours a drawing without
+   drawing it again. */
+
+.md > .md-diagram,
+.md > * + .md-diagram,
+.md > .md-diagram + * {
+  margin-top: 16px;
+}
+.md-diagram {
+  display: flex;
+}
+.md-diagram-frame {
+  --ground: var(--bg);
+  --pele-bg: var(--ground);
+  --pele-fg: var(--ink);
+  --pele-muted: var(--ink-2);
+  --pele-line: color-mix(in oklab, var(--ink) 48%, var(--ground));
+  /* Boxes take a breath of the agent's colour, the way its chat does. */
+  --pele-surface: color-mix(in oklab, var(--accent) 7%, var(--ground));
+  --pele-surface-alt: color-mix(in oklab, var(--ink) 4%, var(--ground));
+  --pele-border: color-mix(in oklab, var(--accent) 32%, var(--ground));
+  --pele-accent: var(--accent);
+  --pele-error: var(--danger);
+  --pele-critical: var(--danger);
+  --pele-fg-on-light: #0e0e10;
+  --pele-fg-on-dark: #ffffff;
+  --pele-font: var(--font-sans);
+  --pele-font-mono: var(--font-mono);
+  --pele-radius: 8px;
+  /* Charts' series: a fixed order that colour-blind readers can tell apart, stepped
+     for each theme so every colour holds 3:1 on the ground and against the label
+     Pele writes on it (the ground's own colour). */
+  --pele-series-1: #1f6fd1;
+  --pele-series-2: #d4561a;
+  --pele-series-3: #00866f;
+  --pele-series-4: #b07000;
+  --pele-series-5: #cc3f80;
+  --pele-series-6: #2b7f1e;
+  --pele-series-7: #6a4ce2;
+  --pele-series-8: #d1353a;
+
+  position: relative;
+  flex: none;
+  display: block;
+  max-width: 100%;
+  padding: 16px; /* PAD in diagram.tsx */
+  border-radius: var(--radius-md);
+  background: var(--ground);
+  box-shadow: inset 0 0 0 0.5px var(--line-strong);
+  font-size: 0.875rem; /* With Text Size: Pele measures labels at the frame's size. */
+  line-height: 1.4;
+  color: inherit;
+  text-align: left;
+  overflow: hidden;
+  cursor: zoom-in;
+  -webkit-tap-highlight-color: transparent;
+  transition: scale 160ms var(--ease-out);
+}
+.md-diagram-frame:active {
+  scale: 0.985;
+}
+.md-diagram-art {
+  display: block;
+}
+.md-diagram-art > svg {
+  display: block;
+  /* (A part gliding to its place may pass the drawing's edge on the way.) */
+  overflow: visible;
+  max-width: 100%;
+  height: auto;
+}
+
+/* While the agent writes it: an empty frame, saying so. */
+.md-diagram[data-state='drawing'] .md-diagram-frame {
+  width: min(100%, 400px);
+  height: 132px;
+  cursor: default;
+}
+.md-diagram[data-state='drawing'] .md-diagram-frame:active,
+.md-diagram[data-state='writing'] .md-diagram-frame:active {
+  scale: none;
+}
+/* Drawn as far as it's been written: there to watch, not yet to open. It keeps
+   the waiting frame's width (all of a phone's), so it grows down, not in fits sideways. */
+.md-diagram[data-state='writing'] .md-diagram-frame {
+  min-width: min(100%, 400px);
+  cursor: default;
+}
+.md-diagram[data-state='drawing'] .md-diagram-art {
+  display: none;
+}
+.md-diagram-wait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 0.8125rem;
+  /* Like the splash: a diagram drawn at once never shows it, a slow one says so. */
+  animation: fade 400ms var(--ease-out) 250ms both;
+}
+/* And it hands over to the drawing as that rises in, from however far it had
+   faded in. (The words fade out, not the frame's own fade in: one element
+   can't stop an animation and start a transition at once.) */
+.md-diagram-wait > * {
+  transition: opacity 220ms ease;
+}
+.md-diagram[data-state='writing'] .md-diagram-wait > * {
+  opacity: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .md-diagram-frame {
+    --pele-surface: color-mix(in oklab, var(--accent) 16%, var(--ground));
+    --pele-border: color-mix(in oklab, var(--accent) 58%, var(--ground));
+    --pele-series-1: #338ced;
+    --pele-series-2: #e76624;
+    --pele-series-3: #00a888;
+    --pele-series-4: #d28e05;
+    --pele-series-5: #e24d8b;
+    --pele-series-6: #0aac23;
+    --pele-series-7: #9887ef;
+    --pele-series-8: #eb6263;
+  }
+}
+:root[data-theme='dark'] .md-diagram-frame {
+  --pele-surface: color-mix(in oklab, var(--accent) 16%, var(--ground));
+  --pele-border: color-mix(in oklab, var(--accent) 58%, var(--ground));
+  --pele-series-1: #338ced;
+  --pele-series-2: #e76624;
+  --pele-series-3: #00a888;
+  --pele-series-4: #d28e05;
+  --pele-series-5: #e24d8b;
+  --pele-series-6: #0aac23;
+  --pele-series-7: #9887ef;
+  --pele-series-8: #eb6263;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .md-diagram-frame,
+  .md-diagram-wait > * {
+    transition: none;
+  }
+}
+
 /* Tables */
 
 .md-table {

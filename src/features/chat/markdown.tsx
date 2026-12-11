@@ -12,6 +12,8 @@ import { isDrawn, lines, type Token } from './code-lines'
 import { HostImage, RemoteImage } from '@/features/media/blocks'
 import { useMediaContext } from '@/features/media/context'
 import { linkOut } from '@/lib/device'
+import { Diagram } from './diagram'
+import { isDiagramFence, isUnnamedYet } from './diagram-fence'
 import { Mention, useMentions } from './mention'
 import { rehypeMentions } from './rehype-mentions'
 import type { Pluggable } from 'unified'
@@ -96,12 +98,22 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
   )
 }
 
+/** A fenced block: a ```mermaid one is drawn as the diagram it describes, anything else is code. */
+function Fence({ className, children }: { className?: string; children?: ReactNode }) {
+  const incomplete = useIsCodeFenceIncomplete()
+  const code = textOf(children).replace(/\n$/, '')
+  if (isUnnamedYet(code, incomplete)) return null
+  const block = <CodeBlock className={className} children={children} />
+  if (!isDiagramFence(className)) return block
+  return <Diagram code={code} incomplete={incomplete} fallback={block} />
+}
+
 type El = { children?: ReactNode; className?: string; node?: unknown }
 const strip = <P extends El>({ node: _node, className: _className, ...rest }: P) => rest
 
 const components: Components = {
   a: ({ href, children }) => <a {...(href ? linkOut(href) : {})}>{children}</a>,
-  code: (props) => <CodeBlock className={props.className} children={props.children} />,
+  code: (props) => <Fence className={props.className} children={props.children} />,
   inlineCode: ({ children }) => <code className="md-inline">{children}</code>,
   table: (props) => (
     <div className="md-table">

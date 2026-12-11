@@ -43,6 +43,17 @@ describe('what a message says', () => {
     expect(placesIn(said, '```')).toHaveLength(0)
   })
 
+  it('leaves out a diagram, which is drawn as a picture, and keeps the words around it', () => {
+    const said = saidIn({
+      kind: 'assistant',
+      id: 'a',
+      text: 'Here’s your morning:\n\n```mermaid\nflowchart LR\n  A[Alarm] --> B[Coffee]\n```\n\nWant the weather too?\n\n```ts\nconst coffee = 1\n```',
+    } as ChatItem)!
+    expect(placesIn(said, 'coffee')).toHaveLength(1)
+    expect(placesIn(said, 'alarm')).toHaveLength(0)
+    expect(placesIn(said, 'weather')).toHaveLength(1)
+  })
+
   it('is your words and the files you sent', () => {
     const item: ChatItem = {
       kind: 'user',
