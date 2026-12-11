@@ -13,7 +13,6 @@ import { relay } from '@/features/native/relay'
 import { androidDevice, thisDevice } from '@/features/native/words'
 import { AddPhoneSheet } from './add-phone-sheet'
 import { desktop } from '@/lib/desktop'
-import { storesOpen } from '@/features/get-app/where'
 import { phoneWords, whatItIs } from './words'
 
 // Settings → Devices: the phones and tablets Murmur's own app runs on, and
@@ -82,7 +81,7 @@ export function AnywhereSection() {
 
   return (
     <>
-      <ListGroup footer={whatItIs(desktop?.platform, storesOpen(data))}>
+      <ListGroup footer={whatItIs(desktop?.platform)}>
         {data.phones.map((phone) => {
           const words = phoneWords(phone, { mine: phone.id === mine.id ? mine.name : undefined })
           return (

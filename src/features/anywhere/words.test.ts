@@ -100,16 +100,6 @@ describe('what it is', () => {
       )
     }
   })
-
-  it('names only the phones the app is out for, and none before it is (someone on a test build)', () => {
-    expect(whatItIs(undefined, ['ios'])).toBe('Murmur’s app for iPhone connects to this Murmur and works from anywhere, on any network. Nothing in between can read what’s said.')
-    expect(whatItIs(undefined, ['android'])).toBe('Murmur’s app for Android connects to this Murmur and works from anywhere, on any network. Nothing in between can read what’s said.')
-    expect(whatItIs(undefined, ['ios', 'android'])).toBe(WHAT_IT_IS)
-    expect(whatItIs(undefined, [])).toBe('Murmur’s app connects to this Murmur and works from anywhere, on any network. Nothing in between can read what’s said.')
-    expect(whatItIs('darwin', ['android'])).toBe(
-      'Murmur’s app for Android connects to this Murmur and works from anywhere, on any network, while this Mac is awake and Murmur is open. Nothing in between can read what’s said.',
-    )
-  })
 })
 
 describe('what it never says', () => {

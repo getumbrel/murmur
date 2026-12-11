@@ -12,8 +12,8 @@ import { INK, QUIET, type Layout } from '@/features/anywhere/code-art'
 import { CodeTile } from '@/features/anywhere/flock-code'
 import { APP_STORE_LINKS, type AppStore } from '@shared/native-app'
 import { storeArt } from './store-code'
-import { phoneStore, storesOpen, tabletStore } from './where'
-import { PHONES, getAppWords, murmurFor } from './words'
+import { phoneStore, tabletStore } from './where'
+import { PHONES, getAppWords } from './words'
 
 // Get the app: one sheet that does the whole job, one thing per step. First
 // the app itself: a code that takes a phone's camera to where the app is got,
@@ -22,14 +22,13 @@ import { PHONES, getAppWords, murmurFor } from './words'
 // button too, since it can't scan its own screen). Then, with "Next", Add a
 // device, the very sheet Settings › Devices has (it turns Devices on first,
 // as Add a device does there). Opened from the sidebar's "Murmur in your
-// pocket" and from What's new. Only the stores the app can be got from yet
-// are offered (where.ts): with one, there's no switch, just its name.
+// pocket" and from What's new.
 
 export const useGetApp = create<{ open: boolean }>(() => ({ open: false }))
-/** On a phone whose store has the app, straight there; anywhere else, the sheet with a code for a phone's camera. */
-export const openGetApp = (open: readonly AppStore[]) => {
+/** On a phone, straight to its store; anywhere else, the sheet with a code for a phone's camera. */
+export const openGetApp = () => {
   const own = phoneStore(navigator.userAgent)
-  if (own && open.includes(own)) window.open(APP_STORE_LINKS[own], '_blank', 'noopener,noreferrer')
+  if (own) window.open(APP_STORE_LINKS[own], '_blank', 'noopener,noreferrer')
   else useGetApp.setState({ open: true })
 }
 
@@ -53,7 +52,6 @@ const ease = [0.16, 1, 0.3, 1] as const
 export function GetAppSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const reduce = !!useReducedMotion()
   const anywhere = useAnywhere().data
-  const stores = storesOpen(anywhere)
   const { turn } = useAnywhereActions()
   const [step, setStep] = useState<Step>('app')
   // Every entry to Add a device mounts `<Adding>` afresh, with its own code and arrival state.
@@ -94,8 +92,6 @@ export function GetAppSheet({ open, onOpenChange }: { open: boolean; onOpenChang
       open={open}
       onOpenChange={onOpenChange}
       title={step === 'app' ? getAppWords.title : getAppWords.add}
-      // With one phone to offer, its name stands where the switch would, as Add a device's does on the next step.
-      hideTitle={step === 'app' && stores.length === 1}
       back={step === 'add' ? { label: getAppWords.back, onBack: () => go('app') } : undefined}
       width={400}
     >
@@ -103,7 +99,7 @@ export function GetAppSheet({ open, onOpenChange }: { open: boolean; onOpenChang
         <AnimatePresence mode="wait" initial={false}>
           {step === 'app' ? (
             <motion.div key="app" {...transition}>
-              <TheApp stores={stores} onHave={() => void have()} starting={starting} />
+              <TheApp onHave={() => void have()} starting={starting} />
             </motion.div>
           ) : (
             <motion.div key={`add-${addKey}`} {...transition}>
@@ -127,13 +123,11 @@ export function GetAppSheet({ open, onOpenChange }: { open: boolean; onOpenChang
 /** The row over the tile on both steps (h-10, as Add a device's name is given below): the phone switch on the first, Add a device's name on the second. */
 const TOP = 'flex h-10 items-center justify-center'
 
-/** The first step: a code to where the app is got, for the phone chosen (or the one phone it's for yet). */
-function TheApp({ stores, onHave, starting }: { stores: AppStore[]; onHave: () => void; starting: boolean }) {
+/** The first step: a code to where the app is got, for the phone chosen. */
+function TheApp({ onHave, starting }: { onHave: () => void; starting: boolean }) {
   const reduce = !!useReducedMotion()
   const tablet = typeof navigator !== 'undefined' ? tabletStore(navigator.userAgent, navigator.maxTouchPoints ?? 0) : null
-  const [chosen, setStore] = useState<AppStore>(() => (tablet && stores.includes(tablet) ? tablet : (stores[0] ?? 'ios')))
-  // (A store that opens while the sheet is up joins the switch; the one chosen stays.)
-  const store = stores.includes(chosen) || !stores.length ? chosen : stores[0]
+  const [store, setStore] = useState<AppStore>(tablet ?? 'ios')
   const art = useMemo(() => storeArt(store), [store])
   const directHere = !!tablet && store === tablet
 
@@ -166,17 +160,13 @@ function TheApp({ stores, onHave, starting }: { stores: AppStore[]; onHave: () =
   return (
     <div className="pt-1 text-center">
       <div className={TOP}>
-        {stores.length > 1 ? (
-          <Segmented<AppStore>
-            label={getAppWords.which}
-            value={store}
-            onChange={setStore}
-            className="w-full max-w-60"
-            options={stores.map((value) => ({ value, label: PHONES[value] }))}
-          />
-        ) : (
-          <h2 className="text-title font-semibold tracking-[-0.02em]">{murmurFor([store])}</h2>
-        )}
+        <Segmented<AppStore>
+          label={getAppWords.which}
+          value={store}
+          onChange={setStore}
+          className="w-full max-w-60"
+          options={[{ value: 'ios', label: PHONES.ios }, { value: 'android', label: PHONES.android }]}
+        />
       </div>
       <div className="relative mx-auto mt-6 w-fit">
         <CodeTile art={art} size={CODE_SIZE} inkRef={ink} />

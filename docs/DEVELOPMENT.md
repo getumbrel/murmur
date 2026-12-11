@@ -62,7 +62,6 @@ MURMUR_FIND_HERMES='Hermes Agent=http://localhost:18789' \
 | `STATIC_DIR` | `dist` | |
 | `MURMUR_LOCAL_MODEL_URLS` | `Ollama=http://ollama_ollama_1:11434,LocalAI=http://localai_api_1:8080` | Local model servers to offer during setup |
 | `MURMUR_ANYWHERE_RELAYS` | the library's own public relays | Relay servers for Anywhere to use instead ([`ANYWHERE.md`](ANYWHERE.md)) |
-| `MURMUR_APP_STORES` | unset: each store's link is checked | Which stores have Murmur's apps, `ios,android` or `none`, in place of the check. `ios,android` to add a device before the apps are out ([`ANYWHERE.md`](ANYWHERE.md#when-the-apps-are-out)) |
 
 [`STANDALONE.md`](STANDALONE.md) explains each one, and the server's own API.
 

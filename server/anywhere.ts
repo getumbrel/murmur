@@ -1,8 +1,8 @@
 // Anywhere: reaching this Murmur from away from home, with nothing to set up
 // on a router. Murmur's iPhone app (ios/) is the other half.
 //
-//   GET    /murmur/anywhere                    → {available, on, id, relay, port, phones, stores}, or
-//                                                {available: false, stores} where the library can’t be loaded
+//   GET    /murmur/anywhere                    → {available, on, id, relay, port, phones}, or
+//                                                {available: false} where the library can’t be loaded
 //   PUT    /murmur/anywhere {on}               → turns it on or off; off keeps the phones
 //   DELETE /murmur/anywhere/phones/<id>        → forgets one, and hangs up on it
 //   POST   /murmur/anywhere/code               → {code, expires}: a one-time code, which is how a phone
@@ -43,7 +43,6 @@ import { loadIroh } from './anywhere-iroh.ts'
 import { writeAtomicSync } from './atomic-file.ts'
 import { cleanName, dataDir, setting } from './config.ts'
 import { readJson, sendJson } from './http.ts'
-import { storesOpen, type ByStore } from './stores.ts'
 import { claimOf, MAX_PHONES, proofOf, signVouch } from './vouch.ts'
 
 export const ALPN = 'murmur/1'
@@ -262,13 +261,9 @@ type Kept = {
   address?: string
 }
 
-export type Status = (
+export type Status =
   | { available: false }
   | { available: true; on: boolean; id?: string; relay: string | null; port: number; phones: (Phone & { here: boolean })[] }
-) & {
-  /** Which stores Murmur's app can be got from yet (stores.ts): the app offers it only from those. */
-  stores?: ByStore
-}
 
 export type Deps = {
   /** The library, or null where it can't be loaded. Asked for the first time it's needed. */
@@ -292,8 +287,6 @@ export type Deps = {
   tell?: typeof fetch
   /** This machine's name on its network, in place of what it calls itself (the tests). */
   machine?: () => string
-  /** Which stores Murmur's app can be got from yet, told with every answer (stores.ts). */
-  stores?: () => ByStore
 }
 
 /** Turned off by hand: only turning it on in Settings changes that. */
@@ -1043,11 +1036,9 @@ export function createAnywhere(deps: Deps) {
 
   async function status(): Promise<Status> {
     const lib = await theLibrary()
-    const stores = deps.stores && { stores: deps.stores() }
-    if (!lib) return { available: false, ...stores }
+    if (!lib) return { available: false }
     const on = kept.on === true
     return {
-      ...stores,
       available: true,
       on,
       ...(on && { id: myId(lib) }),
@@ -1197,7 +1188,6 @@ export function startAnywhere(listener: { port: number; host?: string; access?: 
     relays,
     gate,
     fallback: () => fallsBack(relays()),
-    stores: storesOpen,
   })
   void anywhere.resume()
 }
@@ -1213,6 +1203,6 @@ export async function handleAnywhere(req: http.IncomingMessage, res: http.Server
   if (anywhere) return anywhere.handle(req, res, path)
   // (Asked before the listener is up, which only a test does.)
   if (path !== '/murmur/anywhere' || req.method !== 'GET') return false
-  sendJson(res, 200, { available: false, stores: storesOpen() } satisfies Status)
+  sendJson(res, 200, { available: false } satisfies Status)
   return true
 }

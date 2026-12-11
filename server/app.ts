@@ -12,7 +12,6 @@ import { memo, setting, useEnv, type Env } from './config.ts'
 import { handleBrowserFrames } from './browser-frames.ts'
 import { handleMade, stopMade } from './made.ts'
 import { handleNews, startNews } from './news.ts'
-import { handleStores, startStores, stopStores, storesOpened, type StoresOptions } from './stores.ts'
 import { handleAskAgain, startAskAgain, stopAskAgain } from './ask-again.ts'
 import { handleConnection, hermesFor, onDrop, requestTarget, startFollowing, stopFollowing, syncHermesCookie } from './connection.ts'
 import { accepted, hostAllowed, originAllowed, requestUrl, sendJson } from './http.ts'
@@ -204,8 +203,6 @@ export type ServerOptions = {
    * than in node_modules (the desktop app). Default: node_modules.
    */
   irohDir?: string
-  /** In place of the real stores' links and timing, where Murmur's apps are looked for (stores.ts): for tests only. */
-  stores?: StoresOptions
 }
 
 export type RunningServer = { url: string; port: number; server: http.Server; close: () => Promise<void> }
@@ -246,8 +243,6 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
   useEnv(env)
   // First, while the data folder is as this start found it: a fresh one never shows what's new (news.ts).
   startNews()
-  // Where Murmur's apps can be got yet, which a fresh one also needs to know it is (stores.ts); checked in the background.
-  startStores(options.stores)
   startSetup()
   // A saved Hermes Agent app at its dashboard moves to its Webapp, once that's there (connection.ts).
   void setupSettled().then(startFollowing)
@@ -316,10 +311,8 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       if (await handleMatrix(req, res, path)) return
       if (await handleNotifications(req, res, path)) return
       if (await handleAskAgain(req, res, path)) return
-      if (req.method === 'GET' && path === '/murmur/anywhere') storesOpened()
       if (await handleAnywhere(req, res, path)) return
       if (await handleNews(req, res, path)) return
-      if (await handleStores(req, res, path)) return
       if (await handleUmbrel(req, res, url)) return
       if (await handleVoiceKey(req, res, url)) return
       if (await handleSiteIcon(req, res, url)) return
@@ -369,7 +362,6 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       stopNotifications()
       stopAskAgain()
       stopMade()
-      stopStores()
       proxy.closeWhere(() => true)
       server.close(() => done())
       server.closeAllConnections()

@@ -2,24 +2,12 @@ import { plural } from '@/state/setup'
 import type { Anywhere, Phone } from '@/state/anywhere'
 import { addedWords } from '@/lib/added-words'
 import type { DesktopPlatform } from '@/lib/desktop'
-import { phonesFor } from '@/features/get-app/words'
-import type { AppStore } from '@shared/native-app'
 
 // The words of Settings › Devices, kept apart from the screens so they can be
 // tested. On screen it's "Devices": the phones and tablets Murmur's own app
 // runs on. One is "a device" or its name, and what's scanned or pasted is
 // "a code". Nothing here names what it runs on. (In the code it's Anywhere,
 // for what it does: docs/ANYWHERE.md.)
-
-/** Murmur's app, named for the phones it can be got for yet: "Murmur’s app for iPhone", or just "Murmur’s app" before it's out. */
-const theApp = (stores: readonly AppStore[]) => {
-  const phones = phonesFor(stores)
-  return phones ? `Murmur’s app for ${phones}` : 'Murmur’s app'
-}
-
-/** What it is, under the list, with both apps out. */
-export const WHAT_IT_IS =
-  'Murmur’s app for iPhone and Android connects to this Murmur and works from anywhere, on any network. Nothing in between can read what’s said.'
 
 /**
  * What it is in the desktop app, where this Murmur lives in an app on the
@@ -29,11 +17,13 @@ export const WHAT_IT_IS =
  * what stops Murmur), and elsewhere closing the window quits it, so "open" is
  * true of both (desktop/main.ts).
  */
-export function whatItIs(desktop?: DesktopPlatform, stores: readonly AppStore[] = ['ios', 'android']) {
+export function whatItIs(desktop?: DesktopPlatform) {
   const computer = desktop === 'darwin' ? 'this Mac' : 'this computer'
   const when = desktop ? `, while ${computer} is awake and Murmur is open` : ''
-  return `${theApp(stores)} connects to this Murmur and works from anywhere, on any network${when}. Nothing in between can read what’s said.`
+  return `Murmur’s app for iPhone and Android connects to this Murmur and works from anywhere, on any network${when}. Nothing in between can read what’s said.`
 }
+
+export const WHAT_IT_IS = whatItIs()
 
 /** Beside "Devices" in Settings: how many, once there are any. */
 export function anywhereDetail(anywhere: Anywhere | undefined) {

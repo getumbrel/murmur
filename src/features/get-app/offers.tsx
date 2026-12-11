@@ -8,14 +8,14 @@ import { useMedia } from '@/lib/use-media'
 import { useAnywhere } from '@/state/anywhere'
 import { APP_STORE_LINKS } from '@shared/native-app'
 import { openGetApp } from './get-app-sheet'
-import { phoneBanner, pocketCard, storesOpen } from './where'
+import { phoneBanner, pocketCard } from './where'
 import { bannerWords, pocketWords } from './words'
 
 // The two quiet ways Murmur offers its own app: a card at the foot of the
 // wide sidebar, which opens Get the app (code to the store, then Add a
 // device), and on a phone's browser a slim banner at the top of Home, which
 // goes straight to that phone's store. Neither is drawn until Murmur's server
-// has said Devices can be had here and the app can be got (where.ts), and
+// has said Devices can be had here (where.ts), and
 // never inside the app.
 
 const ease = [0.16, 1, 0.3, 1] as const
@@ -38,7 +38,7 @@ export function PocketCard() {
           <div className="px-2 pt-2">
             <button
               type="button"
-              onClick={() => openGetApp(storesOpen(anywhere))}
+              onClick={openGetApp}
               className="pressable flex w-full items-center gap-3 rounded-xl bg-fill-1 py-2.5 pr-3 pl-2.5 text-left select-none transition-colors duration-150 hover:bg-fill-2 focus-visible:-outline-offset-2 active:bg-fill-2"
             >
               {/* Centred on the Buddies' 40px column, as All agents' glyph is. */}
@@ -47,7 +47,7 @@ export function PocketCard() {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block text-footnote font-semibold tracking-[-0.01em] text-ink">{pocketWords.title}</span>
-                <span className="block text-caption text-pretty text-ink-2">{pocketWords.line(storesOpen(anywhere))}</span>
+                <span className="block text-caption text-pretty text-ink-2">{pocketWords.line}</span>
               </span>
             </button>
           </div>

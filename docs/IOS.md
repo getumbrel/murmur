@@ -268,7 +268,7 @@ Or from the command line:
 xcodebuild -project ios/Murmur.xcodeproj -scheme Murmur -destination 'platform=iOS Simulator,name=iPhone 17' build
 ```
 
-To give the app a Murmur, run one with `MURMUR_APP_STORES=ios,android npm start` (until the app is in a store, Murmur shows no Devices row to a Murmur with no device yet: this tells it the app is out) and open Settings › Devices › Add a device there (the first code asked for turns Anywhere on). Copy the code and paste it under **Enter the code**, or hand it to the app as the Camera would:
+To give the app a Murmur, run one with `npm start` and open Settings › Devices › Add a device there (the first code asked for turns Anywhere on). Copy the code and paste it under **Enter the code**, or hand it to the app as the Camera would:
 
 ```sh
 xcrun simctl openurl booted 'murmur://anywhere/…'

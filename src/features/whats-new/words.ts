@@ -2,7 +2,7 @@
 // The slides' words are in releases.ts.
 
 export const whatsNewWords = {
-  /** The sheet's name, for a screen reader (the slides' headlines are what's seen). */
+  /** The sheet's title. */
   title: 'What’s new in Murmur',
   /** Settings › About's row that shows it again. */
   row: 'What’s new',

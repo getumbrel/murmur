@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { animate, motion, useMotionValue, useReducedMotion, type PanInfo } from 'motion/react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useLocation } from 'wouter'
 import { create } from 'zustand'
 import { Button, IconButton } from '@/ui/button'
@@ -11,15 +11,14 @@ import { useFinePointer, useIsWide } from '@/lib/use-media'
 import { useAnywhere } from '@/state/anywhere'
 import { useChats } from '@/state/chats'
 import { useNews, useSeeNews } from '@/state/news'
-import { useAnnounce, useStores } from '@/state/stores'
 import { useTalk } from '@/features/talk/talk'
 import { useSpeech } from '@/features/voice/speech'
 import { useOffering } from '@/features/notifications/notify'
 import { useDark } from '@/features/settings/theme'
 import { openGetApp } from '@/features/get-app/get-app-sheet'
-import { getAppHere, paired as isPaired, phoneStore, storesOpen } from '@/features/get-app/where'
-import { APP_STORE_LINKS, type AppStore } from '@shared/native-app'
-import { appsNews, lastButton, newsToShow, quiet, replayable, type News, type Where } from './decide'
+import { paired as isPaired } from '@/features/get-app/where'
+import { APP_STORE_LINKS } from '@shared/native-app'
+import { lastButton, newsToShow, quiet, replayable, type News, type Where } from './decide'
 import { pictureOf, RELEASES } from './releases'
 import { whatsNewWords } from './words'
 
@@ -30,10 +29,6 @@ import { whatsNewWords } from './words'
 // server (server/news.ts). It never interrupts: not over the first run, a
 // reply on its way, a call, or another sheet; and not at all when the server
 // can't be asked. Settings › About › What's new shows it again.
-//
-// Murmur's own apps are news of their own: not with the release that brings
-// them, but once one of the stores has the app (server/stores.ts), on the
-// first quiet Home after that, also once per Murmur (decide.ts, `appsNews`).
 
 /** Home has to have been quiet this long before anything rises over it. */
 const QUIET_MS = 1200
@@ -53,29 +48,24 @@ function decodePictures(news: News, dark: boolean) {
   return Promise.race([Promise.all(all), new Promise((r) => setTimeout(r, PICTURES_MS))])
 }
 
-/** Where this page is, as the news is filtered by it: and which stores have the app, and whether it can be got from here. */
-function useWhere(): Where & { paired: boolean | undefined; open: AppStore[]; offer: boolean; phone: AppStore | null } {
+/** Where this page is, as the news is filtered by it. */
+function useWhere(): Where & { paired: boolean | undefined } {
   const anywhere = useAnywhere().data
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : ''
   return {
     current: VERSION,
     native: isNative,
     devices: anywhere?.available,
     paired: isPaired(anywhere),
-    open: storesOpen(anywhere),
-    offer: getAppHere(anywhere, ua),
-    phone: phoneStore(ua),
   }
 }
 
-const STORES = Object.keys(APP_STORE_LINKS) as AppStore[]
 let replaying = false
 
 /** Settings' row: the newest release with something to show here, or null (then there's no row). */
 export function useReplay() {
   const where = useWhere()
   const dark = useDark()
-  const news = where.devices === undefined ? null : replayable(RELEASES, where, where.open)
+  const news = where.devices === undefined ? null : replayable(RELEASES, where)
   return (
     news &&
     (() => {
@@ -98,19 +88,7 @@ export function WhatsNewHost() {
   // (Asked once Devices has said, which the slides depend on.)
   const record = useNews({ enabled: where.devices !== undefined })
   const seeNews = useSeeNews()
-  // Which arrivals have been announced: asked only once a store has the app, so a Murmur before then asks nothing.
-  const stores = useStores({ enabled: where.devices === true && where.open.length > 0 })
-  const announce = useAnnounce()
-  const apps = stores.data ? appsNews({ open: where.open, announced: STORES.filter((s) => stores.data.announced[s]) }, where) : null
-  const release = record.data && where.devices !== undefined ? newsToShow(RELEASES, record.data, where) : null
-  // A release's news first, should both be due; the apps' arrival on another visit.
-  const due = release ?? (apps && 'slides' in apps ? apps : null)
-
-  // A second store, where a device is already here: marked, not announced.
-  const quietly = apps && 'quietly' in apps ? apps.quietly.join() : ''
-  useEffect(() => {
-    if (quietly) void announce(quietly.split(',') as AppStore[])
-  }, [quietly])
+  const due = record.data && where.devices !== undefined ? newsToShow(RELEASES, record.data, where) : null
 
   // A brand-new Murmur: it's all new, so the release it started on is marked seen, quietly.
   const fresh = record.data?.fresh
@@ -121,14 +99,14 @@ export function WhatsNewHost() {
   // Rises once Home has been quiet a moment, with its pictures ready.
   const calm = useQuietHome()
   const asked = useRef(new Set<string>())
-  const dueKey = due ? `${due.version}:${due.stores?.join(',') ?? ''}` : ''
+  const version = due?.version
   useEffect(() => {
-    if (!due || !calm || !dueKey || asked.current.has(dueKey) || showing.open) return
+    if (!due || !calm || !version || asked.current.has(version) || showing.open) return
     let live = true
     const t = setTimeout(() => {
       void decodePictures(due, dark).then(() => {
         if (!live || useShowing.getState().open) return
-        asked.current.add(dueKey)
+        asked.current.add(version)
         useShowing.setState({ news: due, open: true })
       })
     }, QUIET_MS)
@@ -136,7 +114,7 @@ export function WhatsNewHost() {
       live = false
       clearTimeout(t)
     }
-  }, [dueKey, calm, dark, showing.open])
+  }, [version, calm, dark, showing.open])
 
   // Clear `showing.news` once the closing animation finishes so a later opening with fewer slides starts clean.
   useEffect(() => {
@@ -150,9 +128,7 @@ export function WhatsNewHost() {
   const close = () => {
     const news = useShowing.getState().news
     useShowing.setState({ open: false })
-    // However it closes, it's been seen: the apps' arrival as announced, a release's news as seen.
-    if (news?.stores) void announce(news.stores)
-    else if (news) void seeNews(news.version)
+    if (news) void seeNews(news.version)
   }
 
   if (!showing.news) return null
@@ -161,11 +137,10 @@ export function WhatsNewHost() {
       news={showing.news}
       open={showing.open}
       paired={where.paired !== false}
-      offer={where.offer}
       onClose={close}
       onGetApp={() => {
         close()
-        openGetApp(where.open)
+        openGetApp()
       }}
     />
   )
@@ -193,7 +168,6 @@ export function WhatsNewSheet({
   news,
   open,
   paired,
-  offer,
   onClose,
   onGetApp,
 }: {
@@ -201,8 +175,6 @@ export function WhatsNewSheet({
   open: boolean
   /** A device has been added (or it isn't known): then there's no app to offer. */
   paired: boolean
-  /** Whether the app can be got from here (get-app/where.ts): not on a phone whose store hasn't got it yet. */
-  offer: boolean
   onClose: () => void
   onGetApp: () => void
 }) {
@@ -291,12 +263,12 @@ export function WhatsNewSheet({
 
   const slide = news.slides[safeIndex]
   if (!slide) return null
-  const button = lastButton(slide, { last: safeIndex === count - 1, paired, native: isNative, offer })
+  const button = lastButton(slide, { last: safeIndex === count - 1, paired, native: isNative })
 
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={whatsNewWords.title} hideTitle width={440}>
+    <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={whatsNewWords.title} width={440}>
       {/* To the sheet's edges, so a slide passes out of sight there, not short of them. */}
-      <div className="-mt-2 -mr-(--sheet-r) -ml-(--sheet-l) overflow-hidden" aria-roledescription="carousel">
+      <div className="-mr-(--sheet-r) -ml-(--sheet-l) overflow-hidden" aria-roledescription="carousel">
         <motion.div
           ref={track}
           className="flex touch-pan-y select-none"
@@ -327,6 +299,22 @@ export function WhatsNewSheet({
               </div>
               <h2 className="mt-6 text-title font-semibold tracking-[-0.02em] text-balance">{s.title}</h2>
               <p className="mx-auto mt-1.5 max-w-80 text-subhead text-balance text-ink-2">{s.body}</p>
+              {s.action === 'get-app' && (
+                <div className="mt-2 flex justify-center gap-5 text-subhead font-medium text-accent">
+                  {(['ios', 'android'] as const).map((store) => (
+                    <a
+                      key={store}
+                      href={APP_STORE_LINKS[store]}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="touch-target relative inline-flex items-center gap-0.5 hover:underline"
+                    >
+                      {store === 'ios' ? 'App Store' : 'Google Play'}
+                      <ArrowUpRight size={14} aria-hidden />
+                    </a>
+                  ))}
+                </div>
+              )}
             </section>
           ))}
         </motion.div>

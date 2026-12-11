@@ -89,7 +89,7 @@ cd android
 ./gradlew :app:installDebug                   # onto a running emulator or a phone
 ```
 
-To give the app a Murmur, run one with `MURMUR_APP_STORES=ios,android npm start` (until the app is in a store, Murmur shows no Devices row to a Murmur with no device yet: this tells it the app is out) and open Settings › Devices › Add a device there (the first code asked for turns Anywhere on). The emulator reaches it by its key, as a phone does. Copy the code and paste it under **Enter the code**, or hand it to the app as a link would (the app takes `murmur://anywhere/…` as a `VIEW` intent):
+To give the app a Murmur, run one with `npm start` and open Settings › Devices › Add a device there (the first code asked for turns Anywhere on). The emulator reaches it by its key, as a phone does. Copy the code and paste it under **Enter the code**, or hand it to the app as a link would (the app takes `murmur://anywhere/…` as a `VIEW` intent):
 
 ```sh
 adb shell "am start -a android.intent.action.VIEW -d 'murmur://anywhere/…' -n com.umbrel.murmur/.MainActivity"

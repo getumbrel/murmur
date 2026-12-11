@@ -19,15 +19,6 @@ export const APP_FLOOR = '0.1.0'
 export const APP_LATEST = '0.1.0'
 
 /**
- * The Murmur release that brings the apps. Their arrival isn't announced with
- * it, but once a store has them (server/stores.ts,
- * src/features/whats-new/decide.ts): this names the folder their slides'
- * pictures are in (public/whats-new/<version>/), and where they stand among
- * releases in Settings' What's new.
- */
-export const NATIVE_APPS_RELEASE = '0.19.0'
-
-/**
  * Where each app is got, one link per store, so a code or a button never goes
  * stale when a listing moves: Umbrel's own links, which send on to the store.
  */

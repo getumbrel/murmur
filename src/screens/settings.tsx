@@ -121,8 +121,6 @@ function Root() {
   const onUmbrel = useHermesOnUmbrel().data === true
   const umbrelHermes = useUmbrelHermes()
   const umbrel = useUmbrelMcp(agents?.filter((a) => hermesOf(a.id) === umbrelHermes).map((a) => a.id), onUmbrel)
-  // Only where this Murmur can be reached away from home (not the desktop app's), and once there's an app to reach it
-  // with, or a device already added (get-app/where.ts).
   const anywhere = useAnywhere().data
 
   return (

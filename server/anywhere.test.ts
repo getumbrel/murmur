@@ -1105,7 +1105,7 @@ describe('inside an app that keeps the server to itself', () => {
 
   it('gets a phone through the desktop app’s own server, which still turns away everyone else', async () => {
     const data = mkdtempSync(join(tmpdir(), 'murmur-desktop-'))
-    const murmur = await startServer({ port: 0, host: '127.0.0.1', dataDir: data, staticDir: data, env: { MURMUR_APP_STORES: 'none' }, requireHeader: ACCESS })
+    const murmur = await startServer({ port: 0, host: '127.0.0.1', dataDir: data, staticDir: data, requireHeader: ACCESS })
     try {
       await anywhere.stop()
       anywhere = make({ port: murmur.port, access: ACCESS })
@@ -1139,11 +1139,9 @@ describe('where the library isn’t where the app says it is', () => {
     const at = `http://127.0.0.1:${(own.address() as net.AddressInfo).port}/murmur/anywhere`
     try {
       // Before the listener has said it's up, and after, in an app built for a machine the library has no binary for.
-      // (With which stores have Murmur's app: none, as nothing has said so here.)
-      const closed = { ios: false, android: false }
-      expect(await (await fetch(at)).json()).toEqual({ available: false, stores: closed })
+      expect(await (await fetch(at)).json()).toEqual({ available: false })
       startAnywhere({ port: 1, irohDir: empty, access: { name: 'x-murmur-desktop', value: 'launch' } })
-      expect(await (await fetch(at)).json()).toEqual({ available: false, stores: closed })
+      expect(await (await fetch(at)).json()).toEqual({ available: false })
       const turned = await fetch(at, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{"on":true}' })
       expect([turned.status, await turned.json()]).toEqual([409, { error: 'unavailable' }])
     } finally {
@@ -1579,7 +1577,7 @@ describe('production hardening regressions', () => {
       host: '127.0.0.1',
       dataDir,
       staticDir,
-      env: { MURMUR_PASSWORD: 'secret', MURMUR_APP_STORES: 'none' },
+      env: { MURMUR_PASSWORD: 'secret' },
     })
 
     try {
