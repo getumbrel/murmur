@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react'
 import { Link, useLocation } from 'wouter'
 import { MotionConfig } from 'motion/react'
 import { ChevronRight, SquarePen } from 'lucide-react'
-import { IconButton } from '@/ui/button'
+import { GlassButton } from '@/ui/glass'
 import { Orb } from '@/ui/orb'
 import { useIsWide } from '@/lib/use-media'
 import { cn } from '@/lib/cn'
@@ -27,7 +27,7 @@ export function ChatsScreen({ agentId }: { agentId: string }) {
   const wide = useIsWide()
   const status = useAgentStatus(agentId)
   const chats = useAgentChatList(agent)
-  const { page, title, scrolled, under, onScroll } = usePageScroll<HTMLHeadingElement>(`chats:${agentId}`)
+  const { page, title, under, onScroll } = usePageScroll<HTMLHeadingElement>(`chats:${agentId}`)
 
   if (gone)
     return (
@@ -54,17 +54,16 @@ export function ChatsScreen({ agentId }: { agentId: string }) {
       >
         <PageBar
           title={agent.name}
-          scrolled={scrolled}
           under={under}
-          back={wide ? undefined : { href: '/', label: 'Back' }}
+          back={wide ? undefined : { href: '/', to: 'Murmur' }}
           trailing={
-            <IconButton size="lg" label="New chat" onClick={() => navigate(`/chat/${agentId}/new`)}>
-              <SquarePen size={20} strokeWidth={1.85} />
-            </IconButton>
+            <GlassButton label="New chat" onClick={() => navigate(`/chat/${agentId}/new`)}>
+              <SquarePen size={20} strokeWidth={1.85} aria-hidden />
+            </GlassButton>
           }
         />
 
-        <div className="mx-auto w-full max-w-[40rem] px-5 pt-1 pb-[max(40px,env(safe-area-inset-bottom))]">
+        <div className="mx-auto w-full max-w-[40rem] px-5 pt-2 pb-[max(40px,env(safe-area-inset-bottom))]">
           {/* Who these chats are with; tapping it opens the agent itself. */}
           <Link
             href={`/agent/${agentId}`}

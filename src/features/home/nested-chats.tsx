@@ -16,9 +16,11 @@ import { RowMenu, useLongPress } from './row-menu'
 // An agent's pinned and latest chats, tucked under its row in the sidebar,
 // with a way through to all of them (screens/chats.tsx). Text only, on the row's name
 // column, so the list stays calm: a chat the agent is working in keeps its
-// place, its title aglow, and moves up when the reply lands. Right-click a
-// chat, or its "…", to pin, rename, archive or delete it. An agent alone in the
-// sidebar fills it: as many chats as there's room for, down to the foot.
+// place, its title aglow, and moves up when the reply lands; one waiting on
+// you leads the rest, its name in ink with a dot in the agent's colour at its
+// end. Right-click a chat, or its "…", to pin, rename, archive or delete it.
+// An agent alone in the sidebar fills it: as many chats as there's room for,
+// down to the foot.
 
 const SHOWN = 4
 
@@ -229,7 +231,8 @@ function ChatItem({
           'min-w-0 flex-1 truncate',
           unread && 'font-medium text-ink',
           chat.busy === 'working' && 'text-shimmer',
-          chat.busy === 'waiting' && 'font-medium text-accent',
+          // Waiting on you: its name stands out in ink, and the dot at its end, in the agent's colour, says why, as a chat's row does on a phone.
+          chat.busy === 'waiting' && 'font-medium text-ink',
         )}
       >
         {chat.title}
@@ -249,7 +252,11 @@ function ChatItem({
         {chat.routine && (
           <Repeat size={12} strokeWidth={2.25} role="img" aria-label="Routine" className="flex-none text-ink-3" />
         )}
-        {unread && <span aria-label="New messages" className="size-1.5 flex-none rounded-full bg-accent" />}
+        {chat.busy === 'waiting' ? (
+          <span aria-hidden className="size-2 flex-none rounded-full bg-accent" />
+        ) : (
+          unread && <span role="img" aria-label="New messages" className="size-1.5 flex-none rounded-full bg-accent" />
+        )}
       </span>
     </Item>
   )

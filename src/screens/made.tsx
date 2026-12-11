@@ -27,7 +27,7 @@ export function MadeScreen({ agentId }: { agentId: string }) {
   const months = useMemo(() => byMonth(things), [things])
   const root = useRef<HTMLDivElement>(null)
   const viewer = useThingViewer(things, root)
-  const { page, title, scrolled, under, onScroll } = usePageScroll<HTMLHeadingElement>(`made:${agentId}`)
+  const { page, title, under, onScroll } = usePageScroll<HTMLHeadingElement>(`made:${agentId}`)
 
   if (gone)
     return (
@@ -55,9 +55,9 @@ export function MadeScreen({ agentId }: { agentId: string }) {
         style={{ '--hue': agent.hue } as CSSProperties}
       >
         {/* Its agent's page is beneath it on every screen, sidebar or not. */}
-        <PageBar title={heading} scrolled={scrolled} under={under} back={{ href: up, label: agent.name }} />
+        <PageBar title={heading} under={under} back={{ href: up, to: agent.name }} />
 
-        <div ref={root} className="mx-auto w-full max-w-[40rem] px-5 pt-1 pb-[max(40px,env(safe-area-inset-bottom))]">
+        <div ref={root} className="mx-auto w-full max-w-[40rem] px-5 pt-2 pb-[max(40px,env(safe-area-inset-bottom))]">
           <h1
             ref={title}
             className="text-large font-semibold tracking-[-0.025em] text-balance [overflow-wrap:anywhere]"

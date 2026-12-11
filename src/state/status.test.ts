@@ -2,13 +2,14 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/hermes/gateway', () => ({ gateway: { onEvent: vi.fn(), onState: vi.fn() }, rpc: vi.fn() }))
 vi.mock('@/hermes/compat', () => ({ listProfiles: vi.fn() }))
-const chats: Record<string, { status: string; items: unknown[] }> = {}
+const chats: Record<string, { id?: string; status: string; items: unknown[]; runtimeId?: string }> = {}
 vi.mock('@/state/chats', () => ({
   useChats: Object.assign(vi.fn(), { getState: () => ({ chats }), subscribe: vi.fn() }),
   clearUnread: vi.fn(async () => {}),
 }))
 
-const { busiest, localActivities, mergeActivities, settledAt, shareSeen } = await import('./status')
+const { busiest, localActivities, mergeActivities, sameRemote, settledAt, shareSeen, useStatus, waitingElsewhere } =
+  await import('./status')
 const { clearUnread } = (await import('@/state/chats')) as unknown as { clearUnread: ReturnType<typeof vi.fn> }
 
 describe('chats mid-turn', () => {
@@ -52,6 +53,60 @@ describe('holding a list still', () => {
     expect(settledAt('chat-new', 7_000, true)).toBe(7_000)
     expect(settledAt('chat-new', 8_000, true)).toBe(7_000)
     expect(settledAt('chat-new', 9_000, false)).toBe(9_000)
+  })
+})
+
+describe('a chat that’s waiting on you', () => {
+  const minute = 60_000
+  const noon = 1_800_000_000_000
+
+  it('is placed now for as long as it waits, whatever time Hermes gives it', () => {
+    expect(settledAt('ask', noon - 3 * 60 * minute, false, noon)).toBe(noon - 3 * 60 * minute)
+    chats.ask = { id: 'ask', status: 'waiting', items: [], runtimeId: 'r' }
+    // Hermes moves its time on every minute it waits; its place is now on every look.
+    expect(settledAt('ask', noon - 40_000, true, noon)).toBe(noon)
+    expect(settledAt('ask', noon + minute - 40_000, true, noon + minute)).toBe(noon + minute)
+    // Answered: it's held where it was, as any chat mid-turn is, until its reply lands.
+    chats.ask.status = 'working'
+    expect(settledAt('ask', noon + 2 * minute, true, noon + 2 * minute)).toBe(noon + minute)
+    chats.ask.status = 'idle'
+    expect(settledAt('ask', noon + 3 * minute, false, noon + 3 * minute)).toBe(noon + 3 * minute)
+    delete chats.ask
+  })
+
+  it('is placed now when it’s first seen waiting, in another app too', () => {
+    useStatus.setState({ remote: { far: { status: 'waiting', title: '' } } })
+    // The list read before Hermes said when it last moved: only when it began.
+    expect(settledAt('far', noon - 5 * 60 * minute, true, noon)).toBe(noon)
+    expect(settledAt('far', noon - 20_000, true, noon + 30_000)).toBe(noon + 30_000)
+    useStatus.setState({ remote: {} })
+    expect(settledAt('far', noon + minute, false, noon + minute)).toBe(noon + minute)
+  })
+
+  it('keeps its order among others waiting: the one that began to wait last comes first', () => {
+    chats.one = { id: 'one', status: 'waiting', items: [] }
+    chats.two = { id: 'two', status: 'waiting', items: [] }
+    const first = settledAt('one', noon, true, noon)
+    const second = settledAt('two', noon, true, noon + minute)
+    expect(second).toBeGreaterThan(first)
+    // Looked at again in one pass, in either order, a millisecond apart: the same order.
+    const later = noon + 5 * minute
+    expect(settledAt('two', later, true, later + 999)).toBeGreaterThan(settledAt('one', later, true, later + 1000 - 1))
+    expect(settledAt('one', later, true, later)).toBeLessThan(settledAt('two', later, true, later))
+    chats.one.status = chats.two.status = 'idle'
+    settledAt('one', later, false)
+    settledAt('two', later, false)
+    delete chats.one
+    delete chats.two
+  })
+
+  it('stops waiting the moment it’s answered here, before Hermes’s list catches up', () => {
+    const remote = { a: { status: 'waiting' as const }, b: { status: 'waiting' as const }, c: { status: 'working' as const }, d: { status: 'waiting' as const } }
+    const owners = { a: 'atlas', b: 'atlas', c: 'atlas' }
+    // a was answered on this page and is at work; b is open in another app; nobody's known to own d.
+    expect(waitingElsewhere(remote, owners, { a: 'working' })).toEqual(['b'])
+    // One that's still waiting here speaks for itself too.
+    expect(waitingElsewhere(remote, owners, { a: 'waiting', b: 'idle' })).toEqual([])
   })
 })
 
@@ -104,5 +159,22 @@ describe('what an agent is doing', () => {
   it('still says a chat needs you, or a reply that was under way, while Hermes is away', () => {
     expect(busiest({ a: chat('a', 'thinking', held), c: chat('c', 'waiting') }, 'atlas', false)?.id).toBe('c')
     expect(busiest({ a: chat('a', 'thinking', [{ kind: 'user', id: 'u1', text: 'Hi' }]) }, 'atlas', false)?.id).toBe('a')
+  })
+})
+
+describe('asking again what’s mid-turn', () => {
+  it('is the same answer when the same chats are doing the same under the same names', () => {
+    const before = { a: { status: 'working' as const, title: 'Kyoto' }, b: { status: 'waiting' as const, title: 'Pictures' } }
+    expect(sameRemote(before, { b: { ...before.b }, a: { ...before.a } })).toBe(true)
+    expect(sameRemote({}, {})).toBe(true)
+  })
+
+  it('is another when a chat has begun, finished, changed what it’s doing, or been renamed', () => {
+    const before = { a: { status: 'working' as const, title: 'Kyoto' } }
+    expect(sameRemote(before, { ...before, b: { status: 'working', title: 'Sourdough' } })).toBe(false)
+    expect(sameRemote(before, {})).toBe(false)
+    expect(sameRemote(before, { a: { status: 'waiting', title: 'Kyoto' } })).toBe(false)
+    expect(sameRemote(before, { a: { status: 'working', title: 'Five days in Kyoto' } })).toBe(false)
+    expect(sameRemote(before, { b: { status: 'working', title: 'Kyoto' } })).toBe(false)
   })
 })

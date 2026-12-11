@@ -30,6 +30,9 @@
   --line: rgb(0 0 0 / 0.08);
   --line-strong: rgb(0 0 0 / 0.14);
   --glass: rgb(251 251 250 / 0.72);
+  /* Soft glass (controls that float): what it's tinted with, and the light its top edge catches. */
+  --glass-soft: color-mix(in oklab, var(--bg-elevated) 64%, transparent);
+  --glass-edge: rgb(255 255 255 / 0.7);
   --scrim: rgb(0 0 0 / 0.28);
   --shadow-color: 220 10% 20%;
   --shimmer: rgb(255 255 255 / 0.75);
@@ -71,6 +74,7 @@
     --line: rgb(255 255 255 / 0.08);
     --line-strong: rgb(255 255 255 / 0.14);
     --glass: rgb(11 11 12 / 0.7);
+    --glass-edge: rgb(255 255 255 / 0.07);
     --scrim: rgb(0 0 0 / 0.55);
     --shadow-color: 0 0% 0%;
     --shimmer: rgb(255 255 255 / 0.06);
@@ -101,6 +105,7 @@
   --line: rgb(255 255 255 / 0.08);
   --line-strong: rgb(255 255 255 / 0.14);
   --glass: rgb(11 11 12 / 0.7);
+  --glass-edge: rgb(255 255 255 / 0.07);
   --scrim: rgb(0 0 0 / 0.55);
   --shadow-color: 0 0% 0%;
   --shimmer: rgb(255 255 255 / 0.06);
@@ -648,8 +653,14 @@ html[data-fold='horizontal'] .splash {
    message, and flick away upward. Selectors are doubled up to outrank
    sonner's injected sheet without !important. */
 
+/* Every screen stands its buttons in a row at the very top (3.5rem under the
+   status bar; the title bar in the desktop app), so a toast lands just under
+   that row, where the connection pill does, and never on a button. A chat can
+   hang a chip or two under its row (a goal, "Not asking first"), and says how
+   far they reach (--header-hangs, features/chat-screen/header-parts.tsx): the
+   toast lands under those, never on the chip that was just pressed. */
 html [data-sonner-toaster][data-y-position='top'] {
-  top: calc(env(safe-area-inset-top) + 10px);
+  top: calc(env(safe-area-inset-top) + var(--titlebar-h, 3.5rem) + var(--header-hangs, 0px) + 6px);
   font-family: var(--font-sans);
 }
 /* Centred on what's being read: between the sides that aren't the page's
@@ -666,6 +677,11 @@ html [data-sonner-toaster][data-x-position='center'] {
    dialog's axis instead. */
 html:has([data-sheet][data-state='open'], [data-screen-viewer]) [data-sonner-toaster][data-x-position='center'] {
   left: var(--edge-left) !important;
+}
+/* A sheet's scrim is over the row then, and nothing in it can be pressed: the toast keeps to the top of the
+   screen, clear of the sheet's own title and Close. */
+html:has([data-sheet][data-state='open']) [data-sonner-toaster][data-y-position='top'] {
+  top: calc(env(safe-area-inset-top) + 10px);
 }
 
 html [data-sonner-toast].murmur-toast {
@@ -820,6 +836,11 @@ html[data-desktop='win'],
 html[data-desktop='linux'] {
   --titlebar-h: 44px;
   --titlebar-right: 140px;
+}
+/* The title bar doesn't grow with the text, so a bar's floating controls (src/ui/glass.tsx) stop 2px short of
+   its edges: 44px in a Mac's 52px, and 40px in a 44px one, where a 44px round would touch the top of the window. */
+html[data-desktop] {
+  --bar-control: min(2.75rem, var(--titlebar-h) - 4px);
 }
 /* Beside the sidebar the main pane never meets the top-left corner, and the sidebar never the top-right. */
 html[data-desktop] [data-sidebar] {
@@ -1000,7 +1021,21 @@ html[data-rail] [data-rail-items]:not([data-sidebar] *, [data-sheet] *) {
     margin: 0;
     padding: 0;
     justify-content: center;
+  }
+  /* (One in a colour of its own, an agent's or the accent, keeps it: src/ui/glass.tsx.) */
+  & :is(button, a[href]):not(.call-button, .keeps-tone) {
     background: var(--fill-1);
+  }
+  /* Soft glass (src/ui/glass.tsx) is for what floats over a page. Nothing passes under these, so a glass
+     button is a plain round here like the rest, with no blur, no lit edge and no shadow, and a capsule of
+     several comes apart into its buttons. */
+  & .soft-glass {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+  & .soft-glass:not(button, a) {
+    display: contents;
   }
   & .call-button {
     width: 2.75rem;
@@ -1111,8 +1146,10 @@ html[data-native] [data-sidebar] {
   }
 }
 
-/* The notifications offer (src/features/notifications/notify.tsx): a toast's glass, as a card. */
+/* The notifications offer (src/features/notifications/notify.tsx): a toast's glass, as a card. It lands where a
+   toast does, so under whatever a chat hangs from its header (--header-hangs, above). */
 .notify-offer {
+  margin-top: var(--header-hangs, 0px);
   background: color-mix(in oklab, var(--bg-elevated) 82%, transparent);
   -webkit-backdrop-filter: blur(24px) saturate(180%);
   backdrop-filter: blur(24px) saturate(180%);
@@ -1139,11 +1176,37 @@ html[data-native] [data-sidebar] {
 
 /* ── Utilities ────────────────────────────────────────────────────────────── */
 
+/* Frost: what floats as a surface (the message box, a chip over a thread, Find's bar). Where the system asks
+   for less transparency it's simply solid, the same solid `soft-glass` turns, so the two match side by side. */
 @utility glass {
   background: var(--glass);
   /* Prefixed first: minifiers merge the pair and keep the last one. */
   -webkit-backdrop-filter: blur(24px) saturate(180%);
   backdrop-filter: blur(24px) saturate(180%);
+  @media (prefers-reduced-transparency: reduce) {
+    background: var(--bg-elevated);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Soft glass: a control that floats over what scrolls under it (a bar's round buttons, the bar at the foot of
+   Home). `glass` with a hairline, a lit top edge and a short shadow, so it reads as one lifted thing on any
+   ground. Where the system asks for less transparency it's simply solid. */
+@utility soft-glass {
+  background: var(--glass-soft);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  box-shadow:
+    inset 0 0 0 0.5px var(--line-strong),
+    inset 0 1px 0 var(--glass-edge),
+    0 1px 2px hsl(var(--shadow-color) / 0.05),
+    0 10px 28px -10px hsl(var(--shadow-color) / 0.22);
+  @media (prefers-reduced-transparency: reduce) {
+    background: var(--bg-elevated);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 @utility hairline-b {

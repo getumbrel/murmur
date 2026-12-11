@@ -100,7 +100,7 @@ export function NewAgentCard({ onClick, on }: { onClick: () => void; on?: string
         'bg-transparent ring-1 ring-line-strong ring-inset hover:bg-fill-1 active:bg-fill-2 [&_.buddy]:block',
       )}
     >
-      <span className="relative grid size-18 place-items-center opacity-90 transition-[opacity,transform] duration-300 ease-[var(--ease-out)] [@media(hover:hover)]:group-hover/card:-translate-y-0.5 [@media(hover:hover)]:group-hover/card:opacity-100">
+      <span className="relative grid size-18 place-items-center opacity-90 transition-[opacity,translate] duration-300 ease-[var(--ease-out)] [@media(hover:hover)]:group-hover/card:-translate-y-0.5 [@media(hover:hover)]:group-hover/card:opacity-100">
         <BuddyStack hues={faces.map((t) => t.hue)} seeds={faces.map((t) => t.id)} size={72} />
         <span
           aria-hidden

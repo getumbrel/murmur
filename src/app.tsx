@@ -10,6 +10,7 @@ import { startGateway } from '@/hermes/gateway'
 import { wireChats } from '@/state/chats'
 import { wireSessionLists } from '@/state/sync'
 import { keepLists } from '@/state/kept'
+import { watchSaid } from '@/state/said'
 import { wireReach } from '@/state/reach'
 import { wireChatConnects } from '@/state/hosted-apps-chat'
 import { markWelcomed, useReadiness, useWelcomed } from '@/state/readiness'
@@ -35,7 +36,7 @@ import { handoff, setMainAgent, useTransitionLocation, useUpFrom } from '@/lib/t
 import { SwipeBack } from '@/lib/swipe-back'
 import { lazyComponent, preloadWhenIdle } from '@/lib/lazy'
 import { Markdown } from '@/features/chat/lazy-markdown'
-import { Sidebar } from '@/screens/home'
+import { Sidebar } from '@/features/home/sidebar'
 import { HomeScreen } from '@/screens/home'
 import { ChatScreen } from '@/screens/chat'
 import { ConnectionBanner } from '@/screens/connection-banner'
@@ -64,6 +65,8 @@ export const queryClient = new QueryClient({
 })
 // The lists this device last saw are there from the start, behind whatever Hermes says now.
 keepLists(queryClient)
+// And what's seen to be said in a chat is seen from the start, whichever screen the app opens on (state/said.ts).
+watchSaid(queryClient)
 
 export function App() {
   useEffect(() => {

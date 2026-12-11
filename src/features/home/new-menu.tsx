@@ -4,6 +4,7 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import { AgentAddIcon, AgentsIcon } from '@/ui/icons'
 import { IconButton } from '@/ui/button'
+import { GlassButton } from '@/ui/glass'
 import { edges, onPage, sideOf } from '@/lib/shape'
 
 // The "+" in the corner: a small menu with the two things you can make, or
@@ -14,10 +15,12 @@ type Props = {
   /** Omitted when groups aren't possible: the button makes an agent directly. */
   onNewGroup?: () => void
   size?: 'sm' | 'md' | 'lg'
-  variant?: 'plain' | 'filled'
+  /** `glass`: a floating round button, over what scrolls under it (a phone's Home; `size` doesn't apply). */
+  variant?: 'plain' | 'filled' | 'glass'
+  className?: string
 }
 
-export function NewMenu({ onNewAgent, onNewGroup, size = 'md', variant = 'filled' }: Props) {
+export function NewMenu({ onNewAgent, onNewGroup, size = 'md', variant = 'filled', className }: Props) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   // Focus goes home to "+" first, so the sheet that opens hands it back there when it closes.
@@ -26,10 +29,20 @@ export function NewMenu({ onNewAgent, onNewGroup, size = 'md', variant = 'filled
     setOpen(false)
     fn()
   }
+  const plus =
+    variant === 'glass' ? (
+      <Plus size={22} strokeWidth={1.9} />
+    ) : (
+      <Plus size={size === 'sm' ? 18 : 20} strokeWidth={1.85} />
+    )
   if (!onNewGroup) {
-    return (
-      <IconButton label="New agent" size={size} variant={variant} onClick={onNewAgent}>
-        <Plus size={size === 'sm' ? 18 : 20} strokeWidth={1.85} />
+    return variant === 'glass' ? (
+      <GlassButton label="New agent" className={className} onClick={onNewAgent}>
+        {plus}
+      </GlassButton>
+    ) : (
+      <IconButton label="New agent" size={size} variant={variant} className={className} onClick={onNewAgent}>
+        {plus}
       </IconButton>
     )
   }
@@ -44,9 +57,22 @@ export function NewMenu({ onNewAgent, onNewGroup, size = 'md', variant = 'filled
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <IconButton ref={trigger} label="New" size={size} variant={variant} aria-haspopup="menu">
-          <Plus size={size === 'sm' ? 18 : 20} strokeWidth={1.85} />
-        </IconButton>
+        {variant === 'glass' ? (
+          <GlassButton ref={trigger} label="New" className={className} aria-haspopup="menu">
+            {plus}
+          </GlassButton>
+        ) : (
+          <IconButton
+            ref={trigger}
+            label="New"
+            size={size}
+            variant={variant}
+            className={className}
+            aria-haspopup="menu"
+          >
+            {plus}
+          </IconButton>
+        )}
       </Popover.Trigger>
       <AnimatePresence>
         {open && (

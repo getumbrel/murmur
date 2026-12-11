@@ -415,6 +415,24 @@ export function createHermes(target: Target) {
     }
   }
 
+  /**
+   * The same read, of something Hermes tags as it stands (its lists of chats).
+   * Told the tag it had last time (`have`), Hermes says in a few bytes that
+   * nothing has changed, and that's `same`. `gone` is Hermes saying there's no
+   * such thing (a 404), which isn't the same as not answering.
+   */
+  async function readTagged<T>(path: string, have?: string, timeout = 3000): Promise<{ body: T; tag?: string } | { same: true } | { gone: true } | null> {
+    try {
+      const { headers } = await restAuth()
+      const res = await call(path, { headers: have ? { ...headers, 'if-none-match': have } : headers }, timeout)
+      if (res.status === 304 && have) return { same: true }
+      if (res.status === 404) return { gone: true }
+      return res.ok ? { body: (await res.json()) as T, tag: res.headers.get('etag') ?? undefined } : null
+    } catch {
+      return null
+    }
+  }
+
   /** A signed-in JSON write: whether Hermes took it. */
   async function write(method: string, path: string, body: unknown, timeout = 8000): Promise<boolean> {
     try {
@@ -522,7 +540,7 @@ export function createHermes(target: Target) {
   /** The single sign-on as it stands now: what to save, or null. */
   const sso = (): Sso | null => (target.sso && session?.refresh ? { provider, refresh: session.refresh } : null)
 
-  return { url: base, prefix, target, check: () => once('check', check), status, restAuth, socketAuth, socketUrl, reject, read, write, send, peek, keepSignIn, sso }
+  return { url: base, prefix, target, check: () => once('check', check), status, restAuth, socketAuth, socketUrl, reject, read, readTagged, write, send, peek, keepSignIn, sso }
 }
 
 /**

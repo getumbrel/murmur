@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { AnimatePresence, animate, cancelFrame, frame as nextFrame, motion, useMotionValue, useTransform, type MotionValue } from 'motion/react'
@@ -12,7 +13,9 @@ import { ArrowUpRight, ChevronLeft, ChevronRight, Download, Share, X } from 'luc
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import { carried, edges, fitPicture } from '@/lib/shape'
 import { cn } from '@/lib/cn'
+import { BAR_ROUND, GlassGroup, glassControl } from '@/ui/glass'
 import { Rail } from '@/ui/rail'
+import { WindowControlsGap } from '@/ui/titlebar'
 
 // A photo, full screen, the way Photos does it: it grows out of the thumbnail
 // you tapped, pinches and double-taps to zoom, pans when zoomed, flicks down to
@@ -557,11 +560,22 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
 
   useEffect(() => () => window.clearTimeout(tapTimer.current), [])
 
-  const button =
-    'pressable glass flex size-11 items-center justify-center rounded-full text-ink shadow-float ring-[0.5px] ring-line-strong'
+  // What floats over a photo is the app's soft glass: the same rounds, in the same places, as any screen's bar.
+  // (As big as a bar's: a little smaller in the desktop app's shorter title bar.)
+  const button = glassControl('glass', BAR_ROUND)
   // Down the camera's side on an iPhone that folds, where one can stand over a photo's corner: the ground they have on
   // the lightbox's own (its glass over the dark is the dark), made solid, so a photo under them never tints them.
-  const inStrip = cn(button, 'pointer-events-auto rail:bg-bg!')
+  // (There they keep a hairline of their own: a photo can be the ground's colour.)
+  const solid = 'rail:bg-bg! rail:shadow-[inset_0_0_0_0.5px_var(--line-strong)]!'
+  const inStrip = cn(button, 'pointer-events-auto', solid)
+  // Several things to do with a photo share one capsule, as a chat's Call and New chat do: the capsule is the
+  // glass, and each is a plain round in it. (At the side they stand apart, each on that solid ground.)
+  const inGroup = cn(
+    'pressable touch-target pointer-events-auto relative flex size-11 flex-none items-center justify-center rounded-full text-ink select-none hover:bg-fill-1 active:bg-fill-2',
+    solid,
+  )
+  const several = [share, save, there].filter(Boolean).length > 1
+  const action = several ? inGroup : inStrip
 
   // Its box is the stylesheet's alone, and never short of the screen: on an iPhone that's opened, iOS still places
   // what's fixed against the closed screen for a moment after the page itself (and 100vw, 100dvh) has the open one.
@@ -614,65 +628,68 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
             transition={{ duration: 0.18 }}
             className="pointer-events-none absolute inset-y-0 inset-x-safe"
           >
-            {/* On an iPhone that folds the buttons stand down the camera's side (Rail), and the row keeps its height for the name. */}
-            <motion.div
+            {/* Close stands where every screen keeps its way back, 16px in and 6px under the status bar, at every
+                width short of the sidebar's: a photo opened from a chat on a tablet has its Close where the chat's
+                way back was (src/ui/bar.tsx). In the desktop app the row is the window's title bar, as every bar
+                is there, and keeps clear of the window's own buttons, which float over a photo as over any screen.
+                Wide in a browser, where no screen has a way back to line up with, the buttons stand a little
+                further in from the corners. On an iPhone that folds they stand down the camera's side (Rail), and
+                the row keeps its height for the name.
+                (A header, as every bar is: it's how the buttons at the side know to stand under Close.) */}
+            <motion.header
               style={{ opacity: chromeOpacity }}
-              className="flex items-center gap-2 px-3 pt-[max(env(safe-area-inset-top),12px)] rail:box-content rail:h-11 sm:px-5 sm:pt-5"
+              className="flex items-center gap-2 px-4 pt-[calc(env(safe-area-inset-top)+0.375rem)] rail:box-content rail:h-11 not-desktop:wide:px-5 not-desktop:wide:pt-5 desktop:h-(--titlebar-h) desktop:pt-0"
             >
-              <Rail lead>
-                <button
-                  ref={closeButton}
-                  type="button"
-                  onClick={() => close()}
-                  aria-label="Close"
-                  title="Close"
-                  className={inStrip}
-                >
-                  <X size={20} strokeWidth={2} />
-                </button>
-              </Rail>
+              {/* (The two sides take equal shares, so the name is in the middle whatever stands on each.) */}
+              <div className="flex flex-1 basis-0">
+                <WindowControlsGap side="start" />
+                <Rail lead>
+                  <button
+                    ref={closeButton}
+                    type="button"
+                    onClick={() => close()}
+                    aria-label="Close"
+                    title="Close"
+                    className={inStrip}
+                  >
+                    <X size={20} strokeWidth={2} />
+                  </button>
+                </Rail>
+              </div>
               {here.when ? (
-                <div className="min-w-0 flex-1 px-2 text-center">
+                <div className="min-w-0 px-2 text-center">
                   <p className="truncate text-footnote font-semibold text-ink">{here.name ?? name}</p>
                   <p className="truncate text-caption text-ink-2 tabular-nums">{here.when}</p>
                 </div>
               ) : (
-                <div className="min-w-0 flex-1 truncate px-2 text-center text-footnote font-medium text-ink-2">
+                <div className="min-w-0 truncate px-2 text-center text-footnote font-medium text-ink-2">
                   {here.name ?? name}
                   {photos.length > 1 && <span className="text-ink-3"> · {at + 1} of {total ?? photos.length}</span>}
                 </div>
               )}
-              <Rail>
-                {share && (
-                  <button
-                    type="button"
-                    onClick={share}
-                    aria-label="Share"
-                    title="Share"
-                    className={inStrip}
-                  >
-                    <Share size={19} strokeWidth={1.9} />
-                  </button>
-                )}
-                {save && (
-                  <button
-                    type="button"
-                    onClick={save}
-                    aria-label="Save"
-                    title="Save"
-                    className={inStrip}
-                  >
-                    <Download size={19} strokeWidth={1.9} />
-                  </button>
-                )}
-                {there && (
-                  <a {...there.link} aria-label={there.label} title={there.label} className={inStrip}>
-                    <ArrowUpRight size={20} strokeWidth={2} />
-                  </a>
-                )}
-              </Rail>
-              {!share && !save && !there && <div className="size-11 rail:hidden" />}
-            </motion.div>
+              <div className="flex flex-1 basis-0 justify-end">
+                <Rail>
+                  <Several on={several}>
+                    {share && (
+                      <button type="button" onClick={share} aria-label="Share" title="Share" className={action}>
+                        <Share size={19} strokeWidth={1.9} />
+                      </button>
+                    )}
+                    {save && (
+                      <button type="button" onClick={save} aria-label="Save" title="Save" className={action}>
+                        <Download size={19} strokeWidth={1.9} />
+                      </button>
+                    )}
+                    {there && (
+                      <a {...there.link} aria-label={there.label} title={there.label} className={action}>
+                        <ArrowUpRight size={20} strokeWidth={2} />
+                      </a>
+                    )}
+                  </Several>
+                </Rail>
+                <WindowControlsGap side="end" />
+              </div>
+            </motion.header>
             {here.from && (
               <motion.div
                 style={{ opacity: chromeOpacity }}
@@ -683,7 +700,7 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
                   type="button"
                   onClick={here.from.onOpen}
                   title="Go to the chat"
-                  className="pressable glass pointer-events-auto flex h-11 max-w-[min(34rem,100%)] min-w-0 items-center gap-1 rounded-full pr-2.5 pl-4 text-subhead text-ink shadow-float ring-[0.5px] ring-line-strong"
+                  className="pressable soft-glass pointer-events-auto flex h-11 max-w-[min(34rem,100%)] min-w-0 items-center gap-1 rounded-full pr-2.5 pl-4 text-subhead text-ink"
                 >
                   <span className="min-w-0 truncate">
                     {here.from.quoted ? `“${here.from.words}”` : here.from.words}
@@ -694,34 +711,35 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
             )}
             {/* A mouse has no swipe. */}
             {photos[at - 1] && (
-              <motion.button
-                type="button"
+              <motion.span
                 style={{ opacity: chromeOpacity }}
-                onClick={() => turn(-1)}
-                aria-label="Previous photo"
-                title="Previous photo"
-                className={cn(button, 'pointer-events-auto [@media(hover:none)]:hidden absolute left-5 top-1/2 -translate-y-1/2')}
+                className="pointer-events-auto absolute top-1/2 left-5 flex -translate-y-1/2 [@media(hover:none)]:hidden"
               >
-                <ChevronLeft size={22} strokeWidth={2} />
-              </motion.button>
+                <button type="button" onClick={() => turn(-1)} aria-label="Previous photo" title="Previous photo" className={button}>
+                  <ChevronLeft size={22} strokeWidth={2} />
+                </button>
+              </motion.span>
             )}
             {photos[at + 1] && (
-              <motion.button
-                type="button"
+              <motion.span
                 style={{ opacity: chromeOpacity }}
-                onClick={() => turn(1)}
-                aria-label="Next photo"
-                title="Next photo"
-                className={cn(button, 'pointer-events-auto [@media(hover:none)]:hidden absolute right-5 top-1/2 -translate-y-1/2')}
+                className="pointer-events-auto absolute top-1/2 right-5 flex -translate-y-1/2 [@media(hover:none)]:hidden"
               >
-                <ChevronRight size={22} strokeWidth={2} />
-              </motion.button>
+                <button type="button" onClick={() => turn(1)} aria-label="Next photo" title="Next photo" className={button}>
+                  <ChevronRight size={22} strokeWidth={2} />
+                </button>
+              </motion.span>
             )}
           </motion.div>
         )}
       </AnimatePresence>
     </div>
   )
+}
+
+/** One capsule around a photo's buttons when there's more than one. */
+function Several({ on, children }: { on: boolean; children: ReactNode }) {
+  return on ? <GlassGroup className="pointer-events-auto">{children}</GlassGroup> : children
 }
 
 type Geometry = (p: number, dx: number, dy: number, z: number, px: number, py: number, left: number) => { scale: number; x: number; y: number; clip: string }

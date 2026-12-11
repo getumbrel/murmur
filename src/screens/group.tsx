@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useCallback, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useLocation } from 'wouter'
 import { MotionConfig } from 'motion/react'
 import { toast } from 'sonner'
@@ -6,6 +6,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Thread } from '@/features/chat/thread'
 import { groupDraft } from '@/features/chat/use-draft'
 import { GroupHeader } from '@/features/group/group-header'
+import { HeaderFade } from '@/features/chat-screen/header-parts'
+import { BackBadge, backHint, useElsewhere } from '@/features/chat-screen/elsewhere'
 import { GroupComposer, type GroupComposerHandle } from '@/features/group/group-composer'
 import { GroupEmpty } from '@/features/group/group-empty'
 import { GroupSheet } from '@/features/group/group-sheet'
@@ -43,14 +45,14 @@ export function GroupScreen({ groupId }: { groupId: string }) {
   const wide = useIsWide()
   const fine = useFinePointer()
   const [, navigate] = useLocation()
-  const root = useRef<HTMLDivElement>(null)
-  const scrolled = useScrolled(root)
   const [sheet, setSheet] = useState(false)
   const chats = useGroupChats(groupId)
   const qc = useQueryClient()
   const [draft, setDraft] = useState<{ mentioned: string[]; typing: boolean }>({ mentioned: [], typing: false })
   // A Hermes from before 0.23 takes words alone: then photos and files aren't offered at all.
   const files = useGroupTakesFiles(groupId)
+  // What's going on in the rest of Murmur while you're in here, on the way back, as in a one-to-one chat.
+  const elsewhere = useElsewhere(groupId)
 
   const onDraftChange = useCallback((d: { mentioned: string[]; typing: boolean }) => setDraft(d), [])
   // Reply to a part of what someone said: the passage waits above the box for your words.
@@ -92,12 +94,15 @@ export function GroupScreen({ groupId }: { groupId: string }) {
   return (
     <MotionConfig reducedMotion="user">
       <div
-        ref={root}
         // The keyboard takes its share of the screen, as in a one-to-one chat.
         className="hue-scope relative h-dvh overflow-hidden bg-bg safe-x keyboard:h-[calc(100dvh-var(--keyboard))]"
         style={{ '--hue': HUE } as CSSProperties}
       >
         <Wash hues={members.map((m) => m.hue)} />
+        {/* The thread dissolves into the top of the page before it reaches the bar, as a one-to-one chat's does. */}
+        <HeaderFade>
+          <Wash hues={members.map((m) => m.hue)} />
+        </HeaderFade>
         {/* The screen's heading, for finding your way by headings; the header shows the name. */}
         <h1 className="sr-only">{group?.name ?? 'Group chat'}</h1>
 
@@ -109,15 +114,16 @@ export function GroupScreen({ groupId }: { groupId: string }) {
           listening={listening}
           mentioned={draft.mentioned}
           showBack={!wide}
-          scrolled={scrolled}
           onOpen={() => setSheet(true)}
           onNewChat={newChat}
+          backBadge={<BackBadge unread={elsewhere.unread} waiting={elsewhere.waiting} />}
+          backHint={backHint(elsewhere.unread, elsewhere.waiting)}
         />
 
         <Thread
-          // Messages start below the header and scroll under its glass.
+          // Messages start below the header, and dissolve as they scroll up toward it.
           className={cn(
-            '[&>[role=log]>div]:pt-[calc(3.5rem+env(safe-area-inset-top))]',
+            '[&>[role=log]>div]:pt-[calc(4.5rem+env(safe-area-inset-top))]',
             coldStart && loaded && '[&>[role=log]>div>div:first-child]:animate-fade',
           )}
           items={loaded ? items : []}
@@ -198,7 +204,8 @@ export function GroupScreen({ groupId }: { groupId: string }) {
 
 /**
  * Everyone's colour, barely there, behind the header: a one-to-one chat's
- * wash (screens/chat.tsx), one soft pool per member, side by side.
+ * light (screens/chat.tsx), one soft pool per member, side by side. (Drawn
+ * twice, as that is: behind everything, and in what the thread dissolves into.)
  */
 function Wash({ hues }: { hues: number[] }) {
   const shown = hues.slice(0, 4)
@@ -222,20 +229,6 @@ function Wash({ hues }: { hues: number[] }) {
       ))}
     </div>
   )
-}
-
-/** Whether the thread (inside `root`) has messages scrolled beneath the header. */
-function useScrolled(root: RefObject<HTMLElement | null>) {
-  const [scrolled, setScrolled] = useState(false)
-  useEffect(() => {
-    const log = root.current?.querySelector('[role=log]')
-    if (!log) return
-    const update = () => setScrolled(log.scrollTop > 2)
-    update()
-    log.addEventListener('scroll', update, { passive: true })
-    return () => log.removeEventListener('scroll', update)
-  }, [root])
-  return scrolled
 }
 
 /** The shape of a conversation while it loads; quick loads never see it. */

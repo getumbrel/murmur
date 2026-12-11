@@ -1,5 +1,5 @@
 import type { ChatItem } from '@/features/chat/types'
-import { proseOf } from '@shared/message.ts'
+import { DIAGRAM, proseOf } from '@shared/message.ts'
 
 // Find in a chat: where the words you typed are, among everything said in it.
 // A long chat only draws the messages near where you are, so the chat itself
@@ -59,8 +59,7 @@ export function placesIn(text: string, needle: string): [start: number, end: num
 /** A reply's words about as they read on screen: its markdown's marks gone, its code kept. */
 const shown = (markdown: string) =>
   proseOf(markdown)
-    // A diagram: drawn as a picture (src/features/chat/diagram.tsx), so not words to find, on screen or off.
-    .replace(/^[^\S\n]*(`{3,}|~{3,})[^\S\n]*mermaid\b[^\n]*\n[\s\S]*?(?:^[^\S\n]*\1[^\S\n]*$|(?![\s\S]))/gim, '')
+    .replace(DIAGRAM, '')
     // A code block's fences, and the language named on them.
     .replace(/^[^\S\n]*(?:```|~~~).*$/gm, '')
     // Links and pictures: their words.

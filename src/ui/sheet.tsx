@@ -50,6 +50,22 @@ type Props = {
   width?: number
 }
 
+// While a sheet is open the page behind it doesn't scroll: Radix's doing, with a rule on <body> that also
+// sets a custom property there. A custom property is inherited, so setting one on <body> has the browser
+// work out the style of every element on the page again, as the sheet opens and again as it closes (most of
+// a tenth of a second on a slow phone, with a roster on screen). Nothing below <body> reads this one: said
+// to be a length that isn't inherited, setting it touches <body> alone.
+try {
+  CSS.registerProperty({
+    name: '--removed-body-scroll-bar-size',
+    syntax: '<length>',
+    inherits: false,
+    initialValue: '0px',
+  })
+} catch {
+  // An older browser, or it's registered already: the page is styled again, as before.
+}
+
 const enter = { type: 'spring', visualDuration: 0.32, bounce: 0 } as const
 const leave = { type: 'spring', visualDuration: 0.26, bounce: 0 } as const
 const fade = { duration: 0.15, ease: 'easeOut' } as const
@@ -115,10 +131,12 @@ export function Sheet({
               asChild
               forceMount
               // Land focus on the sheet itself, not its close button.
+              // (Without scrolling to it: it's fixed in place, and finding out where it is would lay the page out
+              // an extra time on the way in.)
               onOpenAutoFocus={(e) => {
                 e.preventDefault()
                 opener.current = document.activeElement as HTMLElement | null
-                ;(e.currentTarget as HTMLElement | null)?.focus()
+                ;(e.currentTarget as HTMLElement | null)?.focus({ preventScroll: true })
               }}
               // Radix returns focus to a Dialog.Trigger, which sheets don't use: hand it back to the opener,
               // unless something has taken it since (the chat a sheet just opened, ready to type in).
@@ -139,6 +157,7 @@ export function Sheet({
                   className={cn(
                     'fixed top-1/2 left-safe-center z-50 flex max-h-[min(720px,calc(100dvh-48px))] flex-col overflow-hidden',
                     'rounded-2xl bg-elevated shadow-float outline-none ring-1 ring-line',
+                    OWN_POINTER,
                     className,
                   )}
                   style={{ ...style, width, x: '-50%', y: '-50%' }}
@@ -146,6 +165,7 @@ export function Sheet({
                   animate={{ opacity: 1, scale: covered && !reduce ? 0.96 : 1, transition: reduce ? fade : enter }}
                   exit={reduce ? { opacity: 0, transition: fade } : { opacity: 0, scale: 0.97, transition: leave }}
                 >
+                  <PageBehind />
                   <SheetHeader title={title} hideTitle={hideTitle} back={back} description={description} />
                   <SheetBody className="[--sheet-l:--spacing(6)] [--sheet-r:--spacing(6)] pb-6">{children}</SheetBody>
                   {footer && <div className="hairline-t px-6 py-4">{footer}</div>}
@@ -160,6 +180,7 @@ export function Sheet({
                     // an iPad held upright centres it, and a screen only a little wider (an open Duo) keeps it edge to edge.
                     'fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[calc(100dvh-env(safe-area-inset-top)-12px)] flex-col min-[720px]:max-w-[640px]',
                     'origin-bottom rounded-t-2xl bg-elevated shadow-sheet outline-none',
+                    OWN_POINTER,
                     className,
                   )}
                   style={style}
@@ -181,6 +202,7 @@ export function Sheet({
                   onDrag={onDrag}
                   onDragEnd={onDragEnd}
                 >
+                  <PageBehind />
                   {/* The sheet is as wide as the screen (up to 640px); what's on it keeps to the page's column (safe-x), its handle too. */}
                   <div
                     className="group flex h-6 flex-none cursor-grab touch-none items-center justify-center safe-x active:cursor-grabbing"
@@ -208,6 +230,41 @@ export function Sheet({
       </AnimatePresence>
     </Dialog.Root>
   )
+}
+
+// ── What opening costs ──────────────────────────────────────────────────────
+// Radix makes a sheet modal by turning pointer events off on <body> and back on, inline, on the sheet.
+// Pointer events are inherited, so each of those has the browser work out again the style of everything
+// under it: the whole page behind as the sheet opens and again as it closes, and the whole sheet a moment
+// after it's drawn. On a slow phone, with a roster on screen, that was most of the wait for a sheet.
+// Neither changes anything that can be pressed, so neither is let through:
+//
+// - The sheet says `auto` for itself from the first frame (a class, so Radix's inline `none` still wins
+//   when another sheet or a menu is over it). Radix saying `auto` a moment later changes nothing.
+// - While a sheet is up, the page's root says `auto` for itself too, which is what it was inheriting, so
+//   <body>'s change stops there. The scrim covers the page and takes every press meant for it, as before.
+//   It's let go when the last sheet has gone, after Radix has put <body> back, so that changes nothing either.
+
+const OWN_POINTER = 'pointer-events-auto'
+
+let sheetsUp = 0
+
+/** Rendered inside a sheet: keeps <body>'s pointer events from reaching the page behind while it's up. */
+function PageBehind() {
+  // Before Radix's own effect turns <body>'s off.
+  useLayoutEffect(() => {
+    const page = document.getElementById('root')
+    if (page && sheetsUp++ === 0) page.style.pointerEvents = 'auto'
+  }, [])
+  // After Radix's has turned them back on: a parent's effects are undone before its children's.
+  useEffect(
+    () => () => {
+      const page = document.getElementById('root')
+      if (page && --sheetsUp === 0) page.style.pointerEvents = ''
+    },
+    [],
+  )
+  return null
 }
 
 function SheetHeader({

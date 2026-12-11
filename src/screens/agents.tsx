@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { MotionConfig, motion, useReducedMotion } from 'motion/react'
 import { Plus } from 'lucide-react'
-import { IconButton } from '@/ui/button'
+import { GlassButton } from '@/ui/glass'
 import { Skeleton } from '@/ui/skeleton'
 import { useIsWide } from '@/lib/use-media'
 import { useAgents, type Agent } from '@/state/agents'
@@ -36,7 +36,7 @@ export function AgentsScreen() {
   const wide = useIsWide()
   const actions = useAgentActions()
   const reduce = useReducedMotion()
-  const { page, title, scrolled, under, onScroll } = usePageScroll<HTMLHeadingElement>('agents')
+  const { page, title, under, onScroll } = usePageScroll<HTMLHeadingElement>('agents')
   const [arrive] = useState(() => !greeted && !reduce)
   useEffect(() => {
     if (agents) greeted = true
@@ -79,19 +79,19 @@ export function AgentsScreen() {
       <div ref={page} onScroll={onScroll} className="h-dvh overflow-y-auto overscroll-contain bg-bg safe-x">
         <PageBar
           title="Agents"
-          scrolled={scrolled}
+          column={960}
           under={under}
-          back={wide ? undefined : { href: '/', label: 'Murmur' }}
+          back={wide ? undefined : { href: '/', to: 'Murmur' }}
           trailing={
             wide ? undefined : (
-              <IconButton size="lg" label="New agent" onClick={actions.newAgent}>
-                <Plus size={20} strokeWidth={1.85} />
-              </IconButton>
+              <GlassButton label="New agent" onClick={actions.newAgent}>
+                <Plus size={20} strokeWidth={1.85} aria-hidden />
+              </GlassButton>
             )
           }
         />
         <div className="mx-auto w-full max-w-[60rem] px-5 pb-[max(40px,env(safe-area-inset-bottom))] md:px-8">
-          <div className="pt-1 pb-5 md:pt-6 md:pb-7">
+          <div className="pt-2 pb-5 md:pt-6 md:pb-7">
             <h1 ref={title} className="text-large font-semibold tracking-[-0.025em]">
               Agents
             </h1>

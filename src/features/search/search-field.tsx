@@ -4,7 +4,9 @@ import { Spinner } from '@/ui/spinner'
 import { cn } from '@/lib/cn'
 
 // The rounded search well: a magnifier, the text, and a clear button (or a
-// small spinner while results are on their way).
+// small spinner while results are on their way). At the foot of Home it's a
+// capsule of soft glass instead (`look="glass"`), as tall as the button beside
+// it: the list runs on under it, and a tap makes it the field it already is.
 
 type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'size'> & {
   value: string
@@ -12,21 +14,24 @@ type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 
   /** Results are on their way. */
   busy?: boolean
   size?: 'md' | 'sm'
+  /** `glass`: the 52px floating capsule at the foot of Home (`size` doesn't apply). */
+  look?: 'well' | 'glass'
 }
 
 export const SearchField = forwardRef<HTMLInputElement, Props>(function SearchField(
-  { value, onValueChange, busy, size = 'md', className, placeholder = 'Search chats', ...props },
+  { value, onValueChange, busy, size = 'md', look = 'well', className, placeholder = 'Search chats', ...props },
   ref,
 ) {
-  const sm = size === 'sm'
+  const glass = look === 'glass'
+  const sm = size === 'sm' && !glass
   return (
     <label className={cn('relative flex min-w-0 flex-1 items-center', className)}>
       <Search
-        size={sm ? 15 : 17}
+        size={glass ? 18 : sm ? 15 : 17}
         strokeWidth={2}
         aria-hidden
         // In the sidebar the magnifier's ink lands on the 24px content line.
-        className={cn('pointer-events-none absolute text-ink-3', sm ? 'left-3.5' : 'left-3')}
+        className={cn('pointer-events-none absolute z-10 text-ink-3', glass ? 'left-4.5' : sm ? 'left-3.5' : 'left-3')}
       />
       <input
         ref={ref}
@@ -40,15 +45,18 @@ export const SearchField = forwardRef<HTMLInputElement, Props>(function SearchFi
         spellCheck={false}
         enterKeyHint="search"
         className={cn(
-          'w-full rounded-xl bg-fill-2 text-ink outline-none placeholder:text-ink-3',
-          'ring-1 ring-transparent ring-inset transition-[background-color,box-shadow] duration-200 focus:ring-line-strong',
+          'w-full text-ink outline-none placeholder:text-ink-3',
           '[&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden',
+          glass
+            ? // (No ring of its own: the glass has its hairline, and its shadow is the box-shadow a ring would replace.)
+              'h-13 appearance-none rounded-full pr-12 pl-11.5 text-body soft-glass'
+            : 'rounded-xl bg-fill-2 ring-1 ring-transparent ring-inset transition-[background-color,box-shadow] duration-200 focus:ring-line-strong',
           // 16px keeps iOS from zooming; the sidebar's mouse-first field can be smaller.
-          sm ? 'h-9 pr-8 pl-9 text-body pointer-fine:text-subhead' : 'h-10 pr-9 pl-9.5 text-body',
+          !glass && (sm ? 'h-9 pr-8 pl-9 text-body pointer-fine:text-subhead' : 'h-10 pr-9 pl-9.5 text-body'),
         )}
         {...props}
       />
-      <span className={cn('absolute grid place-items-center', sm ? 'right-1' : 'right-1.5')}>
+      <span className={cn('absolute grid place-items-center', glass ? 'right-3' : sm ? 'right-1' : 'right-1.5')}>
         {busy ? (
           <span className="grid size-7 animate-fade place-items-center text-ink-3">
             <Spinner size={14} />

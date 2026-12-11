@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { ArrowUp, ChevronLeft, Dices, Pause, Play, Plus } from 'lucide-react'
 import { Buddy, BuddyRow, BuddyStack, type BuddyState } from '@/ui/buddy'
 import { Orb } from '@/ui/orb'
+import { glassControl } from '@/ui/glass'
 import { Segmented } from '@/ui/segmented'
 import { Toggle } from '@/ui/toggle'
 import { HUES } from '@/lib/hues'
@@ -138,6 +139,15 @@ function Roster() {
   )
 }
 
+/** The way back as a header draws it (src/ui/bar.tsx), for show. */
+function MockBack() {
+  return (
+    <span aria-hidden className={glassControl('glass', 'size-11')}>
+      <ChevronLeft size={24} strokeWidth={2} className="-ml-0.5" />
+    </span>
+  )
+}
+
 function ChatMock({ state }: { state: BuddyState }) {
   const subtitle: Record<BuddyState, string> = {
     idle: 'Online',
@@ -152,10 +162,10 @@ function ChatMock({ state }: { state: BuddyState }) {
   }
   return (
     <div className="hue-scope flex h-[560px] flex-col" style={{ ['--hue' as string]: 278 }}>
-      <div className="flex items-center gap-1 border-b border-line px-2 py-2">
-        <ChevronLeft size={26} className="text-accent" />
+      <div className="flex items-center gap-2.5 px-4 py-1.5">
+        <MockBack />
         <Buddy hue={278} size={34} seed="atlas" state={state} />
-        <div className="ml-2 min-w-0">
+        <div className="min-w-0">
           <p className="text-subhead leading-5 font-semibold">Atlas</p>
           <p className={cn('text-caption', state === 'idle' || state === 'offline' ? 'text-ink-3' : 'text-accent')}>
             {subtitle[state]}
@@ -199,18 +209,18 @@ function GroupMock() {
   const sp = speaker === 3 ? undefined : speaker
   return (
     <div className="flex flex-col">
-      <div className="flex items-center gap-1 border-b border-line px-2 py-2.5">
-        <ChevronLeft size={26} className="text-accent" />
+      <div className="flex items-center gap-2.5 px-4 py-1.5">
+        <MockBack />
         <BuddyStack hues={[278, 28]} seeds={['atlas', 'juniper']} size={40} />
-        <div className="ml-2">
+        <div>
           <p className="text-subhead leading-5 font-semibold">Weekend plan</p>
           <p className="text-caption text-ink-3">Atlas, Juniper</p>
         </div>
       </div>
-      <div className="flex items-center gap-1 border-b border-line px-2 py-2.5">
-        <ChevronLeft size={26} className="text-accent" />
+      <div className="flex items-center gap-2.5 px-4 py-1.5">
+        <MockBack />
         <BuddyStack hues={[160, 250, 338]} seeds={['sage', 'nova', 'milo']} size={40} />
-        <div className="ml-2">
+        <div>
           <p className="text-subhead leading-5 font-semibold">Studio crew</p>
           <p className="text-caption text-ink-3">Sage, Nova, Milo</p>
         </div>

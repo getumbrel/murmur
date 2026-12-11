@@ -1,9 +1,10 @@
 import { useState, type CSSProperties } from 'react'
 import { useLocation } from 'wouter'
-import { MotionConfig } from 'motion/react'
+import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { SquarePen } from 'lucide-react'
 import { toast } from 'sonner'
-import { Button, IconButton } from '@/ui/button'
+import { Button } from '@/ui/button'
+import { BAR_ROUND, GlassButton, GlassWord } from '@/ui/glass'
 import { useIsWide } from '@/lib/use-media'
 import { cn } from '@/lib/cn'
 import { useUpFrom } from '@/lib/transitions'
@@ -20,7 +21,8 @@ import { SkillsSheet, teachMessage } from '@/features/skills'
 import { VaultSheet } from '@/features/vault'
 import { RoutineDetailSheet, RoutineNewsList, RoutinesSheet } from '@/features/routines'
 import { NotFound } from '@/features/chat-screen/not-found'
-import { AgentHero } from '@/features/agent-page/hero'
+import { backTo } from '@/features/chat-screen/back-to'
+import { AgentHero, HeroLight } from '@/features/agent-page/hero'
 import { QuickActions } from '@/features/agent-page/quick-actions'
 import { ChatList } from '@/features/agent-page/chat-list'
 import { AgentModelSheet } from '@/features/agent-page/model-sheet'
@@ -37,7 +39,15 @@ import { useAgentChatList } from '@/features/agent-page/chats'
 // Phones reach it from a chat's header and go back to that chat; wide screens
 // show it beside the sidebar.
 
+/** The page's column, and how far under the bar the Buddy stands: clear of where the bar's dissolve ends. */
+const COLUMN = 'relative mx-auto w-full max-w-[40rem] pt-4 md:pt-8'
+
 type Sheet = 'model' | 'routines' | 'memory' | 'skills' | 'apps' | 'mcp' | 'passwords' | 'messaging'
+
+// New chat's arrival in the bar. The round fades as itself, so its glass has the page behind it from the
+// first frame (inside something fading, a blur only sees what's fading with it); what it stands in grows.
+const FadingGlassButton = motion.create(GlassButton)
+const ARRIVES = { duration: 0.2, ease: [0.16, 1, 0.3, 1] } as const
 
 export function AgentScreen({ agentId }: { agentId: string }) {
   const agents = useAgents()
@@ -49,7 +59,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
   // What its routines found has its own place here, From routines.
   const chats = useAgentChatList(agent, { results: false })
   const actions = useAgentActions()
-  const { page, title, scrolled, under, onScroll } = usePageScroll<HTMLHeadingElement>(`agent:${agentId}`)
+  const { page, title, under, onScroll } = usePageScroll<HTMLHeadingElement>(`agent:${agentId}`)
   const [sheet, setSheet] = useState<Sheet | null>(null)
   // A login asked for from Apps, for an app it doesn't have: Passwords opens on it.
   const [adding, setAdding] = useState<{ kind: VaultKind; site?: string }>()
@@ -92,6 +102,15 @@ export function AgentScreen({ agentId }: { agentId: string }) {
   // Teaching it a skill works the same way: it writes the skill down itself, and Skills watches for it.
   const teach = (text: string) => tell(teachMessage(text))
 
+  // The agent's colour, barely there, behind the top of its page: edge to edge, and centred on the Buddy
+  // where a side of the window isn't the page's (styles.css, "The shape of the window").
+  const light = (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute inset-x-0 top-0 h-96 bg-[radial-gradient(60%_100%_at_calc(50%+(var(--edge-left)-var(--edge-right))/2)_0%,var(--accent-soft),transparent)] opacity-80"
+    />
+  )
+
   return (
     <MotionConfig reducedMotion="user">
       <div
@@ -100,46 +119,60 @@ export function AgentScreen({ agentId }: { agentId: string }) {
         className="hue-scope relative h-dvh overflow-y-auto overscroll-contain bg-bg safe-x"
         style={{ '--hue': agent.hue } as CSSProperties}
       >
-        {/* The agent's colour, barely there, behind the top of its page: edge to edge, and centred on the Buddy
-            where a side of the window isn't the page's (styles.css, "The shape of the window"). */}
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-0 h-96 bg-[radial-gradient(60%_100%_at_calc(50%+(var(--edge-left)-var(--edge-right))/2)_0%,var(--accent-soft),transparent)] opacity-80"
-        />
+        {light}
         <PageBar
           title={agent.name}
-          scrolled={scrolled}
           under={under}
-          back={wide ? undefined : { href: up, label: 'Back' }}
+          back={wide ? undefined : { href: up, to: backTo(up, agent.name) }}
+          // What the page dissolves into under the bar: its own top, both lights where the page has them.
+          light={
+            <>
+              {light}
+              <div className={COLUMN}>
+                <HeroLight />
+              </div>
+            </>
+          }
           trailing={
-            // New chat joins once the big button has scrolled away; Edit holds the corner.
-            <IconButton
-              size="lg"
-              label="New chat"
-              onClick={newChat}
-              tabIndex={under ? 0 : -1}
-              aria-hidden={!under}
-              className={cn(
-                'transition-[opacity,transform] duration-200 ease-[var(--ease-out)]',
-                under ? 'scale-100 opacity-100' : 'pointer-events-none scale-90 opacity-0',
-              )}
-            >
-              <SquarePen size={20} strokeWidth={1.85} />
-            </IconButton>
+            // New chat joins once the big button has scrolled away; Edit holds the corner. Its place is kept
+            // while it's away, so the small title has the same room either way, but the round itself is only
+            // in the page while it's shown: glass that can't be seen still costs a blur on every frame.
+            // (On the narrowest phones it doesn't join: the big button is a short scroll away, and the
+            // agent's name needs the room and the middle of the row more than a second way to it does.)
+            <span className={cn('flex flex-none @max-[22rem]:hidden', BAR_ROUND)}>
+              <AnimatePresence initial={false}>
+                {under && (
+                  <motion.span
+                    key="new-chat"
+                    className="flex"
+                    initial={{ scale: 0.9 }}
+                    animate={{ scale: 1 }}
+                    exit={{ scale: 0.9 }}
+                    transition={ARRIVES}
+                  >
+                    <FadingGlassButton
+                      label="New chat"
+                      onClick={newChat}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={ARRIVES}
+                    >
+                      <SquarePen size={20} strokeWidth={1.85} aria-hidden />
+                    </FadingGlassButton>
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </span>
           }
           words={
-            <button
-              type="button"
-              onClick={() => actions.edit(agent)}
-              aria-label={`Edit ${agent.name}`}
-              className="pressable touch-target flex h-11 items-center rounded-full px-3.5 text-body text-accent hover:bg-fill-1"
-            >
+            <GlassWord onClick={() => actions.edit(agent)} aria-label={`Edit ${agent.name}`}>
               Edit
-            </button>
+            </GlassWord>
           }
         />
 
-        <div className="relative mx-auto w-full max-w-[40rem] pt-2 pb-[max(40px,env(safe-area-inset-bottom))] md:pt-8">
+        <div className={cn(COLUMN, 'pb-[max(40px,env(safe-area-inset-bottom))]')}>
           <AgentHero
             agent={agent}
             status={status}

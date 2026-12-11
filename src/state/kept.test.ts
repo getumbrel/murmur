@@ -1,42 +1,73 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { Helpers } from '@/features/chat/helpers'
 import type { ChatItem } from '@/features/chat/types'
+import { QueryClient } from '@tanstack/react-query'
+import { keepChat, keptChat, keepLists, rewriteKeptList } from './kept'
+import { forgetSaid, forgetUnknown, watchSaid } from './said'
 
-// What this device keeps of a conversation, as it shows it again while Hermes can't be read.
+// The lists and conversations this device keeps for when nothing can be reached, over a
+// stand-in for the browser's storage that holds what's put in it.
 
-vi.mock('@/hermes/instance', () => ({ firstHermes: () => null, hermesOf: () => null, scopeOf: () => 'here' }))
+type Range = { lower: string; upper: string }
+type Row = { key: string; queryKey: unknown[]; data: unknown }
 
-// A tiny IndexedDB.
-const stores = new Map<string, Map<string, unknown>>()
-const later = (fn: () => void) => void Promise.resolve().then(fn)
-vi.stubGlobal('IDBKeyRange', { bound: (lower: string, upper: string) => ({ lower, upper }) })
-vi.stubGlobal('indexedDB', {
-  open: () => {
-    const db = {
-      createObjectStore: (name: string) => stores.set(name, new Map()),
-      transaction: (name: string) => {
-        const store = stores.get(name) ?? stores.set(name, new Map()).get(name)!
-        const tx = { oncomplete: undefined as undefined | (() => void), objectStore: () => objectStore }
-        const done = (result?: unknown) => (later(() => tx.oncomplete?.()), { result })
-        const objectStore = {
-          put: (row: { key: string }) => done(void store.set(row.key, structuredClone(row))),
-          get: (key: string) => done(structuredClone(store.get(key))),
-          getAll: (range: { lower: string; upper: string }) =>
-            done([...store.entries()].filter(([k]) => k >= range.lower && k <= range.upper).map(([, v]) => structuredClone(v))),
-          delete: (key: string) => done(void store.delete(key)),
-        }
-        return tx
-      },
-    }
-    const req = { result: db } as { result: unknown; onupgradeneeded?: () => void; onsuccess?: () => void }
-    later(() => (stores.size || req.onupgradeneeded?.(), req.onsuccess?.()))
-    return req
-  },
+/** Just enough of IndexedDB for what's kept: stores of rows by key, answering a moment later as the real one does. */
+function storage() {
+  const stores: Record<string, Map<string, Row>> = {}
+  const later = (work: () => void) => void Promise.resolve().then(work)
+  const database = {
+    createObjectStore: (name: string) => void (stores[name] = new Map()),
+    close: () => {},
+    transaction: (name: string) => {
+      const tx: { oncomplete?: () => void; objectStore: () => unknown } = {
+        objectStore: () => ({
+          getAll: ({ lower, upper }: Range) => ({
+            result: [...stores[name].values()].filter(({ key }) => key >= lower && key <= upper).map((row) => structuredClone(row)),
+          }),
+          get: (key: string) => {
+            const request: { result?: Row; onsuccess?: () => void } = {}
+            later(() => {
+              request.result = structuredClone(stores[name].get(key))
+              request.onsuccess?.()
+            })
+            return request
+          },
+          put: (row: Row) => void stores[name].set(row.key, structuredClone(row)),
+          delete: (key: string) => void stores[name].delete(key),
+        }),
+      }
+      later(() => later(() => tx.oncomplete?.()))
+      return tx
+    },
+  }
+  const indexedDB = {
+    open: () => {
+      const request: { result: typeof database; onupgradeneeded?: () => void; onsuccess?: () => void } = { result: database }
+      later(() => {
+        if (!stores.lists) request.onupgradeneeded?.()
+        request.onsuccess?.()
+      })
+      return request
+    },
+  }
+  return {
+    indexedDB,
+    IDBKeyRange: { bound: (lower: string, upper: string) => ({ lower, upper }) },
+    kept: () => [...(stores.lists?.values() ?? [])],
+    empty: () => Object.values(stores).forEach((rows) => rows.clear()),
+  }
+}
+
+// One for them all: the module opens its storage once and holds on to it.
+const store = storage()
+beforeEach(() => {
+  store.empty()
+  vi.stubGlobal('indexedDB', store.indexedDB)
+  vi.stubGlobal('IDBKeyRange', store.IDBKeyRange)
 })
-
-const { keepChat, keptChat } = await import('./kept')
-const { Helpers } = await import('@/features/chat/helpers')
+afterEach(() => vi.unstubAllGlobals())
 
 const helper = (subagentId: string, status: Extract<ChatItem, { kind: 'helper' }>['status'], more: Partial<ChatItem> = {}): ChatItem =>
   ({ kind: 'helper', id: `helper-${subagentId}`, subagentId, goal: 'Look', status, tools: 0, startedAt: 1, ...more }) as ChatItem
@@ -71,5 +102,129 @@ describe('a conversation kept with helpers out', () => {
     const items = (await keptChat('out-clock', 'default'))!.items.filter((i) => i.kind === 'helper')
     // (A time as words on it: "6s".)
     expect(renderToStaticMarkup(createElement(Helpers, { items, hue: 200, live: false }))).not.toMatch(/>[^<]*\b\d+[smh]\b[^<]*</)
+  })
+})
+
+describe('the last thing said, as this device keeps it', () => {
+  const key = ['chats', 'default', 'said']
+  const whole = { said: { c1: { text: 'Hello!', at: 1000, by: 'agent' }, c2: { text: 'Second', at: 2000, by: 'you' } }, reading: false, tag: 'whole' }
+  let qc: QueryClient
+  /** Long enough for what's waiting to be kept, and for the storage to have taken it. */
+  const settle = () => vi.advanceTimersByTimeAsync(1000)
+  const keptSaid = () => store.kept().find((row) => row.queryKey[2] === 'said')?.data
+
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    qc = new QueryClient()
+    keepLists(qc)
+    await settle()
+  })
+  afterEach(() => {
+    qc.clear()
+    vi.useRealTimers()
+  })
+
+  it('keeps an answer that’s whole', async () => {
+    qc.setQueryData(key, whole)
+    await settle()
+    expect(keptSaid()).toEqual(whole)
+    // And the list it's filed with, as ever.
+    qc.setQueryData(['chats', 'default'], [{ id: 'c1' }])
+    await settle()
+    expect(store.kept()).toHaveLength(2)
+  })
+
+  it('doesn’t put the lines read so far in a whole answer’s place', async () => {
+    qc.setQueryData(key, whole)
+    await settle()
+    // The server has started over: what it has read so far, then all of it.
+    qc.setQueryData(key, { said: { c1: whole.said.c1 }, reading: true, tag: 'part' })
+    await settle()
+    expect(keptSaid()).toEqual(whole)
+    const again = { said: { c1: whole.said.c1 }, reading: false, tag: 'again' }
+    qc.setQueryData(key, again)
+    await settle()
+    expect(keptSaid()).toEqual(again)
+  })
+
+  it('doesn’t keep a whole answer that gave way to a part before it was written down', async () => {
+    qc.setQueryData(key, whole)
+    await settle()
+    const newer = { ...whole, tag: 'newer' }
+    qc.setQueryData(key, newer)
+    await vi.advanceTimersByTimeAsync(100)
+    qc.setQueryData(key, { said: {}, reading: true, tag: 'part' })
+    await settle()
+    expect(keptSaid()).toEqual(whole)
+  })
+
+  it('doesn’t replace what it kept with nothing, from a server that keeps no lines', async () => {
+    qc.setQueryData(key, whole)
+    await settle()
+    qc.setQueryData(key, { said: {}, reading: false, tag: '', unknown: true })
+    await settle()
+    expect(keptSaid()).toEqual(whole)
+  })
+
+  it('changes what it kept where it’s kept, at once, and leaves alone what it never kept', async () => {
+    qc.setQueryData(key, whole)
+    await settle()
+    type Lines = { said: Record<string, unknown>; reading: boolean; tag: string }
+    rewriteKeptList<Lines>(key, (lines) => ({ ...lines, said: { c1: lines.said.c1 }, tag: '' }))
+    // (No waiting for an answer to be written down: only for the storage to take it.)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(keptSaid()).toEqual({ said: { c1: whole.said.c1 }, reading: false, tag: '' })
+    rewriteKeptList<Lines>(key, () => undefined)
+    rewriteKeptList(['chats', 'atlas', 'said'], () => ({ said: {} }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.kept()).toEqual([])
+  })
+
+  describe('of a chat or an agent deleted on this device', () => {
+    let stop: () => void
+    beforeEach(() => {
+      forgetUnknown()
+      vi.stubGlobal('window', { dispatchEvent: vi.fn() })
+      vi.stubGlobal('fetch', async () => new Response('{"ok":true}'))
+      stop = watchSaid(qc)
+    })
+    afterEach(() => stop())
+
+    it('lets go of the chat’s line at once, where an answer still being read would have left it for later', async () => {
+      qc.setQueryData(key, whole)
+      await settle()
+      // What's in hand is a part, which is never written over the whole answer that was kept.
+      qc.setQueryData(key, { ...whole, reading: true, tag: '' })
+      forgetSaid('default', 'c2')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(keptSaid()).toEqual({ said: { c1: whole.said.c1 }, reading: false, tag: '' })
+      await settle()
+      expect(keptSaid()).toEqual({ said: { c1: whole.said.c1 }, reading: false, tag: '' })
+    })
+
+    it('lets go of every line of the agent’s, and doesn’t write down an answer that was waiting to be', async () => {
+      qc.setQueryData(key, whole)
+      await settle()
+      // A newer answer, a moment before the agent was deleted: not yet written down, and not to be.
+      qc.setQueryData(key, { ...whole, tag: 'newer' })
+      await vi.advanceTimersByTimeAsync(100)
+      forgetSaid('default')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(keptSaid()).toBeUndefined()
+      await settle()
+      expect(keptSaid()).toBeUndefined()
+      expect(qc.getQueryData(key)).toBeUndefined()
+    })
+  })
+
+  it('puts back what it kept, to be shown until the server answers', async () => {
+    qc.setQueryData(key, whole)
+    await settle()
+    const next = new QueryClient()
+    keepLists(next)
+    await settle()
+    expect(next.getQueryData(key)).toEqual(whole)
+    expect(next.getQueryState(key)?.dataUpdatedAt).toBe(0)
+    next.clear()
   })
 })

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { create } from 'zustand'
@@ -11,6 +11,7 @@ import { setDeleted } from '@/state/made'
 import { settledAt, useChatActivities, useChatUnread, type ChatActivity } from '@/state/status'
 import { heardReads } from '@/state/seen'
 import { resultLine, standingResults } from '@shared/routines.ts'
+import { keepSame } from '@/features/home/keep-same'
 
 // One agent's chats as people think of them, most recently active first: its
 // conversations, and a line for each routine that has found something, its
@@ -113,6 +114,7 @@ export function useAgentChatList(of: Agent | string | undefined, { results = tru
   const gone = useGone((s) => s.ids)
   const working = useChatActivities()
   const mainAt = (typeof of === 'string' ? roster?.find((a) => a.id === of) : of)?.mainChatAt
+  const last = useRef<AgentChat[]>(undefined)
   const data = useMemo(() => {
     if (!conversations.data) return undefined
     const seen = activity.data?.at ?? {}
@@ -169,7 +171,11 @@ export function useAgentChatList(of: Agent | string | undefined, { results = tru
     // A chat just deleted stays gone while its Undo is offered.
     const all = merge(chats, lines).filter((c) => !gone.has(c.id))
     const latest = all.reduce<AgentChat | undefined>((a, c) => (!c.result && (!a || c.at > a.at) ? c : a), undefined)
-    return all.map((c) => (c === latest ? { ...c, latest: true } : c))
+    // (Each of these is made afresh above: the ones that came out as they were are handed back as they were.)
+    return (last.current = keepSame(
+      last.current,
+      all.map((c) => (c === latest ? { ...c, latest: true } : c)),
+    ))
   }, [conversations.data, runs.data, news.data, activity.data, mainAt, gone, working])
   // The first time, wait for the routines too, so their lines don't push the chats down a beat later.
   const waiting = results && !news.data && news.isPending
@@ -202,7 +208,9 @@ export function useArchivedChats(agentId: string | undefined) {
     },
   })
   const data = useMemo(() => query.data?.filter((c) => !gone.has(c.id)), [query.data, gone])
-  return { ...query, data }
+  // Just what its lists read. (Handing on everything the query knows would have whoever calls this render
+  // each time it's asked again, whatever the answer: Home's whole list, twice every ten seconds or so.)
+  return { data, isPending: query.isPending, isError: query.isError, refetch: query.refetch }
 }
 
 /**
@@ -256,6 +264,11 @@ function inLane<T>(id: string, fn: () => Promise<T>): Promise<T> {
  */
 export function useChatActions(agentId: string) {
   const qc = useQueryClient()
+  // The same ones from one render to the next: a row's menu and swipes are made of these, and stay as they are.
+  return useMemo(() => chatActions(qc, agentId), [qc, agentId])
+}
+
+function chatActions(qc: QueryClient, agentId: string) {
   const list = ['chats', agentId] as const
   const settle = () =>
     Promise.all([qc.invalidateQueries({ queryKey: list }), qc.invalidateQueries({ queryKey: ['agents'] })])
@@ -397,4 +410,4 @@ function snapshot(qc: QueryClient, agentId: string) {
   return () => keys.forEach((key, i) => qc.setQueryData(key, was[i]))
 }
 
-export type ChatActions = ReturnType<typeof useChatActions>
+export type ChatActions = ReturnType<typeof chatActions>

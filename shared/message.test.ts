@@ -27,7 +27,78 @@ describe('plainLine', () => {
 
   it('leaves the marks that belong to words', () => {
     expect(plainLine('Edited __init__.py and snake_case_name in #3')).toBe('Edited __init__.py and snake_case_name in #3')
-    expect(plainLine('2 * 3 * 4 = 24, and __bold__.')).toBe('2 * 3 * 4 = 24, and bold.')
+    expect(plainLine('2 * 3 * 4 = 24, and __bold words__.')).toBe('2 * 3 * 4 = 24, and bold words.')
+    // Two underscores around one word are how code names things: more often that than one bold word.
+    expect(plainLine('Call __init__ first, then __main__.')).toBe('Call __init__ first, then __main__.')
+    expect(plainLine('It’s in `__init__`')).toBe('It’s in __init__')
+  })
+
+  it('leaves a bar or a run of dashes that isn’t a table’s', () => {
+    expect(plainLine('Use a || b here, or a | b')).toBe('Use a || b here, or a | b')
+    expect(plainLine('Run `ls | grep foo` to check')).toBe('Run ls | grep foo to check')
+    expect(plainLine('From 2019---2021 it grew --- slowly')).toBe('From 2019---2021 it grew --- slowly')
+    expect(plainLine('Pass --verbose, or ---: either works')).toBe('Pass --verbose, or ---: either works')
+    // A line with bars under one that only happens to have some is two lines of words.
+    expect(plainLine('cat a | sort\ncat b | sort | uniq')).toBe('cat a | sort cat b | sort | uniq')
+    // Dashes under a line of words with no bar in them, or with a different number of parts, rule off nothing.
+    expect(plainLine('Totals\n--|--\nnext')).toBe('Totals --|-- next')
+    expect(plainLine('a | b\n---|---|---\nnext')).toBe('a | b ---|---|--- next')
+  })
+
+  it('reads a table cell by cell, and nothing around it as one', () => {
+    expect(plainLine('Here:\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\nThat’s a | b for you')).toBe('Here: · A · B · 1 · 2 · That’s a | b for you')
+    // Written without the bars at its sides, with cells aligned, empty, or holding a bar of their own.
+    expect(plainLine('Task | Status\n:--- | ---:\nEmail | Done\nCalls |')).toBe('Task · Status · Email · Done · Calls')
+    expect(plainLine('| Command | Does |\n|---|---|\n| `a \\| b` | pipes |')).toBe('Command · Does · a | b · pipes')
+    expect(plainLine('| A |\n|---|\n| 1 |\n| 2 |')).toBe('A · 1 · 2')
+  })
+
+  it('drops a rule across the page, which has no words', () => {
+    expect(plainLine('One thing\n\n---\n\nAnother')).toBe('One thing Another')
+    expect(plainLine('Above\n* * *\nBelow\n___\nLast')).toBe('Above Below Last')
+    expect(plainLine('---')).toBe('')
+  })
+
+  it('reads a heading by the line under it as its words', () => {
+    expect(plainLine('Title\n=====\nBody text.')).toBe('Title Body text.')
+    expect(plainLine('Title\n-----\nBody text.')).toBe('Title Body text.')
+    expect(plainLine('Short\n=\nBody\n--\nMore')).toBe('Short Body More')
+    // Under nothing, or with anything else on the line, it's only what was written.
+    expect(plainLine('\n===\nBody')).toBe('=== Body')
+    expect(plainLine('x == y\n=> z')).toBe('x == y => z')
+    expect(plainLine('Totals\n--|--\nnext')).toBe('Totals --|-- next')
+  })
+
+  it('takes a link’s address whole when it has brackets of its own', () => {
+    expect(plainLine('See [docs](https://en.wikipedia.org/wiki/Python_(programming_language)) for more.')).toBe('See docs for more.')
+    expect(plainLine('(see [one](http://x.y/a_(b)_c)) and [two](http://x.y/(z)), ![a chart](http://x.y/p_(1).png)')).toBe('(see one) and two, a chart')
+    // Brackets that aren't an address are words.
+    expect(plainLine('Call f(x) [now] (or later)')).toBe('Call f(x) [now] (or later)')
+  })
+
+  it('reads a mark written as itself as a word’s own', () => {
+    expect(plainLine('5 \\* 3 = 15, so 15 it is.')).toBe('5 * 3 = 15, so 15 it is.')
+    expect(plainLine('\\*literal\\* and \\_this\\_, not **\\*bold\\***')).toBe('*literal* and _this_, not *bold*')
+    expect(plainLine('Rename it to file\\_name\\_v2.txt please.')).toBe('Rename it to file_name_v2.txt please.')
+    expect(plainLine('Use \\`code\\` literally. Cost is \\$5 \\| \\#1.')).toBe('Use `code` literally. Cost is $5 | #1.')
+    // In code a backslash is a backslash, and before a letter it's one anywhere.
+    expect(plainLine('Run `grep "\\.ts$" -r .` in C:\\Users\\me')).toBe('Run grep "\\.ts$" -r . in C:\\Users\\me')
+    // One that ends a line only breaks it.
+    expect(plainLine('First line\\\nSecond line')).toBe('First line Second line')
+  })
+
+  it('reads every bar of a fragment as the dot between two cells, since its table’s rule may be cut off', () => {
+    const fragment = { fragment: true }
+    expect(plainLine('...| 9:30 | Farmers market |\n| 12:30 | Lunch at home |\n| 6:15 | Leave for dinner...', fragment)).toBe(
+      '... · 9:30 · Farmers market · 12:30 · Lunch at home · 6:15 · Leave for dinner...',
+    )
+    // What shows of the rule goes; a dash that's a cell's own stays, as do dashes among words.
+    expect(plainLine('| Time | Plan |\n|---|:---:|\n| 9:30 | - |', fragment)).toBe('Time · Plan · 9:30 · -')
+    expect(plainLine('--- | ---\nEmail | Done from 2019---2021', fragment)).toBe('Email · Done from 2019---2021')
+    // A bar written as itself is a word's.
+    expect(plainLine('| `a \\| b` | pipes |', fragment)).toBe('a | b · pipes')
+    // Asked of a whole message, it's only a real table that reads so.
+    expect(plainLine('| 9:30 | Farmers market |\n| 12:30 | Lunch at home |')).toBe('| 9:30 | Farmers market | | 12:30 | Lunch at home |')
   })
 })
 

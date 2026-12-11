@@ -4,6 +4,7 @@ import { joinNames } from '@shared/groups.ts'
 import { Sheet } from '@/ui/sheet'
 import { ListRow } from '@/ui/list'
 import { Buddy, BuddyStack } from '@/ui/buddy'
+import { cn } from '@/lib/cn'
 import { SiteIcon } from '@/features/vault/site-icon'
 import { addToDraft, groupDraft, newChatDraft } from '@/features/chat/use-draft'
 import { useGroupRows, type GroupRow } from '@/features/home/groups'
@@ -19,7 +20,7 @@ import { takeShare, useShared, type Shared } from './share'
 // can go to, in Home's order; a tap does the same there. Nothing is sent
 // until you send it.
 
-type To = { kind: 'agent'; agent: Agent } | { kind: 'group'; group: GroupRow }
+export type To = { kind: 'agent'; agent: Agent } | { kind: 'group'; group: GroupRow }
 
 export function ShareSheet() {
   const shared = useShared()
@@ -27,7 +28,6 @@ export function ShareSheet() {
   const agents = useAgents().data
   const groups = useGroupRows()
   const groupsIn = !useGroupSummaries().isPending
-  const busy = useBusyAgents()
   // Setting up comes first; what was shared waits for it.
   const away = location.startsWith('/welcome') || location === '/settings/hermes'
   // One agent and no groups (once groups are in): no one to choose between.
@@ -52,6 +52,23 @@ export function ShareSheet() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shared, solo, away])
 
+  return (
+    <Sheet open={choosing} onOpenChange={(open) => !open && takeShare()} title="Share with" width={400}>
+      {shared && <Preview shared={shared} />}
+      <Everyone onPick={put} className="mt-5" />
+    </Sheet>
+  )
+}
+
+/**
+ * Everyone you can talk to, to pick one from: agents with their live faces and
+ * what they're for, groups with who's in them, in Home's order. What's shared
+ * goes to one of them, and so does a new chat from Home (features/home/new-chat.tsx).
+ */
+export function Everyone({ onPick, className }: { onPick: (to: To) => void; className?: string }) {
+  const agents = useAgents().data
+  const groups = useGroupRows()
+  const busy = useBusyAgents()
   // As Home has them: who you talked to last first, the main agent winning ties.
   const at = (to: To) => (to.kind === 'agent' ? agentAt(to.agent, busy) : to.group.at)
   const main = (to: To) => Number(to.kind === 'agent' && to.agent.isDefault)
@@ -61,24 +78,21 @@ export function ShareSheet() {
   ].sort((a, b) => at(b) - at(a) || main(b) - main(a))
 
   return (
-    <Sheet open={choosing} onOpenChange={(open) => !open && takeShare()} title="Share with" width={400}>
-      {shared && <Preview shared={shared} />}
-      <div className="mt-5 list-group overflow-hidden rounded-xl bg-fill-1">
-        {everyone.map((to) =>
-          to.kind === 'agent' ? (
-            <AgentChoice key={to.agent.id} agent={to.agent} onPick={() => put(to)} />
-          ) : (
-            <ListRow
-              key={to.group.id}
-              onClick={() => put(to)}
-              icon={<BuddyStack hues={to.group.memberHues} seeds={to.group.memberIds} size={28} />}
-              title={to.group.name}
-              subtitle={joinNames(to.group.memberNames)}
-            />
-          ),
-        )}
-      </div>
-    </Sheet>
+    <div className={cn('list-group overflow-hidden rounded-xl bg-fill-1', className)}>
+      {everyone.map((to) =>
+        to.kind === 'agent' ? (
+          <AgentChoice key={to.agent.id} agent={to.agent} onPick={() => onPick(to)} />
+        ) : (
+          <ListRow
+            key={to.group.id}
+            onClick={() => onPick(to)}
+            icon={<BuddyStack hues={to.group.memberHues} seeds={to.group.memberIds} size={28} />}
+            title={to.group.name}
+            subtitle={joinNames(to.group.memberNames)}
+          />
+        ),
+      )}
+    </div>
   )
 }
 

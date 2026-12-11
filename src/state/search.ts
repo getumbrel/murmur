@@ -54,11 +54,13 @@ export const MIN_QUERY = 2
 
 /** ">>>pine<<<apple" → [{pine, match}, {apple}], tidied for one or two lines. */
 export function parseSnippet(raw: string): SnippetPart[] {
+  // (A snippet is cut out of a message, so a table in it may have lost its rule: every bar parts two cells.)
   const flat = plainLine(
     raw
       .replace(REFS, (_, path: string) => fileName(path))
       // Escaped newlines from tool output read as "\n\n" otherwise.
       .replace(/\\[nrt]/g, ' '),
+    { fragment: true },
   )
     .replace(/^\.\.\.\s*/, '…')
     .replace(/\s*\.\.\.$/, '…')

@@ -435,7 +435,8 @@ export function AgentFields({
                 >
                   <span
                     className={cn(
-                      'absolute inset-[5px] rounded-full border-2 transition-[opacity,transform] duration-300 ease-[var(--ease-out)]',
+                      // (`scale`, which is what scale-75 sets: it isn't `transform`.)
+                      'absolute inset-[5px] rounded-full border-2 transition-[opacity,scale] duration-300 ease-[var(--ease-out)]',
                       selected ? 'scale-100 opacity-100' : 'scale-75 opacity-0',
                     )}
                     style={{ borderColor: `oklch(0.66 0.17 ${hue})` }}

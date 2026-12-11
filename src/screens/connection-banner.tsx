@@ -9,7 +9,7 @@ import { useAway, type Away } from '@/state/reach'
 import { Spinner } from '@/ui/spinner'
 import { Orb } from '@/ui/orb'
 import { cn } from '@/lib/cn'
-import { isBuiltinHermes, isUmbrelHermes } from '@/features/connection/hermes-connection-form'
+import { isBuiltinHermes, isUmbrelHermes, troubleLine } from '@/features/connection/describe'
 import { useAwayWords } from '@/features/connection/away-words'
 
 // A Dynamic Island for the connection. It only speaks up when Hermes has been
@@ -192,13 +192,7 @@ export function Island({
   // By name where there's more than one to tell apart (Murmur's own goes by what it is).
   const name = (named && (builtin ? 'Built-in Hermes' : server?.name)) || 'Hermes'
   const [title, body] = words ?? [
-    trouble === 'outdated'
-      ? `${name} needs an update`
-      : trouble === 'sign-in'
-        ? `${name} needs signing in`
-        : builtin
-          ? 'Murmur’s built-in Hermes isn’t responding'
-          : `Can’t reach ${name}`,
+    trouble ? troubleLine(name, trouble) : builtin ? 'Murmur’s built-in Hermes isn’t responding' : `Can’t reach ${name}`,
     trouble
       ? 'Settings → Server has the way back.'
       : builtin

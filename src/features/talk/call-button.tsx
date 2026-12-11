@@ -13,19 +13,23 @@ export function Waveform({ size = 18, className }: { size?: number; className?: 
 }
 
 /**
- * Calling the agent, in the chat's header, in the agent's colour. While this chat's call is on it's
- * the way back to it: a live pill with the time, like a phone's. The call grows from it and folds
- * back into it.
+ * Calling the agent, in the chat's header. Wide, it's a tint of the agent's colour with the word Call
+ * where there's room; on a phone (`plain`) it's a bare phone in the capsule it shares with New chat,
+ * which is the surface. While this chat's call is on it's the way back to it either way: a live pill
+ * in the agent's colour with the time, like a phone's. The call grows from it and folds back into it.
  */
 export function CallButton({
   name,
   live,
   disabled,
+  plain,
   onCall,
 }: {
   name: string
   live?: boolean
   disabled?: boolean
+  /** Inside a floating capsule: no ground of its own until the call is on. */
+  plain?: boolean
   /** Gets where the button is, so the call can grow from it. */
   onCall: (from: { x: number; y: number }) => void
 }) {
@@ -37,14 +41,16 @@ export function CallButton({
       disabled={disabled && !live}
       aria-label={label}
       title={label}
-      className={cn('call-button pressable touch-target', live && 'live')}
+      className={cn('call-button pressable touch-target', live && 'live', plain && 'plain')}
+      // (How a chat opened to call finds it: src/screens/chat.tsx.)
+      data-call=""
       onClick={(e) => {
         if (live) return setMinimized(false)
         const r = e.currentTarget.getBoundingClientRect()
         onCall({ x: r.left + r.width / 2, y: r.top + r.height / 2 })
       }}
     >
-      <span className="call-button-mark">{live ? <Bars phase={phase} /> : <Phone size={18} strokeWidth={2} aria-hidden />}</span>
+      <span className="call-button-mark">{live ? <Bars phase={phase} /> : <Phone size={plain ? 20 : 18} strokeWidth={plain ? 1.9 : 2} aria-hidden />}</span>
       <span className="call-button-words">
         <span>{live ? <Clock className="tabular-nums" /> : <span>Call</span>}</span>
       </span>

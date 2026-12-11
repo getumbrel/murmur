@@ -1,256 +1,454 @@
-import { AnimatePresence, MotionConfig, motion, useScroll, useTransform } from 'motion/react'
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
-import { Link, useLocation, useRoute } from 'wouter'
-import { ChevronRight, Plus, Search, Settings, SquarePen } from 'lucide-react'
-import { AgentsIcon } from '@/ui/icons'
-import { Button, IconButton } from '@/ui/button'
+import { AnimatePresence, MotionConfig, motion } from 'motion/react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { Link, useLocation } from 'wouter'
+import { ChevronRight, Plus, Settings, X } from 'lucide-react'
+import { Button } from '@/ui/button'
+import { BarFade, PageTop } from '@/ui/bar'
+import { GlassButton } from '@/ui/glass'
 import { Orb } from '@/ui/orb'
-import { ByUmbrel, MurmurVersion, MurmurWordmark } from '@/ui/brand'
+import { ByUmbrel, MurmurWordmark } from '@/ui/brand'
 import { useAgents } from '@/state/agents'
+import { useGroupSummaries } from '@/state/groups'
 import { useAway } from '@/state/reach'
 import { useAwayWords } from '@/features/connection/away-words'
 import { useIsWide } from '@/lib/use-media'
+import { arrivedBy } from '@/lib/transitions'
 import { cn } from '@/lib/cn'
 import { useAgentActions } from '@/features/home/actions'
 import { NewMenu } from '@/features/home/new-menu'
+import { NewChatButton } from '@/features/home/new-chat'
 import { NeedsYou, Roster } from '@/features/home/roster'
 import { Suggestion } from '@/features/home/suggestion'
-import { SoloChats, useSoloAgent } from '@/features/home/solo'
-import { greeting } from '@/features/home/time'
+import { SectionTitle } from '@/features/home/section-title'
+import { SoloChats, useSoloAgent, useSoloChatsArrived } from '@/features/home/solo'
 import { SearchField } from '@/features/search/search-field'
-import { SearchResults, resultHref, useResultKeys } from '@/features/search/search-results'
-import { searchActions, useChatSearch, useSearchStore } from '@/state/search'
+import { SearchResults, resultHref, useFound, useResultKeys } from '@/features/search/search-results'
 import { focusSearch, registerSearch } from '@/features/commands/shortcuts'
+import { useKeyboardInset } from '@/features/chat/use-keyboard-inset'
+import { searchActions, useChatSearch, useSearchStore } from '@/state/search'
 import { InstallTip, useInstallTip } from '@/features/home/install-tip'
 import { Rail } from '@/ui/rail'
 import { WindowControlsGap } from '@/ui/titlebar'
-import { AppBanner, PocketCard } from '@/features/get-app/offers'
+import { AppBanner } from '@/features/get-app/offers'
 
 // Home: everyone you can talk to. Phones get a full screen with a large
 // title; wide screens keep the list in the sidebar and show a calm prompt.
 //
-// One grid line per surface. Phone: 20px. The lockup, the greeting, the search
-// field, the cards and every Buddy's body start there, and the bar's glyphs
-// (not their 44px buttons) sit on it at both ends. Sidebar: containers (field,
-// row highlights) at 8px, content (lockup, Buddies, footer) at 24px.
+// One grid line per surface. Phone: 20px. The lockup, the shelves' names, the
+// cards and every row's words start there. What floats over the page (the two
+// buttons at the top, the bar at the foot) is round, and stands 16px in from
+// the screen's edges. Sidebar: containers (field, row highlights) at 8px,
+// content (lockup, Buddies, footer) at 24px.
+//
+// On a phone nothing is a bar. Settings and "+" float at the top and Search
+// and New chat at the foot, under the thumb, each a lifted thing of its own;
+// the page runs on under them to the screen's edges and dissolves into the
+// background as it gets there (no blur), so a row passing under a button is
+// never legible beneath it or beside it, and never runs into the clock. The
+// top is every screen's (src/ui/bar.tsx): the same row, the same dissolve,
+// and Settings standing exactly where every other screen's way back does.
 
 export function HomeScreen() {
   const wide = useIsWide()
   return <MotionConfig reducedMotion="user">{wide ? <WideEmpty /> : <PhoneHome />}</MotionConfig>
 }
 
+// The page dissolving behind the bar at the foot. The stops are measured from the layer's top, which is 56px
+// above the capsule: clear there, nearly the background by the capsule's top edge, all of it by its middle.
+const FOOT_FADE =
+  'linear-gradient(to bottom, transparent, color-mix(in srgb, var(--bg) 20%, transparent) 1.25rem, color-mix(in srgb, var(--bg) 62%, transparent) 2.5rem, color-mix(in srgb, var(--bg) 90%, transparent) 3.5rem, var(--bg) 4.75rem)'
+
+/** Where the results were scrolled to, for coming back to them from a chat one of them opened. */
+let resultsAt = 0
+/**
+ * Where Home was when the search began: it's there again afterwards. Kept out here with the results' place,
+ * so it's still known after a result has been opened and come back from (Home is a new one by then).
+ */
+let leftAt = 0
+
 function PhoneHome() {
   const [, navigate] = useLocation()
   const actions = useAgentActions()
-  const title = useRef<HTMLHeadingElement>(null)
   const input = useRef<HTMLInputElement>(null)
+  const results = useRef<HTMLDivElement>(null)
   const { active, text } = useSearchStore()
-  const collapsed = useScrolledPast(title, active)
   const search = useChatSearch(active ? text : '')
   const installTip = useInstallTip()
   const solo = useSoloAgent()
-  // The roster fades back in after a search, not on every visit.
+  // The list is in: everyone, or the one agent's chats, and whether there are groups (which decides
+  // which of the two this is, and what the card under it suggests). Once it has been, it stays said.
+  const everyone = !useAgents().isPending
+  const chats = useSoloChatsArrived()
+  const groups = !useGroupSummaries().isPending
+  const arrived = useRef(false)
+  if ((solo ? chats : everyone) && groups) arrived.current = true
+  const listed = arrived.current
+  // Whether it had to be waited for: then what was kept back fades in, and otherwise it's simply there.
+  const waited = useRef(!listed)
+  // Home settles back in after a search, not on every visit.
   const [returning, setReturning] = useState(false)
-  // The large title dissolves as it slides under the bar, iOS-style.
-  const { scrollY } = useScroll()
-  const titleOpacity = useTransform(scrollY, [0, 40], [1, 0])
-  const titleScale = useTransform(scrollY, [0, 40], [1, 0.96])
+  // With a keyboard, ↓ and ↑ walk the results from the field and Return opens the lit one, as in the sidebar.
+  const keys = useResultKeys(useFound(search, active ? text : '').results, (r) => navigate(resultHref(r)))
 
+  // A search begins when the field is pressed, typed into, or reached by ⌘K or "/". Not when Tab merely lands
+  // on it: that's on the way to New chat, which comes after it.
   const startSearch = () => {
-    if (active) return
-    window.scrollTo({ top: 0 })
+    if (useSearchStore.getState().active) return
+    leftAt = window.scrollY
+    resultsAt = 0
     searchActions.open()
   }
-  const cancel = () => {
-    input.current?.blur()
+  useFocusShortcut(input, startSearch)
+  // Focus goes back to the field, so a keyboard is never left on nothing, and the search stays closed until
+  // the field is used again. Closed by a finger, it's let go instead: the keyboard leaves with the search.
+  const close = (by?: 'touch') => {
+    if (by === 'touch') input.current?.blur()
+    else input.current?.focus({ preventScroll: true })
     setReturning(true)
     searchActions.close()
   }
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape') cancel()
-    // The keyboard's Search key just tucks the keyboard away to show results.
+    if (!active) {
+      if (e.key === 'Enter') startSearch()
+      return
+    }
+    if (e.key === 'Escape') {
+      // (Ours: nothing behind it should hear this one too.)
+      e.preventDefault()
+      close()
+      return
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || (e.key === 'Enter' && keys.active >= 0)) {
+      keys.onKeyDown(e)
+      return
+    }
+    // With no result lit, the keyboard's Search key just tucks the keyboard away to show them.
     if (e.key === 'Enter') input.current?.blur()
   }
+  // Whether the ✕ was pressed by a finger.
+  const touched = useRef(false)
+  // Escape is the way out wherever focus is (the keyboard's Search key took it off the field).
+  useEffect(() => {
+    if (!active) return
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      // A menu or a sheet over the results takes it first.
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
+      close()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [active])
+
+  // The results scroll inside the screen (below), so the page's own scroll can't be what brings them back.
+  useLayoutEffect(() => {
+    if (active && arrivedBy() === 'pop' && results.current) results.current.scrollTop = resultsAt
+    // Only on arriving: a search begun here starts at the top.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  // New results start at their top.
+  const shown = useRef(search.query)
+  useEffect(() => {
+    if (shown.current === search.query) return
+    shown.current = search.query
+    results.current?.scrollTo({ top: 0 })
+  }, [search.query])
+  useLayoutEffect(() => {
+    if (!active && returning) window.scrollTo(0, leftAt)
+  }, [active, returning])
 
   return (
     // Tablets keep a phone-width column rather than stretching rows edge to edge.
-    <div className="mx-auto min-h-dvh max-w-[640px] bg-bg pb-[max(24px,env(safe-area-inset-bottom))] safe-x">
-      {!active && (
-        <header className="sticky top-0 z-20 safe-top">
-          {/* The glass is a layer behind the row, not the bar's own: a frosted box holds what's fixed inside it,
-              and the bar's buttons are fixed to the side of the screen on an iPhone that folds. */}
+    <div
+      className={cn(
+        'relative mx-auto max-w-[40rem] bg-bg safe-x',
+        // The bar's share of the foot of the screen: the room under it, and itself.
+        '[--foot:calc(max(env(safe-area-inset-bottom)+0.5rem,0.75rem)+3.25rem)] keyboard:[--foot:3.75rem]',
+        active
+          ? // While searching, the screen is what's left above the keyboard, as a chat is, and the results scroll
+            // inside it: a page no taller than that can't be scrolled out from under the field (use-keyboard-inset.ts).
+            'h-dvh overflow-hidden keyboard:h-[calc(100dvh-var(--keyboard))]'
+          : // The last row and the signature clear the bar.
+            'min-h-dvh pb-[calc(var(--foot)+1.25rem)]',
+      )}
+    >
+      {active && <OnTheKeyboard />}
+      {/* The screen's heading while the lockup is away. */}
+      {active && <h1 className="sr-only">Search</h1>}
+      {/* Where the page begins, for the dissolve to know when it has left its top (src/ui/bar.tsx). */}
+      <PageTop />
+      <AnimatePresence initial={false}>
+        {!active && (
+          // Nothing to press but the buttons: a touch between them goes to the page under it.
+          // (Opacity only, coming and going: on an iPhone that folds its buttons are fixed to the side of the
+          // screen, and a box that moves holds what's fixed inside it.)
+          // (--row is the row's height, every screen's: the desktop app's is its title bar's, and with the
+          // buttons at the side of a folding iPhone and nothing left in it, it's shorter.)
+          <motion.header
+            key="top"
+            // In the column it only holds the row's place: the bar itself is the screen's (below).
+            className="pointer-events-none relative z-20 h-[calc(env(safe-area-inset-top)+var(--row))] [--row:3.5rem] desktop:[--row:var(--titlebar-h)] rail:[--row:2.25rem]"
+            initial={returning ? { opacity: 0 } : false}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, transition: { duration: 0.12 } }}
+            transition={{ duration: 0.24, ease: 'easeOut' }}
+          >
+            {/* The bar spans the screen, as every screen's does short of the sidebar's width, though the
+                column under it is no wider than a phone's on a tablet: Settings stands 16px in from the
+                screen's edge, where the way back will be on the screen it opens. So it's placed by the
+                screen and not by the column (fixed: what the window is wide, less any scrollbar). */}
+            <div className="fixed inset-x-0 top-0 safe-top safe-x">
+              {/* What the page dissolves into, as under every screen's buttons. At rest: whole down to just
+                  under them, then gone over the next 16px, which is where the lockup rests (10px under the
+                  row), so it can't be seen. Once the page has scrolled: whole to the foot of the row and gone
+                  over the next 40px, so no row is left half read beside a button or under one. */}
+              <BarFade
+                deepens
+                className="inset-x-0 -z-10 [--foot:calc(env(safe-area-inset-top)+var(--row))] [--run:1rem] [--whole:calc(var(--foot)-0.375rem)]"
+              />
+              {/* The buttons are 44px in a 56px row, 16px in from each side: where every screen's way back stands. */}
+              <div className="flex h-(--row) items-center justify-between px-4">
+                <div className="flex items-center">
+                  <WindowControlsGap side="start" />
+                  <Rail foot>
+                    <GlassButton label="Settings" className="pointer-events-auto" onClick={() => navigate('/settings')}>
+                      <Settings size={20} strokeWidth={1.85} aria-hidden />
+                    </GlassButton>
+                  </Rail>
+                </div>
+                <div className="flex items-center">
+                  <Rail>
+                    <NewMenu
+                      variant="glass"
+                      className="pointer-events-auto"
+                      onNewAgent={actions.newAgent}
+                      onNewGroup={actions.newGroup}
+                    />
+                  </Rail>
+                  <WindowControlsGap side="end" />
+                </div>
+              </div>
+            </div>
+          </motion.header>
+        )}
+      </AnimatePresence>
+
+      {active ? (
+        <>
+          {/* Results take the screen from the top down, and run on under the bar at the foot. */}
+          <div
+            ref={results}
+            onScroll={(e) => (resultsAt = e.currentTarget.scrollTop)}
+            // (A result lit from the keyboard is brought into view clear of the bar at the foot.)
+            className="absolute inset-0 scroll-pt-4 scroll-pb-[calc(var(--foot)+1.5rem)] overflow-y-auto overscroll-contain pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-[calc(var(--foot)+1.5rem)] safe-x desktop:pt-(--titlebar-h)"
+          >
+            <SearchResults search={search} text={text} density="roomy" activeIndex={keys.active} className="animate-fade" />
+          </div>
+          {/* They dissolve into the status bar as the page does. */}
           <div
             aria-hidden
-            className={cn(
-              'absolute inset-0 -z-10 transition-[background-color,box-shadow,backdrop-filter] duration-300',
-              collapsed && 'glass hairline-b',
-            )}
+            className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[calc(env(safe-area-inset-top)+0.75rem)] bg-[linear-gradient(to_bottom,var(--bg)_env(safe-area-inset-top,0px),transparent)] desktop:h-(--titlebar-h)"
           />
-          {/* Measured: these pads put the gear's and the plus's ink (not their 44px buttons) exactly on the 20px lines. */}
-          <div className="relative flex h-13 items-center justify-between pr-[5px] pl-[7px] desktop:h-(--titlebar-h) rail:h-9">
-            <div className="flex items-center">
-              <WindowControlsGap side="start" column={640} />
-              <Rail foot>
-                <IconButton size="lg" label="Settings" onClick={() => navigate('/settings')}>
-                  <Settings size={20} strokeWidth={1.85} />
-                </IconButton>
-              </Rail>
-            </div>
-            <span
-              aria-hidden
-              className={cn(
-                'pointer-events-none absolute inset-x-16 text-center text-body font-semibold tracking-[-0.015em] transition-[opacity,transform] duration-300 ease-[var(--ease-out)]',
-                collapsed ? 'translate-y-0 opacity-100' : 'translate-y-1 opacity-0',
-              )}
-            >
-              Murmur
-            </span>
-            <div className="flex items-center">
-              {/* Once the field has scrolled away, search stays one tap off. */}
-              <Rail>
-                <IconButton
-                  size="lg"
-                  label="Search"
-                  onClick={() => input.current?.focus()}
-                  tabIndex={collapsed ? 0 : -1}
-                  aria-hidden={!collapsed}
-                  className={cn(
-                    'transition-[opacity,transform] duration-200 ease-[var(--ease-out)] rail:order-last',
-                    collapsed ? 'scale-100 opacity-100' : 'pointer-events-none scale-90 opacity-0',
-                  )}
-                >
-                  <Search size={20} strokeWidth={1.85} />
-                </IconButton>
-                <NewMenu size="lg" variant="plain" onNewAgent={actions.newAgent} onNewGroup={actions.newGroup} />
-                {/* With one agent, Home is its chats, so a new one is a tap away, as in Messages. */}
-                {solo && (
-                  <IconButton size="lg" label="New chat" onClick={() => navigate(`/chat/${solo.id}/new`)}>
-                    <SquarePen size={20} strokeWidth={1.85} />
-                  </IconButton>
-                )}
-              </Rail>
-              <WindowControlsGap side="end" column={640} />
-            </div>
-          </div>
-        </header>
-      )}
+        </>
+      ) : (
+        <>
+          {/* In a phone's browser: Murmur's own app, one tap from its store (features/get-app). */}
+          <AppBanner />
 
-      {/* In a phone's browser: Murmur's own app, one tap from its store (features/get-app). */}
-      {!active && <AppBanner />}
-
-      {!active && (
-        <motion.div className="origin-bottom-left px-5 pt-1 pb-4" style={{ opacity: titleOpacity, scale: titleScale }}>
-          {/* Back from search, the title settles in above the field as it glides down. */}
+          {/* Back from search, the title settles in. */}
           <motion.div
-            initial={returning ? { opacity: 0, y: -14 } : false}
+            className="px-5 pt-2.5 pb-4"
+            initial={returning ? { opacity: 0, y: -10 } : false}
             animate={{ opacity: 1, y: 0 }}
             transition={{ type: 'spring', duration: 0.38, bounce: 0 }}
           >
             {/* The lockup is the large title. */}
-            <h1 ref={title} className="flex pt-1">
+            <h1 className="flex">
               <MurmurWordmark size={31} />
             </h1>
-            <p className="mt-1.5 text-subhead text-ink-2">{greeting()}</p>
           </motion.div>
-        </motion.div>
+
+          <div className={cn(returning && 'animate-fade')}>
+            <InstallTip kind={installTip} />
+            <NeedsYou density="roomy" title={<SectionTitle>Needs you</SectionTitle>} />
+            {/* One agent: its chats, right here. More: everyone you can talk to. Either
+                settles in when the other gives way (a second agent arriving, say). */}
+            {/* (One at a time, so there's nobody beside it to tell that it's leaving: `presenceAffectsLayout`
+                would only have the list inside, every row's wrapper with it, render whenever Home does.) */}
+            <AnimatePresence mode="popLayout" initial={false} presenceAffectsLayout={false}>
+              <motion.div
+                key={solo ? 'solo' : 'roster'}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, transition: { duration: 0.14 } }}
+                transition={{ type: 'spring', duration: 0.5, bounce: 0, delay: 0.06 }}
+              >
+                {solo ? (
+                  <SoloChats agent={solo} />
+                ) : (
+                  <>
+                    {/* Everyone you can talk to, as a gallery, one tap off the list. */}
+                    <div className="flex items-baseline justify-between px-5">
+                      <SectionTitle>Chats</SectionTitle>
+                      <Link
+                        href="/agents"
+                        className="pressable -mr-2 -mb-1 flex h-9 items-center gap-0.5 rounded-full pr-1 pl-2.5 text-footnote font-medium text-accent hover:bg-fill-1"
+                      >
+                        All agents
+                        <ChevronRight size={16} strokeWidth={2.25} aria-hidden />
+                      </Link>
+                    </div>
+                    <Roster
+                      density="roomy"
+                      onEdit={actions.edit}
+                      onDelete={actions.remove}
+                      onRenameGroup={actions.renameGroup}
+                      onDeleteGroup={actions.removeGroup}
+                      sections={actions.sections}
+                    />
+                  </>
+                )}
+              </motion.div>
+            </AnimatePresence>
+            {/* What comes after the list waits for the list: put under its skeleton, the card and the footer
+                would be on screen for a moment and then thrown down the page as the chats landed. */}
+            {listed && (
+              <div className={cn(waited.current && 'animate-fade')}>
+                {/* One nudge at a time. */}
+                {!installTip && (
+                  <Suggestion
+                    density="roomy"
+                    onNewAgent={actions.newAgent}
+                    onNewGroup={actions.newGroup}
+                    onNewSection={() => actions.sections.create()}
+                  />
+                )}
+                <footer className="flex justify-center px-5 pt-12 pb-2">
+                  <ByUmbrel />
+                </footer>
+              </div>
+            )}
+          </div>
+        </>
       )}
 
-      {/* One field throughout: it glides up into the bar while searching, so focus and the keyboard never drop. */}
-      <motion.div
-        layout="position"
-        transition={{ type: 'spring', duration: 0.38, bounce: 0 }}
-        className={cn('z-20 flex items-center px-5', active ? 'sticky top-0 glass safe-top hairline-b' : 'pb-3')}
+      {/* The foot: Search and New chat, under the thumb. One element throughout: it's fixed to the foot of the
+          page, and while searching it's the foot of the screen itself, which ends where the keyboard begins. */}
+      <div
+        className={cn(
+          // The page's own box either way: its column, in from the device's sides as far as the page is.
+          'pointer-events-none inset-x-0 bottom-0 z-30 safe-x',
+          active ? 'absolute' : 'fixed mx-auto max-w-[40rem]',
+          // The accent's home: with one agent it's theirs.
+          solo && 'hue-scope',
+        )}
+        style={solo ? ({ '--hue': solo.hue } as CSSProperties) : undefined}
       >
-        <div className={cn('flex w-full items-center', active && 'py-2 desktop:h-(--titlebar-h) desktop:py-0')}>
-          {active && <WindowControlsGap side="start" column={640} />}
+        {/* (Over the column only: a device's own side, and the buttons standing there, stay clear of it.) */}
+        <div
+          aria-hidden
+          className="absolute bottom-0 -z-10 h-[calc(var(--foot)+3.5rem)] inset-x-safe"
+          style={{ backgroundImage: FOOT_FADE }}
+        />
+        <div className="flex items-center gap-2 px-4 pb-[max(env(safe-area-inset-bottom)+0.5rem,0.75rem)] keyboard:pb-2">
+          {/* One field throughout: the capsule is the field, so a tap is all it takes, and focus and the
+              keyboard never drop on the way into a search. (The press begins it, before focus arrives; the
+              click is for what presses without a pointer.) Focused and not searching, which only a keyboard
+              does, the capsule wears the app's focus ring: the glass has none of its own. */}
           <SearchField
             ref={input}
+            look="glass"
+            placeholder="Search"
+            aria-label="Search chats"
+            className={cn(
+              'pointer-events-auto rounded-full',
+              !active && 'has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-accent',
+            )}
             value={text}
-            onValueChange={searchActions.set}
-            onFocus={startSearch}
+            onValueChange={(value) => {
+              startSearch()
+              searchActions.set(value)
+            }}
+            onMouseDown={startSearch}
+            onClick={startSearch}
             onKeyDown={onKeyDown}
             busy={active && search.searching}
           />
-          <AnimatePresence initial={false}>
-            {active && (
-              <motion.button
-                key="cancel"
-                type="button"
-                onClick={cancel}
-                initial={{ opacity: 0, width: 0 }}
-                animate={{ opacity: 1, width: 'auto' }}
-                exit={{ opacity: 0, width: 0 }}
-                transition={{ type: 'spring', duration: 0.32, bounce: 0 }}
-                className="h-10 flex-none overflow-hidden text-body whitespace-nowrap text-accent"
+          {/* While searching, New chat gives way to the way out: the same size, in the same place. */}
+          <span className="pointer-events-auto relative size-13 flex-none">
+            <AnimatePresence initial={false}>
+              <motion.span
+                key={active ? 'close' : 'new'}
+                className="absolute inset-0"
+                initial={{ opacity: 0, scale: 0.8 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.8, transition: { duration: 0.12 } }}
+                transition={{ type: 'spring', duration: 0.32, bounce: 0.15 }}
               >
-                <span className="block pl-4">Cancel</span>
-              </motion.button>
-            )}
-          </AnimatePresence>
-          {active && <WindowControlsGap side="end" column={640} />}
+                {active ? (
+                  <GlassButton
+                    size="lg"
+                    label="Close search"
+                    onClick={() => {
+                      close(touched.current ? 'touch' : undefined)
+                      touched.current = false
+                    }}
+                    // Keep focus in the field until the tap lands: letting the keyboard go first would move the button.
+                    onPointerDown={(e) => {
+                      e.preventDefault()
+                      touched.current = e.pointerType === 'touch'
+                    }}
+                  >
+                    <X size={22} strokeWidth={1.9} aria-hidden />
+                  </GlassButton>
+                ) : (
+                  <NewChatButton solo={solo} />
+                )}
+              </motion.span>
+            </AnimatePresence>
+          </span>
         </div>
-      </motion.div>
-
-      {active ? (
-        <SearchResults search={search} text={text} density="roomy" className="animate-fade pt-3" />
-      ) : (
-        <div className={cn(returning && 'animate-fade')}>
-          <InstallTip kind={installTip} />
-          <NeedsYou density="roomy" title={<SectionTitle>Needs you</SectionTitle>} />
-          {/* One agent: its chats, right here. More: everyone you can talk to. Either
-              settles in when the other gives way (a second agent arriving, say). */}
-          <AnimatePresence mode="popLayout" initial={false}>
-            <motion.div
-              key={solo ? 'solo' : 'roster'}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, transition: { duration: 0.14 } }}
-              transition={{ type: 'spring', duration: 0.5, bounce: 0, delay: 0.06 }}
-            >
-              {solo ? (
-                <SoloChats agent={solo} title={<SectionTitle>Chats</SectionTitle>} />
-              ) : (
-                <>
-                  {/* Everyone you can talk to, as a gallery, one tap off the list. */}
-                  <div className="flex items-baseline justify-between px-5">
-                    <SectionTitle>Chats</SectionTitle>
-                    <Link
-                      href="/agents"
-                      className="pressable -mr-2 -mb-1 flex h-9 items-center gap-0.5 rounded-full pr-1 pl-2.5 text-footnote font-medium text-accent hover:bg-fill-1"
-                    >
-                      All agents
-                      <ChevronRight size={16} strokeWidth={2.25} aria-hidden />
-                    </Link>
-                  </div>
-                  <Roster
-                    density="roomy"
-                    onEdit={actions.edit}
-                    onDelete={actions.remove}
-                    onRenameGroup={actions.renameGroup}
-                    onDeleteGroup={actions.removeGroup}
-                    sections={actions.sections}
-                  />
-                </>
-              )}
-            </motion.div>
-          </AnimatePresence>
-          {/* One nudge at a time. */}
-          {!installTip && (
-            <Suggestion
-              density="roomy"
-              onNewAgent={actions.newAgent}
-              onNewGroup={actions.newGroup}
-              onNewSection={() => actions.sections.create()}
-            />
-          )}
-          <footer className="flex justify-center px-5 pt-12 pb-2">
-            <ByUmbrel />
-          </footer>
-        </div>
-      )}
+      </div>
       {actions.sheets}
     </div>
   )
+}
+
+/**
+ * While searching, the screen ends where the keyboard begins and the bar at its foot rides on it. Only then: the
+ * rest of the time Home is a page that scrolls, and the keyboard's arrival mustn't send it back to its top
+ * (use-keyboard-inset.ts does, for screens that are one screen tall).
+ */
+function OnTheKeyboard() {
+  useKeyboardInset()
+  return null
+}
+
+/** ⌘K / Ctrl+K (or "/" when not typing) begins a search, as it jumps to the sidebar's on a wide screen. */
+function useFocusShortcut(ref: React.RefObject<HTMLInputElement | null>, begin: () => void) {
+  const start = useRef(begin)
+  start.current = begin
+  useEffect(() => {
+    const unregister = registerSearch(() => {
+      start.current()
+      ref.current?.focus()
+      ref.current?.select()
+    })
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const typing =
+        e.target instanceof HTMLElement &&
+        (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))
+      if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing)) {
+        e.preventDefault()
+        focusSearch()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      unregister()
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [ref])
 }
 
 function WideEmpty() {
@@ -297,236 +495,4 @@ function WideEmpty() {
       {actions.sheets}
     </div>
   )
-}
-
-/** The list of agents beside the conversation on wide screens. */
-export function Sidebar() {
-  const [, navigate] = useLocation()
-  const [, chat] = useRoute('/chat/:agent/:chat?')
-  const [, agentPage] = useRoute('/agent/:agent')
-  const [, chatsPage] = useRoute('/chats/:agent')
-  const [, group] = useRoute('/group/:group')
-  const [inSettings] = useRoute('/settings/:section?')
-  const [inAgents] = useRoute('/agents')
-  const actions = useAgentActions()
-  const input = useRef<HTMLInputElement>(null)
-  const { text } = useSearchStore()
-  const search = useChatSearch(text)
-  const keys = useResultKeys(search.results, (r) => navigate(resultHref(r)))
-  const searching = text.trim().length > 0
-  const solo = useSoloAgent()
-  const list = useRef<HTMLDivElement>(null)
-  useFocusShortcut(input)
-  useEdgeFade(list)
-
-  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape') {
-      if (text) searchActions.set('')
-      else input.current?.blur()
-      return
-    }
-    keys.onKeyDown(e)
-  }
-
-  return (
-    <MotionConfig reducedMotion="user">
-      {/* As wide as ever, and clear of a side that isn't the page's (a phone on its side, a folded one's buttons),
-          and of a tablet's status bar, which the pane's own bars already mind. */}
-      <aside data-sidebar="" className="box-content flex h-[calc(100dvh-env(safe-area-inset-top))] w-[308px] flex-none flex-col bg-bg safe-top safe-x">
-        {/* Gear before plus, as on the phone, so + is always the trailing control.
-            The plus's glyph ends where the rows' times do (8px container + 10px row inset). */}
-        {/* On a Mac the traffic lights come first, and the lockup follows them. */}
-        <div className="flex h-14 flex-none items-center gap-0.5 pr-2 pl-6 desktop:h-(--titlebar-h) mac:pl-3">
-          <WindowControlsGap side="start" flexGap={2} />
-          <h1 className="flex flex-1">
-            <MurmurWordmark size={24} />
-          </h1>
-          <IconButton
-            size="sm"
-            label="Settings"
-            onClick={() => navigate('/settings')}
-            className={cn(inSettings && 'bg-fill-2 text-ink')}
-          >
-            <Settings size={18} strokeWidth={1.85} />
-          </IconButton>
-          <NewMenu size="sm" variant="plain" onNewAgent={actions.newAgent} onNewGroup={actions.newGroup} />
-        </div>
-        <div className="flex-none px-2 pb-2">
-          <SearchField
-            ref={input}
-            size="sm"
-            value={text}
-            onValueChange={searchActions.set}
-            onKeyDown={onKeyDown}
-            busy={search.searching}
-          />
-        </div>
-        {/* With one agent, its chats fill this down to the foot (features/home/nested-chats.tsx). */}
-        <motion.div
-          ref={list}
-          layoutScroll
-          data-sidebar-list=""
-          className="min-h-0 flex-1 overflow-y-auto pt-1 pb-4"
-          style={{ maskImage: EDGE_FADE }}
-        >
-          {searching ? (
-            <SearchResults
-              key="results"
-              search={search}
-              text={text}
-              density="compact"
-              activeIndex={keys.active}
-              selectedChatId={chat?.chat}
-              className="animate-fade"
-            />
-          ) : (
-            <div key="roster" className="animate-fade">
-              {/* A gallery of one is no way to anywhere. */}
-              {!solo && <AllAgentsLink active={inAgents} />}
-              <NeedsYou
-                density="compact"
-                title={
-                  <SectionTitle className="px-4" compact>
-                    Needs you
-                  </SectionTitle>
-                }
-              />
-              <Roster
-                density="compact"
-                selectedId={group ? `group:${group.group}` : (chat?.agent ?? agentPage?.agent ?? chatsPage?.agent)}
-                openChatId={chat?.chat}
-                onEdit={actions.edit}
-                onDelete={actions.remove}
-                onRenameGroup={actions.renameGroup}
-                onDeleteGroup={actions.removeGroup}
-                sections={actions.sections}
-              />
-              {/* The empty main pane already offers this; beside a conversation it's the only nudge. */}
-              {(chat || group) && (
-                <Suggestion
-                  density="compact"
-                  onNewAgent={actions.newAgent}
-                  onNewGroup={actions.newGroup}
-                  onNewSection={() => actions.sections.create()}
-                />
-              )}
-            </div>
-          )}
-        </motion.div>
-        {/* Murmur's own app, offered until a device has been added (features/get-app). */}
-        <PocketCard />
-        {/* Signed, quietly, at the foot of the list, with the version across from it. */}
-        <footer className="flex flex-none items-baseline justify-between gap-3 px-6 pt-2 pb-4">
-          <ByUmbrel />
-          <MurmurVersion />
-        </footer>
-        {actions.sheets}
-      </aside>
-    </MotionConfig>
-  )
-}
-
-/** The sidebar's way to the gallery of agents: a quiet nav row above the list. */
-function AllAgentsLink({ active }: { active: boolean }) {
-  return (
-    <div className="px-2 pb-2">
-      <Link
-        href="/agents"
-        aria-current={active ? 'page' : undefined}
-        className={cn(
-          'flex h-9 items-center gap-3 rounded-lg px-2.5 text-subhead font-medium select-none',
-          'transition-colors duration-150 active:bg-fill-2',
-          active ? 'bg-fill-2 text-ink' : 'text-ink-2 hover:bg-fill-1 hover:text-ink',
-        )}
-      >
-        {/* Centred on the Buddies' 40px column. */}
-        <span className="grid w-10 flex-none place-items-center">
-          <AgentsIcon size={21} />
-        </span>
-        All agents
-      </Link>
-    </div>
-  )
-}
-
-function SectionTitle({ children, className, compact }: { children: string; className?: string; compact?: boolean }) {
-  return (
-    <h2 className={cn('font-semibold text-ink-2', compact ? 'pb-1.5 text-caption' : 'pb-2 text-footnote', className)}>
-      {children}
-    </h2>
-  )
-}
-
-/** ⌘K / Ctrl+K (or "/" when not typing) jumps to search. */
-function useFocusShortcut(ref: React.RefObject<HTMLInputElement | null>) {
-  useEffect(() => {
-    const unregister = registerSearch(() => {
-      ref.current?.focus()
-      ref.current?.select()
-    })
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      const typing =
-        e.target instanceof HTMLElement &&
-        (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))
-      if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing)) {
-        e.preventDefault()
-        focusSearch()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => {
-      unregister()
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [ref])
-}
-
-// Where the sidebar's list runs on past an edge, that edge fades, as the quotes
-// above the message box do (features/chat/quote.tsx): a row or the tip under the
-// foot is on its way, not cut off by it. As deep as it's scrolled, up to 24px.
-const EDGE_FADE =
-  'linear-gradient(to bottom, transparent, #000 var(--fade-top, 0px), #000 calc(100% - var(--fade-bottom, 0px)), transparent)'
-
-function useEdgeFade(ref: React.RefObject<HTMLElement | null>) {
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const fade = () => {
-      const below = el.scrollHeight - el.clientHeight - el.scrollTop
-      el.style.setProperty('--fade-top', `${Math.min(Math.max(el.scrollTop, 0), 24)}px`)
-      el.style.setProperty('--fade-bottom', `${Math.min(Math.max(below, 0), 24)}px`)
-    }
-    // The list grows and shrinks without scrolling too: chats unfolding, the tip arriving, the window.
-    const resize = new ResizeObserver(fade)
-    const watch = () => {
-      resize.disconnect()
-      resize.observe(el)
-      for (const child of el.children) resize.observe(child)
-    }
-    // (The roster and search results take turns in it.)
-    const swap = new MutationObserver(watch)
-    watch()
-    fade()
-    el.addEventListener('scroll', fade, { passive: true })
-    swap.observe(el, { childList: true })
-    return () => {
-      el.removeEventListener('scroll', fade)
-      resize.disconnect()
-      swap.disconnect()
-    }
-  }, [ref])
-}
-
-/** True once `ref` has scrolled up under the sticky header. */
-function useScrolledPast(ref: React.RefObject<HTMLElement | null>, remount?: unknown) {
-  const [past, setPast] = useState(false)
-  // The title unmounts while searching; watch the new one when it's back.
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return setPast(false)
-    const io = new IntersectionObserver(([e]) => setPast(!e.isIntersecting), { rootMargin: '-64px 0px 0px 0px' })
-    io.observe(el)
-    return () => io.disconnect()
-  }, [ref, remount])
-  return past
 }

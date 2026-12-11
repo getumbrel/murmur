@@ -29,6 +29,17 @@ const EMAIL_RECEIPT = { approved: 'Send approved', denied: 'Not sent' } as const
 const PAY = { once: 'Use card', deny: 'Not now' } as const
 const PAY_RECEIPT = { approved: 'Card used', denied: 'Card not used' } as const
 
+/**
+ * A card's answers, on a phone: side by side at equal width, the refusal on the left and the go-ahead on
+ * the right, under the thumb. Each is half the row and never narrower than its words, so when the words
+ * can't fit (a long language, large text) the row wraps instead, and it wraps upward: the go-ahead lands
+ * on top, full width, as the stack always had it. A third answer leaves the go-ahead a line of its own
+ * above the other two. (Half, less a pixel: halves that round up would wrap a row that fits.) From `sm`
+ * up they're as wide as their words, at the card's right.
+ */
+export const ANSWERS = 'flex flex-wrap-reverse gap-2 sm:flex-nowrap'
+export const ANSWER = 'h-11 min-w-max flex-[1_1_calc(50%-0.25rem-1px)] whitespace-nowrap sm:h-10 sm:flex-none'
+
 export const ApprovalCard = memo(function ApprovalCard({
   item,
   hue,
@@ -87,7 +98,7 @@ function Card({
     has(c) && (c === 'once' || c === 'deny' || !item.email) && (
       <Button
         variant={variant}
-        className="h-11 w-full whitespace-nowrap sm:h-10 sm:w-auto"
+        className={ANSWER}
         disabled={!!sent && sent !== c}
         loading={sent === c}
         onClick={() => choose(c)}
@@ -153,7 +164,7 @@ function Card({
             <span className="min-w-0">Goes only to this site, never into this chat.</span>
           </p>
         )}
-        <div className="flex flex-col-reverse gap-2 sm:ml-auto sm:flex-row sm:justify-end">
+        <div className={cn(ANSWERS, 'sm:ml-auto sm:justify-end')}>
           {button('deny', item.email ? EMAIL.deny : item.payment ? PAY.deny : 'Don’t allow', 'secondary')}
           {button('always', 'Always allow', 'secondary')}
           {button('once', item.email ? EMAIL.once : item.payment ? PAY.once : 'Allow', 'primary')}

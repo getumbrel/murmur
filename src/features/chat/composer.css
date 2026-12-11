@@ -14,6 +14,12 @@
     var(--shadow-float);
   transition: box-shadow 240ms var(--ease-out);
 }
+/* Where the system asks for less transparency the capsule is solid, as `glass` and `soft-glass` are (styles.css). */
+@media (prefers-reduced-transparency: reduce) {
+  .composer {
+    background: var(--bg-elevated);
+  }
+}
 .composer:focus-within {
   box-shadow:
     inset 0 0 0 0.5px color-mix(in oklch, var(--ink) 22%, transparent),

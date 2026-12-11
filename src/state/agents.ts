@@ -28,6 +28,7 @@ import { agentName, botTitle } from '@shared/agents.ts'
 import { chatOfRoutine, fetchRunResult, knowRun, runOf } from '@/state/routines'
 import { refreshActivity } from '@/state/status'
 import { askRead, heardReads } from '@/state/seen'
+import { forgetSaid } from '@/state/said'
 
 type LastSession = {
   id: string
@@ -702,6 +703,8 @@ export async function deleteAgent(agent: Agent) {
   if (agent.isDefault) throw new Error('The main agent can’t be deleted.')
   await closeOpenChats(agent.id)
   await api.delete(`/api/profiles/${encodeURIComponent(agent.id)}`)
+  // What its chats last said leaves Murmur's server with it.
+  forgetSaid(agent.id)
   setPendingLook(agent.id)
 }
 

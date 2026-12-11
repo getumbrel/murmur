@@ -1902,7 +1902,8 @@ export function useGroupSummaries() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [q.data, pulse, agents],
   )
-  return { ...q, data }
+  // (Only what's read of it: taking the whole query would draw every screen that lists groups again each time it asks.)
+  return { data, isPending: q.isPending }
 }
 
 /** Every chat with the group this one belongs to, newest first (just this one until the list arrives). */

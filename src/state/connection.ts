@@ -241,10 +241,12 @@ export function useConnectionOn(hermes: string | null | undefined): Partial<Herm
   return !hermes || hermes === hermesIds()[0] ? first : listed
 }
 
-/** Why a Hermes can't be used as it is, when Murmur knows: it's too old, or its sign-in stopped working. */
-export type Trouble = 'outdated' | 'sign-in'
-export const troubleOf = (c: Partial<HermesConnection> | undefined): Trouble | undefined =>
-  c?.outdated ? 'outdated' : c?.status === 'needs-login' || c?.status === 'bad-login' ? 'sign-in' : undefined
+/** A private dashboard needs access on its computer. There's no password to type here. */
+export type Trouble = 'outdated' | 'access' | 'sign-in'
+export function troubleOf(c: Partial<HermesConnection> | undefined): Trouble | undefined {
+  if (c?.outdated) return 'outdated'
+  if (c?.status === 'needs-login' || c?.status === 'bad-login') return c.mode === 'token' ? 'access' : 'sign-in'
+}
 
 /** The list, plus adding, renaming, changing and removing. */
 export function useHermesManager() {

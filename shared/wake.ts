@@ -1,0 +1,197 @@
+// A message Hermes writes in the person's name, as the thread and the
+// last line on Home both read it. Hermes can save it again without its
+// mark or join what the person wrote next onto it.
+
+/** A saved message, as much of it as a wake needs. */
+export type SavedRow = {
+  id?: number
+  role: string
+  content?: string | null
+  /** The message as shown, where Hermes shows it otherwise: without the summary it folded into it, say. */
+  display_content?: string | null
+  /** Hermes's flag on a message that holds its summary of the chat so far. */
+  _compressed_summary?: boolean
+  tool_name?: string | null
+  display_kind?: string | null
+  display_metadata?: unknown
+  /** The ids of messages of yours Hermes joined onto this one (1.0), as a list or as its JSON text. */
+  absorbed_message_uids?: unknown
+  timestamp?: number
+}
+
+// How Hermes opens the summary it hands the model (and how an older one did),
+// and the line it puts between a message and a summary folded into it.
+const OPENS = ['[CONTEXT COMPACTION — REFERENCE ONLY]', '[CONTEXT SUMMARY]:']
+const FOLDED = '[END OF PRIOR CONTEXT — COMPACTION SUMMARY BELOW]'
+
+function textOf(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .map((part) => (typeof part === 'string' ? part : typeof part?.text === 'string' ? part.text : ''))
+    .join('')
+}
+
+/**
+ * Whether a saved message holds Hermes's summary of the chat so far: as a
+ * message of its own, or folded into one of the chat's messages when one of
+ * its own wouldn't fit the conversation's turns. (Hermes then shows that
+ * message without it, as `display_content`.) Hermes flags every such message
+ * as it saves it; one read back without the flag is known by its words.
+ */
+export function holdsSummary(row: { content?: unknown; _compressed_summary?: unknown }) {
+  if (row._compressed_summary === true) return true
+  const text = textOf(row.content).trimStart()
+  const at = text.indexOf(FOLDED)
+  const from = at >= 0 ? text.slice(at + FOLDED.length).trimStart() : text
+  return OPENS.some((o) => from.startsWith(o))
+}
+
+type Json = Record<string, unknown>
+
+export type Marked = Pick<
+  SavedRow,
+  | 'role'
+  | 'display_kind'
+  | 'display_metadata'
+  | 'display_content'
+  | 'content'
+  | '_compressed_summary'
+  | 'absorbed_message_uids'
+>
+
+/** What Hermes notes with a message it writes itself, and never with yours. */
+const ITS_OWN = ['delegation_id', 'display_text', 'notification_category']
+
+// How the messages Hermes writes in your name open. Hermes takes none of a message that opens so for
+// your words when it summarizes a chat (`_SYNTHETIC_USER_ROW_PREFIXES`, agent/context_compressor.py),
+// and knows the reply it picks up after a restart by its opening alone (tui_gateway/session_history.py).
+const HELPERS_BACK = '[ASYNC DELEGATION '
+const COMMAND_DONE = /^\[(IMPORTANT: )?Background process /
+const PICKED_UP = '[System note: Your previous turn was interrupted mid-run'
+// The same, to the end of the first line Hermes writes and into the next (agent/completion_notices/
+// rendering.py), for a message with no marks at all: one of yours that merely opens the same way stays yours.
+const HELPERS_HEAD =
+  /^\[ASYNC DELEGATION (?:(?:BATCH )?COMPLETE — deleg_[\w-]+|TASK FAILED — deleg_[\w-]+, task \d+\/\d+)\]\n(?:A background (?:fan-out unit|subagent) you dispatched earlier|One subagent in a background fan-out you dispatched) /
+const COMMAND_HEAD =
+  /^\[IMPORTANT: Background process \S+ (?:[^\n]+ \(exit code [^)\n]*\)\.|matched watch pattern "[^\n]*"\.)\n(?:[^\n]*\n)?Command: /
+/** Hermes's word that a command is still running: a note to the model, never shown (`hidden`). */
+const STILL_RUNNING = /^\[Background process \S+ heartbeat #\d+ — still running after [^\n]+\n(?:[^\n]*\n)?Command: /
+
+/**
+ * How Hermes marked a message, also where Hermes has since dropped the mark.
+ * Summarizing a chat drops it two ways (1.0): a message it keeps can be saved
+ * again bare, with no mark or notes, and a message it folds the summary into
+ * is shown without the summary (`display_content`) and without its mark
+ * (`_project_for_display`). Either way a wake would read as yours. A bare one
+ * is Hermes's by how Hermes words it, a folded one by the notes it keeps. So
+ * is a wake Hermes joined your next message onto (`joined`): it keeps the
+ * wake's notes and words, but not its mark.
+ */
+export function kindOf(row: Marked): string | undefined {
+  if (row.display_kind) return row.display_kind
+  if (row.role !== 'user') return undefined
+  const notes = record(row.display_metadata) ?? {}
+  const bare = !Object.keys(notes).length
+  const folded = typeof row.display_content === 'string' && holdsSummary(row)
+  if (!bare && !folded && !joined(row)) return undefined
+  const words = folded ? row.display_content : row.content
+  const text = typeof words === 'string' ? words.trimStart() : ''
+  if (typeof notes.delegation_id === 'string' && notes.delegation_id) return 'async_delegation_complete'
+  if (ITS_OWN.some((key) => notes[key] != null))
+    return text.startsWith(HELPERS_BACK) ? 'async_delegation_complete' : COMMAND_DONE.test(text) ? 'process_complete' : 'internal_notification'
+  if (bare && HELPERS_HEAD.test(text)) return 'async_delegation_complete'
+  if (bare && COMMAND_HEAD.test(text)) return 'process_complete'
+  if (bare && STILL_RUNNING.test(text)) return 'hidden'
+  return text.startsWith(PICKED_UP) ? 'auto_continue' : undefined
+}
+
+/**
+ * The person's own words. Hermes marks every message it writes in their name
+ * (a wake, a hidden prompt, a note to the model); the one marked message that
+ * is still theirs is one sent while a reply was underway ("steer").
+ */
+export const isYours = (row: Marked) => {
+  const kind = row.role === 'user' ? kindOf(row) : undefined
+  return row.role === 'user' && (!kind || kind === 'steer')
+}
+
+/** The ids of the messages of yours Hermes joined onto this one (1.0). */
+export function absorbedOf(row: Pick<SavedRow, 'absorbed_message_uids'>): string[] {
+  let ids = row.absorbed_message_uids
+  try {
+    if (typeof ids === 'string') ids = JSON.parse(ids)
+  } catch {
+    return []
+  }
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string' && !!id) : []
+}
+
+/**
+ * Whether Hermes joined messages of yours onto this one (1.0): a wake nothing
+ * answered, and what you wrote next, become one message under the wake's id,
+ * the wake's words first and yours after a blank line, with the wake's mark
+ * dropped on purpose (session_rules/turns.py, `_merge_consecutive_users`).
+ * It's saved so once Hermes summarizes the chat, often as the only copy of
+ * either. (One that keeps its mark took in only another marked message.)
+ */
+export const joined = (row: Pick<SavedRow, 'absorbed_message_uids' | 'display_kind'>) =>
+  !row.display_kind && absorbedOf(row).length > 0
+
+// Hermes's messaging gateway ends what it writes in your name with a note to the agent
+// (gateway/run_notifications.py, `_mark_internal_notification`): its words end there. Its other ways
+// in (the chat's own socket, a client of its API) end them with nothing fixed.
+const NOTE = /^\[INTERNAL NOTIFICATION — generated by the Hermes gateway[^\n]*\]$/m
+// Lines that open or close a part of a report, the helper's own words after the last
+// (agent/completion_notices/rendering.py), and the line Hermes adds under them.
+const BLOCK =
+  /^(?:--- \S+ TASK \d+\/\d+[^\n]*\) ---|--- (?:RESULT|ERROR|end) ---|Partial output:|Full live transcript \(complete tool\/assistant trace\): .*)$/gm
+// A command's output, which ends with the bracket that closes Hermes's notice.
+const OUTPUT = /^(?:Output|Matched output|Output since last heartbeat):$/gm
+
+/**
+ * A wake Hermes joined your next message onto, apart: its words, and yours.
+ * Where Hermes's note ends its words, exactly (`exact`). Without it, yours
+ * begin at the first blank line Hermes's own can't come before (past the
+ * report's last part, or the bracket closing a command's output): nothing of
+ * yours is left out, though a helper's last words may come with it.
+ */
+export function unjoin(row: SavedRow) {
+  if (!joined(row)) return undefined
+  const text = shownOf(row)
+  const note = NOTE.exec(text)
+  let from = note ? note.index + note[0].length : 0
+  if (!note || !text.startsWith('\n\n', from)) {
+    for (const line of text.matchAll(BLOCK)) from = line.index + line[0].length
+    for (const line of text.matchAll(OUTPUT)) from = Math.max(from, text.indexOf(']\n\n', line.index) + 1)
+  }
+  const end = text.indexOf('\n\n', from)
+  if (end < 0 || !text.slice(end).trim()) return undefined
+  return { words: text.slice(0, end), yours: text.slice(end + 2), exact: !!note && end === from }
+}
+
+/** Your words in a message: all of one of yours, and yours in a wake Hermes joined them onto. */
+export function yoursOf(row: SavedRow): string | undefined {
+  if (row.role !== 'user') return undefined
+  // (Folded into Hermes's summary of the chat, all you wrote is what it shows of it.)
+  return isYours(row) ? shownOf(row) : unjoin(row)?.yours
+}
+
+/** A message's words as shown: with Hermes's summary of the chat folded in, without it. */
+const shownOf = (row: SavedRow) =>
+  typeof row.display_content === 'string' ? row.display_content : typeof row.content === 'string' ? row.content : ''
+
+/** A wake's own words: without the summary, and without yours where Hermes joined them on. */
+export const wordsOf = (row: SavedRow) => unjoin(row)?.words ?? shownOf(row)
+
+/** Hermes's REST gives JSON columns decoded; an older one gave them as text. */
+export function record(value: unknown): Json | undefined {
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      return undefined
+    }
+  }
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Json) : undefined
+}

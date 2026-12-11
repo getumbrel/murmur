@@ -85,6 +85,9 @@ const MEDIA_TAG = new RegExp(`[\`"']?MEDIA:\\s*(${VALUE})[\`"']?`, 'g')
 const LOCATION = /^(?:\/[^/\s]|~\/|[A-Za-z]:[/\\]|https?:\/\/)/
 const DIRECTIVE = /^::([a-z][a-z0-9-]{0,63})(?:\{([^{}]{0,1024})\})?$/
 const ATTR = /([a-z][\w-]{0,63})=(?:"([^"]*)"|'([^']*)')/gi
+// A diagram is a picture in a reply. Find and the line on Home leave its source out.
+export const DIAGRAM = /^[^\S\n]*(`{3,}|~{3,})[^\S\n]*mermaid\b[^\n]*\n[\s\S]*?(?:^[^\S\n]*\1[^\S\n]*$|(?![\s\S]))/gim
+
 const FENCE = /^\s{0,3}(`{3,}|~{3,})/
 /** At the end of a line or alone on one: written for Murmur, never shown or said. */
 const HANGUP = /[^\S\n]*::hangup(?:\{\})?[^\S\n]*$/gm
@@ -212,27 +215,113 @@ export function mediaPathsOf(text: string) {
   return splitMessage(text).flatMap((s) => (s.kind === 'media' ? [s.path] : s.kind === 'preview' ? [s.file] : []))
 }
 
+/** A table's rule under its heads: "|---|:--:|", or "--- | ---". */
+const TABLE_RULE = /^[^\S\n]*\|?[^\S\n]*:?-+:?[^\S\n]*(?:\|[^\S\n]*:?-+:?[^\S\n]*)*\|?[^\S\n]*$/
+/** A bar that parts two cells: one written "\|" is a cell's own. */
+const BAR = /(?<!\\)\|/
+
+/** A table row's cells, without the bars around and between them. */
+const cellsOf = (row: string) =>
+  row
+    .trim()
+    .replace(/^\||(?<!\\)\|$/g, '')
+    .split(BAR)
+    .map((cell) => cell.trim().replace(/\\\|/g, '|'))
+
+/**
+ * Whether `lines[at]` is the rule of a table: bars and dashes alone, under a
+ * line of as many heads. That pair is what makes a table of the lines around
+ * it; a bar anywhere else is only a bar ("a || b", "ls | grep foo").
+ */
+export function isTableRule(lines: readonly string[], at: number) {
+  const rule = lines[at]
+  if (at < 1 || rule === undefined || !rule.includes('-') || !rule.includes('|') || !TABLE_RULE.test(rule)) return false
+  const heads = lines[at - 1]
+  return heads.includes('|') && cellsOf(heads).length === cellsOf(rule).length
+}
+
+/** Each table as one line that reads cell by cell, a dot between cells: its rule and bars gone, every other line as it was. */
+function tablesAsWords(markdown: string) {
+  if (!markdown.includes('|')) return markdown
+  const lines = markdown.split('\n')
+  const out: string[] = []
+  for (let at = 0; at < lines.length; at++) {
+    if (!isTableRule(lines, at + 1)) {
+      out.push(lines[at])
+      continue
+    }
+    // Its heads, then (past the rule) its rows: every line with a bar, as far as the first without.
+    const rows = [lines[at]]
+    for (at += 2; at < lines.length && lines[at].includes('|'); at++) rows.push(lines[at])
+    at--
+    const cells = rows.flatMap(cellsOf).filter(Boolean)
+    // A dot on either side too, between the table and the words around it.
+    out.push(` · ${cells.join(' · ')} · `)
+  }
+  return out.join('\n')
+}
+
+/** A rule across the page ("---", "* * *"): a mark, with no words in it. */
+const RULE = /^[^\S\n]*(?:(?:-[^\S\n]*){3,}|(?:\*[^\S\n]*){3,}|(?:_[^\S\n]*){3,})$/
+const RULE_LINE = new RegExp(RULE.source, 'gm')
+/** Whether a line is only such a rule. */
+export const isRule = (line: string) => RULE.test(line)
+
+/** The line under a heading written the old way ("Title" over "=====" or "-----"): the heading is the line above. */
+const UNDERLINE = /^([^\S\n]*\S.*)\n[^\S\n]{0,3}(?:=+|-+)[^\S\n]*$/gm
+
+/** Code written in a line of prose, between backticks, and not a backtick written as itself ("\`"). */
+const CODE = /(?<![\\`])(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g
+/** A mark written as itself: Markdown takes a backslash before punctuation for the character alone. */
+const ESCAPED = /\\([!-/:-@[-`{-~])/g
+// A character that's to come through as written is kept out of the way of everything below as one
+// nothing else writes (a private-use character), and put back at the end.
+const ASIDE = 0xe000
+const aside = (char: string) => String.fromCharCode(ASIDE + char.charCodeAt(0))
+const putBack = (text: string) => text.replace(/[\ue021-\ue07e]/g, (char) => String.fromCharCode(char.charCodeAt(0) - ASIDE))
+
+/** A table's rule in a fragment, as far as it shows: a cell of dashes beside a bar. */
+const RULE_CELL = /(?<=\|)[^\S\n]*:?-{3,}:?[^\S\n]*(?=\||$)|^[^\S\n]*:?-{3,}:?[^\S\n]*(?=\|)/gm
+
+/**
+ * A fragment's bars as the dots between cells. A fragment can begin or end
+ * inside a table, with no rule left to know the table by, so there every bar
+ * parts two cells and what shows of a rule goes.
+ */
+const barsAsDots = (fragment: string) => fragment.replace(RULE_CELL, '').replace(/\s*(?:\|\s*)+/g, ' · ')
+
 /**
  * Markdown as one plain line, for a preview: its marks go, its words stay.
- * Words keep their own underscores and hashes (`__init__.py`, `snake_case`,
- * `#3`), and a table reads cell by cell ("Email · Done").
+ * Words keep their own underscores, hashes, bars and dashes (`__init__`,
+ * `snake_case`, `#3`, "a || b", "2019---2021"), and a mark written as itself
+ * ("\*") is a word's too; only a real table reads cell by cell ("Email ·
+ * Done"). `fragment`: this is a piece cut out of some Markdown (a search's
+ * snippet), where a table can't be told by its rule: every bar reads as the
+ * dot between two cells.
  */
-export function plainLine(markdown: string) {
-  return (
-    withoutHangup(markdown)
-      .replace(/```[\s\S]*?```/g, ' ')
-      // Links and pictures: their words.
-      .replace(/!?\[([^\]\n]*)\]\([^)\s]+\)/g, '$1')
-      // Headings and quotes, where a line starts.
-      .replace(/^[^\S\n]*(?:#{1,6}|>)[^\S\n]+/gm, '')
-      // Bold, italic, struck and code: what they wrap.
-      .replace(/\*\*|~~|`+/g, '')
-      .replace(/(^|[^\w])(__?|\*)(?=\S)(.+?)(?<=\S)\2(?!\w|\.\w)/g, '$1$3')
-      // A table's rules and cells.
-      .replace(/:?-{3,}:?/g, '')
-      .replace(/\s*(?:\|\s*)+/g, ' · ')
+export function plainLine(markdown: string, { fragment = false } = {}) {
+  const words = withoutHangup(markdown)
+    .replace(/```[\s\S]*?```/g, ' ')
+    // In code a backslash is a backslash (but "\|" is still a bar of its own, as a table has it).
+    .replace(CODE, (_, ticks: string, code: string) => ticks + code.replace(/\\(?!\|)/g, aside('\\')) + ticks)
+    .replace(ESCAPED, (_, char: string) => aside(char))
+    // A backslash that ends a line only breaks it there.
+    .replace(/\\$/gm, '')
+    .replace(UNDERLINE, '$1')
+    .replace(RULE_LINE, '')
+    // Links and pictures: their words. (An address can hold brackets of its own, as an encyclopedia's do.)
+    .replace(/!?\[([^\]\n]*)\]\((?:[^()\s]|\([^()\s]*\))+\)/g, '$1')
+    // Headings and quotes, where a line starts.
+    .replace(/^[^\S\n]*(?:#{1,6}|>)[^\S\n]+/gm, '')
+    // Bold, italic, struck and code: what they wrap. Two underscores around one word are a name's own (`__init__`).
+    .replace(/\*\*|~~|`+/g, '')
+    .replace(/(^|[^\w])(__?|\*)(?=\S)(.+?)(?<=\S)\2(?!\w|\.\w)/g, (all: string, before: string, mark: string, words: string) =>
+      mark === '__' && /^\w+$/.test(words) ? all : before + words,
+    )
+  return putBack(
+    (fragment ? barsAsDots(words) : tablesAsWords(words))
       .replace(/\s+/g, ' ')
       .replace(/^\s*·\s*|\s*·\s*$/g, '')
-      .trim()
+      .trim(),
   )
 }

@@ -2,7 +2,8 @@
 
 import { useAgents, type Agent } from '@/state/agents'
 import { byHermes, hermesOf } from '@/hermes/instance'
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
+import { replaceEqualDeep } from '@tanstack/react-query'
 import { createGroup as create, foldGroups, useGroupHosts, useGroupSummaries } from '@/state/groups'
 
 export type GroupChatRow = {
@@ -36,38 +37,41 @@ export type GroupRow = {
 
 export function useGroupRows(): GroupRow[] {
   const { data } = useGroupSummaries()
-  return useMemo(
-    () =>
-      foldGroups(data ?? []).map((g) => {
-        // The chat that wants you speaks for the group, and is where its row leads: one with something
-        // new, else one at work, else the last one anything was said in.
-        const lead =
-          g.chats.find((c) => c.unread && !c.live) ??
-          g.chats.find((c) => c.live) ??
-          g.chats.find((c) => c.lastLine) ??
-          g.chats[0]
-        return {
-          id: g.id,
-          name: g.name,
-          memberHues: g.memberHues,
-          memberIds: g.memberIds,
-          memberNames: g.memberNames,
-          subtitle: lead.lastLine || undefined,
-          at: lead.lastActivityAt,
-          live: g.chats.some((c) => c.live),
-          unread: g.chats.some((c) => c.unread && !c.live),
-          lead: lead.id,
-          chats: g.chats.map((c) => ({
-            id: c.id,
-            title: c.title,
-            at: c.lastActivityAt,
-            live: c.live,
-            unread: c.unread,
-          })),
-        }
-      }),
-    [data],
-  )
+  // A group that's as it was is handed back as the very row it was (the summaries are made again each time
+  // any agent's chats move): the roster's rows are told apart by which they're given, and one that's given
+  // the same doesn't render.
+  const last = useRef<GroupRow[]>([])
+  return useMemo(() => {
+    const was = new Map(last.current.map((row) => [row.id, row]))
+    return (last.current = foldGroups(data ?? []).map((g): GroupRow => {
+      // The chat that wants you speaks for the group, and is where its row leads: one with something
+      // new, else one at work, else the last one anything was said in.
+      const lead =
+        g.chats.find((c) => c.unread && !c.live) ??
+        g.chats.find((c) => c.live) ??
+        g.chats.find((c) => c.lastLine) ??
+        g.chats[0]
+      return replaceEqualDeep(was.get(g.id), {
+        id: g.id,
+        name: g.name,
+        memberHues: g.memberHues,
+        memberIds: g.memberIds,
+        memberNames: g.memberNames,
+        subtitle: lead.lastLine || undefined,
+        at: lead.lastActivityAt,
+        live: g.chats.some((c) => c.live),
+        unread: g.chats.some((c) => c.unread && !c.live),
+        lead: lead.id,
+        chats: g.chats.map((c) => ({
+          id: c.id,
+          title: c.title,
+          at: c.lastActivityAt,
+          live: c.live,
+          unread: c.unread,
+        })),
+      })
+    }))
+  }, [data])
 }
 
 /**

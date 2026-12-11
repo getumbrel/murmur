@@ -52,7 +52,7 @@ type Props = {
   busy?: boolean
   disabled?: boolean
   placeholder?: string
-  /** Sits in the toolbar next to the attach button, e.g. a model picker. */
+  /** Sits in the row just before the mic, e.g. the model on a wide screen. (A phone keeps the row for words: see `more`.) */
   accessory?: ReactNode
   /** Unsent text is kept per key (usually the chat id) across reloads. */
   draftKey?: string
@@ -80,8 +80,8 @@ type Props = {
   /** Sees the text before it's sent; return true when it handled it, and nothing is sent. */
   onBeforeSend?: (text: string) => boolean
   /**
-   * More that + offers after photos and files (an agent's apps, passwords and cards). Without any, + is
-   * the file picker.
+   * More that + offers after photos and files (on a phone the model, then an agent's apps, passwords and
+   * cards). Without any, + is the file picker.
    */
   more?: PlusItem[]
 }
@@ -290,9 +290,11 @@ export function Composer({
       aria-activedescendant={commands && palette.open ? `${paletteId}-${palette.index}` : undefined}
       aria-autocomplete={commands ? 'list' : undefined}
       className={cn(
-        // A long agent name ends in … on one line rather than growing the field.
-        'block resize-none bg-transparent text-body text-ink outline-none placeholder:truncate placeholder:text-ink-3 disabled:opacity-50',
-        accessory ? 'w-full px-4.5 pt-3.5 pb-1' : 'min-w-0 flex-1 px-1 py-1.5',
+        // A long agent name stays on one line rather than growing the field, and dissolves at the field's
+        // edge where it doesn't fit (while there's nothing typed: the fade is the empty field's alone).
+        // Not an ellipsis: browsers disagree about drawing one in a message box, most of all a focused one.
+        'block min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-body text-ink outline-none placeholder:overflow-hidden placeholder:whitespace-nowrap placeholder:text-ink-3 disabled:opacity-50',
+        'placeholder-shown:[-webkit-mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)] placeholder-shown:[mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)]',
       )}
     />
   )
@@ -381,7 +383,8 @@ export function Composer({
           {menu && <PlusMenu state={plus} id={plusId} items={plusItems} capsule={capsule} trigger={plusButton} />}
           <div
             ref={capsule}
-            className="composer glass relative rounded-[26px] shadow-float"
+            // One row at rest, a full round; it grows with what's typed and keeps the corner.
+            className="composer glass relative rounded-[1.625rem] shadow-float"
             data-busy={busy || undefined}
             data-dragging={dragging || undefined}
             data-dictating={dictation.active || undefined}
@@ -406,7 +409,7 @@ export function Composer({
                   transition={{ type: 'spring', duration: 0.32, bounce: 0 }}
                   className="overflow-hidden"
                 >
-                  {/* The pill lines up with the + below it; its pencil, with the words you type. */}
+                  {/* The pill lines up with the + below it. */}
                   <div className="flex px-2 pt-2">
                     <span className="inline-flex h-7 items-center gap-1.5 rounded-full bg-accent-soft pr-1 pl-2.5 text-footnote font-medium text-accent select-none">
                       <PencilLine size={13} strokeWidth={2.25} aria-hidden />
@@ -432,25 +435,16 @@ export function Composer({
 
             <ComposerFiles picked={images} onRemove={removeImage} />
 
-            {accessory ? (
-              <>
-                {field}
-                <div className="flex items-center gap-0.5 px-2 pt-1 pb-2">
-                  {attach}
-                  {accessory}
-                  <div className="flex-1" />
-                  {submit}
-                </div>
-              </>
-            ) : (
-              <div className="flex items-end gap-1 p-2">
-                {attach}
-                {field}
-                {submit}
-              </div>
-            )}
+            {/* One row everywhere: +, the words, then the mic (or Send, or Stop). As the words wrap, the
+                buttons stay on the bottom line. */}
+            <div className="flex items-end gap-1 p-2">
+              {attach}
+              {field}
+              {accessory && <div className="flex max-w-[45%] min-w-0 flex-none">{accessory}</div>}
+              {submit}
+            </div>
 
-            <DictationPanel dictation={dictation} roomy={!!accessory} />
+            <DictationPanel dictation={dictation} />
 
             <input
               ref={picker}

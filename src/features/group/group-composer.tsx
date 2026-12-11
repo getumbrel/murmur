@@ -282,7 +282,7 @@ export function GroupComposer({
           </AnimatePresence>
 
           <div
-            className="composer glass relative rounded-[26px] shadow-float"
+            className="composer glass relative rounded-[1.625rem] shadow-float"
             data-busy={busy || undefined}
             data-dragging={dragging || undefined}
             {...(takesFiles && {
@@ -304,55 +304,9 @@ export function GroupComposer({
               onRemove={(index) => (setQuotes(quotes.filter((_, n) => n !== index)), area.current?.focus({ preventScroll: true }))}
             />
             <ComposerFiles picked={picked} onRemove={remove} />
-            {/* The same card as a one-to-one chat's: what you write on top, the
-                controls in a row beneath (features/chat/composer.tsx). */}
-            <div className="relative">
-              {/* What you typed, with mentions tinted. Sits exactly under the (then clear) text. */}
-              {tinted && (
-                <div
-                  ref={mirror}
-                  aria-hidden
-                  className="pointer-events-none absolute inset-0 overflow-hidden px-4.5 pt-3.5 pb-1 text-body break-words whitespace-pre-wrap text-ink"
-                >
-                  {renderTinted(text, ranges, members)}
-                </div>
-              )}
-              <textarea
-                ref={area}
-                rows={1}
-                value={text}
-                onChange={(e) => {
-                  setText(e.target.value)
-                  setCaret(e.target.selectionStart)
-                  setDismissed(null)
-                }}
-                onSelect={syncCaret}
-                onKeyDown={onKeyDown}
-                onPaste={onPaste}
-                onKeyUp={syncCaret}
-                onFocus={() => setFocused(true)}
-                onBlur={() => setFocused(false)}
-                onScroll={(e) => {
-                  if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop
-                }}
-                placeholder={placeholder}
-                disabled={disabled}
-                data-composer=""
-                aria-label="Message"
-                role="combobox"
-                aria-autocomplete="list"
-                aria-expanded={open}
-                aria-controls={open ? pickerId : undefined}
-                aria-activedescendant={open ? `${pickerId}-${index}` : undefined}
-                enterKeyHint={touch ? 'enter' : 'send'}
-                className={cn(
-                  'no-scrollbar relative block w-full resize-none bg-transparent px-4.5 pt-3.5 pb-1 text-body outline-none placeholder:truncate placeholder:text-ink-3 disabled:opacity-50',
-                  tinted ? 'text-transparent caret-ink' : 'text-ink',
-                )}
-              />
-            </div>
-
-            <div className="flex items-center gap-0.5 px-2 pt-1 pb-2">
+            {/* The same row as a one-to-one chat's (features/chat/composer.tsx): +, what you write, then
+                @ where its model sits on a wide screen, and Send. They keep to the bottom line as it grows. */}
+            <div className="flex items-end gap-1 p-2">
               {takesFiles && (
                 <button
                   type="button"
@@ -365,6 +319,55 @@ export function GroupComposer({
                   <Plus size={20} strokeWidth={1.75} />
                 </button>
               )}
+              <div className="relative min-w-0 flex-1">
+                {/* What you typed, with mentions tinted. Sits exactly under the (then clear) text. */}
+                {tinted && (
+                  <div
+                    ref={mirror}
+                    aria-hidden
+                    className={cn(
+                      'pointer-events-none absolute inset-0 overflow-hidden py-1.5 text-body break-words whitespace-pre-wrap text-ink',
+                      takesFiles ? 'px-1' : 'pr-1 pl-2.5',
+                    )}
+                  >
+                    {renderTinted(text, ranges, members)}
+                  </div>
+                )}
+                <textarea
+                  ref={area}
+                  rows={1}
+                  value={text}
+                  onChange={(e) => {
+                    setText(e.target.value)
+                    setCaret(e.target.selectionStart)
+                    setDismissed(null)
+                  }}
+                  onSelect={syncCaret}
+                  onKeyDown={onKeyDown}
+                  onPaste={onPaste}
+                  onKeyUp={syncCaret}
+                  onFocus={() => setFocused(true)}
+                  onBlur={() => setFocused(false)}
+                  onScroll={(e) => {
+                    if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop
+                  }}
+                  placeholder={placeholder}
+                  disabled={disabled}
+                  data-composer=""
+                  aria-label="Message"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded={open}
+                  aria-controls={open ? pickerId : undefined}
+                  aria-activedescendant={open ? `${pickerId}-${index}` : undefined}
+                  enterKeyHint={touch ? 'enter' : 'send'}
+                  className={cn(
+                    'no-scrollbar relative block w-full resize-none bg-transparent py-1.5 text-body outline-none placeholder:truncate placeholder:text-ink-3 disabled:opacity-50',
+                    takesFiles ? 'px-1' : 'pr-1 pl-2.5',
+                    tinted ? 'text-transparent caret-ink' : 'text-ink',
+                  )}
+                />
+              </div>
               <button
                 type="button"
                 onPointerDown={(e) => e.preventDefault()}
@@ -377,8 +380,6 @@ export function GroupComposer({
                 <AtSign size={20} strokeWidth={1.75} />
               </button>
 
-              <div className="flex-1" />
-
               <button
                 type="button"
                 onClick={mode === 'stop' ? stopNow : send}
@@ -386,7 +387,7 @@ export function GroupComposer({
                 aria-label={mode === 'stop' ? 'Stop' : 'Send'}
                 title={mode === 'stop' ? 'Stop' : 'Send'}
                 className={cn(
-                  // A 36px face with a 44px reach, like the @ button opposite.
+                  // A 36px face with a 44px reach, like the @ button beside it.
                   'pressable relative flex size-9 flex-none items-center justify-center rounded-full transition-colors duration-200 after:absolute after:-inset-1',
                   'disabled:bg-fill-3 disabled:text-ink-3',
                   mode === 'stop' ? 'bg-ink text-bg' : 'bg-accent text-accent-ink',

@@ -58,6 +58,7 @@ import { sameRunning, stillRunning, type Kept, type Running } from '@/features/c
 import { along, madeRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'
 import { reportHere } from '@/state/routines'
 import { forgetKeptChat, keepChat, keptChat } from '@/state/kept'
+import { forgetSaid } from '@/state/said'
 import { awayOn, useReach } from '@/state/reach'
 
 export type Chat = {
@@ -2644,8 +2645,9 @@ export async function deleteChat(id: string, profile = getChat(id)?.profile ?? m
   }
   forget(id)
   forgetKeptChat(id, profile)
-  // The pictures of its agent's browser go with it.
+  // The pictures of its agent's browser go with it, and what Murmur's server kept as the last thing said in it.
   void forgetFrames(id)
+  forgetSaid(profile, id)
   useChats.setState((s) => {
     const chats = { ...s.chats }
     delete chats[id]

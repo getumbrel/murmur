@@ -29,6 +29,7 @@
 import type http from 'node:http'
 import { forgetHermes } from './browser-frames.ts'
 import { forgetMade } from './made.ts'
+import { forgetSaid } from './said.ts'
 import {
   addBuiltin,
   addTarget,
@@ -375,9 +376,10 @@ async function update(res: http.ServerResponse, target: Target, body: Body) {
 
 function remove(req: http.IncomingMessage, res: http.ServerResponse, target: Target) {
   removeTarget(target.id)
-  // What its agents' browsers were showing goes with it, and the list of what they made.
+  // What its agents' browsers were showing goes with it, the list of what they made, and what their chats last said.
   forgetHermes(target.id)
   forgetMade(target.id)
+  forgetSaid(target.id)
   reload()
   appendCookie(res, serversCookie(req))
   // This browser's requests that name no Hermes went to it: they go to the first now.

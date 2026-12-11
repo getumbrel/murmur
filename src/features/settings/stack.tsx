@@ -115,8 +115,8 @@ function Push({ top, root, render, onBack }: Props) {
         <motion.div className="absolute inset-0 shadow-[-12px_0_32px_-16px_hsl(var(--shadow-color)/0.3)]" style={{ x }}>
           {render(shown)}
           <div
-            // Below the header, so the back button keeps its whole hit area.
-            className="absolute bottom-0 left-0 z-20 w-5 touch-none top-[calc(env(safe-area-inset-top)+3rem)]"
+            // Below the bar's row, so the back button keeps its whole hit area.
+            className="absolute bottom-0 left-0 z-20 w-5 touch-none top-[calc(env(safe-area-inset-top)+3.5rem)]"
             onPointerDown={onDown}
             onPointerMove={onMove}
             onPointerUp={onUp}

@@ -1,6 +1,6 @@
 import { hermesOf } from '@/hermes/instance'
 import { chooseSettingsHermes } from '@/features/connection/scope'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useLocation } from 'wouter'
 import { MotionConfig } from 'motion/react'
 import { Info } from 'lucide-react'
@@ -15,6 +15,7 @@ import { DropZone } from '@/features/chat-screen/drop-zone'
 import type { MediaContext } from '@/features/media/context'
 import type { ChatItem } from '@/features/chat/types'
 import { ChatHeader } from '@/features/chat-screen/chat-header'
+import { HeaderFade, useHangs } from '@/features/chat-screen/header-parts'
 import { EmptyState } from '@/features/chat-screen/empty-state'
 import { ContinuedFrom } from '@/features/chat-screen/continued'
 import { splitQuotes } from '@/features/media/parse'
@@ -35,6 +36,8 @@ import { chatOptions } from '@/features/agent-page/chat-list'
 import { RenameChatSheet } from '@/features/agent-page/rename-chat'
 import { transcript } from '@/features/chat-screen/transcript'
 import { ModelChip } from '@/features/model/model-chip'
+import { ModelSheet } from '@/features/model/model-sheet'
+import { useModelPlusItem } from '@/features/model/plus-item'
 import { EFFORT, thinkingOf, type Thinking } from '@/features/model/names'
 import { useThinkingDefault, type ModelPick } from '@/features/model/use-models'
 import { commandList, isCurated, type CommandName } from '@/features/commands/commands'
@@ -53,6 +56,7 @@ import { useChatArrivals } from '@/features/chat/arrivals'
 import { endCall, setMinimized, startCall, switchVoice, useTalk, type CallPlan } from '@/features/talk/talk'
 import { micSupported } from '@/features/talk/mic'
 import { SecureSheet } from '@/features/talk/secure-sheet'
+import { CallOffer } from '@/features/talk/call-offer'
 import { CallButton } from '@/features/talk/call-button'
 import { VoiceSheet } from '@/features/talk/voice-sheet'
 import {
@@ -549,6 +553,8 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
     [id, busy],
   )
   const [modelSheet, setModelSheet] = useState(false)
+  // On a phone the model is a row in the composer's +, and its sheet opens from here.
+  const modelItem = useModelPlusItem(agent, pick, effort, () => setModelSheet(true))
   // What the agent remembers of this chat and what it's cost, in a sheet from the menu.
   const usage = useChatUsage(chat).data
   const [info, setInfo] = useState(false)
@@ -694,7 +700,6 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
 
   const speaker = useMemo(() => agent && speakerOf(agent), [agent])
   const root = useRef<HTMLDivElement>(null)
-  const scrolled = useScrolled(root, id)
 
   // Esc stops the reply (listed as "Stop reply" in src/features/commands/shortcuts.tsx),
   // unless it's closing something first: a sheet, a menu, the palette, an edit, dictation.
@@ -850,6 +855,42 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
     history.replaceState(null, '', window.location.pathname + window.location.search)
     if (micSupported()) setResumed(true)
   }, [agent])
+  // Opened to call (…/new?call=1, as Home's Call does): the call starts as if Call had been pressed
+  // here, growing from where that button sits, once the screen has landed. The address loses the mark
+  // first, so coming back to it or reloading never calls again. An agent that can't be called (it's
+  // gone, or the chat couldn't be opened: the button is missing or off) just gets its chat.
+  const toCall = useRef(false)
+  const [offered, setOffered] = useState(false)
+  // (The offer was this chat's: going somewhere else puts it away.)
+  useEffect(() => setOffered(false), [agentId, chatId])
+  const here = useRef('')
+  here.current = `${agentId}/${chatId}`
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('call') !== '1') return
+    params.delete('call')
+    const rest = params.toString()
+    history.replaceState(history.state, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash)
+    toCall.current = true
+  }, [arrival])
+  useEffect(() => {
+    if (!toCall.current) return
+    // (Who the agents are may still be on its way.)
+    if (!agent && !agents.isFetched) return
+    toCall.current = false
+    if (!agent || openError) return
+    const at = here.current
+    landed(() => {
+      const button = root.current?.querySelector<HTMLButtonElement>('[data-call]')
+      // (Moved on to another chat in the meantime: that one wasn't opened to call.)
+      if (!button || at !== here.current) return
+      // A phone only lets a call make sound from a tap. Arriving from one (Home's Call) is that tap;
+      // arriving cold (a link, a shortcut) isn't, so the call is offered, one tap away. (Not the sheet for
+      // coming back over HTTPS: nobody here changed how they're connected.)
+      if (navigator.userActivation && !navigator.userActivation.isActive && micSupported()) return setOffered(true)
+      button.click()
+    })
+  }, [arrival, agent, agents.isFetched, openError])
   // The agent's own page holds its other chats, routines, memory and settings.
   const openAgent = () => navigate(`/agent/${agentId}`)
   const goal = chat?.goal
@@ -964,6 +1005,10 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
+  // What hangs under the header: a goal, "Not asking first", or both.
+  const hangs = goal && unasked ? 2 : goal || unasked ? 1 : 0
+  useHangs(hangs, root)
+
   if (gone)
     return (
       <div className="grid h-dvh place-items-center bg-bg safe-x">
@@ -987,10 +1032,11 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
         style={{ '--hue': agent?.hue ?? 278 } as CSSProperties}
       >
         {/* The agent's colour, barely there, behind the header. */}
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(60%_100%_at_50%_0%,var(--accent-soft),transparent)] opacity-80 transition-opacity duration-700"
-        />
+        <Light />
+        {/* The thread dissolves into the top of the page before it reaches the bar. (Find's bar is frost, as it was.) */}
+        <HeaderFade hidden={find.open} hangs={hangs}>
+          <Light />
+        </HeaderFade>
 
         {/* The screen's heading, for finding your way by headings; the header shows the name.
             (A chat that's gone has its own.) */}
@@ -1001,7 +1047,6 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
           orb={orb}
           subtitle={subtitle}
           showBack={!wide}
-          scrolled={scrolled}
           onNewChat={newChat}
           onOpenAgent={openAgent}
           vibes={chat?.vibes}
@@ -1014,7 +1059,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
           backBadge={<BackBadge unread={elsewhere.unread} waiting={elsewhere.waiting} />}
           backHint={backHint(elsewhere.unread, elsewhere.waiting)}
           menu={wide && hasMessages && <ChatMenuButton menu={menu} />}
-          call={agent && <CallButton name={agent.name} live={inCall} disabled={openError} onCall={onCall} />}
+          call={agent && <CallButton name={agent.name} live={inCall} disabled={openError} plain={!wide} onCall={onCall} />}
           titleProps={hasMessages ? menu.hold : undefined}
           find={find.open && <FindBar find={find} onDone={doneFinding} />}
         />
@@ -1047,14 +1092,14 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
               ) : undefined
             }
             media={media}
-            // The header floats over the messages; they scroll up beneath it.
+            // The header floats over the messages; they scroll up toward it and dissolve.
             // Room under the header for what hangs there: a goal, "Not asking first", or both.
             className={
-              goal && unasked
-                ? 'flex-1 [&_[role=log]]:pt-[calc(8.375rem+env(safe-area-inset-top))]'
-                : goal || unasked
-                  ? 'flex-1 [&_[role=log]]:pt-[calc(6rem+env(safe-area-inset-top))]'
-                  : 'flex-1 [&_[role=log]]:pt-[calc(3.5rem+env(safe-area-inset-top))]'
+              hangs === 2
+                ? 'flex-1 [&_[role=log]]:pt-[calc(9.375rem+env(safe-area-inset-top))]'
+                : hangs === 1
+                  ? 'flex-1 [&_[role=log]]:pt-[calc(7rem+env(safe-area-inset-top))]'
+                  : 'flex-1 [&_[role=log]]:pt-[calc(4.5rem+env(safe-area-inset-top))]'
             }
             emptyState={
               reading ? (
@@ -1157,9 +1202,11 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
                   </>
                 )}
                 onBeforeSend={umbrelKey.beforeSend}
-                more={appsItem && [appsItem, ...vaultItems]}
+                // A phone keeps the row for words, so the model is the first thing + offers; wide, it's a chip by the mic.
+                more={appsItem && [...(modelItem && !wide ? [modelItem] : []), appsItem, ...vaultItems]}
                 accessory={
-                  agent && (
+                  agent &&
+                  wide && (
                     <ModelChip
                       agent={agent}
                       pick={pick}
@@ -1177,6 +1224,18 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
         </AskAgainContext.Provider>
 
         <ChatMenu menu={menu} />
+        {/* (Wide, the chip by the mic brings its own.) */}
+        {agent && !wide && (
+          <ModelSheet
+            open={modelSheet}
+            onOpenChange={setModelSheet}
+            agent={agent}
+            pick={pick}
+            effort={effort}
+            onPick={onPick}
+            onThinking={onThinking}
+          />
+        )}
         <StopAskingSheet
           open={!!stopAsking}
           agent={agent}
@@ -1285,6 +1344,16 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
           }}
         />
 
+        <CallOffer
+          open={offered}
+          onOpenChange={setOffered}
+          agent={agent}
+          onStart={(from) => {
+            setOffered(false)
+            onCall(from)
+          }}
+        />
+
         <DropZone
           disabled={!agent || !!starting}
           label={agent ? `Send to ${agent.name}` : 'Drop to attach'}
@@ -1296,18 +1365,22 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   )
 }
 
-/** Whether the thread (inside `root`) has content scrolled beneath the header. */
-function useScrolled(root: RefObject<HTMLElement | null>, key?: string) {
-  const [scrolled, setScrolled] = useState(false)
-  useEffect(() => {
-    const log = root.current?.querySelector('[role=log]')
-    if (!log) return
-    const update = () => setScrolled(log.scrollTop > 2)
-    update()
-    log.addEventListener('scroll', update, { passive: true })
-    return () => log.removeEventListener('scroll', update)
-  }, [root, key])
-  return scrolled
+/** Runs `then` once the screen has finished arriving: a page sliding in has landed (or isn't going to). */
+function landed(then: () => void) {
+  const page = document.documentElement
+  const began = performance.now()
+  const look = () => (page.dataset.nav && performance.now() - began < 700 ? requestAnimationFrame(look) : then())
+  requestAnimationFrame(look)
+}
+
+/** The agent's colour as a soft light from the top of the screen. (Drawn twice: behind everything, and in what the thread dissolves into.) */
+function Light() {
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(60%_100%_at_50%_0%,var(--accent-soft),transparent)] opacity-80"
+    />
+  )
 }
 
 /**

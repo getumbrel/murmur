@@ -695,6 +695,58 @@ html[data-rail] .talk-btn {
 @media (prefers-reduced-motion: reduce) {
   .call-button-words { transition: none; }
 }
+/* In the capsule it shares with New chat on a phone (glass.tsx), the capsule is the ground: a bare phone at
+   a button's full size, which presses as the button beside it does. Live, it's the pill again, inside the
+   capsule. At the side of a folding iPhone, where each button stands alone, it has its tint back. */
+.call-button.plain:not(.live) {
+  /* (As big as the buttons beside it: 44px, or what a short title bar has room for. src/ui/glass.tsx.) */
+  width: var(--bar-control, 2.75rem);
+  height: var(--bar-control, 2.75rem);
+  justify-content: center;
+  color: var(--ink);
+  background: transparent;
+}
+/* (The smallest phone at the largest text: the capsule's buttons stand closer, never under 44px. glass.tsx.) */
+@container (max-width: 17rem) {
+  .call-button.plain:not(.live) {
+    width: max(2.25rem, 44px);
+  }
+}
+.call-button.plain:not(.live):active {
+  background: var(--fill-2);
+}
+@media (hover: hover) {
+  .call-button.plain:not(.live):hover {
+    background: var(--fill-1);
+  }
+}
+.call-button.plain:not(.live) .call-button-words {
+  display: none;
+}
+.call-button.plain.live {
+  margin-inline: 0.25rem;
+}
+/* On the narrowest phones (and at the largest text) the pill's time would take the room the agent's name
+   needs, so New chat steps out of the capsule while the call is on: starting one would hang up, and it's
+   back the moment the call ends. (The header is the container. Not at the side of a folding iPhone, where
+   each button stands alone.) */
+@container (max-width: 22rem) {
+  .call-button.plain.live ~ button {
+    display: none;
+  }
+}
+html[data-rail] [data-rail-items] .call-button.plain.live ~ button {
+  display: inline-flex;
+}
+html[data-rail] [data-rail-items] .call-button.plain {
+  margin: 0;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+html[data-rail] [data-rail-items] .call-button.plain.live {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
 .call-button .talk-bars {
   height: 14px;
   gap: 2px;

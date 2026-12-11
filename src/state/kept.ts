@@ -10,9 +10,10 @@
 // it's on. A list is filed under the Hermes that was first when it was seen,
 // whose agents go by their plain names in it (hermes/instance.ts), and notes
 // the Hermes whose agent it's about. Signing out of Murmur forgets all of it,
-// removing a Hermes forgets its own, and deleting a chat forgets that chat.
+// removing a Hermes forgets its own, and deleting a chat forgets that chat
+// and what it last said (as deleting an agent does all its chats last said).
 
-import type { Query, QueryClient, QueryKey } from '@tanstack/react-query'
+import { hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query'
 import { firstHermes, hermesOf, scopeOf } from '@/hermes/instance'
 import type { ChatItem } from '@/features/chat/types'
 
@@ -105,6 +106,17 @@ const LISTED = new Set([
 
 const listed = (query: Query) => LISTED.has(String(query.queryKey[0]))
 
+/**
+ * An answer that isn't one to keep in a whole one's place: an agent's lines
+ * while their server is still reading them (only some may be there yet), and
+ * what stands in for them where the server keeps none (state/said.ts).
+ */
+function passing(query: Query) {
+  if (query.queryKey[0] !== 'chats' || query.queryKey[2] !== 'said') return false
+  const lines = query.state.data as { reading?: unknown; unknown?: unknown } | null | undefined
+  return lines?.reading === true || lines?.unknown === true
+}
+
 /** The Hermes a list is about: its agent's (each key names one after its kind), or the first. */
 const aboutHermes = (key: QueryKey) => (typeof key[1] === 'string' ? hermesOf(key[1]) : firstHermes())
 
@@ -128,15 +140,24 @@ export function keepLists(qc: QueryClient) {
 
   const waiting = new Map<string, ReturnType<typeof setTimeout>>()
   qc.getQueryCache().subscribe((event) => {
-    if (event.type !== 'updated' || event.action.type !== 'success') return
     const { query } = event
+    // A list that's let go of isn't written down after it went (what a deleted agent's chats last said, state/said.ts).
+    if (event.type === 'removed') {
+      clearTimeout(waiting.get(query.queryHash))
+      waiting.delete(query.queryHash)
+      return
+    }
+    if (event.type !== 'updated' || event.action.type !== 'success') return
     // Only what Hermes said: a kept list put back above has no time.
     if (!listed(query) || !query.state.dataUpdatedAt || query.state.data === undefined) return
+    if (passing(query)) return
     clearTimeout(waiting.get(query.queryHash))
     waiting.set(
       query.queryHash,
       setTimeout(() => {
         waiting.delete(query.queryHash)
+        // (It may have given way to one that's passing while this waited.)
+        if (query.state.data === undefined || passing(query)) return
         const list: KeptList = {
           key: filedUnder(firstHermes()) + query.queryHash,
           queryKey: query.queryKey,
@@ -149,6 +170,26 @@ export function keepLists(qc: QueryClient) {
       }, 800),
     )
   })
+}
+
+/**
+ * Changes a list where it's kept, now and not when its next answer comes:
+ * what was deleted on this device leaves this device with it. `change` is
+ * given what's kept and gives back what to keep in its place, or nothing to
+ * keep none of it. A list that isn't kept is left alone.
+ */
+export function rewriteKeptList<T>(queryKey: QueryKey, change: (data: T) => T | undefined) {
+  const key = filedUnder(firstHermes()) + hashKey(queryKey)
+  void run(LISTS, 'readwrite', (s) => {
+    const kept = s.get(key) as IDBRequest<KeptList | undefined>
+    kept.onsuccess = () => {
+      const list = kept.result
+      if (!list) return
+      const data = change(list.data as T)
+      if (data === undefined) s.delete(key)
+      else if (data !== list.data) s.put({ ...list, data })
+    }
+  }).catch(() => {})
 }
 
 // ── Conversations ───────────────────────────────────────────────────────────

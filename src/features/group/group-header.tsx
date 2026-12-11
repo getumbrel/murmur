@@ -1,8 +1,9 @@
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ChevronLeft, Ellipsis, SquarePen } from 'lucide-react'
-import { Link } from 'wouter'
+import { ChevronRight, Ellipsis, SquarePen } from 'lucide-react'
 import { IconButton } from '@/ui/button'
+import { Back } from '@/ui/bar'
+import { GlassGroup } from '@/ui/glass'
 import type { BuddyState } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
 import { joinNames } from '@shared/groups.ts'
@@ -21,11 +22,13 @@ type Props = {
   listening: string[]
   mentioned: string[]
   showBack: boolean
-  /** Messages are scrolled beneath it: frost it and draw the edge. */
-  scrolled: boolean
   onOpen: () => void
   /** A clean start with the same agents. */
   onNewChat: () => void
+  /** On the corner of the way back: what's waiting elsewhere (an unread count, a needs-you dot). */
+  backBadge?: ReactNode
+  /** Read out after where back goes, e.g. ", 2 unread". */
+  backHint?: string
 }
 
 const ORB_STATE: Record<GroupActivity['phase'], BuddyState> = {
@@ -74,9 +77,10 @@ export function GroupHeader({
   listening,
   mentioned,
   showBack,
-  scrolled,
   onOpen,
   onNewChat,
+  backBadge,
+  backHint = '',
 }: Props) {
   const subtitle = subtitleFor(group, active, working, mentioned, stopping)
   const live = Boolean(active) || (working && !stopping)
@@ -84,37 +88,46 @@ export function GroupHeader({
   const addressed = !live && mentioned.length === 1 ? group?.members.find((m) => m.id === mentioned[0]) : undefined
   const hue = active?.member.hue ?? addressed?.hue
 
+  // (In the capsule the two are its own ink; standing in the bar, the bar's quieter one. On the narrowest
+  // phones, or at the largest text, the faces and the name need the room more than "…" does: they open
+  // the same Group info, which the chevron after the name says.)
+  const actions = (
+    <>
+      <IconButton
+        size="lg"
+        label="Group info"
+        onClick={onOpen}
+        disabled={!group}
+        className={showBack ? 'text-ink! @max-[22rem]:hidden' : undefined}
+      >
+        <Ellipsis size={20} strokeWidth={2.25} aria-hidden />
+      </IconButton>
+      <IconButton size="lg" label="New chat" onClick={onNewChat} disabled={!group} className={showBack ? 'text-ink!' : undefined}>
+        <SquarePen size={20} strokeWidth={1.85} aria-hidden />
+      </IconButton>
+    </>
+  )
+
   return (
-    // Floats over the thread like a one-to-one chat's: glass and an edge only
-    // once messages scroll beneath it, and the same column as the thread.
+    // The same bar as a one-to-one chat's (chat-header.tsx), to the pixel, so moving between a chat
+    // and a group nothing in it shifts: short of the sidebar's width the row spans the screen, the way
+    // back and the capsule floating as soft glass 16px in from its edges; the faces and the name stand
+    // on the page, and the thread dissolves before it reaches them (HeaderFade, in the screen).
     <header className="safe-top pointer-events-none absolute top-0 z-20 inset-x-safe @container">
       <div
-        aria-hidden
         className={cn(
-          'glass absolute inset-x-0 top-0 h-[calc(3.5rem+env(safe-area-inset-top))] hairline-b transition-opacity duration-300 desktop:h-(--titlebar-h)',
-          !scrolled && 'opacity-0',
-        )}
-      />
-      {/* The same bar as a one-to-one chat's (chat-header.tsx), to the pixel:
-          the chevron's stroke and the ellipsis' last dot land on the thread's
-          16px (24px) margins, so moving between a chat and a group, nothing
-          in the bar shifts. The buttons keep their full 44px. */}
-      <div
-        className={cn(
-          'pointer-events-auto relative mx-auto flex h-14 max-w-[736px] items-center gap-1 pr-0 sm:pr-2 desktop:h-(--titlebar-h)',
-          showBack ? 'pl-0 sm:pl-2 rail:pl-2' : 'pl-2',
+          'pointer-events-auto relative flex h-14 items-center desktop:h-(--titlebar-h)',
+          showBack
+            ? 'gap-2.5 px-4 @max-[17rem]:gap-1.5 rail:gap-1 rail:pr-0 rail:pl-2'
+            : 'mx-auto max-w-[736px] gap-1 pr-0 pl-2 sm:pr-2',
         )}
       >
-        <WindowControlsGap side="start" column={736} flexGap={4} />
+        <WindowControlsGap side="start" column={showBack ? undefined : 736} flexGap={showBack ? 10 : 4} />
         {showBack && (
           <Rail lead>
-            <Link
-              href="/"
-              aria-label="All agents"
-              className="pressable relative z-10 -mr-2.5 flex size-11 flex-none items-center rounded-full pl-1.5 text-accent hover:bg-fill-1 rail:mr-0"
-            >
-              <ChevronLeft size={26} strokeWidth={2} aria-hidden />
-            </Link>
+            <Back href="/" to="Murmur" hint={backHint}>
+              {backBadge}
+            </Back>
           </Rail>
         )}
 
@@ -122,9 +135,13 @@ export function GroupHeader({
           type="button"
           onClick={onOpen}
           disabled={!group}
+          aria-label={group ? `${group.name}: group info` : undefined}
           className={cn(
             // In the desktop app it hugs the name, so the rest of the bar drags the window.
-            'pressable flex min-w-0 flex-1 items-center gap-2.5 rounded-full py-1 pr-3 text-left select-none desktop:flex-initial',
+            'group/name pressable flex min-w-0 flex-1 items-center gap-2.5 rounded-full py-1 pr-3 text-left select-none desktop:flex-initial',
+            // (As a chat's does: the name needs the room more than the air after it on the narrowest phones,
+            // and at the largest text there every gap gives a little too.)
+            '@max-[22rem]:pr-1 @max-[17rem]:gap-1.5 @max-[17rem]:pr-0',
             showBack ? 'rail:pl-2.5' : 'pl-2.5',
           )}
           title={group?.name}
@@ -144,8 +161,20 @@ export function GroupHeader({
             <span className="h-[34px] w-16 flex-none rounded-full bg-fill-2" />
           )}
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-subhead leading-5 font-semibold tracking-[-0.01em]">
-              {group?.name ?? ' '}
+            {/* The same small chevron a chat's name has: it opens (Group info). It stays at every width,
+                since where the room is tightest "…" has stepped out and this is the only sign of it. */}
+            <span className="flex min-w-0 items-center gap-0.5">
+              <span className="truncate text-subhead leading-5 font-semibold tracking-[-0.01em]">
+                {group?.name ?? ' '}
+              </span>
+              {group && (
+                <ChevronRight
+                  size={14}
+                  strokeWidth={2.5}
+                  aria-hidden
+                  className="flex-none text-ink-3 transition-transform duration-200 ease-[var(--ease-out)] [@media(hover:hover)]:group-hover/name:translate-x-0.5"
+                />
+              )}
             </span>
             <span className="relative block h-4 overflow-hidden">
               <AnimatePresence mode="popLayout" initial={false}>
@@ -170,15 +199,9 @@ export function GroupHeader({
         </button>
 
         <span aria-hidden className="hidden flex-1 desktop:block" />
-        <Rail>
-          <IconButton size="lg" label="Group info" onClick={onOpen} disabled={!group}>
-            <Ellipsis size={20} strokeWidth={2.25} aria-hidden />
-          </IconButton>
-          <IconButton size="lg" label="New chat" onClick={onNewChat} disabled={!group}>
-            <SquarePen size={20} strokeWidth={1.85} aria-hidden />
-          </IconButton>
-        </Rail>
-        <WindowControlsGap side="end" column={736} flexGap={4} />
+        {/* Group info and New chat: one lifted thing on a phone. (At the side of a folding iPhone they stand apart.) */}
+        <Rail>{showBack ? <GlassGroup>{actions}</GlassGroup> : actions}</Rail>
+        <WindowControlsGap side="end" column={showBack ? undefined : 736} flexGap={showBack ? 10 : 4} />
       </div>
     </header>
   )

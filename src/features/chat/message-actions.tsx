@@ -22,9 +22,11 @@ const swap = {
 } as const
 
 /**
- * Quiet actions under a finished reply. Always visible on touch screens; on
- * hover-capable screens they appear with the pointer or keyboard focus (and
- * stay while it's being read aloud).
+ * Quiet actions under a finished reply. On hover-capable screens they appear with the pointer or
+ * keyboard focus. On touch screens the newest reply's are always there, and an older reply's (`quiet`)
+ * come when it's tapped: until then they're clear and let touches through, but they keep their room,
+ * stay where a screen reader finds them, and show for keyboard focus. Either way they stay while the
+ * reply is being read aloud.
  */
 export function MessageActions({
   text,
@@ -33,6 +35,7 @@ export function MessageActions({
   onReact,
   onContinue,
   speak,
+  quiet,
   className,
 }: {
   text: string
@@ -45,6 +48,8 @@ export function MessageActions({
   onContinue?: () => void
   /** Read aloud in this agent's voice; `key` tells this reply apart. */
   speak?: { key: string; profile?: string }
+  /** On touch: out of sight until its reply is tapped. */
+  quiet?: boolean
   className?: string
 }) {
   const { copied, copy } = useCopy()
@@ -54,9 +59,12 @@ export function MessageActions({
     <div
       className={cn(
         // (Never part of what's selected: a selection ends with the reply's words.)
-        'flex items-center gap-0.5 transition-opacity duration-200 select-none',
+        'flex items-center gap-0.5 transition-opacity duration-200 select-none [@media(hover:none)]:duration-[160ms]',
         !phase &&
           '[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/turn:opacity-100 [@media(hover:hover)]:focus-within:opacity-100',
+        !phase &&
+          quiet &&
+          '[@media(hover:none)]:pointer-events-none [@media(hover:none)]:opacity-0 [@media(hover:none)]:has-focus-visible:pointer-events-auto [@media(hover:none)]:has-focus-visible:opacity-100',
         className,
       )}
     >

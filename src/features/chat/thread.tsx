@@ -38,6 +38,7 @@ import { ApprovalCard } from './approval-card'
 import { ClarifyCard } from './clarify-card'
 import { SecretCard } from './secret-card'
 import { MessageActions } from './message-actions'
+import { useReplyTap } from './reply-tap'
 import { MentionText, MentionsProvider, type MentionMember } from './mention'
 import { MessageMenu, useLongPress, type MenuAction } from './message-menu'
 import { useCopy } from './use-copy'
@@ -591,6 +592,9 @@ export function Thread({
     if (id) setJump((was) => ({ id, quote, at: Math.max(Date.now(), (was?.at ?? 0) + 1) }))
   }, [])
 
+  // On touch, an older reply's actions come with a tap on it (the newest keeps its own in sight).
+  const replyTap = useReplyTap(scrollRef)
+
   // Some of a reply, selected: Reply floats over it under a pointer, and rises from the message box on touch.
   const touch = useMedia('(pointer: coarse)')
   const [passage, clearPassage] = usePassage(scrollRef, !!onQuote)
@@ -966,7 +970,15 @@ export function Thread({
       <MediaProvider value={media}>
         <MentionsProvider members={mentions}>
           <div className={cn('hue-scope relative h-full min-h-0', className)}>
-            <div ref={scrollRef} className="h-full overflow-y-auto overscroll-contain" role="log" aria-label="Messages">
+            {/* (A layer of its own: what's stacked inside a message stays under whatever floats over the thread.) */}
+            <div
+              ref={scrollRef}
+              className="isolate h-full overflow-y-auto overscroll-contain"
+              role="log"
+              aria-label="Messages"
+              onPointerDownCapture={replyTap.onPointerDownCapture}
+              onClick={replyTap.onClick}
+            >
               <div ref={contentRef} className="flex min-h-full flex-col">
                 {/* One reading column (~688px of text), shared with the composer below. */}
                 <div className="relative mx-auto flex w-full max-w-[736px] flex-1 flex-col px-4 pt-6 pb-12 sm:px-6">
@@ -1022,6 +1034,7 @@ export function Thread({
                               sections={row.sections}
                               live={busy && last}
                               last={last}
+                              open={replyTap.open === row.id}
                               agent={agent}
                               voice={voice}
                               isNew={isNew(row.id)}
@@ -1074,7 +1087,12 @@ export function Thread({
               </div>
             </div>
             <div ref={footerRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-10">
-              <div aria-hidden className="absolute inset-x-0 top-6 bottom-0 bg-linear-to-t from-bg from-30% to-transparent" />
+              {/* The page closes under the message box: whole from the screen's foot to the middle of its one
+                  row (so no line of the thread is ever read below it), thinning out above. */}
+              <div
+                aria-hidden
+                className="absolute inset-x-0 top-6 bottom-0 bg-linear-to-t from-bg from-[calc(env(safe-area-inset-bottom)+2.25rem)] to-transparent"
+              />
               <div className="pointer-events-auto relative mx-auto w-full max-w-[736px]">
                 {/* Floating just above the composer: helpers still out, and the way back down. */}
                 <div className="pointer-events-none absolute inset-x-0 bottom-full mb-3 flex justify-center gap-2 px-4">
@@ -1341,6 +1359,8 @@ type TurnProps = Handlers & {
   sections: Section[]
   live: boolean
   last: boolean
+  /** Tapped, on a touch screen: an older reply's actions show while it is. */
+  open: boolean
   agent?: Speaker
   /** Which agent's voice reads it aloud (falls back to whoever spoke last). */
   voice?: string
@@ -1379,6 +1399,7 @@ const Turn = memo(function Turn({
   sections,
   live,
   last,
+  open,
   agent,
   voice,
   isNew,
@@ -1482,6 +1503,8 @@ const Turn = memo(function Turn({
         className,
       )}
       aria-busy={live || undefined}
+      // (What a tap looks for: a reply with actions of its own to show. reply-tap.ts)
+      data-reply={!live && text ? '' : undefined}
     >
       {sections.map((section, si) => {
         const lastSection = si === sections.length - 1
@@ -1620,8 +1643,10 @@ const Turn = memo(function Turn({
           onReact={reactTo ? setTapAt : undefined}
           onContinue={carryOn && (() => onContinue?.(carryOn.id))}
           speak={{ key: speakKey, profile: sections.at(-1)?.speaker?.id ?? voice }}
-          // Touch: always there, under the reply. Pointer: they appear on hover in
-          // the space below it, so they never push the conversation apart.
+          quiet={!last && !open}
+          // Touch: under the reply, in room that's always kept for them, so nothing moves when they
+          // come and go. Pointer: they appear on hover in the space below it, so they never push the
+          // conversation apart.
           className="mt-1 -mb-3 -ml-2 [@media(hover:hover)]:absolute [@media(hover:hover)]:top-full [@media(hover:hover)]:left-0 [@media(hover:hover)]:mb-0"
         />
       )}

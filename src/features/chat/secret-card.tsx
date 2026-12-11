@@ -6,6 +6,7 @@ import { Button } from '@/ui/button'
 import { SecretField, TextField } from '@/ui/field'
 import { cn } from '@/lib/cn'
 import type { ChatItem } from './types'
+import { ANSWER, ANSWERS } from './approval-card'
 import { Swap, arrive } from './collapse'
 import { haptic } from '@/lib/haptics'
 
@@ -169,11 +170,11 @@ function Card({
           <LockKeyhole size={12} strokeWidth={2} aria-hidden className="flex-none" />
           <span className="min-w-0">{copy.note}</span>
         </p>
-        {/* Like the permission card: full-width answers under the thumb on phones. */}
-        <div className="flex flex-col-reverse gap-2 sm:flex-row">
+        {/* Like the permission card: the two answers side by side under the thumb on phones. */}
+        <div className={ANSWERS}>
           <Button
             variant="secondary"
-            className="h-11 w-full whitespace-nowrap sm:h-10 sm:w-auto"
+            className={ANSWER}
             disabled={sent === 'send'}
             loading={sent === 'skip'}
             onClick={() => answer('skip')}
@@ -183,7 +184,7 @@ function Card({
           <Button
             type="submit"
             variant="primary"
-            className="h-11 w-full whitespace-nowrap sm:h-10 sm:w-auto sm:min-w-20"
+            className={cn(ANSWER, 'sm:min-w-20')}
             disabled={!ready || sent === 'skip'}
             loading={sent === 'send'}
           >

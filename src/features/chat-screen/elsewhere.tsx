@@ -4,13 +4,15 @@ import { toast } from 'sonner'
 import { useShallow } from 'zustand/react/shallow'
 import { useLocation } from 'wouter'
 import { Buddy, BuddyStack } from '@/ui/buddy'
+import { cn } from '@/lib/cn'
 import { useAgents } from '@/state/agents'
 import { useChats } from '@/state/chats'
 import { useGroupLive, useGroupSummaries } from '@/state/groups'
 import { useNeedsYou, useUnreadCount } from '@/state/status'
+import { groupsMoved } from './moved'
 
 // Inside a chat, the rest of Murmur is out of sight. Two quiet signals keep it
-// in mind, the way Messages does: the back chevron counts the chats that moved
+// in mind, the way Messages does: the way back counts the chats that moved
 // since you looked (with an amber dot when an agent is waiting on you), and a
 // small toast drops in the moment another agent or group starts waiting.
 
@@ -26,7 +28,7 @@ type Waiting = {
   ask: 'approval' | 'question' | 'unknown'
 }
 
-/** Agents and groups waiting on you, other than the chat on screen. */
+/** Agents and groups waiting on you, other than the chat (or the group) on screen. */
 function useWaitingElsewhere(chatId: string | undefined): Waiting[] {
   const agents = useAgents().data
   const groups = useGroupSummaries().data
@@ -60,6 +62,7 @@ function useWaitingElsewhere(chatId: string | undefined): Waiting[] {
     }
     for (const entry of groupAsks) {
       const [id, requestId] = entry.split('|')
+      if (id === chatId) continue
       const group = groups?.find((g) => g.id === id)
       if (!group) continue
       out.push({
@@ -77,9 +80,10 @@ function useWaitingElsewhere(chatId: string | undefined): Waiting[] {
 }
 
 /**
- * What the back chevron carries: chats that moved elsewhere, and whether
+ * What the way back carries: chats that moved elsewhere, and whether
  * anyone is waiting. It counts only what the page Back leads to shows: all of
  * Home, or (`agentId`) just that agent's page. Arrivals are announced either way.
+ * A group's screen asks the same way, with its own id for the chat's.
  */
 export function useElsewhere(chatId: string | undefined, agentId?: string) {
   const agents = useAgents().data
@@ -94,7 +98,7 @@ export function useElsewhere(chatId: string | undefined, agentId?: string) {
       ),
     [agents, chatId, agentId],
   )
-  const groupsUnread = agentId ? 0 : (groups?.filter((g) => g.unread && !g.live).length ?? 0)
+  const groupsUnread = agentId ? 0 : groupsMoved(groups, chatId)
   const unread = useUnreadCount(latest) + groupsUnread
   const waiting = useWaitingElsewhere(chatId)
   useAnnounce(waiting)
@@ -146,14 +150,18 @@ function useAnnounce(waiting: Waiting[]) {
 }
 
 /**
- * The count beside the back chevron, iOS Messages style, and an amber dot
- * when another agent is waiting on you.
+ * What rides on the corner of the way back: the count of chats that moved, iOS Messages style, and an
+ * amber dot when another agent is waiting on you (on the count's shoulder when there are both). Each
+ * wears a ring of the page's colour, so it reads on the glass and on whatever passes beneath. Nothing of
+ * either, ring included, is above the top of the window, wherever the round stands under it: 6px down in a
+ * browser's tab with no status bar over it, 4px and 2px in the desktop app's title bars.
  */
 export function BackBadge({ unread, waiting }: { unread: number; waiting: boolean }) {
   const label = unread > 99 ? '99+' : String(unread)
   return (
-    // (On a folding iPhone the way back is a round button at the side, and this sits on its corner.)
-    <span className="relative -ml-1 flex h-5 items-center rail:absolute rail:-top-1 rail:-right-1.5 rail:ml-0">
+    // (In the desktop app the round stands close under the window's top edge, so there it keeps level with
+    // the round's top, not above it.)
+    <span className="pointer-events-none absolute -top-1 -right-1 flex h-4.5 items-center justify-end desktop:top-0">
       <AnimatePresence initial={false}>
         {unread > 0 && (
           <motion.span
@@ -162,7 +170,7 @@ export function BackBadge({ unread, waiting }: { unread: number; waiting: boolea
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.6, transition: { duration: 0.16 } }}
             transition={{ type: 'spring', duration: 0.36, bounce: 0.25 }}
-            className="flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1.5 text-caption leading-none font-semibold text-accent-ink tabular-nums"
+            className="flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-accent px-1 text-[0.6875rem] leading-none font-semibold text-accent-ink tabular-nums ring-2 ring-bg"
           >
             {/* A new count swaps in place: no motion on a number that ticks. */}
             {label}
@@ -177,11 +185,13 @@ export function BackBadge({ unread, waiting }: { unread: number; waiting: boolea
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.4, transition: { duration: 0.16 } }}
             transition={{ type: 'spring', duration: 0.36, bounce: 0.3 }}
-            className={
-              unread > 0
-                ? 'absolute -top-1 -right-1 size-2.5 rounded-full bg-warning ring-2 ring-bg'
-                : 'size-2.5 rounded-full bg-warning'
-            }
+            className={cn(
+              'rounded-full bg-warning ring-2 ring-bg',
+              // By itself it sits where the count would, a little in so it rests on the round's edge. With
+              // the count it's on the count's shoulder, level with its top and never above it (the count is
+              // already as high as the window lets anything go), and far enough out to leave its digits whole.
+              unread > 0 ? 'absolute top-0 -right-2 size-2.5' : 'mt-1.5 mr-1 size-3',
+            )}
           />
         )}
       </AnimatePresence>

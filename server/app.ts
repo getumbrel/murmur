@@ -11,6 +11,7 @@ import { handleAnywhere, startAnywhere, stopAnywhere } from './anywhere.ts'
 import { memo, setting, useEnv, type Env } from './config.ts'
 import { handleBrowserFrames } from './browser-frames.ts'
 import { handleMade, stopMade } from './made.ts'
+import { handleSaid, stopSaid } from './said.ts'
 import { handleNews, startNews } from './news.ts'
 import { handleAskAgain, startAskAgain, stopAskAgain } from './ask-again.ts'
 import { handleConnection, hermesFor, onDrop, requestTarget, startFollowing, stopFollowing, syncHermesCookie } from './connection.ts'
@@ -318,6 +319,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       if (await handleSiteIcon(req, res, url)) return
       if (await handleBrowserFrames(req, res, url, requestTarget(req)?.id ?? null)) return
       if (await handleMade(req, res, url)) return
+      if (await handleSaid(req, res, url)) return
       if (await handleServices(req, res, url)) return
       if (path === '/murmur/local') return sendJson(res, 200, { servers: await discoverLocal() })
       sendJson(res, 404, { error: 'not_found' })
@@ -362,6 +364,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       stopNotifications()
       stopAskAgain()
       stopMade()
+      stopSaid()
       proxy.closeWhere(() => true)
       server.close(() => done())
       server.closeAllConnections()

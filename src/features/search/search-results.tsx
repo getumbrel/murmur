@@ -1,7 +1,8 @@
 import { useServerTag } from '@/features/connection/tag'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent } from 'react'
+import { onlineManager } from '@tanstack/react-query'
 import { Link } from 'wouter'
-import { Search, SearchX } from 'lucide-react'
+import { CloudOff, Search, SearchX } from 'lucide-react'
 import { Button } from '@/ui/button'
 import { Orb } from '@/ui/orb'
 import { Skeleton } from '@/ui/skeleton'
@@ -10,6 +11,9 @@ import { shortTime } from '@/features/home/time'
 import { MIN_QUERY, type ChatSearch, type SearchResult } from '@/state/search'
 import { seek } from '@/state/seek'
 import { useAgents } from '@/state/agents'
+import { useAway, type Away } from '@/state/reach'
+import { useAwayWords } from '@/features/connection/away-words'
+import { searchAwayWords, useChatsByName } from './by-name'
 import { findMade, useEveryMade, type Thing } from '@/state/made'
 import { Tile, keyOf as thingKey } from '@/features/made/tile'
 import { useThingViewer } from '@/features/made/viewer'
@@ -17,6 +21,11 @@ import { useThingViewer } from '@/features/made/viewer'
 // What a search found: what the agents made that was asked for in those words,
 // then one row per chat, newest first. The orb says whose chat it is, the
 // words you searched for glow in that agent's colour.
+//
+// When the search can't be asked (this device is offline, or Murmur or Hermes
+// is out of reach), it says so in the words the rest of the app uses for it,
+// never "No results": nothing was looked through. The chats this device has
+// already listed are still found by name (by-name.ts).
 
 export type Density = 'roomy' | 'compact'
 
@@ -36,10 +45,39 @@ type Props = {
   className?: string
 }
 
+/**
+ * The chats a search has to show, for the list and for the keys that walk it: what was found, or, while
+ * the search can't be asked, the chats on this device whose name matches what's typed.
+ */
+export function useFound(search: ChatSearch, text: string) {
+  const typed = text.trim()
+  const away = useAway()
+  // Known the moment the connection goes: the search isn't even sent then, so it never gets to fail.
+  const online = useSyncExternalStore(
+    (notify) => onlineManager.subscribe(notify),
+    () => onlineManager.isOnline(),
+  )
+  const out: Away | undefined = online ? away : 'offline'
+  // Offline, what the search holds may be an earlier search's (it's kept while the next is out); and with
+  // everything away, nothing found means nothing asked.
+  const down = typed.length >= MIN_QUERY && (search.failed || !online || (!!away && !search.results.length))
+  const named = useChatsByName(typed, down)
+  return { results: down ? named : search.results, down, out, query: down ? typed : search.query }
+}
+
 export function SearchResults({ search, text, density, activeIndex = -1, selectedChatId, onOpen, className }: Props) {
   const roomy = density === 'roomy'
   const typed = text.trim()
   const made = useFoundMade(search.query)
+  const found = useFound(search, text)
+  const [reach] = useAwayWords(found.out) ?? ['Can’t search right now']
+  // Reach is back: ask again, without being told to.
+  const was = useRef(found.out)
+  const { failed, retry } = search
+  useEffect(() => {
+    if (was.current && !found.out && failed) retry()
+    was.current = found.out
+  })
 
   if (typed.length < MIN_QUERY) {
     return roomy ? (
@@ -49,13 +87,35 @@ export function SearchResults({ search, text, density, activeIndex = -1, selecte
     )
   }
 
-  if (search.failed) {
+  if (found.down) {
+    const words = searchAwayWords(found.out, typed, found.results.length)
+    // Asked again by itself when reach returns; when nothing is known to be away, that's for you to say.
+    const again = !found.out && (
+      <Button variant="secondary" size="sm" className="mt-3" onClick={search.retry}>
+        Try again
+      </Button>
+    )
+    if (!found.results.length) {
+      return roomy ? (
+        <Hint key="away" icon={<CloudOff size={22} strokeWidth={1.85} />} title={reach} body={words}>
+          {again}
+        </Hint>
+      ) : (
+        <div key="away" className="animate-fade px-4 pt-3 text-footnote text-ink-3">
+          <p className="font-medium text-ink-2">{reach}</p>
+          <p className="mt-0.5">{words}</p>
+          {again}
+        </div>
+      )
+    }
     return (
-      <div className={cn('flex animate-fade flex-col items-center text-center', roomy ? 'px-8 pt-16' : 'px-4 pt-8')}>
-        <p className={cn('max-w-72 text-balance text-ink-2', roomy ? 'text-subhead' : 'text-footnote')}>Can’t search right now. Check that Hermes is running, then try again.</p>
-        <Button variant="secondary" size="sm" className="mt-4" onClick={search.retry}>
-          Try again
-        </Button>
+      <div className={className}>
+        <div role="status" className={cn('animate-fade', roomy ? 'px-5 pb-5' : 'px-4 pt-3 pb-3')}>
+          <p className={cn('font-semibold tracking-[-0.01em]', roomy ? 'text-subhead' : 'text-footnote')}>{reach}</p>
+          <p className={cn('mt-0.5 text-pretty text-ink-2', roomy ? 'text-footnote' : 'text-caption')}>{words}</p>
+          {again}
+        </div>
+        <Results results={found.results} query={found.query} density={density} activeIndex={activeIndex} selectedChatId={selectedChatId} onOpen={onOpen} />
       </div>
     )
   }
@@ -77,30 +137,45 @@ export function SearchResults({ search, text, density, activeIndex = -1, selecte
       {!search.results.length ? (
         search.searching && <ResultsSkeleton density={density} />
       ) : (
-        <>
-          {roomy && (
-            <h2 className="px-5 pb-1.5 text-footnote font-semibold text-ink-2">
-              {search.results.length === 1 ? '1 chat' : `${search.results.length} chats`}
-            </h2>
-          )}
-          <ul className={cn(!roomy && 'space-y-px px-2')} role="listbox" aria-label="Search results">
-            {search.results.map((r, i) => (
-              <li key={keyOf(r)} className="animate-fade" role="option" aria-selected={i === activeIndex}>
-                <ResultRow
-                  result={r}
-                  query={search.query}
-                  density={density}
-                  active={i === activeIndex}
-                  selected={r.chatId === selectedChatId}
-                  last={i === search.results.length - 1}
-                  onOpen={onOpen}
-                />
-              </li>
-            ))}
-          </ul>
-        </>
+        <Results results={search.results} query={search.query} density={density} activeIndex={activeIndex} selectedChatId={selectedChatId} onOpen={onOpen} />
       )}
     </div>
+  )
+}
+
+/** The chats, one row each, under how many there are. */
+function Results({
+  results,
+  query,
+  density,
+  activeIndex,
+  selectedChatId,
+  onOpen,
+}: Pick<Props, 'density' | 'selectedChatId' | 'onOpen'> & { results: SearchResult[]; query: string; activeIndex: number }) {
+  const roomy = density === 'roomy'
+  return (
+    <>
+      {roomy && (
+        <h2 className="px-5 pb-1.5 text-footnote font-semibold text-ink-2">
+          {results.length === 1 ? '1 chat' : `${results.length} chats`}
+        </h2>
+      )}
+      <ul className={cn(!roomy && 'space-y-px px-2')} role="listbox" aria-label="Search results">
+        {results.map((r, i) => (
+          <li key={keyOf(r)} className="animate-fade" role="option" aria-selected={i === activeIndex}>
+            <ResultRow
+              result={r}
+              query={query}
+              density={density}
+              active={i === activeIndex}
+              selected={r.chatId === selectedChatId}
+              last={i === results.length - 1}
+              onOpen={onOpen}
+            />
+          </li>
+        ))}
+      </ul>
+    </>
   )
 }
 
@@ -197,7 +272,7 @@ function ResultRow({
         className={cn(
           'flex w-full items-start text-left transition-colors duration-150',
           roomy
-            ? 'gap-3.5 pl-3 hover:bg-fill-1 active:bg-fill-2'
+            ? 'gap-3.5 pl-3 hover:bg-fill-1 active:bg-fill-2 data-active:bg-fill-2'
             : 'gap-3 rounded-lg px-2.5 py-2 hover:bg-fill-1 active:bg-fill-2 data-active:bg-fill-2',
           selected && 'bg-accent-soft hover:bg-accent-soft',
         )}
@@ -272,12 +347,13 @@ function Marked({ text, query }: { text: string; query: string }) {
   )
 }
 
-function Hint({ icon, title, body }: { icon: React.ReactNode; title: string; body: string }) {
+function Hint({ icon, title, body, children }: { icon: React.ReactNode; title: string; body: string; children?: React.ReactNode }) {
   return (
     <div className="flex animate-rise flex-col items-center px-10 pt-20 text-center">
       <span className="grid size-13 place-items-center rounded-full bg-fill-2 text-ink-2">{icon}</span>
       <p className="mt-4 text-body font-semibold tracking-[-0.015em] text-balance">{title}</p>
       <p className="mt-1 max-w-72 text-balance text-subhead text-ink-2">{body}</p>
+      {children}
     </div>
   )
 }

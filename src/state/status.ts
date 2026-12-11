@@ -29,9 +29,11 @@ type Store = {
   owners: Record<string, string>
   /** Agents that just finished a reply, so their orb can smile for a moment. */
   finished: Record<string, true>
+  /** Hermes has been asked which chats are mid-turn, since this page loaded, and the asking is over. */
+  heard: boolean
 }
 
-export const useStatus = create<Store>(() => ({ remote: {}, owners: {}, finished: {} }))
+export const useStatus = create<Store>(() => ({ remote: {}, owners: {}, finished: {}, heard: false }))
 
 const BUSY = new Set(['thinking', 'working', 'waiting'])
 const DONE_MS = 2400
@@ -67,7 +69,18 @@ async function lookUpOwners() {
       for (const s of res.sessions) owners[s.id] = p.name
     }),
   )
-  useStatus.setState((s) => ({ owners: { ...s.owners, ...owners } }))
+  // Only when it names someone new: every list of chats listens to this, and would render again for nothing.
+  const known = useStatus.getState().owners
+  if (Object.keys(owners).some((id) => known[id] !== owners[id])) useStatus.setState({ owners: { ...known, ...owners } })
+}
+
+/** Whether two answers to "what's mid-turn?" say the same: the same chats, each doing the same under the same name. */
+export const sameRemote = (a: Record<string, Remote>, b: Record<string, Remote>) => {
+  const ids = Object.keys(a)
+  return (
+    ids.length === Object.keys(b).length &&
+    ids.every((id) => b[id] && a[id].status === b[id].status && a[id].title === b[id].title)
+  )
 }
 
 async function refreshRemote() {
@@ -84,7 +97,10 @@ async function refreshRemote() {
         },
       ),
     ),
-  )
+  ).finally(() => {
+    // Whatever it said: nothing more will be known by waiting. (Not when there was nobody to ask yet.)
+    if (asked.length && !useStatus.getState().heard) useStatus.setState({ heard: true })
+  })
   const remote: Record<string, Remote> = {}
   for (const row of lists.flat()) {
     if (row.status === 'working' || row.status === 'waiting' || row.status === 'starting') {
@@ -93,7 +109,9 @@ async function refreshRemote() {
   }
   const { remote: before, owners } = useStatus.getState()
   for (const id of Object.keys(before)) if (!remote[id] && owners[id]) markFinished(owners[id])
-  useStatus.setState({ remote })
+  // While something's mid-turn this is asked every three seconds, and nearly every answer is the last one
+  // again. It's kept as it was then: a new one, however alike, would have every row that reads it render.
+  if (!sameRemote(before, remote)) useStatus.setState({ remote })
   if (Object.keys(remote).some((id) => !owners[id])) await lookUpOwners()
   schedulePoll(Object.keys(remote).length > 0)
 }
@@ -230,7 +248,9 @@ export function useAgentStatus(agentId: string): AgentStatus {
   )
   const remote = useStatus(
     useShallow((s) => {
-      const id = Object.keys(s.remote).find((key) => s.owners[key] === agentId && !useChats.getState().chats[key]?.runtimeId)
+      // Of the chats going elsewhere, one that's waiting speaks for the agent before one that's at work.
+      const elsewhere = Object.keys(s.remote).filter((key) => s.owners[key] === agentId && !useChats.getState().chats[key]?.runtimeId)
+      const id = elsewhere.find((key) => s.remote[key].status === 'waiting') ?? elsewhere[0]
       return { id, status: id ? s.remote[id].status : undefined, finished: !!s.finished[agentId] }
     }),
   )
@@ -246,15 +266,40 @@ export function useAgentStatus(agentId: string): AgentStatus {
   return { state: 'idle' }
 }
 
+/**
+ * Whether Hermes has said, since this page loaded, which chats are mid-turn. Until it has, a chat
+ * that's waiting on an answer can't be told from one with something new: Hermes moves a waiting
+ * chat's time on every minute, so it reads as unread. What a list would say about news waits for this.
+ */
+export function useActivityHeard() {
+  wireStatus()
+  return useStatus((s) => s.heard)
+}
+
 export type NeedsYou = { chatId: string; agentId: string; text: string }
+
+/** What's said of a chat that's waiting when nothing more is known of what it asks. */
+export const WAITING = 'Waiting for your answer'
+
+/**
+ * Of the chats Hermes's list says are waiting, the ones that still are: a chat attached to this page
+ * speaks for itself, the moment it changes, and Hermes's polled list is a beat behind. One just
+ * answered here is no longer waiting, whatever the list last said.
+ */
+export function waitingElsewhere(
+  remote: Record<string, { status: ChatActivity }>,
+  owners: Record<string, string>,
+  local: Record<string, ChatActivity | 'idle'>,
+) {
+  return Object.keys(remote).filter((id) => remote[id].status === 'waiting' && owners[id] && !local[id])
+}
 
 /** Chats waiting on the person: an approval or a question. */
 export function useNeedsYou(): NeedsYou[] {
   wireStatus()
   const local = useChats(useShallow((s) => Object.values(s.chats).filter((c) => c.status === 'waiting').map((c) => c.id)))
-  const remote = useStatus(
-    useShallow((s) => Object.keys(s.remote).filter((id) => s.remote[id].status === 'waiting' && s.owners[id] && !local.includes(id))),
-  )
+  const here = useChats(useShallow((s) => localActivities(s.chats)))
+  const remote = useStatus(useShallow((s) => waitingElsewhere(s.remote, s.owners, here)))
   const { chats } = useChats.getState()
   const { owners } = useStatus.getState()
   return [
@@ -271,9 +316,9 @@ export function useNeedsYou(): NeedsYou[] {
             : ask?.kind === 'secret'
               ? secretAskText(ask)
               : undefined
-      return { chatId, agentId: chat.profile, text: text || 'Waiting for your answer' }
+      return { chatId, agentId: chat.profile, text: text || WAITING }
     }),
-    ...remote.map((chatId) => ({ chatId, agentId: owners[chatId], text: 'Waiting for your answer' })),
+    ...remote.map((chatId) => ({ chatId, agentId: owners[chatId], text: WAITING })),
   ]
 }
 
@@ -343,26 +388,58 @@ export function mergeActivities(local: Record<string, ChatActivity | 'idle'>, re
 
 /**
  * Where each chat, or agent, stands in its list: when it last came to rest,
- * or (`rested: false`) when first seen, if that was mid-turn.
+ * or (`rested: false`) when first seen, if that was mid-turn. One that has
+ * waited on the person keeps when that began (`since`), and where it rested
+ * before (`before`).
  */
-const settled = new Map<string, { at: number; rested: boolean }>()
+const settled = new Map<string, { at: number; rested: boolean; since?: number; waiting?: boolean; before?: number }>()
+
+/** What one chat is doing right now, outside a component (as useChatActivity has it). */
+function activityNow(chatId: string): ChatActivity | undefined {
+  const chat = useChats.getState().chats[chatId]
+  const local = chat ? localActivities({ [chat.id]: chat })[chat.id] : undefined
+  return local === 'idle' ? undefined : (local ?? useStatus.getState().remote[chatId]?.status)
+}
 
 /**
  * Where a list should place something that last moved `at`: there, unless
  * it's mid-turn, when it stays where it was before the turn began (or where
  * it was first seen, if that was mid-turn). Keys are chat ids, or anything
  * else that's held the same way.
+ *
+ * A chat that's waiting on the person is the exception: its place is now,
+ * first in its list, for as long as it waits. Hermes moves a waiting chat's
+ * time on every minute, so its own time would put it somewhere else with
+ * every look. Several waiting keep the order they began to wait in, newest
+ * first. Answered, it's held there until its reply lands.
  */
-export function settledAt(key: string, at: number, busy: boolean) {
+export function settledAt(key: string, at: number, busy: boolean, now = Date.now()) {
   const was = settled.get(key)
+  if (busy && activityNow(key) === 'waiting') {
+    const since = was?.waiting ? was.since! : now
+    // A whole second, so two looked at in one pass can't land a millisecond apart and swap.
+    const place = Math.floor(now / 1000) * 1000 - laterWaiting(key, since)
+    settled.set(key, { at: place, rested: false, since, waiting: true, before: was?.rested ? was.at : was?.before })
+    return place
+  }
   if (!busy || !was) settled.set(key, { at, rested: !busy })
+  else if (was.waiting) settled.set(key, { ...was, waiting: false })
   return busy && was ? was.at : at
+}
+
+/** How many other chats began to wait after this one did: they come before it. */
+function laterWaiting(key: string, since: number) {
+  let later = 0
+  for (const [other, it] of settled) {
+    if (other !== key && it.waiting && (it.since! > since || (it.since === since && other > key))) later++
+  }
+  return later
 }
 
 /** When a chat last came to rest, as far as this page saw. */
 const restedAt = (chatId: string | undefined) => {
   const was = chatId ? settled.get(chatId) : undefined
-  return was?.rested ? was.at : undefined
+  return was?.rested ? was.at : was?.before
 }
 
 // ── Unread ──────────────────────────────────────────────────────────────────

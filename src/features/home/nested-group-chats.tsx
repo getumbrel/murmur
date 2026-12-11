@@ -99,7 +99,7 @@ function Chat({ chat, selected }: { chat: GroupChatRow; selected: boolean }) {
         {chat.title || 'New chat'}
         {chat.live && <span className="sr-only">, working</span>}
       </span>
-      {unread && <span aria-label="New messages" className="size-1.5 flex-none rounded-full bg-accent" />}
+      {unread && <span role="img" aria-label="New messages" className="size-1.5 flex-none rounded-full bg-accent" />}
     </Item>
   )
 }

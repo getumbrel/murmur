@@ -12,9 +12,9 @@ import { useCanMakeGroups, useGroupRows } from './groups'
 import type { Density } from './roster'
 
 // One gentle next step under the roster, so a short list still feels like a
-// beginning: a second agent when there's only one, a group once there are
-// two, sections once there are too many to take in at a glance. A tap does
-// it, the ✕ puts it away for good.
+// beginning: a second agent when there's only one (once there's been a chat
+// with it), a group once there are two, sections once there are too many to
+// take in at a glance. A tap does it, the ✕ puts it away for good.
 
 type Kind = 'agent' | 'group' | 'section'
 
@@ -51,7 +51,10 @@ export function Suggestion({ density, onNewAgent, onNewGroup, onNewSection }: Pr
     !agents || !groupsLoaded
       ? null
       : agents.length === 1
-        ? 'agent'
+        ? // (Not before a first chat: an empty Home says "Say hello", and one thing to do is enough.)
+          agents[0].lastChat
+          ? 'agent'
+          : null
         : canGroup && onNewGroup && groups.length === 0 && !dismissed.group
           ? 'group'
           : onNewSection && agents.length >= CROWDED && sections.length === 0

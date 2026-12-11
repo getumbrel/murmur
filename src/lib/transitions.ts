@@ -177,7 +177,12 @@ function go(to: string, how: 'push' | 'pop' | 'replace', scroll = 0) {
   instantNext = false
   const moved = screen(from) !== screen(to)
   const update = () => {
-    show(to)
+    // Back to a page that was scrolled: it has to be on screen, as tall as it was, before there's anywhere
+    // to scroll it to. (Scrolled first, the page still showing was asked instead, and being shorter, said
+    // no: the page came back at its top.) Only a real Back or Forward has somewhere to return to, and
+    // those arrive as events of their own, never from inside a render, so drawing it at once is allowed.
+    if (moved && scroll) flushSync(() => show(to))
+    else show(to)
     if (moved) scrollTo(0, scroll)
   }
   if (!kind || instant || updating || !supported()) return update()

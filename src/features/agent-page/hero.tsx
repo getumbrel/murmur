@@ -17,6 +17,34 @@ import { useModelOptions } from '@/features/model/use-models'
 
 const ease = [0.16, 1, 0.3, 1] as const
 
+/** The Buddy's size, and how the hero stands it in the page. */
+const SIZE = 104
+const COLUMN = 'flex flex-col items-center px-5'
+
+/** The Buddy's own soft light, around wherever it's put. */
+function Glow() {
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute -inset-14 rounded-full bg-[radial-gradient(closest-side,var(--accent-soft),transparent)]"
+    />
+  )
+}
+
+/**
+ * That light with no Buddy in it, standing where the hero stands its own. The page's bar draws the top of the
+ * page once more for what scrolls to dissolve into (PageBar's `light`), and the Buddy's light reaches up there.
+ */
+export function HeroLight() {
+  return (
+    <div aria-hidden className={COLUMN}>
+      <span className="relative block" style={{ width: SIZE, height: SIZE }}>
+        <Glow />
+      </span>
+    </div>
+  )
+}
+
 export function AgentHero({
   agent,
   status,
@@ -39,14 +67,17 @@ export function AgentHero({
   const several = useSeveral()
   const server = useServer(hermesOf(agent.id))?.name
   return (
-    <section className="flex flex-col items-center px-5 text-center">
+    <section className={cn(COLUMN, 'text-center')}>
       <div className="relative grid place-items-center">
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -inset-14 rounded-full bg-[radial-gradient(closest-side,var(--accent-soft),transparent)]"
-        />
+        <Glow />
         <span className="relative">
-          <Buddy hue={agent.hue} size={104} state={state} seed={agent.id} label={`${agent.name}, ${describe(state)}`} />
+          <Buddy
+            hue={agent.hue}
+            size={SIZE}
+            state={state}
+            seed={agent.id}
+            label={`${agent.name}, ${describe(state)}`}
+          />
         </span>
       </div>
       <h1

@@ -1,17 +1,42 @@
-// Dev-only playground: Thread + Composer with fake data and simulated
-// streaming, so the chat can be designed and reviewed without Hermes.
-// Scenes: ?scene=solo | live | group | empty | media | cards | helpers | wakes | running | days | diagrams | errors. Sending anything plays a reply.
+// Dev-only playground: the chat's own header, Thread and Composer with fake
+// data and simulated streaming, so the chat can be designed and reviewed
+// without Hermes.
+// Scenes: ?scene=solo | live | group | empty | media | cards | mail | helpers | wakes | running | days | diagrams | long | errors. Sending anything plays a reply.
 // (media shows files from the connected Hermes: /opt/data/murmur-media-test.)
+// The frame takes a few more: &name= and &chat= (what the header says), &unread=2 and &waiting (on the
+// way back), &goal (a goal under the header), &asking=off | everywhere | sheet, &away (the agent asleep,
+// the message box off), &find (Find in chat open), &call (a call on). And the message box: &edit
+// (rewriting a message), &quote (answering a passage), &files (a photo and a file picked), &model=none
+// (an agent with no model yet).
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Orb, OrbStack } from '@/ui/orb'
+import { Orb } from '@/ui/orb'
 import { Segmented } from '@/ui/segmented'
+import { useIsWide } from '@/lib/use-media'
+import { cn } from '@/lib/cn'
+import { ChatHeader } from '@/features/chat-screen/chat-header'
+import { HeaderFade, useHangs } from '@/features/chat-screen/header-parts'
+import { BackBadge, backHint } from '@/features/chat-screen/elsewhere'
+import { GoalChip } from '@/features/chat-screen/goal-chip'
+import { FindBar, useFind } from '@/features/chat-screen/find-bar'
+import { ChatMenu, ChatMenuButton, useChatMenu } from '@/features/chat-screen/chat-menu'
+import { GroupHeader } from '@/features/group/group-header'
+import { CallButton } from '@/features/talk/call-button'
+import { useTalk } from '@/features/talk/talk'
+import type { Group } from '@/state/groups'
 import type { ApprovalChoice, ChatItem, Speaker } from './types'
 import { AskAgainContext, ErrorNote, Thread } from './thread'
 import { Work } from './work'
 import { Toaster, toast } from 'sonner'
 import { ERROR_ACTION_LABEL, LIMIT_WAIT, RESTING, WAITING_ON_LIMIT, explainError } from './errors'
-import { Composer, useKeyboardInset, type PlusItem } from './composer'
+import { useQueryClient } from '@tanstack/react-query'
+import { Composer, useKeyboardInset, type ComposerHandle, type PlusItem } from './composer'
+import { GroupComposer } from '@/features/group/group-composer'
+import { ModelChip } from '@/features/model/model-chip'
+import { ModelSheet } from '@/features/model/model-sheet'
+import { useModelPlusItem } from '@/features/model/plus-item'
+import type { ModelGroup, ModelPick } from '@/features/model/use-models'
+import { EFFORT } from '@/features/model/names'
 import { AppStack } from '@/features/apps/apps-glyph'
 import { CardFace } from '@/features/vault/card-face'
 import { SiteIcon } from '@/features/vault/site-icon'
@@ -55,9 +80,18 @@ const MORE: PlusItem[] = [
   },
 ]
 /** Read before the page tidies its address. */
-const asking0 = new URLSearchParams(location.search).get('asking')
+const params0 = new URLSearchParams(location.search)
+const asking0 = params0.get('asking')
 const JUNIPER: Speaker = { id: 'juniper', name: 'Juniper', hue: 160 }
 const WREN: Speaker = { id: 'wren', name: 'Wren', hue: 28 }
+/** The group scene's room, as its header needs it. */
+const ROOM: Group = {
+  id: 'room',
+  name: params0.get('name') ?? 'Weekend plans',
+  members: [ATLAS, JUNIPER, WREN].map((m) => ({ ...m, profile: m.id, handle: m.id, role: '' })),
+  createdAt: 0,
+  updatedAt: 0,
+}
 
 type Scene =
   | 'solo'
@@ -66,6 +100,8 @@ type Scene =
   | 'empty'
   | 'media'
   | 'cards'
+  | 'mail'
+  | 'long'
   | 'secrets'
   | 'pay'
   | 'helpers'
@@ -419,6 +455,57 @@ function soloHistory(pending: boolean): ChatItem[] {
     )
   }
   return items
+}
+
+/** An email waiting for a yes, a command with just two answers, and how each kind settles. */
+function mailHistory(): ChatItem[] {
+  const at = T0
+  const email = (subject: string, body: string) => ({
+    from: 'you@example.com',
+    to: ['Lena Fischer <lena@acme.example>'],
+    cc: [],
+    bcc: [],
+    subject,
+    body,
+  })
+  const ask = (more: Partial<Extract<ChatItem, { kind: 'approval' }>>): ChatItem => ({
+    kind: 'approval',
+    id: uid('ap'),
+    requestId: uid('r'),
+    title: 'Send this email to Lena Fischer?',
+    prose: true,
+    tool: 'email_send',
+    choices: ['once', 'deny'],
+    status: 'pending',
+    ...more,
+  })
+  return [
+    { kind: 'user', id: uid('u'), text: 'Thank Lena for the notes, then tell her the pilot can start Nov 3.', at },
+    ask({ command: 'Thanks for the notes', email: email('Thanks for the notes', 'Thanks, Lena. Really useful.'), status: 'approved', choice: 'once' }),
+    ask({ command: 'One more thing', email: email('One more thing', 'Also…'), status: 'denied', choice: 'deny' }),
+    ask({ title: 'Atlas wants to run a command', command: 'git push --force', prose: false, tool: undefined, status: 'expired' }),
+    { kind: 'assistant', id: uid('a'), at, streaming: false, text: 'Sent the thank-you. Here’s the one about the pilot:' },
+    ask({
+      requestId: 'mail',
+      command: 'Pilot start date',
+      email: email(
+        'Pilot start date',
+        'Hi Lena,\n\nGood news: we can start the pilot on Monday, November 3.\n\nCould you let me know who’s joining the kickoff from your side, so I can send the invites?\n\nThanks,\nSam',
+      ),
+    }),
+    ask({
+      requestId: 'two',
+      title: 'Atlas wants to restart the server',
+      command: 'sudo systemctl restart nginx',
+      prose: false,
+      tool: undefined,
+    }),
+  ]
+}
+
+/** A long chat: the same day many times over, for how a long thread scrolls. */
+function longHistory(): ChatItem[] {
+  return Array.from({ length: 12 }, () => soloHistory(false)).flat()
 }
 
 const INBOX = `Here’s the newest 50, sorted.
@@ -791,6 +878,10 @@ function Chat({ scene }: { scene: Scene }) {
           ? groupHistory()
           : scene === 'media'
             ? mediaHistory()
+          : scene === 'mail'
+            ? mailHistory()
+          : scene === 'long'
+            ? longHistory()
             : scene === 'cards'
               ? cardsHistory()
               : scene === 'secrets'
@@ -825,7 +916,7 @@ function Chat({ scene }: { scene: Scene }) {
   }
 
   useEffect(() => {
-    if (scene === 'solo' || scene === 'group') setBusy(true)
+    if (scene === 'solo' || scene === 'group' || scene === 'mail') setBusy(true)
     if (scene === 'live') play(replyScript())
   }, [scene, play, setBusy])
 
@@ -934,30 +1025,106 @@ function Chat({ scene }: { scene: Scene }) {
   const [unasked, setUnasked] = useState<Unasked>(asking0 === 'off' ? 'chat' : asking0 === 'everywhere' ? 'everywhere' : false)
   const [stopAsking, setStopAsking] = useState<{ requestId?: string } | null>(asking0 === 'sheet' ? {} : null)
 
+  // The frame, as the chat screen builds it (src/screens/chat.tsx).
+  const wide = useIsWide()
+  const root = useRef<HTMLDivElement>(null)
+  const agent = { ...ATLAS, name: params0.get('name') ?? ATLAS.name }
+  const away = params0.has('away')
+  const [goal, setGoal] = useState(params0.has('goal') ? { title: 'Get the garden ready for spring, bed by bed', status: 'active' } : undefined)
+  const unread = Number(params0.get('unread') ?? 0)
+  const waiting = params0.has('waiting')
+  // (A call that's been on a little while, so the pill has a time to show.)
+  const [inCall, setInCall] = useState(() => {
+    if (params0.has('call')) useTalk.setState({ startedAt: Date.now() - 62_000 })
+    return params0.has('call')
+  })
+  const find = useFind({ chat: `playground-${scene}`, items, root, show: () => {} })
+  // As the chat screen does: a toast lands under whatever hangs from the header.
+  useHangs(group ? 0 : goal && unasked ? 2 : goal || unasked ? 1 : 0, root)
+  const menu = useChatMenu({ text: () => undefined, find: find.start })
+  const startFinding = useRef(params0.has('find') ? find.start : undefined)
+  useEffect(() => {
+    startFinding.current?.()
+    startFinding.current = undefined
+  }, [])
+  // The model, as the chat screen offers it: a row in + on a phone, a chip by the mic when wide.
+  useFakeModels()
+  const [pick, setPick] = useState<ModelPick>()
+  const [effort, setEffort] = useState<string | undefined>(EFFORT.deep)
+  const [modelSheet, setModelSheet] = useState(false)
+  const modelItem = useModelPlusItem(ATLAS, pick, effort, () => setModelSheet(true))
+  const model = {
+    agent: ATLAS,
+    pick,
+    effort,
+    onPick: setPick,
+    onThinking: (t: 'auto' | 'quick' | 'deep' | 'max') => setEffort(t === 'auto' ? undefined : EFFORT[t]),
+    open: modelSheet,
+    onOpenChange: setModelSheet,
+  }
+  // What the message box starts with: a passage to answer, a photo and a file.
+  const [editing, setEditing] = useState(params0.has('edit'))
+  const composer = useRef<ComposerHandle>(null)
+  const filled = useRef(false)
+  useEffect(() => {
+    if (filled.current) return
+    filled.current = true
+    if (params0.has('edit')) composer.current?.setText('Show me async error handling in Rust, with an example?')
+    composer.current?.setQuotes(
+      params0.has('quote') ? ['For anything that can fail, return a Result and let ? carry the error up to one place that decides what to do.'] : [],
+    )
+    if (params0.has('files')) void fakeFiles().then((files) => composer.current?.addFiles(files))
+  }, [])
+  const light = (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(60%_100%_at_50%_0%,var(--accent-soft),transparent)] opacity-80"
+    />
+  )
+
   return (
-    <div className="flex h-dvh flex-col" style={agentHue ? ({ '--hue': agentHue } as CSSProperties) : undefined}>
-      <header className="glass hairline-b safe-top relative z-20 flex-none">
-        <div className="mx-auto flex h-14 max-w-[720px] items-center gap-3 px-4 sm:px-6">
-          {group ? (
-            <OrbStack hues={[ATLAS.hue, JUNIPER.hue, WREN.hue]} seeds={['atlas', 'juniper', 'wren']} size={32} />
-          ) : (
-            <Orb hue={ATLAS.hue} size={32} seed="atlas" state={busy ? 'working' : 'idle'} />
-          )}
-          <div className="min-w-0 flex-1">
-            <h1 className="truncate text-subhead font-semibold tracking-[-0.01em]">
-              {group ? 'Weekend plans' : 'Atlas'}
-            </h1>
-            <p className="truncate text-caption text-ink-3">
-              {group ? 'Atlas, Juniper and Wren' : busy ? 'Working…' : 'Here for you'}
-            </p>
-          </div>
-        </div>
-        {!group && (
-          <div className="pointer-events-none absolute inset-x-0 top-full pt-2">
-            <AskingChip unasked={unasked} agent={ATLAS} onAskAgain={() => (setUnasked(false), toast.success('Atlas will ask first again'))} />
-          </div>
-        )}
-      </header>
+    <div
+      ref={root}
+      className="hue-scope relative flex h-dvh flex-col overflow-hidden bg-bg safe-x"
+      style={{ '--hue': agentHue ?? 278 } as CSSProperties}
+    >
+      {light}
+      <HeaderFade hidden={find.open} hangs={group ? 0 : goal && unasked ? 2 : goal || unasked ? 1 : 0}>
+        {light}
+      </HeaderFade>
+      {group ? (
+        <GroupHeader
+          group={ROOM}
+          working={busy}
+          listening={[]}
+          mentioned={[]}
+          showBack={!wide}
+          onOpen={() => toast('Group info opens here.')}
+          onNewChat={() => toast('A new chat with the same agents starts here.')}
+        />
+      ) : (
+        <ChatHeader
+          agent={agent}
+          orb={away ? 'offline' : busy ? 'working' : 'idle'}
+          subtitle={params0.get('chat') ?? 'Async errors in Rust'}
+          showBack={!wide}
+          onNewChat={() => toast('A new chat starts here.')}
+          onOpenAgent={() => toast('The agent’s page opens here.')}
+          below={
+            <div className="flex flex-col gap-1.5">
+              <GoalChip goal={goal} onAction={(action) => action === 'clear' && setGoal(undefined)} />
+              <AskingChip unasked={unasked} agent={ATLAS} onAskAgain={() => (setUnasked(false), toast.success('Atlas will ask first again'))} />
+            </div>
+          }
+          backBadge={<BackBadge unread={unread} waiting={waiting} />}
+          backHint={backHint(unread, waiting)}
+          menu={wide && <ChatMenuButton menu={menu} />}
+          call={<CallButton name={agent.name} live={inCall} plain={!wide} onCall={() => (useTalk.setState({ startedAt: Date.now() }), setInCall(true))} />}
+          find={find.open && <FindBar find={find} onDone={find.done} />}
+        />
+      )}
+      {!group && <ChatMenu menu={menu} />}
+      {!group && !wide && <ModelSheet {...model} />}
       {!group && (
         <StopAskingSheet
           open={!!stopAsking}
@@ -971,10 +1138,20 @@ function Chat({ scene }: { scene: Scene }) {
         />
       )}
       <Thread
-        className="flex-1"
+        // Room under the header for what hangs there, as in the chat screen.
+        className={cn(
+          'flex-1',
+          goal && unasked
+            ? '[&_[role=log]]:pt-[calc(9.375rem+env(safe-area-inset-top))]'
+            : goal || unasked
+              ? '[&_[role=log]]:pt-[calc(7rem+env(safe-area-inset-top))]'
+              : '[&_[role=log]]:pt-[calc(4.5rem+env(safe-area-inset-top))]',
+        )}
         items={items}
         busy={busy}
         agent={group ? undefined : ATLAS}
+        // (Rewriting your last message: it's ringed, and what came after it steps back.)
+        editingId={editing ? items.findLast((i) => i.kind === 'user')?.id : undefined}
         onApprove={approve}
         onStopAsking={!group && unasked === false ? (requestId) => setStopAsking({ requestId }) : undefined}
         onAnswer={answer}
@@ -1012,22 +1189,84 @@ function Chat({ scene }: { scene: Scene }) {
         }
         footer={
           <div style={{ paddingBottom: inset }}>
-            <Composer
-              onSend={send}
-              onStop={stop}
-              busy={busy}
-              draftKey={`playground-${scene}`}
-              above={() => <StillRunning running={busy ? undefined : running} stopping={stopping} onStop={stopRunning} />}
-              placeholder={group ? 'Message the group' : 'Message Atlas'}
-              more={group ? undefined : MORE}
-              // Dictation transcribes with the main agent's speech settings.
-              voice="default"
-            />
+            {group ? (
+              <GroupComposer
+                members={ROOM.members}
+                onSend={send}
+                onStop={stop}
+                busy={busy}
+                draftKey="playground-group"
+                files
+              />
+            ) : (
+              <Composer
+                handle={composer}
+                files
+                onSend={send}
+                onStop={stop}
+                busy={busy}
+                disabled={away}
+                draftKey={`playground-${scene}`}
+                editing={editing}
+                onCancelEdit={() => (setEditing(false), composer.current?.setText(''))}
+                above={() => <StillRunning running={busy ? undefined : running} stopping={stopping} onStop={stopRunning} />}
+                // (A long name is cut as the chat screen cuts it.)
+                placeholder={`Message ${agent.name.length > 22 ? `${agent.name.slice(0, 21).trimEnd()}…` : agent.name}`}
+                more={[...(modelItem && !wide ? [modelItem] : []), ...MORE]}
+                accessory={wide && <ModelChip {...model} />}
+                // Dictation transcribes with the main agent's speech settings.
+                voice="default"
+              />
+            )}
           </div>
         }
       />
     </div>
   )
+}
+
+/** The models an agent might have, put where the model sheet and chip read them, so they show without a Hermes. */
+function useFakeModels() {
+  const qc = useQueryClient()
+  useState(() => {
+    const none = params0.get('model') === 'none'
+    const groups: ModelGroup[] = [
+      { provider: 'openai', name: 'ChatGPT', models: ['gpt-6.1-sol', 'gpt-6.1-mini'].map((id) => ({ id, reasoning: true })) },
+      { provider: 'anthropic', name: 'Claude', models: ['claude-opus-5', 'claude-sonnet-5'].map((id) => ({ id, reasoning: true })) },
+    ]
+    qc.setQueryData(['model-options', ATLAS.id], {
+      groups: none ? [] : groups,
+      current: none ? undefined : { model: 'gpt-6.1-sol', provider: 'openai' },
+    })
+    qc.setQueryData(['thinking-default', ATLAS.id], 'medium')
+  })
+}
+
+/** A photo and a file, as picked from the phone. */
+async function fakeFiles(): Promise<File[]> {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 240
+  const c = canvas.getContext('2d')!
+  const sky = c.createLinearGradient(0, 0, 0, 240)
+  sky.addColorStop(0, '#f4c38a')
+  sky.addColorStop(1, '#e9977a')
+  c.fillStyle = sky
+  c.fillRect(0, 0, 240, 240)
+  c.fillStyle = '#6b4a63'
+  c.beginPath()
+  c.moveTo(0, 150)
+  c.lineTo(70, 110)
+  c.lineTo(140, 160)
+  c.lineTo(200, 105)
+  c.lineTo(240, 140)
+  c.lineTo(240, 240)
+  c.lineTo(0, 240)
+  c.fill()
+  const photo = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/png'))
+  return [
+    ...(photo ? [new File([photo], 'hills.png', { type: 'image/png' })] : []),
+    new File(['Seeds, compost, twine'], 'garden-list.md', { type: 'text/markdown' }),
+  ]
 }
 
 const MEDIA_DIR = '/opt/data/murmur-media-test'
@@ -1145,6 +1384,8 @@ const SCENES: { value: Scene; label: string }[] = [
   { value: 'group', label: 'Group' },
   { value: 'empty', label: 'Empty' },
   { value: 'cards', label: 'Cards' },
+  { value: 'mail', label: 'Mail' },
+  { value: 'long', label: 'Long' },
   { value: 'secrets', label: 'Logins' },
   { value: 'pay', label: 'Pay' },
   { value: 'helpers', label: 'Helpers' },
