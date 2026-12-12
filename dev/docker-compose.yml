@@ -7,22 +7,22 @@
 name: murmur-dev
 services:
   hermes:
-    image: ghcr.io/getumbrel/hermes-agent-umbrel:v1.0.0-3@sha256:f2f8d6e75d8c5bd850361af6086ffade784ef8463b41b8b5abe9422a1ec8fd0c
+    image: ghcr.io/getumbrel/hermes-agent-umbrel:v1.0.2-1@sha256:d07bbc352fcd2e1d3909c36300087065c585100be8254cafbf91e107ba5d9f05
     container_name: hermes-agent_web_1
     restart: on-failure
     stop_grace_period: 1m
+    # This computer only: the Webapp signs in whoever reaches it, as umbrelOS's login does in front of it there.
     ports:
-      - "18789:18789"
+      - "127.0.0.1:9120:9120"
     volumes:
       - ./hermes-data:/opt/data
     environment:
       HERMES_UID: "1000"
       HERMES_GID: "1000"
-      HERMES_DASHBOARD: "1"
-      HERMES_DASHBOARD_PORT: "18789"
-      HERMES_UMBREL_APP_PROXY_AUTH: "1"
-      HERMES_TUI_DIR: "/app/umbrel-tui"
-      HERMES_UPSTREAM_TUI_ENTRY: "/opt/hermes/ui-tui/dist/entry.js"
+      HERMES_UMBREL_WEBAPP_PORT: "9120"
+      HERMES_UMBREL_SIGNIN: "1"
+      # The key Murmur reaches the Webapp's API with (docs/DEVELOPMENT.md).
+      HERMES_DASHBOARD_SESSION_TOKEN: "murmur-dev-webapp-key"
       HERMES_GATEWAY_BOOTSTRAP_STATE: "running"
     command: ["gateway", "run"]
 
@@ -31,7 +31,7 @@ services:
   # then run the server without HERMES_URL (docs/DEVELOPMENT.md).
   builtin:
     profiles: [builtin]
-    image: ghcr.io/getumbrel/hermes-agent-umbrel:v1.0.0-3@sha256:f2f8d6e75d8c5bd850361af6086ffade784ef8463b41b8b5abe9422a1ec8fd0c
+    image: ghcr.io/getumbrel/hermes-agent-umbrel:v1.0.2-1@sha256:d07bbc352fcd2e1d3909c36300087065c585100be8254cafbf91e107ba5d9f05
     container_name: murmur-dev-builtin
     restart: on-failure
     stop_grace_period: 1m

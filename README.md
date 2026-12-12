@@ -189,7 +189,7 @@ Or run Murmur alone and point it at your Hermes. [`docs/STANDALONE.md`](docs/STA
 docker run -d -p 3000:3000 -v murmur:/data ghcr.io/getumbrel/murmur:0.20
 ```
 
-Murmur comes with **Hermes 1.0.0**, and works with any **Hermes Agent 0.21.4 or newer**. If yours is older, Murmur shows you how to update it.
+Murmur comes with **Hermes 1.0.2**, and works with any **Hermes Agent 0.21.4 or newer**. If yours is older, Murmur shows you how to update it.
 
 ## How it works
 
@@ -215,7 +215,7 @@ Murmur comes with **Hermes 1.0.0**, and works with any **Hermes Agent 0.21.4 or 
 ```sh
 npm install
 docker compose -f dev/docker-compose.yml up -d        # a local Hermes, like the Umbrel app
-HERMES_URL=http://localhost:18789 npm run dev:server   # Murmur's server on :3000
+HERMES_URL=http://localhost:9120 HERMES_TOKEN=murmur-dev-webapp-key npm run dev:server   # Murmur's server on :3000
 npm run dev:web                                        # the app on :5173, with hot reload
 ```
 

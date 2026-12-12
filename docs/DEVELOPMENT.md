@@ -10,16 +10,16 @@ You need Node 22.18+ (it runs the server's TypeScript directly) and Docker.
 npm install
 
 # 1. A local Hermes, the same image and settings as the Umbrel store app
-docker compose -f dev/docker-compose.yml up -d        # http://localhost:18789
+docker compose -f dev/docker-compose.yml up -d        # its Webapp, http://localhost:9120
 
 # 2. In one terminal, the Murmur server (proxies Hermes)
-HERMES_URL=http://localhost:18789 npm run dev:server   # :3000
+HERMES_URL=http://localhost:9120 HERMES_TOKEN=murmur-dev-webapp-key npm run dev:server   # :3000
 
 # 3. In another, the web app with HMR
 npm run dev:web                                        # http://localhost:5173
 ```
 
-The dev Hermes container is named `hermes-agent_web_1`, just like on Umbrel, and keeps its data in `dev/hermes-data/` (gitignored). The first time you open Murmur it walks you through connecting a model. Vite forwards `/hermes` and `/murmur` to the server. To point it at a server on another port, set `MURMUR_SERVER=http://localhost:3001`.
+The dev Hermes container is named `hermes-agent_web_1`, just like on Umbrel, and keeps its data in `dev/hermes-data/` (gitignored). Its Webapp lets Murmur in with the key from `dev/docker-compose.yml`, as the Hermes Agent app does on Umbrel, and signs in any browser on this computer. The first time you open Murmur it walks you through connecting a model. Vite forwards `/hermes` and `/murmur` to the server. To point it at a server on another port, set `MURMUR_SERVER=http://localhost:3001`.
 
 `HERMES_URL` pins the server to that Hermes, so Murmur never asks where agents live. To work on that first-run choice, start the built-in Hermes too, and run the server without `HERMES_URL` and with a fresh data folder:
 
@@ -27,7 +27,8 @@ The dev Hermes container is named `hermes-agent_web_1`, just like on Umbrel, and
 docker compose -f dev/docker-compose.yml --profile builtin up -d builtin   # Murmur's built-in Hermes, on 127.0.0.1:9119
 DATA_DIR=/tmp/murmur-first-run \
 MURMUR_BUILTIN_HERMES_URL=http://localhost:9119 MURMUR_BUILTIN_HERMES_PASSWORD=murmur-dev-password \
-MURMUR_FIND_HERMES='Hermes Agent=http://localhost:18789' \
+MURMUR_FIND_HERMES='Hermes Agent=http://localhost:9120' \
+MURMUR_HERMES_KEY_URL=http://localhost:9120 MURMUR_HERMES_KEY=murmur-dev-webapp-key \
   npm run dev:server
 ```
 
@@ -118,7 +119,7 @@ When the suite finds something new about Hermes, add a test for it here, rather 
 1. Find the new tag, and the digest of `ghcr.io/getumbrel/hermes-agent-umbrel` at that tag (the image the Hermes Agent app on umbrelOS uses, [`hermes-agent/docker-compose.yml`](https://github.com/getumbrel/umbrel-apps/blob/master/hermes-agent/docker-compose.yml) in umbrel-apps).
 2. Copy the files in, with Hermes's MIT license (its notice has to ship with the copy; the Docker image carries it as `licenses/hermes-agent.LICENSE`):
    ```sh
-   TAG=v1.0.0
+   TAG=v1.0.2
    for f in gateway-contract.generated.ts gateway-events.ts gateway-liveness-policy.ts json-rpc-channel.ts json-rpc-gateway.ts user-device.ts websocket-url.ts; do
      curl -fsSL "https://raw.githubusercontent.com/NousResearch/hermes-agent/$TAG/apps/shared/src/$f" -o "src/hermes/vendor/$f"
    done

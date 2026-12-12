@@ -26,7 +26,7 @@ npm install
 npm run desktop:dev
 ```
 
-This runs the web app on Vite's dev server, so it hot-reloads as usual, inside Electron. Changes to `desktop/` or `server/` rebuild and restart the app. A local Hermes from `dev/docker-compose.yml` is at `http://localhost:18789`, and "Connect to Hermes" lists it under "Found nearby".
+This runs the web app on Vite's dev server, so it hot-reloads as usual, inside Electron. Changes to `desktop/` or `server/` rebuild and restart the app. The built-in Hermes from `dev/docker-compose.yml` (`--profile builtin`, [`DEVELOPMENT.md`](DEVELOPMENT.md)) is at `http://localhost:9119`: "Connect to Hermes" lists it under "Found nearby", and it signs in as `murmur` with `murmur-dev-password`.
 
 To work on the page without Electron, `npm run dev:web` still works. `src/lib/desktop.ts` is the page's side of the bridge, and `data-desktop` on `<html>` is set before first paint for desktop-only styles.
 
