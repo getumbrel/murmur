@@ -49,6 +49,8 @@ function upstreamPath(hermes: Hermes, url: URL) {
   return hermes.prefix + url.pathname.replace(/^\/hermes/, '') + search
 }
 const defaultPort = (url: URL) => Number(url.port || (url.protocol === 'https:' ? 443 : 80))
+// URL keeps IPv6 brackets for the Host header. Node's socket APIs take the bare address.
+const dialHost = (url: URL) => url.hostname.replace(/^\[|\]$/g, '')
 
 function forwardHeaders(req: http.IncomingMessage, hermes: Hermes, auth: Record<string, string>) {
   const headers: http.OutgoingHttpHeaders = {}
@@ -107,7 +109,7 @@ export function createProxy(pick: Pick, { maxBody = MAX_PROXY_BODY }: { maxBody?
       const client = hermes.url.protocol === 'https:' ? https : http
       const upstream = client.request(
         {
-          host: hermes.url.hostname,
+          host: dialHost(hermes.url),
           port: defaultPort(hermes.url),
           method: req.method,
           path: upstreamPath(hermes, url),
@@ -185,8 +187,8 @@ export function createProxy(pick: Pick, { maxBody = MAX_PROXY_BODY }: { maxBody?
     }
     const upstream =
       hermes.url.protocol === 'https:'
-        ? tls.connect({ host: hermes.url.hostname, port, servername: hermes.url.hostname }, onConnect)
-        : net.connect(port, hermes.url.hostname, onConnect)
+        ? tls.connect({ host: dialHost(hermes.url), port, servername: hermes.url.hostname }, onConnect)
+        : net.connect(port, dialHost(hermes.url), onConnect)
 
     const close = () => {
       upstream.destroy()
@@ -288,6 +290,9 @@ export function mayReadKey(url: URL, body?: Buffer) {
   } catch {
     return false
   }
+  // A window ticket can be exchanged for the dashboard's session key. Only
+  // the server may mint credentials on behalf of a connected browser.
+  if (['/hermes/api/webapp/window-ticket', '/hermes/api/webapp/socket-ticket', '/hermes/api/auth/ws-ticket'].includes(path)) return false
   if (path !== '/hermes/api/env/reveal') return true
   try {
     const { key } = JSON.parse(body?.toString() ?? '') as { key?: unknown }

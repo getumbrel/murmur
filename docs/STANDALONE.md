@@ -50,16 +50,28 @@ npm ci && npm run build
 HERMES_URL=http://localhost:9119 node server/index.ts   # or leave HERMES_URL out and choose in the app
 ```
 
+Open http://localhost:3000. The Node server listens on all interfaces by default. Anyone who can reach it can use your agents unless you [protect Murmur](#protecting-murmur-itself).
+
 ## Connecting to Hermes
 
 Murmur works out how to sign in by reading Hermes's public `/api/status`.
 
 | How Hermes is running | What Murmur does |
 |---|---|
-| `hermes dashboard` on the **same computer** (it listens on 127.0.0.1 by default) | Reads the dashboard's session key from its page. Nothing to type except the address, e.g. `http://localhost:9119`. |
+| `hermes dashboard` on the **same computer** | Run both under the same user account. In Murmur Desktop or standalone Node, choose the dashboard Murmur finds or enter `http://localhost:9119`. |
 | A dashboard on **another computer** (`--host 0.0.0.0`) | Hermes requires a sign-in for this. Turn on its built-in password sign-in, then enter the same username and password in Murmur. |
 | A dashboard behind **single sign-on** (Authentik, Keycloak, Zitadel, Authelia…) | Murmur offers **Continue with SSO** and signs in the way Hermes Desktop does. See [Single sign-on](#single-sign-on). |
-| You already have the dashboard's session key | Set `HERMES_TOKEN`. Hermes makes a new key every time it starts unless you set `HERMES_DASHBOARD_SESSION_TOKEN` on it, so this mostly suits fixed setups. |
+| You manage the dashboard's key yourself | Set `HERMES_DASHBOARD_SESSION_TOKEN` on Hermes to a long random key. Set `HERMES_URL` and the same key as `HERMES_TOKEN` on Murmur. Keep the key private. |
+
+### Local dashboards
+
+From Hermes 1.0.1, the link printed by `hermes dashboard` opens a browser tab once. Give Murmur the plain address. It checks the private record Hermes publishes for your account and picks up a new key when Hermes restarts. Older dashboards can still supply their key in the page.
+
+If you set `HERMES_GATEWAY_LOCK_DIR` or `XDG_STATE_HOME` for Hermes, give Murmur the same absolute path.
+
+**Docker or a different user account.** The container's `localhost` is the container itself. Use a reachable dashboard with password sign-in or an explicitly configured key. Sharing the host network alone doesn't grant access to the host account's private dashboard.
+
+### Password sign-in
 
 To turn on Hermes's password sign-in (bundled with Hermes, no extra service needed):
 
@@ -96,8 +108,6 @@ Then type Hermes's address in Murmur and choose **Continue with SSO**. Hermes on
 
 Murmur keeps the refresh token on its server (`murmur.json`) and the short-lived access token in memory, renewing it as it does with a password. When the provider ends the session (you signed out everywhere, or an admin revoked it), Murmur asks you to sign in again, from the same screen.
 
-**Murmur in Docker, Hermes on the same machine.** Inside a container, `localhost` means the container itself. Use `http://host.docker.internal:9119` on macOS and Windows. On Linux, run Murmur with `--network host`. A dashboard bound to 127.0.0.1 only accepts connections from its own machine, so that is the only way to reach it without a password.
-
 **Hermes's gateway.** Routines, Telegram and WhatsApp run in Hermes's gateway, which `hermes dashboard` doesn't start, and a Hermes whose gateway has never run has nowhere to keep chats yet. When Murmur finds it off, it asks Hermes to start it. Where Hermes can't (Hermes 0.22.5's Docker images can't yet), Murmur shows the command to run on the computer running Hermes, or in its container: `hermes gateway start`. Hermes's Docker image runs both when started with `gateway run` and `HERMES_DASHBOARD=1`.
 
 ## More than one Hermes
@@ -126,7 +136,7 @@ More protections are always on:
 
 - **No cross-site use.** Requests to Hermes and settings changes must come from Murmur's own page. A browser's `Origin` has to match the host it reached, or `X-Forwarded-Host`, or both have to be loopback. Without this, any website you visit could open Murmur's WebSocket. If a reverse proxy rewrites `Host`, list the public origin in `MURMUR_ALLOWED_ORIGINS`.
 - **Only names you trust.** Murmur answers only to IP addresses, `localhost`, single-label names like `nas`, `*.local`, Tailscale `*.ts.net` names, and the names you list. This stops DNS rebinding, where a website points its own name at your computer to get around the check above. If you reach Murmur at a domain of your own (`murmur.example.com`), add it to `MURMUR_ALLOWED_HOSTS` or `MURMUR_ALLOWED_ORIGINS`. Otherwise Murmur answers `403` and says so.
-- **Credentials stay server-side.** The browser never sees the Hermes password, token, access token, refresh token or tickets. Murmur only passes on Hermes's API (`/hermes/api/*`), never its pages, which carry the token. It strips cookies, `Authorization` and forwarding headers from browser requests before passing them to Hermes.
+- **Credentials stay server-side.** Murmur signs requests to Hermes's API (`/hermes/api/*`) on the server. It keeps the dashboard's pages and sign-in tickets private and strips cookies, `Authorization` and forwarding headers from browser requests before passing them to Hermes.
 - **No framing.** Murmur's pages can't be put inside another site's frame, so nobody can trick a click onto an approval.
 
 For access from outside your home network from Murmur's iPhone app, there's nothing to set up: see [Anywhere](ANYWHERE.md). For a browser, put Murmur behind HTTPS (Caddy, Tailscale Serve, a Cloudflare tunnel) rather than exposing port 3000. Murmur marks its cookie `Secure` when the request arrived over HTTPS (`X-Forwarded-Proto: https`).

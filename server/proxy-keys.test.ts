@@ -31,4 +31,9 @@ describe('what a browser may read of Hermes’s keys', () => {
     expect(mayReadKey(new URL('http://murmur/hermes/api/env'))).toBe(true)
     expect(mayReadKey(new URL('http://murmur/hermes/api/audio/speak'), Buffer.from('{}'))).toBe(true)
   })
+
+  it('keeps the dashboard’s window and socket tickets on the server', () => {
+    for (const path of ['webapp/window-ticket', 'webapp/socket-ticket', 'webapp/%77indow-ticket/', 'auth/ws-ticket'])
+      expect(mayReadKey(new URL(`http://murmur/hermes/api/${path}`))).toBe(false)
+  })
 })

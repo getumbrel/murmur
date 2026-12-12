@@ -22,6 +22,10 @@ export function isBuiltinHermes(c: Partial<Pick<HermesConnection, 'id' | 'source
 export const toneOf = (c: Pick<KnownHermes, 'status'>, starting = false): 'success' | 'danger' | 'warning' =>
   c.status === 'connected' ? 'success' : starting ? 'warning' : c.status === 'unreachable' ? 'danger' : 'warning'
 
+/** A token failure needs attention on the server. There is no password to type here. */
+export const tokenError = (c?: HermesConnection) =>
+  c?.mode === 'token' && (c.status === 'needs-login' || c.status === 'bad-login') ? c.error : undefined
+
 /**
  * "umbrel.local · Hermes 0.21.5", or what's wrong, in a few words. Where it
  * is, never a container's name: the built-in "Comes with Murmur", the Hermes
@@ -31,6 +35,7 @@ export function hermesDetail(c: KnownHermes, { starting = false } = {}) {
   const where = isBuiltinHermes(c) ? 'Comes with Murmur' : isUmbrelHermes(c) ? 'On this Umbrel' : hostOf(c.url)
   if (c.status !== 'connected' && starting) return `Starting up · ${where}`
   if (c.status === 'unreachable') return `Can’t reach it · ${where}`
+  if (tokenError(c)) return `Needs access · ${where}`
   if (c.status !== 'connected') return `Needs signing in · ${where}`
   return [where, c.hermesVersion && `Hermes ${c.hermesVersion}`].filter(Boolean).join(' · ')
 }

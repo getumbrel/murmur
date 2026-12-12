@@ -96,7 +96,11 @@ async function serve() {
     dataDir: app.getPath('userData'),
     staticDir: join(__dirname, 'web'),
     // The app's settings only: a HERMES_URL or MURMUR_PASSWORD in the shell that opened it isn't meant for it.
-    env: {},
+    env: {
+      // Where a local `hermes dashboard` publishes its address for this account.
+      XDG_STATE_HOME: process.env.XDG_STATE_HOME,
+      HERMES_GATEWAY_LOCK_DIR: process.env.HERMES_GATEWAY_LOCK_DIR,
+    },
     requireHeader: ACCESS,
     notify,
     irohDir: IROH_DIR,

@@ -8,6 +8,7 @@ import {
   decided,
   listTargets,
   nameFor,
+  normalizeUrl,
   noteSetupSeen,
   removeTarget,
   updateTarget,
@@ -27,6 +28,12 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
   useEnv(process.env)
+})
+
+it('keeps just the address from a local dashboard launch link and preserves other paths', () => {
+  expect(normalizeUrl('http://127.0.0.1:9119/webapp/launch#ticket=one-use&query=profile')).toBe('http://127.0.0.1:9119')
+  expect(normalizeUrl('https://example.com/webapp/launch#ticket=one-use')).toBe('https://example.com/webapp/launch')
+  expect(normalizeUrl('http://localhost:9119/other#ticket=one-use')).toBe('http://localhost:9119/other')
 })
 
 describe('names', () => {

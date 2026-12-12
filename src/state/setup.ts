@@ -101,6 +101,8 @@ export type FoundHermes = {
   fromImage?: boolean
   /** Behind a sign-in: Murmur sent it nothing; choosing it takes a username and password, or single sign-on. */
   needsSignIn?: boolean
+  /** A local dashboard Murmur cannot access with this account. */
+  accessError?: string
   /** With `needsSignIn`: how it takes one. */
   signIns?: SignInWay[]
   /**
@@ -265,7 +267,7 @@ export function useCarryOn() {
 
 const WHERE_ORDER: Record<FoundWhere, number> = { umbrel: 0, computer: 1, network: 2 }
 
-const usability = (f: FoundHermes) => (f.away ? 3 : f.outdated ? 1 : f.needsSignIn ? 2 : 0)
+const usability = (f: FoundHermes) => (f.away ? 4 : f.outdated ? 1 : f.accessError ? 3 : f.needsSignIn ? 2 : 0)
 
 const agentsIn = (f: FoundHermes) => f.agentCount ?? f.agents?.length ?? 0
 
@@ -280,7 +282,7 @@ export function pickLead(found: readonly FoundHermes[]): FoundHermes | undefined
 export const holdsSomething = (f: FoundHermes) => agentsIn(f) >= 2 || (f.chats ?? 0) > 0 || f.hasModel === true
 
 /** Gets the Recommended badge: usable now, and it holds something. */
-export const recommended = (f: FoundHermes) => !f.outdated && !f.needsSignIn && !f.away && holdsSomething(f)
+export const recommended = (f: FoundHermes) => usability(f) === 0 && holdsSomething(f)
 
 /** The main agent first, then the order Hermes gives. */
 export const orderedAgents = (f: Pick<FoundHermes, 'agents'>) =>

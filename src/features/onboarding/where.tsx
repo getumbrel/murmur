@@ -156,6 +156,10 @@ export function WhereStep({
       return 'error'
     }
     if (c.status === 'needs-login') {
+      if (c.mode === 'token' && c.error) {
+        setPatch({ accessError: c.error })
+        return 'error'
+      }
       setPatch({ needsSignIn: true, ...(c.signIns && { signIns: c.signIns }) })
       return 'needs-login'
     }
@@ -360,13 +364,15 @@ function FoundCard({
   const agents = orderedAgents(f)
   const total = Math.max(f.agentCount ?? 0, agents.length)
   const badge = recommended(f)
-  const state: 'ready' | 'outdated' | 'signin' | 'away' = f.away
+  const state = f.away
     ? 'away'
     : f.outdated
       ? 'outdated'
-      : f.needsSignIn
-        ? 'signin'
-        : 'ready'
+      : f.accessError
+        ? 'private'
+        : f.needsSignIn
+          ? 'signin'
+          : 'ready'
   // Away after needing an update: it's updating, and Murmur is waiting for it.
   const updating = state === 'away' && !!f.outdated
 
@@ -454,9 +460,11 @@ function FoundCard({
                   ? 'Not answering'
                   : state === 'outdated'
                     ? 'Needs an update'
-                    : ssoOnly(f.signIns)
-                      ? 'Signs in with SSO'
-                      : 'Needs a password'}
+                    : state === 'private'
+                      ? 'Private dashboard'
+                      : ssoOnly(f.signIns)
+                        ? 'Signs in with SSO'
+                        : 'Needs a password'}
             </motion.span>
           ) : null}
         </AnimatePresence>
@@ -498,10 +506,10 @@ function FoundCard({
               : `Waiting for ${f.where === 'umbrel' ? 'Hermes Agent' : 'it'} to come back…`}
           </span>
         </motion.p>
-      ) : state === 'outdated' ? (
+      ) : state === 'outdated' || state === 'private' ? (
         <div className="mt-5">
           <div className="rounded-xl bg-fill-1 px-4 py-3.5 text-subhead text-pretty text-ink-2">
-            {f.where === 'umbrel' ? (
+            {state === 'private' ? f.accessError : f.where === 'umbrel' ? (
               <>
                 Open the <span className="font-medium text-ink">App Store</span> on your Umbrel, find{' '}
                 <span className="font-medium text-ink">Hermes Agent</span> and tap{' '}
@@ -522,7 +530,7 @@ function FoundCard({
             Check again
           </Button>
           <Note>
-            {stillOld
+            {state === 'outdated' && stillOld
               ? `Still Hermes ${f.version ?? 'the older version'}. Updates can take a few minutes to finish.`
               : undefined}
           </Note>

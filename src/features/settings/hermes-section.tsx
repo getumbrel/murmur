@@ -30,7 +30,7 @@ import {
   useOnUmbrel,
 } from '@/features/connection/hermes-connection-form'
 import { Field } from '@/features/connection/fields'
-import { hermesDetail, toneOf } from '@/features/connection/describe'
+import { hermesDetail, tokenError, toneOf } from '@/features/connection/describe'
 import { StatusDot } from '@/features/connection/fields'
 import { agentHue } from '@/features/onboarding/setup-copy'
 import { ask } from './ask'
@@ -169,7 +169,7 @@ function Suggestions({
     try {
       const result = await addFoundHermes(id)
       if (!result.ok) {
-        if (result.reason === 'failed' && result.connection.status === 'needs-login') {
+        if (result.reason === 'failed' && result.connection.status === 'needs-login' && !tokenError(result.connection)) {
           const f = setup.found.find((x) => x.id === id)
           if (f) onNeedsSignIn({ ...f, signIns: result.connection.signIns ?? f.signIns })
           return
@@ -225,6 +225,8 @@ function FoundRow({ hermes: f, busy, onAdd }: { hermes: FoundHermes; busy: boole
       <span className="font-medium text-warning">Needs an update</span>
       {f.version && ` · Hermes ${f.version}`}
     </>
+  ) : f.accessError ? (
+    `Needs access · ${f.host}`
   ) : f.needsSignIn ? (
     `${ssoOnly(f.signIns) ? 'Signs in with SSO' : 'Needs a password'} · ${f.host}`
   ) : (

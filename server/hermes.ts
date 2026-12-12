@@ -1,9 +1,9 @@
 // One Hermes backend and how to get in. Three ways, detected from the public
 // /api/status (the same probe Hermes Desktop uses for remote gateways):
 //
-//   token     The dashboard puts its session token in its page (loopback
-//             binds, and the Umbrel image behind umbrelOS's own auth). REST
-//             sends it as X-Hermes-Session-Token; the socket as ?token=.
+//   token     A local dashboard publishes a private token for its OS user.
+//             Earlier dashboards put it in their page. REST sends it as
+//             X-Hermes-Session-Token; the socket as ?token=.
 //             Or it is given: HERMES_TOKEN, or the key for its address
 //             (MURMUR_HERMES_KEY), as the Hermes Agent app's Webapp needs.
 //   password  The dashboard is gated (auth_required). Sign in at
@@ -19,6 +19,7 @@
 // Nothing here ever reaches the browser.
 
 import { keyFor, type Sso, type Target } from './config.ts'
+import { dashboardOwner, localDashboard, type DashboardOwner } from './local-dashboard.ts'
 import { noteIfRestart } from './restarts.ts'
 
 export type Mode = 'token' | 'password' | 'sso' | 'unknown'
@@ -82,6 +83,7 @@ const COPY = {
   ssoEnded: 'Your sign-in to this Hermes has ended. Sign in again.',
   badToken: 'Hermes didn’t accept Murmur’s access key.',
   noToken: 'Hermes didn’t let Murmur in. If it runs on another computer, give it a username and password and sign in here.',
+  privateDashboard: 'Run Murmur and “hermes dashboard” under the same user account on this computer, then try again.',
   noGateway: 'Hermes is running without its gateway, which Murmur needs. Start it on that computer with “hermes gateway start”, then try again.',
   noGatewayImage: 'Hermes is running without its gateway, which Murmur needs. Start it in Hermes’s container with “hermes gateway start”, then try again.',
 }
@@ -110,7 +112,8 @@ export function createHermes(target: Target) {
   let fromImage = false
   // A key Murmur was given for this Hermes: HERMES_TOKEN, or the one for its address.
   const given = target.token ?? keyFor(target.url)
-  let token: string | null = given ?? null
+  let pageToken: string | undefined
+  let owner: DashboardOwner | undefined
   // A single sign-on starts from its refresh token, or straight from a fresh sign-in's access token.
   let session: Session | null = target.sso
     ? { access: target.sso.access ?? '', refresh: target.sso.refresh, expiresAt: target.sso.expiresAt ?? 0 }
@@ -149,13 +152,17 @@ export function createHermes(target: Target) {
     return once('detect', async () => {
       const res = await call('/api/status', {}, 5000)
       const body = (await res.json().catch(() => null)) as { version?: unknown; auth_required?: unknown; auth_flows?: unknown; can_update_hermes?: unknown } | null
-      if (!res.ok || !body || typeof body.version !== 'string' || !('auth_required' in body)) {
+      if (!res.ok || !body || typeof body.version !== 'string' || typeof body.auth_required !== 'boolean') {
         throw new ConnectError('unreachable', COPY.notHermes)
       }
       version = body.version
       // Hermes says so when it's in a container, where `hermes update` can't apply.
       fromImage = body.can_update_hermes === false
-      if (given || !body.auth_required) return (mode = 'token')
+      if (given || !body.auth_required) {
+        signIns = undefined
+        return (mode = 'token')
+      }
+      pageToken = owner = undefined
       signIns = await offered(Array.isArray(body.auth_flows) && body.auth_flows.includes('native_pkce'))
       mode = target.credentials ? 'password' : target.sso ? 'sso' : (signIns[0] ?? 'password')
       return mode
@@ -172,18 +179,25 @@ export function createHermes(target: Target) {
 
   // ── Token mode ────────────────────────────────────────────────────────────
 
-  function scrape(): Promise<string> {
-    return once('scrape', async () => {
+  function sessionToken(): Promise<string> {
+    return once('token', async () => {
+      if (given) return given
+      if (pageToken) return pageToken
+      owner = await dashboardOwner(base, owner)
+      if (owner) {
+        base.hostname = owner.host
+        return owner.token
+      }
+      // Older dashboards, including older Umbrel images, hand out a page token.
       const res = await call('/')
       const html = await res.text().catch(() => '')
-      const found = html.match(/__HERMES_SESSION_TOKEN__\s*=\s*"([^"]+)"/)?.[1]
-      if (!found) {
-        // The dashboard went gated since we last looked.
-        if (/__HERMES_AUTH_REQUIRED__\s*=\s*true/.test(html) || res.status === 302) mode = 'unknown'
+      if (res.status === 302 || /__HERMES_AUTH_REQUIRED__\s*=\s*true/.test(html)) {
+        mode = 'unknown' // It went gated since we last looked.
         throw new ConnectError('needs-login', COPY.noToken)
       }
-      token = found
-      return found
+      const found = html.match(/__HERMES_SESSION_TOKEN__\s*=\s*"([^"]+)"/)?.[1]
+      if (res.ok && found) return (pageToken = found)
+      throw new ConnectError('needs-login', localDashboard(base) ? COPY.privateDashboard : COPY.noToken)
     })
   }
 
@@ -264,7 +278,7 @@ export function createHermes(target: Target) {
       const access = await bearer()
       return { headers: { authorization: `Bearer ${access}` }, credential: access }
     }
-    const value = token ?? (await scrape())
+    const value = await sessionToken()
     return { headers: { 'x-hermes-session-token': value }, credential: value }
   }
 
@@ -284,7 +298,7 @@ export function createHermes(target: Target) {
         reject(access)
       }
     }
-    const value = token ?? (await scrape())
+    const value = await sessionToken()
     return { param: ['token', value], credential: value }
   }
 
@@ -300,8 +314,8 @@ export function createHermes(target: Target) {
   /** Hermes turned this credential away: forget it so the next call gets a fresh one. */
   function reject(credential: string) {
     if (session?.access === credential) session.expiresAt = 0
-    if (token === credential && !given) {
-      token = null
+    if (pageToken === credential || owner?.token === credential) {
+      pageToken = owner = undefined
       mode = 'unknown' // re-detect: the dashboard may have restarted gated
     }
   }

@@ -5,8 +5,8 @@
 // app at its container address), else a few likely places. Each is asked, all
 // at once and briefly, for its public /api/status: is it Hermes, which
 // version, and does it need a password. Only one that doesn't is read further,
-// with the token that same host hands out in its own page, or the key Murmur
-// was given for that address (as connecting to it would): its agents, how many
+// with the local dashboard's private token, an older one's page token, or the
+// key Murmur was given for that address (as connecting to it would): its agents, how many
 // chats, whether a model is set up. Any other Hermes that needs a sign-in is
 // sent nothing at all. Credentials Murmur holds only ever go to the address
 // they were set up for. One that answered and then goes
@@ -17,7 +17,8 @@
 
 import { createHash } from 'node:crypto'
 import { isThisComputer, keyFor, memo, normalizeUrl, setting, UMBREL_HOST } from './config.ts'
-import { createHermes, MIN_HERMES_VERSION, olderThan, waysIn, type Hermes, type SignIn } from './hermes.ts'
+import { ConnectError, createHermes, MIN_HERMES_VERSION, olderThan, waysIn, type Hermes, type SignIn } from './hermes.ts'
+import { localDashboard } from './local-dashboard.ts'
 
 // ── Where to look ───────────────────────────────────────────────────────────
 
@@ -243,6 +244,8 @@ export type Found = Contents & {
   /** It runs from an image, updated by pulling a newer one. */
   fromImage?: boolean
   needsSignIn?: boolean
+  /** A local dashboard with no usable key has no sign-in form. */
+  accessError?: string
   /** With `needsSignIn`: how it takes one, once asked. */
   signIns?: SignIn[]
   /** It answered a while ago and doesn't now: what it showed then (see remembered()). */
@@ -274,8 +277,9 @@ async function look(c: Candidate): Promise<Found | null> {
   const described = (async (): Promise<Partial<Found>> => {
     try {
       await hermes.restAuth()
-    } catch {
-      // It hands out no token after all (e.g. behind a proxy that asks for a sign-in).
+    } catch (error) {
+      if (localDashboard(new URL(c.url)) && error instanceof ConnectError && error.status === 'needs-login')
+        return { accessError: error.message }
       return { needsSignIn: true }
     }
     return contents(hermes, Math.max(500, until - Date.now()))

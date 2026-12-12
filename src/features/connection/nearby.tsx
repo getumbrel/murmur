@@ -10,6 +10,7 @@ import { Tile } from '@/features/settings/page'
 import { agentHue } from '@/features/onboarding/setup-copy'
 import { ComputerIcon, ServerIcon } from '@/ui/icons'
 import { home } from '@/lib/native'
+import { tokenError } from './describe'
 
 // Hermes people are likely to have, offered above the address field so most
 // never type one: the dashboard on this computer (its default port, or the
@@ -70,7 +71,7 @@ function describe(c: HermesConnection): NearbyHermes {
     // Shown as given.
   }
   const outdated = !!c.outdated
-  const state = c.status === 'connected' ? undefined : ssoOnly(c.signIns) ? 'Signs in with SSO' : 'Needs a password'
+  const state = c.status === 'connected' ? undefined : tokenError(c) ? 'Needs access' : ssoOnly(c.signIns) ? 'Signs in with SSO' : 'Needs a password'
   return {
     url: c.url,
     title: `Hermes on ${where}`,
@@ -88,7 +89,7 @@ export function fromFound(f: FoundHermes): NearbyHermes {
     url: f.url,
     title: f.name,
     detail: [
-      f.needsSignIn && (ssoOnly(f.signIns) ? 'Signs in with SSO' : 'Needs a password'),
+      f.accessError ? 'Needs access' : f.needsSignIn && (ssoOnly(f.signIns) ? 'Signs in with SSO' : 'Needs a password'),
       count > 0 && plural(count, 'agent'),
       f.where === 'umbrel' ? 'On this Umbrel' : f.host,
       f.version && `Hermes ${f.version}`,
@@ -100,7 +101,8 @@ export function fromFound(f: FoundHermes): NearbyHermes {
       managed: false,
       source: 'saved',
       mode: !f.needsSignIn ? 'token' : ssoOnly(f.signIns) ? 'sso' : 'password',
-      status: f.needsSignIn ? 'needs-login' : 'connected',
+      status: f.accessError || f.needsSignIn ? 'needs-login' : 'connected',
+      error: f.accessError,
       ...(f.signIns && { signIns: f.signIns }),
       hermesVersion: f.version,
       outdated: f.outdated,

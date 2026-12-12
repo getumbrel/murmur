@@ -35,6 +35,13 @@ describe('the lead', () => {
     expect(pickLead([away, locked])?.id).toBe('b')
     expect(pickLead([away])?.id).toBe('a')
   })
+
+  it('offers a sign-in before a private dashboard that needs a change on the server', () => {
+    const local = found({ where: 'computer', accessError: 'Needs access', chats: 3 })
+    const gated = found({ needsSignIn: true })
+    expect(pickLead([local, gated])).toBe(gated)
+    expect(recommended(local)).toBe(false)
+  })
 })
 
 describe('recommending', () => {

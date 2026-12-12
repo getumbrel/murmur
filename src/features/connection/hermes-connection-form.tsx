@@ -13,7 +13,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useHermesConnection, type ConnectionRequest, type HermesConnection } from '@/state/connection'
 import { looksFinished, useSsoSignIn } from '@/state/sign-in'
 import { fetchSetup, setupKey } from '@/state/setup'
-import { isBuiltinHermes, isUmbrelHermes } from './describe'
+import { isBuiltinHermes, isUmbrelHermes, tokenError } from './describe'
 import { BackPill, STEP_COLUMN, StepHeader } from '@/features/onboarding/step'
 import { BrandHeader } from './brand-header'
 import { Field, Note, PasswordField, StatusDot } from './fields'
@@ -187,7 +187,7 @@ export function HermesConnectionFormView({
       setPasted('')
       return void sso.start({ url: url.trim() })
     }
-    void connect({ url: url.trim(), ...(showAuth && username.trim() ? { username: username.trim(), password } : {}) })
+    void connect({ url: url.trim(), ...(!tokenError(facts) && showAuth && username.trim() ? { username: username.trim(), password } : {}) })
   }
 
   /** The address the sign-in ended on: it goes as soon as it looks like one. */
@@ -246,7 +246,7 @@ export function HermesConnectionFormView({
     setPhase('idle')
     setPicked(undefined)
     // Opened only on the way to a password: one the Hermes asks for, or one being typed.
-    if (answer.status === 'needs-login' && (wantsPassword(answer) || !!req.username))
+    if (answer.status === 'needs-login' && !tokenError(answer) && (wantsPassword(answer) || !!req.username))
       reveal(req.username ? 'password' : 'username')
     if (answer.status === 'bad-login') passwordRef.current?.select()
     // Refused, or nothing there: felt. (Asking for a password is the way on, not a failure.)
@@ -272,10 +272,10 @@ export function HermesConnectionFormView({
     if (result && result.status !== 'connected' && (field === 'url' ? result.status === 'unreachable' : result.status === 'bad-login')) {
       setResult(undefined)
     }
-    if (field === 'url' && result?.status === 'connected') setResult(undefined)
+    if (field === 'url' && (result?.status === 'connected' || tokenError(result))) setResult(undefined)
   }
 
-  const urlError = status === 'unreachable' ? result?.error : undefined
+  const urlError = status === 'unreachable' ? result?.error : tokenError(facts)
   const authError = status === 'bad-login' ? result?.error : undefined
   // needs-login normally just opens the fields; anything else it says is worth showing.
   const unsupported = status === 'needs-login' && result?.mode === 'password' && result.error && !/username and password\.$/.test(result.error) ? result.error : undefined
@@ -368,7 +368,7 @@ export function HermesConnectionFormView({
         {sso.phase.step !== 'idle' && <SsoSteps key="sso" phase={sso.phase} pasted={pasted} onPaste={onPaste} onCancel={sso.cancel} />}
       </AnimatePresence>
 
-      {!signingIn && (offersPassword || !offersSso) && (
+      {!signingIn && !tokenError(facts) && (offersPassword || !offersSso) && (
         <div className="mt-5">
           <button
             type="button"
@@ -531,7 +531,7 @@ export function CurrentStatus({
         ? builtin
           ? 'Not responding'
           : 'Can’t reach Hermes'
-        : 'Needs signing in'
+        : tokenError(c) ? 'Needs access' : 'Needs signing in'
   const where = builtin ? 'Comes with Murmur' : umbrel ? 'On this Umbrel' : hostOf(c.url)
   const subtitle =
     builtin && !ok && !starting
@@ -560,7 +560,7 @@ export function CurrentStatus({
   }
 
   return (
-    <ListGroup footer={footer}>
+    <ListGroup footer={tokenError(c) ?? footer}>
       <ListRow icon={<StatusDot tone={tone} />} title={title} subtitle={subtitle} />
       {onForget && (
         <ListRow
@@ -610,8 +610,8 @@ export function ManagedHermes({ connection: c, starting }: { connection: HermesC
 }
 
 /** Whether a Hermes's answer leads to its password fields: it takes a password, and not single sign-on too. */
-function wantsPassword(c: Pick<HermesConnection, 'signIns'>) {
-  return !c.signIns || (c.signIns.includes('password') && !c.signIns.includes('sso'))
+function wantsPassword(c: HermesConnection) {
+  return !tokenError(c) && (!c.signIns || (c.signIns.includes('password') && !c.signIns.includes('sso')))
 }
 
 function hostOf(url: string) {

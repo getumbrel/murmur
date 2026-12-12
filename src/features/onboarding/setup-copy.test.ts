@@ -54,6 +54,11 @@ describe('whereBody', () => {
       'There’s a Hermes on studio.local. Sign in to use it, or start fresh.',
     )
   })
+  it('does not suggest signing in when a local dashboard needs server access', () => {
+    expect(whereBody(app({ where: 'computer', accessError: 'Needs access' }))).toBe(
+      'There’s a Hermes on this computer, but Murmur can’t access it yet.',
+    )
+  })
 })
 
 describe('the card', () => {

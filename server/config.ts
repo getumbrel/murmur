@@ -105,6 +105,10 @@ type Stored = {
 
 export class UrlError extends Error {}
 
+/** A literal local dashboard address. Display names (isThisComputer) also include Docker. */
+export const dashboardLoopback = (url: URL) =>
+  url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+
 /** Accepts what people paste ("192.168.1.20:9119", "https://hermes.example/"), returns a clean base URL. */
 export function normalizeUrl(raw: unknown): string {
   let value = typeof raw === 'string' ? raw.trim() : ''
@@ -121,6 +125,10 @@ export function normalizeUrl(raw: unknown): string {
   }
   url.username = ''
   url.password = ''
+  // If someone pastes the browser launch link, keep only its address. The
+  // one-use ticket belongs to the browser and must never be spent or saved.
+  if (dashboardLoopback(url) && url.pathname === '/webapp/launch' && new URLSearchParams(url.hash.slice(1)).has('ticket'))
+    url.pathname = '/'
   url.search = ''
   url.hash = ''
   url.pathname = url.pathname.replace(/\/+$/, '')

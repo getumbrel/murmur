@@ -23,6 +23,7 @@ export function whereBody(lead: FoundHermes | undefined) {
   // Away after needing an update: someone's updating it.
   if (lead.away) return lead.outdated ? `${there}, and it’s updating.` : `${there}, but it isn’t answering right now.`
   if (lead.outdated) return `${there}, but it needs an update first.`
+  if (lead.accessError) return `${there}, but Murmur can’t access it yet.`
   if (lead.needsSignIn) return `${there}. Sign in to use it, or start fresh.`
   if (umbrel) {
     return hasAgentsOrChats(lead)
