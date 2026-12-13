@@ -7,24 +7,15 @@
 //   DELETE /murmur/said?agent=<profile>[&chat=<id>]
 //     → {ok: true}   that chat's line, or all of that agent's, off the disk now
 //
-// Hermes's list of chats carries only how each one opened, so this reads how
-// each one stands: the newest few messages of a chat (shared/said.ts picks
-// the line out of them), once, and again only when the chat has moved: by its
-// last activity, its count of messages, and Hermes's own counts of the
-// messages it has rewritten where they stood and taken back, where its list
-// carries them (Hermes 1.0). Hermes hands over a chat's newest messages on
-// their own, with what tools returned cut down to nothing, so a chat costs one
-// small request however long it is. Those newest few are read as they stand
-// every time; only a chat that ends in a long run of steps is read further
-// back, and only as far as what was read before, unless Hermes's counts say
-// something back there has changed. A request answers with what's known and
-// goes to look for chats that changed since, at most every few seconds per
-// agent; asked in between, it looks once more when those seconds are up, so a
-// reply that landed just after a look isn't missed. `reading` says there's a
-// look going on or on its way, and the app asks again shortly (with `poll`,
-// which only collects the answer). An answer waits a moment for a look that's
-// going on, so one that finds little to read answers whole, with nothing to
-// ask again for.
+// Hermes lists how a chat opened. For its last words we ask for the newest
+// six messages with tool output shortened. Two more pages can take us past
+// a run of steps, up to 254 rows in all. We read again when activity, message
+// count or the counts of rewrites and take-backs change. A full listing also
+// checks the hidden main chat when its row doesn't count rewrites.
+//
+// A plain request during a read or its cooldown can schedule another look.
+// A poll doesn't schedule one, but starts a look if idle and due. While
+// reading or waiting, the server can answer with just what it knows so far.
 //
 // Each line says which reading of its chat it's from (`v`: the chat's count
 // of messages and Hermes's counts of rewrites and take-backs, as they stood).
@@ -34,43 +25,18 @@
 // (src/state/said.ts). It's part of what the tag is made of, so the same line
 // from a new reading is a new answer.
 //
-// A look is small too. Hermes lists chats newest first, and a row of that
-// list is a couple of kilobytes, so most looks list only the newest dozen: a
-// chat that has moved is among them. Hermes tags that list, and is told the
-// tag it had at the last look, so a dozen that hasn't changed comes back as a
-// few bytes. Every chat is listed (and the ones deleted since dropped) the
-// first time, when that dozen isn't the dozen it was, when all of it has
-// moved, and otherwise once a minute at most; such a look asks for the dozen
-// too, for the tag the looks after it go by. That minute is how long a reply
-// taken back on another device can take to show here, in a chat below the
-// dozen: Hermes counts the take-back in the chat's row but leaves the chat
-// where it was in the list. A few looks go on at once per Hermes, the rest
-// take their turn. A name that matches no agent gets no look: Hermes is asked
-// who its agents are (one small request, however many names are asked about)
-// before the first look at an agent nothing is kept for. And an answer of
-// Hermes's that isn't what was asked for (a 200 with no list of chats in it)
-// is Hermes not answering: nothing is dropped on its word.
+// Most looks ask for the newest dozen and pins (by tag when possible), and
+// the main chat. A full look also asks for up to 100 recent and 100 archived
+// chats. A change of membership or movement of the entire short page can
+// trigger one early. Otherwise the first ask due a minute after the previous
+// full look began checks both windows. A take-back can leave the newest
+// dozen unchanged, so active lists ask again after a quiet minute (sync.ts).
 //
-// Lines are kept for the chats the app lists: an agent's newest hundred and
-// the ones pinned, its newest hundred archived, and the hidden chat its
-// messaging apps talk in.
-//
-// What's kept is one line a chat, per Hermes, in DATA_DIR/said/<hermes>.json:
-// a file only the account Murmur runs as can read, served only to someone
-// signed in to Murmur where it has a password. How long a deleted chat's
-// words stay in it:
-//   - deleted in Murmur: gone at once. The app says so (the DELETE above) as
-//     it deletes a chat or an agent, and the file is written again there and
-//     then.
-//   - deleted anywhere else (Hermes's own apps, another Murmur): until this
-//     server next looks. A look happens only when an app asks about that
-//     agent, so with no app open the line stays. Then one of the agent's
-//     newest dozen goes at the first look, and any other when every chat is
-//     next listed, at most a minute into that. A deleted agent's lines go when
-//     Hermes is next asked who its agents are: when a look meets the missing
-//     agent, and otherwise at most once a minute while any of that Hermes's
-//     agents is being looked at.
-//   - its Hermes removed from Murmur: the whole file is deleted at once.
+// One private file per Hermes in DATA_DIR/said/. A DELETE writes immediately
+// and reports a failure if the change couldn't be saved. Failed writes retry
+// while running. Without a DELETE, lines can remain until a full look or a
+// roster check finds the chat or agent gone. Both depend on demand. Removing
+// a Hermes or replacing its saved address clears its file.
 
 import type http from 'node:http'
 import { createHash } from 'node:crypto'
@@ -160,7 +126,7 @@ export const SETTLE_MS = 400
 export const LISTED = 100
 /** The newest chats, which most looks list: one that has moved since the last look is among them. */
 export const RECENT = 12
-/** Every chat is listed again at most this often, unless a look finds reason to sooner. */
+/** The next look after this long checks both windows, unless a change calls for it sooner. */
 export const WHOLE_MS = SAID_WHOLE_MS
 /**
  * A chat's newest messages, a few at first (a chat at rest ends on its
@@ -592,7 +558,7 @@ export function createSaid(deps: SaidDeps) {
     if (all && now() - (pruned.get(connection) ?? -Infinity) >= WHOLE_MS && Object.keys(saved.agents).some((name) => name !== profile)) {
       void prune(connection, hermes)
     }
-    // A look at every chat asks for the newest dozen as well, as the looks after it will: by the tag that
+    // A full look asks for the newest dozen as well, as the looks after it will: by the tag that
     // comes back, the next one can be told in a few bytes that nothing has changed.
     const [listing, dozen] = await Promise.all([
       page(hermes, profile, false, all ? LISTED : RECENT, all ? undefined : short.get(key)),
@@ -649,7 +615,7 @@ export function createSaid(deps: SaidDeps) {
       touched()
     }
     // The main chat's row comes another way and says less: Hermes's count of rewrites isn't in it. So
-    // whenever every chat is listed its newest few messages are read too, moved or not.
+    // on a full look its newest few messages are read too, moved or not.
     const afresh = (row: Listed) => all && !!archived && row.id === main?.id && !row.counted
     const changed = [...rows.values()].filter((row) => agent.chats[row.id]?.seen !== row.stamp || afresh(row))
     await each(changed, async (row) => {
@@ -778,8 +744,7 @@ export function createSaid(deps: SaidDeps) {
 
   /**
    * Lets go of one chat's line, or of everything kept for an agent, and
-   * writes the file there and then: the chat or the agent was deleted, and
-   * its words don't outlive it on this disk. A look going on at the time
+   * reports whether that change reached the disk. A look going on at the time
    * read it before it went, and doesn't bring it back.
    */
   function drop(connection: string, profile: string, chat?: string) {
