@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { usePrefersReducedMotion } from '@/lib/use-media'
 import { AnimatePresence, motion } from 'motion/react'
 import type { Agent } from '@/state/agents'
 import { useRoutines } from '@/state/routines'
@@ -74,7 +75,7 @@ export function QuickActions({ agent, onRoutines, onMemory, onSkills, onApps, on
   // a wide window can still give the page a phone's width, beside the list or on one page of a fold.
   return (
     <div className="@container">
-      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 @max-lg:grid-cols-3">
+      <div className="grid grid-cols-2 gap-2 @min-[18rem]:grid-cols-3 @min-[36rem]:grid-cols-6">
         <Tile label="Routines" note={routineNote} onClick={onRoutines} icon={<IconChip icon={RoutinesIcon} size={32} radius={10} />} />
         <Tile label="Memory" note={memoryNote} onClick={onMemory} icon={<IconChip icon={MemoryIcon} size={32} radius={10} />} />
         <Tile label="Skills" note={skillsNote} onClick={onSkills} icon={<IconChip icon={BookIcon} size={32} radius={10} />} />
@@ -98,6 +99,7 @@ function Tile({
   icon: ReactNode
   onClick: () => void
 }) {
+  const calm = usePrefersReducedMotion()
   return (
     <button
       type="button"
@@ -106,7 +108,7 @@ function Tile({
       className="pressable flex min-w-0 flex-col items-center rounded-xl bg-fill-1 px-1 pt-3.5 pb-3 select-none hover:bg-fill-2 active:bg-fill-2"
     >
       {icon}
-      <span className="mt-2 max-w-full truncate text-footnote font-medium tracking-[-0.01em]">{label}</span>
+      <span className="mt-2 max-w-full text-footnote [overflow-wrap:anywhere] font-medium tracking-[-0.01em]">{label}</span>
       <span className="relative mt-px flex h-4 max-w-full items-center justify-center">
         <AnimatePresence mode="popLayout" initial={false}>
           {note ? (
@@ -115,7 +117,7 @@ function Tile({
               initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              transition={{ duration: calm ? 0.12 : 0.22, ease: [0.16, 1, 0.3, 1] }}
               className="block truncate text-caption text-ink-3"
             >
               {note}

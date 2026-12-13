@@ -31,7 +31,7 @@ export const SearchField = forwardRef<HTMLInputElement, Props>(function SearchFi
         strokeWidth={2}
         aria-hidden
         // In the sidebar the magnifier's ink lands on the 24px content line.
-        className={cn('pointer-events-none absolute z-10 text-ink-3', glass ? 'left-4.5' : sm ? 'left-3.5' : 'left-3')}
+        className={cn('pointer-events-none absolute z-10 text-ink-3', glass ? 'start-4.5' : sm ? 'start-3.5' : 'start-3')}
       />
       <input
         ref={ref}
@@ -49,14 +49,14 @@ export const SearchField = forwardRef<HTMLInputElement, Props>(function SearchFi
           '[&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden',
           glass
             ? // (No ring of its own: the glass has its hairline, and its shadow is the box-shadow a ring would replace.)
-              'h-13 appearance-none rounded-full pr-12 pl-11.5 text-body soft-glass'
+              'h-13 appearance-none rounded-full pe-12 ps-11.5 text-body soft-glass'
             : 'rounded-xl bg-fill-2 ring-1 ring-transparent ring-inset transition-[background-color,box-shadow] duration-200 focus:ring-line-strong',
           // 16px keeps iOS from zooming; the sidebar's mouse-first field can be smaller.
-          !glass && (sm ? 'h-9 pr-8 pl-9 text-body pointer-fine:text-subhead' : 'h-10 pr-9 pl-9.5 text-body'),
+          !glass && (sm ? 'h-9 [@media(pointer:coarse)]:min-h-[44px] pe-8 ps-9 text-body pointer-fine:text-subhead' : 'h-10 pe-9 ps-9.5 text-body'),
         )}
         {...props}
       />
-      <span className={cn('absolute grid place-items-center', glass ? 'right-3' : sm ? 'right-1' : 'right-1.5')}>
+      <span className={cn('absolute grid place-items-center', glass ? 'end-3' : sm ? 'end-1' : 'end-1.5')}>
         {busy ? (
           <span className="grid size-7 animate-fade place-items-center text-ink-3">
             <Spinner size={14} />

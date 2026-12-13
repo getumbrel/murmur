@@ -95,15 +95,15 @@ export function Suggestion({ density, onNewAgent, onNewGroup, onNewSection }: Pr
           className={roomy ? 'px-5 pt-6' : 'px-2 pt-4'}
           initial={{ opacity: 0, y: 10, scale: 0.97 }}
           animate={{ opacity: 1, y: 0, scale: 1, transition: calm ? { duration: 0.12 } : { ...spring, delay: 0.35 } }}
-          exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }}
+          exit={calm ? { opacity: 0, transition: { duration: 0.12 } } : { opacity: 0, scale: 0.97, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }}
         >
           <div className="group/tip relative overflow-hidden rounded-2xl bg-fill-1 ring-[0.5px] ring-line ring-inset">
             <button
               type="button"
               onClick={shown === 'group' ? onNewGroup : shown === 'section' ? onNewSection : onNewAgent}
               className={cn(
-                'pressable relative block w-full text-left transition-colors hover:bg-fill-1',
-                roomy ? 'py-4 pr-30 pl-4' : 'py-3 pr-21 pl-3',
+                'pressable relative block w-full text-start transition-colors hover:bg-fill-1',
+                roomy ? 'py-4 pe-30 ps-4' : 'py-3 pe-21 ps-3',
               )}
             >
               <span className={cn('block font-semibold tracking-[-0.015em]', roomy ? 'text-body' : 'text-footnote')}>
@@ -125,8 +125,7 @@ export function Suggestion({ density, onNewAgent, onNewGroup, onNewSection }: Pr
               className={cn(
                 // A small mark with a full 44px target around it.
                 'pressable absolute grid place-items-center rounded-full text-ink-3 hover:bg-fill-2 hover:text-ink-2',
-                "before:absolute before:-inset-1.5 before:content-['']",
-                roomy ? 'top-2 right-2 size-8' : 'top-1 right-1 size-7',
+                'top-0 end-0 size-[44px]',
               )}
             >
               <X size={roomy ? 15 : 13} strokeWidth={2.25} />
@@ -151,7 +150,7 @@ function Peek({ faces, small }: { faces: { id: string; hue: number }[]; small?: 
     <span
       aria-hidden
       className="pointer-events-none absolute bottom-0"
-      style={{ right: 16 * k, width: 90 * k, height: 44 * k }}
+      style={{ insetInlineEnd: 16 * k, width: 90 * k, height: 44 * k }}
     >
       {faces.map((f, i) => {
         const s = spots[i]
@@ -159,7 +158,7 @@ function Peek({ faces, small }: { faces: { id: string; hue: number }[]; small?: 
           <motion.span
             key={f.id}
             className="absolute block"
-            style={{ left: s.left * k, bottom: s.bottom * k, zIndex: s.z }}
+            style={{ insetInlineStart: s.left * k, bottom: s.bottom * k, zIndex: s.z }}
             initial={{ y: 36 * k }}
             animate={{ y: 0 }}
             transition={{ type: 'spring', duration: 0.6, bounce: 0.3, delay: 0.55 + i * 0.08 }}
