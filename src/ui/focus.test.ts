@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import config from '../../vite.config'
@@ -12,8 +13,8 @@ let browser: Browser | undefined
 let page: Page
 
 beforeAll(async () => {
-  browser = await chromium.launch().catch(() => undefined)
-  if (!browser) return
+  if (!existsSync(chromium.executablePath())) return
+  browser = await chromium.launch()
   const result = await build({
     configFile: false,
     oxc: { jsx: { development: false } },
@@ -27,7 +28,9 @@ beforeAll(async () => {
       lib: { entry: fileURLToPath(new URL('./focus.page.tsx', import.meta.url)), formats: ['es'], fileName: 'focus' },
     },
   })
-  const files = (Array.isArray(result) ? result[0] : result).output
+  const bundle = Array.isArray(result) ? result[0] : result
+  if (!('output' in bundle)) throw new Error('Expected a browser build')
+  const files = bundle.output
   const entry = files.find((f) => f.type === 'chunk' && f.isEntry)!
   const css = files.find((f) => f.fileName.endsWith('.css'))!
   page = await browser.newPage({ viewport: { width: 375, height: 812 }, reducedMotion: 'reduce' })
@@ -113,7 +116,7 @@ it('shows Undo behind an ordinary notice, including when the notice arrives duri
   await key('Tab')
   expect(await focus()).toBe('After')
   await key('Shift+Tab')
-  await button('Before').evaluate((el) => el.click())
+  await button('Before').evaluate((el) => (el as HTMLButtonElement).click())
   await expect.poll(() => page.locator('[data-sonner-toast]').count()).toBe(3)
   expect(await notice().count()).toBe(1)
   await key('Escape')
@@ -154,7 +157,7 @@ it('returns focus when the action leaves even the expanded stack', async ({ skip
   await button('Before').focus()
   await key('Tab')
   expect(await focus()).toBe('Undo')
-  for (let i = 0; i < 3; i++) await button('Before').evaluate((el) => el.click())
+  for (let i = 0; i < 3; i++) await button('Before').evaluate((el) => (el as HTMLButtonElement).click())
   await expect.poll(focus).toBe('Before')
   await key('Tab')
   expect(await focus()).toBe('After')
@@ -162,6 +165,7 @@ it('returns focus when the action leaves even the expanded stack', async ({ skip
 
 it.for(['installed', 'ios', 'android', 'safari'])(
   'opens local text with a way back in %s',
+  { timeout: 20000 },
   async (mode, { skip }) => {
     if (!browser) return skip()
     await open('docs&mode=' + mode)
@@ -182,5 +186,73 @@ it.for(['installed', 'ios', 'android', 'safari'])(
       expect(await link(name).isVisible()).toBe(true)
     }
   },
-  20000,
 )
+
+it('keeps Search focused and never opens a result that has left the list', async ({ skip }) => {
+  if (!browser) return skip()
+  await open('search')
+  const field = page.locator('input')
+  await field.focus()
+  await key('ArrowDown')
+  await key('ArrowDown')
+  const selected = page.locator('[role=option][aria-selected=true]')
+  expect(await selected.innerText()).toContain('Work')
+  expect(await field.getAttribute('aria-activedescendant')).toBe(await selected.getAttribute('id'))
+  expect(await field.getAttribute('aria-controls')).toBe(await page.getByRole('listbox').getAttribute('id'))
+  expect(await page.locator('input:focus').count()).toBe(1)
+  expect(
+    await page
+      .getByRole('option')
+      .evaluateAll((rows) => rows.every((r) => r.tabIndex < 0 && !r.querySelector('a,button'))),
+  ).toBe(true)
+  await field.fill('s')
+  await key('Enter')
+  expect(await page.getByRole('option').count()).toBe(0)
+  expect(await page.evaluate(() => location.hash)).toBe('')
+  await field.fill('Saturday')
+  await key('ArrowDown')
+  await key('Enter')
+  expect(await page.evaluate(() => location.hash)).toBe('#0')
+})
+
+it('cycles through the open photo and returns to its button on Escape', async ({ skip }) => {
+  if (!browser) return skip()
+  await open('photo')
+  await button('Open photo').focus()
+  await key('Enter')
+  await button('Close').waitFor()
+  const active = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label'))
+  expect(await active()).toBe('Close')
+  for (const [press, target] of [
+    ['Tab', 'Share'],
+    ['Tab', 'Save'],
+    ['Tab', 'Close'],
+    ['Shift+Tab', 'Save'],
+  ]) {
+    await key(press)
+    expect(await active()).toBe(target)
+  }
+  await key('Escape')
+  await expect.poll(focus).toBe('Open photo')
+})
+
+it('keeps the scroll made between two window resizes', async ({ skip }) => {
+  if (!browser) return skip()
+  const resize = (width: number) => page.setViewportSize({ width, height: 600 })
+  const thread = page.getByRole('log')
+  const gap = () => thread.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop)
+  await resize(1280)
+  await open('long&bare')
+  await thread.waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  await expect.poll(gap).toBeLessThan(5)
+  await resize(839)
+  await page.mouse.move(420, 300)
+  await page.mouse.wheel(0, -900)
+  await expect.poll(gap).toBeGreaterThan(700)
+  await resize(840)
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  )
+  expect(await gap()).toBeGreaterThan(700)
+}, 15000)

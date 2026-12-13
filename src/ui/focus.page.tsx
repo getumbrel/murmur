@@ -5,6 +5,8 @@ import { toast } from 'sonner'
 import { setHermesIds } from '@/hermes/instance'
 import { SearchField } from '@/features/search/search-field'
 import { SearchResults, useFound, useResultKeys } from '@/features/search/search-results'
+import { Lightbox } from '@/features/media/lightbox'
+import { Playground } from '@/features/chat/playground'
 import { DocumentLink } from '@/features/media/document-link'
 import { Everyone } from '@/features/share/share-sheet'
 import type { ChatSearch } from '@/state/search'
@@ -82,17 +84,33 @@ function Documents() {
   )
 }
 
-const scene = new URLSearchParams(location.search).get('scene')
+function Photo() {
+  const [origin, setOrigin] = useState<HTMLButtonElement>()
+  return (
+    <>
+      <button onClick={(e) => setOrigin(e.currentTarget)}>Open photo</button>
+      {origin && (
+        <Lightbox
+          origin={origin}
+          src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='72'/%3E"
+          onShare={() => {}}
+          onDownload={() => {}}
+          onClose={() => setOrigin(undefined)}
+        />
+      )}
+    </>
+  )
+}
+
+const scenes = {
+  docs: <Documents />,
+  picker: <Everyone onPick={() => {}} />,
+  search: <Search />,
+  toast: <Notices />,
+  photo: <Photo />,
+  long: <Playground />,
+}
+const scene = new URLSearchParams(location.search).get('scene') as keyof typeof scenes
 createRoot(document.getElementById('root')!).render(
-  <QueryClientProvider client={client}>
-    {scene === 'docs' ? (
-      <Documents />
-    ) : scene === 'picker' ? (
-      <Everyone onPick={() => {}} />
-    ) : scene === 'search' ? (
-      <Search />
-    ) : (
-      <Notices />
-    )}
-  </QueryClientProvider>,
+  <QueryClientProvider client={client}>{scenes[scene]}</QueryClientProvider>,
 )
