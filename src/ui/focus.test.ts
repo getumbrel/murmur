@@ -32,6 +32,16 @@ beforeAll(async () => {
   const css = files.find((f) => f.fileName.endsWith('.css'))!
   page = await browser.newPage({ viewport: { width: 375, height: 812 }, reducedMotion: 'reduce' })
   await page.context().addCookies([{ name: 'murmur_servers', value: 'a.b', url: 'https://murmur.test' }])
+  await page.addInitScript(() => {
+    const mode = new URLSearchParams(location.search).get('mode')
+    if (!mode) return
+    Object.defineProperty(navigator, 'userAgent', { value: mode === 'android' ? 'Android' : 'iPhone' })
+    Object.defineProperty(navigator, 'share', { value: async () => {} })
+    if (mode === 'installed') Object.defineProperty(navigator, 'standalone', { value: true })
+    if (mode === 'ios' || mode === 'android') {
+      Object.defineProperty(window, 'murmurNative', { value: { platform: mode } })
+    }
+  })
   await page.route('**/*', (route) => {
     const name = new URL(route.request().url()).pathname.slice(1)
     if (!name)
@@ -39,6 +49,8 @@ beforeAll(async () => {
         contentType: 'text/html',
         body: `<!doctype html><link rel="stylesheet" href="/${css.fileName}"><div id="root"></div><script type="module" src="/${entry.fileName}"></script>`,
       })
+    if (name === 'Lisbon%2Etxt' || name === 'map.py')
+      return route.fulfill({ contentType: 'text/plain', body: 'Walk to the river' })
     const file = files.find((f) => f.fileName === name)
     if (!file) return route.fulfill({ status: 404 })
     return file.type === 'chunk'
@@ -147,3 +159,28 @@ it('returns focus when the action leaves even the expanded stack', async ({ skip
   await key('Tab')
   expect(await focus()).toBe('After')
 })
+
+it.for(['installed', 'ios', 'android', 'safari'])(
+  'opens local text with a way back in %s',
+  async (mode, { skip }) => {
+    if (!browser) return skip()
+    await open('docs&mode=' + mode)
+    const link = (name: string) => page.getByRole('link', { name, exact: true })
+    for (const name of ['Website', 'Chat']) expect(await link(name).getAttribute('target')).toBe('_blank')
+    for (const name of ['Notes', 'Map', 'Plan']) {
+      if (mode === 'safari') {
+        expect(await link(name).getAttribute('target')).toBe('_blank')
+        continue
+      }
+      expect(await link(name).getAttribute('target')).toBeNull()
+      await link(name).click()
+      const sheet = page.locator('[data-sheet]')
+      await sheet.getByText(name === 'Plan' ? 'This file can’t be previewed.' : 'Walk to the river').waitFor()
+      expect(await button('Share link').count()).toBe(mode === 'installed' ? 1 : 0)
+      await button('Close').click()
+      await sheet.waitFor({ state: 'detached' })
+      expect(await link(name).isVisible()).toBe(true)
+    }
+  },
+  20000,
+)

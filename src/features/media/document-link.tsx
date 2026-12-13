@@ -6,8 +6,8 @@ import { Spinner } from '@/ui/spinner'
 import { PlainText } from './blocks'
 
 export function DocumentLink({ href, children }: { href?: string; children?: ReactNode }) {
-  // The native app has its own way to open files and its own local address.
-  const doc = href && ios && !isNative && standalone() && localDocument(href)
+  // The apps reach Murmur at a local address only this web view can read.
+  const doc = href && (isNative || (ios && standalone())) && localDocument(href)
   if (!doc) return <a {...(href ? linkOut(href) : {})}>{children}</a>
   return <LocalFile key={doc.href} {...doc}>{children}</LocalFile>
 }
@@ -60,7 +60,7 @@ function LocalFile({ href, name, readable, children }: { href: string; name: str
         onOpenChange={setOpen}
         width={560}
         footer={
-          typeof navigator.share === 'function' && (
+          !isNative && typeof navigator.share === 'function' && (
             <button
               type="button"
               className="pressable h-11 w-full rounded-full bg-fill-1 text-subhead font-medium"

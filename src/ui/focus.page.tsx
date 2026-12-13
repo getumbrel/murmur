@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { setHermesIds } from '@/hermes/instance'
 import { SearchField } from '@/features/search/search-field'
 import { SearchResults, useFound, useResultKeys } from '@/features/search/search-results'
+import { DocumentLink } from '@/features/media/document-link'
 import { Everyone } from '@/features/share/share-sheet'
 import type { ChatSearch } from '@/state/search'
 import { Toasts } from './toasts'
@@ -69,9 +70,29 @@ function Notices() {
   )
 }
 
+function Documents() {
+  return (
+    <>
+      <DocumentLink href="/Lisbon%2Etxt">Notes</DocumentLink>
+      <DocumentLink href="/map.py">Map</DocumentLink>
+      <DocumentLink href="/plan.pdf">Plan</DocumentLink>
+      <DocumentLink href="https://example.org/file.txt">Website</DocumentLink>
+      <DocumentLink href="/chat/default/a.txt">Chat</DocumentLink>
+    </>
+  )
+}
+
 const scene = new URLSearchParams(location.search).get('scene')
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={client}>
-    {scene === 'picker' ? <Everyone onPick={() => {}} /> : scene === 'search' ? <Search /> : <Notices />}
+    {scene === 'docs' ? (
+      <Documents />
+    ) : scene === 'picker' ? (
+      <Everyone onPick={() => {}} />
+    ) : scene === 'search' ? (
+      <Search />
+    ) : (
+      <Notices />
+    )}
   </QueryClientProvider>,
 )
