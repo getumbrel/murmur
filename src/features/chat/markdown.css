@@ -29,26 +29,24 @@
   text-decoration-color: var(--accent);
 }
 
-.md h3,
-.md h4,
-.md h5 {
+.md :is(h2, h3, h4, h5, h6) {
   font-weight: 600;
   letter-spacing: -0.015em;
   line-height: 1.35;
 }
-.md h3 {
+.md h2 {
   font-size: 1.1875rem;
 }
-.md h4 {
+.md h3 {
   font-size: 1.0625rem;
 }
-.md h5 {
+.md :is(h4, h5, h6) {
   font-size: 1rem;
 }
-.md > :is(h3, h4, h5):not(:first-child) {
+.md > :is(h2, h3, h4, h5, h6):not(:first-child) {
   margin-top: 24px;
 }
-.md > :is(h3, h4, h5) + * {
+.md > :is(h2, h3, h4, h5, h6) + * {
   margin-top: 8px;
 }
 
@@ -391,7 +389,7 @@
 
 /* While a reply streams, a soft caret in the agent's hue breathes where the
    next words will land. */
-.md-streaming > :is(p, h3, h4, h5, blockquote):last-child::after,
+.md-streaming > :is(p, h2, h3, h4, h5, h6, blockquote):last-child::after,
 .md-streaming > :is(ul, ol):last-child > li:last-child::after {
   content: '';
   display: inline-block;
@@ -417,7 +415,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .md-streaming > :is(p, h3, h4, h5, blockquote):last-child::after,
+  .md-streaming > :is(p, h2, h3, h4, h5, h6, blockquote):last-child::after,
   .md-streaming > :is(ul, ol):last-child > li:last-child::after {
     animation: none;
     opacity: 0.7;

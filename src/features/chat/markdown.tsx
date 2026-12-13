@@ -1,4 +1,4 @@
-import { isValidElement, memo, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { isValidElement, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   Streamdown,
   defaultRehypePlugins,
@@ -111,14 +111,37 @@ function Fence({ className, children }: { className?: string; children?: ReactNo
 type El = { children?: ReactNode; className?: string; node?: unknown }
 const strip = <P extends El>({ node: _node, className: _className, ...rest }: P) => rest
 
+function Table({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [scrolls, setScrolls] = useState(false)
+  useLayoutEffect(() => {
+    const el = box.current!
+    const observer = new ResizeObserver(() => setScrolls(el.scrollWidth > el.clientWidth))
+    observer.observe(el)
+    observer.observe(el.firstElementChild!)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <div
+      className="md-table"
+      ref={box}
+      tabIndex={scrolls ? 0 : undefined}
+      role={scrolls ? 'region' : undefined}
+      aria-label={scrolls ? 'Scrollable table' : undefined}
+    >
+      {children}
+    </div>
+  )
+}
+
 const components: Components = {
   a: ({ href, children }) => <a {...(href ? linkOut(href) : {})}>{children}</a>,
   code: (props) => <Fence className={props.className} children={props.children} />,
   inlineCode: ({ children }) => <code className="md-inline">{children}</code>,
   table: (props) => (
-    <div className="md-table">
+    <Table>
       <table {...strip(props)} />
-    </div>
+    </Table>
   ),
   img: ({ src, alt }) => <MarkdownImage src={typeof src === 'string' ? src : ''} alt={alt ?? ''} />,
   p: (props) => <p {...strip(props)} />,
@@ -127,12 +150,13 @@ const components: Components = {
   li: (props) => <li {...strip(props)} />,
   blockquote: (props) => <blockquote {...strip(props)} />,
   hr: () => <hr />,
-  h1: (props) => <h3 {...strip(props)} />,
-  h2: (props) => <h3 {...strip(props)} />,
-  h3: (props) => <h4 {...strip(props)} />,
-  h4: (props) => <h5 {...strip(props)} />,
+  // The chat has the page title. Markdown headings start one level below it.
+  h1: (props) => <h2 {...strip(props)} />,
+  h2: (props) => <h2 {...strip(props)} />,
+  h3: (props) => <h3 {...strip(props)} />,
+  h4: (props) => <h4 {...strip(props)} />,
   h5: (props) => <h5 {...strip(props)} />,
-  h6: (props) => <h5 {...strip(props)} />,
+  h6: (props) => <h6 {...strip(props)} />,
   th: (props) => <th {...strip(props)} />,
   td: (props) => <td {...strip(props)} />,
   thead: (props) => <thead {...strip(props)} />,
