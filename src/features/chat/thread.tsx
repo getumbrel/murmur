@@ -893,13 +893,18 @@ export function Thread({
     const el = scrollRef.current
     if (!el) return
     let atEnd = true
-    let until = 0
+    let width = el.clientWidth
+    let height = el.clientHeight
     const onScroll = () => {
-      if (performance.now() > until) atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 32
+      // Reflow may send a scroll ahead of its resize. Once the new size is known,
+      // even the first scroll away from the end belongs to the reader.
+      if (width !== el.clientWidth || height !== el.clientHeight) return
+      atEnd = el.scrollHeight - el.scrollTop - height < 32
     }
     const ro = new ResizeObserver(() => {
+      width = el.clientWidth
+      height = el.clientHeight
       if (!atEnd) return
-      until = performance.now() + 600
       settleUntil.current = performance.now() + SETTLE_MS
       el.scrollTop = el.scrollHeight
       void scrollToBottom('instant')
