@@ -31,7 +31,7 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => void stored.delete(k),
 })
 
-const { changeCourse, changeNext, getChat, heldBack, openChat, regenerate, send, sendNext, stop, takeBack, useChats, wireChats } = await import('./chats')
+const { changeCourse, changeNext, getChat, heldBack, leaveChat, openChat, readUnread, regenerate, send, sendNext, stop, takeBack, useChats, wireChats } = await import('./chats')
 const { held } = await import('./outbox')
 
 const said = (items: ChatItem[]) =>
@@ -402,5 +402,81 @@ describe('picking a waiting message', () => {
     expect(rpc.mock.calls.map(([m]) => m)).toEqual(['session.redirect'])
     await stop(id)
     expect(changeCourse(id, 'Too late')).toBe(false)
+  })
+})
+
+describe('a correction whose acknowledgement was lost', () => {
+  const first = { id: 2, role: 'assistant', timestamp: 2, content: 'Day one.' }
+  const note = { ...LISBON[0], id: 3, timestamp: 3, content: 'Keep it cheap' }
+  const last = { ...first, id: 4, timestamp: 4, content: 'Walk.' }
+  const lose = async (id: string) => {
+    rpc.mockClear()
+    rpc.mockRejectedValueOnce(new Error('Lost connection to Hermes'))
+    await send(id, note.content)
+    await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === 'session.resume')).toBe(true))
+  }
+  const done = (row: Saved) => emit('message.complete', {
+    status: 'complete', text: row.content, persisted_turn: { user_row_id: row.id - 1, final_assistant_row_id: row.id },
+  })
+
+  it('waits through a reload for the other screen to see the saved message too', async () => {
+    const id = await replying()
+    await lose(id)
+    const page = await reopen(id)
+    expect(page.heldBack(id)).toEqual([])
+    expect(page.getChat(id)!.items.at(-1)).toMatchObject({ checkingAfter: 1 })
+    get.mockResolvedValue({ messages: [...LISBON, first, note, last] })
+    done(last)
+    await vi.waitFor(() => expect(held(id)).toEqual([]))
+    expect(page.takeBack(id)).toEqual([])
+    expect(submits()).toEqual([])
+  })
+
+  it.each([true, false])('checks the whole saved row when two corrections went together (exact: %s)', async (exact) => {
+    const id = await replying()
+    await lose(id)
+    await send(id, 'No taxis')
+    emit('message.complete', { continuing: true, status: 'complete' })
+    emit('message.start')
+    get.mockResolvedValue({ messages: [...LISBON, first, { ...note, content: note.content + '\nNo taxis' + (exact ? '' : ' today') }, last] })
+    done(last)
+    await vi.waitFor(() => expect(getChat(id)!.items.at(-2)).toMatchObject({ rowId: 3 }))
+    expect(takeBack(id)).toEqual(exact ? [] : [note.content])
+    expect(held(id)).toEqual([])
+    expect(submits()).toEqual([])
+  })
+
+  it('checks again after history comes back, even when the first retries all failed', async () => {
+    const id = await replying()
+    await lose(id)
+    vi.useFakeTimers()
+    Object.assign(window, { setTimeout, clearTimeout })
+    try {
+      get.mockRejectedValue(new Error('Offline'))
+      done(first)
+      await vi.advanceTimersByTimeAsync(5600)
+      expect(held(id)).toHaveLength(1)
+      get.mockResolvedValue({ messages: [...LISBON, first] })
+      readUnread()
+      leaveChat(id)
+      await openChat(id, 'default')
+      await vi.advanceTimersByTimeAsync(100)
+      expect(takeBack(id)).toEqual([note.content])
+      expect(takeBack(id)).toEqual([])
+    } finally {
+      vi.useRealTimers()
+      Object.assign(window, { setTimeout, clearTimeout })
+    }
+  })
+
+  it('distinguishes a confirmed empty history from a failed read on Try again', async () => {
+    get.mockResolvedValue({ messages: [] })
+    const id = await replying()
+    await lose(id)
+    emit('error', { message: 'The reply failed' })
+    await regenerate(id)
+    expect(takeBack(id)).toEqual([note.content])
+    expect(held(id)).toEqual([])
+    expect(submits()).toEqual([])
   })
 })

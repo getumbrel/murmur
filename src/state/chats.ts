@@ -504,11 +504,15 @@ const newestOf = (rows: Row[]) => rows.reduce((max, r) => Math.max(max, r.id ?? 
 // The latest answer can already be here while the question it answers is
 // still missing. Remember how far to read even across a dropped connection.
 const gaps = new Map<string, number>()
+const checkingWords = (c?: Chat) => c?.items.some((i) => i.kind === 'user' && i.checkingAfter != null)
 
 async function fillGap(id: string, through: number) {
   gaps.set(id, through)
-  for (const wait of [0, 250, 1000, 4000]) {
-    if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
+  const waits = [0, 250, 1000, 4000]
+  for (let attempt = 0; ; attempt++) {
+    const wait = waits[attempt] ?? 30_000
+    if (attempt >= waits.length && !checkingWords(getChat(id))) return
+    if (wait) await nextTry(id, wait)
     if (gaps.get(id) !== through || (wait && (!viewing.has(id) || isBusy(getChat(id))))) return
     if (await catchUp(id, false)) return
   }
@@ -580,9 +584,9 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   const chat = getChat(id)
   if (!chat?.ready) return false
   const valid = stillOn(hermesOf(chat.profile))
-  const rows = await readRows(id, chat.profile).catch(() => [] as Row[])
+  const rows = await readRows(id, chat.profile).catch(() => null)
   const current = getChat(id)
-  if (!valid() || !current) return false
+  if (!rows || !valid() || !current) return false
   // The next turn may already be on screen. An earlier answer mustn't replace it.
   const latest = newestOf(rows)
   if (latest < newestHere(id) || latest < (gaps.get(id) ?? 0)) return false
@@ -595,9 +599,9 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   // Compared with what started a turn on screen: a reply this page saw can be saved after that message.
   const opened = chat.items.flatMap((i) => (startsTurn(i) && rowOf(i) != null ? [rowOf(i)!] : []))
   // (`since`: the newest row this page had, when anything saved after it is missing: a reply to a message on screen, say.)
-  const checking = !live && !isBusy(current) && current.items.some((i) => i.kind === 'user' && i.checkingAfter != null)
+  const checking = !live && !isBusy(current) && checkingWords(current)
   const newer = checking || (!live && gaps.has(id)) || (since != null && latest > since)
-  if (!rows.length || (!newer && (at < 0 || (rows[at].id ?? 0) <= Math.max(0, ...opened)))) return false
+  if ((!rows.length && !checking) || (!newer && (at < 0 || (rows[at].id ?? 0) <= Math.max(0, ...opened)))) return false
   const errands = errandsOf(rows)
   const said = rowsToItems(rows.slice(0, live ? at : rows.length), chat.speaker, errands)
   const asking = live ? rowsToItems([rows[at]], chat.speaker, errands) : []
@@ -606,11 +610,32 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   // this read. It has only its words to be known by: each goes with the newest saved message in them.
   const yours = current.items.filter((i): i is Extract<ChatItem, { kind: 'user' }> => i.kind === 'user' && i.rowId == null)
   const saved = new Map<string, Extract<ChatItem, { kind: 'user' }>>()
+  const joined: string[] = []
   for (const i of [...said, ...asking].reverse()) {
-    const k = i.kind === 'user' && !shown.has(i.rowId ?? -1)
-      ? yours.findLastIndex((y) => y.text === i.text && (y.checkingAfter == null || (i.rowId ?? -1) > y.checkingAfter))
-      : -1
+    if (i.kind !== 'user' || shown.has(i.rowId ?? -1)) continue
+    const k = yours.findLastIndex((y) => y.text === i.text && (i.rowId ?? 0) > (y.checkingAfter ?? -1))
     if (k >= 0) saved.set(i.id, yours.splice(k, 1)[0])
+    else if (i.text.includes('\n') && yours.some((y) => y.checkingAfter != null)) {
+      // Several corrections taken together are one row. Require the whole
+      // row in order, including every newline, and consume each note once.
+      for (let end = yours.length - 1; end > 0; end--) {
+        let words = ''
+        let uncertain = false
+        let start = end
+        for (; start >= 0; start--) {
+          const note = yours[start]
+          if (!note.steered || (i.rowId ?? 0) <= (note.checkingAfter ?? -1)) break
+          uncertain ||= note.checkingAfter != null
+          words = words ? note.text + '\n' + words : note.text
+          if (words.length >= i.text.length) break
+        }
+        if (!uncertain || words !== i.text) continue
+        const group = yours.splice(start, end - start + 1)
+        saved.set(i.id, group[0])
+        joined.push(...group.slice(1).map((note) => note.id))
+        break
+      }
+    }
   }
   // One of yours answered before the turn began isn't its message, which isn't saved yet. (Known
   // only by its words where Hermes doesn't say which row a message of yours is: 0.21. A reply
@@ -671,6 +696,7 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
     onceSaved(mine.id)
     if (mine.checkingAfter != null) release(id, [mine.id])
   }
+  if (joined.length) release(id, joined)
   if (!live) gaps.delete(id)
   newest.set(id, Math.max(newest.get(id) ?? 0, newestOf(live ? rows.slice(0, at + 1) : rows)))
   // Helpers read back with it: Hermes is asked whether they're at work.
@@ -788,7 +814,14 @@ export function openChat(id: string, profile: string, speaker?: Speaker): Promis
   patch(id, () => ({ speaker }))
   viewing.add(id)
   const chat = getChat(id)!
-  if (chat.ready && chat.runtimeId) return Promise.resolve()
+  if (chat.ready && chat.runtimeId) {
+    if (!isBusy(chat) && checkingWords(chat)) {
+      const wake = unread.get(id)
+      if (wake) wake()
+      else void fillGap(id, gaps.get(id) ?? newestHere(id))
+    }
+    return Promise.resolve()
+  }
   const existing = opening.get(id)
   if (existing) return existing
   if (!chat.named) void readTitle(id, profile)
@@ -1099,6 +1132,7 @@ async function resume(id: string, first: boolean) {
   if (stopped) afterReply(id, false)
   joined.set(id, (joined.get(id) ?? 0) + 1)
   bringBackNext(id)
+  if (!busy && !fresher && checkingWords(getChat(id))) void fillGap(id, gaps.get(id) ?? newestHere(id))
   // What was said while this page wasn't on the chat, then (once, after it) whether helpers out are at work.
   void missed(id, { first, busy, fresher, anew, wasBusy, turns, since, before })
     .catch(() => {})
@@ -1470,7 +1504,23 @@ function bringBackNext(id: string) {
   const chat = getChat(id)
   if (!chat) return
   const here = new Set([...chat.items, ...(chat.returned ?? [])].map((i) => i.id))
-  const kept = held(id).filter((m) => m.next && !here.has(m.id))
+  const absent = held(id).filter((m) => !here.has(m.id))
+  const checks = absent.filter((m) => m.checking)
+  if (checks.length) {
+    const seen = new Set<string>()
+    const restored: ChatItem[] = []
+    for (const m of checks) {
+      const match = chat.items.find((i) => i.kind === 'user' && !seen.has(i.id) && (i.rowId ?? -1) > (m.after ?? -1) && i.text === m.text)
+      if (match) {
+        seen.add(match.id)
+        release(id, [m.id])
+      } else {
+        restored.push({ kind: 'user', id: m.id, text: m.text, at: Date.now(), pending: true, checkingAfter: m.after ?? 0, steered: true, steering: true })
+      }
+    }
+    if (restored.length) patch(id, (c) => ({ items: [...c.items, ...restored] }))
+  }
+  const kept = absent.filter((m) => m.next)
   if (!kept.length) return
   if (!isBusy(chat)) return patch(id, (c) => ({ returned: [...(c.returned ?? []), ...kept.map(({ id, text }) => ({ id, text }))] }))
   const at = Date.now()
@@ -1528,7 +1578,7 @@ export function heldBack(id: string): Held[] {
   const items = chat?.items ?? []
   // (What a reply took with it comes back by takeBack; what was for after it, by bringBackNext.)
   const here = new Set([...items, ...(chat?.returned ?? [])].map((i) => i.id))
-  const gone = held(id).filter((m) => !here.has(m.id) && !m.next)
+  const gone = held(id).filter((m) => !here.has(m.id) && !m.next && !m.checking)
   release(id, gone.map((m) => m.id))
   const saved = (m: Held) => items.some((i) => i.kind === 'user' && (i.rowId ?? -1) > (m.after ?? -1) && i.text === m.text)
   return gone.filter((m) => !saved(m))
@@ -1618,6 +1668,8 @@ async function deliver(
     let steering: 'queued' | 'redirected' | 'rejected' | 'refused' | 'unknown' | undefined
     if (!question && steer && !files.length) {
       const after = newestHere(id)
+      const kept = held(id).find((m) => m.id === itemId)
+      if (kept) hold(id, { ...kept, after, checking: true })
       try {
         type Verdict = { status?: string; voice_stopped?: boolean }
         const current = () => (ends.get(id) ?? 0) === change && isBusy(getChat(id)) && !stoppingReply.has(id)
@@ -1648,6 +1700,7 @@ async function deliver(
         patch(id, (c) => ({ items: c.items.map((i) => (i === mine ? { ...mine, checkingAfter: after } : i)) }))
         return reattach(id)
       }
+      if (kept && (steering === 'rejected' || steering === 'refused')) hold(id, kept)
     }
     const steered = steering === 'queued' || steering === 'redirected'
     // Too late: the reply's over at Hermes, its end still on its way here. It's for after the reply,
