@@ -284,7 +284,13 @@ function chatActions(qc: QueryClient, agentId: string) {
     Promise.all([qc.invalidateQueries({ queryKey: list }), qc.invalidateQueries({ queryKey: ['agents'] }),
       qc.invalidateQueries({ queryKey: ['home-pages', hermesOf(agentId)] })])
   const keyOf = (chat: AgentChat) => rowKey({agent:agentId,id:chat.id})
-  const lane = (chat: AgentChat, fn: () => Promise<void>) => inLane(keyOf(chat), fn)
+  // A queued action and its Undo belong to the address at the original tap.
+  const lane = (chat: AgentChat, fn: (valid: () => boolean) => Promise<void>) => {
+    const valid = stillOn(hermesOf(agentId))
+    return inLane(keyOf(chat), async () => {
+      if (valid()) await fn(valid)
+    })
+  }
   const change = (chat: AgentChat, c: ChatChange) => updateChat(chat.id, agentId, c)
   /** Where to go from a chat that's leaving the list: the agent's main chat, or Home. */
   const away = (chat: AgentChat) => {
@@ -293,8 +299,7 @@ function chatActions(qc: QueryClient, agentId: string) {
   }
 
   const pin = (chat: AgentChat, on = !chat.pinned) =>
-    lane(chat, async () => {
-      const valid = stillOn(hermesOf(agentId))
+    lane(chat, async (valid) => {
       const undo = snapshot(qc, agentId, chat.id, true)
       changeHomePin(qc, agentId, chat.id, on)
       qc.setQueryData<Activity>(
@@ -320,7 +325,7 @@ function chatActions(qc: QueryClient, agentId: string) {
 
   /** Archiving a pinned chat unpins it: out of the way and kept at the top can't both be. */
   const archive = (chat: AgentChat) =>
-    lane(chat, async () => {
+    lane(chat, async (valid) => {
       const undo = snapshot(qc, agentId, chat.id)
       qc.setQueryData<ChatSummary[]>(list, (l) => l?.filter((c) => c.id !== chat.id))
       qc.setQueryData<Activity>(
@@ -332,19 +337,20 @@ function chatActions(qc: QueryClient, agentId: string) {
         ...(l ?? []).filter((c) => c.id !== chat.id),
       ])
       const id = `archived-${keyOf(chat)}`
-      toast('Chat archived', { id, action: { label: 'Undo', onClick: () => void unarchive(chat, chat.pinned) } })
+      toast('Chat archived', { id, action: { label: 'Undo', onClick: () => { if (valid()) void unarchive(chat, chat.pinned) } } })
       try {
         await change(chat, { archived: true, ...(chat.pinned && { pinned: false }) })
       } catch {
+        if (!valid()) return
         undo()
         toast.error('Couldn’t archive that chat. Try again.', { id })
       }
-      void settle()
+      if (valid()) void settle()
     })
 
   /** Back among the chats, where it was; `repin` puts back a pin that archiving took. */
   const unarchive = (chat: AgentChat, repin?: boolean) =>
-    lane(chat, async () => {
+    lane(chat, async (valid) => {
       const undo = snapshot(qc, agentId, chat.id)
       const back: AgentChat = { ...chat, archived: undefined, pinned: repin || undefined }
       qc.setQueryData<AgentChat[]>(archivedKey(agentId), (l) => l?.filter((c) => c.id !== chat.id))
@@ -356,16 +362,18 @@ function chatActions(qc: QueryClient, agentId: string) {
       try {
         await change(chat, { archived: false, ...(repin && { pinned: true }) })
       } catch {
+        if (!valid()) return
         undo()
         toast.error('Couldn’t move that chat back. Try again.')
       }
-      void settle()
+      if (valid()) void settle()
     })
 
   /** Throws `titleTaken` for a name another of the agent's chats has, for the sheet to say so. */
   const rename = (chat: AgentChat, title: string) =>
-    lane(chat, async () => {
+    lane(chat, async (valid) => {
       await change(chat, { title })
+      if (!valid()) return
       changeChatName(qc, agentId, chat.id, title)
       void settle()
     })
@@ -383,7 +391,7 @@ function chatActions(qc: QueryClient, agentId: string) {
       if (waiting.get(key) !== commit) return
       waiting.delete(key)
       toast.dismiss(id)
-      void lane(chat, async () => {
+      void inLane(key, async () => {
         try {
           if (!valid()) {
             setGone(key, false)
