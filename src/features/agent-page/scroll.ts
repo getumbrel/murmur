@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { arrivedBy } from '@/lib/transitions'
-import { markPlace, pageTop, putBack, watchPosition } from '@/lib/restore'
+import { pageTop, watchPage } from '@/lib/restore'
 
 // Pages that scroll inside themselves (an agent's page, All agents): going
 // back to one finds it where you left it, as does the edge swipe that peeks
@@ -32,13 +32,10 @@ export function usePageScroll<T extends HTMLElement>(key: string) {
     const beneath = el.closest('[inert]')
     const back = arrivedBy() === 'pop' || !!beneath
     if (!back) memory.delete(key)
-    const stop = putBack(el, memory.get(key) ?? (beneath ? 0 : pageTop(path, back)))
+    const top = memory.get(key) ?? (beneath ? 0 : pageTop(path, back))
+    const stop = watchPage(el, path, top, !!beneath)
     measure()
-    const unwatch = !beneath && watchPosition(el, () => markPlace(path, { top: el.scrollTop }))
-    return () => {
-      stop?.()
-      if (unwatch) unwatch()
-    }
+    return stop
   }, [key, measure])
 
   // Rotating a phone or resizing a window moves the title without a scroll.

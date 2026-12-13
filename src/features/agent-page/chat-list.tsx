@@ -529,6 +529,7 @@ const ChatRow = memo(function ChatRow({
           )}
         >
           <Link
+            data-place={chat.id}
             href={`/chat/${agentId}/${chat.id}`}
             draggable={false}
             {...(menu.length ? press : {})}

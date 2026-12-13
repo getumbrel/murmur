@@ -90,6 +90,38 @@ describe('where a phone keeps its place', () => {
     expect(pageTop('/agent/48', true)).toBe(0)
   })
 
+  it('holds a row still through a late arrival above it, until a touch', async () => {
+    const { markPlace, restorePlace, watchPage } = await device(false)
+    vi.useFakeTimers()
+    vi.stubGlobal('window', Object.assign(new EventTarget(), window))
+    vi.stubGlobal('document', Object.assign(new EventTarget(), document))
+    vi.stubGlobal('CSS', { escape: (value: string) => value })
+    let resized: (() => void) | undefined
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: () => void) { resized = cb }
+      observe() {}
+      disconnect() { resized = undefined }
+    })
+    let start = 920
+    const page = Object.assign(new EventTarget(), {
+      children: [{}],
+      scrollTop: 0,
+      querySelector: (selector: string) => selector === '[data-place="river"]'
+        ? { getBoundingClientRect: () => ({ top: start - page.scrollTop }) }
+        : null,
+    })
+    markPlace('/', { top: 830, anchor: { row: 'river', offset: 90 } })
+    restorePlace()
+    const stop = watchPage(page as unknown as HTMLElement, '/', 830)
+    expect(page.scrollTop).toBe(830)
+    start += 192
+    resized?.()
+    expect(page.scrollTop).toBe(1022)
+    page.dispatchEvent(new Event('pointerdown'))
+    expect(resized).toBeUndefined()
+    stop()
+  })
+
   it('returns from the icon, leaves links alone and cannot write the old place back after sign-out', async () => {
     const { markPlace, restorePlace, readingAt, forgetPlaces } = await device(true)
     const path = '/chat/atlas/walk'

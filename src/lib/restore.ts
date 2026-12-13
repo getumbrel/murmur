@@ -7,7 +7,15 @@ import { firstHermes, linkedHermes, scoped } from '@/hermes/instance'
 const KEY = 'murmur:place'
 const screen = /^\/(?:agents|settings(?:\/[^/?#\\]+)?|(?:agent|chats|made|group)\/[^/?#\\]+|chat\/[^/?#\\]+(?:\/[^/?#\\]+)?)?$/
 export type Reading = { row: string; offset: number; top: number; first?: string; last?: string }
-type Place = { path: string; top?: number; reading?: Reading; sheets?: Record<string, string | boolean>; sheetTop?: number }
+type Anchor = { row: string; offset: number }
+type Place = {
+  path: string
+  top?: number
+  anchor?: Anchor
+  reading?: Reading
+  sheets?: Record<string, string | boolean>
+  sheetTop?: number
+}
 
 export function returningTo(path: string, saved: string, standalone: boolean) {
   if (!screen.test(saved) || /[\x00-\x20]|\/(?:\.|%2e){1,2}(?:\/|$)/i.test(saved)) return
@@ -96,7 +104,8 @@ export function readingAt(path: string) {
 export function readingRow(id: string) {
   if (typeof location === 'undefined') return
   const here = places[0]
-  if (here?.path === location.pathname && here.path.endsWith('/' + encodeURIComponent(id))) return here.reading?.row
+  if (here?.path !== location.pathname || !here.path.endsWith('/' + encodeURIComponent(id))) return
+  if (typeof here.reading?.row === 'string') return here.reading.row
 }
 
 /** Which rows a long thread needs on screen before its scroll can be set. */
@@ -137,11 +146,17 @@ export function watchPosition(el: HTMLElement | Window, save: () => void) {
 }
 
 /** Some pages grow into their saved position as lists arrive. A touch always wins. */
-export function putBack(el: HTMLElement, top: number) {
+function putBack(el: HTMLElement, top: number, anchor?: Anchor) {
   if (!top) return
   const place = () => {
+    const row = anchor && el.querySelector<HTMLElement>(`[data-place="${CSS.escape(anchor.row)}"]`)
+    if (row && anchor) {
+      el.scrollTop += row.getBoundingClientRect().top - anchor.offset
+      // The weekly card or a shelf above the row may still arrive or change height.
+      return false
+    }
     el.scrollTop = top
-    return Math.abs(el.scrollTop - top) < 1
+    return !anchor && Math.abs(el.scrollTop - top) < 1
   }
   if (place()) return
   const ro = new ResizeObserver(() => {
@@ -153,11 +168,38 @@ export function putBack(el: HTMLElement, top: number) {
     ro.disconnect()
     el.removeEventListener('pointerdown', done)
     el.removeEventListener('wheel', done)
+    el.removeEventListener('keydown', done)
   }
   const timer = setTimeout(done, 3000)
   el.addEventListener('pointerdown', done)
   el.addEventListener('wheel', done)
+  el.addEventListener('keydown', done)
   return done
+}
+
+/** The same hook for a scrolling window or an inner page. A list can also name its rows
+ * so changes above one (a shelf arriving, or a new chat) don't move it under the reader. */
+export function watchPage(el: HTMLElement, path: string, top: number, beneath = false) {
+  const saved = opening?.path === path ? opening.anchor : undefined
+  const anchor = saved && typeof saved.row === 'string' && Number.isFinite(saved.offset) ? saved : undefined
+  const stop = putBack(el, top, beneath ? undefined : anchor)
+  const target = el === document.documentElement ? window : el
+  // Don't measure again through a sheet or while the browser is hiding the page.
+  let lastTop = anchor ? top : undefined
+  const unwatch = !beneath && watchPosition(target, () => {
+    if (lastTop === el.scrollTop) return
+    lastTop = el.scrollTop
+    const bounds = el.getBoundingClientRect()
+    const x = bounds.left + bounds.width / 2
+    const y = Math.max(0, bounds.top) + 120
+    const row = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-place]')
+    const anchor = row && el.contains(row) ? { row: row.dataset.place!, offset: row.getBoundingClientRect().top } : undefined
+    markPlace(path, { top: lastTop, anchor })
+  })
+  return () => {
+    stop?.()
+    if (unwatch) unwatch()
+  }
 }
 
 export function restoringSheet() {

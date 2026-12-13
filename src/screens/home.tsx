@@ -13,7 +13,7 @@ import { useAway } from '@/state/reach'
 import { useAwayWords } from '@/features/connection/away-words'
 import { useIsWide } from '@/lib/use-media'
 import { arrivedBy } from '@/lib/transitions'
-import { markPlace, pageTop, putBack, watchPosition } from '@/lib/restore'
+import { pageTop, watchPage } from '@/lib/restore'
 import { cn } from '@/lib/cn'
 import { useAgentActions } from '@/features/home/actions'
 import { NewMenu } from '@/features/home/new-menu'
@@ -70,12 +70,7 @@ let leftAt = 0
 function PhoneHome() {
   useLayoutEffect(() => {
     if (location.pathname !== '/') return
-    const stop = putBack(document.documentElement, pageTop('/'))
-    const unwatch = watchPosition(window, () => markPlace('/', { top: scrollY }))
-    return () => {
-      stop?.()
-      unwatch()
-    }
+    return watchPage(document.documentElement, '/', pageTop('/'))
   }, [])
   const [, navigate] = useLocation()
   const actions = useAgentActions()
