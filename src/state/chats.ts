@@ -1349,6 +1349,8 @@ export function attachmentsOf(files: File[]): UserAttachment[] {
 }
 
 type SendOptions = {
+  /** Change course on the reply in progress. Never fall through to a fresh submission. */
+  redirect?: boolean
   /** A caller that already showed the message keeps its id (and its thumbnails, from attachmentsOf(files)). */
   itemId?: string
   attachments?: UserAttachment[]
@@ -1373,6 +1375,7 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
   const { itemId = uid('u'), shown = text } = opts
   const busy = isBusy(chat)
   const stopping = stoppingReply.get(id)
+  const reply = opts.redirect ? ends.get(id) ?? 0 : undefined
   const attachments = opts.attachments ?? attachmentsOf(files)
   const urls = attachments.flatMap((a) => (a.kind === 'image' && a.url ? [a.url] : []))
   if (urls.length) pictures.set(id, [...(pictures.get(id) ?? []), ...urls])
@@ -1399,7 +1402,7 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
   if (!unsent.has(itemId)) return
   // (A copy's first message: Hermes names the chat from it.)
   await releaseStandIn(id)
-  await deliver(id, itemId, { steer: busy && !stopping, queued: !!stopping, voice: opts.voice })
+  await deliver(id, itemId, { steer: busy && !stopping, change: reply, queued: !!stopping, voice: opts.voice })
 }
 
 /**
@@ -1420,6 +1423,33 @@ export async function sendNext(id: string, text: string) {
 
 /** Spoken messages waiting for the reply's end: asked then as spoken still. */
 const spokenNext = new Map<string, NonNullable<SendOptions['voice']>>()
+
+/** Claim only a message still waiting here. By the time the menu is picked
+ * the reply can already have ended and the message be on its way. */
+export function changeNext(id: string, itemId: string, action: 'now' | 'edit' | 'back') {
+  const item = getChat(id)?.items.find((i) => i.id === itemId)
+  if (item?.kind !== 'next') return
+  const voice = spokenNext.get(itemId)
+  spokenNext.delete(itemId)
+  const original = unsent.get(itemId)
+  patch(id, (c) => ({ items: c.items.filter((i) => i !== item) }))
+  if (action === 'now') {
+    void send(id, original?.text ?? item.text, [], { itemId, shown: item.text, voice })
+    return
+  }
+  unsent.delete(itemId)
+  prompts.delete(itemId)
+  release(id, [itemId])
+  if (action === 'edit') return item.text
+}
+
+/** Nothing is cleared from the box unless the reply can still be changed. */
+export function changeCourse(id: string, text: string) {
+  const chat = getChat(id)
+  if (!isBusy(chat) || stoppingReply.has(id) || waitingOn(chat)) return false
+  void send(id, text, [], { redirect: true })
+  return true
+}
 
 /** A message that came too late to steer the reply: it waits for the reply's end, to be asked then. */
 function forAfterReply(id: string, itemId: string, voice?: SendOptions['voice']) {
@@ -1513,7 +1543,7 @@ export function heldBack(id: string): Held[] {
 async function deliver(
   id: string,
   itemId: string,
-  { steer = false, voice, queued = false }: { steer?: boolean; voice?: SendOptions['voice']; queued?: boolean } = {},
+  { steer = false, change, voice, queued = false }: { steer?: boolean; change?: number; voice?: SendOptions['voice']; queued?: boolean } = {},
 ) {
   const chat = getChat(id)
   const message = unsent.get(itemId)
@@ -1578,21 +1608,35 @@ async function deliver(
     prompts.set(itemId, prompt)
     // Written while the agent waits on a question, it's the reply: Hermes would hold it behind the
     // question until the wait ran out, so the wait ends and it goes in as a message of its own.
-    const question = steer ? waitingOn(getChat(id)) : undefined
+    const redirect = change != null
+    const question = steer && !redirect ? waitingOn(getChat(id)) : undefined
     if (question) await replyInstead(id, question)
     // While it's working, a new message steers the current reply instead of
     // waiting its turn — the way you'd interrupt a person mid-thought. (Before
     // the agent is up, Hermes 0.23 and older can't steer it yet: then it's for
     // after the reply, as one that comes as the reply ends is.)
-    let steering: 'queued' | 'rejected' | 'refused' | 'unknown' | undefined
+    let steering: 'queued' | 'redirected' | 'rejected' | 'refused' | 'unknown' | undefined
     if (!question && steer && !files.length) {
       const after = newestHere(id)
       try {
-        const res = await onChat<{ status?: string; voice_stopped?: boolean }>(id, 'session.steer', { text: prompt })
-        steering = res?.voice_stopped || res?.status === 'queued' ? 'queued' : res?.status === 'rejected' ? 'rejected' : 'unknown'
+        type Verdict = { status?: string; voice_stopped?: boolean }
+        const current = () => (ends.get(id) ?? 0) === change && isBusy(getChat(id)) && !stoppingReply.has(id)
+        const res = redirect
+          ? await rpc<Verdict>('session.redirect', { session_id: await live(id), text: prompt }, undefined, hermesOfChat(id), current)
+          : await onChat<Verdict>(id, 'session.steer', { text: prompt })
+        steering = res?.voice_stopped || res?.status === 'queued' ? 'queued'
+          : redirect && res?.status === 'redirected' ? 'redirected' : res?.status === 'rejected' ? 'rejected' : 'unknown'
       } catch (e) {
         const code = (e as { code?: number } | null)?.code
-        steering = code === 4010 ? 'rejected' : code === 4009 ? 'refused' : 'unknown'
+        steering = code === 4010 || code === -32601 ? 'rejected' : code === 4009 ? 'refused' : 'unknown'
+      }
+      if (redirect && (steering === 'rejected' || steering === 'refused')) {
+        unsent.delete(itemId)
+        prompts.delete(itemId)
+        return patch(id, (c) => ({
+          items: c.items.filter((i) => i.id !== itemId),
+          returned: [...(c.returned ?? []), { id: itemId, text }],
+        }))
       }
       if (steering === 'unknown') {
         // A dropped answer isn't a refusal. Resume for replay, then compare
@@ -1605,7 +1649,7 @@ async function deliver(
         return reattach(id)
       }
     }
-    const steered = steering === 'queued'
+    const steered = steering === 'queued' || steering === 'redirected'
     // Too late: the reply's over at Hermes, its end still on its way here. It's for after the reply,
     // asked once that ends here, as a message sent with Ask next is (afterReply).
     if (steering === 'rejected' && isBusy(getChat(id))) return forAfterReply(id, itemId, voice)

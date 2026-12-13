@@ -31,7 +31,7 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => void stored.delete(k),
 })
 
-const { getChat, heldBack, openChat, regenerate, send, sendNext, stop, takeBack, useChats, wireChats } = await import('./chats')
+const { changeCourse, changeNext, getChat, heldBack, openChat, regenerate, send, sendNext, stop, takeBack, useChats, wireChats } = await import('./chats')
 const { held } = await import('./outbox')
 
 const said = (items: ChatItem[]) =>
@@ -315,32 +315,40 @@ describe('a message sent mid-reply', () => {
     expect(held(id)).toEqual([])
   })
 
-  it.each([true, false])('checks a lost acknowledgement without sending again (saved: %s)', async (saved) => {
-    const id = await replying()
-    rpc.mockClear()
-    rpc.mockImplementation(async (method) => {
-      if (method === 'session.steer') throw new Error('Lost connection to Hermes')
-      return method === 'session.resume' ? { session_id: 'rt', running: true } : {}
-    })
-    // Even if the words are the same as an earlier question.
-    const text = LISBON[0].content
-    await send(id, text)
-    await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === 'session.resume')).toBe(true))
-    expect(submits()).toEqual([])
-    expect(held(id)).toMatchObject([{ text, after: 1 }])
-    const answer = { id: 2, role: 'assistant', timestamp: 2, content: 'Day one: Alfama.' }
-    const rows = [...LISBON, answer]
-    if (saved) rows.push({ ...LISBON[0], id: 3, timestamp: 3 }, { ...answer, id: 4, timestamp: 4, content: 'Day two.' })
-    get.mockResolvedValue({ messages: rows })
-    emit('message.complete', {
-      status: 'complete', text: rows.at(-1)!.content,
-      persisted_turn: { user_row_id: 1, final_assistant_row_id: rows.at(-1)!.id },
-    })
-    await vi.waitFor(() => expect(getChat(id)!.items.filter((i) => i.kind === 'user').map((i) => i.rowId)).toEqual(saved ? [1, 3] : [1]))
-    expect(submits()).toEqual([])
-    expect(takeBack(id)).toEqual(saved ? [] : [text])
-    expect(held(id)).toEqual([])
-  })
+  it.each(['send', 'now', 'change'].flatMap((action) => [true, false].map((saved) => ({ action, saved }))))(
+    'checks a lost acknowledgement after $action without sending again (saved: $saved)',
+    async ({ action, saved }) => {
+      const id = await replying()
+      rpc.mockClear()
+      rpc.mockImplementation(async (method) => {
+        if (method === 'session.steer' || method === 'session.redirect') throw new Error('Lost connection to Hermes')
+        return method === 'session.resume' ? { session_id: 'rt', running: true } : {}
+      })
+      // Even if the words are the same as an earlier question.
+      const text = LISBON[0].content
+      if (action === 'now') {
+        await sendNext(id, text)
+        changeNext(id, getChat(id)!.items.at(-1)!.id, 'now')
+      } else if (action === 'change') expect(changeCourse(id, text)).toBe(true)
+      else await send(id, text)
+      await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === 'session.resume')).toBe(true))
+      expect(rpc.mock.calls.filter(([m]) => m === (action === 'change' ? 'session.redirect' : 'session.steer'))).toHaveLength(1)
+      expect(submits()).toEqual([])
+      expect(held(id)).toMatchObject([{ text, after: 1 }])
+      const answer = { id: 2, role: 'assistant', timestamp: 2, content: 'Day one: Alfama.' }
+      const rows = [...LISBON, answer]
+      if (saved) rows.push({ ...LISBON[0], id: 3, timestamp: 3 }, { ...answer, id: 4, timestamp: 4, content: 'Day two.' })
+      get.mockResolvedValue({ messages: rows })
+      emit('message.complete', {
+        status: 'complete', text: rows.at(-1)!.content,
+        persisted_turn: { user_row_id: 1, final_assistant_row_id: rows.at(-1)!.id },
+      })
+      await vi.waitFor(() => expect(getChat(id)!.items.filter((i) => i.kind === 'user').map((i) => i.rowId)).toEqual(saved ? [1, 3] : [1]))
+      expect(submits()).toEqual([])
+      expect(takeBack(id)).toEqual(saved ? [] : [text])
+      expect(held(id)).toEqual([])
+    },
+  )
 })
 
 /** The chat as a page opened afresh finds it (the reply still under way, unless not `running`). */
@@ -355,3 +363,44 @@ async function reopen(id: string, { running = true } = {}) {
   await page.openChat(id, 'default')
   return page
 }
+
+describe('picking a waiting message', () => {
+  it.each(['edit', 'back'] as const)('keeps a local %s through a reconnect, leaving the others in place', async (action) => {
+    const id = await replying()
+    await sendNext(id, 'Keep this')
+    await sendNext(id, 'Take this')
+    const pick = getChat(id)!.items.at(-1)!.id
+    expect(changeNext(id, pick, action)).toBe(action === 'edit' ? 'Take this' : undefined)
+    expect(changeNext(id, pick, 'now')).toBeUndefined()
+    expect(held(id).map((i) => i.text)).toEqual(['Keep this'])
+    const page = await reopen(id)
+    expect(said(page.getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'next: Keep this'])
+    emit('message.complete', { status: 'complete' })
+    await vi.waitFor(() => expect(submits().map((p) => p?.text)).toEqual(['Keep this']))
+  })
+
+  it('never sends a message twice if the reply ended while the menu was open', async () => {
+    const id = await replying()
+    await sendNext(id, 'Next')
+    const pick = getChat(id)!.items.at(-1)!.id
+    emit('message.complete', { status: 'complete' })
+    changeNext(id, pick, 'now')
+    expect(changeNext(id, pick, 'edit')).toBeUndefined()
+    changeNext(id, pick, 'back')
+    await vi.waitFor(() => expect(submits()).toHaveLength(1))
+    expect(rpc.mock.calls.some(([m]) => m === 'session.steer')).toBe(false)
+  })
+
+  it('returns a refused change to the box without stopping or resending', async () => {
+    const id = await replying()
+    rpc.mockClear()
+    rpc.mockResolvedValueOnce({ status: 'rejected' })
+    expect(changeCourse(id, 'Stay home')).toBe(true)
+    await vi.waitFor(() => expect(getChat(id)!.returned).toHaveLength(1))
+    expect(takeBack(id)).toEqual(['Stay home'])
+    expect(held(id)).toEqual([])
+    expect(rpc.mock.calls.map(([m]) => m)).toEqual(['session.redirect'])
+    await stop(id)
+    expect(changeCourse(id, 'Too late')).toBe(false)
+  })
+})
