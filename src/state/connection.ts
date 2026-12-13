@@ -10,7 +10,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { hermesHeaders, SESSION_CHECK } from '@/hermes/rest'
-import { setBenched, stopGateway } from '@/hermes/gateway'
+import { redialNow, replaceGateway, setBenched, stopGateway } from '@/hermes/gateway'
 import {
   browserServers,
   firstHermes,
@@ -343,8 +343,13 @@ export function applyServers(list: HermesList | undefined, qc: QueryClient) {
   }
   for (const { id, url } of list.connections) {
     const old = before.find((c) => scopeOf(c.id) === scopeOf(id))
-    if (!old || old.url === url) continue
+    if (!old) {
+      redialNow(id)
+      continue
+    }
+    if (old.url === url) continue
     forgetKeptFor(id)
+    replaceGateway(id)
     try {
       localStorage.removeItem(scoped('murmur:roster', id))
     } catch {

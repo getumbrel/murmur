@@ -45,6 +45,7 @@ const BROTLI = { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } }
 function upstreamPath(hermes: Hermes, url: URL) {
   const params = new URLSearchParams(url.search)
   params.delete(HERMES_PARAM)
+  if (url.pathname === '/hermes/api/ws') params.delete('murmur-address')
   const search = params.size ? `?${params}` : ''
   return hermes.prefix + url.pathname.replace(/^\/hermes/, '') + search
 }

@@ -120,6 +120,8 @@ function targetFor(req: http.IncomingMessage, url?: URL) {
   // occupant must stop here even before the browser has heard about the move.
   const expected = req.headers['x-murmur-address']
   if (target && expected !== undefined && expected !== encodeURIComponent(target.url)) return null
+  const address = url?.pathname === '/hermes/api/ws' ? url.searchParams.get('murmur-address') : null
+  if (target && address !== null && address !== target.url) return null
   return target
 }
 

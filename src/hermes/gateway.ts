@@ -180,8 +180,16 @@ export function useReplyControls(hermes: string | null, working: boolean) {
 
 // ── Dialing ─────────────────────────────────────────────────────────────────
 
-const url = (hermes: string | null) =>
-  `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/hermes/api/ws${hermes ? `?${HERMES_PARAM}=${hermes}` : ''}`
+// A redial can beat the new list to this tab. Pin the upgrade itself to the
+// address this tab knows, just as for a change sent over HTTP.
+let addressOf: ((id: string) => { headers: Record<string, string> }) | undefined
+function url(hermes: string | null) {
+  const base = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/hermes/api/ws`
+  if (!hermes) return base
+  const address = addressOf?.(hermes).headers['x-murmur-address']
+  if (addressOf && !address) return
+  return `${base}?${HERMES_PARAM}=${hermes}${address ? '&murmur-address=' + address : ''}`
+}
 
 function linkTo(hermes: string | null): Link {
   const had = links.get(key(hermes))
@@ -258,8 +266,11 @@ function settleModel(link: Link, model: ChatModel) {
   const was = link.model
   link.model = model
   if (model === 'gateway' && (!link.wire || was !== 'gateway')) {
-    link.wire = gatewayWire(
-      (method, params, timeoutMs) => link.client.request(method, params, timeoutMs),
+    const wire: GatewayWire = gatewayWire(
+      (method, params, timeoutMs) => {
+        if (link.wire !== wire || links.get(key(link.hermes)) !== link) throw new Error(NOT_CONNECTED)
+        return link.client.request(method, params, timeoutMs)
+      },
       {
         prompt: (prompt) => void offer(promptRequest(prompt, link.hermes)),
         event: (ev) => heard(link, ev as GatewayEvent),
@@ -268,10 +279,11 @@ function settleModel(link: Link, model: ChatModel) {
           if (!message.startsWith(LOST) && message !== NOT_CONNECTED) return false
           await whenRestarted(link.hermes)
           await whenReady(link)
-          return true
+          return link.wire === wire
         },
       },
     )
+    link.wire = wire
   }
   if (model === 'legacy') link.wire = undefined
   link.ready = true
@@ -304,9 +316,12 @@ async function dial(link: Link) {
   clearTimeout(link.timer)
   link.timer = undefined
   try {
-    await link.client.connect(url(link.hermes))
+    const endpoint = url(link.hermes)
+    if (!endpoint) return scheduleRedial(link)
+    await link.client.connect(endpoint)
     link.attempt = 0
   } catch {
+    if (link.hermes && addressOf && link.attempt === 0) window.dispatchEvent(new Event(HERMES_GONE))
     // A refused upgrade looks like any failure; after a few, ask whether we're still signed in.
     if (link.attempt >= 2) window.dispatchEvent(new Event(SESSION_CHECK))
     // That answer also brings the list as it is now: a Hermes that's been removed has nothing to dial.
@@ -387,8 +402,9 @@ export function syncGateways() {
 // One more Hermes, or one fewer: dialed, or hung up on, as the list changes.
 onHermesIds(syncGateways)
 
-export function startGateway() {
+export function startGateway(address?: typeof addressOf) {
   if (started) return
+  addressOf = address
   started = true
   // Phones suspend sockets in the background; come back fast when visible.
   const wake = () => {
@@ -398,6 +414,15 @@ export function startGateway() {
   window.addEventListener('focus', wake)
   window.addEventListener('online', wake)
   syncGateways()
+}
+
+/** The name stayed, but the connection and everything it knew about chats belong to the old address. */
+export function replaceGateway(id: string) {
+  const link = links.get(id)
+  if (!link) return
+  link.wire = undefined
+  link.client.close()
+  if (link.live) void dial(link)
 }
 
 function hangUp(link: Link) {
@@ -522,7 +547,7 @@ export async function rpc<T = Record<string, unknown>>(
   // A removal waiting for a connection mustn't travel over its replacement.
   if (valid && !valid()) throw new Error(LOST)
   const wire = link.model === 'gateway' ? link.wire : undefined
-  const result = wire ? await wire.call<T>(method, to.params, timeoutMs) : await link.client.request<T>(method, to.params, timeoutMs)
+  const result = wire ? await wire.call<T>(method, to.params, timeoutMs, valid) : await link.client.request<T>(method, to.params, timeoutMs)
   noteAnswer(to.hermes, result)
   if (!wire) noteOpen(link, method, to.params, result)
   return result

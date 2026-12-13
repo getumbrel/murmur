@@ -149,6 +149,8 @@ describe('a Hermes signed in to with single sign-on', () => {
       })
       expect(late.status).toBe(409)
       expect(await late.json()).toMatchObject({ error: 'hermes_gone' })
+      const redial = await fetch(`${murmur.url}/hermes/api/ws?hermes=${id}&murmur-address=${encodeURIComponent(HERMES)}`)
+      expect(redial.status).toBe(409)
       await murmur.close()
       await start()
       expect(JSON.stringify((await call('GET', '/murmur/said?agent=default')).body)).not.toContain('First server')

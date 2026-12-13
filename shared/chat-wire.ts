@@ -498,7 +498,12 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
     return agents.names
   }
 
-  async function call<T>(method: string, params: Params = {}, timeoutMs?: number): Promise<T> {
+  async function call<T>(method: string, params: Params = {}, timeoutMs?: number, valid?: () => boolean): Promise<T> {
+    // Each attempt must still belong to the same open chat, even after a
+    // refresh or a reconnect inside the translation.
+    const check = () => {
+      if (valid && !valid()) throw new Error('The chat changed.')
+    }
     const id = str(params.session_id)
     // Whose chat it is, when the ask says: every later call about it says so too.
     const named = str(params.profile)
@@ -516,7 +521,10 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
           ...(str(params.title) && { title: params.title }),
           ...(params.hidden === true && { hidden: true }),
         }
-        const res = await once(() => raw<Params>('session.create', out, timeoutMs))
+        const res = await once(() => {
+          check()
+          return raw<Params>('session.create', out, timeoutMs)
+        })
         const sid = String(res.session_id ?? '')
         if (profile) chat(sid).profile = profile
         note(sid, res)
@@ -658,6 +666,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         // A change of course mustn't stop a later reply that got there first.
         let end: Chat['ending']
         const correction = (c: Chat) => {
+          check()
           if (method === 'session.steer' && c.generation != null) {
             if (c.ending?.generation !== c.generation) c.ending = replyEnd(c.generation)
             end = c.ending
@@ -697,7 +706,10 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         for (const key of SUBMIT_KEYS) if (params[key] !== undefined) out[key] = params[key]
         if (photos.length) out.attachments = photos
         try {
-          const res = await once(() => raw<Params>('prompt.submit', out, timeoutMs))
+          const res = await once(() => {
+            check()
+            return raw<Params>('prompt.submit', out, timeoutMs)
+          })
           note(id, res)
           // Under the name it went as: a turn's end names its message by it (persisted_turn.submission_id),
           // where the receipt can't say which saved message is yours yet.

@@ -119,6 +119,31 @@ describe('restarted to keep them in its gateway', () => {
     await expect(rpc('session.undo', { session_id: 's1' })).rejects.toMatchObject({ code: -32601 })
   })
 
+  it.each([true, false])('checks the original destination again before resending (still there: %s)', async (same) => {
+    let valid = true
+    const request = vi.spyOn(client(), 'request').mockImplementationOnce(async () => {
+      client().set('closed')
+      throw new Error('Lost connection to Hermes')
+    })
+    try {
+      const pending = rpc('prompt.submit', { session_id: 's1', text: 'Tea' }, undefined, null, () => valid)
+      await tick()
+      expect(request).toHaveBeenCalledTimes(1)
+      valid = same
+      client().set('open')
+      ready(true)
+      if (same) {
+        await pending
+        expect(request.mock.calls[1]).toEqual(request.mock.calls[0])
+      } else {
+        await expect(pending).rejects.toThrow()
+        expect(request).toHaveBeenCalledTimes(1)
+      }
+    } finally {
+      request.mockRestore()
+    }
+  })
+
   it('hands the agent’s questions to the app as the requests it answers, and the answer back by id', async () => {
     const asked: { method: string; params: Record<string, unknown>; respond: (r: unknown) => void }[] = []
     const off = gateway.onRequest((req) => void asked.push(req as never))

@@ -42,7 +42,7 @@ import { HomeScreen } from '@/screens/home'
 import { ChatScreen } from '@/screens/chat'
 import { ConnectionBanner } from '@/screens/connection-banner'
 import { HermesGate } from '@/features/connection/gate'
-import { useSeveral, useServersSync } from '@/state/connection'
+import { atAddress, useSeveral, useServersSync } from '@/state/connection'
 import { ShortcutsSheet, useShortcuts } from '@/features/commands/shortcuts'
 import { retryUnlessMissing } from '@/hermes/compat'
 import { setDesktopBadge } from '@/lib/desktop'
@@ -179,7 +179,7 @@ export function App() {
  * set up (the umbrelOS default, on a desktop).
  */
 function Dial() {
-  useEffect(() => startGateway(), [])
+  useEffect(() => startGateway(atAddress), [])
   // One more Hermes or one fewer, wherever it was added or removed: the app follows.
   useServersSync()
   return null
