@@ -534,7 +534,7 @@ export function useFreshAgents() {
       forgetMoves(ev.hermes ?? firstHermes(), (ev as GatewayEvent<'sessions.changed'>).payload)
       clearTimeout(timer)
       // After hearing who's mid-turn, so the roster holds a busy agent in place (state/status.ts).
-      timer = setTimeout(() => refreshActivity().then(() => qc.invalidateQueries({ queryKey: agentsKey })), 700)
+      timer = setTimeout(() => refreshActivity(ev).then(() => qc.invalidateQueries({ queryKey: agentsKey })), 700)
     })
     // A Hermes the roster went on without is read the moment it's back.
     const offState = gateway.onState((state, hermes) => {

@@ -88,3 +88,28 @@ it('leaves earlier windows alone while a recent chat changes', async () => {
   off()
   stop()
 })
+
+it('caps background reads after one named chat changes', async () => {
+  const emit = listen()
+  const asks: string[] = []
+  const off = []
+  for (let i = 0; i < 12; i++) {
+    const agent = 'a' + i
+    const queryKey = ['chats', agent, 'said']
+    off.push(
+      new QueryObserver(client, {
+        queryKey,
+        queryFn: async () => {
+          asks.push(agent)
+          return { said: {}, reading: false, tag: 'same' }
+        },
+      }).subscribe(() => {}),
+    )
+  }
+  await vi.advanceTimersByTimeAsync(10)
+  asks.length = 0
+  emit({ changes: [{ profile: 'a3', session_ids: ['question'] }] })
+  await vi.advanceTimersByTimeAsync(500)
+  off.forEach((f) => f())
+  expect(asks).toEqual(['a3'])
+})

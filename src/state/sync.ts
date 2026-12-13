@@ -8,7 +8,7 @@
 import type { Query, QueryClient } from '@tanstack/react-query'
 import { gateway, type GatewayEvent } from '@/hermes/gateway'
 import { refreshActivity } from '@/state/status'
-import { agentIdOn, hermesOf, profileOf } from '@/hermes/instance'
+import { agentIdOn, firstHermes, hermesOf, profileOf } from '@/hermes/instance'
 import { changeChatName, changeHomePin, homePagesFor } from '@/state/search'
 import { agentsKey, forgetAgent } from './agents'
 import { hearTabs } from './tabs'
@@ -61,8 +61,9 @@ export function wireSessionLists(qc: QueryClient) {
   })
   let timer: ReturnType<typeof setTimeout> | undefined
   const later = new Map<string, ReturnType<typeof setTimeout>>()
-  const servers = new Set<string | null | undefined>()
-  let refreshAll = false
+  let servers = new Set<string | null>()
+  let coarse = new Set<string | null>()
+  let owners = new Set<string>()
   let changed = new Map<string, Set<string>>()
   gateway.onEvent((ev) => {
     if (ev.type === 'tool.complete') {
@@ -72,12 +73,14 @@ export function wireSessionLists(qc: QueryClient) {
     if (ev.type !== 'sessions.changed') return
     // A take-back needn't move the chat into the newest dozen. Ask once more after
     // the server's full-list interval, even if this was the last event of the day.
-    servers.add(ev.hermes)
+    const server = ev.hermes ?? firstHermes()
+    servers.add(server)
     const { profiles, changes, full_refresh } = (ev as GatewayEvent<'sessions.changed'>).payload ?? {}
-    if (full_refresh || !changes?.length) refreshAll = true
     const affected = new Set([...(profiles ?? []), ...(changes ?? []).map((c) => c.profile)])
+    if (full_refresh || !affected.size) coarse.add(server)
+    for (const name of affected) owners.add(agentIdOn(server, name))
     const matches = (agent: string) =>
-      (!ev.hermes || hermesOf(agent) === ev.hermes) && (full_refresh || !affected.size || affected.has(profileOf(agent)))
+      hermesOf(agent) === server && (full_refresh || !affected.size || affected.has(profileOf(agent)))
     for (const change of changes ?? []) {
       const agent = agentIdOn(ev.hermes, change.profile)
       const ids = changed.get(agent) ?? new Set<string>()
@@ -103,25 +106,28 @@ export function wireSessionLists(qc: QueryClient) {
     }
     clearTimeout(timer)
     timer = setTimeout(async () => {
-      const pages = new Set(servers)
-      servers.clear()
-      const all = refreshAll
-      refreshAll = false
+      const pages = servers
+      const all = coarse
+      const named = owners
+      servers = new Set()
+      coarse = new Set()
+      owners = new Set()
+      const affected = (agent: unknown) => typeof agent === 'string' && (all.has(hermesOf(agent)) || named.has(agent))
       const batch = changed
       changed = new Map()
-      await refreshActivity()
+      await refreshActivity(ev)
       qc.removeQueries({ queryKey: ['search'], type: 'inactive' })
       void qc.invalidateQueries({ queryKey: ['search'] })
       void qc.invalidateQueries({ queryKey: ['home-pages'], predicate: ({ queryKey: [, server, owner] }) =>
-        (pages.has(undefined) || pages.has(null) || pages.has(String(server))) &&
-        (all || !owner || batch.has(String(owner))) })
+        pages.has(server as string | null) && (!owner || affected(owner)) })
       void qc.invalidateQueries({
         queryKey: ['chats'],
         predicate: ({ queryKey: [, agent, what], state }) => {
           // Leave older pages in place when only a recent chat changed.
-          if (all || (what !== 'older' && what !== 'said-before')) return true
+          if (what === 'home' || !affected(agent)) return false
+          if (what !== 'older' && what !== 'said-before') return true
           const ids = batch.get(String(agent))
-          if (!ids) return false
+          if (!ids?.size || all.has(hermesOf(String(agent)))) return true
           const data = state.data as { said?: object; pages?: { sessions: { id: string }[] }[] } | undefined
           return what === 'older'
             ? !!data?.pages?.some(page => page.sessions.some(row => ids.has(row.id)))
@@ -135,13 +141,14 @@ export function wireSessionLists(qc: QueryClient) {
         type: 'inactive',
         predicate: ({ queryKey: [, agent, what], state, options }) => {
           const ids = batch.get(String(agent))
-          if (!ids?.size || !options.queryFn || what === 'said') return false
+          if (!ids?.size || typeof options.queryFn !== 'function') return false
+          if (what !== undefined && what !== 'archived' && what !== 'activity') return false
           const rows = what === 'activity' ? (state.data as { pinned?: unknown } | undefined)?.pinned : state.data
           return Array.isArray(rows) && rows.some((row) => ids.has(row.id))
         },
       })
-      void qc.invalidateQueries({ queryKey: ['routine-runs'] })
-      void qc.invalidateQueries({ queryKey: ['routine-job-runs'] })
+      for (const kind of ['routine-runs', 'routine-job-runs'])
+        void qc.invalidateQueries({ queryKey: [kind], predicate: q => affected(q.queryKey[1]) })
     }, 400)
   })
 }

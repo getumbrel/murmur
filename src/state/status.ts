@@ -8,7 +8,7 @@
 import { useLayoutEffect, useMemo } from 'react'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
-import { gateway, rpc } from '@/hermes/gateway'
+import { gateway, rpc, type GatewayEvent } from '@/hermes/gateway'
 import { besideReply, clearUnread, useChats, type Chat } from '@/state/chats'
 import { secretAskText } from '@shared/notes.ts'
 import type { OrbState } from '@/ui/orb'
@@ -146,16 +146,22 @@ function refresh() {
 }
 
 let asking: Promise<void> | undefined
+// The lists, the roster and the status lights hear the same event, but their
+// timers can fire after one another's request has already finished.
+const checks = new WeakMap<GatewayEvent, Promise<void>>()
 
 /**
  * Asks Hermes which chats are mid-turn in other apps; calls while one is out
  * share its answer. Chat lists wait for this before they take in a change
  * (state/sync.ts), so a chat that has just started working never moves first.
  */
-export function refreshActivity(): Promise<void> {
+export function refreshActivity(change?: GatewayEvent): Promise<void> {
+  const checked = change && checks.get(change)
+  if (checked) return checked
   asking ??= refreshRemote()
     .catch(() => schedulePoll(false))
     .finally(() => (asking = undefined))
+  if (change) checks.set(change, asking)
   return asking
 }
 
@@ -171,7 +177,9 @@ export function wireStatus() {
   gateway.onEvent((ev) => {
     if (ev.type !== 'sessions.changed') return
     clearTimeout(debounce)
-    debounce = setTimeout(refresh, 500)
+    debounce = setTimeout(() => {
+      if (document.visibilityState === 'visible') void refreshActivity(ev)
+    }, 400)
   })
   gateway.onState((state) => state === 'open' && refresh())
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refresh())

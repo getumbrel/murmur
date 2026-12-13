@@ -855,4 +855,29 @@ describe('when something changed while the phone was away', () => {
     loading.clear()
     reopened.clear()
   })
+
+  it('restores the saved Home list after a change when its observer has gone away', async () => {
+    const queryKey = ['chats', 'default', 'home']
+    const observer = new QueryObserver(qc, { queryKey, enabled: false, queryFn: async () => [] })
+    const off = observer.subscribe(() => {})
+    qc.setQueryData(queryKey, [
+      { id: 'walk', title: 'Before' },
+      { id: 'b', title: 'Keep me' },
+    ])
+    tab.dispatchEvent(new Event('pagehide'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.kept().find((x) => x.queryKey[2] === 'home')?.data).toHaveLength(2)
+    off()
+    emit({
+      type: 'sessions.changed',
+      hermes: 'env',
+      payload: { changes: [{ profile: 'default', session_ids: ['walk'] }] },
+    } as never)
+    await vi.advanceTimersByTimeAsync(1600)
+    const offline = new QueryClient()
+    await keepLists(offline)
+
+    expect(offline.getQueryData(queryKey)).toContainEqual({ id: 'b', title: 'Keep me' })
+    offline.clear()
+  })
 })

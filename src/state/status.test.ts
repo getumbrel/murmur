@@ -246,3 +246,17 @@ it('keeps the source of each active list and forgets positions when a server is 
     setHermesIds(['env'])
   }
 })
+
+it('shares a completed activity check with later listeners to the same change', async () => {
+  const { rpc } = await import('@/hermes/gateway')
+  const { refreshActivity } = await import('./status')
+  vi.mocked(rpc).mockClear().mockResolvedValue({ sessions: [] })
+  const change = { type: 'sessions.changed', payload: {} } as const
+  await refreshActivity(change)
+  await refreshActivity(change)
+  await refreshActivity(change)
+  expect(rpc).toHaveBeenCalledTimes(1)
+  await refreshActivity({ ...change })
+  await refreshActivity()
+  expect(rpc).toHaveBeenCalledTimes(3)
+})

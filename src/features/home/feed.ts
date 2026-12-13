@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { replaceEqualDeep, useQueries, useQueryClient } from '@tanstack/react-query'
+import { replaceEqualDeep, skipToken, useQueries, useQueryClient } from '@tanstack/react-query'
 import { agentIdOn } from '@/hermes/instance'
 import { MAIN_CHAT, toSummary, useAgents, type Agent } from '@/state/agents'
 import { deletedChats } from '@/state/kept'
@@ -135,7 +135,7 @@ export function useFeed() {
   const { data: agents = [] } = useAgents()
   const { parts, heads, answered, denied, cutoff, failed, paging } = useWindows(agents)
   const saved = useQueries({ queries: agents.map(a => ({
-    queryKey: kept(a.id), enabled: false, queryFn: async (): Promise<Direct[]> => [],
+    queryKey: kept(a.id), queryFn: skipToken, select: (rows: Direct[]) => rows,
   })) })
   const allowed = agents.filter(a => !denied.has(a.id))
   // Run results need more than a list row. Only agents with runs need
