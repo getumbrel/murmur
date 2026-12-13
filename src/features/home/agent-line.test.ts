@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { agentLine } from './agent-line'
+import { describe, expect, it, vi } from 'vitest'
+import { agentLine, untilReply } from './agent-line'
 
 const chat = { id: 'rent', title: 'Friendlier rent reminder' }
 const said = { text: 'Here’s a warmer version: Hi everyone, a quick note about rent.', at: 5, by: 'agent' as const }
@@ -43,4 +43,21 @@ describe('what an agent’s row says under its name', () => {
     expect(agentLine({ role: 'Plans trips' })).toMatchObject({ kind: 'quiet', text: 'Plans trips' })
     expect(agentLine({})).toMatchObject({ kind: 'quiet', text: 'No chats yet' })
   })
+})
+
+it('ends the working line on the alarm even when the clock is behind, and cancels it for new work', () => {
+  vi.useFakeTimers()
+  try {
+    const clear = vi.fn()
+    untilReply(clear)
+    vi.setSystemTime(Date.now() - 1)
+    vi.advanceTimersByTime(2000)
+    expect(clear).toHaveBeenCalledTimes(1)
+    const cancel = untilReply(clear)
+    cancel()
+    vi.advanceTimersByTime(2000)
+    expect(clear).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+  }
 })

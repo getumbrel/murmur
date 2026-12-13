@@ -54,7 +54,7 @@ import { RequestCard } from '@/features/access/request-card'
 import { useAgentChatList } from '@/features/agent-page/chats'
 import { cn } from '@/lib/cn'
 import { agentAt } from './newest'
-import { agentLine } from './agent-line'
+import { agentLine, untilReply } from './agent-line'
 import { useUnread, type AgentChat } from '@/features/agent-page/chats'
 import { useGroupRows, type GroupRow } from './groups'
 import { shortTime, useTimeLabel } from './time'
@@ -1418,11 +1418,10 @@ function useFinishing(work: string | undefined, said: Said | undefined) {
   useEffect(() => {
     if (work) setLast(previous => previous?.work === work ? previous : { work, began: said })
     else if (changed) setLast(undefined)
-    else if (last) {
-      const timer = setTimeout(() => setLast(undefined), 2000)
-      return () => clearTimeout(timer)
-    }
-  }, [work, said, changed, last])
+  }, [work, said, changed])
+  useEffect(() => {
+    if (!work && last && !changed) return untilReply(() => setLast(undefined))
+  }, [work, changed, last])
   return !work && !changed ? last?.work : undefined
 }
 

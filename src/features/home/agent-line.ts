@@ -52,3 +52,10 @@ export function agentLine({ unreachable, activity, waiting, finishing, expanded,
   if (chat) return { kind: 'title', text: chat.title, key: `title:${chat.id}` }
   return { kind: 'quiet', text: role || 'No chats yet', key: 'none' }
 }
+
+/** The alarm ends the shimmer itself. It can ring just before the clock has
+ * ticked over, so asking the clock again would lose the only wake-up. */
+export function untilReply(clear: () => void) {
+  const alarm = setTimeout(clear, 2000)
+  return () => clearTimeout(alarm)
+}
