@@ -7,7 +7,10 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '@/hermes/rest'
 import { useConnections } from '@/hermes/gateway'
-import { hermesIds, hermesOf, noteHome } from '@/hermes/instance'
+import { rewriteKeptList } from './kept'
+import type { Part } from '@/features/home/windows'
+import type { Page, Stored } from '@/features/agent-page/pages'
+import { agentIdOn, hermesIds, hermesOf, noteHome } from '@/hermes/instance'
 import { agentsKey, changeKeptName, fetchChatRows, readable, useAgents, type Agent, type ChatSummary } from '@/state/agents'
 import { plainLine } from '@shared/message.ts'
 import type { Found } from '@/state/seek'
@@ -153,9 +156,25 @@ export type Session = {
 /** How many of an agent's chats are searched by name: the most recently active, two pages of them. */
 const TITLES = 200
 
+type Listing = { parts: Part[] }
+/** A confirmed change reaches pages that aren't mounted, too. */
+export function changeWindow(qc: QueryClient, agent: string, id: string, title?: string) {
+  const queryKey = ['home-pages', hermesOf(agent)]
+  const matches = (row: Stored) => row.id === id && agentIdOn(hermesOf(agent), row.profile!) === agent
+  void qc.cancelQueries({ queryKey })
+  qc.setQueriesData<Listing>({ queryKey }, data => data && ({
+    ...data,
+    parts: data.parts.map(part => ({
+      ...part, page: { ...part.page, sessions: part.page.sessions.map(row =>
+        matches(row) ? (title === undefined ? { ...row, hidden: true } : { ...row, title }) : row) },
+    })),
+  }))
+}
+
 /** A confirmed deletion or rename reaches even lists that aren't on screen to be refreshed. */
 export function changeChatName(qc: QueryClient, agentId: string, id: string, title?: string) {
   changeKeptName(agentId, id, title)
+  changeWindow(qc, agentId, id, title)
   const edit = <T extends { id: string }>(rows: T[]) =>
     title === undefined ? rows.filter((r) => r.id !== id) : rows.map((r) => r.id === id ? { ...r, title } : r)
   const list = ['chats', agentId]
@@ -164,7 +183,15 @@ export function changeChatName(qc: QueryClient, agentId: string, id: string, tit
   void qc.cancelQueries({ queryKey: titles })
   void qc.cancelQueries({ queryKey: list, predicate: (q) => q.queryKey[2] !== 'said' })
   qc.setQueryData<Session[]>(titles, (rows) => rows && edit(rows))
-  for (const key of [list, [...list, 'archived']]) qc.setQueryData<ChatSummary[]>(key, (rows) => rows && edit(rows))
+  for (const key of [list, [...list, 'archived'], [...list, 'home']]) {
+    qc.setQueryData<ChatSummary[]>(key, (rows) => rows && edit(rows))
+    if (title !== undefined) rewriteKeptList<ChatSummary[]>(key, rows => rows && edit(rows))
+  }
+  const older = [...list, 'older']
+  const update = (rows: { pages: Page[] } | undefined) =>
+    rows && { ...rows, pages: rows.pages.map(page => ({ ...page, sessions: edit(page.sessions) })) }
+  qc.setQueryData<{ pages: Page[] }>(older, update)
+  if (title !== undefined) rewriteKeptList(older, update)
   qc.setQueryData<{ pinned: ChatSummary[] }>([...list, 'activity'], (a) => a && { ...a, pinned: edit(a.pinned) })
   const roster = qc.getQueryState<Agent[]>(agentsKey)
   if (roster?.data?.some((a) => a.id === agentId && a.lastChat?.id === id)) {

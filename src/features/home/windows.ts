@@ -1,6 +1,6 @@
 import { useRef } from 'react'
-import { useQueries, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { agentIdOn, byHermes, hermesOf, profileOf } from '@/hermes/instance'
+import { useQueries, useQueryClient } from '@tanstack/react-query'
+import { byHermes, hermesOf, profileOf } from '@/hermes/instance'
 import { api, HermesError, on } from '@/hermes/rest'
 import { useServers } from '@/state/connection'
 import { stillOn } from '@/state/kept'
@@ -153,18 +153,4 @@ export function useWindows(ids: string[]) {
   const load = () => Promise.all(ready.length ? ready.map(r => r.load()) : failed.map(r => r.retry()))
   const paging = { busy, more: busy || !!next.length || !!failed.length, load, failed: !!failed.length && !next.length }
   return { parts, answered, denied, cutoff, paging, failed: !!failed.length }
-}
-
-/** A confirmed change reaches pages that aren't mounted, too. */
-export function changeWindow(qc: QueryClient, agent: string, id: string, title?: string) {
-  const queryKey = ['home-pages', hermesOf(agent)]
-  const matches = (row: Stored) => row.id === id && agentIdOn(hermesOf(agent), row.profile!) === agent
-  void qc.cancelQueries({ queryKey })
-  qc.setQueriesData<Listing>({ queryKey }, data => data && ({
-    ...data,
-    parts: data.parts.map(part => ({
-      ...part, page: { ...part.page, sessions: part.page.sessions.map(row =>
-        matches(row) ? (title === undefined ? { ...row, hidden: true } : { ...row, title }) : row) },
-    })),
-  }))
 }

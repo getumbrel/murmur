@@ -666,6 +666,24 @@ describe('when something changed while the phone was away', () => {
     reopened.clear()
   })
 
+  it('renames inactive pages and the conversations saved for offline search', async () => {
+    const home = [...list, 'home']
+    const older = [...list, 'older']
+    const raw = ['home-pages','env',null]
+    qc.setQueryData(raw, {parts:[{page:{sessions:[{...row,profile:'default'}, {...row,profile:'other'}]}}]})
+    qc.setQueryData(home, [row])
+    qc.setQueryData(older, {pages: [{sessions:[row]}], pageParams:[60]})
+    changeChatName(qc, 'default','walk','New name')
+    expect(qc.getQueryData(raw)).toMatchObject({parts:[{page:{sessions:[{title:'New name'}, {title:'Old name'}]}}]})
+    tab.dispatchEvent(new Event('pagehide'))
+    await vi.advanceTimersByTimeAsync(0)
+    const reopened = new QueryClient()
+    await keepLists(reopened)
+    expect(reopened.getQueryData(home)).toMatchObject([{title:'New name'}])
+    expect(reopened.getQueryData(older)).toMatchObject({pages:[{sessions:[{title:'New name'}]}]})
+    reopened.clear()
+  })
+
   it('keeps a rename on Home, then lets the next server use a deleted name and chat again', async () => {
     changeChatName(qc, 'default', 'walk', 'New name')
     expect(rosterQuery.initialData()?.[0].lastChat?.title).toBe('New name')

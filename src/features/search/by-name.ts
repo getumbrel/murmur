@@ -1,6 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useReducer } from 'react'
-import { readable, useAgents, type Agent } from '@/state/agents'
+import { deletedChats } from '@/state/kept'
+import type { Page } from '@/features/agent-page/pages'
+import { toSummary, readable, useAgents, type Agent } from '@/state/agents'
 import { hidden, type SearchResult, type Session } from '@/state/search'
 
 // When the search can't be asked (this device offline, Murmur or Hermes out
@@ -51,7 +53,7 @@ export function searchAwayWords(out: 'offline' | 'murmur' | 'hermes' | undefined
   return `${names} What’s said in your chats can be searched ${back}.`
 }
 
-type Summary = { id: string; title: string; preview?: string; source?: string; main?: boolean; startedAt?: number; lastActive?: number; at?: number }
+type Summary = { routine?: boolean; id: string; title: string; preview?: string; source?: string; main?: boolean; startedAt?: number; lastActive?: number; at?: number }
 type Activity = { at?: Record<string, number>; pinned?: Summary[] }
 
 /** The chats this device has listed whose name holds `query`: what's on Home, on an agent's page, and what a search read. */
@@ -73,7 +75,7 @@ export function useChatsByName(query: string, on: boolean): SearchResult[] {
       agents.map((agent) => {
         const moved = client.getQueryData<Activity>(['chats', agent.id, 'activity'])
         const listed = (c: Summary) =>
-          c.main || hidden(c.source, c.title) ? [] : [{ ...c, at: moved?.at?.[c.id] ?? c.at ?? c.lastActive ?? c.startedAt ?? 0 }]
+          c.main || c.routine || deletedChats(agent.id)?.has(c.id) || hidden(c.source, c.title) ? [] : [{ ...c, at: moved?.at?.[c.id] ?? c.at ?? c.lastActive ?? c.startedAt ?? 0 }]
         // (Its main chat goes by what was said in it, and a routine's line by what it found: neither is a name.)
         const newest = agent.lastChat
         const last = newest && !newest.main && !newest.routine && !newest.reported ? [newest] : []
@@ -82,6 +84,9 @@ export function useChatsByName(query: string, on: boolean): SearchResult[] {
           chats: [
             ...(client.getQueryData<Summary[]>(['chats', agent.id]) ?? []).flatMap(listed),
             ...(client.getQueryData<Summary[]>(['chats', agent.id, 'archived']) ?? []).flatMap(listed),
+            ...(client.getQueryData<Summary[]>(['chats', agent.id, 'home']) ?? []).flatMap(listed),
+            ...(client.getQueryData<{pages: Page[]}>(['chats', agent.id, 'older'])?.pages ?? [])
+              .flatMap(page => page.sessions.flatMap(row => row.hidden || row.archived || !row.message_count ? [] : listed(toSummary(row)))),
             ...(moved?.pinned ?? []).flatMap(listed),
             ...last.flatMap(listed),
             ...(client.getQueryData<Session[]>(['chat-titles', agent.id]) ?? []).flatMap((c) => {
