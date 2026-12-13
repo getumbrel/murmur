@@ -1,4 +1,7 @@
-import { expect, it } from 'vitest'
+import { QueryClient } from '@tanstack/react-query'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { agentsKey, useFreshAgents, type Agent } from '@/state/agents'
+import { useChats, type Chat } from '@/state/chats'
 import { settledAt } from '@/state/status'
 import { recentAgents, withReply } from './newest'
 
@@ -7,6 +10,96 @@ const chat = {
   id: 'lunch', profile: 'basil', title: 'Leek soup',
   items: [{ kind: 'assistant' as const, id: 'a', text: 'Ready.', at: 1000, streaming: false }],
 }
+
+// Run the roster's effect with a real query client and chat store.
+let client: QueryClient
+let stop: (() => void) | void
+vi.mock(import('@tanstack/react-query'), async (original) => ({ ...await original(), useQueryClient: () => client }))
+vi.mock(import('react'), async (original) => ({ ...await original(), useEffect: (start) => { stop = start() } }))
+
+describe('an agent’s newest chat, for its row', () => {
+  const read = 1_800_000_000_000
+  const known = { id: 'pantry', title: 'Dinner from the pantry', at: read - 3_600_000 }
+  const opening = { kind: 'user' as const, id: 'u', text: 'What can I make with leeks?', at: read + 2000 }
+  const reply = { ...chat.items[0], at: read + 9000 }
+  const latest = () => client.getQueryData<Agent[]>(agentsKey)![0].lastChat
+  const show = (change: Partial<Chat>) => {
+    const next: Chat = { ...chat, ready: true, status: 'idle', ...change }
+    useChats.setState({ chats: { [next.id]: next } })
+  }
+  const finish = (change: Partial<Chat> = {}) => {
+    show({ ...change, status: 'working' })
+    show(change)
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(reply.at)
+    vi.stubGlobal('document', { visibilityState: 'hidden', addEventListener: vi.fn() })
+    client = new QueryClient()
+    client.setQueryData(agentsKey, [{ ...agent, lastChat: known }])
+    useFreshAgents()
+  })
+
+  afterEach(() => {
+    stop?.()
+    client.clear()
+    useChats.setState({ chats: {} })
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('is the roster’s, when this device has seen nothing since', () => {
+    expect(latest()).toBe(known)
+    show({ ready: false, items: [] })
+    show({ items: [{ ...reply, at: read - 7_100_000 }] })
+    expect(latest()).toBe(known)
+  })
+
+  it('is the chat a reply has just landed in here, before the roster catches up', () => {
+    finish({ title: undefined, items: [opening, reply] })
+    expect(latest()).toEqual({ id: chat.id, title: opening.text, at: reply.at })
+    finish({ id: 'soup', title: 'Cooking with leeks', items: [opening, reply] })
+    expect(latest()?.title).toBe('Cooking with leeks')
+  })
+
+  it('gives way to the roster once that has been read again', async () => {
+    let land!: (list: Agent[]) => void
+    const earlier = client.fetchQuery({ queryKey: agentsKey, queryFn: () => new Promise<Agent[]>((r) => { land = r }) }).catch(() => {})
+    finish({ title: undefined, items: [opening, reply] })
+    land([{ ...agent, lastChat: known }])
+    await earlier
+    expect(latest()?.title).toBe(opening.text)
+    const named = { id: chat.id, title: 'Cooking with leeks', at: read + 9500 }
+    await client.fetchQuery({ queryKey: agentsKey, queryFn: async () => [{ ...agent, lastChat: named }] })
+    expect(latest()).toEqual(named)
+  })
+
+  it('keeps the roster’s name for the same chat, moved on', () => {
+    client.setQueryData(agentsKey, [{ ...agent, lastChat: { ...known, main: true } }])
+    finish({ id: known.id, title: 'Bot Chat', items: [reply] })
+    expect(latest()).toEqual({ ...known, main: true, at: reply.at })
+  })
+
+  it('doesn’t count a reply still being written, a message not sent yet, or another agent’s chat', () => {
+    finish({ items: [{ ...opening, pending: true }, { ...reply, streaming: true }] })
+    finish({ profile: 'wren', items: [opening, reply] })
+    expect(latest()).toBe(known)
+  })
+
+  it('isn’t fooled by a Hermes whose clock runs ahead of this device’s', () => {
+    const ahead = { ...known, at: read + 290_000 }
+    client.setQueryData(agentsKey, [{ ...agent, lastChat: ahead }])
+    show({ items: [{ ...reply, at: read + 110_000 }] })
+    expect(latest()).toEqual(ahead)
+  })
+
+  it('is the device’s for an agent the roster has no chat for yet', () => {
+    client.setQueryData(agentsKey, [agent])
+    finish({ title: undefined, items: [opening, reply] })
+    expect(latest()).toEqual({ id: chat.id, title: opening.text, at: reply.at })
+  })
+})
 
 it.each([301000, -301000])('a turn completing after a roster read wins regardless of server time %s', (at) => {
   const before = { ...agent, lastChat: { id: 'other', at, title: 'Breakfast' } }
