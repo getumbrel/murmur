@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { keyboardInset } from './use-keyboard-inset'
 
 describe('space above the keyboard', () => {
+  it.each([0, -33554432])('discards a viewport height of %i between displays', (height) => {
+    expect(keyboardInset(678, height, 1, NaN)).toBe(0)
+    expect(keyboardInset(678, height, 1, 306)).toBe(372)
+  })
+
   it('uses the higher edge once, whether the page includes the toolbar or not', () => {
     expect(keyboardInset(678, 362, 1, 306)).toBe(372)
     expect(keyboardInset(678, 306, 1, 306)).toBe(372)

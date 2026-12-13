@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from 'react'
+import { ios, standalone } from '@/lib/device'
+import { WIDE } from '@/lib/use-media'
 
 /**
  * How much of a 100dvh screen the on-screen keyboard covers, in px, measured
@@ -47,7 +49,9 @@ const SETTLE_MS = 500
 /** The app can see the keyboard's toolbar even when WebKit reports only the keys.
  * Both heights start at the top of the screen, so the same space is never taken twice. */
 export function keyboardInset(full: number, visible: number, scale: number, nativeTop: number) {
-  const bottom = nativeTop > 0 ? Math.min(nativeTop, visible) : visible
+  // Between displays WebKit can report a zero or negative height and leave it there.
+  const viewport = visible > 0 ? visible : full
+  const bottom = nativeTop > 0 ? Math.min(nativeTop, viewport) : viewport
   const covered = full - bottom
   // Smaller gaps are browser chrome settling, and pinch zoom isn't a keyboard.
   return covered > 150 && scale < 1.01 ? Math.round(covered) : 0
@@ -59,6 +63,15 @@ function watch() {
   const full = document.createElement('div')
   full.style.cssText = 'position:fixed;top:0;height:100dvh;width:0;visibility:hidden;pointer-events:none'
   document.body.append(full)
+
+  // The Home Screen app can lose the keys but keep their toolbar when the
+  // connection form changes layout. End editing with the old display.
+  const layout = ios && standalone() ? matchMedia(WIDE) : null
+  const endEditing = () => {
+    const field = document.activeElement
+    if (field instanceof HTMLInputElement && field.closest('[data-keyboard-fields]')) field.blur()
+  }
+  layout?.addEventListener('change', endEditing)
 
   const measure = () => {
     const top = parseFloat(document.documentElement.style.getPropertyValue('--keyboard-top'))
@@ -103,6 +116,7 @@ function watch() {
   return () => {
     cancelAnimationFrame(frame)
     clearTimeout(settle)
+    layout?.removeEventListener('change', endEditing)
     vv.removeEventListener('resize', update)
     vv.removeEventListener('scroll', update)
     removeEventListener('resize', update)
