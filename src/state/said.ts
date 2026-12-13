@@ -566,6 +566,20 @@ export function useSaid(agentId: string | undefined): Record<string, Said> {
 /** Where each agent's newest chat stood when its line was last read whole, and when that was. */
 const read = new Map<string, { stamp: string; at: number }>()
 
+/** The saved address now answers for a different Hermes. Its chat ids may even be the same. */
+export function forgetSaidFor(hermes: string) {
+  const on = (agent: string) => hermesOf(agent) === hermes
+  for (const key of deleted) if (on(key.split('\n')[0])) deleted.delete(key)
+  for (const agent of read.keys()) if (on(agent)) read.delete(agent)
+  for (const [agent, timer] of settling) {
+    if (!on(agent)) continue
+    clearTimeout(timer)
+    settling.delete(agent)
+  }
+  // The watcher lets go of the lines these chats stood by along with them.
+  useChats.setState(({ chats }) => ({ chats: Object.fromEntries(Object.entries(chats).filter(([, chat]) => !on(chat.profile))) }))
+}
+
 /**
  * A line that's been read is read again at most this often, and only once the
  * lists have been refreshed since: Hermes's list of agents doesn't show a

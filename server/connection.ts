@@ -363,6 +363,8 @@ export async function addNamed(res: http.ServerResponse, body: Body): Promise<Ta
 async function update(res: http.ServerResponse, target: Target, body: Body) {
   const tried = await trial(res, body, target)
   if (!tried) return null
+  // Another address can be a different Hermes with the very same chat names and counts.
+  if (tried.url !== find(target.id)?.url) forgetSaid(target.id)
   updateTarget(target.id, {
     url: tried.url,
     credentials: tried.credentials ?? null,

@@ -7,7 +7,7 @@
 // Adding or removing one changes the list where it stands. Only a change of
 // the first, whose agents go by their plain names, starts the app over.
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { hermesHeaders, SESSION_CHECK } from '@/hermes/rest'
 import { setBenched, stopGateway } from '@/hermes/gateway'
@@ -18,11 +18,13 @@ import {
   forgetHermesStorage,
   HERMES_GONE,
   hermesIds,
+  hermesOf,
   onHermesIds,
   scoped,
   setHermesIds,
 } from '@/hermes/instance'
 import { forgetKept, forgetKeptFor, signedInAgain } from '@/state/kept'
+import { forgetSaidFor } from '@/state/said'
 import { openedKept } from '@/lib/keep-app'
 import { forgetPlaces, rememberPlaces } from '@/lib/restore'
 
@@ -316,11 +318,32 @@ export const takeListed = () => {
   return !listed.length || setHermesIds(listed)
 }
 
+// Each tab remembers its own last addresses, even after another has written the new list.
+let previous = keptNames()
+
 /** Take the list as the server has it now. Called with every answer that carries it. */
-export function applyServers(list: HermesList | undefined) {
+export function applyServers(list: HermesList | undefined, qc: QueryClient) {
   if (!list?.connections.length || leaving) return
   const ids = list.connections.map((c) => c.id)
   if (!setHermesIds(ids)) return startOver()
+  const before = previous
+  previous = list.connections
+  for (const { id, url } of list.connections) {
+    const old = before.find((c) => c.id === id)
+    if (!old || old.url === url) continue
+    forgetKeptFor(id)
+    forgetSaidFor(id)
+    try {
+      localStorage.removeItem(scoped('murmur:roster', id))
+    } catch {
+      // No storage here.
+    }
+    void qc.resetQueries({
+      predicate: ({ queryKey: [kind, agent] }) =>
+        kind === 'search' || kind === 'agents' ||
+        ((kind === 'chats' || kind === 'chat-titles') && typeof agent === 'string' && hermesOf(agent) === id),
+    })
+  }
   keepNames(list.connections)
   // With one Hermes its troubles are the app's (the gate says so); with several, the others carry on without it.
   setBenched(ids.length > 1 ? list.connections.filter(troubleOf).map((c) => c.id) : [])
@@ -335,13 +358,12 @@ export function applyServers(list: HermesList | undefined) {
 export function useServersSync() {
   const qc = useQueryClient()
   const list = useHermesList().data
-  useEffect(() => applyServers(list), [list])
+  useEffect(() => applyServers(list, qc), [list, qc])
   useEffect(() => {
     const look = () => void qc.invalidateQueries({ queryKey: connectionsKey })
     const seen = () => {
       if (document.visibilityState !== 'visible') return
-      const listed = browserServers()
-      if (listed.length && listed.join() !== hermesIds().join()) look()
+      look()
     }
     const changed = onHermesIds(() => void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'murmur' }))
     channel?.addEventListener('message', look)

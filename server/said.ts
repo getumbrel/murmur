@@ -171,6 +171,8 @@ export const TAIL = [6, 48, 200]
 const READERS = 3
 /** Agents looked at side by side per Hermes: a roster of thirty asks about them all at once. */
 const LOOKS = 2
+const WAITING = 32
+const WAIT_MS = 10_000
 
 // As the app lists an agent's chats: nobody talked in a routine's run or in Hermes's plumbing.
 const NOT_CHATS = 'cron,kanban,tool,oneshot'
@@ -283,8 +285,9 @@ export function createSaid(deps: SaidDeps) {
   const rosters = new Map<string, { names: Set<string> | null; at: number }>()
   const asking = new Map<string, Promise<Set<string> | null>>()
   /** Looks going on per Hermes, and the ones waiting for a place among them. */
-  const looking = new Map<string, number>()
-  const queue = new Map<string, (() => void)[]>()
+  type Turn = { go: (run: boolean) => void; timer?: ReturnType<typeof setTimeout> }
+  type Queue = { busy: number; waiting: Map<string, Turn> }
+  const queues = new Map<string, Queue>()
   /** When what's held for agents nobody asks about was last let go of. */
   let tidied = now()
   /** On the way out: nothing more is looked for or written. */
@@ -514,9 +517,9 @@ export function createSaid(deps: SaidDeps) {
    */
   async function prune(connection: string, hermes: SaidHermes) {
     pruned.set(connection, now())
-    const names = await agentsOf(connection, hermes)
     const saved = kept.get(connection)
-    if (!names || !saved || stopped) return
+    const names = await agentsOf(connection, hermes)
+    if (!names || !saved || stopped || saved !== kept.get(connection)) return
     const left = Object.keys(saved.agents).filter((name) => !names.has(name))
     for (const name of left) {
       delete saved.agents[name]
@@ -527,18 +530,44 @@ export function createSaid(deps: SaidDeps) {
 
   // ── Looking ───────────────────────────────────────────────────────────────
 
-  /** `work`, once there's a place for it among the looks going on at this Hermes. */
-  async function inTurn<T>(connection: string, work: () => Promise<T>) {
-    if ((looking.get(connection) ?? 0) >= LOOKS) {
-      await new Promise<void>((go) => queue.set(connection, [...(queue.get(connection) ?? []), go]))
-    } else looking.set(connection, (looking.get(connection) ?? 0) + 1)
+  /** Give the next place to the most recently asked about. A poll renews the same turn. */
+  function renew(waiting: Map<string, Turn>, key: string, turn: Turn) {
+    clearTimeout(turn.timer)
+    waiting.delete(key)
+    waiting.set(key, turn)
+    turn.timer = setTimeout(() => turn.go(false), WAIT_MS)
+    turn.timer.unref?.()
+  }
+
+  function cancel(queue?: Queue) {
+    for (const turn of queue?.waiting.values() ?? []) turn.go(false)
+  }
+
+  async function inTurn(connection: string, key: string, work: () => Promise<'gone' | void>) {
+    const queue = queues.get(connection) ?? { busy: 0, waiting: new Map<string, Turn>() }
+    queues.set(connection, queue)
+    const { waiting } = queue
+    if (queue.busy >= LOOKS) {
+      const run = await new Promise<boolean>((resolve) => {
+        if (waiting.size >= WAITING) waiting.values().next().value?.go(false)
+        const go = (run: boolean) => {
+          clearTimeout(waiting.get(key)?.timer)
+          waiting.delete(key)
+          resolve(run)
+        }
+        renew(waiting, key, { go })
+      })
+      if (!run) return 'expired'
+    } else queue.busy++
     try {
       return await work()
     } finally {
-      // Its place goes to the next in line, or is given up.
-      const next = queue.get(connection)?.shift()
-      if (next) next()
-      else looking.set(connection, (looking.get(connection) ?? 1) - 1)
+      const next = [...waiting.values()].at(-1)
+      if (next) next.go(true)
+      else {
+        queue.busy--
+        if (!queue.busy && queues.get(connection) === queue) queues.delete(connection)
+      }
     }
   }
 
@@ -568,7 +597,8 @@ export function createSaid(deps: SaidDeps) {
       page(hermes, profile, false, all ? LISTED : RECENT, all ? undefined : short.get(key)),
       all ? page(hermes, profile, false, RECENT, short.get(key)) : null,
     ])
-    if (dozen && dozen !== 'gone' && dozen.tag && !over()) short.set(key, { ...dozen, tag: dozen.tag })
+    if (over()) return
+    if (dozen && dozen !== 'gone' && dozen.tag) short.set(key, { ...dozen, tag: dozen.tag })
     let chats = listing
     if (chats === 'gone') {
       // No such agent, Hermes says. If lines are kept for it, its list of agents settles whether they go.
@@ -586,7 +616,7 @@ export function createSaid(deps: SaidDeps) {
         all = true
         archiveFound = archive()
         chats = await page(hermes, profile, false)
-        if (!chats || chats === 'gone') return
+        if (!chats || chats === 'gone' || over()) return
       }
     }
     newest.set(key, chats.top)
@@ -660,9 +690,11 @@ export function createSaid(deps: SaidDeps) {
     due.delete(key)
     looked.set(key, now())
     began.set(key, now())
-    const looks = () => inTurn(connection, () => look(connection, profile))
+    const saved = of(connection)
+    const current = () => !stopped && kept.get(connection) === saved
+    const looks = () => current() ? inTurn(connection, key, async () => current() ? look(connection, profile) : undefined) : undefined
     // An agent nothing is kept for may be no agent at all: Hermes is asked before a look is spent on it.
-    const found: Promise<'gone' | void> = of(connection).agents[profile] ? looks() : isAgent(connection, profile).then((is) => (is === false ? 'gone' : looks()))
+    const found = saved.agents[profile] ? Promise.resolve(looks()) : isAgent(connection, profile).then((is) => (is === false ? 'gone' : looks()))
     const next: Promise<void> = found
       .catch((error) =>
         console.error('Couldn’t read what was last said:', error instanceof Error ? error.message : error),
@@ -672,6 +704,7 @@ export function createSaid(deps: SaidDeps) {
         flights.delete(key)
         dropped.delete(key)
         const follow = again.delete(key)
+        if (found === 'expired') return letGo(key)
         // An agent Hermes doesn't have, with nothing kept for it: nothing is held for it either.
         if (found === 'gone' && !kept.get(connection)?.agents[profile]) return letGo(key)
         // A few seconds from when this one ended, so a slow Hermes isn't asked again and again.
@@ -695,7 +728,10 @@ export function createSaid(deps: SaidDeps) {
     if (now() - (began.get(key) ?? -Infinity) < SAME_MS) follow = false
     const flight = flights.get(key)
     if (flight) {
-      if (follow) again.add(key)
+      const waiting = queues.get(connection)?.waiting
+      const turn = waiting?.get(key)
+      if (waiting && turn) renew(waiting, key, turn)
+      else if (follow) again.add(key)
       return flight
     }
     const wait = LOOK_MS - (now() - (looked.get(key) ?? -Infinity))
@@ -775,6 +811,8 @@ export function createSaid(deps: SaidDeps) {
 
   /** Forgets everything kept for a Hermes that's been removed from this Murmur. */
   function forget(connection: string) {
+    cancel(queues.get(connection))
+    queues.delete(connection)
     kept.delete(connection)
     retry.delete(connection)
     clearTimeout(saving.get(connection))
@@ -805,6 +843,8 @@ export function createSaid(deps: SaidDeps) {
    * nothing, so a server started again in its place has the file to itself.
    */
   function stop() {
+    for (const queue of queues.values()) cancel(queue)
+    queues.clear()
     for (const timer of due.values()) clearTimeout(timer)
     due.clear()
     again.clear()

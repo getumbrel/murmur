@@ -3,6 +3,7 @@ import { QueryClient } from '@tanstack/react-query'
 import type { ChatItem } from '@/features/chat/types'
 import { saidIn, type SaidRow } from '@shared/said.ts'
 import { setHermesIds } from '@/hermes/instance'
+import { applyServers, type KnownHermes } from './connection'
 import { useChats, type Chat } from '@/state/chats'
 import {
   BEHIND,
@@ -711,6 +712,24 @@ describe('watching what happens in chats, from when the app starts', () => {
     happens([...items, you('Any flights to Lisbon?', 5000)])
     happens([...items, agent('Two on Friday.', 9000)])
   }
+
+  it('clears local words and cached answers only for a replaced address', () => {
+    const change = (name: string, url: string) => applyServers({
+      active: 'env',
+      connections: [{ id: 'env', name, url }, { id: 'vps', name: 'Other', url: 'http://other' }] as KnownHermes[],
+    }, client)
+    change('Home', 'http://first')
+    answers(hello('2:0/0'))
+    happens([agent('Local', HERMES + 1000)])
+    client.setQueryData(saidKey('vps~default'), hello('other'))
+    change('Office', 'http://first')
+    expect(row()).toBe('Local')
+    change('Office', 'http://second')
+    expect(client.getQueryData(key)).toBeUndefined()
+    expect(client.getQueryData(saidKey('vps~default'))).toBeDefined()
+    expect(useChats.getState().chats.c1).toBeUndefined()
+    expect(lineFor('default', 'c1', undefined, undefined)).toBeUndefined()
+  })
 
   it('keeps freshly opened history through the first partial answer until a whole one arrives', () => {
     happens([agent('Just now', HERMES + 1000)])

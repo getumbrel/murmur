@@ -1,7 +1,8 @@
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { SAID_READING } from '../shared/said.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -111,8 +112,8 @@ describe('a Hermes signed in to with single sign-on', () => {
     return { status: res.status, body: (await res.json()) as Answer }
   }
   /** Someone signs in, the way a browser would: Hermes's page, the provider, and back to Murmur. */
-  const signIn = async () => {
-    const { body } = await call('POST', '/murmur/sign-in', { url: HERMES })
+  const signIn = async (url = HERMES) => {
+    const { body } = await call('POST', '/murmur/sign-in', { url })
     expect(body.returns).toBe('here')
     const authorize = new URL(body.address)
     const code = b64(randomBytes(12))
@@ -124,6 +125,30 @@ describe('a Hermes signed in to with single sign-on', () => {
     expect((await call('GET', `/murmur/sign-in/${body.id}`)).body).toEqual({ status: 'ready' })
     return body.id!
   }
+
+  it('keeps previews through a rename but removes them before serving a new address under the same id', async () => {
+    const other = http.createServer((req, res) => fake.emit('request', req, res))
+    await new Promise<void>((done) => other.listen(0, '127.0.0.1', done))
+    try {
+      const url = `http://127.0.0.1:${(other.address() as AddressInfo).port}`
+      const { body } = await call('POST', '/murmur/connections', { url: HERMES, signIn: await signIn() })
+      const id = body.connection.id
+      const path = `/murmur/connections/${id}`
+      const file = join(dir, 'said', `${id}.json`)
+      mkdirSync(join(dir, 'said'), { recursive: true })
+      const chat = { seen: '1:1:/', said: { text: 'First server', at: 1000, by: 'agent' } }
+      writeFileSync(file, JSON.stringify({ reading: SAID_READING, agents: { default: { chats: { c: chat } } } }))
+      expect((await call('PATCH', path, { name: 'Office' })).status).toBe(200)
+      expect(existsSync(file)).toBe(true)
+      expect((await call('PATCH', path, { url, signIn: await signIn(url) })).status).toBe(200)
+      expect(existsSync(file)).toBe(false)
+      await murmur.close()
+      await start()
+      expect(JSON.stringify((await call('GET', '/murmur/said?agent=default')).body)).not.toContain('First server')
+    } finally {
+      other.close()
+    }
+  })
 
   it('is saved with what renews it, never its access token, and renewed across a restart', async () => {
     const added = await call('POST', '/murmur/connections', { url: HERMES, signIn: await signIn(), activate: true })

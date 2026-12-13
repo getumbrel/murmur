@@ -604,6 +604,34 @@ describe('the last thing said in each chat', () => {
     expect(state.lists).toEqual([String(RECENT), String(RECENT)])
   })
 
+  it('bounds waiting looks, lets a current one through and drops the queue on replacement', async () => {
+    vi.useFakeTimers()
+    try {
+      const { state, said } = setup()
+      state.slow = 20_000
+      const ask = (name: string) => void said.answer('h1', name)
+      for (let i = 0; i < 60; i++) ask('agent' + i)
+      await vi.advanceTimersByTimeAsync(FIRST_MS + 1)
+      expect(state.answering).toBe(6)
+      expect(said.held()).toBeLessThanOrEqual(34)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(said.held()).toBe(2)
+      ask('visible')
+      ask('visible')
+      await vi.advanceTimersByTimeAsync(10)
+      expect(said.held()).toBe(3)
+      said.forget('h1')
+      state.slow = 0
+      await said.answer('h1', 'new')
+      expect(state.listed).toBe(2)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(state.listed).toBe(6)
+      expect(said.held()).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('looks at a couple of agents at a time per Hermes, the rest in their turn', async () => {
     vi.useFakeTimers()
     try {
@@ -766,6 +794,35 @@ describe('the last thing said in each chat', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('ignores the previous address’s late list of agents, even with the same chat ids and stamps', async () => {
+    const first = fakeHermes()
+    const second = fakeHermes()
+    for (const { state } of [first, second]) state.chats = [{ id: 'c', last_active: 10, message_count: 2 }]
+    first.state.rows.c = [you('Hi'), agent('First')]
+    second.state.rows.c = [you('Hi'), agent('Second')]
+    let current = first.hermes
+    const file = () => join(dir, 'lines.json')
+    const said = create({ hermes: () => current, file, now: () => clock })
+    expect((await said.answer('h', 'default')).said.c.text).toBe('First')
+    await said.answer('h', 'another')
+    clock += WHOLE_MS
+    let release!: () => void
+    const waiting = new Promise<void>((done) => (release = done))
+    const read = current.read
+    current.read = ((path: string, ms: number) => path === '/api/profiles'
+      ? waiting.then(() => ({ profiles: [{ name: 'another' }] }))
+      : read(path, ms)) as SaidHermes['read']
+    await said.answer('h', 'default')
+    said.forget('h')
+    current = second.hermes
+    expect((await said.answer('h', 'default')).said.c.text).toBe('Second')
+    release()
+    await new Promise((done) => setImmediate(done))
+    expect(said.list('h', 'default').said.c.text).toBe('Second')
+    said.stop()
+    expect(create({ hermes: () => null, file }).list('h', 'default').said.c.text).toBe('Second')
   })
 
   it('keeps each Hermes’s lines apart', async () => {
