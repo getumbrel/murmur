@@ -43,7 +43,7 @@ export type AgentChat = ChatSummary & {
   latest?: boolean
 }
 
-type Row = SessionRow & { last_active?: number; pinned?: boolean; archived?: boolean; hidden?: boolean | number }
+type Row = SessionRow & { pinned?: boolean; archived?: boolean; hidden?: boolean | number }
 
 type Activity = {
   /** When each chat last moved. */
@@ -58,8 +58,8 @@ const listed = (r: Row): AgentChat => ({ ...toSummary(r), at: (r.last_active ?? 
 const said = (r: Row) => (r.message_count ?? 0) > 0
 
 /**
- * Hermes's chat list is in order of last activity but only says when each
- * began; its REST listing says when each last moved, and which are pinned.
+ * The activity page also tells us which chats are pinned. Its window can
+ * miss a chat that the agent's list has a time for.
  * Hidden chats (the main one) aren't in it, so that time comes from the agent.
  * Ids are the same rows. Routine runs are left out, so a busy routine can't
  * crowd the window.
@@ -140,7 +140,7 @@ export function useAgentChatList(of: Agent | string | undefined, { results = tru
       steady(
         said({
           ...c,
-          at: (c.main ? mainAt : seen[c.id]) || c.startedAt,
+          at: (c.main ? mainAt : seen[c.id] ?? c.lastActive) || c.startedAt,
           ...(pinned.has(c.id) && { pinned: true }),
         }),
       ),

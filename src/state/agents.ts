@@ -723,6 +723,7 @@ export type ChatSummary = {
   title: string
   preview: string
   startedAt: number
+  lastActive?: number
   messageCount: number
   source: string
   /** The agent's main chat (Hermes Desktop's "Bot Chat"). */
@@ -739,6 +740,7 @@ export type SessionRow = {
   title?: string
   preview?: string
   started_at?: number
+  last_active?: number | null
   message_count?: number
   source?: string
   /** How far it's been read, on any device (state/seen.ts). REST rows only. */
@@ -751,6 +753,7 @@ export const toSummary = (s: SessionRow): ChatSummary => ({
   title: readable(s.title, { files: false }) || readable(s.preview) || 'New chat',
   preview: readable(s.preview),
   startedAt: (s.started_at ?? 0) * 1000,
+  ...(s.last_active != null && { lastActive: s.last_active * 1000 }),
   messageCount: s.message_count ?? 0,
   source: s.source ?? '',
 })
