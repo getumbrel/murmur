@@ -209,6 +209,8 @@ export type Row = {
   id?: number
   role: string
   content?: string | null
+  /** Only the prefix of a correction's private context identifies a changed answer. */
+  api_content?: unknown
   /** The pictures saved in your message itself, when Hermes saved it in parts. */
   pictures?: string[]
   tool_calls?: { id?: string; call_id?: string; function?: { name: string; arguments?: string } }[] | null
@@ -269,7 +271,7 @@ function mailRead(name: string, args: unknown, subjects: Map<string, string> | u
 const mailSubjects = new Map<string, Map<string, string>>()
 
 /** `errands`: the helpers the agent sent off, from these rows or a wider look at the chat. */
-function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand> = errandsOf(rows)): ChatItem[] {
+function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand> = errandsOf(rows), previous?: number): ChatItem[] {
   const items: ChatItem[] = []
   const tools = new Map<string, Extract<ChatItem, { kind: 'tool' }>[]>()
   const argsOf = new Map<Extract<ChatItem, { kind: 'tool' }>, unknown>()
@@ -313,10 +315,14 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
           at,
           attachments: attachments.length ? attachments : undefined,
           rowId: row.id,
+          ...(changedCourse(row) && previous != null && row.timestamp != null && {
+            stoppedAfter: Math.max(1, Math.round(row.timestamp - previous)),
+          }),
           ...(row.display_kind === 'steer' && { steered: true }),
           reactions: reactionsOf(row.display_metadata?.reactions),
         })
       }
+      previous = row.timestamp
       // Its reply begins where Hermes summarized what came before.
       if (summary) items.push({ kind: 'compaction', id: `${key}-sum`, status: 'done', speaker })
     } else if (row.role === 'assistant') {
@@ -570,6 +576,22 @@ async function readOlder(id: string) {
 
 const rowOf = (i: ChatItem) => (i.kind === 'user' || i.kind === 'assistant' || i.kind === 'wake' ? i.rowId : undefined)
 
+// Hermes keeps these words separately from what the person wrote. A plain
+// nudge can start another answer too, but has no interruption checkpoint.
+const changedCourse = (row: Row) =>
+  row.role === 'user' && typeof row.api_content === 'string' &&
+  row.api_content.startsWith('[Context from the interrupted assistant response]\n[This response was interrupted by a user correction.]')
+
+/** The new answer can be streaming by the time its question arrives. Keep
+ * what it has said since the split, replacing only the earlier part. */
+async function readChange(id: string) {
+  const before = new Set(getChat(id)?.items.map((i) => i.id))
+  for (const wait of [0, 200]) {
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
+    if (!splitTurns.has(id) || await catchUp(id, true, before, undefined, true)) return
+  }
+}
+
 /**
  * A turn this page didn't start: sent from another device, or an edit, retry
  * or queued turn begun elsewhere. Its message never came through here, but
@@ -580,7 +602,7 @@ const rowOf = (i: ChatItem) => (i.kind === 'user' || i.kind === 'assistant' || i
  * the turn began, so what has come in since stays too. Says whether anything
  * was missing.
  */
-async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.items.map((i) => i.id)), since?: number) {
+async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.items.map((i) => i.id)), since?: number, split = false) {
   const chat = getChat(id)
   if (!chat?.ready) return false
   const valid = stillOn(hermesOf(chat.profile))
@@ -592,10 +614,11 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   if (latest < newestHere(id) || latest < (gaps.get(id) ?? 0)) return false
   const shown = new Map(current.items.flatMap((i) => (rowOf(i) != null ? [[rowOf(i)!, i] as const] : [])))
   // The turn ended while we read: its end takes the whole saved chat instead.
-  if (live && !begunElsewhere.has(id)) return false
+  if (live && !(split ? splitTurns : begunElsewhere).has(id)) return false
   // The turn's own message (yours or Hermes's), hidden ones included. Rows
   // after it are the turn's steps so far, which are already streaming in.
   const at = rows.findLastIndex((r) => r.role === 'user')
+  if (split && (at < 0 || !changedCourse(rows[at]) || shown.has(rows[at].id ?? -1))) return false
   // Compared with what started a turn on screen: a reply this page saw can be saved after that message.
   const opened = chat.items.flatMap((i) => (startsTurn(i) && rowOf(i) != null ? [rowOf(i)!] : []))
   // (`since`: the newest row this page had, when anything saved after it is missing: a reply to a message on screen, say.)
@@ -604,7 +627,7 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   if ((!rows.length && !checking) || (!newer && (at < 0 || (rows[at].id ?? 0) <= Math.max(0, ...opened)))) return false
   const errands = errandsOf(rows)
   const said = rowsToItems(rows.slice(0, live ? at : rows.length), chat.speaker, errands)
-  const asking = live ? rowsToItems([rows[at]], chat.speaker, errands) : []
+  const asking = live ? rowsToItems([rows[at]], chat.speaker, errands, rows.slice(0, at).findLast((r) => r.role === 'user')?.timestamp) : []
   // A message of yours stays the one on screen once it's saved, though its row isn't known here yet:
   // one that steered a reply (in that reply, or as the turn Hermes answered next), or one sent while
   // this read. It has only its words to be known by: each goes with the newest saved message in them.
@@ -1671,13 +1694,20 @@ async function deliver(
       const kept = held(id).find((m) => m.id === itemId)
       if (kept) hold(id, { ...kept, after, checking: true })
       try {
-        type Verdict = { status?: string; voice_stopped?: boolean }
+        type Verdict = { status?: string; voice_stopped?: boolean; execution_generation?: number }
         const current = () => (ends.get(id) ?? 0) === change && isBusy(getChat(id)) && !stoppingReply.has(id)
         const res = redirect
           ? await rpc<Verdict>('session.redirect', { session_id: await live(id), text: prompt }, undefined, hermesOfChat(id), current)
           : await onChat<Verdict>(id, 'session.steer', { text: prompt })
         steering = res?.voice_stopped || res?.status === 'queued' ? 'queued'
           : redirect && res?.status === 'redirected' ? 'redirected' : res?.status === 'rejected' ? 'rejected' : 'unknown'
+        // An older dashboard streams straight through the change, with no
+        // second first step. Keep the earlier words until its rows arrive.
+        if (steering === 'redirected' && res.execution_generation == null && current()) {
+          splitTurns.add(id)
+          patch(id, (c) => ({ items: settle(c.items) }))
+          void readChange(id)
+        }
       } catch (e) {
         const code = (e as { code?: number } | null)?.code
         steering = code === 4010 || code === -32601 ? 'rejected' : code === 4009 ? 'refused' : 'unknown'
@@ -3493,7 +3523,9 @@ function onEvent(ev: GatewayEvent) {
       // still running. In particular it hasn't released Ask next or Stop.
       if (payload.continuing) {
         splitTurns.add(id)
-        return patch(id, (c) => ({ items: settle(c.items) }))
+        patch(id, (c) => ({ items: settle(c.items) }))
+        void readChange(id)
+        return
       }
       const split = splitTurns.has(id)
       const status = String(payload.status ?? 'complete')

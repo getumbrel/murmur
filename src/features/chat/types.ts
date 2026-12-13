@@ -61,6 +61,8 @@ export type ChatItem =
       pending?: boolean
       /** A correction whose acknowledgement was lost. Only a newer row can confirm it. */
       checkingAfter?: number
+      /** Seconds the preceding reply ran before this message changed its course. */
+      stoppedAfter?: number
       /** Hermes's row id for this message once it's saved: lets you edit and resend it. */
       rowId?: number
       /** The message this one rewrote (edit and resend): it takes that one's place. */

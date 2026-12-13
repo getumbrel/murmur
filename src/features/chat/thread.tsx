@@ -91,7 +91,7 @@ type Row =
   /** One of the chat's routines couldn't run: Murmur saying so, not the agent. */
   | { kind: 'failed'; id: string; item: Of<'finding'> }
   /** `woken`: Hermes started it, not you (a helper came back, say); `found`, one of the chat's routines did. */
-  | { kind: 'turn'; id: string; sections: Section[]; woken?: boolean; found?: boolean }
+  | { kind: 'turn'; id: string; sections: Section[]; woken?: boolean; found?: boolean; stoppedAfter?: number }
 
 const DEFAULT_HUE = 278
 /** How the buttons over the composer come and go. */
@@ -144,6 +144,14 @@ function toRows(items: ChatItem[], busy: boolean, live: Set<string>): Row[] {
       continue
     }
     if (item.kind === 'user' || item.kind === 'notice') {
+      if (item.kind === 'user' && item.stoppedAfter != null) {
+        // Even a change before the first words leaves a folded line.
+        if (!turn) {
+          turn = { kind: 'turn', id: `turn-${prev}`, sections: [] }
+          rows.push(turn)
+        }
+        turn.stoppedAfter = item.stoppedAfter
+      }
       rows.push(...aside)
       aside = []
       rows.push({ kind: item.kind, id: item.id, item } as Row)
@@ -1126,6 +1134,7 @@ export function Thread({
                             <Turn
                               speakKey={`${media.sessionId ?? ''}:${row.id}`}
                               sections={row.sections}
+                              stoppedAfter={row.stoppedAfter}
                               live={busy && last}
                               last={last}
                               open={replyTap.open === row.id}
@@ -1448,6 +1457,7 @@ const UserMessage = memo(function UserMessage({
 })
 
 type TurnProps = Handlers & {
+  stoppedAfter?: number
   /** Identifies this reply while it's read aloud. */
   speakKey: string
   sections: Section[]
@@ -1489,6 +1499,7 @@ const sameTurn = (a: TurnProps, b: TurnProps) =>
   })
 
 const Turn = memo(function Turn({
+  stoppedAfter,
   speakKey,
   sections,
   live,
@@ -1600,6 +1611,9 @@ const Turn = memo(function Turn({
       // (What a tap looks for: a reply with actions of its own to show. reply-tap.ts)
       data-reply={!live && text ? '' : undefined}
     >
+      {stoppedAfter != null && sections[0]?.blocks[0]?.kind !== 'work' && (
+        <Work items={[]} live={false} hue={agent?.hue ?? DEFAULT_HUE} stoppedAfter={stoppedAfter} />
+      )}
       {sections.map((section, si) => {
         const lastSection = si === sections.length - 1
         const hue = section.speaker?.hue ?? agent?.hue ?? DEFAULT_HUE
@@ -1624,7 +1638,7 @@ const Turn = memo(function Turn({
                   const routines = block.items.flatMap((i) => (i.kind === 'tool' && i.routineId ? [i.routineId] : []))
                   return (
                     <Fragment key={block.id}>
-                      <Work items={block.items} live={liveBlock} hue={hue} seed={seed} />
+                      <Work items={block.items} live={liveBlock} hue={hue} seed={seed} stoppedAfter={si === 0 && bi === 0 ? stoppedAfter : undefined} />
                       {who &&
                         browsers.get(block.id)?.map((browsing) => (
                           <BrowserCard
@@ -1650,7 +1664,8 @@ const Turn = memo(function Turn({
                   return (
                     // Its words can be selected (a hold, on touch) and answered part by part, once
                     // they're all there.
-                    <div key={block.id} data-message={block.id} data-quotable={block.item.streaming ? undefined : ''}>
+                    <div key={block.id} data-message={block.id} data-quotable={block.item.streaming ? undefined : ''}
+                      className={stoppedAfter != null ? 'text-ink-3 [&_.md]:text-ink-3' : undefined}>
                       <RichText text={block.item.text} streaming={block.item.streaming} />
                     </div>
                   )

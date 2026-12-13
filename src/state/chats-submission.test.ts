@@ -157,3 +157,38 @@ it('tries again when the read of the other device’s question is interrupted', 
   emit('message.complete', { text: 'No milk', persisted_turn: { user_row_id: 31, final_assistant_row_id: 32, submission_id: 'other' } })
   await vi.waitFor(() => expect(getChat(id)!.items.map((i) => 'text' in i && i.text)).toEqual(['Tea', 'No milk']))
 })
+
+it.each(['edit', 'back', 'now', 'wait'] as const)('shows where the other screen changed course while a local message was picked (%s)', async (action) => {
+  const { changeNext } = await import('./chats')
+  const id = `chat-${n++}`
+  await openChat(id, 'default')
+  await send(id, 'Tea')
+  emit('message.start')
+  emit('message.delta', { text: 'No milk' })
+  await sendNext(id, 'A biscuit')
+  const held = getChat(id)!.items.at(-1)!.id
+  if (action === 'now') rpc.mockResolvedValueOnce({ status: 'queued' })
+  if (action !== 'wait') expect(changeNext(id, held, action)).toBe(action === 'edit' ? 'A biscuit' : undefined)
+  if (action === 'now') await vi.waitFor(() => expect(rpc.mock.calls.filter(([m]) => m === 'session.steer')).toHaveLength(1))
+  const rows = [
+    { id: 11, role: 'user', content: 'Tea', timestamp: 1 },
+    { id: 12, role: 'assistant', content: 'No milk', timestamp: 13 },
+    { id: 13, role: 'user', content: 'Coffee', timestamp: 13, api_content: '[Context from the interrupted assistant response]\n[This response was interrupted by a user correction.]\n\nCoffee' },
+  ]
+  get.mockResolvedValue({ messages: rows })
+  emit('message.complete', { status: 'complete', continuing: true })
+  emit('message.start')
+  emit('message.delta', { text: 'More milk' })
+  const changed = () => getChat(id)!.items.find((i) => i.kind === 'user' && i.text === 'Coffee')
+  await vi.waitFor(() => expect(changed()).toMatchObject({ rowId: 13, stoppedAfter: 12 }))
+  expect(getChat(id)!.items.at(-1)).toMatchObject({ text: 'More milk', streaming: true })
+  expect(getChat(id)!.items.filter((i) => i.kind === 'next')).toHaveLength(action === 'wait' ? 1 : 0)
+  expect(rpc.mock.calls.filter(([m]) => m === 'prompt.submit')).toHaveLength(1)
+  get.mockResolvedValue({ messages: [...rows, { id: 14, role: 'assistant', content: 'More milk', timestamp: 15 }] })
+  emit('message.complete', { status: 'complete', text: 'More milk', persisted_turn: { user_row_id: 13, final_assistant_row_id: 14, submission_id: 'sub-1' } })
+  await vi.waitFor(() => expect(getChat(id)!.items.some((i) => i.kind === 'assistant' && i.rowId === 14)).toBe(true))
+  expect(changed()).toMatchObject({ stoppedAfter: 12 })
+  const other = `chat-${n++}`
+  await openChat(other, 'default')
+  expect(getChat(other)!.items[2]).toMatchObject({ text: 'Coffee', stoppedAfter: 12 })
+})

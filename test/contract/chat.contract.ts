@@ -378,6 +378,23 @@ describe('a running turn', () => {
     await socket.event('message.complete', runtime)
   })
 
+  it('saves where a reply changed course, including the words before the change', async () => {
+    const { runtime, stored } = await newChat(socket)
+    const text = 'Stay home [[say: Dinner]]'
+    const from = socket.events.length
+    await socket.request('prompt.submit', { session_id: runtime, text: 'Go [[slow: 250]] [[say: a b c d e f g h i j k l]]', profile: 'default' })
+    await socket.event('message.delta', runtime)
+    await expect(socket.request('session.redirect', { session_id: runtime, text })).resolves.toMatchObject({ status: 'redirected' })
+    await socket.until('the new answer', () => socket.events.slice(from).find((e) =>
+      e.type === 'message.complete' && e.session_id === runtime && (e.payload as { text?: string }).text === 'Dinner',
+    ))
+    const rows = await history(stored)
+    expect(rows.filter((r) => r.role === 'user' && r.content === text)).toHaveLength(1)
+    expect(rows.at(-2)).toMatchObject({ role: 'user', content: text, api_content: expect.stringContaining('[Context from the interrupted assistant response]') })
+    expect(rows.at(-3)).toMatchObject({ role: 'assistant', content: expect.stringMatching(/^a/) })
+    expect(rows.at(-1)).toMatchObject({ role: 'assistant', content: 'Dinner' })
+  })
+
   // A nudge with no step left in the reply to take it is answered after that reply, as a reply of its
   // own, and the reply it came during keeps its words. (Hermes 1.0 answers it in the same turn, from a
   // first step again, its words going on in the reply's: shared/chat-wire.ts reads that as the old way said it.)

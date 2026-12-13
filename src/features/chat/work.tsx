@@ -58,13 +58,13 @@ const swap = { duration: 0.28, ease: [0.16, 1, 0.3, 1] } as const
  * shimmering present-tense line. Done: what it did ("Searched the web · 19s"),
  * which opens into the step list.
  */
-export function Work({ items, live, hue, seed }: { items: WorkItem[]; live: boolean; hue: number; seed?: string }) {
+export function Work({ items, live, hue, seed, stoppedAfter }: { items: WorkItem[]; live: boolean; hue: number; seed?: string; stoppedAfter?: number }) {
   const [open, setOpen] = useState(false)
   const reduce = useReducedMotion()
   const line = live ? liveLine(items.at(-1)) : null
   // One step is already said in full on the line itself; there's nothing more to open.
   const only = items.length === 1 ? items[0] : undefined
-  const canOpen = items.length > 1 || only?.kind === 'approval' || (only?.kind === 'thinking' && !!only.text.trim())
+  const canOpen = items.length > 1 || (stoppedAfter != null && !!items.length) || only?.kind === 'approval' || (only?.kind === 'thinking' && !!only.text.trim())
   // Steps already on screen when the list opened don't rise in; ones that arrive while you watch do.
   const shown = useRef(new Set<string>())
   const toggle = () => {
@@ -101,7 +101,7 @@ export function Work({ items, live, hue, seed }: { items: WorkItem[]; live: bool
               animate={{ opacity: 1, y: 0, transition: swap }}
               exit={reduce ? { opacity: 0 } : { opacity: 0, y: -14, transition: { ...swap, duration: 0.2 } }}
             >
-              <span className="truncate">{line ? line.text : summary(items)}</span>
+              <span className="truncate">{line ? line.text : stoppedAfter != null ? `Stopped · ${stoppedAfter}s` : summary(items)}</span>
               {!line && canOpen && (
                 <ChevronRight
                   size={14}
