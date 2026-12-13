@@ -3364,10 +3364,19 @@ function onEvent(ev: GatewayEvent) {
           i.kind === 'tool' && i.status === 'running' ? { ...i, status: 'done' as const, endedAt: Date.now() } : i,
         )
         const finalText = text.trim()
+        const final = persisted?.final_assistant_row_id
+        const savedAt = final == null ? -1 : items.findIndex((i) => i.kind === 'assistant' && i.rowId === final)
         const { item: last, at: lastAt } = flowTail(items)
         if (last?.kind === 'assistant' && last.streaming) {
-          items = replaceAt(items, lastAt, { ...last, text: finalText || last.text.trim(), streaming: false })
-        } else if (finalText && status === 'complete') {
+          const reply = { ...last, text: finalText || last.text.trim(), streaming: false }
+          // A read for the previous turn can already include this answer.
+          // Keep the live bubble in the saved position, once.
+          const saved = items[savedAt]
+          if (saved?.kind === 'assistant' && savedAt !== lastAt) {
+            items = replaceAt(items, savedAt, { ...saved, ...reply, rowId: final })
+            items.splice(lastAt, 1)
+          } else items = replaceAt(items, lastAt, reply)
+        } else if (savedAt < 0 && finalText && status === 'complete') {
           items = [
             ...items,
             { kind: 'assistant', id: uid('a'), text: finalText, streaming: false, at: Date.now(), speaker: c.speaker },
@@ -3433,10 +3442,9 @@ function onEvent(ev: GatewayEvent) {
         }
         items = settleHelpers(items, status === 'interrupted', Date.now())
         // The reply is saved now too: it can take a reaction.
-        const final = persisted?.final_assistant_row_id
         const said = items.findLastIndex((i) => i.kind === 'assistant')
         const reply = items[said]
-        if (final != null && reply?.kind === 'assistant' && reply.rowId == null && said > start)
+        if (savedAt < 0 && final != null && reply?.kind === 'assistant' && reply.rowId == null && said > start)
           items = replaceAt(items, said, { ...reply, rowId: final })
         // The message that started this reply is saved now: yours can be edited. (Begun elsewhere,
         // its message isn't one of the messages here.)

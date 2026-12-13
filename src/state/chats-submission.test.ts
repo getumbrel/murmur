@@ -65,7 +65,7 @@ describe('two messages sent before the first reply starts, on a gateway Hermes',
   })
 })
 
-it('brings back both replies in saved order when another device sends at the same time', async () => {
+it.each([true, false])('keeps both replies in order when two devices send together (history first: %s)', async (first) => {
   const id = `chat-${n++}`
   await openChat(id, 'default')
   await send(id, 'Second cup')
@@ -78,7 +78,7 @@ it('brings back both replies in saved order when another device sends at the sam
   // The other device got there first. Its completion reaches us while the local message waits.
   let land!: () => void
   get.mockImplementationOnce(() => new Promise((resolve) => {
-    land = () => resolve({ messages: rows.slice(0, 2) })
+    land = () => resolve({ messages: first ? rows : rows.slice(0, 2) })
   }))
   emit('message.start')
   emit('message.delta', { text: 'No milk' })
@@ -88,11 +88,17 @@ it('brings back both replies in saved order when another device sends at the sam
   emit('message.start')
   await vi.waitFor(() => expect(yours(getChat(id)!.items)).toContainEqual(['Second cup', 13]))
   emit('message.delta', { text: 'More milk' })
+  const streaming = getChat(id)!.items.at(-1)!.id
   get.mockResolvedValue({ messages: rows })
+  if (first) {
+    land()
+    await vi.waitFor(() => expect(getChat(id)!.items.some((i) => i.kind === 'assistant' && i.rowId === 14)).toBe(true))
+  }
   emit('message.complete', { text: 'More milk', persisted_turn: { user_row_id: 13, final_assistant_row_id: 14, submission_id: 'sub-1' } })
-  land()
+  if (!first) land()
   await new Promise((resolve) => setTimeout(resolve, 0))
   await vi.waitFor(() => expect(getChat(id)!.items.map((i) => 'text' in i && i.text)).toEqual(rows.map((r) => r.content)))
+  if (first) expect(getChat(id)!.items.at(-1)).toMatchObject({ id: streaming, rowId: 14, streaming: false })
 })
 
 it('asks for the missing reply even when the question is already on screen', async () => {
