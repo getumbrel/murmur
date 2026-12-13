@@ -190,6 +190,24 @@ describe('the last thing said, as this device keeps it', () => {
     })
     afterEach(() => stop())
 
+    it.each([true, false])('filters a second tab’s pending save after deletion (already kept: %s)', async (kept) => {
+      const other = new QueryClient()
+      const reopened = new QueryClient()
+      keepLists(other)
+      if (kept) qc.setQueryData(key, whole)
+      await settle()
+      other.setQueryData(key, whole)
+      await vi.advanceTimersByTimeAsync(100)
+      qc.setQueryData(key, { ...whole, reading: true, tag: '' })
+      forgetSaid('default', 'c2')
+      await settle()
+      keepLists(reopened)
+      await settle()
+      expect(reopened.getQueryData(key)).toEqual({ said: { c1: whole.said.c1 }, reading: false, tag: '' })
+      other.clear()
+      reopened.clear()
+    })
+
     it('lets go of the chat’s line at once, where an answer still being read would have left it for later', async () => {
       qc.setQueryData(key, whole)
       await settle()

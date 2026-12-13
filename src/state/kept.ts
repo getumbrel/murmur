@@ -83,6 +83,8 @@ async function run<T>(store: string, mode: IDBTransactionMode, work: (s: IDBObje
 // ── Lists ───────────────────────────────────────────────────────────────────
 
 type KeptList = {
+  /** A chat deleted in another tab must stay out of a delayed save of these lines. */
+  removed?: string[]
   key: string
   queryKey: QueryKey
   data: unknown
@@ -181,7 +183,22 @@ export function keepLists(qc: QueryClient) {
         version: VERSION,
         of: scopeOf(aboutHermes(query.queryKey)),
       }
-      void run(LISTS, 'readwrite', (s) => void s.put(list)).catch(() => {})
+      void run(LISTS, 'readwrite', (s) => {
+        if (list.queryKey[0] !== 'chats' || list.queryKey[2] !== 'said') return void s.put(list)
+        // Check the deletions in the same transaction as the write, even in an idle tab.
+        const kept = s.get(list.key) as IDBRequest<KeptList | undefined>
+        kept.onsuccess = () => {
+          const removed = kept.result?.removed
+          if (removed?.length) {
+            list.removed = removed
+            const data = list.data as { said: Record<string, unknown> }
+            const said = { ...data.said }
+            for (const id of removed) delete said[id]
+            if (Object.keys(said).length !== Object.keys(data.said).length) list.data = { ...data, said, tag: '' }
+          }
+          s.put(list)
+        }
+      }).catch(() => {})
     }
     waiting.set(query.queryHash, { timer: setTimeout(write, 800), write })
   })
@@ -194,12 +211,18 @@ export function keepLists(qc: QueryClient) {
  * given what's kept and gives back what to keep in its place, or nothing to
  * keep none of it. A list that isn't kept is left alone.
  */
-export function rewriteKeptList<T>(queryKey: QueryKey, change: (data: T) => T | undefined) {
+export function rewriteKeptList<T>(queryKey: QueryKey, change: (data: T) => T | undefined, deleted?: string) {
   const key = filedUnder(firstHermes()) + hashKey(queryKey)
   void run(LISTS, 'readwrite', (s) => {
     const kept = s.get(key) as IDBRequest<KeptList | undefined>
     kept.onsuccess = () => {
       const list = kept.result
+      if (deleted) {
+        const removed = [...new Set([...(list?.removed ?? []), deleted])]
+        const data = list?.data === undefined ? undefined : change(list.data as T)
+        s.put({ key, queryKey, at: Date.now(), version: VERSION, of: scopeOf(aboutHermes(queryKey)), ...list, data, removed })
+        return
+      }
       if (!list) return
       const data = change(list.data as T)
       if (data === undefined) s.delete(key)

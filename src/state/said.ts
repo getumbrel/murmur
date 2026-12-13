@@ -181,7 +181,7 @@ export function forgetSaid(agentId: string, chat?: string) {
       }
       if (state.isInvalidated) void watching.invalidateQueries({ queryKey: key, exact: true, refetchType: 'none' })
     }
-    rewriteKeptList<Known>(key, (kept) => (kept?.said && typeof kept.said === 'object' ? without(kept, chat) : kept))
+    rewriteKeptList<Known>(key, (kept) => (kept?.said && typeof kept.said === 'object' ? without(kept, chat) : kept), chat)
   }
   if (unknown) return
   const query = `agent=${encodeURIComponent(profileOf(agentId))}${chat ? `&chat=${encodeURIComponent(chat)}` : ''}`
