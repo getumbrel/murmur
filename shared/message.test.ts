@@ -18,6 +18,14 @@ describe('splitMessage', () => {
 })
 
 describe('plainLine', () => {
+  it('leaves private-use glyphs alone', () => {
+    expect(plainLine('\\* \ue021\ue02a\ue07e')).toBe('* \ue021\ue02a\ue07e')
+  })
+
+  it('keeps the marks in inline code', () => {
+    expect(plainLine('Try `*foo*` and ``**a** `b` ~~c~~``, *please*')).toBe('Try *foo* and **a** `b` ~~c~~, please')
+  })
+
   it('reads markdown as its words', () => {
     expect(plainLine('## Two new emails\n\n- **Sam**: the venue moved to [Hall B](https://x.y)')).toBe('Two new emails - Sam: the venue moved to Hall B')
     expect(plainLine('```\nraw\n```\nDone.')).toBe('Done.')

@@ -279,11 +279,9 @@ const UNDERLINE = /^([^\S\n]*\S.*)\n[^\S\n]{0,3}(?:=+|-+)[^\S\n]*$/gm
 const CODE = /(?<![\\`])(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g
 /** A mark written as itself: Markdown takes a backslash before punctuation for the character alone. */
 const ESCAPED = /\\([!-/:-@[-`{-~])/g
-// A character that's to come through as written is kept out of the way of everything below as one
-// nothing else writes (a private-use character), and put back at the end.
-const ASIDE = 0xe000
-const aside = (char: string) => String.fromCharCode(ASIDE + char.charCodeAt(0))
-const putBack = (text: string) => text.replace(/[\ue021-\ue07e]/g, (char) => String.fromCharCode(char.charCodeAt(0) - ASIDE))
+// Keep code and escaped marks out of the Markdown below. Set a literal marker
+// aside in the same pass, so even one in the original text comes back as itself.
+const LITERAL = new RegExp(`${CODE.source}|${ESCAPED.source}|\\ue000`, 'g')
 
 /** A table's rule in a fragment, as far as it shows: a cell of dashes beside a bar. */
 const RULE_CELL = /(?<=\|)[^\S\n]*:?-{3,}:?[^\S\n]*(?=\||$)|^[^\S\n]*:?-{3,}:?[^\S\n]*(?=\|)/gm
@@ -305,10 +303,13 @@ const barsAsDots = (fragment: string) => fragment.replace(RULE_CELL, '').replace
  * dot between two cells.
  */
 export function plainLine(markdown: string, { fragment = false } = {}) {
+  const literals: string[] = []
   const words = withoutCode(withoutHangup(markdown))
-    // In code a backslash is a backslash (but "\|" is still a bar of its own, as a table has it).
-    .replace(CODE, (_, ticks: string, code: string) => ticks + code.replace(/\\(?!\|)/g, aside('\\')) + ticks)
-    .replace(ESCAPED, (_, char: string) => aside(char))
+    .replace(LITERAL, (all, _ticks, code, mark) => {
+      // Even in code, a table's "\\|" stands for a bar.
+      const literal = code ? code.replace(/\\\|/g, '|').replace(/\s+/g, ' ') : mark ?? all
+      return `\ue000${literals.push(literal) - 1}\ue000`
+    })
     // A backslash that ends a line only breaks it there.
     .replace(/\\$/gm, '')
     .replace(UNDERLINE, '$1')
@@ -322,10 +323,9 @@ export function plainLine(markdown: string, { fragment = false } = {}) {
     .replace(/(^|[^\w])(__?|\*)(?=\S)(.+?)(?<=\S)\2(?!\w|\.\w)/g, (all: string, before: string, mark: string, words: string) =>
       mark === '__' && /^\w+$/.test(words) ? all : before + words,
     )
-  return putBack(
-    (fragment ? barsAsDots(words) : tablesAsWords(words))
-      .replace(/\s+/g, ' ')
-      .replace(/^\s*·\s*|\s*·\s*$/g, '')
-      .trim(),
-  )
+  return (fragment ? barsAsDots(words) : tablesAsWords(words))
+    .replace(/\s+/g, ' ')
+    .replace(/^\s*·\s*|\s*·\s*$/g, '')
+    .replace(/\ue000(\d+)\ue000/g, (_, i) => literals[i])
+    .trim()
 }

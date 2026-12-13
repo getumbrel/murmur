@@ -48,7 +48,7 @@ export type SaidRow = {
  * Which reading of a chat this is. Lines are kept (by the server, and by the app for offline), so when a
  * change here makes a chat read differently, this goes up by one and what was kept is read again.
  */
-export const SAID_READING = 3
+export const SAID_READING = 4
 
 /** A look after this long includes older and archived chats even if the newest dozen haven't moved. */
 export const SAID_WHOLE_MS = 60_000
