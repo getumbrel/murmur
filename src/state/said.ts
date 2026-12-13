@@ -659,3 +659,14 @@ export function useSaidIn(agentId: string | undefined, chat: { id: string; at: n
   useSyncExternalStore(onTurn, () => turn)
   return agentId && chat ? lineFor(agentId, chat.id, data?.said[chat.id], here) : undefined
 }
+
+/** A row in a mixed list watches just its own words. All of an agent's
+ * rows share the same reading, even when they're on different days. */
+export function useChatSaid(agent: string, id: string) {
+  const { data } = useQuery({ ...saidQuery(agent), select: (known: Known) => known.said[id] })
+  const here = useChats(s => {
+    const chat = s.chats[id]
+    return chat?.profile === agent ? saidHere(chat.items) : null
+  })
+  return useSyncExternalStore(onTurn, () => lineFor(agent, id, data, here))
+}

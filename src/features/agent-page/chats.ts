@@ -1,7 +1,9 @@
-import { useMemo, useRef } from 'react'
+import { useMemo } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { create } from 'zustand'
+import { deletedChats } from '@/state/kept'
+import { appendOlder, useOlder } from './pages'
 import { api } from '@/hermes/rest'
 import { toSummary, useAgentChats, useAgents, type Agent, type ChatSummary, type SessionRow } from '@/state/agents'
 import { replaceGone } from '@/lib/transitions'
@@ -12,7 +14,7 @@ import { changeChatName } from '@/state/search'
 import { settledAt, useChatActivities, useChatUnread, type ChatActivity } from '@/state/status'
 import { heardReads } from '@/state/seen'
 import { resultLine, standingResults } from '@shared/routines.ts'
-import { keepSame } from '@/features/home/keep-same'
+import { useSameRows } from '@/features/home/keep-same'
 
 // One agent's chats as people think of them, most recently active first: its
 // conversations, and a line for each routine that has found something, its
@@ -115,8 +117,8 @@ export function useAgentChatList(of: Agent | string | undefined, { results = tru
   const gone = useGone((s) => s.ids)
   const working = useChatActivities()
   const mainAt = (typeof of === 'string' ? roster?.find((a) => a.id === of) : of)?.mainChatAt
-  const last = useRef<AgentChat[]>(undefined)
-  const data = useMemo(() => {
+  const { pages, paging } = useOlder(agentId, conversations.data)
+  const rows = useMemo(() => {
     if (!conversations.data) return undefined
     const seen = activity.data?.at ?? {}
     const pins = activity.data?.pinned ?? []
@@ -137,7 +139,7 @@ export function useAgentChatList(of: Agent | string | undefined, { results = tru
       const found = spoke.get(c.id)
       return found && found.at > c.at ? { ...c, at: found.at, preview: found.preview, reported: true } : c
     }
-    const chats: AgentChat[] = conversations.data.map((c) =>
+    const chats: AgentChat[] = appendOlder(conversations.data, pages ?? [], agentId ? deletedChats(agentId) : undefined).map((c) =>
       steady(
         said({
           ...c,
@@ -149,7 +151,7 @@ export function useAgentChatList(of: Agent | string | undefined, { results = tru
     // Pins older than the window, where they'd have been. (With every chat's last move known,
     // that's the list's own order, so one moved back from Archived lands in its place too.)
     for (const pin of pins) if (!chats.some((c) => c.id === pin.id)) chats.push(steady(said(pin)))
-    if (activity.data || spoke.size) chats.sort((a, b) => b.at - a.at)
+    chats.sort((a, b) => b.at - a.at)
     const line = (run: RoutineRun, found?: string): AgentChat => ({
       id: run.id,
       title: run.routineName,
@@ -172,16 +174,14 @@ export function useAgentChatList(of: Agent | string | undefined, { results = tru
     // A chat just deleted stays gone while its Undo is offered.
     const all = merge(chats, lines).filter((c) => !gone.has(c.id))
     const latest = all.reduce<AgentChat | undefined>((a, c) => (!c.result && (!a || c.at > a.at) ? c : a), undefined)
-    // (Each of these is made afresh above: the ones that came out as they were are handed back as they were.)
-    return (last.current = keepSame(
-      last.current,
-      all.map((c) => (c === latest ? { ...c, latest: true } : c)),
-    ))
-  }, [conversations.data, runs.data, news.data, activity.data, mainAt, gone, working])
+    return all.map((c) => (c === latest ? { ...c, latest: true } : c))
+  }, [agentId, conversations.data, pages, runs.data, news.data, activity.data, mainAt, gone, working, results])
+  const data = useSameRows(rows)
   // The first time, wait for the routines too, so their lines don't push the chats down a beat later.
   const waiting = results && !news.data && news.isPending
   return {
     data: waiting ? undefined : data,
+    paging,
     isPending: conversations.isPending || waiting,
     isError: conversations.isError,
     refetch: conversations.refetch,
@@ -230,7 +230,7 @@ export function useUnread(chat: AgentChat) {
 const UNDO_MS = 5000
 
 /** Chats deleted a moment ago: out of every list while their Undo is offered. */
-const useGone = create<{ ids: ReadonlySet<string> }>(() => ({ ids: new Set() }))
+export const useGone = create<{ ids: ReadonlySet<string> }>(() => ({ ids: new Set() }))
 const setGone = (id: string, on: boolean) =>
   useGone.setState(({ ids }) => {
     const next = new Set(ids)

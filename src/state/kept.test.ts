@@ -209,6 +209,23 @@ describe('the last thing said, as this device keeps it', () => {
     })
     afterEach(() => stop())
 
+    it('forgets a deleted chat in Home and the older pages too', async () => {
+      const home = ['chats', 'default', 'home']
+      const older = ['chats', 'default', 'older']
+      const rows = [{ id: 'c1' }, { id: 'c2' }]
+      qc.setQueryData(home, rows)
+      qc.setQueryData(older, { pages: [{ sessions: rows }], pageParams: [60] })
+      await settle()
+      forgetSaid('default', 'c2')
+      await settle()
+      const reopened = new QueryClient()
+      keepLists(reopened)
+      await settle()
+      expect(reopened.getQueryData(home)).toEqual([rows[0]])
+      expect(reopened.getQueryData(older)).toEqual({ pages: [{ sessions: [rows[0]] }], pageParams: [60] })
+      reopened.clear()
+    })
+
     it.each([true, false])('filters a second tab’s pending save after deletion (already kept: %s)', async (kept) => {
       const other = new QueryClient()
       const reopened = new QueryClient()

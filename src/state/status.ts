@@ -493,7 +493,7 @@ export function shareSeen(chatId: string, profile: string) {
  * Mid-turn, only what came before the turn counts: the rest isn't said yet.
  */
 export function useChatUnread(chatId: string | undefined, at: number | undefined) {
-  const busy = !!useChatActivities()[chatId ?? '']
+  const busy = !!useChatActivity(chatId)
   return useSeen((s) => isUnread(s, chatId, busy ? restedAt(chatId) : at))
 }
 

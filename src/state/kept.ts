@@ -200,6 +200,10 @@ function withoutChats(key: QueryKey, data: unknown, gone: ReadonlySet<string>) {
   if (data === undefined) return
   const filter = (rows: { id: string }[]) => rows.filter((row) => !gone.has(row.id))
   if (Array.isArray(data)) return filter(data)
+  if (key[2] === 'older') {
+    const older = data as { pages: { sessions: { id: string }[] }[] }
+    return { ...older, pages: older.pages.map(page => ({ ...page, sessions: filter(page.sessions) })) }
+  }
   if (key[2] === 'activity') {
     const activity = data as { pinned: { id: string }[]; at: Record<string, number> }
     const at = { ...activity.at }
@@ -450,7 +454,7 @@ export function forgetKeptChat(id: string, agent: string) {
     copy.onsuccess = () => {
       if (copy.result?.profile === agent) copies.delete(copy.result.key)
     }
-    for (const queryKey of [chats, [...chats, 'archived'], [...chats, 'activity'], ['routine-runs', agent], [...chats, 'said']]) {
+    for (const queryKey of [chats, [...chats, 'home'], [...chats, 'older'], [...chats, 'archived'], [...chats, 'activity'], ['routine-runs', agent], [...chats, 'said']]) {
       const key = prefix + hashKey(queryKey)
       const kept = s.get(key) as IDBRequest<KeptList | undefined>
       kept.onsuccess = () => {

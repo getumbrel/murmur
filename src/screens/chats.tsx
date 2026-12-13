@@ -95,6 +95,7 @@ export function ChatsScreen({ agentId }: { agentId: string }) {
           <ChatList
             agent={agent}
             chats={chats.data}
+            paging={chats.paging}
             pending={chats.isPending}
             failed={chats.isError}
             onRetry={() => void chats.refetch()}

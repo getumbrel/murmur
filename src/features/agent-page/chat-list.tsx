@@ -1,8 +1,9 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { MoreChats, type Paging } from './pages'
 import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, motion } from 'motion/react'
 import { Link } from 'wouter'
+import { navigate } from '@/lib/transitions'
 import {
   Archive,
   ArchiveRestore,
@@ -18,11 +19,10 @@ import {
 import { Sheet } from '@/ui/sheet'
 import { SwipeAction, useSwipe, type Side, type SwipeOption } from '@/ui/swipe'
 import { Skeleton } from '@/ui/skeleton'
-import { Buddy } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
-import { useMedia } from '@/lib/use-media'
+import { useMedia, usePrefersReducedMotion } from '@/lib/use-media'
 import { sourceLabel, type Agent } from '@/state/agents'
-import { saidKey, useSaid, type Said } from '@/state/said'
+import { useSaidList, type Said } from '@/state/said'
 import { useAgentStatus, useNeedsYou } from '@/state/status'
 import { SearchField } from '@/features/search/search-field'
 import { useToday } from '@/features/chat/times'
@@ -53,41 +53,9 @@ import { RenameChatSheet } from './rename-chat'
 // A list can be hundreds of chats long, and something on the page changes every few seconds (an agent
 // takes a step, Hermes is asked again, a minute passes). So a row is drawn again only when what it shows
 // has: it's handed the chat itself, kept the same until it changes (chats.ts), and makes its own menu and
-// swipes of it; its time moves on by itself (features/home/time.ts); and the rows find out that their
-// places have changed from `order`, the one thing they're all told.
+// swipes of it. The clock and the wrapper that glides to a new position update separately.
 
 const SEARCH_FROM = 8
-
-// ── How tall the list was ────────────────────────────────────────────────────
-// Home's list (`plain`) remembers its height, and how many rows that was, each time it's drawn. While
-// it's next on its way, the skeleton stands that tall, with that many rows down to the foot of a screen:
-// the page is as long as it's about to be, so a place scrolled to is still there to come back to, and
-// what's under the list is where it will be. In `localStorage` because the first frame needs it: the list
-// this device keeps for offline (state/kept.ts) comes out of a database a moment too late for that.
-
-type Tall = { height: number; rows: number }
-
-const tallKey = (agentId: string) => `murmur:chats-tall:${agentId}`
-
-function lastTall(agentId: string): Tall | undefined {
-  try {
-    const kept = JSON.parse(localStorage.getItem(tallKey(agentId)) ?? 'null') as Partial<Tall> | null
-    return kept && Number.isFinite(kept.height) && Number.isFinite(kept.rows) ? (kept as Tall) : undefined
-  } catch {
-    return undefined
-  }
-}
-
-function keepTall(agentId: string, tall: Tall) {
-  try {
-    localStorage.setItem(tallKey(agentId), JSON.stringify(tall))
-  } catch {
-    // Private browsing, or full: the skeleton is three rows, as it was.
-  }
-}
-
-/** As many skeleton rows as a phone's screen shows; the rest of the height is just kept. */
-const SKELETON_ROWS = 10
 
 /** A row of the list: a chat, or the name of the shelf the chats under it are on. */
 type Item =
@@ -103,6 +71,9 @@ type Item =
 type Props = {
   agent: Agent
   chats?: AgentChat[]
+  compact?: boolean
+  openChatId?: string
+  paging?: Paging
   pending: boolean
   failed: boolean
   onRetry: () => void
@@ -128,6 +99,9 @@ export const ChatList = memo(function ChatList({
   heading = true,
   plain = false,
   archived = false,
+  paging,
+  compact,
+  openChatId,
   onOpen,
 }: Props) {
   const [query, setQuery] = useState('')
@@ -152,8 +126,7 @@ export const ChatList = memo(function ChatList({
 
   // Two lines a row, on Home and in Archived; the agent's page keeps its card of chats as it was.
   const lines = plain || archived
-  const said = useSaid(lines ? agent.id : undefined)
-  const coming = useSaidComing(lines ? agent.id : undefined)
+  const { said, coming } = useSaidList(lines ? agent.id : undefined)
   // A name glides when its line comes or goes later on. Not as the list first settles: an older server's
   // answer would send every name to the middle of its row at once.
   const [eased, setEased] = useState(false)
@@ -182,34 +155,7 @@ export const ChatList = memo(function ChatList({
     return out
   }, [shown, shelves, today])
 
-  // Who's where, top to bottom. While it reads the same no row has moved, and none measures itself to find out.
-  const order = useMemo(() => items.map((item) => ('label' in item ? item.label : item.chat.id)).join('\n'), [items])
   const reveal = useCallback((id: string, side: Side | null) => setRevealed(side ? { id, side } : null), [])
-
-  // Home's list notes how tall it is, for the skeleton that next stands in for it (above).
-  const section = useRef<HTMLElement>(null)
-  const remembers = plain && !archived
-  const [tall] = useState(() => (remembers ? lastTall(agent.id) : undefined))
-  const count = useRef(0)
-  count.current = items.length
-  useEffect(() => {
-    const el = section.current
-    if (!remembers || pending || !el || typeof ResizeObserver === 'undefined') return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    // (Told by the browser once it has laid the list out, so nothing is measured on the way; and a
-    // moment after it last changed, so a row closing up as it's archived is written down once.)
-    const sizes = new ResizeObserver(([entry]) => {
-      clearTimeout(timer)
-      timer = setTimeout(() => {
-        keepTall(agent.id, { height: Math.round(entry.contentRect.height), rows: count.current })
-      }, 400)
-    })
-    sizes.observe(el)
-    return () => {
-      sizes.disconnect()
-      clearTimeout(timer)
-    }
-  }, [remembers, pending, agent.id])
 
   // A swiped-open row closes when the list scrolls, as it would anywhere.
   useEffect(() => {
@@ -227,7 +173,6 @@ export const ChatList = memo(function ChatList({
 
   return (
     <section
-      ref={section}
       aria-labelledby={heading ? 'agent-chats' : undefined}
       aria-label={heading ? undefined : archived ? 'Archived chats' : 'Chats'}
     >
@@ -238,7 +183,7 @@ export const ChatList = memo(function ChatList({
         </h2>
       )}
       {/* (Home has its Search at the foot of the screen, over every chat: a second field here would be one too many.) */}
-      {(!plain || archived) && (ordered?.length ?? 0) > SEARCH_FROM && (
+      {(!plain || archived) && (!!query || (ordered?.length ?? 0) > SEARCH_FROM) && (
         <SearchField
           value={query}
           onValueChange={setQuery}
@@ -249,7 +194,7 @@ export const ChatList = memo(function ChatList({
       )}
       {pending ? (
         lines ? (
-          <LinesSkeleton plain={plain} tall={tall} />
+          <LinesSkeleton plain={plain} />
         ) : (
           <div role="status" className="list-group overflow-hidden rounded-xl bg-fill-1">
             <span className="sr-only">Loading chats</span>
@@ -276,13 +221,13 @@ export const ChatList = memo(function ChatList({
         <p className={cn('text-center text-subhead text-ink-3', plain ? plainNote : cardNote)}>
           {archived ? 'No archived chats.' : 'No chats yet. Say hello to start one.'}
         </p>
-      ) : !shown?.length ? (
+      ) : !shown?.length ? paging?.more ? null : (
         <p className={cn('text-center text-subhead text-ink-3', plain ? plainNote : cardNote)}>
           No chats match “{query.trim()}”.
         </p>
       ) : (
         <ul
-          className={cn('animate-fade overflow-hidden', plain ? '-mx-5' : 'rounded-xl bg-fill-1')}
+          className={cn('isolate overflow-hidden', compact ? '-mx-2' : plain ? '-mx-5' : 'rounded-xl bg-fill-1')}
           // With a row swiped open, a tap anywhere else in the list just closes it.
           onClickCapture={(e) => {
             if (!revealed || (e.target as Element).closest('[data-swipe-action]')) return
@@ -291,21 +236,20 @@ export const ChatList = memo(function ChatList({
             setRevealed(null)
           }}
         >
-          {/* (`presenceAffectsLayout` has every row render again whenever the list does, to measure itself in
-              case one has left. A row that leaves closes up as it fades, so there's nothing to find; `order`
-              tells them when there is.) */}
+
           <AnimatePresence initial={false} presenceAffectsLayout={false}>
-            {items.map((item) =>
+            {items.map((item, position) =>
               'label' in item ? (
-                <ShelfLabel key={`shelf:${item.label}`} order={order}>
+                <ShelfLabel key={`shelf:${item.label}`} order={position}>
                   {item.label}
                 </ShelfLabel>
               ) : (
+                <RowPosition key={item.chat.id} position={position}>
                 <ChatRow
-                  key={item.chat.id}
                   agentId={agent.id}
-                  hue={agent.hue}
                   chat={item.chat}
+                  compact={compact}
+                  selected={item.chat.id === openChatId}
                   plain={plain}
                   lines={lines}
                   first={item.first}
@@ -313,7 +257,6 @@ export const ChatList = memo(function ChatList({
                   said={said[item.chat.id]}
                   coming={coming}
                   eased={eased}
-                  order={order}
                   act={act}
                   filing={filing}
                   onRename={setRenaming}
@@ -321,11 +264,13 @@ export const ChatList = memo(function ChatList({
                   onReveal={reveal}
                   onOpen={onOpen}
                 />
+                </RowPosition>
               ),
             )}
           </AnimatePresence>
         </ul>
       )}
+      <MoreChats paging={paging} searching={!!query.trim()} />
       {touch && swipeHint && (ordered?.length ?? 0) > 1 && !query && (
         <p className={cn('mt-2 text-footnote text-ink-3', plain ? 'hidden' : 'px-4')}>{swipeHint}</p>
       )}
@@ -398,9 +343,25 @@ export function chatOptions(
   }
 }
 
-const ChatRow = memo(function ChatRow({
+export function RowPosition({ position, children }: { position: number; children: React.ReactNode }) {
+  const reduce = usePrefersReducedMotion()
+  return (
+    <motion.li
+      layout={reduce ? false : 'position'}
+      layoutDependency={position}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+      transition={{ duration: 0.14, layout: { type: 'spring', stiffness: 420, damping: 40 } }}
+      className="group relative overflow-hidden"
+    >
+      {children}
+    </motion.li>
+  )
+}
+
+export const ChatRow = memo(function ChatRow({
   agentId,
-  hue,
   chat,
   plain,
   lines,
@@ -409,17 +370,18 @@ const ChatRow = memo(function ChatRow({
   said,
   coming,
   eased,
-  order,
   act,
   filing,
   onRename,
   revealed,
+  compact,
+  selected,
+  children,
   onReveal: reveal,
   onOpen,
 }: {
   /** Whose chat it is, and their colour: not the agent itself, which changes whenever any of its chats moves. */
   agentId: string
-  hue: number
   chat: AgentChat
   plain?: boolean
   /** Two lines: its name, and where it stands. */
@@ -431,18 +393,20 @@ const ChatRow = memo(function ChatRow({
   coming: boolean
   /** The list's lines have settled: from here on a name glides when its line comes or goes. */
   eased: boolean
-  /** The list's order (see the top of the file): a row's place can only have changed when this has. */
-  order: string
   act: ChatActions
   filing: boolean
   onRename: (chat: AgentChat) => void
   revealed: Side | null
+  compact?: boolean
+  selected?: boolean
+  children?: React.ReactNode
   onReveal: (id: string, side: Side | null) => void
   onOpen?: () => void
 }) {
   const { menu, leading, trailing } = useMemo(
-    () => chatOptions(chat, act, { filing, rename: onRename }),
-    [chat, act, filing, onRename],
+    () => chatOptions(chat, act, { filing, rename: onRename,
+      leave: selected ? () => navigate(act.away(chat), { replace: true }) : undefined }),
+    [chat, act, filing, onRename, selected],
   )
   const onReveal = useCallback((side: Side | null) => reveal(chat.id, side), [reveal, chat.id])
   const [open, setOpen] = useState(false)
@@ -465,7 +429,7 @@ const ChatRow = memo(function ChatRow({
   const unread = useUnread(chat)
   const line = lines ? chatLine(chat, { said }) : undefined
   const stands = lineState(line, coming)
-  const { row, x, armed, dragged, run, drag } = useSwipe<HTMLLIElement>({ leading, trailing, revealed, onReveal })
+  const { row, x, armed, dragged, run, drag } = useSwipe<HTMLDivElement>({ leading, trailing, revealed, onReveal })
 
   const items = menu.map((o) => ({
     label: o.label,
@@ -477,23 +441,14 @@ const ChatRow = memo(function ChatRow({
   return (
     <Popover.Root open={open} onOpenChange={setOpen} modal>
       <Popover.Anchor virtualRef={anchor as React.RefObject<{ getBoundingClientRect: () => DOMRect }>} />
-      <motion.li
-        ref={row}
-        layout
-        layoutDependency={order}
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0, height: 0 }}
-        transition={{ type: 'spring', stiffness: 420, damping: 40 }}
-        className="group relative overflow-hidden"
-      >
+      <div ref={row}>
         {/* Above the sliding row, inset to the text like every grouped list; none above the first under a label. */}
         <span
           aria-hidden
           className={cn(
             'pointer-events-none absolute top-0 z-10 h-[0.5px]',
             lines ? first && 'hidden' : 'group-first:hidden',
-            plain ? 'inset-x-5 bg-line' : 'right-0 left-4 bg-line-strong',
+            compact ? 'hidden' : children ? 'start-[76px] end-0 bg-line' : plain ? 'start-5 end-0 bg-line' : 'right-0 left-4 bg-line-strong',
           )}
         />
         {leading && (
@@ -521,7 +476,8 @@ const ChatRow = memo(function ChatRow({
           {...drag}
           className={cn(
             'relative flex items-center',
-            plain ? 'bg-bg' : 'bg-elevated [background-image:linear-gradient(var(--fill-1),var(--fill-1))]',
+            compact && 'rounded-[14px] overflow-hidden',
+            selected ? 'bg-accent-soft' : plain ? 'bg-bg' : 'bg-elevated [background-image:linear-gradient(var(--fill-1),var(--fill-1))]',
             // One fill for the whole row, its "…" included, under its contents.
             'before:pointer-events-none before:absolute before:inset-0 before:transition-colors before:duration-150',
             'hover:before:bg-fill-1 has-[a:active]:before:bg-fill-2',
@@ -530,6 +486,8 @@ const ChatRow = memo(function ChatRow({
         >
           <Link
             data-place={chat.id}
+            aria-current={selected ? 'page' : undefined}
+            data-nav={compact ? 'chat' : undefined}
             href={`/chat/${agentId}/${chat.id}`}
             draggable={false}
             {...(menu.length ? press : {})}
@@ -549,14 +507,13 @@ const ChatRow = memo(function ChatRow({
             }}
             className={cn(
               'relative flex min-w-0 flex-1 items-center gap-3 text-left select-none [-webkit-touch-callout:none] focus-visible:-outline-offset-2',
-              plain ? 'px-5 py-2.5' : lines ? 'px-4 py-2.5' : 'min-h-15 py-2.5 pr-4 pl-4',
+              compact ? 'gap-2.5 px-2 py-[7px]' : plain ? 'px-5 py-2.5' : lines ? 'px-4 py-2.5' : 'min-h-15 py-2.5 pr-4 pl-4',
               !plain && menu.length > 0 && '[@media(hover:hover)]:pr-2',
             )}
           >
-            {lines ? (
+            {children ?? (lines ? (
               <Lines
                 agentId={agentId}
-                hue={hue}
                 chat={chat}
                 line={line}
                 stands={stands}
@@ -594,7 +551,7 @@ const ChatRow = memo(function ChatRow({
                   )}
                 </span>
               </span>
-            )}
+            ))}
           </Link>
           {menu.length > 0 && (
             <button
@@ -607,7 +564,7 @@ const ChatRow = memo(function ChatRow({
                 'pressable hidden flex-none items-center justify-center rounded-full text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-fill-2 hover:text-ink focus-visible:opacity-100 data-open:opacity-100 [@media(hover:hover)]:flex',
                 // Over the time, which is on the first line (or the only one, in the middle of the row).
                 plain
-                  ? cn('absolute right-3 size-8 -translate-y-1/2', stands === 'none' ? 'top-1/2' : 'top-[1.3125rem]')
+                  ? cn('absolute size-8 -translate-y-1/2', compact ? 'end-0 top-[17px]' : 'end-3 top-[21px]', !children && stands === 'none' && 'top-1/2')
                   : 'relative mr-2 size-9',
                 revealed && 'invisible',
               )}
@@ -616,7 +573,7 @@ const ChatRow = memo(function ChatRow({
             </button>
           )}
         </motion.div>
-      </motion.li>
+      </div>
       {menu.length > 0 && (
         <RowMenu open={open} name={chat.title} roomy place={place} close={() => setOpen(false)} items={items} />
       )}
@@ -643,7 +600,7 @@ function PinMark({ className }: { className?: string }) {
 }
 
 /** The name of a shelf of chats ("Today"), on the rows' own line. It comes and goes with its chats. */
-const ShelfLabel = memo(function ShelfLabel({ children, order }: { children: string; order: string }) {
+const ShelfLabel = memo(function ShelfLabel({ children, order }: { children: string; order: number }) {
   return (
     <motion.li
       layout="position"
@@ -652,11 +609,11 @@ const ShelfLabel = memo(function ShelfLabel({ children, order }: { children: str
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, height: 0 }}
-      transition={{ type: 'spring', stiffness: 420, damping: 40 }}
+      transition={{ duration: 0.14, layout: { type: 'spring', stiffness: 420, damping: 40 } }}
       className="overflow-hidden"
     >
       {/* (No room above the first: whatever is over the list keeps its own.) */}
-      <h2 className="px-5 pt-3 pb-1 text-footnote font-semibold text-ink-2 [li:first-child>&]:pt-0">{children}</h2>
+      <h2 className="px-5 pt-3 pb-0.5 text-footnote font-semibold text-ink-3 [li:first-child>&]:pt-0">{children}</h2>
     </motion.li>
   )
 })
@@ -674,7 +631,6 @@ const ShelfLabel = memo(function ShelfLabel({ children, order }: { children: str
  */
 function Lines({
   agentId,
-  hue,
   chat,
   line,
   stands,
@@ -685,7 +641,6 @@ function Lines({
   more,
 }: {
   agentId: string
-  hue: number
   chat: AgentChat
   line: ChatLine | undefined
   stands: LineState
@@ -695,6 +650,7 @@ function Lines({
   shelved?: boolean
   more: boolean
 }) {
+  const reduce = usePrefersReducedMotion()
   const waiting = line?.kind === 'waiting'
   const alone = stands === 'none'
   // The name and the line change places one after the other, never through each other: the name in the
@@ -730,7 +686,7 @@ function Lines({
             // Its words set the baseline; the small marks before them centre on it.
             'flex max-w-[60%] flex-none items-baseline gap-1 text-footnote tabular-nums text-ink-3 transition-opacity',
             more &&
-              '[@media(hover:hover)]:group-hover:opacity-0 [@media(hover:hover)]:group-has-[[data-open]]:opacity-0',
+              '[@media(hover:hover)]:group-hover:opacity-0 [@media(hover:hover)]:group-has-[[data-open]]:opacity-0 group-has-[button:focus-visible]:opacity-0',
           )}
         >
           {chat.pinned && <PinMark className="self-center" />}
@@ -763,12 +719,12 @@ function Lines({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 // (Leaving never waits: said here, or a line that arrived late would leave late too.)
-                exit={{ opacity: 0, transition: { duration: 0.2, ease: 'easeOut' } }}
-                transition={{ duration: 0.22, ease: 'easeOut', delay: makesRoom ? 0.1 : 0 }}
+                exit={{ opacity: 0, transition: { duration: reduce ? 0.12 : 0.2, ease: 'easeOut' } }}
+                transition={{ duration: reduce ? 0.12 : 0.22, ease: 'easeOut', delay: !reduce && makesRoom ? 0.1 : 0 }}
                 className="absolute inset-0 flex items-center gap-2"
               >
                 {line.kind === 'working' ? (
-                  <Doing agentId={agentId} hue={hue} chat={chat} />
+                  <Doing agentId={agentId} chat={chat} />
                 ) : waiting ? (
                   <Asking chat={chat} />
                 ) : (
@@ -780,9 +736,8 @@ function Lines({
             )}
           </AnimatePresence>
         </span>
-        {/* Waiting on you is the agent's colour throughout: the words, and the dot something new has. */}
         {waiting ? (
-          <span aria-hidden className="size-2.5 flex-none rounded-full bg-accent" />
+          <span role="img" aria-label="Needs you" className="size-2.5 flex-none rounded-full bg-warning" />
         ) : (
           !alone && unread && <UnreadDot />
         )}
@@ -798,17 +753,16 @@ function UnreadDot() {
 }
 
 /**
- * What the agent is doing in this chat right now, beside its working Buddy. Only a row it's
+ * What the agent is doing in this chat right now. Only a row it's
  * working in listens for this (it changes with every step, and the list holds many rows).
  */
-function Doing({ agentId, hue, chat }: { agentId: string; hue: number; chat: AgentChat }) {
+function Doing({ agentId, chat }: { agentId: string; chat: AgentChat }) {
   const status = useAgentStatus(agentId)
   // The agent's own words are about one chat: this one, or it's simply working here too.
   const doing = status.chatId === chat.id && status.state !== 'waiting' ? status.activity : undefined
   const { text } = chatLine(chat, { doing })!
   return (
     <>
-      <Buddy hue={hue} size={18} state="working" seed={agentId} className="flex-none" />
       <span className="relative h-full min-w-0 flex-1">
         <AnimatePresence initial={false}>
           <motion.span
@@ -816,7 +770,7 @@ function Doing({ agentId, hue, chat }: { agentId: string; hue: number; chat: Age
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.22, ease: 'easeOut' }}
+            transition={{ duration: 0.15, ease: 'easeOut' }}
             className="absolute inset-0 flex items-center"
           >
             <span className={cn(lineText, 'text-shimmer')}>{text}</span>
@@ -841,40 +795,16 @@ function Asking({ chat }: { chat: AgentChat }) {
   )
 }
 
-/**
- * Whether the last thing said in this agent's chats is still on its way: asked for and not answered
- * yet, or answered in part while Murmur's server reads on. Not once it can't be had: the answer is in
- * with nothing in it (a server from before it kept them), the asking failed, or nothing's in reach.
- */
-function useSaidComing(agentId: string | undefined) {
-  const client = useQueryClient()
-  return useSyncExternalStore(
-    useCallback((notify: () => void) => client.getQueryCache().subscribe(notify), [client]),
-    () => {
-      if (!agentId) return false
-      const state = client.getQueryState<{ reading?: boolean }>(saidKey(agentId))
-      if (!state) return true
-      return state.data ? !!state.data.reading : state.status === 'pending' && state.fetchStatus !== 'paused'
-    },
-  )
-}
-
 // A line in the list's place (nothing yet, nothing matching): in the card, or on the page where there's none.
 const cardNote = 'rounded-xl bg-fill-1 px-4 py-6'
 const plainNote = 'px-4 py-8'
 
-/**
- * The list on its way, in the shape it will have: a shelf's name, then rows of two lines. As tall as the
- * list was the last time it was here (`tall`), where that's known.
- */
-function LinesSkeleton({ plain, tall }: { plain: boolean; tall?: Tall }) {
-  const widths = [58, 74, 46, 66, 52, 70, 44, 62, 54, 72].slice(0, tall ? Math.max(1, Math.min(tall.rows, SKELETON_ROWS)) : 3)
+function LinesSkeleton({ plain }: { plain: boolean }) {
+  const widths = [58, 74, 46]
   return (
     <div
       role="status"
-      className={cn('animate-fade [animation-delay:120ms]', !plain && 'overflow-hidden rounded-xl bg-fill-1')}
-      // (A height that was measured, so in the pixels it was measured in.)
-      style={tall ? { minHeight: tall.height } : undefined}
+      className={cn('animate-fade motion-safe:[animation-delay:120ms]', !plain && 'overflow-hidden rounded-xl bg-fill-1')}
     >
       <span className="sr-only">Loading chats</span>
       {plain && (
