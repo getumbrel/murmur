@@ -1148,6 +1148,32 @@ describe('words that were deleted', () => {
     expect(said.list('h1', 'default').tag).toBe(after.tag)
   })
 
+  it('finishes a pending removal on disk even if the listing saw the deletion first', async () => {
+    const { state, said, again, file } = setup()
+    three(state)
+    await said.answer('h1', 'default')
+    said.flush()
+    state.chats = state.chats.filter((chat) => chat.id !== 'c2')
+    expect((await again('h1', WHOLE_MS)).said.c2).toBeUndefined()
+    expect(readFileSync(file('h1'), 'utf8')).toContain('about c2')
+    expect(said.drop('h1', 'default', 'c2')).toBe(true)
+    expect(readFileSync(file('h1'), 'utf8')).not.toContain('about c2')
+    expect(readFileSync(file('h1'), 'utf8')).toContain('about c1')
+  })
+
+  it('removes words even from a file too old to show after a restart', async () => {
+    const { state, said, file } = setup()
+    three(state)
+    await said.answer('h1', 'default')
+    said.stop()
+    const kept = JSON.parse(readFileSync(file('h1'), 'utf8'))
+    writeFileSync(file('h1'), JSON.stringify({ ...kept, reading: SAID_READING - 1 }))
+    const restarted = setup().said
+    expect(restarted.list('h1', 'default').said.c2).toBeUndefined()
+    expect(restarted.drop('h1', 'default', 'c2')).toBe(true)
+    expect(readFileSync(file('h1'), 'utf8')).not.toContain('about c2')
+  })
+
   it('leave the disk at once with an agent the app deleted', async () => {
     const { state, said, file } = setup()
     three(state)

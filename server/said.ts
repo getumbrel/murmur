@@ -764,14 +764,13 @@ export function createSaid(deps: SaidDeps) {
       due.delete(key)
       again.delete(key)
       letGo(key)
-    }
-    if (!agent || (chat !== undefined && !(chat in agent.chats))) return !retry.has(connection) || saveNow(connection)
-    if (chat === undefined) delete saved.agents[profile]
-    else {
+      delete saved.agents[profile]
+    } else if (agent) {
       delete agent.chats[chat]
       if (agent.main === chat) agent.main = undefined
       answers.delete(agent)
     }
+    // An older file or a pending save can still hold words already gone from memory.
     return saveNow(connection)
   }
 
