@@ -420,6 +420,26 @@ describe('a correction whose acknowledgement was lost', () => {
     status: 'complete', text: row.content, persisted_turn: { user_row_id: row.id - 1, final_assistant_row_id: row.id },
   })
 
+  it('keeps Send now out of the box between two separate replies on an older chat', async () => {
+    const id = await replying()
+    await sendNext(id, note.content)
+    rpc.mockClear()
+    rpc.mockRejectedValueOnce(new Error('Lost connection to Hermes'))
+    changeNext(id, getChat(id)!.items.at(-1)!.id, 'now')
+    await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === 'session.resume')).toBe(true))
+    get.mockResolvedValue({ messages: [...LISBON, first] })
+    emit('message.complete', { status: 'complete', text: first.content })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(takeBack(id)).toEqual([])
+    emit('message.start')
+    emit('message.delta', { text: last.content })
+    get.mockResolvedValue({ messages: [...LISBON, first, note, last] })
+    emit('message.complete', { status: 'complete', text: last.content })
+    await vi.waitFor(() => expect(held(id)).toEqual([]))
+    expect(takeBack(id)).toEqual([])
+    expect(submits()).toEqual([])
+  })
+
   it('waits through a reload for the other screen to see the saved message too', async () => {
     const id = await replying()
     await lose(id)

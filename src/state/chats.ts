@@ -512,7 +512,7 @@ const newestOf = (rows: Row[]) => rows.reduce((max, r) => Math.max(max, r.id ?? 
 const gaps = new Map<string, number>()
 const checkingWords = (c?: Chat) => c?.items.some((i) => i.kind === 'user' && i.checkingAfter != null)
 
-async function fillGap(id: string, through: number) {
+async function fillGap(id: string, through: number, followUp = false) {
   gaps.set(id, through)
   const waits = [0, 250, 1000, 4000]
   for (let attempt = 0; ; attempt++) {
@@ -520,7 +520,10 @@ async function fillGap(id: string, through: number) {
     if (attempt >= waits.length && !checkingWords(getChat(id))) return
     if (wait) await nextTry(id, wait)
     if (gaps.get(id) !== through || (wait && (!viewing.has(id) || isBusy(getChat(id))))) return
-    if (await catchUp(id, false)) return
+    // Older chats finish the first answer before starting a late correction
+    // as a second question. A match can be used at once, a miss needs a
+    // second look once that next question has had a chance to start.
+    if (await catchUp(id, false, undefined, undefined, { followUp: followUp && attempt < 2 })) return
   }
 }
 
@@ -584,11 +587,13 @@ const changedCourse = (row: Row) =>
 
 /** The new answer can be streaming by the time its question arrives. Keep
  * what it has said since the split, replacing only the earlier part. */
-async function readChange(id: string) {
+async function readChange(id: string, elsewhere = false) {
   const before = new Set(getChat(id)?.items.map((i) => i.id))
-  for (const wait of [0, 200]) {
+  const turn = ends.get(id)
+  for (const wait of [0, 200, 400, 800, 1600]) {
     if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
-    if (!splitTurns.has(id) || await catchUp(id, true, before, undefined, true)) return
+    if (ends.get(id) !== turn || !(elsewhere ? begunElsewhere : splitTurns).has(id)) return
+    if (await catchUp(id, true, before, undefined, { split: true })) return
   }
 }
 
@@ -602,7 +607,13 @@ async function readChange(id: string) {
  * the turn began, so what has come in since stays too. Says whether anything
  * was missing.
  */
-async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.items.map((i) => i.id)), since?: number, split = false) {
+async function catchUp(
+  id: string,
+  live: boolean,
+  before = new Set(getChat(id)?.items.map((i) => i.id)),
+  since?: number,
+  { split, followUp }: { split?: boolean; followUp?: boolean } = {},
+) {
   const chat = getChat(id)
   if (!chat?.ready) return false
   const valid = stillOn(hermesOf(chat.profile))
@@ -614,15 +625,16 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   if (latest < newestHere(id) || latest < (gaps.get(id) ?? 0)) return false
   const shown = new Map(current.items.flatMap((i) => (rowOf(i) != null ? [[rowOf(i)!, i] as const] : [])))
   // The turn ended while we read: its end takes the whole saved chat instead.
-  if (live && !(split ? splitTurns : begunElsewhere).has(id)) return false
+  if (live && !begunElsewhere.has(id) && !(split && splitTurns.has(id))) return false
   // The turn's own message (yours or Hermes's), hidden ones included. Rows
   // after it are the turn's steps so far, which are already streaming in.
   const at = rows.findLastIndex((r) => r.role === 'user')
   if (split && (at < 0 || !changedCourse(rows[at]) || shown.has(rows[at].id ?? -1))) return false
+  if (split) splitTurns.add(id)
   // Compared with what started a turn on screen: a reply this page saw can be saved after that message.
   const opened = chat.items.flatMap((i) => (startsTurn(i) && rowOf(i) != null ? [rowOf(i)!] : []))
   // (`since`: the newest row this page had, when anything saved after it is missing: a reply to a message on screen, say.)
-  const checking = !live && !isBusy(current) && checkingWords(current)
+  const checking = !live && !current.starting && !isBusy(current) && checkingWords(current)
   const newer = checking || (!live && gaps.has(id)) || (since != null && latest > since)
   if ((!rows.length && !checking) || (!newer && (at < 0 || (rows[at].id ?? 0) <= Math.max(0, ...opened)))) return false
   const errands = errandsOf(rows)
@@ -679,6 +691,7 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   // A steer has no submission id to retry under. Once the reply is over and
   // history is current, give back any words it can't account for as a draft.
   const backToBox = checking ? yours.filter((i) => i.checkingAfter != null && before.has(i.id)) : []
+  if (followUp && backToBox.length) return false
   for (const i of backToBox) unsaved.delete(i.id)
   const waiting = new Set(submitted.values())
   // Helpers sent further back, on pages read before, are back by the wakes read now (and so are those read later).
@@ -3331,6 +3344,16 @@ function onEvent(ev: GatewayEvent) {
   }
 
   switch (ev.type) {
+    case 'thinking.delta': {
+      // Older dashboards don't announce the new answer to a second screen.
+      // Thinking again in the middle of prose is a hint. Only the saved
+      // checkpoint can confirm that the question changed.
+      if (!text || !begunElsewhere.has(id)) return
+      const { item } = flowTail(getChat(id)?.items ?? [])
+      if (item?.kind === 'assistant' && item.streaming) void readChange(id, true)
+      return
+    }
+
     case 'message.start': {
       turnBegan.set(id, Date.now())
       // Everything sent from here shows as busy first, so an idle chat means it came from elsewhere.
@@ -3700,8 +3723,8 @@ function onEvent(ev: GatewayEvent) {
         .some((i) => (rowOf(i) ?? Infinity) < saved)
       const checking = items.some((i) => i.kind === 'user' && i.checkingAfter != null)
       const through = split || checking || unanswered || crossed || (saved != null && !here) ? final ?? saved ?? newestHere(id) : gaps.get(id)
-      if (through != null) void fillGap(id, through)
-      else if (saved == null && elsewhere && missing) void catchUp(id, false)
+      if (through != null) void fillGap(id, through, checking && status === 'complete' && saved == null && final == null)
+      else if (saved == null && elsewhere && (missing || !persisted)) void fillGap(id, newestHere(id))
       return
     }
 

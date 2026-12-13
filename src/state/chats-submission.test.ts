@@ -175,6 +175,8 @@ it.each(['edit', 'back', 'now', 'wait'] as const)('shows where the other screen 
     { id: 12, role: 'assistant', content: 'No milk', timestamp: 13 },
     { id: 13, role: 'user', content: 'Coffee', timestamp: 13, api_content: '[Context from the interrupted assistant response]\n[This response was interrupted by a user correction.]\n\nCoffee' },
   ]
+  // The checkpoint can trail the live boundary by more than one read.
+  if (action === 'edit') get.mockResolvedValueOnce({ messages: rows.slice(0, 2) }).mockResolvedValueOnce({ messages: rows.slice(0, 2) })
   get.mockResolvedValue({ messages: rows })
   emit('message.complete', { status: 'complete', continuing: true })
   emit('message.start')
@@ -191,4 +193,30 @@ it.each(['edit', 'back', 'now', 'wait'] as const)('shows where the other screen 
   const other = `chat-${n++}`
   await openChat(other, 'default')
   expect(getChat(other)!.items[2]).toMatchObject({ text: 'Coffee', stoppedAfter: 12 })
+})
+
+it('reads a change on the other screen when an older chat goes straight back to thinking', async () => {
+  const id = `chat-${n++}`
+  await openChat(id, 'default')
+  const first = { id: 11, role: 'user', content: 'Tea', timestamp: 1 }
+  get.mockResolvedValue({ messages: [first] })
+  emit('message.start')
+  await vi.waitFor(() => expect(yours(getChat(id)!.items)).toEqual([['Tea', 11]]))
+  emit('message.delta', { text: 'No milk' })
+  const rows = [
+    first,
+    { id: 12, role: 'assistant', content: 'No milk', timestamp: 13 },
+    {
+      id: 13, role: 'user', content: 'Coffee', timestamp: 13,
+      api_content: '[Context from the interrupted assistant response]\n[This response was interrupted by a user correction.]\n\nCoffee',
+    },
+  ]
+  get.mockResolvedValue({ messages: rows })
+  emit('thinking.delta', { text: 'Thinking' })
+  await vi.waitFor(() => expect(getChat(id)!.items.at(-1)).toMatchObject({ rowId: 13, stoppedAfter: 12 }))
+  emit('message.delta', { text: 'More milk' })
+  get.mockResolvedValue({ messages: [...rows, { id: 14, role: 'assistant', content: 'More milk', timestamp: 15 }] })
+  emit('message.complete', { text: 'More milk', status: 'complete' })
+  await vi.waitFor(() => expect(getChat(id)!.items.at(-1)).toMatchObject({ rowId: 14 }))
+  expect(yours(getChat(id)!.items)).toEqual([['Tea', 11], ['Coffee', 13]])
 })
