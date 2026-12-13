@@ -16,7 +16,7 @@ import {
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react'
 import { ArrowDown, Check, CircleAlert, Clock3, Copy, Moon, PencilLine } from 'lucide-react'
 import { useStickToBottom } from 'use-stick-to-bottom'
-import { markPlace, readingAt, readingWindow, watchPosition } from '@/lib/restore'
+import { markPlace, readingAt, readingWindow, watchPosition, type Reading } from '@/lib/restore'
 import { Orb } from '@/ui/orb'
 import { Button } from '@/ui/button'
 import { Spinner } from '@/ui/spinner'
@@ -812,27 +812,38 @@ export function Thread({
 
   // A thread can have a different number of rows above you after a reload. Hold the line you were
   // reading while markdown and pictures settle, just as when opening at a search result.
+  function holdReading(el: HTMLElement, content: HTMLElement, line: Reading) {
+    settling.current?.()
+    stopScroll()
+    const place = () => {
+      const row = el.querySelector<HTMLElement>(`[data-row="${CSS.escape(line.row)}"]`)
+      if (row) el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - line.offset
+      else el.scrollTop = line.top
+    }
+    place()
+    holdLine(el, content, place)
+  }
+
   useLayoutEffect(() => {
     const el = scrollRef.current
     const content = contentRef.current
     if (!el || !content || !reading || restored.current || !rows.length || focus) return
     restored.current = true
     landed.current = false
-    stopScroll()
-    const place = () => {
-      const row = el.querySelector<HTMLElement>(`[data-row="${CSS.escape(reading.row)}"]`)
-      if (row) el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - reading.offset
-      else el.scrollTop = reading.top
-    }
-    place()
-    holdLine(el, content, place)
+    holdReading(el, content, reading)
   })
 
   useLayoutEffect(() => {
     const el = scrollRef.current
     if (!el || !remember || el.closest('[inert]')) return
     let savedTop: number | undefined
-    return watchPosition(el, () => {
+    let line: Reading | undefined
+    // Back can restore the old document, then change the line breaks a frame later.
+    const back = (event: PageTransitionEvent) => {
+      if (event.persisted && line && contentRef.current) holdReading(el, contentRef.current, line)
+    }
+    window.addEventListener('pageshow', back)
+    const stop = watchPosition(el, () => {
       // At pagehide a browser can already be laying out for another viewport. Don't remeasure
       // the message against that layout if the reader hasn't moved since we last saw it.
       if (savedTop === el.scrollTop) return
@@ -840,21 +851,27 @@ export function Thread({
       if (!rows.length) return
       savedTop = el.scrollTop
       // At the end, follow anything that arrived while away.
-      if (!newerRef.current && el.scrollHeight - el.scrollTop - el.clientHeight < 32) return markPlace(remember, { reading: undefined })
+      if (!newerRef.current && el.scrollHeight - el.scrollTop - el.clientHeight < 32) {
+        line = undefined
+        return markPlace(remember, { reading: undefined })
+      }
       const top = el.getBoundingClientRect().top
       const row = Array.from(rows).find((r) => r.getBoundingClientRect().bottom > top + 96)
       if (!row) return
-      markPlace(remember, {
-        reading: {
-          row: row.dataset.row!,
-          first: rows[0].dataset.row,
-          last: rows[rows.length - 1].dataset.row,
-          offset: row.getBoundingClientRect().top - top,
-          top: el.scrollTop,
-        },
-      })
+      line = {
+        row: row.dataset.row!,
+        first: rows[0].dataset.row,
+        last: rows[rows.length - 1].dataset.row,
+        offset: row.getBoundingClientRect().top - top,
+        top: el.scrollTop,
+      }
+      markPlace(remember, { reading: line })
     })
-  }, [remember, scrollRef])
+    return () => {
+      stop()
+      window.removeEventListener('pageshow', back)
+    }
+  }, [remember, scrollRef, contentRef])
 
   // History that lands is already scrolled to its end when it first paints.
   useLayoutEffect(() => {
