@@ -426,9 +426,17 @@ export async function keptChat(id: string, agentId: string, reading?: string): P
   return { ...row, items }
 }
 
+const forgettingChat = new Set<(agent: string, id: string) => void>()
+
+export function onForgetKeptChat(forget: (agent: string, id: string) => void) {
+  forgettingChat.add(forget)
+  return () => void forgettingChat.delete(forget)
+}
+
 /** Delete the transcript and mark its lists in one transaction, even if no line has arrived yet. */
 export function forgetKeptChat(id: string, agent: string) {
   rememberRemoved(agent, [id])
+  for (const forget of forgettingChat) forget(agent, id)
   const hermes = hermesOf(agent)
   const of = scopeOf(hermes)
   const saved = generation(of)

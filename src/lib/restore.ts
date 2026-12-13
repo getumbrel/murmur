@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from 'react'
 import { firstHermes, linkedHermes, scoped } from '@/hermes/instance'
-import { agentRemoved } from '@/state/kept'
+import { agentRemoved, deletedChats, onForgetKeptChat } from '@/state/kept'
 
 // A tab keeps its own place. The apps and Home Screen can lose the tab itself,
 // so keep theirs with the drafts. Only screen names and positions go here.
@@ -62,14 +62,17 @@ export function restorePlace() {
   }
 }
 
-/** A removed agent can no longer be the page to come back to. */
-export function forgetAgentPlaces(agent: string, chats: Set<string>) {
-  const keep = (place: Place) => {
-    const match = agentPage.exec(place.path)
-    if (!match || match[1] !== encodeURIComponent(agent)) return true
-    if (match[2] && match[2] !== 'new') chats.add(match[2])
-    return false
+function owner(path: string) {
+  const match = agentPage.exec(path)
+  if (!match) return
+  try {
+    return { agent: decodeURIComponent(match[1]), chat: match[2] && decodeURIComponent(match[2]) }
+  } catch {
+    return
   }
+}
+
+function keepPlaces(keep: (place: Place) => boolean) {
   places = places.filter(keep)
   if (opening && !keep(opening)) opening = undefined
   for (const storage of ['localStorage', 'sessionStorage'] as const) {
@@ -82,6 +85,23 @@ export function forgetAgentPlaces(agent: string, chats: Set<string>) {
     }
   }
 }
+
+/** A removed agent can no longer be the page to come back to. */
+export function forgetAgentPlaces(agent: string, chats: Set<string>) {
+  keepPlaces((place) => {
+    const page = owner(place.path)
+    if (page?.agent !== agent) return true
+    if (page.chat && page.chat !== 'new') chats.add(page.chat)
+    return false
+  })
+}
+
+onForgetKeptChat((agent, id) => {
+  keepPlaces((place) => {
+    const page = owner(place.path)
+    return page?.agent !== agent || page.chat !== id
+  })
+})
 
 export function forgetPlaces() {
   stopped = true
@@ -98,8 +118,8 @@ export function forgetPlaces() {
 
 export function markPlace(path: string, change: Partial<Omit<Place, 'path'>>) {
   if (stopped || path !== location.pathname || !screen.test(path)) return
-  const agent = agentPage.exec(path)?.[1]
-  if (agent && agentRemoved(agent)) return
+  const page = owner(path)
+  if (page && (agentRemoved(page.agent) || (page.chat && deletedChats(page.agent)?.has(page.chat)))) return
   const before = places.find((p) => p.path === path)
   places = [{ ...before, path, ...change }, ...places.filter((p) => p.path !== path)].slice(0, 40)
   try {

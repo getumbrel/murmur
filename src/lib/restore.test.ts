@@ -90,6 +90,29 @@ describe('where a phone keeps its place', () => {
     expect(pageTop('/agent/48', true)).toBe(0)
   })
 
+  it('returns to the previous page after deleting just one chat, even after a late scroll', async () => {
+    const { markPlace, restorePlace, pageTop } = await device(true)
+    const { forgetKeptChat } = await import('@/state/kept')
+    Object.assign(window, { localStorage, sessionStorage })
+    const key = 'murmur@river:place'
+    for (const path of ['/chat/other~atlas/walk', '/chat/atlas/walks', '/agent/atlas', '/chat/atlas/walk']) {
+      location.pathname = path
+      markPlace(path, { top: 12 })
+    }
+    sessionStorage.setItem(key, localStorage.getItem(key)!)
+    restorePlace()
+    forgetKeptChat('walk', 'atlas')
+    markPlace(location.pathname, { top: 48 })
+    expect.soft(pageTop(location.pathname)).toBe(0)
+    for (const storage of [sessionStorage, localStorage]) {
+      const paths = JSON.parse(storage.getItem(key)!).map((p: { path: string }) => p.path)
+      expect.soft(paths).toEqual(['/agent/atlas', '/chat/atlas/walks', '/chat/other~atlas/walk'])
+    }
+    location.pathname = '/'
+    restorePlace()
+    expect(location.pathname).toBe('/agent/atlas')
+  })
+
   it('forgets the removed agent’s pages even if the old chat takes one last reading', async () => {
     const { markPlace, forgetAgentPlaces, pageTop } = await device(false)
     const { forgetKeptAgent, agentListed } = await import('@/state/kept')
