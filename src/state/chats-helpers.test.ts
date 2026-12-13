@@ -1097,3 +1097,45 @@ describe('stopping a helper Hermes doesn’t have at work', () => {
     expect(card()).not.toMatch(CLOCK)
   })
 })
+
+describe('a phone returning during a reply', () => {
+  const question = { id: 1, role: 'user', content: 'Where?', timestamp: 1 }
+  const preview = async (id: string) => {
+    const kept = await import('./kept')
+    const { findKept } = await import('./chats')
+    vi.spyOn(kept, 'keptChat').mockResolvedValueOnce({
+      id, profile: 'default', at: 1,
+      items: [
+        { kind: 'user', id: 'ask', text: question.content, at: 1 },
+        { kind: 'assistant', id: 'reply', text: 'By the', at: 2, streaming: true },
+      ],
+    })
+    await findKept(id, 'default', true)
+    expect(said(getChat(id)!.items)).toEqual(['user: Where?', 'assistant: By the'])
+    vi.mocked(kept.keptChat).mockRestore()
+  }
+
+  it('holds the visible words until the live reply takes over once', async () => {
+    const id = 'partway'
+    await preview(id)
+    history([question])
+    resume.mockImplementationOnce(() => {
+      expect(said(getChat(id)!.preview!)).toEqual(['user: Where?', 'assistant: By the'])
+      return { session_id: 'live', running: true, inflight: { assistant: 'By the river' } }
+    })
+    await openChat(id, 'default')
+    await settle()
+    expect(said(getChat(id)!.items)).toEqual(['user: Where?', 'assistant: By the river'])
+    expect(getChat(id)!.preview).toBeUndefined()
+  })
+
+  it('shows the finished answer once if it arrived while away', async () => {
+    const id = 'arrived'
+    await preview(id)
+    history([question, { id: 2, role: 'assistant', content: 'By the river.', timestamp: 2 }])
+    await openChat(id, 'default')
+    await settle()
+    expect(said(getChat(id)!.items)).toEqual(['user: Where?', 'assistant: By the river.'])
+    expect(getChat(id)!.preview).toBeUndefined()
+  })
+})

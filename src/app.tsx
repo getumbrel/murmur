@@ -7,9 +7,10 @@ import { MotionConfig } from 'motion/react'
 import { create } from 'zustand'
 import { Splash } from '@/ui/splash'
 import { startGateway } from '@/hermes/gateway'
-import { wireChats } from '@/state/chats'
+import { findKept, wireChats } from '@/state/chats'
 import { wireSessionLists } from '@/state/sync'
 import { keepLists } from '@/state/kept'
+import { markPlace } from '@/lib/restore'
 import { watchSaid } from '@/state/said'
 import { wireReach } from '@/state/reach'
 import { wireChatConnects } from '@/state/hosted-apps-chat'
@@ -64,9 +65,19 @@ export const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: retryUnlessMissing, refetchOnWindowFocus: true } },
 })
 // The lists this device last saw are there from the start, behind whatever Hermes says now.
-keepLists(queryClient)
+const lists = keepLists(queryClient)
 // And what's seen to be said in a chat is seen from the start, whichever screen the app opens on (state/said.ts).
 watchSaid(queryClient)
+
+/** Only the device's own reads. A blocked database must never hold up opening Murmur. */
+export async function firstScreen() {
+  const path = location.pathname
+  const chat = /^\/chat\/([^/]+)\/([^/]+)$/.exec(path)
+  const reading = chat && chat[2] !== 'new' && findKept(decodeURIComponent(chat[2]), decodeURIComponent(chat[1]), true)
+  if (chat || path.startsWith('/group/')) void Markdown.preload().catch(() => {})
+  if (path.startsWith('/agent/')) void AgentScreen.preload().catch(() => {})
+  await Promise.race([Promise.all([lists, reading]), new Promise((done) => setTimeout(done, 180))])
+}
 
 export function App() {
   useEffect(() => {
@@ -79,7 +90,6 @@ export function App() {
     // they don't compete with it: markdown first (chats are what people open),
     // then the other screens. Markdown comes at once only when the app opens
     // straight into a chat, where the first messages need it.
-    if (/^\/(chat|group)\//.test(location.pathname)) void Markdown.preload().catch(() => {})
     preloadWhenIdle(Markdown, AgentScreen, ChatsScreen, AgentsScreen, GroupScreen, SettingsScreen, OnboardingScreen)
   }, [])
 
@@ -228,7 +238,8 @@ function Gate({ children }: { children: ReactNode }) {
     return () => clearTimeout(t)
   }, [agents.isPending])
   // Opened straight into a chat, as a tapped notification is: that's what they came for.
-  const roster = agents.isPending || (groups.isPending && !groupsLate && !location.startsWith('/chat/'))
+  const [returning] = useState(() => !!agents.data && !agents.dataUpdatedAt)
+  const roster = agents.isPending || (!returning && groups.isPending && !groupsLate && !location.startsWith('/chat/'))
   // Someone this browser has welcomed goes in without waiting on the model
   // check, which still runs: a model that's gone since still sends them to set up.
   const welcomed = useWelcomed()
@@ -303,6 +314,8 @@ function useSidebar() {
 // wrappers are display: contents, there for React but not for layout.
 function Shell({ children }: { children: ReactNode }) {
   const sidebar = useSidebar()
+  const [path] = useLocation()
+  useLayoutEffect(() => markPlace(path, {}), [path])
   return (
     <div className={sidebar ? 'flex h-dvh' : 'contents'}>
       {sidebar && <Sidebar />}

@@ -58,8 +58,8 @@ import { sameRunning, stillRunning, type Kept, type Running } from '@/features/c
 import { along, madeRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'
 import { reportHere } from '@/state/routines'
 import { forgetKeptChat, keepChat, keptChat } from '@/state/kept'
+import { readingRow } from '@/lib/restore'
 import { forgetSaid } from '@/state/said'
-import { awayOn, useReach } from '@/state/reach'
 
 export type Chat = {
   id: string
@@ -74,10 +74,12 @@ export type Chat = {
   /** History has been loaded (or the chat is brand new). */
   ready: boolean
   /**
-   * Hermes hasn't been read yet, and can't be right now: these are the messages
+   * Hermes hasn't been read yet: these are the messages
    * as this device last saw them, then (state/kept.ts). Gone once it's read.
    */
   asOf?: number
+  /** The last words seen mid-reply, until the live connection takes over from history. */
+  preview?: ChatItem[]
   /** This device kept no copy of it to show meanwhile. */
   unkept?: boolean
   /** It couldn't be read or opened for a while: it's still being tried, and you can ask for it now. */
@@ -748,7 +750,7 @@ export function openChat(id: string, profile: string, speaker?: Speaker): Promis
   const existing = opening.get(id)
   if (existing) return existing
   if (!chat.named) void readTitle(id, profile)
-  if (!chat.ready) void findKept(id, profile)
+  if (!chat.ready && !chat.asOf) void findKept(id, profile)
   const task = (async () => {
     try {
       if (!chat.ready && !(await readHistory(id, profile, speaker))) return
@@ -781,6 +783,15 @@ async function readHistory(id: string, profile: string, speaker?: Speaker) {
         missing = true
         return []
       })
+      // A phone can reopen on a much older page. Read back to the saved line before replacing it.
+      const anchor = readingRow(id)?.match(/^(?:turn-)?h(\d+)$/)
+      const wanted = anchor && Number(anchor[1])
+      while (wanted && viewing.has(id) && rows.length >= PAGE && (rows[0]?.id ?? 0) > wanted) {
+        const page = await readRows(id, profile, rows.length)
+        if (!page.length || (page[0]?.id ?? 0) >= (rows[0]?.id ?? 0)) break
+        rows = adding(rows, page)
+        if (page.length < PAGE) break
+      }
       if (missing) absent.add(id)
       else absent.delete(id)
       items = rowsToItems(rows, speaker)
@@ -799,12 +810,19 @@ async function readHistory(id: string, profile: string, speaker?: Speaker) {
     // Hermes saved meanwhile is in the history already.
     const saved = new Set(items.map(rowOf))
     // What stood in for it meanwhile (state/kept.ts) gives way to it.
-    const stoodIn = new Set(lastSeen.get(id)?.items.map((i) => i.id))
+    const kept = lastSeen.get(id)?.items
+    const stoodIn = new Set(kept?.map((i) => i.id))
+    const tail = kept?.at(-1)
+    const question = kept?.findLast((i) => i.kind === 'user')
+    const sameTurn = question && question.text === items.findLast((i) => i.kind === 'user')?.text
     lastSeen.delete(id)
     patch(id, (c) => ({
       items: [...items, ...c.items.filter((i) => !stoodIn.has(i.id) && (rowOf(i) == null || !saved.has(rowOf(i))))],
       ready: true,
       asOf: undefined,
+      // History can end at the question until the reply is complete. Keep the words on screen, separate
+      // from the items Hermes is about to continue, so they're never appended to themselves.
+      preview: sameTurn && tail?.kind === 'assistant' && tail.streaming && items.at(-1)?.kind !== 'assistant' ? kept : undefined,
       unkept: undefined,
       stalled: undefined,
       older: rows.length >= PAGE,
@@ -817,14 +835,15 @@ async function readHistory(id: string, profile: string, speaker?: Speaker) {
 /** Chats being opened that this device kept a copy of, to show if Hermes can't be read. */
 const lastSeen = new Map<string, { items: ChatItem[]; title?: string; at: number }>()
 
-/** Looks for this device's copy of a chat being opened, and shows it at once when its agent can't be reached. */
-async function findKept(id: string, profile: string) {
-  const kept = await keptChat(id, profile)
+/** Look up the opening chat alongside the lists, before the page paints. */
+export async function findKept(id: string, profile: string, opening = false) {
+  const kept = await keptChat(id, profile, readingRow(id))
   const chat = getChat(id)
-  if (!chat || chat.ready || !viewing.has(id)) return
+  if (chat?.ready || (!opening && !viewing.has(id))) return
+  if (opening && kept) ensure(id, profile)
   if (!kept) return patch(id, () => ({ unkept: true }))
   lastSeen.set(id, kept)
-  if (awayOn(hermesOf(profile))) showKept(id)
+  showKept(id)
 }
 
 /** The chat as it was last seen here, while it can't be read. Nothing to do once anything of it is on screen. */
@@ -985,7 +1004,8 @@ async function resume(id: string, first: boolean) {
       : c.items.map((i): ChatItem => (i.kind === 'tool' && i.status === 'running' ? { ...i, status: 'done' } : i))
     // A reply was mid-stream when we arrived: show what it has so far.
     // (On a reconnect, the replayed events carry it instead.)
-    const partial = first ? res.inflight?.assistant?.trim() : undefined
+    const seen = c.preview?.at(-1)
+    const partial = first ? res.inflight?.assistant?.trimStart() || (seen?.kind === 'assistant' ? seen.text : undefined) : undefined
     if (busy && partial && flowTail(items).item?.kind !== 'assistant' && !saidSinceAsked(items, partial)) {
       items = [
         ...items,
@@ -997,6 +1017,7 @@ async function resume(id: string, first: boolean) {
     if (todos) items = withPlan(items, todos, Number(res.todo_state?.revision) || 0, uid('plan'))
     return {
       items,
+      preview: busy || fresher ? undefined : c.preview,
       status: hasPending(items) ? 'waiting' : busy ? 'working' : fresher && isBusy(c) ? c.status : 'idle',
       model: res.info?.model ?? c.model,
       provider: res.info?.provider ?? c.provider,
@@ -1012,7 +1033,11 @@ async function resume(id: string, first: boolean) {
   // What was said while this page wasn't on the chat, then (once, after it) whether helpers out are at work.
   void missed(id, { first, busy, fresher, anew, wasBusy, turns, since, before })
     .catch(() => {})
-    .finally(() => askAfterHelpers(id))
+    .finally(() => {
+      // If the last words arrived between history and reconnect, replace the preview only after catching up.
+      if (chat.preview) patch(id, (c) => c.preview === chat.preview ? { preview: undefined } : undefined)
+      askAfterHelpers(id)
+    })
   if (first) void restorePick(id, res.info)
   void readGoal(id)
 }
@@ -3651,8 +3676,16 @@ let wired = false
 export function wireChats() {
   if (wired) return
   wired = true
-  // Out of reach: chats waiting to be read show as they were last seen.
-  useReach.subscribe((s) => s.away && [...lastSeen.keys()].forEach(showKept))
+  // Don't wait for the end of a reply, or for a timer the phone may never run.
+  const saveOpen = () => {
+    for (const id of viewing) {
+      const chat = getChat(id)
+      if (chat?.ready && !chat.preview && chat.items.length) void keepChat(chat, readingRow(id))
+    }
+  }
+  document.addEventListener('visibilitychange', () => document.hidden && saveOpen())
+  document.addEventListener('freeze', saveOpen)
+  window.addEventListener('pagehide', saveOpen)
   // Each conversation is kept as it comes to rest, to show when it can't be read (state/kept.ts).
   const resting = new Map<string, ReturnType<typeof setTimeout>>()
   useChats.subscribe((now, before) => {
@@ -3664,7 +3697,7 @@ export function wireChats() {
         setTimeout(() => {
           resting.delete(chat.id)
           const settled = getChat(chat.id)
-          if (settled?.ready && settled.status === 'idle') void keepChat(settled)
+          if (settled?.ready && !settled.preview && settled.status === 'idle') void keepChat(settled, readingRow(settled.id))
         }, 1500),
       )
     }

@@ -1,3 +1,4 @@
+import { useSheetState } from '@/lib/restore'
 import { useCallback, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useLocation } from 'wouter'
 import { MotionConfig } from 'motion/react'
@@ -45,7 +46,7 @@ export function GroupScreen({ groupId }: { groupId: string }) {
   const wide = useIsWide()
   const fine = useFinePointer()
   const [, navigate] = useLocation()
-  const [sheet, setSheet] = useState(false)
+  const [sheet, setSheet] = useSheetState<boolean>('sheet', false)
   const chats = useGroupChats(groupId)
   const qc = useQueryClient()
   const [draft, setDraft] = useState<{ mentioned: string[]; typing: boolean }>({ mentioned: [], typing: false })
@@ -121,6 +122,8 @@ export function GroupScreen({ groupId }: { groupId: string }) {
         />
 
         <Thread
+          key={groupId}
+          remember={location.pathname}
           // Messages start below the header, and dissolve as they scroll up toward it.
           className={cn(
             '[&>[role=log]>div]:pt-[calc(4.5rem+env(safe-area-inset-top))]',

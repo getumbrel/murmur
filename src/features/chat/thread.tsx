@@ -16,6 +16,7 @@ import {
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react'
 import { ArrowDown, Check, CircleAlert, Clock3, Copy, Moon, PencilLine } from 'lucide-react'
 import { useStickToBottom } from 'use-stick-to-bottom'
+import { markPlace, readingAt, readingWindow, watchPosition } from '@/lib/restore'
 import { Orb } from '@/ui/orb'
 import { Button } from '@/ui/button'
 import { Spinner } from '@/ui/spinner'
@@ -437,6 +438,10 @@ type Extras = {
 
 type Props = Handlers &
   Extras & {
+    /** Only a conversation on its own page remembers a reading position. */
+    remember?: string
+    /** As it was on this device, while the saved messages are being read. */
+    preview?: boolean
     items: ChatItem[]
     busy: boolean
     /** The agent this chat is with; colours the working orb in one-to-one chats. */
@@ -529,6 +534,8 @@ function Earlier({ load, root }: { load: () => Promise<void>; root: RefObject<HT
 }
 
 export function Thread({
+  remember,
+  preview = false,
   items,
   busy,
   agent,
@@ -623,6 +630,16 @@ export function Thread({
   const [opened, setOpened] = useState<number>()
   let first = oldest
   let last = newest
+  const [reading] = useState(() => remember && readingAt(remember))
+  const restored = useRef(false)
+  if (reading && !restored.current && !focus && rows.length) {
+    const window = readingWindow(rows, reading, WINDOW)
+    if (window) {
+      first = window.first
+      last = window.last
+      if (last !== newest) setNewest(last)
+    }
+  }
   const target = focus && focus.at !== opened ? rows.findIndex((r) => holds(r, focus.id)) : -1
   /** The rows shown when held by these two. */
   const span = (first?: string, last?: string) => {
@@ -644,7 +661,7 @@ export function Thread({
   }
   const { end, to, from } = span(first, last)
   if (newest && end < 0) setNewest(undefined)
-  if (rows.length && rows[from].id !== first) setOldest(rows[from].id)
+  if (rows.length && rows[from].id !== oldest) setOldest(rows[from].id)
   const shown = from || to < rows.length ? rows.slice(from, to) : rows
   // Somewhere back in the chat, with newer rows below what's shown.
   const back = to < rows.length
@@ -661,10 +678,12 @@ export function Thread({
   const justSent = items.length === 1 && items[0].kind === 'user'
   // (A ref, not a local: the render that took them in may not be the one committed.)
   const landed = useRef(false)
-  if (fresh.size && ((!known.current.size && !justSent) || fresh.size > 4)) {
+  const showingCopy = useRef(preview)
+  if (fresh.size && (showingCopy.current || (!known.current.size && !justSent) || fresh.size > 4)) {
     landed.current = true
     fresh.forEach((id) => seen.current!.add(id))
   }
+  showingCopy.current = preview
   fresh.forEach((id) => known.current!.add(id))
   const isNew = (id: string) => !seen.current!.has(id)
 
@@ -773,6 +792,69 @@ export function Thread({
     const wait = setTimeout(() => fit(0), 2500)
     return () => clearTimeout(wait)
   }, [pill, outIds.length, lastRow, reduced])
+
+  function holdLine(el: HTMLElement, content: HTMLElement, place: () => void) {
+    // Until you scroll, or it's settled.
+    const ro = new ResizeObserver(() => place())
+    ro.observe(content)
+    const events = ['wheel', 'touchstart', 'keydown', 'pointerdown']
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const done = () => {
+      clearTimeout(timer)
+      ro.disconnect()
+      for (const e of events) el.removeEventListener(e, done)
+      if (settling.current === done) settling.current = undefined
+    }
+    for (const e of events) el.addEventListener(e, done, { passive: true })
+    timer = setTimeout(done, SETTLE_MS)
+    settling.current = done
+  }
+
+  // A thread can have a different number of rows above you after a reload. Hold the line you were
+  // reading while markdown and pictures settle, just as when opening at a search result.
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    const content = contentRef.current
+    if (!el || !content || !reading || restored.current || !rows.length || focus) return
+    restored.current = true
+    landed.current = false
+    stopScroll()
+    const place = () => {
+      const row = el.querySelector<HTMLElement>(`[data-row="${CSS.escape(reading.row)}"]`)
+      if (row) el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - reading.offset
+      else el.scrollTop = reading.top
+    }
+    place()
+    holdLine(el, content, place)
+  })
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (!el || !remember || el.closest('[inert]')) return
+    let savedTop: number | undefined
+    return watchPosition(el, () => {
+      // At pagehide a browser can already be laying out for another viewport. Don't remeasure
+      // the message against that layout if the reader hasn't moved since we last saw it.
+      if (savedTop === el.scrollTop) return
+      const rows = el.querySelectorAll<HTMLElement>('[data-row]')
+      if (!rows.length) return
+      savedTop = el.scrollTop
+      // At the end, follow anything that arrived while away.
+      if (!newerRef.current && el.scrollHeight - el.scrollTop - el.clientHeight < 32) return markPlace(remember, { reading: undefined })
+      const top = el.getBoundingClientRect().top
+      const row = Array.from(rows).find((r) => r.getBoundingClientRect().bottom > top + 96)
+      if (!row) return
+      markPlace(remember, {
+        reading: {
+          row: row.dataset.row!,
+          first: rows[0].dataset.row,
+          last: rows[rows.length - 1].dataset.row,
+          offset: row.getBoundingClientRect().top - top,
+          top: el.scrollTop,
+        },
+      })
+    })
+  }, [remember, scrollRef])
 
   // History that lands is already scrolled to its end when it first paints.
   useLayoutEffect(() => {
@@ -893,7 +975,7 @@ export function Thread({
       (quoted && (() => quoted.getBoundingClientRect())) ??
       (handed && (() => handed.getBoundingClientRect()))
     const place = () => {
-      if (!message.isConnected) return done()
+      if (!message.isConnected) return settling.current?.()
       const top = parseFloat(getComputedStyle(el).paddingTop) || 0
       const room = el.clientHeight - top - under
       const frame = el.getBoundingClientRect()
@@ -916,20 +998,7 @@ export function Thread({
       void message.offsetWidth
       message.classList.add('found')
     }
-    // Until you scroll, or it's settled.
-    const ro = new ResizeObserver(() => place())
-    ro.observe(content)
-    const events = ['wheel', 'touchstart', 'keydown', 'pointerdown']
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const done = () => {
-      clearTimeout(timer)
-      ro.disconnect()
-      for (const e of events) el.removeEventListener(e, done)
-      if (settling.current === done) settling.current = undefined
-    }
-    for (const e of events) el.addEventListener(e, done, { passive: true })
-    timer = setTimeout(done, SETTLE_MS)
-    settling.current = done
+    holdLine(el, content, place)
   })
   useEffect(() => () => settling.current?.(), [])
 
@@ -995,7 +1064,8 @@ export function Thread({
                   ) : (
                     // Rows that leave (an edited message's old reply, an undo) fold away
                     // in place while the rest carries on.
-                    <AnimatePresence initial={false} mode="popLayout">
+                    // The saved reply can have a different key. Don't animate the preview out beside it.
+                    <AnimatePresence key={preview ? 'preview' : 'live'} initial={false} mode="popLayout">
                       {shown.map((row, i) => {
                         // 24px between exchanges; a reply sits closer (16px) to what it answers.
                         const gap = i === 0 ? '' : row.kind === 'turn' && shown[i - 1].kind === 'user' ? 'mt-4' : 'mt-6'

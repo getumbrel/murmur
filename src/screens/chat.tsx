@@ -1,3 +1,4 @@
+import { useSheetState } from '@/lib/restore'
 import { hermesOf } from '@/hermes/instance'
 import { chooseSettingsHermes } from '@/features/connection/scope'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
@@ -225,7 +226,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   const status = chat?.status ?? (starting ? 'thinking' : 'idle')
   // A routine's run reads as a report, under what the routine is.
   const runOfChat = useRunOf(agentId, id)
-  const run = useRunItems(runOfChat, useSolo(chat?.items ?? (starting ? [starting, ...startingMore] : [])))
+  const run = useRunItems(runOfChat, useSolo(chat?.preview ?? chat?.items ?? (starting ? [starting, ...startingMore] : [])))
   // Asleep while nothing of the agent can be reached (state/reach.ts).
   const hermes = hermesOf(agentId)
   const away = useAwayOn(hermes)
@@ -503,10 +504,10 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
 
   // The agent's apps, passwords and cards, from the composer's +: each opens over the chat, and an app's
   // question to try is asked here. Apps' "Add a login" opens Passwords over the chat too.
-  const [appsSheet, setAppsSheet] = useState(false)
-  const [mcpSheet, setMcpSheet] = useState(false)
+  const [appsSheet, setAppsSheet] = useSheetState<boolean>('appsSheet', false)
+  const [mcpSheet, setMcpSheet] = useSheetState<boolean>('mcpSheet', false)
   const appsItem = useAppsPlusItem(agent, () => setAppsSheet(true))
-  const [vaultSheet, setVaultSheet] = useState(false)
+  const [vaultSheet, setVaultSheet] = useSheetState<boolean>('vaultSheet', false)
   const [adding, setAdding] = useState<{ kind: VaultKind; site?: string }>()
   const vaultItems = useVaultPlusItems(agent, (start) => {
     if (start) setAdding({ kind: start })
@@ -550,10 +551,10 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
       ),
     [id, busy],
   )
-  const [modelSheet, setModelSheet] = useState(false)
+  const [modelSheet, setModelSheet] = useSheetState<boolean>('modelSheet', false)
   // What the agent remembers of this chat and what it's cost, in a sheet from the menu.
   const usage = useChatUsage(chat).data
-  const [info, setInfo] = useState(false)
+  const [info, setInfo] = useSheetState<boolean>('info', false)
   // Agreeing to stop asking in this chat; from a request's own "…", that request is allowed with it.
   const [stopAsking, setStopAsking] = useState<{ requestId?: string } | null>(null)
   // From the chat itself: Hermes's own count (`compressions`) goes up for a summary it then refuses.
@@ -1062,6 +1063,8 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
 
         <AskAgainContext.Provider value={whenBack}>
           <Thread
+            remember={id ? location : undefined}
+            preview={!!chat?.asOf || !!chat?.preview}
             // A fresh thread per chat, except the one just started here: it carries on in place.
             key={id && id !== born.current ? id : 'new'}
             items={reading ? NONE : items}
@@ -1192,7 +1195,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
                       stopping={chat?.stopping}
                       onStop={() => id && void stopRunning(id).catch(() => toast.error('Couldn’t stop that. Try again.'))}
                     />
-                    {!!chat?.asOf && <LastSeen at={chat.asOf} />}
+                    {!!chat?.asOf && (away || chat.stalled) && <LastSeen at={chat.asOf} />}
                     {agent && <ChatConnectCard runtimeId={chat?.runtimeId} agent={agent} />}
                     {umbrelKey.above(text)}
                   </>
