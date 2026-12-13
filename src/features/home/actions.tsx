@@ -1,5 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useState, useCallback, useMemo, type CSSProperties } from 'react'
+import { hermesOf } from '@/hermes/instance'
+import { stillOn } from '@/state/kept'
+import { useEffect, useState, useCallback, useMemo, type CSSProperties } from 'react'
 import { useLocation } from 'wouter'
 import { toast } from 'sonner'
 import { AgentEditorSheet, type AgentDraft } from '@/features/agents/agent-editor'
@@ -12,6 +14,7 @@ import { Orb, OrbStack } from '@/ui/orb'
 import { Sheet } from '@/ui/sheet'
 import {
   agentsKey,
+  saysGone,
   composeSoul,
   createAgent,
   deleteAgent,
@@ -28,6 +31,7 @@ import { HUES } from '@/lib/hues'
 import { useSectionWrites, useSections, sectionOf, type Section } from '@/state/sections'
 import { createGroup, useGroupCandidates, useGroupRows, type GroupRow } from './groups'
 import { useSameRows } from './keep-same'
+import { belongsTo } from './owner'
 import { SectionSheet, type SectionDraft } from './section-sheet'
 
 // Everything you can do to an agent from the roster, as one hook: call the
@@ -40,11 +44,12 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 export function useAgentActions() {
   const qc = useQueryClient()
   const [location, navigate] = useLocation()
-  const { data: agents = [] } = useAgents()
+  const roster = useAgents()
+  const agents = roster.data ?? []
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [editOpen, setEditOpen] = useState(false)
-  const [deleting, setDeleting] = useState<Agent | null>(null)
+  const [deleting, setDeleting] = useState<(Agent & { valid: () => boolean }) | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [grouping, setGrouping] = useState(false)
   const [group, setGroup] = useState<{ row: GroupRow; mode: 'rename' | 'delete' } | null>(null)
@@ -143,24 +148,35 @@ export function useAgentActions() {
 
   const askDelete = useCallback((agent: Agent) => {
     if (agent.isDefault) return
-    setDeleting(agent)
+    setDeleting({ ...agent, valid: stillOn(hermesOf(agent.id)) })
     setDeleteOpen(true)
   }, [])
 
+  const closeDelete = useCallback((id: string) => {
+    setDeleteOpen(false)
+    if (editing?.agent.id === id) setEditOpen(false)
+  }, [editing])
+
+  useEffect(() => {
+    if (deleteOpen && deleting && (!deleting.valid() || saysGone(roster, deleting.id))) closeDelete(deleting.id)
+  }, [deleteOpen, deleting, roster, closeDelete])
+
   const confirmDelete = async () => {
     if (!deleting) return
+    const { id, valid } = deleting
+    if (!valid()) return closeDelete(id)
     setBusy(true)
     try {
       await deleteAgent(deleting)
-      // Its chats and its page are gone with it.
-      if (location.startsWith(`/chat/${deleting.id}`) || location === `/agent/${deleting.id}`)
-        navigate('/', { replace: true })
-      qc.setQueryData<Agent[]>(agentsKey, (list) => list?.filter((a) => a.id !== deleting.id))
-      qc.removeQueries({ queryKey: ['chats', deleting.id] })
-      setDeleteOpen(false)
+      if (!valid()) return closeDelete(id)
+      if (belongsTo(window.location.pathname, id)) navigate('/', { replace: true })
+      closeDelete(id)
       void refresh()
-    } catch (e) {
-      fail(e)
+    } catch {
+      toast.error('Couldn’t delete that agent. Try again.')
+      if (valid()) await refresh()
+      const state = qc.getQueryState<Agent[]>(agentsKey)
+      if (!valid() || (state && saysGone({ ...state, isSuccess: state.status === 'success' }, id))) closeDelete(id)
     } finally {
       setBusy(false)
     }

@@ -47,6 +47,7 @@ import {
 import { sectionOf, setFolded, useFoldedMap, type Section } from '@/state/sections'
 import { newGroupChat, NewChatProblem, prefetchGroup, useGroupSummaries } from '@/state/groups'
 import { useAccessRequests } from '@/state/access'
+import { memberCount } from './owner'
 import { useServerTags } from '@/features/connection/tag'
 import { hermesOf } from '@/hermes/instance'
 import { useUnreachable } from '@/features/connection/unreachable'
@@ -747,9 +748,9 @@ const GroupRowView = memo(function GroupRowView({
     <span className="text-shimmer">Talking it over</span>
   ) : expanded ? (
     // Its chats are listed just below; say who's here instead.
-    <span className="text-ink-3">{group.memberIds.length} agents</span>
+    <span className="text-ink-3">{memberCount(group.memberIds.length)}</span>
   ) : (
-    <span className={cn(!group.subtitle && 'text-ink-3')}>{group.subtitle ?? `${group.memberIds.length} agents`}</span>
+    <span className={cn(!group.subtitle && 'text-ink-3')}>{group.subtitle ?? memberCount(group.memberIds.length)}</span>
   )
 
   return (

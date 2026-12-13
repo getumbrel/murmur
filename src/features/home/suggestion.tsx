@@ -9,7 +9,7 @@ import { useGroupSummaries } from '@/state/groups'
 import { useSections } from '@/state/sections'
 import { cn } from '@/lib/cn'
 import { TEMPLATES } from '@/features/templates/templates'
-import { useCanMakeGroups, useGroupRows } from './groups'
+import { useGroupCandidates, useGroupRows } from './groups'
 import type { Density } from './roster'
 
 // One gentle next step under the roster, so a short list still feels like a
@@ -36,11 +36,14 @@ const spring = { type: 'spring', duration: 0.5, bounce: 0.15 } as const
 type Props = { density: Density; onNewAgent: () => void; onNewGroup?: () => void; onNewSection?: () => void }
 
 export function Suggestion({ density, onNewAgent, onNewGroup, onNewSection }: Props) {
-  const { data: agents } = useAgents()
+  const roster = useAgents()
+  const agents = roster.data
   const groups = useGroupRows()
   // Until groups have loaded, "Start a group" would claim there are none.
-  const groupsLoaded = !useGroupSummaries().isPending
-  const canGroup = useCanMakeGroups()
+  const summaries = useGroupSummaries()
+  const groupsLoaded = summaries.isSuccess && summaries.dataUpdatedAt > 0 && roster.isSuccess && roster.dataUpdatedAt > 0
+  const candidates = useGroupCandidates()
+  const canGroup = candidates.length >= 2
   const sections = useSections()
   const [dismissed, setDismissed] = useState(() => ({
     agent: wasDismissed('agent'),
@@ -74,8 +77,7 @@ export function Suggestion({ density, onNewAgent, onNewGroup, onNewSection }: Pr
   // The roster settles first; then the card arrives.
   const roomy = density === 'roomy'
   // A group's agents all live on one server, so the card names ones that could be in it together.
-  const first = agents?.find((a) => agents.some((b) => b !== a && sameHermes(a.id, b.id)))
-  const together = agents?.filter((a) => !first || sameHermes(a.id, first.id)) ?? []
+  const together = candidates.filter(a => sameHermes(a.id, candidates[0].id))
   const faces =
     shown === 'group'
       ? together.slice(0, 3).map((a) => ({ id: a.id, hue: a.hue }))
