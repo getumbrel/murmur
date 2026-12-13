@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/hermes/gateway', () => ({ gateway: { onEvent: vi.fn(), onState: vi.fn() }, rpc: vi.fn() }))
-vi.mock('@/hermes/compat', () => ({ listProfiles: vi.fn() }))
+vi.mock('@/hermes/gateway', () => ({ gateway: { stateOf: () => 'open', onEvent: vi.fn(), onState: vi.fn() }, rpc: vi.fn() }))
+vi.mock('@/hermes/compat', () => ({ listEveryProfile: async () => [{ name: 'ada' }] }))
 const chats: Record<string, { id?: string; status: string; items: unknown[]; runtimeId?: string }> = {}
 vi.mock('@/state/chats', () => ({
   useChats: Object.assign(vi.fn(), { getState: () => ({ chats }), subscribe: vi.fn() }),
@@ -13,6 +13,22 @@ const { busiest, localActivities, mergeActivities, sameRemote, settledAt, shareS
 const { clearUnread } = (await import('@/state/chats')) as unknown as { clearUnread: ReturnType<typeof vi.fn> }
 
 describe('chats mid-turn', () => {
+  it('waits for the owner of a waiting chat before saying the first check is over', async () => {
+    const { rpc } = await import('@/hermes/gateway')
+    const { refreshActivity } = await import('./status')
+    vi.mocked(rpc)
+      .mockResolvedValueOnce({ sessions: [{ session_key: 'far', status: 'waiting', title: '' }] })
+      .mockResolvedValueOnce({ sessions: [{ id: 'far' }] })
+    const heard: unknown[] = []
+    const stop = useStatus.subscribe((s) => {
+      if (s.heard) heard.push([s.remote.far?.status, s.owners.far])
+    })
+    await refreshActivity()
+    stop()
+    useStatus.setState({ heard: false, remote: {}, owners: {} })
+    expect(heard).toEqual([['waiting', 'ada']])
+  })
+
   it('reads the chats on this page: working, waiting on you, or at rest once attached', () => {
     expect(
       localActivities({

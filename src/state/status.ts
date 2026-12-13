@@ -86,34 +86,36 @@ export const sameRemote = (a: Record<string, Remote>, b: Record<string, Remote>)
 async function refreshRemote() {
   // Each Hermes that's connected says what's mid-turn on it; one that's away has nothing to say.
   const asked = everyHermes().filter((hermes) => gateway.stateOf(hermes) === 'open')
-  const lists = await Promise.all(
-    asked.map((hermes) =>
-      rpc<{ sessions: LiveRow[] }>('session.active_list', {}, undefined, hermes).then(
-        (r) => r.sessions,
-        (error) => {
-          // One Hermes: its failure is the answer, as it always was.
-          if (asked.length === 1) throw error
-          return [] as LiveRow[]
-        },
+  try {
+    const lists = await Promise.all(
+      asked.map((hermes) =>
+        rpc<{ sessions: LiveRow[] }>('session.active_list', {}, undefined, hermes).then(
+          (r) => r.sessions,
+          (error) => {
+            // One Hermes: its failure is the answer, as it always was.
+            if (asked.length === 1) throw error
+            return [] as LiveRow[]
+          },
+        ),
       ),
-    ),
-  ).finally(() => {
+    )
+    const remote: Record<string, Remote> = {}
+    for (const row of lists.flat()) {
+      if (row.status === 'working' || row.status === 'waiting' || row.status === 'starting') {
+        remote[row.session_key] = { status: row.status === 'waiting' ? 'waiting' : 'working', title: row.title }
+      }
+    }
+    const { remote: before, owners } = useStatus.getState()
+    for (const id of Object.keys(before)) if (!remote[id] && owners[id]) markFinished(owners[id])
+    // While something's mid-turn this is asked every three seconds, and nearly every answer is the last one
+    // again. It's kept as it was then: a new one, however alike, would have every row that reads it render.
+    if (!sameRemote(before, remote)) useStatus.setState({ remote })
+    if (Object.keys(remote).some((id) => !owners[id])) await lookUpOwners()
+    schedulePoll(Object.keys(remote).length > 0)
+  } finally {
     // Whatever it said: nothing more will be known by waiting. (Not when there was nobody to ask yet.)
     if (asked.length && !useStatus.getState().heard) useStatus.setState({ heard: true })
-  })
-  const remote: Record<string, Remote> = {}
-  for (const row of lists.flat()) {
-    if (row.status === 'working' || row.status === 'waiting' || row.status === 'starting') {
-      remote[row.session_key] = { status: row.status === 'waiting' ? 'waiting' : 'working', title: row.title }
-    }
   }
-  const { remote: before, owners } = useStatus.getState()
-  for (const id of Object.keys(before)) if (!remote[id] && owners[id]) markFinished(owners[id])
-  // While something's mid-turn this is asked every three seconds, and nearly every answer is the last one
-  // again. It's kept as it was then: a new one, however alike, would have every row that reads it render.
-  if (!sameRemote(before, remote)) useStatus.setState({ remote })
-  if (Object.keys(remote).some((id) => !owners[id])) await lookUpOwners()
-  schedulePoll(Object.keys(remote).length > 0)
 }
 
 let pollTimer: ReturnType<typeof setTimeout> | undefined
