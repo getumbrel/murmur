@@ -133,6 +133,8 @@ type State = { chats: Record<string, Chat> }
 
 export const useChats = create<State>(() => ({ chats: {} }))
 
+// Two servers can use the same name for a live reply too.
+const runtimeKey = (runtime: string, hermes = firstHermes()) => (hermes ?? '') + ':' + runtime
 const runtimeToStored = new Map<string, string>()
 const requests = new Map<string, ServerRequest>()
 /** Requests for a runtime id we haven't bound yet: `session.resume` delivers
@@ -186,12 +188,16 @@ const hermesOfChat = (id: string) => {
 }
 
 function bindRuntime(id: string, runtimeId: string) {
-  runtimeToStored.set(runtimeId, id)
+  const hermes = hermesOfChat(id)
+  const previous = getChat(id)?.runtimeId
+  if (previous && previous !== runtimeId) runtimeToStored.delete(runtimeKey(previous, hermes))
+  runtimeToStored.set(runtimeKey(runtimeId, hermes), id)
   // Calls that name only the live chat go to its Hermes (hermes/route.ts).
-  noteHome(runtimeId, hermesOfChat(id))
+  noteHome(runtimeId, hermes)
   patch(id, () => ({ runtimeId }))
-  const waiting = parked.get(runtimeId)
-  parked.delete(runtimeId)
+  const key = runtimeKey(runtimeId, hermes)
+  const waiting = parked.get(key)
+  parked.delete(key)
   waiting?.forEach(onServerRequest)
 }
 
@@ -199,12 +205,13 @@ function bindRuntime(id: string, runtimeId: string) {
  * Resume a runtime that another store routes (a group member's copy of a
  * room). What it re-delivers waits with ours, and is handed back with it.
  */
-export async function resumeHolding<T extends { session_id: string }>(call: () => Promise<T>) {
+export async function resumeHolding<T extends { session_id: string }>(call: () => Promise<T>, hermes = firstHermes()) {
   attaching++
   try {
     const res = await call()
-    const held = parked.get(res.session_id) ?? []
-    parked.delete(res.session_id)
+    const key = runtimeKey(res.session_id, hermes)
+    const held = parked.get(key) ?? []
+    parked.delete(key)
     return { res, held }
   } finally {
     attaching--
@@ -1405,17 +1412,25 @@ export async function createChat(
 async function live(id: string) {
   const chat = getChat(id)
   if (!chat) throw new Error('Unknown chat')
+  const valid = stillHere(id)
   if (!chat.runtimeId) await attach(id)
+  if (!valid()) throw new Error('The chat changed.')
   return getChat(id)!.runtimeId!
 }
 
 /** Run an RPC on a chat, re-attaching once if Hermes forgot the runtime id. */
 async function onChat<T>(id: string, method: string, params: Record<string, unknown> = {}) {
-  const call = async () => rpc<T>(method, { session_id: await live(id), ...params }, undefined, hermesOfChat(id))
+  const hermes = hermesOfChat(id)
+  const valid = stillHere(id, hermes)
+  const call = async () => {
+    const runtime = await live(id)
+    if (!valid()) throw new Error('The chat changed.')
+    return rpc<T>(method, { session_id: runtime, ...params }, undefined, hermes, valid)
+  }
   try {
     return await call()
   } catch (e) {
-    if ((e as { code?: number }).code === 4001) {
+    if (valid() && (e as { code?: number }).code === 4001) {
       patch(id, () => ({ runtimeId: undefined }))
       return call()
     }
@@ -1476,6 +1491,8 @@ type SendOptions = {
 export async function send(id: string, text: string, files: File[] = [], opts: SendOptions = {}) {
   const chat = getChat(id)
   if (!chat) return
+  const valid = stillHere(id)
+  if (!valid()) return
   const { itemId = uid('u'), shown = text } = opts
   const busy = isBusy(chat)
   const stopping = stoppingReply.get(id)
@@ -1503,9 +1520,10 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
   // Stop can be acknowledged while Hermes still accepts (then discards)
   // corrections. Keep these words here until that reply actually ends.
   if (stopping) await new Promise<void>((resolve) => stopping.add(resolve))
-  if (!unsent.has(itemId)) return
+  if (!valid() || !unsent.has(itemId)) return
   // (A copy's first message: Hermes names the chat from it.)
   await releaseStandIn(id)
+  if (!valid()) return
   await deliver(id, itemId, { steer: busy && !stopping, change: reply, queued: !!stopping, voice: opts.voice })
 }
 
@@ -1673,10 +1691,13 @@ async function deliver(
   const chat = getChat(id)
   const message = unsent.get(itemId)
   if (!chat || !message) return
+  const hermes = hermesOf(chat.profile)
+  const valid = stillHere(id, hermes)
   const { text, files } = message
   try {
     // Held while the connection's down, or about to go with a restart; it's thinking from when it goes.
-    await whenRestarted(hermesOf(chat.profile))
+    await whenRestarted(hermes)
+    if (!valid()) return
     // (A nudge for the reply under way starts nothing of its own: it's asked when it goes as a message.)
     const asking = () => {
       asked.set(id, Date.now())
@@ -1690,15 +1711,19 @@ async function deliver(
       if (isPhoto(file)) {
         if (up) {
           await onChat(id, 'image.detach', { path: up })
+          if (!valid()) return
           await onChat(id, 'image.attach', { path: up })
+          if (!valid()) return
           continue
         }
         const photo = await fitPhoto(file)
         const data = await readDataUrl(photo)
+        if (!valid()) return
         const res = await onChat<{ path?: string }>(id, 'image.attach_bytes', {
           content_base64: data.split(',')[1] ?? '',
           filename: photo.name || 'image.png',
         })
+        if (!valid()) return
         if (res.path) {
           patchAttachment(id, itemId, i, { path: res.path })
           if (file.name) rememberUpload(res.path, file.name)
@@ -1711,10 +1736,13 @@ async function deliver(
         // Onto Hermes's disk, then attached from there. (PDFs too: pdf.attach
         // needs poppler, which Hermes may not have.)
         dir ??= await attachmentsDir(chat.profile)
+        if (!valid()) return
         const path = await upload(file, dir, (progress) => patchAttachment(id, itemId, i, { progress }), hermesOf(chat.profile)).finally(() =>
           patchAttachment(id, itemId, i, { progress: undefined }),
         )
+        if (!valid()) return
         const res = await onChat<{ path?: string; ref_path?: string; uploaded?: boolean }>(id, 'file.attach', { path })
+        if (!valid()) return
         // Outside the chat's folder, Hermes copies it to where it already is, under a second name: ours will do.
         if (res.uploaded && res.path) void api.delete('/api/files', { path: res.path }, on(hermesOf(chat.profile))).catch(() => {})
         const ref = res.uploaded ? path : res.ref_path
@@ -1736,6 +1764,7 @@ async function deliver(
     const redirect = change != null
     const question = steer && !redirect ? waitingOn(getChat(id)) : undefined
     if (question) await replyInstead(id, question)
+    if (!valid()) return
     // While it's working, a new message steers the current reply instead of
     // waiting its turn — the way you'd interrupt a person mid-thought. (Before
     // the agent is up, Hermes 0.23 and older can't steer it yet: then it's for
@@ -1747,9 +1776,9 @@ async function deliver(
       if (kept) hold(chat, { ...kept, after, checking: true })
       try {
         type Verdict = { status?: string; voice_stopped?: boolean; execution_generation?: number }
-        const current = () => (ends.get(id) ?? 0) === change && isBusy(getChat(id)) && !stoppingReply.has(id)
+        const current = () => valid() && (ends.get(id) ?? 0) === change && isBusy(getChat(id)) && !stoppingReply.has(id)
         const res = redirect
-          ? await rpc<Verdict>('session.redirect', { session_id: await live(id), text: prompt }, undefined, hermesOfChat(id), current)
+          ? await rpc<Verdict>('session.redirect', { session_id: await live(id), text: prompt }, undefined, hermes, current)
           : await onChat<Verdict>(id, 'session.steer', { text: prompt })
         steering = res?.voice_stopped || res?.status === 'queued' ? 'queued'
           : redirect && res?.status === 'redirected' ? 'redirected' : res?.status === 'rejected' ? 'rejected' : 'unknown'
@@ -1764,6 +1793,7 @@ async function deliver(
         const code = (e as { code?: number } | null)?.code
         steering = code === 4010 || code === -32601 ? 'rejected' : code === 4009 ? 'refused' : 'unknown'
       }
+      if (!valid()) return
       if (redirect && (steering === 'rejected' || steering === 'refused')) {
         unsent.delete(itemId)
         prompts.delete(itemId)
@@ -1812,11 +1842,13 @@ async function deliver(
         : {}
       if (steer) asking()
       let from = 0
-      const submit = () => (
-        (from = ends.get(id) ?? 0),
-        onChat<SubmitResult>(id, 'prompt.submit', { text: prompt, profile: chat.profile, ...spoken, ...(queued && { queued: true }) })
-      )
+      const submit = () => {
+        if (!valid()) throw new Error('The chat changed.')
+        from = ends.get(id) ?? 0
+        return onChat<SubmitResult>(id, 'prompt.submit', { text: prompt, profile: chat.profile, ...spoken, ...(queued && { queued: true }) })
+      }
       const res = question ? await whileSettling(submit) : await submit()
+      if (!valid()) return
       // Taken only now (sent again, say, once Hermes was back): an answer asked for meanwhile can't know of it.
       asked.set(id, Date.now())
       taking(id, itemId, res, from)
@@ -1825,6 +1857,7 @@ async function deliver(
     release(chat, [itemId])
     taken(id, itemId)
   } catch (e) {
+    if (!valid()) return
     taken(id, itemId)
     patch(id, (c) => ({
       status: 'error',
@@ -2009,6 +2042,7 @@ export async function resend(id: string, itemId: string, text: string) {
 async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>, prompt: string, shown: string) {
   const chat = getChat(id)
   if (!chat) return
+  const valid = stillHere(id)
   const before = chat.items
   const index = before.findIndex((i) => i.id === target.id)
   // A new id, so the old reply leaves and the new one arrives; the bubble stays put.
@@ -2025,7 +2059,10 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
   prompts.set(next.id, prompt)
   const queued = (target.attachments ?? []).flatMap((a) => (a.kind === 'image' && a.path ? [a.path] : []))
   try {
-    for (const path of queued) await onChat(id, 'image.attach', { path })
+    for (const path of queued) {
+      await onChat(id, 'image.attach', { path })
+      if (!valid()) return
+    }
     const from = ends.get(id) ?? 0
     const res = await onChat<SubmitResult>(id, 'prompt.submit', {
       text: prompt,
@@ -2035,8 +2072,9 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
       // Asking the very first message again empties the chat before it's answered.
       confirm_empty_truncate: true,
     })
-    taking(id, next.id, res, from)
+    if (valid()) taking(id, next.id, res, from)
   } catch (e) {
+    if (!valid()) return
     // A picture queued for this try mustn't ride along with your next message.
     for (const path of queued) void onChat(id, 'image.detach', { path }).catch(() => {})
     // Hermes forgot it and what came after already (a gateway Hermes cuts the chat, then asks): the
@@ -2064,6 +2102,7 @@ const askedAfterRestart = new Set<string>()
 async function askWhenBack(id: string, itemId: string) {
   const chat = getChat(id)
   if (!chat) return
+  const valid = stillHere(id)
   const mineThen = chat.items.find((i) => i.id === itemId)
   if (mineThen?.kind === 'user') askedAfterRestart.add(mineThen.was ?? mineThen.id)
   // Said where its reply would be: after it and what the agent got to, before anything said since.
@@ -2080,8 +2119,10 @@ async function askWhenBack(id: string, itemId: string) {
   try {
     await whenRestarted(hermesOf(chat.profile))
   } catch {
-    return stop()
+    if (valid()) stop()
+    return
   }
+  if (!valid()) return
   const now = getChat(id)
   const mine = now?.items.find((i) => i.id === itemId)
   if (!now || mine?.kind !== 'user' || now.items.findLast((i) => i.kind === 'user') !== mine || isBusy(now)) return stop()
@@ -2092,6 +2133,7 @@ async function askWhenBack(id: string, itemId: string) {
     mine.rowId == null
       ? (await readRows(id, now.profile, 0, { limit: 40, pictures: false }).catch(() => [] as Row[])).findLast((r) => isYours(r))
       : undefined
+  if (!valid()) return
   const rowId = mine.rowId ?? (saved?.content?.trim() === prompt.trim() ? saved.id : undefined)
   if (rowId == null) return stop()
   try {
@@ -2970,7 +3012,7 @@ export async function deleteChat(id: string, profile = getChat(id)?.profile ?? m
   } else {
     if (chat?.profile === profile && chat.runtimeId) {
       await close(chat.runtimeId)
-      if (valid()) runtimeToStored.delete(chat.runtimeId)
+      if (valid()) runtimeToStored.delete(runtimeKey(chat.runtimeId, hermes))
     }
     await deleteHere(id, profile, call, close)
   }
@@ -3036,7 +3078,7 @@ function forget(id: string) {
   asking.delete(id)
   finishStop(id)
   const live = getChat(id)?.runtimeId
-  if (live) runtimeToStored.delete(live)
+  if (live) runtimeToStored.delete(runtimeKey(live, hermesOfChat(id)))
   untold.delete(id)
   begunElsewhere.delete(id)
   splitTurns.delete(id)
@@ -3049,7 +3091,9 @@ function forget(id: string) {
   unread.get(id)?.()
   const mine = new Set<string>()
   for (const item of getChat(id)?.items ?? []) {
-    if (item.kind !== 'user') continue
+    if (isAsking(item)) requests.delete(item.requestId)
+    if (item.kind !== 'user' && item.kind !== 'next') continue
+    spokenNext.delete(item.id)
     prompts.delete(item.id)
     unsent.delete(item.id)
     onceSaved(item.id)
@@ -3063,6 +3107,7 @@ function forget(id: string) {
   pendingReasoning.delete(id)
   asked.delete(id)
   viewing.delete(id)
+  replying.delete(id)
   reach.delete(id)
 }
 
@@ -3125,15 +3170,17 @@ const replying = new Set<string>()
  * reply has stopped.
  */
 async function replyInstead(id: string, question: Question) {
+  const valid = stillHere(id)
   requests.delete(question.requestId)
   patch(id, (c) => ({ items: c.items.map((i) => (i === question ? { ...i, status: 'answered', answers: {} } : i)) }))
   replying.add(id)
   try {
     await onChat(id, 'session.interrupt').catch(() => {})
-    await until(id, (c) => !isBusy(c), 8000)
+    if (valid()) await until(id, (c) => !valid() || !isBusy(c), 8000)
   } finally {
-    replying.delete(id)
+    if (valid()) replying.delete(id)
   }
+  if (!valid()) return
   // Thinking about the message from here, as any message sent to an idle chat is.
   patch(id, () => ({ status: 'thinking' }))
 }
@@ -3192,11 +3239,12 @@ function onServerRequest(req: ServerRequest) {
   const secret = SECRET_ASKS[req.method]
   if (req.method !== 'approval' && req.method !== 'clarify' && !secret) return false
   const runtimeId = String(params.session_id ?? '')
-  const id = runtimeToStored.get(runtimeId)
+  const key = runtimeKey(runtimeId, req.hermes)
+  const id = runtimeToStored.get(key)
   // Only re-deliveries wait: a live request for an id we don't know is
   // someone else's (a group member's), so let the next handler have it.
   if (!id && attaching && req.replayed) {
-    parked.set(runtimeId, [...(parked.get(runtimeId) ?? []), req])
+    parked.set(key, [...(parked.get(key) ?? []), req])
     return true
   }
   if (!id) return false
@@ -3306,7 +3354,8 @@ function onEvent(ev: GatewayEvent) {
   const runtimeId = (ev as { session_id?: string }).session_id ?? ''
   // Most events name the live session; the agent's own tapback names the stored chat.
   const id =
-    runtimeToStored.get(runtimeId) ?? (ev.type === 'message.reaction' && getChat(runtimeId) ? runtimeId : undefined)
+    runtimeToStored.get(runtimeKey(runtimeId, ev.hermes)) ??
+    (ev.type === 'message.reaction' && getChat(runtimeId) && (!ev.hermes || ev.hermes === hermesOfChat(runtimeId)) ? runtimeId : undefined)
   if (!id) return
   const payload = ((ev as { payload?: P }).payload ?? {}) as P
   const text = typeof payload.text === 'string' ? payload.text : ''
@@ -4003,9 +4052,9 @@ export function friendlyError(raw: string) {
  * also gets request.cancel; this catches cards brought back by a replay or a
  * reload. It names approvals by their own id, or none for all of the chat's.
  */
-function cancelApprovals(payload: P) {
-  const id = runtimeToStored.get(String(payload.session_id ?? '')) ?? (typeof payload.stored_session_id === 'string' ? payload.stored_session_id : '')
-  if (!id || !getChat(id)) return
+function cancelApprovals(payload: P, hermes = firstHermes()) {
+  const id = runtimeToStored.get(runtimeKey(String(payload.session_id ?? ''), hermes)) ?? (typeof payload.stored_session_id === 'string' ? payload.stored_session_id : '')
+  if (!id || !getChat(id) || hermesOfChat(id) !== hermes) return
   const named = Array.isArray(payload.request_ids) ? payload.request_ids.map(String) : []
   const hit = (i: ChatItem): i is Extract<ChatItem, { kind: 'approval' }> =>
     i.kind === 'approval' && i.status === 'pending' && (!named.length || (!!i.approvalId && named.includes(i.approvalId)))
@@ -4054,8 +4103,8 @@ function changedKind(hermes: string | null) {
     const lapsed = chat.items.filter(isAsking)
     for (const i of lapsed) requests.delete(i.requestId)
     if (chat.runtimeId) {
-      runtimeToStored.delete(chat.runtimeId)
-      parked.delete(chat.runtimeId)
+      runtimeToStored.delete(runtimeKey(chat.runtimeId, hermes))
+      parked.delete(runtimeKey(chat.runtimeId, hermes))
     }
     patch(chat.id, (c) => ({
       runtimeId: undefined,
@@ -4077,9 +4126,10 @@ function changedKind(hermes: string | null) {
  * on at once, so the next reply reaches this page from its start; the rest wait
  * until they're used.
  */
-function reclaimed(runtimeId: string) {
-  const id = runtimeToStored.get(runtimeId)
-  runtimeToStored.delete(runtimeId)
+function reclaimed(runtimeId: string, hermes = firstHermes()) {
+  const key = runtimeKey(runtimeId, hermes)
+  const id = runtimeToStored.get(key)
+  runtimeToStored.delete(key)
   const chat = id ? getChat(id) : undefined
   // Told after this page got back on: the connection it has now is another one, and stays.
   if (!chat || chat.runtimeId !== runtimeId) return
@@ -4123,8 +4173,8 @@ export function wireChats() {
   // (A Hermes's first word, on this page's first connection to it, changes nothing.)
   gateway.onModel((_model, hermes, was) => was && changedKind(hermes))
   gateway.onEvent((ev) => {
-    if (ev.type === 'session.reclaimed') reclaimed(String((ev as { payload?: P }).payload?.session_id ?? ''))
-    if (ev.type === 'approval.cancelled') cancelApprovals(((ev as { payload?: P }).payload ?? {}) as P)
+    if (ev.type === 'session.reclaimed') reclaimed(String((ev as { payload?: P }).payload?.session_id ?? ''), ev.hermes)
+    if (ev.type === 'approval.cancelled') cancelApprovals((ev as { payload?: P }).payload ?? {}, ev.hermes)
   })
   // After a reconnect, re-attach the chat on screen and any that are busy, so
   // their events flow again (Hermes's client replays anything we missed). The
@@ -4142,7 +4192,7 @@ export function wireChats() {
       if (viewing.has(chat.id) || isBusy(chat) || recovering(chat.id)) {
         reattach(chat.id)
       } else if (chat.runtimeId) {
-        runtimeToStored.delete(chat.runtimeId)
+        runtimeToStored.delete(runtimeKey(chat.runtimeId, hermes))
         patch(chat.id, () => ({ runtimeId: undefined }))
       }
     }

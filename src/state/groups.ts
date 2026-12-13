@@ -898,7 +898,8 @@ async function listenIn(id: string) {
               // Resuming rebuilds the agent with this as its surface; keep the
               // room's own, or Hermes would fall back to its terminal's.
               ...(row.source ? { source: row.source } : {}),
-            }),
+            }, undefined, hermesOf(m.profile)),
+            hermesOf(m.profile),
           )
           runtimes.set(res.session_id, { room: id, member: m.member_id })
           waiting.forEach(onServerRequest)

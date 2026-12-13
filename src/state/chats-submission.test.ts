@@ -15,7 +15,7 @@ vi.mock('@/hermes/gateway', () => ({
   rpc: (...args: unknown[]) => rpc(...args),
   useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
   whenOpen: async () => {},
-  whenRestarted: async () => {},
+  whenRestarted: vi.fn(async () => {}),
 }))
 vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
 vi.stubGlobal('window', { addEventListener: () => {}, setTimeout, clearTimeout })
@@ -272,8 +272,9 @@ describe('two servers with a copy of the same chat', () => {
     expect(stored.has('murmur@vps:outbox:copied')).toBe(false)
     leaveChat(id)
     await openChat(id, 'vps~default')
-    emit('message.complete', { text: 'Done', status: 'complete' })
+    events.forEach((fn) => fn({ type: 'message.complete', session_id: 'rt', hermes: 'vps', payload: { text: 'Done', status: 'complete' } } as GatewayEvent))
     await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(getChat(id)?.status).toBe('idle')
     expect(rpc.mock.calls.filter(([method]) => method === 'prompt.submit')).toEqual([])
     await openChat(id, 'default')
     expect(getChat(id)?.items).toMatchObject([{ kind: 'next', text: 'For first only' }])
@@ -306,5 +307,42 @@ describe('two servers with a copy of the same chat', () => {
       ['session.steer', 'Pack lunch', here],
       ['session.redirect', 'Have lunch here', here],
     ])
+  })
+
+  it.each(['now', 'change', 'after'])('never forwards %s to the other copy when the connection returns', async (action) => {
+    const { whenRestarted } = await import('@/hermes/gateway')
+    const { changeNext, changeCourse } = await import('./chats')
+    let connect!: () => void
+    const wait = new Promise<void>((resolve) => { connect = resolve })
+    const id = 'drop-' + action
+    await openChat(id, 'vps~default')
+    vi.mocked(whenRestarted).mockReturnValueOnce(wait)
+    if (action === 'change') {
+      expect(changeCourse(id, 'Lunch')).toBe(true)
+    } else {
+      await sendNext(id, 'Lunch')
+      if (action === 'now') changeNext(id, getChat(id)!.items.at(-1)!.id, 'now')
+      else events.forEach((fn) => fn({ type: 'message.complete', session_id: 'rt', hermes: 'vps', payload: { status: 'complete' } } as GatewayEvent))
+    }
+    await vi.waitFor(() => expect(vi.mocked(whenRestarted).mock.results.at(-1)?.value).toBe(wait))
+    await openChat(id, 'default')
+    connect()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(rpc.mock.calls.filter(([method]) => ['session.redirect', 'session.steer', 'prompt.submit'].includes(method))).toEqual([])
+    expect(stored.get('murmur@vps:outbox:' + id)).toContain('Lunch')
+    expect(getChat(id)?.items).toEqual([])
+  })
+
+  it('ignores the previous server’s events when both copies have the same live name', async () => {
+    rpc.mockImplementation(async () => ({ session_id: 'same', running: true }))
+    await openChat('twins', 'default')
+    await openChat('twins', 'vps~default')
+    await sendNext('twins', 'Pack lunch')
+    const say = (hermes: string, text: string) => events.forEach((fn) =>
+      fn({ type: 'message.delta', session_id: 'same', hermes, payload: { text } } as GatewayEvent))
+    say('env', 'Other')
+    say('vps', 'Mine')
+    expect(getChat('twins')?.items.filter((item) => item.kind === 'assistant')).toMatchObject([{ text: 'Mine' }])
+    expect(getChat('twins')?.items.find((item) => item.kind === 'next')?.text).toBe('Pack lunch')
   })
 })
