@@ -58,7 +58,10 @@ export function reasoningLines(text: string): ReasoningLine[] {
 /** The prose beneath the latest title. Don't show the next title as prose while its bold marks are still arriving. */
 export function latestThinking(text: string) {
   const lines = reasoningLines(text)
-  if (lines.at(-1)?.text.trimStart().startsWith('**')) lines.pop()
+  // The next title can start right against the last sentence. A single
+  // opening or closing star can arrive in its own chunk.
+  const last = lines.at(-1)
+  if (last && !last.title) last.text = last.text.replace(/(^[ \t]*|[.!?…:)])\*(?:\*[^*\n]*\*?)?$/, '$1')
   return lines
     .slice(lines.findLastIndex((line) => line.title) + 1)
     .map((line) => line.text)

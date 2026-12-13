@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { currentTitle, reasoningLines, titleOf } from './reasoning'
+import { currentTitle, latestThinking, reasoningLines, titleOf } from './reasoning'
 
 // ChatGPT's reasoning summaries, the way Hermes streams them: sections with a bold title, a blank line between.
 const SUMMARY =
@@ -29,6 +29,22 @@ describe('what the agent is thinking about', () => {
   it('is nothing for reasoning in plain prose', () => {
     expect(currentTitle('The user wants a meal plan. Let me think about what **they** need.')).toBeNull()
     expect(currentTitle('')).toBeNull()
+  })
+
+  it('keeps a title out of the preceding thought at every point in the stream', () => {
+    const heading = '**Testing the sign-in**'
+    for (const gap of ['', '\n', '\n\n', '\n  ']) {
+      const start = '**Checking the logs**\n\nThey look clean.' + gap
+      for (let i = 0; i < heading.length; i++) {
+        const chunk = start + heading.slice(0, i)
+        expect(currentTitle(chunk)).toBe('Checking the logs')
+        expect(latestThinking(chunk)).toBe('They look clean.')
+      }
+      expect(latestThinking(start + heading)).toBe('')
+    }
+    expect(latestThinking('**Checking***')).toBe('')
+    expect(latestThinking('**Checking****Test*')).toBe('')
+    expect(latestThinking('Check **two** places.**Next** in the list.')).toBe('Check two places.Next in the list.')
   })
 
   it('takes Markdown headings too, without their colon', () => {
