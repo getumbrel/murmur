@@ -614,3 +614,51 @@ it('remembers an automatic submission before its receipt and recognises it on re
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(submits()).toHaveLength(1)
 })
+
+it.each([true, false])('keeps a repeated correction separate from the first question on reload (saved: %s)', async (saved) => {
+  const id = 'repeat'
+  get.mockResolvedValue({ messages: [] })
+  rpc.mockImplementation(async (method) => method === 'session.resume'
+    ? { session_id: 'rt', running: false } : { submission_id: 'first', status: 'queued' })
+  await openChat(id, 'default')
+  await send(id, 'Try again')
+  emit('message.start')
+  emit('message.delta', { text: 'Let me check' })
+  rpc.mockRejectedValueOnce(new Error('Lost connection to Hermes'))
+    .mockResolvedValue({ session_id: 'rt', running: true })
+  await send(id, 'Try again')
+  get.mockResolvedValue({ messages: [
+    { id: 1, role: 'user', timestamp: 1, content: 'Try again' },
+    { id: 2, role: 'assistant', timestamp: 2, content: 'Let me check.' },
+    ...(saved ? [{ id: 3, role: 'user', timestamp: 3, content: 'Try again' }] : []),
+  ] })
+  const page = await reopen(id, { running: false })
+  if (!saved) await vi.waitFor(() => expect(page.getChat(id)?.returned).toHaveLength(1))
+  expect(page.takeBack(id)).toEqual(saved ? [] : ['Try again'])
+  expect(held(id)).toEqual([])
+})
+
+it.each([
+  { saved: true, lost: 1 }, { saved: true, lost: 2 }, { saved: false, lost: 1 }, { saved: false, lost: 2 },
+])('recognises corrections saved together across a reload (already saved: $saved, missing receipt: $lost)', async ({ saved, lost }) => {
+  const id = await replying()
+  const error = new Error('Lost connection to Hermes')
+  if (lost === 1) rpc.mockRejectedValueOnce(error)
+  await send(id, 'Keep it cheap')
+  if (lost === 2) rpc.mockRejectedValueOnce(error)
+  await send(id, 'No taxis')
+  const messages = [...LISBON,
+    { id: 2, role: 'assistant', timestamp: 2, content: 'Day one.' },
+    { id: 3, role: 'user', timestamp: 3, content: 'Keep it cheap\nNo taxis' },
+    { id: 4, role: 'assistant', timestamp: 4, content: 'Walk.' },
+  ]
+  if (saved) get.mockResolvedValue({ messages })
+  const page = await reopen(id, { running: !saved })
+  if (!saved) {
+    get.mockResolvedValue({ messages })
+    emit('message.complete', { text: 'Walk.', persisted_turn: { user_row_id: 3, final_assistant_row_id: 4 } })
+  }
+  await vi.waitFor(() => expect(held(id)).toEqual([]))
+  expect(page.takeBack(id)).toEqual([])
+  expect(said(page.getChat(id)!.items).slice(-2)).toEqual(['user: Keep it cheap\nNo taxis', 'assistant: Walk.'])
+})

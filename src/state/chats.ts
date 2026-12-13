@@ -618,6 +618,63 @@ async function readChange(id: string) {
   }
 }
 
+type Sent = Extract<ChatItem, { kind: 'user' }>
+
+/** Match each saved row once. Leave just the unsaved messages in yours.
+ * A reload needs the same boundaries and order as a live history read. */
+function matchSent(yours: Sent[], rows: ChatItem[], checks: Held[], shown?: Map<number, ChatItem>) {
+  for (const check of checks) {
+    const at = yours.findIndex((y) => y.id === check.id)
+    if (at < 0) continue
+    const mine = yours[at]
+    // The first question may still have had no row number when the same
+    // words were sent again. Reserve its first occurrence for that question.
+    if (check.original) {
+      const first = rows.find((i) => i.kind === 'user' && i.text === check.original && (i.rowId ?? 0) > (check.after ?? 0))
+      if (first?.kind === 'user') yours[at] = { ...mine, checkingAfter: first.rowId }
+    }
+    // Acknowledged neighbours no longer need a place in the outbox, but
+    // their words can still be part of the row that proves delivery.
+    if (check.group) {
+      let insert = at
+      for (const note of check.group) {
+        const known = yours.findIndex((y) => y.id === note.id)
+        if (known >= 0) insert = known + 1
+        else yours.splice(insert++, 0, { ...note, kind: 'user', at: mine.at, steered: true })
+      }
+    }
+  }
+  const saved = new Map<string, Sent>()
+  const joined: string[] = []
+  for (const i of [...rows].reverse()) {
+    if (i.kind !== 'user' || i.rowId == null || shown?.has(i.rowId)) continue
+    const k = yours.findLastIndex((y) => y.text === i.text && (i.rowId ?? 0) > (y.checkingAfter ?? -1))
+    if (k >= 0) saved.set(i.id, yours.splice(k, 1)[0])
+    else if (i.text.includes('\n') && yours.some((y) => y.checkingAfter != null)) {
+      // Several corrections taken together are one row. Require the whole
+      // row in order, including every newline, and consume each note once.
+      for (let end = yours.length - 1; end > 0; end--) {
+        let words = ''
+        let uncertain = false
+        let start = end
+        for (; start >= 0; start--) {
+          const note = yours[start]
+          if (!note.steered || (i.rowId ?? 0) <= (note.checkingAfter ?? -1)) break
+          uncertain ||= note.checkingAfter != null
+          words = words ? note.text + '\n' + words : note.text
+          if (words.length >= i.text.length) break
+        }
+        if (!uncertain || words !== i.text) continue
+        const group = yours.splice(start, end - start + 1)
+        saved.set(i.id, group[0])
+        joined.push(...group.slice(1).map((note) => note.id))
+        break
+      }
+    }
+  }
+  return { saved, joined }
+}
+
 /**
  * A turn this page didn't start: sent from another device, or an edit, retry
  * or queued turn begun elsewhere. Its message never came through here, but
@@ -666,34 +723,8 @@ async function catchUp(
   // one that steered a reply (in that reply, or as the turn Hermes answered next), or one sent while
   // this read. It has only its words to be known by: each goes with the newest saved message in them.
   const yours = current.items.filter((i): i is Extract<ChatItem, { kind: 'user' }> => i.kind === 'user' && i.rowId == null)
-  const saved = new Map<string, Extract<ChatItem, { kind: 'user' }>>()
-  const joined: string[] = []
-  for (const i of [...said, ...asking].reverse()) {
-    if (i.kind !== 'user' || shown.has(i.rowId ?? -1)) continue
-    const k = yours.findLastIndex((y) => y.text === i.text && (i.rowId ?? 0) > (y.checkingAfter ?? -1))
-    if (k >= 0) saved.set(i.id, yours.splice(k, 1)[0])
-    else if (i.text.includes('\n') && yours.some((y) => y.checkingAfter != null)) {
-      // Several corrections taken together are one row. Require the whole
-      // row in order, including every newline, and consume each note once.
-      for (let end = yours.length - 1; end > 0; end--) {
-        let words = ''
-        let uncertain = false
-        let start = end
-        for (; start >= 0; start--) {
-          const note = yours[start]
-          if (!note.steered || (i.rowId ?? 0) <= (note.checkingAfter ?? -1)) break
-          uncertain ||= note.checkingAfter != null
-          words = words ? note.text + '\n' + words : note.text
-          if (words.length >= i.text.length) break
-        }
-        if (!uncertain || words !== i.text) continue
-        const group = yours.splice(start, end - start + 1)
-        saved.set(i.id, group[0])
-        joined.push(...group.slice(1).map((note) => note.id))
-        break
-      }
-    }
-  }
+  const checks = checkingWords(current) ? held(chat).filter((m) => m.checking) : []
+  const { saved, joined } = matchSent(yours, [...said, ...asking], checks, shown)
   // One of yours answered before the turn began isn't its message, which isn't saved yet. (Known
   // only by its words where Hermes doesn't say which row a message of yours is: 0.21. A reply
   // whose row is from before it answered another.)
@@ -1609,17 +1640,13 @@ function bringBackNext(id: string) {
   const absent = held(chat).filter((m) => !here.has(m.id))
   const checks = absent.filter((m) => m.checking)
   if (checks.length) {
-    const seen = new Set<string>()
-    const restored: ChatItem[] = []
-    for (const m of checks) {
-      const match = chat.items.find((i) => i.kind === 'user' && !seen.has(i.id) && (i.rowId ?? -1) > (m.after ?? -1) && i.text === m.text)
-      if (match) {
-        seen.add(match.id)
-        release(chat, [m.id])
-      } else {
-        restored.push({ kind: 'user', id: m.id, text: m.text, at: Date.now(), pending: true, checkingAfter: m.after ?? 0, steered: true, steering: true })
-      }
-    }
+    const yours = checks.map((m): Sent => ({
+      kind: 'user', id: m.id, text: m.text, at: Date.now(), pending: true,
+      checkingAfter: m.after ?? 0, steered: true, steering: true,
+    }))
+    const { saved, joined } = matchSent(yours, chat.items, checks)
+    release(chat, [...joined, ...Array.from(saved.values(), (i) => i.id)])
+    const restored = yours.filter((i) => i.checkingAfter != null)
     if (restored.length) patch(id, (c) => ({ items: [...c.items, ...restored] }))
   }
   const kept = absent.filter((m) => m.next)
@@ -1804,7 +1831,15 @@ async function deliver(
     if (!question && steer && !files.length) {
       const after = newestHere(id)
       const kept = held(chat).find((m) => m.id === itemId)
-      if (kept) await hold(chat, { ...kept, after, checking: true })
+      if (kept) {
+        const before = chat.items.slice(0, chat.items.findIndex((i) => i.id === itemId))
+        const start = before.findLastIndex((i) => i.kind === 'user' && (!i.steered || i.rowId != null))
+        const question = before[start]
+        const original = question?.kind === 'user' && question.rowId == null ? question.text : undefined
+        const others = before.slice(start + 1).flatMap((i) => i.kind === 'user' && i.steered ? [{ id: i.id, text: i.text }] : [])
+        const group = others.length ? [...others, { id: itemId, text: kept.text }] : undefined
+        await hold(chat, { ...kept, after, checking: true, original, group })
+      }
       if (!valid()) return
       try {
         type Verdict = { status?: string; voice_stopped?: boolean; execution_generation?: number }

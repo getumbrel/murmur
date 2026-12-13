@@ -20,6 +20,10 @@ export type Held = {
   after?: number
   /** It may already be part of the live reply. Check history before giving it back. */
   checking?: boolean
+  /** An earlier question that hadn't been given a row yet. */
+  original?: string
+  /** Consecutive corrections Hermes may save together in a single row. */
+  group?: { id: string; text: string }[]
   /** Ask next on its way. A reconnect must ask under the same name. */
   submission?: string
   /** For after the reply under way (Ask next): not sent at all yet. */
@@ -70,6 +74,11 @@ export function hold(chat: Owner, message: Held) {
     const at = messages.findIndex((m) => m.id === message.id)
     if (at < 0) messages.push(message)
     else messages[at] = message
+    if (message.group) {
+      for (const other of messages) {
+        if (other.checking && message.group.some((m) => m.id === other.id)) other.group = message.group
+      }
+    }
     if (!keep(chat, messages) && message.next && at < 0) local.add(message.id)
   })
 }
