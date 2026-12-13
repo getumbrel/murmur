@@ -1056,6 +1056,27 @@ describe('a chat Hermes changed where it stood', () => {
 })
 
 describe('a look that finds nothing changed', () => {
+  it('tries the only archived chat again once its messages can be read', async () => {
+    const { state, said, again } = setup()
+    state.chats = [{ id: 'filed', message_count: 2, archived: true }]
+    state.rows.filed = [you('Book?'), agent('Booked')]
+    state.silent.add('filed')
+    expect((await said.answer('h1', 'default')).said.filed).toBeUndefined()
+    state.silent.clear()
+    expect((await again()).said.filed?.text).toBe('Booked')
+  })
+
+  it('keeps trying the main chat even when its first two readings failed', async () => {
+    const { state, said, again } = setup()
+    state.bot = { id: 'bot', title: 'Bot Chat', message_count: 1 }
+    state.rows.bot = [you('Question')]
+    state.silent.add('bot')
+    await said.answer('h1', 'default')
+    expect((await again()).said.bot).toBeUndefined()
+    state.silent.clear()
+    expect((await again()).said.bot?.text).toBe('Question')
+  })
+
   it.each([false, true])('leaves a dozen group chats alone (older conversation: %s)', async (older) => {
     const { state, said, again } = setup()
     state.chats = Array.from({ length: RECENT }, (_, i) => ({ id: String(i), title: 'Group: Trip', message_count: 2 }))

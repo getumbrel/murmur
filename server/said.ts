@@ -627,6 +627,11 @@ export function createSaid(deps: SaidDeps) {
     })
     // With no chat left, there's nothing of the agent's to keep.
     if (!over() && saved.agents[profile] === agent && !Object.keys(agent.chats).length) {
+      // Chats were listed but none could be read. Try the archive too on the next look.
+      if (rows.size) {
+        whole.delete(key)
+        short.delete(key)
+      }
       delete saved.agents[profile]
       touched()
     }
