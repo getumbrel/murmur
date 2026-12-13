@@ -427,7 +427,7 @@ export const ChatRow = memo(function ChatRow({
   }
   const press = useLongPress((at) => openMenu(at ?? 'row'))
   const via = !chat.routine && sourceLabel(chat.source)
-  const unread = useUnread(chat)
+  const unread = useUnread(chat, agentId)
   const line = lines ? chatLine(chat, { said }) : undefined
   const stands = lineState(line, coming)
   const { row, x, armed, dragged, run, drag } = useSwipe<HTMLDivElement>({ leading, trailing, revealed, onReveal })

@@ -90,7 +90,7 @@ export async function readListing(source: Source, before: Part[], more: boolean,
     // left by the 500-row limit in older combined lists.
     if (!owner && !knownVersion && page.total! > 500) throw new Error('Check individual lists')
     if (owner) page.sessions = page.sessions.map(row => ({ ...row, profile: profileOf(owner) }))
-    heardReads(page.sessions)
+    heardReads(page.sessions, server)
     return page
   }
   try {

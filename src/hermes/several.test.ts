@@ -126,6 +126,9 @@ describe('where a request goes', () => {
   it('follows a chat to where it came from, and the caller’s word above all', () => {
     noteHome('s_77', 'k3f9')
     expect(routePath('/api/sessions/s_77/messages', undefined).hermes).toBe('k3f9')
+    expect(routePath('/api/sessions/s_77/messages?profile=default', undefined).hermes).toBe('main')
+    expect(routePath('/api/sessions/s_77', {profile:'default'}).hermes).toBe('main')
+    expect(routePath('/api/sessions/s_77', {profile:'k3f9~default'}).hermes).toBe('k3f9')
     expect(routePath('/api/status', undefined).hermes).toBe('main')
     expect(routePath('/api/status', undefined, 'k3f9').hermes).toBe('k3f9')
   })

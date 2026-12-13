@@ -411,8 +411,8 @@ function useSeenTracking() {
   useEffect(() => {
     if (!chatId) return
     const look = () => {
-      setViewingChat(visible() ? chatId : undefined)
-      if (visible()) markChatSeen(chatId)
+      setViewingChat(visible() ? chatId : undefined, profile)
+      if (visible()) markChatSeen(chatId, profile)
     }
     look()
     document.addEventListener('visibilitychange', look)
@@ -425,8 +425,8 @@ function useSeenTracking() {
   }, [chatId, profile])
 
   useEffect(() => {
-    if (chatId && visible()) markChatSeen(chatId)
-  }, [chatId, pulse])
+    if (chatId && visible()) markChatSeen(chatId, profile)
+  }, [chatId, profile, pulse])
 
   // And Hermes, so it reads as read on every device: when it opens, as each reply lands, and on coming back to it.
   useEffect(() => {

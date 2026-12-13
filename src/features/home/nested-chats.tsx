@@ -214,7 +214,7 @@ function ChatItem({
   selected: boolean
   menu: ReturnType<typeof chatOptions>['menu']
 }) {
-  const unread = useUnread(chat)
+  const unread = useUnread(chat, agent.id)
   const [open, setOpen] = useState(false)
   const press = useLongPress(() => setOpen(true))
   const has = menu.length > 0

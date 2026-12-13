@@ -135,3 +135,13 @@ describe('asking Hermes', () => {
     expect(looksNew('lisbon', reply)).toBe(true)
   })
 })
+
+it('keeps the read marks of two copies on their own servers', async () => {
+  const {setHermesIds} = await import('@/hermes/instance')
+  setHermesIds(['main','other'])
+  const at = Date.now() - HOUR
+  useSeen.setState({since:{main:0, other:0}})
+  heardReads([{id:'copy',last_read_at:Date.now()/1000}], 'other')
+  expect(isUnread(useSeen.getState(),'copy',at,'other~sky')).toBe(false)
+  expect(isUnread(useSeen.getState(),'copy',at,'sky')).toBe(true)
+})

@@ -481,9 +481,9 @@ export function shareSeen(chatId: string, profile: string) {
       const chat = useChats.getState().chats[chatId]
       if (chat && BUSY.has(chat.status)) return
       const held = chat?.items.length ?? 0
-      if (told.get(chatId) === held) return sharedLook(chatId, true)
+      if (told.get(chatId) === held) return sharedLook(chatId, true, profile)
       told.set(chatId, held)
-      clearUnread(chatId, profile).then(() => sharedLook(chatId), () => told.delete(chatId))
+      clearUnread(chatId, profile).then(() => sharedLook(chatId, false, profile), () => told.delete(chatId))
     }, SHARE_MS),
   )
 }
@@ -492,9 +492,9 @@ export function shareSeen(chatId: string, profile: string) {
  * Did this chat move since you last looked? `at` is its last activity (ms).
  * Mid-turn, only what came before the turn counts: the rest isn't said yet.
  */
-export function useChatUnread(chatId: string | undefined, at: number | undefined) {
+export function useChatUnread(chatId: string | undefined, at: number | undefined, profile?: string) {
   const busy = !!useChatActivity(chatId)
-  return useSeen((s) => isUnread(s, chatId, busy ? restedAt(chatId) : at))
+  return useSeen((s) => isUnread(s, chatId, busy ? restedAt(chatId) : at, profile))
 }
 
 /** How many of these chats moved since you last looked (mid-turn, before the turn began). */

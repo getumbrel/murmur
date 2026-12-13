@@ -25,7 +25,7 @@ export function AgentCard({ agent }: { agent: Agent }) {
   // Its server can't be reached: it dozes off where it stands, and says which one.
   const unreachable = useUnreachable(hermesOf(agent.id))
   const busy = !unreachable && working
-  const unread = useChatUnread(agent.lastChat?.id, agent.lastChat?.at) && !working && !unreachable
+  const unread = useChatUnread(agent.lastChat?.id, agent.lastChat?.at, agent.id) && !working && !unreachable
   const line = unreachable ?? (busy ? status.activity! : agent.lastChat ? shortTime(agent.lastChat.at) : 'No chats yet')
   return (
     <Link

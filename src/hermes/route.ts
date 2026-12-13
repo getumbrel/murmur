@@ -64,6 +64,7 @@ export function routePath(path: string, body: unknown, on?: string | null): { he
     if (typeof b.profile === 'string') sent = { ...b, profile: plain(b.profile, found) }
   }
   const session = /^\/api\/sessions\/([^/?#]+)/.exec(out)?.[1]
+  if (session && (/[?&]profile=/.test(path) || (body && typeof body === 'object' && 'profile' in body))) named ??= firstHermes()
   const home = session ? homeOf(decodeURIComponent(session)) : undefined
   return { hermes: on ?? named ?? home ?? firstHermes(), path: out, body: sent }
 }

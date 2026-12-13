@@ -7,7 +7,7 @@ import { settledAt, useChatActivities, type ChatActivity } from '@/state/status'
 import { useGone, type AgentChat } from '@/features/agent-page/chats'
 import { type Stored } from '@/features/agent-page/pages'
 import { useGroupRows, type GroupChatRow, type GroupRow } from './groups'
-import { useSameRows } from './keep-same'
+import { rowKey, useSameRows } from './keep-same'
 
 import { useWindows, type Part } from './windows'
 export { frontier } from './windows'
@@ -24,23 +24,25 @@ export function directChats(parts: Part[], agents: Agent[]) {
   for (const { server, page } of parts) for (const row of page.sessions) {
     if (!row.profile || !row.message_count || row.archived || row.hidden || row.source === 'bot_room') continue
     const agent = agentIdOn(server, row.profile)
-    if (!owners.has(agent) || chats.has(row.id) || deletedChats(agent)?.has(row.id)) continue
-    chats.set(row.id, { ...toSummary(row), agent, at: at(row), pinned: !!row.pinned, filing: row.pinned != null })
+    const key = rowKey({ agent, id: row.id })
+    if (!owners.has(agent) || chats.has(key) || deletedChats(agent)?.has(row.id)) continue
+    chats.set(key, { ...toSummary(row), agent, at: at(row), pinned: !!row.pinned, filing: row.pinned != null })
   }
   // The aggregate omits the hidden main conversation and routine results.
   for (const agent of agents) {
     const last = agent.lastChat
     const main = agent.mainChatId
     if (main && agent.mainChatAt && !deletedChats(agent.id)?.has(main)) {
-      chats.set(main, {
+      chats.set(rowKey({agent: agent.id, id: main}), {
         id: main, agent: agent.id, title: MAIN_CHAT, preview: '', main: true, source: '', messageCount: 1,
         at: agent.mainChatAt, startedAt: agent.mainChatAt, filing: false,
       })
     }
     if (!last || !(last.routine || last.reported) || deletedChats(agent.id)?.has(last.id)) continue
-    const row = chats.get(last.id)
+    const key = rowKey({agent: agent.id, id: last.id})
+    const row = chats.get(key)
     if (row && row.at >= last.at) continue
-    chats.set(last.id, {
+    chats.set(key, {
       title: last.title, source: '', messageCount: 1, startedAt: last.at, filing: false, ...row,
       id: last.id, agent: agent.id, at: last.at, preview: last.title, routine: last.routine,
       result: last.routine, reported: last.reported,
@@ -60,8 +62,12 @@ export function mergeFeed(
       hues: group.memberHues, members: group.memberIds })
   }
   const newest = new Set<string>()
+  const seen = new Set<string>()
   for (const chat of direct) {
-    if (gone.has(chat.id) || deletedChats(chat.agent)?.has(chat.id)) continue
+    const key = rowKey(chat)
+    if (seen.has(key)) continue
+    seen.add(key)
+    if (gone.has(key) || deletedChats(chat.agent)?.has(chat.id)) continue
     const busy = activity[chat.id]
     const at = settledAt(chat.id, chat.at, !!busy)
     if (at >= cutoff) rows.push({ ...chat, at, busy })

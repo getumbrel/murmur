@@ -12,6 +12,7 @@ import { useChatSaid, useOlderLines, type Said } from '@/state/said'
 import { Buddy, BuddyStack } from '@/ui/buddy'
 import { Skeleton } from '@/ui/skeleton'
 import type { Side } from '@/ui/swipe'
+import { rowKey } from './keep-same'
 import { chatLine } from './chat-line'
 import { byDay, DAY_NAMES, rowTime } from './days'
 import { useFeed, type Entry } from './feed'
@@ -60,13 +61,13 @@ export function AllChats({ compact, openChatId, selectedId, children }: {
           ...items.map((chat, i) => {
             const agent = 'agent' in chat ? owners.get(chat.agent) : undefined
             return (
-              <RowPosition key={chat.id} position={position++}>
+              <RowPosition key={rowKey(chat)} position={position++}>
                 {'group' in chat ? (
                   <GroupChat chat={chat} compact={compact} first={!i} selected={selectedId === `group:${chat.id}`} />
                 ) : agent && (
                   <DirectChat chat={chat} older={older.get(chat.agent)?.[chat.id]} name={agent.name} hue={agent.hue} tag={tag(agent.id)}
                     compact={compact} first={!i} selected={openChatId === chat.id && selectedId === chat.agent}
-                    reveal={reveal} revealed={revealed?.id === chat.id ? revealed.side : null} />
+                    reveal={reveal} revealed={revealed?.id === rowKey(chat) ? revealed.side : null} />
                 )}
               </RowPosition>
             )
@@ -86,14 +87,15 @@ const DirectChat = memo(function DirectChat({ chat, older, hue, name, tag, compa
   const act = useChatActions(chat.agent)
   const [rename, setRename] = useState<AgentChat | null>(null)
   const said = useChatSaid(chat.agent, chat.id)
-  const unread = useUnread(chat)
+  const onReveal = useCallback((_: string, side: Side | null) => reveal(rowKey(chat), side), [reveal, chat])
+  const unread = useUnread(chat, chat.agent)
   return (
     <>
       <ChatRow chat={chat} agentId={chat.agent} plain lines compact={compact} first={first} selected={selected}
-        coming={false} eased={false} filing={chat.filing} act={act} onRename={setRename} revealed={revealed} onReveal={reveal}>
+        coming={false} eased={false} filing={chat.filing} act={act} onRename={setRename} revealed={revealed} onReveal={onReveal}>
         <Buddy seed={chat.agent} hue={hue} size={compact ? 34 : 44} className="flex-none" state={chat.busy ?? 'idle'} />
         <Words compact={compact} title={chat.title} name={tag ? `${name} · ${tag}` : name}
-          at={chat.at} unread={unread} busy={chat.busy} more>
+          at={chat.at} unread={unread} busy={chat.busy} more={!chat.main && !chat.result}>
           {chat.busy ? <Activity chat={chat} /> : chatLine(chat, { said: said ?? older })?.text}
         </Words>
       </ChatRow>

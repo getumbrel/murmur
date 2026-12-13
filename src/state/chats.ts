@@ -160,7 +160,9 @@ function patch(id: string, fn: (c: Chat) => Partial<Chat> | void) {
 
 function ensure(id: string, profile: string) {
   noteHome(id, hermesOf(profile))
-  if (!useChats.getState().chats[id]) {
+  const previous = getChat(id)
+  if (previous && previous.profile !== profile) forget(id)
+  if (previous?.profile !== profile) {
     useChats.setState((s) => ({
       chats: { ...s.chats, [id]: { id, profile, items: [], status: 'idle', ready: false } },
     }))
@@ -783,9 +785,9 @@ export function openChat(id: string, profile: string, speaker?: Speaker): Promis
     try {
       if (!chat.ready && !(await readHistory(id, profile, speaker))) return
       // Anything said since it was read (read before and let go since, say) is read once it's on.
-      if (valid()) await open(id)
+      if (valid() && getChat(id)?.profile === profile) await open(id)
     } finally {
-      if (valid()) opening.delete(id)
+      if (valid() && getChat(id)?.profile === profile) opening.delete(id)
     }
   })()
   opening.set(id, task)
@@ -825,12 +827,12 @@ async function readHistory(id: string, profile: string, speaker?: Speaker) {
         if (!page.length || (page[0]?.id ?? 0) >= (rows[0]?.id ?? 0)) break
         rows = adding(rows, page)
       }
-      if (!valid() || !getChat(id)) return false
+      if (!valid() || getChat(id)?.profile !== profile) return false
       if (missing) absent.add(id)
       else absent.delete(id)
       items = rowsToItems(rows, speaker)
     } catch {
-      if (!valid() || !getChat(id)) return false
+      if (!valid() || getChat(id)?.profile !== profile) return false
       // It can't be read right now: as it was last seen here, meanwhile.
       showKept(id)
       // A few seconds of trying, then it says so.
@@ -936,7 +938,7 @@ async function readTitle(id: string, profile: string) {
   const valid = stillOn(hermesOf(profile))
   const before = getChat(id)?.title
   const row = await readSession(id, profile)
-  if (!valid()) return
+  if (!valid() || getChat(id)?.profile !== profile) return
   patch(id, (c) => ({ named: true, ...(c.title === before && row?.title ? { title: row.title } : {}) }))
   // Carried on from another chat: Hermes keeps which on the copy. One that's gone leaves nothing to go back to.
   const parent = configOf(row)._branched_from

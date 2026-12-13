@@ -183,7 +183,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
 
   const isDraft = chatId === 'new'
   const id = chatId && !isDraft ? chatId : undefined
-  const chat = useChats((s) => (id ? s.chats[id] : undefined))
+  const chat = useChats((s) => (id && s.chats[id]?.profile === agentId ? s.chats[id] : undefined))
   const [failed, setOpenError] = useState(false)
   const openError = failed || !!(id && deletedChats(agentId)?.has(id))
 

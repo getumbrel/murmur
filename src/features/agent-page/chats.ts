@@ -2,7 +2,8 @@ import { useMemo } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { create } from 'zustand'
-import { deletedChats } from '@/state/kept'
+import { hermesOf } from '@/hermes/instance'
+import { stillOn, deletedChats } from '@/state/kept'
 import { appendOlder, useOlder } from './pages'
 import { api } from '@/hermes/rest'
 import { toSummary, useAgentChats, useAgents, type Agent, type ChatSummary, type SessionRow } from '@/state/agents'
@@ -14,7 +15,7 @@ import { changeChatName } from '@/state/search'
 import { settledAt, useChatActivities, useChatUnread, type ChatActivity } from '@/state/status'
 import { heardReads } from '@/state/seen'
 import { resultLine, standingResults } from '@shared/routines.ts'
-import { useSameRows } from '@/features/home/keep-same'
+import { rowKey, useSameRows } from '@/features/home/keep-same'
 
 // One agent's chats as people think of them, most recently active first: its
 // conversations, and a line for each routine that has found something, its
@@ -172,7 +173,7 @@ export function useAgentChatList(of: Agent | string | undefined, { results = tru
       ...newest.filter((n) => standing.has(n.run)).map((n) => line(n.run, n.text)),
     ].sort((a, b) => b.at - a.at)
     // A chat just deleted stays gone while its Undo is offered.
-    const all = merge(chats, lines).filter((c) => !gone.has(c.id))
+    const all = merge(chats, lines).filter((c) => !gone.has(rowKey({agent: agentId, id:c.id})))
     const latest = all.reduce<AgentChat | undefined>((a, c) => (!c.result && (!a || c.at > a.at) ? c : a), undefined)
     return all.map((c) => (c === latest ? { ...c, latest: true } : c))
   }, [agentId, conversations.data, pages, runs.data, news.data, activity.data, mainAt, gone, working, results])
@@ -208,7 +209,7 @@ export function useArchivedChats(agentId: string | undefined) {
         .map((s): AgentChat => ({ ...listed(s), archived: true }))
     },
   })
-  const data = useMemo(() => query.data?.filter((c) => !gone.has(c.id)), [query.data, gone])
+  const data = useMemo(() => query.data?.filter((c) => !gone.has(rowKey({agent: agentId, id:c.id}))), [query.data, gone])
   // Just what its lists read. (Handing on everything the query knows would have whoever calls this render
   // each time it's asked again, whatever the answer: Home's whole list, twice every ten seconds or so.)
   return { data, isPending: query.isPending, isError: query.isError, refetch: query.refetch }
@@ -220,8 +221,8 @@ export function useArchivedChats(agentId: string | undefined) {
  * time. A chat the agent is working in is held where it was meanwhile, so a
  * reply that came in elsewhere keeps its dot until this one's lands.
  */
-export function useUnread(chat: AgentChat) {
-  return useChatUnread(chat.result || chat.latest || chat.reported ? chat.id : undefined, chat.at)
+export function useUnread(chat: AgentChat, agent?: string) {
+  return useChatUnread(chat.result || chat.latest || chat.reported ? chat.id : undefined, chat.at, agent)
 }
 
 // ── What you can do to a chat ────────────────────────────────────────────────
@@ -274,8 +275,10 @@ export function useChatActions(agentId: string) {
 function chatActions(qc: QueryClient, agentId: string) {
   const list = ['chats', agentId] as const
   const settle = () =>
-    Promise.all([qc.invalidateQueries({ queryKey: list }), qc.invalidateQueries({ queryKey: ['agents'] })])
-  const lane = (chat: AgentChat, fn: () => Promise<void>) => inLane(chat.id, fn)
+    Promise.all([qc.invalidateQueries({ queryKey: list }), qc.invalidateQueries({ queryKey: ['agents'] }),
+      qc.invalidateQueries({ queryKey: ['home-pages', hermesOf(agentId)] })])
+  const keyOf = (chat: AgentChat) => rowKey({agent:agentId,id:chat.id})
+  const lane = (chat: AgentChat, fn: () => Promise<void>) => inLane(keyOf(chat), fn)
   const change = (chat: AgentChat, c: ChatChange) => updateChat(chat.id, agentId, c)
   /** Where to go from a chat that's leaving the list: the agent's main chat, or Home. */
   const away = (chat: AgentChat) => {
@@ -315,7 +318,7 @@ function chatActions(qc: QueryClient, agentId: string) {
         { ...chat, pinned: undefined, archived: true },
         ...(l ?? []).filter((c) => c.id !== chat.id),
       ])
-      const id = `archived-${chat.id}`
+      const id = `archived-${keyOf(chat)}`
       toast('Chat archived', { id, action: { label: 'Undo', onClick: () => void unarchive(chat, chat.pinned) } })
       try {
         await change(chat, { archived: true, ...(chat.pinned && { pinned: false }) })
@@ -356,22 +359,34 @@ function chatActions(qc: QueryClient, agentId: string) {
 
   const remove = (chat: AgentChat) => {
     flushOnLeave()
-    setGone(chat.id, true)
+    const valid = stillOn(hermesOf(agentId))
+    const key = keyOf(chat)
+    setGone(key, true)
     setDeleted(chat.id, true)
-    const id = `deleted-${chat.id}`
+    const id = `deleted-${key}`
     let timer: ReturnType<typeof setTimeout>
     const commit = () => {
       clearTimeout(timer)
-      if (waiting.get(chat.id) !== commit) return
-      waiting.delete(chat.id)
+      if (waiting.get(key) !== commit) return
+      waiting.delete(key)
       toast.dismiss(id)
       void lane(chat, async () => {
         try {
+          if (!valid()) {
+            setGone(key, false)
+            setDeleted(chat.id, false)
+            return
+          }
           await deleteChat(chat.id, agentId)
         } catch {
-          setGone(chat.id, false)
+          setGone(key, false)
           setDeleted(chat.id, false)
           toast.error('Couldn’t delete that chat. Try again.')
+          return
+        }
+        if (!valid()) {
+          setGone(key, false)
+          setDeleted(chat.id, false)
           return
         }
         // If it's the chat you came here from, Back goes to the main chat (or Home) instead.
@@ -386,17 +401,17 @@ function chatActions(qc: QueryClient, agentId: string) {
           settle(),
           chat.routine ? qc.invalidateQueries({ queryKey: routineRunsKey(agentId) }) : undefined,
         ])
-        setGone(chat.id, false)
+        setGone(key, false)
       })
     }
     const restore = () => {
       clearTimeout(timer)
-      if (waiting.get(chat.id) !== commit) return
-      waiting.delete(chat.id)
-      setGone(chat.id, false)
+      if (waiting.get(key) !== commit) return
+      waiting.delete(key)
+      setGone(key, false)
       setDeleted(chat.id, false)
     }
-    waiting.set(chat.id, commit)
+    waiting.set(key, commit)
     timer = setTimeout(commit, UNDO_MS)
     toast('Chat deleted', { id, duration: UNDO_MS, action: { label: 'Undo', onClick: restore } })
   }

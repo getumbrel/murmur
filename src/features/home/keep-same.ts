@@ -10,12 +10,18 @@ import { useLayoutEffect, useMemo, useRef } from 'react'
  * `next`, with every item that's as it was in `prev` being the very one from `prev`, and `prev` itself
  * when nothing has changed at all. Items are known by their `id`, wherever in the list they are now.
  */
+export function rowKey(row: { id: string; agent?: string; group?: string }) {
+  if (row.agent) return 'chat/' + row.agent + '/' + row.id
+  if (row.group) return 'group/' + row.group + '/' + row.id
+  return row.id
+}
+
 export function keepSame<T extends { id: string }>(prev: readonly T[] | undefined, next: T[]): T[] {
   if (!prev) return next
-  const was = new Map(prev.map((c) => [c.id, c]))
+  const was = new Map(prev.map((c) => [rowKey(c), c]))
   let moved = prev.length !== next.length
   const kept = next.map((c, i) => {
-    const before = was.get(c.id)
+    const before = was.get(rowKey(c))
     const same = before && replaceEqualDeep(before, c) === before ? before : c
     if (same !== prev[i]) moved = true
     return same

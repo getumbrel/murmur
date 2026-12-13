@@ -40,7 +40,7 @@ it('orders chats and rooms together, newest first, with a separate owner for the
   expect(list.map(c => c.id)).toEqual(['5', 'room', '3', '1'])
   expect(list[1].title).toBe('Weekend')
   expect(list[2]).toMatchObject({ agent: 'other~scout', latest: true })
-  expect(mergeFeed(direct, [room], 3000, new Set(['5']), {}).map(c => c.id)).toEqual(['room', '3'])
+  expect(mergeFeed(direct, [room], 3000, new Set(['chat/scout/5']), {}).map(c => c.id)).toEqual(['room', '3'])
 })
 
 it('keeps the hidden main chat once and omits archived, empty, hidden and unowned rows', () => {
@@ -59,4 +59,15 @@ it('keeps unrelated rows when a chat starts working and when it changes position
   expect(working[1]).toBe(list[1])
   const moved = keepSame(working, mergeFeed([...chats.slice(0, 2), { ...chats[2], at: 6500 }], [], 0, new Set(), {}))
   expect(moved[2]).toBe(list[1])
+})
+
+it('keeps two copies separate while saving, reading and deleting a chat', () => {
+  const owners = agents.map(a => ({ ...a, mainChatId:'4', mainChatAt:6000 }))
+  const direct = directChats([part(null,[row(5)]),part('other',[{...row(5),title:'Copy'}])],owners)
+  const saved = [...direct,...direct]
+  expect(mergeFeed(saved,[],0,new Set(),{})).toHaveLength(4)
+  const after = mergeFeed(saved,[],0,new Set(['chat/scout/5']),{})
+  expect(after).toHaveLength(3)
+  expect(after.find(c => c.id === '5')?.title).toBe('Copy')
+  expect(keepSame(after, after.map(c=>({...c})))).toBe(after)
 })

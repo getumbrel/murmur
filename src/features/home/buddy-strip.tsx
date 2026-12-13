@@ -118,7 +118,7 @@ function Tile({ agent, tag, home, actions, compact, draggable }: Props & { agent
   const press = useLongPress(() => setMenu(true))
   const status = useAgentStatus(agent.id)
   const waiting = status.state === 'waiting'
-  const unread = useChatUnread(agent.lastChat?.id, agent.lastChat?.at) && !waiting
+  const unread = useChatUnread(agent.lastChat?.id, agent.lastChat?.at, agent.id) && !waiting
   const picked = agent.id === home.picked?.id
   const name = tag ? `${agent.name} · ${tag}` : agent.name
   const size = compact ? 40 : 52

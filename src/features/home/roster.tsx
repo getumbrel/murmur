@@ -593,7 +593,7 @@ const AgentRow = memo(function AgentRow({
   const href = one ? `/chat/${agent.id}/${one}` : `/chat/${agent.id}`
   const active = Boolean(status.activity && status.state !== 'idle' && status.state !== 'done')
   const waiting = active && status.state === 'waiting'
-  const unread = useChatUnread(newest?.id, newest?.at) && !active
+  const unread = useChatUnread(newest?.id, newest?.at, agent.id) && !active
 
   // Its server can't be reached: it dozes off where it is, and says which one. The rest of the list carries on.
   const unreachable = useUnreachable(hermesOf(agent.id))
@@ -861,7 +861,7 @@ function AgentBlock({ agent, tag, press }: { agent: Agent; tag?: string; press: 
 }
 
 const ShortChat = memo(function ShortChat({ agent, chat }: { agent: string; chat: AgentChat }) {
-  const unread = useUnread(chat)
+  const unread = useUnread(chat, agent)
   const waiting = chat.busy === 'waiting'
   return (
     <Link href={`/chat/${agent}/${chat.id}`} data-place={chat.id}
