@@ -143,6 +143,7 @@ export type RoutineRun = {
   routineId?: string
   /** The routine's name, or the run's own title if the routine is gone. */
   routineName: string
+  pinned?: boolean
   at: number
   /** When it last moved: when it finished, or when you last replied in it. */
   lastAt: number
@@ -300,6 +301,7 @@ export function useDeliveryTargets(agentId: string | undefined) {
 
 type SessionRow = {
   id: string
+  pinned?: boolean
   title?: string | null
   source?: string | null
   /** The routine a run belongs to, from Hermes 0.22.3 on (a run's own row, and its routine's runs). */
@@ -349,6 +351,7 @@ export async function fetchRoutineRuns(agentId: string) {
     return {
       id: s.id,
       routineId: knownRun(agentId, s.id)?.routineId,
+      pinned: s.pinned,
       title: runTitle(s.title ?? ''),
       at,
       lastAt: s.last_active ? s.last_active * 1000 : at,
@@ -596,7 +599,7 @@ export function useContinuedRuns(agentId: string | undefined) {
     })),
   })
   const replied = open.filter((_, i) => results[i]?.data?.replied)
-  const key = replied.map((run) => `${run.id}@${run.lastAt}:${run.routineName}`).join('|')
+  const key = replied.map((run) => `${run.id}@${run.lastAt}:${run.pinned}:${run.routineName}`).join('|')
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const data = useMemo(() => (runs.data ? replied : undefined), [Boolean(runs.data), key])
   return { ...runs, data }

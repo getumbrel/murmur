@@ -4,7 +4,9 @@ import { expect, it, vi } from 'vitest'
 import { AllChats } from './all-chats'
 import { agentsKey, toSummary } from '@/state/agents'
 import { saidKey } from '@/state/said'
-import { routineRunsKey } from '@/state/routines'
+import { api } from '@/hermes/rest'
+import { directChats } from './feed'
+import { fetchRoutineRuns, routineRunsKey, type RoutineNews } from '@/state/routines'
 
 vi.mock('@/lib/transitions', () => ({}))
 vi.mock('@/state/connection', () => ({ useServers: () => [] }))
@@ -77,4 +79,33 @@ it('refreshes the individual pages after a short aggregate instead of starting o
   expect(active(combined)).toMatchObject({ enabled: false })
   expect(active(individual)).toMatchObject({ enabled: true })
   client.clear()
+})
+
+it.each([false, true])('shows the latest finding once with its clock, pinned or unpinned (compact %s)', async compact => {
+  const client = new QueryClient()
+  const agent = { id: 'scout', name: 'Scout', isDefault: false, role: '', hue: 23 }
+  const id = 'cron_abc123456789_20261213_120000'
+  const get = vi.spyOn(api, 'get')
+  try {
+    client.setQueryData(agentsKey, [agent])
+    client.setQueryData(routineRunsKey(agent.id), [])
+    for (const pinned of [true, false]) {
+      get.mockResolvedValueOnce({ sessions: [{ id, pinned, cron_job_id: 'abc123456789', last_active: 15, end_reason: 'cron_complete' }] })
+      const [stored] = await fetchRoutineRuns(agent.id)
+      const run = { ...stored, routineName: 'Weather' }
+      const news = [{ routine: { name: 'Weather' }, latest: { run, text: 'Rain' } } as RoutineNews]
+      const rows = directChats([], [agent], new Map([[agent.id, { runs: [], news }]]))
+      client.setQueryData(['chats', agent.id, 'home'], rows)
+      const html = renderToStaticMarkup(<QueryClientProvider client={client}>
+        <AllChats compact={compact}>{null}</AllChats>
+      </QueryClientProvider>)
+      expect(html.match(/aria-label="Routine"/g)).toHaveLength(1)
+      expect(html.match(/href="\/chat\/scout\//g)).toHaveLength(1)
+      expect(html.includes('aria-label="Pinned"')).toBe(pinned)
+      expect(html.includes('>Pinned</h3>')).toBe(pinned)
+    }
+  } finally {
+    get.mockRestore()
+    client.clear()
+  }
 })

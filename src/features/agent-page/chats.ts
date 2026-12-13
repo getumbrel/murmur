@@ -120,6 +120,7 @@ export function withRoutines(chats: AgentChat[], continued: RoutineRun[], news: 
     messageCount: run.messageCount,
     source: 'routine',
     routine: true,
+    pinned: run.pinned,
     result: found !== undefined,
   })
   // A routine that reports to a chat has no line of its own: it spoke in that chat.
