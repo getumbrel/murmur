@@ -1,6 +1,7 @@
 import { Fragment, memo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Ban, ChevronRight, Clock, ShieldCheck, Sparkle, X } from 'lucide-react'
+import { FileProblem } from './file-problem'
 import { Orb } from '@/ui/orb'
 import { cn } from '@/lib/cn'
 import type { ChatItem } from './types'
@@ -10,7 +11,7 @@ import { AppIcon } from '@/features/apps/app-icon'
 import { formatDuration } from './format'
 import { LOCAL_WAIT } from './errors'
 import { reasoningLines } from './reasoning'
-import { liveLine, said, stepTime, toolWords } from './work-line'
+import { editsFile, liveLine, said, stepTime, toolWords } from './work-line'
 import './work.css'
 
 export type ToolItem = Extract<ChatItem, { kind: 'tool' }>
@@ -31,13 +32,26 @@ export function summary(items: WorkItem[]) {
   const ms = Math.max(...steps.map((i) => i.endedAt ?? i.startedAt)) - Math.min(...steps.map((i) => i.startedAt))
   const time = ms >= 1000 ? formatDuration(ms) : ''
   const only = items.length === 1 ? items[0] : undefined
+  const actions = steps.filter((s): s is ToolItem => s.kind === 'tool' && s.name !== LOCAL_WAIT)
+  const failed = actions.filter(s => s.status === 'error')
+  if (failed.length) {
+    const done = actions.filter(s => s.status === 'done')
+    if (actions.every(s => editsFile(s.name))) {
+      if (done.length) return `Saved ${done.length} file${done.length === 1 ? '' : 's'} · ${failed.length} failed`
+      if (failed.length === 1) return toolWords(failed[0])
+      return failed.length === 2 ? 'Couldn’t save either file' : `Couldn’t save ${failed.length} files`
+    }
+    if (!done.length) return failed.length === 1 ? `${failed[0].label} · Didn’t finish` : `${failed.length} steps failed`
+    const did = didSummary(done.map(s => s.name)) ?? `${done.length} steps finished`
+    return `${did} · ${failed.length} failed`
+  }
   // A single step says it all: "Read notes.md · 2s".
   if (only?.kind === 'tool') {
     const what = said(toolWords(only), only.detail)
     return only.status === 'error' ? `${what} · Didn’t finish` : time ? `${what} · ${time}` : what
   }
   // Getting ready to answer isn't something it did for you, but it's where the time went.
-  const tools = steps.flatMap((i) => (i.kind === 'tool' && i.name !== LOCAL_WAIT ? [i.name] : []))
+  const tools = actions.map(s => s.name)
   const ready = steps.findLast((i) => i.kind === 'tool' && i.name === LOCAL_WAIT)
   if (!tools.length && ready?.kind === 'tool') {
     // Its own time: the thought that follows is the model's, not catching up.
@@ -64,7 +78,9 @@ export function Work({ items, live, hue, seed, stoppedAfter }: { items: WorkItem
   const line = live ? liveLine(items.at(-1)) : null
   // One step is already said in full on the line itself; there's nothing more to open.
   const only = items.length === 1 ? items[0] : undefined
-  const canOpen = items.length > 1 || (stoppedAfter != null && !!items.length) || only?.kind === 'approval' || (only?.kind === 'thinking' && !!only.text.trim())
+  const canOpen = items.length > 1 || (stoppedAfter != null && !!items.length) ||
+    (only?.kind === 'tool' && only.status === 'error') ||
+    only?.kind === 'approval' || (only?.kind === 'thinking' && !!only.text.trim())
   // Steps already on screen when the list opened don't rise in; ones that arrive while you watch do.
   const shown = useRef(new Set<string>())
   const toggle = () => {
@@ -208,8 +224,9 @@ const Step = memo(function Step({
               </span>
             )}
           </p>
-          <span className="flex-none text-caption text-ink-3 tabular-nums">{failed ? 'Didn’t finish' : took}</span>
+          <span className="flex-none text-caption text-ink-3 tabular-nums">{failed && !editsFile(item.name) ? 'Didn’t finish' : took}</span>
         </div>
+        {failed && editsFile(item.name) && <FileProblem step={item} />}
         {item.kind === 'thinking' && item.text && <Reasoning text={item.text} />}
       </div>
     </li>

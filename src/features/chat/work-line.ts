@@ -12,7 +12,15 @@ export function toolDisplay(item: ToolItem) {
 
 export const said = (label: string, detail?: string) => (detail ? `${label} · ${detail}` : label)
 
-export const toolWords = (item: ToolItem) => (item.status === 'running' ? item.label : pastLabel(item.label))
+export const editsFile = (name: string) => name === 'write_file' || name === 'patch'
+
+export function toolWords(item: ToolItem) {
+  if (item.status === 'error' && editsFile(item.name)) {
+    const name = item.label.replace(/^(Writing|Editing) /, '')
+    return 'Couldn’t save ' + (name === 'a file' || name === item.label ? 'the file' : name)
+  }
+  return item.status === 'done' ? pastLabel(item.label) : item.label
+}
 
 export const stepTime = (item: WorkItem) =>
   item.kind !== 'approval' && item.endedAt ? formatStep(item.endedAt - item.startedAt) : ''

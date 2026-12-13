@@ -1,4 +1,6 @@
 import { lazy, memo, Suspense, useMemo } from 'react'
+import { replyWords } from '@/features/chat/file-problem'
+import { useMediaContext } from './context'
 import { Markdown } from '@/features/chat/lazy-markdown'
 import { MediaBlock } from './blocks'
 import { splitMessage } from '@shared/message.ts'
@@ -11,7 +13,9 @@ const PreviewFrame = lazy(() => import('./preview-frame').then((m) => ({ default
  * delivers (MEDIA:, ::preview) rendered in place.
  */
 export const RichText = memo(function RichText({ text, streaming }: { text: string; streaming?: boolean }) {
-  const segments = useMemo(() => splitMessage(text, streaming), [text, streaming])
+  const { sessionId, profile } = useMediaContext()
+  const segments = useMemo(() => splitMessage(streaming ? text : replyWords(text, sessionId, profile), streaming),
+    [text, streaming, sessionId, profile])
   if (segments.length === 1 && segments[0].kind === 'md')
     return <Markdown text={segments[0].text} streaming={streaming} />
   return (
