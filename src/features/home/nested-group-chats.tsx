@@ -1,3 +1,4 @@
+import { usePrefersReducedMotion } from '@/lib/use-media'
 import { useState } from 'react'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { ChevronDown } from 'lucide-react'
@@ -23,6 +24,7 @@ export function NestedGroupChats({
   open: boolean
   openChatId?: string
 }) {
+  const calm = usePrefersReducedMotion()
   return (
     <AnimatePresence initial={false}>
       {open && (
@@ -32,8 +34,8 @@ export function NestedGroupChats({
           data-nested-chats=""
           initial={{ height: 0, opacity: 0 }}
           animate={{ height: 'auto', opacity: 1 }}
-          exit={{ height: 0, opacity: 0, transition: { ...spring, duration: 0.26 } }}
-          transition={spring}
+          exit={{ height: 0, opacity: 0, transition: calm ? { duration: 0.12 } : { ...spring, duration: 0.26 } }}
+          transition={calm ? { duration: 0.12 } : spring}
           className="overflow-hidden"
         >
           <List group={group} openChatId={openChatId} />
@@ -72,7 +74,7 @@ function List({ group, openChatId }: { group: GroupRow; openChatId?: string }) {
             <button
               type="button"
               onClick={() => setAll(true)}
-              className="flex h-8 w-full items-center gap-1.5 rounded-md px-2.5 text-left text-footnote text-ink-3 transition-colors duration-150 select-none hover:bg-fill-1 hover:text-ink active:bg-fill-2"
+              className="flex h-8 [@media(pointer:coarse)]:h-11 w-full items-center gap-1.5 rounded-md px-2.5 text-left text-footnote text-ink-3 transition-colors duration-150 select-none hover:bg-fill-1 hover:text-ink active:bg-fill-2"
             >
               <span className="truncate">All {group.chats.length} chats</span>
               <ChevronDown size={13} strokeWidth={2} aria-hidden className="flex-none" />

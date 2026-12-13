@@ -1,3 +1,4 @@
+import { usePrefersReducedMotion } from '@/lib/use-media'
 import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import { X } from 'lucide-react'
@@ -81,16 +82,17 @@ export function Suggestion({ density, onNewAgent, onNewGroup, onNewSection }: Pr
       : shown === 'section'
         ? agents!.slice(1, 4).map((a) => ({ id: a.id, hue: a.hue }))
         : [TEMPLATES[0], TEMPLATES[1], TEMPLATES[3]].map((t) => ({ id: t.id, hue: t.hue }))
+  const calm = usePrefersReducedMotion()
   const names = together.slice(0, 2).map((a) => a.name)
 
   return (
-    <AnimatePresence mode="wait">
+    <AnimatePresence mode="wait" initial={false}>
       {shown && (
         <motion.div
           key={shown}
           className={roomy ? 'px-5 pt-6' : 'px-2 pt-4'}
           initial={{ opacity: 0, y: 10, scale: 0.97 }}
-          animate={{ opacity: 1, y: 0, scale: 1, transition: { ...spring, delay: 0.35 } }}
+          animate={{ opacity: 1, y: 0, scale: 1, transition: calm ? { duration: 0.12 } : { ...spring, delay: 0.35 } }}
           exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }}
         >
           <div className="group/tip relative overflow-hidden rounded-2xl bg-fill-1 ring-[0.5px] ring-line ring-inset">
@@ -105,9 +107,9 @@ export function Suggestion({ density, onNewAgent, onNewGroup, onNewSection }: Pr
               <span className={cn('block font-semibold tracking-[-0.015em]', roomy ? 'text-body' : 'text-footnote')}>
                 {shown === 'group' ? 'Start a group' : shown === 'section' ? 'Sort your agents' : 'Make another agent'}
               </span>
-              <span className={cn('mt-0.5 block text-balance text-ink-2', roomy ? 'text-footnote' : 'text-caption')}>
+              <span className={cn('mt-0.5 block text-balance text-ink-2 [overflow-wrap:anywhere]', roomy ? 'text-footnote' : 'text-caption')}>
                 {shown === 'group'
-                  ? `Bring ${names.join(' and ')} into one chat.`
+                  ? names.join(' and ').length > 32 ? 'Bring your agents into one chat.' : `Bring ${names.join(' and ')} into one chat.`
                   : shown === 'section'
                     ? 'File them under names like Clients or Home, and fold away what can wait.'
                     : 'A researcher, a writer, a coach. Each great at its own thing.'}

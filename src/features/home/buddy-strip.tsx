@@ -1,0 +1,166 @@
+import * as Popover from '@radix-ui/react-popover'
+import { Pencil, Trash2 } from 'lucide-react'
+import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useLocation } from 'wouter'
+import { useServerTags } from '@/features/connection/tag'
+import { cn } from '@/lib/cn'
+import { markPlace, savedHome, watchPosition } from '@/lib/restore'
+import { useAgentStatus, useBusyAgents, useChatUnread } from '@/state/status'
+import { sectionOf } from '@/state/sections'
+import type { Agent } from '@/state/agents'
+import { Buddy } from '@/ui/buddy'
+import { Skeleton } from '@/ui/skeleton'
+import type { useAgentActions } from './actions'
+import type { Home } from './selection'
+import { NewMenu } from './new-menu'
+import { recentAgents } from './newest'
+import { DRAG_TYPE, moveItem } from './roster'
+import { RowMenu, useLongPress } from './row-menu'
+
+const Face = memo(Buddy)
+
+type Props = { home: Home; actions: ReturnType<typeof useAgentActions>; compact: boolean }
+
+export function BuddyStrip({ home, actions, compact }: Props) {
+  const list = useRef<HTMLUListElement>(null)
+  const tag = useServerTags()
+  const [path] = useLocation()
+  const busy = useBusyAgents()
+  const [more, setMore] = useState(false)
+  const { agents, picked, solo, view } = home
+  const order = useMemo(() => recentAgents(agents ?? [], busy), [agents, busy])
+  const drag = useRef<{ x: number; y: number; left: number; moved?: boolean }>(undefined)
+  useLayoutEffect(() => {
+    const el = list.current
+    if (!el || !agents) return
+    const left = savedHome()?.homeLeft
+    if (Number.isFinite(left)) el.scrollLeft = left!
+    const update = () => setMore(Math.abs(el.scrollLeft) + el.clientWidth < el.scrollWidth - 1)
+    const wheel = (e: WheelEvent) => {
+      if (!compact || e.ctrlKey || e.deltaX || !e.deltaY) return
+      const before = el.scrollLeft
+      el.scrollLeft += e.deltaY * (getComputedStyle(el).direction === 'rtl' ? -1 : 1)
+      if (el.scrollLeft !== before) e.preventDefault()
+    }
+    const resize = new ResizeObserver(update)
+    resize.observe(el)
+    update()
+    el.addEventListener('scroll', update)
+    el.addEventListener('wheel', wheel, { passive: false })
+    const stop = watchPosition(el, () => markPlace(path, { homeLeft: el.scrollLeft }))
+    return () => {
+      stop()
+      resize.disconnect()
+      el.removeEventListener('scroll', update)
+      el.removeEventListener('wheel', wheel)
+    }
+  }, [path, compact, agents?.length])
+  return (
+    <div className="relative">
+      <ul ref={list} aria-label="Agents" className={cn(
+        'relative flex overflow-x-auto overscroll-x-contain pb-1 -mb-1 select-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+        compact ? 'gap-1.5 px-4 pt-3' : 'gap-2.5 ps-[14px] pe-5 pt-5',
+      )}
+        onKeyDown={e => {
+          const buttons = [...e.currentTarget.querySelectorAll('button')]
+          const step = getComputedStyle(e.currentTarget).direction === 'rtl' ? -1 : 1
+          const at = buttons.indexOf(e.target as HTMLButtonElement)
+          const next = { ArrowLeft: at - step, ArrowRight: at + step, Home: 0, End: buttons.length - 1 }[e.key]
+          if (next == null || at < 0) return
+          e.preventDefault()
+          buttons[next]?.focus()
+        }}
+        onFocus={e => {
+          if (e.target.matches(':focus-visible')) e.target.scrollIntoView({ block: 'nearest', inline: 'center' })
+        }}
+        onPointerDown={e => {
+          drag.current = e.pointerType === 'mouse' && !e.button ? { x: e.clientX, y: e.clientY, left: e.currentTarget.scrollLeft } : undefined
+        }}
+        onPointerMove={e => {
+          const start = drag.current
+          if (!start || !e.buttons) return
+          const dx = e.clientX - start.x
+          if (!start.moved && Math.abs(dx) <= Math.max(3, Math.abs(e.clientY - start.y))) return
+          start.moved = true
+          e.currentTarget.setPointerCapture(e.pointerId)
+          e.currentTarget.scrollLeft = start.left - dx
+        }}
+        onDragStartCapture={e => { if (drag.current?.moved) e.preventDefault() }}
+        onClickCapture={e => {
+          if (e.detail && drag.current?.moved) {
+            e.preventDefault()
+            e.stopPropagation()
+          }
+          drag.current = undefined
+        }}
+      >
+        {!agents && [1, 2, 3, 4].map(i => (
+          <li key={i} className={compact ? 'h-[62px] w-[46px]' : 'h-[74px] w-16'}>
+            <Skeleton className={cn('mx-auto rounded-full', compact ? 'size-10' : 'size-13')} />
+            <Skeleton className="mx-auto mt-2 h-2 w-8 rounded-full" />
+          </li>
+        ))}
+        {order.map(agent => (
+          <li key={agent.id} className="relative flex-none">
+            <Tile agent={agent} tag={tag(agent.id)} home={home} actions={actions} compact={compact}
+              draggable={compact && view === 'agents' && !picked && !!actions.sections.sections.length} />
+          </li>
+        ))}
+        <li className="flex-none"><NewMenu compact={compact} dim={!!picked && !solo} onNewAgent={actions.newAgent} onNewGroup={actions.newGroup} /></li>
+      </ul>
+      {more && <span aria-hidden className="pointer-events-none absolute inset-y-0 end-0 w-10 bg-[linear-gradient(to_right,transparent,var(--bg))] rtl:rotate-180" />}
+    </div>
+  )
+}
+
+function Tile({ agent, tag, home, actions, compact, draggable }: Props & { agent: Agent; tag?: string; draggable: boolean }) {
+  const [menu, setMenu] = useState(false)
+  const press = useLongPress(() => setMenu(true))
+  const status = useAgentStatus(agent.id)
+  const waiting = status.state === 'waiting'
+  const unread = useChatUnread(agent.lastChat?.id, agent.lastChat?.at) && !waiting
+  const picked = agent.id === home.picked?.id
+  const name = tag ? `${agent.name} · ${tag}` : agent.name
+  const size = compact ? 40 : 52
+  return (
+    <Popover.Root open={menu} onOpenChange={setMenu} modal>
+      <Popover.Anchor asChild>
+        <button
+          {...press}
+          data-pick={agent.id}
+          aria-pressed={home.solo ? undefined : picked}
+          title={name}
+          draggable={draggable}
+          onDragStart={e => {
+            e.dataTransfer.setData(DRAG_TYPE, agent.id)
+            e.dataTransfer.effectAllowed = 'move'
+          }}
+          onClick={e => {
+            press.onClick(e)
+            if (!e.defaultPrevented) home.pick(agent.id)
+          }}
+          style={{ width: compact ? 46 : 64, '--hue': agent.hue } as CSSProperties}
+          className={cn('hue-scope pressable flex flex-col items-center rounded-lg transition-opacity duration-150 [-webkit-touch-callout:none]',
+            home.picked && !picked && 'opacity-40')}
+        >
+          <span className="relative grid place-items-center" style={{ width: size, height: size }}>
+            {picked && !home.solo && <span className="absolute -inset-4 rounded-full bg-[radial-gradient(closest-side,oklch(from_var(--accent)_l_c_h/0.34),oklch(from_var(--accent)_l_c_h/0.12)_60%,transparent)]" />}
+            {waiting && <span className="absolute -inset-2.5 rounded-full bg-[radial-gradient(closest-side,oklch(from_var(--warning)_l_c_h/0.38),transparent)]" />}
+            <Face size={size} hue={agent.hue} state={status.state} seed={agent.id} className="relative" />
+            {unread && <span className="absolute top-0 end-0 size-3 rounded-full bg-accent ring-[2.5px] ring-bg" />}
+          </span>
+          <span className={cn('mt-1.5 w-full truncate text-center text-caption leading-4', unread || waiting || picked ? 'font-semibold text-ink' : 'text-ink-2')}>
+            {agent.name}
+          </span>
+          {tag && <span className="w-full truncate text-caption text-ink-2">{tag}</span>}
+          <span className="sr-only">{waiting ? ', needs you' : unread ? ', new messages' : status.activity}</span>
+        </button>
+      </Popover.Anchor>
+      {menu && <RowMenu open name={name} roomy={!compact} close={() => setMenu(false)} items={[
+        { label: 'Edit', icon: <Pencil size={18} />, onSelect: () => actions.edit(agent) },
+        moveItem(actions.sections, agent.id, sectionOf(agent) ?? 'loose'),
+        ...(!agent.isDefault ? [{ label: 'Delete', icon: <Trash2 size={18} />, danger: true, onSelect: () => actions.remove(agent) }] : []),
+      ]} />}
+    </Popover.Root>
+  )
+}

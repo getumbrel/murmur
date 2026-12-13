@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useState, type CSSProperties } from 'react'
+import { useState, useCallback, useMemo, type CSSProperties } from 'react'
 import { useLocation } from 'wouter'
 import { toast } from 'sonner'
 import { AgentEditorSheet, type AgentDraft } from '@/features/agents/agent-editor'
@@ -27,6 +27,7 @@ import { haptic } from '@/lib/haptics'
 import { HUES } from '@/lib/hues'
 import { useSectionWrites, useSections, sectionOf, type Section } from '@/state/sections'
 import { createGroup, useGroupCandidates, useGroupRows, type GroupRow } from './groups'
+import { useSameRows } from './keep-same'
 import { SectionSheet, type SectionDraft } from './section-sheet'
 
 // Everything you can do to an agent from the roster, as one hook: call the
@@ -56,7 +57,10 @@ export function useAgentActions() {
   const groupable = useGroupCandidates()
   const canGroup = groupable.length >= 2
   const groups = useGroupRows()
-  const sections = useSections()
+  // A new message changes neither the section menus nor who belongs on a shelf.
+  const sections = useSameRows(useSections())!
+  const members = useSameRows(agents.map(a => ({ id: a.id, name: a.name, section: sectionOf(a) })))!
+  const names = useSameRows(groups.map(g => ({ id: g.id, name: g.name })))!
   const writes = useSectionWrites()
   // The section sheet: a new one (ticked with whatever its menu came from) or one to edit.
   const [shelving, setShelving] = useState<{ section?: Section; agents: string[]; groups: string[] } | null>(null)
@@ -106,11 +110,11 @@ export function useAgentActions() {
     }
   }
 
-  const edit = async (agent: Agent) => {
+  const edit = useCallback(async (agent: Agent) => {
     const soul = await fetchSoul(agent.id).catch(() => '')
     setEditing({ agent, soul, initial: { name: agent.name, hue: agent.hue, role: agent.role, ...readSoul(soul) } })
     setEditOpen(true)
-  }
+  }, [])
 
   const save = async (draft: AgentDraft) => {
     if (!editing) return
@@ -137,11 +141,11 @@ export function useAgentActions() {
     }
   }
 
-  const askDelete = (agent: Agent) => {
+  const askDelete = useCallback((agent: Agent) => {
     if (agent.isDefault) return
     setDeleting(agent)
     setDeleteOpen(true)
-  }
+  }, [])
 
   const confirmDelete = async () => {
     if (!deleting) return
@@ -176,11 +180,11 @@ export function useAgentActions() {
     }
   }
 
-  const askGroup = (row: GroupRow, mode: 'rename' | 'delete') => {
+  const askGroup = useCallback((row: GroupRow, mode: 'rename' | 'delete') => {
     setGroup({ row, mode })
     setGroupName(row.name)
     setGroupOpen(true)
-  }
+  }, [])
 
   const saveGroupName = async () => {
     if (!group) return
@@ -214,7 +218,7 @@ export function useAgentActions() {
   // ── Sections ──────────────────────────────────────────────────────────────
 
   const sectionMembers = (section: Section) => ({
-    agents: agents.filter((a) => sectionOf(a) === section.id).map((a) => a.id),
+    agents: members.filter((a) => a.section === section.id).map((a) => a.id),
     groups: section.groups ?? [],
   })
 
@@ -235,9 +239,9 @@ export function useAgentActions() {
 
   // A row's name for a toast: the agent's or the group's.
   const nameOf = (item: { agent?: string; group?: string }) =>
-    (item.agent ? agents.find((a) => a.id === item.agent)?.name : groups.find((g) => g.id === item.group)?.name) ?? 'it'
+    (item.agent ? members.find((a) => a.id === item.agent)?.name : names.find((g) => g.id === item.group)?.name) ?? 'it'
 
-  const sectionActions = {
+  const sectionActions = useMemo(() => ({
     sections,
     /** File an agent or a group on a section, or (null) back to the top of the list. */
     file: (item: { agent?: string; group?: string }, section: Section | null) =>
@@ -268,7 +272,7 @@ export function useAgentActions() {
         toast.error(`Couldn’t delete ${section.name}. Try again.`)
       }
     },
-  }
+  }), [sections, members, names, qc])
 
   const sheets = (
     <>
@@ -421,9 +425,9 @@ export function useAgentActions() {
     newAgent: () => setCreating(true),
     /** Only when groups are possible here. */
     newGroup: canGroup ? () => setGrouping(true) : undefined,
-    renameGroup: (row: GroupRow) => askGroup(row, 'rename'),
-    removeGroup: (row: GroupRow) => askGroup(row, 'delete'),
-    edit: (agent: Agent) => void edit(agent),
+    renameGroup: useCallback((row: GroupRow) => askGroup(row, 'rename'), [askGroup]),
+    removeGroup: useCallback((row: GroupRow) => askGroup(row, 'delete'), [askGroup]),
+    edit,
     remove: askDelete,
     sections: sectionActions,
     sheets,

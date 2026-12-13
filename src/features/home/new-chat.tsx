@@ -1,6 +1,7 @@
 import { useSheetState } from '@/lib/restore'
 import { useLocation } from 'wouter'
 import { SquarePen } from 'lucide-react'
+import { IconButton } from '@/ui/button'
 import { GlassButton } from '@/ui/glass'
 import { Sheet } from '@/ui/sheet'
 import { mainAgentId } from '@/lib/transitions'
@@ -14,7 +15,7 @@ import { Everyone, type To } from '@/features/share/share-sheet'
 // that lists everyone as Share with does: an agent opens a new chat with them,
 // a group opens the group.
 
-export function NewChatButton({ solo, className }: { solo: Agent | undefined; className?: string }) {
+export function NewChatButton({ solo, className, compact }: { compact?: boolean; solo: Agent | undefined; className?: string }) {
   const [, navigate] = useLocation()
   const [picking, setPicking] = useSheetState<boolean>('newChat', false)
   const agents = useAgents().data
@@ -24,7 +25,7 @@ export function NewChatButton({ solo, className }: { solo: Agent | undefined; cl
   const open = (to: To) => {
     setPicking(false)
     // (A group's newest chat: a blank one, if one's waiting to be started.)
-    navigate(to.kind === 'agent' ? `/chat/${to.agent.id}/new` : `/group/${to.group.chats[0].id}`)
+    navigate(to.kind === 'agent' ? `/chat/${to.agent.id}/new` : `/group/${to.group.chats[0]?.id ?? to.group.lead}`)
   }
   const onClick = () => {
     if (solo) navigate(`/chat/${solo.id}/new`)
@@ -35,7 +36,11 @@ export function NewChatButton({ solo, className }: { solo: Agent | undefined; cl
 
   return (
     <>
-      <GlassButton
+      {compact ? (
+        <IconButton size="sm" label="New chat" onClick={onClick} aria-haspopup={several && !solo ? 'dialog' : undefined}>
+          <SquarePen size={18} strokeWidth={1.9} aria-hidden />
+        </IconButton>
+      ) : <GlassButton
         tone="accent"
         size="lg"
         label="New chat"
@@ -44,7 +49,7 @@ export function NewChatButton({ solo, className }: { solo: Agent | undefined; cl
         onClick={onClick}
       >
         <SquarePen size={21} strokeWidth={1.9} aria-hidden />
-      </GlassButton>
+      </GlassButton>}
       <Sheet open={picking} onOpenChange={setPicking} title="New chat" width={400}>
         <Everyone onPick={open} />
       </Sheet>

@@ -7,7 +7,7 @@ import {
   useId,
   useRef,
   useState,
-  useSyncExternalStore,
+  useEffectEvent,
   type CSSProperties,
   type ReactNode,
   type RefObject,
@@ -33,17 +33,15 @@ import {
 import { Orb, OrbStack } from '@/ui/orb'
 import { Buddy, BuddyStack } from '@/ui/buddy'
 import { Button } from '@/ui/button'
-import { agentsKey, fetchAgentChats, useAgentChats, useAgents, type Agent } from '@/state/agents'
-import { useChats } from '@/state/chats'
+import { fetchAgentChats, useAgents, type Agent } from '@/state/agents'
+import { usePrefersReducedMotion } from '@/lib/use-media'
 import { useSaidIn, type Said } from '@/state/said'
 import { useAway } from '@/state/reach'
 import {
-  settledAt,
   useActivityHeard,
   useAgentStatus,
   useBusyAgents,
   useChatUnread,
-  useNeedsYou,
   useUnreadCount,
 } from '@/state/status'
 import { sectionOf, setFolded, useFoldedMap, type Section } from '@/state/sections'
@@ -55,8 +53,9 @@ import { useUnreachable } from '@/features/connection/unreachable'
 import { RequestCard } from '@/features/access/request-card'
 import { useAgentChatList } from '@/features/agent-page/chats'
 import { cn } from '@/lib/cn'
+import { agentAt } from './newest'
 import { agentLine } from './agent-line'
-import { newestChat, type Newest } from './newest'
+import { useUnread, type AgentChat } from '@/features/agent-page/chats'
 import { useGroupRows, type GroupRow } from './groups'
 import { shortTime, useTimeLabel } from './time'
 import { Bone } from './bone'
@@ -74,6 +73,8 @@ import { NestedGroupChats } from './nested-group-chats'
 // handed its own agent or group and nothing made fresh for the occasion, its time moves on by itself
 // (time.ts), and the rows measure where they are, to glide to where they're going, only when the order
 // they're told of has changed.
+
+export { agentAt }
 
 export type Density = 'roomy' | 'compact'
 
@@ -119,17 +120,32 @@ export function Roster({
   const [over, setOver] = useState<string | null>(null)
   // Folded sections a drag sprang open on its way: they fold again unless it lands in one.
   const sprung = useRef<string[]>([])
-  // What a row's menu does, as the same few functions for as long as the list is up: the ones handed in
-  // are new every time whoever shows the list renders, and a row given a new one would render with it.
-  const does = useRef({ onEdit, onDelete, onRenameGroup, onDeleteGroup })
-  does.current = { onEdit, onDelete, onRenameGroup, onDeleteGroup }
-  const edit = useCallback((agent: Agent) => does.current.onEdit(agent), [])
-  const remove = useCallback((agent: Agent) => does.current.onDelete(agent), [])
-  const renameGroup = useCallback((group: GroupRow) => does.current.onRenameGroup(group), [])
-  const removeGroup = useCallback((group: GroupRow) => does.current.onDeleteGroup(group), [])
-  // "Move to section", made by the row when it draws its menu, from the list as it is then.
-  const mover = useRef<(key: string, place: string) => MenuItem>(undefined)
-  const moveFor = useCallback((key: string, place: string) => mover.current!(key, place), [])
+  const calm = usePrefersReducedMotion()
+  const moveFor = useCallback((key: string, place: string) => moveItem(shelves!, key, place), [shelves])
+  useEffect(() => {
+    if (!agents || !groupsLoaded) return
+    noteArrivals([...agents.map(a => a.id), ...groups.map(g => `group:${g.id}`)])
+  }, [agents, groups, groupsLoaded])
+
+  useEffect(() => {
+    if (density !== 'compact') return
+    const start = (e: DragEvent) => {
+      const id = e.target instanceof HTMLElement && e.target.closest<HTMLElement>('[data-pick]')?.dataset.pick
+      if (id) setDragging(id)
+    }
+    const end = () => {
+      setOver(null)
+      setDragging(null)
+      for (const id of sprung.current) setFolded(id, true)
+      sprung.current = []
+    }
+    document.addEventListener('dragstart', start)
+    document.addEventListener('dragend', end)
+    return () => {
+      document.removeEventListener('dragstart', start)
+      document.removeEventListener('dragend', end)
+    }
+  }, [density])
 
   if (isPending) return <RosterSkeleton density={density} />
   if (isError || !agents) return <OutOfReach density={density} />
@@ -137,8 +153,6 @@ export function Roster({
   // Most recent conversation first (an agent at work stays where it was until
   // it replies, and a brand-new one counts from its birth); the main agent wins ties.
   const now = Date.now()
-  // Wait for groups too, or ones that were always there would read as new.
-  if (groupsLoaded) noteArrivals([...agents.map((a) => a.id), ...groups.map((g) => `group:${g.id}`)])
   const entries: Entry[] = [
     ...agents.map((agent) => ({
       kind: 'agent' as const,
@@ -185,7 +199,7 @@ export function Roster({
   }
   const rows = items.filter((it): it is Entry & { place: string } => it.kind === 'agent' || it.kind === 'group')
   const draggable = density === 'compact' && sections.length > 0 && !!shelves
-  const keyOf = (key: string) => (key.startsWith('group:') ? { group: key.slice('group:'.length) } : { agent: key })
+
   const springOpen = (id: string) => {
     sprung.current.push(id)
     setFolded(id, false)
@@ -195,71 +209,22 @@ export function Roster({
     sprung.current = []
   }
   const drop = (place: string) => {
-    const row = rows.find((r) => r.key === dragging)
+    const row = carried
     setDragging(null)
     setOver(null)
     refold(place)
-    if (!row || !shelves || row.place === place) return
+    if (!row || !shelves || placeOf(row) === place) return
     void shelves.file(keyOf(row.key), place === LOOSE ? null : sections.find((sec) => sec.id === place)!)
   }
   // An empty section says how to fill it, the way this screen moves things.
   const things = groups.length ? 'an agent or group' : 'an agent'
-  mover.current = (key: string, place: string): MenuItem => {
-    const e = { key, place }
-    const item = keyOf(e.key)
-    if (!sections.length) {
-      return {
-        label: 'New section…',
-        icon: <FolderPlus size={18} strokeWidth={1.85} />,
-        onSelect: () => shelves!.create(item),
-      }
-    }
-    const here = sections.find((sec) => sec.id === e.place)
-    return {
-      label: 'Move to section',
-      icon: <FolderInput size={18} strokeWidth={1.85} />,
-      submenu: {
-        title: 'Move to',
-        items: [
-          ...sections.map((sec) => ({
-            key: sec.id,
-            label: sec.name,
-            current: sec.id === e.place,
-            icon:
-              sec.id === e.place ? (
-                <Check size={18} strokeWidth={2.25} />
-              ) : (
-                <Faces members={entries.filter((x) => placeOf(x) === sec.id)} size={18} max={3} />
-              ),
-            onSelect: () => void shelves!.file(item, sec),
-          })),
-          {
-            label: 'New section…',
-            icon: <Plus size={18} strokeWidth={1.85} />,
-            divider: true,
-            onSelect: () => shelves!.create(item),
-          },
-          ...(here
-            ? [
-                {
-                  label: `Take out of ${here.name}`,
-                  icon: <FolderOutput size={18} strokeWidth={1.85} />,
-                  onSelect: () => void shelves!.file(item, null),
-                },
-              ]
-            : []),
-        ],
-      },
-    }
-  }
-
   // Who's where, top to bottom, and who's open beside it (their chats fold open under them). While this
   // reads the same nothing has moved, and no row measures itself to find out.
   const order = `${items.map((it) => it.key).join('\n')}\n${selectedId}\n${openChatId}`
 
   return (
     <ul
-      className={cn(density === 'compact' && 'space-y-px px-2')}
+      className={cn('isolate', density === 'compact' && 'space-y-px px-2')}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null)
       }}
@@ -298,7 +263,7 @@ export function Roster({
               }}
               // Reorders glide.
               transition={
-                born
+                calm ? { duration: 0.12 } : born
                   ? { type: 'spring', duration: 0.55, bounce: 0.22, layout: spring }
                   : { duration: 0.2, ease, layout: spring }
               }
@@ -381,9 +346,9 @@ export function Roster({
                     openChatId={entry.key === selectedId ? openChatId : undefined}
                     alone={entries.length === 1}
                     last={last}
-                    fresh={freshArrival(entry.key)}
-                    onEdit={edit}
-                    onDelete={entry.agent.isDefault ? undefined : remove}
+                    fresh={!calm && freshArrival(entry.key)}
+                    onEdit={onEdit}
+                    onDelete={entry.agent.isDefault ? undefined : onDelete}
                     place={entry.place}
                     moveFor={shelves && entries.length > 1 ? moveFor : undefined}
                   />
@@ -394,9 +359,9 @@ export function Roster({
                     selected={isSelected(entry)}
                     openChatId={isSelected(entry) ? openGroupChat : undefined}
                     last={last}
-                    fresh={freshArrival(entry.key)}
-                    onRename={renameGroup}
-                    onDelete={removeGroup}
+                    fresh={!calm && freshArrival(entry.key)}
+                    onRename={onRenameGroup}
+                    onDelete={onDeleteGroup}
                     place={entry.place}
                     moveFor={shelves ? moveFor : undefined}
                   />
@@ -411,7 +376,7 @@ export function Roster({
 }
 
 /** Nobody to list: Hermes, Murmur or the network is out of reach. Says which, and asks again. */
-function OutOfReach({ density }: { density: Density }) {
+export function OutOfReach({ density }: { density: Density }) {
   const { refetch, isRefetching } = useAgents()
   const away = useAway()
   return (
@@ -440,8 +405,69 @@ function OutOfReach({ density }: { density: Density }) {
 }
 
 const LOOSE = 'loose'
-/** Its own type, so a row dropped on the composer is not a valid payload there. */
-const DRAG_TYPE = 'application/x-murmur-roster-row'
+const keyOf = (key: string) => (key.startsWith('group:') ? { group: key.slice('group:'.length) } : { agent: key })
+
+function SectionFaces({ section }: { section: Section }) {
+  const { data = [] } = useAgents()
+  const groups = useGroupRows()
+  const members: Entry[] = [
+    ...data.filter(a => sectionOf(a) === section.id).map(agent => ({ kind: 'agent' as const, agent, key: agent.id, at: 0 })),
+    ...groups.filter(g => g.chats.some(c => section.groups?.includes(c.id))).map(group => ({ kind: 'group' as const, group, key: group.id, at: 0 })),
+  ]
+  return <Faces members={members} size={18} max={3} />
+}
+
+export function moveItem(shelves: SectionActions, key: string, place: string): MenuItem {
+  const sections = shelves.sections
+  const item = keyOf(key)
+  if (!sections.length) {
+    return {
+      label: 'New section…',
+      icon: <FolderPlus size={18} strokeWidth={1.85} />,
+      onSelect: () => shelves.create(item),
+    }
+  }
+  const here = sections.find((sec) => sec.id === place)
+  return {
+    label: 'Move to section',
+    icon: <FolderInput size={18} strokeWidth={1.85} />,
+    submenu: {
+      title: 'Move to',
+      items: [
+        ...sections.map((sec) => ({
+          key: sec.id,
+          label: sec.name,
+          current: sec.id === place,
+          icon:
+            sec.id === place ? (
+              <Check size={18} strokeWidth={2.25} />
+            ) : (
+              <SectionFaces section={sec} />
+            ),
+          onSelect: () => void shelves.file(item, sec),
+        })),
+        {
+          label: 'New section…',
+          icon: <Plus size={18} strokeWidth={1.85} />,
+          divider: true,
+          onSelect: () => shelves.create(item),
+        },
+        ...(here
+          ? [
+              {
+                label: `Take out of ${here.name}`,
+                icon: <FolderOutput size={18} strokeWidth={1.85} />,
+                onSelect: () => void shelves.file(item, null),
+              },
+            ]
+          : []),
+      ],
+    },
+  }
+}
+
+/** Only a section accepts a dragged row. */
+export const DRAG_TYPE = 'application/x-murmur-roster-row'
 
 type Item =
   | (Entry & { place: string })
@@ -451,14 +477,6 @@ type Item =
   | { kind: 'out'; key: string; from: Section; place: string }
 
 const isMain = (e: Entry) => e.kind === 'agent' && e.agent.isDefault
-
-/** When an agent last had its say, for ordering: held while it's at work, so it moves when the reply lands. */
-export const agentAt = (agent: Agent, busy: string[]) =>
-  settledAt(
-    `agent:${agent.id}`,
-    Math.max(agent.lastChat?.at ?? 0, Number(agent.botMeta?.created) || 0),
-    busy.includes(agent.id),
-  )
 
 // ── Arrivals ────────────────────────────────────────────────────────────────
 // Someone new in the roster (made here or in another app) gets a one-time
@@ -569,28 +587,10 @@ const AgentRow = memo(function AgentRow({
     })
   // With the open chat listed beneath, the highlight belongs to it rather than the agent.
   const showsChat = useShowsChat(agent.id, expanded, openChatId)
-  // On a phone's Home, an agent with several chats opens on the list of them; with one it opens straight
-  // into it. They're counted as the list shows them, with a line for each routine that's found something,
-  // so where the row leads doesn't turn on which of them moved last. Two conversations make several by
-  // themselves, so only an agent with fewer reads what its routines found. Till that's known, and in the
-  // sidebar (whose rows fold their chats open), a routine's result the row shows opens itself, as does
-  // the chat a routine reported in.
-  const conversations = useAgentChats(roomy ? agent.id : undefined).data
-  const few = conversations && conversations.length < 2
-  const listed = useAgentChatList(few ? agent : undefined).data
-  const chats = few ? listed : conversations
-  // Its newest chat: the roster's, or one this device has just seen a reply land in (newest.ts).
-  const newest = useNewestChat(agent)
+  const newest = agent.lastChat
   const shown = newest?.routine || newest?.reported ? newest.id : undefined
-  const one = chats ? (chats.length === 1 ? chats[0].id : undefined) : shown
-  const href =
-    status.state === 'waiting' && status.chatId
-      ? `/chat/${agent.id}/${status.chatId}`
-      : chats && chats.length > 1
-        ? `/chats/${agent.id}`
-        : one
-          ? `/chat/${agent.id}/${one}`
-          : `/chat/${agent.id}`
+  const one = status.state === 'waiting' ? status.chatId : shown
+  const href = one ? `/chat/${agent.id}/${one}` : `/chat/${agent.id}`
   const active = Boolean(status.activity && status.state !== 'idle' && status.state !== 'done')
   const waiting = active && status.state === 'waiting'
   const unread = useChatUnread(newest?.id, newest?.at) && !active
@@ -608,8 +608,8 @@ const AgentRow = memo(function AgentRow({
   // (Asleep, nobody can be asked: what's kept is all there is.)
   const heard = useActivityHeard() || status.state === 'offline'
   const news = unread && heard && !!talk
-  const said = useSaidIn(agent.id, talk, onScreen && !expanded && !unreachable && news)
-  const finishing = useFinishing(active && !waiting ? status.activity : undefined, said)
+  const said = useSaidIn(agent.id, talk, !roomy && onScreen && !expanded && !unreachable && news)
+  const finishing = useFinishing(!roomy && active && !waiting ? status.activity : undefined, said)
   // The first of these that's true now (agent-line.ts): out of reach, waiting on you, at work, what it's
   // for where its chats are listed below, the news in its newest chat, and otherwise that chat's name.
   const line = agentLine({
@@ -640,24 +640,17 @@ const AgentRow = memo(function AgentRow({
     <Popover.Root open={menu} onOpenChange={setMenu} modal>
       <Popover.Anchor asChild>
         <div ref={row} className="hue-scope" data-nav-agent="" style={{ '--hue': agent.hue } as CSSProperties}>
-          <RowLink
+          {roomy ? (
+            <AgentBlock agent={agent} tag={tag} press={press} />
+          ) : <RowLink
             nav="agent"
             href={href}
             press={press}
             open={menu}
-            roomy={roomy}
+            roomy={false}
             selected={selected && !showsChat}
             unread={unread && !unreachable}
             waiting={waiting && !unreachable}
-            label={
-              unreachable
-                ? `${agent.name}${tag ? `, ${tag}` : ''}. ${unreachable}`
-                : unread
-                  ? `${agent.name}${tag ? `, ${tag}` : ''}, new messages`
-                  : tag
-                    ? `${agent.name}, ${tag}`
-                    : undefined
-            }
             disclosure={
               roomy
                 ? undefined
@@ -684,7 +677,7 @@ const AgentRow = memo(function AgentRow({
             subtitle={subtitle}
             last={last}
             newChat={`/chat/${agent.id}/new`}
-          />
+          />}
           {!roomy && <NestedChats id={chatsId} agent={agent} open={expanded} openChatId={openChatId} fill={alone} />}
         </div>
       </Popover.Anchor>
@@ -778,7 +771,6 @@ const GroupRowView = memo(function GroupRowView({
             // With the open chat listed beneath, the highlight belongs to it rather than the group.
             selected={selected && !expanded}
             unread={unread}
-            label={unread ? `${group.name}, new messages` : undefined}
             disclosure={
               several
                 ? { open: expanded, controls: chatsId, onToggle: () => setExpanded(`group:${group.id}`, !expanded) }
@@ -828,6 +820,60 @@ const GroupRowView = memo(function GroupRowView({
  * name keeps its members' faces beside it, still alive (one at work still hops),
  * and a dot if any of them has something new.
  */
+function AgentBlock({ agent, tag, press }: { agent: Agent; tag?: string; press: Press }) {
+  const block = useRef<HTMLDivElement>(null)
+  const visible = useOnScreen(block)
+  const [listed, setListed] = useState(false)
+  useEffect(() => {
+    if (visible) setListed(true)
+  }, [visible])
+  const { data, isPending, paging } = useAgentChatList(visible || listed ? agent : undefined)
+  const status = useAgentStatus(agent.id)
+  const name = tag ? `${agent.name} · ${tag}` : agent.name
+  return (
+    <div ref={block} className="px-5 pb-2">
+      <div className="flex items-center py-1.5">
+        <Link href={`/agent/${agent.id}`} {...press}
+          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 select-none [-webkit-touch-callout:none]">
+          <Buddy hue={agent.hue} size={36} state={status.state} seed={agent.id} className="flex-none" />
+          <span className="flex min-w-0 flex-1 items-center gap-0.5 text-body font-semibold tracking-[-0.011em]">
+            <span className="truncate">{agent.name}</span>
+            {tag && <span className="truncate text-footnote font-normal text-ink-2">{tag}</span>}
+            <ChevronRight size={14} strokeWidth={2.4} className="mt-px flex-none text-ink-3 rtl:rotate-180" aria-hidden />
+          </span>
+        </Link>
+        <Link href={`/chat/${agent.id}/new`} aria-label={`New chat with ${name}`}
+          className="pressable -me-3 grid size-[44px] flex-none place-items-center rounded-full text-ink-3 hover:bg-fill-1">
+          <SquarePen size={18} strokeWidth={1.9} aria-hidden />
+        </Link>
+      </div>
+      <div className="ms-12">
+        {isPending && <Bone className="my-3 h-3 w-2/3 rounded-full" />}
+        {data?.slice(0, 3).map(chat => <ShortChat key={chat.id} agent={agent.id} chat={chat} />)}
+        {((data?.length ?? 0) > 3 || paging?.more) && (
+          <Link href={`/chats/${agent.id}`} className="flex items-center py-[5px] text-subhead text-accent [@media(pointer:coarse)]:min-h-[44px]">
+            All chats<span className="sr-only"> with {name}</span>
+          </Link>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const ShortChat = memo(function ShortChat({ agent, chat }: { agent: string; chat: AgentChat }) {
+  const unread = useUnread(chat)
+  const waiting = chat.busy === 'waiting'
+  return (
+    <Link href={`/chat/${agent}/${chat.id}`} data-place={chat.id}
+      className="flex items-center gap-2 py-[5px] text-subhead [@media(pointer:coarse)]:min-h-[44px]">
+      <span className={cn('min-w-0 flex-1 truncate', unread || waiting ? 'font-semibold' : 'text-ink-2', chat.busy === 'working' && 'text-shimmer')}>{chat.title}</span>
+      {(waiting || unread) && <span role="img" aria-label={waiting ? 'Needs you' : 'New messages'}
+        className={cn('size-2 flex-none rounded-full', waiting ? 'bg-warning' : 'bg-accent')} />}
+      <span className="flex-none text-footnote text-ink-3 tabular-nums"><Since at={chat.at} /></span>
+    </Link>
+  )
+})
+
 function SectionHead({
   section,
   members,
@@ -849,6 +895,7 @@ function SectionHead({
   /** Held over while folded: open up for the row. */
   onSpring: () => void
 }) {
+  const calm = usePrefersReducedMotion()
   const roomy = density === 'roomy'
   const [menu, setMenu] = useState(false)
   const press = useLongPress(() => setMenu(true))
@@ -861,11 +908,10 @@ function SectionHead({
   const toggle = () => setFolded(section.id, !folded)
 
   // Held over a folded section, a dragged row springs it open.
-  const open = useRef(onSpring)
-  open.current = onSpring
+  const open = useEffectEvent(onSpring)
   useEffect(() => {
     if (!lit || !folded) return
-    const t = setTimeout(() => open.current(), 650)
+    const t = setTimeout(() => open(), 650)
     return () => clearTimeout(t)
   }, [lit, folded])
 
@@ -890,7 +936,7 @@ function SectionHead({
                 'transition-colors duration-150',
                 roomy
                   ? 'h-11 pr-5 pl-5 active:bg-fill-1 data-open:bg-fill-1'
-                  : 'h-8 rounded-lg pr-2 pl-4 focus-visible:-outline-offset-2 hover:bg-fill-1 active:bg-fill-2 data-open:bg-fill-2',
+                  : 'h-8 [@media(pointer:coarse)]:h-11 rounded-lg pr-2 pl-4 focus-visible:-outline-offset-2 hover:bg-fill-1 active:bg-fill-2 data-open:bg-fill-2',
                 lit && 'bg-accent-soft text-accent hover:bg-accent-soft',
                 lit && !folded && 'rounded-b-none',
               )}
@@ -912,7 +958,7 @@ function SectionHead({
                     initial={{ opacity: 0, x: 8 }}
                     animate={{ opacity: 1, x: 0 }}
                     exit={{ opacity: 0, x: 8, transition: { duration: 0.12 } }}
-                    transition={{ type: 'spring', duration: 0.4, bounce: 0.2 }}
+                    transition={calm ? { duration: 0.12 } : { type: 'spring', duration: 0.4, bounce: 0.2 }}
                   >
                     <span aria-hidden className="flex">
                       <Faces members={members} size={roomy ? 22 : 18} max={roomy ? 5 : 4} />
@@ -1129,6 +1175,7 @@ function RowLink({
   onMore?: () => void
   disclosure?: Disclosure
 }) {
+  const calm = usePrefersReducedMotion()
   const unfolded = disclosure?.open
   // While open, the chevron holds the time's place.
   const shownTime = unfolded ? '' : time
@@ -1170,7 +1217,7 @@ function RowLink({
             layoutId="roster-selection"
             aria-hidden
             className="absolute inset-0 -z-10 rounded-lg bg-accent-soft"
-            transition={{ type: 'spring', duration: 0.38, bounce: 0.12 }}
+            transition={calm ? { duration: 0.12 } : { type: 'spring', duration: 0.38, bounce: 0.12 }}
           />
         )}
         {face}
@@ -1198,6 +1245,7 @@ function RowLink({
               )}
               title={tag ? `${name} · ${tag}` : name}
             >
+              {unread && <span className="sr-only">New messages, </span>}
               <span className={cn('transition-colors duration-300', away && 'text-ink-2')}>{name}</span>
               {tag && (
                 <span className={cn('font-normal tracking-normal text-ink-3', roomy ? 'ml-2 text-footnote' : 'ml-1.5 text-caption')}>
@@ -1240,7 +1288,7 @@ function RowLink({
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.28, ease }}
+                  transition={{ duration: calm ? 0.12 : 0.28, ease }}
                 >
                   {subtitle}
                 </motion.span>
@@ -1258,7 +1306,7 @@ function RowLink({
                     initial={{ scale: 0.4, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
                     exit={{ scale: 0.4, opacity: 0, transition: { duration: 0.16 } }}
-                    transition={{ type: 'spring', duration: 0.4, bounce: 0.35 }}
+                    transition={calm ? { duration: 0.12 } : { type: 'spring', duration: 0.4, bounce: 0.35 }}
                   />
                 )}
               </AnimatePresence>
@@ -1298,7 +1346,7 @@ function RowLink({
           aria-label={`${disclosure.open ? 'Hide' : 'Show'} ${name}’s chats`}
           title={disclosure.open ? 'Hide chats' : 'Show chats'}
           className={cn(
-            'pressable absolute top-1/2 right-2 grid size-7 -translate-y-1/2 place-items-center rounded-full text-ink-3 hover:bg-fill-2 hover:text-ink',
+            'pressable absolute top-1/2 right-2 grid size-7 [@media(pointer:coarse)]:right-0 [@media(pointer:coarse)]:size-11 -translate-y-1/2 place-items-center rounded-full text-ink-3 hover:bg-fill-2 hover:text-ink',
             'transition-opacity duration-150 ease-out',
             !disclosure.open &&
               'opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
@@ -1321,159 +1369,21 @@ function Since({ at }: { at: number }) {
   return useTimeLabel(() => shortTime(at))
 }
 
-// ── Needs you ───────────────────────────────────────────────────────────────
+// Access requests have no conversation to show them in yet.
 
-export function NeedsYou({
-  density,
-  title,
-  openChatId,
-}: {
-  density: Density
-  title?: ReactNode
-  /** The chat open beside this, if one is: its card rests while you're there. */
-  openChatId?: string
-}) {
-  const items = useNeedsYou()
+export function AccessRequests({ density }: { density: Density }) {
   const { data: agents } = useAgents()
-  const rows = items.flatMap((item) => {
-    const agent = agents?.find((a) => a.id === item.agentId)
-    return agent ? [{ ...item, agent }] : []
-  })
-  // People asking to message an agent from Telegram or WhatsApp wait here too.
-  const requests = useAccessRequests().flatMap((request) => {
-    const agent = agents?.find((a) => a.id === request.agentId)
-    return agent ? [{ request, agent }] : []
-  })
-  const roomy = density === 'roomy'
-  const tagOf = useServerTags()
+  const requests = useAccessRequests()
+  if (!requests.length) return null
   return (
-    <AnimatePresence initial={false}>
-      {rows.length + requests.length > 0 && (
-        <motion.section
-          key="needs-you"
-          // The space opens under the title, then the cards drop into it.
-          initial={{ opacity: 0, height: 0 }}
-          animate={{ opacity: 1, height: 'auto' }}
-          // The title leaves with its last card: both fade as one, and only then does the space close. Closing
-          // while they fade cuts the card off from below first, and leaves the title over nothing for a moment.
-          exit={{
-            opacity: 0,
-            height: 0,
-            transition: {
-              opacity: { duration: 0.12, ease: 'easeOut' },
-              height: { duration: 0.26, delay: 0.1, ease: [0.32, 0.72, 0, 1] },
-            },
-          }}
-          transition={{ type: 'spring', duration: 0.42, bounce: 0 }}
-          className="overflow-hidden"
-        >
-          <div className={cn(roomy ? 'px-5 pb-5' : 'px-2 pb-3')}>
-            {title}
-            <ul className="space-y-2">
-              <AnimatePresence initial={false} mode="popLayout">
-                {rows.map(({ chatId, agent, text }, i) => (
-                  <motion.li
-                    key={chatId}
-                    layout="position"
-                    className="hue-scope origin-top"
-                    style={{ '--hue': agent.hue } as CSSProperties}
-                    initial={{ opacity: 0, y: -14, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.18 } }}
-                    transition={{ type: 'spring', duration: 0.5, bounce: 0.18, delay: 0.06 + i * 0.05 }}
-                  >
-                    <NeedCard
-                      agent={agent}
-                      chatId={chatId}
-                      text={text}
-                      roomy={roomy}
-                      alone={agents?.length === 1}
-                      tag={tagOf(agent.id)}
-                      open={chatId === openChatId}
-                    />
-                  </motion.li>
-                ))}
-                {requests.map(({ request, agent }, i) => (
-                  <motion.li
-                    key={request.requestId}
-                    layout="position"
-                    className="hue-scope origin-top"
-                    style={{ '--hue': agent.hue } as CSSProperties}
-                    initial={{ opacity: 0, y: -14, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.18 } }}
-                    transition={{ type: 'spring', duration: 0.5, bounce: 0.18, delay: 0.06 + (rows.length + i) * 0.05 }}
-                  >
-                    <RequestCard request={request} agent={agent} density={density} />
-                  </motion.li>
-                ))}
-              </AnimatePresence>
-            </ul>
-          </div>
-        </motion.section>
-      )}
-    </AnimatePresence>
+    <div className={density === 'compact' ? 'px-2 pt-2' : 'px-4 pt-4'}>
+      {requests.map(request => {
+        const agent = agents?.find(a => a.id === request.agentId)
+        return agent && <RequestCard key={request.requestId} request={request} agent={agent} density={density} />
+      })}
+    </div>
   )
 }
-
-/**
- * One chat that's waiting on you, in its agent's colour: who's asking, and
- * what for. With one agent its name on every card would say nothing, so the
- * card goes by the chat's name instead.
- *
- * While its chat is the one open beside it, the card rests: it stays where it is, on plain ground, its
- * colour put down. The question is on screen over there with the buttons to answer it, so the card has
- * nothing to call you to; taking it away instead would move everything under it up and, the moment you
- * looked at another chat, back down.
- */
-function NeedCard({
-  agent,
-  chatId,
-  text,
-  roomy,
-  alone,
-  tag,
-  open,
-}: {
-  agent: Agent
-  chatId: string
-  text: string
-  roomy: boolean
-  alone: boolean
-  /** Its server's name, where another agent goes by the same name: two cards would read alike without it. */
-  tag?: string
-  /** Its chat is open beside it. */
-  open?: boolean
-}) {
-  // The list of its chats is on screen beside this (Home's, or the sidebar's under its row): nothing more is fetched.
-  const chats = useAgentChats(alone ? agent.id : undefined).data
-  const title = (alone && chats?.find((c) => c.id === chatId)?.title) || agent.name
-  return (
-    <Link
-      href={`/chat/${agent.id}/${chatId}`}
-      aria-current={open ? 'page' : undefined}
-      className={cn(
-        // The shape of the card that sits with it, someone asking to message an agent (features/access/request-card.tsx).
-        // (`pressable` eases the ground from one colour to the other.)
-        'pressable flex items-center rounded-xl text-left hover:brightness-[1.03]',
-        open ? 'bg-fill-1' : 'bg-accent-soft',
-        roomy ? 'gap-3 p-3' : 'gap-2.5 p-2.5',
-      )}
-    >
-      <Orb hue={agent.hue} size={roomy ? 40 : 32} state="waiting" seed={agent.id} />
-      <span className="min-w-0 flex-1">
-        <span className={cn('block truncate font-semibold tracking-[-0.01em]', roomy ? 'text-subhead' : 'text-footnote')}>
-          {title}
-          {tag && <span className="ml-1.5 font-normal tracking-normal text-ink-2">{tag}</span>}
-        </span>
-        <span className={cn('line-clamp-2 break-words text-ink-2', roomy ? 'text-footnote' : 'text-caption')}>{text}</span>
-      </span>
-      <ChevronRight size={roomy ? 18 : 16} aria-hidden className="flex-none text-accent" />
-    </Link>
-  )
-}
-
-// ── Bits ────────────────────────────────────────────────────────────────────
 
 function RosterSkeleton({ density }: { density: Density }) {
   const roomy = density === 'roomy'
@@ -1503,65 +1413,19 @@ function RosterSkeleton({ density }: { density: Density }) {
  * flashing what was said before. Gives those words while that lasts.
  */
 function useFinishing(work: string | undefined, said: Said | undefined) {
-  const state = useRef<{ work?: string; began?: Said; ended?: number }>({})
-  const [, again] = useState(0)
-  const now = state.current
-  if (work) {
-    // The line it had when the work began: a new one is what ends the wait.
-    if (!now.work) now.began = said
-    now.work = work
-    now.ended = undefined
-  } else if (now.work) {
-    now.ended ??= Date.now()
-    const read = said?.at !== now.began?.at || said?.text !== now.began?.text
-    if (read || Date.now() - now.ended >= FINISHING_MS) now.work = undefined
-  }
-  const finishing = work ? undefined : now.work
+  const [last, setLast] = useState<{ work: string; began?: Said }>()
+  const changed = said?.at !== last?.began?.at || said?.text !== last?.began?.text
   useEffect(() => {
-    if (!finishing) return
-    const timer = setTimeout(() => again((n) => n + 1), FINISHING_MS)
-    return () => clearTimeout(timer)
-  }, [finishing])
-  return finishing
+    if (work) setLast(previous => previous?.work === work ? previous : { work, began: said })
+    else if (changed) setLast(undefined)
+    else if (last) {
+      const timer = setTimeout(() => setLast(undefined), 2000)
+      return () => clearTimeout(timer)
+    }
+  }, [work, said, changed, last])
+  return !work && !changed ? last?.work : undefined
 }
 
-const FINISHING_MS = 2000
-
-/** An agent's newest chat: the roster's, or one this device has seen something said in since the roster was read. */
-function useNewestChat(agent: Agent) {
-  const client = useQueryClient()
-  // Looked at again when a chat here changes or the roster is read again, and the row renders only if the
-  // answer is another one. (Reading the roster's time the usual way had every row render at each reading.)
-  const watch = useCallback(
-    (changed: () => void) => {
-      const chats = useChats.subscribe(changed)
-      const roster = client.getQueryCache().subscribe((e) => e.query.queryKey[0] === agentsKey[0] && changed())
-      return () => (chats(), roster())
-    },
-    [client],
-  )
-  const last = useRef<Newest>(undefined)
-  return useSyncExternalStore(watch, () => {
-    const readAt = client.getQueryState(agentsKey)?.dataUpdatedAt ?? 0
-    const now = newestChat(agent, useChats.getState().chats, readAt)
-    const was = last.current
-    const same =
-      was &&
-      now &&
-      was.id === now.id &&
-      was.title === now.title &&
-      was.at === now.at &&
-      was.main === now.main &&
-      was.routine === now.routine &&
-      was.reported === now.reported
-    return same ? was : (last.current = now)
-  })
-}
-
-/**
- * Whether a row is on screen, or about to be: its line is asked for only then,
- * so a long roster asks about the agents in sight, not all thirty at once.
- */
 function useOnScreen(ref: RefObject<HTMLElement | null>) {
   const [on, setOn] = useState(false)
   useEffect(() => {

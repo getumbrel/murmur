@@ -1,3 +1,4 @@
+import { usePrefersReducedMotion } from '@/lib/use-media'
 import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, motion, type HTMLMotionProps } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -56,6 +57,7 @@ export function RowMenu({
 }) {
   // Where focus was before the menu (the More button, for keyboards): it goes back there,
   // and a sheet opened from the menu returns it there too.
+  const calm = usePrefersReducedMotion()
   const before = useRef<HTMLElement | null>(null)
   const restore = () => before.current?.isConnected && before.current.focus()
   // The submenu showing, if any; a fresh menu always starts at the top.
@@ -138,7 +140,7 @@ export function RowMenu({
               initial={{ opacity: 0, scale: 0.92 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.14 } }}
-              transition={{ type: 'spring', stiffness: 520, damping: 34 }}
+              transition={calm ? { duration: 0.12 } : { type: 'spring', stiffness: 520, damping: 34 }}
             >
               <AnimatePresence mode="popLayout" initial={false}>
                 <motion.div
@@ -150,7 +152,7 @@ export function RowMenu({
                   initial={{ opacity: 0, x: sub ? 24 : -24 }}
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: sub ? -24 : 24, transition: { duration: 0.12 } }}
-                  transition={{ type: 'spring', stiffness: 520, damping: 40 }}
+                  transition={calm ? { duration: 0.12 } : { type: 'spring', stiffness: 520, damping: 40 }}
                 >
                   {sub && (
                     <button

@@ -1,53 +1,33 @@
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
-import { Link, useLocation } from 'wouter'
-import { ChevronRight, Plus, Settings, X } from 'lucide-react'
+import { useLocation } from 'wouter'
+import { Plus, Settings, X } from 'lucide-react'
 import { Button } from '@/ui/button'
 import { BarFade, PageTop } from '@/ui/bar'
 import { GlassButton } from '@/ui/glass'
 import { Orb } from '@/ui/orb'
 import { ByUmbrel, MurmurWordmark } from '@/ui/brand'
 import { useAgents } from '@/state/agents'
-import { useGroupSummaries } from '@/state/groups'
 import { useAway } from '@/state/reach'
 import { useAwayWords } from '@/features/connection/away-words'
-import { useIsWide } from '@/lib/use-media'
+import { useIsWide, usePrefersReducedMotion } from '@/lib/use-media'
 import { arrivedBy } from '@/lib/transitions'
 import { pageTop, watchPage } from '@/lib/restore'
 import { cn } from '@/lib/cn'
 import { useAgentActions } from '@/features/home/actions'
-import { NewMenu } from '@/features/home/new-menu'
 import { NewChatButton } from '@/features/home/new-chat'
-import { NeedsYou, Roster } from '@/features/home/roster'
 import { Suggestion } from '@/features/home/suggestion'
-import { SectionTitle } from '@/features/home/section-title'
-import { SoloChats, useSoloAgent, useSoloChatsArrived } from '@/features/home/solo'
+import { useHome, useSoloAgent } from '@/features/home/selection'
+import { HomeList } from '@/features/home/home-list'
+import { useFocusShortcut } from '@/features/home/focus-shortcut'
 import { SearchField } from '@/features/search/search-field'
 import { SearchResults, resultHref, useFound, useResultKeys } from '@/features/search/search-results'
-import { focusSearch, registerSearch } from '@/features/commands/shortcuts'
 import { useKeyboardInset } from '@/features/chat/use-keyboard-inset'
 import { searchActions, useChatSearch, useSearchStore } from '@/state/search'
 import { InstallTip, useInstallTip } from '@/features/home/install-tip'
 import { Rail } from '@/ui/rail'
 import { WindowControlsGap } from '@/ui/titlebar'
 import { AppBanner } from '@/features/get-app/offers'
-
-// Home: everyone you can talk to. Phones get a full screen with a large
-// title; wide screens keep the list in the sidebar and show a calm prompt.
-//
-// One grid line per surface. Phone: 20px. The lockup, the shelves' names, the
-// cards and every row's words start there. What floats over the page (the two
-// buttons at the top, the bar at the foot) is round, and stands 16px in from
-// the screen's edges. Sidebar: containers (field, row highlights) at 8px,
-// content (lockup, Buddies, footer) at 24px.
-//
-// On a phone nothing is a bar. Settings and "+" float at the top and Search
-// and New chat at the foot, under the thumb, each a lifted thing of its own;
-// the page runs on under them to the screen's edges and dissolves into the
-// background as it gets there (no blur), so a row passing under a button is
-// never legible beneath it or beside it, and never runs into the clock. The
-// top is every screen's (src/ui/bar.tsx): the same row, the same dissolve,
-// and Settings standing exactly where every other screen's way back does.
 
 export function HomeScreen() {
   const wide = useIsWide()
@@ -79,17 +59,9 @@ function PhoneHome() {
   const { active, text } = useSearchStore()
   const search = useChatSearch(active ? text : '')
   const installTip = useInstallTip()
-  const solo = useSoloAgent()
-  // The list is in: everyone, or the one agent's chats, and whether there are groups (which decides
-  // which of the two this is, and what the card under it suggests). Once it has been, it stays said.
-  const everyone = !useAgents().isPending
-  const chats = useSoloChatsArrived()
-  const groups = !useGroupSummaries().isPending
-  const arrived = useRef(false)
-  if ((solo ? chats : everyone) && groups) arrived.current = true
-  const listed = arrived.current
-  // Whether it had to be waited for: then what was kept back fades in, and otherwise it's simply there.
-  const waited = useRef(!listed)
+  const home = useHome()
+  const solo = home.picked
+  const calm = usePrefersReducedMotion()
   // Home settles back in after a search, not on every visit.
   const [returning, setReturning] = useState(false)
   // With a keyboard, ↓ and ↑ walk the results from the field and Return opens the lit one, as in the sidebar.
@@ -164,8 +136,10 @@ function PhoneHome() {
 
   return (
     // Tablets keep a phone-width column rather than stretching rows edge to edge.
-    <div
+    <main
+      style={solo ? ({ '--hue': solo.hue } as CSSProperties) : undefined}
       className={cn(
+        solo && 'hue-scope',
         'relative mx-auto max-w-[40rem] bg-bg safe-x',
         // The bar's share of the foot of the screen: the room under it, and itself.
         '[--foot:calc(max(env(safe-area-inset-bottom)+0.5rem,0.75rem)+3.25rem)] keyboard:[--foot:3.75rem]',
@@ -192,46 +166,26 @@ function PhoneHome() {
           <motion.header
             key="top"
             // In the column it only holds the row's place: the bar itself is the screen's (below).
-            className="pointer-events-none relative z-20 h-[calc(env(safe-area-inset-top)+var(--row))] [--row:3.5rem] desktop:[--row:var(--titlebar-h)] rail:[--row:2.25rem]"
+            className="pointer-events-none relative z-20 h-[calc(env(safe-area-inset-top)+var(--row))] [--row:3.25rem] desktop:[--row:var(--titlebar-h)] rail:[--row:2.25rem]"
             initial={returning ? { opacity: 0 } : false}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0, transition: { duration: 0.12 } }}
-            transition={{ duration: 0.24, ease: 'easeOut' }}
+            transition={{ duration: calm ? 0.12 : 0.24, ease: 'easeOut' }}
           >
-            {/* The bar spans the screen, as every screen's does short of the sidebar's width, though the
-                column under it is no wider than a phone's on a tablet: Settings stands 16px in from the
-                screen's edge, where the way back will be on the screen it opens. So it's placed by the
-                screen and not by the column (fixed: what the window is wide, less any scrollbar). */}
             <div className="fixed inset-x-0 top-0 safe-top safe-x">
-              {/* What the page dissolves into, as under every screen's buttons. At rest: whole down to just
-                  under them, then gone over the next 16px, which is where the lockup rests (10px under the
-                  row), so it can't be seen. Once the page has scrolled: whole to the foot of the row and gone
-                  over the next 40px, so no row is left half read beside a button or under one. */}
               <BarFade
                 deepens
                 className="inset-x-0 -z-10 [--foot:calc(env(safe-area-inset-top)+var(--row))] [--run:1rem] [--whole:calc(var(--foot)-0.375rem)]"
               />
-              {/* The buttons are 44px in a 56px row, 16px in from each side: where every screen's way back stands. */}
-              <div className="flex h-(--row) items-center justify-between px-4">
-                <div className="flex items-center">
-                  <WindowControlsGap side="start" />
-                  <Rail foot>
-                    <GlassButton label="Settings" className="pointer-events-auto" onClick={() => navigate('/settings')}>
-                      <Settings size={20} strokeWidth={1.85} aria-hidden />
-                    </GlassButton>
-                  </Rail>
-                </div>
-                <div className="flex items-center">
-                  <Rail>
-                    <NewMenu
-                      variant="glass"
-                      className="pointer-events-auto"
-                      onNewAgent={actions.newAgent}
-                      onNewGroup={actions.newGroup}
-                    />
-                  </Rail>
-                  <WindowControlsGap side="end" />
-                </div>
+              <div className="mx-auto flex h-(--row) max-w-[40rem] items-center justify-between ps-5 pe-4">
+                <WindowControlsGap side="start" />
+                <h1 className="flex flex-1"><MurmurWordmark size={28} /></h1>
+                <Rail foot>
+                  <GlassButton label="Settings" className="pointer-events-auto" onClick={() => navigate('/settings')}>
+                    <Settings size={20} strokeWidth={1.85} aria-hidden />
+                  </GlassButton>
+                </Rail>
+                <WindowControlsGap side="end" />
               </div>
             </div>
           </motion.header>
@@ -260,86 +214,38 @@ function PhoneHome() {
           {/* In a phone's browser: Murmur's own app, one tap from its store (features/get-app). */}
           <AppBanner />
 
-          {/* Back from search, the title settles in. */}
-          <motion.div
-            className="px-5 pt-2.5 pb-4"
-            initial={returning ? { opacity: 0, y: -10 } : false}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ type: 'spring', duration: 0.38, bounce: 0 }}
+          <div
+            className={cn('isolate', returning && 'animate-fade')}
+            onFocusCapture={({ target }) => {
+              if (!target.matches(':focus-visible') || !target.closest('main')) return
+              const bounds = target.getBoundingClientRect()
+              const top = document.querySelector('main header')?.clientHeight ?? 56
+              const bottom = document.querySelector('[data-home-foot]')?.getBoundingClientRect().top ?? innerHeight
+              if (bounds.top < top) window.scrollBy(0, bounds.top - top - 12)
+              else if (bounds.bottom > bottom) window.scrollBy(0, bounds.bottom - bottom + 12)
+            }}
           >
-            {/* The lockup is the large title. */}
-            <h1 className="flex">
-              <MurmurWordmark size={31} />
-            </h1>
-          </motion.div>
-
-          <div className={cn(returning && 'animate-fade')}>
             <InstallTip kind={installTip} />
-            <NeedsYou density="roomy" title={<SectionTitle>Needs you</SectionTitle>} />
-            {/* One agent: its chats, right here. More: everyone you can talk to. Either
-                settles in when the other gives way (a second agent arriving, say). */}
-            {/* (One at a time, so there's nobody beside it to tell that it's leaving: `presenceAffectsLayout`
-                would only have the list inside, every row's wrapper with it, render whenever Home does.) */}
-            <AnimatePresence mode="popLayout" initial={false} presenceAffectsLayout={false}>
-              <motion.div
-                key={solo ? 'solo' : 'roster'}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, transition: { duration: 0.14 } }}
-                transition={{ type: 'spring', duration: 0.5, bounce: 0, delay: 0.06 }}
-              >
-                {solo ? (
-                  <SoloChats agent={solo} />
-                ) : (
-                  <>
-                    {/* Everyone you can talk to, as a gallery, one tap off the list. */}
-                    <div className="flex items-baseline justify-between px-5">
-                      <SectionTitle>Chats</SectionTitle>
-                      <Link
-                        href="/agents"
-                        className="pressable -mr-2 -mb-1 flex h-9 items-center gap-0.5 rounded-full pr-1 pl-2.5 text-footnote font-medium text-accent hover:bg-fill-1"
-                      >
-                        All agents
-                        <ChevronRight size={16} strokeWidth={2.25} aria-hidden />
-                      </Link>
-                    </div>
-                    <Roster
-                      density="roomy"
-                      onEdit={actions.edit}
-                      onDelete={actions.remove}
-                      onRenameGroup={actions.renameGroup}
-                      onDeleteGroup={actions.removeGroup}
-                      sections={actions.sections}
-                    />
-                  </>
-                )}
-              </motion.div>
-            </AnimatePresence>
-            {/* What comes after the list waits for the list: put under its skeleton, the card and the footer
-                would be on screen for a moment and then thrown down the page as the chats landed. */}
-            {listed && (
-              <div className={cn(waited.current && 'animate-fade')}>
-                {/* One nudge at a time. */}
-                {!installTip && (
-                  <Suggestion
-                    density="roomy"
-                    onNewAgent={actions.newAgent}
-                    onNewGroup={actions.newGroup}
-                    onNewSection={() => actions.sections.create()}
-                  />
-                )}
-                <footer className="flex justify-center px-5 pt-12 pb-2">
-                  <ByUmbrel />
-                </footer>
-              </div>
-            )}
+            <HomeList home={home} actions={actions}>
+              {!installTip && (
+                <Suggestion
+                  density="roomy"
+                  onNewAgent={actions.newAgent}
+                  onNewGroup={actions.newGroup}
+                  onNewSection={() => actions.sections.create()}
+                />
+              )}
+              <footer className="flex justify-center px-5 pt-12 pb-2">
+                <ByUmbrel />
+              </footer>
+            </HomeList>
           </div>
         </>
       )}
 
       {/* The foot: Search and New chat, under the thumb. One element throughout: it's fixed to the foot of the
           page, and while searching it's the foot of the screen itself, which ends where the keyboard begins. */}
-      <div
+      <div data-home-foot=""
         className={cn(
           // The page's own box either way: its column, in from the device's sides as far as the page is.
           'pointer-events-none inset-x-0 bottom-0 z-30 safe-x',
@@ -355,7 +261,7 @@ function PhoneHome() {
           className="absolute bottom-0 -z-10 h-[calc(var(--foot)+3.5rem)] inset-x-safe"
           style={{ backgroundImage: FOOT_FADE }}
         />
-        <div className="flex items-center gap-2 px-4 pb-[max(env(safe-area-inset-bottom)+0.5rem,0.75rem)] keyboard:pb-2">
+        <div className="flex items-center gap-2.5 px-4 pb-[max(env(safe-area-inset-bottom)+0.5rem,0.75rem)] keyboard:pb-2">
           {/* One field throughout: the capsule is the field, so a tap is all it takes, and focus and the
               keyboard never drop on the way into a search. (The press begins it, before focus arrives; the
               click is for what presses without a pointer.) Focused and not searching, which only a keyboard
@@ -388,7 +294,7 @@ function PhoneHome() {
                 initial={{ opacity: 0, scale: 0.8 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.8, transition: { duration: 0.12 } }}
-                transition={{ type: 'spring', duration: 0.32, bounce: 0.15 }}
+                transition={calm ? { duration: 0.12 } : { type: 'spring', duration: 0.32, bounce: 0.15 }}
               >
                 {active ? (
                   <GlassButton
@@ -415,7 +321,7 @@ function PhoneHome() {
         </div>
       </div>
       {actions.sheets}
-    </div>
+    </main>
   )
 }
 
@@ -427,33 +333,6 @@ function PhoneHome() {
 function OnTheKeyboard() {
   useKeyboardInset()
   return null
-}
-
-/** ⌘K / Ctrl+K (or "/" when not typing) begins a search, as it jumps to the sidebar's on a wide screen. */
-function useFocusShortcut(ref: React.RefObject<HTMLInputElement | null>, begin: () => void) {
-  const start = useRef(begin)
-  start.current = begin
-  useEffect(() => {
-    const unregister = registerSearch(() => {
-      start.current()
-      ref.current?.focus()
-      ref.current?.select()
-    })
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      const typing =
-        e.target instanceof HTMLElement &&
-        (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))
-      if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing)) {
-        e.preventDefault()
-        focusSearch()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => {
-      unregister()
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [ref])
 }
 
 function WideEmpty() {

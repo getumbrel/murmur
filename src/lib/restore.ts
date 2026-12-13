@@ -16,6 +16,9 @@ type Place = {
   anchor?: Anchor
   reading?: Reading
   sheets?: Record<string, string | boolean>
+  homeAgent?: string
+  homeLeft?: number
+  sidebarTop?: number
   sheetTop?: number
 }
 
@@ -52,7 +55,7 @@ export function restorePlace() {
     const kept: Place[] = JSON.parse(store().getItem(scoped(KEY)) ?? '[]')
     if (!Array.isArray(kept) || !kept[0] || typeof kept[0].path !== 'string') return
     places = kept.filter((p) => typeof p?.path === 'string' && screen.test(p.path)).slice(0, 40)
-    if (linkedHermes !== null || location.search || location.hash) return
+    if (linkedHermes !== null || (location.search && !/^\?agent=[^&]+$/.test(location.search)) || location.hash) return
     const path = returningTo(location.pathname, kept[0].path, !!installed() && !document.documentElement.dataset.native)
     if (!path) return
     if (path !== location.pathname) history.replaceState(history.state, '', path)
@@ -102,6 +105,20 @@ onForgetKeptChat((agent, id) => {
     return page?.agent !== agent || page.chat !== id
   })
 })
+
+export function savedHome() {
+  if (opening?.path === location.pathname) return opening
+}
+
+export function watchSidebar(el: HTMLElement, path: string) {
+  const top = savedHome()?.sidebarTop
+  const stop = putBack(el, Number.isFinite(top) ? top! : 0)
+  const unwatch = watchPosition(el, () => markPlace(path, { sidebarTop: el.scrollTop }))
+  return () => {
+    stop?.()
+    unwatch()
+  }
+}
 
 export function forgetPlaces() {
   stopped = true

@@ -1,3 +1,4 @@
+import { usePrefersReducedMotion } from '@/lib/use-media'
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
@@ -51,6 +52,7 @@ export function NestedChats({
   /** Alone in the sidebar: list as many chats as fit. */
   fill?: boolean
 }) {
+  const calm = usePrefersReducedMotion()
   return (
     <AnimatePresence initial={false}>
       {open && (
@@ -60,8 +62,8 @@ export function NestedChats({
           data-nested-chats=""
           initial={{ height: 0, opacity: 0 }}
           animate={{ height: 'auto', opacity: 1 }}
-          exit={{ height: 0, opacity: 0, transition: { ...spring, duration: 0.26 } }}
-          transition={spring}
+          exit={{ height: 0, opacity: 0, transition: calm ? { duration: 0.12 } : { ...spring, duration: 0.26 } }}
+          transition={calm ? { duration: 0.12 } : spring}
           className="overflow-hidden"
         >
           <List agent={agent} openChatId={openChatId} fill={fill} />
@@ -146,7 +148,7 @@ function List({ agent, openChatId, fill = false }: { agent: Agent; openChatId?: 
       >
         {isPending ? (
           [64, 48, 56].map((w, i) => (
-            <li key={i} className="flex h-8 items-center px-2.5">
+            <li key={i} className="flex h-8 [@media(pointer:coarse)]:h-11 items-center px-2.5">
               <Skeleton className="h-2.5 rounded-full" style={{ width: `${w}%` }} />
             </li>
           ))
@@ -329,7 +331,7 @@ export function Item({
       aria-current={selected ? 'page' : undefined}
       {...press}
       className={cn(
-        'relative isolate flex h-8 items-center gap-1.5 rounded-md px-2.5 text-footnote select-none [-webkit-touch-callout:none]',
+        'relative isolate flex h-8 [@media(pointer:coarse)]:h-11 items-center gap-1.5 rounded-md px-2.5 text-footnote select-none [-webkit-touch-callout:none]',
         'transition-colors duration-150 active:bg-fill-2',
         selected ? 'font-medium text-ink' : cn(muted ? 'text-ink-3' : 'text-ink-2', 'hover:bg-fill-1 hover:text-ink'),
         open && !selected && 'bg-fill-1 text-ink',
