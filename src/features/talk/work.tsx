@@ -31,11 +31,12 @@ function StepLine({ step, compact }: { step: string; compact?: boolean }) {
   return (
     <div className="relative min-w-0 flex-1" aria-live={compact ? undefined : 'polite'}>
       <span className="sr-only">{step}</span>
-      <div aria-hidden>
+      {/* Both labels hold the row open until the taller one has faded. */}
+      <div aria-hidden className="grid items-start [&>*]:col-start-1 [&>*]:row-start-1">
         {reduce ? (
           <div className={style}>{step}</div>
         ) : (
-          <AnimatePresence initial={false} mode="popLayout">
+          <AnimatePresence initial={false}>
             <motion.div
               key={step}
               className={style}
