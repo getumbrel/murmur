@@ -317,6 +317,7 @@ type Standing = {
  * and still says an older one: longer than a reading that fell mid-turn takes
  * to be put right (the server looks again within a few seconds), and short
  * for a row that's showing a reply another device took back.
+ * A live event tied to the stored revision would let us drop this grace.
  */
 export const GRACE_MS = 15_000
 /**
