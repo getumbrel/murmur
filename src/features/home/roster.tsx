@@ -834,7 +834,7 @@ function AgentBlock({ agent, tag, press }: { agent: Agent; tag?: string; press: 
   useEffect(() => {
     if (visible) setListed(true)
   }, [visible])
-  const { data, isPending, paging } = useAgentChatList(visible || listed ? agent : undefined)
+  const { data, isPending, paging } = useAgentChatList(visible || listed ? agent : undefined, { browsing: false })
   const status = useAgentStatus(agent.id)
   const problem = useUnreachable(hermesOf(agent.id))
   const name = tag ? `${agent.name} · ${tag}` : agent.name

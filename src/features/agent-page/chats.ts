@@ -126,7 +126,7 @@ export function withRoutines(chats: AgentChat[], continued: RoutineRun[], news: 
  * roster). `results: false` leaves the routines' results out, for a page that
  * shows them with the routines.
  */
-export function useAgentChatList(of: Agent | string | undefined, { results = true } = {}) {
+export function useAgentChatList(of: Agent | string | undefined, { results = true, browsing = true } = {}) {
   const agentId = typeof of === 'string' ? of : of?.id
   const roster = useAgents().data
   const conversations = useAgentChats(agentId)
@@ -142,7 +142,7 @@ export function useAgentChatList(of: Agent | string | undefined, { results = tru
   const gone = useGone((s) => s.ids)
   const working = useChatActivities()
   const mainAt = (typeof of === 'string' ? roster?.find((a) => a.id === of) : of)?.mainChatAt
-  const { pages, paging } = useOlder(agentId, conversations.data)
+  const { pages, paging } = useOlder(agentId, conversations.data, browsing)
   const rows = useMemo(() => {
     if (!conversations.data) return undefined
     const seen = activity.data?.at ?? {}

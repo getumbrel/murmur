@@ -472,7 +472,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   }, [])
 
   // This chat as one of the agent's: pinned, archived, or the main one.
-  const listed = useAgentChatList(id ? agentId : undefined)
+  const listed = useAgentChatList(id ? agentId : undefined, { browsing: false })
   const shelved = useArchivedChats(id && listed.filing ? agentId : undefined).data
   const stored = id ? (listed.data?.find((c) => c.id === id) ?? shelved?.find((c) => c.id === id)) : undefined
   const act = useChatActions(agentId)

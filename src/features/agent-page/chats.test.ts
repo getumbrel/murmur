@@ -87,3 +87,18 @@ it('shelves the sixtieth chat by its last activity when the second list misses i
   client.setQueryData(activity, { at: { '59': now }, pinned: [], filing: true })
   expect(shelf()).toBe('today')
 })
+
+it('lets a chat use earlier rows without keeping the history reader active', () => {
+  vi.spyOn(status, 'useChatActivities').mockReturnValue({})
+  const rows = Array.from({ length: 60 }, (_, i) => chat(String(i)))
+  client.setQueryData(agentsKey, [{ id: 'default' }])
+  client.setQueryData(list, rows)
+  const key = [...list, 'older']
+  client.setQueryData(key, { pages: [{ sessions: [{ id: 'older', message_count: 2 }] }], pageParams: [60] })
+  const listed = read(() => useAgentChatList('default', { results: false, browsing: false }))
+  expect(listed.data?.some(c => c.id === 'older')).toBe(true)
+  const earlier = () => client.getQueryCache().find({ queryKey: key })?.options
+  expect(earlier()).toMatchObject({ enabled: false })
+  read(() => useAgentChatList('default', { results: false }))
+  expect(earlier()).toMatchObject({ enabled: true })
+})

@@ -82,7 +82,7 @@ const useOnAllChats = (agentId: string) => useRoute('/chats/:agent')[1]?.agent =
  */
 export function useShowsChat(agentId: string, open: boolean, chatId: string | undefined) {
   const all = useOnAllChats(agentId)
-  const { data } = useAgentChatList(open && (chatId || all) ? agentId : undefined)
+  const { data } = useAgentChatList(open && (chatId || all) ? agentId : undefined, { browsing: false })
   const room = useRoom((s) => s[agentId])
   if (!data) return false
   return all ? data.length > 0 : !!chatId && sidebarChats(data, room).some((c) => c.id === chatId)
@@ -125,7 +125,7 @@ function useFill(agentId: string, fill: boolean, list: RefObject<HTMLElement | n
 }
 
 function List({ agent, openChatId, fill = false }: { agent: Agent; openChatId?: string; fill?: boolean }) {
-  const { data, isPending, filing } = useAgentChatList(agent.id)
+  const { data, isPending, filing } = useAgentChatList(agent.id, { browsing: false })
   const room = useRoom((s) => s[agent.id])
   const chats = data ? sidebarChats(data, room) : []
   const act = useChatActions(agent.id)

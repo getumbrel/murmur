@@ -28,12 +28,14 @@ export function appendOlder(first: ChatSummary[], pages: Page[], gone?: Readonly
 }
 
 /** Page two starts at the first ordinary chat outside fetchAgentChats' window. */
-export function useOlder(agent: string | undefined, first: ChatSummary[] | undefined) {
+export function useOlder(agent: string | undefined, first: ChatSummary[] | undefined, browsing = true) {
   const qc = useQueryClient()
   const possible = !!agent && !!first && first.length >= PAGE
   const older = useInfiniteQuery({
     queryKey: ['chats', agent, 'older'],
-    enabled: possible,
+    // The open chat and a folded roster can use pages already read, but
+    // only a list with a way to page through them should keep fetching.
+    enabled: possible && browsing,
     staleTime: 10_000,
     initialPageParam: PAGE,
     queryFn: async ({ pageParam, signal }) => {
