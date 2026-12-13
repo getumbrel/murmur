@@ -49,7 +49,8 @@ import { newGroupChat, NewChatProblem, prefetchGroup, useGroupSummaries } from '
 import { useAccessRequests } from '@/state/access'
 import { memberCount } from './owner'
 import { useServerTags } from '@/features/connection/tag'
-import { hermesOf } from '@/hermes/instance'
+import { useAwayOn } from '@/state/reach'
+import { hermesOf, homeOf } from '@/hermes/instance'
 import { useUnreachable } from '@/features/connection/unreachable'
 import { RequestCard } from '@/features/access/request-card'
 import { useAgentChatList } from '@/features/agent-page/chats'
@@ -729,7 +730,11 @@ const GroupRowView = memo(function GroupRowView({
   const [halo] = useState(fresh)
   const roomy = density === 'roomy'
   const size = roomy ? 52 : 40
-  const unread = group.unread && !group.live
+  const server = homeOf(group.lead) ?? hermesOf(group.memberIds[0] ?? 'default')
+  const away = useAwayOn(server)
+  const problem = useUnreachable(server)
+  const live = group.live && !away && !problem
+  const unread = group.unread && !live
   // Start loading on press, so the conversation is there when the screen is.
   const warm = () => prefetchGroup(group.lead)
   // With more than one chat, the sidebar's groups fold open to them, as its agents do.
@@ -744,14 +749,14 @@ const GroupRowView = memo(function GroupRowView({
         error instanceof NewChatProblem ? toast(error.message) : toast.error('Couldn’t start a new chat. Try again.'),
     )
 
-  const subtitle = group.live ? (
+  const subtitle = problem ?? (live ? (
     <span className="text-shimmer">Talking it over</span>
   ) : expanded ? (
     // Its chats are listed just below; say who's here instead.
     <span className="text-ink-3">{memberCount(group.memberIds.length)}</span>
-  ) : (
+  )) : (
     <span className={cn(!group.subtitle && 'text-ink-3')}>{group.subtitle ?? memberCount(group.memberIds.length)}</span>
-  )
+  ))
 
   return (
     <Popover.Root open={menu} onOpenChange={setMenu} modal>
@@ -781,12 +786,13 @@ const GroupRowView = memo(function GroupRowView({
             face={
               <span className={cn('relative flex-none [&_.buddy]:block', roomy && 'my-2.5')}>
                 {halo && <Halo id={`group:${group.id}`} />}
-                <OrbStack hues={group.memberHues} seeds={group.memberIds} size={size} />
+                <OrbStack hues={group.memberHues} seeds={group.memberIds} size={size}
+                  states={away || problem ? group.memberHues.map(() => 'offline') : undefined} />
               </span>
             }
             name={group.name}
-            time={group.live ? 'now' : group.at}
-            subtitleKey={group.live ? 'live' : expanded ? 'who' : 'line'}
+            time={live ? 'now' : group.at}
+            subtitleKey={problem ?? (live ? 'live' : expanded ? 'who' : 'line')}
             subtitle={subtitle}
             last={last}
             onMore={() => setMenu(true)}
@@ -831,13 +837,14 @@ function AgentBlock({ agent, tag, press }: { agent: Agent; tag?: string; press: 
   }, [visible])
   const { data, isPending, paging } = useAgentChatList(visible || listed ? agent : undefined)
   const status = useAgentStatus(agent.id)
+  const problem = useUnreachable(hermesOf(agent.id))
   const name = tag ? `${agent.name} · ${tag}` : agent.name
   return (
     <div ref={block} className="px-5 pb-2">
       <div className="flex items-center py-1.5">
         <Link href={`/agent/${agent.id}`} {...press}
           className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 select-none [-webkit-touch-callout:none]">
-          <Buddy hue={agent.hue} size={36} state={status.state} seed={agent.id} className="flex-none" />
+          <Buddy hue={agent.hue} size={36} state={problem ? 'offline' : status.state} seed={agent.id} className="flex-none" />
           <span className="flex min-w-0 flex-1 items-center gap-0.5 text-body font-semibold tracking-[-0.011em]">
             <span className="truncate">{agent.name}</span>
             {tag && <span className="truncate text-footnote font-normal text-ink-2">{tag}</span>}
@@ -850,6 +857,7 @@ function AgentBlock({ agent, tag, press }: { agent: Agent; tag?: string; press: 
         </Link>
       </div>
       <div className="ms-12">
+        {problem && <p className="text-footnote text-ink-2">{problem}</p>}
         {isPending && <Bone className="my-3 h-3 w-2/3 rounded-full" />}
         {data?.slice(0, 3).map(chat => <ShortChat key={chat.id} agent={agent.id} chat={chat} />)}
         {((data?.length ?? 0) > 3 || paging?.more) && (
@@ -864,11 +872,12 @@ function AgentBlock({ agent, tag, press }: { agent: Agent; tag?: string; press: 
 
 const ShortChat = memo(function ShortChat({ agent, chat }: { agent: string; chat: AgentChat }) {
   const unread = useUnread(chat, agent)
-  const waiting = chat.busy === 'waiting'
+  const away = useAwayOn(hermesOf(agent))
+  const waiting = !away && chat.busy === 'waiting'
   return (
     <Link href={`/chat/${agent}/${chat.id}`} data-place={chat.id}
       className="flex items-center gap-2 py-[5px] text-subhead [@media(pointer:coarse)]:min-h-[44px]">
-      <span className={cn('min-w-0 flex-1 truncate', unread || waiting ? 'font-semibold' : 'text-ink-2', chat.busy === 'working' && 'text-shimmer')}>{chat.title}</span>
+      <span className={cn('min-w-0 flex-1 truncate', unread || waiting ? 'font-semibold' : 'text-ink-2', !away && chat.busy === 'working' && 'text-shimmer')}>{chat.title}</span>
       {(waiting || unread) && <span role="img" aria-label={waiting ? 'Needs you' : 'New messages'}
         className={cn('size-2 flex-none rounded-full', waiting ? 'bg-warning' : 'bg-accent')} />}
       <span className="flex-none text-footnote text-ink-3 tabular-nums"><Since at={chat.at} /></span>

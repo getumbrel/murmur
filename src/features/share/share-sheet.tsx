@@ -1,3 +1,4 @@
+import { useServerTag } from '@/features/connection/tag'
 import { useEffect, type CSSProperties } from 'react'
 import { useLocation } from 'wouter'
 import { joinNames } from '@shared/groups.ts'
@@ -100,12 +101,18 @@ export function Everyone({ onPick, className }: { onPick: (to: To) => void; clas
 /** An agent as one of the people it could go to: its live face, its name and what it's for. */
 function AgentChoice({ agent, onPick }: { agent: Agent; onPick: () => void }) {
   const { state } = useAgentStatus(agent.id)
+  const tag = useServerTag(agent.id)
   return (
     <div className="hue-scope" style={{ '--hue': agent.hue } as CSSProperties}>
       <ListRow
         onClick={onPick}
         icon={<Buddy hue={agent.hue} size={28} seed={agent.id} state={state} />}
-        title={agent.name}
+        title={tag ? (
+          <span className="flex items-baseline gap-1.5">
+            <span className="min-w-0 truncate">{agent.name}</span>
+            <span className="max-w-[55%] flex-none truncate text-footnote text-ink-2">{tag}</span>
+          </span>
+        ) : agent.name}
         subtitle={agent.role || (agent.isDefault ? 'Your main agent' : 'Your agent')}
       />
     </div>

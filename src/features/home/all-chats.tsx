@@ -6,6 +6,9 @@ import { ChatRow, RowPosition } from '@/features/agent-page/chat-list'
 import { useChatActions, useUnread, type AgentChat } from '@/features/agent-page/chats'
 import { MoreChats } from '@/features/agent-page/pages'
 import { RenameChatSheet } from '@/features/agent-page/rename-chat'
+import { hermesOf, homeOf } from '@/hermes/instance'
+import { useAwayOn } from '@/state/reach'
+import { useUnreachable } from '@/features/connection/unreachable'
 import { useServerTags } from '@/features/connection/tag'
 import { cn } from '@/lib/cn'
 import { useAgentStatus, useNeedsYou } from '@/state/status'
@@ -94,6 +97,10 @@ export function AllChats({ compact, openChatId, selectedId, children }: {
 
 const DirectChat = memo(function DirectChat({ chat, older, hue, name, tag, compact, first, selected, reveal, revealed }:
   Look & Swipe & { chat: Direct; older?: Said; hue: number; name: string; tag?: string }) {
+  const server = hermesOf(chat.agent)
+  const away = useAwayOn(server)
+  const problem = useUnreachable(server)
+  const busy = away || problem ? undefined : chat.busy
   const act = useChatActions(chat.agent)
   const [rename, setRename] = useState<AgentChat | null>(null)
   const said = useChatSaid(chat.agent, chat.id)
@@ -103,10 +110,10 @@ const DirectChat = memo(function DirectChat({ chat, older, hue, name, tag, compa
     <>
       <ChatRow chat={chat} agentId={chat.agent} plain lines compact={compact} first={first} selected={selected}
         coming={false} eased={false} filing={chat.filing} act={act} onRename={setRename} revealed={revealed} onReveal={onReveal}>
-        <Buddy seed={chat.agent} hue={hue} size={compact ? 34 : 44} className="flex-none" state={chat.busy ?? 'idle'} />
+        <Buddy seed={chat.agent} hue={hue} size={compact ? 34 : 44} className="flex-none" state={away || problem ? 'offline' : busy ?? 'idle'} />
         <Words compact={compact} title={chat.title} name={tag ? `${name} · ${tag}` : name}
-          at={chat.at} unread={unread} busy={chat.busy} more={!chat.main && !chat.result}>
-          {chat.busy ? <Activity chat={chat} /> : chatLine(chat, { said: said ?? older })?.text}
+          at={chat.at} unread={unread} busy={busy} more={!chat.main && !chat.result}>
+          {problem ?? (busy ? <Activity chat={chat} /> : chatLine({ ...chat, busy }, { said: said ?? older })?.text)}
         </Words>
       </ChatRow>
       {rename && <RenameChatSheet agent={{ id: chat.agent, name, hue }} chat={rename} onClose={() => setRename(null)}
@@ -122,6 +129,10 @@ function Activity({ chat }: { chat: Direct }) {
 }
 
 const GroupChat = memo(function GroupChat({ chat, compact, first, selected }: Look & { chat: Room }) {
+  const server = homeOf(chat.id) ?? hermesOf(chat.members[0] ?? 'default')
+  const away = useAwayOn(server)
+  const problem = useUnreachable(server)
+  const live = chat.live && !away && !problem
   const split = chat.line?.indexOf(': ') ?? -1
   const name = split < 0 ? chat.name : chat.line!.slice(0, split)
   const line = split < 0 ? chat.line : chat.line!.slice(split + 2)
@@ -132,10 +143,11 @@ const GroupChat = memo(function GroupChat({ chat, compact, first, selected }: Lo
         selected ? 'bg-accent-soft' : 'hover:bg-fill-1',
         compact ? 'gap-2.5 rounded-[14px] px-2 py-[7px]' : 'gap-3 px-5 py-2.5',
         !compact && !first && 'before:absolute before:end-0 before:start-[76px] before:top-0 before:h-[0.5px] before:bg-line')}>
-      <BuddyStack hues={chat.hues} seeds={chat.members} size={compact ? 34 : 44} />
-      <Words compact={compact} title={chat.title} at={chat.at} unread={chat.unread && !chat.live}
-        busy={chat.live ? 'working' : undefined} name={chat.live ? chat.name : name}>
-        {chat.live ? 'Working' : line}
+      <BuddyStack hues={chat.hues} seeds={chat.members}
+        states={away || problem ? chat.hues.map(() => 'offline') : undefined} size={compact ? 34 : 44} />
+      <Words compact={compact} title={chat.title} at={chat.at} unread={chat.unread && !live}
+        busy={live ? 'working' : undefined} name={live ? chat.name : name}>
+        {problem ?? (live ? 'Working' : line)}
       </Words>
     </Link>
   )

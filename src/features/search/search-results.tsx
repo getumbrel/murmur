@@ -270,9 +270,9 @@ function ResultRow({
         data-active={active || undefined}
         aria-current={selected ? 'page' : undefined}
         className={cn(
-          'flex w-full items-start text-left transition-colors duration-150',
+          'flex w-full items-start text-start transition-colors duration-150',
           roomy
-            ? 'gap-3.5 pl-3 hover:bg-fill-1 active:bg-fill-2 data-active:bg-fill-2'
+            ? 'gap-3.5 ps-3 hover:bg-fill-1 active:bg-fill-2 data-active:bg-fill-2'
             : 'gap-3 rounded-lg px-2.5 py-2 hover:bg-fill-1 active:bg-fill-2 data-active:bg-fill-2',
           selected && 'bg-accent-soft hover:bg-accent-soft',
         )}
@@ -282,10 +282,10 @@ function ResultRow({
           hue={r.agent.hue}
           size={roomy ? 44 : 32}
           seed={r.agent.id}
-          label={roomy ? undefined : tag ? `${r.agent.name}, ${tag}` : r.agent.name}
+          label={roomy ? undefined : r.agent.name}
           className={cn(roomy ? 'mt-3' : 'mt-0.5')}
         />
-        <span className={cn('min-w-0 flex-1', roomy && 'py-2.5 pr-5', roomy && !last && 'hairline-b')}>
+        <span className={cn('min-w-0 flex-1', roomy && 'py-2.5 pe-5', roomy && !last && 'hairline-b')}>
           <span className="flex items-baseline gap-2">
             <span
               title={r.title}
@@ -294,15 +294,11 @@ function ResultRow({
               <Marked text={r.title} query={query} />
             </span>
             {/* Whose chat it is, in words (two agents can share a colour). A long name gives way; the time never
-                does. The narrow sidebar keeps just the time and lets the snippet name the speaker instead. */}
+                does. Keep the server visible even when there's no snippet. */}
             <span className={cn('flex max-w-[50%] min-w-0 flex-none items-baseline text-ink-3', roomy ? 'text-footnote' : 'text-caption')}>
-              {roomy && (
-                <span className="min-w-0 truncate">
-                  <span className="font-medium text-ink-2">{r.agent.name}</span>
-                  {tag && ` ${tag}`}
-                </span>
-              )}
-              <span className="flex-none whitespace-nowrap tabular-nums">{roomy ? `\u00a0·\u00a0${shortTime(r.at)}` : shortTime(r.at)}</span>
+              {roomy && <span className="min-w-0 truncate font-medium text-ink-2">{r.agent.name}</span>}
+              {tag && <span className="ms-1 max-w-[60%] truncate">{tag}</span>}
+              <span className="flex-none whitespace-nowrap tabular-nums">{roomy || tag ? `\u00a0·\u00a0${shortTime(r.at)}` : shortTime(r.at)}</span>
             </span>
           </span>
           <Snippet result={r} named={roomy} className={cn('text-ink-2', roomy ? 'mt-0.5 text-subhead leading-5' : 'text-footnote leading-[1.05rem]')} />
