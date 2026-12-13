@@ -847,7 +847,9 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   }
   // Leaving the chat hangs up (and lets go of the microphone).
   const mine = useRef(ours)
-  mine.current = ours
+  useEffect(() => {
+    mine.current = ours
+  })
   useEffect(
     () => () => {
       const s = useTalk.getState()
@@ -870,31 +872,30 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   // here, growing from where that button sits, once the screen has landed. The address loses the mark
   // first, so coming back to it or reloading never calls again. An agent that can't be called (it's
   // gone, or the chat couldn't be opened: the button is missing or off) just gets its chat.
-  const toCall = useRef(false)
+  const toCall = useRef<number | undefined>(undefined)
   const [offered, setOffered] = useState(false)
   // (The offer was this chat's: going somewhere else puts it away.)
   useEffect(() => setOffered(false), [agentId, chatId])
-  const here = useRef('')
-  here.current = `${agentId}/${chatId}`
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     if (params.get('call') !== '1') return
     params.delete('call')
     const rest = params.toString()
     history.replaceState(history.state, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash)
-    toCall.current = true
+    toCall.current = arrival
   }, [arrival])
   useEffect(() => {
-    if (!toCall.current) return
+    if (toCall.current !== arrival) return
     // (Who the agents are may still be on its way.)
     if (!agent && !agents.isFetched) return
-    toCall.current = false
-    if (!agent || openError) return
-    const at = here.current
-    landed(() => {
+    if (!agent || openError) {
+      toCall.current = undefined
+      return
+    }
+    return landed(() => {
+      toCall.current = undefined
       const button = root.current?.querySelector<HTMLButtonElement>('[data-call]')
-      // (Moved on to another chat in the meantime: that one wasn't opened to call.)
-      if (!button || at !== here.current) return
+      if (!button) return
       // A phone only lets a call make sound from a tap. Arriving from one (Home's Call) is that tap;
       // arriving cold (a link, a shortcut) isn't, so the call is offered, one tap away. (Not the sheet for
       // coming back over HTTPS: nobody here changed how they're connected.)
@@ -1370,8 +1371,12 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
 function landed(then: () => void) {
   const page = document.documentElement
   const began = performance.now()
-  const look = () => (page.dataset.nav && performance.now() - began < 700 ? requestAnimationFrame(look) : then())
-  requestAnimationFrame(look)
+  const look = () => {
+    if (page.dataset.nav && performance.now() - began < 700) frame = requestAnimationFrame(look)
+    else then()
+  }
+  let frame = requestAnimationFrame(look)
+  return () => cancelAnimationFrame(frame)
 }
 
 /** The agent's colour as a soft light from the top of the screen. (Drawn twice: behind everything, and in what the thread dissolves into.) */
