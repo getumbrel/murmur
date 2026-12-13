@@ -76,7 +76,7 @@ export function useHome(compact = false) {
   useLayoutEffect(() => {
     if (!gone || (!compact && path !== '/')) return
     setSelection(undefined)
-    navigate(pickAddress(location.href), { replace: true })
+    navigate(pickAddress(location.href), { replace: true, state: { homePick: false } })
   }, [gone, compact, path, navigate])
   const picked = solo ?? agents.data?.find(a => a.id === selection)
   const pick = (id?: string) => {

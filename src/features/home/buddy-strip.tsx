@@ -34,7 +34,7 @@ export function BuddyStrip({ home, actions, compact }: Props) {
   useLayoutEffect(() => {
     const el = list.current
     if (!el || !agents) return
-    const left = savedHome()?.homeLeft
+    const left = history.state?.homeLeft ?? savedHome()?.homeLeft
     if (Number.isFinite(left)) el.scrollLeft = left!
     const update = () => setMore(Math.abs(el.scrollLeft) + el.clientWidth < el.scrollWidth - 1)
     const wheel = (e: WheelEvent) => {
@@ -56,6 +56,19 @@ export function BuddyStrip({ home, actions, compact }: Props) {
       el.removeEventListener('wheel', wheel)
     }
   }, [path, compact, agents?.length])
+  const at = order.findIndex(a => a.id === picked?.id)
+  useLayoutEffect(() => {
+    const el = list.current
+    const tile = el?.querySelector('[aria-pressed="true"]')
+    if (!el || !tile) return
+    // A new message may have moved the chosen Buddy since we left.
+    const row = el.getBoundingClientRect()
+    const face = tile.getBoundingClientRect()
+    const rtl = getComputedStyle(el).direction === 'rtl'
+    const start = face.left - row.left - (rtl ? 40 : 14)
+    const end = face.right - row.right + (rtl ? 14 : 40)
+    if (start < 0 || end > 0) el.scrollLeft += start < 0 ? start : end
+  }, [at, picked?.id, compact, path])
   return (
     <div className="relative">
       <ul ref={list} aria-label="Agents" className={cn(

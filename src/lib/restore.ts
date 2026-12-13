@@ -56,6 +56,8 @@ export function restorePlace() {
     if (!Array.isArray(kept) || !kept[0] || typeof kept[0].path !== 'string') return
     places = kept.filter((p) => typeof p?.path === 'string' && screen.test(p.path)).slice(0, 40)
     if (linkedHermes !== null || (location.search && !/^\?agent=[^&]+$/.test(location.search)) || location.hash) return
+    if (location.search && (location.pathname !== kept[0].path ||
+      new URLSearchParams(location.search).get('agent') !== kept[0].homeAgent)) return
     const path = returningTo(location.pathname, kept[0].path, !!installed() && !document.documentElement.dataset.native)
     if (!path) return
     if (path !== location.pathname) history.replaceState(history.state, '', path)
@@ -140,6 +142,7 @@ export function markPlace(path: string, change: Partial<Omit<Place, 'path'>>) {
   const before = places.find((p) => p.path === path)
   places = [{ ...before, path, ...change }, ...places.filter((p) => p.path !== path)].slice(0, 40)
   try {
+    if (change.homeLeft != null) history.replaceState({ ...history.state, homeLeft: change.homeLeft }, '')
     store().setItem(scoped(KEY), JSON.stringify(places))
   } catch {
     // The page can still use its own history.

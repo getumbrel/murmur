@@ -136,6 +136,22 @@ describe('where a phone keeps its place', () => {
     expect(pageTop(location.pathname, true)).toBe(20)
   })
 
+  it('only restores the position of an explicit pick on that same page', async () => {
+    const { markPlace, restorePlace, savedHome } = await device(true)
+    location.pathname = '/agent/default'
+    markPlace(location.pathname, { top: 15 })
+    location.pathname = '/'
+    location.search = '?agent=scout'
+    restorePlace()
+    expect(location.pathname).toBe('/')
+    markPlace('/', { homeAgent: 'other', top: 80 })
+    restorePlace()
+    expect(savedHome()).toBeUndefined()
+    markPlace('/', { homeAgent: 'scout', top: 12 })
+    restorePlace()
+    expect(savedHome()?.top).toBe(12)
+  })
+
   it('holds a row still through a late arrival above it, until a touch', async () => {
     const { markPlace, restorePlace, watchPage } = await device(false)
     vi.useFakeTimers()

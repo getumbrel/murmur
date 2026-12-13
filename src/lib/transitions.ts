@@ -79,6 +79,7 @@ export function useUpFrom(path: string) {
 
 history.scrollRestoration = 'manual'
 let pos: number = history.state?.murmur ?? 0
+let picked = !!history.state?.state?.homePick
 const paths: string[] = []
 const scrolls: number[] = []
 paths[pos] = location.pathname
@@ -97,15 +98,20 @@ export const arrivedBy = () => arrival
 
 export function navigate(to: string, { replace = false, state = null }: Options = {}) {
   const path = to.split(/[?#]/)[0]
+  const filter = path === shown && !!state && typeof state === 'object' && 'homePick' in state
   // "Back" to the page we came from is a real back, so history stays a stack.
-  if (!replace && path === to && path === previous()) return history.back()
+  if (!filter && !replace && path === to && path === previous()) return history.back()
   scrolls[pos] = scrollY
   if (scrollY) markPlace(shown, { top: scrollY })
   if (!replace) pos++
   paths.length = pos + 1
   paths[pos] = path
-  scrolls[pos] = 0
-  history[replace ? 'replaceState' : 'pushState']({ murmur: pos, state, previous: paths[pos - 1] }, '', to)
+  scrolls[pos] = filter ? scrollY : 0
+  const homeLeft = filter ? history.state?.homeLeft : undefined
+  history[replace ? 'replaceState' : 'pushState']({ murmur: pos, state, previous: paths[pos - 1], homeLeft }, '', to)
+  picked = filter && !!state.homePick
+  // Changing the sidebar shouldn't make the composer take focus.
+  if (filter) return
   go(path, replace ? 'replace' : 'push')
 }
 
@@ -143,6 +149,9 @@ addEventListener('popstate', (e) => {
   const gone = moved.get(location.pathname)
   if (gone) history.replaceState(history.state, '', gone)
   paths[pos] = location.pathname
+  const filter = shown === location.pathname && (picked || !!e.state?.state?.homePick)
+  picked = !!e.state?.state?.homePick
+  if (filter) return
   // Safari's own swipe-back already animated; don't do it twice.
   if ((e as PopStateEvent & { hasUAVisualTransition?: boolean }).hasUAVisualTransition) instantNext = true
   go(location.pathname, back ? 'pop' : 'push', scrolls[pos] ?? (location.pathname === '/' ? pageTop('/', true) : 0))
