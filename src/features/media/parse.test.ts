@@ -2,7 +2,33 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/hermes/instance', () => ({ scoped: (key: string) => key }))
 
-const { fileRef, parseUserMessage, picturesIn } = await import('./parse')
+const { fileRef, parseUserMessage, picturesIn, rememberUpload } = await import('./parse')
+
+describe('a photo read back from history', () => {
+  const read = (path: string) => parseUserMessage(`[Image attached at: ${path}]`).attachments[0].name
+
+  it('prefers the original name, even with a different directory, without guessing between matches', () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: store.get.bind(store), setItem: store.set.bind(store) })
+    try {
+      const file = 'upload_aast93a1.png'
+      rememberUpload('/tmp/' + file, 'Murmur.png')
+      expect(read('/images/' + file)).toBe('Murmur.png')
+      rememberUpload('/next/' + file, 'Garden.png')
+      expect(read('/images/' + file)).toBe('image.png')
+      expect(read('/next/' + file)).toBe('Garden.png')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('recognises both generations of upload names and leaves ordinary filenames alone', () => {
+    expect(read('/images/upload_20261201_133709_22.png')).toBe('image.png')
+    expect(read('/images/upload_9am_a1c_.jpg')).toBe('image.jpg')
+    expect(read('/images/Market.png')).toBe('Market.png')
+    expect(parseUserMessage('@file:/notes/upload_abcd1234.txt').attachments[0].name).toBe('upload_abcd1234.txt')
+  })
+})
 
 describe('fileRef', () => {
   it('leaves a plain path bare, and quotes one Hermes would misread', () => {
@@ -40,7 +66,7 @@ describe('a message Hermes saved in parts', () => {
     expect(read(row).attachments[0]).toHaveProperty('url', pictures[0])
     expect(read(row)).toEqual({
       text: 'Where do you think this is?',
-      attachments: [{ kind: 'image', name: 'upload_gq2qyo8l.jpg', path: '/opt/data/images/upload_gq2qyo8l.jpg', url: DUNES }],
+      attachments: [{ kind: 'image', name: 'image.jpg', path: '/opt/data/images/upload_gq2qyo8l.jpg', url: DUNES }],
     })
   })
 

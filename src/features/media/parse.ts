@@ -25,7 +25,7 @@ const nameOf = (path: string) =>
 // Hermes saves an attached picture under its own name (upload_…png). Remember
 // what the person called it, so history shows "teal.png", not the upload file.
 const NAMES_KEY = scoped('murmur:upload-names')
-const UPLOAD = /^upload_\d{8}_\d{6}_\d+(\.\w+)$/
+const UPLOAD = /^upload_(?:\d{8}_\d{6}_\d+|[a-z0-9_]{8})(\.\w+)$/
 
 function uploadNames(): Record<string, string> {
   try {
@@ -50,9 +50,15 @@ export function fileRef(path: string) {
   return `@file:${quote ? `${quote}${path}${quote}` : path}`
 }
 
-/** What the person called a file: an upload's own name never shows. */
-const nameFor = (path: string, names: Record<string, string>) =>
-  names[path] ?? nameOf(path).replace(UPLOAD, 'image$1')
+/** History may give the same upload a different directory. Only match a generated, unambiguous name. */
+function imageName(path: string, names: Record<string, string>) {
+  if (Object.hasOwn(names, path)) return names[path]
+  const name = nameOf(path)
+  const upload = UPLOAD.exec(name)
+  if (!upload) return name
+  const matches = Object.keys(names).filter((key) => nameOf(key) === name)
+  return matches.length === 1 ? names[matches[0]] : `image${upload[1]}`
+}
 
 /**
  * The pictures in a message Hermes saved in parts (text beside pictures):
@@ -111,7 +117,7 @@ export function parseUserMessage(
   const raw = stored.replace(ALONG, '')
   for (const m of raw.matchAll(IMAGE_ATTACHED)) {
     const path = m[1]?.trim()
-    if (path) add({ kind: 'image', name: nameFor(path, names), path })
+    if (path) add({ kind: 'image', name: imageName(path, names), path })
     else add({ kind: 'image', name: pictureName(m[2]), url: m[2] })
   }
 
@@ -119,7 +125,7 @@ export function parseUserMessage(
   for (const m of raw.replace(RUNTIME_CONTEXT, '').matchAll(REF)) {
     const path = unquote(m[2])
     const image = m[1] === 'image' || /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(path)
-    add({ kind: image ? 'image' : 'file', name: nameFor(path, names), path })
+    add({ kind: image ? 'image' : 'file', name: image ? imageName(path, names) : nameOf(path), path })
   }
   // Each picture saved in the message is one its words name, in the same order; any more stand on their own.
   for (const [n, url] of pictures.entries()) {

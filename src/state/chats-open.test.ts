@@ -83,7 +83,7 @@ describe('rows Hermes saved in parts', () => {
     expect(yours).toMatchObject({
       kind: 'user',
       text: 'Where do you think this is?',
-      attachments: [{ kind: 'image', name: 'upload_gq2qyo8l.jpg', path: '/opt/data/images/upload_gq2qyo8l.jpg' }],
+      attachments: [{ kind: 'image', name: 'image.jpg', path: '/opt/data/images/upload_gq2qyo8l.jpg' }],
     })
     const shown = yours.kind === 'user' && yours.attachments?.[0].kind === 'image' ? yours.attachments[0].url : ''
     expect(shown).toBe(picture.image_url.url)

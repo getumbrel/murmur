@@ -1526,7 +1526,7 @@ async function deliver(
         })
         if (res.path) {
           patchAttachment(id, itemId, i, { path: res.path })
-          if (photo.name) rememberUpload(res.path, photo.name)
+          if (file.name) rememberUpload(res.path, file.name)
         }
       } else {
         if (up) {
