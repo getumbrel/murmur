@@ -34,11 +34,15 @@ export function keepApp() {
  * (the worker marks it so). Known from the first moment, so the app never
  * waits on a server that isn't there.
  */
-export const openedKept: boolean = (() => {
+function marked(name: string) {
   try {
     const [page] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[]
-    return !!page?.serverTiming?.some((t) => t.name === 'murmur-kept')
+    return !!page?.serverTiming?.some((t) => t.name === name)
   } catch {
     return false
   }
-})()
+}
+
+export const openedKept = marked('murmur-kept')
+/** Only on a page the server just sent. A kept page replaces this header. */
+export const signedInOnOpen = marked('murmur-in')

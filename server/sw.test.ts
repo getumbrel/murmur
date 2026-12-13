@@ -132,7 +132,10 @@ describe('the service worker keeping the app', () => {
 
   it('opens the kept page, marked, when the server can’t be reached', async () => {
     const b = browser()
-    b.serve(b.server())
+    b.serve({
+      ...b.server(),
+      '/index.html': () => new Response('<html>v1</html>', { headers: { 'content-type': 'text/html', 'server-timing': 'murmur-in' } }),
+    })
     await b.keep()
     b.serve({})
     const res = await b.get('/chat/default/abc')

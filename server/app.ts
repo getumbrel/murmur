@@ -158,7 +158,9 @@ function serveStatic(staticDir: string, req: http.IncomingMessage, res: http.Ser
     ...STATIC_HEADERS,
     'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
     'content-length': body.size,
-    'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'cache-control': immutable ? 'public, max-age=31536000, immutable' : extname(file) === '.html' ? 'private, no-cache' : 'no-cache',
+    // This navigation already checked the cookie. The page can draw before its own check comes back.
+    ...(extname(file) === '.html' && isSignedIn(req) && { 'server-timing': 'murmur-in' }),
     ...(body.encoding && { 'content-encoding': body.encoding }),
     ...(extname(file) === '.html' && pageHeaders(staticDir)),
     // Caches keep one copy per encoding, even of a file that went uncompressed.

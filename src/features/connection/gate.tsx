@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { needsConnectionSetup, takeListed, useHermesConnection, useMurmurSession, useSeveral } from '@/state/connection'
 import { useSetup } from '@/state/setup'
+import { rosterQuery } from '@/state/agents'
 import { useAway } from '@/state/reach'
 import { restartBoot } from '@/state/readiness'
 import { SetupFlow } from '@/features/onboarding/setup-flow'
@@ -8,6 +9,8 @@ import { GettingReady } from '@/features/onboarding/getting-ready'
 import { HermesConnectionForm, isBuiltinHermes } from './hermes-connection-form'
 import { LoginScreen } from './login'
 import { Splash } from '@/ui/splash'
+import { firstHermes } from '@/hermes/instance'
+import { openedKept, signedInOnOpen } from '@/lib/keep-app'
 import { UpdateHermes } from './update-hermes'
 
 /**
@@ -19,8 +22,8 @@ export function AccessGate({ children }: { children: ReactNode }) {
   const { session, error, signIn, clearError } = useMurmurSession()
   // Signed in from this screen: keep it up for its success beat, then hand over.
   const [welcoming, setWelcoming] = useState(false)
-  // The Hermes there are, taken from the server's answer: nothing in here is drawn before.
-  const [listed, setListed] = useState(false)
+  // The page response can already have named them and checked sign-in.
+  const [listed, setListed] = useState(() => !!firstHermes())
   useEffect(() => {
     if (!session) return
     // A first visit can load before the server has said which Hermes there are
@@ -33,8 +36,8 @@ export function AccessGate({ children }: { children: ReactNode }) {
     else location.reload()
   }, [session])
   // (Not known yet: the splash, as for everything Murmur waits on before it can draw.)
-  if (!session || !listed) return <Splash />
-  if ((session.required && !session.signedIn) || welcoming) {
+  if (!listed || (!session && !openedKept && !signedInOnOpen)) return <Splash />
+  if ((session?.required && !session.signedIn) || welcoming) {
     return (
       <LoginScreen
         onSubmit={async (password) => {
@@ -102,8 +105,9 @@ export function HermesGate({ children }: { children: ReactNode }) {
     if (choosing) setInFlow(true)
   }, [choosing])
 
-  // Murmur's server can't be reached (the app came from this device): there's no answer to wait for.
-  if (isLoading && !away) return <Splash />
+  // A saved roster can be there even if the last connection check never finished.
+  const [returning] = useState(() => !!rosterQuery.initialData())
+  if (isLoading && !away && !returning) return <Splash />
   if (several && !inFlow && !rechoosing) return <>{children}</>
   if (choosing || inFlow) {
     return (
@@ -130,7 +134,7 @@ export function HermesGate({ children }: { children: ReactNode }) {
     )
   }
   // The built-in, still unknown: a moment's wait beats an offline banner that's about to be wrong.
-  if (starting && setup.isPending && readying === 'no') return <Splash />
+  if (starting && setup.isPending && readying === 'no' && !returning) return <Splash />
   if (!done && needsConnectionSetup(connection))
     return (
       <HermesConnectionForm

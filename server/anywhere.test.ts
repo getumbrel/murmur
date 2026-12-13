@@ -1572,6 +1572,7 @@ describe('production hardening regressions', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'murmur-data-'))
     const manifest = { version: 'abc123def456', files: [{ path: '/index.html', sha256: 'a'.repeat(64) }] }
     writeFileSync(join(staticDir, 'murmur-shell.json'), JSON.stringify(manifest))
+    writeFileSync(join(staticDir, 'index.html'), '<html></html>')
     const murmur = await startServer({
       port: 0,
       host: '127.0.0.1',
@@ -1623,6 +1624,19 @@ describe('production hardening regressions', () => {
       expect(shellRes.headers.get('content-type')).toBe('application/json')
       expect(shellRes.headers.get('cache-control')).toBe('no-cache')
       expect(await shellRes.json()).toEqual(manifest)
+
+      // Only a navigation with a current sign-in may draw the saved screen while the app checks again.
+      const page = await fetch(murmur.url)
+      expect(page.headers.get('server-timing')).toBeNull()
+      const login = await fetch(`${murmur.url}/murmur/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ password: 'secret' }),
+      })
+      const cookie = login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
+      const chat = await fetch(`${murmur.url}/chat/default/river`, { headers: { cookie } })
+      expect(chat.headers.get('server-timing')).toBe('murmur-in')
+      expect(chat.headers.get('cache-control')).toBe('private, no-cache')
     } finally {
       await murmur.close()
       useEnv(process.env)

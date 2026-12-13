@@ -585,7 +585,7 @@ internal class Exchange(
     // Promises about Murmur's own address that mean nothing at this one, and internal relay timing markers.
     out.remove("Strict-Transport-Security")
     out.remove("Alt-Svc")
-    out.remove("Server-Timing")
+    if (out.all("Server-Timing") != listOf("murmur-in")) out.remove("Server-Timing")
     return out.serialized
   }
 

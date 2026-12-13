@@ -537,7 +537,7 @@ final class Exchange: @unchecked Sendable {
   private func rewritten(_ head: HTTPHead, from upstream: Upstream) -> Data {
     var out = head
     // Never allow upstream to spoof the relay's `murmur-kept` indicator.
-    out.remove("Server-Timing")
+    if head.all("Server-Timing") != ["murmur-in"] { out.remove("Server-Timing") }
     out.remove("Set-Cookie")
     if !unauthenticatedReturn {
       for line in head.all("Set-Cookie") {
