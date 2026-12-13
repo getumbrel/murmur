@@ -54,7 +54,8 @@ private struct Window: View {
     let still = reduceMotion
     ZStack {
       Color("Background").ignoresSafeArea()
-      if model.listening && model.guarded {
+      // The relay sleeps in the background. Leave the pages themselves exactly as they were.
+      if model.guarded && model.startError == nil {
         // Each page is a web view of its own, with storage of its own: a different Murmur is a different one.
         if let murmur = model.murmur {
           WebScreen(model: model, page: murmur)
@@ -102,7 +103,7 @@ private struct Window: View {
       if model.covered {
         // (Never in the way of a tap: it's on its way out the moment there's something to tap. And it fades as one
         // layer: faded piece by piece, its colour would hide the page's mark halfway while its own mark fades.)
-        Cover(since: model.coveredSince, mark: model.murmur != nil, whole: model.murmur.map { model.whole.contains($0.store) } ?? true)
+        Cover(since: model.coveredSince, mark: model.murmur != nil && model.murmur?.savedPath == nil, whole: model.murmur.map { model.whole.contains($0.store) } ?? true)
           .compositingGroup().transition(.opacity).zIndex(2).allowsHitTesting(false)
       }
     }

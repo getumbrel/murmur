@@ -28,6 +28,20 @@ struct Page: Hashable {
   /// Changes to open the same page afresh.
   var turn = 0
 
+  // Only a screen in Murmur. Never keep the way in, a sign-in, a share, or a one-time action.
+  private var placeKey: String { "place.\(store)" }
+  var savedPath: String? { UserDefaults.standard.string(forKey: placeKey) }
+  var lastPath: String { savedPath ?? path }
+
+  func remember(_ path: String) {
+    guard case .murmur = kind,
+          path.range(of: #"^/(?:agents|settings(?:/[^/]+)?|(?:agent|chats|made|group)/[^/]+|chat/[^/]+(?:/[^/]+)?)?$"#, options: .regularExpression) != nil
+    else { return }
+    UserDefaults.standard.set(path, forKey: placeKey)
+  }
+
+  func forgetPlace() { UserDefaults.standard.removeObject(forKey: placeKey) }
+
   /// The web view's storage for this page: the same one every time for the same Murmur.
   var store: UUID {
     let name: String
@@ -281,7 +295,9 @@ final class AppModel: ObservableObject {
     relay.gate = Gate.address
     known = relay.server
     if let known {
-      murmur = Page(kind: .murmur(known.id), path: "/")
+      var page = Page(kind: .murmur(known.id), path: "/")
+      page.path = page.lastPath
+      murmur = page
     } else {
       own = Page(kind: .shell, path: "/__app/")
     }
@@ -495,6 +511,7 @@ final class AppModel: ObservableObject {
     Notifier.shared.forget(id)
     Working.shared.forget(id)
     let page = Page(kind: .murmur(id), path: "/")
+    page.forgetPlace()
     whole.remove(page.store)
     darkChrome = darkChrome.filter { $0.kind != page.kind }
     if murmur?.kind == page.kind {
@@ -539,11 +556,7 @@ final class AppModel: ObservableObject {
 
   func start() {
     guard starting == nil else { return }
-    let wasListening = listening
     let previousOrigin = lastOrigin
-    if !wasListening, murmur != nil || own != nil {
-      cover()
-    }
     starting = Task { @MainActor [weak self] in
       guard let self else { return }
       defer { self.starting = nil }
@@ -561,11 +574,7 @@ final class AppModel: ObservableObject {
         // A different port is a different address: cover the reload and reopen the pages afresh.
         if let previousOrigin, previousOrigin != origin {
           self.cover()
-          self.murmur = self.murmur.map { self.next($0.kind, $0.path) }
-          self.own = self.own.map { self.next($0.kind, $0.path) }
-        } else if !wasListening, previousOrigin != nil {
-          // Restarted after stopping in background: reset draw flags so the newly mounted view lifts the cover cleanly.
-          self.murmur = self.murmur.map { self.next($0.kind, $0.path) }
+          self.murmur = self.murmur.map { self.next($0.kind, $0.lastPath) }
           self.own = self.own.map { self.next($0.kind, $0.path) }
         }
         self.lastOrigin = origin

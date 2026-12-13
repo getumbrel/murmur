@@ -9,7 +9,7 @@ import UIKit
 import WebKit
 
 struct WebScreen: UIViewRepresentable {
-  let model: AppModel
+  @ObservedObject var model: AppModel
   let page: Page
 
   func makeCoordinator() -> Coordinator { Coordinator(model: model, page: page) }
@@ -73,6 +73,7 @@ struct WebScreen: UIViewRepresentable {
   }
 
   func updateUIView(_ web: WKWebView, context: Context) {
+    context.coordinator.resumeIfNeeded()
     // Under a dark screen the window goes dark, for the status bar's sake (AppModel.scheme). The pages keep the look
     // they had: one that follows the device would otherwise turn dark underneath and back again.
     let pinned: UIUserInterfaceStyle =
@@ -102,6 +103,8 @@ struct WebScreen: UIViewRepresentable {
     private var downloads: [WKDownload: URL] = [:]
     private var retries = 0
     private var terminations: [Date] = []
+    private var needsReload = false
+    private var lastFrame: UIView?
     private var tabs: [Tab] = []
     /// The page on screen has said it lays itself out by the window's shape.
     private var whole = false
@@ -155,6 +158,10 @@ struct WebScreen: UIViewRepresentable {
 
     func observe(_ web: WKWebView) {
       self.web = web
+      if case .murmur = page.kind {
+        NotificationCenter.default.addObserver(self, selector: #selector(leaving), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(returned), name: UIApplication.didBecomeActiveNotification, object: nil)
+      }
       // Whose page the window is on, kept in step however it got there.
       address = web.observe(\.url, options: [.new]) { [weak self] web, _ in
         Task { @MainActor in self?.moved(to: web.url) }
@@ -202,11 +209,33 @@ struct WebScreen: UIViewRepresentable {
       }
     }
 
+    // Keep the rendered view in memory for this trip away only. If WebKit loses the page,
+    // it can still fill the window until the replacement has drawn its first frame.
+    @objc private func leaving() {
+      guard let web, isLocal(web.url), page == model.murmur, !model.covered, model.own == nil, lastFrame?.superview == nil else { return }
+      lastFrame = web.snapshotView(afterScreenUpdates: false)
+    }
+
+    @objc private func returned() {
+      resumeIfNeeded()
+      // A termination that happened during suspension can be delivered just after activation.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+        guard UIApplication.shared.applicationState == .active, self?.lastFrame?.superview == nil else { return }
+        self?.lastFrame = nil
+      }
+    }
+
+    private func clearFrame() {
+      lastFrame?.removeFromSuperview()
+      lastFrame = nil
+    }
+
     private func moved(to url: URL?) {
       // Only Murmur's page ever leaves for someone else's (a sign-in in front of it). The app's own page never does.
       guard case .murmur = page.kind, let url, url.scheme == "http" || url.scheme == "https" else { return }
       // Which chat the person is looking at, for an agent's activity whose turn ends under their eyes (Working.swift).
       Working.shared.looking = isLocal(url) ? url.path(percentEncoded: true) : nil
+      if isLocal(url), page == model.murmur { page.remember(url.path(percentEncoded: true)) }
       let host = isLocal(url) ? nil : url.host
       if model.elsewhere != host {
         model.elsewhere = host
@@ -244,6 +273,7 @@ struct WebScreen: UIViewRepresentable {
       switch type {
       case "ready":
         log.debug("Page drew at \(sinceLaunch(), privacy: .public) ms")
+        clearFrame()
         // A Murmur from before it knew a window's shape keeps to the safe area's sides, as a page in Safari does.
         if !whole { model.whole.remove(page.store) }
         model.shown(page, painted: true)
@@ -435,6 +465,7 @@ struct WebScreen: UIViewRepresentable {
       // Someone else's page (a sign-in in front of Murmur) is there once it has loaded: the colour lifts then, not when
       // the window set off for it.
       if !isLocal(web.url) {
+        clearFrame()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.model.uncover() }
         return
       }
@@ -443,6 +474,7 @@ struct WebScreen: UIViewRepresentable {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
           MainActor.assumeIsolated {
             guard let self else { return }
+            self.clearFrame()
             self.model.shown(self.page)
           }
         }
@@ -451,9 +483,10 @@ struct WebScreen: UIViewRepresentable {
 
     func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
       // The relay may be a beat behind the window on the way back from the background.
-      guard isLocal(web.url ?? relay.entry(to: page.path)), retries < 5, (error as NSError).code != NSURLErrorCancelled else { return }
+      guard (error as NSError).code != NSURLErrorCancelled else { return }
+      guard isLocal(web.url ?? relay.entry(to: page.lastPath)), retries < 5 else { return clearFrame() }
       retries += 1
-      let address = web.url ?? relay.entry(to: page.path)
+      let address = web.url ?? relay.entry(to: page.lastPath)
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.3 * Double(retries)) { [weak web] in
         web?.load(URLRequest(url: address))
       }
@@ -471,17 +504,34 @@ struct WebScreen: UIViewRepresentable {
       terminations = terminations.filter { now.timeIntervalSince($0) < 30 }
       guard terminations.count < 3 else {
         log.error("Web content process terminated repeatedly; stopping automatic reload")
+        clearFrame()
         model.uncover()
         return
       }
       terminations.append(now)
+      if let frame = lastFrame, model.elsewhere == nil {
+        frame.frame = web.bounds
+        frame.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        frame.isUserInteractionEnabled = false
+        web.addSubview(frame)
+      }
       let delay = terminations.count == 1 ? 0.0 : Double(terminations.count - 1)
-      if delay == 0 {
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+        self?.needsReload = true
+        self?.resumeIfNeeded()
+      }
+    }
+
+    // The page may have gone while its relay was asleep. Wait for the same address to be listening again.
+    func resumeIfNeeded() {
+      guard needsReload, model.listening, UIApplication.shared.applicationState == .active, let web else { return }
+      needsReload = false
+      if let url = web.url, !isLocal(url) {
         web.reload()
+      } else if let url = web.url, url.path != "/__app/enter" {
+        web.load(URLRequest(url: url))
       } else {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak web] in
-          web?.reload()
-        }
+        web.load(URLRequest(url: relay.entry(to: page.lastPath)))
       }
     }
 
