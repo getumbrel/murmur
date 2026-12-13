@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/hermes/rest'
+import { hermesOf } from '@/hermes/instance'
 import { heardReads } from '@/state/seen'
 import { toSummary, type SessionRow, type ChatSummary } from '@/state/agents'
 
@@ -40,7 +41,7 @@ export function useOlder(agent: string | undefined, first: ChatSummary[] | undef
       const page = await api.get<Page>(
         `/api/sessions?profile=${encodeURIComponent(agent!)}&limit=${PAGE + overlap}&offset=${pageParam - overlap}&${filters}`, { signal },
       )
-      heardReads(page.sessions)
+      heardReads(page.sessions, hermesOf(agent!))
       const previous = pageParam === PAGE
         ? first?.filter(row => !row.main)
         : qc.getQueryData<{ pages: Page[] }>(['chats', agent, 'older'])?.pages[pageParam / PAGE - 2]?.sessions.slice(overlap)

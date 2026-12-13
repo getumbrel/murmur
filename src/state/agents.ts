@@ -884,7 +884,7 @@ export async function fetchChatRows(profile: string, limit: number, offset = 0):
     `/api/sessions?profile=${encodeURIComponent(profile)}&limit=${limit}&offset=${offset}&order=recent&min_messages=1&exclude_sources=${NOT_CHATS}`,
   )
   const rows = res.sessions ?? []
-  heardReads(rows)
+  heardReads(rows, hermesOf(profile))
   return rows.filter((s) => s.archived !== true)
 }
 

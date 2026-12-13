@@ -341,7 +341,7 @@ export async function fetchRoutineRuns(agentId: string) {
     `/api/sessions?${p(agentId)}&source=cron&order=recent&limit=100`,
   )
   const rows = res.sessions ?? []
-  heardReads(rows)
+  heardReads(rows, hermesOf(agentId))
   await placeRuns(agentId, rows)
   return rows.map((s) => {
     const at = (s.started_at ?? 0) * 1000

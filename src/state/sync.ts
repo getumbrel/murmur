@@ -58,6 +58,7 @@ export function wireSessionLists(qc: QueryClient) {
   let timer: ReturnType<typeof setTimeout> | undefined
   const later = new Map<string, ReturnType<typeof setTimeout>>()
   const servers = new Set<string | null | undefined>()
+  let refreshAll = false
   let changed = new Map<string, Set<string>>()
   gateway.onEvent((ev) => {
     if (ev.type === 'tool.complete') {
@@ -69,6 +70,7 @@ export function wireSessionLists(qc: QueryClient) {
     // the server's full-list interval, even if this was the last event of the day.
     servers.add(ev.hermes)
     const { profiles, changes, full_refresh } = (ev as GatewayEvent<'sessions.changed'>).payload ?? {}
+    if (full_refresh || !changes?.length) refreshAll = true
     const affected = new Set([...(profiles ?? []), ...(changes ?? []).map((c) => c.profile)])
     const matches = (agent: string) =>
       (!ev.hermes || hermesOf(agent) === ev.hermes) && (full_refresh || !affected.size || affected.has(profileOf(agent)))
@@ -99,14 +101,29 @@ export function wireSessionLists(qc: QueryClient) {
     timer = setTimeout(async () => {
       const pages = new Set(servers)
       servers.clear()
+      const all = refreshAll
+      refreshAll = false
       const batch = changed
       changed = new Map()
       await refreshActivity()
       qc.removeQueries({ queryKey: ['search'], type: 'inactive' })
       void qc.invalidateQueries({ queryKey: ['search'] })
-      void qc.invalidateQueries({ queryKey: ['home-pages'], predicate: q =>
-        pages.has(undefined) || pages.has(null) || pages.has(String(q.queryKey[1])) })
-      void qc.invalidateQueries({ queryKey: ['chats'] })
+      void qc.invalidateQueries({ queryKey: ['home-pages'], predicate: ({ queryKey: [, server, owner] }) =>
+        (pages.has(undefined) || pages.has(null) || pages.has(String(server))) &&
+        (all || !owner || batch.has(String(owner))) })
+      void qc.invalidateQueries({
+        queryKey: ['chats'],
+        predicate: ({ queryKey: [, agent, what], state }) => {
+          // Leave older pages in place when only a recent chat changed.
+          if (all || (what !== 'older' && what !== 'said-before')) return true
+          const ids = batch.get(String(agent))
+          if (!ids) return false
+          const data = state.data as { said?: object; pages?: { sessions: { id: string }[] }[] } | undefined
+          return what === 'older'
+            ? !!data?.pages?.some(page => page.sessions.some(row => ids.has(row.id)))
+            : Object.keys(data?.said ?? {}).some(id => ids.has(id))
+        },
+      })
       // An inactive list can still supply names to offline search. Only ask again
       // for lists that actually hold a row Hermes said changed.
       void qc.refetchQueries({

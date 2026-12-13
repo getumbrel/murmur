@@ -73,7 +73,7 @@ async function fetchActivity(profile: string): Promise<Activity> {
     `/api/sessions?profile=${encodeURIComponent(profile)}&limit=60&order=recent&exclude_sources=cron`,
   )
   const rows = res.sessions ?? []
-  heardReads(rows)
+  heardReads(rows, hermesOf(profile))
   return {
     at: Object.fromEntries(rows.filter((s) => s.last_active).map((s) => [s.id, s.last_active! * 1000])),
     pinned: rows

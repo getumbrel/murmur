@@ -70,3 +70,21 @@ it.each([{}, { changes: [{ profile: 'default', seq: 1, session_ids: ['older', 'a
     off()
   },
 )
+
+it('leaves earlier windows alone while a recent chat changes', async () => {
+  const emit = listen()
+  const sessions = Array.from({ length: 180 }, (_, i) => ({ id: String(60 + i) }))
+  const read = vi.fn(() => ({ pages: [{ sessions }] }))
+  const lines = vi.fn(() => ({ said: { '150': { text: 'Later' } } }))
+  const off = new QueryObserver(client, { queryKey: ['chats', 'default', 'older'], queryFn: read }).subscribe(() => {})
+  const stop = new QueryObserver(client, { queryKey: ['chats', 'default', 'said-before', 100], queryFn: lines }).subscribe(() => {})
+  await vi.advanceTimersByTimeAsync(10)
+  for (const id of ['1', '1', '150']) {
+    emit({ changes: [{ profile: 'default', session_ids: [id] }] })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(read).toHaveBeenCalledTimes(id === '1' ? 1 : 2)
+    expect(lines).toHaveBeenCalledTimes(id === '1' ? 1 : 2)
+  }
+  off()
+  stop()
+})
