@@ -55,6 +55,13 @@ export function reasoningLines(text: string): ReasoningLine[] {
   return lines
 }
 
+/** Leave internal terms and code in the expanded thought, off the live lines. */
+export function canShowLive(text: string) {
+  const jargon = /\b(?:session|profile|token|toolset|cron(?:job)?|provider|gateway)s?\b/i.test(text)
+  const code = /`|^[ \t]*(?:\$ |sudo |curl |bash |sh -|git |npm |npx |python3? )/m.test(text)
+  return !jargon && !code
+}
+
 /** The prose beneath the latest title. Don't show the next title as prose while its bold marks are still arriving. */
 export function latestThinking(text: string) {
   const lines = reasoningLines(text)
@@ -62,9 +69,10 @@ export function latestThinking(text: string) {
   // opening or closing star can arrive in its own chunk.
   const last = lines.at(-1)
   if (last && !last.title) last.text = last.text.replace(/(^[ \t]*|[.!?…:)])\*(?:\*[^*\n]*\*?)?$/, '$1')
-  return lines
+  const prose = lines
     .slice(lines.findLastIndex((line) => line.title) + 1)
     .map((line) => line.text)
     .join('\n')
     .trim()
+  return canShowLive(prose) ? prose : ''
 }

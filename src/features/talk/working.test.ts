@@ -43,6 +43,17 @@ describe('work shown on a call', () => {
     expect(show({ kind: 'assistant', id: 'a', text: 'Not thinking.', at: 2, streaming: true })?.thinking).toBe('')
   })
 
+  it('leaves technical titles and prose in the chat’s expanded thought', () => {
+    const item = { ...thought, text: '**Checking the gateway logs**\n\nI’m looking at each profile’s gateway log for errors.' }
+    expect(show(item)).toEqual(blank)
+    expect(liveLine(item).text).toBe('Thinking')
+    expect(callWork('thinking', [question, item], question.id, true)).toEqual(blank)
+    for (const term of ['Sessions', 'token', 'toolsets', 'cron', 'providers', '`ls -la`', '$ pwd']) {
+      expect(show({ ...thought, text: '**Checking**\n\n' + term })).toEqual({ ...blank, step: 'Checking' })
+    }
+    expect(show({ ...thought, text: '**Reading tokens**\n\nIt’s ready.' })).toEqual({ ...blank, thinking: 'It’s ready.' })
+  })
+
   it('uses the chat’s past tense and time, newest first, skipping failures and unfinished work', () => {
     const steps = Array.from({ length: 200 }, (_, i) => done(String(i)))
     const latest = { ...read, status: 'done', endedAt: 501 } as const

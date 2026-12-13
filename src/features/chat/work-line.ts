@@ -1,5 +1,5 @@
 import { formatStep } from './format'
-import { currentTitle } from './reasoning'
+import { canShowLive, currentTitle } from './reasoning'
 import { ASK_TOOL, pastLabel } from './tool-labels'
 import type { ToolItem, WorkItem } from './work'
 
@@ -23,6 +23,6 @@ export function liveLine(last?: WorkItem) {
   }
   // What it's thinking about, when its reasoning comes in titled sections: each new one rolls in.
   const title = last?.kind === 'thinking' && currentTitle(last.text)
-  if (title) return { key: `${last.id}:${title}`, text: title, state: 'thinking' as const }
+  if (title && canShowLive(title)) return { key: `${last.id}:${title}`, text: title, state: 'thinking' as const }
   return { key: 'thinking', text: 'Thinking', state: 'thinking' as const }
 }
