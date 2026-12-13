@@ -146,7 +146,7 @@ export function PlusMenu({
                 >
                   <Icon size={19} strokeWidth={1.9} className="mb-1 text-ink-2" aria-hidden />
                   <span className="text-subhead leading-5 font-medium text-ink">{label}</span>
-                  <span className="text-footnote text-ink-2">{detail}</span>
+                  <span className="text-footnote text-balance text-ink-2">{detail}</span>
                 </button>
               ))}
             </div>

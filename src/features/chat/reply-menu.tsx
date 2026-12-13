@@ -128,7 +128,7 @@ export function ReplyMenu({
                   >
                     <span className="min-w-0 flex-1 wrap-anywhere">
                       <span className="block text-body leading-[22px] font-medium">{label}</span>
-                      {detail && <span className="block text-footnote text-ink-2">{detail}</span>}
+                      {detail && <span className="block text-footnote text-balance text-ink-2">{detail}</span>}
                     </span>
                     <Icon size={19} strokeWidth={1.9} className="flex-none text-ink-2" aria-hidden />
                   </button>
