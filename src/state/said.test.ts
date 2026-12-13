@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import type { ChatItem } from '@/features/chat/types'
 import { saidIn, type SaidRow } from '@shared/said.ts'
 import { setHermesIds } from '@/hermes/instance'
@@ -20,6 +20,7 @@ import {
   noteRead,
   saidHere,
   saidKey,
+  saidForRow,
   saidOnDevice,
   serverSaid,
   wantsAsking,
@@ -676,6 +677,36 @@ describe('asking for the roster’s one line an agent', () => {
     expect(wantsAsking('ada', 'c1:100', refreshed, 1_000_000 + 61_000)).toBe(true)
     // With nothing refreshed since, time alone is no reason.
     expect(wantsAsking('ada', 'c1:100', fresh, 1_000_000 + 3_600_000)).toBe(false)
+  })
+
+  it('wakes a quiet row on invalidation and waits for the answer before counting it read', async () => {
+    const client = new QueryClient()
+    const key = saidKey('ada')
+    const stamp = 'c1:100'
+    const answer = { said: {}, tag: 'first', reading: false }
+    client.setQueryData(key, answer)
+    noteRead('ada', stamp, Date.now() - 61_000)
+    let finish!: (res: Response) => void
+    const get = vi.fn(() => new Promise<Response>((resolve) => (finish = resolve)))
+    vi.stubGlobal('fetch', get)
+    const observer = new QueryObserver(client, saidForRow('ada', stamp, true))
+    const stop = observer.subscribe(() => {})
+    try {
+      expect(get).not.toHaveBeenCalled()
+      const reading = client.invalidateQueries({ queryKey: key })
+      expect(get).toHaveBeenCalledOnce()
+      expect(observer.getCurrentResult().isFetching).toBe(true)
+      expect(wantsAsking('ada', stamp, { has: true, refreshed: true })).toBe(true)
+      finish(Response.json({ ...answer, tag: 'second' }))
+      await reading
+      expect(client.getQueryData<Known>(key)?.tag).toBe('second')
+      await client.invalidateQueries({ queryKey: key })
+      expect(get).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+      client.clear()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('asks again when what was kept has gone', () => {

@@ -19,8 +19,8 @@
 // its line was last read, so a reply landing in one chat is one request, not
 // one for every row.
 
-import { useEffect, useMemo, useReducer, useRef, useSyncExternalStore } from 'react'
-import { useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { queryOptions, useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLine, yourLine, type Said } from '@shared/said.ts'
 import { HERMES_GONE, hermesOf, profileOf } from '@/hermes/instance'
@@ -593,6 +593,24 @@ export function wantsAsking(agentId: string, stamp: string, known: { has: boolea
   return !known.has || last?.stamp !== stamp || (known.refreshed && now - last.at > AGAIN_MS)
 }
 
+export function saidForRow(agentId: string | undefined, stamp: string, on: boolean) {
+  const options = saidQuery(agentId)
+  return queryOptions({
+    ...options,
+    // An invalidation can itself make the row due. Let the query check when it's invalidated,
+    // even if nothing else on the row changed to have it render again.
+    enabled: ({ state }) =>
+      on && !!agentId && !!stamp && (state.data?.reading || wantsAsking(agentId, stamp, { has: !!state.data, refreshed: state.isInvalidated })),
+    staleTime: 0,
+    queryFn: async (request) => {
+      const answer = await options.queryFn(request)
+      // Only this request's whole answer counts, never the line on screen while it's on the way.
+      if (agentId && !answer.reading && !request.signal.aborted) noteRead(agentId, stamp)
+      return answer
+    },
+  })
+}
+
 /**
  * The last thing said in one chat of an agent's: the roster's line for its
  * newest (`at` is when that chat last moved, as the list of agents has it).
@@ -602,22 +620,8 @@ export function wantsAsking(agentId: string, stamp: string, known: { has: boolea
 export function useSaidIn(agentId: string | undefined, chat: { id: string; at: number } | undefined, on = true): Said | undefined {
   const client = useQueryClient()
   useEffect(() => void watchSaid(client), [client])
-  const [, again] = useReducer((n: number) => n + 1, 0)
   const stamp = chat ? `${chat.id}:${chat.at}` : ''
-  const state = agentId ? client.getQueryState<Known>(saidKey(agentId)) : undefined
-  const wanted = on && !!agentId && !!chat && wantsAsking(agentId, stamp, { has: !!state?.data, refreshed: !!state?.isInvalidated })
-  // Stale at once: turned on, it asks, whatever was fetched a moment ago for a chat as it stood then.
-  const query = useQuery({ ...saidQuery(agentId), enabled: wanted, staleTime: 0 })
-  const asked = useRef<{ stamp: string; at: number }>(undefined)
-  const { data, dataUpdatedAt } = query
-  useEffect(() => {
-    if (!wanted || !agentId) return
-    if (asked.current?.stamp !== stamp) asked.current = { stamp, at: Date.now() }
-    // An answer from since the chat moved, with the server done reading: its line is read. Till the chat moves again, nothing more is asked.
-    if (!data || data.reading || dataUpdatedAt < asked.current.at) return
-    noteRead(agentId, stamp)
-    again()
-  }, [wanted, agentId, stamp, data, dataUpdatedAt])
+  const { data } = useQuery(saidForRow(agentId, stamp, on))
   const here = useChats((s) => {
     const open = chat && s.chats[chat.id]
     return open && open.profile === agentId ? saidHere(open.items) : null
