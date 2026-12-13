@@ -106,3 +106,16 @@ it('asks for the missing reply even when the question is already on screen', asy
   emit('message.complete', { persisted_turn: { user_row_id: 21, final_assistant_row_id: 22, submission_id: 'other' } })
   await vi.waitFor(() => expect(getChat(id)!.items.at(-1)).toMatchObject({ kind: 'assistant', text: 'No milk', rowId: 22 }))
 })
+
+it('tries again when the read of the other device’s question is interrupted', async () => {
+  const id = `chat-${n++}`
+  await openChat(id, 'default')
+  get.mockRejectedValueOnce(new Error('Connection dropped')).mockResolvedValue({
+    messages: [
+      { id: 31, role: 'user', content: 'Tea', timestamp: 1 },
+      { id: 32, role: 'assistant', content: 'No milk', timestamp: 2 },
+    ],
+  })
+  emit('message.complete', { text: 'No milk', persisted_turn: { user_row_id: 31, final_assistant_row_id: 32, submission_id: 'other' } })
+  await vi.waitFor(() => expect(getChat(id)!.items.map((i) => 'text' in i && i.text)).toEqual(['Tea', 'No milk']))
+})

@@ -497,6 +497,19 @@ const adding = (rows: Row[] = [], more: Row[]) => {
 const newest = new Map<string, number>()
 const newestOf = (rows: Row[]) => rows.reduce((max, r) => Math.max(max, r.id ?? 0), 0)
 
+// The latest answer can already be here while the question it answers is
+// still missing. Remember how far to read even across a dropped connection.
+const gaps = new Map<string, number>()
+
+async function fillGap(id: string, through: number) {
+  gaps.set(id, through)
+  for (const wait of [0, 250, 1000, 4000]) {
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
+    if (gaps.get(id) !== through || (wait && (!viewing.has(id) || isBusy(getChat(id))))) return
+    if (await catchUp(id, false)) return
+  }
+}
+
 const reading = new Map<string, Promise<void>>()
 
 /** Bring in the page of a chat's history before the oldest one read. */
@@ -567,7 +580,8 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   const current = getChat(id)
   if (!valid() || !current) return false
   // The next turn may already be on screen. An earlier answer mustn't replace it.
-  if (newestOf(rows) < newestHere(id)) return false
+  const latest = newestOf(rows)
+  if (latest < newestHere(id) || latest < (gaps.get(id) ?? 0)) return false
   const shown = new Map(current.items.flatMap((i) => (rowOf(i) != null ? [[rowOf(i)!, i] as const] : [])))
   // The turn ended while we read: its end takes the whole saved chat instead.
   if (live && !begunElsewhere.has(id)) return false
@@ -577,7 +591,7 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   // Compared with what started a turn on screen: a reply this page saw can be saved after that message.
   const opened = chat.items.flatMap((i) => (startsTurn(i) && rowOf(i) != null ? [rowOf(i)!] : []))
   // (`since`: the newest row this page had, when anything saved after it is missing: a reply to a message on screen, say.)
-  const newer = since != null && newestOf(rows) > since
+  const newer = (!live && gaps.has(id)) || (since != null && latest > since)
   if (!rows.length || (!newer && (at < 0 || (rows[at].id ?? 0) <= Math.max(0, ...opened)))) return false
   const errands = errandsOf(rows)
   const said = rowsToItems(rows.slice(0, live ? at : rows.length), chat.speaker, errands)
@@ -640,6 +654,7 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
     return { items: withSeenHelpers(once, c.items) }
   })
   for (const mine of saved.values()) onceSaved(mine.id)
+  if (!live) gaps.delete(id)
   newest.set(id, Math.max(newest.get(id) ?? 0, newestOf(live ? rows.slice(0, at + 1) : rows)))
   // Helpers read back with it: Hermes is asked whether they're at work.
   void askAfterHelpers(id)
@@ -1096,7 +1111,7 @@ async function missed(
   if (had != null) {
     const chat = getChat(id)
     const saved = chat && (await readRows(id, chat.profile, 0, { limit: 1, pictures: false }).then(newestOf, () => Infinity))
-    if (!saved || saved <= had) return
+    if (!gaps.has(id) && (!saved || saved <= had)) return
   }
   // Back on with a reply under way that this page wasn't in: it began while the page was off, and
   // its start may never get here. Bring in what was asked, and on a new connection the steps so
@@ -2782,7 +2797,7 @@ function forget(id: string) {
     mine.add(item.id)
   }
   for (const [name, itemId] of submitted) if (mine.has(itemId)) submitted.delete(name)
-  for (const kept of [newest, joined, behind, ends, hiddenRows, hiding]) kept.delete(id)
+  for (const kept of [newest, gaps, joined, behind, ends, hiddenRows, hiding]) kept.delete(id)
   joining.delete(id)
   pictures.get(id)?.forEach((url) => URL.revokeObjectURL(url))
   pictures.delete(id)
@@ -3458,9 +3473,9 @@ function onEvent(ev: GatewayEvent) {
       const unanswered = final != null && !items.some((i) => i.kind === 'assistant' && i.rowId === final)
       const crossed = sent && elsewhere && saved != null && items.slice(items.findIndex((i) => rowOf(i) === saved) + 1)
         .some((i) => (rowOf(i) ?? Infinity) < saved)
-      if (unanswered || crossed || (saved != null && !here)) {
-        void catchUp(id, false, undefined, (final ?? saved!) - 1)
-      } else if (saved == null && elsewhere && missing) void catchUp(id, false)
+      const through = unanswered || crossed || (saved != null && !here) ? final ?? saved : gaps.get(id)
+      if (through != null) void fillGap(id, through)
+      else if (saved == null && elsewhere && missing) void catchUp(id, false)
       return
     }
 
