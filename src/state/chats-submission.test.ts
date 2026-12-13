@@ -35,6 +35,7 @@ const yours = (items: ChatItem[]) => items.flatMap((i) => (i.kind === 'user' ? [
 let n = 0
 beforeAll(() => wireChats())
 beforeEach(() => {
+  get.mockResolvedValue({ messages: [] })
   let sent = 0
   rpc.mockReset()
   rpc.mockImplementation(async (method: string) => {
@@ -62,4 +63,46 @@ describe('two messages sent before the first reply starts, on a gateway Hermes',
       ['And a hotel near the river', undefined],
     ])
   })
+})
+
+it('brings back both replies in saved order when another device sends at the same time', async () => {
+  const id = `chat-${n++}`
+  await openChat(id, 'default')
+  await send(id, 'Second cup')
+  const rows = [
+    { id: 11, role: 'user', content: 'Tea', timestamp: 1 },
+    { id: 12, role: 'assistant', content: 'No milk', timestamp: 2 },
+    { id: 13, role: 'user', content: 'Second cup', timestamp: 3 },
+    { id: 14, role: 'assistant', content: 'More milk', timestamp: 4 },
+  ]
+  // The other device got there first. Its completion reaches us while the local message waits.
+  let land!: () => void
+  get.mockImplementationOnce(() => new Promise((resolve) => {
+    land = () => resolve({ messages: rows.slice(0, 2) })
+  }))
+  emit('message.start')
+  emit('message.delta', { text: 'No milk' })
+  emit('message.complete', { text: 'No milk', persisted_turn: { user_row_id: 11, final_assistant_row_id: 12, submission_id: 'other' } })
+  await vi.waitFor(() => expect(land).toBeDefined())
+  get.mockResolvedValue({ messages: rows.slice(0, 3) })
+  emit('message.start')
+  await vi.waitFor(() => expect(yours(getChat(id)!.items)).toContainEqual(['Second cup', 13]))
+  emit('message.delta', { text: 'More milk' })
+  get.mockResolvedValue({ messages: rows })
+  emit('message.complete', { text: 'More milk', persisted_turn: { user_row_id: 13, final_assistant_row_id: 14, submission_id: 'sub-1' } })
+  land()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  await vi.waitFor(() => expect(getChat(id)!.items.map((i) => 'text' in i && i.text)).toEqual(rows.map((r) => r.content)))
+})
+
+it('asks for the missing reply even when the question is already on screen', async () => {
+  const id = `chat-${n++}`
+  await openChat(id, 'default')
+  const question = { id: 21, role: 'user', content: 'Tea', timestamp: 1 }
+  get.mockResolvedValue({ messages: [question] })
+  emit('message.start')
+  await vi.waitFor(() => expect(yours(getChat(id)!.items)).toContainEqual(['Tea', 21]))
+  get.mockResolvedValue({ messages: [question, { id: 22, role: 'assistant', content: 'No milk', timestamp: 2 }] })
+  emit('message.complete', { persisted_turn: { user_row_id: 21, final_assistant_row_id: 22, submission_id: 'other' } })
+  await vi.waitFor(() => expect(getChat(id)!.items.at(-1)).toMatchObject({ kind: 'assistant', text: 'No milk', rowId: 22 }))
 })

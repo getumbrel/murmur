@@ -563,9 +563,12 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   const chat = getChat(id)
   if (!chat?.ready) return false
   const valid = stillOn(hermesOf(chat.profile))
-  const shown = new Map(chat.items.flatMap((i) => (rowOf(i) != null ? [[rowOf(i)!, i] as const] : [])))
   const rows = await readRows(id, chat.profile).catch(() => [] as Row[])
-  if (!valid()) return false
+  const current = getChat(id)
+  if (!valid() || !current) return false
+  // The next turn may already be on screen. An earlier answer mustn't replace it.
+  if (newestOf(rows) < newestHere(id)) return false
+  const shown = new Map(current.items.flatMap((i) => (rowOf(i) != null ? [[rowOf(i)!, i] as const] : [])))
   // The turn ended while we read: its end takes the whole saved chat instead.
   if (live && !begunElsewhere.has(id)) return false
   // The turn's own message (yours or Hermes's), hidden ones included. Rows
@@ -582,7 +585,7 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   // A message of yours stays the one on screen once it's saved, though its row isn't known here yet:
   // one that steered a reply (in that reply, or as the turn Hermes answered next), or one sent while
   // this read. It has only its words to be known by: each goes with the newest saved message in them.
-  const yours = (getChat(id) ?? chat).items.filter((i): i is Extract<ChatItem, { kind: 'user' }> => i.kind === 'user' && i.rowId == null)
+  const yours = current.items.filter((i): i is Extract<ChatItem, { kind: 'user' }> => i.kind === 'user' && i.rowId == null)
   const saved = new Map<string, Extract<ChatItem, { kind: 'user' }>>()
   for (const i of [...said, ...asking].reverse()) {
     const k = i.kind === 'user' && !shown.has(i.rowId ?? -1) ? yours.findLastIndex((y) => y.text === i.text) : -1
@@ -592,7 +595,7 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   // only by its words where Hermes doesn't say which row a message of yours is: 0.21. A reply
   // whose row is from before it answered another.)
   const mine = live && asking[0] ? saved.get(asking[0].id) : undefined
-  const now = (getChat(id) ?? chat).items
+  const now = current.items
   const answers = (i: ChatItem) => i.kind === 'assistant' && before.has(i.id) && (i.rowId ?? Infinity) > (rows[at].id ?? 0)
   if (mine && now.slice(now.findIndex((i) => i.id === mine.id) + 1).some(answers)) return false
   const known = (i: ChatItem): ChatItem => {
@@ -604,6 +607,7 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   const earlier = said.map(known)
   const prompt = asking.map(known)
   const unsaved = new Set(yours.map((i) => i.id))
+  const waiting = new Set(submitted.values())
   // Helpers sent further back, on pages read before, are back by the wakes read now (and so are those read later).
   const read = reach.get(id)
   const backs = rows.filter((r) => wakeReason(r) === 'helpers')
@@ -624,7 +628,7 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
       ...c.items.filter(
         (i) =>
           before.has(i.id) &&
-          (isSide(i) || ((isSteering(i) || (i.kind === 'user' && (!!i.pending || unstarted.has(i.id)))) && unsaved.has(i.id))),
+          (isSide(i) || ((isSteering(i) || (i.kind === 'user' && (!!i.pending || unstarted.has(i.id) || waiting.has(i.id)))) && unsaved.has(i.id))),
       ),
       ...prompt,
       ...c.items.filter((i) => !before.has(i.id)),
@@ -3437,8 +3441,17 @@ function onEvent(ev: GatewayEvent) {
       const saved = persisted?.user_row_id
       const missing = untold.delete(id)
       const elsewhere = begunElsewhere.delete(id)
-      const here = saved != null && (!!hiddenRows.get(id)?.has(saved) || !!getChat(id)?.items.some((i) => rowOf(i) === saved))
-      if (saved != null ? !here : elsewhere && missing) void catchUp(id, false)
+      const items = getChat(id)?.items ?? []
+      const here = saved != null && (!!hiddenRows.get(id)?.has(saved) || items.some((i) => rowOf(i) === saved))
+      // When two devices send together the question can be here already, but its
+      // reply missing. Read through that reply even if a later question is here.
+      const final = persisted?.final_assistant_row_id
+      const unanswered = final != null && !items.some((i) => i.kind === 'assistant' && i.rowId === final)
+      const crossed = sent && elsewhere && saved != null && items.slice(items.findIndex((i) => rowOf(i) === saved) + 1)
+        .some((i) => (rowOf(i) ?? Infinity) < saved)
+      if (unanswered || crossed || (saved != null && !here)) {
+        void catchUp(id, false, undefined, (final ?? saved!) - 1)
+      } else if (saved == null && elsewhere && missing) void catchUp(id, false)
       return
     }
 
