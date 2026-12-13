@@ -410,6 +410,14 @@ function Loading() {
   )
 }
 
+export function PlainText({ text }: { text: string }) {
+  return (
+    <pre className="px-4 py-3 font-mono text-[0.8125rem] leading-[1.65] tracking-normal whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">
+      {text}
+    </pre>
+  )
+}
+
 /** A text file's words: a table, markdown, or as written. `full` lets it run its length (a sheet scrolls it). */
 export function TextPreview({ path, full }: { path: string; full?: boolean }) {
   const { profile } = useMediaContext()
@@ -451,11 +459,7 @@ export function TextPreview({ path, full }: { path: string; full?: boolean }) {
         /* show as is */
       }
     }
-    body = (
-      <pre className="px-4 py-3 font-mono text-[0.8125rem] leading-[1.65] tracking-normal whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">
-        {text}
-      </pre>
-    )
+    body = <PlainText text={text} />
   }
   return (
     <div className={full ? 'overflow-x-auto' : 'max-h-[360px] overflow-auto overscroll-contain'}>

@@ -75,3 +75,18 @@ describe('a link out of Murmur', () => {
     expect(await from(CHROME, 'https://umbrel.local/photos')).toEqual(newTab('https://umbrel.local/photos'))
   })
 })
+
+describe('documents in the Home Screen app', () => {
+  const page = 'https://example.org/chat/default/a'
+  it('recognises text and other documents served beside the app', async () => {
+    const { localDocument } = await import('./device')
+    expect(localDocument('/Lisbon.txt', page)?.href).toBe('https://example.org/Lisbon.txt')
+    const link = 'https://example.org/trips/Map.PDF?day=7#page=3'
+    expect(localDocument(link, page)?.href).toBe(link)
+  })
+  it('leaves app routes, other sites and other protocols alone', async () => {
+    const { localDocument } = await import('./device')
+    for (const link of ['/agent/a.md', '/chat/default/a.txt', '/murmur/a.txt', '//example.org:444/file.pdf', 'file:///a.txt'])
+      expect(localDocument(link, page)).toBeUndefined()
+  })
+})

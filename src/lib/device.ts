@@ -37,3 +37,12 @@ export const compactSafari =
   typeof navigator !== 'undefined' &&
   /iPhone|iPod/.test(navigator.userAgent) &&
   Number(/Version\/(\d+)/.exec(navigator.userAgent)?.[1]) >= 26
+
+/** A local document would replace the whole Home Screen app, with no way back to the chat. */
+export function localDocument(href: string, page = location.href) {
+  if (!URL.canParse(href, page)) return
+  const url = new URL(href, page)
+  if (!/^https?:$/.test(url.protocol) || url.origin !== new URL(page).origin) return
+  if (/^\/(?:chat|chats|agent|agents|made|group|new|settings|welcome|api|hermes|murmur)(?:\/|$)/i.test(url.pathname)) return
+  if (/\.(?:txt|md|markdown|csv|tsv|log|json|xml|pdf|docx?|xlsx?|pptx?|rtf|odt|zip|epub)$/i.test(url.pathname)) return url
+}

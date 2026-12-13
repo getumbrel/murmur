@@ -11,7 +11,7 @@ import { useCopy } from './use-copy'
 import { isDrawn, lines, type Token } from './code-lines'
 import { HostImage, RemoteImage } from '@/features/media/blocks'
 import { useMediaContext } from '@/features/media/context'
-import { linkOut } from '@/lib/device'
+import { DocumentLink } from '@/features/media/document-link'
 import { Diagram } from './diagram'
 import { isDiagramFence, isUnnamedYet } from './diagram-fence'
 import { Mention, useMentions } from './mention'
@@ -135,7 +135,7 @@ function Table({ children }: { children: ReactNode }) {
 }
 
 const components: Components = {
-  a: ({ href, children }) => <a {...(href ? linkOut(href) : {})}>{children}</a>,
+  a: DocumentLink,
   code: (props) => <Fence className={props.className} children={props.children} />,
   inlineCode: ({ children }) => <code className="md-inline">{children}</code>,
   table: (props) => (
