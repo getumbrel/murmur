@@ -297,10 +297,11 @@ function ResultRow({
                 does. Keep the server visible even when there's no snippet. */}
             <span className={cn('flex max-w-[50%] min-w-0 flex-none items-baseline text-ink-3', roomy ? 'text-footnote' : 'text-caption')}>
               {roomy && <span className="min-w-0 truncate font-medium text-ink-2">{r.agent.name}</span>}
-              {tag && <span className="ms-1 max-w-[60%] truncate">{tag}</span>}
-              <span className="flex-none whitespace-nowrap tabular-nums">{roomy || tag ? `\u00a0·\u00a0${shortTime(r.at)}` : shortTime(r.at)}</span>
+              {roomy && tag && <span className="ms-1 max-w-[60%] truncate">{tag}</span>}
+              <span className="flex-none whitespace-nowrap tabular-nums">{roomy ? `\u00a0·\u00a0${shortTime(r.at)}` : shortTime(r.at)}</span>
             </span>
           </span>
+          {!roomy && tag && <span className="block truncate text-caption font-medium text-ink-2">{tag}</span>}
           <Snippet result={r} named={roomy} className={cn('text-ink-2', roomy ? 'mt-0.5 text-subhead leading-5' : 'text-footnote leading-[1.05rem]')} />
         </span>
       </Link>

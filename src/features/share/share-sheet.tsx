@@ -1,4 +1,3 @@
-import { useServerTag } from '@/features/connection/tag'
 import { useEffect, type CSSProperties } from 'react'
 import { useLocation } from 'wouter'
 import { joinNames } from '@shared/groups.ts'
@@ -6,6 +5,7 @@ import { Sheet } from '@/ui/sheet'
 import { ListRow } from '@/ui/list'
 import { Buddy, BuddyStack } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
+import { useServerTags } from '@/features/connection/tag'
 import { SiteIcon } from '@/features/vault/site-icon'
 import { addToDraft, groupDraft, newChatDraft } from '@/features/chat/use-draft'
 import { useGroupRows, type GroupRow } from '@/features/home/groups'
@@ -71,6 +71,7 @@ export function Everyone({ onPick, className }: { onPick: (to: To) => void; clas
   const groups = useGroupRows()
   const busy = useBusyAgents()
   useAgentPositions(agents, busy)
+  const tag = useServerTags()
   // As Home has them: who you talked to last first, the main agent winning ties.
   const at = (to: To) => (to.kind === 'agent' ? agentAt(to.agent, busy) : to.group.at)
   const main = (to: To) => Number(to.kind === 'agent' && to.agent.isDefault)
@@ -83,7 +84,7 @@ export function Everyone({ onPick, className }: { onPick: (to: To) => void; clas
     <div className={cn('list-group overflow-hidden rounded-xl bg-fill-1', className)}>
       {everyone.map((to) =>
         to.kind === 'agent' ? (
-          <AgentChoice key={to.agent.id} agent={to.agent} onPick={() => onPick(to)} />
+          <AgentChoice key={to.agent.id} agent={to.agent} tag={tag(to.agent.id)} onPick={() => onPick(to)} />
         ) : (
           <ListRow
             key={to.group.id}
@@ -99,9 +100,8 @@ export function Everyone({ onPick, className }: { onPick: (to: To) => void; clas
 }
 
 /** An agent as one of the people it could go to: its live face, its name and what it's for. */
-function AgentChoice({ agent, onPick }: { agent: Agent; onPick: () => void }) {
+function AgentChoice({ agent, tag, onPick }: { agent: Agent; tag?: string; onPick: () => void }) {
   const { state } = useAgentStatus(agent.id)
-  const tag = useServerTag(agent.id)
   return (
     <div className="hue-scope" style={{ '--hue': agent.hue } as CSSProperties}>
       <ListRow
