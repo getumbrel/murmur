@@ -1316,7 +1316,7 @@ const WaitingMessage = memo(function WaitingMessage({
     <div data-message={item.id} className={cn('flex flex-col items-end gap-1', isNew && 'animate-pop origin-bottom-right')}>
       <div className="relative max-w-[80%]">
         <button
-          type="button" ref={anchor} aria-haspopup="menu" aria-expanded={open}
+          type="button" dir="auto" ref={anchor} aria-haspopup="menu" aria-expanded={open}
           aria-controls={open ? id : undefined} aria-describedby={`${id}-caption`}
           onClick={() => setOpen(!open)}
           onKeyDown={(e) => {
@@ -1412,6 +1412,7 @@ const UserMessage = memo(function UserMessage({
           <div className="relative max-w-[80%]">
             <ReactionBadge reactions={item.reactions} />
             <div
+              dir="auto"
               {...press}
               className={cn(
                 BUBBLE,
@@ -1487,7 +1488,7 @@ const UserMessage = memo(function UserMessage({
               )
             }
             bubble={
-              <div className={cn(BUBBLE, 'w-full shadow-float')}>
+              <div dir="auto" className={cn(BUBBLE, 'w-full shadow-float')}>
                 {quotes.length > 0 && (
                   <span className={cn('flex flex-col gap-1.5', text ? 'mb-1.5' : '-mb-0.5')}>
                     {quotes.map((quote, n) => (
@@ -1713,7 +1714,7 @@ const Turn = memo(function Turn({
                   return (
                     // Its words can be selected (a hold, on touch) and answered part by part, once
                     // they're all there.
-                    <div key={block.id} data-message={block.id} data-quotable={block.item.streaming ? undefined : ''}
+                    <div key={block.id} dir="auto" data-message={block.id} data-quotable={block.item.streaming ? undefined : ''}
                       className={stoppedAfter != null ? 'text-ink-3 [&_.md]:text-ink-3!' : undefined}>
                       <RichText text={block.item.text} streaming={block.item.streaming} />
                     </div>

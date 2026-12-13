@@ -369,7 +369,7 @@ export function BubbleQuote({ quote, onOpen, still }: { quote: string; onOpen?: 
   const face = (
     <>
       <span aria-hidden className="absolute inset-y-2 left-2 w-[3px] rounded-full bg-accent" />
-      <span className="line-clamp-3">{words}</span>
+      <span dir="auto" className="line-clamp-3 text-start">{words}</span>
     </>
   )
   // Set into the bubble, close to its edges, with corners that follow the bubble's own.
