@@ -149,7 +149,7 @@ describe('a deleted agent', () => {
     rpc.mockRejectedValue(new Error('unknown method'))
     api.delete = vi.fn(async () => {})
     await deleteAgent(agent('zed'))
-    expect(api.delete).toHaveBeenCalledWith('/api/profiles/zed')
+    expect(api.delete).toHaveBeenCalledWith('/api/profiles/zed', undefined, { hermes: null, headers: {} })
   })
 })
 

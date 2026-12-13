@@ -60,6 +60,7 @@ import { along, madeRoutine, soundsScheduled, toldIn, type Carried } from '@shar
 import { reportHere } from '@/state/routines'
 import { agentRemoved, deletedChats, keepChat, keptChat, onForgetKeptFor, stillOn } from '@/state/kept'
 import { tellTabs } from './tabs'
+import { atAddress } from './connection'
 import { readingRow } from '@/lib/restore'
 import { forgetSaid } from '@/state/said'
 
@@ -2643,13 +2644,14 @@ export type ChatChange = { title?: string; archived?: boolean; pinned?: boolean 
  */
 export async function updateChat(id: string, profile: string, change: ChatChange) {
   const { title } = change
+  const valid = stillOn(hermesOf(profile))
   try {
     await patchSession(id, profile, change, 'edit')
   } catch (e) {
     if (title !== undefined && (saysTitleTaken(e) || (await titleHolder(id, profile, title)))) throw new TitleTaken()
     throw e
   }
-  if (title !== undefined) {
+  if (valid() && title !== undefined) {
     showChatTitle(id, profile, title)
     tellTabs(profile, { kind: 'renamed', id, title })
   }
@@ -2699,9 +2701,13 @@ export function clearUnread(id: string, profile: string) {
  */
 async function patchSession(id: string, profile: string, change: ChatChange & { unread?: boolean }, tag: string) {
   const path = `/api/sessions/${encodeURIComponent(id)}`
+  const hermes = hermesOf(profile)
+  const target = atAddress(hermes)
+  const valid = stillOn(hermes)
   const snapshot = await api
-    .get<{ runtime_revision?: number }>(`${path}/mutation-snapshot?profile=${encodeURIComponent(profile)}`)
+    .get<{ runtime_revision?: number }>(`${path}/mutation-snapshot?profile=${encodeURIComponent(profile)}`, target)
     .catch(() => null)
+  if (!valid()) throw new Error('The server changed.')
   const revision = snapshot?.runtime_revision
   await api.patch(path, {
     ...change,
@@ -2710,25 +2716,29 @@ async function patchSession(id: string, profile: string, change: ChatChange & { 
       request_id: `${tag}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
       expected_revision: revision,
     }),
-  })
+  }, target)
 }
 
 /** Delete a stored chat, whether or not it is open here. */
 export async function deleteChat(id: string, profile = getChat(id)?.profile ?? mainOn(homeOf(id))) {
   const hermes = hermesOf(profile)
   const valid = stillOn(hermes)
-  const close = (runtimeId: string) => rpc('session.close', { session_id: runtimeId }, undefined, hermes).catch(() => {})
+  const call: typeof rpc = (method, params) => {
+    if (!valid()) throw new Error('The server changed.')
+    return rpc(method, params, undefined, hermes, valid)
+  }
+  const close = (runtimeId: string) => call('session.close', { session_id: runtimeId }).catch(() => {})
   const chat = getChat(id)
   if (await wireOf(hermes)) {
-    await deleteOnGateway(id, profile, hermes)
+    await deleteOnGateway(id, profile, call)
   } else {
-    if (chat?.runtimeId) {
+    if (chat?.profile === profile && chat.runtimeId) {
       await close(chat.runtimeId)
-      runtimeToStored.delete(chat.runtimeId)
+      if (valid()) runtimeToStored.delete(chat.runtimeId)
     }
-    await deleteHere(id, profile, hermes, close)
+    await deleteHere(id, profile, call, close)
   }
-  if (!valid()) return
+  if (!valid()) throw new Error('The server changed.')
   // The pictures of its agent's browser go with it, and what Murmur's server kept as the last thing said in it.
   void forgetFrames(id, hermes)
   chatGone(id, profile, true)
@@ -2752,30 +2762,29 @@ export function chatGone(id: string, profile: string, here = false) {
 }
 
 /** Where the gateway keeps it: deleted as it stands, every device's view of it with it. A reply under way is stopped first. */
-async function deleteOnGateway(id: string, profile: string, hermes: string | null) {
+async function deleteOnGateway(id: string, profile: string, call: typeof rpc) {
   for (let tries = 0; ; tries++) {
     try {
-      await rpc('session.delete', { session_id: id, profile }, undefined, hermes)
+      await call('session.delete', { session_id: id, profile })
       break
     } catch (e) {
       if ((e as { code?: number }).code !== 4009 || tries >= 6) throw e
-      await rpc('session.interrupt', { session_id: id, profile }, undefined, hermes).catch(() => {})
+      await call('session.interrupt', { session_id: id, profile }).catch(() => {})
       await new Promise((resolve) => setTimeout(resolve, 500))
     }
   }
-  runtimeToStored.delete(id)
 }
 
-async function deleteHere(id: string, profile: string, hermes: string | null, close: (runtimeId: string) => Promise<unknown>) {
+async function deleteHere(id: string, profile: string, call: typeof rpc, close: (runtimeId: string) => Promise<unknown>) {
   try {
-    await rpc('session.delete', { session_id: id, profile })
+    await call('session.delete', { session_id: id, profile })
   } catch (e) {
     // Live somewhere else (another tab, a reply still running): close it there first.
     if ((e as { code?: number }).code !== 4023) throw e
-    const live = await rpc<{ sessions: { id: string; session_key?: string }[] }>('session.active_list', {}, undefined, hermes)
+    const live = await call<{ sessions: { id: string; session_key?: string }[] }>('session.active_list', { profile })
     const match = live.sessions.find((s) => s.session_key === id)
     if (match) await close(match.id)
-    await rpc('session.delete', { session_id: id, profile })
+    await call('session.delete', { session_id: id, profile })
   }
 }
 

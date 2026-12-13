@@ -33,6 +33,7 @@ import { forgetSaid } from '@/state/said'
 import { agentListed, agentRemoved, collectChats, deletedChats, forgetKeptAgent, rosterRevision, stillOn } from '@/state/kept'
 import { forgetChats } from '@/state/chats'
 import { forgetAgentPlaces } from '@/lib/restore'
+import { atAddress } from './connection'
 
 type LastSession = {
   id: string
@@ -739,10 +740,15 @@ export async function writeMeta(
 /** Remove an agent with its chats and memory. The main agent can't be deleted. */
 export async function deleteAgent(agent: Agent, qc = rosterClient) {
   if (agent.isDefault) throw new Error('The main agent can’t be deleted.')
-  const valid = stillOn(hermesOf(agent.id))
+  const hermes = hermesOf(agent.id)
+  const target = atAddress(hermes)
+  const valid = stillOn(hermes)
   try {
-    await closeOpenChats(agent.id)
-    await api.delete(`/api/profiles/${encodeURIComponent(agent.id)}`)
+    if (!valid()) throw new Error('Server changed')
+    await closeOpenChats(agent.id, valid)
+    if (!valid()) throw new Error('Server changed')
+    await api.delete(`/api/profiles/${encodeURIComponent(agent.id)}`, undefined, target)
+    if (!valid()) throw new Error('Server changed')
   } catch (cause) {
     // Hermes can stop listing an agent before it finishes removing its files.
     if (valid()) {
@@ -751,7 +757,6 @@ export async function deleteAgent(agent: Agent, qc = rosterClient) {
     }
     throw new Error('Hermes couldn’t finish removing this agent.', { cause })
   }
-  if (!valid()) return
   await forgetAgent(agent.id, qc, true)
 }
 
@@ -793,9 +798,11 @@ export function forgetAgent(id: string, qc: QueryClient | undefined, here = fals
 /** Closes the agent's chats that are open in Hermes, so none outlives it there: Hermes keeps a deleted
  *  agent's open chats, and refreshing them (reload.mcp, as connecting an app does) then fails for every
  *  agent. A Hermes that can't list them leaves them as they were. */
-async function closeOpenChats(agent: string) {
+async function closeOpenChats(agent: string, valid: () => boolean) {
   const open = await rpc<{ sessions: { id: string }[] }>('session.active_list', { profile: agent }).catch(() => ({ sessions: [] }))
-  await Promise.all(open.sessions.map((s) => rpc('session.close', { session_id: s.id, profile: agent }).catch(() => {})))
+  if (!valid()) return
+  await Promise.all(open.sessions.map((s) =>
+    rpc('session.close', { session_id: s.id, profile: agent }, undefined, hermesOf(agent), valid).catch(() => {})))
 }
 
 // ── Chats per agent ─────────────────────────────────────────────────────────

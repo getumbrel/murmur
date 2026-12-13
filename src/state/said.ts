@@ -25,6 +25,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { agentLine, yourLine, type Said } from '@shared/said.ts'
 import { HERMES_GONE, hermesOf, profileOf } from '@/hermes/instance'
 import { SESSION_CHECK, hermesHeaders } from '@/hermes/rest'
+import { atAddress } from './connection'
 import type { ChatItem } from '@/features/chat/types'
 import { useChats, type Chat } from '@/state/chats'
 import { clearDeletedChats, deletedChats, forgetKeptChat, onForgetKeptFor, rewriteKeptList } from '@/state/kept'
@@ -178,7 +179,8 @@ export function forgetSaid(agentId: string, chat?: string, tellServer = true) {
   if (unknown || !tellServer) return
   const query = `agent=${encodeURIComponent(profileOf(agentId))}${chat ? `&chat=${encodeURIComponent(chat)}` : ''}`
   try {
-    void fetch(`/murmur/said?${query}`, { method: 'DELETE', headers: hermesHeaders({}, hermesOf(agentId)) }).catch(() => {})
+    const { headers, hermes } = atAddress(hermesOf(agentId))
+    void fetch(`/murmur/said?${query}`, { method: 'DELETE', headers: hermesHeaders(headers, hermes) }).catch(() => {})
   } catch {
     // Deleting the chat never waits on this, or fails for it.
   }

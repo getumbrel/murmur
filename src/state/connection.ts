@@ -321,6 +321,13 @@ export const takeListed = () => {
 // Each tab remembers its own last addresses, even after another has written the new list.
 let previous = keptNames()
 
+/** Pin a change to the address this page saw, even if another window has already replaced it. */
+export function atAddress(hermes: string | null) {
+  const url = previous.find((server) => server.id === hermes)?.url
+  const headers: Record<string, string> = url ? { 'x-murmur-address': encodeURIComponent(url) } : {}
+  return { hermes, headers }
+}
+
 /** Take the list as the server has it now. Called with every answer that carries it. */
 export function applyServers(list: HermesList | undefined, qc: QueryClient) {
   if (!list?.connections.length || leaving) return

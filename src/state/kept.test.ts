@@ -8,7 +8,7 @@ import * as connection from '@/hermes/gateway'
 import { gateway, type GatewayEvent } from '@/hermes/gateway'
 import { api } from '@/hermes/rest'
 import { agentsKey, deleteAgent, forgetAgent, rosterQuery, saysGone, toAgent } from './agents'
-import { findKept, getChat, useChats } from './chats'
+import { deleteChat, findKept, getChat, updateChat, useChats } from './chats'
 import { applyServers, type KnownHermes } from './connection'
 import { agentListed, keepChat, keptChat, keepLists, rewriteKeptList, rosterRevision } from './kept'
 import { tellTabs } from './tabs'
@@ -451,6 +451,73 @@ describe('when something changed while the phone was away', () => {
     expect.soft(read).toHaveBeenCalledTimes(2)
     expect(observer.getCurrentResult().data).toEqual(listed)
     off()
+  })
+
+  it('ignores a deletion sent before the server at that address changed', async () => {
+    const receive = notice('vps~sky', { kind: 'agent-deleted' })
+    replace('http://first', 'http://second')
+    const owner = toAgent({ name: 'vps~sky', is_default: false })
+    qc.setQueryData(agentsKey, [owner])
+    const next = { ...chat, id: 'sunrise', profile: owner.id }
+    await keepChat(next)
+    await findKept(next.id, owner.id, true)
+    localStorage.setItem('murmur@vps:draft:sky:new', 'New server draft')
+    receive()
+    expect.soft(qc.getQueryData(agentsKey)).toEqual([owner])
+    expect.soft(getChat(next.id)?.profile).toBe(owner.id)
+    expect(localStorage.getItem('murmur@vps:draft:sky:new')).toBe('New server draft')
+  })
+
+  it('a late rename cannot name a chat on the next server', async () => {
+    const owner = 'vps~sky'
+    const sent = vi.spyOn(localStorage, 'setItem')
+    vi.spyOn(api, 'get').mockResolvedValue({})
+    let finish!: () => void
+    vi.spyOn(api, 'patch').mockImplementationOnce(() => new Promise<void>((done) => { finish = done }))
+    const renaming = updateChat('walk', owner, { title: 'Yesterday' })
+    await vi.advanceTimersByTimeAsync(0)
+    replace('http://first', 'http://second')
+    await keepChat({ ...chat, profile: owner })
+    await findKept('walk', owner, true)
+    finish()
+    await renaming
+    expect(getChat('walk')?.title).toBe('Old name')
+    expect(sent.mock.calls.some(([key]) => key === 'murmur@vps:change')).toBe(false)
+  })
+
+  it.each(['session.active_list', 'session.close'])('stops deleting if an address changes during %s', async (hold) => {
+    const owner = toAgent({ name: 'vps~sky', is_default: false })
+    const open = { sessions: [{ id: 'live' }] }
+    let finish!: () => void
+    const rpc = vi.spyOn(connection, 'rpc').mockImplementation((method) =>
+      method === hold ? new Promise((done) => { finish = () => done(open) }) : Promise.resolve(open))
+    const remove = vi.spyOn(api, 'delete').mockResolvedValue({})
+    const deleting = deleteAgent(owner, qc)
+    await vi.advanceTimersByTimeAsync(0)
+    replace('http://first', 'http://second')
+    finish()
+    await deleting.catch(() => {})
+    expect(remove).not.toHaveBeenCalled()
+    if (hold === 'session.active_list') expect(rpc.mock.calls.map(([name]) => name)).not.toContain('session.close')
+  })
+
+  it('pins the removal to the address this tab knows', async () => {
+    const owner = toAgent({ name: 'vps~sky', is_default: false })
+    vi.spyOn(connection, 'rpc').mockResolvedValue({ sessions: [] })
+    const remove = vi.spyOn(api, 'delete').mockResolvedValue({})
+    await deleteAgent(owner, qc)
+    expect(remove.mock.calls[0][2]).toMatchObject({ hermes: 'vps', headers: { 'x-murmur-address': encodeURIComponent('http://other') } })
+  })
+
+  it('never deletes a chat on a server that changed while connecting', async () => {
+    let finish!: () => void
+    vi.spyOn(connection, 'wireOf').mockImplementationOnce(() => new Promise((done) => { finish = () => done(undefined) }))
+    const rpc = vi.spyOn(connection, 'rpc').mockResolvedValue({})
+    const deleting = deleteChat('walk', 'vps~sky')
+    replace('http://first', 'http://second')
+    finish()
+    await deleting.catch(() => {})
+    expect(rpc.mock.calls.map(([method]) => method)).not.toContain('session.delete')
   })
 
   it('lets another tab close this open chat as soon as it is deleted', async () => {

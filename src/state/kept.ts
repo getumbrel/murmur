@@ -80,11 +80,13 @@ function canKeep(agent: unknown) {
   return !departed.has(agent) && (revision(hermes) === at || listedAt.get(agent) === at)
 }
 
+export const serverGeneration = (hermes: string | null) => generation(scopeOf(hermes))
+
 /** Does a read that began now still belong to this Hermes? */
 export function stillOn(hermes: string | null) {
   const of = scopeOf(hermes)
   const saved = generation(of)
-  return () => current(of, saved)
+  return () => current(of, saved) && (!hermes || hermesIds().includes(hermes))
 }
 
 export function signedInAgain() {

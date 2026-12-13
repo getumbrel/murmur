@@ -115,7 +115,12 @@ const browserTarget = (req: http.IncomingMessage) => find(readCookie(req, HERMES
 /** The Hermes a request is for, or null when it was pinned to one that's gone. */
 function targetFor(req: http.IncomingMessage, url?: URL) {
   const pinned = pinnedId(req, url)
-  return pinned ? (find(pinned) ?? null) : browserTarget(req)
+  const target = pinned ? (find(pinned) ?? null) : browserTarget(req)
+  // Editing an address keeps the entry's id. A change sent for its former
+  // occupant must stop here even before the browser has heard about the move.
+  const expected = req.headers['x-murmur-address']
+  if (target && expected !== undefined && expected !== encodeURIComponent(target.url)) return null
+  return target
 }
 
 /** The Hermes to proxy a request to, or null (answer 409 hermes_gone). */

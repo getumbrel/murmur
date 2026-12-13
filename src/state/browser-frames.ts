@@ -8,6 +8,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { firstHermes, homeOf } from '@/hermes/instance'
 import { hermesHeaders } from '@/hermes/rest'
+import { atAddress } from './connection'
 import { pageCut } from '@/features/screen/frame'
 import { PAGE } from '@/state/screen'
 
@@ -141,5 +142,5 @@ export async function forgetFrames(chat: string, hermes = homeOf(chat) ?? firstH
     if (picture) URL.revokeObjectURL(picture.src)
     kept.delete(key)
   }
-  await fetch(route(chat), { method: 'DELETE', headers: hermesHeaders({}, hermes) }).catch(() => {})
+  await fetch(route(chat), { method: 'DELETE', headers: hermesHeaders(atAddress(hermes).headers, hermes) }).catch(() => {})
 }

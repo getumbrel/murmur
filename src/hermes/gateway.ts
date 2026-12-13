@@ -472,11 +472,14 @@ export async function rpc<T = Record<string, unknown>>(
   params: Record<string, unknown> = {},
   timeoutMs?: number,
   on?: string | null,
+  valid?: () => boolean,
 ) {
   const to = routeCall(method, params, on)
   await whenOpen(to.hermes)
   const link = linkTo(to.hermes)
   await whenReady(link)
+  // A removal waiting for a connection mustn't travel over its replacement.
+  if (valid && !valid()) throw new Error(LOST)
   const wire = link.model === 'gateway' ? link.wire : undefined
   const result = wire ? await wire.call<T>(method, to.params, timeoutMs) : await link.client.request<T>(method, to.params, timeoutMs)
   noteAnswer(to.hermes, result)

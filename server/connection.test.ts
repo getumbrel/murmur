@@ -142,6 +142,13 @@ describe('a Hermes signed in to with single sign-on', () => {
       expect(existsSync(file)).toBe(true)
       expect((await call('PATCH', path, { url, signIn: await signIn(url) })).status).toBe(200)
       expect(existsSync(file)).toBe(false)
+      // Another window can still know this entry by its previous address.
+      const late = await fetch(`${murmur.url}/hermes/api/profiles/sky`, {
+        method: 'DELETE',
+        headers: { origin: murmur.url, 'x-murmur-hermes': id, 'x-murmur-address': encodeURIComponent(HERMES) },
+      })
+      expect(late.status).toBe(409)
+      expect(await late.json()).toMatchObject({ error: 'hermes_gone' })
       await murmur.close()
       await start()
       expect(JSON.stringify((await call('GET', '/murmur/said?agent=default')).body)).not.toContain('First server')
