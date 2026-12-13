@@ -135,7 +135,7 @@ function Table({ children }: { children: ReactNode }) {
 }
 
 const components: Components = {
-  a: DocumentLink,
+  a: ({ href, children }) => <DocumentLink href={href}>{children}</DocumentLink>,
   code: (props) => <Fence className={props.className} children={props.children} />,
   inlineCode: ({ children }) => <code className="md-inline">{children}</code>,
   table: (props) => (
