@@ -875,7 +875,7 @@ const ShortChat = memo(function ShortChat({ agent, chat }: { agent: string; chat
   const waiting = !away && chat.busy === 'waiting'
   return (
     <Link href={`/chat/${agent}/${chat.id}`} data-place={chat.id}
-      className="flex items-baseline gap-2 py-[5px] text-subhead [@media(pointer:coarse)]:py-3 [@media(pointer:coarse)]:min-h-[44px]">
+      className="flex items-baseline gap-2 py-[5px] text-subhead [@media(pointer:coarse)]:py-[11px] [@media(pointer:coarse)]:min-h-[44px]">
       <span className={cn('min-w-0 flex-1 truncate', unread || waiting ? 'font-semibold' : 'text-ink-2', !away && chat.busy === 'working' && 'text-shimmer')}>{chat.title}</span>
       {(waiting || unread) && <span role="img" aria-label={waiting ? 'Needs you' : 'New messages'}
         className="size-2 flex-none self-center rounded-full bg-accent" />}
