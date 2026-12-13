@@ -92,7 +92,10 @@ export function useHome(compact = false) {
   useEffect(() => {
     if (!selection || solo || (!compact && path !== '/')) return
     const key = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || useSearchStore.getState().active) return
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      // A phone can unfold with its search still open. The sidebar only hides the list while there's text.
+      const search = useSearchStore.getState()
+      if (compact ? search.text.trim() : search.active) return
       if (document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"]')) return
       if (event.target instanceof HTMLElement && event.target.matches('input,textarea,[contenteditable]')) return
       event.preventDefault()

@@ -46,9 +46,10 @@ export function Sidebar() {
   }, [path, searching])
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape') {
-      if (text) searchActions.set('')
-      else input.current?.blur()
+    if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      searchActions.close()
+      if (!text) input.current?.blur()
       return
     }
     keys.onKeyDown(e)
@@ -80,7 +81,7 @@ export function Sidebar() {
             ref={input}
             size="sm"
             value={text}
-            onValueChange={searchActions.set}
+            onValueChange={(value) => value ? searchActions.set(value) : searchActions.close()}
             onKeyDown={onKeyDown}
             busy={search.searching}
           />

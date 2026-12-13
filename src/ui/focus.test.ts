@@ -119,8 +119,15 @@ it('shows Undo behind an ordinary notice, including when the notice arrives duri
   await button('Before').evaluate((el) => (el as HTMLButtonElement).click())
   await expect.poll(() => page.locator('[data-sonner-toast]').count()).toBe(3)
   expect(await notice().count()).toBe(1)
+  // Home also listens for Escape to leave a picked agent.
+  await page.evaluate(() => {
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) location.hash = 'left'
+    }, { once: true })
+  })
   await key('Escape')
   expect(await focus()).toBe('After')
+  expect(new URL(page.url()).hash).toBe('')
 })
 
 it('visits both visible actions in either direction and returns from Alt+T', async ({ skip }) => {

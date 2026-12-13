@@ -51,7 +51,10 @@ export function Toasts({ inset = 0 }: { inset?: number }) {
         }
       }}
       onKeyDownCapture={(event) => {
-        if (event.key === 'Escape') restore()
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          restore()
+        }
       }}
     >
       <Toaster
