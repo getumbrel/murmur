@@ -33,6 +33,8 @@ struct Shape: Equatable {
   var cornerRight = 0.0
   /// How tall that is.
   var cornerHeight = 0.0
+  /// The top of a docked keyboard, including its row of controls.
+  var keyboardTop: Double?
 
   /// The narrowest safe area that's a place for buttons, not just a rounded corner's worth.
   private static let room = 44.0
@@ -43,6 +45,10 @@ struct Shape: Equatable {
     guard #available(iOS 27.1, *) else { return shape }
     let bounds = view.bounds
     let safe = view.safeAreaInsets
+    let keyboard = view.keyboardLayoutGuide.layoutFrame
+    if keyboard.height > safe.bottom, keyboard.minY > 0, keyboard.maxY >= bounds.maxY - 1 {
+      shape.keyboardTop = keyboard.minY - bounds.minY
+    }
     let occlusions = view.reservedRegions(kind: .occlusion).map(\.frame)
 
     var gutter = CGRect.null
@@ -88,6 +94,7 @@ struct Shape: Equatable {
     func px(_ value: Double) -> String { String(format: "%.1fpx", value) }
     func quoted(_ value: String?) -> String { value.map { "'\($0)'" } ?? "null" }
     let lengths: [(String, String?)] = [
+      ("--keyboard-top", keyboardTop.map(px)),
       ("--rail-top", rail == nil ? nil : px(railTop)),
       ("--fold-start", fold.map { px($0.start) }),
       ("--fold-size", fold.map { px($0.size) }),
@@ -163,6 +170,10 @@ final class PageView: WKWebView {
         MainActor.assumeIsolated { self?.setNeedsLayout() }
       }
     }
+    // The keyboard can finish changing after a fold or a return to the app without another layout.
+    watching.append(NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidChangeFrameNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.setNeedsLayout() }
+    })
   }
 
   override func layoutSubviews() {

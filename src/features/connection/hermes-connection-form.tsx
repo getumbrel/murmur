@@ -15,6 +15,7 @@ import { looksFinished, useSsoSignIn } from '@/state/sign-in'
 import { fetchSetup, setupKey } from '@/state/setup'
 import { isBuiltinHermes, isUmbrelHermes, tokenError } from './describe'
 import { BackPill, STEP_COLUMN, StepHeader } from '@/features/onboarding/step'
+import { useKeyboardInset } from '@/features/chat/use-keyboard-inset'
 import { BrandHeader } from './brand-header'
 import { Field, Note, PasswordField, StatusDot } from './fields'
 import { NearbyList, placeOf, useNearbyHermes, type NearbyHermes } from './nearby'
@@ -118,6 +119,7 @@ export function HermesConnectionFormView({
   round,
   initial,
 }: HermesConnectionFormProps) {
+  useKeyboardInset()
   const known = current && current.source !== 'default' ? current : undefined
   const [url, setUrl] = useState(initial?.url ?? known?.url ?? '')
   const [username, setUsername] = useState(initial?.username ?? known?.username ?? '')
@@ -449,23 +451,25 @@ export function HermesConnectionFormView({
         <form
           onSubmit={submit}
           noValidate
-          className={`relative flex min-h-dvh flex-col safe-top md:justify-center md:py-12 ${STEP_COLUMN}`}
+          className={`relative flex min-h-dvh flex-col safe-top md:justify-center md:py-12 keyboard:h-[calc(100dvh-var(--keyboard))] keyboard:min-h-0 keyboard:pb-0 ${STEP_COLUMN}`}
           style={{ '--hue': HUE } as React.CSSProperties}
         >
-          <StepHeader
-            animate
-            focus
-            title="Connect to Hermes"
-            body="Murmur works with any Hermes. Pick one it found, or enter its address."
-            before={onBack && <BackPill onClick={onBack} disabled={phase !== 'idle'} />}
-            className="pb-8 md:pt-0"
-          />
-          <div className="flex-1 animate-rise [animation-delay:120ms] md:flex-none">{fields}</div>
+          <div data-keyboard-fields className="contents keyboard:block keyboard:min-h-0 keyboard:flex-1 keyboard:overflow-y-auto keyboard:-mx-5 keyboard:px-5">
+            <StepHeader
+              animate
+              focus
+              title="Connect to Hermes"
+              body="Murmur works with any Hermes. Pick one it found, or enter its address."
+              before={onBack && <BackPill onClick={onBack} disabled={phase !== 'idle'} />}
+              className="pb-8 md:pt-0 keyboard:pb-4"
+            />
+            <div className="flex-1 animate-rise [animation-delay:120ms] md:flex-none">{fields}</div>
+          </div>
           {/* Phones: pinned under the thumb. Wide: right under the fields. */}
-          <div className="sticky bottom-0 -mx-5 bg-bg px-5 pt-3 pb-[max(24px,env(safe-area-inset-bottom))] md:static md:pt-9 md:pb-0">
+          <div className="sticky bottom-0 -mx-5 bg-bg px-5 pt-3 pb-[max(24px,env(safe-area-inset-bottom))] md:static md:pt-9 md:pb-0 keyboard:static keyboard:flex-none keyboard:py-3">
             {button}
-            {below && <div className="mt-3 flex justify-center">{below}</div>}
-            <div className={cn('flex justify-center md:mt-8', below ? 'mt-2' : 'mt-5')}>
+            {below && <div className="mt-3 flex justify-center keyboard:hidden">{below}</div>}
+            <div className={cn('flex justify-center md:mt-8 keyboard:hidden', below ? 'mt-2' : 'mt-5')}>
               <ByUmbrel />
             </div>
           </div>
@@ -475,9 +479,9 @@ export function HermesConnectionFormView({
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex min-h-dvh flex-col bg-bg safe-top safe-x-centred-5 md:justify-center md:py-12" style={{ '--hue': HUE } as React.CSSProperties}>
+    <form onSubmit={submit} noValidate className="flex min-h-dvh flex-col bg-bg safe-top safe-x-centred-5 md:justify-center md:py-12 keyboard:h-[calc(100dvh-var(--keyboard))] keyboard:min-h-0 keyboard:pb-0" style={{ '--hue': HUE } as React.CSSProperties}>
       {/* The pre-app column: the app's 20px gutter, as wide as the onboarding steps that follow. */}
-      <div className="mx-auto w-full max-w-[30rem] flex-1 px-5 pt-14 md:flex-none md:pt-0">
+      <div data-keyboard-fields className="mx-auto w-full max-w-[30rem] flex-1 px-5 pt-14 md:flex-none md:pt-0 keyboard:min-h-0 keyboard:overflow-y-auto keyboard:pt-3">
         {/* Connected: the two of them hop, then the app takes over. */}
         <BrandHeader
           hop={phase === 'connected'}
@@ -487,9 +491,9 @@ export function HermesConnectionFormView({
         <div className="mt-9">{fields}</div>
       </div>
       {/* Phones: pinned under the thumb. Wide: right under the fields, not a screen away. Signed like Welcome, in the same spot. */}
-      <div className="sticky bottom-0 mx-auto w-full max-w-[30rem] bg-bg px-5 pt-3 pb-[max(24px,env(safe-area-inset-bottom))] md:static md:pt-9 md:pb-0">
+      <div className="sticky bottom-0 mx-auto w-full max-w-[30rem] bg-bg px-5 pt-3 pb-[max(24px,env(safe-area-inset-bottom))] md:static md:pt-9 md:pb-0 keyboard:static keyboard:flex-none keyboard:py-3">
         {button}
-        <div className="mt-5 flex justify-center md:mt-8">
+        <div className="mt-5 flex justify-center md:mt-8 keyboard:hidden">
           <ByUmbrel />
         </div>
       </div>

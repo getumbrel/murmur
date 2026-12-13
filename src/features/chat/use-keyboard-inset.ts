@@ -44,6 +44,15 @@ function subscribe(listener: () => void) {
 // Longer than the keyboard takes to come up or go away.
 const SETTLE_MS = 500
 
+/** The app can see the keyboard's toolbar even when WebKit reports only the keys.
+ * Both heights start at the top of the screen, so the same space is never taken twice. */
+export function keyboardInset(full: number, visible: number, scale: number, nativeTop: number) {
+  const bottom = nativeTop > 0 ? Math.min(nativeTop, visible) : visible
+  const covered = full - bottom
+  // Smaller gaps are browser chrome settling, and pinch zoom isn't a keyboard.
+  return covered > 150 && scale < 1.01 ? Math.round(covered) : 0
+}
+
 function watch() {
   const vv = window.visualViewport
   if (!vv) return () => {}
@@ -52,9 +61,19 @@ function watch() {
   document.body.append(full)
 
   const measure = () => {
-    const covered = full.offsetHeight - vv.height
-    // Smaller gaps are browser chrome settling (or iOS misreporting), and pinch-zoom isn’t a keyboard.
-    set(typing() && covered > 150 && vv.scale < 1.01 ? Math.round(covered) : 0)
+    const top = parseFloat(document.documentElement.style.getPropertyValue('--keyboard-top'))
+    set(typing() ? keyboardInset(full.offsetHeight, vv.height, vv.scale, top) : 0)
+    // Connect keeps its action outside the scrollable instructions. Once the keyboard has
+    // settled, reveal the field within those instructions, including its label and any error.
+    const field = document.activeElement
+    const column = field?.closest('[data-keyboard-fields]')
+    if (inset && column && field) {
+      const box = column.getBoundingClientRect()
+      const input = field.getBoundingClientRect()
+      if (input.top < box.top + 24 || input.bottom > box.bottom - 24) {
+        column.scrollTop += (input.top + input.bottom - box.top - box.bottom) / 2
+      }
+    }
   }
   let frame = 0
   let settle = 0

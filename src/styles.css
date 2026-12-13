@@ -1082,6 +1082,26 @@ html[data-rail] :has(> [data-rail-items='lead']) > [data-rail-items='']:not([dat
 html[data-rail] header:has([data-rail-items='lead']) [data-rail-items='']:not([data-sidebar] *, [data-sheet] *) {
   top: calc(var(--rail-top, 0px) + var(--rail-lead));
 }
+/* Back stays under the clock. As the keyboard comes up, close the gaps first. Where even
+   three 44pt rounds can't fit, the actions below Back scroll within what's left. */
+html[data-rail][data-keyboard] header:has([data-rail-items='lead']) {
+  --rail-room: calc(100dvh - var(--keyboard) - var(--rail-top, 0px));
+  --rail-gap: clamp(0px, (var(--rail-room) - 132px) / 2, 8px);
+  --rail-lead: calc(44px + var(--rail-gap));
+
+  & [data-rail-items] :is(button, a[href]) {
+    flex: none;
+    width: 44px;
+    height: 44px;
+  }
+  & [data-rail-items=''] {
+    gap: var(--rail-gap);
+    max-height: max(44px, var(--rail-room) - var(--rail-lead));
+    overflow-y: auto;
+    scrollbar-width: none;
+    pointer-events: auto;
+  }
+}
 /* (From the top, as the rest are: a page's height is the screen's here.) */
 html[data-rail] [data-rail-items='foot']:not([data-sidebar] *, [data-sheet] *) {
   top: calc(100dvh - max(env(safe-area-inset-bottom), 12px) - 2.75rem - 8px);

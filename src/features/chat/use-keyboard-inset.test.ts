@@ -1,0 +1,17 @@
+import { describe, expect, it } from 'vitest'
+import { keyboardInset } from './use-keyboard-inset'
+
+describe('space above the keyboard', () => {
+  it('uses the higher edge once, whether the page includes the toolbar or not', () => {
+    expect(keyboardInset(678, 362, 1, 306)).toBe(372)
+    expect(keyboardInset(678, 306, 1, 306)).toBe(372)
+    expect(keyboardInset(678, 306, 1, 362)).toBe(372)
+    expect(keyboardInset(689, 411, 1, NaN)).toBe(278)
+  })
+
+  it('ignores pinch zoom, browser bars and a window already resized to fit', () => {
+    expect(keyboardInset(678, 306, 2, NaN)).toBe(0)
+    expect(keyboardInset(678, 602, 1, 0)).toBe(0)
+    expect(keyboardInset(306, 306, 1, 306)).toBe(0)
+  })
+})

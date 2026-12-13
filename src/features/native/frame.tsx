@@ -109,7 +109,7 @@ export function Frame({ screen, title, body, shimmer, hero, children, actions, l
   const page = (
     <>
       {/* The pre-app column: the app's 20px gutter, as wide as sign-in and the onboarding steps. */}
-      <div data-frame-column className="mx-auto flex w-full max-w-[30rem] flex-1 flex-col px-5 pt-14 md:pt-0">
+      <div data-frame-column data-keyboard-fields className="mx-auto flex w-full max-w-[30rem] flex-1 flex-col px-5 pt-14 md:pt-0 keyboard:min-h-0 keyboard:overflow-y-auto keyboard:pt-14 keyboard:rail:pt-3 keyboard:[&_header>div]:hidden keyboard:[&_h1]:mt-0">
         <BrandHeader
           hop={hop}
           // The words change in place, inside a region that's always there, so a screen reader hears each change.
@@ -145,13 +145,13 @@ export function Frame({ screen, title, body, shimmer, hero, children, actions, l
           </div>
         )}
         {children && !centred && (
-          <div key={screen} className="mt-9">
+          <div key={screen} className="mt-9 keyboard:mt-3 keyboard:pb-1">
             {children}
           </div>
         )}
       </div>
       {/* Pinned under the thumb, and above the keyboard while there's one. Signed like Welcome, in the same spot. */}
-      <div data-frame-foot className="sticky bottom-0 mx-auto w-full max-w-[30rem] bg-bg px-5 pt-3 pb-[max(24px,env(safe-area-inset-bottom))] md:static md:pb-0 keyboard:pb-3">
+      <div data-frame-foot className="sticky bottom-0 mx-auto w-full max-w-[30rem] bg-bg px-5 pt-3 pb-[max(24px,env(safe-area-inset-bottom))] md:static md:pb-0 keyboard:static keyboard:flex-none keyboard:pb-3">
         {actions && (
           <div key={screen} className="grid animate-rise gap-2 [animation-delay:120ms]">
             {actions}
@@ -172,12 +172,12 @@ export function Frame({ screen, title, body, shimmer, hero, children, actions, l
   return (
     <main
       data-frame
-      className="flex min-h-dvh flex-col bg-bg safe-top safe-x-centred-5 md:justify-center md:py-12 keyboard:min-h-[calc(100dvh-var(--keyboard))]"
+      className="flex min-h-dvh flex-col bg-bg safe-top safe-x-centred-5 md:justify-center md:py-12 keyboard:h-[calc(100dvh-var(--keyboard))] keyboard:min-h-0 keyboard:pb-0 keyboard:pt-[env(safe-area-inset-top)]"
       style={{ '--hue': HUE } as CSSProperties}
     >
       {/* A phone's whole screen. On a wide one, the same page at a size of its own in the middle,
           so the lockup and the buttons hold their places from one screen to the next. */}
-      <div className="relative flex flex-1 flex-col md:min-h-[min(42rem,100dvh-6rem)] md:flex-none">
+      <div className="relative flex flex-1 flex-col md:min-h-[min(42rem,100dvh-6rem)] md:flex-none keyboard:min-h-0! keyboard:flex-1!">
         {onBack && (
           // Under the status bar on a phone; on the lockup's own line where the page sits in the middle.
           <div className="pointer-events-none absolute inset-x-0 top-[max(0px,8px-env(safe-area-inset-top))] z-10 mx-auto flex w-full max-w-[30rem] px-0.5 *:pointer-events-auto md:top-0">
