@@ -17,13 +17,14 @@
 // behind. And Hermes says who its agents are, so a name that matches none is
 // answered for without a look.
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import type { Said } from '@shared/said.ts'
 import { api, connect, GATEWAY, MURMUR, newChat, q, sleep, turn, whenIdle, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
 let socket: Socket
+const modern = Number.parseInt(inject('hermes').version, 10) >= 1
 
 beforeAll(async () => {
   startGateway()
@@ -38,8 +39,8 @@ type Answer = { said: Record<string, Said>; reading: boolean; tag: string }
 
 /**
  * What a list of chats is given, asked until the server's done looking and `done` holds. Asked as the
- * app asks: once because something happened, then only to collect the answer (`poll`). Each plain ask
- * has the server look once more a few seconds on, so asking plainly twice a second never finds it done.
+ * app asks: once because something happened, then with `poll` so the asks during a look or its
+ * cooldown don't keep scheduling another. An idle poll after the cooldown can start a fresh look.
  */
 async function lines(done: (said: Record<string, Said>) => boolean) {
   let last: unknown
@@ -89,7 +90,7 @@ describe('the last thing said in a chat', () => {
     expect(Math.abs(said[stored].at - Date.now())).toBeLessThan(5 * 60_000)
   })
 
-  it('follows the chat: each new reply takes the line, and nothing else is read again', async () => {
+  it('follows each new reply and answers with just the tag when nothing changed', async () => {
     const { runtime, stored } = await newChat(socket)
     await turn(socket, runtime, 'First [[say: One.]]')
     const first = await lines((s) => s[stored]?.text === 'One.')
@@ -148,16 +149,12 @@ describe('the last thing said in a chat', () => {
     expect(back.tag).not.toBe(first.tag)
   })
 
-  it('answers for a name that matches no agent without a look, Hermes having said who its agents are', async () => {
+  it('returns an empty, settled answer for a name that matches no agent', async () => {
     const { profiles } = await api.get<{ profiles: { name: string }[] }>('/api/profiles')
     expect(profiles.map((p) => p.name)).toContain('default')
-    const started = Date.now()
-    for (let asked = 0; asked < 20; asked++) {
-      const res = await fetch('/murmur/said?agent=nobody-by-this-name')
-      expect([res.status, await res.json()]).toEqual([200, { said: {}, reading: false, tag: expect.any(String) }])
-    }
-    // (Twenty first looks would each have waited on Hermes; these wait on nothing after the first.)
-    expect(Date.now() - started).toBeLessThan(5000)
+    // server/said.test.ts counts upstream requests for this and for unchanged chats.
+    const res = await fetch('/murmur/said?agent=nobody-by-this-name')
+    expect([res.status, await res.json()]).toEqual([200, { said: {}, reading: false, tag: expect.any(String) }])
   })
 
   it('goes with a chat that’s deleted', async () => {
@@ -210,14 +207,14 @@ describe('what Hermes does that the line is read by', () => {
     expect(before[1].id!).toBeLessThan(last[0].id!)
   })
 
-  it('says how a page is ordered, where it says: `latest` is the newest messages, still in reading order', async () => {
+  it('says how a page is ordered: `latest` is the newest messages, still in reading order', async ({ skip }) => {
     const { runtime, stored } = await newChat(socket)
     await turn(socket, runtime, 'First [[say: One.]]')
     const { messages, pagination } = await newest(stored, 2)
     // An older Hermes says nothing, and said.ts tells the order from the rows' ids.
-    if (pagination?.order === undefined) return
-    expect(pagination.order).toBe('latest')
     expect(messages.map((m) => m.role)).toEqual(['user', 'assistant'])
+    if (!modern && pagination?.order === undefined) skip('Older Hermes omits the page order')
+    expect(pagination?.order).toBe('latest')
   })
 
   it('keeps what the agent said apart from its steps, and cuts what a tool returned down when asked', async () => {
@@ -245,46 +242,50 @@ describe('what Hermes does that the line is read by', () => {
     expect(now!.message_count!).toBeGreaterThan(was!.message_count!)
   })
 
-  it('counts in a chat’s row the times its messages were rewritten or taken back, where it counts them', async () => {
+  it('counts in a chat’s row the times its messages were rewritten or taken back', async ({ skip }) => {
     const { runtime, stored } = await newChat(socket)
     await turn(socket, runtime, 'First [[say: One.]]')
     await turn(socket, runtime, 'Second [[say: Two.]]')
     const was = await listed(stored)
-    // Whole numbers where they're there at all: said.ts reads a missing one as nothing to go by.
-    for (const count of [was!.transcript_revision, was!.rewind_count]) {
-      if (count !== undefined && count !== null) expect(Number.isInteger(count)).toBe(true)
-    }
     await undo(runtime, stored)
     const now = await listed(stored)
     // Taken back, the chat stands differently in its list one way or another: that's what has it read again.
     const stamp = (row: Listed) => `${row.last_active}:${row.message_count}:${row.transcript_revision ?? ''}/${row.rewind_count ?? ''}`
     expect(stamp(now!)).not.toBe(stamp(was!))
-    for (const count of ['transcript_revision', 'rewind_count'] as const) {
-      if (typeof was![count] === 'number') expect(now![count]!).toBeGreaterThanOrEqual(was![count]!)
+    if (!modern && was!.rewind_count == null) skip('Older Hermes omits take-back counts')
+    for (const row of [was!, now!]) {
+      expect(Number.isInteger(row.rewind_count)).toBe(true)
+      expect(Number.isInteger(row.transcript_revision)).toBe(true)
     }
+    expect(now!.transcript_revision!).toBeGreaterThanOrEqual(was!.transcript_revision!)
+    expect(now!.rewind_count!).toBeGreaterThan(was!.rewind_count!)
   })
 
-  it('tags its list of chats, and doesn’t send again a list that hasn’t changed', async () => {
+  it('tags its list of chats, and doesn’t send again a list that hasn’t changed', async ({ skip }) => {
     const { runtime, stored } = await newChat(socket)
     await turn(socket, runtime, 'First [[say: One.]]')
     const ask = (tag?: string) => fetch(`${MURMUR}/hermes${LIST(12)}`, { headers: tag ? { 'if-none-match': tag } : {} })
     const first = await ask()
+    expect(first.status).toBe(200)
     let tag = first.headers.get('etag')
     await first.arrayBuffer()
     // An older Hermes tags nothing: said.ts is sent every list whole, as before.
-    if (!tag) return
+    if (!modern && !tag) skip('Older Hermes omits list tags')
+    expect(tag).toBeTruthy()
     // (Hermes names a new chat a moment after its first reply, which changes the list once more.)
     for (const deadline = Date.now() + 30_000; ; await sleep(500)) {
-      const again = await ask(tag)
+      const again = await ask(tag!)
       await again.arrayBuffer()
       if (again.status === 304) break
       expect(again.status).toBe(200)
       expect(Date.now()).toBeLessThan(deadline)
       tag = again.headers.get('etag')!
+      expect(tag).toBeTruthy()
     }
     await turn(socket, runtime, 'Second [[say: Two.]]')
-    const moved = await ask(tag)
+    const moved = await ask(tag!)
     expect(moved.status).toBe(200)
+    expect(moved.headers.get('etag')).toBeTruthy()
     expect(moved.headers.get('etag')).not.toBe(tag)
     expect(((await moved.json()) as { sessions: Listed[] }).sessions[0].id).toBe(stored)
   })
