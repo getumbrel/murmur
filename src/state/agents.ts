@@ -30,7 +30,7 @@ import { refreshActivity } from '@/state/status'
 import { askRead, heardReads } from '@/state/seen'
 import { tellTabs } from './tabs'
 import { forgetSaid } from '@/state/said'
-import { agentListed, collectChats, deletedChats, forgetKeptAgent, rosterRevision, stillOn } from '@/state/kept'
+import { agentListed, agentRemoved, collectChats, deletedChats, forgetKeptAgent, rosterRevision, stillOn } from '@/state/kept'
 import { forgetChats } from '@/state/chats'
 import { forgetAgentPlaces } from '@/lib/restore'
 
@@ -416,7 +416,7 @@ async function readRoster(hermes: string | null): Promise<Agent[]> {
   )
   if (!valid() || rosterRevision(hermes) !== revision) throw new Error('Roster changed')
   for (const agent of agents) {
-    agentListed(agent.id)
+    agentListed(agent.id, revision)
     if (agent.lastChat && deletedChats(agent.id)?.has(agent.lastChat.id)) agent.lastChat = undefined
   }
   return keepRoster(hermes, agents)
@@ -434,7 +434,11 @@ export const rosterQuery = {
   queryFn: async ({ client }: { client: QueryClient }) => {
     const all = everyHermes()
     // One Hermes: its answer, however long it takes, as it always was.
-    if (all.length === 1) return (await readRoster(all[0])).sort(byRank)
+    if (all.length === 1) {
+      const agents = await readRoster(all[0])
+      unread.delete(all[0])
+      return agents.sort(byRank)
+    }
     // Several: each in its own time. One that's away doesn't hold up the rest.
     const before = client.getQueryData<Agent[]>(agentsKey)
     let failure: unknown
@@ -453,7 +457,7 @@ export const rosterQuery = {
       }),
     )
     // None of them answered: that's "can't reach Hermes", as with one.
-    if (unread.size === all.length && failure) throw failure
+    if (all.every((id) => unread.has(id)) && failure) throw failure
     return parts.flat().sort(byRank)
   },
   staleTime: 30_000,
@@ -470,17 +474,18 @@ export type Roster = { isSuccess: boolean; dataUpdatedAt: number; data: Agent[] 
  * the kept one. Of several Hermes, only the agents of those that answered.
  */
 export const asTheyAre = (roster: Roster) => {
-  if (roster.dataUpdatedAt <= 0) return undefined
+  if (!roster.isSuccess || roster.dataUpdatedAt <= 0) return undefined
   return unread.size ? roster.data?.filter((a) => !unread.has(hermesOf(a.id))) : roster.data
 }
 
 /** Whether Hermes has said `agentId` isn't among its agents (the kept roster can't: see above; nor can a Hermes that didn't answer). */
 export const saysGone = (roster: Roster, agentId: string) =>
-  roster.isSuccess && roster.dataUpdatedAt > 0 && !unread.has(hermesOf(agentId)) && !roster.data?.some((a) => a.id === agentId)
+  agentRemoved(agentId) ||
+  (roster.isSuccess && roster.dataUpdatedAt > 0 && !unread.has(hermesOf(agentId)) && !roster.data?.some((a) => a.id === agentId))
 
 export function useAgentsAsTheyAre() {
   const roster = useAgents()
-  return useMemo(() => asTheyAre(roster), [roster.data, roster.dataUpdatedAt])
+  return useMemo(() => asTheyAre(roster), [roster.data, roster.dataUpdatedAt, roster.isSuccess])
 }
 
 /** For an agent's pages: it's been deleted, Hermes says. */
@@ -751,7 +756,7 @@ export async function deleteAgent(agent: Agent, qc = rosterClient) {
 }
 
 /** Only the tab that deleted the agent tells Murmur's server and clears the shared database. */
-export function forgetAgent(id: string, qc: QueryClient | undefined, here = false) {
+export function forgetAgent(id: string, qc: QueryClient | undefined, here = false, revision?: number) {
   const hermes = hermesOf(id)
   const ids = forgetChats((agent) => agent === id)
   const kept = savedRoster(hermes)
@@ -765,15 +770,20 @@ export function forgetAgent(id: string, qc: QueryClient | undefined, here = fals
   for (const query of qc?.getQueryCache().getAll() ?? []) {
     if (query.queryKey[1] === id) collectChats(ids, query.queryKey, query.state.data)
   }
-  const done = forgetKeptAgent(id, ids, here)
-  if (here) tellTabs(id, { kind: 'agent-deleted' })
+  const at = here ? rosterRevision(hermes) + 1 : revision
+  const done = forgetKeptAgent(id, ids, here, at)
+  if (here) tellTabs(id, { kind: 'agent-deleted', revision: at })
   forgetSaid(id, undefined, here)
   setPendingLook(id)
   hues.set(id, undefined)
   keptByAgent('murmur:telegram').set(id, undefined)
   if (qc) {
     void qc.cancelQueries({ queryKey: agentsKey })
-    qc.setQueryData<Agent[]>(agentsKey, (list) => list?.filter((a) => a.id !== id))
+    const roster = qc.getQueryState<Agent[]>(agentsKey)
+    if (roster?.data) qc.setQueryData(agentsKey, roster.data.filter((a) => a.id !== id), {
+      updatedAt: roster.status === 'success' ? roster.dataUpdatedAt : 0,
+    })
+    void qc.invalidateQueries({ queryKey: agentsKey })
     qc.removeQueries({ predicate: (q) => q.queryKey[1] === id })
     void qc.resetQueries({ queryKey: ['search'] })
   }

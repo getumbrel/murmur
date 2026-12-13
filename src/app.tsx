@@ -64,6 +64,8 @@ const MadeScreen = lazyComponent(() => import('@/screens/made').then((m) => m.Ma
 export const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: retryUnlessMissing, refetchOnWindowFocus: true } },
 })
+// Hear changes in other tabs even while the device's own copies are opening.
+wireSessionLists(queryClient)
 // The lists this device last saw are there from the start, behind whatever Hermes says now.
 const lists = keepLists(queryClient)
 // And what's seen to be said in a chat is seen from the start, whichever screen the app opens on (state/said.ts).
@@ -84,7 +86,6 @@ export function App() {
     wireReach()
     wireChats()
     wireNotices()
-    wireSessionLists(queryClient)
     wireChatConnects(queryClient)
     // Split out of the main bundle and fetched once the first screen is up, so
     // they don't compete with it: markdown first (chats are what people open),

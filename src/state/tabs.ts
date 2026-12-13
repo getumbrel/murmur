@@ -2,14 +2,14 @@
 // Keep nothing in storage. The event carries the value to a sleeping tab too.
 import { agentIdOn, hermesOf, profileOf, scoped } from '@/hermes/instance'
 import { everyHermes } from '@/hermes/kept'
-import { stillOn } from './kept'
+import { listedSince, stillOn } from './kept'
 
 const KEY = 'murmur:change'
 type Change =
   | { kind: 'deleted'; id: string }
   | { kind: 'renamed'; id: string; title: string }
   | { kind: 'roster' }
-  | { kind: 'agent-deleted' }
+  | { kind: 'agent-deleted'; revision?: number }
 
 export function tellTabs(agent: string, change: Change) {
   const key = scoped(KEY, hermesOf(agent))
@@ -33,6 +33,9 @@ export function hearTabs(apply: (agent: string, change: Change) => void) {
     } catch {
       return
     }
-    if (typeof change?.profile === 'string') apply(agentIdOn(hermes, change.profile), change)
+    if (typeof change?.profile !== 'string') return
+    const agent = agentIdOn(hermes, change.profile)
+    if (change.kind === 'agent-deleted' && change.revision && listedSince(agent, change.revision)) return
+    apply(agent, change)
   })
 }

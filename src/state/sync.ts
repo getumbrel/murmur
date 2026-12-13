@@ -29,7 +29,7 @@ export function wireSessionLists(qc: QueryClient) {
       showChatTitle(change.id, agent, change.title)
       changeChatName(qc, agent, change.id, change.title)
     } else if (change.kind === 'agent-deleted') {
-      void forgetAgent(agent, qc)
+      void forgetAgent(agent, qc, false, change.revision)
     } else if (change.kind === 'roster') {
       void qc.invalidateQueries({ queryKey: agentsKey })
     }

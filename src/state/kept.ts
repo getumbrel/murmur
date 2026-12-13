@@ -54,6 +54,7 @@ function current(of: string, saved = 0) {
 // old copy. Only a number stays on disk, never the deleted agent's name.
 const ROSTER_REVISION = 'murmur:roster-revision'
 const revisions = new Map<string, number>()
+const listedAt = new Map<string, number>()
 const departed = new Set<string>()
 
 export const rosterRevision = (hermes: string | null) => keptOn<number>(ROSTER_REVISION, hermes) ?? 0
@@ -64,14 +65,19 @@ function revision(hermes: string | null) {
   return revisions.get(of)!
 }
 
-/** A new agent can have the same name as one removed before. */
-export const agentListed = (agent: string) => departed.delete(agent)
+/** After a missed change, a fresh answer vouches only for the agents it lists. */
+export function agentListed(agent: string, at = rosterRevision(hermesOf(agent))) {
+  departed.delete(agent)
+  listedAt.set(agent, at)
+}
 export const agentRemoved = (agent: string) => departed.has(agent)
+export const listedSince = (agent: string, at: number) => (listedAt.get(agent) ?? -1) >= at
 
 function canKeep(agent: unknown) {
   if (typeof agent !== 'string') return true
   const hermes = hermesOf(agent)
-  return !departed.has(agent) && revision(hermes) === rosterRevision(hermes)
+  const at = rosterRevision(hermes)
+  return !departed.has(agent) && (revision(hermes) === at || listedAt.get(agent) === at)
 }
 
 /** Does a read that began now still belong to this Hermes? */
@@ -462,14 +468,18 @@ export function collectChats(ids: Set<string>, key: QueryKey, data: unknown) {
 }
 
 /** Remove a whole agent in one transaction. Other tabs only need to retire their own reads and writes. */
-export async function forgetKeptAgent(agent: string, ids: Set<string>, here: boolean) {
+export async function forgetKeptAgent(agent: string, ids: Set<string>, here: boolean, at?: number) {
   const hermes = hermesOf(agent)
   const of = scopeOf(hermes)
   const valid = stillOn(hermes)
   departed.add(agent)
+  listedAt.delete(agent)
   removed.delete(agent)
-  if (here) keepOn(ROSTER_REVISION, hermes, rosterRevision(hermes) + 1)
-  revisions.set(of, rosterRevision(hermes))
+  // A sleeping tab can get several notices together. Never skip ahead to
+  // the latest number on disk before retiring the agent each one names.
+  const before = revision(hermes)
+  if (here) keepOn(ROSTER_REVISION, hermes, (at ??= rosterRevision(hermes) + 1))
+  if (at === before + 1) revisions.set(of, at)
   if (here) {
     // The same Hermes may once have been first, with plain names in its lists.
     const name = profileOf(agent)
@@ -533,6 +543,7 @@ export function forgetKeptFor(hermes: string) {
   if (next === here) keepOn(GENERATION, of, here + 1)
   for (const agent of removed.keys()) if (hermesOf(agent) === hermes) removed.delete(agent)
   for (const agent of departed) if (hermesOf(agent) === hermes) departed.delete(agent)
+  for (const agent of listedAt.keys()) if (hermesOf(agent) === hermes) listedAt.delete(agent)
   revisions.delete(of)
   for (const forget of forgetting) forget(hermes)
   // Another tab has already cleared the old copy and may have saved the new one.
@@ -554,6 +565,7 @@ export function forgetKeptFor(hermes: string) {
 export function forgetKept() {
   signedOut = true
   departed.clear()
+  listedAt.clear()
   revisions.clear()
   removed.clear()
   return new Promise<void>((resolve) => {

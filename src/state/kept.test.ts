@@ -7,10 +7,10 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import * as connection from '@/hermes/gateway'
 import { gateway, type GatewayEvent } from '@/hermes/gateway'
 import { api } from '@/hermes/rest'
-import { deleteAgent, forgetAgent, rosterQuery, toAgent } from './agents'
+import { agentsKey, deleteAgent, forgetAgent, rosterQuery, saysGone, toAgent } from './agents'
 import { findKept, getChat, useChats } from './chats'
 import { applyServers, type KnownHermes } from './connection'
-import { keepChat, keptChat, keepLists, rewriteKeptList } from './kept'
+import { agentListed, keepChat, keptChat, keepLists, rewriteKeptList, rosterRevision } from './kept'
 import { tellTabs } from './tabs'
 import { noteAnswer } from '@/hermes/route'
 import { fetchSaid, forgetSaid, forgetUnknown, watchSaid } from './said'
@@ -73,6 +73,7 @@ function storage() {
   return {
     indexedDB,
     IDBKeyRange: { bound: (lower: string, upper: string) => ({ lower, upper }) },
+    chats: () => [...(stores.chats?.values() ?? [])],
     kept: () => [...(stores.lists?.values() ?? [])],
     empty: () => Object.values(stores).forEach((rows) => rows.clear()),
   }
@@ -391,6 +392,65 @@ describe('when something changed while the phone was away', () => {
     notice('atlas', { kind: 'deleted', id: 'walk' })()
     await vi.advanceTimersByTimeAsync(0)
     expect((await keptChat('walk', 'default'))?.items).toEqual(chat.items)
+  })
+
+  it('cannot put back a conversation between two delayed notices of removal', async () => {
+    const blue = { ...chat, id: 'blue-chat', profile: 'blue' }
+    await keepChat(blue)
+    await findKept(blue.id, blue.profile, true)
+    expect(getChat(blue.id)?.items).toEqual(chat.items)
+    vi.resetModules()
+    const other = await import('./kept')
+    await other.forgetKeptAgent('red', new Set(), true)
+    const redNotice = notice('red', { kind: 'agent-deleted', revision: rosterRevision('env') })
+    await other.forgetKeptAgent('blue', new Set(), true)
+    const blueNotice = notice('blue', { kind: 'agent-deleted', revision: rosterRevision('env') })
+    expect(store.chats()).not.toContainEqual(expect.objectContaining({ id: blue.id }))
+    redNotice()
+    qc.setQueryData(['week', 'blue'], { chats: 1 })
+    tab.dispatchEvent(new Event('pagehide'))
+    await keepChat(blue)
+    blueNotice()
+    expect(store.kept().some((r) => r.queryKey[1] === 'blue')).toBe(false)
+    expect(store.chats()).not.toContainEqual(expect.objectContaining({ id: blue.id }))
+  })
+
+  it('still saves a listed agent after missing notice of another’s removal', async () => {
+    expect((await keptChat('walk', 'default'))?.items).toEqual(chat.items)
+    localStorage.setItem('murmur:roster-revision', String(rosterRevision('env') + 1))
+    vi.spyOn(connection, 'openSoon').mockResolvedValue(true)
+    vi.spyOn(connection, 'rpc').mockResolvedValue({ profiles: [{ name: 'default', is_default: true, model: 'here' }] })
+    const roster = await rosterQuery.queryFn({ client: qc })
+    expect(roster.map((a) => a.id)).toContain('default')
+    await keepChat({ ...chat, title: 'Updated' })
+    expect((await keptChat('walk', 'default'))?.title).toBe('Updated')
+  })
+
+  it('leaves a new agent with the same name alone if the old notice comes after the new roster', async () => {
+    localStorage.setItem('murmur:roster-revision', '1')
+    const receive = notice('sky', { kind: 'agent-deleted', revision: 1 })
+    agentListed('sky')
+    localStorage.setItem('murmur:draft:sky:new', 'Welcome')
+    receive()
+    expect(localStorage.getItem('murmur:draft:sky:new')).toBe('Welcome')
+  })
+
+  it('keeps an incomplete roster timeless and asks again after a removal in another tab', async () => {
+    const listed = ['default', 'skylark'].map((name) => toAgent({ name, is_default: name === 'default' }))
+    let finish!: () => void
+    const read = vi.fn(() => new Promise<typeof listed>((done) => { finish = () => done(listed) }))
+    const observer = new QueryObserver(qc, { queryKey: agentsKey, queryFn: read, staleTime: 30_000 })
+    const off = observer.subscribe(() => {})
+    expect(read).toHaveBeenCalledOnce()
+    notice('atlas', { kind: 'agent-deleted' })()
+    expect.soft(observer.getCurrentResult().dataUpdatedAt).toBe(0)
+    expect.soft(saysGone(observer.getCurrentResult(), 'skylark')).toBe(false)
+    expect.soft(saysGone(observer.getCurrentResult(), 'atlas')).toBe(true)
+    finish()
+    await vi.advanceTimersByTimeAsync(0)
+    expect.soft(read).toHaveBeenCalledTimes(2)
+    expect(observer.getCurrentResult().data).toEqual(listed)
+    off()
   })
 
   it('lets another tab close this open chat as soon as it is deleted', async () => {
