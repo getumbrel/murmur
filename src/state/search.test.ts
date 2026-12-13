@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { parseSnippet } from './search'
+import { parseSnippet, searchActions, useSearchStore } from './search'
+
+it('keeps a search begun in the sidebar open when Home takes over', () => {
+  searchActions.set('river')
+  expect(useSearchStore.getState()).toEqual({ active: true, text: 'river' })
+  searchActions.close()
+  expect(useSearchStore.getState()).toEqual({ active: false, text: '' })
+})
 
 // A search's snippet as a row shows it: a piece cut out of a message around
 // the words that matched, which Hermes marks ">>>like this<<<".

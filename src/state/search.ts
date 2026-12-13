@@ -315,6 +315,7 @@ export const useSearchStore = create<SearchStore>(() => ({ active: false, text: 
 
 export const searchActions = {
   open: () => useSearchStore.setState({ active: true }),
-  set: (text: string) => useSearchStore.setState({ text }),
+  // A search started in the sidebar can come back at the foot of Home on a fold.
+  set: (text: string) => useSearchStore.setState({ active: true, text }),
   close: () => useSearchStore.setState({ active: false, text: '' }),
 }
