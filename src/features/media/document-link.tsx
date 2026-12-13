@@ -1,12 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ios, linkOut, localDocument, standalone } from '@/lib/device'
+import { isNative } from '@/lib/native'
 import { Sheet } from '@/ui/sheet'
 import { Spinner } from '@/ui/spinner'
 import { baseName, isTextFile } from './files'
 import { PlainText } from './blocks'
 
 export function DocumentLink({ href, children }: { href?: string; children?: ReactNode }) {
-  const doc = href && ios && standalone() && localDocument(href)
+  // The native app has its own way to open files and its own local address.
+  const doc = href && ios && !isNative && standalone() && localDocument(href)
   if (!doc) return <a {...(href ? linkOut(href) : {})}>{children}</a>
   return <LocalFile key={doc.href} url={doc}>{children}</LocalFile>
 }
