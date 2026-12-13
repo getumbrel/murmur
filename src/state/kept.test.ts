@@ -7,10 +7,12 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import * as connection from '@/hermes/gateway'
 import { gateway, type GatewayEvent } from '@/hermes/gateway'
 import { api } from '@/hermes/rest'
-import { deleteAgent, rosterQuery, toAgent } from './agents'
+import { deleteAgent, forgetAgent, rosterQuery, toAgent } from './agents'
 import { findKept, getChat, useChats } from './chats'
 import { applyServers, type KnownHermes } from './connection'
 import { keepChat, keptChat, keepLists, rewriteKeptList } from './kept'
+import { tellTabs } from './tabs'
+import { noteAnswer } from '@/hermes/route'
 import { fetchSaid, forgetSaid, forgetUnknown, watchSaid } from './said'
 import { changeChatName } from './search'
 import { wireSessionLists } from './sync'
@@ -323,8 +325,8 @@ describe('when something changed while the phone was away', () => {
   let tab: EventTarget
   let stop: () => void
   let emit: Parameters<typeof gateway.onEvent>[0]
-  const replace = (url: string) => applyServers({
-    active: 'env', connections: [{ id: 'env', url }, { id: 'vps', url: 'http://other' }] as KnownHermes[],
+  const replace = (url: string, other = 'http://other') => applyServers({
+    active: 'env', connections: [{ id: 'env', url }, { id: 'vps', url: other }] as KnownHermes[],
   }, qc)
   beforeEach(async () => {
     vi.useFakeTimers()
@@ -340,6 +342,7 @@ describe('when something changed while the phone was away', () => {
     vi.stubGlobal('document', new EventTarget())
     vi.stubGlobal('fetch', async () => Response.json(answer))
     qc = new QueryClient()
+    replace('http://previous', 'http://previous-other')
     replace('http://first')
     storage.set('murmur:roster', JSON.stringify({ version: __MURMUR_VERSION__, agents: [{ id: 'default', lastChat: row }] }))
     new QueryObserver(qc, rosterQuery)
@@ -362,13 +365,38 @@ describe('when something changed while the phone was away', () => {
     vi.useRealTimers()
   })
 
+  const notice = (...args: Parameters<typeof tellTabs>) => {
+    const sent = vi.spyOn(localStorage, 'setItem')
+    tellTabs(...args)
+    const [key, newValue] = sent.mock.calls.at(-1)!
+    sent.mockRestore()
+    return () => tab.dispatchEvent(Object.assign(new Event('storage'), { key, newValue }))
+  }
+
+  it('leaves queued words on another server even if its list arrived last with the same chat', async () => {
+    const owner = 'vps~sky'
+    await keepChat({ ...chat, id: 'same', profile: owner })
+    await findKept('same', owner, true)
+    expect(getChat('same')?.profile).toBe(owner)
+    noteAnswer('env', { sessions: [{ id: 'same', profile: 'sky' }] })
+    const words = JSON.stringify([{ id: 'pending', text: 'Coffee', next: true }])
+    localStorage.setItem('murmur:outbox:same', words)
+    localStorage.setItem('murmur@vps:outbox:same', words)
+    await forgetAgent(owner, qc, true)
+    expect(localStorage.getItem('murmur@vps:outbox:same')).toBeNull()
+    expect(localStorage.getItem('murmur:outbox:same')).toBe(words)
+  })
+
+  it('leaves another agent’s stored conversation when the same number is deleted', async () => {
+    notice('atlas', { kind: 'deleted', id: 'walk' })()
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await keptChat('walk', 'default'))?.items).toEqual(chat.items)
+  })
+
   it('lets another tab close this open chat as soon as it is deleted', async () => {
     await findKept('walk', 'default', true)
     expect(getChat('walk')?.items).toEqual(chat.items)
-    tab.dispatchEvent(Object.assign(new Event('storage'), {
-      key: 'murmur:change',
-      newValue: JSON.stringify({ kind: 'deleted', profile: 'default', id: 'walk' }),
-    }))
+    notice('default', { kind: 'deleted', id: 'walk' })()
     expect(getChat('walk')).toBeUndefined()
     expect(qc.getQueryData(list)).toEqual([{ id: 'other' }])
     expect(await keptChat('walk', 'default')).toBeUndefined()
@@ -376,12 +404,10 @@ describe('when something changed while the phone was away', () => {
 
   it('takes a rename from another tab into the open chat and its lists', async () => {
     await findKept('walk', 'default', true)
-    const rename = (key: string) => tab.dispatchEvent(Object.assign(new Event('storage'), {
-      key, newValue: JSON.stringify({ kind: 'renamed', profile: 'default', id: 'walk', title: 'New name' }),
-    }))
-    rename('murmur@vps:change')
+    const rename = (agent: string) => notice(agent, { kind: 'renamed', id: 'walk', title: 'New name' })()
+    rename('vps~default')
     expect(getChat('walk')?.title).toBe('Old name')
-    rename('murmur:change')
+    rename('default')
     expect(getChat('walk')?.title).toBe('New name')
     expect(qc.getQueryData(list)).toEqual([{ ...row, title: 'New name' }, { id: 'other' }])
     expect(rosterQuery.initialData()?.[0].lastChat?.title).toBe('New name')
@@ -393,10 +419,7 @@ describe('when something changed while the phone was away', () => {
     await ask('On another device')
     expect(getChat('walk')?.title).toBe('On another device')
     const pending = ask('Earlier')
-    tab.dispatchEvent(Object.assign(new Event('storage'), {
-      key: 'murmur:change',
-      newValue: JSON.stringify({ kind: 'renamed', profile: 'default', id: 'walk', title: 'Here' }),
-    }))
+    notice('default', { kind: 'renamed', id: 'walk', title: 'Here' })()
     await pending.catch(() => {})
     expect(getChat('walk')?.title).toBe('Here')
   })

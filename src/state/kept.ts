@@ -429,7 +429,11 @@ export function forgetKeptChat(id: string, agent: string) {
   const chats = ['chats', agent]
   void run([LISTS, CHATS], 'readwrite', (s, tx) => {
     if (!current(of, saved) || !canKeep(agent)) return
-    tx.objectStore(CHATS).delete(filedUnder(hermes) + id)
+    const copies = tx.objectStore(CHATS)
+    const copy = copies.get(filedUnder(hermes) + id) as IDBRequest<KeptChatRow | undefined>
+    copy.onsuccess = () => {
+      if (copy.result?.profile === agent) copies.delete(copy.result.key)
+    }
     for (const queryKey of [chats, [...chats, 'archived'], [...chats, 'activity'], ['routine-runs', agent], [...chats, 'said']]) {
       const key = prefix + hashKey(queryKey)
       const kept = s.get(key) as IDBRequest<KeptList | undefined>

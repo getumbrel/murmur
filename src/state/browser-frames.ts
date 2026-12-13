@@ -134,12 +134,12 @@ export function useKeptFrame(chat: string | undefined, frame: string | undefined
 }
 
 /** Forgets a chat's pictures, here and on Murmur's server: the chat was deleted. */
-export async function forgetFrames(chat: string) {
+export async function forgetFrames(chat: string, hermes = homeOf(chat) ?? firstHermes()) {
   lists.delete(chat)
   for (const [key, picture] of kept) {
     if (!key.startsWith(`${chat}/`)) continue
     if (picture) URL.revokeObjectURL(picture.src)
     kept.delete(key)
   }
-  await fetch(route(chat), { method: 'DELETE', headers: headersFor(chat) }).catch(() => {})
+  await fetch(route(chat), { method: 'DELETE', headers: hermesHeaders({}, hermes) }).catch(() => {})
 }

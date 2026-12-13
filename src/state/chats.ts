@@ -36,6 +36,7 @@ import { shotOf } from '@/features/machine/shots'
 import { foundIn, pendingIn } from '@/features/umbrel/finds'
 import { unaskedOf, type Unasked } from '@/features/chat/asking'
 import { firstHermes, hermesIds, hermesOf, homeOf, mainOn, noteHome, scoped } from '@/hermes/instance'
+import { keepOn } from '@/hermes/kept'
 import { forgetFrames } from '@/state/browser-frames'
 import { held, hold, release, type Held } from '@/state/outbox'
 import {
@@ -2729,7 +2730,7 @@ export async function deleteChat(id: string, profile = getChat(id)?.profile ?? m
   }
   if (!valid()) return
   // The pictures of its agent's browser go with it, and what Murmur's server kept as the last thing said in it.
-  void forgetFrames(id)
+  void forgetFrames(id, hermes)
   chatGone(id, profile, true)
   tellTabs(profile, { kind: 'deleted', id })
 }
@@ -2739,6 +2740,9 @@ export function chatGone(id: string, profile: string, here = false) {
   forgetSaid(profile, id, here)
   const chat = getChat(id)
   if (chat ? chat.profile !== profile : !here) return
+  const hermes = hermesOf(profile)
+  keepOn('murmur:outbox:' + id, hermes, undefined)
+  keepOn('murmur:chat-pick:' + id, hermes, undefined)
   forget(id)
   useChats.setState((s) => {
     const chats = { ...s.chats }
@@ -2775,7 +2779,7 @@ async function deleteHere(id: string, profile: string, hermes: string | null, cl
   }
 }
 
-/** Let go of everything kept for a chat that's gone. */
+/** Retire the open copy. Its owner clears storage on the server the chat came from. */
 function forget(id: string) {
   const live = getChat(id)?.runtimeId
   if (live) runtimeToStored.delete(live)
@@ -2805,8 +2809,6 @@ function forget(id: string) {
   asked.delete(id)
   viewing.delete(id)
   reach.delete(id)
-  release(id, held(id).map((m) => m.id))
-  savePick(id, null)
 }
 
 // A restored page can still be waiting on history when the address changes.
