@@ -408,7 +408,7 @@ function AboutSection() {
               href={LICENSE_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-ink-2 underline-offset-2 hover:underline"
+              className="text-ink-2 underline underline-offset-2"
             >
               Read the license
             </a>

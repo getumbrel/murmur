@@ -333,6 +333,7 @@ export function GroupComposer({
                     {renderTinted(text, ranges, members)}
                   </div>
                 )}
+                <span role="status" className="sr-only">{open ? 'Mentions available' : ''}</span>
                 <textarea
                   ref={area}
                   rows={1}
@@ -355,9 +356,7 @@ export function GroupComposer({
                   disabled={disabled}
                   data-composer=""
                   aria-label="Message"
-                  role="combobox"
                   aria-autocomplete="list"
-                  aria-expanded={open}
                   aria-controls={open ? pickerId : undefined}
                   aria-activedescendant={open ? `${pickerId}-${index}` : undefined}
                   enterKeyHint={touch ? 'enter' : 'send'}

@@ -281,10 +281,8 @@ export function Composer({
       data-composer=""
       aria-label={editing ? 'Edit your message' : 'Message'}
       enterKeyHint={touch ? 'enter' : 'send'}
-      role={commands ? 'combobox' : undefined}
-      aria-expanded={commands ? palette.open : undefined}
-      aria-controls={commands && palette.open ? paletteId : undefined}
-      aria-activedescendant={commands && palette.open ? `${paletteId}-${palette.index}` : undefined}
+      aria-controls={commands && !plus.open && palette.open ? paletteId : undefined}
+      aria-activedescendant={commands && !plus.open && palette.open ? `${paletteId}-${palette.index}` : undefined}
       aria-autocomplete={commands ? 'list' : undefined}
       className={cn(
         // A long agent name stays on one line rather than growing the field, and dissolves at the field's
@@ -375,6 +373,7 @@ export function Composer({
     <MotionConfig reducedMotion="user">
       <div className={cn('px-3 sm:px-6 sm:pb-6', keyboard ? 'pb-3' : 'pb-[max(env(safe-area-inset-bottom),12px)]', className)}>
         <div className="relative">
+          {commands && <span role="status" className="sr-only">{!plus.open && palette.open ? 'Commands available' : ''}</span>}
           {commands && !plus.open && <CommandPalette state={palette} id={paletteId} />}
           {above?.(text)}
           {menu && <PlusMenu state={plus} id={plusId} items={plusItems} capsule={capsule} trigger={plusButton} />}

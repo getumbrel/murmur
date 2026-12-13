@@ -311,8 +311,8 @@ function useSidebar() {
 }
 
 // One tree either way, so the screen inside keeps its state (open sheets,
-// half-typed edits) as the window crosses into the wide layout: without the sidebar the two
-// wrappers are display: contents, there for React but not for layout.
+// half-typed edits) as the window crosses into the wide layout: without the sidebar the pane is just
+// a block. Welcome has its own main element.
 function Shell({ children }: { children: ReactNode }) {
   const sidebar = useSidebar()
   const [path] = useLocation()
@@ -321,8 +321,8 @@ function Shell({ children }: { children: ReactNode }) {
     <div className={sidebar ? 'flex h-dvh' : 'contents'}>
       {sidebar && <Sidebar />}
       <div
-        role={sidebar ? 'main' : undefined}
-        className={sidebar ? 'relative min-w-0 flex-1 [view-transition-name:pane]' : 'contents'}
+        role={path.startsWith('/welcome') ? undefined : 'main'}
+        className={sidebar ? 'relative min-w-0 flex-1 [view-transition-name:pane]' : undefined}
       >
         {/* The divider rides above the pane's own (opaque, sticky) surfaces, which
             would otherwise paint over it, and below its sheets' scrim. */}

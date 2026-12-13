@@ -210,11 +210,17 @@ export function ShortcutsSheet() {
   )
 }
 
+const spoken: Record<string, string> = {
+  '⌘': 'Command', Ctrl: 'Control', '⇧': 'Shift', '⌥': 'Option', '↵': 'Return',
+  esc: 'Escape', Esc: 'Escape', '↑': 'Up arrow', '↓': 'Down arrow', '/': 'Slash', ',': 'Comma', '?': 'Question mark',
+}
+
 /** A combo as key caps, e.g. ⌘ ⇧ O. */
 export function Keys({ combo, small, className }: { combo: string; small?: boolean; className?: string }) {
   const label = caps(combo)
   return (
-    <kbd aria-label={label.join(' ')} className={cn('flex items-center font-sans', small ? 'gap-0.5' : 'gap-1', className)}>
+    <kbd className={cn('flex items-center font-sans', small ? 'gap-0.5' : 'gap-1', className)}>
+      <span className="sr-only">{label.map((k) => spoken[k] ?? k).join(' ')}</span>
       {label.map((k, i) => (
         <span
           key={i}
