@@ -6,7 +6,10 @@ import { setHermesIds } from '@/hermes/instance'
 import { SearchField } from '@/features/search/search-field'
 import { SearchResults, useFound, useResultKeys } from '@/features/search/search-results'
 import { Lightbox } from '@/features/media/lightbox'
+import { EmptyState } from '@/features/chat-screen/empty-state'
+import { Thread } from '@/features/chat/thread'
 import { Playground } from '@/features/chat/playground'
+import { MediaProvider } from '@/features/media/context'
 import { DocumentLink } from '@/features/media/document-link'
 import { Everyone } from '@/features/share/share-sheet'
 import type { ChatSearch } from '@/state/search'
@@ -111,6 +114,25 @@ function Photo() {
 }
 
 const scenes = {
+  greeting: (
+    <div className="h-dvh">
+      <Thread
+        items={[]}
+        busy={false}
+        className="[&_[role=log]]:pt-[4.5rem]"
+        emptyState={<EmptyState agent={{ ...agents[0], role: 'Here to help you plan your day.' }} onStart={() => {}} />}
+        footer={<div className="h-24" />}
+        onApprove={() => {}}
+        onAnswer={() => {}}
+      />
+    </div>
+  ),
+  files: (
+    <MediaProvider value={{ profile: 'b~default', sessionId: 'saved' }}>
+      <DocumentLink href="/home/plan.md">Plan</DocumentLink>
+      <DocumentLink href="/another/plan.md">Other</DocumentLink>
+    </MediaProvider>
+  ),
   docs: <Documents />,
   picker: <Everyone onPick={() => {}} />,
   search: <Search />,

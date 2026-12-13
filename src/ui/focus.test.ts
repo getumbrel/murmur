@@ -69,6 +69,29 @@ const key = (key: string) => page.keyboard.press(key)
 const focus = () => page.evaluate(() => document.activeElement?.textContent)
 const notice = () => page.locator('[data-sonner-toast]:focus-within[data-expanded=true][data-visible=true]')
 
+it('opens a new chat at the face and can reach the last starter at the largest size', async ({ skip }) => {
+  if (!browser) return skip()
+  const before = page.viewportSize()!
+  try {
+    for (const [width, height] of [[375, 667], [320, 568]]) {
+      await page.setViewportSize({ width, height })
+      await open('greeting')
+      await page.evaluate(() => { document.documentElement.dataset.textSize = 'largest' })
+      const log = page.getByRole('log')
+      await log.locator('.buddy').waitFor()
+      await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      expect(await log.evaluate(el => el.scrollTop)).toBe(0)
+      expect((await log.locator('.buddy').boundingBox())!.y).toBeGreaterThan(90)
+      const last = log.getByRole('button').last()
+      await last.scrollIntoViewIfNeeded()
+      const box = (await last.boundingBox())!
+      expect(box.y + box.height).toBeLessThanOrEqual(height - 90)
+    }
+  } finally {
+    await page.setViewportSize(before)
+  }
+})
+
 it.for(['picker', 'search', 'sidebar'])('keeps both servers in sight in %s even at the largest size', async (scene, { skip }) => {
   if (!browser) return skip()
   await open(scene)
@@ -169,6 +192,47 @@ it('returns focus when the action leaves even the expanded stack', async ({ skip
   await key('Tab')
   expect(await focus()).toBe('After')
 })
+
+it('checks a saved file on its own server and never requests a path on the strength of a link', async ({ skip }) => {
+  if (!browser) return skip()
+  const files: string[] = []
+  const checks: string[] = []
+  const route = '**/hermes/api/**'
+  await page.route(route, async request => {
+    const url = new URL(request.request().url())
+    if (url.pathname === '/hermes/api/sessions/saved/messages') {
+      checks.push(request.request().headers()['x-murmur-hermes'])
+      return request.fulfill({ json: { messages: [
+        { role: 'tool', tool_name: 'write_file', content: JSON.stringify({ verified: true, resolved_path: '/home/plan.md' }) },
+      ] } })
+    }
+    if (url.pathname === '/hermes/api/fs/download') {
+      files.push(url.search)
+      return request.fulfill({ contentType: 'text/plain', body: 'Meet at noon' })
+    }
+    return request.fallback()
+  })
+  try {
+    await open('files')
+    await button('Other').waitFor()
+    expect(checks).toEqual([])
+    const sheet = page.locator('[data-sheet]')
+    await button('Other').click()
+    await sheet.getByText('This file isn’t available in this chat.').waitFor()
+    expect(files).toEqual([])
+    await button('Close').click()
+    await sheet.waitFor({ state: 'detached' })
+    await button('Plan').click()
+    await sheet.getByText('Meet at noon').waitFor()
+    expect(checks).toEqual(['b', 'b'])
+    expect(files).toHaveLength(1)
+    expect(Object.fromEntries(new URLSearchParams(files[0]))).toEqual({
+      path: '/home/plan.md', session_id: 'saved', profile: 'default', hermes: 'b',
+    })
+  } finally {
+    await page.unroute(route)
+  }
+}, 20000)
 
 it.for(['installed', 'ios', 'android', 'safari'])(
   'opens local text with a way back in %s',

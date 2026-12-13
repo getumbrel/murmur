@@ -19,7 +19,10 @@ type Props = {
 /** A new chat: the agent says hello and offers a few ways in. */
 export function EmptyState({ agent, onStart, orb }: Props) {
   return (
-    <div className="flex w-full flex-col items-center pb-10 text-center">
+    // Give the greeting its own scroll area. It starts at the face even
+    // when the thread underneath is following the bottom. Borrow the
+    // thread's lower padding and let the empty space give way first.
+    <div className="-mt-6 -mb-10 flex h-0 w-full pt-6 [@media(max-height:600px)]:pt-3 flex-auto flex-col items-center justify-center-safe overflow-y-auto text-center after:h-20 after:content-[''] [&>*]:flex-none">
       {/* The agent arrives first, with a small spring; its words and the ways in follow. */}
       <motion.div
         className="relative"
@@ -29,23 +32,23 @@ export function EmptyState({ agent, onStart, orb }: Props) {
       >
         <span
           aria-hidden
-          className="pointer-events-none absolute -inset-12 rounded-full bg-[radial-gradient(closest-side,var(--accent-soft),transparent)]"
+          className="pointer-events-none absolute -inset-6 [@media(max-height:600px)]:-inset-3 rounded-full bg-[radial-gradient(closest-side,var(--accent-soft),transparent)]"
         />
         <Orb hue={agent.hue} size={96} seed={agent.id} state={orb} />
       </motion.div>
-      <h2 className="mt-6 max-w-full animate-rise text-title font-semibold tracking-[-0.02em] text-balance break-words [animation-delay:80ms]">
+      <h2 className="mt-6 [@media(max-height:700px)]:mt-3 max-w-full animate-rise text-title font-semibold tracking-[-0.02em] text-balance break-words [animation-delay:80ms]">
         Hi, I’m {agent.name}
       </h2>
       {agent.role && <p className="mt-1 max-w-80 animate-rise text-subhead text-balance text-ink-2 [animation-delay:130ms]">{agent.role}</p>}
 
-      <div className="mt-8 flex max-w-[460px] flex-wrap justify-center gap-2">
+      <div className="mt-8 [@media(max-height:700px)]:mt-4 flex max-w-[460px] flex-wrap justify-center gap-2">
         {(templateStarters(agent) ?? STARTERS).map((s, i) => (
           <button
             key={s.label}
             type="button"
             onClick={() => onStart(s.prompt)}
             style={{ animationDelay: `${200 + i * 50}ms` }}
-            className="pressable flex h-11 max-w-full animate-rise items-center gap-2 rounded-full bg-fill-1 pr-4 pl-3.5 text-subhead text-ink ring-[0.5px] ring-line ring-inset select-none hover:bg-fill-2"
+            className="pressable flex min-h-11 max-w-full animate-rise items-center gap-2 rounded-full bg-fill-1 pr-4 pl-3.5 text-subhead text-ink ring-[0.5px] ring-line ring-inset select-none hover:bg-fill-2"
           >
             <s.icon size={17} strokeWidth={1.85} aria-hidden className="text-accent" />
             {s.label}
