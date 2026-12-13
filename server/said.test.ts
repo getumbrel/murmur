@@ -1692,3 +1692,27 @@ describe('asked for and told over the wire', () => {
     expect(fake.state.lists).toEqual([])
   })
 })
+
+it('keeps a last good older reading if a changed transcript times out', async () => {
+  const { state, said } = setup()
+  state.chats = Array.from({ length: LISTED + 2 }, (_, i) => ({ id: 'c' + i, last_active: 200 - i, message_count: 2 }))
+  for (const id of ['c100', 'c101']) state.rows[id] = [you('Question'), agent('Earlier answer')]
+  const read = () => said.older('h1', 'default', LISTED)
+  expect((await read())?.said.c100.text).toBe('Earlier answer')
+  state.chats[100].message_count = 3
+  state.silent.add('c100')
+  expect(await read()).toBeUndefined()
+  state.silent.clear()
+  state.rows.c100.push(agent('New answer'))
+  expect((await read())?.said.c100.text).toBe('New answer')
+})
+
+it('a malformed array entry is not a confirmed removal', async () => {
+  const { state, said, again } = setup()
+  state.chats = [{ id: 'c', last_active: 200, message_count: 2 }]
+  state.rows.c = [you('q'), agent('known answer')]
+  expect((await said.answer('h1', 'default')).said.c.text).toBe('known answer')
+  state.chats = [{ last_active: 200, message_count: 2 } as never]
+  const result = await again('h1', WHOLE_MS + 1)
+  expect(result.said.c?.text).toBe('known answer')
+})

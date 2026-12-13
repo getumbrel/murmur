@@ -353,7 +353,8 @@ export function createSaid(deps: SaidDeps) {
     if ('gone' in res) return 'gone'
     if ('same' in res) return have ?? null
     if (!isObject(res.body) || !Array.isArray(res.body.sessions)) return null
-    const all = res.body.sessions.filter((r) => isObject(r) && typeof r.id === 'string' && r.id)
+    const all = res.body.sessions
+    if (all.some(r => !isObject(r) || typeof r.id !== 'string' || !r.id.trim())) return null
     const top = [...new Set(all.filter((r, i) => i < RECENT || r.pinned).map((r) => r.id))].sort().join(' ')
     // Only what Hermes says is archived: one from before archiving would list everything again.
     const rows = all.filter((r) => !plumbing(r) && (!archived || r.archived === true)).map((r) => listed(r))
@@ -651,27 +652,32 @@ export function createSaid(deps: SaidDeps) {
     if (current) return current
     const hermes = deps.hermes(connection)
     if (!hermes || stopped) return Promise.resolve(undefined)
-    const previous = history.get(key)
+    // Keep the last complete answer in place while building its replacement.
+    // A failed transcript is different from a successful read with no words.
+    const previous = history.get(key) ?? new Map<string, Chat>()
     const chats = new Map<string, Chat>()
     history.delete(key)
-    history.set(key, chats)
+    history.set(key, previous)
     if (history.size > 64) history.delete(history.keys().next().value!)
-    const valid = () => !stopped && history.get(key) === chats
+    const valid = () => !stopped && history.get(key) === previous
     let answer: SaidAnswer | undefined
     const flight = inTurn(connection, key, async () => {
       if (!valid()) return
       const window = await page(hermes, profile, false, LISTED, undefined, offset)
       if (!window || window === 'gone' || !valid()) return
+      let failed = false
       await each(window.rows.slice(0, LISTED), async row => {
         if (!valid()) return
-        const before = previous?.get(row.id)
+        const before = previous.get(row.id)
         if (before?.seen === row.stamp) chats.set(row.id, before)
         else {
           const found = await lastSaid(hermes, profile, row, before)
-          if (found && valid()) chats.set(row.id, { seen: row.stamp, ...found })
+          if (!found) failed = true
+          else chats.set(row.id, { seen: row.stamp, ...found })
         }
       })
-      if (!valid()) return
+      if (failed || !valid()) return
+      history.set(key, chats)
       const said = Object.fromEntries([...chats].flatMap(([id, chat]) =>
         chat.said ? [[id, { ...chat.said, v: readingIn(chat.seen) }]] : []))
       answer = { said, reading: false, tag: createHash('sha256').update(JSON.stringify(said)).digest('hex').slice(0, 16) }
