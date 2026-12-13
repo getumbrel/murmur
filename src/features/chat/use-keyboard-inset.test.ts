@@ -14,6 +14,12 @@ describe('space above the keyboard', () => {
     expect(keyboardInset(689, 411, 1, NaN)).toBe(278)
   })
 
+  it('keeps the docked keyboard edge when folding leaves a second keyboard’s worth of space missing', () => {
+    expect(keyboardInset(644, 144, 1, 306)).toBe(338)
+    // A guide still moving up from the bottom is not the docked keyboard yet.
+    expect(keyboardInset(644, 306, 1, 521)).toBe(338)
+  })
+
   it('ignores pinch zoom, browser bars and a window already resized to fit', () => {
     expect(keyboardInset(678, 306, 2, NaN)).toBe(0)
     expect(keyboardInset(678, 602, 1, 0)).toBe(0)

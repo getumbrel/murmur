@@ -45,16 +45,23 @@ function subscribe(listener: () => void) {
 
 // Longer than the keyboard takes to come up or go away.
 const SETTLE_MS = 500
+const MIN_KEYBOARD = 150
 
 /** The app can see the keyboard's toolbar even when WebKit reports only the keys.
  * Both heights start at the top of the screen, so the same space is never taken twice. */
 export function keyboardInset(full: number, visible: number, scale: number, nativeTop: number) {
   // Between displays WebKit can report a zero or negative height and leave it there.
   const viewport = visible > 0 ? visible : full
-  const bottom = nativeTop > 0 ? Math.min(nativeTop, viewport) : viewport
+  // On folding shut the viewport can lose a second keyboard's worth of height.
+  // A difference that large isn't a toolbar. Trust the docked guide, but not
+  // one still sliding up from the bottom of the window.
+  let bottom = viewport
+  if (nativeTop > 0 && full - nativeTop > MIN_KEYBOARD) {
+    bottom = nativeTop - viewport > MIN_KEYBOARD ? nativeTop : Math.min(viewport, nativeTop)
+  }
   const covered = full - bottom
   // Smaller gaps are browser chrome settling, and pinch zoom isn't a keyboard.
-  return covered > 150 && scale < 1.01 ? Math.round(covered) : 0
+  return covered > MIN_KEYBOARD && scale < 1.01 ? Math.round(covered) : 0
 }
 
 function watch() {
