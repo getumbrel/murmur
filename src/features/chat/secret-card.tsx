@@ -116,7 +116,7 @@ function Card({
       onSubmit={submit}
       aria-label={copy.title}
       autoComplete="off"
-      className="rounded-xl bg-elevated p-4 shadow-[inset_0_0_0_0.5px_var(--line-strong)]"
+      className="@container/card rounded-xl bg-elevated p-4 shadow-[inset_0_0_0_0.5px_var(--line-strong)]"
     >
       <div className="flex items-center gap-3">
         <Orb hue={hue} size={28} state="waiting" seed={seed} />
@@ -165,7 +165,7 @@ function Card({
         )}
       </div>
 
-      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+      <div className="mt-4 flex flex-col gap-3 @min-[26rem]/card:flex-row @min-[26rem]/card:items-center">
         <p className="flex min-w-0 flex-1 items-center gap-1.5 text-caption text-ink-3">
           <LockKeyhole size={12} strokeWidth={2} aria-hidden className="flex-none" />
           <span className="min-w-0">{copy.note}</span>
@@ -184,7 +184,7 @@ function Card({
           <Button
             type="submit"
             variant="primary"
-            className={cn(ANSWER, 'sm:min-w-20')}
+            className={cn(ANSWER, '@min-[26rem]/card:min-w-20')}
             disabled={!ready || sent === 'skip'}
             loading={sent === 'send'}
           >

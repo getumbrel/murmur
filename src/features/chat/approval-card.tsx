@@ -34,11 +34,11 @@ const PAY_RECEIPT = { approved: 'Card used', denied: 'Card not used' } as const
  * the right, under the thumb. Each is half the row and never narrower than its words, so when the words
  * can't fit (a long language, large text) the row wraps instead, and it wraps upward: the go-ahead lands
  * on top, full width, as the stack always had it. A third answer leaves the go-ahead a line of its own
- * above the other two. (Half, less a pixel: halves that round up would wrap a row that fits.) From `sm`
- * up they're as wide as their words, at the card's right.
+ * above the other two. (Half, less a pixel: halves that round up would wrap a row that fits.) In a roomy
+ * card they're as wide as their words, at the card's right.
  */
-export const ANSWERS = 'flex flex-wrap-reverse gap-2 sm:flex-nowrap'
-export const ANSWER = 'h-11 min-w-max flex-[1_1_calc(50%-0.25rem-1px)] whitespace-nowrap sm:h-10 sm:flex-none'
+export const ANSWERS = 'flex flex-wrap-reverse gap-2 @min-[26rem]/card:justify-end'
+export const ANSWER = 'h-11 min-w-max flex-[1_1_calc(50%-0.25rem-1px)] whitespace-nowrap pointer-coarse:min-h-[44px] @min-[26rem]/card:h-10 @min-[26rem]/card:flex-none'
 
 export const ApprovalCard = memo(function ApprovalCard({
   item,
@@ -111,7 +111,7 @@ function Card({
     <motion.section
       {...arrive}
       aria-label={item.title}
-      className="rounded-xl bg-elevated p-4 shadow-[inset_0_0_0_0.5px_var(--line-strong)]"
+      className="@container/card rounded-xl bg-elevated p-4 shadow-[inset_0_0_0_0.5px_var(--line-strong)]"
     >
       <div className="flex items-center gap-3">
         <Orb hue={hue} size={28} state="waiting" seed={seed} />
@@ -157,14 +157,14 @@ function Card({
         item.command && <Command text={item.command} prose={item.prose} />
       )}
 
-      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+      <div className="mt-4 flex flex-col gap-3 @min-[26rem]/card:flex-row @min-[26rem]/card:items-center">
         {item.payment && (
           <p className="flex min-w-0 flex-1 items-center gap-1.5 text-caption text-ink-3">
             <LockKeyhole size={12} strokeWidth={2} aria-hidden className="flex-none" />
             <span className="min-w-0">Goes only to this site, never into this chat.</span>
           </p>
         )}
-        <div className={cn(ANSWERS, 'sm:ml-auto sm:justify-end')}>
+        <div className={cn(ANSWERS, '@min-[26rem]/card:ml-auto')}>
           {button('deny', item.email ? EMAIL.deny : item.payment ? PAY.deny : 'Don’t allow', 'secondary')}
           {button('always', 'Always allow', 'secondary')}
           {button('once', item.email ? EMAIL.once : item.payment ? PAY.once : 'Allow', 'primary')}
