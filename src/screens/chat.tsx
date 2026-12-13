@@ -1,3 +1,4 @@
+import { deletedChats } from '@/state/kept'
 import { useSheetState } from '@/lib/restore'
 import { hermesOf } from '@/hermes/instance'
 import { chooseSettingsHermes } from '@/features/connection/scope'
@@ -183,7 +184,8 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   const isDraft = chatId === 'new'
   const id = chatId && !isDraft ? chatId : undefined
   const chat = useChats((s) => (id ? s.chats[id] : undefined))
-  const [openError, setOpenError] = useState(false)
+  const [failed, setOpenError] = useState(false)
+  const openError = failed || !!(id && deletedChats(agentId)?.has(id))
 
   useEffect(() => {
     setOpenError(false)

@@ -116,6 +116,27 @@ describe('a chat Hermes turns away', () => {
     expect(resume).toHaveBeenCalledTimes(1)
   })
 
+  it('stops trying after missing history and a gateway not_found, even on a cold open', async () => {
+    history(new HermesError(404))
+    resume.mockRejectedValueOnce(Object.assign(refusal(4001, 'invalid_params'), { reason: 'not_found' }))
+      .mockResolvedValue(LIVE)
+    const opened = openChat('missing', 'default').catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(await opened).toMatchObject({ reason: 'not_found' })
+    expect(resume).toHaveBeenCalledTimes(1)
+    expect(getChat('missing')).toBeUndefined()
+  })
+
+  it('retries a lost subscription even with missing history', async () => {
+    history(new HermesError(404))
+    resume.mockRejectedValueOnce(Object.assign(refusal(4001, 'invalid_params'), { reason: 'permission_denied' }))
+      .mockResolvedValue(LIVE)
+    const opened = openChat('lost', 'default')
+    await vi.advanceTimersByTimeAsync(1200)
+    await opened
+    expect(resume).toHaveBeenCalledTimes(2)
+  })
+
   it('opens after a moment when Hermes was only letting it go', async () => {
     history([{ id: 1, role: 'user', timestamp: 1, content: 'Hello' }])
     resume

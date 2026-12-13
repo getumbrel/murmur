@@ -10,6 +10,7 @@ import { gateway, type GatewayEvent } from '@/hermes/gateway'
 import { refreshActivity } from '@/state/status'
 import { agentIdOn, hermesOf, profileOf } from '@/hermes/instance'
 import { changeChatName } from '@/state/search'
+import { hearTabs } from './tabs'
 import { chatGone } from '@/state/chats'
 import { SAID_WHOLE_MS } from '@shared/said.ts'
 
@@ -19,6 +20,12 @@ const savedLogin = (name: string, args: unknown) =>
   (name === 'browser_vault' && (args as { action?: unknown } | null | undefined)?.action === 'save_login')
 
 export function wireSessionLists(qc: QueryClient) {
+  hearTabs((agent, change) => {
+    if (change.kind === 'deleted') {
+      chatGone(change.id, agent)
+      changeChatName(qc, agent, change.id)
+    }
+  })
   let timer: ReturnType<typeof setTimeout> | undefined
   const later = new Map<string, ReturnType<typeof setTimeout>>()
   let changed = new Map<string, Set<string>>()

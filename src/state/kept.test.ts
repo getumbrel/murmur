@@ -359,6 +359,18 @@ describe('when something changed while the phone was away', () => {
     vi.useRealTimers()
   })
 
+  it('lets another tab close this open chat as soon as it is deleted', async () => {
+    await findKept('walk', 'default', true)
+    expect(getChat('walk')?.items).toEqual(chat.items)
+    tab.dispatchEvent(Object.assign(new Event('storage'), {
+      key: 'murmur:change',
+      newValue: JSON.stringify({ kind: 'deleted', profile: 'default', id: 'walk' }),
+    }))
+    expect(getChat('walk')).toBeUndefined()
+    expect(qc.getQueryData(list)).toEqual([{ id: 'other' }])
+    expect(await keptChat('walk', 'default')).toBeUndefined()
+  })
+
   it('a deletion reaches the saved chat, lists and roster even if another tab leaves later', async () => {
     const other = new QueryClient()
     await keepLists(other)

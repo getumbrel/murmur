@@ -58,6 +58,7 @@ import { sameRunning, stillRunning, type Kept, type Running } from '@/features/c
 import { along, madeRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'
 import { reportHere } from '@/state/routines'
 import { deletedChats, keepChat, keptChat, onForgetKeptFor, stillOn } from '@/state/kept'
+import { tellTabs } from './tabs'
 import { readingRow } from '@/lib/restore'
 import { forgetSaid } from '@/state/said'
 
@@ -873,7 +874,8 @@ const absent = new Set<string>()
 
 /** Hermes saying a chat doesn't exist, as opposed to refusing to open one it has. */
 const saysGone = (e: unknown) => {
-  const { code, message } = e as { code?: number; message?: string }
+  const { code, message, reason } = e as { code?: number; message?: string; reason?: string }
+  if (code === 4001) return reason === 'not_found'
   return code === 4007 && /\bnot found\b/i.test(message ?? '')
 }
 
@@ -2701,6 +2703,7 @@ export async function deleteChat(id: string, profile = getChat(id)?.profile ?? m
   // The pictures of its agent's browser go with it, and what Murmur's server kept as the last thing said in it.
   void forgetFrames(id)
   chatGone(id, profile, true)
+  tellTabs(profile, { kind: 'deleted', id })
 }
 
 /** A deletion confirmed here, by a change elsewhere, or by opening a chat that's gone. */
