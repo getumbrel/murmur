@@ -1413,7 +1413,7 @@ export function RosterSkeleton({ density }: { density: Density }) {
     <ul
       aria-busy="true"
       aria-label="Loading agents"
-      className={cn('animate-fade [animation-delay:120ms]', !roomy && 'px-2')}
+      className={cn('animate-fade [animation-delay:120ms]', !roomy && 'space-y-px px-2')}
     >
       {[0.62, 0.48, 0.55].map((w, i) => roomy ? (
         <li key={i} className="px-5 pb-2">
