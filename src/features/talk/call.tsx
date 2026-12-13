@@ -196,67 +196,63 @@ function Surface({ name, hue, seed, local, voice, onType, onSetup, style }: Prop
                 <Buddy hue={hue} size={148} seed={seed} state={buddy} label={working ? undefined : labelFor(phase, activity, switching)} />
               </motion.div>
             </div>
-            {working ? (
-              <CallWork />
-            ) : (
-              <>
-                <div className="talk-activity" aria-live="polite">
-                  <AnimatePresence mode="wait">
-                    {phase === 'waiting' ? (
-                      // It's asking you something on screen (an OK, a question): show the chat.
-                      <motion.button
-                        key="waiting"
-                        type="button"
-                        className="talk-needs pressable"
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -6 }}
-                        onClick={() => setMinimized(true)}
-                      >
-                        {name} needs you · Show
-                      </motion.button>
-                    ) : switching || phase === 'connecting' ? (
-                      // Until it can really hear you, it says so.
+            {!working && (
+              <div className="talk-activity" aria-live="polite">
+                <AnimatePresence mode="wait">
+                  {phase === 'waiting' ? (
+                    // It's asking you something on screen (an OK, a question): show the chat.
+                    <motion.button
+                      key="waiting"
+                      type="button"
+                      className="talk-needs pressable"
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      onClick={() => setMinimized(true)}
+                    >
+                      {name} needs you · Show
+                    </motion.button>
+                  ) : switching || phase === 'connecting' ? (
+                    // Until it can really hear you, it says so.
+                    <motion.span
+                      key={switching ?? 'connecting'}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.2 }}
+                      className="text-shimmer"
+                    >
+                      {switching ? `Switching to ${switching}` : 'Connecting…'}
+                    </motion.span>
+                  ) : phase === 'ended' ? (
+                    // It said goodbye and hung up.
+                    <motion.span
+                      key="ended"
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.2 }}
+                      className="text-ink-2"
+                    >
+                      Call ended
+                    </motion.span>
+                  ) : (
+                    phase === 'transcribing' && (
                       <motion.span
-                        key={switching ?? 'connecting'}
+                        key="transcribing"
                         initial={{ opacity: 0, y: 6 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: -6 }}
                         transition={{ duration: 0.2 }}
                         className="text-shimmer"
                       >
-                        {switching ? `Switching to ${switching}` : 'Connecting…'}
+                        Thinking
                       </motion.span>
-                    ) : phase === 'ended' ? (
-                      // It said goodbye and hung up.
-                      <motion.span
-                        key="ended"
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.2 }}
-                        className="text-ink-2"
-                      >
-                        Call ended
-                      </motion.span>
-                    ) : (
-                      phase === 'transcribing' && (
-                        <motion.span
-                          key="transcribing"
-                          initial={{ opacity: 0, y: 6 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -6 }}
-                          transition={{ duration: 0.2 }}
-                          className="text-shimmer"
-                        >
-                          Thinking
-                        </motion.span>
-                      )
-                    )}
-                  </AnimatePresence>
-                </div>
-                <Caption />
-              </>
+                    )
+                  )}
+                </AnimatePresence>
+              </div>
             )}
+            <Caption working={working} />
           </div>
         )}
 
@@ -350,7 +346,7 @@ export function Bars({ phase }: { phase: Phase }) {
  * while it answers. Each has its own box above the controls, which long words
  * move through. On the stage there's room for one of them, the latest.
  */
-function Caption({ compact }: { compact?: boolean }) {
+function Caption({ compact, working }: { compact?: boolean; working?: boolean }) {
   const phase = useTalk((s) => s.phase)
   const engine = useTalk((s) => s.engine)
   const hearing = useTalk((s) => s.hearing)
@@ -396,11 +392,15 @@ function Caption({ compact }: { compact?: boolean }) {
   const taps = engine === 'chained' && (phase === 'hearing' || phase === 'listening')
   return (
     <div className={cn('talk-lines', compact && 'compact')} onClick={taps ? finishTurn : undefined}>
-      <div className="talk-reel">
-        <AnimatePresence mode="popLayout" initial={false}>
-          {!yoursOnly && it}
-        </AnimatePresence>
-      </div>
+      {working ? (
+        <CallWork />
+      ) : (
+        <div className="talk-reel">
+          <AnimatePresence mode="popLayout" initial={false}>
+            {!yoursOnly && it}
+          </AnimatePresence>
+        </div>
+      )}
       <div className="talk-yours" data-quiet={!!spoken || undefined}>
         <AnimatePresence initial={false}>{(!compact || yoursOnly) && yours}</AnimatePresence>
       </div>

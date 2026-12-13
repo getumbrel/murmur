@@ -12,23 +12,15 @@ export function CallWork({ compact = false }: { compact?: boolean }) {
   const from = useTalk((s) => s.workFrom)
   const chatId = useTalk((s) => s.chatId)
   const items = useChats((s) => (chatId && from ? s.chats[chatId]?.items : undefined))
-  const you = useTalk((s) => s.you)
   const work = callWork(phase, items, from, compact)
   if (!work) return null
   if (compact) return <StepLine step={work.step} compact />
   return (
-    <div className="talk-work flex min-h-0 w-full flex-1 flex-col">
-      <div className="talk-step-line flex-none pt-9 text-center text-title3 leading-[1.3] font-semibold tracking-[-0.02em]">
+    <div className="talk-work -mx-[8px] flex grow flex-col">
+      <div className="talk-step-line flex-none pt-9 text-center text-title leading-[1.3] font-semibold tracking-[-0.02em]">
         <StepLine step={work.step} />
       </div>
       <Details thinking={work.thinking} finished={work.finished} />
-      {you && (
-        <div className="talk-question -mx-[18px] px-8 pb-6 text-center text-title3 leading-[1.3] font-medium tracking-[-0.02em] text-ink-3">
-          <div className="talk-tail max-h-[3lh] text-balance">
-            <span>{you}</span>
-          </div>
-        </div>
-      )}
     </div>
   )
 }
@@ -84,7 +76,7 @@ function Details({ thinking, finished }: Pick<Work, 'thinking' | 'finished'>) {
     return () => observer.disconnect()
   }, [!!thinking, finished.length > 0])
   return (
-    <div ref={room} className="mb-3 min-h-0 flex-1 overflow-hidden">
+    <div ref={room} className="talk-details min-h-0 flex-1 overflow-hidden">
       {thinking && (
         <div ref={thought} className="mx-auto max-w-[300px] pt-2.5 text-center text-body leading-[1.45] text-ink-3">
           <div className="talk-tail max-h-[3lh]">

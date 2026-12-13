@@ -165,15 +165,41 @@ html[data-fold='horizontal'] .talk-light:not([data-stage]) {
     margin-block: -37px;
   }
 }
-/* The face keeps its seat. While it works the first line brings its own space above it. */
+/* A small phone on its side still needs two lines of yours (68px including
+   padding), one title and a little air. Size the face once for all phases. */
+@media (max-height: 390px) {
+  html:not([data-fold], [data-rail]) .talk-inner {
+    padding-bottom: max(env(safe-area-inset-bottom), 12px);
+  }
+  html:not([data-fold], [data-rail]) .talk-full {
+    container: call / size;
+  }
+}
+@container call (height < calc(154px + 1.625rem)) {
+  .talk-face {
+    transform: scale(0.25);
+    margin-block: -55.5px;
+  }
+}
+
+/* The first line brings its own space above it. The rest fits above the
+   original caption, which keeps its fade and the newest words by the mic. */
 .talk-full[data-working] {
   gap: 0;
 }
-.talk-work {
+.talk-full[data-working] .talk-lines {
   container-type: size;
 }
-.talk-work .text-title3 {
-  font-size: var(--text-title);
+.talk-full[data-working] .talk-yours {
+  flex-shrink: 1;
+  min-height: 0;
+}
+.talk-work {
+  flex-shrink: 0;
+  padding-bottom: 12px;
+}
+.talk-details {
+  contain: size;
 }
 /* Hold the newest lines against the bottom as more words arrive. */
 .talk-tail {
@@ -187,18 +213,11 @@ html[data-fold='horizontal'] .talk-light:not([data-stage]) {
   flex: none;
 }
 
-/* A phone on its side can have less than six lines left below the face. */
 @container (height < 13rem) {
-  .talk-step-line { padding-top: 1rem; }
-  .talk-question { padding-bottom: 0.5rem; }
-  .talk-question .talk-tail { max-height: 2lh; }
+  .talk-step-line { padding-top: 4px; }
+  .talk-work { padding-bottom: 4px; }
 }
-@container (height < 9rem) {
-  .talk-step-line { padding-top: 0.5rem; }
-  .talk-question { padding-bottom: 0; }
-  .talk-question .talk-tail { max-height: 1lh; }
-}
-@container (height < 6.25rem) {
+@container (height < calc(80px + 3.25rem)) {
   .talk-step-line .text-shimmer { -webkit-line-clamp: 1; }
 }
 
