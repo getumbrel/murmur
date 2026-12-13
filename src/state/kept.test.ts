@@ -694,6 +694,21 @@ describe('when something changed while the phone was away', () => {
     expect.soft(saved()).toEqual(empty)
   })
 
+  it('hears pins and unpins on another tab on every page, only for that agent', () => {
+    const home = [...list, 'home']
+    const raw = ['home-pages', 'env', null]
+    const sessions = ['default', 'other'].map(profile => ({ ...row, profile, pinned: false }))
+    qc.setQueryData(raw, { parts: [{ page: { sessions } }, { page: { sessions } }] })
+    qc.setQueryData(home, [row])
+    for (const pinned of [true, false]) {
+      notice('default', { kind: 'pinned', id: 'walk', pinned })()
+      const part = { page: { sessions: [{ pinned }, { pinned: false }] } }
+      expect(qc.getQueryData(raw)).toMatchObject({ parts: [part, part] })
+      expect(qc.getQueryData(home)).toMatchObject([{ pinned }])
+      expect(qc.getQueryState([...list, 'activity'])?.isInvalidated).toBe(true)
+    }
+  })
+
   it('renames inactive pages and the conversations saved for offline search', async () => {
     const home = [...list, 'home']
     const older = [...list, 'older']

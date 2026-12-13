@@ -33,6 +33,9 @@ afterEach(() => {
 it.each([true, false])('a failed pin leaves the other pin and rename alone (fails last: %s)', async (late) => {
   const a = chat('pinA')
   const b = chat('pinB')
+  const pages = ['home-pages', null, null]
+  const sessions = [a, b].map(c => ({ ...c, profile: 'default', pinned: false }))
+  client.setQueryData(pages, { parts: [{ page: { sessions } }] })
   client.setQueryData(list, [a, b])
   client.setQueryData(activity, { at: {}, pinned: [], filing: true })
   vi.spyOn(api, 'get').mockResolvedValue({ runtime_revision: 3 })
@@ -42,12 +45,18 @@ it.each([true, false])('a failed pin leaves the other pin and rename alone (fail
   const actions = read(() => useChatActions('default'))
   const first = actions.pin(a)
   const second = actions.pin(b)
+  await vi.waitFor(() => expect(client.getQueryData(pages)).toMatchObject({
+    parts: [{ page: { sessions: [{ pinned: true }, { pinned: true }] } }],
+  }))
   if (late) {
     await second
     await actions.rename(b, 'New title')
   }
   fail()
   await Promise.all([first, second])
+  expect(client.getQueryData(pages)).toMatchObject({
+    parts: [{ page: { sessions: [{ pinned: false }, { pinned: true, title: late ? 'New title' : b.title }] } }],
+  })
   expect(client.getQueryData(activity)).toMatchObject({ pinned: [{ id: b.id, title: late ? 'New title' : b.title }] })
   expect(client.getQueryData<AgentChat[]>(list)?.[1].title).toBe(late ? 'New title' : b.title)
 })

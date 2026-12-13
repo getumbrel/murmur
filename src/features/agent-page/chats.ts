@@ -11,7 +11,8 @@ import { replaceGone } from '@/lib/transitions'
 import { routineRunsKey, useContinuedRuns, useRoutineNews, type RoutineRun, type RoutineNews } from '@/state/routines'
 import { deleteChat, updateChat, type ChatChange } from '@/state/chats'
 import { setDeleted } from '@/state/made'
-import { changeChatName } from '@/state/search'
+import { changeChatName, changeHomePin, homePagesFor } from '@/state/search'
+import { tellTabs } from '@/state/tabs'
 import { compareSettled, placeAt, useRestPositions, useChatActivities, useChatUnread, type ChatActivity } from '@/state/status'
 import { readsFor } from '@/state/seen'
 import { resultLine, standingResults } from '@shared/routines.ts'
@@ -288,7 +289,9 @@ function chatActions(qc: QueryClient, agentId: string) {
 
   const pin = (chat: AgentChat, on = !chat.pinned) =>
     lane(chat, async () => {
+      const valid = stillOn(hermesOf(agentId))
       const undo = snapshot(qc, agentId, chat.id, true)
+      changeHomePin(qc, agentId, chat.id, on)
       qc.setQueryData<Activity>(
         activityKey(agentId),
         (a) =>
@@ -299,10 +302,15 @@ function chatActions(qc: QueryClient, agentId: string) {
       )
       try {
         await change(chat, { pinned: on })
+        if (!valid()) return
+        tellTabs(agentId, { kind: 'pinned', id: chat.id, pinned: on })
       } catch {
+        if (!valid()) return
         undo()
+        changeHomePin(qc, agentId, chat.id, !!chat.pinned)
         toast.error(on ? 'Couldn’t pin that chat. Try again.' : 'Couldn’t unpin that chat. Try again.')
       }
+      void qc.invalidateQueries(homePagesFor(agentId))
     })
 
   /** Archiving a pinned chat unpins it: out of the way and kept at the top can't both be. */

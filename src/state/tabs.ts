@@ -8,6 +8,7 @@ const KEY = 'murmur:change'
 type Change =
   | { kind: 'deleted'; id: string }
   | { kind: 'renamed'; id: string; title: string }
+  | { kind: 'pinned'; id: string; pinned: boolean }
   | { kind: 'roster' }
   | { kind: 'agent-deleted'; revision?: number }
 

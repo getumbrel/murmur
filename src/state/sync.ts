@@ -9,7 +9,7 @@ import type { Query, QueryClient } from '@tanstack/react-query'
 import { gateway, type GatewayEvent } from '@/hermes/gateway'
 import { refreshActivity } from '@/state/status'
 import { agentIdOn, hermesOf, profileOf } from '@/hermes/instance'
-import { changeChatName } from '@/state/search'
+import { changeChatName, changeHomePin, homePagesFor } from '@/state/search'
 import { agentsKey, forgetAgent } from './agents'
 import { hearTabs } from './tabs'
 import { chatGone, getChat, showChatTitle, useChats } from '@/state/chats'
@@ -28,6 +28,10 @@ export function wireSessionLists(qc: QueryClient) {
     } else if (change.kind === 'renamed') {
       showChatTitle(change.id, agent, change.title)
       changeChatName(qc, agent, change.id, change.title)
+    } else if (change.kind === 'pinned') {
+      changeHomePin(qc, agent, change.id, change.pinned)
+      void qc.invalidateQueries(homePagesFor(agent))
+      void qc.invalidateQueries({ queryKey: ['chats', agent, 'activity'] })
     } else if (change.kind === 'agent-deleted') {
       void forgetAgent(agent, qc, false, change.revision)
     } else if (change.kind === 'roster') {

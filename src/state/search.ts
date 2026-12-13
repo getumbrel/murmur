@@ -3,7 +3,7 @@
 // scenes chats (scheduled runs, group plumbing) are left out.
 
 import { create } from 'zustand'
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient, type QueryFilters } from '@tanstack/react-query'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '@/hermes/rest'
 import { useConnections } from '@/hermes/gateway'
@@ -157,24 +157,34 @@ export type Session = {
 const TITLES = 200
 
 type Listing = { parts: Part[] }
-/** A confirmed change reaches pages that aren't mounted, too. */
-export function changeWindow(qc: QueryClient, agent: string, id: string, title?: string) {
-  const queryKey = ['home-pages', hermesOf(agent)]
+
+export const homePagesFor = (agent: string): QueryFilters => ({
+  queryKey: ['home-pages', hermesOf(agent)],
+  predicate: ({ queryKey: [, , owner] }) => !owner || owner === agent,
+})
+
+/** A change reaches every copy, including pins repeated on older pages. */
+function changeWindow(qc: QueryClient, agent: string, id: string, change: Pick<Stored, 'hidden' | 'title' | 'pinned'>) {
+  const filter = homePagesFor(agent)
   const matches = (row: Stored) => row.id === id && agentIdOn(hermesOf(agent), row.profile!) === agent
-  void qc.cancelQueries({ queryKey })
-  qc.setQueriesData<Listing>({ queryKey }, data => data && ({
+  void qc.cancelQueries(filter)
+  qc.setQueriesData<Listing>(filter, data => data && ({
     ...data,
     parts: data.parts.map(part => ({
-      ...part, page: { ...part.page, sessions: part.page.sessions.map(row =>
-        matches(row) ? (title === undefined ? { ...row, hidden: true } : { ...row, title }) : row) },
+      ...part, page: { ...part.page, sessions: part.page.sessions.map(row => matches(row) ? { ...row, ...change } : row) },
     })),
   }))
+}
+
+export function changeHomePin(qc: QueryClient, agent: string, id: string, pinned: boolean) {
+  changeWindow(qc, agent, id, { pinned })
+  qc.setQueryData<ChatSummary[]>(['chats', agent, 'home'], rows => rows?.map(row => row.id === id ? { ...row, pinned } : row))
 }
 
 /** A confirmed deletion or rename reaches even lists that aren't on screen to be refreshed. */
 export function changeChatName(qc: QueryClient, agentId: string, id: string, title?: string) {
   changeKeptName(agentId, id, title)
-  changeWindow(qc, agentId, id, title)
+  changeWindow(qc, agentId, id, title === undefined ? { hidden: true } : { title })
   const edit = <T extends { id: string }>(rows: T[]) =>
     title === undefined ? rows.filter((r) => r.id !== id) : rows.map((r) => r.id === id ? { ...r, title } : r)
   const list = ['chats', agentId]
