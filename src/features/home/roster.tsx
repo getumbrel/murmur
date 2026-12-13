@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
   useEffectEvent,
-  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from 'react'
@@ -272,7 +271,7 @@ export function Roster({
               }
               initial={born ? { opacity: 0, scale: 0.95, y: -8 } : { opacity: 0 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.2 } }}
+              exit={calm ? { opacity: 0, transition: { duration: 0.12 } } : { opacity: 0, scale: 0.97, transition: { duration: 0.2 } }}
             >
               <div
                 // The row being carried stays behind as a ghost of itself.
@@ -642,7 +641,7 @@ const AgentRow = memo(function AgentRow({
   return (
     <Popover.Root open={menu} onOpenChange={setMenu} modal>
       <Popover.Anchor asChild>
-        <div ref={row} className="hue-scope" data-nav-agent="" style={{ '--hue': agent.hue } as CSSProperties}>
+        <div ref={row} data-nav-agent="">
           {roomy ? (
             <AgentBlock agent={agent} tag={tag} press={press} />
           ) : <RowLink
@@ -841,7 +840,7 @@ function AgentBlock({ agent, tag, press }: { agent: Agent; tag?: string; press: 
   const name = tag ? `${agent.name} · ${tag}` : agent.name
   return (
     <div ref={block} className="px-5 pb-2">
-      <div className="flex items-center py-1.5">
+      <div className="flex items-center py-0.5">
         <Link href={`/agent/${agent.id}`} {...press}
           className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 select-none [-webkit-touch-callout:none]">
           <Buddy hue={agent.hue} size={36} state={problem ? 'offline' : status.state} seed={agent.id} className="flex-none" />
@@ -858,7 +857,7 @@ function AgentBlock({ agent, tag, press }: { agent: Agent; tag?: string; press: 
       </div>
       <div className="ms-12">
         {problem && <p className="text-footnote text-ink-2">{problem}</p>}
-        {isPending && <Bone className="my-3 h-3 w-2/3 rounded-full" />}
+        {isPending && <ShortSkeleton />}
         {data?.slice(0, 3).map(chat => <ShortChat key={chat.id} agent={agent.id} chat={chat} />)}
         {((data?.length ?? 0) > 3 || paging?.more) && (
           <Link href={`/chats/${agent.id}`} className="flex items-center py-[5px] text-subhead text-accent [@media(pointer:coarse)]:min-h-[44px]">
@@ -876,10 +875,10 @@ const ShortChat = memo(function ShortChat({ agent, chat }: { agent: string; chat
   const waiting = !away && chat.busy === 'waiting'
   return (
     <Link href={`/chat/${agent}/${chat.id}`} data-place={chat.id}
-      className="flex items-center gap-2 py-[5px] text-subhead [@media(pointer:coarse)]:min-h-[44px]">
+      className="flex items-baseline gap-2 py-[5px] text-subhead [@media(pointer:coarse)]:py-3 [@media(pointer:coarse)]:min-h-[44px]">
       <span className={cn('min-w-0 flex-1 truncate', unread || waiting ? 'font-semibold' : 'text-ink-2', !away && chat.busy === 'working' && 'text-shimmer')}>{chat.title}</span>
       {(waiting || unread) && <span role="img" aria-label={waiting ? 'Needs you' : 'New messages'}
-        className={cn('size-2 flex-none rounded-full', waiting ? 'bg-warning' : 'bg-accent')} />}
+        className="size-2 flex-none self-center rounded-full bg-accent" />}
       <span className="flex-none text-footnote text-ink-3 tabular-nums"><Since at={chat.at} /></span>
     </Link>
   )
@@ -929,7 +928,7 @@ function SectionHead({
   return (
     <Popover.Root open={menu} onOpenChange={setMenu} modal>
       <Popover.Anchor asChild>
-        <div className={cn('group/row relative', roomy ? (first ? 'pt-1' : 'pt-4') : first ? 'pt-0.5' : 'pt-3')}>
+        <div className={cn('group/row relative', roomy ? '' : first ? 'pt-0.5' : 'pt-3')}>
           {/* A heading, so a screen reader can step from section to section. */}
           <h3>
             <button
@@ -943,11 +942,11 @@ function SectionHead({
               data-open={menu || undefined}
               data-nav="section"
               className={cn(
-                'relative flex w-full items-center gap-2 text-left select-none [-webkit-touch-callout:none]',
+                'relative flex w-full items-center gap-2 text-start select-none [-webkit-touch-callout:none]',
                 'transition-colors duration-150',
                 roomy
-                  ? 'h-11 pr-5 pl-5 active:bg-fill-1 data-open:bg-fill-1'
-                  : 'h-8 [@media(pointer:coarse)]:h-11 rounded-lg pr-2 pl-4 focus-visible:-outline-offset-2 hover:bg-fill-1 active:bg-fill-2 data-open:bg-fill-2',
+                  ? 'min-h-11 px-5 pt-4 pb-1.5 active:bg-fill-1 data-open:bg-fill-1'
+                  : 'h-8 [@media(pointer:coarse)]:h-11 rounded-lg pe-2 ps-4 focus-visible:-outline-offset-2 hover:bg-fill-1 active:bg-fill-2 data-open:bg-fill-2',
                 lit && 'bg-accent-soft text-accent hover:bg-accent-soft',
                 lit && !folded && 'rounded-b-none',
               )}
@@ -956,7 +955,7 @@ function SectionHead({
                 className={cn(
                   'min-w-0 flex-1 truncate font-semibold',
                   roomy ? 'text-footnote' : 'text-caption',
-                  lit ? 'text-accent' : 'text-ink-2',
+                  lit ? 'text-accent' : roomy ? 'text-ink-3' : 'text-ink-2',
                 )}
               >
                 {section.name}
@@ -1210,7 +1209,7 @@ function RowLink({
         aria-current={selected ? 'page' : undefined}
         aria-label={label}
         className={cn(
-          'relative isolate flex w-full items-center text-left select-none [-webkit-touch-callout:none]',
+          'relative isolate flex w-full items-center text-start select-none [-webkit-touch-callout:none]',
           'transition-[background-color,transform] duration-200 ease-[var(--ease-out)]',
           // pl-3: a 52px Buddy's body starts ~9px into its box, so it lands on the 20px line.
           roomy
@@ -1316,7 +1315,7 @@ function RowLink({
                     className={cn('flex-none rounded-full bg-accent', roomy ? 'size-2.5' : 'size-2')}
                     initial={{ scale: 0.4, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
-                    exit={{ scale: 0.4, opacity: 0, transition: { duration: 0.16 } }}
+                    exit={{ scale: 0.4, opacity: 0, transition: { duration: calm ? 0.12 : 0.16 } }}
                     transition={calm ? { duration: 0.12 } : { type: 'spring', duration: 0.4, bounce: 0.35 }}
                   />
                 )}
@@ -1396,7 +1395,19 @@ export function AccessRequests({ density }: { density: Density }) {
   )
 }
 
-function RosterSkeleton({ density }: { density: Density }) {
+function ShortSkeleton() {
+  return (
+    <div aria-hidden>
+      {[65, 51, 73, 26].map(w => (
+        <div key={w} className="flex h-8 items-center [@media(pointer:coarse)]:h-[44px]">
+          <Bone className="h-3 rounded-full" style={{ width: w + '%' }} />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function RosterSkeleton({ density }: { density: Density }) {
   const roomy = density === 'roomy'
   return (
     <ul
@@ -1404,9 +1415,17 @@ function RosterSkeleton({ density }: { density: Density }) {
       aria-label="Loading agents"
       className={cn('animate-fade [animation-delay:120ms]', !roomy && 'px-2')}
     >
-      {[0.62, 0.48, 0.55].map((w, i) => (
-        <li key={i} className={cn('flex items-center', roomy ? 'gap-3.5 py-2.5 pr-5 pl-3' : 'gap-3 px-2.5 py-2')}>
-          <Bone className={cn('flex-none rounded-full', roomy ? 'size-13' : 'size-10')} />
+      {[0.62, 0.48, 0.55].map((w, i) => roomy ? (
+        <li key={i} className="px-5 pb-2">
+          <div className="flex h-12 items-center gap-3">
+            <Bone className="size-9 rounded-full" />
+            <Bone className="h-3 w-24 rounded-full" />
+          </div>
+          <div className="ms-12"><ShortSkeleton /></div>
+        </li>
+      ) : (
+        <li key={i} className="flex items-center gap-3 px-2.5 py-2">
+          <Bone className="size-10 flex-none rounded-full" />
           <span className="flex-1 space-y-2">
             <Bone className="h-3 rounded-full" style={{ width: `${w * 70}%` }} />
             <Bone className="h-2.5 rounded-full opacity-60" style={{ width: `${w * 100}%` }} />

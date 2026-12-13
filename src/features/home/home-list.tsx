@@ -1,5 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { AnimatePresence } from 'motion/react'
+import { Skeleton } from '@/ui/skeleton'
+import { LinesSkeleton } from '@/features/agent-page/chat-list'
 import { cn } from '@/lib/cn'
 import type { useAgentActions } from './actions'
 import type { Home } from './selection'
@@ -7,7 +9,7 @@ import { BuddyStrip } from './buddy-strip'
 import { ListTitle } from './list-title'
 import { SoloChats } from './solo'
 import { AllChats, FeedSkeleton } from './all-chats'
-import { AccessRequests, OutOfReach, Roster } from './roster'
+import { AccessRequests, OutOfReach, Roster, RosterSkeleton } from './roster'
 
 export function HomeList({
   home, actions, compact = false, selectedId, openChatId, children,
@@ -26,7 +28,20 @@ export function HomeList({
     <div className={cn('isolate', picked && 'hue-scope')} style={picked ? { '--hue': picked.hue } as CSSProperties : undefined}>
       <BuddyStrip home={home} actions={actions} compact={compact} />
       <AccessRequests density={density} />
-      {home.pending ? <FeedSkeleton compact={compact} /> :
+      {home.pending ? (
+        home.wantsCard ? <>
+          <div className={compact ? 'px-2 pt-3' : 'px-4 pt-5'}>
+            <Skeleton className={compact ? 'h-[60px] rounded-[18px]' : 'h-[68px] rounded-[24px]'} />
+          </div>
+          <div className={compact ? 'px-4 pt-4' : 'px-5 pt-5'}>
+            <LinesSkeleton plain compact={compact} />
+          </div>
+        </> : <>
+          <ListTitle view={view} choose={home.choose} compact={compact} />
+          {view === 'all' ? <FeedSkeleton compact={compact} /> :
+            <div className={compact ? 'pt-2' : 'pt-3'}><RosterSkeleton density={density} /></div>}
+        </>
+      ) :
         <AnimatePresence initial={false} presenceAffectsLayout={false}>
           {picked ? (
             <SoloChats key={picked.id} agent={picked} compact={compact} openChatId={openChatId}>

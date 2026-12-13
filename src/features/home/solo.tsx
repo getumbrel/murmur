@@ -67,7 +67,7 @@ function AgentCard({ agent, compact }: { agent: Agent; compact: boolean }) {
             <ChevronRight size={15} strokeWidth={2.4} aria-hidden className="mt-px flex-none text-ink-3 rtl:rotate-180" />
           </span>
           <span className={cn('relative block truncate', compact ? 'text-footnote' : 'text-subhead leading-[21px]',
-            asleep || !busy ? 'text-ink-2' : status.state === 'waiting' ? 'font-medium text-accent' : 'text-shimmer')}>
+            !asleep && status.state === 'working' ? 'text-shimmer' : 'text-ink-2')}>
             {line}
           </span>
         </Link>

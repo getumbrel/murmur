@@ -1,6 +1,6 @@
 import * as Popover from '@radix-ui/react-popover'
 import { Pencil, Trash2 } from 'lucide-react'
-import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'wouter'
 import { useServerTags } from '@/features/connection/tag'
 import { cn } from '@/lib/cn'
@@ -73,7 +73,7 @@ export function BuddyStrip({ home, actions, compact }: Props) {
     <div className="relative">
       <ul ref={list} aria-label="Agents" className={cn(
         'relative flex overflow-x-auto overscroll-x-contain pb-1 -mb-1 select-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
-        compact ? 'gap-1.5 px-4 pt-3' : 'gap-2.5 ps-[14px] pe-5 pt-5',
+        compact ? 'gap-1.5 px-4 pt-4 -mt-1' : 'gap-2.5 ps-[14px] pe-[18px] pt-4',
       )}
         onKeyDown={e => {
           const buttons = [...e.currentTarget.querySelectorAll('button')]
@@ -108,8 +108,8 @@ export function BuddyStrip({ home, actions, compact }: Props) {
           drag.current = undefined
         }}
       >
-        {!agents && [1, 2, 3, 4].map(i => (
-          <li key={i} className={compact ? 'h-[62px] w-[46px]' : 'h-[74px] w-16'}>
+        {!agents && (home.wantsCard ? [1] : [1, 2, 3, 4, 5]).map(i => (
+          <li key={i} className={compact ? 'h-[62px] w-[46px] flex-none' : 'h-[74px] w-16 flex-none'}>
             <Skeleton className={cn('mx-auto rounded-full', compact ? 'size-10' : 'size-13')} />
             <Skeleton className="mx-auto mt-2 h-2 w-8 rounded-full" />
           </li>
@@ -120,9 +120,10 @@ export function BuddyStrip({ home, actions, compact }: Props) {
               draggable={compact && view === 'agents' && !picked && !!actions.sections.sections.length} />
           </li>
         ))}
-        <li className="flex-none"><NewMenu compact={compact} dim={!!picked && !solo} onNewAgent={actions.newAgent} onNewGroup={actions.newGroup} /></li>
+        {agents && <li className="flex-none"><NewMenu compact={compact} dim={!!picked && !solo} onNewAgent={actions.newAgent} onNewGroup={actions.newGroup} /></li>}
       </ul>
-      {more && <span aria-hidden className="pointer-events-none absolute inset-y-0 end-0 w-10 bg-[linear-gradient(to_right,transparent,var(--bg))] rtl:rotate-180" />}
+      {more && <span aria-hidden className="pointer-events-none absolute inset-y-0 end-0 z-10 w-12 rtl:rotate-180"
+        style={{ backgroundImage: 'linear-gradient(to right, transparent, color-mix(in srgb, var(--bg) 60%, transparent) 38%, var(--bg) 92%)' }} />}
     </div>
   )
 }
@@ -153,12 +154,12 @@ function Tile({ agent, tag, home, actions, compact, draggable }: Props & { agent
             press.onClick(e)
             if (!e.defaultPrevented) home.pick(agent.id)
           }}
-          style={{ width: compact ? 46 : 64, '--hue': agent.hue } as CSSProperties}
-          className={cn('hue-scope pressable flex flex-col items-center rounded-lg transition-opacity duration-150 [-webkit-touch-callout:none]',
+          style={{ width: compact ? 46 : 64 }}
+          className={cn('pressable flex flex-col items-center rounded-lg transition-opacity duration-150 [-webkit-touch-callout:none]',
             home.picked && !picked && 'opacity-40')}
         >
           <span className="relative grid place-items-center" style={{ width: size, height: size }}>
-            {picked && !home.solo && <span className="absolute -inset-4 rounded-full bg-[radial-gradient(closest-side,oklch(from_var(--accent)_l_c_h/0.34),oklch(from_var(--accent)_l_c_h/0.12)_60%,transparent)]" />}
+            {picked && <span className="absolute -inset-4 rounded-full bg-[radial-gradient(closest-side,oklch(from_var(--accent)_l_c_h/0.34),oklch(from_var(--accent)_l_c_h/0.12)_60%,transparent)]" />}
             {waiting && <span className="absolute -inset-2.5 rounded-full bg-[radial-gradient(closest-side,oklch(from_var(--warning)_l_c_h/0.38),transparent)]" />}
             <Face size={size} hue={agent.hue} state={status.state} seed={agent.id} className="relative" />
             {unread && <span className="absolute top-0 end-0 size-3 rounded-full bg-accent ring-[2.5px] ring-bg" />}

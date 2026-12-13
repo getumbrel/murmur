@@ -104,7 +104,7 @@ export function useHome(compact = false) {
   })
   return {
     agents: agents.data, pending: !away && (agents.isPending || groups.isPending), failed: agents.isError || (!!away && !agents.data),
-    picked, solo, pick, view,
+    picked, solo, pick, view, wantsCard: !!selection || agents.data?.length === 1,
     choose: (view: View) => { rememberView(view); setView(view) },
   }
 }

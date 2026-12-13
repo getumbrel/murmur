@@ -173,7 +173,7 @@ function Words({ compact, title, name, at, unread, busy, more, children }: {
             <span className={cn(waiting ? 'font-medium text-accent' : busy ? 'text-shimmer' : unread && 'text-ink')}>{children}</span></>}
         </span>
         {(waiting || unread) && <span role="img" aria-label={waiting ? 'Needs you' : 'New messages'}
-          className={cn('flex-none rounded-full', compact ? 'size-2' : 'size-2.5', waiting ? 'bg-warning' : 'bg-accent')} />}
+          className={cn('flex-none rounded-full', compact ? 'size-2' : 'size-2.5', 'bg-accent')} />}
       </span>
     </span>
   )
@@ -183,11 +183,13 @@ export function FeedSkeleton({ compact }: { compact: boolean }) {
   return (
     <div role="status" className={compact ? 'px-4 pt-2' : 'px-5 pt-3'}>
       <span className="sr-only">Loading chats</span>
-      <Skeleton className="mb-2 h-3 w-12 rounded-full" />
+      <div className={cn('flex items-center', compact ? 'h-[18px]' : 'h-5')}>
+        <Skeleton className="h-3 w-12 rounded-full" />
+      </div>
       {[60, 72, 52, 68].map(width => (
         <div key={width} className={cn('flex items-center', compact ? 'gap-2.5 py-[7px]' : 'gap-3 py-2.5')}>
           <Skeleton className={cn('flex-none rounded-full', compact ? 'size-[34px]' : 'size-11')} />
-          <div className="flex-1 space-y-2">
+          <div className={cn('flex flex-1 flex-col justify-center gap-2', compact ? 'h-[38px]' : 'h-11')}>
             <Skeleton className="h-3 rounded-full" style={{ width: width + '%' }} />
             <Skeleton className="h-2.5 w-4/5 rounded-full" />
           </div>

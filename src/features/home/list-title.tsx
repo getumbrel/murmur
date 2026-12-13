@@ -42,7 +42,7 @@ export function ListTitle({ view, choose, compact }: { view: View; choose: (view
                 key={key}
                 role="menuitemradio"
                 aria-checked={view === key}
-                className="flex min-h-[44px] w-full items-center justify-between gap-1 px-4 py-2 text-start outline-none hover:bg-fill-1 focus-visible:bg-fill-1 active:bg-fill-2"
+                className="flex min-h-[44px] w-full items-center gap-3 px-4 py-2 text-start outline-none hover:bg-fill-1 focus-visible:bg-fill-1 active:bg-fill-2"
                 onClick={() => { choose(key); setOpen(false) }}
               >
                 <span>

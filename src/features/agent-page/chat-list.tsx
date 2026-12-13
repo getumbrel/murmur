@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { isValidElement, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { MoreChats, type Paging } from './pages'
 import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, motion } from 'motion/react'
@@ -195,7 +195,7 @@ export const ChatList = memo(function ChatList({
       )}
       {pending ? (
         lines ? (
-          <LinesSkeleton plain={plain} />
+          <LinesSkeleton plain={plain} compact={compact} />
         ) : (
           <div role="status" className="list-group overflow-hidden rounded-xl bg-fill-1">
             <span className="sr-only">Loading chats</span>
@@ -241,7 +241,7 @@ export const ChatList = memo(function ChatList({
           <AnimatePresence initial={false} presenceAffectsLayout={false}>
             {items.map((item, position) =>
               'label' in item ? (
-                <ShelfLabel key={`shelf:${item.label}`} order={position}>
+                <ShelfLabel key={`shelf:${item.label}`} order={position} compact={compact}>
                   {item.label}
                 </ShelfLabel>
               ) : (
@@ -344,7 +344,7 @@ export function chatOptions(
   }
 }
 
-export function RowPosition({ position, children }: { position: number; children: React.ReactNode }) {
+export const RowPosition = memo(function RowPosition({ position, children }: { position: number; children: React.ReactNode }) {
   const reduce = usePrefersReducedMotion()
   return (
     <motion.li
@@ -353,13 +353,23 @@ export function RowPosition({ position, children }: { position: number; children
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
-      transition={{ duration: 0.14, layout: { type: 'spring', stiffness: 420, damping: 40 } }}
+      transition={{ duration: reduce ? 0.12 : 0.14, layout: { type: 'spring', stiffness: 420, damping: 40 } }}
       className="group relative overflow-hidden"
     >
       {children}
     </motion.li>
   )
-}
+}, (a, b) => {
+  // Lists recreate the child elements each time a page or a line changes.
+  // Leave the motion wrapper alone when the row and its position stayed put.
+  if (a.position !== b.position) return false
+  const x = a.children
+  const y = b.children
+  if (!isValidElement<Record<string, unknown>>(x) || !isValidElement<Record<string, unknown>>(y)) return x === y
+  const keys = Object.keys(x.props)
+  return x.type === y.type && x.key === y.key && keys.length === Object.keys(y.props).length &&
+    keys.every(k => Object.hasOwn(y.props, k) && Object.is(x.props[k], y.props[k]))
+})
 
 export const ChatRow = memo(function ChatRow({
   agentId,
@@ -449,7 +459,7 @@ export const ChatRow = memo(function ChatRow({
           className={cn(
             'pointer-events-none absolute top-0 z-10 h-[0.5px]',
             lines ? first && 'hidden' : 'group-first:hidden',
-            compact ? 'hidden' : children ? 'start-[76px] end-0 bg-line' : plain ? 'start-5 end-0 bg-line' : 'right-0 left-4 bg-line-strong',
+            compact ? 'hidden' : children ? 'start-[76px] end-0 bg-line' : plain ? 'start-5 end-0 bg-line' : 'end-0 start-4 bg-line-strong',
           )}
         />
         {leading && (
@@ -507,13 +517,14 @@ export const ChatRow = memo(function ChatRow({
               if (!e.defaultPrevented) onOpen?.()
             }}
             className={cn(
-              'relative flex min-w-0 flex-1 items-center gap-3 text-left select-none [-webkit-touch-callout:none] focus-visible:-outline-offset-2',
-              compact ? 'gap-2.5 px-2 py-[7px]' : plain ? 'px-5 py-2.5' : lines ? 'px-4 py-2.5' : 'min-h-15 py-2.5 pr-4 pl-4',
+              'relative flex min-w-0 flex-1 items-center text-start select-none [-webkit-touch-callout:none] focus-visible:-outline-offset-2',
+              compact ? 'gap-2.5 px-2 py-[7px]' : plain ? 'gap-3 px-5 py-2.5' : lines ? 'gap-3 px-4 py-2.5' : 'min-h-15 gap-3 px-4 py-2.5',
               !plain && menu.length > 0 && '[@media(hover:hover)]:pr-2',
             )}
           >
             {children ?? (lines ? (
               <Lines
+                compact={compact}
                 agentId={agentId}
                 chat={chat}
                 line={line}
@@ -601,20 +612,21 @@ function PinMark({ className }: { className?: string }) {
 }
 
 /** The name of a shelf of chats ("Today"), on the rows' own line. It comes and goes with its chats. */
-const ShelfLabel = memo(function ShelfLabel({ children, order }: { children: string; order: number }) {
+const ShelfLabel = memo(function ShelfLabel({ children, order, compact }: { children: string; order: number; compact?: boolean }) {
+  const reduce = usePrefersReducedMotion()
   return (
     <motion.li
-      layout="position"
+      layout={reduce ? false : 'position'}
       layoutDependency={order}
       role="presentation"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0, height: 0 }}
-      transition={{ duration: 0.14, layout: { type: 'spring', stiffness: 420, damping: 40 } }}
+      exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+      transition={{ duration: reduce ? 0.12 : 0.14, layout: { type: 'spring', stiffness: 420, damping: 40 } }}
       className="overflow-hidden"
     >
       {/* (No room above the first: whatever is over the list keeps its own.) */}
-      <h2 className="px-5 pt-3 pb-0.5 text-footnote font-semibold text-ink-3 [li:first-child>&]:pt-0">{children}</h2>
+      <h2 className={cn('pt-3 pb-0.5 font-semibold text-ink-3 [li:first-child>&]:pt-0', compact ? 'px-2 text-caption' : 'px-5 text-footnote')}>{children}</h2>
     </motion.li>
   )
 })
@@ -631,6 +643,7 @@ const ShelfLabel = memo(function ShelfLabel({ children, order }: { children: str
  * `more`: with a pointer, the time steps aside for the "…".
  */
 function Lines({
+  compact,
   agentId,
   chat,
   line,
@@ -643,6 +656,7 @@ function Lines({
 }: {
   agentId: string
   chat: AgentChat
+  compact?: boolean
   line: ChatLine | undefined
   stands: LineState
   eased: boolean
@@ -670,13 +684,14 @@ function Lines({
           'flex min-w-0 items-baseline gap-2',
           eased && 'transition-transform duration-300 ease-[var(--ease-out)] motion-reduce:transition-none',
           // Half the second line's height: the middle of the row.
-          alone && 'translate-y-[0.65625rem] delay-200',
+          alone && (compact ? 'translate-y-[9px] delay-200' : 'translate-y-[0.65625rem] delay-200'),
         )}
       >
         <span
           title={chat.title}
           className={cn(
-            'min-w-0 flex-1 truncate text-body leading-5.5 tracking-[-0.011em]',
+            'min-w-0 flex-1 truncate tracking-[-0.011em]',
+            compact ? 'text-subhead leading-5' : 'text-body leading-5.5',
             unread || waiting ? 'font-semibold' : 'font-medium',
           )}
         >
@@ -685,7 +700,8 @@ function Lines({
         <span
           className={cn(
             // Its words set the baseline; the small marks before them centre on it.
-            'flex max-w-[60%] flex-none items-baseline gap-1 text-footnote tabular-nums text-ink-3 transition-opacity',
+            'flex max-w-[60%] flex-none items-baseline gap-1 tabular-nums text-ink-3 transition-opacity',
+            compact ? 'text-caption' : 'text-footnote',
             more &&
               '[@media(hover:hover)]:group-hover:opacity-0 [@media(hover:hover)]:group-has-[[data-open]]:opacity-0 group-has-[button:focus-visible]:opacity-0',
           )}
@@ -707,9 +723,9 @@ function Lines({
             {chat.busy ? 'now' : <When at={chat.at} shelved={shelved} />}
           </span>
         </span>
-        {alone && unread && <UnreadDot />}
+        {alone && unread && <UnreadDot compact={compact} />}
       </span>
-      <span className="flex h-5.25 items-center gap-2">
+      <span className={cn('flex items-center gap-2', compact ? 'h-[18px] text-footnote leading-[18px]' : 'h-5.25 text-subhead leading-5.25')}>
         {/* One line at a time; a new one fades in over the one it replaces. */}
         <span className="relative h-full min-w-0 flex-1">
           <AnimatePresence initial={false}>
@@ -738,19 +754,20 @@ function Lines({
           </AnimatePresence>
         </span>
         {waiting ? (
-          <span role="img" aria-label="Needs you" className="size-2.5 flex-none rounded-full bg-warning" />
+          <UnreadDot compact={compact} waiting />
         ) : (
-          !alone && unread && <UnreadDot />
+          !alone && unread && <UnreadDot compact={compact} />
         )}
       </span>
     </span>
   )
 }
 
-const lineText = 'block min-w-0 flex-1 truncate text-subhead leading-5.25'
+const lineText = 'block min-w-0 flex-1 truncate'
 
-function UnreadDot() {
-  return <span role="img" aria-label="New messages" className="size-2.5 flex-none self-center rounded-full bg-accent" />
+function UnreadDot({ compact, waiting }: { compact?: boolean; waiting?: boolean }) {
+  return <span role="img" aria-label={waiting ? 'Needs you' : 'New messages'}
+    className={cn('flex-none self-center rounded-full bg-accent', compact ? 'size-2' : 'size-2.5')} />
 }
 
 /**
@@ -800,7 +817,7 @@ function Asking({ chat }: { chat: AgentChat }) {
 const cardNote = 'rounded-xl bg-fill-1 px-4 py-6'
 const plainNote = 'px-4 py-8'
 
-function LinesSkeleton({ plain }: { plain: boolean }) {
+export function LinesSkeleton({ plain, compact }: { plain: boolean; compact?: boolean }) {
   const widths = [58, 74, 46]
   return (
     <div
@@ -809,23 +826,23 @@ function LinesSkeleton({ plain }: { plain: boolean }) {
     >
       <span className="sr-only">Loading chats</span>
       {plain && (
-        <span className="flex h-5.5 items-start">
+        <span className={cn('flex items-start', compact ? 'h-[18px]' : 'h-5')}>
           <Skeleton className="mt-1 h-2.5 w-11 rounded-full" />
         </span>
       )}
       {widths.map((w, i) => (
-        <div key={i} className={cn('relative py-2.5', !plain && 'px-4')}>
-          {i > 0 && (
+        <div key={i} className={cn('relative', compact ? 'py-[7px]' : 'py-2.5', !plain && 'px-4')}>
+          {!compact && i > 0 && (
             <span
               aria-hidden
               className={cn('absolute top-0 right-0 h-[0.5px]', plain ? 'left-0 bg-line' : 'left-4 bg-line-strong')}
             />
           )}
-          <span className="flex h-5.5 items-center justify-between gap-6">
+          <span className={cn('flex items-center justify-between gap-6', compact ? 'h-5' : 'h-5.5')}>
             <Skeleton className="h-3.5 rounded-full" style={{ width: `${w}%` }} />
             <Skeleton className="h-2.5 w-10 flex-none rounded-full opacity-60" />
           </span>
-          <span className="flex h-5.25 items-center">
+          <span className={cn('flex items-center', compact ? 'h-[18px]' : 'h-5.25')}>
             <Skeleton className="h-2.5 rounded-full opacity-60" style={{ width: `${Math.min(92, w + 22)}%` }} />
           </span>
         </div>
@@ -851,7 +868,7 @@ function ArchivedRow({ count, plain, onOpen }: { count: number; plain: boolean; 
       onClick={onOpen}
       aria-haspopup="dialog"
       className={cn(
-        'relative flex items-center gap-3 text-left transition-colors select-none focus-visible:-outline-offset-2',
+        'relative flex items-center gap-3 text-start transition-colors select-none focus-visible:-outline-offset-2',
         plain
           ? '-mx-5 mt-2 flex min-h-13 px-5 text-ink-2 hover:bg-fill-1 active:bg-fill-2'
           : 'mt-3 min-h-12 w-full rounded-xl bg-fill-1 px-4 hover:bg-fill-2 active:bg-fill-3',
