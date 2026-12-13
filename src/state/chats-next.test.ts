@@ -31,7 +31,7 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => void stored.delete(k),
 })
 
-const { getChat, heldBack, openChat, send, sendNext, stop, takeBack, useChats, wireChats } = await import('./chats')
+const { getChat, heldBack, openChat, regenerate, send, sendNext, stop, takeBack, useChats, wireChats } = await import('./chats')
 const { held } = await import('./outbox')
 
 const said = (items: ChatItem[]) =>
@@ -296,6 +296,23 @@ describe('a message sent mid-reply', () => {
     expect(submits()).toEqual([expect.objectContaining({ text: 'Keep it cheap' })])
     expect(mine(id)).not.toHaveProperty('steered')
     expect(mine(id)).not.toHaveProperty('steering')
+  })
+
+  it('checks the saved correction before Try again can send it a second time', async () => {
+    const id = await replying()
+    rpc.mockClear()
+    rpc.mockImplementation(async (method) => {
+      if (method === 'session.steer') throw new Error('Timed out')
+      return method === 'session.resume' ? { session_id: 'rt', running: true } : {}
+    })
+    await send(id, 'Keep it cheap')
+    await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === 'session.resume')).toBe(true))
+    emit('error', { message: 'The reply failed' })
+    get.mockResolvedValue({ messages: [...LISBON, { id: 2, role: 'user', timestamp: 2, content: 'Keep it cheap' }] })
+    await regenerate(id)
+    expect(submits()).toEqual([])
+    expect(mine(id)).toMatchObject({ rowId: 2 })
+    expect(held(id)).toEqual([])
   })
 
   it.each([true, false])('checks a lost acknowledgement without sending again (saved: %s)', async (saved) => {

@@ -2612,6 +2612,9 @@ async function retry(id: string) {
   const chat = getChat(id)
   const lastUser = chat?.items.findLast((i) => i.kind === 'user')
   if (!chat || !lastUser || lastUser.kind !== 'user') return
+  // If the reply failed before we heard back about a correction, retry the
+  // check for its row. A fresh submission could ask the same thing twice.
+  if (lastUser.checkingAfter != null) return fillGap(id, gaps.get(id) ?? newestHere(id))
   asked.set(id, Date.now())
   const status = useConnection.getState(hermesOf(chat.profile)).state === 'open' ? 'thinking' : 'idle'
   patch(id, (c) => ({ items: c.items.filter((i) => i.kind !== 'error'), status }))
@@ -3565,7 +3568,7 @@ function onEvent(ev: GatewayEvent) {
       const checking = items.some((i) => i.kind === 'user' && i.checkingAfter != null)
       const through = split || checking || unanswered || crossed || (saved != null && !here) ? final ?? saved ?? newestHere(id) : gaps.get(id)
       if (through != null) void fillGap(id, through)
-      else if (split || (saved == null && elsewhere && missing)) void catchUp(id, false)
+      else if (saved == null && elsewhere && missing) void catchUp(id, false)
       return
     }
 
