@@ -136,3 +136,29 @@ it('keeps the saved main pin until a page or the roster explicitly removes it', 
   expect(render()).not.toContain('aria-label="Pinned"')
   client.clear()
 })
+
+it('checks an extra pin against its own list when the roster has no newest chat', () => {
+  const client = new QueryClient()
+  const agent = { id: 'scout', name: 'Scout', hue: 24 }
+  const pin = { id: 'answer', profile: 'scout', title: 'Tomatoes', message_count: 2, last_active: 1, pinned: true }
+  const other = { ...pin, id: 'new', title: 'Carrots', last_active: 2, pinned: false }
+  const full = Array.from({ length: 60 }, (_, i) => ({ ...other, id: String(i), profile: 'basil', last_active: 80 - i }))
+  const page = { sessions: [...full, pin], total: 62 }
+  client.setQueryData(agentsKey, [agent])
+  client.setQueryData(['home-pages', null, null], { parts: [{ server: null, offset: 0, page }] })
+  const render = () => renderToStaticMarkup(<QueryClientProvider client={client}>
+    <AllChats compact>{null}</AllChats>
+  </QueryClientProvider>)
+  const mark = 'aria-label="New messages"'
+  const individual = (first: typeof pin) => client.setQueryData(['home-pages', null, 'scout'], {
+    parts: [{ server: null, owner: 'scout', offset: 0, page: { sessions: [first] } }],
+  })
+  expect(render()).toContain('Tomatoes')
+  expect(render()).not.toContain(mark)
+  individual(other)
+  expect(render()).not.toContain(mark)
+  expect(render()).not.toContain('Carrots')
+  individual(pin)
+  expect(render()).toContain(mark)
+  client.clear()
+})

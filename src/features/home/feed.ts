@@ -70,6 +70,7 @@ const compareRows = (a: Entry, b: Entry) => compareSettled(a, b) || rowKey(a).lo
 export function mergeFeed(
   direct: Direct[], groups: GroupRow[], cutoff: number, gone: ReadonlySet<string>,
   activity: Readonly<Record<string, ChatActivity>>, agents: Agent[] = [],
+  heads = new Map<string, Stored | undefined>(),
 ): Entry[] {
   const rows: Entry[] = []
   for (const group of groups) for (const chat of group.chats) {
@@ -94,14 +95,20 @@ export function mergeFeed(
   }
   // A combined page can have only an extra pin for a quieter agent. Its
   // newer conversation still owns the dot, even before it's in view.
-  for (const { id: agent, lastChat: last } of agents) {
+  for (const { id: agent, lastChat } of agents) {
     const candidate = newest.get(agent)
-    if (!candidate || !last || last.routine || !cutoff) continue
+    if (!candidate || !cutoff || candidate.busy === 'waiting') continue
+    const first = heads.get(agent)
+    const last = first ? { id: first.id, at: at(first) } : lastChat?.routine ? undefined : lastChat
+    if (!last) {
+      // Keep the pin visible while its own list confirms the dot.
+      if (heads.has(agent) && candidate.pinned && candidate.at < cutoff) newest.delete(agent)
+      continue
+    }
     const key = rowKey({ agent, id: last.id })
     if (seen.has(key) || gone.has(key) || deletedChats(agent)?.has(last.id)) continue
     const busy = activityFor(activity, agent, last.id)
-    const at = placeAt(key, last.at, busy, now)
-    if (candidate.busy !== 'waiting' && at > candidate.at) newest.delete(agent)
+    if (placeAt(key, last.at, busy, now) > candidate.at) newest.delete(agent)
   }
   for (const row of newest.values()) row.latest = true
   rows.sort(compareRows)
@@ -126,7 +133,7 @@ const kept = (agent: string) => ['chats', agent, 'home'] as const
 export function useFeed() {
   const qc = useQueryClient()
   const { data: agents = [] } = useAgents()
-  const { parts, answered, denied, cutoff, failed, paging } = useWindows(agents.map(a => a.id))
+  const { parts, heads, answered, denied, cutoff, failed, paging } = useWindows(agents)
   const saved = useQueries({ queries: agents.map(a => ({
     queryKey: kept(a.id), enabled: false, queryFn: async (): Promise<Direct[]> => [],
   })) })
@@ -176,7 +183,7 @@ export function useFeed() {
   const groups = useGroupRows()
   const gone = useGone(s => s.ids)
   const activity = useChatActivities()
-  const data = useSameRows(mergeFeed([...direct, ...missing], groups, cutoff, gone, activity, current))!
+  const data = useSameRows(mergeFeed([...direct, ...missing], groups, cutoff, gone, activity, current, heads))!
   useRestPositions(data)
   const pending = !data.length && !parts.length && paging.busy
   return { agents, data, pending, failed, paging, withRuns, report }

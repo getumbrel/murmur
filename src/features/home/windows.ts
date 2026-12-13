@@ -1,7 +1,8 @@
 import { useRef } from 'react'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
-import { byHermes, hermesOf, profileOf } from '@/hermes/instance'
+import { agentIdOn, byHermes, hermesOf, profileOf } from '@/hermes/instance'
 import { api, HermesError, on } from '@/hermes/rest'
+import type { Agent } from '@/state/agents'
 import { useServers } from '@/state/connection'
 import { stillOn } from '@/state/kept'
 import { heardReads } from '@/state/seen'
@@ -153,7 +154,27 @@ function useSources(sources: Source[], versions: Map<string, string | undefined>
   })
 }
 
-export function useWindows(ids: string[]) {
+// An extra pin doesn't say which conversation moved last. If the roster
+// can't say either, consult that owner's list without moving the boundary.
+function extraPins(parts: Part[], agents: Agent[]) {
+  const extras = new Set<string>()
+  for (const { server, owner, page } of parts) {
+    if (owner) continue
+    for (const row of page.sessions.slice(PAGE))
+      if (row.profile && row.pinned && !row.archived && !row.hidden && row.message_count) extras.add(agentIdOn(server, row.profile))
+  }
+  if (!extras.size) return []
+  for (const { server, owner, page } of parts) {
+    if (owner) continue
+    for (const row of page.sessions.slice(0, PAGE))
+      if (row.profile && !row.archived && !row.hidden && row.message_count) extras.delete(agentIdOn(server, row.profile))
+  }
+  return agents.flatMap(({ id, lastChat }) =>
+    extras.has(id) && (!lastChat || lastChat.routine) ? [{ server: hermesOf(id), owner: id }] : [])
+}
+
+export function useWindows(agents: Agent[]) {
+  const ids = agents.map(a => a.id)
   const servers = byHermes(ids)
   const versions = new Map(useServers().map(s => [s.id, s.hermesVersion]))
   const individual = new Set([...servers.keys()].filter(id => capped(versions.get(id ?? ''))))
@@ -172,6 +193,12 @@ export function useWindows(ids: string[]) {
     if (forbidden) for (const id of owners) denied.add(id)
   }
   const parts = readings.flatMap(r => r.data?.parts ?? [])
+  const checks = useSources(extraPins(parts, agents), versions)
+  const heads = new Map<string, Stored | undefined>()
+  for (const { source, data } of checks) {
+    const first = data?.parts[0]?.page.sessions.find(r => !r.archived && !r.hidden && r.message_count)
+    heads.set(source.owner!, first)
+  }
   const active = readings.filter(r => !r.failed)
   const failed = readings.filter(r => r.failed)
   // While an agent is still answering, Home uses its last saved rows.
@@ -186,5 +213,5 @@ export function useWindows(ids: string[]) {
   const busy = !ready.length && readings.some(r => r.busy)
   const load = () => Promise.all(ready.length ? ready.map(r => r.load()) : failed.map(r => r.retry()))
   const paging = { busy, more: busy || !!next.length || !!failed.length, load, failed: !!failed.length && !next.length }
-  return { parts, answered, denied, cutoff, paging, failed: !!failed.length }
+  return { parts, heads, answered, denied, cutoff, paging, failed: !!failed.length }
 }
