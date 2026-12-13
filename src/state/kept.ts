@@ -536,10 +536,11 @@ export async function forgetKeptAgent(agent: string, ids: Set<string>, here: boo
   }
 }
 
-const forgetting = new Set<(hermes: string) => void>()
+type ForgetServer = (hermes: string, clearStorage: boolean) => void
+const forgetting = new Set<ForgetServer>()
 
 /** Let go of any local copies at the same time as the ones on disk. */
-export function onForgetKeptFor(forget: (hermes: string) => void) {
+export function onForgetKeptFor(forget: ForgetServer) {
   forgetting.add(forget)
   return () => void forgetting.delete(forget)
 }
@@ -555,7 +556,7 @@ export function forgetKeptFor(hermes: string) {
   for (const agent of departed) if (hermesOf(agent) === hermes) departed.delete(agent)
   for (const agent of listedAt.keys()) if (hermesOf(agent) === hermes) listedAt.delete(agent)
   revisions.delete(of)
-  for (const forget of forgetting) forget(hermes)
+  for (const forget of forgetting) forget(hermes, next === here)
   // Another tab has already cleared the old copy and may have saved the new one.
   if (next !== here) return
   const theirs = filedUnder(hermes)

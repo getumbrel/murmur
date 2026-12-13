@@ -2750,9 +2750,7 @@ export function chatGone(id: string, profile: string, here = false) {
   forgetSaid(profile, id, here)
   const chat = getChat(id)
   if (chat ? chat.profile !== profile : !here) return
-  const hermes = hermesOf(profile)
-  keepOn('murmur:outbox:' + id, hermes, undefined)
-  keepOn('murmur:chat-pick:' + id, hermes, undefined)
+  forgetChatStorage(id, hermesOf(profile))
   forget(id)
   useChats.setState((s) => {
     const chats = { ...s.chats }
@@ -2788,6 +2786,11 @@ async function deleteHere(id: string, profile: string, call: typeof rpc, close: 
   }
 }
 
+function forgetChatStorage(id: string, hermes: string | null) {
+  keepOn('murmur:outbox:' + id, hermes, undefined)
+  keepOn('murmur:chat-pick:' + id, hermes, undefined)
+}
+
 /** Retire the open copy. Its owner clears storage on the server the chat came from. */
 function forget(id: string) {
   const live = getChat(id)?.runtimeId
@@ -2821,7 +2824,10 @@ function forget(id: string) {
 }
 
 // A restored page can still be waiting on history when the address changes.
-onForgetKeptFor((hermes) => forgetChats((agent) => hermesOf(agent) === hermes))
+onForgetKeptFor((hermes, clearStorage) => {
+  const ids = forgetChats((agent) => hermesOf(agent) === hermes)
+  if (clearStorage) for (const id of ids) forgetChatStorage(id, hermes)
+})
 
 export function forgetChats(matches: (agent: string) => boolean) {
   const ids = new Set<string>()

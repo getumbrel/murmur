@@ -10,7 +10,7 @@ import { api } from '@/hermes/rest'
 import { agentsKey, deleteAgent, forgetAgent, rosterQuery, saysGone, toAgent, toSummary } from './agents'
 import { deleteChat, findKept, getChat, updateChat, useChats } from './chats'
 import { applyServers, type KnownHermes } from './connection'
-import { agentListed, keepChat, keptChat, keepLists, rewriteKeptList, rosterRevision } from './kept'
+import { agentListed, keepChat, keptChat, keepLists, rewriteKeptList, rosterRevision, serverGeneration } from './kept'
 import { tellTabs } from './tabs'
 import { noteAnswer } from '@/hermes/route'
 import { fetchSaid, forgetSaid, forgetUnknown, watchSaid } from './said'
@@ -392,6 +392,24 @@ describe('when something changed while the phone was away', () => {
     notice('atlas', { kind: 'deleted', id: 'walk' })()
     await vi.advanceTimersByTimeAsync(0)
     expect((await keptChat('walk', 'default'))?.items).toEqual(chat.items)
+  })
+
+  it.each([false, true])('clears only the old server’s queued words when its address changes (already changed elsewhere: %s)', async (elsewhere) => {
+    await findKept('walk', 'default', true)
+    expect(getChat('walk')?.profile).toBe('default')
+    noteAnswer('vps', { sessions: [{ id: 'walk', profile: 'default' }] })
+    if (elsewhere) localStorage.setItem('murmur:kept-generation', String(serverGeneration('env') + 1))
+    const words = JSON.stringify([{ id: 'pending', text: 'Coffee', next: true }])
+    for (const prefix of ['murmur:', 'murmur@vps:']) {
+      localStorage.setItem(prefix + 'outbox:walk', words)
+      localStorage.setItem(prefix + 'chat-pick:walk', 'chosen')
+    }
+    replace('http://second')
+    expect(getChat('walk')).toBeUndefined()
+    expect(localStorage.getItem('murmur:outbox:walk')).toBe(elsewhere ? words : null)
+    expect(localStorage.getItem('murmur:chat-pick:walk')).toBe(elsewhere ? 'chosen' : null)
+    expect(localStorage.getItem('murmur@vps:outbox:walk')).toBe(words)
+    expect(localStorage.getItem('murmur@vps:chat-pick:walk')).toBe('chosen')
   })
 
   it('cannot put back a conversation between two delayed notices of removal', async () => {
