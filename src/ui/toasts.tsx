@@ -29,7 +29,9 @@ export function Toasts({ inset = 0 }: { inset?: number }) {
       onFocusCapture={(event) => {
         // Sonner otherwise moves focus back to the entry point even on an ordinary Tab out.
         event.stopPropagation()
-        if (!event.currentTarget.contains(event.relatedTarget)) previous.current = event.relatedTarget
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          previous.current = event.relatedTarget instanceof HTMLElement ? event.relatedTarget : null
+        }
         focused.current = event.target
       }}
       onBlurCapture={(event) => {
