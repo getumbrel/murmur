@@ -440,7 +440,13 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
     val uri = url?.toUri() ?: return
     if (!isMurmur || (uri.scheme != "http" && uri.scheme != "https")) return
     model.moved(if (isLocal(url)) null else uri.host?.let { Elsewhere(it, uri.scheme == "https") })
-    if (isLocal(url)) window.murmurAt(uri.path ?: "/")
+    if (isLocal(url)) {
+      window.murmurAt(uri.path ?: "/")
+      val here = uri.encodedPath ?: "/"
+      if (here.startsWith("/__app/")) return
+      path = here + (uri.encodedQuery?.let { "?$it" } ?: "") + (uri.encodedFragment?.let { "#$it" } ?: "")
+      model.remember(page, here)
+    }
   }
 
   /** An empty "Forbidden" for a request to another port of this device; null lets anything else go as it would. (On the web view's own thread.) */
@@ -450,13 +456,9 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
     return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0)))
   }
 
-  /** Where the page is in its history, for back. */
-  val path: String
-    get() {
-      val uri = url?.toUri()
-      if (uri == null || !isLocal(url)) return page.path
-      return (uri.encodedPath ?: "/") + (uri.encodedQuery?.let { "?$it" } ?: "")
-    }
+  /** Remember it while the view is alive. Once its renderer is gone we can't ask it for its URL. */
+  var path: String = page.path
+    private set
 
   // ── What the page asks for ────────────────────────────────────────────────
 

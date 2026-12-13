@@ -118,6 +118,18 @@ class Model(private val app: Application) {
   val version: String = BuildConfig.VERSION_NAME
 
   private val prefs = app.getSharedPreferences("murmur", Context.MODE_PRIVATE)
+  private val screen = Regex("/(?:agents|settings(?:/[^/]+)?|(?:agent|chats|made|group)/[^/]+|chat/[^/]+(?:/[^/]+)?)?")
+
+  // The screen, saved as it changes, also survives Android ending the whole process. No sign-ins or one-time actions.
+  private fun lastPath(id: String, fallback: String = "/") = prefs.getString("place.$id", null) ?: fallback
+
+  fun showMark(page: Page?) = page != null && !prefs.contains("place.${page.profile}")
+
+  fun remember(page: Page, path: String) {
+    if (page != state.value.murmur || !screen.matches(path)) return
+    prefs.edit { putString("place.${page.profile}", path) }
+  }
+
   private val main = Handler(Looper.getMainLooper())
 
   val relay: Relay
@@ -188,7 +200,7 @@ class Model(private val app: Application) {
     val first = relay.server
     state = MutableStateFlow(
       Shown(
-        murmur = first?.let { Page(Page.Kind.Murmur(it.id), "/") },
+        murmur = first?.let { Page(Page.Kind.Murmur(it.id), lastPath(it.id)) },
         own = if (first == null) Page(Page.Kind.Shell, "/__app/") else null,
         theme = theme(look["theme"]),
         whole = prefs.getStringSet("whole", null).orEmpty(),
@@ -326,7 +338,13 @@ class Model(private val app: Application) {
    */
   fun windowMade() {
     cover()
-    update { it.copy(murmur = it.murmur?.let { page -> next(page.kind, page.path) }, own = it.own?.let { page -> next(page.kind, page.path) }, ownUp = it.own == null || it.murmur == null) }
+    update {
+      it.copy(
+        murmur = it.murmur?.let { page -> next(page.kind, lastPath(page.profile, page.path)) },
+        own = it.own?.let { page -> next(page.kind, page.path) },
+        ownUp = it.own == null || it.murmur == null,
+      )
+    }
   }
 
   /** When pages' renderers went away lately, by the page's storage. */
@@ -344,7 +362,6 @@ class Model(private val app: Application) {
     while (times.isNotEmpty() && now - times.first() > 60_000_000_000L) times.removeFirst()
     val again = times.size <= REBUILDS
     if (!again) Log.w(TAG, "A page keeps ending its renderer: it isn't built again")
-    if (page == state.value.murmur && again) cover()
     update {
       when {
         page == it.murmur && again -> it.copy(murmur = next(page.kind, path))
@@ -381,6 +398,7 @@ class Model(private val app: Application) {
    * another of the Murmurs this device knows takes nothing from the one that was open.)
    */
   private fun forgot(id: String) {
+    prefs.edit { remove("place.$id") }
     // Its notifications' keys too: what it sends from now on can't be opened here.
     Notifier.forget(id)
     val page = Page(Page.Kind.Murmur(id), "/")
