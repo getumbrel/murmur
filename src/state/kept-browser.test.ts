@@ -35,7 +35,7 @@ it('clears unopened chats at the old address even when the browser reorders stor
   }
 }, 30_000)
 
-it.for(['https', 'http'])('lets only one tab take a message over %s', async (protocol, { skip }) => {
+it.for(['https', 'http'])('lets only one tab take a message over %s', { timeout: 30_000 }, async (protocol, { skip }) => {
   if (!existsSync(chromium.executablePath())) return skip()
   const bundle = await build({
     entryPoints: ['src/state/outbox.ts'], alias: { '@': resolve('src') }, bundle: true, write: false,
@@ -62,4 +62,4 @@ it.for(['https', 'http'])('lets only one tab take a message over %s', async (pro
   } finally {
     await browser.close()
   }
-}, 30_000)
+})
