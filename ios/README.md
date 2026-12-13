@@ -7,6 +7,8 @@ A small Swift app that shows a person's own Murmur in a web view, at home and aw
 - [`docs/ANYWHERE.md`](../docs/ANYWHERE.md): how the app reaches Murmur, at home and away, by a code shown once.
 - [`push/README.md`](../push/README.md): the forwarder its notifications come through.
 
+Pairing needs Keychain access, including in the simulator. An unsigned build without that entitlement can show the first screens but cannot save its connection key.
+
 | | |
 |---|---|
 | `Murmur/` | The app: its window, the web view and bridge, the window's shape, the way to Murmur (Anywhere), notifications, Live Activities |

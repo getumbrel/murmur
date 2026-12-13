@@ -44,13 +44,14 @@ export type RelayState = {
 /**
  * Why a code didn't lead to its Murmur:
  *   invalid      not a Murmur code at all
+ *   device       this device couldn't read or save its key
  *   unreachable  nothing answered: the Murmur is off, or this device is offline
  *   code         its Murmur wouldn't take it: used already, or too old
  *   busy         its Murmur has had too many wrong codes, and takes none for a minute
  */
-export type Problem = 'invalid' | 'unreachable' | 'code' | 'busy'
+export type Problem = 'invalid' | 'device' | 'unreachable' | 'code' | 'busy'
 
-const PROBLEMS = new Set<string>(['invalid', 'unreachable', 'code', 'busy'])
+const PROBLEMS = new Set<string>(['invalid', 'device', 'unreachable', 'code', 'busy'])
 
 /** The relay said no, and why. Anything else that goes wrong is a plain Error. */
 export class RelayProblem extends Error {

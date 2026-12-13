@@ -136,6 +136,7 @@ describe('a Murmur, in the person’s words', () => {
 describe('why a code didn’t work', () => {
   it('says what happened and what to do', () => {
     expect(codeProblem('invalid', 'iPhone')).toBe('That isn’t a Murmur code. Copy the whole code from Murmur’s Settings, under Devices.')
+    expect(codeProblem('device', 'iPhone')).toContain('connection key on this iPhone')
     expect(codeProblem('unreachable', 'iPhone')).toBe('Couldn’t reach your Murmur. Check that it’s running and this iPhone is online, then try again.')
     expect(codeProblem('unreachable', 'phone')).toContain('this phone is online')
     expect(codeProblem('code', 'iPhone')).toBe('That code didn’t work. A code works once, for ten minutes. Get a new one in Murmur’s Settings, under Devices.')
@@ -213,7 +214,7 @@ describe('scanning a code', () => {
 describe('Murmur’s words', () => {
   const said = (): string[] => {
     const screens: Screen[] = ['connect', 'code', 'cant-reach', 'removed', 'update-app', 'update-murmur', 'this-device', 'another', 'scan', 'camera-denied', 'camera-unavailable']
-    const problems: (Problem | undefined)[] = ['invalid', 'unreachable', 'code', 'busy', undefined]
+    const problems: (Problem | undefined)[] = ['invalid', 'device', 'unreachable', 'code', 'busy', undefined]
     const devices = ['iPhone', 'phone', 'tablet', undefined] as const
     return [
       ...screens.flatMap((s) => devices.flatMap((device) => [umbrel, unnamed, null].flatMap((murmur) => Object.values(screenWords(s, { device, murmur, known: 2, removed: murmur }))))),

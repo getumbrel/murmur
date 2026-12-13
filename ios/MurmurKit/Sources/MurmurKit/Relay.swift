@@ -693,6 +693,8 @@ public final class Relay: @unchecked Sendable {
   enum CodeError: String, Error {
     /// The Murmur answered and wouldn't take it: used already, or more than ten minutes old.
     case refused = "code"
+    /// The device couldn't read or save its own key.
+    case device
     /// The Murmur has had too many wrong codes and takes none for a minute: this one wasn't so much as looked at.
     case busy
     /// Nothing answered: the Murmur is off, or this device has no connection.
@@ -704,7 +706,9 @@ public final class Relay: @unchecked Sendable {
   func pair(_ code: Code, _ done: @escaping (Result<Server, CodeError>) -> Void) {
     guard let carrier = _carrier else { return done(.failure(.unreachable)) }
     let body = try? JSONSerialization.data(withJSONObject: ["code": code.text, "name": app.name])
-    claim(code, as: carrier.id) { [weak self] in
+    let id = carrier.id
+    guard !id.isEmpty else { return done(.failure(.device)) }
+    claim(code, as: id) { [weak self] in
       guard let self else { return }
       Ask.send(via: Dial.to(code.remote, by: carrier), "POST", "/murmur/anywhere/pair", body: body, queue: self.queue, timeout: 20) { [weak self] result in
         guard let self, case .success(let answer) = result else { return done(.failure(.unreachable)) }
