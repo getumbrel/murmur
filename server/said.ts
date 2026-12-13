@@ -77,7 +77,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import zlib from 'node:zlib'
-import { SAID_MOST, SAID_READING, oneLine, saidBy, type Said, type SaidRow } from '../shared/said.ts'
+import { SAID_MOST, SAID_READING, SAID_WHOLE_MS, oneLine, saidBy, type Said, type SaidRow } from '../shared/said.ts'
 import { writeAtomicSync } from './atomic-file.ts'
 import { dataDir, memo } from './config.ts'
 import { hermesById, requestTarget } from './connection.ts'
@@ -161,7 +161,7 @@ export const LISTED = 100
 /** The newest chats, which most looks list: one that has moved since the last look is among them. */
 export const RECENT = 12
 /** Every chat is listed again at most this often, unless a look finds reason to sooner. */
-export const WHOLE_MS = 60_000
+export const WHOLE_MS = SAID_WHOLE_MS
 /**
  * A chat's newest messages, a few at first (a chat at rest ends on its
  * reply), then further back past a run of steps: about 250 in all.
@@ -583,7 +583,8 @@ export function createSaid(deps: SaidDeps) {
     const known = saved.agents[profile]
     const moved = (row: Listed) => known?.chats[row.id]?.seen !== row.stamp
     const since = whole.get(key)
-    let all = !known || since === undefined || now() - since >= WHOLE_MS
+    const started = now()
+    let all = !known || since === undefined || started - since >= WHOLE_MS
     const mainFound = mainChat(hermes, profile)
     const archive = () => page(hermes, profile, true)
     let archiveFound = all ? archive() : null
@@ -623,7 +624,7 @@ export function createSaid(deps: SaidDeps) {
     const [archivedFound, main] = await Promise.all([archiveFound, mainFound])
     const archived = archivedFound === 'gone' ? null : archivedFound
     if (over()) return
-    if (all && archived) whole.set(key, now())
+    if (all && archived) whole.set(key, started)
     // Newest first, so the rows on screen fill first; the main chat leads the app's list.
     const rows = new Map<string, Listed>()
     for (const row of [...(main ? [main] : []), ...chats.rows, ...(archived?.rows ?? [])]) if (!rows.has(row.id)) rows.set(row.id, row)

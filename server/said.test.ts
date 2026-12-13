@@ -307,6 +307,27 @@ describe('the last thing said in each chat', () => {
     }
   })
 
+  it('checks older and archived chats on the first ask a minute after a slow listing began', async () => {
+    const { state, said } = setup()
+    state.chats = Array.from({ length: RECENT + 2 }, (_, i) => ({
+      id: 'c' + i, message_count: 4, last_active: 50 - i, rewind_count: 0, archived: i > RECENT,
+    }))
+    for (const c of state.chats) state.rows[c.id] = [you('Hi'), agent('Earlier'), you('Again'), agent('Last')]
+    const start = clock
+    state.takes = 500
+    await said.answer('h1', 'default')
+    state.takes = 0
+    for (const c of state.chats.slice(RECENT)) {
+      state.rows[c.id].splice(-2)
+      c.rewind_count = 1
+    }
+    clock += LOOK_MS
+    expect((await said.answer('h1', 'default')).said.c12.text).toBe('Last')
+    clock = start + WHOLE_MS + 400
+    const { said: next } = await said.answer('h1', 'default')
+    expect([next.c12.text, next.c13.text]).toEqual(['Earlier', 'Earlier'])
+  })
+
   it('starts a look for someone only collecting an answer, when none has been made for a while', async () => {
     const { state, said } = setup()
     state.chats = [{ id: 'c1', last_active: 10, message_count: 2 }]
@@ -315,9 +336,7 @@ describe('the last thing said in each chat', () => {
     state.rows.c1.push(you('b'), agent('second'))
     state.chats = [{ id: 'c1', last_active: 11, message_count: 4 }]
     clock += LOOK_MS
-    await said.answer('h1', 'default', true)
-    await said.refresh('h1', 'default')
-    expect(said.list('h1', 'default')).toMatchObject({ said: { c1: { text: 'second' } }, reading: false })
+    expect(await said.answer('h1', 'default', true)).toMatchObject({ said: { c1: { text: 'second' } }, reading: false })
   })
 
   it('reads a chat that only gained messages, with its last activity as it was', async () => {

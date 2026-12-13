@@ -50,6 +50,9 @@ export type SaidRow = {
  */
 export const SAID_READING = 3
 
+/** A look after this long includes older and archived chats even if the newest dozen haven't moved. */
+export const SAID_WHOLE_MS = 60_000
+
 /** About what a row can show; the row cuts it shorter with an ellipsis of its own. */
 export const SAID_LENGTH = 140
 /**
