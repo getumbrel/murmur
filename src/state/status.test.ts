@@ -125,10 +125,15 @@ describe('a chat that’s waiting on you', () => {
     const first = settledAt('one', noon, true, noon)
     const second = settledAt('two', noon, true, noon + minute)
     expect(second).toBeGreaterThan(first)
-    // Looked at again in one pass, in either order, a millisecond apart: the same order.
     const later = noon + 5 * minute
-    expect(settledAt('two', later, true, later + 999)).toBeGreaterThan(settledAt('one', later, true, later + 1000 - 1))
-    expect(settledAt('one', later, true, later)).toBeLessThan(settledAt('two', later, true, later))
+    const row = (id: string, now: number) => ({ id, busy: 'waiting' as const, at: settledAt(id, later, true, now) })
+    // The clocks show real times. Only the question decides the order.
+    const two = row('two', later + 999)
+    const one = row('one', later + 1000)
+    expect(two.at).toBe(later + 999)
+    expect(one.at).toBe(later + 1000)
+    expect([one, two].sort(compareSettled)).toEqual([two, one])
+    expect([row('one', later), row('two', later)].sort(compareSettled).map((r) => r.id)).toEqual(['two', 'one'])
     chats.one.status = chats.two.status = 'idle'
     settledAt('one', later, false)
     settledAt('two', later, false)

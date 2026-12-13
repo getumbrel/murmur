@@ -8,7 +8,7 @@ import { useAgents, type Agent } from '@/state/agents'
 import { useBusyAgents } from '@/state/status'
 import { sectionOf, useSections } from '@/state/sections'
 import { useAgentActions } from '@/features/home/actions'
-import { agentAt } from '@/features/home/roster'
+import { useAgentPositions, agentAt } from '@/features/home/newest'
 import { AgentCard, NewAgentCard } from '@/features/agent-page/agent-card'
 import { PageBar } from '@/features/agent-page/page-bar'
 import { usePageScroll } from '@/features/agent-page/scroll'
@@ -33,6 +33,7 @@ let greeted = false
 export function AgentsScreen() {
   const { data: agents, isPending } = useAgents()
   const busy = useBusyAgents()
+  useAgentPositions(agents, busy)
   const wide = useIsWide()
   const actions = useAgentActions()
   const reduce = useReducedMotion()

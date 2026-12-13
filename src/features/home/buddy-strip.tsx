@@ -13,7 +13,7 @@ import { Skeleton } from '@/ui/skeleton'
 import type { useAgentActions } from './actions'
 import type { Home } from './selection'
 import { NewMenu } from './new-menu'
-import { recentAgents } from './newest'
+import { useAgentPositions, recentAgents } from './newest'
 import { DRAG_TYPE, moveItem } from './roster'
 import { RowMenu, useLongPress } from './row-menu'
 
@@ -28,6 +28,7 @@ export function BuddyStrip({ home, actions, compact }: Props) {
   const busy = useBusyAgents()
   const [more, setMore] = useState(false)
   const { agents, picked, solo, view } = home
+  useAgentPositions(agents, busy)
   const order = useMemo(() => recentAgents(agents ?? [], busy), [agents, busy])
   const drag = useRef<{ x: number; y: number; left: number; moved?: boolean }>(undefined)
   useLayoutEffect(() => {

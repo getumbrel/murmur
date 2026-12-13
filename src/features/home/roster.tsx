@@ -53,7 +53,7 @@ import { useUnreachable } from '@/features/connection/unreachable'
 import { RequestCard } from '@/features/access/request-card'
 import { useAgentChatList } from '@/features/agent-page/chats'
 import { cn } from '@/lib/cn'
-import { agentAt } from './newest'
+import { useAgentPositions, agentAt } from './newest'
 import { agentLine, untilReply } from './agent-line'
 import { useUnread, type AgentChat } from '@/features/agent-page/chats'
 import { useGroupRows, type GroupRow } from './groups'
@@ -112,6 +112,7 @@ export function Roster({
   const groups = useGroupRows()
   const groupsLoaded = !useGroupSummaries().isPending
   const busy = useBusyAgents()
+  useAgentPositions(agents, busy)
   const folded = useFoldedMap()
   // A server is named only where two agents share a name ("Hermes  VPS").
   const tagOf = useServerTags()

@@ -1,10 +1,11 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { replaceEqualDeep, useQueries, useQueryClient } from '@tanstack/react-query'
 import { agentIdOn } from '@/hermes/instance'
 import { MAIN_CHAT, toSummary, useAgents, type Agent } from '@/state/agents'
 import { deletedChats } from '@/state/kept'
-import { settledAt, useChatActivities, type ChatActivity } from '@/state/status'
-import { useGone, type AgentChat } from '@/features/agent-page/chats'
+import { compareSettled, placeAt, useRestPositions, useChatActivities, type ChatActivity } from '@/state/status'
+import { fetchRoutineRuns, routineRunsKey, type RoutineRun, type RoutineNews } from '@/state/routines'
+import { withRoutines, useGone, type AgentChat } from '@/features/agent-page/chats'
 import { type Stored } from '@/features/agent-page/pages'
 import { useGroupRows, type GroupChatRow, type GroupRow } from './groups'
 import { rowKey, useSameRows } from './keep-same'
@@ -12,13 +13,14 @@ import { rowKey, useSameRows } from './keep-same'
 import { useWindows, type Part } from './windows'
 export { frontier } from './windows'
 
+type Findings = { runs: RoutineRun[]; news: RoutineNews[] }
 type Direct = AgentChat & { agent: string; filing: boolean }
 type Room = GroupChatRow & { group: string; hues: number[]; members: string[]; name: string }
 export type Entry = Direct | Room
 
 const at = (row: Stored) => (row.last_active ?? row.started_at ?? 0) * 1000
 
-export function directChats(parts: Part[], agents: Agent[]) {
+export function directChats(parts: Part[], agents: Agent[], findings = new Map<string, Findings>()) {
   const chats = new Map<string, Direct>()
   const owners = new Set(agents.map(a => a.id))
   for (const { server, page } of parts) for (const row of page.sessions) {
@@ -30,7 +32,6 @@ export function directChats(parts: Part[], agents: Agent[]) {
   }
   // The aggregate omits the hidden main conversation and routine results.
   for (const agent of agents) {
-    const last = agent.lastChat
     const main = agent.mainChatId
     if (main && agent.mainChatAt && !deletedChats(agent.id)?.has(main)) {
       chats.set(rowKey({agent: agent.id, id: main}), {
@@ -38,15 +39,21 @@ export function directChats(parts: Part[], agents: Agent[]) {
         at: agent.mainChatAt, startedAt: agent.mainChatAt, filing: false,
       })
     }
-    if (!last || !(last.routine || last.reported) || deletedChats(agent.id)?.has(last.id)) continue
-    const key = rowKey({agent: agent.id, id: last.id})
-    const row = chats.get(key)
-    if (row && row.at >= last.at) continue
-    chats.set(key, {
-      title: last.title, source: '', messageCount: 1, startedAt: last.at, filing: false, ...row,
-      id: last.id, agent: agent.id, at: last.at, preview: last.title, routine: last.routine,
-      result: last.routine, reported: last.reported,
-    })
+  }
+  if (findings.size) {
+    const byOwner = new Map<string, Direct[]>()
+    for (const chat of chats.values()) {
+      const list = byOwner.get(chat.agent) ?? []
+      list.push(chat)
+      byOwner.set(chat.agent, list)
+    }
+    for (const [agent, { runs, news }] of findings) {
+      if (!owners.has(agent)) continue
+      for (const chat of withRoutines(byOwner.get(agent) ?? [], runs, news)) {
+        const key = rowKey({ agent, id: chat.id })
+        if (!deletedChats(agent)?.has(chat.id)) chats.set(key, { filing: false, ...chat, agent })
+      }
+    }
   }
   return [...chats.values()]
 }
@@ -62,6 +69,7 @@ export function mergeFeed(
       hues: group.memberHues, members: group.memberIds })
   }
   const newest = new Set<string>()
+  const now = Date.now()
   const seen = new Set<string>()
   for (const chat of direct) {
     const key = rowKey(chat)
@@ -69,10 +77,10 @@ export function mergeFeed(
     seen.add(key)
     if (gone.has(key) || deletedChats(chat.agent)?.has(chat.id)) continue
     const busy = activity[chat.id]
-    const at = settledAt(chat.id, chat.at, !!busy)
-    if (at >= cutoff) rows.push({ ...chat, at, busy })
+    const at = placeAt(chat.id, chat.at, busy, now)
+    if (busy === 'waiting' || at >= cutoff) rows.push({ ...chat, at, busy })
   }
-  rows.sort((a, b) => b.at - a.at || a.id.localeCompare(b.id))
+  rows.sort((a, b) => compareSettled(a, b) || rowKey(a).localeCompare(rowKey(b)))
   for (const row of rows) if ('agent' in row && !row.result && !newest.has(row.agent)) {
     row.latest = true
     newest.add(row.agent)
@@ -89,7 +97,24 @@ export function useFeed() {
   const saved = useQueries({ queries: agents.map(a => ({
     queryKey: kept(a.id), enabled: false, queryFn: async (): Promise<Direct[]> => [],
   })) })
-  const direct = useSameRows(directChats(parts, agents.filter(a => !denied.has(a.id))))!
+  const allowed = agents.filter(a => !denied.has(a.id))
+  // Run results need more than a list row. Only agents with runs need
+  // to read the routines and their findings.
+  const runs = useQueries({ queries: allowed.map(a => ({
+    queryKey: routineRunsKey(a.id), queryFn: () => fetchRoutineRuns(a.id), staleTime: 15_000,
+  })) })
+  const withRuns = allowed.filter((_, i) => runs[i].data?.length)
+  const [findings, setFindings] = useState(new Map<string, Findings>())
+  const report = useCallback((id: string, value?: Findings) => {
+    setFindings(before => {
+      if (replaceEqualDeep(before.get(id), value) === before.get(id)) return before
+      const next = new Map(before)
+      if (value) next.set(id, value)
+      else next.delete(id)
+      return next
+    })
+  }, [])
+  const direct = useSameRows(directChats(parts, allowed, findings))!
   const missing = agents.flatMap((a, i) => answered.has(a.id) ? [] : saved[i]?.data ?? [])
   // Save each answer independently. An unreachable server leaves its
   // own last good copy intact without holding up another server.
@@ -106,6 +131,7 @@ export function useFeed() {
   const gone = useGone(s => s.ids)
   const activity = useChatActivities()
   const data = useSameRows(mergeFeed([...direct, ...missing], groups, cutoff, gone, activity))!
+  useRestPositions(data)
   const pending = !data.length && !parts.length && paging.busy
-  return { agents, data, pending, failed, paging }
+  return { agents, data, pending, failed, paging, withRuns, report }
 }

@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { appendOlder, nextOffset, type Stored } from '@/features/agent-page/pages'
 import { directChats, frontier, mergeFeed } from './feed'
+import type { RoutineNews } from '@/state/routines'
 import { keepSame } from './keep-same'
 
 vi.mock('@/lib/transitions', () => ({}))
@@ -70,4 +71,16 @@ it('keeps two copies separate while saving, reading and deleting a chat', () => 
   expect(after).toHaveLength(3)
   expect(after.find(c => c.id === '5')?.title).toBe('Copy')
   expect(keepSame(after, after.map(c=>({...c})))).toBe(after)
+})
+
+it('retains continued runs, separates findings from titles and promotes only present chats', () => {
+  const run = {id:'weather', routineName:'Weather', routineId:'w', at:3000,lastAt:8000,finished:true,messageCount:2}
+  const news = (chat?: string) => ({routine:{name:'Weather',chat}, latest:{run,text:'Rain'}} as RoutineNews)
+  const project = (chat?: string) => directChats([part(null,[row(7),row(5)])], [a], new Map([[a.id, {
+    runs:[{...run,id:'continued',lastAt:1000,finished:false}], news:[news(chat)],
+  }]]))
+  expect(project().find(c=>c.id === 'continued')).toMatchObject({routine:true,result:false})
+  expect(project().find(c=>c.id === 'weather')).toMatchObject({title:'Weather',preview:'Rain'})
+  expect(project('5').find(c=>c.id === '5')).toMatchObject({at:8000,reported:true})
+  expect(project('archived').some(c=>c.id === 'archived')).toBe(false)
 })

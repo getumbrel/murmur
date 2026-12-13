@@ -8,11 +8,11 @@ import { appendOlder, useOlder } from './pages'
 import { api } from '@/hermes/rest'
 import { toSummary, useAgentChats, useAgents, type Agent, type ChatSummary, type SessionRow } from '@/state/agents'
 import { replaceGone } from '@/lib/transitions'
-import { routineRunsKey, useContinuedRuns, useRoutineNews, type RoutineRun } from '@/state/routines'
+import { routineRunsKey, useContinuedRuns, useRoutineNews, type RoutineRun, type RoutineNews } from '@/state/routines'
 import { deleteChat, updateChat, type ChatChange } from '@/state/chats'
 import { setDeleted } from '@/state/made'
 import { changeChatName } from '@/state/search'
-import { settledAt, useChatActivities, useChatUnread, type ChatActivity } from '@/state/status'
+import { compareSettled, placeAt, useRestPositions, useChatActivities, useChatUnread, type ChatActivity } from '@/state/status'
 import { heardReads } from '@/state/seen'
 import { resultLine, standingResults } from '@shared/routines.ts'
 import { rowKey, useSameRows } from '@/features/home/keep-same'
@@ -86,15 +86,39 @@ async function fetchActivity(profile: string): Promise<Activity> {
 const activityKey = (agentId: string) => ['chats', agentId, 'activity'] as const
 const archivedKey = (agentId: string) => ['chats', agentId, 'archived'] as const
 
-/** A routine's line goes in front of the first conversation that last moved before it did. */
-function merge(conversations: AgentChat[], runs: AgentChat[]): AgentChat[] {
-  const out: AgentChat[] = []
-  let r = 0
-  for (const c of conversations) {
-    while (r < runs.length && runs[r].at >= c.at) out.push(runs[r++])
-    out.push(c)
+/** The same conversations, continued runs and findings on every list.
+ * Reports can promote an existing conversation, never recreate one. */
+export function withRoutines(chats: AgentChat[], continued: RoutineRun[], news: RoutineNews[], results = true) {
+  // What routines found, by the chat they report to: the newest of it.
+  const spoke = new Map<string, { at: number; preview: string }>()
+  for (const n of news) {
+    const at = n.latest?.run.lastAt ?? 0
+    if (n.routine.chat && n.latest && at > (spoke.get(n.routine.chat)?.at ?? 0))
+      spoke.set(n.routine.chat, { at, preview: resultLine(n.latest.text, n.routine.name) })
   }
-  return [...out, ...runs.slice(r)]
+  const said = (c: AgentChat): AgentChat => {
+    const found = spoke.get(c.id)
+    return found && found.at > c.at ? { ...c, at: found.at, preview: found.preview, reported: true } : c
+  }
+  const line = (run: RoutineRun, found?: string): AgentChat => ({
+    id: run.id,
+    title: run.routineName,
+    preview: found ? resultLine(found, run.routineName) : '',
+    startedAt: run.at,
+    at: run.lastAt,
+    messageCount: run.messageCount,
+    source: 'routine',
+    routine: true,
+    result: found !== undefined,
+  })
+  // A routine that reports to a chat has no line of its own: it spoke in that chat.
+  const newest = results ? news.flatMap((n) => (n.latest && !n.routine.chat ? [n.latest] : [])) : []
+  const standing = new Set(standingResults(newest.map((n) => n.run), continued))
+  const lines = [
+    ...continued.map((run) => line(run)),
+    ...newest.filter((n) => standing.has(n.run)).map((n) => line(n.run, n.text)),
+  ]
+  return [...lines, ...chats.map(said)]
 }
 
 /**
@@ -124,60 +148,26 @@ export function useAgentChatList(of: Agent | string | undefined, { results = tru
     const seen = activity.data?.at ?? {}
     const pins = activity.data?.pinned ?? []
     const pinned = new Set(pins.map((c) => c.id))
-    /** Where it stood before a turn still going on in it began. */
-    const steady = (c: AgentChat): AgentChat => {
-      const busy = working[c.id]
-      return { ...c, at: settledAt(c.id, c.at, !!busy), ...(busy && { busy }) }
-    }
-    // What routines found, by the chat they report to: the newest of it.
-    const spoke = new Map<string, { at: number; preview: string }>()
-    for (const n of news.data ?? []) {
-      const at = n.latest?.run.lastAt ?? 0
-      if (n.routine.chat && n.latest && at > (spoke.get(n.routine.chat)?.at ?? 0))
-        spoke.set(n.routine.chat, { at, preview: resultLine(n.latest.text, n.routine.name) })
-    }
-    const said = (c: AgentChat): AgentChat => {
-      const found = spoke.get(c.id)
-      return found && found.at > c.at ? { ...c, at: found.at, preview: found.preview, reported: true } : c
-    }
     const chats: AgentChat[] = appendOlder(conversations.data, pages ?? [], agentId ? deletedChats(agentId) : undefined).map((c) =>
-      steady(
-        said({
+      ({
           ...c,
           at: (c.main ? mainAt : seen[c.id] ?? c.lastActive) || c.startedAt,
           ...(pinned.has(c.id) && { pinned: true }),
-        }),
-      ),
+      }),
     )
     // Pins older than the window, where they'd have been. (With every chat's last move known,
     // that's the list's own order, so one moved back from Archived lands in its place too.)
-    for (const pin of pins) if (!chats.some((c) => c.id === pin.id)) chats.push(steady(said(pin)))
-    chats.sort((a, b) => b.at - a.at)
-    const line = (run: RoutineRun, found?: string): AgentChat => ({
-      id: run.id,
-      title: run.routineName,
-      preview: found ? resultLine(found, run.routineName) : '',
-      startedAt: run.at,
-      at: run.lastAt,
-      messageCount: run.messageCount,
-      source: 'routine',
-      routine: true,
-      result: found !== undefined,
-    })
-    const continued = runs.data ?? []
-    // A routine that reports to a chat has no line of its own: it spoke in that chat.
-    const newest = results ? (news.data ?? []).flatMap((n) => (n.latest && !n.routine.chat ? [n.latest] : [])) : []
-    const standing = new Set(standingResults(newest.map((n) => n.run), continued))
-    const lines = [
-      ...continued.map((run) => steady(line(run))),
-      ...newest.filter((n) => standing.has(n.run)).map((n) => line(n.run, n.text)),
-    ].sort((a, b) => b.at - a.at)
-    // A chat just deleted stays gone while its Undo is offered.
-    const all = merge(chats, lines).filter((c) => !gone.has(rowKey({agent: agentId, id:c.id})))
-    const latest = all.reduce<AgentChat | undefined>((a, c) => (!c.result && (!a || c.at > a.at) ? c : a), undefined)
-    return all.map((c) => (c === latest ? { ...c, latest: true } : c))
+    for (const pin of pins) if (!chats.some((c) => c.id === pin.id)) chats.push(pin)
+    const now = Date.now()
+    const all = withRoutines(chats, runs.data ?? [], news.data ?? [], results)
+      .filter(c => !gone.has(rowKey({ agent: agentId, id: c.id })))
+      .map(c => ({ ...c, at: placeAt(c.id, c.at, working[c.id], now), busy: working[c.id] }))
+      .sort(compareSettled)
+    const latest = all.find(c => !c.result)
+    return all.map(c => c === latest ? { ...c, latest: true } : c)
   }, [agentId, conversations.data, pages, runs.data, news.data, activity.data, mainAt, gone, working, results])
   const data = useSameRows(rows)
+  useRestPositions(data)
   // The first time, wait for the routines too, so their lines don't push the chats down a beat later.
   const waiting = results && !news.data && news.isPending
   return {

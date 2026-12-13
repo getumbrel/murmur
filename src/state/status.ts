@@ -5,7 +5,7 @@
 // live sessions, which knows their stored id but not their agent, so owners
 // are looked up from each agent's chat list once.
 
-import { useMemo } from 'react'
+import { useLayoutEffect, useMemo } from 'react'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { gateway, rpc } from '@/hermes/gateway'
@@ -233,6 +233,23 @@ export function busiest(chats: Record<string, Chat>, agentId: string, connected:
   return best
 }
 
+// All Buddies receive the same store snapshot on a streamed update.
+// Index it once, rather than walking every open conversation per Buddy.
+const indexed = new WeakMap<Record<string, Chat>, Map<string, Record<string, Chat>>>()
+export function chatsOf(chats: Record<string, Chat>, profile: string) {
+  let owners = indexed.get(chats)
+  if (!owners) {
+    owners = new Map()
+    for (const chat of Object.values(chats)) {
+      const owned = owners.get(chat.profile) ?? Object.create(null)
+      owned[chat.id] = chat
+      owners.set(chat.profile, owned)
+    }
+    indexed.set(chats, owners)
+  }
+  return owners.get(profile) ?? {}
+}
+
 /** The agent's state across all its chats: waiting beats working beats error. */
 export function useAgentStatus(agentId: string): AgentStatus {
   wireStatus()
@@ -242,7 +259,7 @@ export function useAgentStatus(agentId: string): AgentStatus {
   const connected = useConnection((s) => s.state === 'open', hermes) && !restarting
   const local = useChats(
     useShallow((s) => {
-      const best = busiest(s.chats, agentId, connected)
+      const best = busiest(chatsOf(s.chats, agentId), agentId, connected)
       if (!best) return { state: undefined, activity: undefined, chatId: undefined }
       const state = best.status === 'thinking' ? 'thinking' : best.status
       return { state: state as OrbState, activity: best.status === 'error' ? undefined : activityOf(best), chatId: best.id }
@@ -419,10 +436,8 @@ export function settledAt(key: string, at: number, busy: boolean, now = Date.now
   const was = settled.get(key)
   if (busy && activityNow(key) === 'waiting') {
     const since = was?.waiting ? was.since! : now
-    // A whole second, so two looked at in one pass can't land a millisecond apart and swap.
-    const place = Math.floor(now / 1000) * 1000 - laterWaiting(key, since)
-    settled.set(key, { at: place, rested: false, since, waiting: true, before: was?.rested ? was.at : was?.before })
-    return place
+    settled.set(key, { at: now, rested: false, since, waiting: true, before: was?.rested ? was.at : was?.before })
+    return now
   }
   if (!busy || !was) settled.set(key, { at, rested: !busy })
   else if (was.waiting) settled.set(key, { ...was, waiting: false })
@@ -431,24 +446,26 @@ export function settledAt(key: string, at: number, busy: boolean, now = Date.now
 
 type Place = { id: string; at: number; busy?: ChatActivity }
 
+/** Read the last committed place. A render that never lands can't move a row. */
+export function placeAt(id: string, at: number, busy?: ChatActivity, now = Date.now()) {
+  if (busy === 'waiting') return now
+  return busy ? settled.get(id)?.at ?? at : at
+}
+
+export function useRestPositions(rows?: readonly Place[]) {
+  useLayoutEffect(() => {
+    if (!rows) return
+    const now = Date.now()
+    for (const row of rows) settledAt(row.id, row.at, !!row.busy, now)
+  }, [rows])
+}
+
 /** Newer questions first, ahead of every other chat, even when the clocks disagree. */
 export function compareSettled(a: Place, b: Place) {
   if (a.busy !== 'waiting') return b.busy === 'waiting' ? 1 : b.at - a.at
   if (b.busy !== 'waiting') return -1
-  return questions(a.id, settled.get(a.id)?.since ?? 0, b.id, settled.get(b.id)?.since ?? 0)
-}
-
-function questions(a: string, sinceA: number, b: string, sinceB: number) {
-  return sinceB - sinceA || (b > a ? 1 : b < a ? -1 : 0)
-}
-
-/** How many other chats began to wait after this one did: they come before it. */
-function laterWaiting(key: string, since: number) {
-  let later = 0
-  for (const [other, it] of settled) {
-    if (it.waiting && questions(other, it.since!, key, since) < 0) later++
-  }
-  return later
+  const since = (id: string) => settled.get(id)?.since ?? Infinity
+  return since(b.id) - since(a.id) || (b.id > a.id ? 1 : b.id < a.id ? -1 : 0)
 }
 
 /** When a chat last came to rest, as far as this page saw. */

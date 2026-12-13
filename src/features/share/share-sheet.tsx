@@ -8,7 +8,7 @@ import { cn } from '@/lib/cn'
 import { SiteIcon } from '@/features/vault/site-icon'
 import { addToDraft, groupDraft, newChatDraft } from '@/features/chat/use-draft'
 import { useGroupRows, type GroupRow } from '@/features/home/groups'
-import { agentAt } from '@/features/home/roster'
+import { useAgentPositions, agentAt } from '@/features/home/newest'
 import { useAgents, type Agent } from '@/state/agents'
 import { useGroupSummaries } from '@/state/groups'
 import { useAgentStatus, useBusyAgents } from '@/state/status'
@@ -69,6 +69,7 @@ export function Everyone({ onPick, className }: { onPick: (to: To) => void; clas
   const agents = useAgents().data
   const groups = useGroupRows()
   const busy = useBusyAgents()
+  useAgentPositions(agents, busy)
   // As Home has them: who you talked to last first, the main agent winning ties.
   const at = (to: To) => (to.kind === 'agent' ? agentAt(to.agent, busy) : to.group.at)
   const main = (to: To) => Number(to.kind === 'agent' && to.agent.isDefault)

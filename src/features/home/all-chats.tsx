@@ -1,3 +1,4 @@
+import { useContinuedRuns, useRoutineNews } from '@/state/routines'
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'wouter'
 import { useToday } from '@/features/chat/times'
@@ -23,10 +24,18 @@ type Room = Extract<Entry, { group: string }>
 type Look = { compact: boolean; first: boolean; selected: boolean }
 type Swipe = { revealed: Side | null; reveal: (id: string, side: Side | null) => void }
 
+function RoutineLines({ id, report }: { id: string; report: ReturnType<typeof useFeed>['report'] }) {
+  const runs = useContinuedRuns(id).data
+  const news = useRoutineNews(id).data
+  useEffect(() => { report(id, { runs: runs ?? [], news: news ?? [] }) }, [id, runs, news, report])
+  useEffect(() => () => report(id), [id, report])
+  return null
+}
+
 export function AllChats({ compact, openChatId, selectedId, children }: {
   compact: boolean; openChatId?: string; selectedId?: string; children: ReactNode
 }) {
-  const { data, agents, pending, failed, paging } = useFeed()
+  const { data, agents, pending, failed, paging, withRuns, report } = useFeed()
   const counts = new Map<string, number>()
   for (const chat of data) if ('agent' in chat && !chat.routine && !chat.main)
     counts.set(chat.agent, 1 + (counts.get(chat.agent) ?? 0))
@@ -46,6 +55,7 @@ export function AllChats({ compact, openChatId, selectedId, children }: {
   let position = 0
   return (
     <>
+      {withRuns.map(a => <RoutineLines key={a.id} id={a.id} report={report} />)}
       <ul className={cn('isolate', compact ? 'px-2 pt-2' : 'pt-3')}
         onClickCapture={e => {
           if (!revealed || (e.target as Element).closest('[data-swipe-action]')) return

@@ -1,6 +1,6 @@
-import { settledAt } from '@/state/status'
+import { placeAt, useRestPositions } from '@/state/status'
 import { readable, type Agent } from '@/state/agents'
-import { saidHere } from '@/state/said'
+import { saidAt } from '@/state/said'
 import type { Chat } from '@/state/chats'
 
 type Finished = Pick<Chat, 'id' | 'profile' | 'items' | 'title'>
@@ -8,8 +8,7 @@ type Finished = Pick<Chat, 'id' | 'profile' | 'items' | 'title'>
 /** Only a live completion arrives here. Opening history, even history stamped in the future by
  * Hermes, never counts. The next roster read supplies the server time and the final title. */
 export function withReply(roster: Agent[], chat: Finished, now = Date.now()): Agent[] {
-  const line = saidHere(chat.items)
-  if (!line) return roster
+  if (!saidAt(chat.items)) return roster
   const opening = chat.items.find((item) => item.kind === 'user')
   const title = readable(chat.title, { files: false }) || (opening?.kind === 'user' && readable(opening.text)) || 'New chat'
   return roster.map((a) => {
@@ -22,11 +21,17 @@ export function withReply(roster: Agent[], chat: Finished, now = Date.now()): Ag
 
 /** When an agent last had its say, for ordering: held while it's at work, so it moves when the reply lands. */
 export const agentAt = (agent: Agent, busy: string[]) =>
-  settledAt(
+  placeAt(
     `agent:${agent.id}`,
     Math.max(agent.lastChat?.at ?? 0, Number(agent.botMeta?.created) || 0),
-    busy.includes(agent.id),
+    busy.includes(agent.id) ? 'working' : undefined,
   )
+
+export function useAgentPositions(agents: Agent[] | undefined, busy: string[]) {
+  useRestPositions(agents?.map(agent => ({
+    id: 'agent:' + agent.id, at: agentAt(agent, busy), busy: busy.includes(agent.id) ? 'working' : undefined,
+  })))
+}
 
 export function recentAgents(agents: Agent[], busy: string[]) {
   return agents.map(agent => ({ agent, at: agentAt(agent, busy) }))

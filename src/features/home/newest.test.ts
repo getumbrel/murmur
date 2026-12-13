@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { settledAt } from '@/state/status'
 import { recentAgents, withReply } from './newest'
 
 const agent = { id: 'basil', name: 'Basil', hue: 30, role: '', isDefault: false }
@@ -30,6 +31,7 @@ it('orders Buddies by activity, with no special place for the main agent', () =>
   const newer = { ...agent, lastChat: { id: 'b', title: 'B', at: 3 } }
   const middle = { ...main, id: 'wren', isDefault: false, lastChat: { id: 'c', title: 'C', at: 2 } }
   expect(recentAgents([main, newer, middle], [])).toEqual([newer, middle, main])
+  settledAt('agent:default',1,false)
   const working = { ...main, lastChat: { ...main.lastChat, at: 4 } }
   expect(recentAgents([working, newer, middle], ['default'])).toEqual([newer, middle, working])
   expect(recentAgents([working, newer, middle], [])).toEqual([working, newer, middle])
