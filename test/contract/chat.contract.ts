@@ -460,7 +460,18 @@ describe('a running turn', () => {
     }
     const kept: number[] = []
     const expected: string[] = []
-    let turnedAway = 0
+    const unknown: number[] = []
+    const turnedAway: string[] = []
+    // Start with a nudge while words are still coming, even if this machine
+    // never gets one in between the last word and the end of the reply.
+    await socket.request('prompt.submit', { session_id: runtime, text: 'Go [[slow: 200]] [[say: a b c d e f g h]]' })
+    await socket.event('message.delta', runtime)
+    await expect(socket.request('session.steer', { session_id: runtime, text: 'First [[say: Early]]' })).resolves.toMatchObject({ status: 'queued' })
+    await socket.until('the first nudge answered', () => socket.of(runtime).find((e) =>
+      e.type === 'message.complete' && (e.payload as { text?: string }).text === 'Early',
+    ))
+    expected.push('a b c d e f g h', 'Early')
+    await quiet()
     // A reply, then a nudge a little later each time: from its last word until well after Hermes lets the chat go.
     for (let wait = 0; wait <= 400; wait += 40) {
       const from = socket.events.length
@@ -478,14 +489,24 @@ describe('a running turn', () => {
           : undefined,
       )
       await sleep(wait)
-      const res = await socket.request<{ status?: string }>('session.steer', { session_id: runtime, text: `Nudge [[say: Got ${wait}]]` })
+      const text = `Nudge [[say: Got ${wait}]]`
+      const res = await socket.request<{ status?: string; delivered?: boolean }>('session.steer', { session_id: runtime, text })
       await quiet()
-      if (res.status !== 'queued') {
-        turnedAway++
+      if (res.status === 'unknown') {
+        unknown.push(wait)
         continue
       }
-      // Taken in: answered with nothing else sent (in this reply, or as a turn of its own just after it).
       expected.push(`Got ${wait}`)
+      if (res.status === 'rejected') {
+        expect(res.delivered).toBe(false)
+        // Murmur can now ask it once as the next question.
+        turnedAway.push(text)
+        await turn(socket, runtime, text)
+        await quiet()
+        continue
+      }
+      expect(res.status).toBe('queued')
+      // Taken in: answered with nothing else sent (in this reply, or as a turn of its own just after it).
       const answered = async () =>
         (await history(stored)).some((r) => r.role === 'assistant' && r.content === `Got ${wait}`)
       let found = await answered()
@@ -497,11 +518,14 @@ describe('a running turn', () => {
     // each accepted nudge answered once, before the next answer, none after it.
     await turn(socket, runtime, 'One more [[say: Last]]')
     await quiet()
-    const answers = (await history(stored)).filter((r) => r.role === 'assistant' && r.content).map((r) => r.content)
+    const rows = await history(stored)
+    const answers = rows.filter((r) => r.role === 'assistant' && r.content).map((r) => r.content)
+    expect(unknown).toEqual([])
     expect(answers).toEqual([...expected, 'Last'])
     expect(kept).toEqual([])
     // (The nudges did go on past the reply's end at Hermes, where they were turned away.)
-    expect(turnedAway).toBeGreaterThan(0)
+    expect(turnedAway.length).toBeGreaterThan(0)
+    expect(rows.filter((r) => r.role === 'user' && turnedAway.includes(r.content ?? '')).map((r) => r.content)).toEqual(turnedAway)
   })
 
   // Ask next (/queue): Murmur holds the message while a reply is under way, and sends it the moment
