@@ -1736,7 +1736,7 @@ const Turn = memo(function Turn({
           // Touch: under the reply, in room that's always kept for them, so nothing moves when they
           // come and go. Pointer: they appear on hover in the space below it, so they never push the
           // conversation apart.
-          className="mt-1 -mb-3 -ml-2 [@media(hover:hover)]:absolute [@media(hover:hover)]:top-full [@media(hover:hover)]:left-0 [@media(hover:hover)]:mb-0"
+          className="mt-1 -mb-3 -ml-2 pointer-coarse:-ml-[14px] [@media(hover:hover)]:absolute [@media(hover:hover)]:top-full [@media(hover:hover)]:left-0 [@media(hover:hover)]:mb-0"
         />
       )}
     </article>

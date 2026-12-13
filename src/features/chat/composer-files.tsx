@@ -149,7 +149,7 @@ export function ComposerFiles({ picked, onRemove }: { picked: Picked[]; onRemove
             ref={strip}
             onScroll={measure}
             style={fade}
-            className="no-scrollbar flex gap-2 overflow-x-auto px-3 pt-3"
+            className="no-scrollbar flex gap-2 overflow-x-auto px-3 pt-3 pointer-coarse:pr-[18px] pointer-coarse:pt-[18px]"
             aria-label="Attachments"
           >
             <AnimatePresence initial={false}>
@@ -182,9 +182,11 @@ export function ComposerFiles({ picked, onRemove }: { picked: Picked[]; onRemove
                     type="button"
                     onClick={() => onRemove(a.id)}
                     aria-label={`Remove ${a.file.name}`}
-                    className="pressable absolute -top-1.5 -right-1.5 flex size-5.5 items-center justify-center rounded-full bg-ink text-bg ring-2 ring-elevated after:absolute after:-inset-2.5"
+                    className="pressable absolute -top-[17px] -right-[17px] grid size-[44px] place-items-center rounded-full"
                   >
-                    <X size={12} strokeWidth={2.5} />
+                    <span className="grid size-[22px] place-items-center rounded-full bg-ink text-bg ring-2 ring-elevated">
+                      <X size={12} strokeWidth={2.5} />
+                    </span>
                   </button>
                 </motion.li>
               ))}

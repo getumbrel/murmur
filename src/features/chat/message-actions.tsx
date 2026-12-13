@@ -7,9 +7,9 @@ import { toggleSpeaking, useSpeech } from '@/features/voice/speech'
 import { useCopy } from './use-copy'
 import { clock } from './times'
 
-// 32px to look at, 44px to hit.
+// Separate 44px slots under a finger, compact under a pointer.
 const base =
-  'pressable relative inline-flex size-8 items-center justify-center rounded-full transition-colors duration-200 after:absolute after:-inset-1.5'
+  'pressable relative inline-flex size-8 items-center justify-center rounded-full transition-colors duration-200 pointer-coarse:size-[44px] pointer-coarse:flex-none'
 const action = `${base} text-ink-3 hover:bg-fill-1 hover:text-ink-2`
 /** While it reads aloud, the button glows in the agent's colour. */
 const active = `${base} bg-accent-soft text-accent`
@@ -59,7 +59,7 @@ export function MessageActions({
     <div
       className={cn(
         // (Never part of what's selected: a selection ends with the reply's words.)
-        'flex items-center gap-0.5 transition-opacity duration-200 select-none [@media(hover:none)]:duration-[160ms]',
+        'flex items-center gap-0.5 pointer-coarse:gap-0 transition-opacity duration-200 select-none [@media(hover:none)]:duration-[160ms]',
         !phase &&
           '[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/turn:opacity-100 [@media(hover:hover)]:focus-within:opacity-100',
         !phase &&

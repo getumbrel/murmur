@@ -406,21 +406,19 @@ export function Composer({
                   className="overflow-hidden"
                 >
                   {/* The pill lines up with the + below it. */}
-                  <div className="flex px-2 pt-2">
-                    <span className="inline-flex h-7 items-center gap-1.5 rounded-full bg-accent-soft pr-1 pl-2.5 text-footnote font-medium text-accent select-none">
+                  <button
+                    type="button"
+                    onClick={onCancelEdit}
+                    aria-label="Stop editing"
+                    title="Stop editing"
+                    className="pressable flex items-center rounded-full px-2 pt-2 pointer-coarse:min-h-[44px] pointer-coarse:pt-0"
+                  >
+                    <span className="inline-flex h-7 items-center gap-1.5 rounded-full bg-accent-soft pr-2 pl-2.5 text-footnote font-medium text-accent select-none hover:bg-accent/15">
                       <PencilLine size={13} strokeWidth={2.25} aria-hidden />
                       Editing message
-                      <button
-                        type="button"
-                        onClick={onCancelEdit}
-                        aria-label="Stop editing"
-                        title="Stop editing"
-                        className="pressable relative ml-0.5 flex size-5 items-center justify-center rounded-full hover:bg-accent/15 after:absolute after:-inset-2.5"
-                      >
-                        <X size={13} strokeWidth={2.5} />
-                      </button>
+                      <X size={13} strokeWidth={2.5} aria-hidden />
                     </span>
-                  </div>
+                  </button>
                 </motion.div>
               )}
             </AnimatePresence>
