@@ -41,6 +41,40 @@ describe('which kind a Hermes is', () => {
   })
 })
 
+describe('deleting from the list', () => {
+  it('gets both numbers from a snapshot when info only gives the policy', async () => {
+    const h = hermes({
+      'session.info': { source: 'web', lazy: true },
+      'session.resume': { session_id: 's', revision: 4, execution_generation: 2, subscription_id: 'temp' },
+    })
+    await gatewayWire(h.send).call('session.delete', { session_id: 's', profile: 'atlas' })
+    expect(h.asked('session.resume')).toEqual([{ session_id: 's', profile: 'atlas', omit_messages: true }])
+    expect(h.asked('session.mutate')[0]).toMatchObject({ operation: 'delete', expected_revision: 4, expected_generation: 2, profile: 'atlas' })
+  })
+
+  it('leaves no new subscription on refusal and never guesses a missing number', async () => {
+    const h = hermes({
+      'session.info': new Error('unavailable'),
+      'session.resume': { session_id: 's', revision: 4, subscription_id: 'temp' },
+    })
+    await expect(gatewayWire(h.send).call('session.delete', { session_id: 's', profile: 'atlas' })).rejects.toThrow()
+    expect(h.asked('session.mutate')).toEqual([])
+    expect(h.asked('session.detach')).toEqual([{ session_id: 's', profile: 'atlas', subscription_id: 'temp' }])
+  })
+
+  it('keeps an open chat attached on a busy refusal', async () => {
+    const h = hermes({
+      'session.resume': { session_id: 's', revision: 4, execution_generation: 2, subscription_id: 'open' },
+      'session.mutate': refusal('session_busy'),
+    })
+    const wire = gatewayWire(h.send)
+    await wire.call('session.resume', { session_id: 's' })
+    await expect(wire.call('session.delete', { session_id: 's' })).rejects.toMatchObject({ code: 4009 })
+    expect(h.asked('session.resume')).toHaveLength(1)
+    expect(h.asked('session.detach')).toEqual([])
+  })
+})
+
 describe('opening a chat', () => {
   it('never asks for its whole history, and says whether a reply is under way', async () => {
     const h = hermes({ 'session.resume': { session_id: 's1', running: false, revision: 3, execution_generation: 2, subscription_id: 'sub' } })

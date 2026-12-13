@@ -1257,6 +1257,27 @@ describe('changing a chat', () => {
     else expect(result).toHaveProperty('output')
   })
 
+  it('deletes another agent’s chat on a fresh connection without opening it first', async () => {
+    const profile = agentName('delete')
+    await socket.request('profiles.create', { name: profile, share_auth: true }, 120_000)
+    try {
+      const { runtime, stored } = await newChat(socket, profile)
+      await turn(socket, runtime, 'Bye [[say: Bye]]', profile)
+      await socket.request('session.close', { session_id: runtime })
+      const path = `/api/sessions/${stored}/messages?${q(profile)}`
+      expect((await api.call('GET', path)).status).toBe(200)
+      const fresh = await connect()
+      try {
+        await whenIdle(() => fresh.request('session.delete', { session_id: stored, profile }))
+        expect((await api.call('GET', path)).status).toBe(404)
+      } finally {
+        fresh.close()
+      }
+    } finally {
+      await removeAgent(profile)
+    }
+  })
+
   it('closes and deletes a chat', async () => {
     const { runtime, stored } = await newChat(socket)
     await turn(socket, runtime, 'Bye [[say: Bye]]')

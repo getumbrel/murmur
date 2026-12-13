@@ -555,11 +555,29 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
 
       case 'session.delete': {
         if (!id) throw missing('Deleting a chat')
-        const profile = str(params.profile)
-        if (profile) chat(id).profile = profile
-        const res = await mutate<T>(id, 'delete', {})
-        chats.delete(id)
-        return res
+        const c = chat(id)
+        if (named) c.profile = named
+        if (c.revision === undefined || c.generation === undefined) await refresh(id)
+        let temporary: string | undefined
+        try {
+          // A chat deleted from the list may never have been opened here. Info can give only
+          // its policy, and delete needs both numbers. Read the snapshot without the history.
+          if (c.revision === undefined || c.generation === undefined) {
+            const snapshot = await raw<Params>('session.resume', { session_id: id, omit_messages: true }, timeoutMs)
+            temporary = str(snapshot.subscription_id)
+            const { revision, execution_generation } = snapshot
+            if (snapshot.session_id !== id || num(revision) === undefined || num(execution_generation) === undefined)
+              throw missing('Deleting a chat')
+            note(id, { revision, execution_generation }, true)
+          }
+          const res = await mutate<T>(id, 'delete', {})
+          chats.delete(id)
+          return res
+        } catch (error) {
+          if (temporary && temporary !== c.subscription)
+            await raw('session.detach', { session_id: id, subscription_id: temporary }).catch(() => {})
+          throw error
+        }
       }
 
       case 'session.usage': {
