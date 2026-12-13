@@ -182,23 +182,23 @@ function go(to: string, how: 'push' | 'pop' | 'replace', scroll = 0) {
   const instant = instantNext
   instantNext = false
   const moved = screen(from) !== screen(to)
-  const update = () => {
+  const update = (transition: boolean) => {
     // Back to a page that was scrolled: it has to be on screen, as tall as it was, before there's anywhere
     // to scroll it to. (Scrolled first, the page still showing was asked instead, and being shorter, said
     // no: the page came back at its top.) Only a real Back or Forward has somewhere to return to, and
     // those arrive as events of their own, never from inside a render, so drawing it at once is allowed.
-    if (moved && scroll) flushSync(() => show(to))
+    if (transition || (moved && scroll)) flushSync(() => show(to))
     else show(to)
     if (moved) scrollTo(0, scroll)
   }
-  if (!kind || instant || updating || !supported()) return update()
-  morph(kind, update)
+  if (!kind || instant || updating || !supported()) return update(false)
+  morph(kind, () => update(true))
 }
 
 /** Splash or onboarding into the app: the app dissolves in. */
 export function handoff(update: () => void) {
   if (!supported()) return update()
-  morph(reduced() ? 'fade' : 'handoff', update)
+  morph(reduced() ? 'fade' : 'handoff', () => flushSync(update))
 }
 
 // ── Running one ───────────────────────────────────────────────────────────────
@@ -211,7 +211,7 @@ function morph(kind: Kind, update: () => void) {
   const vt = document.startViewTransition(() => {
     updating = true
     try {
-      flushSync(update)
+      update()
     } finally {
       updating = false
     }
