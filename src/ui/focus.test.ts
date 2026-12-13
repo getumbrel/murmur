@@ -262,6 +262,18 @@ it('cycles through the open photo and returns to its button on Escape', async ({
   await expect.poll(focus).toBe('Open photo')
 })
 
+it('keeps the end of a focused draft in view when the window narrows', async ({ skip }) => {
+  if (!browser) return skip()
+  await page.setViewportSize({ width: 951, height: 669 })
+  await open('long&bare')
+  const field = page.locator('textarea[data-composer]')
+  await field.fill('Walk by the river and visit the market. '.repeat(6))
+  await page.evaluate(() => document.fonts.ready)
+  await page.setViewportSize({ width: 375, height: 678 })
+  await expect.poll(() => field.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(20)
+  await expect.poll(() => field.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2)
+})
+
 it('keeps the scroll made between two window resizes', async ({ skip }) => {
   if (!browser) return skip()
   const resize = (width: number) => page.setViewportSize({ width, height: 600 })

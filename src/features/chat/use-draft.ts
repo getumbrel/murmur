@@ -146,6 +146,7 @@ export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, text: st
     if (!el) return
     let frame = 0
     let tries = 0
+    let width = el.clientWidth
     const fit = () => {
       // Not laid out yet (a screen still arriving): keep its natural one line,
       // and measure once it's there, rather than collapse it and grow a beat later.
@@ -162,18 +163,23 @@ export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, text: st
       const pad = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
       const content = el.scrollHeight - pad
       const max = MAX_LINES * parseFloat(style.lineHeight)
+      const next = el.clientWidth
       el.style.height = `${pad + Math.min(content, max)}px`
       el.style.overflowY = content > max ? 'auto' : 'hidden'
+      // Folding shut can wrap the last line below the field. Keep a caret at
+      // the end in view without pulling someone editing earlier words away.
+      if (next < width && content > max && document.activeElement === el && el.selectionStart === el.value.length) {
+        el.scrollTop = pad + content
+      }
+      width = next
     }
     fit()
     // The same words take other lines when the window changes width, or the device's text a size
     // (which the iPhone app says the same way: docs/IOS.md).
     window.addEventListener('resize', fit)
     // A change of model can wrap a draft without changing the window. Ignore our own height changes.
-    let width = el.clientWidth
     const observer = new ResizeObserver(() => {
       if (width === el.clientWidth) return
-      width = el.clientWidth
       fit()
     })
     observer.observe(el)
