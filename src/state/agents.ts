@@ -29,6 +29,7 @@ import { chatOfRoutine, fetchRunResult, knowRun, runOf } from '@/state/routines'
 import { refreshActivity } from '@/state/status'
 import { askRead, heardReads } from '@/state/seen'
 import { forgetSaid } from '@/state/said'
+import { deletedChats, stillOn } from '@/state/kept'
 
 type LastSession = {
   id: string
@@ -348,10 +349,16 @@ type Kept = { version: string; agents: Agent[] }
 const VERSION = typeof __MURMUR_VERSION__ === 'string' ? __MURMUR_VERSION__ : ''
 
 /** One Hermes's agents as last kept. Each Hermes keeps its own, under its plain profile names. */
+function savedRoster(hermes: string | null) {
+  const kept = keptOn<Kept>(ROSTER_KEY, hermes)
+  if (kept?.version === VERSION && Array.isArray(kept.agents) && kept.agents.length) return kept
+}
+
 function keptOf(hermes: string | null): Agent[] | undefined {
-  const kept = keptOn<Partial<Kept>>(ROSTER_KEY, hermes)
-  if (kept?.version !== VERSION || !Array.isArray(kept.agents) || !kept.agents.length) return undefined
-  return kept.agents.map((a) => ({ ...a, id: agentIdOn(hermes, a.id) }))
+  return savedRoster(hermes)?.agents.map((a) => {
+    const id = agentIdOn(hermes, a.id)
+    return { ...a, id, lastChat: a.lastChat && deletedChats(id)?.has(a.lastChat.id) ? undefined : a.lastChat }
+  })
 }
 
 function keptRoster() {
@@ -364,6 +371,17 @@ function keepRoster(hermes: string | null, agents: Agent[]) {
   return agents
 }
 
+/** Home and search can both start with the last chat in the saved roster. */
+export function changeKeptName(agent: string, id: string, title?: string) {
+  const hermes = hermesOf(agent)
+  const kept = savedRoster(hermes)
+  const profile = profileOf(agent)
+  const owner = kept?.agents.find((a) => a.id === profile)
+  if (owner?.lastChat?.id !== id) return
+  owner.lastChat = title === undefined ? undefined : { ...owner.lastChat, title }
+  keepOn(ROSTER_KEY, hermes, kept)
+}
+
 /** Forget one Hermes's kept agents (its agent was deleted here and mustn't come back from the kept list). */
 const onHermes = (hermes: string | null) => (a: Agent) => hermesOf(a.id) === hermes
 
@@ -372,6 +390,7 @@ const AWAY_MS = 3500
 
 /** One Hermes's agents, as it has them now. */
 async function readRoster(hermes: string | null): Promise<Agent[]> {
+  const valid = stillOn(hermes)
   const profiles = await placeLastChats(await listProfiles<Profile & { [key: string]: unknown }>({ include_sessions: true }, hermes))
   const hues = storedHues()
   const pending = pendingLooks()
@@ -391,6 +410,10 @@ async function readRoster(hermes: string | null): Promise<Agent[]> {
       ]
     }),
   )
+  if (!valid()) throw new Error('Server changed')
+  for (const agent of agents) {
+    if (agent.lastChat && deletedChats(agent.id)?.has(agent.lastChat.id)) agent.lastChat = undefined
+  }
   return keepRoster(hermes, agents)
 }
 

@@ -3,9 +3,15 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Helpers } from '@/features/chat/helpers'
 import type { ChatItem } from '@/features/chat/types'
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
+import { gateway, type GatewayEvent } from '@/hermes/gateway'
+import { rosterQuery } from './agents'
+import { findKept, getChat, useChats } from './chats'
+import { applyServers, type KnownHermes } from './connection'
 import { keepChat, keptChat, keepLists, rewriteKeptList } from './kept'
-import { forgetSaid, forgetUnknown, watchSaid } from './said'
+import { fetchSaid, forgetSaid, forgetUnknown, watchSaid } from './said'
+import { changeChatName } from './search'
+import { wireSessionLists } from './sync'
 
 // The lists and conversations this device keeps for when nothing can be reached, over a
 // stand-in for the browser's storage that holds what's put in it.
@@ -20,12 +26,16 @@ function storage() {
   const database = {
     createObjectStore: (name: string) => void (stores[name] = new Map()),
     close: () => {},
-    transaction: (name: string) => {
-      const tx: { oncomplete?: () => void; objectStore: () => unknown } = {
-        objectStore: () => ({
-          getAll: ({ lower, upper }: Range) => ({
-            result: [...stores[name].values()].filter(({ key }) => key >= lower && key <= upper).map((row) => structuredClone(row)),
-          }),
+    transaction: () => {
+      const tx: { oncomplete?: () => void; objectStore: (name: string) => unknown } = {
+        objectStore: (name) => ({
+          getAll: ({ lower, upper }: Range) => {
+            const request: { result?: Row[] } = {}
+            later(() => {
+              request.result = [...stores[name].values()].filter(({ key }) => key >= lower && key <= upper).map((row) => structuredClone(row))
+            })
+            return request
+          },
           get: (key: string) => {
             const request: { result?: Row; onsuccess?: () => void } = {}
             later(() => {
@@ -35,7 +45,10 @@ function storage() {
             return request
           },
           put: (row: Row) => void stores[name].set(row.key, structuredClone(row)),
-          delete: (key: string) => void stores[name].delete(key),
+          delete: (key: string | Range) => {
+            if (typeof key === 'string') stores[name].delete(key)
+            else for (const id of stores[name].keys()) if (id >= key.lower && id <= key.upper) stores[name].delete(id)
+          },
         }),
       }
       later(() => later(() => tx.oncomplete?.()))
@@ -283,5 +296,131 @@ describe('what a returning phone can show at once', () => {
     expect(after.getQueryState(key)?.dataUpdatedAt).toBe(0)
     before.clear()
     after.clear()
+  })
+})
+
+describe('when something changed while the phone was away', () => {
+  const list = ['chats', 'default']
+  const lines = [...list, 'said']
+  const week = ['week', 'default']
+  const row = { id: 'walk', title: 'Old name', at: 1 }
+  const answer = { said: { walk: { text: 'Old words', at: 2, by: 'you' } }, reading: false, tag: 'old' }
+  const chat = {
+    ...row, profile: 'default',
+    items: [{ kind: 'assistant', id: 'a', text: 'Old reply', at: 3, streaming: true } as ChatItem],
+  }
+  const fill = (client: QueryClient) => {
+    client.setQueryData(list, [row, { id: 'other' }])
+    client.setQueryData([...list, 'archived'], [row])
+    client.setQueryData([...list, 'activity'], { pinned: [row], at: { walk: 1 } })
+    client.setQueryData(lines, answer)
+    client.setQueryData(week, { chats: 17 })
+  }
+  let qc: QueryClient
+  let tab: EventTarget
+  let stop: () => void
+  let emit: Parameters<typeof gateway.onEvent>[0]
+  const replace = (url: string) => applyServers({
+    active: 'env', connections: [{ id: 'env', url }, { id: 'vps', url: 'http://other' }] as KnownHermes[],
+  }, qc)
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    forgetUnknown()
+    const storage = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    })
+    tab = new EventTarget()
+    vi.stubGlobal('window', tab)
+    vi.stubGlobal('document', new EventTarget())
+    vi.stubGlobal('fetch', async () => Response.json(answer))
+    qc = new QueryClient()
+    replace('http://first')
+    storage.set('murmur:roster', JSON.stringify({ version: __MURMUR_VERSION__, agents: [{ id: 'default', lastChat: row }] }))
+    new QueryObserver(qc, rosterQuery)
+    stop = watchSaid(qc)
+    vi.spyOn(gateway, 'onEvent').mockImplementation((fn) => {
+      emit = fn
+      return () => {}
+    })
+    wireSessionLists(qc)
+    await keepLists(qc)
+    fill(qc)
+    tab.dispatchEvent(new Event('pagehide'))
+    await keepChat(chat)
+  })
+  afterEach(() => {
+    stop()
+    qc.clear()
+    useChats.setState({ chats: {} })
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('a deletion reaches the saved chat, lists and roster even if another tab leaves later', async () => {
+    const other = new QueryClient()
+    await keepLists(other)
+    fill(other)
+    await findKept('walk', 'default', true)
+    expect(getChat('walk')?.items).toEqual(chat.items)
+    emit({ type: 'sessions.changed', payload: { changes: [{ profile: 'default', seq: 1, deleted_ids: ['walk'] }] } } as GatewayEvent)
+    await vi.advanceTimersByTimeAsync(0)
+    expect.soft(getChat('walk')).toBeUndefined()
+    expect.soft(qc.getQueryData(lines)).toEqual({ ...answer, said: {}, tag: '' })
+    expect.soft(await keptChat('walk', 'default')).toBeUndefined()
+    expect(localStorage.getItem('murmur:roster')).not.toContain('Old name')
+    qc.clear()
+    tab.dispatchEvent(new Event('pagehide'))
+    await keepChat(chat)
+    other.clear()
+    forgetUnknown()
+    const reopened = new QueryClient()
+    await keepLists(reopened)
+    expect.soft(await keptChat('walk', 'default')).toBeUndefined()
+    expect.soft(reopened.getQueryData(list)).toEqual([{ id: 'other' }])
+    expect.soft(reopened.getQueryData([...list, 'archived'])).toEqual([])
+    expect.soft(reopened.getQueryData([...list, 'activity'])).toEqual({ pinned: [], at: {} })
+    expect.soft(reopened.getQueryData(lines)).toEqual({ ...answer, said: {}, tag: '' })
+    expect.soft((await fetchSaid('default')).said).toEqual({})
+    expect.soft(rosterQuery.initialData()?.[0].lastChat).toBeUndefined()
+    reopened.clear()
+  })
+
+  it('keeps a rename on Home, then lets the next server use a deleted name and chat again', async () => {
+    changeChatName(qc, 'default', 'walk', 'New name')
+    expect(rosterQuery.initialData()?.[0].lastChat?.title).toBe('New name')
+    forgetSaid('default', 'walk')
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await fetchSaid('default')).said).toEqual({})
+    replace('http://second')
+    await keepChat({ ...chat, title: 'Another walk' })
+    expect((await keptChat('walk', 'default'))?.title).toBe('Another walk')
+    expect((await fetchSaid('default')).said).toEqual(answer.said)
+  })
+
+  it('a new address leaves behind even a restore in progress and a pending pagehide save', async () => {
+    const loading = new QueryClient()
+    const reading = Promise.all([keepLists(loading), findKept('walk', 'default', true)])
+    await Promise.resolve()
+    fill(qc)
+    qc.setQueryData(['week', 'vps~default'], { chats: 5 })
+    replace('http://second')
+    tab.dispatchEvent(new Event('pagehide'))
+    await reading
+    expect.soft(getChat('walk')).toBeUndefined()
+    expect.soft(loading.getQueryData(lines)).toBeUndefined()
+    expect.soft(qc.getQueryData(week)).toBeUndefined()
+    expect.soft(qc.getQueryData(['agents'])).not.toEqual([expect.objectContaining({ lastChat: row })])
+    expect(qc.getQueryData(['week', 'vps~default'])).toEqual({ chats: 5 })
+    const reopened = new QueryClient()
+    await keepLists(reopened)
+    expect.soft(reopened.getQueryData(week)).toBeUndefined()
+    expect(await keptChat('walk', 'default')).toBeUndefined()
+    await keepChat({ ...chat, title: 'New server' })
+    expect((await keptChat('walk', 'default'))?.title).toBe('New server')
+    loading.clear()
+    reopened.clear()
   })
 })

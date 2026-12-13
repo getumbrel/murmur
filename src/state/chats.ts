@@ -57,7 +57,7 @@ import { errandsOf, isYours, sentItems, wakeItems, wakeReason, withSeenHelpers, 
 import { sameRunning, stillRunning, type Kept, type Running } from '@/features/chat/running'
 import { along, madeRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'
 import { reportHere } from '@/state/routines'
-import { forgetKeptChat, keepChat, keptChat } from '@/state/kept'
+import { deletedChats, keepChat, keptChat, onForgetKeptFor, stillOn } from '@/state/kept'
 import { readingRow } from '@/lib/restore'
 import { forgetSaid } from '@/state/said'
 
@@ -526,7 +526,9 @@ async function readOlder(id: string) {
   const chat = getChat(id)
   const read = reach.get(id)
   if (!chat?.older || !read) return
+  const valid = stillOn(hermesOf(chat.profile))
   const page = await readRows(id, chat.profile, read.offset)
+  if (!valid() || !getChat(id)) return
   // Rows saved since push every page back a little: what's already read is left out.
   const have = new Set(read.rows.map((r) => r.id))
   const overlap = page.findIndex((r) => r.id != null && have.has(r.id))
@@ -559,8 +561,10 @@ const rowOf = (i: ChatItem) => (i.kind === 'user' || i.kind === 'assistant' || i
 async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.items.map((i) => i.id)), since?: number) {
   const chat = getChat(id)
   if (!chat?.ready) return false
+  const valid = stillOn(hermesOf(chat.profile))
   const shown = new Map(chat.items.flatMap((i) => (rowOf(i) != null ? [[rowOf(i)!, i] as const] : [])))
   const rows = await readRows(id, chat.profile).catch(() => [] as Row[])
+  if (!valid()) return false
   // The turn ended while we read: its end takes the whole saved chat instead.
   if (live && !begunElsewhere.has(id)) return false
   // The turn's own message (yours or Hermes's), hidden ones included. Rows
@@ -742,6 +746,7 @@ const turnBegan = new Map<string, number>()
 
 /** Load a stored chat and attach to it so its live events reach us. */
 export function openChat(id: string, profile: string, speaker?: Speaker): Promise<void> {
+  if (deletedChats(profile)?.has(id)) return Promise.reject(new Error('Chat deleted'))
   ensure(id, profile)
   patch(id, () => ({ speaker }))
   viewing.add(id)
@@ -751,13 +756,14 @@ export function openChat(id: string, profile: string, speaker?: Speaker): Promis
   if (existing) return existing
   if (!chat.named) void readTitle(id, profile)
   if (!chat.ready && !chat.asOf) void findKept(id, profile)
+  const valid = stillOn(hermesOf(profile))
   const task = (async () => {
     try {
       if (!chat.ready && !(await readHistory(id, profile, speaker))) return
       // Anything said since it was read (read before and let go since, say) is read once it's on.
-      await open(id)
+      if (valid()) await open(id)
     } finally {
-      opening.delete(id)
+      if (valid()) opening.delete(id)
     }
   })()
   opening.set(id, task)
@@ -772,6 +778,7 @@ export function openChat(id: string, profile: string, speaker?: Speaker): Promis
  * was left first.
  */
 async function readHistory(id: string, profile: string, speaker?: Speaker) {
+  const valid = stillOn(hermesOf(profile))
   for (let tries = 0; ; tries++) {
     let rows: Row[]
     let older: boolean
@@ -790,22 +797,24 @@ async function readHistory(id: string, profile: string, speaker?: Speaker) {
       const anchor = readingRow(id, 'first')?.match(savedRow) ?? readingRow(id)?.match(savedRow)
       const wanted = anchor && Number(anchor[1])
       older = rows.length >= PAGE
-      while (wanted && viewing.has(id) && older && (rows[0]?.id ?? 0) > wanted) {
+      while (wanted && valid() && viewing.has(id) && older && (rows[0]?.id ?? 0) > wanted) {
         const page = await readRows(id, profile, rows.length)
         older = page.length >= PAGE
         if (!page.length || (page[0]?.id ?? 0) >= (rows[0]?.id ?? 0)) break
         rows = adding(rows, page)
       }
+      if (!valid() || !getChat(id)) return false
       if (missing) absent.add(id)
       else absent.delete(id)
       items = rowsToItems(rows, speaker)
     } catch {
+      if (!valid() || !getChat(id)) return false
       // It can't be read right now: as it was last seen here, meanwhile.
       showKept(id)
       // A few seconds of trying, then it says so.
       if (tries === 2) patch(id, () => ({ stalled: true }))
       await nextTry(id, Math.min(30_000, 1000 * 2 ** tries))
-      if (!viewing.has(id)) return false
+      if (!valid() || !viewing.has(id)) return false
       continue
     }
     reach.set(id, { rows, offset: rows.length, sends: sendsIn(rows) })
@@ -841,7 +850,9 @@ const lastSeen = new Map<string, { items: ChatItem[]; title?: string; at: number
 
 /** Look up the opening chat alongside the lists, before the page paints. */
 export async function findKept(id: string, profile: string, opening = false) {
+  const valid = stillOn(hermesOf(profile))
   const kept = await keptChat(id, profile, readingRow(id))
+  if (!valid() || deletedChats(profile)?.has(id)) return
   const chat = getChat(id)
   if (chat?.ready || (!opening && !viewing.has(id))) return
   if (opening && kept) ensure(id, profile)
@@ -875,16 +886,21 @@ const saysGone = (e: unknown) => {
  * gone: that one throws.
  */
 async function open(id: string) {
+  const valid = stillOn(hermesOfChat(id))
   for (let tries = 0; ; tries++) {
     try {
       await attach(id, true)
       patch(id, (c) => (c.stalled ? { stalled: undefined } : undefined))
       return
     } catch (e) {
-      if (absent.has(id) && saysGone(e)) throw e
+      if (!valid() || !getChat(id)) return
+      if (absent.has(id) && saysGone(e)) {
+        chatGone(id, getChat(id)!.profile)
+        throw e
+      }
       if (tries === 2) patch(id, () => ({ stalled: true }))
       await nextTry(id, Math.min(30_000, 1000 * 2 ** tries))
-      if (!viewing.has(id)) return
+      if (!valid() || !viewing.has(id)) return
     }
   }
 }
@@ -894,13 +910,15 @@ async function open(id: string) {
  * chats, so an older one isn't in them. One said live since is newer.
  */
 async function readTitle(id: string, profile: string) {
+  const valid = stillOn(hermesOf(profile))
   const row = await readSession(id, profile)
+  if (!valid()) return
   patch(id, (c) => ({ named: true, ...(c.title === undefined && row?.title ? { title: row.title } : {}) }))
   // Carried on from another chat: Hermes keeps which on the copy. One that's gone leaves nothing to go back to.
   const parent = configOf(row)._branched_from
   if (typeof parent !== 'string' || !parent || parent === id || getChat(id)?.from) return
   const origin = await readSession(parent, profile)
-  if (origin) patch(id, (c) => (c.from ? undefined : { from: { id: parent, title: origin.title ?? '', at: (row?.started_at ?? 0) * 1000 } }))
+  if (origin && valid()) patch(id, (c) => (c.from ? undefined : { from: { id: parent, title: origin.title ?? '', at: (row?.started_at ?? 0) * 1000 } }))
 }
 
 type SessionRow = { title?: string | null; model_config?: unknown; started_at?: number }
@@ -962,7 +980,11 @@ function attach(id: string, first = false) {
   if (!task) {
     joining.add(id)
     // (However it ends: turned away, it isn't getting on any more.)
-    task = resume(id, first).finally(() => (joining.delete(id), resuming.delete(id)))
+    task = resume(id, first).finally(() => {
+      if (resuming.get(id) !== task) return
+      joining.delete(id)
+      resuming.delete(id)
+    })
     resuming.set(id, task)
   }
   return task
@@ -971,6 +993,7 @@ function attach(id: string, first = false) {
 async function resume(id: string, first: boolean) {
   const chat = getChat(id)
   if (!chat) return
+  const valid = stillOn(hermesOf(chat.profile))
   const since = Date.now()
   // Mid-turn when the connection dropped: if the turn is over now, this page never saw it end.
   const wasBusy = isBusy(chat)
@@ -991,6 +1014,7 @@ async function resume(id: string, first: boolean) {
   } finally {
     attaching--
   }
+  if (!valid() || !getChat(id)) return
   // Hermes replays what a page missed only on the live connection it was on, from the last thing
   // it heard there. On another one (Hermes let that one go while no page was on it), nothing is.
   const anew = res.session_id !== chat.runtimeId
@@ -2661,6 +2685,7 @@ async function patchSession(id: string, profile: string, change: ChatChange & { 
 /** Delete a stored chat, whether or not it is open here. */
 export async function deleteChat(id: string, profile = getChat(id)?.profile ?? mainOn(homeOf(id))) {
   const hermes = hermesOf(profile)
+  const valid = stillOn(hermes)
   const close = (runtimeId: string) => rpc('session.close', { session_id: runtimeId }, undefined, hermes).catch(() => {})
   const chat = getChat(id)
   if (await wireOf(hermes)) {
@@ -2672,11 +2697,18 @@ export async function deleteChat(id: string, profile = getChat(id)?.profile ?? m
     }
     await deleteHere(id, profile, hermes, close)
   }
-  forget(id)
-  forgetKeptChat(id, profile)
+  if (!valid()) return
   // The pictures of its agent's browser go with it, and what Murmur's server kept as the last thing said in it.
   void forgetFrames(id)
-  forgetSaid(profile, id)
+  chatGone(id, profile, true)
+}
+
+/** A deletion confirmed here, by a change elsewhere, or by opening a chat that's gone. */
+export function chatGone(id: string, profile: string, here = false) {
+  forgetSaid(profile, id, here)
+  const chat = getChat(id)
+  if (chat ? chat.profile !== profile : !here) return
+  forget(id)
   useChats.setState((s) => {
     const chats = { ...s.chats }
     delete chats[id]
@@ -2714,6 +2746,13 @@ async function deleteHere(id: string, profile: string, hermes: string | null, cl
 
 /** Let go of everything kept for a chat that's gone. */
 function forget(id: string) {
+  const live = getChat(id)?.runtimeId
+  if (live) runtimeToStored.delete(live)
+  lastSeen.delete(id)
+  absent.delete(id)
+  opening.delete(id)
+  resuming.delete(id)
+  unread.get(id)?.()
   const mine = new Set<string>()
   for (const item of getChat(id)?.items ?? []) {
     if (item.kind !== 'user') continue
@@ -2734,6 +2773,17 @@ function forget(id: string) {
   release(id, held(id).map((m) => m.id))
   savePick(id, null)
 }
+
+// A restored page can still be waiting on history when the address changes.
+onForgetKeptFor((hermes) => {
+  const chats = { ...useChats.getState().chats }
+  for (const chat of Object.values(chats)) {
+    if (hermesOf(chat.profile) !== hermes) continue
+    forget(chat.id)
+    delete chats[chat.id]
+  }
+  useChats.setState({ chats })
+})
 
 // ── Approvals and questions ─────────────────────────────────────────────────
 

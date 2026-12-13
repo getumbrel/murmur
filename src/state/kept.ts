@@ -14,7 +14,8 @@
 // and what it last said (as deleting an agent does all its chats last said).
 
 import { hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query'
-import { firstHermes, hermesOf, scopeOf } from '@/hermes/instance'
+import { firstHermes, hermesIds, hermesOf, scopeOf } from '@/hermes/instance'
+import { keepOn, keptOn } from '@/hermes/kept'
 import type { ChatItem } from '@/features/chat/types'
 
 const DB = 'murmur-kept'
@@ -35,6 +36,26 @@ const all = (prefix: string) => IDBKeyRange.bound(prefix, `${prefix}￿`)
 
 let opening: Promise<IDBDatabase> | undefined
 let signedOut = false
+
+// A tab can go to sleep with a write waiting, and wake after another tab has
+// replaced a server. Remember which copy this page is using, even on pagehide.
+const GENERATION = 'murmur:kept-generation'
+const generations = new Map<string, number>()
+function generation(of: string) {
+  if (!generations.has(of)) generations.set(of, keptOn<number>(GENERATION, of) ?? 0)
+  return generations.get(of)!
+}
+
+function current(of: string, saved = 0) {
+  return !signedOut && generation(of) === saved && (keptOn<number>(GENERATION, of) ?? saved) === saved
+}
+
+/** Does a read that began now still belong to this Hermes? */
+export function stillOn(hermes: string | null) {
+  const of = scopeOf(hermes)
+  const saved = generation(of)
+  return () => current(of, saved)
+}
 
 export function signedInAgain() {
   signedOut = false
@@ -64,13 +85,13 @@ function db() {
   }))
 }
 
-async function run<T>(store: string, mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDBRequest<T> | void) {
+async function run<T>(store: string | string[], mode: IDBTransactionMode, work: (s: IDBObjectStore, tx: IDBTransaction) => IDBRequest<T> | void) {
   if (signedOut) return
   const tx = (await db()).transaction(store, mode)
   return new Promise<T | undefined>((resolve, reject) => {
     let request: IDBRequest<T> | void
     try {
-      request = work(tx.objectStore(store))
+      request = work(tx.objectStore(typeof store === 'string' ? store : store[0]), tx)
     } catch (error) {
       // Something that can't be stored (a function, a DOM node) slipped into what was handed over.
       return reject(error)
@@ -85,6 +106,7 @@ async function run<T>(store: string, mode: IDBTransactionMode, work: (s: IDBObje
 type KeptList = {
   /** A chat deleted in another tab must stay out of a delayed save of these lines. */
   removed?: string[]
+  generation?: number
   key: string
   queryKey: QueryKey
   data: unknown
@@ -112,7 +134,7 @@ const LISTED = new Set([
   'group-summaries',
 ])
 
-const listed = (query: Query) => LISTED.has(String(query.queryKey[0]))
+export const keptList = (query: Query) => LISTED.has(String(query.queryKey[0]))
 
 /**
  * An answer that isn't one to keep in a whole one's place: an agent's lines
@@ -128,6 +150,41 @@ function passing(query: Query) {
 /** The Hermes a list is about: its agent's (each key names one after its kind), or the first. */
 const aboutHermes = (key: QueryKey) => (typeof key[1] === 'string' ? hermesOf(key[1]) : firstHermes())
 
+// One deletion record, on the agent's lines, also covers the saved lists and
+// conversations. Read it in the transaction that writes any of them.
+const linesKey = (agent: string) => filedUnder(firstHermes()) + hashKey(['chats', agent, 'said'])
+const removed = new Map<string, Set<string>>()
+export const deletedChats = (agent: string): ReadonlySet<string> | undefined => removed.get(agent)
+export const clearDeletedChats = () => removed.clear()
+
+function rememberRemoved(agent: string, ids: string[]) {
+  const gone = removed.get(agent) ?? new Set<string>()
+  for (const id of ids) gone.add(id)
+  removed.set(agent, gone)
+}
+
+/** Take a deleted chat off every shelf, even a pin outside the ordinary list. */
+function withoutChats(key: QueryKey, data: unknown, gone: ReadonlySet<string>) {
+  if (data === undefined) return
+  const filter = (rows: { id: string }[]) => rows.filter((row) => !gone.has(row.id))
+  if (Array.isArray(data)) return filter(data)
+  if (key[2] === 'activity') {
+    const activity = data as { pinned: { id: string }[]; at: Record<string, number> }
+    const at = { ...activity.at }
+    for (const id of gone) delete at[id]
+    return { ...activity, pinned: filter(activity.pinned), at }
+  }
+  if (key[2] === 'said') {
+    const lines = data as { said: Record<string, unknown> }
+    const said = { ...lines.said }
+    for (const id of gone) delete said[id]
+    if (Object.keys(said).length !== Object.keys(lines.said).length) return { ...lines, said, tag: '' }
+  }
+  return data
+}
+
+const hasChats = (key: QueryKey) => key[0] === 'chats' || key[0] === 'routine-runs' || key[0] === 'routine-job-runs'
+
 /**
  * Puts back the lists this device kept, and keeps them as Hermes answers from
  * here on. A kept list has no time (`updatedAt: 0`), like the kept roster: it's
@@ -135,12 +192,23 @@ const aboutHermes = (key: QueryKey) => (typeof key[1] === 'string' ? hermesOf(ke
  * already answered is left alone. Call once, with the app's query client.
  */
 export function keepLists(qc: QueryClient) {
+  for (const id of hermesIds()) generation(scopeOf(id))
   const ready = run<KeptList[]>(LISTS, 'readonly', (s) => s.getAll(all(filedUnder(firstHermes()))))
     .then((lists) => {
       const stale: string[] = []
+      const usable: KeptList[] = []
       for (const list of lists ?? []) {
+        if (!current(list.of, list.generation)) continue
         if (list.version !== VERSION || Date.now() - list.at > LIST_LIFE_MS) stale.push(list.key)
-        else if (qc.getQueryData(list.queryKey) === undefined) qc.setQueryData(list.queryKey, list.data, { updatedAt: 0 })
+        else {
+          if (list.removed) rememberRemoved(String(list.queryKey[1]), list.removed)
+          if (list.data !== undefined) usable.push(list)
+        }
+      }
+      for (const { queryKey, data } of usable) {
+        if (qc.getQueryData(queryKey) !== undefined) continue
+        const gone = hasChats(queryKey) && deletedChats(String(queryKey[1]))
+        qc.setQueryData(queryKey, gone ? withoutChats(queryKey, data, gone) : data, { updatedAt: 0 })
       }
       if (stale.length) void run(LISTS, 'readwrite', (s) => stale.forEach((key) => void s.delete(key))).catch(() => {})
     })
@@ -168,9 +236,11 @@ export function keepLists(qc: QueryClient) {
     }
     if (event.type !== 'updated' || event.action.type !== 'success') return
     // Only what Hermes said: a kept list put back above has no time.
-    if (!listed(query) || !query.state.dataUpdatedAt || query.state.data === undefined) return
+    if (!keptList(query) || !query.state.dataUpdatedAt || query.state.data === undefined) return
     if (passing(query)) return
     clearTimeout(waiting.get(query.queryHash)?.timer)
+    const of = scopeOf(aboutHermes(query.queryKey))
+    const saved = generation(of)
     const write = () => {
       waiting.delete(query.queryHash)
       // (It may have given way to one that's passing while this waited.)
@@ -181,20 +251,19 @@ export function keepLists(qc: QueryClient) {
         data: query.state.data,
         at: Date.now(),
         version: VERSION,
-        of: scopeOf(aboutHermes(query.queryKey)),
+        of,
+        generation: saved,
       }
       void run(LISTS, 'readwrite', (s) => {
-        if (list.queryKey[0] !== 'chats' || list.queryKey[2] !== 'said') return void s.put(list)
-        // Check the deletions in the same transaction as the write, even in an idle tab.
-        const kept = s.get(list.key) as IDBRequest<KeptList | undefined>
+        if (!current(of, saved)) return
+        if (!hasChats(list.queryKey)) return void s.put(list)
+        const key = linesKey(String(list.queryKey[1]))
+        const kept = s.get(key) as IDBRequest<KeptList | undefined>
         kept.onsuccess = () => {
-          const removed = kept.result?.removed
+          const removed = current(of, kept.result?.generation) ? kept.result?.removed : undefined
           if (removed?.length) {
-            list.removed = removed
-            const data = list.data as { said: Record<string, unknown> }
-            const said = { ...data.said }
-            for (const id of removed) delete said[id]
-            if (Object.keys(said).length !== Object.keys(data.said).length) list.data = { ...data, said, tag: '' }
+            if (list.key === key) list.removed = removed
+            list.data = withoutChats(list.queryKey, list.data, new Set(removed))
           }
           s.put(list)
         }
@@ -211,18 +280,15 @@ export function keepLists(qc: QueryClient) {
  * given what's kept and gives back what to keep in its place, or nothing to
  * keep none of it. A list that isn't kept is left alone.
  */
-export function rewriteKeptList<T>(queryKey: QueryKey, change: (data: T) => T | undefined, deleted?: string) {
+export function rewriteKeptList<T>(queryKey: QueryKey, change: (data: T) => T | undefined) {
   const key = filedUnder(firstHermes()) + hashKey(queryKey)
+  const of = scopeOf(aboutHermes(queryKey))
+  const saved = generation(of)
   void run(LISTS, 'readwrite', (s) => {
+    if (!current(of, saved)) return
     const kept = s.get(key) as IDBRequest<KeptList | undefined>
     kept.onsuccess = () => {
-      const list = kept.result
-      if (deleted) {
-        const removed = [...new Set([...(list?.removed ?? []), deleted])]
-        const data = list?.data === undefined ? undefined : change(list.data as T)
-        s.put({ key, queryKey, at: Date.now(), version: VERSION, of: scopeOf(aboutHermes(queryKey)), ...list, data, removed })
-        return
-      }
+      const list = current(of, kept.result?.generation) ? kept.result : undefined
       if (!list) return
       const data = change(list.data as T)
       if (data === undefined) s.delete(key)
@@ -242,7 +308,7 @@ export type KeptChat = {
   at: number
 }
 
-type KeptChatRow = KeptChat & { key: string; version: string; earlier?: ChatItem[] }
+type KeptChatRow = KeptChat & { key: string; version: string; earlier?: ChatItem[]; generation?: number }
 
 function indexOfRow(items: ChatItem[], row?: string) {
   if (!row) return -1
@@ -268,8 +334,13 @@ export function keepChat(chat: { id: string; profile: string; title?: string; it
   // Keep the ordinary end for a fresh visit and, only when needed, the page being read further back.
   const at = indexOfRow(chat.items, reading)
   const earlier = at >= 0 && at < chat.items.length - MAX_ITEMS + 60
-  const on = filedUnder(hermesOf(chat.profile))
+  const hermes = hermesOf(chat.profile)
+  const on = filedUnder(hermes)
+  const of = scopeOf(hermes)
+  const saved = generation(of)
+  const lines = linesKey(chat.profile)
   const row: KeptChatRow = {
+    generation: saved,
     key: on + chat.id,
     id: chat.id,
     profile: chat.profile,
@@ -279,7 +350,14 @@ export function keepChat(chat: { id: string; profile: string; title?: string; it
     at: Date.now(),
     version: VERSION,
   }
-  return run(CHATS, 'readwrite', (s) => void s.put(row))
+  return run([CHATS, LISTS], 'readwrite', (s, tx) => {
+    const lookup = tx.objectStore(LISTS).get(lines) as IDBRequest<KeptList | undefined>
+    lookup.onsuccess = () => {
+      if (!current(of, saved)) return
+      if (current(of, lookup.result?.generation) && lookup.result?.removed?.includes(chat.id)) return
+      s.put(row)
+    }
+  })
     .then(() => thin(on))
     .catch(() => {})
 }
@@ -301,9 +379,11 @@ async function thin(on: string) {
  * heard from, is Hermes's to say once it can be asked.
  */
 export async function keptChat(id: string, agentId: string, reading?: string): Promise<KeptChat | undefined> {
-  const key = filedUnder(hermesOf(agentId)) + id
+  const hermes = hermesOf(agentId)
+  const key = filedUnder(hermes) + id
   const row = await run<KeptChatRow | undefined>(CHATS, 'readonly', (s) => s.get(key)).catch(() => undefined)
   if (!row || row.profile !== agentId || row.version !== VERSION || !row.items.length) return undefined
+  if (!current(scopeOf(hermes), row.generation) || deletedChats(agentId)?.has(id)) return undefined
   const shown = row.earlier && indexOfRow(row.earlier, reading) >= 0 ? row.earlier : row.items
   const items = shown.map((i): ChatItem =>
     i.kind === 'helper' && (i.status === 'running' || i.status === 'unheard') ? { ...i, status: 'unasked', line: undefined, endedAt: undefined } : i,
@@ -311,10 +391,32 @@ export async function keptChat(id: string, agentId: string, reading?: string): P
   return { ...row, items }
 }
 
-/** A chat of an agent's was deleted: its kept copy goes too. */
-export function forgetKeptChat(id: string, agentId: string) {
-  const key = filedUnder(hermesOf(agentId)) + id
-  void run(CHATS, 'readwrite', (s) => void s.delete(key)).catch(() => {})
+/** Delete the transcript and mark its lists in one transaction, even if no line has arrived yet. */
+export function forgetKeptChat(id: string, agent: string) {
+  rememberRemoved(agent, [id])
+  const hermes = hermesOf(agent)
+  const of = scopeOf(hermes)
+  const saved = generation(of)
+  const prefix = filedUnder(firstHermes())
+  const gone = new Set([id])
+  const chats = ['chats', agent]
+  void run([LISTS, CHATS], 'readwrite', (s, tx) => {
+    if (!current(of, saved)) return
+    tx.objectStore(CHATS).delete(filedUnder(hermes) + id)
+    for (const queryKey of [chats, [...chats, 'archived'], [...chats, 'activity'], ['routine-runs', agent], [...chats, 'said']]) {
+      const key = prefix + hashKey(queryKey)
+      const kept = s.get(key) as IDBRequest<KeptList | undefined>
+      kept.onsuccess = () => {
+        const old = kept.result
+        const list = old?.version === VERSION && current(of, old.generation) ? old : undefined
+        const data = withoutChats(queryKey, list?.data, gone)
+        if (queryKey[2] === 'said') {
+          const removed = [...new Set([...(list?.removed ?? []), id])]
+          s.put({ key, queryKey, at: Date.now(), version: VERSION, of, generation: saved, data, removed })
+        } else if (list && data !== list.data) s.put({ ...list, data })
+      }
+    }
+  }).catch(() => {})
 }
 
 // ── Forgetting ──────────────────────────────────────────────────────────────
@@ -329,10 +431,17 @@ export function onForgetKeptFor(forget: (hermes: string) => void) {
 
 /** Forget a removed or replaced Hermes's conversations, the lists seen while it was first, and its agents' lists. */
 export function forgetKeptFor(hermes: string) {
+  const of = scopeOf(hermes)
+  const here = generation(of)
+  const next = keptOn<number>(GENERATION, of) ?? here
+  generations.set(of, next === here ? here + 1 : next)
+  if (next === here) keepOn(GENERATION, of, here + 1)
+  for (const agent of removed.keys()) if (hermesOf(agent) === hermes) removed.delete(agent)
   for (const forget of forgetting) forget(hermes)
+  // Another tab has already cleared the old copy and may have saved the new one.
+  if (next !== here) return
   const theirs = filedUnder(hermes)
   for (const store of [LISTS, CHATS]) void run(store, 'readwrite', (s) => void s.delete(all(theirs))).catch(() => {})
-  const of = scopeOf(hermes)
   void run(LISTS, 'readwrite', (s) => {
     const each = s.openCursor()
     each.onsuccess = () => {
@@ -347,6 +456,7 @@ export function forgetKeptFor(hermes: string) {
 /** Forget everything kept, for every Hermes: signing out of Murmur locks them all. */
 export function forgetKept() {
   signedOut = true
+  removed.clear()
   return new Promise<void>((resolve) => {
     const done = () => resolve()
     try {

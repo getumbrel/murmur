@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react'
 import { api } from '@/hermes/rest'
 import { useConnections } from '@/hermes/gateway'
 import { hermesIds, hermesOf, noteHome } from '@/hermes/instance'
-import { agentsKey, fetchChatRows, readable, useAgents, type Agent, type ChatSummary } from '@/state/agents'
+import { agentsKey, changeKeptName, fetchChatRows, readable, useAgents, type Agent, type ChatSummary } from '@/state/agents'
 import { plainLine } from '@shared/message.ts'
 import type { Found } from '@/state/seek'
 
@@ -155,6 +155,7 @@ const TITLES = 200
 
 /** A confirmed deletion or rename reaches even lists that aren't on screen to be refreshed. */
 export function changeChatName(qc: QueryClient, agentId: string, id: string, title?: string) {
+  changeKeptName(agentId, id, title)
   const edit = <T extends { id: string }>(rows: T[]) =>
     title === undefined ? rows.filter((r) => r.id !== id) : rows.map((r) => r.id === id ? { ...r, title } : r)
   const list = ['chats', agentId]

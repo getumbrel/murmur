@@ -1154,4 +1154,30 @@ describe('a phone returning during a reply', () => {
     expect(said(getChat(id)!.items)).toEqual(['user: Where?', 'assistant: By the river.'])
     expect(getChat(id)!.preview).toBeUndefined()
   })
+
+  it('drops the saved reply and late history when another server has the same question', async () => {
+    const { setHermesIds } = await import('@/hermes/instance')
+    const { forgetKeptFor } = await import('./kept')
+    setHermesIds(['env'])
+    const id = 'same-name'
+    await preview(id)
+    let finish!: () => void
+    get.mockImplementation(async (path: string) => {
+      if (!path.includes('/messages')) return {}
+      await new Promise<void>((resolve) => (finish = resolve))
+      return { messages: [question, plain(2, 'assistant', 'Old reply')] }
+    })
+    const old = openChat(id, 'default')
+    forgetKeptFor('env')
+    expect(getChat(id)).toBeUndefined()
+    history([question])
+    resume.mockResolvedValue({ session_id: 'new', running: true })
+    await openChat(id, 'default')
+    finish()
+    await old
+    await settle()
+    expect(said(getChat(id)!.items)).toEqual(['user: Where?'])
+    expect(getChat(id)!.preview).toBeUndefined()
+    expect(resume).toHaveBeenCalledOnce()
+  })
 })

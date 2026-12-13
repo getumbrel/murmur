@@ -27,7 +27,7 @@ import { HERMES_GONE, hermesOf, profileOf } from '@/hermes/instance'
 import { SESSION_CHECK, hermesHeaders } from '@/hermes/rest'
 import type { ChatItem } from '@/features/chat/types'
 import { useChats, type Chat } from '@/state/chats'
-import { onForgetKeptFor, rewriteKeptList } from '@/state/kept'
+import { clearDeletedChats, deletedChats, forgetKeptChat, onForgetKeptFor, rewriteKeptList } from '@/state/kept'
 
 export type { Said }
 
@@ -125,16 +125,8 @@ export async function fetchSaid(agentId: string, have?: Known, { collecting = fa
 /** For tests: as if the app had just loaded. */
 export function forgetUnknown() {
   unknown = answered = false
-  deleted.clear()
+  clearDeletedChats()
 }
-
-/**
- * Chats deleted on this device since the app loaded (by agent and chat): an
- * answer that was on its way as one went, or from a server that couldn't be
- * told, doesn't bring its line back.
- */
-const deleted = new Set<string>()
-const deletedKey = (agentId: string, chat: string) => `${agentId}\n${chat}`
 
 /** This device is changing what it holds, there and then: whoever watches for the server's answers isn't to take that for one. */
 let own = false
@@ -149,9 +141,10 @@ const without = (known: Known, chat: string): Known => {
 
 /** An answer without the chats deleted here since: whatever the server sent, and whatever this device held when it asked. */
 function stillHere(agentId: string, known: Known): Known {
-  if (!deleted.size) return known
+  const deleted = deletedChats(agentId)
+  if (!deleted?.size) return known
   let still = known
-  for (const id of Object.keys(known.said)) if (deleted.has(deletedKey(agentId, id))) still = without(still, id)
+  for (const id of Object.keys(known.said)) if (deleted.has(id)) still = without(still, id)
   return still
 }
 
@@ -162,14 +155,14 @@ function stillHere(agentId: string, known: Known): Known {
  * told, so it leaves its disk now and not at its next look; if that can't be
  * done, the look will do it.
  */
-export function forgetSaid(agentId: string, chat?: string) {
+export function forgetSaid(agentId: string, chat?: string, tellServer = true) {
   const key = saidKey(agentId)
   if (chat === undefined) {
     // (An answer still on its way for it goes with what it was for.)
     watching?.removeQueries({ queryKey: key, exact: true })
     rewriteKeptList(key, () => undefined)
   } else {
-    deleted.add(deletedKey(agentId, chat))
+    forgetKeptChat(chat, agentId)
     const state = watching?.getQueryState<Known>(key)
     if (watching && state?.data && chat in state.data.said) {
       // As old as it was, and as due to be asked for again: this is no answer, and nothing is to take it for one.
@@ -181,9 +174,8 @@ export function forgetSaid(agentId: string, chat?: string) {
       }
       if (state.isInvalidated) void watching.invalidateQueries({ queryKey: key, exact: true, refetchType: 'none' })
     }
-    rewriteKeptList<Known>(key, (kept) => (kept?.said && typeof kept.said === 'object' ? without(kept, chat) : kept), chat)
   }
-  if (unknown) return
+  if (unknown || !tellServer) return
   const query = `agent=${encodeURIComponent(profileOf(agentId))}${chat ? `&chat=${encodeURIComponent(chat)}` : ''}`
   try {
     void fetch(`/murmur/said?${query}`, { method: 'DELETE', headers: hermesHeaders({}, hermesOf(agentId)) }).catch(() => {})
@@ -529,6 +521,7 @@ export function watchSaid(client: QueryClient): () => void {
 
 /** One chat's line: this device's while it stands by one, or else the server's, or else whatever this device has. */
 export function lineFor(agentId: string, chat: string, theirs: Said | undefined, here: Said | null | undefined): Said | undefined {
+  if (deletedChats(agentId)?.has(chat)) return
   const mine = standing.get(chat)
   if (mine && mine.agent === agentId) return mine.line ?? undefined
   return theirs ?? here ?? undefined
@@ -571,15 +564,12 @@ const read = new Map<string, { stamp: string; at: number }>()
 /** The saved address went away or now answers for a different Hermes. */
 function forgetSaidFor(hermes: string) {
   const on = (agent: string) => hermesOf(agent) === hermes
-  for (const key of deleted) if (on(key.split('\n')[0])) deleted.delete(key)
   for (const agent of read.keys()) if (on(agent)) read.delete(agent)
   for (const [agent, timer] of settling) {
     if (!on(agent)) continue
     clearTimeout(timer)
     settling.delete(agent)
   }
-  // The watcher lets go of the lines these chats stood by along with them.
-  useChats.setState(({ chats }) => ({ chats: Object.fromEntries(Object.entries(chats).filter(([, chat]) => !on(chat.profile))) }))
 }
 
 /**

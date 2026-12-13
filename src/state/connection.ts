@@ -20,10 +20,11 @@ import {
   hermesIds,
   hermesOf,
   onHermesIds,
+  scopeOf,
   scoped,
   setHermesIds,
 } from '@/hermes/instance'
-import { forgetKept, forgetKeptFor, signedInAgain } from '@/state/kept'
+import { forgetKept, forgetKeptFor, keptList, signedInAgain } from '@/state/kept'
 import { openedKept } from '@/lib/keep-app'
 import { forgetPlaces, rememberPlaces } from '@/lib/restore'
 
@@ -328,7 +329,7 @@ export function applyServers(list: HermesList | undefined, qc: QueryClient) {
   const before = previous
   previous = list.connections
   for (const { id, url } of list.connections) {
-    const old = before.find((c) => c.id === id)
+    const old = before.find((c) => scopeOf(c.id) === scopeOf(id))
     if (!old || old.url === url) continue
     forgetKeptFor(id)
     try {
@@ -336,10 +337,16 @@ export function applyServers(list: HermesList | undefined, qc: QueryClient) {
     } catch {
       // No storage here.
     }
+    // Resetting the roster would put back the device copy it opened with.
+    const roster = ['agents']
+    void qc.cancelQueries({ queryKey: roster })
+    qc.setQueryData<{ id: string }[]>(roster, (agents) => agents?.filter((a) => hermesOf(a.id) !== id), { updatedAt: 0 })
+    void qc.invalidateQueries({ queryKey: roster })
     void qc.resetQueries({
-      predicate: ({ queryKey: [kind, agent] }) =>
-        kind === 'search' || kind === 'agents' ||
-        ((kind === 'chats' || kind === 'chat-titles') && typeof agent === 'string' && hermesOf(agent) === id),
+      predicate: (q) => {
+        const [kind, agent] = q.queryKey
+        return kind === 'search' || ((keptList(q) || kind === 'chat-titles') && (typeof agent !== 'string' || hermesOf(agent) === id))
+      },
     })
   }
   keepNames(list.connections)

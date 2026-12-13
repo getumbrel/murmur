@@ -10,6 +10,7 @@ import { gateway, type GatewayEvent } from '@/hermes/gateway'
 import { refreshActivity } from '@/state/status'
 import { agentIdOn, hermesOf, profileOf } from '@/hermes/instance'
 import { changeChatName } from '@/state/search'
+import { chatGone } from '@/state/chats'
 import { SAID_WHOLE_MS } from '@shared/said.ts'
 
 /** Hermes 0.22's `browser_vault` with action save_login, or 0.21's `browser_vault_save_login`. */
@@ -38,7 +39,10 @@ export function wireSessionLists(qc: QueryClient) {
       const ids = changed.get(agent) ?? new Set<string>()
       for (const id of change.session_ids ?? []) ids.add(id)
       changed.set(agent, ids)
-      for (const id of change.deleted_ids ?? []) changeChatName(qc, agent, id)
+      for (const id of change.deleted_ids ?? []) {
+        chatGone(id, agent)
+        changeChatName(qc, agent, id)
+      }
     }
     // Title pages are only consulted by search. An invalidated page can still
     // be read offline, so discard it as soon as its chats change.
