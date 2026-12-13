@@ -158,11 +158,21 @@ function patch(id: string, fn: (c: Chat) => Partial<Chat> | void) {
   })
 }
 
+// A copy on another server can take this one's place and give way to it
+// again while history or a live reply is on the way.
+const copies = new Map<string, symbol>()
+function stillHere(id: string, hermes = hermesOfChat(id)) {
+  const copy = copies.get(id)
+  const valid = stillOn(hermes)
+  return () => copies.get(id) === copy && valid()
+}
+
 function ensure(id: string, profile: string) {
   noteHome(id, hermesOf(profile))
   const previous = getChat(id)
   if (previous && previous.profile !== profile) forget(id)
   if (previous?.profile !== profile) {
+    copies.set(id, Symbol())
     useChats.setState((s) => ({
       chats: { ...s.chats, [id]: { id, profile, items: [], status: 'idle', ready: false } },
     }))
@@ -513,13 +523,14 @@ const gaps = new Map<string, number>()
 const checkingWords = (c?: Chat) => c?.items.some((i) => i.kind === 'user' && i.checkingAfter != null)
 
 async function fillGap(id: string, through: number, followUp = false) {
+  const valid = stillHere(id)
   gaps.set(id, through)
   const waits = [0, 250, 1000, 4000]
   for (let attempt = 0; ; attempt++) {
     const wait = waits[attempt] ?? 30_000
     if (attempt >= waits.length && !checkingWords(getChat(id))) return
     if (wait) await nextTry(id, wait)
-    if (gaps.get(id) !== through || (wait && (!viewing.has(id) || isBusy(getChat(id))))) return
+    if (!valid() || gaps.get(id) !== through || (wait && (!viewing.has(id) || isBusy(getChat(id))))) return
     // Older chats finish the first answer before starting a late correction
     // as a second question. A match can be used at once, a miss needs a
     // second look once that next question has had a chance to start.
@@ -533,7 +544,9 @@ const reading = new Map<string, Promise<void>>()
 export function loadOlder(id: string) {
   let task = reading.get(id)
   if (!task) {
-    task = readOlder(id).finally(() => reading.delete(id))
+    task = readOlder(id).finally(() => {
+      if (reading.get(id) === task) reading.delete(id)
+    })
     reading.set(id, task)
   }
   return task
@@ -545,7 +558,8 @@ export function loadOlder(id: string) {
  * chat that fits in one page, which is most of them.
  */
 export async function loadWhole(id: string) {
-  while (getChat(id)?.older) {
+  const valid = stillHere(id)
+  while (valid() && getChat(id)?.older) {
     const before = reach.get(id)?.offset
     await loadOlder(id)
     // (A read that got nowhere would be asked again for ever.)
@@ -557,7 +571,7 @@ async function readOlder(id: string) {
   const chat = getChat(id)
   const read = reach.get(id)
   if (!chat?.older || !read) return
-  const valid = stillOn(hermesOf(chat.profile))
+  const valid = stillHere(id)
   const page = await readRows(id, chat.profile, read.offset)
   if (!valid() || !getChat(id)) return
   // Rows saved since push every page back a little: what's already read is left out.
@@ -588,11 +602,12 @@ const changedCourse = (row: Row) =>
 /** The new answer can be streaming by the time its question arrives. Keep
  * what it has said since the split, replacing only the earlier part. */
 async function readChange(id: string) {
+  const valid = stillHere(id)
   const before = new Set(getChat(id)?.items.map((i) => i.id))
   const turn = ends.get(id)
   for (const wait of [0, 200, 400, 800, 1600]) {
     if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
-    if (ends.get(id) !== turn || !isBusy(getChat(id))) return
+    if (!valid() || ends.get(id) !== turn || !isBusy(getChat(id))) return
     if (await catchUp(id, true, before, undefined, { split: true })) return
   }
 }
@@ -617,7 +632,7 @@ async function catchUp(
   const chat = getChat(id)
   if (!chat?.ready) return false
   const turn = ends.get(id)
-  const valid = stillOn(hermesOf(chat.profile))
+  const valid = stillHere(id)
   const rows = await readRows(id, chat.profile).catch(() => null)
   const current = getChat(id)
   if (!rows || !valid() || !current) return false
@@ -775,7 +790,9 @@ const asking = new Map<string, Promise<void>>()
 function askAfterHelpers(id: string) {
   let task = asking.get(id)
   if (!task) {
-    task = askRoster(id).finally(() => asking.delete(id))
+    task = askRoster(id).finally(() => {
+      if (asking.get(id) === task) asking.delete(id)
+    })
     asking.set(id, task)
   }
   return task
@@ -797,6 +814,7 @@ const helpersOut = (c: Chat) =>
 async function askRoster(id: string) {
   const chat = getChat(id)
   if (!chat?.ready || !chat.runtimeId || joining.has(id) || !helpersOut(chat)) return
+  const valid = stillHere(id)
   const on = joined.get(id)
   let roster: Roster
   try {
@@ -807,7 +825,7 @@ async function askRoster(id: string) {
     roster = []
   }
   // Getting back on meanwhile: that asks again once it's on. (Got back on: what it asked may be this.)
-  if (joining.has(id)) return
+  if (!valid() || joining.has(id)) return
   if (joined.get(id) !== on) return askRoster(id)
   patch(id, (c) => (helpersOut(c) ? { items: withUnheard(c.items, id, roster, watchedFrom(c)) } : undefined))
 }
@@ -863,14 +881,14 @@ export function openChat(id: string, profile: string, speaker?: Speaker): Promis
   if (existing) return existing
   if (!chat.named) void readTitle(id, profile)
   if (!chat.ready && !chat.asOf) void findKept(id, profile)
-  const valid = stillOn(hermesOf(profile))
+  const valid = stillHere(id, hermesOf(profile))
   const task = (async () => {
     try {
       if (!chat.ready && !(await readHistory(id, profile, speaker))) return
       // Anything said since it was read (read before and let go since, say) is read once it's on.
-      if (valid() && getChat(id)?.profile === profile) await open(id)
+      if (valid()) await open(id)
     } finally {
-      if (valid() && getChat(id)?.profile === profile) opening.delete(id)
+      if (valid()) opening.delete(id)
     }
   })()
   opening.set(id, task)
@@ -885,7 +903,7 @@ export function openChat(id: string, profile: string, speaker?: Speaker): Promis
  * was left first.
  */
 async function readHistory(id: string, profile: string, speaker?: Speaker) {
-  const valid = stillOn(hermesOf(profile))
+  const valid = stillHere(id, hermesOf(profile))
   for (let tries = 0; ; tries++) {
     let rows: Row[]
     let older: boolean
@@ -898,6 +916,7 @@ async function readHistory(id: string, profile: string, speaker?: Speaker) {
         missing = true
         return []
       })
+      if (!valid()) return false
       // Read back to the start of what the phone drew, even if the line being read
       // was just inside the latest page. Losing the rows above it would move it.
       const savedRow = /^(?:turn-)?h(\d+)$/
@@ -910,12 +929,12 @@ async function readHistory(id: string, profile: string, speaker?: Speaker) {
         if (!page.length || (page[0]?.id ?? 0) >= (rows[0]?.id ?? 0)) break
         rows = adding(rows, page)
       }
-      if (!valid() || getChat(id)?.profile !== profile) return false
+      if (!valid()) return false
       if (missing) absent.add(id)
       else absent.delete(id)
       items = rowsToItems(rows, speaker)
     } catch {
-      if (!valid() || getChat(id)?.profile !== profile) return false
+      if (!valid()) return false
       // It can't be read right now: as it was last seen here, meanwhile.
       showKept(id)
       // A few seconds of trying, then it says so.
@@ -957,7 +976,7 @@ const lastSeen = new Map<string, { items: ChatItem[]; title?: string; at: number
 
 /** Look up the opening chat alongside the lists, before the page paints. */
 export async function findKept(id: string, profile: string, opening = false) {
-  const valid = stillOn(hermesOf(profile))
+  const valid = stillHere(id, hermesOf(profile))
   const kept = await keptChat(id, profile, readingRow(id))
   if (!valid() || agentRemoved(profile) || deletedChats(profile)?.has(id)) return
   const chat = getChat(id)
@@ -994,10 +1013,11 @@ const saysGone = (e: unknown) => {
  * gone: that one throws.
  */
 async function open(id: string) {
-  const valid = stillOn(hermesOfChat(id))
+  const valid = stillHere(id)
   for (let tries = 0; ; tries++) {
     try {
       await attach(id, true)
+      if (!valid()) return
       patch(id, (c) => (c.stalled ? { stalled: undefined } : undefined))
       return
     } catch (e) {
@@ -1018,10 +1038,10 @@ async function open(id: string) {
  * chats, so an older one isn't in them. One said live since is newer.
  */
 async function readTitle(id: string, profile: string) {
-  const valid = stillOn(hermesOf(profile))
+  const valid = stillHere(id, hermesOf(profile))
   const before = getChat(id)?.title
   const row = await readSession(id, profile)
-  if (!valid() || getChat(id)?.profile !== profile) return
+  if (!valid()) return
   patch(id, (c) => ({ named: true, ...(c.title === before && row?.title ? { title: row.title } : {}) }))
   // Carried on from another chat: Hermes keeps which on the copy. One that's gone leaves nothing to go back to.
   const parent = configOf(row)._branched_from
@@ -1102,7 +1122,7 @@ function attach(id: string, first = false) {
 async function resume(id: string, first: boolean) {
   const chat = getChat(id)
   if (!chat) return
-  const valid = stillOn(hermesOf(chat.profile))
+  const valid = stillHere(id)
   const since = Date.now()
   // Mid-turn when the connection dropped: if the turn is over now, this page never saw it end.
   const wasBusy = isBusy(chat)
@@ -1178,6 +1198,7 @@ async function resume(id: string, first: boolean) {
   void missed(id, { first, busy, fresher, anew, wasBusy, turns, since, before })
     .catch(() => {})
     .finally(() => {
+      if (!valid()) return
       // If the last words arrived between history and reconnect, replace the preview only after catching up.
       if (chat.preview) patch(id, (c) => c.preview === chat.preview ? { preview: undefined } : undefined)
       askAfterHelpers(id)
@@ -1201,11 +1222,12 @@ async function missed(
   id: string,
   { first, busy, fresher, anew, wasBusy, turns, since, before }: { first: boolean; busy: boolean; fresher: boolean; anew: boolean; wasBusy: boolean; turns: number; since: number; before: Set<string> },
 ) {
+  const valid = stillHere(id)
   const had = first ? newestHere(id) : undefined
   if (had != null) {
     const chat = getChat(id)
     const saved = chat && (await readRows(id, chat.profile, 0, { limit: 1, pictures: false }).then(newestOf, () => Infinity))
-    if (!gaps.has(id) && (!saved || saved <= had)) return
+    if (!valid() || (!gaps.has(id) && (!saved || saved <= had))) return
   }
   // Back on with a reply under way that this page wasn't in: it began while the page was off, and
   // its start may never get here. Bring in what was asked, and on a new connection the steps so
@@ -1222,8 +1244,9 @@ async function missed(
   // only once its end arrives, which bumps `turns`. (Opened again, nothing is replayed.)
   await new Promise((resolve) => window.setTimeout(resolve, first ? 0 : 1500))
   const c = getChat(id)
-  if (!c || isBusy(c) || (asked.get(id) ?? 0) >= since) return
+  if (!valid() || !c || isBusy(c) || (asked.get(id) ?? 0) >= since) return
   const caught = await catchUp(id, false, undefined, had)
+  if (!valid()) return
   if (!caught && wasBusy && (getChat(id)?.turns ?? 0) === turns) return takeSavedTurn(id, since)
   if (wasBusy && askAgainIfCut(id)) return
   // What waited for the reply is asked now that it's over (a nudge it turned away, say).
@@ -1237,12 +1260,14 @@ async function missed(
  * turn as Hermes saved it, everything after the message that started it.
  */
 async function takeSavedTurn(id: string, since: number) {
+  const valid = stillHere(id)
   const chat = getChat(id)
   if (!chat || (asked.get(id) ?? 0) >= since || chat.status === 'waiting') return
   patch(id, (c) => ({ items: settle(c.items), status: 'idle' }))
   const start = chat.items.findLast(startsTurn)
   const row = start && rowOf(start)
   const rows = start && row != null ? await readRows(id, chat.profile).catch(() => [] as Row[]) : []
+  if (!valid()) return
   const at = rows.findIndex((r) => r.id === row)
   const saved = at < 0 ? [] : rowsToItems(rows.slice(at + 1), chat.speaker, errandsOf(rows))
   if (saved.length)
@@ -1289,9 +1314,10 @@ function savePick(id: string, next: Pick | null) {
 async function restorePick(id: string, info: ResumeResult['info']) {
   const saved = readPick(id)
   if (!saved) return
+  const valid = stillHere(id)
   try {
     // A gateway Hermes (1.0) keeps the chat's own and says so on opening: one picked on another device stays.
-    if (await wireOf(hermesOfChat(id))) return
+    if (await wireOf(hermesOfChat(id)) || !valid()) return
     if (saved.reasoning) patch(id, () => ({ reasoning: saved.reasoning }))
     if (saved.model && saved.provider && saved.model !== info?.model) {
       // (Switching models re-applies the thinking level too.)
@@ -1315,12 +1341,13 @@ function goalOf(control?: ControlSnapshot): Goal | undefined {
 async function readGoal(id: string) {
   const chat = getChat(id)
   if (!chat?.runtimeId) return
+  const valid = stillHere(id)
   try {
     const res = await rpc<{ control?: ControlSnapshot }>('session.control.read', {
       session_id: chat.runtimeId,
       profile: chat.profile,
-    })
-    patch(id, () => ({ goal: goalOf(res.control) }))
+    }, undefined, hermesOf(chat.profile), valid)
+    if (valid()) patch(id, () => ({ goal: goalOf(res.control) }))
   } catch {
     /* older Hermes, or no stored chat yet: no goal to show */
   }
@@ -1346,6 +1373,8 @@ export async function createChat(
     ...(opts.title ? { title: opts.title } : {}),
   })
   const id = res.stored_session_id
+  if (getChat(id)) forget(id)
+  copies.set(id, Symbol())
   noteHome(id, hermesOf(profile))
   useChats.setState((s) => ({
     chats: {
@@ -2662,6 +2691,7 @@ export async function stopHelper(id: string, subagentId: string) {
 export async function readRunning(id: string) {
   const runtimeId = getChat(id)?.runtimeId
   if (!runtimeId) return
+  const valid = stillHere(id)
   let running: Running | undefined
   try {
     const res = await rpc<{ processes?: Kept[] }>('process.list', { session_id: runtimeId }, undefined, hermesOfChat(id))
@@ -2671,6 +2701,7 @@ export async function readRunning(id: string) {
     const code = (e as { code?: number } | null)?.code
     if (!isMissingMethod(e) && code !== 4001) return
   }
+  if (!valid()) return
   patch(id, (c) => {
     if (c.runtimeId !== runtimeId) return
     if (!running) return c.running || c.stopping ? { running: undefined, stopping: false } : undefined
@@ -2998,6 +3029,11 @@ function forgetChatStorage(id: string, hermes: string | null) {
 
 /** Retire the open copy. Its owner clears storage on the server the chat came from. */
 function forget(id: string) {
+  copies.delete(id)
+  clearTimeout(retries.get(id))
+  retries.delete(id)
+  reading.delete(id)
+  asking.delete(id)
   finishStop(id)
   const live = getChat(id)?.runtimeId
   if (live) runtimeToStored.delete(live)
@@ -3370,9 +3406,10 @@ function onEvent(ev: GatewayEvent) {
       begunElsewhere.add(id)
       patch(id, () => ({ starting: true }))
       // Busy once what started it is in (or after a moment), so the last turn doesn't come alive first.
+      const valid = stillHere(id)
       const caughtUp = catchUpTurn(id).catch(() => {})
       void Promise.race([caughtUp, new Promise((resolve) => setTimeout(resolve, 1000))]).then(() =>
-        patch(id, (c) => ({ starting: false, status: begunElsewhere.has(id) && !isBusy(c) ? 'thinking' : c.status })),
+        valid() && patch(id, (c) => ({ starting: false, status: begunElsewhere.has(id) && !isBusy(c) ? 'thinking' : c.status })),
       )
       return
     }
@@ -3989,7 +4026,9 @@ const retries = new Map<string, ReturnType<typeof setTimeout>>()
 function reattach(id: string, wait = 1000) {
   clearTimeout(retries.get(id))
   retries.delete(id)
+  const valid = stillHere(id)
   void attach(id).catch(() => {
+    if (!valid()) return
     patch(id, () => ({ runtimeId: undefined }))
     // The socket may have dropped again during Stop. Only a real end or a
     // fresh snapshot can release the words waiting for it.

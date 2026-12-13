@@ -238,3 +238,65 @@ it('attaches to the owner even when the other server lists a copy while history 
   await opening
   expect(destination).toBe('env')
 })
+
+it.each(['working', 'missing', 'busy'])('ignores a late %s answer from the other copy', async (answer) => {
+  const { setHermesIds } = await import('@/hermes/instance')
+  setHermesIds(['env', 'vps'])
+  const id = 'copied-' + answer
+  history(answer === 'missing' ? new HermesError(404) : [])
+  let finish!: () => void
+  resume.mockImplementationOnce(() => new Promise((resolve, reject) => {
+    finish = () => answer === 'working'
+      ? resolve({ session_id: 'old-live', running: true, inflight: { assistant: 'First server text' } })
+      : reject(refusal(answer === 'missing' ? 4007 : 4009, 'session not found'))
+  })).mockResolvedValue({ session_id: 'new-live', running: false })
+  const previous = openChat(id, 'default')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(resume).toHaveBeenCalledTimes(1)
+  leaveChat(id)
+  await openChat(id, 'vps~default')
+  finish()
+  await vi.advanceTimersByTimeAsync(5000)
+  await previous
+  expect(resume).toHaveBeenCalledTimes(2)
+  expect(getChat(id)).toMatchObject({ profile: 'vps~default', runtimeId: 'new-live', items: [], status: 'idle' })
+})
+
+it('recognises a fresh opening even after switching back to the first server', async () => {
+  const { setHermesIds } = await import('@/hermes/instance')
+  setHermesIds(['env', 'vps'])
+  let finish!: () => void
+  get.mockImplementation(async (path: string) => {
+    if (!path.includes('/messages')) throw new HermesError(404)
+    return new Promise((resolve) => { finish = () => resolve({ messages: [{ role: 'user', content: 'Old history' }] }) })
+  })
+  const first = openChat('round-trip', 'default')
+  await vi.advanceTimersByTimeAsync(0)
+  history([{ role: 'user', content: 'Fresh history', id: 1 }])
+  resume.mockResolvedValue(LIVE)
+  await openChat('round-trip', 'vps~default')
+  await openChat('round-trip', 'default')
+  finish()
+  await first
+  expect(said(getChat('round-trip')!.items)).toEqual(['user: Fresh history'])
+  expect(resume).toHaveBeenCalledTimes(2)
+})
+
+it('keeps a late page of older messages out of another copy', async () => {
+  const { setHermesIds } = await import('@/hermes/instance')
+  const { loadOlder } = await import('./chats')
+  setHermesIds(['env', 'vps'])
+  history(Array.from({ length: 500 }, (_, i) => ({ id: 501 + i, role: 'user', content: 'First' })))
+  resume.mockResolvedValue(LIVE)
+  await openChat('earlier', 'default')
+  let finish!: () => void
+  get.mockImplementationOnce(() => new Promise((resolve) => {
+    finish = () => resolve({ messages: [{ id: 1, role: 'user', content: 'Old page' }] })
+  }))
+  const reading = loadOlder('earlier')
+  history([])
+  await openChat('earlier', 'vps~default')
+  finish()
+  await reading
+  expect(getChat('earlier')?.items).toEqual([])
+})

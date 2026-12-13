@@ -391,6 +391,16 @@ describe('when something changed while the phone was away', () => {
     return () => tab.dispatchEvent(Object.assign(new Event('storage'), { key, newValue }))
   }
 
+  it('ignores an offline copy that arrives after a different server opened the chat', async () => {
+    const { openChat } = await import('./chats')
+    vi.spyOn(api, 'get').mockResolvedValue({ messages: [] })
+    vi.spyOn(connection, 'rpc').mockResolvedValue({ session_id: 'other' })
+    const kept = findKept('walk', 'default', true)
+    const opening = openChat('walk', 'vps~default')
+    await Promise.all([kept, opening])
+    expect(getChat('walk')).toMatchObject({ profile: 'vps~default', runtimeId: 'other', items: [] })
+  })
+
   it('leaves queued words on another server even if its list arrived last with the same chat', async () => {
     const owner = 'vps~sky'
     await keepChat({ ...chat, id: 'same', profile: owner })
