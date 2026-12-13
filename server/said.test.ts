@@ -49,7 +49,7 @@ function fakeHermes() {
     /** Every transcript page asked for, as `chat:limit@offset`. */
     read: [] as string[],
     listed: 0,
-    /** Every list asked for: how many chats of it, and `archive` for the archived ones. (A look at every chat asks for the newest dozen too.) */
+    /** Every list asked for: how many chats of it, and `archive` for the archived ones. */
     lists: [] as string[],
     /** The most requests Hermes was answering at once. */
     busiest: 0,
@@ -61,6 +61,7 @@ function fakeHermes() {
     tags: true,
     /** Lists it didn't send again, the one asked for being the one it sent before. */
     same: 0,
+    peeks: 0,
     /** Its agents, once it's one that says who they are. A list asked of any other is a 404. */
     agents: undefined as string[] | undefined,
     /** How often it was asked who they are. */
@@ -123,7 +124,10 @@ function fakeHermes() {
       }
       return { body, tag }
     },
-    peek: async () => (state.silent.has('main') ? [null] : state.garbled.has('main') ? [{ sessions: 'nope' }] : [{ sessions: state.bot ? [state.bot] : [] }]),
+    peek: async () => {
+      state.peeks++
+      return state.silent.has('main') ? [null] : state.garbled.has('main') ? [{ sessions: 'nope' }] : [{ sessions: state.bot ? [state.bot] : [] }]
+    },
   } as unknown as SaidHermes
   return { state, hermes }
 }
@@ -270,9 +274,9 @@ describe('the last thing said in each chat', () => {
       clock += LOOK_MS
       await vi.advanceTimersByTimeAsync(LOOK_MS + 600)
       expect(await said.answer('h1', 'default', true)).toMatchObject({ said: { c1: { text: 'Sunny, 21°.' } }, reading: false })
-      // (The first look listed every chat and the newest dozen; the one that followed, the dozen.)
-      expect(state.lists.slice(0, 3).sort()).toEqual([String(LISTED), String(RECENT), 'archive'].sort())
-      expect(state.lists.slice(3)).toEqual([String(RECENT)])
+      // (The first look listed every chat; the one that followed, the dozen.)
+      expect(state.lists.slice(0, 2).sort()).toEqual([String(LISTED), 'archive'].sort())
+      expect(state.lists.slice(2)).toEqual([String(RECENT)])
     } finally {
       vi.useRealTimers()
     }
@@ -443,7 +447,7 @@ describe('the last thing said in each chat', () => {
     // (A minute on each time, so every chat is listed again, the archive with them.)
     state.silent.add('archive')
     expect(Object.keys((await again('h1', WHOLE_MS)).said).sort()).toEqual(['c1', 'c2'])
-    expect(state.lists.slice(-3).sort()).toEqual([String(LISTED), String(RECENT), 'archive'].sort())
+    expect(state.lists.slice(-2).sort()).toEqual([String(LISTED), 'archive'].sort())
     state.silent.add('list')
     expect(Object.keys((await again('h1', WHOLE_MS)).said).sort()).toEqual(['c1', 'c2'])
 
@@ -553,8 +557,7 @@ describe('the last thing said in each chat', () => {
     for (const c of state.chats) state.rows[c.id] = [you('q'), agent(`a ${c.id}`)]
     await said.answer('h1', 'default')
     await said.refresh('h1', 'default')
-    // (The dozen too, for the tag the looks after this one go by.)
-    expect(state.lists.sort()).toEqual([String(LISTED), String(RECENT), 'archive'].sort())
+    expect(state.lists.sort()).toEqual([String(LISTED), 'archive'].sort())
     expect(Object.keys(said.list('h1', 'default').said)).toHaveLength(30)
 
     // Nothing moved: the newest dozen are asked for, and that's all.
@@ -631,7 +634,7 @@ describe('the last thing said in each chat', () => {
       const ask = (name: string) => void said.answer('h1', name)
       for (let i = 0; i < 60; i++) ask('agent' + i)
       await vi.advanceTimersByTimeAsync(FIRST_MS + 1)
-      expect(state.answering).toBe(6)
+      expect(state.answering).toBe(4)
       expect(said.held()).toBeLessThanOrEqual(34)
       await vi.advanceTimersByTimeAsync(10_000)
       expect(said.held()).toBe(2)
@@ -642,9 +645,9 @@ describe('the last thing said in each chat', () => {
       said.forget('h1')
       state.slow = 0
       await said.answer('h1', 'new')
-      expect(state.listed).toBe(2)
+      expect(state.listed).toBe(1)
       await vi.advanceTimersByTimeAsync(20_000)
-      expect(state.listed).toBe(6)
+      expect(state.listed).toBe(3)
       expect(said.held()).toBe(1)
     } finally {
       vi.useRealTimers()
@@ -661,8 +664,8 @@ describe('the last thing said in each chat', () => {
       const agents = Array.from({ length: 8 }, (_, n) => `agent${n}`)
       const asked = agents.map((name) => said.answer('h1', name))
       await vi.advanceTimersByTimeAsync(FIRST_MS + 2000)
-      // Each look lists the chats, the newest dozen and the archive side by side, then reads its one chat.
-      expect(state.busiest).toBeLessThanOrEqual(6)
+      // Each look lists the chats and the archive side by side, then reads its one chat.
+      expect(state.busiest).toBeLessThanOrEqual(4)
       // (Asked who its agents are once for the eight of them, and it didn't say, so each is looked at; and once more
       // when the first of them is kept, in case another has gone.)
       expect(state.asked).toBe(2)
@@ -874,7 +877,7 @@ describe('the last thing said in each chat', () => {
     const later = create({ hermes: () => hermes, file, now: () => clock })
     expect((await later.answer('h1', 'default')).said.c1.text).toBe('first')
     await later.refresh('h1', 'default')
-    expect(next.lists.sort()).toEqual([String(LISTED), String(RECENT), 'archive'].sort())
+    expect(next.lists.sort()).toEqual([String(LISTED), 'archive'].sort())
     expect(next.read).toEqual([])
 
     later.forget('h1')
@@ -1053,6 +1056,47 @@ describe('a chat Hermes changed where it stood', () => {
 })
 
 describe('a look that finds nothing changed', () => {
+  it.each([false, true])('leaves a dozen group chats alone (older conversation: %s)', async (older) => {
+    const { state, said, again } = setup()
+    state.chats = Array.from({ length: RECENT }, (_, i) => ({ id: String(i), title: 'Group: Trip', message_count: 2 }))
+    if (older) {
+      state.chats.push({ id: 'old', message_count: 2 })
+      state.rows.old = [you('Hi'), agent('Hello')]
+    }
+    await said.answer('h1', 'default')
+    state.lists.length = 0
+    await again()
+    await again()
+    expect(state.lists).toEqual([String(RECENT), String(RECENT)])
+    state.chats.unshift({ id: 'new', message_count: 1 })
+    state.rows.new = [you('New')]
+    expect((await again()).said.new.text).toBe('New')
+  })
+
+  it('lists once on a full look and skips the socket when the short list is unchanged', async () => {
+    const { state, said, again } = setup()
+    state.chats = [{ id: 'c1', message_count: 1 }]
+    state.rows.c1 = [you('First')]
+    await said.answer('h1', 'default')
+    expect(state.lists.sort()).toEqual([String(LISTED), 'archive'])
+    await again()
+    const peeks = state.peeks
+    await again()
+    expect(state.same).toBe(1)
+    expect(state.peeks).toBe(peeks)
+  })
+
+  it('checks for a main chat again if Hermes couldn’t say whether there was one', async () => {
+    const { state, said, again } = setup()
+    state.silent.add('main')
+    await said.answer('h1', 'default')
+    await again()
+    state.silent.delete('main')
+    state.bot = { id: 'bot', title: 'Bot Chat', message_count: 1 }
+    state.rows.bot = [you('Here')]
+    expect((await again()).said.bot?.text).toBe('Here')
+  })
+
   it('asks for the short list by the tag Hermes gave it, so one that hasn’t changed isn’t sent again', async () => {
     const { state, said, again } = setup()
     const chat = (n: number) => ({ id: `c${n}`, last_active: 1000 - n, message_count: 2 })
@@ -1061,21 +1105,19 @@ describe('a look that finds nothing changed', () => {
     await said.answer('h1', 'default')
     await said.refresh('h1', 'default')
 
-    // The look at every chat asked for the short list as well, so the very next look can be told, in a few
-    // bytes, that it hasn't changed.
-    expect(state.lists.sort()).toEqual([String(LISTED), String(RECENT), 'archive'].sort())
+    // The first short look gets its own tag, the next uses it.
+    expect(state.lists.sort()).toEqual([String(LISTED), 'archive'].sort())
     state.lists.length = state.read.length = 0
     await again()
     await again()
-    expect(state.same).toBe(2)
+    expect(state.same).toBe(1)
     expect(state.lists).toEqual([String(RECENT), String(RECENT)])
     expect(state.read).toEqual([])
-    // So is a look at every chat a minute on told that of its dozen, and the look after that one.
+    // A full look neither needs the dozen nor loses its tag.
     await again('h1', WHOLE_MS)
-    expect(state.lists.sort()).toEqual([String(LISTED), String(RECENT), String(RECENT), String(RECENT), 'archive'].sort())
+    expect(state.lists.sort()).toEqual([String(LISTED), String(RECENT), String(RECENT), 'archive'].sort())
     await again()
-    expect(state.same).toBe(4)
-    state.same = 2
+    expect(state.same).toBe(2)
 
     // A chat moves: the list is another list, and comes whole.
     state.rows.c5.push(you('more?'), agent('more'))

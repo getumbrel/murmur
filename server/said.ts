@@ -26,7 +26,7 @@
 // from a new reading is a new answer.
 //
 // Most looks ask for the newest dozen and pins (by tag when possible), and
-// the main chat. A full look also asks for up to 100 recent and 100 archived
+// any known main chat. A full look asks for up to 100 recent and 100 archived
 // chats. A change of membership or movement of the entire short page can
 // trigger one early. Otherwise the first ask due a minute after the previous
 // full look began checks both windows. A take-back can leave the newest
@@ -550,23 +550,19 @@ export function createSaid(deps: SaidDeps) {
     const moved = (row: Listed) => known?.chats[row.id]?.seen !== row.stamp
     const since = whole.get(key)
     const started = now()
-    let all = !known || since === undefined || started - since >= WHOLE_MS
-    const mainFound = mainChat(hermes, profile)
+    // A successful full look counts even when every chat belonged to a group and nothing was kept.
+    let all = since === undefined || started - since >= WHOLE_MS
+    const previous = all ? undefined : short.get(key)
+    // The main chat is hidden from the list, so a tag can never tell us that its words haven't changed.
+    const mainFound = !previous || known?.main ? mainChat(hermes, profile) : undefined
     const archive = () => page(hermes, profile, true)
     let archiveFound = all ? archive() : null
     // Someone else's agents may have gone too: Hermes is asked, now and then, when there are any kept.
     if (all && now() - (pruned.get(connection) ?? -Infinity) >= WHOLE_MS && Object.keys(saved.agents).some((name) => name !== profile)) {
       void prune(connection, hermes)
     }
-    // A full look asks for the newest dozen as well, as the looks after it will: by the tag that
-    // comes back, the next one can be told in a few bytes that nothing has changed.
-    const [listing, dozen] = await Promise.all([
-      page(hermes, profile, false, all ? LISTED : RECENT, all ? undefined : short.get(key)),
-      all ? page(hermes, profile, false, RECENT, short.get(key)) : null,
-    ])
+    let chats = await page(hermes, profile, false, all ? LISTED : RECENT, previous)
     if (over()) return
-    if (dozen && dozen !== 'gone' && dozen.tag) short.set(key, { ...dozen, tag: dozen.tag })
-    let chats = listing
     if (chats === 'gone') {
       // No such agent, Hermes says. If lines are kept for it, its list of agents settles whether they go.
       if (known && !over()) await prune(connection, hermes)
@@ -579,7 +575,7 @@ export function createSaid(deps: SaidDeps) {
     if (!all) {
       if (chats.tag) short.set(key, { ...chats, tag: chats.tag })
       else short.delete(key)
-      if ((was !== undefined && was !== chats.top) || (chats.full && chats.rows.every(moved))) {
+      if ((was !== undefined && was !== chats.top) || (chats.full && chats.rows.length > 0 && chats.rows.every(moved))) {
         all = true
         archiveFound = archive()
         chats = await page(hermes, profile, false)
@@ -587,9 +583,12 @@ export function createSaid(deps: SaidDeps) {
       }
     }
     newest.set(key, chats.top)
-    const [archivedFound, main] = await Promise.all([archiveFound, mainFound])
+    // No main chat last time and a 304: look for a new one on the next change or full look.
+    const checkMain = mainFound ?? (chats === previous ? null : mainChat(hermes, profile))
+    const [archivedFound, main] = await Promise.all([archiveFound, checkMain])
     const archived = archivedFound === 'gone' ? null : archivedFound
     if (over()) return
+    if (checkMain && main === null) short.delete(key)
     if (all && archived) whole.set(key, started)
     // Newest first, so the rows on screen fill first; the main chat leads the app's list.
     const rows = new Map<string, Listed>()
