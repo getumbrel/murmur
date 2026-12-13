@@ -622,6 +622,21 @@ export function saidForRow(agentId: string | undefined, stamp: string, on: boole
   })
 }
 
+// A first request is shared even if the newest chat changes before it
+// answers. Follow just that request, once for the row still on screen.
+export function followRow(client: QueryClient, agentId: string, stamp: string, ask: () => void) {
+  const query = client.getQueryCache().find<Known>({ queryKey: saidKey(agentId) })
+  if (!query?.promise || query.state.fetchStatus === 'idle') return
+  let current = true
+  void query.promise.then(
+    (answer) => {
+      if (current && !answer.reading && read.get(agentId)?.stamp !== stamp) ask()
+    },
+    () => {}, // A cancelled or failed request leaves retrying to the query.
+  )
+  return () => { current = false }
+}
+
 /**
  * The last thing said in one chat of an agent's: the roster's line for its
  * newest (`at` is when that chat last moved, as the list of agents has it).
@@ -632,7 +647,10 @@ export function useSaidIn(agentId: string | undefined, chat: { id: string; at: n
   const client = useQueryClient()
   useEffect(() => void watchSaid(client), [client])
   const stamp = chat ? `${chat.id}:${chat.at}` : ''
-  const { data } = useQuery(saidForRow(agentId, stamp, on))
+  const { data, refetch } = useQuery(saidForRow(agentId, stamp, on))
+  useEffect(() => {
+    if (on && agentId && stamp) return followRow(client, agentId, stamp, () => void refetch({ cancelRefetch: false }))
+  }, [client, agentId, stamp, on, refetch])
   const here = useChats((s) => {
     const open = chat && s.chats[chat.id]
     return open && open.profile === agentId ? saidHere(open.items) : null

@@ -9,6 +9,7 @@ import {
   BEHIND,
   chatsChanged,
   fetchSaid,
+  followRow,
   forgetRead,
   forgetSaid,
   forgetStanding,
@@ -676,6 +677,38 @@ describe('asking for the roster’s one line an agent', () => {
     noteRead('ada', 'c1:100')
     expect(wantsAsking('ada', 'c1:160', fresh)).toBe(true)
     expect(wantsAsking('ada', 'c2:100', fresh)).toBe(true)
+  })
+
+  it.each([true, false])('follows a shared first request once for the last row (has words: %s)', async (words) => {
+    const client = new QueryClient()
+    const key = saidKey('ada')
+    let finish!: (res: Response) => void
+    const latest = words ? { c3: { text: 'Second', by: 'agent', at: 3 } } : {}
+    const get = vi.fn(async () => Response.json({ said: latest, reading: false, tag: 'next' }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => (finish = resolve)))
+    vi.stubGlobal('fetch', get)
+    const observer = new QueryObserver(client, saidForRow('ada', 'c1:1', true))
+    const stop = observer.subscribe(() => {})
+    const ask = () => void observer.refetch({ cancelRefetch: false })
+    try {
+      observer.setOptions(saidForRow('ada', 'c2:2', true))
+      const leave = followRow(client, 'ada', 'c2:2', ask)
+      leave?.()
+      observer.setOptions(saidForRow('ada', 'c3:3', true))
+      followRow(client, 'ada', 'c3:3', ask)
+      const pending = client.invalidateQueries({ queryKey: key })
+      expect(get).toHaveBeenCalledOnce()
+      finish(Response.json({ said: {}, reading: false, tag: 'first' }))
+      await pending
+      await vi.waitFor(() => expect(client.getQueryData<Known>(key)?.tag).toBe('next'))
+      expect(client.getQueryData<Known>(key)?.said).toEqual(latest)
+      await client.invalidateQueries({ queryKey: key })
+      expect(get).toHaveBeenCalledTimes(2)
+    } finally {
+      stop()
+      client.clear()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('doesn’t ask for every row each time the lists refresh, only a row read a while ago', () => {
