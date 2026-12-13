@@ -195,7 +195,7 @@ it.each(['edit', 'back', 'now', 'wait'] as const)('shows where the other screen 
   await sendNext(id, 'A biscuit')
   const held = getChat(id)!.items.at(-1)!.id
   if (action === 'now') rpc.mockResolvedValueOnce({ status: 'queued' })
-  if (action !== 'wait') expect(changeNext(id, held, action)).toBe(action === 'edit' ? 'A biscuit' : undefined)
+  if (action !== 'wait') expect(await changeNext(id, held, action)).toBe(action === 'edit' ? 'A biscuit' : undefined)
   if (action === 'now') await vi.waitFor(() => expect(rpc.mock.calls.filter(([m]) => m === 'session.steer')).toHaveLength(1))
   const rows = [
     { id: 11, role: 'user', content: 'Tea', timestamp: 1 },
@@ -294,7 +294,7 @@ describe('two servers with a copy of the same chat', () => {
       await sendNext(id, 'Pack lunch')
       const waiting = getChat(id)!.items.at(-1)!
       expect(stored.get(key(here))).toContain('Pack lunch')
-      expect(changeNext(id, waiting.id, action)).toBe(action === 'edit' ? 'Pack lunch' : undefined)
+      expect(await changeNext(id, waiting.id, action)).toBe(action === 'edit' ? 'Pack lunch' : undefined)
       if (action === 'now') {
         await vi.waitFor(() => expect(getChat(id)?.items.at(-1)).toMatchObject({ checkingAfter: 0, pending: false }))
         expect(JSON.parse(stored.get(key(here))!)).toMatchObject([{ text: 'Pack lunch', checking: true }])

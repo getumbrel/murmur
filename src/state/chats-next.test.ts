@@ -312,7 +312,7 @@ describe('a message sent mid-reply', () => {
     if (action === 'send') void send(id, text)
     else {
       await sendNext(id, text)
-      const picked = changeNext(id, getChat(id)!.items.at(-1)!.id, action === 'now' ? 'now' : 'edit')
+      const picked = await changeNext(id, getChat(id)!.items.at(-1)!.id, action === 'now' ? 'now' : 'edit')
       if (action === 'edit') void send(id, picked!)
     }
     await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === 'session.steer')).toBe(true))
@@ -403,8 +403,8 @@ describe('picking a waiting message', () => {
     await sendNext(id, 'Keep this')
     await sendNext(id, 'Take this')
     const pick = getChat(id)!.items.at(-1)!.id
-    expect(changeNext(id, pick, action)).toBe(action === 'edit' ? 'Take this' : undefined)
-    expect(changeNext(id, pick, 'now')).toBeUndefined()
+    expect(await changeNext(id, pick, action)).toBe(action === 'edit' ? 'Take this' : undefined)
+    expect(await changeNext(id, pick, 'now')).toBeUndefined()
     expect(held(id).map((i) => i.text)).toEqual(['Keep this'])
     const page = await reopen(id)
     expect(said(page.getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'next: Keep this'])
@@ -418,7 +418,7 @@ describe('picking a waiting message', () => {
     const pick = getChat(id)!.items.at(-1)!.id
     emit('message.complete', { status: 'complete' })
     changeNext(id, pick, 'now')
-    expect(changeNext(id, pick, 'edit')).toBeUndefined()
+    expect(await changeNext(id, pick, 'edit')).toBeUndefined()
     changeNext(id, pick, 'back')
     await vi.waitFor(() => expect(submits()).toHaveLength(1))
     expect(rpc.mock.calls.some(([m]) => m === 'session.steer')).toBe(false)
@@ -674,4 +674,22 @@ it('gives back Send now if Hermes took the words but never saved them', async ()
   expect(takeBack(id)).toEqual(['Include receipts'])
   expect(takeBack(id)).toEqual([])
   expect(submits()).toEqual([])
+})
+
+it('checks history before Try again after a lost Ask next receipt', async () => {
+  const id = await replying()
+  await sendNext(id, 'And lunch')
+  rpc.mockRejectedValueOnce(new Error('Lost connection to Hermes'))
+  emit('message.complete', { text: 'Day one.', persisted_turn: { user_row_id: 1, final_assistant_row_id: 2 } })
+  await vi.waitFor(() => expect(getChat(id)?.status).toBe('error'))
+  get.mockResolvedValue({ messages: [...LISBON,
+    { id: 2, role: 'assistant', timestamp: 2, content: 'Day one.' },
+    { id: 3, role: 'user', timestamp: 3, content: 'And lunch' },
+    { id: 4, role: 'assistant', timestamp: 4, content: 'Try the market.' },
+  ] })
+  await regenerate(id)
+  expect(submits()).toHaveLength(1)
+  expect(getChat(id)?.items.at(-1)).toMatchObject({ rowId: 4, text: 'Try the market.' })
+  expect(held(id)).toEqual([])
+  expect(takeBack(id)).toEqual([])
 })
