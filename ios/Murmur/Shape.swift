@@ -133,6 +133,9 @@ final class PageView: WKWebView {
     didSet { start() }
   }
   private var shape = Shape()
+  // Only Search changes fields when the sidebar comes and goes. Leave a draft's keyboard alone.
+  var searching = false
+  private var hadSidebar: Bool?
 
   /// A page starts in the shape the window is in, whatever it was when the web view was made.
   private func start() {
@@ -179,6 +182,13 @@ final class PageView: WKWebView {
   override func layoutSubviews() {
     super.layoutSubviews()
     guard #available(iOS 27.1, *) else { return }
+    let sidebar = bounds.width >= 840 // useIsWide in src/lib/use-media.ts
+    let previous = hadSidebar
+    hadSidebar = sidebar
+    if let previous, previous != sidebar, searching {
+      // Dismiss the accessory with the keys, before WebKit loses the old field.
+      endEditing(true)
+    }
     update()
     settling.forEach { $0.cancel() }
     settling = [0.3, 1.0].map { delay in

@@ -297,6 +297,8 @@ struct WebScreen: UIViewRepresentable {
         // Murmur's own page says which chats have an agent at work, for the Dynamic Island and the Lock Screen.
         guard case .murmur = page.kind else { break }
         Working.shared.page(body["now"])
+      case "searching":
+        (web as? PageView)?.searching = body["value"] as? Bool == true
       case "chrome":
         // A screen that's dark whatever the theme (the scanner): the status bar is as for a dark screen while it's up.
         model.chrome(dark: body["value"] as? String == "dark", on: page)
@@ -732,6 +734,15 @@ enum Bridge {
       \(console)
       // A Murmur from before it knew this app takes it for one opened from the Home Screen, which is how it should behave.
       try { Object.defineProperty(navigator, 'standalone', { value: true }) } catch {}
+
+      // Remember which keyboard came up, even if the field goes away as the phone unfolds.
+      let searching = false
+      addEventListener('focusin', (event) => {
+        const next = event.target instanceof HTMLInputElement && event.target.hasAttribute('data-chat-search')
+        if (next === searching) return
+        searching = next
+        post({ type: 'searching', value: next })
+      })
 
       // <html data-native="ios"> and the device's text size before the first paint. Then how the page looks, as it changes
       // (Settings › Appearance): the status bar and the keyboard are the page's colour too, and the app's own page matches.
