@@ -250,19 +250,40 @@ export function Sheet({
 const OWN_POINTER = 'pointer-events-auto'
 
 let sheetsUp = 0
+let portals: MutationObserver | undefined
+
+// Lift both halves of each sheet above a call, photo or browser it opened over.
+// Look only at the portals themselves: a CSS sibling rule here makes Chrome
+// style the whole page again, even when there's nothing under the sheet.
+function placeSheets() {
+  const layers = Array.from(document.body.children)
+  const last = layers.findLastIndex((el) => el.matches('.talk, [data-lightbox], [data-screen-viewer]'))
+  layers.forEach((el, i) => {
+    if (el.matches('[data-sheet], [data-sheet-scrim]')) el.toggleAttribute('data-raised-sheet', last >= 0 && i > last)
+  })
+}
 
 /** Rendered inside a sheet: keeps <body>'s pointer events from reaching the page behind while it's up. */
 function PageBehind() {
   // Before Radix's own effect turns <body>'s off.
   useLayoutEffect(() => {
     const page = document.getElementById('root')
-    if (page && sheetsUp++ === 0) page.style.pointerEvents = 'auto'
+    if (sheetsUp++ === 0) {
+      if (page) page.style.pointerEvents = 'auto'
+      portals = new MutationObserver(placeSheets)
+      portals.observe(document.body, { childList: true })
+    }
+    placeSheets()
   }, [])
   // After Radix's has turned them back on: a parent's effects are undone before its children's.
   useEffect(
     () => () => {
       const page = document.getElementById('root')
-      if (page && --sheetsUp === 0) page.style.pointerEvents = ''
+      if (--sheetsUp === 0) {
+        portals?.disconnect()
+        portals = undefined
+        if (page) page.style.pointerEvents = ''
+      }
     },
     [],
   )

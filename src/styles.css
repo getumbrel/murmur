@@ -680,7 +680,7 @@ html:has([data-sheet][data-state='open'], [data-screen-viewer]) [data-sonner-toa
 }
 /* A sheet opened over a call, a photo or the agent's browser needs its scrim above that surface too.
    All are portals on the body. A viewer opened later still comes out over the sheet it came from. */
-body > :is(.talk, [data-lightbox], [data-screen-viewer]) ~ :is([data-sheet-scrim], [data-sheet]) {
+body > [data-raised-sheet] {
   z-index: 80;
 }
 
