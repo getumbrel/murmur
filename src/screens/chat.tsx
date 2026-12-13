@@ -912,7 +912,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   const [location] = useLocation()
   const up = useUpFrom(location)
   const backToAgent = up !== '/'
-  const elsewhere = useElsewhere(id, backToAgent ? agentId : undefined)
+  const elsewhere = useElsewhere(id, backToAgent ? agentId : undefined, agentId)
 
   // Copy or share the whole chat.
   const hasMessages = items.some((i) => i.kind === 'user' || i.kind === 'assistant')

@@ -170,6 +170,19 @@ describe('telling Hermes a chat was read', () => {
     vi.useRealTimers()
   })
 
+  it('shares a look at each copy even when the other was opened a moment later', async () => {
+    vi.useFakeTimers()
+    try {
+      clearUnread.mockClear()
+      shareSeen('copy', 'sky')
+      shareSeen('copy', 'other~sky')
+      await vi.advanceTimersByTimeAsync(1_200)
+      expect(clearUnread.mock.calls).toEqual([['copy', 'sky'], ['copy', 'other~sky']])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('waits for a reply to land before calling it read', () => {
     vi.useFakeTimers()
     clearUnread.mockClear()

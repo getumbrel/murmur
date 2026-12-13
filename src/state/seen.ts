@@ -13,6 +13,7 @@ import { create } from 'zustand'
 import { api, within } from '@/hermes/rest'
 import { agentIdOn, firstHermes, hermesOf, homeOf, onHermesIds, scoped } from '@/hermes/instance'
 import { everyHermes } from '@/hermes/kept'
+import { onForgetKeptFor, stillOn } from './kept'
 
 const SEEN_KEY = 'murmur:seen'
 const SINCE_KEY = 'murmur:seen-since'
@@ -133,8 +134,38 @@ export function heardReads(rows: readonly ReadRow[], server?: string | null) {
   if (Object.keys(marks).length) raise(marks, server, true)
 }
 
+/** A list can arrive after its server was replaced, with the same names on the new one. */
+export function readsFor(agent: string) {
+  const server = hermesOf(agent)
+  const valid = stillOn(server)
+  return (rows: readonly ReadRow[]) => {
+    if (valid()) heardReads(rows, server)
+  }
+}
+
 /** Whether each Hermes keeps how far a chat has been read, once one of its answers has said. */
 const keepsReads = new Map<string | null, boolean>()
+
+onForgetKeptFor((server, clearStorage) => {
+  keepsReads.delete(server)
+  const since = Date.now()
+  useSeen.setState((state) => {
+    const seen = { ...state.seen }
+    const shared = { ...state.shared }
+    for (const key of Object.keys(seen)) {
+      if (hermesOf(key) !== server) continue
+      delete seen[key]
+      delete shared[key]
+    }
+    return { seen, shared, since: { ...state.since, [server]: since } }
+  })
+  if (!clearStorage) return
+  try {
+    localStorage.removeItem(scoped(SEEN_KEY, server))
+    localStorage.setItem(scoped(SINCE_KEY, server), String(since))
+  } catch { /* Private mode. */ }
+})
+
 /** The lists wait on these answers, so never for long. */
 const ASK_MS = 3_000
 
@@ -152,13 +183,16 @@ export async function askRead(chats: readonly { id: string; at: number; agent: s
   })
   await Promise.all(
     ask.map(async (c) => {
+      const server = hermesOf(c.agent)
+      const valid = stillOn(server)
       try {
         const row = await api.get<Omit<ReadRow, 'id'>>(
           `/api/sessions/${encodeURIComponent(c.id)}?profile=${encodeURIComponent(c.agent)}`,
           within(ASK_MS),
         )
-        keepsReads.set(hermesOf(c.agent), 'last_read_at' in row)
-        heardReads([{ id: c.id, last_read_at: row.last_read_at }], hermesOf(c.agent))
+        if (!valid()) return
+        keepsReads.set(server, 'last_read_at' in row)
+        heardReads([{ id: c.id, last_read_at: row.last_read_at }], server)
       } catch {
         // Gone, or Hermes is slow to say: it stays as it looks here.
       }

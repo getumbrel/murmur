@@ -64,7 +64,7 @@ function NewsRow({ item, onOpen }: { item: RoutineNews; onOpen: (routineId: stri
   const { routine, latest, quiet, more } = item
   const [, navigate] = useLocation()
   // One that reports to a chat said it there: that's where it opens, and what's seen.
-  const unread = useChatUnread(latest && (routine.chat ?? latest.run.id), latest?.run.lastAt)
+  const unread = useChatUnread(latest && (routine.chat ?? latest.run.id), latest?.run.lastAt, routine.agentId)
   const at = latest?.run.at ?? item.lastAt
   const checks = `${quiet}${more ? '+' : ''} ${quiet === 1 && !more ? 'time' : 'times'}`
   return (

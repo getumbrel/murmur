@@ -13,7 +13,7 @@ import { deleteChat, updateChat, type ChatChange } from '@/state/chats'
 import { setDeleted } from '@/state/made'
 import { changeChatName } from '@/state/search'
 import { compareSettled, placeAt, useRestPositions, useChatActivities, useChatUnread, type ChatActivity } from '@/state/status'
-import { heardReads } from '@/state/seen'
+import { readsFor } from '@/state/seen'
 import { resultLine, standingResults } from '@shared/routines.ts'
 import { rowKey, useSameRows } from '@/features/home/keep-same'
 
@@ -69,11 +69,12 @@ const said = (r: Row) => (r.message_count ?? 0) > 0
  * crowd the window.
  */
 async function fetchActivity(profile: string): Promise<Activity> {
+  const reads = readsFor(profile)
   const res = await api.get<{ sessions?: Row[] }>(
     `/api/sessions?profile=${encodeURIComponent(profile)}&limit=60&order=recent&exclude_sources=cron`,
   )
   const rows = res.sessions ?? []
-  heardReads(rows, hermesOf(profile))
+  reads(rows)
   return {
     at: Object.fromEntries(rows.filter((s) => s.last_active).map((s) => [s.id, s.last_active! * 1000])),
     pinned: rows

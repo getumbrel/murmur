@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/hermes/rest', () => ({ api: { get: vi.fn() }, within: (ms: number) => ({ ms }) }))
-vi.mock('@/hermes/kept', () => ({ everyHermes: () => [null] }))
+vi.mock('@/hermes/kept', () => ({ everyHermes: () => [null], keptOn: () => undefined, keepOn: vi.fn() }))
 
 const { askRead, heardReads, isUnread, markChatSeen, sharedLook, useSeen } = await import('./seen')
 const { api } = (await import('@/hermes/rest')) as unknown as { api: { get: ReturnType<typeof vi.fn> } }
@@ -144,4 +144,38 @@ it('keeps the read marks of two copies on their own servers', async () => {
   heardReads([{id:'copy',last_read_at:Date.now()/1000}], 'other')
   expect(isUnread(useSeen.getState(),'copy',at,'other~sky')).toBe(false)
   expect(isUnread(useSeen.getState(),'copy',at,'sky')).toBe(true)
+})
+
+it('checks a fast phone’s pending look against the right copy, even when another list arrives last', async () => {
+  const { setHermesIds, noteHome } = await import('@/hermes/instance')
+  setHermesIds(['main', 'other'])
+  const there = Date.now() - 60_000
+  const at = there + 10_000
+  useSeen.setState({ since: { main: 0, other: 0 } })
+  heardReads([{ id: 'both', last_read_at: at / 1000 }], 'main')
+  markChatSeen('both', 'other~sky')
+  noteHome('both', 'main')
+  sharedLook('both', false, 'other~sky')
+  api.get.mockResolvedValue({ last_read_at: there / 1000 })
+  await askRead([{ id: 'both', at, agent: 'sky' }, { id: 'both', at, agent: 'other~sky' }])
+  expect(api.get).toHaveBeenCalledOnce()
+  expect(api.get.mock.calls[0][0]).toContain('profile=other~sky')
+  expect(isUnread(useSeen.getState(), 'both', at, 'other~sky')).toBe(true)
+  expect(isUnread(useSeen.getState(), 'both', at, 'sky')).toBe(false)
+})
+
+it('leaves saved and late read marks at the old address', async () => {
+  const { setHermesIds } = await import('@/hermes/instance')
+  const { forgetKeptFor } = await import('./kept')
+  const { readsFor } = await import('./seen')
+  setHermesIds(['main', 'other'])
+  const rows = [{ id: 'morning', last_read_at: (Date.now() + HOUR) / 1000 }]
+  readsFor('sky')(rows)
+  const old = readsFor('other~sky')
+  old(rows)
+  forgetKeptFor('other')
+  old(rows)
+  const at = Date.now() + 10_000
+  expect(isUnread(useSeen.getState(), 'morning', at, 'other~sky')).toBe(true)
+  expect(isUnread(useSeen.getState(), 'morning', at, 'sky')).toBe(false)
 })

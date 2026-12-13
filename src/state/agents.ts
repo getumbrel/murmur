@@ -29,7 +29,7 @@ import { chatOfRoutine, fetchRunResult, knowRun, runOf } from '@/state/routines'
 import { withReply } from '@/features/home/newest'
 import type { Part } from '@/features/home/windows'
 import { onChatMoment, refreshActivity } from '@/state/status'
-import { askRead, heardReads } from '@/state/seen'
+import { askRead, readsFor } from '@/state/seen'
 import { tellTabs } from './tabs'
 import { forgetSaid } from '@/state/said'
 import { agentListed, agentRemoved, collectChats, deletedChats, forgetKeptAgent, rosterRevision, stillOn } from '@/state/kept'
@@ -891,11 +891,12 @@ const NOT_CHATS = 'cron,kanban,tool,oneshot'
  * in Archived.
  */
 export async function fetchChatRows(profile: string, limit: number, offset = 0): Promise<SessionRow[]> {
+  const reads = readsFor(profile)
   const res = await api.get<{ sessions?: (SessionRow & { archived?: boolean })[] }>(
     `/api/sessions?profile=${encodeURIComponent(profile)}&limit=${limit}&offset=${offset}&order=recent&min_messages=1&exclude_sources=${NOT_CHATS}`,
   )
   const rows = res.sessions ?? []
-  heardReads(rows, hermesOf(profile))
+  reads(rows)
   return rows.filter((s) => s.archived !== true)
 }
 

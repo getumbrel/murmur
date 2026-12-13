@@ -19,6 +19,7 @@ import { useAwayOn } from '@/state/reach'
 import { useConnection } from '@/hermes/gateway'
 import { useRestarting } from '@/hermes/restarts'
 import { isUnread, sharedLook, useSeen } from '@/state/seen'
+import { agentRemoved, deletedChats, serverGeneration, stillOn } from '@/state/kept'
 
 type Remote = { status: 'working' | 'waiting'; title: string }
 
@@ -490,17 +491,24 @@ const told = new Map<string, number>()
  * read yet: the chat is told once its reply is in.
  */
 export function shareSeen(chatId: string, profile: string) {
-  clearTimeout(telling.get(chatId))
+  const server = hermesOf(profile)
+  const valid = stillOn(server)
+  const key = JSON.stringify([profile, chatId, serverGeneration(server)])
+  clearTimeout(telling.get(key))
   telling.set(
-    chatId,
+    key,
     setTimeout(() => {
-      telling.delete(chatId)
-      const chat = useChats.getState().chats[chatId]
+      telling.delete(key)
+      if (!valid() || agentRemoved(profile) || deletedChats(profile)?.has(chatId)) return
+      const open = useChats.getState().chats[chatId]
+      const chat = open?.profile && open.profile !== profile ? undefined : open
       if (chat && BUSY.has(chat.status)) return
       const held = chat?.items.length ?? 0
-      if (told.get(chatId) === held) return sharedLook(chatId, true, profile)
-      told.set(chatId, held)
-      clearUnread(chatId, profile).then(() => sharedLook(chatId, false, profile), () => told.delete(chatId))
+      if (told.get(key) === held) return sharedLook(chatId, true, profile)
+      told.set(key, held)
+      clearUnread(chatId, profile).then(() => {
+        if (valid()) sharedLook(chatId, false, profile)
+      }, () => told.delete(key))
     }, SHARE_MS),
   )
 }
@@ -515,12 +523,8 @@ export function useChatUnread(chatId: string | undefined, at: number | undefined
 }
 
 /** How many of these chats moved since you last looked (mid-turn, before the turn began). */
-export function useUnreadCount(chats: { id: string; at: number }[]) {
+export function useUnreadCount(chats: { id: string; at: number; agent: string }[]) {
   const busy = useChatActivities()
-  const key = chats.map((c) => `${c.id}@${busy[c.id] ? (restedAt(c.id) ?? 0) : c.at}`).join('|')
-  return useSeen((s) => key.split('|').filter((pair) => {
-    if (!pair) return false
-    const [id, at] = pair.split('@')
-    return isUnread(s, id, Number(at))
-  }).length)
+  return useSeen((s) => chats.filter(({ id, at, agent }) =>
+    isUnread(s, id, busy[id] ? restedAt(id) : at, agent)).length)
 }

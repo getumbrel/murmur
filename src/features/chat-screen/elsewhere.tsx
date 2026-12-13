@@ -85,18 +85,18 @@ function useWaitingElsewhere(chatId: string | undefined): Waiting[] {
  * Home, or (`agentId`) just that agent's page. Arrivals are announced either way.
  * A group's screen asks the same way, with its own id for the chat's.
  */
-export function useElsewhere(chatId: string | undefined, agentId?: string) {
+export function useElsewhere(chatId: string | undefined, agentId?: string, owner?: string) {
   const agents = useAgents().data
   const groups = useGroupSummaries().data
   // (Hermes only says when each agent's newest chat moved, as the roster shows it.)
   const latest = useMemo(
     () =>
       (agents ?? []).flatMap((a) =>
-        a.lastChat && a.lastChat.id !== chatId && (!agentId || a.id === agentId)
-          ? [{ id: a.lastChat.id, at: a.lastChat.at }]
+        a.lastChat && (a.lastChat.id !== chatId || a.id !== owner) && (!agentId || a.id === agentId)
+          ? [{ id: a.lastChat.id, at: a.lastChat.at, agent: a.id }]
           : [],
       ),
-    [agents, chatId, agentId],
+    [agents, chatId, agentId, owner],
   )
   const groupsUnread = agentId ? 0 : groupsMoved(groups, chatId)
   const unread = useUnreadCount(latest) + groupsUnread

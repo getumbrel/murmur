@@ -20,7 +20,7 @@ import { api, HermesError } from '@/hermes/rest'
 import { listProfiles } from '@/hermes/compat'
 import { rpc } from '@/hermes/gateway'
 import { hermesOf } from '@/hermes/instance'
-import { heardReads } from '@/state/seen'
+import { readsFor } from '@/state/seen'
 import { agentZone, ensureAgentTimezone } from '@/state/timezone'
 import {
   dayPreset,
@@ -336,12 +336,13 @@ export function useRoutineRuns(agentId: string | undefined) {
 
 /** An agent's runs as `useRoutineRuns` reads them, with each one's own title for the name. */
 export async function fetchRoutineRuns(agentId: string) {
+  const reads = readsFor(agentId)
   // Only Hermes's scheduler makes chats from "cron", so these are all runs.
   const res = await api.get<{ sessions?: SessionRow[] }>(
     `/api/sessions?${p(agentId)}&source=cron&order=recent&limit=100`,
   )
   const rows = res.sessions ?? []
-  heardReads(rows, hermesOf(agentId))
+  reads(rows)
   await placeRuns(agentId, rows)
   return rows.map((s) => {
     const at = (s.started_at ?? 0) * 1000

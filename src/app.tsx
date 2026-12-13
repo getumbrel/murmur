@@ -447,7 +447,7 @@ function useDocumentTitle() {
   const [location] = useLocation()
   const agents = useAgents().data
   const groups = useGroupSummaries().data
-  const chats = (agents ?? []).flatMap((a) => (a.lastChat ? [{ id: a.lastChat.id, at: a.lastChat.at }] : []))
+  const chats = (agents ?? []).flatMap((a) => (a.lastChat ? [{ id: a.lastChat.id, at: a.lastChat.at, agent: a.id }] : []))
   const count = useUnreadCount(chats) + (groups?.filter((g) => g.unread).length ?? 0)
   const [, kind, id] = /^\/(chats|chat|agents|agent|group|settings)(?:\/([^/]+))?/.exec(location) ?? []
   const key = id && decodeURIComponent(id)

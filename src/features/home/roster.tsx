@@ -911,7 +911,7 @@ function SectionHead({
   const press = useLongPress(() => setMenu(true))
   const agents = members.flatMap((e) => (e.kind === 'agent' ? [e.agent] : []))
   const unread =
-    useUnreadCount(agents.flatMap((a) => (a.lastChat ? [{ id: a.lastChat.id, at: a.lastChat.at }] : []))) +
+    useUnreadCount(agents.flatMap((a) => (a.lastChat ? [{ id: a.lastChat.id, at: a.lastChat.at, agent: a.id }] : []))) +
     members.filter((e) => e.kind === 'group' && e.group.unread && !e.group.live).length
   const at = shelves.sections.findIndex((s) => s.id === section.id)
   const count = shelves.sections.length
