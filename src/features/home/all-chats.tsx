@@ -1,5 +1,5 @@
 import { useContinuedRuns, useRoutineNews } from '@/state/routines'
-import { memo, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { memo, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'wouter'
 import { useToday } from '@/features/chat/times'
 import { ChatRow, PinMark, RoutineMark, RowPosition } from '@/features/agent-page/chat-list'
@@ -16,6 +16,7 @@ import { useChatSaid, useOlderLines, type Said } from '@/state/said'
 import { Buddy, BuddyStack } from '@/ui/buddy'
 import { Skeleton } from '@/ui/skeleton'
 import type { Side } from '@/ui/swipe'
+import { Nearby } from './nearby'
 import { rowKey } from './keep-same'
 import { chatLine } from './chat-line'
 import { rowTime } from './days'
@@ -74,7 +75,7 @@ export function AllChats({ compact, openChatId, selectedId, children }: {
           ...items.map((chat, i) => {
             const agent = 'agent' in chat ? owners.get(chat.agent) : undefined
             return (
-              <RowPosition key={rowKey(chat)} position={position++ + shelf}>
+              <RowPosition windowed key={rowKey(chat)} position={position++ + shelf}>
                 {'group' in chat ? (
                   <GroupChat chat={chat} compact={compact} first={!i} selected={selectedId === `group:${chat.id}`} />
                 ) : agent && (
@@ -98,6 +99,7 @@ export function AllChats({ compact, openChatId, selectedId, children }: {
 const DirectChat = memo(function DirectChat({ chat, older, hue, name, tag, compact, first, selected, reveal, revealed }:
   Look & Swipe & { chat: Direct; older?: Said; hue: number; name: string; tag?: string }) {
   const server = hermesOf(chat.agent)
+  const near = useContext(Nearby)
   const away = useAwayOn(server)
   const problem = useUnreachable(server)
   const busy = away || problem ? undefined : chat.busy
@@ -110,7 +112,7 @@ const DirectChat = memo(function DirectChat({ chat, older, hue, name, tag, compa
     <>
       <ChatRow chat={chat} agentId={chat.agent} plain lines compact={compact} first={first} selected={selected}
         coming={false} eased={false} filing={chat.filing} act={act} onRename={setRename} revealed={revealed} onReveal={onReveal}>
-        <Buddy seed={chat.agent} hue={hue} size={compact ? 34 : 44} className="flex-none" state={away || problem ? 'offline' : busy ?? 'idle'} />
+        <Buddy still={!near} seed={chat.agent} hue={hue} size={compact ? 34 : 44} className="flex-none" state={away || problem ? 'offline' : busy ?? 'idle'} />
         <Words compact={compact} title={chat.title} name={tag ? `${name} · ${tag}` : name}
           at={chat.at} unread={unread} busy={busy} pinned={chat.pinned} routine={chat.routine} more={!chat.main && !chat.result}>
           {problem ?? (busy ? <Activity chat={chat} /> : chatLine({ ...chat, busy }, { said: said ?? older })?.text)}
@@ -130,6 +132,7 @@ function Activity({ chat }: { chat: Direct }) {
 
 const GroupChat = memo(function GroupChat({ chat, compact, first, selected }: Look & { chat: Room }) {
   const server = homeOf(chat.id) ?? hermesOf(chat.members[0] ?? 'default')
+  const near = useContext(Nearby)
   const away = useAwayOn(server)
   const problem = useUnreachable(server)
   const live = chat.live && !away && !problem
@@ -143,7 +146,7 @@ const GroupChat = memo(function GroupChat({ chat, compact, first, selected }: Lo
         selected ? 'bg-accent-soft' : 'hover:bg-fill-1',
         compact ? 'gap-2.5 rounded-[14px] px-2 py-[7px]' : 'gap-3 px-5 py-2.5',
         !compact && !first && 'before:absolute before:end-0 before:start-[76px] before:top-0 before:h-[0.5px] before:bg-line')}>
-      <BuddyStack hues={chat.hues} seeds={chat.members}
+      <BuddyStack still={!near} hues={chat.hues} seeds={chat.members}
         states={away || problem ? chat.hues.map(() => 'offline') : undefined} size={compact ? 34 : 44} />
       <Words compact={compact} title={chat.title} at={chat.at} unread={chat.unread && !live}
         busy={live ? 'working' : undefined} name={live ? chat.name : name}>

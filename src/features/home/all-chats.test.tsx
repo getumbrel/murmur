@@ -16,7 +16,7 @@ vi.mock('./time', () => ({ useTimeLabel: () => '4:00', shortTime: () => '4:00' }
 vi.mock('@/state/reach', () => ({ useAwayOn: () => false }))
 vi.mock('@/features/connection/unreachable', () => ({ useUnreachable: () => undefined }))
 vi.mock('@/features/connection/tag', () => ({ useServerTags: () => () => undefined }))
-vi.mock('@/ui/buddy', () => ({ Buddy: () => null }))
+vi.mock('@/ui/buddy', () => ({ Buddy: ({ still }: { still?: boolean }) => <span data-still={still || undefined} /> }))
 vi.mock('@/state/status', async original => ({
   ...await original<typeof import('@/state/status')>(),
   useChatActivities: () => ({ question: 'waiting', work: 'working' }),
@@ -161,4 +161,25 @@ it('checks an extra pin against its own list when the roster has no newest chat'
   individual(pin)
   expect(render()).toContain(mark)
   client.clear()
+})
+
+it('keeps the whole list of links without mounting every face and pair of swipe buttons', () => {
+  const client = new QueryClient()
+  vi.stubGlobal('IntersectionObserver', class {})
+  try {
+    client.setQueryData(agentsKey, [{ id: 'scout', name: 'Scout', hue: 24 }])
+    const rows = Array.from({ length: 100 }, (_, i) =>
+      ({ ...toSummary({ id: 'book' + i, title: 'Book ' + i }), at: Date.now() - i, agent: 'scout', filing: true }))
+    client.setQueryData(['chats', 'scout', 'home'], rows)
+    const html = renderToStaticMarkup(<QueryClientProvider client={client}>
+      <AllChats compact={false}>{null}</AllChats>
+    </QueryClientProvider>)
+    expect(html.match(/data-place=/g)).toHaveLength(100)
+    expect(html.match(/data-still=/g)?.length).toBeGreaterThan(75)
+    expect(html.match(/data-swipe-action=/g)?.length).toBeLessThan(50)
+    expect(html).toContain('Book 99')
+  } finally {
+    client.clear()
+    vi.unstubAllGlobals()
+  }
 })

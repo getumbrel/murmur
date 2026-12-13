@@ -267,7 +267,56 @@ function BuddyBody({ id, d, t, top }: { id: string; d: string; t: Traits; top: n
   )
 }
 
-export function Buddy({ hue, size = 44, state = 'idle', seed = '', className, label }: Props) {
+// A list passing under a finger can show the same face hundreds of times.
+// Share one image per likeness, with no clocks, layers or SVG nodes per row.
+const stills = new Map<string, string>()
+
+function stillFor(seed: string, hue: number, asleep: boolean) {
+  const key = `${seed}|${hue}|${asleep}`
+  const hit = stills.get(key)
+  if (hit) return hit
+  const t = traitsFor(seed)
+  const top = FLOOR - t.h
+  const y = top + t.h * t.eyeY
+  const w = t.w * 0.102 * t.eyeScale
+  const eyes = [-1, 1].map(side => {
+    const x = 50 + side * t.w * t.eyeGap / 2
+    return asleep
+      ? `<path d="M${x - w * 0.7} ${y}q${w * 0.7} ${w} ${w * 1.4} 0" stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"/>`
+      : `<rect x="${x - w / 2}" y="${y - w * 0.925}" width="${w}" height="${w * 1.85}" rx="${w / 2}"/>`
+  }).join('')
+  const color = `oklch(${asleep ? '0.72 0.04' : '0.66 0.19'} ${Number(hue)})`
+  const accent = {
+    none: '',
+    antenna: '<path d="M10 20L11 8" stroke="currentColor" stroke-width="2"/><circle cx="11" cy="7" r="3.2"/>',
+    tuft: '<path d="M7 20Q5 12 16 6C17 15 12 12 13 20Z"/>',
+    sprout: '<path d="M10 20Q7 16 11 10Q18 4 18 6Q17 11 11 11Q9 8 3 8Q4 12 10 12Z"/>',
+  }[t.acc]
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" color="${color}">
+    <radialGradient id="body" cx=".36" cy=".14" r="1.02">
+      <stop stop-color="color-mix(in oklab, currentColor 42%, oklch(.97 .045 60))"/>
+      <stop offset=".52" stop-color="currentColor"/>
+      <stop offset="1" stop-color="color-mix(in oklab, currentColor 68%, #201040)"/>
+    </radialGradient>
+    <ellipse cx="50" cy="91" rx="26" ry="4" opacity=".1"/>
+    <g fill="currentColor" transform="translate(${40 + t.accX} ${top - 17})">${accent}</g>
+    <path d="${bodyPath(t, false)}" fill="url(#body)"/>
+    <g color="oklch(.25 .07 ${Number(hue)})" fill="currentColor">${eyes}</g>
+  </svg>`
+  const image = `data:image/svg+xml,${encodeURIComponent(svg)}`
+  if (stills.size >= 128) stills.clear()
+  stills.set(key, image)
+  return image
+}
+
+export function Buddy({ still, ...props }: Props & { still?: boolean }) {
+  if (!still) return <MovingBuddy {...props} />
+  const { hue, size = 44, state, seed = '', className, label } = props
+  return <img alt={label ?? ''} draggable={false} className={cn('flex-none', className)} width={size} height={size}
+    src={stillFor(seed, hue, state === 'offline')} />
+}
+
+function MovingBuddy({ hue, size = 44, state = 'idle', seed = '', className, label }: Props) {
   // Remember where we came from (not on mount), so CSS can play a one-off
   // transition moment: settling back to idle, waking up, perking up.
   const [track, setTrack] = useState<{ state: BuddyState; from?: BuddyState }>({ state })
@@ -397,7 +446,9 @@ export function BuddyStack({
   size = 44,
   seeds = [],
   states = [],
+  still,
 }: {
+  still?: boolean
   hues: number[]
   size?: number
   seeds?: string[]
@@ -406,7 +457,7 @@ export function BuddyStack({
 }) {
   const shown = hues.slice(0, 3)
   if (shown.length < 2) {
-    return <Buddy hue={shown[0] ?? 278} size={size} seed={seeds[0]} state={states[0]} />
+    return <Buddy still={still} hue={shown[0] ?? 278} size={size} seed={seeds[0]} state={states[0]} />
   }
   const slots = stackSlots(shown.length, size)
   return (
@@ -422,7 +473,7 @@ export function BuddyStack({
         } as CSSProperties
         return (
           <span key={i} className="buddy-slot" style={style}>
-            <Buddy hue={hue} size={Math.round(s.size)} seed={seeds[i] ?? String(i)} state={states[i]} />
+            <Buddy still={still} hue={hue} size={Math.round(s.size)} seed={seeds[i] ?? String(i)} state={states[i]} />
           </span>
         )
       })}

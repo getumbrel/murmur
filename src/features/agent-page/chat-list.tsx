@@ -1,4 +1,4 @@
-import { isValidElement, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { isValidElement, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { MoreChats, type Paging } from './pages'
 import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, motion } from 'motion/react'
@@ -29,6 +29,7 @@ import { useToday } from '@/features/chat/times'
 import { useTimeLabel } from '@/features/home/time'
 import { DAY_NAMES, byDay, rowTime } from '@/features/home/days'
 import { chatLine, lineState, type ChatLine, type LineState } from '@/features/home/chat-line'
+import { Nearby, useNearby } from '@/features/home/nearby'
 import { RowMenu, useLongPress, type MenuPlace } from '@/features/home/row-menu'
 import { agentOrder, useArchivedChats, useChatActions, useUnread, type AgentChat, type ChatActions } from './chats'
 import { RenameChatSheet } from './rename-chat'
@@ -339,25 +340,30 @@ export function chatOptions(
   }
 }
 
-export const RowPosition = memo(function RowPosition({ position, children }: { position: number; children: React.ReactNode }) {
+export const RowPosition = memo(function RowPosition({ position, children, windowed }: { position: number; children: React.ReactNode; windowed?: boolean }) {
+  const { near, watch, wake } = useNearby(position < 16)
+  const active = !windowed || near
   const reduce = usePrefersReducedMotion()
   return (
     <motion.li
-      layout={reduce ? false : 'position'}
+      ref={windowed ? watch : undefined}
+      onPointerDownCapture={active ? undefined : wake}
+      onFocusCapture={active ? undefined : wake}
+      layout={reduce || !active ? false : 'position'}
       layoutDependency={position}
-      initial={{ opacity: 0 }}
+      initial={active && { opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
       transition={{ duration: reduce ? 0.12 : 0.14, layout: { type: 'spring', stiffness: 420, damping: 40 } }}
       className="group relative overflow-hidden"
     >
-      {children}
+      {windowed ? <Nearby.Provider value={near}>{children}</Nearby.Provider> : children}
     </motion.li>
   )
 }, (a, b) => {
   // Lists recreate the child elements each time a page or a line changes.
   // Leave the motion wrapper alone when the row and its position stayed put.
-  if (a.position !== b.position) return false
+  if (a.position !== b.position || a.windowed !== b.windowed) return false
   const x = a.children
   const y = b.children
   if (!isValidElement<Record<string, unknown>>(x) || !isValidElement<Record<string, unknown>>(y)) return x === y
@@ -409,6 +415,7 @@ export const ChatRow = memo(function ChatRow({
   onReveal: (id: string, side: Side | null) => void
   onOpen?: () => void
 }) {
+  const near = useContext(Nearby)
   const { menu, leading, trailing } = useMemo(
     () => chatOptions(chat, act, { filing, rename: onRename,
       leave: selected ? () => navigate(act.away(chat), { replace: true }) : undefined }),
@@ -457,7 +464,7 @@ export const ChatRow = memo(function ChatRow({
             compact ? 'hidden' : children ? 'start-[76px] end-0 bg-line' : plain ? 'start-5 end-0 bg-line' : 'end-0 start-4 bg-line-strong',
           )}
         />
-        {leading && (
+        {(near || revealed) && leading && (
           <SwipeAction
             side="leading"
             action={leading}
@@ -467,7 +474,7 @@ export const ChatRow = memo(function ChatRow({
             onPress={() => run('leading')}
           />
         )}
-        {trailing && (
+        {(near || revealed) && trailing && (
           <SwipeAction
             side="trailing"
             action={trailing}
