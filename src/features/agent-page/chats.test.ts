@@ -2,16 +2,18 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
+import { api } from '@/hermes/rest'
 import { agentsKey, toSummary } from '@/state/agents'
 import * as status from '@/state/status'
 import { dayOf } from '@/features/home/days'
-import { useAgentChatList } from './chats'
+import { useAgentChatList, useChatActions, type AgentChat } from './chats'
 
 vi.mock('@/lib/transitions', () => ({ replaceGone: vi.fn() }))
 
 const client = new QueryClient()
 const list = ['chats', 'default']
 const activity = [...list, 'activity']
+const chat = (id: string): AgentChat => ({ ...toSummary({ id, title: id, message_count: 2 }), at: 1000 })
 
 function read<T>(use: () => T) {
   let result!: T
@@ -26,6 +28,46 @@ function read<T>(use: () => T) {
 afterEach(() => {
   client.clear()
   vi.restoreAllMocks()
+})
+
+it.each([true, false])('a failed pin leaves the other pin and rename alone (fails last: %s)', async (late) => {
+  const a = chat('pinA')
+  const b = chat('pinB')
+  client.setQueryData(list, [a, b])
+  client.setQueryData(activity, { at: {}, pinned: [], filing: true })
+  vi.spyOn(api, 'get').mockResolvedValue({ runtime_revision: 3 })
+  let fail!: () => void
+  const slow = new Promise<void>((_, reject) => (fail = () => reject(new Error('busy'))))
+  vi.spyOn(api, 'patch').mockImplementation(async (path) => path.endsWith('pinA') ? slow : undefined)
+  const actions = read(() => useChatActions('default'))
+  const first = actions.pin(a)
+  const second = actions.pin(b)
+  if (late) {
+    await second
+    await actions.rename(b, 'New title')
+  }
+  fail()
+  await Promise.all([first, second])
+  expect(client.getQueryData(activity)).toMatchObject({ pinned: [{ id: b.id, title: late ? 'New title' : b.title }] })
+  expect(client.getQueryData<AgentChat[]>(list)?.[1].title).toBe(late ? 'New title' : b.title)
+})
+
+it('keeps undoing an archive behind the archive itself', async () => {
+  const a = chat('back')
+  client.setQueryData(list, [a])
+  vi.spyOn(api, 'get').mockResolvedValue({ runtime_revision: 3 })
+  let finish!: () => void
+  const slow = new Promise<void>((resolve) => (finish = resolve))
+  const patch = vi.spyOn(api, 'patch').mockImplementationOnce(async () => slow).mockResolvedValue(undefined)
+  const actions = read(() => useChatActions('default'))
+  const archived = actions.archive(a)
+  const back = actions.unarchive(a)
+  await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+  expect(client.getQueryData(list)).toEqual([])
+  finish()
+  await Promise.all([archived, back])
+  expect(patch).toHaveBeenCalledTimes(2)
+  expect(client.getQueryData(list)).toMatchObject([{ id: a.id }])
 })
 
 it('shelves the sixtieth chat by its last activity when the second list misses it', () => {

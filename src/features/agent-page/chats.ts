@@ -252,7 +252,9 @@ function flushOnLeave() {
 /** One change at a time per chat, so an Undo can't overtake what it undoes. */
 const lanes = new Map<string, Promise<unknown>>()
 function inLane<T>(id: string, fn: () => Promise<T>): Promise<T> {
-  const next = (lanes.get(id) ?? Promise.resolve()).catch(() => {}).then(fn)
+  const next = (lanes.get(id) ?? Promise.resolve()).catch(() => {}).then(fn).finally(() => {
+    if (lanes.get(id) === next) lanes.delete(id)
+  })
   lanes.set(id, next)
   return next
 }
@@ -282,7 +284,7 @@ function chatActions(qc: QueryClient, agentId: string) {
 
   const pin = (chat: AgentChat, on = !chat.pinned) =>
     lane(chat, async () => {
-      const undo = snapshot(qc, agentId)
+      const undo = snapshot(qc, agentId, chat.id, true)
       qc.setQueryData<Activity>(
         activityKey(agentId),
         (a) =>
@@ -302,7 +304,7 @@ function chatActions(qc: QueryClient, agentId: string) {
   /** Archiving a pinned chat unpins it: out of the way and kept at the top can't both be. */
   const archive = (chat: AgentChat) =>
     lane(chat, async () => {
-      const undo = snapshot(qc, agentId)
+      const undo = snapshot(qc, agentId, chat.id)
       qc.setQueryData<ChatSummary[]>(list, (l) => l?.filter((c) => c.id !== chat.id))
       qc.setQueryData<Activity>(
         activityKey(agentId),
@@ -326,7 +328,7 @@ function chatActions(qc: QueryClient, agentId: string) {
   /** Back among the chats, where it was; `repin` puts back a pin that archiving took. */
   const unarchive = (chat: AgentChat, repin?: boolean) =>
     lane(chat, async () => {
-      const undo = snapshot(qc, agentId)
+      const undo = snapshot(qc, agentId, chat.id)
       const back: AgentChat = { ...chat, archived: undefined, pinned: repin || undefined }
       qc.setQueryData<AgentChat[]>(archivedKey(agentId), (l) => l?.filter((c) => c.id !== chat.id))
       qc.setQueryData<ChatSummary[]>(list, (l) => l && [back, ...l.filter((c) => c.id !== chat.id)])
@@ -403,11 +405,35 @@ function chatActions(qc: QueryClient, agentId: string) {
   return { pin, archive, unarchive, rename, remove, away }
 }
 
-/** The lists as they are, to put back if Hermes says no. */
-function snapshot(qc: QueryClient, agentId: string) {
-  const keys = [['chats', agentId], activityKey(agentId), archivedKey(agentId)] as const
-  const was = keys.map((key) => qc.getQueryData(key))
-  return () => keys.forEach((key, i) => qc.setQueryData(key, was[i]))
+/** Put back only this chat. Another chat may have been pinned or renamed in the meantime. */
+function snapshot(qc: QueryClient, agentId: string, id: string, pinOnly = false) {
+  const list = ['chats', agentId]
+  const restore = <T extends ChatSummary>(before?: T[]) => {
+    const index = before?.findIndex((c) => c.id === id) ?? -1
+    return (current?: T[]) => {
+      const rows = (current ?? []).filter((c) => c.id !== id)
+      if (index >= 0) rows.splice(index, 0, before![index])
+      return rows
+    }
+  }
+  const activity = qc.getQueryData<Activity>(activityKey(agentId))
+  const pins = restore(activity?.pinned)
+  const chats = restore(qc.getQueryData<ChatSummary[]>(list))
+  const archived = restore(qc.getQueryData<AgentChat[]>(archivedKey(agentId)))
+  return () => {
+    qc.setQueryData<Activity>(activityKey(agentId), (a) => {
+      if (!a) return
+      const at = { ...a.at }
+      if (!pinOnly) {
+        if (activity?.at[id] !== undefined) at[id] = activity.at[id]
+        else delete at[id]
+      }
+      return { ...a, at, pinned: pins(a.pinned) }
+    })
+    if (pinOnly) return
+    qc.setQueryData<ChatSummary[]>(list, (rows) => rows && chats(rows))
+    qc.setQueryData<AgentChat[]>(archivedKey(agentId), (rows) => rows && archived(rows))
+  }
 }
 
 export type ChatActions = ReturnType<typeof chatActions>
