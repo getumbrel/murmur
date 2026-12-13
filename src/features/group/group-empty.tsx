@@ -46,7 +46,7 @@ export function GroupEmpty({ group, listening, mentioned, onStart }: Props) {
           <MemberRow members={group.members} size={size} max={6} listening={listening} mentioned={mentioned} />
         </motion.div>
       </div>
-      <p className="mt-6 max-w-[21rem] animate-rise text-footnote text-balance text-ink-3 [animation-delay:200ms]">
+      <p className="mt-6 w-full max-w-[21rem] animate-rise [overflow-wrap:anywhere] text-footnote text-balance text-ink-3 [animation-delay:200ms]">
         {joinNames(group.members.map((m) => m.name))} {count === 1 ? 'is' : 'are'} here
       </p>
       <h2 className="mt-1 animate-rise text-title font-semibold tracking-[-0.02em] [animation-delay:240ms]">
