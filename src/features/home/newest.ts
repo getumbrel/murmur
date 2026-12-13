@@ -1,5 +1,5 @@
 import { placeAt, useRestPositions } from '@/state/status'
-import { readable, type Agent } from '@/state/agents'
+import { MAIN_CHAT, readable, type Agent } from '@/state/agents'
 import { saidAt } from '@/state/said'
 import type { Chat } from '@/state/chats'
 
@@ -14,8 +14,10 @@ export function withReply(roster: Agent[], chat: Finished, now = Date.now()): Ag
   return roster.map((a) => {
     if (a.id !== chat.profile) return a
     const known = a.lastChat
-    const last = known?.id === chat.id && !known.routine && !known.reported ? known : { id: chat.id, title }
-    return { ...a, lastChat: { ...last, at: now } }
+    const main = a.mainChatId === chat.id
+    const last = known?.id === chat.id && !known.routine && !known.reported ? known
+      : main ? { id: chat.id, title: MAIN_CHAT, main: true } : { id: chat.id, title }
+    return { ...a, ...(main && { mainChatAt: now }), lastChat: { ...last, at: now } }
   })
 }
 

@@ -4,6 +4,9 @@ import { agentsKey, useFreshAgents, type Agent } from '@/state/agents'
 import { useChats, type Chat } from '@/state/chats'
 import { settledAt } from '@/state/status'
 import { recentAgents, withReply } from './newest'
+import { directChats, mergeFeed } from './feed'
+
+vi.mock('@/lib/transitions', () => ({}))
 
 const agent = { id: 'basil', name: 'Basil', hue: 30, role: '', isDefault: false }
 const chat = {
@@ -79,6 +82,20 @@ describe('an agent’s newest chat, for its row', () => {
     client.setQueryData(agentsKey, [{ ...agent, lastChat: { ...known, main: true } }])
     finish({ id: known.id, title: 'Bot Chat', items: [reply] })
     expect(latest()).toEqual({ ...known, main: true, at: reply.at })
+  })
+
+  it('moves a main chat to the top of Today on completion before a roster read', () => {
+    client.setQueryData(agentsKey, [{ ...agent, lastChat: known, mainChatId: chat.id, mainChatAt: read - 86_400_000 }])
+    const list = () => {
+      const page = { sessions: [{ id: known.id, profile: agent.id, last_active: known.at / 1000, message_count: 2 }] }
+      const rows = directChats([{ server: null, offset: 0, page }], client.getQueryData<Agent[]>(agentsKey)!)
+      return mergeFeed(rows, [], 0, new Set(), {})
+    }
+    show({ items: [reply] })
+    expect(list().map(c => c.id)).toEqual([known.id, chat.id])
+    finish({ title: 'Bot Chat', items: [opening, reply] })
+    expect(list().map(c => c.id)).toEqual([chat.id, known.id])
+    expect(list()[0]).toMatchObject({ main: true, title: 'Main chat', at: reply.at, latest: true })
   })
 
   it('doesn’t count a reply still being written, a message not sent yet, or another agent’s chat', () => {
