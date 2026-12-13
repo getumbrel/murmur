@@ -210,7 +210,7 @@ export function CommandPalette({ state, id }: { state: CommandPaletteState; id: 
                     <span className="block truncate text-footnote text-ink-2">{description}</span>
                   </span>
                   {item.kind === 'command' && fine && item.command.keys && <Keys combo={item.command.keys} small />}
-                  {item.kind === 'command' && (
+                  {item.kind === 'command' && item.command.name !== 'queue' && (
                     <span className="flex-none font-mono text-caption text-ink-3">/{item.command.name}</span>
                   )}
                 </button>

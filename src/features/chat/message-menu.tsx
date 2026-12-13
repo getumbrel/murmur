@@ -16,7 +16,7 @@ const HOLD_MS = 420
 const SLOP = 8
 
 /** Long-press (touch or pen) and right-click open the menu; a scroll or a drag cancels. */
-export function useLongPress(onOpen: (target: HTMLElement) => void) {
+export function useLongPress(onOpen: (target: HTMLElement) => void, mouse = false) {
   const timer = useRef<number | undefined>(undefined)
   const start = useRef<{ x: number; y: number } | null>(null)
   const cancel = () => {
@@ -26,7 +26,7 @@ export function useLongPress(onOpen: (target: HTMLElement) => void) {
   useEffect(() => cancel, [])
   return {
     onPointerDown: (e: PointerEvent<HTMLElement>) => {
-      if (e.pointerType === 'mouse') return
+      if (e.button !== 0 || (!mouse && e.pointerType === 'mouse')) return
       const target = e.currentTarget
       start.current = { x: e.clientX, y: e.clientY }
       timer.current = window.setTimeout(() => {

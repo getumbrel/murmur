@@ -71,7 +71,7 @@ import {
   type AutoVoice,
   type Voice,
 } from '@/features/talk/voice-setup'
-import { useConnection } from '@/hermes/gateway'
+import { useConnection, useReplyControls } from '@/hermes/gateway'
 import { useRestarting } from '@/hermes/restarts'
 import { askAgainAt, dontAskAgain, isKept, refreshAskAgain, useAskAgain } from '@/state/ask-again'
 import { useAwayOn } from '@/state/reach'
@@ -103,6 +103,8 @@ import {
   loadWhole,
   openChat,
   readUnread,
+  changeCourse,
+  changeNext,
   react,
   regenerate,
   renameChat,
@@ -582,7 +584,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
     const said = SAID.get(catalog.data?.canon.get(name) ?? name) ?? SAID.get(name)
     if (said) {
       if (!arg) {
-        toast(said === 'queue' ? 'Add what to ask after /queue.' : 'Add what to say after /steer.')
+        toast(said === 'queue' ? 'Add what to ask next.' : 'Add what to say.')
         return false
       }
       if (said === 'steer' || !id || !busy) return void post(arg)
@@ -766,6 +768,14 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   const talkOpen = useTalk((s) => s.open && !s.minimized && ours(s))
   const inCall = useTalk((s) => s.open && ours(s))
   const callAction = useCallAction(agentId, inCall)
+  const working = !!id && busy && !inCall && !runOfChat
+  const controls = useReplyControls(hermes, working && connected)
+  const onWaiting = useCallback((itemId: string, action: 'now' | 'edit' | 'back') => {
+    if (!id) return
+    const message = changeNext(id, itemId, action)
+    if (message) composer.current?.editWaiting(message)
+    else if (fine) composer.current?.focus()
+  }, [id, fine])
   // Give focus back as soon as the chat can take it, even while the call folds away.
   const returnTo = useRef<'call' | 'composer'>(undefined)
   useLayoutEffect(() => {
@@ -1090,6 +1100,8 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
             agent={speaker}
             onOlder={id && chat?.older ? () => loadOlder(id) : undefined}
             waiting={!connected}
+            onWaiting={id && !inCall ? onWaiting : undefined}
+            sendNow={connected && !!controls?.steer}
             lead={
               id && agent && runOfChat ? (
                 <RunHeader
@@ -1190,6 +1202,11 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
                 handle={composer}
                 files
                 onSend={onSend}
+                reply={working && id && agent ? {
+                  name: agent.name,
+                  ask: (text) => void sendNext(id, text),
+                  change: connected && controls?.redirect && status !== 'waiting' ? (text) => changeCourse(id, text) : undefined,
+                } : undefined}
                 onStop={id ? () => void stop(id) : starting ? stopMaking : undefined}
                 busy={busy}
                 disabled={!typable}

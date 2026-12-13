@@ -11,6 +11,7 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { cn } from '@/lib/cn'
 import { Skeleton } from '@/ui/skeleton'
+import type { ReplyChoice } from './reply-menu'
 
 // What + adds: photos and files, then whatever else the screen offers (an
 // agent's apps, passwords and cards). It grows out of the + above the composer, and the + turns to
@@ -58,12 +59,14 @@ export function PlusMenu({
   state,
   id,
   items,
+  choices,
   capsule,
   trigger,
 }: {
   state: PlusMenuState
   id: string
   items: PlusItem[]
+  choices?: ReplyChoice[]
   capsule: RefObject<HTMLElement | null>
   trigger: RefObject<HTMLElement | null>
 }) {
@@ -129,9 +132,25 @@ export function PlusMenu({
           initial={{ opacity: 0, scale: 0.94, y: 6 }}
           animate={{ opacity: 1, scale: 1, y: 0, transition: reduce ? leave : enter }}
           exit={{ opacity: 0, scale: 0.97, y: 4, transition: leave }}
-          style={{ bottom: place.bottom, transformOrigin: place.origin }}
           className="absolute left-0 z-20 w-76 max-w-full rounded-[22px] bg-elevated/90 p-1.5 shadow-float ring-[0.5px] ring-line-strong backdrop-blur-2xl backdrop-saturate-150"
+          style={{ bottom: place.bottom, transformOrigin: place.origin, ...(choices?.length && { maxHeight: `calc(100dvh - var(--keyboard, 0px) - ${place.bottom + 16}px - env(safe-area-inset-top))`, overflowY: 'auto' }) }}
         >
+          {!!choices?.length && (
+            <div className="flex gap-1 p-1">
+              {choices.map(({ label, detail, icon: Icon, onSelect }) => (
+                <button
+                  key={label} type="button" role="menuitem" tabIndex={-1}
+                  onClick={() => { close(); onSelect() }}
+                  onKeyDown={(e) => { if (e.key === 'Tab') close() }}
+                  className="flex min-w-0 flex-1 flex-col items-start rounded-[16px] bg-fill-1 px-3 py-2.5 text-start wrap-anywhere outline-none hover:bg-fill-2 focus-visible:bg-fill-2 active:bg-fill-3"
+                >
+                  <Icon size={19} strokeWidth={1.9} className="mb-1 text-ink-2" aria-hidden />
+                  <span className="text-subhead leading-5 font-medium text-ink">{label}</span>
+                  <span className="text-footnote text-ink-2">{detail}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {items.map((item) => (
             <button
               key={item.key}
@@ -212,7 +231,7 @@ export function PlusAside({ children }: { children: ReactNode }) {
 }
 
 /** Arrow keys, Home and End move between the items. */
-function menuKeys(e: KeyboardEvent<HTMLElement>) {
+export function menuKeys(e: KeyboardEvent<HTMLElement>) {
   const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role=menuitem]')]
   const at = items.indexOf(document.activeElement as HTMLElement)
   const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[e.key]

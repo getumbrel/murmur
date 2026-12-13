@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -42,6 +43,7 @@ import { MessageActions } from './message-actions'
 import { useReplyTap } from './reply-tap'
 import { MentionText, MentionsProvider, type MentionMember } from './mention'
 import { MessageMenu, useLongPress, type MenuAction } from './message-menu'
+import { AFTER_REPLY, ReplyMenu, waitingChoices, type WaitingAction } from './reply-menu'
 import { useCopy } from './use-copy'
 import { AsideCard, CommandCard } from './side-cards'
 import { ERROR_ACTION_LABEL, errorActionOf, type ErrorAction } from './errors'
@@ -430,6 +432,8 @@ type Handlers = {
 }
 
 type Extras = {
+  onWaiting?: (id: string, action: WaitingAction) => void
+  sendNow?: boolean
   /** Your message that can be edited and sent again (the last one, when idle). */
   editableId?: string
   /** The message being rewritten in the composer: it's marked, and what follows it dims. */
@@ -560,6 +564,8 @@ export function Thread({
   mentions,
   editableId,
   editingId,
+  onWaiting,
+  sendNow,
   onEdit,
   onDismiss,
   onQuote,
@@ -1116,7 +1122,9 @@ export function Thread({
                             />
                           )
                         else if (row.kind === 'next')
-                          content = <UserMessage item={row.item} isNew={isNew(key)} waiting="reply" onQuote={openQuote} />
+                          content = onWaiting ? (
+                            <WaitingMessage item={row.item} isNew={isNew(key)} sendNow={!!sendNow} onPick={onWaiting} />
+                          ) : <UserMessage item={row.item} isNew={isNew(key)} waiting="reply" onQuote={openQuote} />
                         else if (row.kind === 'notice')
                           content = (
                             <p className="mx-auto max-w-sm text-center text-footnote text-balance text-ink-3">
@@ -1290,6 +1298,47 @@ function Waiting({ on }: { on: Wait }) {
     </span>
   )
 }
+
+const WaitingMessage = memo(function WaitingMessage({
+  item, isNew, sendNow, onPick,
+}: {
+  item: Of<'user'>
+  isNew: boolean
+  sendNow: boolean
+  onPick: NonNullable<Extras['onWaiting']>
+}) {
+  const [open, setOpen] = useState(false)
+  const anchor = useRef<HTMLButtonElement>(null)
+  const id = useId()
+  const { quotes, text } = splitQuotes(item.text)
+  const choices = waitingChoices(sendNow, (action) => onPick(item.id, action))
+  return (
+    <div data-message={item.id} className={cn('flex flex-col items-end gap-1', isNew && 'animate-pop origin-bottom-right')}>
+      <div className="relative max-w-[80%]">
+        <button
+          type="button" ref={anchor} aria-haspopup="menu" aria-expanded={open}
+          aria-controls={open ? id : undefined} aria-describedby={`${id}-caption`}
+          onClick={() => setOpen(!open)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              setOpen(true)
+            }
+          }}
+          className={cn(BUBBLE, 'block min-h-11 max-w-full text-start transition-opacity duration-150', !open && 'opacity-55')}
+        >
+          {quotes.map((quote, n) => <BubbleQuote key={n} quote={quote} still />)}
+          {text}
+        </button>
+        <span aria-hidden className="absolute bottom-0 flex size-8 items-center justify-center pe-1 text-ink-3 [inset-inline-end:100%]">
+          <Clock3 size={15} strokeWidth={1.75} />
+        </span>
+      </div>
+      <span id={`${id}-caption`} className="text-right text-caption text-ink-3">{AFTER_REPLY}</span>
+      <ReplyMenu id={id} waiting open={open} setOpen={setOpen} anchor={anchor} trigger={anchor} choices={choices} />
+    </div>
+  )
+})
 
 const quiet =
   'pressable relative inline-flex size-8 items-center justify-center rounded-full text-ink-3 hover:bg-fill-1 hover:text-ink-2 after:absolute after:-inset-1.5'
@@ -1665,7 +1714,7 @@ const Turn = memo(function Turn({
                     // Its words can be selected (a hold, on touch) and answered part by part, once
                     // they're all there.
                     <div key={block.id} data-message={block.id} data-quotable={block.item.streaming ? undefined : ''}
-                      className={stoppedAfter != null ? 'text-ink-3 [&_.md]:text-ink-3' : undefined}>
+                      className={stoppedAfter != null ? 'text-ink-3 [&_.md]:text-ink-3!' : undefined}>
                       <RichText text={block.item.text} streaming={block.item.streaming} />
                     </div>
                   )

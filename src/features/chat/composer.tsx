@@ -21,11 +21,12 @@ import { CommandPalette, useCommandPalette } from '@/features/commands/command-p
 import { parseCommand, type Command } from '@/features/commands/commands'
 import { useAutoGrow, useDraft, useDraftQuotes } from './use-draft'
 import { ComposerQuotes, addQuote } from './quote'
-import { withQuotes } from '@/features/media/parse'
+import { splitQuotes, withQuotes } from '@/features/media/parse'
 import { useKeyboardInset } from './use-keyboard-inset'
 import { DictationNote, DictationPanel, MicButton, canDictate, useDictation } from '@/features/voice/dictation'
 import { IconChip, PicturesIcon } from '@/ui/icons'
 import { PlusMenu, usePlusMenu, type PlusItem } from './plus-menu'
+import { ReplyMenu, sendChoices, useSendMenu } from './reply-menu'
 import { ComposerFiles, usePicked, type FileLimits } from './composer-files'
 import './composer.css'
 
@@ -36,6 +37,8 @@ export type { PlusItem } from './plus-menu'
 export type ComposerHandle = {
   addFiles: (files: File[]) => void
   setText: (text: string) => void
+  /** Put a waiting message back without losing anything already being written. */
+  editWaiting: (message: string) => void
   /** One more passage for the next message to answer, under those already above what's typed. */
   addQuote: (passage: string) => void
   /** The passages the next message answers, in order (none drops them). */
@@ -46,6 +49,7 @@ export type ComposerHandle = {
 }
 
 type Props = {
+  reply?: { name: string; ask: (text: string) => void; change?: (text: string) => boolean }
   /** `files` are everything attached: images and any other file. */
   onSend: (text: string, files: File[]) => void
   onStop?: () => void
@@ -90,6 +94,7 @@ const LIMITS: FileLimits = { count: 10, each: MAX_UPLOAD, eachLabel: formatSize(
 const NO_COMMANDS: Command[] = []
 
 export function Composer({
+  reply,
   onSend,
   onStop,
   busy = false,
@@ -141,6 +146,12 @@ export function Composer({
   useImperativeHandle(handle, () => ({
     addFiles: (files) => addImages(files),
     setText: (next) => setText(next),
+    editWaiting: (message) => {
+      const back = splitQuotes(message)
+      setQuotes(quotes.reduce<string[]>(addQuote, back.quotes))
+      setText([back.text, text].filter(Boolean).join('\n\n'))
+      focus()
+    },
     addQuote: (passage) => {
       const next = addQuote(quotes, passage)
       if (next === quotes) setAgain({ quote: passage, at: Date.now() })
@@ -176,7 +187,8 @@ export function Composer({
   const capsule = useRef<HTMLDivElement>(null)
   const plusButton = useRef<HTMLButtonElement>(null)
   const pick = () => picker.current?.click()
-  const menu = !!more?.length
+  const options = busy && reply && !editing && !disabled && !images.length && (typing || quotes.length) ? reply : undefined
+  const menu = !!more?.length || !!options
   const plusItems: PlusItem[] = [
     {
       key: 'files',
@@ -207,6 +219,17 @@ export function Composer({
   const hasContent = text.trim().length > 0 || images.length > 0 || quotes.length > 0
   const mode: 'send' | 'stop' | 'mic' =
     busy && !hasContent ? 'stop' : !hasContent && voice !== undefined && micOk && !editing ? 'mic' : 'send'
+
+  const sending = useSendMenu(!!options && !dictation.active)
+  const choose = (action: (message: string) => void | boolean) => {
+    if (onBeforeSend?.(text)) return
+    if (action(withQuotes(quotes, text.trim())) === false) return
+    setQuotes([])
+    clearDraft()
+    if (!touch) focus()
+  }
+  const change = options?.change
+  const choices = options && sendChoices(options.name, () => choose(options.ask), change && (() => choose(change)))
 
   // Stop takes hold under your finger, as Send does.
   const stopNow = () => {
@@ -340,7 +363,13 @@ export function Composer({
     ) : (
       <button
         type="button"
-        onClick={mode === 'stop' ? stopNow : send}
+        ref={sending.trigger}
+        {...sending.props}
+        onClick={(e) => {
+          if (sending.open || (e.detail && sending.pressed())) return
+          if (mode === 'stop') stopNow()
+          else send()
+        }}
         disabled={disabled || (mode === 'send' && !hasContent) || (mode === 'stop' && !onStop)}
         aria-label={mode === 'stop' ? 'Stop' : 'Send'}
         title={mode === 'stop' ? 'Stop' : 'Send'}
@@ -348,6 +377,8 @@ export function Composer({
           'pressable relative flex size-9 flex-none items-center justify-center rounded-full transition-colors duration-200 after:absolute after:-inset-1',
           'disabled:bg-fill-3 disabled:text-ink-3',
           mode === 'stop' ? 'bg-ink text-bg' : 'bg-accent text-accent-ink',
+          choices && '[-webkit-touch-callout:none] select-none',
+          sending.open && 'ring-4 ring-accent-soft',
         )}
       >
         <AnimatePresence mode="popLayout" initial={false}>
@@ -376,7 +407,8 @@ export function Composer({
           {commands && <span role="status" className="sr-only">{!plus.open && palette.open ? 'Commands available' : ''}</span>}
           {commands && !plus.open && <CommandPalette state={palette} id={paletteId} />}
           {above?.(text)}
-          {menu && <PlusMenu state={plus} id={plusId} items={plusItems} capsule={capsule} trigger={plusButton} />}
+          {menu && <PlusMenu state={plus} id={plusId} items={plusItems} choices={choices} capsule={capsule} trigger={plusButton} />}
+          {choices && <ReplyMenu {...sending} anchor={capsule} choices={choices} />}
           <div
             ref={capsule}
             // One row at rest, a full round; it grows with what's typed and keeps the corner.
