@@ -67,6 +67,9 @@ function watch() {
     // settled, reveal the field within those instructions, including its label and any error.
     const field = document.activeElement
     const column = field?.closest('[data-keyboard-fields]')
+    // On return iOS can pan the page a toolbar's height *after* reporting the final
+    // keyboard size. These screens scroll inside their own bounds, never as a page.
+    if (inset && vv.pageTop > 0 && (column || field?.matches('[data-composer]'))) window.scrollTo(0, 0)
     if (inset && column && field) {
       const box = column.getBoundingClientRect()
       const input = field.getBoundingClientRect()
