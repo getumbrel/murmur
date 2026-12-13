@@ -23,6 +23,7 @@ const agents = ['default', 'b~default'].map((id) => ({
 }))
 setHermesIds(['a', 'b'])
 client.setQueryData(['agents'], agents)
+client.setQueryData(['chats', 'b~default'], [{ id: 'saved', title: 'Sunday morning', at: Date.now() }])
 client.setQueryData(['murmur', 'connections'], {
   active: 'a',
   connections: [
@@ -33,6 +34,7 @@ client.setQueryData(['murmur', 'connections'], {
 
 const search: ChatSearch = {
   query: 'Saturday',
+  previous: false,
   searching: false,
   failed: false,
   retry() {},
@@ -46,15 +48,21 @@ const search: ChatSearch = {
   })),
 }
 
-function Search() {
+function Search({ compact = false }: { compact?: boolean }) {
   const [text, set] = useState(search.query)
   const keys = useResultKeys(useFound(search, text).results, (r) => {
     location.hash = r.chatId
   })
   return (
     <>
-      <SearchField look="glass" value={text} onValueChange={set} onKeyDown={keys.onKeyDown} />
-      <SearchResults search={search} text={text} density="roomy" activeIndex={keys.active} />
+      <SearchField
+        look={compact ? 'well' : 'glass'}
+        size={compact ? 'sm' : 'md'}
+        value={text}
+        onValueChange={set}
+        onKeyDown={keys.onKeyDown}
+      />
+      <SearchResults search={search} text={text} density={compact ? 'compact' : 'roomy'} activeIndex={keys.active} />
     </>
   )
 }
@@ -106,6 +114,7 @@ const scenes = {
   docs: <Documents />,
   picker: <Everyone onPick={() => {}} />,
   search: <Search />,
+  sidebar: <Search compact />,
   toast: <Notices />,
   photo: <Photo />,
   long: <Playground />,

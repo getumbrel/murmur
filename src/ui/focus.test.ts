@@ -69,7 +69,7 @@ const key = (key: string) => page.keyboard.press(key)
 const focus = () => page.evaluate(() => document.activeElement?.textContent)
 const notice = () => page.locator('[data-sonner-toast]:focus-within[data-expanded=true][data-visible=true]')
 
-it.for(['picker', 'search'])('keeps both servers in sight in %s even at the largest size', async (scene, { skip }) => {
+it.for(['picker', 'search', 'sidebar'])('keeps both servers in sight in %s even at the largest size', async (scene, { skip }) => {
   if (!browser) return skip()
   await open(scene)
   for (const size of ['normal', 'largest']) {
@@ -195,9 +195,9 @@ it.for(['installed', 'ios', 'android', 'safari'])(
   },
 )
 
-it('keeps Search focused and never opens a result that has left the list', async ({ skip }) => {
+it.for(['search', 'sidebar'])('keeps %s focused and never opens a result that has left the list', async (scene, { skip }) => {
   if (!browser) return skip()
-  await open('search')
+  await open(scene)
   const field = page.locator('input')
   await field.focus()
   await key('ArrowDown')
@@ -220,6 +220,25 @@ it('keeps Search focused and never opens a result that has left the list', async
   await key('ArrowDown')
   await key('Enter')
   expect(await page.evaluate(() => location.hash)).toBe('#0')
+})
+
+it('keeps a current match offline and moves the sidebar keys to saved names on a new search', async ({ skip }) => {
+  if (!browser) return skip()
+  await open('sidebar')
+  const field = page.locator('input')
+  await field.focus()
+  await key('ArrowDown')
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+  const options = page.getByRole('option')
+  expect(await options.count()).toBe(2)
+  await field.fill('Sunday')
+  await expect.poll(() => options.count()).toBe(1)
+  expect(await options.innerText()).toContain('Work')
+  expect(await field.getAttribute('aria-activedescendant')).toBeNull()
+  await key('ArrowDown')
+  expect(await field.getAttribute('aria-activedescendant')).toBe(await options.getAttribute('id'))
+  await key('Enter')
+  expect(await page.evaluate(() => location.hash)).toBe('#saved')
 })
 
 it('cycles through the open photo and returns to its button on Escape', async ({ skip }) => {
