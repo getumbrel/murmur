@@ -1,3 +1,5 @@
+import { extOf, isTextFile } from './text-file'
+
 // The little Murmur needs to know about the device it's on: iPhones and iPads
 // (an iPad asks for the desktop site, so it says it's a Mac with a touch
 // screen), and whether Murmur was opened from the Home Screen.
@@ -43,6 +45,17 @@ export function localDocument(href: string, page = location.href) {
   if (!URL.canParse(href, page)) return
   const url = new URL(href, page)
   if (!/^https?:$/.test(url.protocol) || url.origin !== new URL(page).origin) return
-  if (/^\/(?:chat|chats|agent|agents|made|group|new|settings|welcome|api|hermes|murmur)(?:\/|$)/i.test(url.pathname)) return
-  if (/\.(?:txt|md|markdown|csv|tsv|log|json|xml|pdf|docx?|xlsx?|pptx?|rtf|odt|zip|epub)$/i.test(url.pathname)) return url
+  let path: string
+  try {
+    path = decodeURIComponent(url.pathname)
+  } catch {
+    return
+  }
+  if (/^\/(?:chat|chats|agent|agents|made|group|new|settings|welcome|api|hermes|murmur)(?:\/|$)/i.test(path)) return
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  const ext = extOf(name)
+  // A page can have no extension at all. Only intercept known documents.
+  if (!ext || ext === 'html' || ext === 'htm') return
+  const readable = isTextFile(name)
+  if (readable || /^(?:pdf|docx?|xlsx?|pptx?|rtf|odt|zip|epub)$/.test(ext)) return { href: url.href, name, readable }
 }

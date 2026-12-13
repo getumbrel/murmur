@@ -8,6 +8,7 @@
 
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
+import { extOf } from '@/lib/text-file'
 import { ios, standalone } from '@/lib/device'
 import { isNative } from '@/lib/native'
 import { firstHermes, hermesOf, homeOf, HERMES_PARAM, profileOf } from '@/hermes/instance'
@@ -29,76 +30,19 @@ const inRoom = (ref: Source): ref is RoomRef => 'room' in ref
 
 export type MediaKind = 'image' | 'video' | 'audio' | 'file'
 
-const ext = (path: string) => /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? ''
-
 const IMAGE = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'bmp', 'ico', 'apng'])
 const VIDEO = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv'])
 const AUDIO = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac', 'weba'])
-const TEXT = new Set([
-  'txt',
-  'md',
-  'markdown',
-  'csv',
-  'tsv',
-  'json',
-  'jsonl',
-  'ndjson',
-  'yaml',
-  'yml',
-  'toml',
-  'xml',
-  'html',
-  'htm',
-  'css',
-  'js',
-  'mjs',
-  'cjs',
-  'ts',
-  'tsx',
-  'jsx',
-  'py',
-  'rb',
-  'go',
-  'rs',
-  'java',
-  'kt',
-  'swift',
-  'c',
-  'h',
-  'cpp',
-  'hpp',
-  'cs',
-  'php',
-  'sh',
-  'bash',
-  'zsh',
-  'sql',
-  'log',
-  'ini',
-  'conf',
-  'cfg',
-  'env',
-  'lua',
-  'r',
-  'tex',
-  'srt',
-  'vtt',
-  'graphql',
-  'proto',
-  'diff',
-  'patch',
-])
 
 export function mediaKind(path: string): MediaKind {
-  const e = ext(path)
+  const e = extOf(path)
   if (IMAGE.has(e)) return 'image'
   if (VIDEO.has(e)) return 'video'
   if (AUDIO.has(e)) return 'audio'
   return 'file'
 }
 
-export const isTextFile = (path: string) => TEXT.has(ext(path)) || !ext(path)
-export const extOf = ext
+export { extOf, isTextFile } from '@/lib/text-file'
 export const baseName = (path: string) =>
   path
     .replace(/[\\/]+$/, '')
