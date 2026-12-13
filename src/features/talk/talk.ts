@@ -815,6 +815,9 @@ function follow(chatId: string, itemId: string, mine: number) {
     if (!chat) return
     const at = chat.items.findIndex((i) => i.id === itemId)
     if (at < 0) return
+    // Stop is still settling. Its last words and its end belong to the old answer.
+    const question = chat.items[at]
+    if (question.kind === 'user' && question.pending && question.steered) return
     const after = chat.items.slice(at + 1)
     let activity: string | undefined
     const found: Found[] = []

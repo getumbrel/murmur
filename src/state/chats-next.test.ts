@@ -31,7 +31,7 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => void stored.delete(k),
 })
 
-const { getChat, heldBack, openChat, send, sendNext, takeBack, useChats, wireChats } = await import('./chats')
+const { getChat, heldBack, openChat, send, sendNext, stop, takeBack, useChats, wireChats } = await import('./chats')
 const { held } = await import('./outbox')
 
 const said = (items: ChatItem[]) =>
@@ -188,6 +188,46 @@ describe('a message for after the reply', () => {
 
 describe('a message sent mid-reply', () => {
   const mine = (id: string) => getChat(id)!.items.find((i): i is Extract<ChatItem, { kind: 'user' }> => i.kind === 'user' && i.text === 'Keep it cheap')!
+
+  it.each([true, false])('keeps new words through Stop, then asks once as a fresh message (spoken: %s)', async (spoken) => {
+    const id = await replying()
+    await sendNext(id, 'The old plan')
+    await stop(id)
+    const voice = spoken ? { interrupted: true, context: 'Lisbon' } : undefined
+    const sending = send(id, 'Keep it cheap', [], { voice })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(rpc.mock.calls.some(([m]) => m === 'session.steer')).toBe(false)
+    expect(submits()).toEqual([])
+    expect(held(id).map((m) => m.text)).toContain('Keep it cheap')
+    emit('message.delta', { text: 'Alfama.' })
+    emit('message.complete', { status: 'interrupted' })
+    await sending
+    expect(submits()).toEqual([expect.objectContaining({ text: 'Keep it cheap' })])
+    if (spoken) expect(submits()[0]).toMatchObject({ voice_turn: true, surface: 'voice-live', interrupted: true, voice_context: 'Lisbon' })
+    else expect(submits()[0]).not.toHaveProperty('voice_turn')
+    expect(takeBack(id)).toEqual(['The old plan'])
+    expect(held(id)).toEqual([])
+    expect(said(getChat(id)!.items).slice(-3)).toEqual(['assistant: Day one: Alfama.', 'notice: Stopped', 'user: Keep it cheap'])
+    expect(mine(id)).not.toHaveProperty('steered')
+  })
+
+  it('waits for an idle snapshot if the connection lost the end of Stop', async () => {
+    const id = await replying()
+    let idle!: () => void
+    rpc.mockImplementation(async (method) => {
+      if (method === 'session.interrupt') throw new Error('Lost connection to Hermes')
+      if (method === 'session.resume') return new Promise((resolve) => (idle = () => resolve({ session_id: 'rt', running: false })))
+      return { status: 'streaming' }
+    })
+    await stop(id)
+    const sending = send(id, 'Keep it cheap')
+    await vi.waitFor(() => expect(idle).toBeDefined())
+    expect(submits()).toEqual([])
+    idle()
+    await sending
+    expect(submits()).toEqual([expect.objectContaining({ text: 'Keep it cheap' })])
+    expect(getChat(id)?.status).toBe('thinking')
+  })
 
   it('steers the reply, which stays the answer to the message that started it', async () => {
     const id = await replying()

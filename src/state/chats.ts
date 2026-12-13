@@ -1050,6 +1050,7 @@ async function resume(id: string, first: boolean) {
   const busy = res.running || ['working', 'streaming', 'starting'].includes(res.status ?? '')
   // A message sent while we asked started a turn this answer doesn't know about.
   const fresher = (asked.get(id) ?? 0) >= since
+  const stopped = !busy && !fresher && stoppingReply.has(id)
   const before = new Set(getChat(id)?.items.map((i) => i.id))
   patch(id, (c) => {
     // Steps from history with no result are still going only if the turn is.
@@ -1070,7 +1071,7 @@ async function resume(id: string, first: boolean) {
     const todos = busy ? todosOf(res.todo_state?.todos) : null
     if (todos) items = withPlan(items, todos, Number(res.todo_state?.revision) || 0, uid('plan'))
     return {
-      items,
+      items: stopped ? settle(items) : items,
       preview: busy || fresher ? undefined : c.preview,
       status: hasPending(items) ? 'waiting' : busy ? 'working' : fresher && isBusy(c) ? c.status : 'idle',
       model: res.info?.model ?? c.model,
@@ -1082,6 +1083,7 @@ async function resume(id: string, first: boolean) {
   joining.delete(id)
   // Nothing under way, nor sent meanwhile: whatever turn this page was in is over, its end heard or not.
   if (!busy && !fresher) turnOver(id)
+  if (stopped) afterReply(id, false)
   joined.set(id, (joined.get(id) ?? 0) + 1)
   bringBackNext(id)
   // What was said while this page wasn't on the chat, then (once, after it) whether helpers out are at work.
@@ -1357,6 +1359,7 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
   if (!chat) return
   const { itemId = uid('u'), shown = text } = opts
   const busy = isBusy(chat)
+  const stopping = stoppingReply.get(id)
   const attachments = opts.attachments ?? attachmentsOf(files)
   const urls = attachments.flatMap((a) => (a.kind === 'image' && a.url ? [a.url] : []))
   if (urls.length) pictures.set(id, [...(pictures.get(id) ?? []), ...urls])
@@ -1368,18 +1371,22 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
     at: Date.now(),
     pending: true,
     // For the reply under way (deliver steers it with this): it waits at the end, the reply carrying on above it.
-    ...(busy && !files.length && !waitingOn(chat) && { steered: true, steering: true }),
+    ...((stopping || (busy && !files.length && !waitingOn(chat))) && { steered: true, steering: true }),
   }
-  asked.set(id, Date.now())
+  if (!stopping) asked.set(id, Date.now())
   const after = Math.max(-1, ...chat.items.map((i) => rowOf(i) ?? -1))
   // Waiting for the connection, it isn't thinking yet: that starts once Hermes is there to take it.
   const now = busy || useConnection.getState(hermesOf(chat.profile)).state !== 'open' ? undefined : 'thinking'
   patch(id, (c) => ({ items: [...c.items, item], status: now ?? c.status }))
   unsent.set(itemId, { text, files })
   hold(id, { id: itemId, text: shown, ...(files.length ? { files: files.map((f) => f.name) } : {}), after })
+  // Stop can be acknowledged while Hermes still accepts (then discards)
+  // corrections. Keep these words here until that reply actually ends.
+  if (stopping) await new Promise<void>((resolve) => stopping.add(resolve))
+  if (!unsent.has(itemId)) return
   // (A copy's first message: Hermes names the chat from it.)
   await releaseStandIn(id)
-  await deliver(id, itemId, { steer: busy, voice: opts.voice })
+  await deliver(id, itemId, { steer: busy && !stopping, queued: !!stopping, voice: opts.voice })
 }
 
 /**
@@ -1720,6 +1727,7 @@ const splitTurns = new Set<string>()
  * turn fails or stops, Hermes answers nothing it held), unless `hidingStill`: another's came to its end.
  */
 function turnOver(id: string, hidingStill = false) {
+  finishStop(id)
   splitTurns.delete(id)
   if (!hidingStill) hiding.delete(id)
   behind.delete(id)
@@ -2431,8 +2439,20 @@ export async function sendHidden(id: string, text: string) {
   }
 }
 
+/** Words sent after Stop wait only on the reply being stopped, even across a reconnect. */
+const stoppingReply = new Map<string, Set<() => void>>()
+
+function finishStop(id: string) {
+  stoppingReply.get(id)?.forEach((resume) => resume())
+  stoppingReply.delete(id)
+}
+
 export async function stop(id: string) {
-  await onChat(id, 'session.interrupt').catch(() => {})
+  if (isBusy(getChat(id)) && !stoppingReply.has(id)) stoppingReply.set(id, new Set())
+  const stopping = stoppingReply.get(id)
+  const res = await onChat<{ status?: string }>(id, 'session.interrupt').catch(() => null)
+  // If the end was missed, an idle snapshot can confirm it too.
+  if (stopping && stoppingReply.get(id) === stopping && (!res || res.status === 'not_interrupted')) reattach(id)
 }
 
 /** Call back a helper the agent sent off; the rest of the reply carries on. */
@@ -2798,6 +2818,7 @@ function forgetChatStorage(id: string, hermes: string | null) {
 
 /** Retire the open copy. Its owner clears storage on the server the chat came from. */
 function forget(id: string) {
+  finishStop(id)
   const live = getChat(id)?.runtimeId
   if (live) runtimeToStored.delete(live)
   untold.delete(id)

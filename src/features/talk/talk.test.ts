@@ -59,7 +59,9 @@ vi.mock('./sounds', () => ({ closeSounds() {}, loopSound: () => () => {}, playSo
 vi.mock('./mic', () => ({ Mic: class {}, micError: () => '' }))
 vi.mock('./recorder-mic', () => ({ RecorderMic: class {}, recorderSupported: () => false }))
 vi.mock('./voice', () => ({
-  Sentences: class {},
+  Sentences: class {
+    take(text: string) { return [text] }
+  },
   Voice: class {
     unlock() {}
     stop() {}
@@ -220,6 +222,29 @@ describe('a live call', () => {
     on.request('d1', 'the voice’s wording')
     await settle(2000)
     expect((send.mock.calls[0] as unknown[])[1]).toBe('the voice’s wording')
+  })
+
+  it('keeps listening for the new answer when the last one finishes stopping', async () => {
+    status = 'working'
+    items = []
+    said.mockClear()
+    call()
+    on.heard('Tea instead')
+    on.request('d2', 'Tea instead')
+    await settle()
+    const { itemId } = send.mock.calls.at(-1)![3] as { itemId: string }
+    const question = { kind: 'user', id: itemId, text: 'Tea instead', at: 1 }
+    items = [{ ...question, pending: true, steered: true }]
+    status = 'idle'
+    changed()
+    status = 'working'
+    items = [question]
+    changed()
+    items.push({ kind: 'assistant', id: 'a', text: 'Of course.', streaming: false, at: 2 })
+    status = 'idle'
+    changed()
+    expect(said).toHaveBeenCalledWith('d2', 'Of course.')
+    items = []
   })
 
   it('keeps exchanges in the order they were said', async () => {
