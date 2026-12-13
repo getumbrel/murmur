@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1436,6 +1436,24 @@ describe('asked for and told over the wire', () => {
     expect((await ask('DELETE', '/murmur/said?agent=ada&chat=never')).status).toBe(200)
   })
 
+  it('reports a failed deletion on disk and retries the same removal', async () => {
+    await start()
+    await lines()
+    const drop = (chat: string) => ask('DELETE', `/murmur/said?agent=default&chat=${chat}`)
+    expect((await drop('c1')).status).toBe(200)
+    const folder = join(dir, 'said')
+    renameSync(folder, folder + '-saved')
+    writeFileSync(folder, 'unavailable')
+    const failed = await drop('c2')
+    rmSync(folder)
+    renameSync(folder + '-saved', folder)
+    expect(failed.status).toBe(500)
+    expect(onDisk()).toContain('about c2')
+    expect((await drop('c2')).status).toBe(200)
+    expect(onDisk()).not.toContain('about c2')
+    expect(onDisk()).toContain('about c3')
+  })
+
   it('answers a request that arrives as it stops with what’s kept, and neither looks nor writes again', async () => {
     await start()
     expect(Object.keys((await lines()).said)).toEqual(['c3', 'c2', 'c1'])
@@ -1451,7 +1469,7 @@ describe('asked for and told over the wire', () => {
     expect(late.reading).toBe(false)
     expect(Object.keys(late.said)).toEqual(['c3', 'c2', 'c1'])
     expect(late.said.c3.text).toBe('about c3')
-    expect((await ask('DELETE', '/murmur/said?agent=default&chat=c2')).status).toBe(200)
+    expect((await ask('DELETE', '/murmur/said?agent=default&chat=c2')).status).toBe(500)
     // Long enough for a look and for what it found to be written, had either begun.
     await new Promise((done) => setTimeout(done, 600))
     expect(fake.state.lists).toHaveLength(asked)

@@ -262,6 +262,7 @@ export function createSaid(deps: SaidDeps) {
   /** When each agent's last look began. */
   const began = new Map<string, number>()
   const saving = new Map<string, ReturnType<typeof setTimeout>>()
+  const retry = new Map<string, number>()
   /** Looks asked for too soon after the last, waiting for their turn. */
   const due = new Map<string, ReturnType<typeof setTimeout>>()
   /** Agents asked about while a look was going on: they get one more after it. */
@@ -307,33 +308,40 @@ export function createSaid(deps: SaidDeps) {
 
   function save(connection: string) {
     const saved = kept.get(connection)
-    if (!saved || stopped) return
+    if (!saved || stopped) return false
     const file = deps.file(connection)
     try {
       // Lines can be read again from Hermes: not worth holding the disk for.
       writeAtomicSync(file, JSON.stringify(saved), 0o600, { fsync: false })
+      retry.delete(connection)
+      return true
     } catch (error) {
       console.error(`Couldn’t save ${file}:`, error instanceof Error ? error.message : error)
+      const delay = Math.min((retry.get(connection) ?? 500) * 2, WHOLE_MS)
+      retry.set(connection, delay)
+      saveSoon(connection, delay)
+      return false
     }
   }
 
   /** Saved soon: a first look writes once, not once a chat. */
-  function saveSoon(connection: string) {
+  function saveSoon(connection: string, delay = 400) {
     if (stopped || saving.has(connection)) return
     saving.set(
       connection,
       setTimeout(() => {
         saving.delete(connection)
         save(connection)
-      }, 400),
+      }, delay),
     )
+    saving.get(connection)?.unref?.()
   }
 
   /** Saved now: what was let go of doesn't wait on the disk. */
   function saveNow(connection: string) {
     clearTimeout(saving.get(connection))
     saving.delete(connection)
-    save(connection)
+    return save(connection)
   }
 
   /** Lets go of what's held about one agent besides its lines: when it was looked at, and what Hermes listed. */
@@ -738,7 +746,7 @@ export function createSaid(deps: SaidDeps) {
    * read it before it went, and doesn't bring it back.
    */
   function drop(connection: string, profile: string, chat?: string) {
-    if (stopped) return
+    if (stopped) return false
     const key = keyOf(connection, profile)
     if (flights.has(key)) {
       const released = dropped.get(key)
@@ -755,19 +763,20 @@ export function createSaid(deps: SaidDeps) {
       again.delete(key)
       letGo(key)
     }
-    if (!agent || (chat !== undefined && !(chat in agent.chats))) return
+    if (!agent || (chat !== undefined && !(chat in agent.chats))) return !retry.has(connection) || saveNow(connection)
     if (chat === undefined) delete saved.agents[profile]
     else {
       delete agent.chats[chat]
       if (agent.main === chat) agent.main = undefined
       answers.delete(agent)
     }
-    saveNow(connection)
+    return saveNow(connection)
   }
 
   /** Forgets everything kept for a Hermes that's been removed from this Murmur. */
   function forget(connection: string) {
     kept.delete(connection)
+    retry.delete(connection)
     clearTimeout(saving.get(connection))
     saving.delete(connection)
     pruned.delete(connection)
@@ -787,11 +796,7 @@ export function createSaid(deps: SaidDeps) {
 
   /** Writes what's waiting to be written. */
   function flush() {
-    for (const [connection, timer] of saving) {
-      clearTimeout(timer)
-      save(connection)
-    }
-    saving.clear()
+    for (const connection of [...saving.keys()]) saveNow(connection)
   }
 
   /**
@@ -805,6 +810,8 @@ export function createSaid(deps: SaidDeps) {
     again.clear()
     flush()
     stopped = true
+    for (const timer of saving.values()) clearTimeout(timer)
+    saving.clear()
   }
 
   /** How many agents anything is held for besides their lines (for tests). */
@@ -856,7 +863,7 @@ export async function handleSaid(req: http.IncomingMessage, res: http.ServerResp
     // A chat or an agent was deleted: its words go from here with it. (From this origin, and signed in where Murmur has a password, as any change is: app.ts.)
     const chat = url.searchParams.get('chat') ?? undefined
     if (chat !== undefined && !CHAT.test(chat)) return reply(res, 400, { error: 'bad_request' })
-    said().drop(target.id, profile, chat)
+    if (!said().drop(target.id, profile, chat)) return reply(res, 500, { error: 'save_failed' })
     return reply(res, 200, { ok: true })
   }
   const answer = await said().answer(target.id, profile, url.searchParams.has('poll'))
