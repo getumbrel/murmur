@@ -52,11 +52,11 @@ import { useAwayOn } from '@/state/reach'
 import { hermesOf, homeOf } from '@/hermes/instance'
 import { useUnreachable } from '@/features/connection/unreachable'
 import { RequestCard } from '@/features/access/request-card'
-import { useAgentChatList } from '@/features/agent-page/chats'
+import { PinMark } from '@/features/agent-page/chat-list'
+import { agentOrder, useAgentChatList, useUnread, type AgentChat } from '@/features/agent-page/chats'
 import { cn } from '@/lib/cn'
 import { useAgentPositions, agentAt } from './newest'
 import { agentLine, untilReply } from './agent-line'
-import { useUnread, type AgentChat } from '@/features/agent-page/chats'
 import { useGroupRows, type GroupRow } from './groups'
 import { shortTime, useTimeLabel } from './time'
 import { Bone } from './bone'
@@ -858,7 +858,7 @@ function AgentBlock({ agent, tag, press }: { agent: Agent; tag?: string; press: 
       <div className="ms-12">
         {problem && <p className="text-footnote text-ink-2">{problem}</p>}
         {isPending && <ShortSkeleton />}
-        {data?.slice(0, 3).map(chat => <ShortChat key={chat.id} agent={agent.id} chat={chat} />)}
+        {data && agentOrder(data).slice(0, 3).map(chat => <ShortChat key={chat.id} agent={agent.id} chat={chat} />)}
         {((data?.length ?? 0) > 3 || paging?.more) && (
           <Link href={`/chats/${agent.id}`} className="flex items-center py-[5px] text-subhead text-accent [@media(pointer:coarse)]:min-h-[44px]">
             All chats<span className="sr-only"> with {name}</span>
@@ -877,6 +877,7 @@ const ShortChat = memo(function ShortChat({ agent, chat }: { agent: string; chat
     <Link href={`/chat/${agent}/${chat.id}`} data-place={chat.id}
       className="flex items-baseline gap-2 py-[5px] text-subhead [@media(pointer:coarse)]:py-[11px] [@media(pointer:coarse)]:min-h-[44px]">
       <span className={cn('min-w-0 flex-1 truncate', unread || waiting ? 'font-semibold' : 'text-ink-2', !away && chat.busy === 'working' && 'text-shimmer')}>{chat.title}</span>
+      {chat.pinned && <PinMark className="self-center text-ink-3" />}
       {(waiting || unread) && <span role="img" aria-label={waiting ? 'Needs you' : 'New messages'}
         className="size-2 flex-none self-center rounded-full bg-accent" />}
       <span className="flex-none text-footnote text-ink-3 tabular-nums"><Since at={chat.at} /></span>

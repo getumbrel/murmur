@@ -47,6 +47,15 @@ export type AgentChat = ChatSummary & {
   latest?: boolean
 }
 
+/** Under one agent the main chat always leads, then pins, then the latest of the rest. */
+export function agentOrder(chats: AgentChat[], recent = Infinity, room = 0) {
+  const main = chats.find(c => c.main)
+  const kept = chats.filter(c => c.pinned && !c.main)
+  if (main) kept.unshift(main)
+  const rest = chats.filter(c => !c.pinned && !c.main)
+  return [...kept, ...rest.slice(0, Math.max(recent, room - kept.length))]
+}
+
 type Row = SessionRow & { pinned?: boolean; archived?: boolean; hidden?: boolean | number }
 
 type Activity = {

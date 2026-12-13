@@ -3,14 +3,14 @@ import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { Link, useLocation, useRoute } from 'wouter'
-import { ArrowRight, MoreHorizontal, Pin, Repeat, SquarePen } from 'lucide-react'
+import { ArrowRight, MoreHorizontal, Repeat, SquarePen } from 'lucide-react'
 import { create } from 'zustand'
 import type { Agent } from '@/state/agents'
 import { Grow } from '@/ui/grow'
 import { Skeleton } from '@/ui/skeleton'
 import { cn } from '@/lib/cn'
-import { useAgentChatList, useChatActions, useUnread, type AgentChat } from '@/features/agent-page/chats'
-import { chatOptions } from '@/features/agent-page/chat-list'
+import { agentOrder, useAgentChatList, useChatActions, useUnread, type AgentChat } from '@/features/agent-page/chats'
+import { chatOptions, PinMark } from '@/features/agent-page/chat-list'
 import { RenameChatSheet } from '@/features/agent-page/rename-chat'
 import { RowMenu, useLongPress } from './row-menu'
 
@@ -25,14 +25,8 @@ import { RowMenu, useLongPress } from './row-menu'
 
 const SHOWN = 4
 
-/**
- * Pinned chats always, then the latest of the rest: four, or as many as there's
- * `room` for. A pin never costs a recent one its place.
- */
-const sidebarChats = (chats: AgentChat[], room = 0) => {
-  const pinned = chats.filter((c) => c.pinned)
-  return [...pinned, ...chats.filter((c) => !c.pinned).slice(0, Math.max(SHOWN, room - pinned.length))]
-}
+// The main chat and pins never cost a recent chat its place.
+const sidebarChats = (chats: AgentChat[], room = 0) => agentOrder(chats, SHOWN, room)
 const spring = { type: 'spring', duration: 0.34, bounce: 0 } as const
 
 /** How many chats fit under each agent that has the sidebar to itself. */
@@ -242,15 +236,7 @@ function ChatItem({
       </span>
       {/* Trailing, so every title keeps the list's left edge. */}
       <span className={cn('flex flex-none items-center gap-1.5', has && makesWay)}>
-        {chat.pinned && (
-          <Pin
-            size={11}
-            strokeWidth={2.5}
-            role="img"
-            aria-label="Pinned"
-            className="flex-none rotate-45 fill-current text-ink-3"
-          />
-        )}
+        {chat.pinned && <PinMark className="text-ink-3" />}
         {chat.routine && (
           <Repeat size={12} strokeWidth={2.25} role="img" aria-label="Routine" className="flex-none text-ink-3" />
         )}

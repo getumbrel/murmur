@@ -30,7 +30,7 @@ import { useTimeLabel } from '@/features/home/time'
 import { DAY_NAMES, byDay, rowTime } from '@/features/home/days'
 import { chatLine, lineState, type ChatLine, type LineState } from '@/features/home/chat-line'
 import { RowMenu, useLongPress, type MenuPlace } from '@/features/home/row-menu'
-import { useArchivedChats, useChatActions, useUnread, type AgentChat, type ChatActions } from './chats'
+import { agentOrder, useArchivedChats, useChatActions, useUnread, type AgentChat, type ChatActions } from './chats'
 import { RenameChatSheet } from './rename-chat'
 
 // Every chat with this agent: the main chat first, then the ones you've
@@ -112,12 +112,7 @@ export const ChatList = memo(function ChatList({
   const act = useChatActions(agent.id)
   const stored = useArchivedChats(filing && !archived ? agent.id : undefined).data
 
-  const ordered = useMemo(() => {
-    if (!chats || archived) return chats
-    const main = chats.find((c) => c.main)
-    const pins = chats.filter((c) => c.pinned && c !== main)
-    return [...(main ? [main] : []), ...pins, ...chats.filter((c) => !c.pinned && c !== main)]
-  }, [chats, archived])
+  const ordered = useMemo(() => chats && !archived ? agentOrder(chats) : chats, [chats, archived])
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q || !ordered) return ordered
@@ -599,7 +594,7 @@ function When({ at, shelved }: { at: number; shelved?: boolean }) {
 }
 
 /** Pinned: a small tilted pin, as the chat's first word of detail. */
-function PinMark({ className }: { className?: string }) {
+export function PinMark({ className }: { className?: string }) {
   return (
     <Pin
       size={11}
@@ -609,6 +604,10 @@ function PinMark({ className }: { className?: string }) {
       className={cn('flex-none rotate-45 fill-current', className)}
     />
   )
+}
+
+export function RoutineMark() {
+  return <Clock size={12} strokeWidth={2.2} role="img" aria-label="Routine" className="flex-none self-center text-accent" />
 }
 
 /** The name of a shelf of chats ("Today"), on the rows' own line. It comes and goes with its chats. */
@@ -708,15 +707,7 @@ function Lines({
         >
           {chat.pinned && <PinMark className="self-center" />}
           {via && <span className="min-w-0 truncate">via {via} ·</span>}
-          {chat.routine && (
-            <Clock
-              size={12}
-              strokeWidth={2.2}
-              role="img"
-              aria-label="Routine"
-              className="flex-none self-center text-accent"
-            />
-          )}
+          {chat.routine && <RoutineMark />}
           <span className={cn('flex-none', unread && 'font-medium text-accent')}>
             {/* A chat it's working in is held where it was in the list, but what's happening there is now.
                 So is one waiting on you: Hermes moves its time on every minute it waits, and none of them is news. */}
