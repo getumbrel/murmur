@@ -136,7 +136,8 @@ function PhoneHome() {
 
   return (
     // Tablets keep a phone-width column rather than stretching rows edge to edge.
-    <main
+    <div
+      data-phone-home=""
       style={solo ? ({ '--hue': solo.hue } as CSSProperties) : undefined}
       className={cn(
         solo && 'hue-scope',
@@ -217,10 +218,11 @@ function PhoneHome() {
           <div
             className={cn('isolate', returning && 'animate-fade')}
             onFocusCapture={({ target }) => {
-              if (!target.matches(':focus-visible') || !target.closest('main')) return
+              const page = target.closest('[data-phone-home]')
+              if (!page || !target.matches(':focus-visible')) return
               const bounds = target.getBoundingClientRect()
-              const top = document.querySelector('main header')?.clientHeight ?? 56
-              const bottom = document.querySelector('[data-home-foot]')?.getBoundingClientRect().top ?? innerHeight
+              const top = page.querySelector('header')?.clientHeight ?? 56
+              const bottom = page.querySelector('[data-home-foot]')?.getBoundingClientRect().top ?? innerHeight
               if (bounds.top < top) window.scrollBy(0, bounds.top - top - 12)
               else if (bounds.bottom > bottom) window.scrollBy(0, bounds.bottom - bottom + 12)
             }}
@@ -321,7 +323,7 @@ function PhoneHome() {
         </div>
       </div>
       {actions.sheets}
-    </main>
+    </div>
   )
 }
 
