@@ -10,6 +10,7 @@ import {
 } from 'motion/react'
 import { Check, X } from 'lucide-react'
 import { toast } from 'sonner'
+import { useKeyboardInset } from '@/features/chat/use-keyboard-inset'
 import { Sheet } from '@/ui/sheet'
 import { Button } from '@/ui/button'
 import { Buddy } from '@/ui/buddy'
@@ -124,6 +125,7 @@ export function MemorySheet({ agent, open, onOpenChange, onRemember }: Props) {
       title={`What ${agent.name} remembers`}
       description={`Things ${agent.name} has picked up from your chats.`}
       width={480}
+      className={editing ? 'editing-memory' : undefined}
     >
       <Grow className="hue-scope" style={{ '--hue': agent.hue } as CSSProperties}>
         {onRemember && (
@@ -407,6 +409,7 @@ function Editor({
   onCancel: () => void
   onSave: (text: string) => Promise<void>
 }) {
+  const keyboard = useKeyboardInset()
   const [text, setText] = useState(memory.text)
   const [loading, setLoading] = useState(memory.clipped)
   const [saving, setSaving] = useState(false)
@@ -426,13 +429,34 @@ function Editor({
     if (!el) return
     el.style.height = '0px'
     el.style.height = `${el.scrollHeight}px`
-  }, [text])
+  }, [text, keyboard])
+
+  // A short note and its actions move together. For a long one the field itself scrolls,
+  // leaving its actions in reach as the keyboard or the width of the sheet changes.
+  useLayoutEffect(() => {
+    const el = ref.current
+    const card = el?.parentElement
+    const body = el?.closest<HTMLElement>('[data-sheet-body]')
+    if (!el || !card || !body || loading) return
+    const observer = new ResizeObserver(() => {
+      const actions = card.offsetHeight - el.offsetHeight
+      el.style.maxHeight = `${Math.max(44, body.clientHeight - actions - 8)}px`
+      const box = body.getBoundingClientRect()
+      const edit = card.getBoundingClientRect()
+      if (edit.bottom > box.bottom) body.scrollTop += edit.bottom - box.bottom + 4
+      else if (edit.top < box.top) body.scrollTop += edit.top - box.top - 4
+    })
+    observer.observe(body)
+    observer.observe(card)
+    return () => observer.disconnect()
+  }, [loading])
 
   useEffect(() => {
     const el = ref.current
     if (!el || loading) return
     el.focus({ preventScroll: true })
     el.setSelectionRange(el.value.length, el.value.length)
+    el.scrollTop = el.scrollHeight
   }, [loading])
 
   // Escape leaves the edit, not the sheet: catch it before the dialog does.

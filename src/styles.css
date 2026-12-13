@@ -1156,6 +1156,16 @@ html[data-native] [data-sidebar] ~ [role='main'] [data-window-gap='start'] {
     left: calc(var(--pane-start) + var(--edge-left)) !important;
   }
 }
+/* Keep the whole note being edited, including Cancel and Save, above the keys.
+   The rest of the list scrolls inside the sheet as usual. */
+html[data-keyboard] .editing-memory[data-sheet-rises] {
+  bottom: var(--keyboard);
+  max-height: calc(100dvh - var(--keyboard) - env(safe-area-inset-top) - 12px);
+}
+html[data-keyboard] .editing-memory:not([data-sheet-rises]) {
+  top: calc((100dvh - var(--keyboard)) / 2);
+  max-height: min(720px, 100dvh - var(--keyboard) - 24px);
+}
 /* Stood like a laptop, the fold runs across: a sheet rises as far as the fold and no further, on the half that lies flat. */
 html[data-fold='horizontal'] [data-sheet] {
   max-height: calc(100dvh - var(--fold-start) - var(--fold-size));

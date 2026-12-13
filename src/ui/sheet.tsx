@@ -169,7 +169,7 @@ export function Sheet({
                 >
                   <PageBehind />
                   <SheetHeader title={title} hideTitle={hideTitle} back={back} description={description} />
-                  <SheetBody className="[--sheet-l:--spacing(6)] [--sheet-r:--spacing(6)] pb-6">{children}</SheetBody>
+                  <SheetBody key="body" className="[--sheet-l:--spacing(6)] [--sheet-r:--spacing(6)] pb-6">{children}</SheetBody>
                   {footer && <div className="hairline-t px-6 py-4">{footer}</div>}
                 </motion.div>
               ) : (
@@ -215,7 +215,7 @@ export function Sheet({
                   <div onPointerDown={(e) => drag.start(e)} className="touch-none safe-x">
                     <SheetHeader title={title} hideTitle={hideTitle} back={back} description={description} compact />
                   </div>
-                  <SheetBody className="overscroll-contain [--sheet-l:calc(--spacing(5)_+_var(--edge-left))] [--sheet-r:calc(--spacing(5)_+_var(--edge-right))] pb-5">
+                  <SheetBody key="body" className="overscroll-contain [--sheet-l:calc(--spacing(5)_+_var(--edge-left))] [--sheet-r:calc(--spacing(5)_+_var(--edge-right))] pb-5">
                     {children}
                   </SheetBody>
                   {footer && (
@@ -310,7 +310,7 @@ function SheetHeader({
           <button
             type="button"
             onClick={back.onBack}
-            className="pressable -my-px -ml-2 flex h-7 items-center gap-0.5 rounded-full pr-2.5 pl-0.5 text-body text-accent hover:bg-fill-1"
+            className="pressable -my-px -ml-2 flex h-7 items-center pointer-coarse:-my-2 pointer-coarse:min-h-[44px] gap-0.5 rounded-full pr-2.5 pl-0.5 text-body text-accent hover:bg-fill-1"
           >
             <ChevronLeft size={22} strokeWidth={2.2} aria-hidden />
             {back.label}
