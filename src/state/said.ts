@@ -419,6 +419,9 @@ export function serverSaid(agentId: string, said: Record<string, Said>, { readin
     if (mine.agent !== agentId) continue
     const theirs = said[id]
     const words = wordsOf(theirs)
+    // Opened by link before the first list arrived: an unfamiliar line can still be
+    // the server's old copy. Wait for it to finish reading before giving way.
+    if (reading && !mine.met && !mine.against && words !== wordsOf(mine.line)) continue
     // The very line it had when this device learned its own, whatever that line reads like; or another this device knows to be older.
     const theSame = !!theirs && !!mine.against && theirs.at === mine.against.at && words === wordsOf(mine.against)
     if (!mine.met && (theSame || (words !== wordsOf(mine.line) && mine.behind.has(words)))) {

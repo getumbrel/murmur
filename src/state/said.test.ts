@@ -712,6 +712,14 @@ describe('watching what happens in chats, from when the app starts', () => {
     happens([...items, agent('Two on Friday.', 9000)])
   }
 
+  it('keeps freshly opened history through the first partial answer until a whole one arrives', () => {
+    happens([agent('Just now', HERMES + 1000)])
+    answers({ ...hello('2:0/0'), reading: true })
+    expect(row()).toBe('Just now')
+    answers({ said: { c1: { text: 'From elsewhere', at: HERMES + 2000, by: 'agent' } }, reading: false, tag: 'whole' })
+    expect(row()).toBe('From elsewhere')
+  })
+
   it('stands by a reply that landed in a chat opened before any list of chats was on screen', () => {
     answers(hello('2:0/0'))
     repliedInAChatOpenedByItsLink()
