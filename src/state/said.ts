@@ -188,7 +188,7 @@ export function forgetSaid(agentId: string, chat?: string, tellServer = true) {
   }
 }
 
-const saidQuery = (agentId: string | undefined) => ({
+export const saidQuery = (agentId: string | undefined) => ({
   queryKey: saidKey(agentId),
   enabled: !!agentId,
   queryFn: ({ signal, client, queryKey }: { signal?: AbortSignal; client: QueryClient; queryKey: QueryKey }) => {

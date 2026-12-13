@@ -3,12 +3,14 @@ import { replaceEqualDeep, useQueries, useQueryClient } from '@tanstack/react-qu
 import { agentIdOn } from '@/hermes/instance'
 import { MAIN_CHAT, toSummary, useAgents, type Agent } from '@/state/agents'
 import { deletedChats } from '@/state/kept'
+import { saidQuery, type Known } from '@/state/said'
 import { compareSettled, placeAt, useRestPositions, useChatActivities, type ChatActivity } from '@/state/status'
 import { fetchRoutineRuns, routineRunsKey, type RoutineRun, type RoutineNews } from '@/state/routines'
 import { withRoutines, useGone, type AgentChat } from '@/features/agent-page/chats'
 import { type Stored } from '@/features/agent-page/pages'
 import { useGroupRows, type GroupChatRow, type GroupRow } from './groups'
 import { rowKey, useSameRows } from './keep-same'
+import { byDay, DAY_NAMES } from './days'
 
 import { useWindows, type Part } from './windows'
 export { frontier } from './windows'
@@ -22,23 +24,28 @@ const at = (row: Stored) => (row.last_active ?? row.started_at ?? 0) * 1000
 
 export function directChats(parts: Part[], agents: Agent[], findings = new Map<string, Findings>()) {
   const chats = new Map<string, Direct>()
-  const owners = new Set(agents.map(a => a.id))
+  const owners = new Map(agents.map(a => [a.id, a]))
   for (const { server, page } of parts) for (const row of page.sessions) {
-    if (!row.profile || !row.message_count || row.archived || row.hidden || row.source === 'bot_room') continue
+    if (!row.profile || !row.message_count || row.archived || row.source === 'bot_room') continue
     const agent = agentIdOn(server, row.profile)
+    if (row.hidden && owners.get(agent)?.mainChatId !== row.id) continue
     const key = rowKey({ agent, id: row.id })
     if (!owners.has(agent) || chats.has(key) || deletedChats(agent)?.has(row.id)) continue
-    chats.set(key, { ...toSummary(row), agent, at: at(row), pinned: !!row.pinned, filing: row.pinned != null })
+    chats.set(key, { ...toSummary(row), agent, at: at(row), pinned: row.pinned, filing: row.pinned != null })
   }
-  // The aggregate omits the hidden main conversation and routine results.
+  // The roster knows the hidden main chat. If Hermes listed it too,
+  // keep its pin and the newer time, under the same name as on its own page.
   for (const agent of agents) {
     const main = agent.mainChatId
-    if (main && agent.mainChatAt && !deletedChats(agent.id)?.has(main)) {
-      chats.set(rowKey({agent: agent.id, id: main}), {
-        id: main, agent: agent.id, title: MAIN_CHAT, preview: '', main: true, source: '', messageCount: 1,
-        at: agent.mainChatAt, startedAt: agent.mainChatAt, filing: false,
-      })
-    }
+    if (!main || deletedChats(agent.id)?.has(main)) continue
+    const key = rowKey({ agent: agent.id, id: main })
+    const listed = chats.get(key)
+    const time = Math.max(agent.mainChatAt ?? 0, listed?.at ?? 0)
+    if (!time) continue
+    chats.set(key, {
+      id: main, agent: agent.id, title: MAIN_CHAT, preview: '', main: true, source: '', messageCount: 1,
+      at: time, startedAt: time, pinned: listed?.pinned ?? agent.mainChatPinned, filing: false,
+    })
   }
   if (findings.size) {
     const byOwner = new Map<string, Direct[]>()
@@ -78,7 +85,7 @@ export function mergeFeed(
     if (gone.has(key) || deletedChats(chat.agent)?.has(chat.id)) continue
     const busy = activity[chat.id]
     const at = placeAt(chat.id, chat.at, busy, now)
-    if (busy === 'waiting' || at >= cutoff) rows.push({ ...chat, at, busy })
+    if (chat.pinned || busy === 'waiting' || at >= cutoff) rows.push({ ...chat, at, busy })
   }
   rows.sort((a, b) => compareSettled(a, b) || rowKey(a).localeCompare(rowKey(b)))
   for (const row of rows) if ('agent' in row && !row.result && !newest.has(row.agent)) {
@@ -86,6 +93,19 @@ export function mergeFeed(
     newest.add(row.agent)
   }
   return rows
+}
+
+/** Keep the newest conversation for unread marks before moving pins to their own shelf. */
+export function shelves(rows: Entry[], today: number) {
+  const pins: Entry[] = []
+  const rest: Entry[] = []
+  for (const row of rows) {
+    if ('agent' in row && row.pinned) pins.push(row)
+    else rest.push(row)
+  }
+  const days = byDay(rest, today).map(({ day, items }) => ({ label: DAY_NAMES[day], items }))
+  if (pins.length) days.unshift({ label: 'Pinned', items: pins })
+  return days
 }
 
 const kept = (agent: string) => ['chats', agent, 'home'] as const
@@ -114,7 +134,17 @@ export function useFeed() {
       return next
     })
   }, [])
-  const direct = useSameRows(directChats(parts, allowed, findings))!
+  // A reply on another device can reach the row before the next roster.
+  // Observe only the main chat's time from the lines already being read.
+  const times = useQueries({ queries: allowed.map(agent => ({
+    ...saidQuery(agent.id), enabled: false,
+    select: (answer: Known) => agent.mainChatId ? answer.said[agent.mainChatId]?.at : undefined,
+  })) })
+  const current = allowed.map((a, i) => {
+    const time = times[i].data
+    return time && time > (a.mainChatAt ?? 0) ? { ...a, mainChatAt: time } : a
+  })
+  const direct = useSameRows(directChats(parts, current, findings))!
   const missing = agents.flatMap((a, i) => answered.has(a.id) ? [] : saved[i]?.data ?? [])
   // Save each answer independently. An unreachable server leaves its
   // own last good copy intact without holding up another server.

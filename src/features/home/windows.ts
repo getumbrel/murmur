@@ -51,6 +51,19 @@ export const capped = (version?: string) => !!version && /^v?0\.21\.[45](?:\D|$)
 const same = (a?: Stored, b?: Stored) => a?.id === b?.id && a?.profile === b?.profile
 type Read = (offset: number, limit: number) => Promise<Page>
 
+// A pin can also be an ordinary row on a later page. A fresh first
+// page without that extra mustn't let a cached copy pin it again.
+function reuse(older: Part[], before: Page, first: Page) {
+  if (!older.length) return older
+  const removed = before.sessions.filter(row => row.pinned && !first.sessions.some(r => r.pinned && same(row, r)))
+  if (!removed.length) return older
+  return older.map(part => {
+    const sessions = part.page.sessions.map(row =>
+      row.pinned && removed.some(r => same(row, r)) ? { ...row, pinned: false } : row)
+    return { ...part, page: { ...part.page, sessions } }
+  })
+}
+
 /** Recheck one ordinary row across a page boundary. A changed boundary
  * means the old offsets no longer describe the list. Replace that prefix
  * together, leaving the previous answer on screen until it's ready. */
@@ -72,7 +85,7 @@ export async function readWindows(source: Source, before: Part[], more: boolean,
     if (!nextOffset(page, offset)) break
     const old = before[i]?.page
     if (!more && old && page.total === old.total && same(old.sessions[PAGE - 1], page.sessions[PAGE - 1])) {
-      return [...parts, ...before.slice(i + 1)]
+      return [...parts, ...reuse(before.slice(i + 1), before[0].page, parts[0].page)]
     }
   }
   return parts
@@ -108,6 +121,10 @@ function useSources(sources: Source[], versions: Map<string, string | undefined>
     const queryKey = key(source)
     return {
       queryKey, staleTime: 15_000, retry: false,
+      // Once the combined answer falls short, refresh the individual
+      // lists for the life of this listing. Starting again at page one
+      // would lose the older pages on the next change to any chat.
+      enabled: !qc.getQueryData<Listing>(queryKey)?.individual,
       queryFn: ({ signal }: { signal: AbortSignal }) => readListing(source, qc.getQueryData<Listing>(queryKey)?.parts ?? [],
         advance.current.delete(JSON.stringify(queryKey)), signal, versions.get(source.server ?? '')),
     }

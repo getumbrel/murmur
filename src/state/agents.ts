@@ -39,6 +39,7 @@ import { atAddress } from './connection'
 
 type LastSession = {
   id: string
+  pinned?: boolean
   resolved_id?: string
   title?: string
   preview?: string
@@ -105,6 +106,7 @@ export type Agent = {
   /** When the main chat last moved (Hermes hides it from the lists that say so). */
   mainChatAt?: number
   mainChatId?: string
+  mainChatPinned?: boolean
   /** Bot Mode's presentation record, kept so edits merge instead of clobbering. */
   botMeta?: Record<string, unknown>
   /** The template it was made from (ui_meta.murmur.template), for its chat starters. */
@@ -210,6 +212,7 @@ export function toAgent(p: Profile, hues = storedHues(), pending = pendingLooks(
     mainChatId: p.canonical_session && (p.canonical_session.message_count ?? 1) > 0
       ? p.canonical_session.resolved_id || p.canonical_session.id : undefined,
     mainChatAt: p.canonical_session?.id ? activeAt(p.canonical_session) || undefined : undefined,
+    mainChatPinned: p.canonical_session?.pinned,
     botMeta: bots,
     template: text(murmur?.template) || undefined,
     murmurMeta: murmur,

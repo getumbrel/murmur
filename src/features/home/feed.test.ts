@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { appendOlder, nextOffset, type Stored } from '@/features/agent-page/pages'
-import { directChats, frontier, mergeFeed } from './feed'
+import { directChats, frontier, mergeFeed, shelves } from './feed'
+import { agentOrder } from '@/features/agent-page/chats'
 import type { RoutineNews } from '@/state/routines'
 import { keepSame } from './keep-same'
 
@@ -50,6 +51,44 @@ it('keeps the hidden main chat once and omits archived, empty, hidden and unowne
   const chats = directChats([part(null, sessions)], [{ ...a, mainChatAt: 12, mainChatId: '5' }])
   expect(chats).toHaveLength(1)
   expect(chats[0]).toMatchObject({ id: '5', main: true })
+})
+
+it('shelves pins across agents by recency without changing the newest chat for unread marks', () => {
+  const pin = (n: number) => ({ ...row(n), pinned: true })
+  const direct = directChats([part(null, [row(9), pin(2), pin(1)]), part('other', [pin(6)])], agents)
+  const list = mergeFeed(direct, [], 0, new Set(), {})
+  const groups = shelves(list, 9000)
+  expect(groups.map(g => [g.label, g.items.map(c => c.id)])).toEqual([
+    ['Pinned', ['6', '2', '1']], ['Today', ['9']],
+  ])
+  expect(groups[0].items[0]).toMatchObject({ agent: 'other~scout', latest: true })
+  expect(groups[0].items[1]).not.toHaveProperty('latest')
+  expect(groups[1].items[0]).toMatchObject({ latest: true })
+  expect(shelves([], 9000)).toEqual([])
+})
+
+it('puts each main chat on its day once, and only an explicit pin moves it to Pinned', () => {
+  const owners = agents.map((agent, i) => ({ ...agent, mainChatId: 'main', mainChatAt: 6000 - i * 2000 }))
+  const main = { ...row(3), id: 'main', title: 'Bot Chat' }
+  const project = (pinned: boolean) => {
+    const direct = directChats([part(null, [row(7), row(5), { ...main, pinned }])], owners)
+    return shelves(mergeFeed(direct, [], 0, new Set(), {}), 7000)
+  }
+  const days = project(false)
+  expect(days.map(group => group.label)).toEqual(['Today'])
+  expect(days[0].items.map(c => c.at)).toEqual([7000, 6000, 5000, 4000])
+  expect(days[0].items[1]).toMatchObject({ title: 'Main chat', main: true, agent: 'scout' })
+  const pinned = project(true)
+  expect(pinned[0]).toMatchObject({ label: 'Pinned', items: [{ id: 'main', main: true, pinned: true }] })
+  expect(pinned[1].items.map(c => c.at)).toEqual([7000, 5000, 4000])
+})
+
+it('leads each agent’s list with the main chat, then pins, even in a short list', () => {
+  const owner = { ...a, mainChatId: '1', mainChatAt: 1000 }
+  const direct = directChats([part(null, [row(6), row(5), row(4), { ...row(3), pinned: true }, row(2)])], [owner])
+  expect(agentOrder(direct).slice(0, 3).map(c => c.id)).toEqual(['1', '3', '6'])
+  expect(agentOrder(direct, 2).map(c => c.id)).toEqual(['1', '3', '6', '5'])
+  expect(agentOrder(direct, 2, 5).map(c => c.id)).toEqual(['1', '3', '6', '5', '4'])
 })
 
 it('keeps unrelated rows when a chat starts working and when it changes position', () => {

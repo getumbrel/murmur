@@ -2,7 +2,7 @@ import { useContinuedRuns, useRoutineNews } from '@/state/routines'
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'wouter'
 import { useToday } from '@/features/chat/times'
-import { ChatRow, RowPosition } from '@/features/agent-page/chat-list'
+import { ChatRow, PinMark, RoutineMark, RowPosition } from '@/features/agent-page/chat-list'
 import { useChatActions, useUnread, type AgentChat } from '@/features/agent-page/chats'
 import { MoreChats } from '@/features/agent-page/pages'
 import { RenameChatSheet } from '@/features/agent-page/rename-chat'
@@ -18,8 +18,8 @@ import { Skeleton } from '@/ui/skeleton'
 import type { Side } from '@/ui/swipe'
 import { rowKey } from './keep-same'
 import { chatLine } from './chat-line'
-import { byDay, DAY_NAMES, rowTime } from './days'
-import { useFeed, type Entry } from './feed'
+import { rowTime } from './days'
+import { shelves, useFeed, type Entry } from './feed'
 import { clockTime, useTimeLabel } from './time'
 
 type Direct = Extract<Entry, { agent: string }>
@@ -67,14 +67,14 @@ export function AllChats({ compact, openChatId, selectedId, children }: {
           setRevealed(undefined)
         }}
       >
-        {byDay(data, today).flatMap(({ day, items }) => [
-          <li key={day} role="presentation" className="pt-3 first:pt-0">
-            <h3 className={cn('pb-0.5 font-semibold text-ink-3', compact ? 'px-2 text-caption' : 'px-5 text-footnote')}>{DAY_NAMES[day]}</h3>
+        {shelves(data, today).flatMap(({ label, items }, shelf) => [
+          <li key={label} role="presentation" className="pt-3 first:pt-0">
+            <h3 className={cn('pb-0.5 font-semibold text-ink-3', compact ? 'px-2 text-caption' : 'px-5 text-footnote')}>{label}</h3>
           </li>,
           ...items.map((chat, i) => {
             const agent = 'agent' in chat ? owners.get(chat.agent) : undefined
             return (
-              <RowPosition key={rowKey(chat)} position={position++}>
+              <RowPosition key={rowKey(chat)} position={position++ + shelf}>
                 {'group' in chat ? (
                   <GroupChat chat={chat} compact={compact} first={!i} selected={selectedId === `group:${chat.id}`} />
                 ) : agent && (
@@ -112,7 +112,7 @@ const DirectChat = memo(function DirectChat({ chat, older, hue, name, tag, compa
         coming={false} eased={false} filing={chat.filing} act={act} onRename={setRename} revealed={revealed} onReveal={onReveal}>
         <Buddy seed={chat.agent} hue={hue} size={compact ? 34 : 44} className="flex-none" state={away || problem ? 'offline' : busy ?? 'idle'} />
         <Words compact={compact} title={chat.title} name={tag ? `${name} · ${tag}` : name}
-          at={chat.at} unread={unread} busy={busy} more={!chat.main && !chat.result}>
+          at={chat.at} unread={unread} busy={busy} pinned={chat.pinned} routine={chat.routine} more={!chat.main && !chat.result}>
           {problem ?? (busy ? <Activity chat={chat} /> : chatLine({ ...chat, busy }, { said: said ?? older })?.text)}
         </Words>
       </ChatRow>
@@ -153,18 +153,22 @@ const GroupChat = memo(function GroupChat({ chat, compact, first, selected }: Lo
   )
 })
 
-function Words({ compact, title, name, at, unread, busy, more, children }: {
-  compact: boolean; title: string; name: string; at: number; unread: boolean; busy?: AgentChat['busy']; more?: boolean; children: ReactNode
-}) {
+function Words({ compact, title, name, at, unread, busy, pinned, routine, more, children }: {
+  compact: boolean; name: string; unread: boolean; more?: boolean; children: ReactNode
+} & Pick<AgentChat, 'title' | 'at' | 'busy' | 'pinned' | 'routine'>) {
   const waiting = busy === 'waiting'
-  const time = useTimeLabel(() => at && new Date(at).toDateString() === new Date().toDateString() ? clockTime(at) : rowTime(at, { shelved: true }))
+  const time = useTimeLabel(() => at && new Date(at).toDateString() === new Date().toDateString() ? clockTime(at) : rowTime(at, { shelved: !pinned }))
   return (
     <span className="min-w-0 flex-1">
       <span className="flex items-baseline gap-2">
         <span className={cn('min-w-0 flex-1 truncate tracking-[-0.011em]', compact ? 'text-subhead leading-5' : 'text-body leading-[22px]',
           unread || waiting ? 'font-semibold' : 'font-medium')}>{title}</span>
-        <span className={cn('flex-none tabular-nums', compact ? 'text-caption' : 'text-footnote', unread ? 'text-accent' : 'text-ink-3',
-          more && '[@media(hover:hover)]:group-hover:opacity-0 group-has-[[data-open]]:opacity-0 group-has-[button:focus-visible]:opacity-0')}>{time}</span>
+        <span className={cn('flex flex-none items-baseline gap-1 tabular-nums text-ink-3', compact ? 'text-caption' : 'text-footnote',
+          more && '[@media(hover:hover)]:group-hover:opacity-0 group-has-[[data-open]]:opacity-0 group-has-[button:focus-visible]:opacity-0')}>
+          {pinned && <PinMark className="self-center" />}
+          {routine && <RoutineMark />}
+          <span className={cn(unread && 'text-accent')}>{time}</span>
+        </span>
       </span>
       <span className="flex items-center gap-2">
         <span className={cn('min-w-0 flex-1 truncate text-ink-2', compact ? 'text-footnote leading-[18px]' : 'text-subhead leading-[21px]')}>
