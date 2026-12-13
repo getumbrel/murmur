@@ -514,6 +514,19 @@ describe('asking Murmur’s server', () => {
     expect(reading.said).toBe(known.said)
   })
 
+  it('uses the device copy only for the older lines the server couldn’t read', async () => {
+    const line = known.said.c1
+    const have = { ...known, said: { c1: line, gone: line, c2: line } }
+    const changed = { ...line, text: 'Tuesday' }
+    answer = () => ({ status: 200, body: {
+      said: { c2: changed }, reading: true, unavailable: ['c1'], tag: 'partial',
+    } })
+    const part = await fetchSaid('default', have, { offset: 100 })
+    expect(part).toEqual({ said: { c1: line, c2: changed }, reading: true, tag: '' })
+    answer = () => ({ status: 200, body: known })
+    expect(await fetchSaid('default', part, { offset: 100 })).toEqual(known)
+  })
+
   it('says when it’s only collecting an answer the server was still reading for', async () => {
     await fetchSaid('default', { ...known, reading: true }, { collecting: true })
     expect(calls[0].path).toBe('/murmur/said?agent=default&have=abc123&poll=1')

@@ -43,7 +43,7 @@ const NONE: Record<string, Said> = Object.freeze({}) as Record<string, Said>
  */
 export type Known = { said: Record<string, Said>; reading: boolean; tag: string; unknown?: true }
 
-type Answer = { said?: unknown; reading?: unknown; tag?: unknown; same?: unknown; error?: unknown }
+type Answer = { said?: unknown; unavailable?: unknown; reading?: unknown; tag?: unknown; same?: unknown; error?: unknown }
 
 const NOTHING: Known = { said: NONE, reading: false, tag: '', unknown: true }
 
@@ -114,8 +114,11 @@ export async function fetchSaid(agentId: string, have?: Known, { collecting = fa
   const said = linesIn(data.said)
   let theirs = true
   if (reading && have) {
+    // Older pages name exactly which transcripts failed. A missing
+    // neighbour was removed or cleared, so don't restore it as well.
+    const unavailable = offset && Array.isArray(data.unavailable) ? new Set(data.unavailable) : undefined
     for (const [id, line] of Object.entries(have.said)) {
-      if (id in said) continue
+      if (unavailable ? !unavailable.has(id) : id in said) continue
       said[id] = line
       theirs = false
     }
@@ -667,9 +670,10 @@ export function useSaidIn(agentId: string | undefined, chat: { id: string; at: n
 export function useOlderLines(owners: Map<string, number>) {
   const pages = [...owners].flatMap(([agent, count]) =>
     Array.from({ length: Math.max(0, Math.ceil(count / 100) - 1) }, (_, i) => ({ agent, offset: (i + 1) * 100 })))
-  const answers = useQueries({ queries: pages.map(({ agent, offset }) => ({
+  const answers = useQueries({ queries: pages.map(({ agent, offset }) => queryOptions({
     queryKey: ['chats', agent, 'said-before', offset],
-    queryFn: ({ signal }: { signal: AbortSignal }) => fetchSaid(agent, undefined, { signal, offset }),
+    queryFn: ({ signal, client, queryKey }) => fetchSaid(agent, client.getQueryData<Known>(queryKey), { signal, offset }),
+    refetchInterval: q => q.state.data?.reading ? 60_000 : false,
     staleTime: 60_000,
     retry: 1,
   })) })

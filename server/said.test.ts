@@ -1693,18 +1693,31 @@ describe('asked for and told over the wire', () => {
   })
 })
 
-it('keeps a last good older reading if a changed transcript times out', async () => {
+it.each([false, true])('keeps healthy older lines when one transcript times out (cached: %s)', async cached => {
   const { state, said } = setup()
-  state.chats = Array.from({ length: LISTED + 2 }, (_, i) => ({ id: 'c' + i, last_active: 200 - i, message_count: 2 }))
-  for (const id of ['c100', 'c101']) state.rows[id] = [you('Question'), agent('Earlier answer')]
+  state.chats = Array.from({ length: 2 * LISTED }, (_, i) => ({ id: 'c' + i, last_active: 500 - i, message_count: 2 }))
+  for (const { id } of state.chats.slice(LISTED)) state.rows[id] = [you('Question'), agent('Earlier answer')]
   const read = () => said.older('h1', 'default', LISTED)
-  expect((await read())?.said.c100.text).toBe('Earlier answer')
-  state.chats[100].message_count = 3
+  const before = cached ? (await read())!.said.c100 : undefined
+  state.chats[100].transcript_revision = 1
+  state.chats[101].transcript_revision = 1
+  state.rows.c101 = [you('When?'), agent('Tuesday')]
   state.silent.add('c100')
-  expect(await read()).toBeUndefined()
+  const partial = await read()
+  expect(partial?.said.c101.text).toBe('Tuesday')
+  expect(Object.keys(partial!.said)).toHaveLength(cached ? 100 : 99)
+  expect(partial?.said.c100).toEqual(before)
+  expect(partial).toMatchObject({ reading: true, unavailable: ['c100'] })
+
+  state.read.length = 0
+  state.chats.pop()
+  const retry = await read()
+  expect(retry?.said.c199).toBeUndefined()
+  expect(retry?.said.c101.text).toBe('Tuesday')
+  expect(state.read).toEqual([`c100:${TAIL[0]}@0`])
   state.silent.clear()
-  state.rows.c100.push(agent('New answer'))
-  expect((await read())?.said.c100.text).toBe('New answer')
+  state.rows.c100 = [you('Question'), agent('New answer')]
+  expect(await read()).toMatchObject({ reading: false, said: { c100: { text: 'New answer' } } })
 })
 
 it('a malformed array entry is not a confirmed removal', async () => {
