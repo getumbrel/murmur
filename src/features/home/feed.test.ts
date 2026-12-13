@@ -123,3 +123,23 @@ it('retains continued runs, separates findings from titles and promotes only pre
   expect(project('5').find(c=>c.id === '5')).toMatchObject({at:8000,reported:true})
   expect(project('archived').some(c=>c.id === 'archived')).toBe(false)
 })
+
+it('decides whose chat is newest before the page cutoff hides it', () => {
+  const pin = { ...row(1), pinned: true }
+  const direct = directChats([part(null, [row(3), pin]), part('other', [row(6)])], agents)
+  for (const cutoff of [4000, 0]) {
+    const rows = mergeFeed([...direct, ...direct], [], cutoff, new Set(), {})
+    expect(rows.find(c => c.id === '1')).not.toHaveProperty('latest')
+  }
+  const gone = new Set(['chat/scout/3'])
+  expect(mergeFeed(direct, [], 4000, gone, {}).at(-1)).toMatchObject({ id: '1', latest: true })
+})
+
+it('checks the roster when the older pin is the only chat in the combined page for its agent', () => {
+  const pin = { ...row(1), pinned: true }
+  const direct = directChats([part(null, [pin])], [a])
+  const owners = [{ ...a, lastChat: { id: 'new', at: 3000, title: 'Carrots' } }]
+  const latest = (gone: Set<string>) => mergeFeed(direct, [], 4000, gone, {}, owners)[0]
+  expect(latest(new Set())).not.toHaveProperty('latest')
+  expect(latest(new Set(['chat/scout/new']))).toHaveProperty('latest', true)
+})

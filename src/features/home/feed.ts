@@ -65,9 +65,11 @@ export function directChats(parts: Part[], agents: Agent[], findings = new Map<s
   return [...chats.values()]
 }
 
+const compareRows = (a: Entry, b: Entry) => compareSettled(a, b) || rowKey(a).localeCompare(rowKey(b))
+
 export function mergeFeed(
   direct: Direct[], groups: GroupRow[], cutoff: number, gone: ReadonlySet<string>,
-  activity: Readonly<Record<string, ChatActivity>>,
+  activity: Readonly<Record<string, ChatActivity>>, agents: Agent[] = [],
 ): Entry[] {
   const rows: Entry[] = []
   for (const group of groups) for (const chat of group.chats) {
@@ -75,7 +77,7 @@ export function mergeFeed(
     rows.push({ ...chat, group: group.id, title: chat.title || group.name, name: group.name,
       hues: group.memberHues, members: group.memberIds })
   }
-  const newest = new Set<string>()
+  const newest = new Map<string, Direct>()
   const now = Date.now()
   const seen = new Set<string>()
   for (const chat of direct) {
@@ -85,13 +87,24 @@ export function mergeFeed(
     if (gone.has(key) || deletedChats(chat.agent)?.has(chat.id)) continue
     const busy = activity[chat.id]
     const at = placeAt(chat.id, chat.at, busy, now)
-    if (chat.pinned || busy === 'waiting' || at >= cutoff) rows.push({ ...chat, at, busy })
+    const row = { ...chat, at, busy }
+    const prior = newest.get(chat.agent)
+    if (!chat.result && (!prior || compareRows(row, prior) < 0)) newest.set(chat.agent, row)
+    if (chat.pinned || busy === 'waiting' || at >= cutoff) rows.push(row)
   }
-  rows.sort((a, b) => compareSettled(a, b) || rowKey(a).localeCompare(rowKey(b)))
-  for (const row of rows) if ('agent' in row && !row.result && !newest.has(row.agent)) {
-    row.latest = true
-    newest.add(row.agent)
+  // A combined page can have only an extra pin for a quieter agent. Its
+  // newer conversation still owns the dot, even before it's in view.
+  for (const { id: agent, lastChat: last } of agents) {
+    const candidate = newest.get(agent)
+    if (!candidate || !last || last.routine || !cutoff) continue
+    const key = rowKey({ agent, id: last.id })
+    if (seen.has(key) || gone.has(key) || deletedChats(agent)?.has(last.id)) continue
+    const busy = activity[last.id]
+    const at = placeAt(last.id, last.at, busy, now)
+    if (candidate.busy !== 'waiting' && at > candidate.at) newest.delete(agent)
   }
+  for (const row of newest.values()) row.latest = true
+  rows.sort(compareRows)
   return rows
 }
 
@@ -163,7 +176,7 @@ export function useFeed() {
   const groups = useGroupRows()
   const gone = useGone(s => s.ids)
   const activity = useChatActivities()
-  const data = useSameRows(mergeFeed([...direct, ...missing], groups, cutoff, gone, activity))!
+  const data = useSameRows(mergeFeed([...direct, ...missing], groups, cutoff, gone, activity, current))!
   useRestPositions(data)
   const pending = !data.length && !parts.length && paging.busy
   return { agents, data, pending, failed, paging, withRuns, report }
