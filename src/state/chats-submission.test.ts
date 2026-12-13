@@ -26,7 +26,7 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => void stored.delete(k),
 })
 
-const { getChat, openChat, send, wireChats } = await import('./chats')
+const { getChat, openChat, send, sendNext, wireChats } = await import('./chats')
 
 const emit = (type: string, payload: Record<string, unknown> = {}) =>
   events.forEach((fn) => fn({ type, session_id: 'rt', payload } as unknown as GatewayEvent))
@@ -63,6 +63,38 @@ describe('two messages sent before the first reply starts, on a gateway Hermes',
       ['And a hotel near the river', undefined],
     ])
   })
+})
+
+it('puts the other device’s correction above its own answer, even when both answers name the first submission', async () => {
+  const id = `chat-${n++}`
+  await openChat(id, 'default')
+  await send(id, 'Tea')
+  const original = getChat(id)!.items[0].id
+  emit('message.start')
+  await sendNext(id, 'And a biscuit')
+  emit('message.delta', { text: 'No milk' })
+  // A first step again in the same turn. The other question isn't in history yet.
+  get.mockResolvedValue({ messages: [{ id: 11, role: 'user', content: 'Tea', timestamp: 1 }] })
+  emit('message.complete', { status: 'complete', continuing: true })
+  emit('message.start')
+  emit('message.delta', { text: 'More milk' })
+  expect(getChat(id)!.items.some((i) => i.kind === 'next')).toBe(true)
+  const rows = [
+    { id: 11, role: 'user', content: 'Tea', timestamp: 1 },
+    { id: 12, role: 'assistant', content: 'No milk', timestamp: 2 },
+    { id: 13, role: 'user', content: 'Coffee', timestamp: 3 },
+    { id: 14, role: 'assistant', content: 'More milk', timestamp: 4 },
+  ]
+  get.mockResolvedValue({ messages: rows })
+  emit('message.complete', { status: 'complete', text: 'More milk', persisted_turn: { user_row_id: 13, final_assistant_row_id: 14, submission_id: 'sub-1' } })
+  await vi.waitFor(() => expect(yours(getChat(id)!.items)).toEqual([['Tea', 11], ['Coffee', 13], ['And a biscuit', undefined]]))
+  expect(getChat(id)!.items).toMatchObject([
+    { id: original, rowId: 11, text: 'Tea' },
+    { rowId: 12, text: 'No milk' },
+    { rowId: 13, text: 'Coffee' },
+    { rowId: 14, text: 'More milk' },
+    { kind: 'user', text: 'And a biscuit' },
+  ])
 })
 
 it.each([true, false])('keeps both replies in order when two devices send together (history first: %s)', async (first) => {

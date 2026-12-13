@@ -798,7 +798,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
           c.stepped = true
           return ev
         }
-        hooks.event({ type: 'message.complete', session_id: id, payload: { status: 'complete' } })
+        hooks.event({ type: 'message.complete', session_id: id, payload: { status: 'complete', continuing: true } })
         return { ...ev, type: 'message.start', payload: { turn_id: c.turn } }
       }
 

@@ -1712,12 +1712,15 @@ const joinedIn = new Set<string>()
 const behind = new Map<string, Set<string>>()
 /** How many turns each chat has seen end here, so a message knows if the one it was held behind is over. */
 const ends = new Map<string, number>()
+/** One turn answering several messages. Only its last answer is named at the end. */
+const splitTurns = new Set<string>()
 /**
  * A chat's turn under way is over, its end heard or not (an error, or Hermes idle on getting back on):
  * what was held behind it is next. A hidden message's turn isn't looked for any more either (once a
  * turn fails or stops, Hermes answers nothing it held), unless `hidingStill`: another's came to its end.
  */
 function turnOver(id: string, hidingStill = false) {
+  splitTurns.delete(id)
   if (!hidingStill) hiding.delete(id)
   behind.delete(id)
   turnBegan.delete(id)
@@ -2799,6 +2802,7 @@ function forget(id: string) {
   if (live) runtimeToStored.delete(live)
   untold.delete(id)
   begunElsewhere.delete(id)
+  splitTurns.delete(id)
   runningCalls.delete(id)
   turnBegan.delete(id)
   lastSeen.delete(id)
@@ -3337,6 +3341,13 @@ function onEvent(ev: GatewayEvent) {
     }
 
     case 'message.complete': {
+      // Another answer in the same turn. Close the bubble, but the reply is
+      // still running. In particular it hasn't released Ask next or Stop.
+      if (payload.continuing) {
+        splitTurns.add(id)
+        return patch(id, (c) => ({ items: settle(c.items) }))
+      }
+      const split = splitTurns.has(id)
       const status = String(payload.status ?? 'complete')
       // Cut off by Hermes restarting, as it says (Hermes 1.0).
       const restarted = status === 'interrupted' && typeof payload.warning === 'string' && RESTARTED.test(payload.warning)
@@ -3346,7 +3357,9 @@ function onEvent(ev: GatewayEvent) {
       const persisted = payload.persisted_turn as
         | { user_row_id?: number; final_assistant_row_id?: number; submission_id?: string }
         | undefined
-      const sent = persisted?.submission_id ? submitted.get(persisted.submission_id) : undefined
+      // On a split the submission names the first question and the row can
+      // name the last. Read them back together instead of pairing the two.
+      const sent = !split && persisted?.submission_id ? submitted.get(persisted.submission_id) : undefined
       if (persisted?.submission_id) submitted.delete(persisted.submission_id)
       // The end of the hidden message's turn sent from here: the one that names it, where Hermes gave it
       // a name (its start can look begun elsewhere, after a wake's turn); else not one begun elsewhere,
@@ -3468,6 +3481,7 @@ function onEvent(ev: GatewayEvent) {
         // (Named as one of yours, it's yours, though its start looked begun elsewhere: it waited behind a wake.)
         if (
           rowId != null &&
+          !split &&
           (!begunElsewhere.has(id) || (!!sent && asked?.kind === 'user' && asked.id === sent)) &&
           !waits &&
           !hiddenRows.get(id)?.has(rowId) &&
@@ -3500,9 +3514,9 @@ function onEvent(ev: GatewayEvent) {
       const unanswered = final != null && !items.some((i) => i.kind === 'assistant' && i.rowId === final)
       const crossed = sent && elsewhere && saved != null && items.slice(items.findIndex((i) => rowOf(i) === saved) + 1)
         .some((i) => (rowOf(i) ?? Infinity) < saved)
-      const through = unanswered || crossed || (saved != null && !here) ? final ?? saved : gaps.get(id)
+      const through = split || unanswered || crossed || (saved != null && !here) ? final ?? saved : gaps.get(id)
       if (through != null) void fillGap(id, through)
-      else if (saved == null && elsewhere && missing) void catchUp(id, false)
+      else if (split || (saved == null && elsewhere && missing)) void catchUp(id, false)
       return
     }
 

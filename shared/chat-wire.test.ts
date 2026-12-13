@@ -612,7 +612,7 @@ describe('what the gateway has no word for', () => {
     expect(told).toEqual([])
     // A first step again: what came in as the reply ended (a nudge, a message sent elsewhere) is answered now.
     expect(step(1)).toMatchObject({ type: 'message.start', session_id: 's1', payload: { turn_id: 't1' } })
-    expect(told).toEqual([{ type: 'message.complete', session_id: 's1', payload: { status: 'complete' } }])
+    expect(told).toEqual([{ type: 'message.complete', session_id: 's1', payload: { status: 'complete', continuing: true } }])
     // Its words go on where the reply's stopped.
     expect(wire.event(delta('s1', 'Booked.', 14))).toMatchObject({ payload: { text: 'Booked.' } })
     // A turn of its own starts afresh.
