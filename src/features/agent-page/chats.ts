@@ -13,7 +13,7 @@ import { deleteChat, updateChat, type ChatChange } from '@/state/chats'
 import { setDeleted } from '@/state/made'
 import { changeChatName, changeHomePin, homePagesFor } from '@/state/search'
 import { tellTabs } from '@/state/tabs'
-import { compareSettled, placeAt, useRestPositions, useChatActivities, useChatUnread, type ChatActivity } from '@/state/status'
+import { activityFor, compareSettled, placeAt, useRestPositions, useChatActivities, useChatUnread, type ChatActivity } from '@/state/status'
 import { readsFor } from '@/state/seen'
 import { resultLine, standingResults } from '@shared/routines.ts'
 import { rowKey, useSameRows } from '@/features/home/keep-same'
@@ -156,7 +156,7 @@ export function useAgentChatList(of: Agent | string | undefined, { results = tru
   const mainAt = (typeof of === 'string' ? roster?.find((a) => a.id === of) : of)?.mainChatAt
   const { pages, paging } = useOlder(agentId, conversations.data, browsing)
   const rows = useMemo(() => {
-    if (!conversations.data) return undefined
+    if (!agentId || !conversations.data) return undefined
     const seen = activity.data?.at ?? {}
     const pins = activity.data?.pinned ?? []
     const pinned = new Set(pins.map((c) => c.id))
@@ -173,7 +173,11 @@ export function useAgentChatList(of: Agent | string | undefined, { results = tru
     const now = Date.now()
     const all = withRoutines(chats, runs.data ?? [], news.data ?? [], results)
       .filter(c => !gone.has(rowKey({ agent: agentId, id: c.id })))
-      .map(c => ({ ...c, at: placeAt(c.id, c.at, working[c.id], now), busy: working[c.id] }))
+      .map(c => {
+        const busy = activityFor(working, agentId, c.id)
+        const key = rowKey({ agent: agentId, id: c.id })
+        return { ...c, agent: agentId, at: placeAt(key, c.at, busy, now), busy }
+      })
       .sort(compareSettled)
     const latest = all.find(c => !c.result)
     return all.map(c => c === latest ? { ...c, latest: true } : c)

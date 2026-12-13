@@ -4,7 +4,7 @@ import { agentIdOn } from '@/hermes/instance'
 import { MAIN_CHAT, toSummary, useAgents, type Agent } from '@/state/agents'
 import { deletedChats } from '@/state/kept'
 import { saidQuery, type Known } from '@/state/said'
-import { compareSettled, placeAt, useRestPositions, useChatActivities, type ChatActivity } from '@/state/status'
+import { activityFor, compareSettled, placeAt, useRestPositions, useChatActivities, type ChatActivity } from '@/state/status'
 import { fetchRoutineRuns, routineRunsKey, type RoutineRun, type RoutineNews } from '@/state/routines'
 import { withRoutines, useGone, type AgentChat } from '@/features/agent-page/chats'
 import { type Stored } from '@/features/agent-page/pages'
@@ -85,8 +85,8 @@ export function mergeFeed(
     if (seen.has(key)) continue
     seen.add(key)
     if (gone.has(key) || deletedChats(chat.agent)?.has(chat.id)) continue
-    const busy = activity[chat.id]
-    const at = placeAt(chat.id, chat.at, busy, now)
+    const busy = activityFor(activity, chat.agent, chat.id)
+    const at = placeAt(key, chat.at, busy, now)
     const row = { ...chat, at, busy }
     const prior = newest.get(chat.agent)
     if (!chat.result && (!prior || compareRows(row, prior) < 0)) newest.set(chat.agent, row)
@@ -99,8 +99,8 @@ export function mergeFeed(
     if (!candidate || !last || last.routine || !cutoff) continue
     const key = rowKey({ agent, id: last.id })
     if (seen.has(key) || gone.has(key) || deletedChats(agent)?.has(last.id)) continue
-    const busy = activity[last.id]
-    const at = placeAt(last.id, last.at, busy, now)
+    const busy = activityFor(activity, agent, last.id)
+    const at = placeAt(key, last.at, busy, now)
     if (candidate.busy !== 'waiting' && at > candidate.at) newest.delete(agent)
   }
   for (const row of newest.values()) row.latest = true

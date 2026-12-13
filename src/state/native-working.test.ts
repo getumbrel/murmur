@@ -79,6 +79,15 @@ describe('the agents at work, for the island', () => {
     ])
   })
 
+  it('keeps the waiting conversation on its own server when the same one is open here', () => {
+    const chats = { c9: chat('c9', 'scout', 'idle', { runtimeId: 'here' }) }
+    const other = { ...ada, lastChat: { id: 'c9', title: 'Kitchen garden' } }
+    const activity = { ...localActivities(chats as never), 'chat/k3f9~ada/c9': 'waiting' as const }
+    expect(workingNow(chats as never, activity, [scout, other], new Map())).toMatchObject([
+      { hermes: 'k3f9', title: 'Kitchen garden', href: '/chat/k3f9~ada/c9', state: 'asking' },
+    ])
+  })
+
   it('counts a turn from when it began, through asking and answering, and a new turn afresh', () => {
     const seen = new Map()
     const now = (chats: Record<string, unknown>, at: number, s = seen) => workingNow(chats as never, localActivities(chats as never), agents, s, at)

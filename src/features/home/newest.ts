@@ -1,3 +1,4 @@
+import { hermesOf } from '@/hermes/instance'
 import { placeAt, useRestPositions } from '@/state/status'
 import { MAIN_CHAT, readable, type Agent } from '@/state/agents'
 import { saidAt } from '@/state/said'
@@ -31,7 +32,7 @@ export const agentAt = (agent: Agent, busy: string[]) =>
 
 export function useAgentPositions(agents: Agent[] | undefined, busy: string[]) {
   useRestPositions(agents?.map(agent => ({
-    id: 'agent:' + agent.id, at: agentAt(agent, busy), busy: busy.includes(agent.id) ? 'working' : undefined,
+    id: 'agent:' + agent.id, server: hermesOf(agent.id), at: agentAt(agent, busy), busy: busy.includes(agent.id) ? 'working' : undefined,
   })))
 }
 

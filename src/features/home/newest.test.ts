@@ -141,7 +141,7 @@ it('orders Buddies by activity, with no special place for the main agent', () =>
   const newer = { ...agent, lastChat: { id: 'b', title: 'B', at: 3 } }
   const middle = { ...main, id: 'wren', isDefault: false, lastChat: { id: 'c', title: 'C', at: 2 } }
   expect(recentAgents([main, newer, middle], [])).toEqual([newer, middle, main])
-  settledAt('agent:default',1,false)
+  settledAt('agent:default', 1, undefined)
   const working = { ...main, lastChat: { ...main.lastChat, at: 4 } }
   expect(recentAgents([working, newer, middle], ['default'])).toEqual([newer, middle, working])
   expect(recentAgents([working, newer, middle], [])).toEqual([working, newer, middle])

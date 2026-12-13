@@ -124,7 +124,7 @@ const DirectChat = memo(function DirectChat({ chat, older, hue, name, tag, compa
 
 function Activity({ chat }: { chat: Direct }) {
   const status = useAgentStatus(chat.agent)
-  const asking = useNeedsYou().find(n => n.chatId === chat.id)?.text
+  const asking = useNeedsYou().find(n => n.agentId === chat.agent && n.chatId === chat.id)?.text
   return chatLine(chat, { asking, doing: status.chatId === chat.id ? status.activity : undefined })?.text
 }
 

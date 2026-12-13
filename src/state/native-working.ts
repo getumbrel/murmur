@@ -17,7 +17,8 @@ import { useEffect, useRef } from 'react'
 import { native, type MurmurNative, type NativeWork } from '@/lib/native'
 import { whenOpen } from '@/hermes/gateway'
 import { useChats, type Chat } from '@/state/chats'
-import { localActivities, mergeActivities, refreshActivity, useStatus, wireStatus, type ChatActivity } from '@/state/status'
+import { activityFor, localActivities, mergeActivities, refreshActivity, remoteActivities, useStatus, wireStatus, type ChatActivity } from '@/state/status'
+import { rowKey } from '@/features/home/keep-same'
 import { hermesOf } from '@/hermes/instance'
 import { chatHref, chatTag } from '@shared/notes.ts'
 import type { Agent } from '@/state/agents'
@@ -50,42 +51,41 @@ export function workingNow(
   now = Date.now(),
 ): NativeWork[] {
   const out: NativeWork[] = []
-  const busy = (id: string) => activity[id] === 'working' || activity[id] === 'waiting'
-  for (const [id, state] of Object.entries(activity)) {
-    if (!busy(id)) continue
-    const chat = chats[id] as Chat | undefined
-    // Not open on this page: its agent's latest chat is the only way to know whose it is, and what it's called.
-    const latest = chat ? undefined : agents?.find((a) => a.lastChat?.id === id)
-    const agent = agents?.find((a) => a.id === (chat?.profile ?? latest?.id))
+  const here = new Map(Object.values(chats).map(chat => [rowKey({ agent: chat.profile, id: chat.id }), chat]))
+  const known = new Map([...here].map(([key, chat]) => [key, { id: chat.id, owner: chat.profile }]))
+  for (const agent of agents ?? []) {
+    const id = agent.lastChat?.id
+    if (id) known.set(rowKey({ agent: agent.id, id }), { id, owner: agent.id })
+  }
+  for (const key of seen.keys()) if (!known.has(key)) seen.delete(key)
+  for (const [key, { id, owner }] of known) {
+    const state = activityFor(activity, owner, id)
+    const chat = here.get(key)
+    if (!state || state === 'idle') {
+      if (chat) seen.set(key, { busy: false })
+      else seen.delete(key)
+      continue
+    }
+    const agent = agents?.find(a => a.id === owner)
     if (!agent) continue
-    const was = seen.get(id)
+    const was = seen.get(key)
     const since = was?.busy && was.since ? was.since : startOf(chat?.items ?? [], was !== undefined, now)
-    seen.set(id, { busy: true, since })
+    seen.set(key, { busy: true, since })
     const hermes = hermesOf(agent.id)
     out.push({
       tag: chatTag(id),
       ...(hermes ? { hermes } : {}),
       agent: { id: agent.id, name: agent.name, hue: agent.hue, seed: agent.id },
-      title: (chat ? chat.title : latest?.lastChat?.title)?.trim() || 'New chat',
+      title: (chat ? chat.title : agent.lastChat?.title)?.trim() || 'New chat',
       href: chatHref({ id, profile: agent.id }),
       since,
       state: state === 'waiting' ? 'asking' : 'working',
     })
   }
-  // Whatever isn't mid-turn is at rest: its next turn starts when it's seen to.
-  for (const id of Object.keys(chats)) if (!busy(id)) seen.set(id, { busy: false })
-  for (const id of seen.keys()) if (!busy(id) && !chats[id]) seen.delete(id)
   return out.sort((a, b) => a.since - b.since || a.tag.localeCompare(b.tag))
 }
 
 type Page = Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>
-
-/** Remote mid-turn activities read directly from the status store so launches never race a React commit. */
-function remoteActivities(): Record<string, ChatActivity> {
-  const out: Record<string, ChatActivity> = {}
-  for (const [id, r] of Object.entries(useStatus.getState().remote)) out[id] = r.status
-  return out
-}
 
 /**
  * Watches the chats and tells `app` each change (not every word of a reply as it streams), and refreshes then says it
@@ -109,7 +109,7 @@ export function watchWorking(
   const speak = (again = false) => {
     if (stopped || !agents || !settled) return
     const { chats } = useChats.getState()
-    const remote = extra ? { ...remoteActivities(), ...extra } : remoteActivities()
+    const remote = { ...remoteActivities(useStatus.getState(), chats), ...extra }
     const now = workingNow(chats, mergeActivities(localActivities(chats), remote), agents, seen, clock())
     const words = JSON.stringify(now)
     if (words === said && !again) return

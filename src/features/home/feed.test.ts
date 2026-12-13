@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest'
+import { localActivities, mergeActivities } from '@/state/status'
 import { appendOlder, nextOffset, type Stored } from '@/features/agent-page/pages'
 import { directChats, frontier, mergeFeed, shelves } from './feed'
 import { agentOrder } from '@/features/agent-page/chats'
@@ -142,4 +143,18 @@ it('checks the roster when the older pin is the only chat in the combined page f
   const latest = (gone: Set<string>) => mergeFeed(direct, [], 4000, gone, {}, owners)[0]
   expect(latest(new Set())).not.toHaveProperty('latest')
   expect(latest(new Set(['chat/scout/new']))).toHaveProperty('latest', true)
+})
+
+it('keeps work and questions with their owner', () => {
+  const pin = { ...row(5), pinned: true }
+  const direct = directChats([part(null, [pin]), part('other', [pin])], agents)
+  const work = localActivities({ '5': { id: '5', profile: 'scout', status: 'waiting' } })
+  const active = mergeActivities(work, {})
+  const list = mergeFeed(direct, [], 0, new Set(), active)
+  expect(list).toMatchObject([
+    { agent: 'scout', busy: 'waiting' },
+    { agent: 'other~scout', at: 5000, busy: undefined },
+  ])
+  const idle = localActivities({ '5': { id: '5', profile: 'other~scout', status: 'idle', runtimeId: 'live' } })
+  expect(mergeActivities(idle, active)).toEqual(active)
 })

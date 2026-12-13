@@ -66,14 +66,14 @@ const PROBLEMS: Record<Problem, string> = {
 
 /** The chat on screen, by its stored id, if it has one yet. */
 function chatOnScreen(location: string) {
-  const chat = /^\/chat\/[^/]+\/([^/]+)/.exec(location)?.[1]
-  return chat && chat !== 'new' ? decodeURIComponent(chat) : undefined
+  const match = /^\/chat\/([^/]+)\/([^/]+)/.exec(location)
+  return match && match[2] !== 'new' ? { agent: decodeURIComponent(match[1]), id: decodeURIComponent(match[2]) } : undefined
 }
 
 /** The tag of what's on screen (shared/notes.ts) and the Hermes it's from, so a note about it needn't be sent. */
 function onScreen(location: string): [tag?: string, hermes?: string | null] {
   const chat = chatOnScreen(location)
-  if (chat) return [chatTag(chat), hermesOf(decodeURIComponent(/^\/chat\/([^/]+)/.exec(location)![1]))]
+  if (chat) return [chatTag(chat.id), hermesOf(chat.agent)]
   const group = /^\/group\/([^/]+)/.exec(location)?.[1]
   if (!group) return []
   const id = decodeURIComponent(group)
@@ -117,7 +117,8 @@ export function useNotifier() {
   useEffect(() => setViewing(...onScreen(location)), [location])
 
   // A reply coming in on screen: someone watching it touches nothing.
-  const replying = useChatActivity(chatOnScreen(location)) === 'working'
+  const chat = chatOnScreen(location)
+  const replying = useChatActivity(chat?.id, chat?.agent) === 'working'
   useEffect(() => setReplying(replying), [replying])
 
   // On a call the person's here, though nothing's touched (a call is always in its own chat, so that's on screen too).

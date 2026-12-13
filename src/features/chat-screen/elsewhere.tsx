@@ -29,7 +29,7 @@ type Waiting = {
 }
 
 /** Agents and groups waiting on you, other than the chat (or the group) on screen. */
-function useWaitingElsewhere(chatId: string | undefined): Waiting[] {
+function useWaitingElsewhere(chatId: string | undefined, owner?: string): Waiting[] {
   const agents = useAgents().data
   const groups = useGroupSummaries().data
   const needs = useNeedsYou()
@@ -45,14 +45,15 @@ function useWaitingElsewhere(chatId: string | undefined): Waiting[] {
     const { chats } = useChats.getState()
     const out: Waiting[] = []
     for (const n of needs) {
-      if (n.chatId === chatId) continue
+      if (n.chatId === chatId && n.agentId === owner) continue
       const agent = agents?.find((a) => a.id === n.agentId)
       if (!agent) continue
-      const pending = chats[n.chatId]?.items.findLast(
+      const here = chats[n.chatId]
+      const pending = (here?.profile === n.agentId ? here : undefined)?.items.findLast(
         (i) => (i.kind === 'approval' || i.kind === 'clarify' || i.kind === 'secret') && i.status === 'pending',
       )
       out.push({
-        key: `${n.chatId}:${pending && 'requestId' in pending ? pending.requestId : n.text}`,
+        key: `${n.agentId}:${n.chatId}:${pending && 'requestId' in pending ? pending.requestId : n.text}`,
         href: `/chat/${agent.id}/${n.chatId}`,
         name: agent.name,
         hue: agent.hue,
@@ -62,7 +63,7 @@ function useWaitingElsewhere(chatId: string | undefined): Waiting[] {
     }
     for (const entry of groupAsks) {
       const [id, requestId] = entry.split('|')
-      if (id === chatId) continue
+      if (!owner && id === chatId) continue
       const group = groups?.find((g) => g.id === id)
       if (!group) continue
       out.push({
@@ -76,7 +77,7 @@ function useWaitingElsewhere(chatId: string | undefined): Waiting[] {
       })
     }
     return out
-  }, [needs, groupAsks, agents, groups, chatId])
+  }, [needs, groupAsks, agents, groups, chatId, owner])
 }
 
 /**
@@ -100,7 +101,7 @@ export function useElsewhere(chatId: string | undefined, agentId?: string, owner
   )
   const groupsUnread = agentId ? 0 : groupsMoved(groups, chatId)
   const unread = useUnreadCount(latest) + groupsUnread
-  const waiting = useWaitingElsewhere(chatId)
+  const waiting = useWaitingElsewhere(chatId, owner)
   useAnnounce(waiting)
   const there = agentId ? waiting.filter((w) => w.href.startsWith(`/chat/${agentId}/`)) : waiting
   return { unread, waiting: there.length > 0 }

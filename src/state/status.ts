@@ -12,21 +12,22 @@ import { gateway, rpc } from '@/hermes/gateway'
 import { besideReply, clearUnread, useChats, type Chat } from '@/state/chats'
 import { secretAskText } from '@shared/notes.ts'
 import type { OrbState } from '@/ui/orb'
-import { hermesOf } from '@/hermes/instance'
+import { agentIdOn, firstHermes, hermesIds, hermesOf, onHermesIds, profileOf } from '@/hermes/instance'
+import { rowKey } from '@/features/home/keep-same'
 import { everyHermes } from '@/hermes/kept'
 import { listEveryProfile } from '@/hermes/compat'
 import { useAwayOn } from '@/state/reach'
 import { useConnection } from '@/hermes/gateway'
 import { useRestarting } from '@/hermes/restarts'
 import { isUnread, sharedLook, useSeen } from '@/state/seen'
-import { agentRemoved, deletedChats, serverGeneration, stillOn } from '@/state/kept'
+import { agentRemoved, deletedChats, onForgetKeptFor, serverGeneration, stillOn } from '@/state/kept'
 
 type Remote = { status: 'working' | 'waiting'; title: string }
 
 type Store = {
-  /** Busy chats in other apps, by stored id. */
+  /** Busy chats in other apps, by server and stored id. */
   remote: Record<string, Remote>
-  /** Stored chat id → agent id. */
+  /** The same key → agent id, once known. */
   owners: Record<string, string>
   /** Agents that just finished a reply, so their orb can smile for a moment. */
   finished: Record<string, true>
@@ -60,16 +61,23 @@ async function lookUpOwners() {
   if (Date.now() - lookedUpAt < 15_000) return
   lookedUpAt = Date.now()
   // Every Hermes's agents, by id: each chat's owner is the agent it's listed under.
+  const current = new Map(everyHermes().map(server => [server, stillOn(server)]))
   const profiles = await listEveryProfile()
-  const owners: Record<string, string> = {}
-  await Promise.all(
+  const lists = await Promise.all(
     profiles.map(async (p) => {
+      const server = hermesOf(p.name)
+      if (!current.get(server)?.()) return
       const res = await rpc<{ sessions: { id: string }[] }>('session.list', { profile: p.name, limit: 40, include_hidden: true }).catch(
         () => ({ sessions: [] }),
       )
-      for (const s of res.sessions) owners[s.id] = p.name
+      return { server, owner: p.name, sessions: res.sessions }
     }),
   )
+  const owners: Record<string, string> = {}
+  for (const list of lists) {
+    if (!list || !current.get(list.server)?.()) continue
+    for (const s of list.sessions) owners[agentIdOn(list.server, s.id)] = list.owner
+  }
   // Only when it names someone new: every list of chats listens to this, and would render again for nothing.
   const known = useStatus.getState().owners
   if (Object.keys(owners).some((id) => known[id] !== owners[id])) useStatus.setState({ owners: { ...known, ...owners } })
@@ -88,6 +96,7 @@ async function refreshRemote() {
   // Each Hermes that's connected says what's mid-turn on it; one that's away has nothing to say.
   const asked = everyHermes().filter((hermes) => gateway.stateOf(hermes) === 'open')
   try {
+    const current = asked.map(server => stillOn(server))
     const lists = await Promise.all(
       asked.map((hermes) =>
         rpc<{ sessions: LiveRow[] }>('session.active_list', {}, undefined, hermes).then(
@@ -101,11 +110,15 @@ async function refreshRemote() {
       ),
     )
     const remote: Record<string, Remote> = {}
-    for (const row of lists.flat()) {
-      if (row.status === 'working' || row.status === 'waiting' || row.status === 'starting') {
-        remote[row.session_key] = { status: row.status === 'waiting' ? 'waiting' : 'working', title: row.title }
+    lists.forEach((rows, i) => {
+      if (!current[i]()) return
+      for (const row of rows) {
+        if (row.status === 'working' || row.status === 'waiting' || row.status === 'starting') {
+          const key = agentIdOn(asked[i], row.session_key)
+          remote[key] = { status: row.status === 'waiting' ? 'waiting' : 'working', title: row.title }
+        }
       }
-    }
+    })
     const { remote: before, owners } = useStatus.getState()
     for (const id of Object.keys(before)) if (!remote[id] && owners[id]) markFinished(owners[id])
     // While something's mid-turn this is asked every three seconds, and nearly every answer is the last one
@@ -169,7 +182,7 @@ export function wireStatus() {
   useChats.subscribe(({ chats }) => {
     for (const chat of Object.values(chats)) {
       const before = prev[chat.id]
-      if (!before || before === chat) continue
+      if (!before || before === chat || before.profile !== chat.profile) continue
       if (BUSY.has(before.status) && chat.status === 'idle') {
         markFinished(chat.profile)
         tell({ kind: 'finished', chat })
@@ -269,9 +282,10 @@ export function useAgentStatus(agentId: string): AgentStatus {
   const remote = useStatus(
     useShallow((s) => {
       // Of the chats going elsewhere, one that's waiting speaks for the agent before one that's at work.
-      const elsewhere = Object.keys(s.remote).filter((key) => s.owners[key] === agentId && !useChats.getState().chats[key]?.runtimeId)
-      const id = elsewhere.find((key) => s.remote[key].status === 'waiting') ?? elsewhere[0]
-      return { id, status: id ? s.remote[id].status : undefined, finished: !!s.finished[agentId] }
+      const here = chatsOf(useChats.getState().chats, agentId)
+      const elsewhere = Object.keys(s.remote).filter(key => s.owners[key] === agentId && !here[profileOf(key)]?.runtimeId)
+      const id = elsewhere.find(key => s.remote[key].status === 'waiting') ?? elsewhere[0]
+      return { id: id && profileOf(id), status: id ? s.remote[id].status : undefined, finished: !!s.finished[agentId] }
     }),
   )
   // Nothing of it can be reached: asleep, whatever it was doing when the connection went.
@@ -311,7 +325,8 @@ export function waitingElsewhere(
   owners: Record<string, string>,
   local: Record<string, ChatActivity | 'idle'>,
 ) {
-  return Object.keys(remote).filter((id) => remote[id].status === 'waiting' && owners[id] && !local[id])
+  return Object.keys(remote).filter(key => remote[key].status === 'waiting' && owners[key] &&
+    !local[rowKey({ agent: owners[key], id: profileOf(key) })])
 }
 
 /** Chats waiting on the person: an approval or a question. */
@@ -338,7 +353,7 @@ export function useNeedsYou(): NeedsYou[] {
               : undefined
       return { chatId, agentId: chat.profile, text: text || WAITING }
     }),
-    ...remote.map((chatId) => ({ chatId, agentId: owners[chatId], text: WAITING })),
+    ...remote.map(key => ({ chatId: profileOf(key), agentId: owners[key], text: WAITING })),
   ]
 }
 
@@ -360,35 +375,58 @@ export function useBusyAgents(): string[] {
 /** A chat mid-turn: working on it, or waiting on you (an approval or a question). */
 export type ChatActivity = 'working' | 'waiting'
 
-/** Chats mid-turn right now, here or in another app, by stored id. */
+/** When the agent is known, use the row's full identity. Until then,
+ * an active list only names the server and the conversation on it. */
+export function remoteActivities({ remote, owners }: Store, chats: Record<string, Chat>) {
+  const out: Record<string, ChatActivity> = {}
+  for (const [key, row] of Object.entries(remote)) {
+    const id = profileOf(key)
+    const here = chats[id]
+    const agent = owners[key] ?? (here && hermesOf(here.profile) === hermesOf(key) ? here.profile : undefined)
+    out[agent ? rowKey({ agent, id }) : key] = row.status
+  }
+  return out
+}
+
+export function activityFor<T extends ChatActivity | 'idle'>(activity: Readonly<Record<string, T>>, agent: string, id: string): T | undefined {
+  return activity[rowKey({ agent, id })] ?? activity[agentIdOn(hermesOf(agent), id)]
+}
+
 export function useChatActivities(): Readonly<Record<string, ChatActivity>> {
   wireStatus()
   const local = useChats(useShallow((s) => localActivities(s.chats)))
-  const remote = useStatus(useShallow((s) => Object.fromEntries(Object.entries(s.remote).map(([id, r]) => [id, r.status]))))
+  const remote = useStatus(useShallow(s => remoteActivities(s, useChats.getState().chats)))
   return useMemo(() => mergeActivities(local, remote), [local, remote])
 }
 
-/** What one chat is doing right now, as useChatActivities has it. */
-export function useChatActivity(chatId: string | undefined): ChatActivity | undefined {
+export function useChatActivity(chatId: string | undefined, agent: string | undefined): ChatActivity | undefined {
   wireStatus()
   const local = useChats((s) => {
     const chat = chatId ? s.chats[chatId] : undefined
-    return chat ? localActivities({ [chat.id]: chat })[chat.id] : undefined
+    return chat && chat.profile === agent ? localActivity(chat) : undefined
   })
-  const remote = useStatus((s) => (chatId ? s.remote[chatId]?.status : undefined))
+  const remote = useStatus((s) => {
+    if (!agent || !chatId) return
+    const key = agentIdOn(hermesOf(agent), chatId)
+    if (!s.owners[key] || s.owners[key] === agent) return s.remote[key]?.status
+  })
   return local === 'idle' ? undefined : (local ?? remote)
 }
 
-/**
- * What the chats on this page are doing; one attached here and at rest says so too. A turn
- * Hermes started elsewhere counts from its start, before this page shows it.
- */
-export function localActivities(chats: Record<string, Pick<Chat, 'id' | 'status' | 'runtimeId' | 'starting'>>) {
+type Local = Pick<Chat, 'id' | 'profile' | 'status' | 'runtimeId' | 'starting'>
+
+function localActivity(chat: Local) {
+  if (chat.status === 'waiting') return 'waiting'
+  if (BUSY.has(chat.status) || chat.starting) return 'working'
+  if (chat.runtimeId) return 'idle'
+}
+
+/** A turn started elsewhere counts from its start, before this page shows it. */
+export function localActivities(chats: Record<string, Local>) {
   const out: Record<string, ChatActivity | 'idle'> = {}
-  for (const c of Object.values(chats)) {
-    if (c.status === 'waiting') out[c.id] = 'waiting'
-    else if (BUSY.has(c.status) || c.starting) out[c.id] = 'working'
-    else if (c.runtimeId) out[c.id] = 'idle'
+  for (const chat of Object.values(chats)) {
+    const state = localActivity(chat)
+    if (state) out[rowKey({ agent: chat.profile, id: chat.id })] = state
   }
   return out
 }
@@ -412,20 +450,31 @@ export function mergeActivities(local: Record<string, ChatActivity | 'idle'>, re
  * waited on the person keeps when that began (`since`), and where it rested
  * before (`before`).
  */
-const settled = new Map<string, { at: number; rested: boolean; since?: number; waiting?: boolean; before?: number }>()
+const settled = new Map<string, { server: string | null; at: number; rested: boolean; since?: number; waiting?: boolean; before?: number }>()
 
-/** What one chat is doing right now, outside a component (as useChatActivity has it). */
-function activityNow(chatId: string): ChatActivity | undefined {
-  const chat = useChats.getState().chats[chatId]
-  const local = chat ? localActivities({ [chat.id]: chat })[chat.id] : undefined
-  return local === 'idle' ? undefined : (local ?? useStatus.getState().remote[chatId]?.status)
+function forgetActivity(server: string) {
+  lookedUpAt = 0
+  for (const [key, place] of settled) if (place.server === server) settled.delete(key)
+  // A server removed in another window has already left the list.
+  const prefix = agentIdOn(server, '')
+  const keep = <T>(rows: Record<string, T>) => Object.fromEntries(
+    Object.entries(rows).filter(([key]) => prefix ? !key.startsWith(prefix) : hermesOf(key) !== server),
+  )
+  useStatus.setState(s => ({ owners: keep(s.owners), remote: keep(s.remote), finished: keep(s.finished) }))
 }
+
+onForgetKeptFor(forgetActivity)
+let listed = hermesIds()
+onHermesIds(() => {
+  const next = hermesIds()
+  for (const server of listed) if (!next.includes(server)) forgetActivity(server)
+  listed = next
+})
 
 /**
  * Where a list should place something that last moved `at`: there, unless
  * it's mid-turn, when it stays where it was before the turn began (or where
- * it was first seen, if that was mid-turn). Keys are chat ids, or anything
- * else that's held the same way.
+ * it was first seen, if that was mid-turn). Each row has its own key.
  *
  * A chat that's waiting on the person is the exception: its place is now,
  * first in its list, for as long as it waits. Hermes moves a waiting chat's
@@ -433,19 +482,19 @@ function activityNow(chatId: string): ChatActivity | undefined {
  * every look. Several waiting keep the order they began to wait in, newest
  * first. Answered, it's held there until its reply lands.
  */
-export function settledAt(key: string, at: number, busy: boolean, now = Date.now()) {
+export function settledAt(key: string, at: number, busy: ChatActivity | undefined, now = Date.now(), server = firstHermes()) {
   const was = settled.get(key)
-  if (busy && activityNow(key) === 'waiting') {
+  if (busy === 'waiting') {
     const since = was?.waiting ? was.since! : now
-    settled.set(key, { at: now, rested: false, since, waiting: true, before: was?.rested ? was.at : was?.before })
+    settled.set(key, { server, at: now, rested: false, since, waiting: true, before: was?.rested ? was.at : was?.before })
     return now
   }
-  if (!busy || !was) settled.set(key, { at, rested: !busy })
+  if (!busy || !was) settled.set(key, { server, at, rested: !busy })
   else if (was.waiting) settled.set(key, { ...was, waiting: false })
   return busy && was ? was.at : at
 }
 
-type Place = { id: string; at: number; busy?: ChatActivity }
+type Place = { id: string; agent?: string; group?: string; server?: string | null; at: number; busy?: ChatActivity }
 
 /** Read the last committed place. A render that never lands can't move a row. */
 export function placeAt(id: string, at: number, busy?: ChatActivity, now = Date.now()) {
@@ -457,7 +506,9 @@ export function useRestPositions(rows?: readonly Place[]) {
   useLayoutEffect(() => {
     if (!rows) return
     const now = Date.now()
-    for (const row of rows) settledAt(row.id, row.at, !!row.busy, now)
+    for (const row of rows) {
+      if (!row.group) settledAt(rowKey(row), row.at, row.busy, now, row.agent ? hermesOf(row.agent) : row.server)
+    }
   }, [rows])
 }
 
@@ -466,7 +517,7 @@ export function compareSettled(a: Place, b: Place) {
   if (a.busy !== 'waiting') return b.busy === 'waiting' ? 1 : b.at - a.at
   if (b.busy !== 'waiting') return -1
   const since = (id: string) => settled.get(id)?.since ?? Infinity
-  return since(b.id) - since(a.id) || (b.id > a.id ? 1 : b.id < a.id ? -1 : 0)
+  return since(rowKey(b)) - since(rowKey(a)) || (b.id > a.id ? 1 : b.id < a.id ? -1 : 0)
 }
 
 /** When a chat last came to rest, as far as this page saw. */
@@ -518,13 +569,13 @@ export function shareSeen(chatId: string, profile: string) {
  * Mid-turn, only what came before the turn counts: the rest isn't said yet.
  */
 export function useChatUnread(chatId: string | undefined, at: number | undefined, profile?: string) {
-  const busy = !!useChatActivity(chatId)
-  return useSeen((s) => isUnread(s, chatId, busy ? restedAt(chatId) : at, profile))
+  const busy = !!useChatActivity(chatId, profile)
+  return useSeen((s) => isUnread(s, chatId, busy && chatId ? restedAt(rowKey({ agent: profile, id: chatId })) : at, profile))
 }
 
 /** How many of these chats moved since you last looked (mid-turn, before the turn began). */
 export function useUnreadCount(chats: { id: string; at: number; agent: string }[]) {
   const busy = useChatActivities()
   return useSeen((s) => chats.filter(({ id, at, agent }) =>
-    isUnread(s, id, busy[id] ? restedAt(id) : at, agent)).length)
+    isUnread(s, id, activityFor(busy, agent, id) ? restedAt(rowKey({ agent, id })) : at, agent)).length)
 }

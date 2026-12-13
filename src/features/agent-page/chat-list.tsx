@@ -734,7 +734,7 @@ function Lines({
                 {line.kind === 'working' ? (
                   <Doing agentId={agentId} chat={chat} />
                 ) : waiting ? (
-                  <Asking chat={chat} />
+                  <Asking agentId={agentId} chat={chat} />
                 ) : (
                   <span title={line.text} className={cn(lineText, 'text-ink-2')}>
                     {line.text}
@@ -794,8 +794,8 @@ function Doing({ agentId, chat }: { agentId: string; chat: AgentChat }) {
  * What the agent needs from you in this chat, in the words Needs you uses for it: what it asks, where
  * that's known (a chat open on this device), and "Waiting for your answer" from the first where it isn't.
  */
-function Asking({ chat }: { chat: AgentChat }) {
-  const asking = useNeedsYou().find((n) => n.chatId === chat.id)?.text
+function Asking({ chat, agentId }: { chat: AgentChat; agentId: string }) {
+  const asking = useNeedsYou().find(n => n.agentId === agentId && n.chatId === chat.id)?.text
   const { text } = chatLine(chat, { asking })!
   return (
     <span title={text} className={cn(lineText, 'font-medium text-accent')}>

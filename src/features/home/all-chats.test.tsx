@@ -21,7 +21,10 @@ vi.mock('@/state/status', async original => ({
   ...await original<typeof import('@/state/status')>(),
   useChatActivities: () => ({ question: 'waiting', work: 'working' }),
   useAgentStatus: () => ({ chatId: 'work', activity: 'Looking up trains' }),
-  useNeedsYou: () => [{ chatId: 'question', text: 'Which day?' }],
+  useNeedsYou: () => [
+    { agentId: 'other~scout', chatId: 'question', text: 'Which flight?' },
+    { agentId: 'scout', chatId: 'question', text: 'Which day?' },
+  ],
   useChatUnread: (id: string) => id === 'answer',
 }))
 vi.mock('@/state/said', async original => ({
@@ -50,6 +53,7 @@ it.each([false, true])('keeps the marks on the rows and moves a main reply ahead
   expect(before.match(/aria-label="Pinned"/g)).toHaveLength(3)
   expect(before).toContain('aria-label="Needs you"')
   expect(before).toContain('Which day?')
+  expect(before).not.toContain('Which flight?')
   expect(before).toContain('text-shimmer')
   expect(before).toContain('Looking up trains')
   expect(before).toContain('aria-label="New messages"')
@@ -93,7 +97,8 @@ it.each([false, true])('shows the latest finding once with its clock, pinned or 
       get.mockResolvedValueOnce({ sessions: [{ id, pinned, cron_job_id: 'abc123456789', last_active: 15, end_reason: 'cron_complete' }] })
       const [stored] = await fetchRoutineRuns(agent.id)
       const run = { ...stored, routineName: 'Weather' }
-      const news = [{ routine: { name: 'Weather' }, latest: { run, text: 'Rain' } } as RoutineNews]
+      const routine = { name: 'Weather' } as RoutineNews['routine']
+      const news = [{ routine, quiet: 0, more: false, latest: { run, text: 'Rain' } }]
       const rows = directChats([], [agent], new Map([[agent.id, { runs: [], news }]]))
       client.setQueryData(['chats', agent.id, 'home'], rows)
       const html = renderToStaticMarkup(<QueryClientProvider client={client}>
