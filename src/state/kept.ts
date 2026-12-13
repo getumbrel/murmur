@@ -450,9 +450,10 @@ export function onForgetKeptChat(forget: (agent: string, id: string) => void) {
 
 /** Delete the transcript and mark its lists in one transaction, even if no line has arrived yet. */
 export function forgetKeptChat(id: string, agent: string) {
-  rememberRemoved(agent, [id])
-  for (const forget of forgettingChat) forget(agent, id)
   const hermes = hermesOf(agent)
+  rememberRemoved(agent, [id])
+  forgetChatStorage(hermes, id)
+  for (const forget of forgettingChat) forget(agent, id)
   const of = scopeOf(hermes)
   const saved = generation(of)
   const prefix = filedUnder(firstHermes())

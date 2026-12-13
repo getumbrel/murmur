@@ -1222,7 +1222,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
                 busy={busy}
                 disabled={!typable}
                 placeholder={agent ? `Message ${clip(agent.name)}` : 'Message'}
-                draftKey={id ? { id, profile: agentId } : newChatDraft(agentId)}
+                draftKey={openError ? undefined : id ? { id, profile: agentId } : newChatDraft(agentId)}
                 commands={commands}
                 extraCommands={id ? catalog.data?.commands : undefined}
                 onCommand={onCommand}

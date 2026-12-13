@@ -36,7 +36,6 @@ import { shotOf } from '@/features/machine/shots'
 import { foundIn, pendingIn } from '@/features/umbrel/finds'
 import { unaskedOf, type Unasked } from '@/features/chat/asking'
 import { firstHermes, hermesIds, hermesOf, homeOf, mainOn, noteHome, scoped } from '@/hermes/instance'
-import { keepOn } from '@/hermes/kept'
 import { forgetFrames } from '@/state/browser-frames'
 import { held, hold, release, type Held } from '@/state/outbox'
 import {
@@ -3028,10 +3027,9 @@ export async function deleteChat(id: string, profile = getChat(id)?.profile ?? m
 
 /** A deletion confirmed here, by a change elsewhere, or by opening a chat that's gone. */
 export function chatGone(id: string, profile: string, here = false) {
+  if (!stillOn(hermesOf(profile))()) return
   forgetSaid(profile, id, here)
-  const chat = getChat(id)
-  if (chat ? chat.profile !== profile : !here) return
-  forgetChatStorage(id, hermesOf(profile))
+  if (getChat(id)?.profile !== profile) return
   forget(id)
   useChats.setState((s) => {
     const chats = { ...s.chats }
@@ -3065,11 +3063,6 @@ async function deleteHere(id: string, profile: string, call: typeof rpc, close: 
     if (match) await close(match.id)
     await call('session.delete', { session_id: id, profile })
   }
-}
-
-function forgetChatStorage(id: string, hermes: string | null) {
-  keepOn('murmur:outbox:' + id, hermes, undefined)
-  keepOn('murmur:chat-pick:' + id, hermes, undefined)
 }
 
 /** Retire the open copy. Its owner clears storage on the server the chat came from. */

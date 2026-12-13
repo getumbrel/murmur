@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
-import { stillOn } from '@/state/kept'
+import { deletedChats, stillOn } from '@/state/kept'
 import { hermesOf, scoped } from '@/hermes/instance'
 import { keyForAgent, keyForChat } from '@/hermes/kept'
 
@@ -22,8 +22,12 @@ function stored(key: DraftKey, prefix = PREFIX) {
 // A sleeping tab can wake after another one has already changed the address.
 function useDraftOwner(draft?: DraftKey) {
   const owner = typeof draft === 'string' ? (draft.endsWith(NEW) ? draft.slice(0, -NEW.length) : undefined) : draft?.profile
-  const hermes = owner && hermesOf(owner)
-  return useMemo(() => hermes ? stillOn(hermes) : () => true, [hermes])
+  const id = typeof draft === 'object' ? draft.id : undefined
+  return useMemo(() => {
+    if (!owner) return () => true
+    const valid = stillOn(hermesOf(owner))
+    return () => valid() && (!id || !deletedChats(owner)?.has(id))
+  }, [owner, id])
 }
 
 function readDraft(key?: string) {

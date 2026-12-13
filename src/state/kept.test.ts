@@ -675,6 +675,39 @@ describe('when something changed while the phone was away', () => {
     other.clear()
   })
 
+  it.each(['closed', 'here', 'elsewhere'])('clears drafts, quotes and questions deleted on another screen (%s)', async (open) => {
+    if (open === 'here') await findKept('walk', 'default', true)
+    if (open === 'elsewhere') {
+      await keepChat({ ...chat, profile: 'vps~default' })
+      await findKept('walk', 'vps~default', true)
+    }
+    const fields = ['draft', 'draft-quote', 'draft-quotes', 'outbox', 'chat-pick', 'stand-in']
+    for (const field of fields) {
+      localStorage.setItem('murmur:' + field + ':walk', 'Remove this')
+      localStorage.setItem('murmur:' + field + ':walk2', 'Another chat')
+      localStorage.setItem('murmur@vps:' + field + ':walk', 'Other server')
+    }
+    emit({ type: 'sessions.changed', hermes: 'env', payload: { changes: [{ profile: 'default', seq: 1, deleted_ids: ['walk'] }] } } as GatewayEvent)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await keptChat('walk', 'default')).toBeUndefined()
+    expect(getChat('walk')?.profile).toBe(open === 'elsewhere' ? 'vps~default' : undefined)
+    for (const field of fields) {
+      expect(localStorage.getItem('murmur:' + field + ':walk')).toBeNull()
+      expect(localStorage.getItem('murmur:' + field + ':walk2')).toBe('Another chat')
+      expect(localStorage.getItem('murmur@vps:' + field + ':walk')).toBe('Other server')
+    }
+  })
+
+  it('ignores a deletion on the old connection and a delayed notice from the old address', () => {
+    const receive = notice('default', { kind: 'deleted', id: 'walk' })
+    localStorage.setItem('murmur:kept-generation', String(serverGeneration('env') + 1))
+    localStorage.setItem('murmur:outbox:walk', 'Question at the new address')
+    emit({ type: 'sessions.changed', hermes: 'env', payload: { changes: [{ profile: 'default', seq: 1, deleted_ids: ['walk'] }] } } as GatewayEvent)
+    replace('http://new-home')
+    receive()
+    expect(localStorage.getItem('murmur:outbox:walk')).toBe('Question at the new address')
+  })
+
   it('a deletion reaches the saved chat, lists and roster even if another tab leaves later', async () => {
     const other = new QueryClient()
     await keepLists(other)
