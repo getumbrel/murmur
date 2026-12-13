@@ -1098,6 +1098,22 @@ describe('stopping a helper Hermes doesn’t have at work', () => {
   })
 })
 
+it('keeps the rows above the reader when the line itself is just inside the latest page', async () => {
+  const id = 'ferry'
+  const place = await import('@/lib/restore')
+  const row = vi.spyOn(place, 'readingRow').mockImplementation((_, edge) => edge === 'first' ? 'h121' : 'turn-h185')
+  try {
+    history(Array.from({ length: 680 }, (_, i) => plain(i + 1, i % 2 ? 'assistant' : 'user', 'Day ' + i)))
+    await openChat(id, 'default')
+    await settle()
+    const chat = getChat(id)!
+    expect(chat.items.some((item) => item.id === 'h121')).toBe(true)
+    expect(chat.older).toBe(false)
+  } finally {
+    row.mockRestore()
+  }
+})
+
 describe('a phone returning during a reply', () => {
   const question = { id: 1, role: 'user', content: 'Where?', timestamp: 1 }
   const preview = async (id: string) => {

@@ -774,6 +774,7 @@ export function openChat(id: string, profile: string, speaker?: Speaker): Promis
 async function readHistory(id: string, profile: string, speaker?: Speaker) {
   for (let tries = 0; ; tries++) {
     let rows: Row[]
+    let older: boolean
     let items: ChatItem[]
     try {
       // Hermes doesn't have it: new, or gone. Opening it says which.
@@ -783,14 +784,17 @@ async function readHistory(id: string, profile: string, speaker?: Speaker) {
         missing = true
         return []
       })
-      // A phone can reopen on a much older page. Read back to the saved line before replacing it.
-      const anchor = readingRow(id)?.match(/^(?:turn-)?h(\d+)$/)
+      // Read back to the start of what the phone drew, even if the line being read
+      // was just inside the latest page. Losing the rows above it would move it.
+      const savedRow = /^(?:turn-)?h(\d+)$/
+      const anchor = readingRow(id, 'first')?.match(savedRow) ?? readingRow(id)?.match(savedRow)
       const wanted = anchor && Number(anchor[1])
-      while (wanted && viewing.has(id) && rows.length >= PAGE && (rows[0]?.id ?? 0) > wanted) {
+      older = rows.length >= PAGE
+      while (wanted && viewing.has(id) && older && (rows[0]?.id ?? 0) > wanted) {
         const page = await readRows(id, profile, rows.length)
+        older = page.length >= PAGE
         if (!page.length || (page[0]?.id ?? 0) >= (rows[0]?.id ?? 0)) break
         rows = adding(rows, page)
-        if (page.length < PAGE) break
       }
       if (missing) absent.add(id)
       else absent.delete(id)
@@ -825,7 +829,7 @@ async function readHistory(id: string, profile: string, speaker?: Speaker) {
       preview: sameTurn && tail?.kind === 'assistant' && tail.streaming && items.at(-1)?.kind !== 'assistant' ? kept : undefined,
       unkept: undefined,
       stalled: undefined,
-      older: rows.length >= PAGE,
+      older,
       told: c.told || rows.some((r) => r.role === 'user' && toldIn(r.content ?? '')),
     }))
     return true

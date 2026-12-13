@@ -101,11 +101,12 @@ export function readingAt(path: string) {
 }
 
 /** When a conversation is being saved, it can be open well before its latest page. */
-export function readingRow(id: string) {
+export function readingRow(id: string, edge: 'row' | 'first' = 'row') {
   if (typeof location === 'undefined') return
   const here = places[0]
   if (here?.path !== location.pathname || !here.path.endsWith('/' + encodeURIComponent(id))) return
-  if (typeof here.reading?.row === 'string') return here.reading.row
+  const row = here.reading?.[edge]
+  if (typeof row === 'string') return row
 }
 
 /** Which rows a long thread needs on screen before its scroll can be set. */
