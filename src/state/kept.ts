@@ -319,8 +319,17 @@ export function forgetKeptChat(id: string, agentId: string) {
 
 // ── Forgetting ──────────────────────────────────────────────────────────────
 
-/** Forget what was kept for one Hermes (it was removed): its conversations, the lists seen while it was first, and its agents' lists. */
+const forgetting = new Set<(hermes: string) => void>()
+
+/** Let go of any local copies at the same time as the ones on disk. */
+export function onForgetKeptFor(forget: (hermes: string) => void) {
+  forgetting.add(forget)
+  return () => void forgetting.delete(forget)
+}
+
+/** Forget a removed or replaced Hermes's conversations, the lists seen while it was first, and its agents' lists. */
 export function forgetKeptFor(hermes: string) {
+  for (const forget of forgetting) forget(hermes)
   const theirs = filedUnder(hermes)
   for (const store of [LISTS, CHATS]) void run(store, 'readwrite', (s) => void s.delete(all(theirs))).catch(() => {})
   const of = scopeOf(hermes)

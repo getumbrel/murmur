@@ -24,7 +24,6 @@ import {
   setHermesIds,
 } from '@/hermes/instance'
 import { forgetKept, forgetKeptFor, signedInAgain } from '@/state/kept'
-import { forgetSaidFor } from '@/state/said'
 import { openedKept } from '@/lib/keep-app'
 import { forgetPlaces, rememberPlaces } from '@/lib/restore'
 
@@ -332,7 +331,6 @@ export function applyServers(list: HermesList | undefined, qc: QueryClient) {
     const old = before.find((c) => c.id === id)
     if (!old || old.url === url) continue
     forgetKeptFor(id)
-    forgetSaidFor(id)
     try {
       localStorage.removeItem(scoped('murmur:roster', id))
     } catch {
