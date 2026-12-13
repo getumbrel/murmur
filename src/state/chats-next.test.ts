@@ -13,10 +13,11 @@ const get = vi.fn(async (): Promise<{ messages: Saved[] }> => ({ messages: LISBO
 const rpc = vi.fn(async (method: string, _params?: Record<string, unknown>): Promise<unknown> =>
   method === 'session.resume' ? { session_id: 'rt', running: true } : {},
 )
+const reconnect: ((state: string, hermes: null) => void)[] = []
 const events: ((ev: GatewayEvent) => void)[] = []
 vi.mock('@/hermes/rest', () => ({ api: { get: () => get() }, HermesError: class extends Error {} }))
 vi.mock('@/hermes/gateway', () => ({
-  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn), onRequest: () => {}, onModel: () => {}, onState: () => {} },
+  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn), onRequest: () => {}, onModel: () => {}, onState: (fn: typeof reconnect[number]) => reconnect.push(fn) },
   rpc: (method: string, params: Record<string, unknown>) => rpc(method, params),
   useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
   whenOpen: async () => {},
@@ -479,4 +480,44 @@ describe('a correction whose acknowledgement was lost', () => {
     expect(held(id)).toEqual([])
     expect(submits()).toEqual([])
   })
+})
+
+it('keeps the real completion when a running snapshot arrives late', async () => {
+  const id = await replying()
+  let resume!: () => void
+  rpc.mockImplementation(async (method) => {
+    if (method === 'session.steer') throw new Error('Lost')
+    if (method === 'session.resume') return new Promise((resolve) => {
+      resume = () => resolve({ session_id: 'rt', running: true })
+    })
+    return {}
+  })
+  await send(id, 'Keep it cheap')
+  await vi.waitFor(() => expect(resume).toBeDefined())
+  get.mockResolvedValue({ messages: [...LISBON, { ...LISBON[0], id: 2, content: 'Keep it cheap' }] })
+  emit('message.complete', { status: 'complete', continuing: true })
+  emit('message.start')
+  emit('message.complete', { status: 'complete', persisted_turn: { user_row_id: 2 } })
+  await vi.waitFor(() => expect(held(id)).toEqual([]))
+  resume()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(getChat(id)!.status).toBe('idle')
+  await sendNext(id, 'Tomorrow')
+  expect(submits()).toEqual([expect.objectContaining({ text: 'Tomorrow' })])
+})
+
+it('asks once after Stop even if the first reconnect also drops', async () => {
+  const id = await replying()
+  let attempts = 0
+  rpc.mockImplementation(async (method) => {
+    if (method === 'session.interrupt' || (method === 'session.resume' && ++attempts === 1)) throw new Error('Lost')
+    if (method === 'session.resume') return { session_id: 'rt', running: false }
+    return { status: 'queued' }
+  })
+  await stop(id)
+  await vi.waitFor(() => expect(getChat(id)!.runtimeId).toBeUndefined())
+  const sending = send(id, 'Keep it cheap')
+  reconnect[0]('open', null)
+  await sending
+  expect(submits()).toEqual([expect.objectContaining({ text: 'Keep it cheap' })])
 })

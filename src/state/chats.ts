@@ -1093,6 +1093,7 @@ async function resume(id: string, first: boolean) {
   // Mid-turn when the connection dropped: if the turn is over now, this page never saw it end.
   const wasBusy = isBusy(chat)
   const turns = chat.turns ?? 0
+  const started = turnBegan.get(id)
   attaching++
   let res: ResumeResult
   try {
@@ -1116,7 +1117,10 @@ async function resume(id: string, first: boolean) {
   bindRuntime(id, res.session_id)
   restoreChatConnect(res.session_id, res.pending_connection)
   if (!attaching) parked.clear()
-  const busy = res.running || ['working', 'streaming', 'starting'].includes(res.status ?? '')
+  // A replay can reach the page before the resume that requested it
+  // returns. Its start or end is newer than the running flag we asked for.
+  const overtaken = (getChat(id)?.turns ?? 0) !== turns || turnBegan.get(id) !== started
+  const busy = overtaken ? isBusy(getChat(id)) : res.running || ['working', 'streaming', 'starting'].includes(res.status ?? '')
   // A message sent while we asked started a turn this answer doesn't know about.
   const fresher = (asked.get(id) ?? 0) >= since
   const stopped = !busy && !fresher && stoppingReply.has(id)
@@ -1129,7 +1133,7 @@ async function resume(id: string, first: boolean) {
     // A reply was mid-stream when we arrived: show what it has so far.
     // (On a reconnect, the replayed events carry it instead.)
     const seen = c.preview?.at(-1)
-    const partial = first ? res.inflight?.assistant?.trimStart() || (seen?.kind === 'assistant' ? seen.text : undefined) : undefined
+    const partial = first && !overtaken ? res.inflight?.assistant?.trimStart() || (seen?.kind === 'assistant' ? seen.text : undefined) : undefined
     if (busy && partial && flowTail(items).item?.kind !== 'assistant' && !saidSinceAsked(items, partial)) {
       items = [
         ...items,
@@ -1137,7 +1141,7 @@ async function resume(id: string, first: boolean) {
       ]
     }
     // Mid-reply: its checklist as it stands now.
-    const todos = busy ? todosOf(res.todo_state?.todos) : null
+    const todos = busy && !overtaken ? todosOf(res.todo_state?.todos) : null
     if (todos) items = withPlan(items, todos, Number(res.todo_state?.revision) || 0, uid('plan'))
     return {
       items: stopped ? settle(items) : items,
@@ -1151,7 +1155,7 @@ async function resume(id: string, first: boolean) {
   })
   joining.delete(id)
   // Nothing under way, nor sent meanwhile: whatever turn this page was in is over, its end heard or not.
-  if (!busy && !fresher) turnOver(id)
+  if (!busy && !fresher && !overtaken) turnOver(id)
   if (stopped) afterReply(id, false)
   joined.set(id, (joined.get(id) ?? 0) + 1)
   bringBackNext(id)
@@ -3947,7 +3951,23 @@ function cancelApprovals(payload: P) {
 }
 
 /** Get a chat back on its live connection. One that can't be for now gets on when it's next used. */
-const reattach = (id: string) => void attach(id).catch(() => patch(id, () => ({ runtimeId: undefined })))
+const recovering = (id: string) => stoppingReply.has(id) || checkingWords(getChat(id))
+const retries = new Map<string, ReturnType<typeof setTimeout>>()
+
+function reattach(id: string, wait = 1000) {
+  clearTimeout(retries.get(id))
+  retries.delete(id)
+  void attach(id).catch(() => {
+    patch(id, () => ({ runtimeId: undefined }))
+    // The socket may have dropped again during Stop. Only a real end or a
+    // fresh snapshot can release the words waiting for it.
+    if (!recovering(id) || retries.has(id)) return
+    retries.set(id, setTimeout(() => {
+      retries.delete(id)
+      if (recovering(id) && getChat(id) && !getChat(id)?.runtimeId) reattach(id, Math.min(30_000, wait * 2))
+    }, wait))
+  })
+}
 
 /**
  * A Hermes came back keeping its chats the other way: in its gateway now, or
@@ -4045,12 +4065,12 @@ export function wireChats() {
     if (state !== 'open') return
     readUnread()
     for (const chat of Object.values(useChats.getState().chats)) {
-      if (!chat.runtimeId) continue
+      if (!chat.runtimeId && !recovering(chat.id)) continue
       // Only that Hermes's chats: the others' sockets never dropped.
       if (hermesIds().length > 1 && hermesOf(chat.profile) !== hermes) continue
-      if (viewing.has(chat.id) || isBusy(chat)) {
+      if (viewing.has(chat.id) || isBusy(chat) || recovering(chat.id)) {
         reattach(chat.id)
-      } else {
+      } else if (chat.runtimeId) {
         runtimeToStored.delete(chat.runtimeId)
         patch(chat.id, () => ({ runtimeId: undefined }))
       }
