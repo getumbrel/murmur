@@ -4,8 +4,10 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { Helpers } from '@/features/chat/helpers'
 import type { ChatItem } from '@/features/chat/types'
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
+import * as connection from '@/hermes/gateway'
 import { gateway, type GatewayEvent } from '@/hermes/gateway'
-import { rosterQuery } from './agents'
+import { api } from '@/hermes/rest'
+import { deleteAgent, rosterQuery, toAgent } from './agents'
 import { findKept, getChat, useChats } from './chats'
 import { applyServers, type KnownHermes } from './connection'
 import { keepChat, keptChat, keepLists, rewriteKeptList } from './kept'
@@ -29,10 +31,11 @@ function storage() {
     transaction: () => {
       const tx: { oncomplete?: () => void; objectStore: (name: string) => unknown } = {
         objectStore: (name) => ({
-          getAll: ({ lower, upper }: Range) => {
-            const request: { result?: Row[] } = {}
+          getAll: ({ lower, upper }: Range = { lower: '', upper: '￿' }) => {
+            const request: { result?: Row[]; onsuccess?: () => void } = {}
             later(() => {
               request.result = [...stores[name].values()].filter(({ key }) => key >= lower && key <= upper).map((row) => structuredClone(row))
+              request.onsuccess?.()
             })
             return request
           },
@@ -396,6 +399,49 @@ describe('when something changed while the phone was away', () => {
     }))
     await pending.catch(() => {})
     expect(getChat('walk')?.title).toBe('Here')
+  })
+
+  it('deleting an agent forgets its chats, lists, drafts and late saves only on its own server', async () => {
+    const id = 'vps~atlas'
+    const agent = toAgent({ name: id, is_default: false })
+    const stored = { ...chat, profile: id, id: 'across' }
+    const other = new QueryClient()
+    await keepLists(other)
+    const lists = [['chats', id], ['week', id], ['routine-finding', id, 'run'], ['chats', id, 'said']]
+    for (const key of lists) qc.setQueryData(key, key[2] === 'said' ? answer : [{ id: 'earlier' }])
+    tab.dispatchEvent(new Event('pagehide'))
+    await keepChat(stored)
+    await keepChat({ ...stored, profile: 'atlas' })
+    await findKept('across', id, true)
+    expect(getChat('across')?.items).toEqual(chat.items)
+    const keys = ['murmur@vps:draft:atlas:new', 'murmur@vps:draft:earlier', 'murmur@vps:draft-quotes:across',
+      'murmur@vps:stand-in:across', 'murmur@vps:chat-pick:across', 'murmur:chats-tall:' + id]
+    for (const key of [...keys, 'murmur:draft:atlas:new']) localStorage.setItem(key, 'private')
+    for (const key of ['hues', 'telegram', 'pending-look']) {
+      localStorage.setItem('murmur@vps:' + key, JSON.stringify({ atlas: 'private', other: 'theirs' }))
+    }
+    localStorage.setItem('murmur@vps:roster', JSON.stringify({ version: __MURMUR_VERSION__, agents: [{ ...agent, id: 'atlas' }] }))
+    qc.setQueryData(['agents'], [agent])
+    for (const key of lists) other.setQueryData(key, key[2] === 'said' ? answer : [{ id: 'late' }])
+    vi.spyOn(connection, 'rpc').mockResolvedValue({ sessions: [] })
+    vi.spyOn(api, 'delete').mockResolvedValue({})
+    await deleteAgent(agent, qc)
+    tab.dispatchEvent(new Event('pagehide'))
+    await keepChat(stored)
+    expect.soft(getChat('across')).toBeUndefined()
+    expect.soft(await keptChat('across', id)).toBeUndefined()
+    expect.soft(store.kept().filter((r) => r.queryKey[1] === id)).toEqual([])
+    expect.soft(qc.getQueryData(['agents'])).toEqual([])
+    for (const key of lists) expect.soft(qc.getQueryData(key)).toBeUndefined()
+    for (const key of keys) expect.soft(localStorage.getItem(key)).toBeNull()
+    for (const key of ['hues', 'telegram', 'pending-look']) {
+      expect.soft(JSON.parse(localStorage.getItem('murmur@vps:' + key)!)).toEqual({ other: 'theirs' })
+    }
+    expect.soft(localStorage.getItem('murmur@vps:roster')).not.toContain('atlas')
+    expect(localStorage.getItem('murmur:draft:atlas:new')).toBe('private')
+    expect((await keptChat('across', 'atlas'))?.items).toEqual(chat.items)
+    expect((await keptChat('walk', 'default'))?.items).toEqual(chat.items)
+    other.clear()
   })
 
   it('a deletion reaches the saved chat, lists and roster even if another tab leaves later', async () => {

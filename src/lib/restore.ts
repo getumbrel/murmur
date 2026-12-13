@@ -1,10 +1,12 @@
 import { useLayoutEffect, useState } from 'react'
 import { firstHermes, linkedHermes, scoped } from '@/hermes/instance'
+import { agentRemoved } from '@/state/kept'
 
 // A tab keeps its own place. The apps and Home Screen can lose the tab itself,
 // so keep theirs with the drafts. Only screen names and positions go here.
 // A sign-in, a share, a shortcut and a notification always take their own way in.
 const KEY = 'murmur:place'
+const agentPage = /^\/(?:chat|chats|agent|made)\/([^/]+)(?:\/([^/]+))?$/
 const screen = /^\/(?:agents|settings(?:\/[^/?#\\]+)?|(?:agent|chats|made|group)\/[^/?#\\]+|chat\/[^/?#\\]+(?:\/[^/?#\\]+)?)?$/
 export type Reading = { row: string; offset: number; top: number; first?: string; last?: string }
 type Anchor = { row: string; offset: number }
@@ -60,6 +62,27 @@ export function restorePlace() {
   }
 }
 
+/** A removed agent can no longer be the page to come back to. */
+export function forgetAgentPlaces(agent: string, chats: Set<string>) {
+  const keep = (place: Place) => {
+    const match = agentPage.exec(place.path)
+    if (!match || match[1] !== encodeURIComponent(agent)) return true
+    if (match[2] && match[2] !== 'new') chats.add(match[2])
+    return false
+  }
+  places = places.filter(keep)
+  if (opening && !keep(opening)) opening = undefined
+  for (const storage of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      const saved: Place[] = JSON.parse(window[storage].getItem(scoped(KEY)) ?? '[]')
+      const next = saved.filter(keep)
+      if (next.length !== saved.length) window[storage].setItem(scoped(KEY), JSON.stringify(next))
+    } catch {
+      // Nothing saved here.
+    }
+  }
+}
+
 export function forgetPlaces() {
   stopped = true
   places = []
@@ -75,6 +98,8 @@ export function forgetPlaces() {
 
 export function markPlace(path: string, change: Partial<Omit<Place, 'path'>>) {
   if (stopped || path !== location.pathname || !screen.test(path)) return
+  const agent = agentPage.exec(path)?.[1]
+  if (agent && agentRemoved(agent)) return
   const before = places.find((p) => p.path === path)
   places = [{ ...before, path, ...change }, ...places.filter((p) => p.path !== path)].slice(0, 40)
   try {

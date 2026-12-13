@@ -30,7 +30,9 @@ import { refreshActivity } from '@/state/status'
 import { askRead, heardReads } from '@/state/seen'
 import { tellTabs } from './tabs'
 import { forgetSaid } from '@/state/said'
-import { deletedChats, stillOn } from '@/state/kept'
+import { agentListed, collectChats, deletedChats, forgetKeptAgent, rosterRevision, stillOn } from '@/state/kept'
+import { forgetChats } from '@/state/chats'
+import { forgetAgentPlaces } from '@/lib/restore'
 
 type LastSession = {
   id: string
@@ -392,6 +394,7 @@ const AWAY_MS = 3500
 /** One Hermes's agents, as it has them now. */
 async function readRoster(hermes: string | null): Promise<Agent[]> {
   const valid = stillOn(hermes)
+  const revision = rosterRevision(hermes)
   const profiles = await placeLastChats(await listProfiles<Profile & { [key: string]: unknown }>({ include_sessions: true }, hermes))
   const hues = storedHues()
   const pending = pendingLooks()
@@ -411,8 +414,9 @@ async function readRoster(hermes: string | null): Promise<Agent[]> {
       ]
     }),
   )
-  if (!valid()) throw new Error('Server changed')
+  if (!valid() || rosterRevision(hermes) !== revision) throw new Error('Roster changed')
   for (const agent of agents) {
+    agentListed(agent.id)
     if (agent.lastChat && deletedChats(agent.id)?.has(agent.lastChat.id)) agent.lastChat = undefined
   }
   return keepRoster(hermes, agents)
@@ -662,6 +666,7 @@ export async function revealAgent(qc: QueryClient, id: string) {
   const agent = hatching.get(id)
   if (!agent) return
   hatching.delete(id)
+  agentListed(id)
   // A read already on its way began without it, and would take it out again.
   await qc.cancelQueries({ queryKey: agentsKey })
   qc.setQueryData<Agent[]>(agentsKey, (list) => list && [...list.filter((a) => a.id !== id), agent].sort(byRank))
@@ -742,9 +747,37 @@ export async function deleteAgent(agent: Agent, qc = rosterClient) {
     throw new Error('Hermes couldn’t finish removing this agent.', { cause })
   }
   if (!valid()) return
-  // What its chats last said leaves Murmur's server with it.
-  forgetSaid(agent.id)
-  setPendingLook(agent.id)
+  await forgetAgent(agent.id, qc, true)
+}
+
+/** Only the tab that deleted the agent tells Murmur's server and clears the shared database. */
+export function forgetAgent(id: string, qc: QueryClient | undefined, here = false) {
+  const hermes = hermesOf(id)
+  const ids = forgetChats((agent) => agent === id)
+  const kept = savedRoster(hermes)
+  const name = profileOf(id)
+  if (kept) {
+    const last = kept.agents.find((a) => a.id === name)?.lastChat
+    if (last) ids.add(last.id)
+    keepOn(ROSTER_KEY, hermes, { ...kept, agents: kept.agents.filter((a) => a.id !== name) })
+  }
+  forgetAgentPlaces(id, ids)
+  for (const query of qc?.getQueryCache().getAll() ?? []) {
+    if (query.queryKey[1] === id) collectChats(ids, query.queryKey, query.state.data)
+  }
+  const done = forgetKeptAgent(id, ids, here)
+  if (here) tellTabs(id, { kind: 'agent-deleted' })
+  forgetSaid(id, undefined, here)
+  setPendingLook(id)
+  hues.set(id, undefined)
+  keptByAgent('murmur:telegram').set(id, undefined)
+  if (qc) {
+    void qc.cancelQueries({ queryKey: agentsKey })
+    qc.setQueryData<Agent[]>(agentsKey, (list) => list?.filter((a) => a.id !== id))
+    qc.removeQueries({ predicate: (q) => q.queryKey[1] === id })
+    void qc.resetQueries({ queryKey: ['search'] })
+  }
+  return done
 }
 
 /** Closes the agent's chats that are open in Hermes, so none outlives it there: Hermes keeps a deleted

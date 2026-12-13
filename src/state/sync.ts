@@ -10,7 +10,7 @@ import { gateway, type GatewayEvent } from '@/hermes/gateway'
 import { refreshActivity } from '@/state/status'
 import { agentIdOn, hermesOf, profileOf } from '@/hermes/instance'
 import { changeChatName } from '@/state/search'
-import { agentsKey } from './agents'
+import { agentsKey, forgetAgent } from './agents'
 import { hearTabs } from './tabs'
 import { chatGone, getChat, showChatTitle, useChats } from '@/state/chats'
 import { SAID_WHOLE_MS } from '@shared/said.ts'
@@ -28,6 +28,8 @@ export function wireSessionLists(qc: QueryClient) {
     } else if (change.kind === 'renamed') {
       showChatTitle(change.id, agent, change.title)
       changeChatName(qc, agent, change.id, change.title)
+    } else if (change.kind === 'agent-deleted') {
+      void forgetAgent(agent, qc)
     } else if (change.kind === 'roster') {
       void qc.invalidateQueries({ queryKey: agentsKey })
     }

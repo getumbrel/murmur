@@ -57,7 +57,7 @@ import { errandsOf, isYours, sentItems, wakeItems, wakeReason, withSeenHelpers, 
 import { sameRunning, stillRunning, type Kept, type Running } from '@/features/chat/running'
 import { along, madeRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'
 import { reportHere } from '@/state/routines'
-import { deletedChats, keepChat, keptChat, onForgetKeptFor, stillOn } from '@/state/kept'
+import { agentRemoved, deletedChats, keepChat, keptChat, onForgetKeptFor, stillOn } from '@/state/kept'
 import { tellTabs } from './tabs'
 import { readingRow } from '@/lib/restore'
 import { forgetSaid } from '@/state/said'
@@ -751,7 +751,7 @@ const turnBegan = new Map<string, number>()
 
 /** Load a stored chat and attach to it so its live events reach us. */
 export function openChat(id: string, profile: string, speaker?: Speaker): Promise<void> {
-  if (deletedChats(profile)?.has(id)) return Promise.reject(new Error('Chat deleted'))
+  if (agentRemoved(profile) || deletedChats(profile)?.has(id)) return Promise.reject(new Error('Chat deleted'))
   ensure(id, profile)
   patch(id, () => ({ speaker }))
   viewing.add(id)
@@ -857,7 +857,7 @@ const lastSeen = new Map<string, { items: ChatItem[]; title?: string; at: number
 export async function findKept(id: string, profile: string, opening = false) {
   const valid = stillOn(hermesOf(profile))
   const kept = await keptChat(id, profile, readingRow(id))
-  if (!valid() || deletedChats(profile)?.has(id)) return
+  if (!valid() || agentRemoved(profile) || deletedChats(profile)?.has(id)) return
   const chat = getChat(id)
   if (chat?.ready || (!opening && !viewing.has(id))) return
   if (opening && kept) ensure(id, profile)
@@ -2764,6 +2764,10 @@ async function deleteHere(id: string, profile: string, hermes: string | null, cl
 function forget(id: string) {
   const live = getChat(id)?.runtimeId
   if (live) runtimeToStored.delete(live)
+  untold.delete(id)
+  begunElsewhere.delete(id)
+  runningCalls.delete(id)
+  turnBegan.delete(id)
   lastSeen.delete(id)
   absent.delete(id)
   opening.delete(id)
@@ -2791,15 +2795,20 @@ function forget(id: string) {
 }
 
 // A restored page can still be waiting on history when the address changes.
-onForgetKeptFor((hermes) => {
+onForgetKeptFor((hermes) => forgetChats((agent) => hermesOf(agent) === hermes))
+
+export function forgetChats(matches: (agent: string) => boolean) {
+  const ids = new Set<string>()
   const chats = { ...useChats.getState().chats }
   for (const chat of Object.values(chats)) {
-    if (hermesOf(chat.profile) !== hermes) continue
+    if (!matches(chat.profile)) continue
+    ids.add(chat.id)
     forget(chat.id)
     delete chats[chat.id]
   }
   useChats.setState({ chats })
-})
+  return ids
+}
 
 // ── Approvals and questions ─────────────────────────────────────────────────
 

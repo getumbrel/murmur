@@ -9,6 +9,7 @@ type Change =
   | { kind: 'deleted'; id: string }
   | { kind: 'renamed'; id: string; title: string }
   | { kind: 'roster' }
+  | { kind: 'agent-deleted' }
 
 export function tellTabs(agent: string, change: Change) {
   const key = scoped(KEY, hermesOf(agent))

@@ -11,10 +11,10 @@
 // whose agents go by their plain names in it (hermes/instance.ts), and notes
 // the Hermes whose agent it's about. Signing out of Murmur forgets all of it,
 // removing a Hermes forgets its own, and deleting a chat forgets that chat
-// and what it last said (as deleting an agent does all its chats last said).
+// and what it last said. Deleting an agent forgets all its chats.
 
 import { hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query'
-import { firstHermes, hermesIds, hermesOf, scopeOf } from '@/hermes/instance'
+import { firstHermes, hermesIds, hermesOf, profileOf, scoped, scopeOf } from '@/hermes/instance'
 import { keepOn, keptOn } from '@/hermes/kept'
 import type { ChatItem } from '@/features/chat/types'
 
@@ -48,6 +48,30 @@ function generation(of: string) {
 
 function current(of: string, saved = 0) {
   return !signedOut && generation(of) === saved && (keptOn<number>(GENERATION, of) ?? saved) === saved
+}
+
+// Until a sleeping tab hears which agent was removed, it can't save an
+// old copy. Only a number stays on disk, never the deleted agent's name.
+const ROSTER_REVISION = 'murmur:roster-revision'
+const revisions = new Map<string, number>()
+const departed = new Set<string>()
+
+export const rosterRevision = (hermes: string | null) => keptOn<number>(ROSTER_REVISION, hermes) ?? 0
+
+function revision(hermes: string | null) {
+  const of = scopeOf(hermes)
+  if (!revisions.has(of)) revisions.set(of, rosterRevision(hermes))
+  return revisions.get(of)!
+}
+
+/** A new agent can have the same name as one removed before. */
+export const agentListed = (agent: string) => departed.delete(agent)
+export const agentRemoved = (agent: string) => departed.has(agent)
+
+function canKeep(agent: unknown) {
+  if (typeof agent !== 'string') return true
+  const hermes = hermesOf(agent)
+  return !departed.has(agent) && revision(hermes) === rosterRevision(hermes)
 }
 
 /** Does a read that began now still belong to this Hermes? */
@@ -192,13 +216,16 @@ const hasChats = (key: QueryKey) => key[0] === 'chats' || key[0] === 'routine-ru
  * already answered is left alone. Call once, with the app's query client.
  */
 export function keepLists(qc: QueryClient) {
-  for (const id of hermesIds()) generation(scopeOf(id))
+  for (const id of [firstHermes(), ...hermesIds()]) {
+    generation(scopeOf(id))
+    revision(id)
+  }
   const ready = run<KeptList[]>(LISTS, 'readonly', (s) => s.getAll(all(filedUnder(firstHermes()))))
     .then((lists) => {
       const stale: string[] = []
       const usable: KeptList[] = []
       for (const list of lists ?? []) {
-        if (!current(list.of, list.generation)) continue
+        if (!current(list.of, list.generation) || !canKeep(list.queryKey[1])) continue
         if (list.version !== VERSION || Date.now() - list.at > LIST_LIFE_MS) stale.push(list.key)
         else {
           if (list.removed) rememberRemoved(String(list.queryKey[1]), list.removed)
@@ -255,7 +282,7 @@ export function keepLists(qc: QueryClient) {
         generation: saved,
       }
       void run(LISTS, 'readwrite', (s) => {
-        if (!current(of, saved)) return
+        if (!current(of, saved) || !canKeep(list.queryKey[1])) return
         if (!hasChats(list.queryKey)) return void s.put(list)
         const key = linesKey(String(list.queryKey[1]))
         const kept = s.get(key) as IDBRequest<KeptList | undefined>
@@ -353,7 +380,7 @@ export function keepChat(chat: { id: string; profile: string; title?: string; it
   return run([CHATS, LISTS], 'readwrite', (s, tx) => {
     const lookup = tx.objectStore(LISTS).get(lines) as IDBRequest<KeptList | undefined>
     lookup.onsuccess = () => {
-      if (!current(of, saved)) return
+      if (!current(of, saved) || !canKeep(chat.profile)) return
       if (current(of, lookup.result?.generation) && lookup.result?.removed?.includes(chat.id)) return
       s.put(row)
     }
@@ -383,7 +410,7 @@ export async function keptChat(id: string, agentId: string, reading?: string): P
   const key = filedUnder(hermes) + id
   const row = await run<KeptChatRow | undefined>(CHATS, 'readonly', (s) => s.get(key)).catch(() => undefined)
   if (!row || row.profile !== agentId || row.version !== VERSION || !row.items.length) return undefined
-  if (!current(scopeOf(hermes), row.generation) || deletedChats(agentId)?.has(id)) return undefined
+  if (!canKeep(agentId) || !current(scopeOf(hermes), row.generation) || deletedChats(agentId)?.has(id)) return undefined
   const shown = row.earlier && indexOfRow(row.earlier, reading) >= 0 ? row.earlier : row.items
   const items = shown.map((i): ChatItem =>
     i.kind === 'helper' && (i.status === 'running' || i.status === 'unheard') ? { ...i, status: 'unasked', line: undefined, endedAt: undefined } : i,
@@ -401,7 +428,7 @@ export function forgetKeptChat(id: string, agent: string) {
   const gone = new Set([id])
   const chats = ['chats', agent]
   void run([LISTS, CHATS], 'readwrite', (s, tx) => {
-    if (!current(of, saved)) return
+    if (!current(of, saved) || !canKeep(agent)) return
     tx.objectStore(CHATS).delete(filedUnder(hermes) + id)
     for (const queryKey of [chats, [...chats, 'archived'], [...chats, 'activity'], ['routine-runs', agent], [...chats, 'said']]) {
       const key = prefix + hashKey(queryKey)
@@ -421,6 +448,70 @@ export function forgetKeptChat(id: string, agent: string) {
 
 // ── Forgetting ──────────────────────────────────────────────────────────────
 
+/** Chat names also turn up in lists whose transcripts aren't kept here anymore. */
+export function collectChats(ids: Set<string>, key: QueryKey, data: unknown) {
+  if (key[0] === 'run-of' && typeof key[2] === 'string') ids.add(key[2])
+  if ((!hasChats(key) && key[0] !== 'chat-titles') || !data) return
+  const rows = data as { pinned?: { id: string }[]; said?: object; at?: object }
+  for (const row of Array.isArray(data) ? data : rows.pinned ?? []) if (row.id) ids.add(row.id)
+  for (const id of Object.keys(rows.said ?? rows.at ?? {})) ids.add(id)
+}
+
+/** Remove a whole agent in one transaction. Other tabs only need to retire their own reads and writes. */
+export async function forgetKeptAgent(agent: string, ids: Set<string>, here: boolean) {
+  const hermes = hermesOf(agent)
+  const of = scopeOf(hermes)
+  const valid = stillOn(hermes)
+  departed.add(agent)
+  removed.delete(agent)
+  if (here) keepOn(ROSTER_REVISION, hermes, rosterRevision(hermes) + 1)
+  revisions.set(of, rosterRevision(hermes))
+  if (here) {
+    // The same Hermes may once have been first, with plain names in its lists.
+    const name = profileOf(agent)
+    const belongs = (id: unknown) => id === name || id === `${hermes}~${name}`
+    await run([LISTS, CHATS], 'readwrite', (lists, tx) => {
+      const chats = tx.objectStore(CHATS)
+      const copies = chats.getAll(all(filedUnder(hermes))) as IDBRequest<KeptChatRow[]>
+      copies.onsuccess = () => {
+        if (!valid()) return
+        for (const row of copies.result) {
+          if (!belongs(row.profile)) continue
+          ids.add(row.id)
+          chats.delete(row.key)
+        }
+      }
+      const saved = lists.getAll() as IDBRequest<KeptList[]>
+      saved.onsuccess = () => {
+        if (!valid()) return
+        for (const row of saved.result) {
+          if (row.of !== of || !belongs(row.queryKey[1])) continue
+          collectChats(ids, row.queryKey, row.data)
+          for (const id of row.removed ?? []) ids.add(id)
+          lists.delete(row.key)
+        }
+      }
+    }).catch(() => {})
+  }
+  if (!valid()) return
+  const seen = keptOn<Record<string, number>>('murmur:seen', hermes)
+  try {
+    localStorage.removeItem('murmur:chats-tall:' + agent)
+    for (const key of ['draft:', 'draft-quote:', 'draft-quotes:']) {
+      localStorage.removeItem(scoped('murmur:' + key, hermes) + profileOf(agent) + ':new')
+    }
+    for (const id of ids) {
+      if (seen) delete seen[id]
+      for (const key of ['draft:', 'draft-quote:', 'draft-quotes:', 'outbox:', 'chat-pick:', 'stand-in:']) {
+        localStorage.removeItem(scoped('murmur:' + key, hermes) + id)
+      }
+    }
+    if (seen) keepOn('murmur:seen', hermes, seen)
+  } catch {
+    // No storage in this window.
+  }
+}
+
 const forgetting = new Set<(hermes: string) => void>()
 
 /** Let go of any local copies at the same time as the ones on disk. */
@@ -437,6 +528,8 @@ export function forgetKeptFor(hermes: string) {
   generations.set(of, next === here ? here + 1 : next)
   if (next === here) keepOn(GENERATION, of, here + 1)
   for (const agent of removed.keys()) if (hermesOf(agent) === hermes) removed.delete(agent)
+  for (const agent of departed) if (hermesOf(agent) === hermes) departed.delete(agent)
+  revisions.delete(of)
   for (const forget of forgetting) forget(hermes)
   // Another tab has already cleared the old copy and may have saved the new one.
   if (next !== here) return
@@ -456,6 +549,8 @@ export function forgetKeptFor(hermes: string) {
 /** Forget everything kept, for every Hermes: signing out of Murmur locks them all. */
 export function forgetKept() {
   signedOut = true
+  departed.clear()
+  revisions.clear()
   removed.clear()
   return new Promise<void>((resolve) => {
     const done = () => resolve()

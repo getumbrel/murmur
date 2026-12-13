@@ -90,6 +90,29 @@ describe('where a phone keeps its place', () => {
     expect(pageTop('/agent/48', true)).toBe(0)
   })
 
+  it('forgets the removed agent’s pages even if the old chat takes one last reading', async () => {
+    const { markPlace, forgetAgentPlaces, pageTop } = await device(false)
+    const { forgetKeptAgent, agentListed } = await import('@/state/kept')
+    Object.assign(window, { localStorage, sessionStorage })
+    for (const path of ['/agent/atlas2', '/agent/atlas', '/chat/atlas/walk']) {
+      location.pathname = path
+      markPlace(path, { top: 40 })
+    }
+    const key = 'murmur@river:place'
+    localStorage.setItem(key, sessionStorage.getItem(key)!)
+    const chats = new Set<string>()
+    forgetAgentPlaces('atlas', chats)
+    await forgetKeptAgent('atlas', chats, false)
+    markPlace(location.pathname, { top: 50 })
+    expect([...chats]).toEqual(['walk'])
+    for (const storage of [sessionStorage, localStorage]) {
+      expect(JSON.parse(storage.getItem(key)!)).toEqual([{ path: '/agent/atlas2', top: 40 }])
+    }
+    agentListed('atlas')
+    markPlace(location.pathname, { top: 20 })
+    expect(pageTop(location.pathname, true)).toBe(20)
+  })
+
   it('holds a row still through a late arrival above it, until a touch', async () => {
     const { markPlace, restorePlace, watchPage } = await device(false)
     vi.useFakeTimers()
