@@ -213,3 +213,28 @@ describe('a chat Hermes turns away', () => {
     expect(resume).toHaveBeenCalledTimes(tries)
   })
 })
+
+it('attaches to the owner even when the other server lists a copy while history loads', async () => {
+  const { setHermesIds } = await import('@/hermes/instance')
+  const { noteAnswer, routeCall } = await import('@/hermes/route')
+  const { rpc } = await import('@/hermes/gateway')
+  setHermesIds(['env', 'vps'])
+  let finish!: () => void
+  get.mockImplementation(async (path: string) => {
+    if (!path.includes('/messages')) throw new HermesError(404)
+    return new Promise((resolve) => { finish = () => resolve({ messages: [] }) })
+  })
+  let destination: string | null = null
+  resume.mockImplementationOnce(async () => {
+    const [method, params, , server] = vi.mocked(rpc).mock.calls.at(-1)!
+    destination = routeCall(method, params!, server).hermes
+    return LIVE
+  })
+  const opening = openChat('late-list', 'default')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(resume).not.toHaveBeenCalled()
+  noteAnswer('vps', { sessions: [{ id: 'late-list', profile: 'default' }] })
+  finish()
+  await opening
+  expect(destination).toBe('env')
+})

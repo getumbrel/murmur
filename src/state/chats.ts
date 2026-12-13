@@ -1120,7 +1120,7 @@ async function resume(id: string, first: boolean) {
       source: 'desktop',
       omit_messages: true,
       lazy: true,
-    })
+    }, undefined, hermesOf(chat.profile), valid)
   } finally {
     attaching--
   }
