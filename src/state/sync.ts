@@ -13,6 +13,7 @@ import { changeChatName, changeHomePin, homePagesFor } from '@/state/search'
 import { agentsKey, forgetAgent } from './agents'
 import { hearTabs } from './tabs'
 import { chatGone, getChat, showChatTitle, useChats } from '@/state/chats'
+import type { Listing } from '@/features/home/windows'
 import { SAID_WHOLE_MS } from '@shared/said.ts'
 
 /** Hermes 0.22's `browser_vault` with action save_login, or 0.21's `browser_vault_save_login`. */
@@ -118,8 +119,22 @@ export function wireSessionLists(qc: QueryClient) {
       await refreshActivity(ev)
       qc.removeQueries({ queryKey: ['search'], type: 'inactive' })
       void qc.invalidateQueries({ queryKey: ['search'] })
-      void qc.invalidateQueries({ queryKey: ['home-pages'], predicate: ({ queryKey: [, server, owner] }) =>
-        pages.has(server as string | null) && (!owner || affected(owner)) })
+      const home = { queryKey: ['home-pages'], predicate: ({ queryKey: [, server, owner] }: Query) =>
+        pages.has(server as string | null) && (!owner || affected(owner)) }
+      qc.setQueriesData<Listing>(home, listing => {
+        const source = listing?.parts[0]
+        if (!source || listing.individual) return
+        const ids = new Set(listing.changed)
+        if (all.has(source.server) || listing.changed === null) return { ...listing, changed: null }
+        for (const agent of named) {
+          if (hermesOf(agent) !== source.server || (source.owner && source.owner !== agent)) continue
+          const changes = batch.get(agent)
+          if (!changes?.size) return { ...listing, changed: null }
+          for (const id of changes) ids.add(id)
+        }
+        return { ...listing, changed: [...ids] }
+      })
+      void qc.invalidateQueries(home)
       void qc.invalidateQueries({
         queryKey: ['chats'],
         predicate: ({ queryKey: [, agent, what], state }) => {

@@ -28,7 +28,7 @@ it.each([source, { server: null }])('shows a pin beyond the first two pages and 
   expect(shown().flatMap(s => s.items).filter(c => c.id === last.id)).toHaveLength(1)
   pinned = false
   const refresh = vi.fn(read)
-  parts = await readWindows(from, parts, false, refresh)
+  parts = await readWindows(from, parts, false, refresh, [])
   expect(refresh).toHaveBeenCalledTimes(1)
   expect(shown().map(s => s.label)).toEqual(['Today'])
   expect(shown()[0].items.map(c => c.id)).toEqual(list.map(r => r.id))
@@ -55,7 +55,7 @@ it('catches a shifted boundary and only refreshes the start when its last row is
   let parts = await readWindows(source, [], false, read)
   for (let i=0;i<3;i++) parts = await readWindows(source, parts, true, read)
   read.mockClear()
-  expect(await readWindows(source, parts, false, read)).toEqual(parts)
+  expect(await readWindows(source, parts, false, read, ['n1'])).toEqual(parts)
   expect(read).toHaveBeenCalledTimes(1)
 })
 
@@ -104,4 +104,36 @@ it('keeps the combined prefix while a slower individual list catches up', async 
   } finally {
     get.mockRestore()
   }
+})
+
+it('refreshes an older title on an unchanged boundary', async () => {
+  const list = rows.slice(0, 120).map((r) => ({ ...r, title: 'original' }))
+  const parts = await readWindows(source, await readWindows(source, [], false, page(list)), true, page(list))
+  const renamed = list.map((r) => (r.id === 'n80' ? { ...r, title: 'new title' } : r))
+  const read = vi.fn(page(renamed))
+  const result = await readWindows(source, parts, false, read)
+
+  expect(directChats(result, [owner]).find((c) => c.id === 'n80')?.title).toBe('new title')
+})
+
+it('does not endlessly advance when an individual source repeats a full page with no total', async () => {
+  const read = vi.fn(async (_offset: number, limit: number) => ({ sessions: rows.slice(0, limit) }))
+  const initial = await readWindows(source, [], false, read)
+  let parts = initial
+  expect(usable(initial[0].page, 0, 60, false)).toBe(true)
+  for (let i = 0; i < 6 && frontier(parts).next.length; i++) parts = await readWindows(source, parts, true, read)
+
+  expect(frontier(parts).next).toEqual([])
+  expect(parts).toHaveLength(1)
+  expect(parts[0].stalled).toBe(true)
+  expect(read).toHaveBeenCalledTimes(4)
+})
+
+it('rechecks just the named older page and the head while offsets are stable', async () => {
+  let parts = await readWindows(source, [], false, page(rows))
+  for (let i = 0; i < 3; i++) parts = await readWindows(source, parts, true, page(rows))
+  const read = vi.fn(page(rows.map(r => r.id === 'n145' ? { ...r, title: 'Beach plans' } : r)))
+  const fresh = await readWindows(source, parts, false, read, ['n145'])
+  expect(read.mock.calls).toEqual([[0, 60], [120, 60]])
+  expect(fresh[2].page.sessions[25].title).toBe('Beach plans')
 })

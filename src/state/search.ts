@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '@/hermes/rest'
 import { useConnections } from '@/hermes/gateway'
 import { rewriteKeptList } from './kept'
-import type { Part } from '@/features/home/windows'
+import type { Listing } from '@/features/home/windows'
 import type { Page, Stored } from '@/features/agent-page/pages'
 import { agentIdOn, hermesIds, hermesOf, noteHome } from '@/hermes/instance'
 import { agentsKey, changeKeptName, fetchChatRows, readable, useAgents, type Agent, type ChatSummary } from '@/state/agents'
@@ -155,8 +155,6 @@ export type Session = {
 
 /** How many of an agent's chats are searched by name: the most recently active, two pages of them. */
 const TITLES = 200
-
-type Listing = { parts: Part[] }
 
 export const homePagesFor = (agent: string): QueryFilters => ({
   queryKey: ['home-pages', hermesOf(agent)],
