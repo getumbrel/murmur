@@ -516,10 +516,13 @@ function forgetChatStorage(hermes: string | null, id?: string) {
       for (const prefix of prefixes) localStorage.removeItem(prefix + id)
       return
     }
-    for (let i = localStorage.length - 1; i >= 0; i--) {
+    // Removing a key can reorder even the ones before it.
+    const remove: string[] = []
+    for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i)
-      if (key && prefixes.some((prefix) => key.startsWith(prefix))) localStorage.removeItem(key)
+      if (key && prefixes.some((prefix) => key.startsWith(prefix))) remove.push(key)
     }
+    for (const key of remove) localStorage.removeItem(key)
   } catch {
     // No storage in this window.
   }
