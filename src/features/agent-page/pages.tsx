@@ -26,7 +26,6 @@ export function appendOlder(first: ChatSummary[], pages: Page[], gone?: Readonly
   return rows
 }
 
-
 /** Page two starts at the first ordinary chat outside fetchAgentChats' window. */
 export function useOlder(agent: string | undefined, first: ChatSummary[] | undefined) {
   const possible = !!agent && !!first && first.length >= PAGE
@@ -52,7 +51,7 @@ export function useOlder(agent: string | undefined, first: ChatSummary[] | undef
     paging: possible ? {
       more: older.hasNextPage || !older.data,
       busy: older.isFetching,
-      failed: older.isError,
+      failed: older.isError || older.isPaused,
       load: older.isError && !older.isFetchNextPageError ? older.refetch : older.fetchNextPage,
     } : undefined,
   }
@@ -87,4 +86,3 @@ export function MoreChats({ paging, searching = false }: { paging?: Paging; sear
     </div>
   )
 }
-

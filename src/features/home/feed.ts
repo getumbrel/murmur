@@ -103,7 +103,14 @@ export function useFeed() {
   const qc = useQueryClient()
   const { data: agents = [] } = useAgents()
   const servers = useMemo(() => [...byHermes(agents.map(a => a.id)).keys()], [agents])
-  const [extra, setExtra] = useState<Window[]>([])
+  // Back can return to a row several pages down. Have every window that's
+  // still in memory drawn before the router puts the page back in place.
+  const [extra, setExtra] = useState<Window[]>(() =>
+    qc.getQueriesData<Part>({ queryKey: ['agents', 'home'] })
+      .flatMap(([, part]) => part?.offset && servers.includes(part.server)
+        ? [{ server: part.server, offset: part.offset }] : [])
+      .sort((a, b) => a.offset - b.offset),
+  )
   const windows = [...servers.map(server => ({ server, offset: 0 })), ...extra.filter(w => servers.includes(w.server))]
   const pages = useQueries({ queries: windows.map(({ server, offset }) => ({
     queryKey: ['agents', 'home', server, offset],
