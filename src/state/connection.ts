@@ -22,8 +22,9 @@ import {
   scoped,
   setHermesIds,
 } from '@/hermes/instance'
-import { forgetKept, forgetKeptFor } from '@/state/kept'
+import { forgetKept, forgetKeptFor, signedInAgain } from '@/state/kept'
 import { openedKept } from '@/lib/keep-app'
+import { forgetPlaces, rememberPlaces } from '@/lib/restore'
 
 export type ConnectionMode = 'token' | 'password' | 'sso' | 'unknown'
 /** How a Hermes behind a sign-in lets people in: a password, single sign-on, or both. */
@@ -300,6 +301,7 @@ let leaving = false
 export function startOver() {
   if (leaving) return
   leaving = true
+  forgetPlaces()
   stopGateway()
   location.replace('/')
 }
@@ -373,6 +375,7 @@ export type MurmurSession = { required: boolean; signedIn: boolean }
  * them, for each Hermes.
  */
 async function forgetAll() {
+  forgetPlaces()
   forgetForEveryHermes('murmur:roster')
   forgetForEveryHermes(KEPT_KEY)
   await forgetKept()
@@ -419,6 +422,8 @@ export function useMurmurSession() {
       return false
     }
     if (res.ok) {
+      signedInAgain()
+      rememberPlaces()
       setSession({ required: true, signedIn: true })
       return true
     }

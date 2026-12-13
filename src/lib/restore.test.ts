@@ -1,0 +1,112 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readingWindow, returningTo, watchPosition } from './restore'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+describe('returning to a screen', () => {
+  const chat = '/chat/second~atlas/river'
+
+  it('reopens the last screen from the Home Screen icon and respects an explicit destination', () => {
+    expect(returningTo('/', chat, true)).toBe(chat)
+    expect(returningTo('/', chat, false)).toBeUndefined()
+    expect(returningTo(chat, chat, false)).toBe(chat)
+    expect(returningTo('/agent/atlas', chat, true)).toBeUndefined()
+    expect(returningTo('/new', chat, true)).toBeUndefined()
+  })
+
+  it('never replays an action or opens a link from storage', () => {
+    for (const path of ['/new', '/welcome', '/__app/enter', '//another', '/agent/%', '/chat/a/%2e.', chat + '?go=1', chat + '#here']) {
+      expect(returningTo('/', path, true)).toBeUndefined()
+    }
+  })
+
+  it('opens a long chat around the same row even when the pages on either side changed', () => {
+    const rows = Array.from({ length: 300 }, (_, i) => ({ id: 'h' + (i + 200) }))
+    const reading = { row: 'h320', first: 'h230', last: 'h350', offset: -12, top: 2400 }
+    expect(readingWindow(rows, reading, 60)).toEqual({ first: 'h230', last: 'h350' })
+    expect(readingWindow(rows.slice(50), reading, 60)).toEqual({ first: 'h260', last: 'h350' })
+    expect(readingWindow(rows.slice(150), reading, 60)).toBeUndefined()
+  })
+
+  it('takes a last reading before a pending scroll can settle, and lets go when the screen closes', () => {
+    vi.useFakeTimers()
+    const page = new EventTarget()
+    const doc = Object.assign(new EventTarget(), { hidden: false })
+    vi.stubGlobal('window', page)
+    vi.stubGlobal('document', doc)
+    const save = vi.fn()
+    const stop = watchPosition(window, save)
+    page.dispatchEvent(new Event('scroll'))
+    doc.dispatchEvent(new Event('visibilitychange'))
+    expect(save).not.toHaveBeenCalled()
+    doc.hidden = true
+    doc.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(150)
+    expect(save).toHaveBeenCalledTimes(1)
+    doc.dispatchEvent(new Event('freeze'))
+    page.dispatchEvent(new Event('pagehide'))
+    stop()
+    page.dispatchEvent(new Event('pagehide'))
+    expect(save).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('where a phone keeps its place', () => {
+  async function device(installed: boolean) {
+    vi.resetModules()
+    const storage = () => {
+      const values: Record<string, string> = {}
+      return Object.assign(values, {
+        getItem: (key: string) => values[key] ?? null,
+        setItem: (key: string, value: string) => void (values[key] = value),
+        removeItem: (key: string) => delete values[key],
+      })
+    }
+    vi.stubGlobal('document', { cookie: 'murmur_servers=river', documentElement: { dataset: {} } })
+    vi.stubGlobal('location', { pathname: '/', search: '', hash: '' })
+    vi.stubGlobal('history', { replaceState: (_: unknown, _title: string, path: string) => (location.pathname = path) })
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: installed }) })
+    vi.stubGlobal('localStorage', storage())
+    vi.stubGlobal('sessionStorage', storage())
+    return import('./restore')
+  }
+
+  it('keeps a bounded list for this tab, without taking another tab there', async () => {
+    const { markPlace, pageTop, restorePlace, leavePlace } = await device(false)
+    for (let i = 0; i < 50; i++) {
+      location.pathname = '/agent/' + i
+      markPlace(location.pathname, { top: i })
+    }
+    expect(JSON.parse(sessionStorage.getItem('murmur@river:place')!)).toHaveLength(40)
+    expect(localStorage.getItem('murmur@river:place')).toBeNull()
+    restorePlace()
+    expect(pageTop('/agent/49')).toBe(49)
+    expect(pageTop('/agent/48')).toBe(0)
+    expect(pageTop('/agent/48', true)).toBe(48)
+    leavePlace('/agent/48', true)
+    expect(pageTop('/agent/48', true)).toBe(0)
+  })
+
+  it('returns from the icon, leaves links alone and cannot write the old place back after sign-out', async () => {
+    const { markPlace, restorePlace, readingAt, forgetPlaces } = await device(true)
+    const path = '/chat/atlas/walk'
+    location.pathname = path
+    const reading = { row: 'h123', offset: -10, top: 1030 }
+    markPlace(path, { reading })
+    location.pathname = '/'
+    location.search = '?hermes=other'
+    restorePlace()
+    expect(location.pathname).toBe('/')
+    location.search = ''
+    restorePlace()
+    expect(location.pathname).toBe(path)
+    expect(readingAt(path)).toEqual(reading)
+    forgetPlaces()
+    markPlace(path, { top: 20 })
+    expect(localStorage.getItem('murmur@river:place')).toBeNull()
+    expect(readingAt(path)).toBeUndefined()
+  })
+})

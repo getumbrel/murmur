@@ -24,6 +24,7 @@ import {
 import { ChevronLeft, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { useIsRoomy } from '@/lib/use-media'
+import { restoringSheet, watchSheet } from '@/lib/restore'
 import { edges } from '@/lib/shape'
 
 // One surface, two shapes: a bottom sheet you can flick away on phones (and on
@@ -92,7 +93,8 @@ export function Sheet({
   const opener = useRef<HTMLElement | null>(null)
 
   // Scrim = its own level × how far the sheet has been dragged away.
-  const level = useMotionValue(0)
+  const [restored] = useState(() => open && restoringSheet())
+  const level = useMotionValue(restored ? 1 : 0)
   const pull = useMotionValue(1)
   const scrim = useTransform(() => level.get() * pull.get())
   useScrim(id, open, level, reduce ? fade : open ? enter : leave)
@@ -121,7 +123,7 @@ export function Sheet({
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <AnimatePresence onExitComplete={() => pull.set(1)}>
+      <AnimatePresence initial={!restored} onExitComplete={() => pull.set(1)}>
         {open && (
           <Dialog.Portal forceMount>
             <Dialog.Overlay asChild forceMount>
@@ -321,8 +323,12 @@ function SheetHeader({
 // a pinned bar reaches past to meet the sheet's edges; `--sheet-hold` is the
 // height a search holds it at while results come and go.
 function SheetBody({ className, children }: { className: string; children: ReactNode }) {
+  const body = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (body.current) return watchSheet(body.current)
+  }, [])
   return (
-    <div data-sheet-body="" className={cn('min-h-0 flex-1 overflow-y-auto pr-(--sheet-r) pl-(--sheet-l)', className)}>
+    <div ref={body} data-sheet-body="" className={cn('min-h-0 flex-1 overflow-y-auto pr-(--sheet-r) pl-(--sheet-l)', className)}>
       <div className="min-h-(--sheet-hold)">{children}</div>
     </div>
   )

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useSheetState } from '@/lib/restore'
 import { useLocation } from 'wouter'
 import { SquarePen } from 'lucide-react'
 import { GlassButton } from '@/ui/glass'
@@ -16,7 +16,7 @@ import { Everyone, type To } from '@/features/share/share-sheet'
 
 export function NewChatButton({ solo, className }: { solo: Agent | undefined; className?: string }) {
   const [, navigate] = useLocation()
-  const [picking, setPicking] = useState(false)
+  const [picking, setPicking] = useSheetState<boolean>('newChat', false)
   const agents = useAgents().data
   const groups = useGroupSummaries().data
   const several = (agents?.length ?? 0) > 1 || !!groups?.length

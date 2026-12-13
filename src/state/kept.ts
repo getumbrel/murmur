@@ -5,8 +5,8 @@
 // local storage, so it's there before anything is drawn (state/agents.ts).
 //
 // Nothing is ever answered from here while Hermes can answer: a kept list is
-// shown and asked for afresh at once, and a kept conversation only stands in
-// while the real one can't be read. A conversation is filed under the Hermes
+// shown and asked for afresh at once, and a kept conversation stands in
+// while the real one is read. A conversation is filed under the Hermes
 // it's on. A list is filed under the Hermes that was first when it was seen,
 // whose agents go by their plain names in it (hermes/instance.ts), and notes
 // the Hermes whose agent it's about. Signing out of Murmur forgets all of it,
@@ -34,6 +34,11 @@ const filedUnder = (hermes: string | null | undefined) => `${scopeOf(hermes)}\n`
 const all = (prefix: string) => IDBKeyRange.bound(prefix, `${prefix}￿`)
 
 let opening: Promise<IDBDatabase> | undefined
+let signedOut = false
+
+export function signedInAgain() {
+  signedOut = false
+}
 
 /** Rejects where there's no storage (a private window, an old browser): nothing is kept there. */
 function db() {
@@ -60,6 +65,7 @@ function db() {
 }
 
 async function run<T>(store: string, mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDBRequest<T> | void) {
+  if (signedOut) return
   const tx = (await db()).transaction(store, mode)
   return new Promise<T | undefined>((resolve, reject) => {
     let request: IDBRequest<T> | void
@@ -88,12 +94,12 @@ type KeptList = {
 
 /**
  * The queries worth having without Hermes: an agent's chats and when each
- * last moved, its routines and what they found, and groups. Named by the
- * first word of their key. Nothing private beyond what Home already shows
- * (no memory, passwords, email or apps).
+ * last moved, the week's totals above them, routines and what they found,
+ * and groups. Never keep memory, passwords, email or apps.
  */
 const LISTED = new Set([
   'chats',
+  'week',
   'routines',
   'routine-runs',
   'routine-job-runs',
@@ -127,7 +133,7 @@ const aboutHermes = (key: QueryKey) => (typeof key[1] === 'string' ? hermesOf(ke
  * already answered is left alone. Call once, with the app's query client.
  */
 export function keepLists(qc: QueryClient) {
-  void run<KeptList[]>(LISTS, 'readonly', (s) => s.getAll(all(filedUnder(firstHermes()))))
+  const ready = run<KeptList[]>(LISTS, 'readonly', (s) => s.getAll(all(filedUnder(firstHermes()))))
     .then((lists) => {
       const stale: string[] = []
       for (const list of lists ?? []) {
@@ -138,12 +144,23 @@ export function keepLists(qc: QueryClient) {
     })
     .catch(() => {})
 
-  const waiting = new Map<string, ReturnType<typeof setTimeout>>()
+  const waiting = new Map<string, { timer: ReturnType<typeof setTimeout>; write: () => void }>()
+  const flush = () => {
+    for (const { timer, write } of waiting.values()) {
+      clearTimeout(timer)
+      write()
+    }
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => document.hidden && flush())
+    document.addEventListener('freeze', flush)
+    window.addEventListener('pagehide', flush)
+  }
   qc.getQueryCache().subscribe((event) => {
     const { query } = event
     // A list that's let go of isn't written down after it went (what a deleted agent's chats last said, state/said.ts).
     if (event.type === 'removed') {
-      clearTimeout(waiting.get(query.queryHash))
+      clearTimeout(waiting.get(query.queryHash)?.timer)
       waiting.delete(query.queryHash)
       return
     }
@@ -151,25 +168,24 @@ export function keepLists(qc: QueryClient) {
     // Only what Hermes said: a kept list put back above has no time.
     if (!listed(query) || !query.state.dataUpdatedAt || query.state.data === undefined) return
     if (passing(query)) return
-    clearTimeout(waiting.get(query.queryHash))
-    waiting.set(
-      query.queryHash,
-      setTimeout(() => {
-        waiting.delete(query.queryHash)
-        // (It may have given way to one that's passing while this waited.)
-        if (query.state.data === undefined || passing(query)) return
-        const list: KeptList = {
-          key: filedUnder(firstHermes()) + query.queryHash,
-          queryKey: query.queryKey,
-          data: query.state.data,
-          at: Date.now(),
-          version: VERSION,
-          of: scopeOf(aboutHermes(query.queryKey)),
-        }
-        void run(LISTS, 'readwrite', (s) => void s.put(list)).catch(() => {})
-      }, 800),
-    )
+    clearTimeout(waiting.get(query.queryHash)?.timer)
+    const write = () => {
+      waiting.delete(query.queryHash)
+      // (It may have given way to one that's passing while this waited.)
+      if (query.state.data === undefined || passing(query)) return
+      const list: KeptList = {
+        key: filedUnder(firstHermes()) + query.queryHash,
+        queryKey: query.queryKey,
+        data: query.state.data,
+        at: Date.now(),
+        version: VERSION,
+        of: scopeOf(aboutHermes(query.queryKey)),
+      }
+      void run(LISTS, 'readwrite', (s) => void s.put(list)).catch(() => {})
+    }
+    waiting.set(query.queryHash, { timer: setTimeout(write, 800), write })
   })
+  return ready
 }
 
 /**
@@ -203,12 +219,20 @@ export type KeptChat = {
   at: number
 }
 
-type KeptChatRow = KeptChat & { key: string; version: string }
+type KeptChatRow = KeptChat & { key: string; version: string; earlier?: ChatItem[] }
+
+function indexOfRow(items: ChatItem[], row?: string) {
+  if (!row) return -1
+  const id = row.replace(/^turn-/, '')
+  return items.findIndex((item) => item.id === id)
+}
 
 /** As it can be shown again: nothing still on its way, and no picture that only lived in the page that sent it. */
 function lasting(items: ChatItem[]): ChatItem[] {
   return items.slice(-MAX_ITEMS).flatMap((item): ChatItem[] => {
     if (item.kind === 'next') return []
+    // A question that's still open belongs to the live connection. Only it can put it back.
+    if ((item.kind === 'approval' || item.kind === 'clarify' || item.kind === 'secret') && item.status === 'pending') return []
     if (item.kind !== 'user') return [item]
     if (item.pending) return []
     const attachments = item.attachments?.map((a) => (a.kind === 'image' && a.url?.startsWith('blob:') ? { ...a, url: undefined } : a))
@@ -217,7 +241,10 @@ function lasting(items: ChatItem[]): ChatItem[] {
 }
 
 /** Keep a conversation as it stands now. */
-export function keepChat(chat: { id: string; profile: string; title?: string; items: ChatItem[] }) {
+export function keepChat(chat: { id: string; profile: string; title?: string; items: ChatItem[] }, reading?: string) {
+  // Keep the ordinary end for a fresh visit and, only when needed, the page being read further back.
+  const at = indexOfRow(chat.items, reading)
+  const earlier = at >= 0 && at < chat.items.length - MAX_ITEMS + 60
   const on = filedUnder(hermesOf(chat.profile))
   const row: KeptChatRow = {
     key: on + chat.id,
@@ -225,6 +252,7 @@ export function keepChat(chat: { id: string; profile: string; title?: string; it
     profile: chat.profile,
     title: chat.title,
     items: lasting(chat.items),
+    earlier: earlier ? lasting(chat.items.slice(Math.max(0, at - 120), at + 120)) : undefined,
     at: Date.now(),
     version: VERSION,
   }
@@ -249,11 +277,12 @@ async function thin(on: string) {
  * that were out read as sent, no more: whether they're at work now, or have been
  * heard from, is Hermes's to say once it can be asked.
  */
-export async function keptChat(id: string, agentId: string): Promise<KeptChat | undefined> {
+export async function keptChat(id: string, agentId: string, reading?: string): Promise<KeptChat | undefined> {
   const key = filedUnder(hermesOf(agentId)) + id
   const row = await run<KeptChatRow | undefined>(CHATS, 'readonly', (s) => s.get(key)).catch(() => undefined)
-  if (!row || row.version !== VERSION || !row.items.length) return undefined
-  const items = row.items.map((i): ChatItem =>
+  if (!row || row.profile !== agentId || row.version !== VERSION || !row.items.length) return undefined
+  const shown = row.earlier && indexOfRow(row.earlier, reading) >= 0 ? row.earlier : row.items
+  const items = shown.map((i): ChatItem =>
     i.kind === 'helper' && (i.status === 'running' || i.status === 'unheard') ? { ...i, status: 'unasked', line: undefined, endedAt: undefined } : i,
   )
   return { ...row, items }
@@ -285,6 +314,7 @@ export function forgetKeptFor(hermes: string) {
 
 /** Forget everything kept, for every Hermes: signing out of Murmur locks them all. */
 export function forgetKept() {
+  signedOut = true
   return new Promise<void>((resolve) => {
     const done = () => resolve()
     try {

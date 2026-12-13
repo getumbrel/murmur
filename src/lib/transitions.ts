@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { WIDE } from './use-media'
+import { leavePlace, markPlace, pageTop, restorePlace } from './restore'
 import './transitions.css'
 
 // Navigation, iOS style. Wouter reads its location from here, and the screen
@@ -24,12 +25,14 @@ const supported = () => typeof document !== 'undefined' && 'startViewTransition'
 
 // ── The location wouter sees ──────────────────────────────────────────────────
 
+restorePlace()
 let shown = location.pathname
 // Every arrival counts, even at the page already showing: New chat from a blank chat.
 let arrivals = 0
 const subscribers = new Set<() => void>()
 const subscribe = (fn: () => void) => (subscribers.add(fn), () => void subscribers.delete(fn))
 function show(path: string) {
+  leavePlace(path, arrival !== 'pop')
   shown = path
   arrivals++
   subscribers.forEach((fn) => fn())
@@ -79,11 +82,12 @@ let pos: number = history.state?.murmur ?? 0
 const paths: string[] = []
 const scrolls: number[] = []
 paths[pos] = location.pathname
+if (pos && history.state?.previous) paths[pos - 1] = history.state.previous
 if (history.state?.murmur == null) history.replaceState({ murmur: pos }, '')
 
 /** The entry beneath this one, if we came from it. */
 export const previous = () => paths[pos - 1] && resolve(paths[pos - 1])
-export const previousScroll = () => scrolls[pos - 1] ?? 0
+export const previousScroll = () => scrolls[pos - 1] ?? pageTop(previous() ?? '/', true)
 
 let instantNext = false
 let arrival: 'push' | 'pop' | 'replace' = 'push'
@@ -96,11 +100,12 @@ export function navigate(to: string, { replace = false, state = null }: Options 
   // "Back" to the page we came from is a real back, so history stays a stack.
   if (!replace && path === to && path === previous()) return history.back()
   scrolls[pos] = scrollY
+  if (scrollY) markPlace(shown, { top: scrollY })
   if (!replace) pos++
   paths.length = pos + 1
   paths[pos] = path
   scrolls[pos] = 0
-  history[replace ? 'replaceState' : 'pushState']({ murmur: pos, state }, '', to)
+  history[replace ? 'replaceState' : 'pushState']({ murmur: pos, state, previous: paths[pos - 1] }, '', to)
   go(path, replace ? 'replace' : 'push')
 }
 
@@ -133,13 +138,14 @@ addEventListener('popstate', (e) => {
   const back = next < pos
   scrolls[pos] = scrollY
   pos = next
+  if (pos && e.state?.previous) paths[pos - 1] = e.state.previous
   // Arriving at a page that's gone: it becomes the page that replaced it.
   const gone = moved.get(location.pathname)
   if (gone) history.replaceState(history.state, '', gone)
   paths[pos] = location.pathname
   // Safari's own swipe-back already animated; don't do it twice.
   if ((e as PopStateEvent & { hasUAVisualTransition?: boolean }).hasUAVisualTransition) instantNext = true
-  go(location.pathname, back ? 'pop' : 'push', scrolls[pos] ?? 0)
+  go(location.pathname, back ? 'pop' : 'push', scrolls[pos] ?? (location.pathname === '/' ? pageTop('/', true) : 0))
 })
 
 // ── Planning a move ───────────────────────────────────────────────────────────

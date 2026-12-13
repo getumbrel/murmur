@@ -228,3 +228,42 @@ describe('the last thing said, as this device keeps it', () => {
     next.clear()
   })
 })
+
+describe('what a returning phone can show at once', () => {
+  it('keeps an earlier page for the saved line and the end for a fresh visit', async () => {
+    const items: ChatItem[] = Array.from({ length: 800 }, (_, i) => ({ id: 'h' + i, kind: 'user', text: 'Day ' + i, at: i }))
+    await keepChat({ id: 'river', profile: 'default', items }, 'turn-h102')
+    const back = await keptChat('river', 'default', 'turn-h102')
+    expect(back?.items.some((item) => item.id === 'h102')).toBe(true)
+    expect(back?.items.length).toBeLessThanOrEqual(240)
+    const fresh = await keptChat('river', 'default')
+    expect(fresh?.items.at(-1)?.id).toBe('h799')
+    expect(fresh?.items).toHaveLength(400)
+    expect(await keptChat('river', 'other')).toBeUndefined()
+  })
+
+  it('keeps the words arriving, without a pending message or a request to act', async () => {
+    const reply: ChatItem = { kind: 'assistant', id: 'answer', text: 'By the', at: 3, streaming: true }
+    const pending: ChatItem = { kind: 'user', id: 'ask', text: 'Where?', pending: true, at: 1 }
+    const request = { kind: 'approval', id: 'approve', status: 'pending' } as ChatItem
+    await keepChat({ id: 'walk', profile: 'default', items: [pending, request, reply] })
+    expect((await keptChat('walk', 'default'))?.items).toEqual([reply])
+  })
+
+  it('puts lists back before opening and still asks for them afresh', async () => {
+    const tab = new EventTarget()
+    vi.stubGlobal('window', tab)
+    vi.stubGlobal('document', new EventTarget())
+    const before = new QueryClient()
+    const after = new QueryClient()
+    await keepLists(before)
+    const key = ['chats', 'default']
+    before.setQueryData(key, [{ id: 'river' }])
+    tab.dispatchEvent(new Event('pagehide'))
+    await keepLists(after)
+    expect(after.getQueryData(key)).toEqual([{ id: 'river' }])
+    expect(after.getQueryState(key)?.dataUpdatedAt).toBe(0)
+    before.clear()
+    after.clear()
+  })
+})

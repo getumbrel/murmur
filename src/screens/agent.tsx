@@ -1,3 +1,4 @@
+import { useSheetState } from '@/lib/restore'
 import { useState, type CSSProperties } from 'react'
 import { useLocation } from 'wouter'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
@@ -60,7 +61,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
   const chats = useAgentChatList(agent, { results: false })
   const actions = useAgentActions()
   const { page, title, under, onScroll } = usePageScroll<HTMLHeadingElement>(`agent:${agentId}`)
-  const [sheet, setSheet] = useState<Sheet | null>(null)
+  const [sheet, setSheet] = useSheetState<Sheet | null>('agent', null)
   // A login asked for from Apps, for an app it doesn't have: Passwords opens on it.
   const [adding, setAdding] = useState<{ kind: VaultKind; site?: string }>()
   // A routine opened from what it found, showing that result.

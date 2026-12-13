@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { usePageScroll } from '@/features/agent-page/scroll'
 import { PageBar } from '@/features/agent-page/page-bar'
 import '@/ui/icons.css'
 
@@ -17,22 +18,9 @@ export function Page({
   back?: { label?: string; onClick: () => void }
   children: ReactNode
 }) {
-  const page = useRef<HTMLDivElement>(null)
-  const heading = useRef<HTMLHeadingElement>(null)
-  const [under, setUnder] = useState(false)
-  // Measured against the bar itself, so the status bar's inset and a larger text size both count.
-  const measure = useCallback(() => {
-    const bar = page.current?.querySelector(':scope > header')
-    if (bar && heading.current) setUnder(heading.current.getBoundingClientRect().bottom <= bar.getBoundingClientRect().bottom + 0.5)
-  }, [])
-  useLayoutEffect(measure, [measure])
-  // Rotating a phone or resizing a window moves the title without a scroll.
-  useEffect(() => {
-    window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
-  }, [measure])
+  const { page, title: heading, under, onScroll } = usePageScroll<HTMLHeadingElement>(`settings:${title}`)
   return (
-    <div ref={page} className="h-dvh overflow-y-auto overscroll-contain bg-bg safe-x" onScroll={measure}>
+    <div ref={page} className="h-dvh overflow-y-auto overscroll-contain bg-bg safe-x" onScroll={onScroll}>
       {/* The way back is the chevron alone, as everywhere; where it goes is said out loud. */}
       <PageBar title={title} under={under} back={back && { to: back.label, onClick: back.onClick }} />
       {/* The app's one page gutter (px-5), the same as Home and the sheets. */}
