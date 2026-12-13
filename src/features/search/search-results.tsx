@@ -1,5 +1,5 @@
 import { useServerTag } from '@/features/connection/tag'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent } from 'react'
 import { onlineManager } from '@tanstack/react-query'
 import { Link } from 'wouter'
 import { CloudOff, Search, SearchX } from 'lucide-react'
@@ -62,7 +62,8 @@ export function useFound(search: ChatSearch, text: string) {
   const matches = typed === search.query && !search.previous && search.results.length > 0
   const down = typed.length >= MIN_QUERY && (search.failed || (!!out && !matches))
   const named = useChatsByName(typed, down)
-  return { results: down ? named : search.results, down, out, query: down ? typed : search.query }
+  const results = typed.length < MIN_QUERY ? [] : down ? named : search.results
+  return { results, down, out, query: down ? typed : search.query }
 }
 
 export function SearchResults({ search, text, density, activeIndex = -1, selectedChatId, onOpen, className }: Props) {
@@ -153,6 +154,23 @@ function Results({
   onOpen,
 }: Pick<Props, 'density' | 'selectedChatId' | 'onOpen'> & { results: SearchResult[]; query: string; activeIndex: number }) {
   const roomy = density === 'roomy'
+  const list = useId()
+  // The phone field and the sidebar field can briefly coexist during navigation.
+  // Only the one showing these options owns them. Leave other search fields alone.
+  useLayoutEffect(() => {
+    const field = document.querySelector<HTMLInputElement>(`input[data-chat-search="${density}"]`)
+    if (!field) return
+    field.setAttribute('role', 'combobox')
+    field.setAttribute('aria-expanded', 'true')
+    field.setAttribute('aria-autocomplete', 'list')
+    field.setAttribute('aria-controls', list)
+    if (activeIndex >= 0) field.setAttribute('aria-activedescendant', `${list}-${activeIndex}`)
+    return () => {
+      for (const name of ['role', 'aria-expanded', 'aria-autocomplete', 'aria-controls', 'aria-activedescendant']) {
+        field.removeAttribute(name)
+      }
+    }
+  }, [density, list, activeIndex])
   return (
     <>
       {roomy && (
@@ -160,10 +178,11 @@ function Results({
           {results.length === 1 ? '1 chat' : `${results.length} chats`}
         </h2>
       )}
-      <ul className={cn(!roomy && 'space-y-px px-2')} role="listbox" aria-label="Search results">
+      <ul id={list} className={cn(!roomy && 'space-y-px px-2')} role="listbox" aria-label="Search results">
         {results.map((r, i) => (
-          <li key={keyOf(r)} className="animate-fade" role="option" aria-selected={i === activeIndex}>
+          <li key={keyOf(r)} className="animate-fade" role="none">
             <ResultRow
+              id={`${list}-${i}`}
               result={r}
               query={query}
               density={density}
@@ -234,6 +253,7 @@ function FoundMade({ things, density }: { things: Thing[]; density: Density }) {
 }
 
 function ResultRow({
+  id,
   result: r,
   query,
   density,
@@ -242,6 +262,7 @@ function ResultRow({
   last,
   onOpen,
 }: {
+  id: string
   result: SearchResult
   query: string
   density: Density
@@ -262,6 +283,10 @@ function ResultRow({
     <div className="hue-scope" style={{ '--hue': r.agent.hue } as CSSProperties}>
       <Link
         ref={ref}
+        id={id}
+        role="option"
+        aria-selected={active}
+        tabIndex={-1}
         href={resultHref(r)}
         onClick={() => {
           seek(r)
@@ -382,14 +407,14 @@ export function useResultKeys(results: SearchResult[], open: (r: SearchResult) =
     setActive(-1)
   }
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (!results.length) return
+    if (!results.length || e.nativeEvent.isComposing) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       setActive((a) => Math.min(results.length - 1, a + 1))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       setActive((a) => Math.max(0, a - 1))
-    } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+    } else if (e.key === 'Enter') {
       e.preventDefault()
       const r = results[Math.max(0, active)]
       seek(r)

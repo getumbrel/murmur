@@ -1,4 +1,4 @@
-import { forwardRef, type InputHTMLAttributes } from 'react'
+import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, type InputHTMLAttributes } from 'react'
 import { Search, X } from 'lucide-react'
 import { Spinner } from '@/ui/spinner'
 import { cn } from '@/lib/cn'
@@ -22,6 +22,14 @@ export const SearchField = forwardRef<HTMLInputElement, Props>(function SearchFi
   { value, onValueChange, busy, size = 'md', look = 'well', className, placeholder = 'Search chats', ...props },
   ref,
 ) {
+  const input = useRef<HTMLInputElement>(null)
+  useImperativeHandle(ref, () => input.current!, [])
+  useLayoutEffect(() => {
+    const field = input.current
+    // End editing before the field leaves the page. On a folding phone the replacement
+    // field is in the sidebar and WebKit can leave the old keyboard's toolbar behind.
+    return () => field?.blur()
+  }, [])
   const glass = look === 'glass'
   const sm = size === 'sm' && !glass
   return (
@@ -34,7 +42,8 @@ export const SearchField = forwardRef<HTMLInputElement, Props>(function SearchFi
         className={cn('pointer-events-none absolute z-10 text-ink-3', glass ? 'start-4.5' : sm ? 'start-3.5' : 'start-3')}
       />
       <input
-        ref={ref}
+        ref={input}
+        data-chat-search={glass ? 'roomy' : sm ? 'compact' : undefined}
         type="search"
         value={value}
         onChange={(e) => onValueChange(e.target.value)}
