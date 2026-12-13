@@ -33,6 +33,17 @@ function storage() {
     transaction: () => {
       const tx: { oncomplete?: () => void; objectStore: (name: string) => unknown } = {
         objectStore: (name) => ({
+          openCursor: () => {
+            const rows = [...stores[name].entries()]
+            const request: { result?: object; onsuccess?: () => void } = {}
+            const next = () => {
+              const row = rows.shift()
+              request.result = row && { value: row[1], delete: () => stores[name].delete(row[0]), continue: next }
+              request.onsuccess?.()
+            }
+            later(next)
+            return request
+          },
           getAll: ({ lower, upper }: Range = { lower: '', upper: '￿' }) => {
             const request: { result?: Row[]; onsuccess?: () => void } = {}
             later(() => {
@@ -878,6 +889,50 @@ describe('when something changed while the phone was away', () => {
     await keepLists(offline)
 
     expect(offline.getQueryData(queryKey)).toContainEqual({ id: 'b', title: 'Keep me' })
+    offline.clear()
+  })
+
+  it('retires a secondary server removed on a different device', async () => {
+    const profile = 'vps~sky'
+    await keepChat({ ...chat, id: 'elsewhere', profile })
+    await findKept('elsewhere', profile, true)
+    expect(getChat('elsewhere')?.profile).toBe(profile)
+    qc.setQueryData(['chats', profile, 'home'], [{ id: 'elsewhere', title: 'old title', agent: profile }])
+    tab.dispatchEvent(new Event('pagehide'))
+    await vi.advanceTimersByTimeAsync(0)
+    applyServers({ active: 'env', connections: [{ id: 'env', url: 'http://first' }] as KnownHermes[] }, qc)
+    await vi.advanceTimersByTimeAsync(0)
+    const offline = new QueryClient()
+    await keepLists(offline)
+
+    expect.soft(getChat('elsewhere')).toBeUndefined()
+    expect.soft(offline.getQueryData(['chats', profile, 'home'])).toBeUndefined()
+    offline.clear()
+  })
+
+  it('drops an old group summary kept under the first server on secondary replacement', async () => {
+    const rooms = [{ room_id: 'blue', members: [{ profile: 'vps~sky' }], name: 'Old group' }]
+    noteAnswer('vps', { rooms })
+    qc.setQueryData(['groups'], rooms)
+    qc.setQueryData(
+      ['group-summaries'],
+      [{ room: rooms[0], head: 'old title', events: [{ content: 'old server words' }] }],
+    )
+    tab.dispatchEvent(new Event('pagehide'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.kept().some((row) => row.queryKey[0] === 'group-summaries')).toBe(true)
+    qc.setQueryData(['chats', 'vps~sky'], [{ id: 'old' }])
+    tab.dispatchEvent(new Event('pagehide'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.kept().some((row) => row.queryKey[1] === 'vps~sky')).toBe(true)
+    replace('http://first', 'http://replacement')
+    await vi.advanceTimersByTimeAsync(0)
+    const offline = new QueryClient()
+    await keepLists(offline)
+    expect(offline.getQueryData(['chats', 'vps~sky'])).toBeUndefined()
+
+    expect(offline.getQueryData(['groups'])).toBeUndefined()
+    expect(offline.getQueryData(['group-summaries'])).toBeUndefined()
     offline.clear()
   })
 })

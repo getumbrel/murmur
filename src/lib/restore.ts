@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from 'react'
-import { firstHermes, hermesOf, linkedHermes, scoped } from '@/hermes/instance'
-import { agentRemoved, deletedChats, onForgetKeptChat, onForgetKeptFor } from '@/state/kept'
+import { firstHermes, hermesOf, homeOf, linkedHermes, scoped } from '@/hermes/instance'
+import { agentRemoved, deletedChats, onForgetKeptChat, onForgetKeptFor, stillOn } from '@/state/kept'
 
 // A tab keeps its own place. The apps and Home Screen can lose the tab itself,
 // so keep theirs with the drafts. Only screen names and positions go here.
@@ -111,7 +111,19 @@ export function forgetAgentPlaces(agent: string, chats: Set<string>) {
   forgetOwners((id) => id === agent, chats)
 }
 
-onForgetKeptFor((server, shared) => forgetOwners((id) => hermesOf(id) === server, undefined, shared))
+function belongsTo(path: string, server: string) {
+  const page = owner(path)
+  if (page) return hermesOf(page.agent) === server || page.agent.startsWith(server + '~')
+  if (!path.startsWith('/group/')) return false
+  const host = homeOf(path.slice('/group/'.length))
+  return !host || host === server
+}
+
+onForgetKeptFor((server, shared) => {
+  forgetOwners((id) => hermesOf(id) === server || id.startsWith(server + '~'), undefined, shared)
+  updatePlaces(place => belongsTo(place.path, server) ? undefined : place, shared)
+  if (typeof location !== 'undefined' && belongsTo(location.pathname, server)) location.replace?.('/')
+})
 
 onForgetKeptChat((agent, id) => {
   updatePlaces((place) => {
@@ -127,7 +139,11 @@ export function savedHome() {
 export function watchSidebar(el: HTMLElement, path: string) {
   const top = savedHome()?.sidebarTop
   const stop = putBack(el, Number.isFinite(top) ? top! : 0)
-  const unwatch = watchPosition(el, () => markPlace(path, { sidebarTop: el.scrollTop }))
+  const page = owner(path)
+  const valid = page && stillOn(hermesOf(page.agent))
+  const unwatch = watchPosition(el, () => {
+    if (!valid || valid()) markPlace(path, { sidebarTop: el.scrollTop })
+  })
   return () => {
     stop?.()
     unwatch()

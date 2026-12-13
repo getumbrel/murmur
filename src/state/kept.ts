@@ -14,7 +14,7 @@
 // and what it last said. Deleting an agent forgets all its chats.
 
 import { hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query'
-import { firstHermes, hermesIds, hermesOf, profileOf, scoped, scopeOf } from '@/hermes/instance'
+import { firstHermes, forgetHermesStorage, hermesIds, hermesOf, profileOf, scoped, scopeOf } from '@/hermes/instance'
 import { keepOn, keptOn } from '@/hermes/kept'
 import type { ChatItem } from '@/features/chat/types'
 
@@ -149,6 +149,8 @@ export async function lockChat<T>(key: string, change: () => T) {
 type KeptList = {
   /** A chat deleted in another tab must stay out of a delayed save of these lines. */
   removed?: string[]
+  /** A combined group list is only good for the same set of addresses. */
+  servers?: string
   generation?: number
   key: string
   queryKey: QueryKey
@@ -189,6 +191,9 @@ function passing(query: Query) {
   const lines = query.state.data as { reading?: unknown; unknown?: unknown } | null | undefined
   return lines?.reading === true || lines?.unknown === true
 }
+
+const combined = (key: QueryKey) => key[0] === 'groups' || key[0] === 'group-summaries'
+const groupServers = () => JSON.stringify(hermesIds().map(id => [id, serverGeneration(id)]))
 
 /** The Hermes a list is about: its agent's (each key names one after its kind), or the first. */
 const aboutHermes = (key: QueryKey) => (typeof key[1] === 'string' ? hermesOf(key[1]) : firstHermes())
@@ -260,6 +265,8 @@ export function keepLists(qc: QueryClient) {
       const usable: KeptList[] = []
       for (const list of lists ?? []) {
         if (!current(list.of, list.generation) || !canKeep(list.queryKey[1])) continue
+        if (combined(list.queryKey) && list.servers !== groupServers()) continue
+        if (list.of && !hermesIds().includes(list.of)) continue
         if (list.version !== VERSION || Date.now() - list.at > LIST_LIFE_MS) stale.push(list.key)
         else {
           if (list.removed) rememberRemoved(String(list.queryKey[1]), list.removed)
@@ -302,6 +309,7 @@ export function keepLists(qc: QueryClient) {
     clearTimeout(waiting.get(query.queryHash)?.timer)
     const of = scopeOf(aboutHermes(query.queryKey))
     const saved = generation(of)
+    const servers = combined(query.queryKey) ? groupServers() : undefined
     const write = () => {
       waiting.delete(query.queryHash)
       // (It may have given way to one that's passing while this waited.)
@@ -314,9 +322,11 @@ export function keepLists(qc: QueryClient) {
         version: VERSION,
         of,
         generation: saved,
+        servers,
       }
       void run(LISTS, 'readwrite', (s) => {
         if (!current(of, saved) || !canKeep(list.queryKey[1])) return
+        if (servers && (servers !== groupServers() || hermesIds().some(id => !current(scopeOf(id), serverGeneration(id))))) return
         if (!hasChats(list.queryKey)) return void s.put(list)
         const key = linesKey(String(list.queryKey[1]))
         const kept = s.get(key) as IDBRequest<KeptList | undefined>
@@ -606,11 +616,12 @@ export function onForgetKeptFor(forget: ForgetServer) {
 }
 
 /** Forget a removed or replaced Hermes's conversations, the lists seen while it was first, and its agents' lists. */
-export function forgetKeptFor(hermes: string) {
+export function forgetKeptFor(hermes: string, removedServer = false) {
   forgetListHeights()
   const of = scopeOf(hermes)
   const here = generation(of)
   const next = keptOn<number>(GENERATION, of) ?? here
+  if (removedServer && next === here) forgetHermesStorage(hermes)
   generations.set(of, next === here ? here + 1 : next)
   if (next === here) {
     keepOn(GENERATION, of, here + 1)
@@ -630,7 +641,8 @@ export function forgetKeptFor(hermes: string) {
     each.onsuccess = () => {
       const at = each.result
       if (!at) return
-      if ((at.value as KeptList).of === of) at.delete()
+      const list = at.value as KeptList
+      if (list.of === of || (combined(list.queryKey) && list.servers !== groupServers())) at.delete()
       at.continue()
     }
   }).catch(() => {})

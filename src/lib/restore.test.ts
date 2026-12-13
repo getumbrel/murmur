@@ -223,4 +223,26 @@ describe('where a phone keeps its place', () => {
     expect(localStorage.getItem('murmur@river:place')).toBeNull()
     expect(readingAt(path)).toBeUndefined()
   })
+
+  it('ignores a final scroll after replacing the server', async () => {
+    const { markPlace, restorePlace, watchSidebar } = await device(true)
+    const page = Object.assign(new EventTarget(), window)
+    vi.stubGlobal('window', page)
+    vi.stubGlobal('document', Object.assign(new EventTarget(), document))
+    const { forgetKeptFor } = await import('@/state/kept')
+    Object.assign(window, { localStorage, sessionStorage })
+    const path = '/chat/sky/old-chat'
+    markPlace('/', { top: 10 })
+    location.pathname = path
+    markPlace(path, { top: 70 })
+    const el = Object.assign(new EventTarget(), { scrollTop: 88 })
+    const stop = watchSidebar(el as never, path)
+    forgetKeptFor('river')
+    expect(JSON.parse(localStorage.getItem('murmur@river:place')!)).toEqual([{ path: '/', top: 10 }])
+    page.dispatchEvent(new Event('pagehide'))
+    stop()
+    location.pathname = '/'
+    restorePlace()
+    expect(location.pathname).toBe('/')
+  })
 })

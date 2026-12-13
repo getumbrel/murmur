@@ -7,7 +7,7 @@
 // Adding or removing one changes the list where it stands. Only a change of
 // the first, whose agents go by their plain names, starts the app over.
 
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { type Query, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { hermesHeaders, SESSION_CHECK } from '@/hermes/rest'
 import { redialNow, replaceGateway, setBenched, stopGateway } from '@/hermes/gateway'
@@ -15,7 +15,6 @@ import {
   browserServers,
   firstHermes,
   forgetForEveryHermes,
-  forgetHermesStorage,
   HERMES_GONE,
   hermesIds,
   hermesOf,
@@ -281,9 +280,8 @@ export function useHermesManager() {
   })
   const remove = useMutation({
     mutationFn: (id: string) => connectionsApi.remove(id),
-    onSuccess: (next, id) => {
-      forgetHermesStorage(id)
-      forgetKeptFor(id)
+    onSuccess: (next) => {
+      applyServers(next, qc)
       settle(next)
     },
   })
@@ -332,24 +330,20 @@ export function atAddress(hermes: string | null) {
 export function applyServers(list: HermesList | undefined, qc: QueryClient) {
   if (!list?.connections.length || leaving) return
   const ids = list.connections.map((c) => c.id)
-  if (!setHermesIds(ids)) return startOver()
   const before = previous
   previous = list.connections
-  for (const old of before) {
-    if (list.connections.some(c => c.id === old.id && c.url === old.url)) continue
-    // A new address may have the very same owner names.
-    qc.removeQueries({ queryKey: ['home-pages', old.id] })
-    qc.removeQueries({ queryKey: ['agents', 'home', old.id] })
-  }
-  for (const { id, url } of list.connections) {
-    const old = before.find((c) => scopeOf(c.id) === scopeOf(id))
-    if (!old) {
-      redialNow(id)
-      continue
-    }
-    if (old.url === url) continue
-    forgetKeptFor(id)
-    replaceGateway(id)
+  let retired = false
+  // Retire missing owners while their prefixed names still resolve. The
+  // same list can arrive via Remove, another window, or a later refresh.
+  for (const { id, url } of before) {
+    const next = list.connections.find(c => scopeOf(c.id) === scopeOf(id))
+    if (next?.url === url) continue
+    if (!next && id === firstHermes()) return startOver()
+    retired = true
+    forgetKeptFor(id, !next)
+    qc.removeQueries({ queryKey: ['home-pages', id] })
+    qc.removeQueries({ queryKey: ['agents', 'home', id] })
+    if (next) replaceGateway(next.id)
     try {
       localStorage.removeItem(scoped('murmur:roster', id))
     } catch {
@@ -360,12 +354,17 @@ export function applyServers(list: HermesList | undefined, qc: QueryClient) {
     void qc.cancelQueries({ queryKey: roster })
     qc.setQueryData<{ id: string }[]>(roster, (agents) => agents?.filter((a) => hermesOf(a.id) !== id), { updatedAt: 0 })
     void qc.invalidateQueries({ queryKey: roster })
-    void qc.resetQueries({
-      predicate: (q) => {
-        const [kind, agent] = q.queryKey
-        return kind === 'search' || ((keptList(q) || kind === 'chat-titles') && (typeof agent !== 'string' || hermesOf(agent) === id))
-      },
-    })
+    const owned = (q: Query) =>
+      (keptList(q) || q.queryKey[0] === 'chat-titles') && typeof q.queryKey[1] === 'string' && hermesOf(q.queryKey[1]) === id
+    if (next) void qc.resetQueries({ predicate: owned })
+    else qc.removeQueries({ predicate: owned })
+  }
+  for (const { id } of list.connections) {
+    if (!before.some(c => scopeOf(c.id) === scopeOf(id))) redialNow(id)
+  }
+  if (!setHermesIds(ids)) return startOver()
+  if (retired) {
+    for (const kind of ['search', 'groups', 'group-summaries']) void qc.resetQueries({ queryKey: [kind] })
   }
   keepNames(list.connections)
   // With one Hermes its troubles are the app's (the gate says so); with several, the others carry on without it.

@@ -14,6 +14,7 @@ import { gateway, openSoon, rpc, type GatewayEvent, type ServerRequest } from '@
 import { freeHue, hueFor } from '@/lib/hues'
 import { agentsKey, saysGone, toAgent, useAgents, type Agent, type Profile, type Roster } from '@/state/agents'
 import { forgetFrames } from '@/state/browser-frames'
+import { onForgetKeptFor, stillOn } from '@/state/kept'
 import { keptByHome } from '@/hermes/kept'
 import { friendlyError, resumeHolding } from '@/state/chats'
 import { forgetCopies, joinSteps, readTurns, type CopyTurn } from '@/state/group-steps'
@@ -258,11 +259,13 @@ const refreshLists = () => {
 // ── Lists ───────────────────────────────────────────────────────────────────
 
 async function roomsOn(hermes: string | null) {
+  const valid = stillOn(hermes)
   // Hermes before group chats: there are none, rather than an error on repeat.
   const res = await rpc<{ rooms: WireRoom[] }>('groups.list', { limit: 200 }, undefined, hermes).catch((error) => {
     if (isMissingMethod(error)) return { rooms: [] as WireRoom[] }
     throw error
   })
+  if (!valid()) throw new Error('The server changed.')
   for (const room of res.rooms) noteHome(room.room_id, hermes)
   return res.rooms.map((room) => homed(room, hermes))
 }
@@ -270,7 +273,14 @@ async function roomsOn(hermes: string | null) {
 /** How long a list waits on a Hermes that isn't answering before going on without it. */
 const AWAY_MS = 3500
 
+function sameServers() {
+  const ids = hermesIds()
+  const checks = ids.map(stillOn)
+  return () => ids === hermesIds() && checks.every(valid => valid())
+}
+
 async function fetchRooms() {
+  const valid = sameServers()
   let rooms: WireRoom[]
   if (!several()) rooms = await roomsOn(firstHermes())
   else {
@@ -288,6 +298,7 @@ async function fetchRooms() {
     )
     rooms = each.flat()
   }
+  if (!valid()) throw new Error('The server changed.')
   // In development, probe scripts' leftover test rooms are hidden; they're not
   // anyone's conversation. Production builds never hide a group, so a person's
   // own room with that name can't vanish (same rule as agents.ts).
@@ -675,6 +686,7 @@ function poll(id: string): Promise<void> {
       await placed(id)
       const live = get(id)
       if (!live) return
+      const valid = stillOn(hermesOfRoom(id))
       // State and log together: one round trip per look. (If a round ends
       // between the two, the quick follow-up look below catches its tail.)
       const latest = qc?.getQueryData<WireRoom[]>(LIST)?.find((r) => r.room_id === id)?.latest_seq
@@ -683,6 +695,7 @@ function poll(id: string): Promise<void> {
         rpc<StateResult>('groups.state', { room_id: id }),
         rpc<LogResult>('groups.log', { room_id: id, since_seq: since, limit: 500 }),
       ])
+      if (!valid()) return
       // State can answer after the log. If it says the round is over while we
       // still expect words, the log we hold may predate them: read it again.
       if (!state.driver_status?.working && isBusy(live)) {
@@ -691,11 +704,13 @@ function poll(id: string): Promise<void> {
       const events: RoomEvent[] = [...first.events]
       let cursor = first.cursor ?? first.events.at(-1)?.seq ?? since
       for (let page = 0, more = first.has_more; more && page < 3; page++) {
+        if (!valid()) return
         const log = await rpc<LogResult>('groups.log', { room_id: id, since_seq: cursor, limit: 500 })
         events.push(...log.events)
         cursor = log.cursor ?? log.events.at(-1)?.seq ?? cursor
         more = log.has_more
       }
+      if (!valid()) return
       // Long history and nothing cached: keep only the most recent stretch.
       if (!live.loaded && events.length > HISTORY) events.splice(0, events.length - HISTORY)
       const wasWorking = Boolean(live.driver?.working)
@@ -1835,11 +1850,13 @@ async function fetchTail(room: WireRoom) {
   const seq = room.latest_seq ?? 0
   const cached = tails.get(room.room_id)
   if (cached?.seq === seq) return cached.events
+  const valid = stillOn(hermesOfRoom(room.room_id))
   const res = await rpc<LogResult>('groups.log', {
     room_id: room.room_id,
     since_seq: Math.max(0, seq - 16),
     limit: 16,
   }).catch(() => null)
+  if (!valid()) throw new Error('The server changed.')
   if (!res) return cached?.events ?? []
   tails.set(room.room_id, { seq, events: res.events })
   return res.events
@@ -1851,6 +1868,7 @@ const opening = (events: RoomEvent[]) =>
   String(events.find((e) => e.kind === 'message.user' && String(e.payload.text ?? '').trim())?.payload.text ?? '')
 
 async function fetchHead(room: WireRoom, tail: RoomEvent[]) {
+  const valid = stillOn(hermesOfRoom(room.room_id))
   const known = heads.get(room.room_id)
   if (known) return known
   // A short log's tail is all of it.
@@ -1859,10 +1877,25 @@ async function fetchHead(room: WireRoom, tail: RoomEvent[]) {
     ? tail
     : ((await rpc<LogResult>('groups.log', { room_id: room.room_id, since_seq: 0, limit: 16 }).catch(() => null))
         ?.events ?? [])
+  if (!valid()) throw new Error('The server changed.')
   const text = opening(events)
   if (text) heads.set(room.room_id, text)
   return text
 }
+
+onForgetKeptFor(server => {
+  const rooms = { ...useGroupLive.getState().rooms }
+  for (const id of new Set([...Object.keys(rooms), ...heads.keys(), ...tails.keys()])) {
+    if (hermesOfRoom(id) !== server) continue
+    stopWatching(id)
+    again.delete(id)
+    heads.delete(id)
+    tails.delete(id)
+    forgetSteps(id)
+    delete rooms[id]
+  }
+  useGroupLive.setState({ rooms })
+})
 
 /** A chat as the lists show it. */
 export function summarize(
@@ -1910,7 +1943,9 @@ export function useGroupSummaries() {
   const q = useQuery({
     queryKey: SUMMARIES,
     queryFn: async () => {
+      const valid = sameServers()
       const rooms = await fetchRooms()
+      if (!valid()) throw new Error('The server changed.')
       qc?.setQueryData(LIST, rooms)
       return Promise.all(
         rooms.map(async (room) => {
