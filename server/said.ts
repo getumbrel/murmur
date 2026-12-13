@@ -343,9 +343,9 @@ export function createSaid(deps: SaidDeps) {
    * (a sign-in page, an error dressed as a 200) is Hermes not answering:
    * taken for an empty list, it would drop every line.
    */
-  async function page(hermes: SaidHermes, profile: string, archived: boolean, limit = LISTED, have?: Page & { tag: string }): Promise<Page | 'gone' | null> {
+  async function page(hermes: SaidHermes, profile: string, archived: boolean, limit = LISTED, have?: Page & { tag: string }, offset = 0): Promise<Page | 'gone' | null> {
     const res = await hermes.readTagged<{ sessions?: ChatRow[] }>(
-      `/api/sessions?profile=${q(profile)}&limit=${limit}&order=recent&min_messages=1&exclude_sources=${NOT_CHATS}${archived ? '&archived=only' : ''}`,
+      `/api/sessions?profile=${q(profile)}&limit=${limit}&order=recent&min_messages=1&exclude_sources=${NOT_CHATS}${offset ? '&offset=' + offset : ''}${archived ? '&archived=only' : ''}`,
       have?.tag,
       10_000,
     )
@@ -637,6 +637,49 @@ export function createSaid(deps: SaidDeps) {
     }
   }
 
+  // A deep scroll asks for another ordinary listing, never arbitrary
+  // transcripts. Keep recent pages in memory, separately from the newest
+  // and archived lines. They use the same queue, revisions and tail reads.
+  const history = new Map<string, Map<string, Chat>>()
+  const reading = new Map<string, Promise<SaidAnswer | undefined>>()
+  function clearHistory(prefix: string) {
+    for (const key of history.keys()) if (key.startsWith(prefix)) history.delete(key)
+  }
+  function older(connection: string, profile: string, offset: number) {
+    const key = keyOf(connection, profile) + '\n' + offset
+    const current = reading.get(key)
+    if (current) return current
+    const hermes = deps.hermes(connection)
+    if (!hermes || stopped) return Promise.resolve(undefined)
+    const previous = history.get(key)
+    const chats = new Map<string, Chat>()
+    history.delete(key)
+    history.set(key, chats)
+    if (history.size > 64) history.delete(history.keys().next().value!)
+    const valid = () => !stopped && history.get(key) === chats
+    let answer: SaidAnswer | undefined
+    const flight = inTurn(connection, key, async () => {
+      if (!valid()) return
+      const window = await page(hermes, profile, false, LISTED, undefined, offset)
+      if (!window || window === 'gone' || !valid()) return
+      await each(window.rows.slice(0, LISTED), async row => {
+        if (!valid()) return
+        const before = previous?.get(row.id)
+        if (before?.seen === row.stamp) chats.set(row.id, before)
+        else {
+          const found = await lastSaid(hermes, profile, row, before)
+          if (found && valid()) chats.set(row.id, { seen: row.stamp, ...found })
+        }
+      })
+      if (!valid()) return
+      const said = Object.fromEntries([...chats].flatMap(([id, chat]) =>
+        chat.said ? [[id, { ...chat.said, v: readingIn(chat.seen) }]] : []))
+      answer = { said, reading: false, tag: createHash('sha256').update(JSON.stringify(said)).digest('hex').slice(0, 16) }
+    }).then(() => answer).finally(() => reading.delete(key))
+    reading.set(key, flight)
+    return flight
+  }
+
   /** A look once the few seconds since the last one are up. */
   function soon(connection: string, profile: string, wait: number) {
     const key = keyOf(connection, profile)
@@ -751,6 +794,7 @@ export function createSaid(deps: SaidDeps) {
   function drop(connection: string, profile: string, chat?: string) {
     if (stopped) return false
     const key = keyOf(connection, profile)
+    clearHistory(key + '\n')
     if (flights.has(key)) {
       const released = dropped.get(key)
       if (chat === undefined) dropped.set(key, true)
@@ -777,6 +821,7 @@ export function createSaid(deps: SaidDeps) {
 
   /** Forgets everything kept for a Hermes that's been removed from this Murmur. */
   function forget(connection: string) {
+    clearHistory(connection + '\n')
     cancel(queues.get(connection))
     queues.delete(connection)
     kept.delete(connection)
@@ -823,7 +868,7 @@ export function createSaid(deps: SaidDeps) {
   /** How many agents anything is held for besides their lines (for tests). */
   const held = () => new Set([...looked.keys(), ...began.keys(), ...whole.keys(), ...newest.keys(), ...short.keys()]).size
 
-  return { answer, refresh, list, drop, forget, flush, stop, held }
+  return { answer, older, refresh, list, drop, forget, flush, stop, held }
 }
 
 // ── The server's own ─────────────────────────────────────────────────────────
@@ -871,6 +916,13 @@ export async function handleSaid(req: http.IncomingMessage, res: http.ServerResp
     if (chat !== undefined && !CHAT.test(chat)) return reply(res, 400, { error: 'bad_request' })
     if (!said().drop(target.id, profile, chat)) return reply(res, 500, { error: 'save_failed' })
     return reply(res, 200, { ok: true })
+  }
+  if (url.searchParams.has('offset')) {
+    const offset = Number(url.searchParams.get('offset'))
+    if (!Number.isSafeInteger(offset) || offset < LISTED || offset % LISTED) return reply(res, 400, { error: 'bad_request' })
+    const more = await said().older(target.id, profile, offset)
+    if (!more) return reply(res, 503, { error: 'unavailable' })
+    return sendLines(req, res, more)
   }
   const answer = await said().answer(target.id, profile, url.searchParams.has('poll'))
   // The app has this already: it's told so, in a few bytes, rather than sent it all again.

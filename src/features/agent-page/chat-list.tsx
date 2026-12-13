@@ -22,7 +22,7 @@ import { Skeleton } from '@/ui/skeleton'
 import { cn } from '@/lib/cn'
 import { useMedia, usePrefersReducedMotion } from '@/lib/use-media'
 import { sourceLabel, type Agent } from '@/state/agents'
-import { useSaidList, type Said } from '@/state/said'
+import { useOlderLines, useSaidList, type Said } from '@/state/said'
 import { useAgentStatus, useNeedsYou } from '@/state/status'
 import { SearchField } from '@/features/search/search-field'
 import { useToday } from '@/features/chat/times'
@@ -126,6 +126,7 @@ export const ChatList = memo(function ChatList({
 
   // Two lines a row, on Home and in Archived; the agent's page keeps its card of chats as it was.
   const lines = plain || archived
+  const older = useOlderLines(new Map([[agent.id, lines && !archived ? chats?.length ?? 0 : 0]])).get(agent.id)
   const { said, coming } = useSaidList(lines ? agent.id : undefined)
   // A name glides when its line comes or goes later on. Not as the list first settles: an older server's
   // answer would send every name to the middle of its row at once.
@@ -254,7 +255,7 @@ export const ChatList = memo(function ChatList({
                   lines={lines}
                   first={item.first}
                   shelved={item.shelved}
-                  said={said[item.chat.id]}
+                  said={said[item.chat.id] ?? older?.[item.chat.id]}
                   coming={coming}
                   eased={eased}
                   act={act}

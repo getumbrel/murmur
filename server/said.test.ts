@@ -93,7 +93,7 @@ function fakeHermes() {
         if (state.garbled.has(archive ? 'archive' : 'list')) return { sessions: 'nope', messages: { a: 1 } }
         expect(url.searchParams.get('exclude_sources')).toContain('cron')
         if (!archive) state.listed++
-        const page = state.chats.filter((c) => !!c.archived === archive && c.source !== 'cron').slice(0, limit)
+        const page = state.chats.filter((c) => !!c.archived === archive && c.source !== 'cron').slice(offset, offset + limit)
         // Hermes adds any pinned chat a page missed, archived or not.
         return { sessions: [...page, ...state.chats.filter((c) => c.pinned && c.source !== 'cron' && !page.includes(c))] }
       }
@@ -182,6 +182,25 @@ describe('the last thing said in each chat', () => {
       c2: { text: 'Any flights to Lisbon?', at: 20_000, by: 'you', v: expect.any(String) },
       c1: { text: 'It takes a 16×25×1 filter.', at: 10_000, by: 'agent', v: expect.any(String) },
     })
+  })
+
+  it('reads older lines once per revision without replacing the newest window', async () => {
+    const { state, said } = setup()
+    state.chats = Array.from({ length: LISTED + 2 }, (_, i) => ({ id: 'c' + i, last_active: 200 - i, message_count: 2 }))
+    state.rows.c0 = [you('Hi'), agent('First')]
+    state.rows.c100 = [you('Hi'), agent('Older')]
+    await said.answer('h1', 'default')
+    state.read.length = 0
+    const older = () => said.older('h1', 'default', LISTED)
+    const [one, two] = await Promise.all([older(), older()])
+    expect(one?.said.c100.text).toBe('Older')
+    expect(two).toEqual(one)
+    expect(said.list('h1','default').said.c0.text).toBe('First')
+    await older()
+    expect(state.read.filter(r => r.startsWith('c100:'))).toHaveLength(1)
+    state.chats[100].transcript_revision = 1
+    state.rows.c100 = [you('Hi'), agent('Revised')]
+    expect((await older())?.said.c100.text).toBe('Revised')
   })
 
   it('costs one small request a chat, newest chats first', async () => {

@@ -210,7 +210,7 @@ function withoutChats(key: QueryKey, data: unknown, gone: ReadonlySet<string>) {
     for (const id of gone) delete at[id]
     return { ...activity, pinned: filter(activity.pinned), at }
   }
-  if (key[2] === 'said') {
+  if (key[2] === 'said' || key[2] === 'said-before') {
     const lines = data as { said: Record<string, unknown> }
     const said = { ...lines.said }
     for (const id of gone) delete said[id]

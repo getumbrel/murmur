@@ -8,7 +8,7 @@ import { RenameChatSheet } from '@/features/agent-page/rename-chat'
 import { useServerTags } from '@/features/connection/tag'
 import { cn } from '@/lib/cn'
 import { useAgentStatus, useNeedsYou } from '@/state/status'
-import { useChatSaid } from '@/state/said'
+import { useChatSaid, useOlderLines, type Said } from '@/state/said'
 import { Buddy, BuddyStack } from '@/ui/buddy'
 import { Skeleton } from '@/ui/skeleton'
 import type { Side } from '@/ui/swipe'
@@ -26,6 +26,10 @@ export function AllChats({ compact, openChatId, selectedId, children }: {
   compact: boolean; openChatId?: string; selectedId?: string; children: ReactNode
 }) {
   const { data, agents, pending, failed, paging } = useFeed()
+  const counts = new Map<string, number>()
+  for (const chat of data) if ('agent' in chat && !chat.routine && !chat.main)
+    counts.set(chat.agent, 1 + (counts.get(chat.agent) ?? 0))
+  const older = useOlderLines(counts)
   const tag = useServerTags()
   const today = useToday()
   const [revealed, setRevealed] = useState<{ id: string; side: Side }>()
@@ -60,7 +64,7 @@ export function AllChats({ compact, openChatId, selectedId, children }: {
                 {'group' in chat ? (
                   <GroupChat chat={chat} compact={compact} first={!i} selected={selectedId === `group:${chat.id}`} />
                 ) : agent && (
-                  <DirectChat chat={chat} name={agent.name} hue={agent.hue} tag={tag(agent.id)}
+                  <DirectChat chat={chat} older={older.get(chat.agent)?.[chat.id]} name={agent.name} hue={agent.hue} tag={tag(agent.id)}
                     compact={compact} first={!i} selected={openChatId === chat.id && selectedId === chat.agent}
                     reveal={reveal} revealed={revealed?.id === chat.id ? revealed.side : null} />
                 )}
@@ -77,8 +81,8 @@ export function AllChats({ compact, openChatId, selectedId, children }: {
   )
 }
 
-const DirectChat = memo(function DirectChat({ chat, hue, name, tag, compact, first, selected, reveal, revealed }:
-  Look & Swipe & { chat: Direct; hue: number; name: string; tag?: string }) {
+const DirectChat = memo(function DirectChat({ chat, older, hue, name, tag, compact, first, selected, reveal, revealed }:
+  Look & Swipe & { chat: Direct; older?: Said; hue: number; name: string; tag?: string }) {
   const act = useChatActions(chat.agent)
   const [rename, setRename] = useState<AgentChat | null>(null)
   const said = useChatSaid(chat.agent, chat.id)
@@ -90,7 +94,7 @@ const DirectChat = memo(function DirectChat({ chat, hue, name, tag, compact, fir
         <Buddy seed={chat.agent} hue={hue} size={compact ? 34 : 44} className="flex-none" state={chat.busy ?? 'idle'} />
         <Words compact={compact} title={chat.title} name={tag ? `${name} · ${tag}` : name}
           at={chat.at} unread={unread} busy={chat.busy} more>
-          {chat.busy ? <Activity chat={chat} /> : chatLine(chat, { said })?.text}
+          {chat.busy ? <Activity chat={chat} /> : chatLine(chat, { said: said ?? older })?.text}
         </Words>
       </ChatRow>
       {rename && <RenameChatSheet agent={{ id: chat.agent, name, hue }} chat={rename} onClose={() => setRename(null)}

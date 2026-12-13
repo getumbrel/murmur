@@ -20,7 +20,7 @@
 // one for every row.
 
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import { queryOptions, useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query'
+import { queryOptions, useQueries, useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLine, yourLine, type Said } from '@shared/said.ts'
 import { HERMES_GONE, hermesOf, profileOf } from '@/hermes/instance'
@@ -89,9 +89,9 @@ function linesIn(said: object): Record<string, Said> {
  * ask is told everything, and can't be told "the same" of a set that isn't.
  * The same goes for an answer a chat deleted on this device was still in.
  */
-export async function fetchSaid(agentId: string, have?: Known, { collecting = false, signal }: { collecting?: boolean; signal?: AbortSignal } = {}): Promise<Known> {
+export async function fetchSaid(agentId: string, have?: Known, { collecting = false, signal, offset }: { collecting?: boolean; signal?: AbortSignal; offset?: number } = {}): Promise<Known> {
   if (unknown) return NOTHING
-  const query = `agent=${encodeURIComponent(profileOf(agentId))}${have?.tag ? `&have=${encodeURIComponent(have.tag)}` : ''}${collecting ? '&poll=1' : ''}`
+  const query = `agent=${encodeURIComponent(profileOf(agentId))}${have?.tag ? `&have=${encodeURIComponent(have.tag)}` : ''}${collecting ? '&poll=1' : ''}${offset ? '&offset=' + offset : ''}`
   const res = await fetch(`/murmur/said?${query}`, {
     cache: 'no-store',
     signal,
@@ -658,6 +658,25 @@ export function useSaidIn(agentId: string | undefined, chat: { id: string; at: n
   })
   useSyncExternalStore(onTurn, () => turn)
   return agentId && chat ? lineFor(agentId, chat.id, data?.said[chat.id], here) : undefined
+}
+
+// Older pages follow the agent's ordinary listing. Each has its own
+// answer, so a slow page never replaces the newer lines or their tag.
+export function useOlderLines(owners: Map<string, number>) {
+  const pages = [...owners].flatMap(([agent, count]) =>
+    Array.from({ length: Math.max(0, Math.ceil(count / 100) - 1) }, (_, i) => ({ agent, offset: (i + 1) * 100 })))
+  const answers = useQueries({ queries: pages.map(({ agent, offset }) => ({
+    queryKey: ['chats', agent, 'said-before', offset],
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetchSaid(agent, undefined, { signal, offset }),
+    staleTime: 60_000,
+    retry: 1,
+  })) })
+  const lines = new Map<string, Record<string, Said>>()
+  pages.forEach(({ agent }, i) => {
+    const found = answers[i].data?.said
+    if (found) lines.set(agent, Object.assign(lines.get(agent) ?? {}, found))
+  })
+  return lines
 }
 
 /** A row in a mixed list watches just its own words. All of an agent's
