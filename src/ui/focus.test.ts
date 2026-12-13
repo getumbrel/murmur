@@ -49,6 +49,11 @@ beforeAll(async () => {
 afterAll(async () => browser?.close())
 
 const open = (scene: string) => page.goto('https://murmur.test/?scene=' + scene)
+const button = (name: string) => page.getByRole('button', { name, exact: true })
+const key = (key: string) => page.keyboard.press(key)
+const focus = () => page.evaluate(() => document.activeElement?.textContent)
+const notice = () => page.locator('[data-sonner-toast]:focus-within[data-expanded=true][data-visible=true]')
+
 it.for(['picker', 'search'])('keeps both servers in sight in %s even at the largest size', async (scene, { skip }) => {
   if (!browser) return skip()
   await open(scene)
@@ -77,4 +82,68 @@ it.for(['picker', 'search'])('keeps both servers in sight in %s even at the larg
       expect(visible).toBe(true)
     }
   }
+})
+
+it('shows Undo behind an ordinary notice, including when the notice arrives during focus', async ({ skip }) => {
+  if (!browser) return skip()
+  await open('toast')
+  await button('First').click()
+  await button('Before').click()
+  await page.locator('[data-sonner-toast][data-front=true]').filter({ hasText: 'empty' }).waitFor()
+  await key('Tab')
+  expect(await focus()).toBe('Undo')
+  expect(await notice().count()).toBe(1)
+  await page.waitForFunction(() => {
+    const el = document.activeElement!
+    const box = el.getBoundingClientRect()
+    return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
+  })
+  await key('Tab')
+  expect(await focus()).toBe('After')
+  await key('Shift+Tab')
+  await button('Before').evaluate((el) => el.click())
+  await expect.poll(() => page.locator('[data-sonner-toast]').count()).toBe(3)
+  expect(await notice().count()).toBe(1)
+  await key('Escape')
+  expect(await focus()).toBe('After')
+})
+
+it('visits both visible actions in either direction and returns from Alt+T', async ({ skip }) => {
+  if (!browser) return skip()
+  await open('toast')
+  await button('First').click()
+  await button('Second').click()
+  await button('Undo').nth(1).waitFor()
+  for (const [from, tab, first, last, to] of [
+    ['Before', 'Tab', 'Note', 'Chat', 'After'],
+    ['After', 'Shift+Tab', 'Chat', 'Note', 'Before'],
+  ]) {
+    await button(from).focus()
+    for (const title of [first, last]) {
+      await key(tab)
+      expect(await focus()).toBe('Undo')
+      expect(await notice().count()).toBe(1)
+      expect(await notice().innerText()).toContain(title)
+    }
+    await key(tab)
+    expect(await focus()).toBe(to)
+  }
+  await key('Alt+t')
+  expect(await page.locator('[data-sonner-toaster]:focus').count()).toBe(1)
+  await key('Escape')
+  expect(await focus()).toBe('Before')
+})
+
+it('returns focus when the action leaves even the expanded stack', async ({ skip }) => {
+  if (!browser) return skip()
+  await open('toast')
+  await button('First').click()
+  await button('Undo').waitFor()
+  await button('Before').focus()
+  await key('Tab')
+  expect(await focus()).toBe('Undo')
+  for (let i = 0; i < 3; i++) await button('Before').evaluate((el) => el.click())
+  await expect.poll(focus).toBe('Before')
+  await key('Tab')
+  expect(await focus()).toBe('After')
 })

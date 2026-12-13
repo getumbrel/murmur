@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import { setHermesIds } from '@/hermes/instance'
 import { SearchField } from '@/features/search/search-field'
 import { SearchResults, useFound, useResultKeys } from '@/features/search/search-results'
 import { Everyone } from '@/features/share/share-sheet'
 import type { ChatSearch } from '@/state/search'
+import { Toasts } from './toasts'
 import '../styles.css'
 
 const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false, staleTime: Infinity } } })
@@ -54,9 +56,22 @@ function Search() {
   )
 }
 
+function Notices() {
+  const undo = (name: string) => toast(name, { duration: Infinity, action: { label: 'Undo', onClick() {} } })
+  return (
+    <>
+      <button onClick={() => undo('Chat deleted')}>First</button>
+      <button onClick={() => undo('Note deleted')}>Second</button>
+      <button onClick={() => toast('This file is empty.', { duration: Infinity })}>Before</button>
+      <Toasts />
+      <button>After</button>
+    </>
+  )
+}
+
 const scene = new URLSearchParams(location.search).get('scene')
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={client}>
-    {scene === 'picker' ? <Everyone onPick={() => {}} /> : <Search />}
+    {scene === 'picker' ? <Everyone onPick={() => {}} /> : scene === 'search' ? <Search /> : <Notices />}
   </QueryClientProvider>,
 )
