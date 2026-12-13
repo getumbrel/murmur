@@ -137,3 +137,16 @@ it('rechecks just the named older page and the head while offsets are stable', a
   expect(read.mock.calls).toEqual([[0, 60], [120, 60]])
   expect(fresh[2].page.sessions[25].title).toBe('Beach plans')
 })
+
+it.each([source, { server: null }])('keeps a chat that moves up to a skipped page on %o', async from => {
+  const list = rows.slice(0, 150)
+  let parts = await readWindows(from, [], false, page(list))
+  while (frontier(parts).next.length) parts = await readWindows(from, parts, true, page(list))
+
+  const moved = list.map(r => r.id === 'n135' ? { ...r, last_active: 520.5 } : r)
+    .sort((a, b) => b.last_active - a.last_active)
+  const fresh = await readWindows(from, parts, false, page(moved), ['n135'])
+  const visible = mergeFeed(directChats(fresh, [owner]), [], frontier(fresh).cutoff, new Set(), {})
+  expect(visible.map(row => row.id)).toEqual(moved.map(row => row.id))
+  expect(frontier(fresh).next).toEqual([])
+})

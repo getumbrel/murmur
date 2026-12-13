@@ -99,14 +99,24 @@ export async function readWindows(source: Source, before: Part[], more: boolean,
   // An unchanged boundary lets us reuse offsets. It says nothing about
   // edits within a page. On a named change skip only known clean pages.
   let stable = !more && !!changed
+  let skipped = false
   for (let i = 0; i < count; i++) {
     const old = before[i]
     if (i && stable && old && !old.stalled && !old.page.sessions.some(r => changed!.includes(r.id))) {
+      skipped = true
       parts.push(old)
       continue
     }
     const offset = i * PAGE
     const page = await read(offset, PAGE)
+    // A chat can jump into a skipped page without moving the end of
+    // this one. Rebuild the prefix if an ordinary row crossed that gap.
+    if (skipped && old) {
+      const rows = page.sessions.slice(0, PAGE)
+      const moved = old.page.sessions.slice(0, PAGE).some(r =>
+        changed!.includes(r.id) && !rows.some(row => same(row, r)))
+      if (moved || !same(old.page.sessions[0], rows[0])) return readWindows(source, before, false, read)
+    }
     if (!append(parts, { ...source, offset, page })) break
     if (!nextOffset(page, offset)) break
     if (!old || page.total !== old.page.total || !same(old.page.sessions[PAGE - 1], page.sessions[PAGE - 1])) stable = false
