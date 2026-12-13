@@ -26,7 +26,7 @@
 // from a new reading is a new answer.
 //
 // Most looks ask for the newest dozen and pins (by tag when possible), and
-// any known main chat. A full look asks for up to 100 recent and 100 archived
+// the hidden main chat. A full look asks for up to 100 recent and 100 archived
 // chats. A change of membership or movement of the entire short page can
 // trigger one early. Otherwise the first ask due a minute after the previous
 // full look began checks both windows. A take-back can leave the newest
@@ -553,8 +553,8 @@ export function createSaid(deps: SaidDeps) {
     // A successful full look counts even when every chat belonged to a group and nothing was kept.
     let all = since === undefined || started - since >= WHOLE_MS
     const previous = all ? undefined : short.get(key)
-    // The main chat is hidden from the list, so a tag can never tell us that its words haven't changed.
-    const mainFound = !previous || known?.main ? mainChat(hermes, profile) : undefined
+    // A hidden chat can become the main chat without changing the list's tag.
+    const mainFound = mainChat(hermes, profile)
     const archive = () => page(hermes, profile, true)
     let archiveFound = all ? archive() : null
     // Someone else's agents may have gone too: Hermes is asked, now and then, when there are any kept.
@@ -583,12 +583,9 @@ export function createSaid(deps: SaidDeps) {
       }
     }
     newest.set(key, chats.top)
-    // No main chat last time and a 304: look for a new one on the next change or full look.
-    const checkMain = mainFound ?? (chats === previous ? null : mainChat(hermes, profile))
-    const [archivedFound, main] = await Promise.all([archiveFound, checkMain])
+    const [archivedFound, main] = await Promise.all([archiveFound, mainFound])
     const archived = archivedFound === 'gone' ? null : archivedFound
     if (over()) return
-    if (checkMain && main === null) short.delete(key)
     if (all && archived) whole.set(key, started)
     // Newest first, so the rows on screen fill first; the main chat leads the app's list.
     const rows = new Map<string, Listed>()

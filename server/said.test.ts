@@ -1073,17 +1073,22 @@ describe('a look that finds nothing changed', () => {
     expect((await again()).said.new.text).toBe('New')
   })
 
-  it('lists once on a full look and skips the socket when the short list is unchanged', async () => {
+  it('lists once on a full look and finds a new main chat even when the short list is unchanged', async () => {
     const { state, said, again } = setup()
     state.chats = [{ id: 'c1', message_count: 1 }]
     state.rows.c1 = [you('First')]
     await said.answer('h1', 'default')
     expect(state.lists.sort()).toEqual([String(LISTED), 'archive'])
     await again()
-    const peeks = state.peeks
-    await again()
+    // Renaming a hidden conversation doesn't change the list or its tag.
+    state.bot = { id: 'bot', title: 'Bot Chat', message_count: 2 }
+    state.rows.bot = [you('Question'), agent('Answer')]
+    const found = await again()
     expect(state.same).toBe(1)
-    expect(state.peeks).toBe(peeks)
+    expect(found.said.bot?.text).toBe('Answer')
+    expect(state.peeks).toBe(3)
+    state.bot = undefined
+    expect((await again()).said.bot).toBeUndefined()
   })
 
   it('checks for a main chat again if Hermes couldn’t say whether there was one', async () => {
