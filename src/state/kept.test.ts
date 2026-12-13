@@ -666,6 +666,34 @@ describe('when something changed while the phone was away', () => {
     reopened.clear()
   })
 
+  it('removes a deleted agent from combined and individual Home pages, leaving other servers alone', async () => {
+    const agent = 'vps~sky'
+    const combined = ['home-pages', 'vps', null]
+    const individual = ['home-pages', 'vps', agent]
+    const elsewhere = ['home-pages', 'env', null]
+    const page = { parts: [{ page: { sessions: [{ id: 'far', profile: 'sky' }] } }] }
+    for (const key of [combined, individual, elsewhere]) qc.setQueryData(key, page)
+    qc.setQueryData(['chats', agent, 'older'], { pages: [{ sessions: [{ id: 'earlier' }] }] })
+    for (const id of ['earlier', 'far']) localStorage.setItem('murmur@vps:draft:' + id, 'Private')
+    await forgetAgent(agent, qc, true)
+    for (const key of [combined, individual]) expect.soft(qc.getQueryData(key)).toBeUndefined()
+    expect(qc.getQueryData(elsewhere)).toEqual(page)
+    for (const id of ['earlier', 'far']) expect.soft(localStorage.getItem('murmur@vps:draft:' + id)).toBeNull()
+  })
+
+  it('forgets the last words on older pages in memory and on disk when another tab deletes a chat', async () => {
+    const key = [...list, 'said-before', 100]
+    qc.setQueryData(key, answer)
+    await vi.advanceTimersByTimeAsync(1000)
+    const saved = () => store.kept().find(r => r.queryKey[2] === 'said-before')?.data
+    expect(saved()).toEqual(answer)
+    notice('default', { kind: 'deleted', id: 'walk' })()
+    await vi.advanceTimersByTimeAsync(0)
+    const empty = { ...answer, said: {}, tag: '' }
+    expect.soft(qc.getQueryData(key)).toEqual(empty)
+    expect.soft(saved()).toEqual(empty)
+  })
+
   it('renames inactive pages and the conversations saved for offline search', async () => {
     const home = [...list, 'home']
     const older = [...list, 'older']

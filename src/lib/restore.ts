@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from 'react'
-import { firstHermes, linkedHermes, scoped } from '@/hermes/instance'
-import { agentRemoved, deletedChats, onForgetKeptChat } from '@/state/kept'
+import { firstHermes, hermesOf, linkedHermes, scoped } from '@/hermes/instance'
+import { agentRemoved, deletedChats, onForgetKeptChat, onForgetKeptFor } from '@/state/kept'
 
 // A tab keeps its own place. The apps and Home Screen can lose the tab itself,
 // so keep theirs with the drafts. Only screen names and positions go here.
@@ -77,34 +77,46 @@ function owner(path: string) {
   }
 }
 
-function keepPlaces(keep: (place: Place) => boolean) {
-  places = places.filter(keep)
-  if (opening && !keep(opening)) opening = undefined
+function updatePlaces(update: (place: Place) => Place | undefined, shared = true) {
+  const apply = (list: Place[]) => list.map(update).filter((place) => place !== undefined)
+  places = apply(places)
+  if (opening) opening = update(opening)
   for (const storage of ['localStorage', 'sessionStorage'] as const) {
+    if (!shared && storage === 'localStorage') continue
     try {
       const saved: Place[] = JSON.parse(window[storage].getItem(scoped(KEY)) ?? '[]')
-      const next = saved.filter(keep)
-      if (next.length !== saved.length) window[storage].setItem(scoped(KEY), JSON.stringify(next))
+      const next = apply(saved)
+      if (next.length !== saved.length || next.some((p, i) => p !== saved[i])) window[storage].setItem(scoped(KEY), JSON.stringify(next))
     } catch {
       // Nothing saved here.
     }
   }
 }
 
-/** A removed agent can no longer be the page to come back to. */
-export function forgetAgentPlaces(agent: string, chats: Set<string>) {
-  keepPlaces((place) => {
+function forgetOwners(matches: (agent: string) => boolean, chats?: Set<string>, shared = true) {
+  updatePlaces((place) => {
     const page = owner(place.path)
-    if (page?.agent !== agent) return true
-    if (page.chat && page.chat !== 'new') chats.add(page.chat)
-    return false
-  })
+    if (page && matches(page.agent)) {
+      if (page.chat && page.chat !== 'new') chats?.add(page.chat)
+      return
+    }
+    // A sidebar pick may sit beside a conversation that still belongs here.
+    if (!place.homeAgent || !matches(place.homeAgent)) return place
+    if (place.path === '/') return { path: '/' }
+    return { ...place, homeAgent: undefined, homeLeft: undefined, sidebarTop: undefined }
+  }, shared)
 }
 
+export function forgetAgentPlaces(agent: string, chats: Set<string>) {
+  forgetOwners((id) => id === agent, chats)
+}
+
+onForgetKeptFor((server, shared) => forgetOwners((id) => hermesOf(id) === server, undefined, shared))
+
 onForgetKeptChat((agent, id) => {
-  keepPlaces((place) => {
+  updatePlaces((place) => {
     const page = owner(place.path)
-    return page?.agent !== agent || page.chat !== id
+    if (page?.agent !== agent || page.chat !== id) return place
   })
 })
 
@@ -137,6 +149,7 @@ export function forgetPlaces() {
 
 export function markPlace(path: string, change: Partial<Omit<Place, 'path'>>) {
   if (stopped || path !== location.pathname || !screen.test(path)) return
+  if (change.homeAgent && agentRemoved(change.homeAgent)) return
   const page = owner(path)
   if (page && (agentRemoved(page.agent) || (page.chat && deletedChats(page.agent)?.has(page.chat)))) return
   const before = places.find((p) => p.path === path)

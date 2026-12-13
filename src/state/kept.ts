@@ -221,6 +221,16 @@ function withoutChats(key: QueryKey, data: unknown, gone: ReadonlySet<string>) {
 
 const hasChats = (key: QueryKey) => key[0] === 'chats' || key[0] === 'routine-runs' || key[0] === 'routine-job-runs'
 
+// Earlier versions saved list heights under the agent's name. Retire them
+// even when the first page is a chat or the sign-in screen.
+function forgetListHeights() {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (/^murmur(@[a-zA-Z0-9]+)?:chats-tall:/.test(key)) localStorage.removeItem(key)
+    }
+  } catch { /* Storage is optional. */ }
+}
+
 /**
  * Puts back the lists this device kept, and keeps them as Hermes answers from
  * here on. A kept list has no time (`updatedAt: 0`), like the kept roster: it's
@@ -228,6 +238,7 @@ const hasChats = (key: QueryKey) => key[0] === 'chats' || key[0] === 'routine-ru
  * already answered is left alone. Call once, with the app's query client.
  */
 export function keepLists(qc: QueryClient) {
+  forgetListHeights()
   for (const id of [firstHermes(), ...hermesIds()]) {
     generation(scopeOf(id))
     revision(id)
@@ -454,6 +465,16 @@ export function forgetKeptChat(id: string, agent: string) {
     copy.onsuccess = () => {
       if (copy.result?.profile === agent) copies.delete(copy.result.key)
     }
+    // Older previews have one key per offset. Read only this agent's pages.
+    const pages = prefix + hashKey([...chats, 'said-before']).slice(0, -1) + ','
+    const earlier = s.getAll(all(pages)) as IDBRequest<KeptList[]>
+    earlier.onsuccess = () => {
+      for (const list of earlier.result) {
+        if (list.version !== VERSION || !current(of, list.generation)) continue
+        const data = withoutChats(list.queryKey, list.data, gone)
+        if (data !== list.data) s.put({ ...list, data })
+      }
+    }
     for (const queryKey of [chats, [...chats, 'home'], [...chats, 'older'], [...chats, 'archived'], [...chats, 'activity'], ['routine-runs', agent], [...chats, 'said']]) {
       const key = prefix + hashKey(queryKey)
       const kept = s.get(key) as IDBRequest<KeptList | undefined>
@@ -476,7 +497,8 @@ export function forgetKeptChat(id: string, agent: string) {
 export function collectChats(ids: Set<string>, key: QueryKey, data: unknown) {
   if (key[0] === 'run-of' && typeof key[2] === 'string') ids.add(key[2])
   if ((!hasChats(key) && key[0] !== 'chat-titles') || !data) return
-  const rows = data as { pinned?: { id: string }[]; said?: object; at?: object }
+  const rows = data as { pinned?: { id: string }[]; said?: object; at?: object; pages?: { sessions: { id: string }[] }[] }
+  for (const page of rows.pages ?? []) for (const row of page.sessions) ids.add(row.id)
   for (const row of Array.isArray(data) ? data : rows.pinned ?? []) if (row.id) ids.add(row.id)
   for (const id of Object.keys(rows.said ?? rows.at ?? {})) ids.add(id)
 }
@@ -551,6 +573,7 @@ export function onForgetKeptFor(forget: ForgetServer) {
 
 /** Forget a removed or replaced Hermes's conversations, the lists seen while it was first, and its agents' lists. */
 export function forgetKeptFor(hermes: string) {
+  forgetListHeights()
   const of = scopeOf(hermes)
   const here = generation(of)
   const next = keptOn<number>(GENERATION, of) ?? here
@@ -578,6 +601,7 @@ export function forgetKeptFor(hermes: string) {
 
 /** Forget everything kept, for every Hermes: signing out of Murmur locks them all. */
 export function forgetKept() {
+  forgetListHeights()
   signedOut = true
   departed.clear()
   listedAt.clear()

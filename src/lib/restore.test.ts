@@ -136,6 +136,26 @@ describe('where a phone keeps its place', () => {
     expect(pageTop(location.pathname, true)).toBe(20)
   })
 
+  it.each(['removal', 'replacement'])('forgets a picked list on %s without losing the open pane', async (change) => {
+    const { markPlace, restorePlace, savedHome, forgetAgentPlaces } = await device(true)
+    const { setHermesIds } = await import('@/hermes/instance')
+    const { forgetKeptFor } = await import('@/state/kept')
+    setHermesIds(['river', 'hill'])
+    Object.assign(window, { localStorage, sessionStorage })
+    const key = 'murmur@river:place'
+    markPlace('/', { homeAgent: 'hill~sky', top: 500, anchor: { row: 'old', offset: 30 } })
+    location.pathname = '/agent/sky'
+    markPlace(location.pathname, { homeAgent: 'hill~sky', sidebarTop: 320, top: 75 })
+    sessionStorage.setItem(key, localStorage.getItem(key)!)
+    restorePlace()
+    if (change === 'removal') forgetAgentPlaces('hill~sky', new Set())
+    else forgetKeptFor('hill')
+    expect.soft(savedHome()).toEqual({ path: '/agent/sky', top: 75 })
+    for (const storage of [localStorage, sessionStorage]) {
+      expect.soft(JSON.parse(storage.getItem(key)!)).toEqual([{ path: '/agent/sky', top: 75 }, { path: '/' }])
+    }
+  })
+
   it('only restores the position of an explicit pick on that same page', async () => {
     const { markPlace, restorePlace, savedHome } = await device(true)
     location.pathname = '/agent/default'

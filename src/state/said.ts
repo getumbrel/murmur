@@ -164,6 +164,8 @@ export function forgetSaid(agentId: string, chat?: string, tellServer = true) {
     rewriteKeptList(key, () => undefined)
   } else {
     forgetKeptChat(chat, agentId)
+    watching?.setQueriesData<Known>({ queryKey: ['chats', agentId, 'said-before'] },
+      (known) => known && chat in known.said ? without(known, chat) : undefined)
     const state = watching?.getQueryState<Known>(key)
     if (watching && state?.data && chat in state.data.said) {
       // As old as it was, and as due to be asked for again: this is no answer, and nothing is to take it for one.

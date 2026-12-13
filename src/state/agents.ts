@@ -27,6 +27,7 @@ import { isQuietExcerpt, isRunBrief, resultLine, runTitle } from '@shared/routin
 import { agentName, botTitle } from '@shared/agents.ts'
 import { chatOfRoutine, fetchRunResult, knowRun, runOf } from '@/state/routines'
 import { withReply } from '@/features/home/newest'
+import type { Part } from '@/features/home/windows'
 import { onChatMoment, refreshActivity } from '@/state/status'
 import { askRead, heardReads } from '@/state/seen'
 import { tellTabs } from './tabs'
@@ -785,6 +786,12 @@ export function forgetAgent(id: string, qc: QueryClient | undefined, here = fals
   }
   forgetAgentPlaces(id, ids)
   for (const query of qc?.getQueryCache().getAll() ?? []) {
+    if (query.queryKey[0] === 'home-pages' && query.queryKey[1] === hermes) {
+      const listing = query.state.data as { parts: Part[] } | undefined
+      for (const part of listing?.parts ?? []) {
+        for (const row of part.page.sessions) if (row.profile === name) ids.add(row.id)
+      }
+    }
     if (query.queryKey[1] === id) collectChats(ids, query.queryKey, query.state.data)
   }
   const at = here ? rosterRevision(hermes) + 1 : revision
@@ -801,7 +808,11 @@ export function forgetAgent(id: string, qc: QueryClient | undefined, here = fals
       updatedAt: roster.status === 'success' ? roster.dataUpdatedAt : 0,
     })
     void qc.invalidateQueries({ queryKey: agentsKey })
-    qc.removeQueries({ predicate: (q) => q.queryKey[1] === id })
+    qc.removeQueries({ predicate: ({ queryKey: [kind, owner, individual] }) =>
+      kind === 'home-pages' ? individual === id : owner === id })
+    // The combined list can still hold that agent's pages, even after a new
+    // agent takes the same name. Start it again from the first page.
+    void qc.resetQueries({ queryKey: ['home-pages', hermes, null], exact: true })
     void qc.resetQueries({ queryKey: ['search'] })
   }
   return done

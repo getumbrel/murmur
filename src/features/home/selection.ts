@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { useLocation } from 'wouter'
+import { hermesOf } from '@/hermes/instance'
+import { onForgetKeptFor } from '@/state/kept'
 import { useArrival } from '@/lib/transitions'
 import { markPlace, savedHome } from '@/lib/restore'
 import { saysGone, useAgents, type Agent } from '@/state/agents'
@@ -53,14 +55,6 @@ export function useHome(compact = false) {
   const groups = useGroupSummaries()
   const away = useAway()
   const solo = soloAgent(agents.data, groups.isPending && !away ? undefined : groups.data?.length ?? 0)
-  useEffect(() => {
-    // Earlier versions left an agent's list height behind on this device.
-    try {
-      for (const key of Object.keys(localStorage)) {
-        if (/^murmur(@[a-zA-Z0-9]+)?:chats-tall:/.test(key)) localStorage.removeItem(key)
-      }
-    } catch { /* Storage is optional. */ }
-  }, [])
   const [view, setView] = useState(preferredView)
   const [selection, setSelection] = useState(() => new URLSearchParams(location.search).get('agent') ?? savedHome()?.homeAgent)
   useLayoutEffect(() => {
@@ -74,10 +68,15 @@ export function useHome(compact = false) {
   }, [selection, path, arrival, compact])
   const gone = !!selection && saysGone(agents, selection)
   useLayoutEffect(() => {
-    if (!gone || (!compact && path !== '/')) return
-    setSelection(undefined)
-    navigate(pickAddress(location.href), { replace: true, state: { homePick: false } })
-  }, [gone, compact, path, navigate])
+    if (!selection || (!compact && path !== '/')) return
+    const clear = () => {
+      setSelection(undefined)
+      navigate(pickAddress(location.href), { replace: true, state: { homePick: false } })
+    }
+    if (gone) return clear()
+    const server = hermesOf(selection)
+    return onForgetKeptFor((id) => { if (id === server) clear() })
+  }, [gone, selection, compact, path, navigate])
   const picked = solo ?? agents.data?.find(a => a.id === selection)
   const pick = (id?: string) => {
     if (solo) return
