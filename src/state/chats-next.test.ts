@@ -662,3 +662,16 @@ it.each([
   expect(page.takeBack(id)).toEqual([])
   expect(said(page.getChat(id)!.items).slice(-2)).toEqual(['user: Keep it cheap\nNo taxis', 'assistant: Walk.'])
 })
+
+it('gives back Send now if Hermes took the words but never saved them', async () => {
+  const id = await replying()
+  await sendNext(id, 'Include receipts')
+  await changeNext(id, getChat(id)!.items.at(-1)!.id, 'now')
+  await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === 'session.steer')).toBe(true))
+  get.mockResolvedValue({ messages: [...LISBON, { id: 2, role: 'assistant', timestamp: 2, content: 'Day one.' }] })
+  emit('message.complete', { text: 'Day one.', persisted_turn: { user_row_id: 1, final_assistant_row_id: 2 } })
+  await vi.waitFor(() => expect(getChat(id)?.returned).toHaveLength(1), { timeout: 3000 })
+  expect(takeBack(id)).toEqual(['Include receipts'])
+  expect(takeBack(id)).toEqual([])
+  expect(submits()).toEqual([])
+})

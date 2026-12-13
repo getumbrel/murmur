@@ -295,11 +295,24 @@ describe('two servers with a copy of the same chat', () => {
       const waiting = getChat(id)!.items.at(-1)!
       expect(stored.get(key(here))).toContain('Pack lunch')
       expect(changeNext(id, waiting.id, action)).toBe(action === 'edit' ? 'Pack lunch' : undefined)
-      await vi.waitFor(() => expect(stored.has(key(here))).toBe(false))
+      if (action === 'now') {
+        await vi.waitFor(() => expect(getChat(id)?.items.at(-1)).toMatchObject({ checkingAfter: 0, pending: false }))
+        expect(JSON.parse(stored.get(key(here))!)).toMatchObject([{ text: 'Pack lunch', checking: true }])
+      } else expect(stored.has(key(here))).toBe(false)
       expect(stored.get(key(there))).toBe(other)
     }
     expect(changeCourse(id, 'Have lunch here')).toBe(true)
     expect(stored.get(key(here))).toContain('Have lunch here')
+    await vi.waitFor(() => expect(stored.get(key(here))).not.toContain('Have lunch here'))
+    get.mockResolvedValue({ messages: [
+      { role: 'user', content: 'Pack lunch', id: 1, timestamp: 1 },
+      { role: 'user', content: 'Have lunch here', id: 2, timestamp: 2 },
+      { role: 'assistant', content: 'Done', id: 3, timestamp: 3 },
+    ] })
+    events.forEach((fn) => fn({
+      type: 'message.complete', session_id: here === 'env' ? 'first' : 'rt', hermes: here,
+      payload: { text: 'Done', persisted_turn: { user_row_id: 2, final_assistant_row_id: 3 } },
+    } as GatewayEvent))
     await vi.waitFor(() => expect(stored.has(key(here))).toBe(false))
     expect(stored.get(key(there))).toBe(other)
     expect(rpc.mock.calls.filter(([method]) => ['session.steer', 'session.redirect', 'prompt.submit'].includes(method))

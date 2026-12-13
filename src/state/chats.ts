@@ -767,7 +767,7 @@ async function catchUp(
       ...c.items.filter(
         (i) =>
           before.has(i.id) &&
-          (isSide(i) || ((isSteering(i) || (i.kind === 'user' && (!!i.pending || unstarted.has(i.id) || waiting.has(i.id)))) && unsaved.has(i.id))),
+          (isSide(i) || ((isSteering(i) || (i.kind === 'user' && (!!i.pending || i.checkingAfter != null || unstarted.has(i.id) || waiting.has(i.id)))) && unsaved.has(i.id))),
       ),
       ...prompt,
       ...c.items.filter((i) => !before.has(i.id)),
@@ -1560,7 +1560,7 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
   // (A copy's first message: Hermes names the chat from it.)
   await releaseStandIn(id)
   if (!valid()) return
-  await deliver(id, itemId, { steer: busy && !stopping, change: reply, queued: !!stopping, voice: opts.voice })
+  await deliver(id, itemId, { steer: busy && !stopping, change: reply, queued: !!stopping, voice: opts.voice, now: opts.claimed })
 }
 
 /**
@@ -1744,7 +1744,7 @@ export function heldBack(id: string): Held[] {
 async function deliver(
   id: string,
   itemId: string,
-  { steer = false, change, voice, queued = false }: { steer?: boolean; change?: number; voice?: SendOptions['voice']; queued?: boolean } = {},
+  { steer = false, change, voice, queued = false, now }: { steer?: boolean; change?: number; voice?: SendOptions['voice']; queued?: boolean; now?: boolean } = {},
 ) {
   const chat = getChat(id)
   const message = unsent.get(itemId)
@@ -1837,7 +1837,7 @@ async function deliver(
         const question = before[start]
         const original = question?.kind === 'user' && question.rowId == null ? question.text : undefined
         const others = before.slice(start + 1).flatMap((i) => i.kind === 'user' && i.steered ? [{ id: i.id, text: i.text }] : [])
-        const group = others.length ? [...others, { id: itemId, text: kept.text }] : undefined
+        const group = !redirect && others.length ? [...others, { id: itemId, text: kept.text }] : undefined
         await hold(chat, { ...kept, after, checking: true, original, group })
       }
       if (!valid()) return
@@ -1869,15 +1869,18 @@ async function deliver(
           returned: [...(c.returned ?? []), { id: itemId, text }],
         }))
       }
-      if (steering === 'unknown') {
-        // A dropped answer isn't a refusal. Resume for replay, then compare
-        // the saved rows when the turn ends. Never send a second request.
+      if (steering === 'unknown' || (now && steering === 'queued')) {
+        // Even a queued Send now can go missing on a chat begun in a
+        // terminal. Keep its words until the saved reply accounts for them.
+        // A lost receipt needs replay too. Neither is a reason to resend.
         unsent.delete(itemId)
         const mine = getChat(id)?.items.find((i) => i.id === itemId)
         if (mine?.kind !== 'user') return
         if (mine.rowId != null) return release(chat, [itemId])
-        patch(id, (c) => ({ items: c.items.map((i) => (i === mine ? { ...mine, checkingAfter: after } : i)) }))
-        return reattach(id)
+        patch(id, (c) => ({ items: c.items.map((i) => (i === mine ? { ...mine, checkingAfter: after, pending: steering === 'unknown' } : i)) }))
+        if (steering === 'unknown') return reattach(id)
+        if (!isBusy(getChat(id))) void fillGap(id, newestHere(id), true)
+        return
       }
       if (kept && (steering === 'rejected' || steering === 'refused')) await hold(chat, kept)
       if (!valid()) return
@@ -3884,8 +3887,9 @@ function onEvent(ev: GatewayEvent) {
       const crossed = sent && elsewhere && saved != null && items.slice(items.findIndex((i) => rowOf(i) === saved) + 1)
         .some((i) => (rowOf(i) ?? Infinity) < saved)
       const checking = items.some((i) => i.kind === 'user' && i.checkingAfter != null)
+      const queued = items.some((i) => i.kind === 'user' && i.checkingAfter != null && !i.pending)
       const through = split || checking || unanswered || crossed || missingQuestion ? final ?? persisted?.user_row_ids?.at(-1) ?? saved ?? newestHere(id) : gaps.get(id)
-      if (through != null) void fillGap(id, through, checking && status === 'complete' && saved == null && final == null)
+      if (through != null) void fillGap(id, through, checking && status === 'complete' && (queued || (saved == null && final == null)))
       else if (saved == null && elsewhere && (missing || !persisted)) void fillGap(id, newestHere(id))
       return
     }
