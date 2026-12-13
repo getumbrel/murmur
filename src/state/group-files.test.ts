@@ -101,14 +101,16 @@ describe('sending a file to a group', () => {
     })
     // Named like a picture by the browser, but it's a PDF.
     const pdf = new File(['%PDF-1.7\n'], 'Lease.pdf', { type: 'image/png' })
-    expect(await uploadToGroup('murmur-room', 'm-1-0', pdf, GROUP_LIMITS.each, null, () => true)).toEqual({
+    expect(await uploadToGroup('murmur-room', 'm-1-0', pdf, GROUP_LIMITS.each)).toEqual({
       attachment_id: 'att_1',
       kind: 'pdf',
       name: 'Lease.pdf',
       size: 9,
       mime: 'application/pdf',
     })
-    const [method, params, timeout] = rpc.mock.calls[0]
+    const [method, params, timeout, hermes, valid] = rpc.mock.calls[0]
+    expect(hermes).toBeNull()
+    expect(valid()).toBe(true)
     expect(method).toBe('groups.attachment.upload')
     expect(params).toEqual({
       room_id: 'murmur-room',

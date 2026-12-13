@@ -8,6 +8,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { rpc } from '@/hermes/gateway'
 import { firstHermes, homeOf } from '@/hermes/instance'
+import { stillOn } from '@/state/kept'
 import { isMissingMethod } from '@/hermes/compat'
 import { fitPhoto, isPhoto } from '@/features/media/upload'
 import type { FileLimits } from '@/features/chat/composer-files'
@@ -68,7 +69,7 @@ export function photoBudget(files: File[]) {
  * `uploadId`, Hermes keeps the one it already has.
  */
 export async function uploadToGroup(
-  room: string, uploadId: string, file: File, budget: number, hermes: string | null, valid: () => boolean,
+  room: string, uploadId: string, file: File, budget: number, hermes = roomHermes(room), valid = stillOn(hermes),
 ): Promise<RoomFile> {
   const sendable = isPhoto(file) ? await fitPhoto(file, budget) : file
   const bytes = new Uint8Array(await sendable.arrayBuffer())
