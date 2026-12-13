@@ -108,6 +108,24 @@ describe('opening a chat', () => {
     expect(wire.event(delta('s1', ' Go in May.', 17, 1))).toMatchObject({ payload: { text: ' Go in May.' } })
   })
 
+  it.each(['cancelled', 'steered'])('keeps the reply going when a waiting message is %s, live and on replay', async (outcome) => {
+    const start = { type: 'message.start', session_id: 's1', admission_id: 'first', execution_generation: 1, payload: { turn_id: 't1' } }
+    const words = delta('s1', 'Casa', 0)
+    const other = { type: 'message.complete', session_id: 's1', admission_id: 'other', payload: { admission_id: 'other', outcome, text: '' } }
+    const h = hermes({
+      'session.resume': { session_id: 's1', running: true, replay_epoch: 'e1', last_sequence: 3 },
+      'session.events.since': { events: [start, words, other] },
+    })
+    const wire = gatewayWire(h.send)
+    wire.event(start)
+    wire.event(words)
+    expect(wire.event(other)).toBeNull()
+    expect(wire.event(delta('s1', ' do Largo.', 4))).not.toBeNull()
+    const end = { ...start, type: 'message.complete', payload: { status: 'complete', outcome: 'completed' } }
+    expect(wire.event(end)).toEqual(end)
+    await expect(gatewayWire(h.send).call('session.resume', { session_id: 's1' })).resolves.toMatchObject({ inflight: { assistant: 'Casa' } })
+  })
+
   it('brings in only the reply under way, not one that went before it in the same turn', async () => {
     const h = hermes({
       'session.resume': { session_id: 's1', running: true, replay_epoch: 'e1', last_sequence: 5 },

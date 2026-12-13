@@ -115,6 +115,11 @@ const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : u
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
 const utf16 = (s: string) => s.length
 
+// Withdrawing or replacing a waiting message, or folding it into the reply,
+// settles that message alone. Hermes calls this message.complete too, with
+// the admission's outcome but no reply status. Keep the stream and its place.
+const admissionOnly = (p: Params) => p.status == null && (p.outcome === 'cancelled' || p.outcome === 'steered')
+
 /** What Murmur knows of one chat on this connection. */
 type Chat = {
   profile?: string
@@ -323,7 +328,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         key = undefined
         from = 0
         stepped = false
-      } else if (ev.type === 'message.interim' || ev.type === 'message.complete') {
+      } else if (ev.type === 'message.interim' || (ev.type === 'message.complete' && !admissionOnly(p))) {
         text = ''
         key = undefined
         from = 0
@@ -820,6 +825,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         return ev
 
       case 'message.complete': {
+        if (admissionOnly(p)) return null
         const c = id ? chats.get(id) : undefined
         if (c) {
           c.have.clear()
