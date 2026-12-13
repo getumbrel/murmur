@@ -91,7 +91,8 @@ export async function readWindows(source: Source, before: Part[], more: boolean,
   return parts
 }
 
-export async function readListing(source: Source, before: Part[], more: boolean, signal: AbortSignal, knownVersion?: string): Promise<Listing> {
+export async function readListing(source: Source, before: Part[], more: boolean, signal: AbortSignal,
+  knownVersion?: string, prefix: Part[] = []): Promise<Listing> {
   const { server, owner } = source
   const valid = stillOn(server)
   const read: Read = async (offset, limit) => {
@@ -107,10 +108,18 @@ export async function readListing(source: Source, before: Part[], more: boolean,
     return page
   }
   try {
-    return { parts: await readWindows(source, before, more, read) }
+    let parts = await readWindows(source, before, more, read)
+    // Publish the replacement only once it reaches the old boundary. No
+    // single agent can have occupied more than the combined pages we saw.
+    if (prefix.length && !before.length) {
+      const { cutoff } = frontier(prefix)
+      while (parts.length < prefix.length && frontier(parts).cutoff > cutoff)
+        parts = await readWindows(source, parts, true, read)
+    }
+    return { parts }
   } catch (error) {
     if (signal.aborted || !valid() || owner) throw error
-    return { individual: true, parts: [] }
+    return { individual: true, parts: before }
   }
 }
 
@@ -126,7 +135,8 @@ function useSources(sources: Source[], versions: Map<string, string | undefined>
       // would lose the older pages on the next change to any chat.
       enabled: !qc.getQueryData<Listing>(queryKey)?.individual,
       queryFn: ({ signal }: { signal: AbortSignal }) => readListing(source, qc.getQueryData<Listing>(queryKey)?.parts ?? [],
-        advance.current.delete(JSON.stringify(queryKey)), signal, versions.get(source.server ?? '')),
+        advance.current.delete(JSON.stringify(queryKey)), signal, versions.get(source.server ?? ''),
+        source.owner ? qc.getQueryData<Listing>(key({ server: source.server }))?.parts : undefined),
     }
   }) })
   return sources.map((source, i) => {
@@ -164,7 +174,14 @@ export function useWindows(ids: string[]) {
   const parts = readings.flatMap(r => r.data?.parts ?? [])
   const active = readings.filter(r => !r.failed)
   const failed = readings.filter(r => r.failed)
-  const { cutoff, next } = frontier(active.flatMap(r => r.data?.parts ?? []))
+  // While an agent is still answering, Home uses its last saved rows.
+  // Keep their boundary too, without bringing back a declined or removed list.
+  let { cutoff, next } = frontier(active.flatMap(r => r.data?.parts ?? []))
+  for (const { source, data } of combined) {
+    if (!data?.individual || !data.parts.length) continue
+    if (separate.some(r => r.source.server === source.server && !r.data && !r.failed))
+      cutoff = Math.max(cutoff, frontier(data.parts).cutoff)
+  }
   const ready = active.filter(r => !r.busy && next.some(n => n.server === r.source.server && n.owner === r.source.owner))
   const busy = !ready.length && readings.some(r => r.busy)
   const load = () => Promise.all(ready.length ? ready.map(r => r.load()) : failed.map(r => r.retry()))

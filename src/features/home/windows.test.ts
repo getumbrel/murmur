@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest'
+import type { Page } from '@/features/agent-page/pages'
 import { api, HermesError } from '@/hermes/rest'
 import { capped, frontier, readListing, readWindows, usable } from './windows'
 import { directChats, mergeFeed, shelves } from './feed'
@@ -72,4 +73,35 @@ it('switches incomplete combined answers to ordinary reads and respects an indiv
     const {parts} = await readListing(source,[],false,signal)
     expect(parts[0].page.sessions[0].profile).toBe('sky')
   } finally { get.mockRestore() }
+})
+
+it('keeps the combined prefix while a slower individual list catches up', async () => {
+  const signal = new AbortController().signal
+  const combined = { server: null }
+  const list = rows.slice(0, 135)
+  const one = await readWindows(combined, [], false, page(list))
+  const two = await readWindows(combined, one, true, page(list))
+  const visible = (parts: typeof two) =>
+    mergeFeed(directChats(parts, [owner]), [], frontier(parts).cutoff, new Set(), {}).map(r => r.id)
+  const trace = [visible(two)]
+  const get = vi.spyOn(api, 'get')
+  try {
+    get.mockResolvedValueOnce({ sessions: list.slice(119), total: 137 })
+    const fallback = await readListing(combined, two, true, signal)
+    expect(fallback.individual).toBe(true)
+    trace.push(visible(fallback.parts))
+    let release!: (page: Page) => void
+    const delayed = new Promise<Page>(resolve => { release = resolve })
+    get.mockResolvedValueOnce(await page(list)(0, 60)).mockReturnValueOnce(delayed)
+    const next = readListing(source, [], false, signal, undefined, fallback.parts)
+      .then(answer => trace.push(visible(answer.parts)))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(trace).toEqual([visible(two), visible(two)])
+    release(await page(list)(59, 61))
+    await next
+    expect(trace[2]).toEqual(visible(two))
+    expect(get).toHaveBeenCalledTimes(3)
+  } finally {
+    get.mockRestore()
+  }
 })
