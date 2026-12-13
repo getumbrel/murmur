@@ -371,6 +371,33 @@ describe('when something changed while the phone was away', () => {
     expect(await keptChat('walk', 'default')).toBeUndefined()
   })
 
+  it('takes a rename from another tab into the open chat and its lists', async () => {
+    await findKept('walk', 'default', true)
+    const rename = (key: string) => tab.dispatchEvent(Object.assign(new Event('storage'), {
+      key, newValue: JSON.stringify({ kind: 'renamed', profile: 'default', id: 'walk', title: 'New name' }),
+    }))
+    rename('murmur@vps:change')
+    expect(getChat('walk')?.title).toBe('Old name')
+    rename('murmur:change')
+    expect(getChat('walk')?.title).toBe('New name')
+    expect(qc.getQueryData(list)).toEqual([{ ...row, title: 'New name' }, { id: 'other' }])
+    expect(rosterQuery.initialData()?.[0].lastChat?.title).toBe('New name')
+  })
+
+  it('uses a fresh list title unless the open chat was renamed during the read', async () => {
+    await findKept('walk', 'default', true)
+    const ask = (title: string) => qc.fetchQuery({ queryKey: list, queryFn: () => [{ ...row, title }] })
+    await ask('On another device')
+    expect(getChat('walk')?.title).toBe('On another device')
+    const pending = ask('Earlier')
+    tab.dispatchEvent(Object.assign(new Event('storage'), {
+      key: 'murmur:change',
+      newValue: JSON.stringify({ kind: 'renamed', profile: 'default', id: 'walk', title: 'Here' }),
+    }))
+    await pending.catch(() => {})
+    expect(getChat('walk')?.title).toBe('Here')
+  })
+
   it('a deletion reaches the saved chat, lists and roster even if another tab leaves later', async () => {
     const other = new QueryClient()
     await keepLists(other)

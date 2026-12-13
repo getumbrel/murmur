@@ -5,13 +5,13 @@
 // jumping ahead (state/status.ts). An agent saving a login mid-chat refreshes
 // its passwords the same way.
 
-import type { QueryClient } from '@tanstack/react-query'
+import type { Query, QueryClient } from '@tanstack/react-query'
 import { gateway, type GatewayEvent } from '@/hermes/gateway'
 import { refreshActivity } from '@/state/status'
 import { agentIdOn, hermesOf, profileOf } from '@/hermes/instance'
 import { changeChatName } from '@/state/search'
 import { hearTabs } from './tabs'
-import { chatGone } from '@/state/chats'
+import { chatGone, getChat, showChatTitle, useChats } from '@/state/chats'
 import { SAID_WHOLE_MS } from '@shared/said.ts'
 
 /** Hermes 0.22's `browser_vault` with action save_login, or 0.21's `browser_vault_save_login`. */
@@ -24,6 +24,30 @@ export function wireSessionLists(qc: QueryClient) {
     if (change.kind === 'deleted') {
       chatGone(change.id, agent)
       changeChatName(qc, agent, change.id)
+    } else if (change.kind === 'renamed') {
+      showChatTitle(change.id, agent, change.title)
+      changeChatName(qc, agent, change.id, change.title)
+    }
+  })
+  // A list refreshed on return can have a newer name than the open chat.
+  // Keep a name heard live while it was on the way. Ignore edits to the cache
+  // itself and names standing in for chats Hermes hasn't titled yet.
+  const titles = new WeakMap<Query, Map<string, string>>()
+  qc.getQueryCache().subscribe((event) => {
+    if (event.type !== 'updated') return
+    const { action, query } = event
+    const [kind, agent, what] = query.queryKey
+    if (kind !== 'chats' || typeof agent !== 'string' || (what !== undefined && what !== 'archived')) return
+    if (action.type === 'fetch') {
+      const open = Object.values(useChats.getState().chats).filter((c) => c.profile === agent && c.title)
+      titles.set(query, new Map(open.map((c) => [c.id, c.title!])))
+    } else if (action.type === 'success' && !action.manual && Array.isArray(action.data)) {
+      const before = titles.get(query)
+      titles.delete(query)
+      if (!before?.size) return
+      for (const { id, title } of action.data) {
+        if (title && before.has(id) && before.get(id) === getChat(id)?.title) showChatTitle(id, agent, title)
+      }
     }
   })
   let timer: ReturnType<typeof setTimeout> | undefined

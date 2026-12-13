@@ -5,7 +5,7 @@ import { everyHermes } from '@/hermes/kept'
 import { stillOn } from './kept'
 
 const KEY = 'murmur:change'
-type Change = { kind: 'deleted'; id: string }
+type Change = { kind: 'deleted'; id: string } | { kind: 'renamed'; id: string; title: string }
 
 export function tellTabs(agent: string, change: Change) {
   const key = scoped(KEY, hermesOf(agent))

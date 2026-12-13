@@ -913,9 +913,10 @@ async function open(id: string) {
  */
 async function readTitle(id: string, profile: string) {
   const valid = stillOn(hermesOf(profile))
+  const before = getChat(id)?.title
   const row = await readSession(id, profile)
   if (!valid()) return
-  patch(id, (c) => ({ named: true, ...(c.title === undefined && row?.title ? { title: row.title } : {}) }))
+  patch(id, (c) => ({ named: true, ...(c.title === before && row?.title ? { title: row.title } : {}) }))
   // Carried on from another chat: Hermes keeps which on the copy. One that's gone leaves nothing to go back to.
   const parent = configOf(row)._branched_from
   if (typeof parent !== 'string' || !parent || parent === id || getChat(id)?.from) return
@@ -2628,7 +2629,15 @@ export async function updateChat(id: string, profile: string, change: ChatChange
     if (title !== undefined && (saysTitleTaken(e) || (await titleHolder(id, profile, title)))) throw new TitleTaken()
     throw e
   }
-  if (title !== undefined) patch(id, () => ({ title }))
+  if (title !== undefined) {
+    showChatTitle(id, profile, title)
+    tellTabs(profile, { kind: 'renamed', id, title })
+  }
+}
+
+/** A name confirmed here, in another tab or by a fresh list. */
+export function showChatTitle(id: string, profile: string, title: string) {
+  patch(id, (c) => (c.profile === profile && c.title !== title ? { title } : undefined))
 }
 
 class TitleTaken extends Error {}
