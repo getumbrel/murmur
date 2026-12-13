@@ -10,12 +10,12 @@ describe('choices for a message', () => {
     expect(ask).toHaveBeenCalledOnce()
   })
 
-  it('names the agent in the second choice', () => {
+  it('names the agent and keeps “stops and” together in the second choice', () => {
     const ask = vi.fn()
     const change = vi.fn()
     const choices = sendChoices('Sam', ask, change)
     expect(choices.map((c) => c.label)).toEqual(['Ask next', 'Change course'])
-    expect(choices[1].detail).toBe('Sam stops and starts on this')
+    expect(choices[1].detail).toBe('Sam stops\u00a0and starts on this')
     choices[1].onSelect()
     expect(change).toHaveBeenCalledOnce()
     expect(ask).not.toHaveBeenCalled()

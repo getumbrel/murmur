@@ -13,7 +13,7 @@ export const AFTER_REPLY = 'Sends after this reply'
 export function sendChoices(name: string, ask: () => void, change?: () => void): ReplyChoice[] {
   return [
     { label: 'Ask next', detail: AFTER_REPLY, icon: Clock3, onSelect: ask },
-    ...(change ? [{ label: 'Change course', detail: `${name} stops and starts on this`, icon: CornerUpRight, onSelect: change }] : []),
+    ...(change ? [{ label: 'Change course', detail: `${name} stops\u00a0and starts on this`, icon: CornerUpRight, onSelect: change }] : []),
   ]
 }
 
