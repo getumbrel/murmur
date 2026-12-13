@@ -59,7 +59,7 @@ function List({ group, openChatId }: { group: GroupRow; openChatId?: string }) {
   return (
     <Grow>
       <ul
-        className="space-y-px pt-0.5 pb-2 pl-13"
+        className="space-y-px pt-0.5 pb-2 ps-13"
         aria-label={`Chats with ${group.name}`}
         data-leaving={leaving || undefined}
         inert={leaving}
@@ -74,7 +74,7 @@ function List({ group, openChatId }: { group: GroupRow; openChatId?: string }) {
             <button
               type="button"
               onClick={() => setAll(true)}
-              className="flex h-8 [@media(pointer:coarse)]:h-11 w-full items-center gap-1.5 rounded-md px-2.5 text-left text-footnote text-ink-3 transition-colors duration-150 select-none hover:bg-fill-1 hover:text-ink active:bg-fill-2"
+              className="flex h-8 [@media(pointer:coarse)]:h-11 w-full items-center gap-1.5 rounded-md px-2.5 text-start text-footnote text-ink-3 transition-colors duration-150 select-none hover:bg-fill-1 hover:text-ink active:bg-fill-2"
             >
               <span className="truncate">All {group.chats.length} chats</span>
               <ChevronDown size={13} strokeWidth={2} aria-hidden className="flex-none" />

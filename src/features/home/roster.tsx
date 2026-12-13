@@ -753,7 +753,7 @@ const GroupRowView = memo(function GroupRowView({
   ) : expanded ? (
     // Its chats are listed just below; say who's here instead.
     <span className="text-ink-3">{memberCount(group.memberIds.length)}</span>
-  )) : (
+  ) : (
     <span className={cn(!group.subtitle && 'text-ink-3')}>{group.subtitle ?? memberCount(group.memberIds.length)}</span>
   ))
 
@@ -989,7 +989,7 @@ function SectionHead({
               <span
                 className={cn(
                   'grid flex-none place-items-center text-ink-3 transition-opacity duration-150',
-                  roomy ? '-mr-1 size-5' : 'size-7',
+                  roomy ? '-me-1 size-5' : 'size-7',
                   !roomy &&
                     !folded &&
                     '[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-has-[:focus-visible]/row:opacity-100',
@@ -1078,7 +1078,7 @@ function Faces({ members, size, max }: { members: Entry[]; size: number; max: nu
           ),
         )}
       </span>
-      {more > 0 && <span className="ml-1 text-caption font-medium text-ink-3 tabular-nums">+{more}</span>}
+      {more > 0 && <span className="ms-1 text-caption font-medium text-ink-3 tabular-nums">+{more}</span>}
     </span>
   )
 }
@@ -1097,7 +1097,7 @@ const quick = (roomy: boolean, disclosure: boolean) =>
     'pressable absolute top-1/2 hidden -translate-y-1/2 place-items-center rounded-full text-ink-3 hover:bg-fill-2 hover:text-ink',
     'opacity-0 transition-opacity duration-150 ease-out group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 group-has-[[data-open]]/row:opacity-100 focus-visible:opacity-100',
     '[@media(hover:hover)]:grid',
-    roomy ? 'right-5 size-8' : disclosure ? 'right-10 size-7' : 'right-2 size-7',
+    roomy ? 'end-5 size-8' : disclosure ? 'end-10 size-7' : 'end-2 size-7',
   )
 
 // The row's time and unread dot step aside for the More button (pointer screens only).
@@ -1111,11 +1111,11 @@ const makesWay =
 const clearsMore = (roomy: boolean, line: 'name' | 'subtitle') =>
   roomy
     ? line === 'name'
-      ? '[@media(hover:hover)]:group-hover/row:pr-10 [@media(hover:hover)]:group-has-[:focus-visible]/row:pr-10 [@media(hover:hover)]:group-has-[[data-open]]/row:pr-10'
-      : '[@media(hover:hover)]:group-hover/row:pr-8 [@media(hover:hover)]:group-has-[:focus-visible]/row:pr-8 [@media(hover:hover)]:group-has-[[data-open]]/row:pr-8'
+      ? '[@media(hover:hover)]:group-hover/row:pe-10 [@media(hover:hover)]:group-has-[:focus-visible]/row:pe-10 [@media(hover:hover)]:group-has-[[data-open]]/row:pe-10'
+      : '[@media(hover:hover)]:group-hover/row:pe-8 [@media(hover:hover)]:group-has-[:focus-visible]/row:pe-8 [@media(hover:hover)]:group-has-[[data-open]]/row:pe-8'
     : line === 'name'
-      ? '[@media(hover:hover)]:group-hover/row:pr-8.5 [@media(hover:hover)]:group-has-[:focus-visible]/row:pr-8.5 [@media(hover:hover)]:group-has-[[data-open]]/row:pr-8.5'
-      : '[@media(hover:hover)]:group-hover/row:pr-6.5 [@media(hover:hover)]:group-has-[:focus-visible]/row:pr-6.5 [@media(hover:hover)]:group-has-[[data-open]]/row:pr-6.5'
+      ? '[@media(hover:hover)]:group-hover/row:pe-8.5 [@media(hover:hover)]:group-has-[:focus-visible]/row:pe-8.5 [@media(hover:hover)]:group-has-[[data-open]]/row:pe-8.5'
+      : '[@media(hover:hover)]:group-hover/row:pe-6.5 [@media(hover:hover)]:group-has-[:focus-visible]/row:pe-6.5 [@media(hover:hover)]:group-has-[[data-open]]/row:pe-6.5'
 
 type Press = ReturnType<typeof useLongPress> & { onPointerEnter?: (e: React.PointerEvent) => void }
 
@@ -1125,14 +1125,14 @@ type Disclosure = { open: boolean; controls: string; onToggle: () => void; onWar
 // With a disclosure, the More button sits one step in from the edge, so the
 // chevron can keep the edge (and its place) whether the row is open or not.
 const clearsBoth = {
-  name: '[@media(hover:hover)]:group-hover/row:pr-16.5 [@media(hover:hover)]:group-has-[:focus-visible]/row:pr-16.5 [@media(hover:hover)]:group-has-[[data-open]]/row:pr-16.5',
+  name: '[@media(hover:hover)]:group-hover/row:pe-16.5 [@media(hover:hover)]:group-has-[:focus-visible]/row:pe-16.5 [@media(hover:hover)]:group-has-[[data-open]]/row:pe-16.5',
   subtitle:
-    '[@media(hover:hover)]:group-hover/row:pr-14.5 [@media(hover:hover)]:group-has-[:focus-visible]/row:pr-14.5 [@media(hover:hover)]:group-has-[[data-open]]/row:pr-14.5',
+    '[@media(hover:hover)]:group-hover/row:pe-14.5 [@media(hover:hover)]:group-has-[:focus-visible]/row:pe-14.5 [@media(hover:hover)]:group-has-[[data-open]]/row:pe-14.5',
 }
 
 // Touch-only screens (an iPad on its side) show the chevron all the time, so
 // the time and the dot always end short of it, as they do while it's open.
-const chevronStays = { name: '[@media(hover:none)]:pr-8.5', subtitle: '[@media(hover:none)]:pr-6.5' }
+const chevronStays = { name: '[@media(hover:none)]:pe-8.5', subtitle: '[@media(hover:none)]:pe-6.5' }
 
 /** The row itself: a face, a name with its time, and a line that crossfades as it changes. */
 function RowLink({
@@ -1211,9 +1211,9 @@ function RowLink({
         className={cn(
           'relative isolate flex w-full items-center text-start select-none [-webkit-touch-callout:none]',
           'transition-[background-color,transform] duration-200 ease-[var(--ease-out)]',
-          // pl-3: a 52px Buddy's body starts ~9px into its box, so it lands on the 20px line.
+          // ps-3: a 52px Buddy's body starts ~9px into its box, so it lands on the 20px line.
           roomy
-            ? 'gap-3.5 pl-3 hover:bg-fill-1 active:bg-fill-2 data-open:bg-fill-2'
+            ? 'gap-3.5 ps-3 hover:bg-fill-1 active:bg-fill-2 data-open:bg-fill-2'
             : cn(
                 // The ring sits inside: the rows around it are opaque and would cover it.
                 'gap-3 rounded-lg px-2.5 py-2 focus-visible:-outline-offset-2 active:bg-fill-2 data-open:bg-fill-2',
@@ -1234,7 +1234,7 @@ function RowLink({
         <span
           className={cn(
             'flex min-w-0 flex-1 flex-col justify-center self-stretch',
-            roomy && 'pr-5',
+            roomy && 'pe-5',
             roomy && !last && 'hairline-b',
           )}
         >
@@ -1243,7 +1243,7 @@ function RowLink({
             className={cn(
               'flex items-baseline gap-2',
               disclosure
-                ? cn(unfolded ? 'pr-8.5' : chevronStays.name, clearsBoth.name)
+                ? cn(unfolded ? 'pe-8.5' : chevronStays.name, clearsBoth.name)
                 : !time && clearsMore(roomy, 'name'),
             )}
           >
@@ -1258,7 +1258,7 @@ function RowLink({
               {unread && <span className="sr-only">New messages, </span>}
               <span className={cn('transition-colors duration-300', away && 'text-ink-2')}>{name}</span>
               {tag && (
-                <span className={cn('font-normal tracking-normal text-ink-3', roomy ? 'ml-2 text-footnote' : 'ml-1.5 text-caption')}>
+                <span className={cn('font-normal tracking-normal text-ink-3', roomy ? 'ms-2 text-footnote' : 'ms-1.5 text-caption')}>
                   {tag}
                 </span>
               )}
@@ -1280,7 +1280,7 @@ function RowLink({
             className={cn(
               'flex items-center gap-2',
               disclosure
-                ? cn(unfolded ? 'pr-6.5' : chevronStays.subtitle, clearsBoth.subtitle)
+                ? cn(unfolded ? 'pe-6.5' : chevronStays.subtitle, clearsBoth.subtitle)
                 : clearsMore(roomy, 'subtitle'),
             )}
           >
@@ -1306,7 +1306,7 @@ function RowLink({
             </span>
             <span className={cn('flex flex-none transition-opacity', makesWay, unfolded && 'hidden')}>
               <AnimatePresence initial={false}>
-                {/* One dot, in the agent's colour, for something new and for waiting on you: a row that goes
+                {/* One dot, in the screen’s accent, for something new and for waiting on you: a row that goes
                     from one to the other keeps it. */}
                 {(waiting || unread) && (
                   <motion.span
@@ -1356,7 +1356,7 @@ function RowLink({
           aria-label={`${disclosure.open ? 'Hide' : 'Show'} ${name}’s chats`}
           title={disclosure.open ? 'Hide chats' : 'Show chats'}
           className={cn(
-            'pressable absolute top-1/2 right-2 grid size-7 [@media(pointer:coarse)]:right-0 [@media(pointer:coarse)]:size-11 -translate-y-1/2 place-items-center rounded-full text-ink-3 hover:bg-fill-2 hover:text-ink',
+            'pressable absolute top-1/2 end-2 grid size-7 [@media(pointer:coarse)]:end-0 [@media(pointer:coarse)]:size-11 -translate-y-1/2 place-items-center rounded-full text-ink-3 hover:bg-fill-2 hover:text-ink',
             'transition-opacity duration-150 ease-out',
             !disclosure.open &&
               'opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',

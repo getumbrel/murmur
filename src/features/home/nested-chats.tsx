@@ -141,7 +141,7 @@ function List({ agent, openChatId, fill = false }: { agent: Agent; openChatId?: 
     <Grow>
       <ul
         ref={list}
-        className="space-y-px pt-0.5 pb-2 pl-13"
+        className="space-y-px pt-0.5 pb-2 ps-13"
         aria-label={`${agent.name}’s recent chats`}
         data-leaving={leaving || undefined}
         inert={leaving}
@@ -201,7 +201,7 @@ function List({ agent, openChatId, fill = false }: { agent: Agent; openChatId?: 
 const makesWay =
   'transition-opacity [@media(hover:hover)]:group-hover/chat:opacity-0 [@media(hover:hover)]:group-has-[:focus-visible]/chat:opacity-0 [@media(hover:hover)]:group-has-[[data-open]]/chat:opacity-0'
 const clearsMore =
-  '[@media(hover:hover)]:group-hover/chat:pr-8 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pr-8 [@media(hover:hover)]:group-has-[[data-open]]/chat:pr-8'
+  '[@media(hover:hover)]:group-hover/chat:pe-8 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-8 [@media(hover:hover)]:group-has-[[data-open]]/chat:pe-8'
 
 function ChatItem({
   agent,
@@ -275,7 +275,7 @@ function ChatItem({
             aria-haspopup="menu"
             data-open={open || undefined}
             className={cn(
-              'pressable absolute top-1/2 right-1 hidden size-6 -translate-y-1/2 place-items-center rounded-full text-ink-3 hover:bg-fill-2 hover:text-ink',
+              'pressable absolute top-1/2 end-1 hidden size-6 -translate-y-1/2 place-items-center rounded-full text-ink-3 hover:bg-fill-2 hover:text-ink',
               'opacity-0 transition-opacity duration-150 ease-out group-hover/chat:opacity-100 focus-visible:opacity-100 data-open:opacity-100 [@media(hover:hover)]:grid',
             )}
           >

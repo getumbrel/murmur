@@ -200,7 +200,7 @@ export const ChatList = memo(function ChatList({
           <div role="status" className="list-group overflow-hidden rounded-xl bg-fill-1">
             <span className="sr-only">Loading chats</span>
             {[58, 74, 46].map((w, i) => (
-              <div key={i} className="py-2.5 pl-4">
+              <div key={i} className="py-2.5 ps-4">
                 <span className="flex h-6 items-center">
                   <Skeleton className="h-3.5 rounded-full" style={{ width: `${w}%` }} />
                 </span>
@@ -519,7 +519,7 @@ export const ChatRow = memo(function ChatRow({
             className={cn(
               'relative flex min-w-0 flex-1 items-center text-start select-none [-webkit-touch-callout:none] focus-visible:-outline-offset-2',
               compact ? 'gap-2.5 px-2 py-[7px]' : plain ? 'gap-3 px-5 py-2.5' : lines ? 'gap-3 px-4 py-2.5' : 'min-h-15 gap-3 px-4 py-2.5',
-              !plain && menu.length > 0 && '[@media(hover:hover)]:pr-2',
+              !plain && menu.length > 0 && '[@media(hover:hover)]:pe-2',
             )}
           >
             {children ?? (lines ? (
@@ -577,7 +577,7 @@ export const ChatRow = memo(function ChatRow({
                 // Over the time, which is on the first line (or the only one, in the middle of the row).
                 plain
                   ? cn('absolute size-8 -translate-y-1/2', compact ? 'end-0 top-[17px]' : 'end-3 top-[21px]', !children && stands === 'none' && 'top-1/2')
-                  : 'relative mr-2 size-9',
+                  : 'relative me-2 size-9',
                 revealed && 'invisible',
               )}
             >
@@ -835,7 +835,7 @@ export function LinesSkeleton({ plain, compact }: { plain: boolean; compact?: bo
           {!compact && i > 0 && (
             <span
               aria-hidden
-              className={cn('absolute top-0 right-0 h-[0.5px]', plain ? 'left-0 bg-line' : 'left-4 bg-line-strong')}
+              className={cn('absolute top-0 end-0 h-[0.5px]', plain ? 'start-0 bg-line' : 'start-4 bg-line-strong')}
             />
           )}
           <span className={cn('flex items-center justify-between gap-6', compact ? 'h-5' : 'h-5.5')}>
@@ -880,7 +880,7 @@ function ArchivedRow({ count, plain, onOpen }: { count: number; plain: boolean; 
       <Archive size={18} strokeWidth={1.85} aria-hidden className="flex-none text-ink-3" />
       <span className="min-w-0 flex-1 truncate text-body">Archived</span>
       <span className="flex-none text-subhead text-ink-3 tabular-nums">{count}</span>
-      <ChevronRight size={18} aria-hidden className="-mr-1.5 flex-none text-ink-3" />
+      <ChevronRight size={18} aria-hidden className="-me-1.5 flex-none text-ink-3 rtl:rotate-180" />
     </button>
   )
 }

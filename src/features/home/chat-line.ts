@@ -10,7 +10,7 @@ import { WAITING } from '@/state/status'
 import type { AgentChat } from '@/features/agent-page/chats'
 
 export type ChatLine = {
-  /** `working` shimmers beside a small working Buddy; `waiting` is in the agent's colour; the rest are quiet. */
+  /** `working` shimmers beside a small working Buddy; `waiting` is in the screen’s accent; the rest are quiet. */
   kind: 'working' | 'waiting' | 'found' | 'said'
   text: string
 }

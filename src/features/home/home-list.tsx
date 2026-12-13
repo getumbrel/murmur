@@ -44,7 +44,7 @@ export function HomeList({
       ) :
         <AnimatePresence initial={false} presenceAffectsLayout={false}>
           {picked ? (
-            <SoloChats key={picked.id} agent={picked} compact={compact} openChatId={openChatId}>
+            <SoloChats key={picked.id} agent={picked} compact={compact} openChatId={selectedId === picked.id ? openChatId : undefined}>
               {children}
             </SoloChats>
           ) : (
