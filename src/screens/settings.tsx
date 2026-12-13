@@ -70,6 +70,10 @@ type Section = keyof typeof SECTIONS
 export function SettingsScreen({ section }: { section?: string }) {
   const [, navigate] = useLocation()
   const wide = useIsWide()
+  // A change of width swaps the stack's transition. Keep Voice and its choices above that swap.
+  const [voiceOpen, setVoiceOpen] = useState(false)
+  const { data: agents } = useAgents()
+  const main = mainAgent(agents) ?? agents?.find((a) => a.isDefault)
   // (Devices went by another name once: a link kept from then still opens it.)
   const named = section === 'anywhere' ? 'devices' : section
   const top = named && named in SECTIONS ? (named as Section) : null
@@ -83,7 +87,7 @@ export function SettingsScreen({ section }: { section?: string }) {
         onBack={() => navigate('/settings')}
         root={
           <Page title="Settings" back={wide ? undefined : { label: 'Murmur', onClick: () => navigate('/') }}>
-            <Root />
+            <Root onVoice={() => setVoiceOpen(true)} />
           </Page>
         }
         render={(key) => {
@@ -95,12 +99,13 @@ export function SettingsScreen({ section }: { section?: string }) {
           )
         }}
       />
+      {main && <VoiceSheet open={voiceOpen} onOpenChange={setVoiceOpen} profile={main.id} name={main.name} hue={main.hue} provider={main.provider} />}
       <AskHost />
     </>
   )
 }
 
-function Root() {
+function Root({ onVoice }: { onVoice: () => void }) {
   const [, navigate] = useLocation()
   const { data: agents, isPending } = useAgents()
   const servers = useHermesIds()
@@ -114,7 +119,6 @@ function Root() {
   const main = mainAgent(agents) ?? agents?.find((a) => a.isDefault)
   const voice = useVoice(main?.id).data
   const voicePlace = useLocalPlace(main?.id)
-  const [voiceOpen, setVoiceOpen] = useState(false)
   const connection = useHermesConnection().connection
   const session = useMurmurSession()
   // Only where Hermes runs on an Umbrel: that's where umbrelOS's MCP server is.
@@ -171,7 +175,7 @@ function Root() {
             title="Voice"
             detail={voice ? voiceName(voice, voicePlace) : undefined}
             chevron
-            onClick={() => setVoiceOpen(true)}
+            onClick={onVoice}
           />
         )}
         <ListRow
@@ -229,7 +233,6 @@ function Root() {
         <ListRow icon={<AppIcon size={29} />} title="About" chevron onClick={() => navigate('/settings/about')} />
       </ListGroup>
 
-      {main && <VoiceSheet open={voiceOpen} onOpenChange={setVoiceOpen} profile={main.id} name={main.name} hue={main.hue} provider={main.provider} />}
 
       <Appearance />
 
