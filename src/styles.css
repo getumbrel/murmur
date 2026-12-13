@@ -841,7 +841,7 @@ html[data-desktop='mac'][data-fullscreen] {
 html[data-desktop='win'],
 html[data-desktop='linux'] {
   --titlebar-h: 44px;
-  --titlebar-right: 140px;
+  --titlebar-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 140px)));
 }
 /* The title bar doesn't grow with the text, so a bar's floating controls (src/ui/glass.tsx) stop 2px short of
    its edges: 44px in a Mac's 52px, and 40px in a 44px one, where a 44px round would touch the top of the window. */

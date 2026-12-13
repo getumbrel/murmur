@@ -14,17 +14,18 @@ export function TitlebarStrip() {
  * first (start) or last (end) in the bar's row. `column` is the width of a
  * centred column the row sits in (give the full-width bar `@container`), so
  * the room shrinks by the margin the column already leaves; `flexGap` is the
- * row's gap in px, which a closed gap takes back.
+ * row's gap at the default text size, which a closed gap takes back.
  */
-export function WindowControlsGap({ side, column, flexGap }: { side: 'start' | 'end'; column?: number; flexGap?: number }) {
+export function WindowControlsGap({ side, column, flexGap }: { side: 'start' | 'end'; column?: 480 | 640 | 736 | 960; flexGap?: number }) {
   return (
     <span
       aria-hidden
       data-window-gap={side}
       style={
         {
-          '--gap-column': column ? `${column}px` : undefined,
-          '--gap-flex': flexGap ? `${flexGap}px` : undefined,
+          // Only chat keeps a fixed width as the text grows.
+          '--gap-column': column === 736 ? '736px' : column ? `${column / 16}rem` : undefined,
+          '--gap-flex': flexGap ? `${flexGap / 16}rem` : undefined,
         } as CSSProperties
       }
     />
