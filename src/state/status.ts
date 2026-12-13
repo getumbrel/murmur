@@ -429,11 +429,24 @@ export function settledAt(key: string, at: number, busy: boolean, now = Date.now
   return busy && was ? was.at : at
 }
 
+type Place = { id: string; at: number; busy?: ChatActivity }
+
+/** Newer questions first, ahead of every other chat, even when the clocks disagree. */
+export function compareSettled(a: Place, b: Place) {
+  if (a.busy !== 'waiting') return b.busy === 'waiting' ? 1 : b.at - a.at
+  if (b.busy !== 'waiting') return -1
+  return questions(a.id, settled.get(a.id)?.since ?? 0, b.id, settled.get(b.id)?.since ?? 0)
+}
+
+function questions(a: string, sinceA: number, b: string, sinceB: number) {
+  return sinceB - sinceA || (b > a ? 1 : b < a ? -1 : 0)
+}
+
 /** How many other chats began to wait after this one did: they come before it. */
 function laterWaiting(key: string, since: number) {
   let later = 0
   for (const [other, it] of settled) {
-    if (other !== key && it.waiting && (it.since! > since || (it.since === since && other > key))) later++
+    if (it.waiting && questions(other, it.since!, key, since) < 0) later++
   }
   return later
 }

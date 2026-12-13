@@ -8,7 +8,7 @@ vi.mock('@/state/chats', () => ({
   clearUnread: vi.fn(async () => {}),
 }))
 
-const { busiest, localActivities, mergeActivities, sameRemote, settledAt, shareSeen, useStatus, waitingElsewhere } =
+const { busiest, compareSettled, localActivities, mergeActivities, sameRemote, settledAt, shareSeen, useStatus, waitingElsewhere } =
   await import('./status')
 const { clearUnread } = (await import('@/state/chats')) as unknown as { clearUnread: ReturnType<typeof vi.fn> }
 
@@ -97,6 +97,26 @@ describe('a chat that’s waiting on you', () => {
     expect(settledAt('far', noon - 20_000, true, noon + 30_000)).toBe(noon + 30_000)
     useStatus.setState({ remote: {} })
     expect(settledAt('far', noon + minute, false, noon + minute)).toBe(noon + minute)
+  })
+
+  it('keeps newer questions ahead of older ones across a second boundary and a faster Hermes clock', () => {
+    const waiting = (id: string, now: number) => {
+      chats[id] = { id, status: 'waiting', items: [] }
+      return { id, busy: 'waiting' as const, at: settledAt(id, noon, true, now) }
+    }
+    const latest = { id: 'fast', at: noon + 10 * minute }
+    waiting('older', noon)
+    const newer = waiting('newer', noon + 999)
+    const older = waiting('older', noon + 1000)
+    expect([older, newer].sort(compareSettled)).toEqual([newer, older])
+    expect([latest, older, newer].sort(compareSettled)).toEqual([newer, older, latest])
+    const a = waiting('a', noon + minute)
+    const b = waiting('b', noon + minute)
+    expect([a, b].sort(compareSettled)).toEqual([b, a].sort(compareSettled))
+    for (const row of [a, b, newer, older]) {
+      delete chats[row.id]
+      settledAt(row.id, noon, false)
+    }
   })
 
   it('keeps its order among others waiting: the one that began to wait last comes first', () => {
