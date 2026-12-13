@@ -185,7 +185,7 @@ export function codeProblem(problem: Problem | undefined, device: Device | undef
     case 'invalid':
       return 'That isn’t a Murmur code. Copy the whole code from Murmur’s Settings, under Devices.'
     case 'device':
-      return `Couldn’t access the connection key on ${thisDevice(device)}. Unlock it and try again.`
+      return `Couldn’t save a connection on ${thisDevice(device)}. Unlock it and try again.`
     case 'unreachable':
       return `Couldn’t reach your Murmur. Check that it’s running and ${thisDevice(device)} is online, then try again.`
     case 'code':

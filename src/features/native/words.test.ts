@@ -136,7 +136,7 @@ describe('a Murmur, in the person’s words', () => {
 describe('why a code didn’t work', () => {
   it('says what happened and what to do', () => {
     expect(codeProblem('invalid', 'iPhone')).toBe('That isn’t a Murmur code. Copy the whole code from Murmur’s Settings, under Devices.')
-    expect(codeProblem('device', 'iPhone')).toContain('connection key on this iPhone')
+    expect(codeProblem('device', 'iPhone')).toContain('connection on this iPhone')
     expect(codeProblem('unreachable', 'iPhone')).toBe('Couldn’t reach your Murmur. Check that it’s running and this iPhone is online, then try again.')
     expect(codeProblem('unreachable', 'phone')).toContain('this phone is online')
     expect(codeProblem('code', 'iPhone')).toBe('That code didn’t work. A code works once, for ten minutes. Get a new one in Murmur’s Settings, under Devices.')
