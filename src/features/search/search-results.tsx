@@ -334,7 +334,7 @@ function ResultRow({
   )
 }
 
-const markClass = 'rounded-[4px] bg-accent-soft px-[2px] font-semibold text-accent [box-decoration-break:clone]'
+const markClass = 'rounded-[4px] bg-accent-soft px-[2px] font-semibold text-accent-text [box-decoration-break:clone]'
 
 function Snippet({ result: r, named, className }: { result: SearchResult; named?: boolean; className?: string }) {
   if (!r.snippet.length) return null

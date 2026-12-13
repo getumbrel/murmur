@@ -24,7 +24,7 @@ import './markdown.css'
 type CodePlugin = typeof import('@streamdown/code').code
 let plugin: Promise<CodePlugin> | undefined
 const loadPlugin = () => (plugin ??= import('@streamdown/code').then((m) => m.code))
-const THEMES: ['github-light', 'github-dark'] = ['github-light', 'github-dark']
+const THEMES: ['github-light-default', 'github-dark'] = ['github-light-default', 'github-dark']
 
 function textOf(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node)

@@ -413,7 +413,7 @@ export function Composer({
                     title="Stop editing"
                     className="pressable flex items-center rounded-full px-2 pt-2 pointer-coarse:min-h-[44px] pointer-coarse:pt-0"
                   >
-                    <span className="inline-flex h-7 items-center gap-1.5 rounded-full bg-accent-soft pr-2 pl-2.5 text-footnote font-medium text-accent select-none hover:bg-accent/15">
+                    <span className="inline-flex h-7 items-center gap-1.5 rounded-full bg-accent-soft pr-2 pl-2.5 text-footnote font-medium text-accent-text select-none hover:bg-accent/15">
                       <PencilLine size={13} strokeWidth={2.25} aria-hidden />
                       Editing message
                       <X size={13} strokeWidth={2.5} aria-hidden />

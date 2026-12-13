@@ -145,6 +145,12 @@
   --user-bubble: oklch(0.25 0.03 var(--hue));
 }
 
+:root,
+.hue-scope {
+  /* Small type sometimes sits on two tints at once, as in a selected search result. */
+  --accent-text: light-dark(color-mix(in srgb, var(--accent) 80%, var(--ink)), var(--accent));
+}
+
 @theme inline {
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
@@ -164,6 +170,7 @@
   --color-glass: var(--glass);
   --color-scrim: var(--scrim);
   --color-accent: var(--accent);
+  --color-accent-text: var(--accent-text);
   --color-accent-soft: var(--accent-soft);
   --color-accent-ink: var(--accent-ink);
   --color-user-bubble: var(--user-bubble);

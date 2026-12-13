@@ -704,7 +704,7 @@ html[data-rail] .talk-btn {
   border-radius: 999px;
   font-size: 14px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
   transition:
     background-color 200ms ease,
@@ -796,7 +796,7 @@ html[data-rail] [data-rail-items] .call-button.plain.live ~ button {
 }
 html[data-rail] [data-rail-items] .call-button.plain {
   margin: 0;
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
 }
 html[data-rail] [data-rail-items] .call-button.plain.live {

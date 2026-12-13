@@ -51,7 +51,7 @@ export const bundledLanguagesInfo = languages.map(([id, load, ...aliases]) => ({
 export const bundledLanguages = Object.fromEntries(languages.map(([id, load]) => [id, load]))
 
 export const bundledThemes: Record<string, ThemeInput> = {
-  'github-light': () => import('@shikijs/themes/github-light'),
+  'github-light-default': () => import('@shikijs/themes/github-light-default'),
   'github-dark': () => import('@shikijs/themes/github-dark'),
 }
 

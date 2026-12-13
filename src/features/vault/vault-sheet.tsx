@@ -272,7 +272,7 @@ function Home({
           <ListRow
             key={kind}
             icon={<IconChip icon={KINDS[kind].icon} size={28} radius={7} />}
-            title={<span className="text-accent">{KINDS[kind].add}</span>}
+            title={<span className="text-accent-text">{KINDS[kind].add}</span>}
             onClick={() => onAdd(kind)}
           />
         ))}
