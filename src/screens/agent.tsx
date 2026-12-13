@@ -4,9 +4,10 @@ import { useLocation } from 'wouter'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { SquarePen } from 'lucide-react'
 import { toast } from 'sonner'
+import { CallAgent } from '@/features/talk/call-button'
 import { Button } from '@/ui/button'
 import { BAR_ROUND, GlassButton, GlassWord } from '@/ui/glass'
-import { useIsWide } from '@/lib/use-media'
+import { useIsWide, usePrefersReducedMotion } from '@/lib/use-media'
 import { cn } from '@/lib/cn'
 import { useUpFrom } from '@/lib/transitions'
 import { speakerOf, useAgentGone, useAgents } from '@/state/agents'
@@ -52,6 +53,7 @@ const ARRIVES = { duration: 0.2, ease: [0.16, 1, 0.3, 1] } as const
 
 export function AgentScreen({ agentId }: { agentId: string }) {
   const agents = useAgents()
+  const arrives = usePrefersReducedMotion() ? { duration: 0.12 } : ARRIVES
   const agent = agents.data?.find((a) => a.id === agentId)
   const gone = useAgentGone(agentId)
   const [location, navigate] = useLocation()
@@ -140,7 +142,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
             // in the page while it's shown: glass that can't be seen still costs a blur on every frame.
             // (On the narrowest phones it doesn't join: the big button is a short scroll away, and the
             // agent's name needs the room and the middle of the row more than a second way to it does.)
-            <span className={cn('flex flex-none @max-[22rem]:hidden', BAR_ROUND)}>
+            <span className={cn('flex flex-none @max-[22rem]:hidden', !under && 'pointer-events-none rail:hidden', BAR_ROUND)}>
               <AnimatePresence initial={false}>
                 {under && (
                   <motion.span
@@ -149,7 +151,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
                     initial={{ scale: 0.9 }}
                     animate={{ scale: 1 }}
                     exit={{ scale: 0.9 }}
-                    transition={ARRIVES}
+                    transition={arrives}
                   >
                     <FadingGlassButton
                       label="New chat"
@@ -157,7 +159,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}
-                      transition={ARRIVES}
+                      transition={arrives}
                     >
                       <SquarePen size={20} strokeWidth={1.85} aria-hidden />
                     </FadingGlassButton>
@@ -183,7 +185,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           />
 
           <div className="mt-7 space-y-8 px-5">
-            <div className="flex justify-center">
+            <div className="mx-auto flex items-center gap-2.5 sm:max-w-[20rem]">
               <Button
                 variant="accent"
                 size="lg"
@@ -192,11 +194,12 @@ export function AgentScreen({ agentId }: { agentId: string }) {
                 onPointerLeave={() => setPerk(false)}
                 onFocus={() => setPerk(true)}
                 onBlur={() => setPerk(false)}
-                className="sm:w-auto sm:min-w-64"
+                className="h-[52px] min-w-0 flex-1"
               >
                 <SquarePen size={18} strokeWidth={2} aria-hidden />
                 New chat
               </Button>
+              <CallAgent agent={agent} round="page" />
             </div>
 
             <QuickActions

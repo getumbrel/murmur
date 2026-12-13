@@ -1,4 +1,7 @@
 import { Phone } from 'lucide-react'
+import { useLocation } from 'wouter'
+import { hermesOf } from '@/hermes/instance'
+import { useAwayOn } from '@/state/reach'
 import { cn } from '@/lib/cn'
 import { Bars, Clock } from './call'
 import { setMinimized, useTalk } from './talk'
@@ -23,6 +26,7 @@ export function CallButton({
   live,
   disabled,
   plain,
+  round,
   onCall,
 }: {
   name: string
@@ -30,6 +34,7 @@ export function CallButton({
   disabled?: boolean
   /** Inside a floating capsule: no ground of its own until the call is on. */
   plain?: boolean
+  round?: 'card' | 'page'
   /** Gets where the button is, so the call can grow from it. */
   onCall: (from: { x: number; y: number }) => void
 }) {
@@ -41,19 +46,33 @@ export function CallButton({
       disabled={disabled && !live}
       aria-label={label}
       title={label}
-      className={cn('call-button pressable touch-target', live && 'live', plain && 'plain')}
+      className={round
+        ? cn('pressable relative grid flex-none place-items-center rounded-full bg-accent-soft text-accent hover:bg-fill-2',
+            round === 'page' ? 'size-[52px]' : 'size-[44px]')
+        : cn('call-button pressable touch-target', live && 'live', plain && 'plain')}
       // (How a chat opened to call finds it: src/screens/chat.tsx.)
-      data-call=""
+      data-call={round ? undefined : ''}
       onClick={(e) => {
         if (live) return setMinimized(false)
         const r = e.currentTarget.getBoundingClientRect()
         onCall({ x: r.left + r.width / 2, y: r.top + r.height / 2 })
       }}
     >
+      {round ? <Phone size={round === 'page' ? 21 : 19} strokeWidth={2} aria-hidden /> : <>
       <span className="call-button-mark">{live ? <Bars phase={phase} /> : <Phone size={plain ? 20 : 18} strokeWidth={plain ? 1.9 : 2} aria-hidden />}</span>
       <span className="call-button-words">
         <span>{live ? <Clock className="tabular-nums" /> : <span>Call</span>}</span>
       </span>
+      </>}
     </button>
   )
+}
+
+/** Enter through the chat's own Call button, including its voice and microphone checks. */
+export function CallAgent({ agent, round }: { agent: { id: string; name: string }; round: 'card' | 'page' }) {
+  const [, navigate] = useLocation()
+  const away = useAwayOn(hermesOf(agent.id))
+  const calling = useTalk((s) => s.open)
+  if (away || calling) return null
+  return <CallButton name={agent.name} round={round} onCall={() => navigate(`/chat/${agent.id}/new?call=1`)} />
 }
