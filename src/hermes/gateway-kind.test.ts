@@ -206,3 +206,22 @@ describe('a Hermes from before there was anything to say', () => {
     }
   })
 })
+
+describe('while a reply is under way', () => {
+  it('checks the two controls independently, once per connection and without a chat or words', async () => {
+    const { readReplyControls, useConnection } = await import('./gateway')
+    await restart(false)
+    const request = vi.spyOn(client(), 'request')
+    request.mockRejectedValueOnce({ code: -32601 }).mockRejectedValueOnce({ code: 4002 })
+    await readReplyControls(null)
+    await readReplyControls(null)
+    expect(request.mock.calls).toEqual([['session.redirect', {}, 5000], ['session.steer', {}, 5000]])
+    expect(useConnection.getState().controls).toEqual({ redirect: false, steer: true })
+    await restart(true)
+    expect(useConnection.getState().controls).toBeUndefined()
+    request.mockRejectedValueOnce({ code: 4001, data: { reason: 'invalid_params' } }).mockRejectedValueOnce(new Error('Lost'))
+    await readReplyControls(null)
+    expect(useConnection.getState().controls).toEqual({ redirect: true, steer: false })
+    request.mockRestore()
+  })
+})

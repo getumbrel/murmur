@@ -633,3 +633,24 @@ describe('what the gateway has no word for', () => {
     expect(wire.event({ type: 'tool.complete', session_id: 's1', payload: { result: '{"ok":true}' } })).toMatchObject({ payload: { result: { ok: true } } })
   })
 })
+
+describe('changing course', () => {
+  it('names the right agent and reply, never repeating a change on a newer reply', async () => {
+    const h = hermes({
+      'session.resume': { session_id: 's1', running: true, revision: 2, execution_generation: 7 },
+      'session.redirect': refusal('stale_generation', { execution_generation: 8 }),
+    })
+    const wire = gatewayWire(h.send)
+    await wire.call('session.resume', { session_id: 's1', profile: 'scout' })
+    await expect(wire.call('session.redirect', { session_id: 's1', text: 'Dinner' })).resolves.toMatchObject({ status: 'rejected' })
+    expect(h.asked('session.redirect')).toEqual([{ profile: 'scout', session_id: 's1', execution_generation: 7, text: 'Dinner' }])
+  })
+
+  it('distinguishes a definite miss from an uncertain refusal', async () => {
+    const h = hermes({ 'session.redirect': [{ status: 'rejected' }, { status: 'rejected', delivered: false }] })
+    const wire = gatewayWire(h.send)
+    const change = () => wire.call('session.redirect', { session_id: 's1', text: 'Dinner' })
+    await expect(change()).resolves.toMatchObject({ status: 'unknown' })
+    await expect(change()).resolves.toMatchObject({ status: 'rejected' })
+  })
+})

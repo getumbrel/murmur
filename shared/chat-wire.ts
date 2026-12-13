@@ -143,7 +143,7 @@ type Chat = {
 
 /** Murmur's session verbs that carry an agent on a gateway Hermes (another agent's chats live with it). */
 const PROFILED = new Set([
-  'session.create', 'session.resume', 'session.detach', 'session.info', 'session.interrupt', 'session.steer',
+  'session.create', 'session.resume', 'session.detach', 'session.info', 'session.interrupt', 'session.steer', 'session.redirect',
   'session.events.since', 'session.mutate', 'session.stats', 'session.account_usage', 'session.context_breakdown',
   'session.control.read', 'prompt.submit', 'prompt.btw', 'prompt.background', 'approval.respond',
   'clarify.respond', 'approval.pending', 'config.set', 'config.get', 'image.attach_bytes', 'file.attach',
@@ -622,10 +622,16 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         return res as T
       }
 
+      case 'session.redirect':
       case 'session.steer': {
         if (!id) throw missing('Steering')
-        // A reply that ended meanwhile, its generation moved on, has nothing left to steer (as Hermes's own clients read it).
-        const res = await fenced<Params>(id, (c) => ({ session_id: id, execution_generation: c.generation ?? 0, text: params.text }), method, timeoutMs).catch(
+        // A change of course mustn't stop a later reply that got there first.
+        const correction = (c: Chat) => ({ session_id: id, execution_generation: c.generation ?? 0, text: params.text })
+        if (method === 'session.redirect' && chat(id).generation == null) await refresh(id)
+        const request = method === 'session.redirect'
+          ? raw<Params>(method, correction(chat(id)), timeoutMs)
+          : fenced<Params>(id, correction, method, timeoutMs)
+        const res = await request.catch(
           (e: unknown): Params => {
             if (['stale_generation', 'execution_not_ready', 'unsupported_control'].includes(reasonOf(e) ?? ''))
               return { status: 'rejected', delivered: false }
