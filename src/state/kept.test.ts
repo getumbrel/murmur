@@ -7,7 +7,7 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import * as connection from '@/hermes/gateway'
 import { gateway, type GatewayEvent } from '@/hermes/gateway'
 import { api } from '@/hermes/rest'
-import { agentsKey, deleteAgent, forgetAgent, rosterQuery, saysGone, toAgent } from './agents'
+import { agentsKey, deleteAgent, forgetAgent, rosterQuery, saysGone, toAgent, toSummary } from './agents'
 import { deleteChat, findKept, getChat, updateChat, useChats } from './chats'
 import { applyServers, type KnownHermes } from './connection'
 import { agentListed, keepChat, keptChat, keepLists, rewriteKeptList, rosterRevision } from './kept'
@@ -518,6 +518,14 @@ describe('when something changed while the phone was away', () => {
     finish()
     await deleting.catch(() => {})
     expect(rpc.mock.calls.map(([method]) => method)).not.toContain('session.delete')
+  })
+
+  it.each([list, [...list, 'archived']].map((key) => ({ key })))('keeps a confirmed name when $key returns a preview', async ({ key }) => {
+    await findKept('walk', 'default', true)
+    for (const preview of ['Opening words', '']) {
+      await qc.fetchQuery({ queryKey: key, queryFn: () => [toSummary({ id: 'walk', preview })] })
+      expect(getChat('walk')?.title).toBe('Old name')
+    }
   })
 
   it('lets another tab close this open chat as soon as it is deleted', async () => {

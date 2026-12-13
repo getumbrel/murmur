@@ -810,6 +810,8 @@ async function closeOpenChats(agent: string, valid: () => boolean) {
 export type ChatSummary = {
   id: string
   title: string
+  /** Opening words or “New chat” while Hermes has no name for the list. */
+  fallback?: boolean
   preview: string
   startedAt: number
   lastActive?: number
@@ -836,16 +838,21 @@ export type SessionRow = {
   last_read_at?: number | null
 }
 
-export const toSummary = (s: SessionRow): ChatSummary => ({
-  id: s.id,
+export function toSummary(s: SessionRow): ChatSummary {
   // Titles cut off mid-path name a fragment of a file; the preview reads better.
-  title: readable(s.title, { files: false }) || readable(s.preview) || 'New chat',
-  preview: readable(s.preview),
-  startedAt: (s.started_at ?? 0) * 1000,
-  ...(s.last_active != null && { lastActive: s.last_active * 1000 }),
-  messageCount: s.message_count ?? 0,
-  source: s.source ?? '',
-})
+  const title = readable(s.title, { files: false })
+  const preview = readable(s.preview)
+  return {
+    id: s.id,
+    title: title || preview || 'New chat',
+    ...(!title && { fallback: true }),
+    preview,
+    startedAt: (s.started_at ?? 0) * 1000,
+    ...(s.last_active != null && { lastActive: s.last_active * 1000 }),
+    messageCount: s.message_count ?? 0,
+    source: s.source ?? '',
+  }
+}
 
 /** Sources nobody talked in: routines' runs, and the plumbing `session.list` drops by itself. */
 const NOT_CHATS = 'cron,kanban,tool,oneshot'

@@ -50,8 +50,8 @@ export function wireSessionLists(qc: QueryClient) {
       const before = titles.get(query)
       titles.delete(query)
       if (!before?.size) return
-      for (const { id, title } of action.data) {
-        if (title && before.has(id) && before.get(id) === getChat(id)?.title) showChatTitle(id, agent, title)
+      for (const { id, title, fallback } of action.data) {
+        if (!fallback && title && before.has(id) && before.get(id) === getChat(id)?.title) showChatTitle(id, agent, title)
       }
     }
   })
