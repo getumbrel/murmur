@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/hermes/rest', () => ({ api: { get: vi.fn() }, within: (ms: number) => ({ ms }) }))
 vi.mock('@/hermes/kept', () => ({ everyHermes: () => [null] }))
 
-const { askRead, heardReads, isUnread, markChatSeen, useSeen } = await import('./seen')
+const { askRead, heardReads, isUnread, markChatSeen, sharedLook, useSeen } = await import('./seen')
 const { api } = (await import('@/hermes/rest')) as unknown as { api: { get: ReturnType<typeof vi.fn> } }
 
 const HOUR = 3_600_000
@@ -12,11 +12,51 @@ const looksNew = (id: string, at: number) => isUnread(useSeen.getState(), id, at
 
 beforeEach(() => {
   // Murmur first ran here a day ago; nothing's been looked at since.
-  useSeen.setState({ seen: {}, since: { '': Date.now() - 24 * HOUR }, viewing: undefined })
+  useSeen.setState({ seen: {}, shared: {}, since: { '': Date.now() - 24 * HOUR }, viewing: undefined })
   api.get.mockReset()
 })
 
 describe('a chat read on another device', () => {
+  it.each([-60_000, 60_000])('notices the next reply after a look here with a clock offset of %i ms', (skew) => {
+    markChatSeen('river')
+    const there = useSeen.getState().seen.river + skew
+    heardReads([{ id: 'river', last_read_at: there / 1000 }])
+    expect(looksNew('river', there)).toBe(false)
+    expect(looksNew('river', there + 20_000)).toBe(true)
+    // An older list arriving late can't undo the acknowledgement.
+    heardReads([{ id: 'river', last_read_at: (there - HOUR) / 1000 }])
+    expect(looksNew('river', there)).toBe(false)
+  })
+
+  it('counts another look locally until Hermes moves its mark too', () => {
+    const there = Date.now() - 60_000
+    const row = { id: 'river', last_read_at: there / 1000 }
+    heardReads([row])
+    expect(looksNew('river', there + 10_000)).toBe(true)
+    markChatSeen('river')
+    heardReads([row])
+    expect(looksNew('river', there + 10_000)).toBe(false)
+    heardReads([{ id: 'river', last_read_at: (there + 15_000) / 1000 }])
+    expect(looksNew('river', there + 20_000)).toBe(true)
+  })
+
+  it('uses the shared mark again when reopening the same messages and after a reload', () => {
+    let saved = '{}'
+    vi.stubGlobal('localStorage', { getItem: () => saved, setItem: (_key: string, value: string) => (saved = value) })
+    try {
+      const there = Date.now() - 60_000
+      markChatSeen('river')
+      heardReads([{ id: 'river', last_read_at: there / 1000 }])
+      expect(JSON.parse(saved).river).toBe(there)
+      markChatSeen('river')
+      sharedLook('river', true)
+      expect(JSON.parse(saved).river).toBe(there)
+      expect(looksNew('river', there + 20_000)).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('reads as read here once Hermes says how far it was read', () => {
     const reply = Date.now() - HOUR
     expect(looksNew('lisbon', reply)).toBe(true)
@@ -52,6 +92,17 @@ describe('a chat read on another device', () => {
 })
 
 describe('asking Hermes', () => {
+  it('checks a first shared look even when the phone clock hides the next reply', async () => {
+    markChatSeen('river')
+    sharedLook('river')
+    const there = Date.now() - 60_000
+    api.get.mockResolvedValue({ last_read_at: there / 1000 })
+    await askRead([{ id: 'river', at: there + 20_000, agent: 'default' }])
+    expect(looksNew('river', there + 20_000)).toBe(true)
+    await askRead([{ id: 'river', at: there, agent: 'default' }])
+    expect(api.get).toHaveBeenCalledOnce()
+  })
+
   it('asks only about chats that look new here, once each', async () => {
     const reply = Date.now() - HOUR
     markChatSeen('read-here')

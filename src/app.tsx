@@ -418,7 +418,8 @@ function useSeenTracking() {
     document.addEventListener('visibilitychange', look)
     return () => {
       document.removeEventListener('visibilitychange', look)
-      if (visible()) markChatSeen(chatId)
+      // The last visible reply was marked as it landed. Leaving mustn't start
+      // a new local read after Hermes has acknowledged that one.
       setViewingChat(undefined)
     }
   }, [chatId, profile])

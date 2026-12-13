@@ -45,13 +45,15 @@ function loadSeen(): { seen: Record<string, number>; since: Record<string, numbe
 
 export type SeenStore = {
   seen: Record<string, number>
+  /** Hermes's clock. A look here counts locally until this mark advances. */
+  shared: Record<string, { at: number; pending: boolean }>
   /** When Murmur first ran here against each Hermes ('' where none is named yet). */
   since: Record<string, number>
   /** The chat on screen right now (and the tab is visible). */
   viewing?: string
 }
 
-export const useSeen = create<SeenStore>(() => loadSeen())
+export const useSeen = create<SeenStore>(() => ({ ...loadSeen(), shared: {} }))
 
 // A Hermes just added: what it already has isn't new to you; what comes from
 // here on is. (One this browser has used before keeps the marks it had.)
@@ -62,12 +64,18 @@ onHermesIds(() => {
 
 const MAX_SEEN = 400
 
-/** Raises these chats' marks, here and in what this device keeps (never lowers one). */
-function raise(marks: Record<string, number>) {
+/** Keep a fallback for offline and older servers. Only compare shared marks with one another. */
+function raise(marks: Record<string, number>, fromHermes = false) {
+  const before = useSeen.getState().seen
   useSeen.setState((s) => {
     const seen = { ...s.seen }
-    for (const [id, at] of Object.entries(marks)) if (!(seen[id] >= at)) seen[id] = at
-    return { seen }
+    const shared = { ...s.shared }
+    for (const [id, at] of Object.entries(marks)) {
+      if (!(seen[id] >= at)) seen[id] = at
+      if (fromHermes) shared[id] = { at, pending: false }
+      else if (shared[id]) shared[id] = { ...shared[id], pending: true }
+    }
+    return { seen, shared }
   })
   const byKey = new Map<string, [string, number][]>()
   for (const [id, at] of Object.entries(marks)) {
@@ -77,7 +85,10 @@ function raise(marks: Record<string, number>) {
   for (const [key, list] of byKey) {
     try {
       const kept = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, number>
-      for (const [id, at] of list) if (!(kept[id] >= at)) kept[id] = at
+      for (const [id, at] of list) {
+        // Replace this device's estimate on disk too, unless another tab moved it.
+        if (!(kept[id] >= at) || (fromHermes && kept[id] === before[id])) kept[id] = at
+      }
       let entries = Object.entries(kept)
       // Keep the newest few hundred; anything older reads as seen anyway.
       if (entries.length > MAX_SEEN) entries = entries.sort((a, b) => b[1] - a[1]).slice(0, MAX_SEEN)
@@ -93,18 +104,27 @@ export function markChatSeen(chatId: string) {
   raise({ [chatId]: Date.now() })
 }
 
+/** The write succeeded but carries no time. Let the next roster check a first look too. */
+export function sharedLook(chatId: string, unchanged = false) {
+  const { shared, seen } = useSeen.getState()
+  const mark = shared[chatId]
+  // On reopening the same messages there's no new write to wait for.
+  if (unchanged && mark?.pending && mark.at) return raise({ [chatId]: mark.at }, true)
+  if (!mark && seen[chatId]) useSeen.setState({ shared: { ...shared, [chatId]: { at: 0, pending: true } } })
+}
+
 /** A chat as Hermes lists it, with how far it's been read on any device (seconds; 0 when marked unread, null when nobody has looked). */
 export type ReadRow = { id: string; last_read_at?: number | null }
 
 /** Takes in how far Hermes says these chats have been read, on whatever device. */
 export function heardReads(rows: readonly ReadRow[]) {
-  const { seen } = useSeen.getState()
+  const { shared } = useSeen.getState()
   const marks: Record<string, number> = {}
   for (const row of rows) {
     const at = typeof row.last_read_at === 'number' ? row.last_read_at * 1000 : 0
-    if (at > 0 && !(seen[row.id] >= at)) marks[row.id] = at
+    if (at > (marks[row.id] ?? shared[row.id]?.at ?? 0)) marks[row.id] = at
   }
-  if (Object.keys(marks).length) raise(marks)
+  if (Object.keys(marks).length) raise(marks, true)
 }
 
 /** Whether each Hermes keeps how far a chat has been read, once one of its answers has said. */
@@ -118,10 +138,12 @@ const ASK_MS = 3_000
  */
 export async function askRead(chats: readonly { id: string; at: number; agent: string }[]) {
   const state = useSeen.getState()
-  const ask = chats.filter(
-    (c, i) =>
-      chats.findIndex((d) => d.id === c.id) === i && keepsReads.get(hermesOf(c.agent)) !== false && isUnread(state, c.id, c.at),
-  )
+  const ask = chats.filter((c, i) => {
+    if (chats.findIndex((d) => d.id === c.id) !== i || keepsReads.get(hermesOf(c.agent)) === false) return false
+    // A fast phone can make even a later reply look read while we wait for Hermes's mark.
+    const mark = state.shared[c.id]
+    return mark?.pending ? c.at > mark.at + SLACK : isUnread(state, c.id, c.at)
+  })
   await Promise.all(
     ask.map(async (c) => {
       try {
@@ -148,6 +170,8 @@ export function setViewingChat(chatId: string | undefined) {
 /** Did this chat move after you last looked (`at` is its last move, ms)? */
 export function isUnread(s: SeenStore, chatId: string | undefined, at: number | undefined) {
   if (!chatId || !at || s.viewing === chatId) return false
+  const mark = s.shared[chatId]
+  if (mark && !mark.pending) return at > mark.at + SLACK
   const since = s.since[homeOf(chatId) ?? firstHermes() ?? ''] ?? s.since[firstHermes() ?? ''] ?? 0
   return at > (s.seen[chatId] ?? since) + SLACK
 }

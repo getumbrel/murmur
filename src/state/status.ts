@@ -18,7 +18,7 @@ import { listEveryProfile } from '@/hermes/compat'
 import { useAwayOn } from '@/state/reach'
 import { useConnection } from '@/hermes/gateway'
 import { useRestarting } from '@/hermes/restarts'
-import { isUnread, useSeen } from '@/state/seen'
+import { isUnread, sharedLook, useSeen } from '@/state/seen'
 
 type Remote = { status: 'working' | 'waiting'; title: string }
 
@@ -481,9 +481,9 @@ export function shareSeen(chatId: string, profile: string) {
       const chat = useChats.getState().chats[chatId]
       if (chat && BUSY.has(chat.status)) return
       const held = chat?.items.length ?? 0
-      if (told.get(chatId) === held) return
+      if (told.get(chatId) === held) return sharedLook(chatId, true)
       told.set(chatId, held)
-      clearUnread(chatId, profile).catch(() => told.delete(chatId))
+      clearUnread(chatId, profile).then(() => sharedLook(chatId), () => told.delete(chatId))
     }, SHARE_MS),
   )
 }
