@@ -627,12 +627,15 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         // A reply that ended meanwhile, its generation moved on, has nothing left to steer (as Hermes's own clients read it).
         const res = await fenced<Params>(id, (c) => ({ session_id: id, execution_generation: c.generation ?? 0, text: params.text }), method, timeoutMs).catch(
           (e: unknown): Params => {
-            if (reasonOf(e) === 'stale_generation') return { status: 'rejected' }
+            if (['stale_generation', 'execution_not_ready', 'unsupported_control'].includes(reasonOf(e) ?? ''))
+              return { status: 'rejected', delivered: false }
             throw e
           },
         )
-        // Taken in, or turned away (the reply it was for has ended), as the old way says it: then the words go as a message.
-        return (res.status === 'rejected' || res.delivered === false ? { ...res, status: 'rejected' } : res) as T
+        // A live agent can say rejected even after delivery. Only a definite
+        // miss lets Murmur ask again under a new submission.
+        if (res.delivered === false) return { ...res, status: 'rejected' } as T
+        return (res.status === 'rejected' ? { ...res, status: 'unknown' } : res) as T
       }
 
       case 'prompt.submit': {

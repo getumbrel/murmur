@@ -595,7 +595,8 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   // Compared with what started a turn on screen: a reply this page saw can be saved after that message.
   const opened = chat.items.flatMap((i) => (startsTurn(i) && rowOf(i) != null ? [rowOf(i)!] : []))
   // (`since`: the newest row this page had, when anything saved after it is missing: a reply to a message on screen, say.)
-  const newer = (!live && gaps.has(id)) || (since != null && latest > since)
+  const checking = !live && !isBusy(current) && current.items.some((i) => i.kind === 'user' && i.checkingAfter != null)
+  const newer = checking || (!live && gaps.has(id)) || (since != null && latest > since)
   if (!rows.length || (!newer && (at < 0 || (rows[at].id ?? 0) <= Math.max(0, ...opened)))) return false
   const errands = errandsOf(rows)
   const said = rowsToItems(rows.slice(0, live ? at : rows.length), chat.speaker, errands)
@@ -606,7 +607,9 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   const yours = current.items.filter((i): i is Extract<ChatItem, { kind: 'user' }> => i.kind === 'user' && i.rowId == null)
   const saved = new Map<string, Extract<ChatItem, { kind: 'user' }>>()
   for (const i of [...said, ...asking].reverse()) {
-    const k = i.kind === 'user' && !shown.has(i.rowId ?? -1) ? yours.findLastIndex((y) => y.text === i.text) : -1
+    const k = i.kind === 'user' && !shown.has(i.rowId ?? -1)
+      ? yours.findLastIndex((y) => y.text === i.text && (y.checkingAfter == null || (i.rowId ?? -1) > y.checkingAfter))
+      : -1
     if (k >= 0) saved.set(i.id, yours.splice(k, 1)[0])
   }
   // One of yours answered before the turn began isn't its message, which isn't saved yet. (Known
@@ -625,6 +628,10 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
   const earlier = said.map(known)
   const prompt = asking.map(known)
   const unsaved = new Set(yours.map((i) => i.id))
+  // A steer has no submission id to retry under. Once the reply is over and
+  // history is current, give back any words it can't account for as a draft.
+  const backToBox = checking ? yours.filter((i) => i.checkingAfter != null && before.has(i.id)) : []
+  for (const i of backToBox) unsaved.delete(i.id)
   const waiting = new Set(submitted.values())
   // Helpers sent further back, on pages read before, are back by the wakes read now (and so are those read later).
   const read = reach.get(id)
@@ -655,9 +662,15 @@ async function catchUp(id: string, live: boolean, before = new Set(getChat(id)?.
     const seen = new Set<string>()
     const once = items.filter((i) => !seen.has(i.id) && seen.add(i.id))
     // Helpers this page watched keep what it saw of them (what each said, how long it took).
-    return { items: withSeenHelpers(once, c.items) }
+    return {
+      items: withSeenHelpers(once, c.items),
+      ...(backToBox.length && { returned: [...(c.returned ?? []), ...backToBox.map(({ id, text }) => ({ id, text }))] }),
+    }
   })
-  for (const mine of saved.values()) onceSaved(mine.id)
+  for (const mine of saved.values()) {
+    onceSaved(mine.id)
+    if (mine.checkingAfter != null) release(id, [mine.id])
+  }
   if (!live) gaps.delete(id)
   newest.set(id, Math.max(newest.get(id) ?? 0, newestOf(live ? rows.slice(0, at + 1) : rows)))
   // Helpers read back with it: Hermes is asked whether they're at work.
@@ -1571,13 +1584,27 @@ async function deliver(
     // waiting its turn — the way you'd interrupt a person mid-thought. (Before
     // the agent is up, Hermes 0.23 and older can't steer it yet: then it's for
     // after the reply, as one that comes as the reply ends is.)
-    const steering =
-      !question && steer && !files.length
-        ? await onChat<{ status?: string }>(id, 'session.steer', { text: prompt }).then(
-            (res) => res?.status ?? 'queued',
-            (e: unknown) => ((e as { code?: number } | null)?.code === 4010 ? 'rejected' : 'refused'),
-          )
-        : undefined
+    let steering: 'queued' | 'rejected' | 'refused' | 'unknown' | undefined
+    if (!question && steer && !files.length) {
+      const after = newestHere(id)
+      try {
+        const res = await onChat<{ status?: string; voice_stopped?: boolean }>(id, 'session.steer', { text: prompt })
+        steering = res?.voice_stopped || res?.status === 'queued' ? 'queued' : res?.status === 'rejected' ? 'rejected' : 'unknown'
+      } catch (e) {
+        const code = (e as { code?: number } | null)?.code
+        steering = code === 4010 ? 'rejected' : code === 4009 ? 'refused' : 'unknown'
+      }
+      if (steering === 'unknown') {
+        // A dropped answer isn't a refusal. Resume for replay, then compare
+        // the saved rows when the turn ends. Never send a second request.
+        unsent.delete(itemId)
+        const mine = getChat(id)?.items.find((i) => i.id === itemId)
+        if (mine?.kind !== 'user') return
+        if (mine.rowId != null) return release(id, [itemId])
+        patch(id, (c) => ({ items: c.items.map((i) => (i === mine ? { ...mine, checkingAfter: after } : i)) }))
+        return reattach(id)
+      }
+    }
     const steered = steering === 'queued'
     // Too late: the reply's over at Hermes, its end still on its way here. It's for after the reply,
     // asked once that ends here, as a message sent with Ask next is (afterReply).
@@ -3535,7 +3562,8 @@ function onEvent(ev: GatewayEvent) {
       const unanswered = final != null && !items.some((i) => i.kind === 'assistant' && i.rowId === final)
       const crossed = sent && elsewhere && saved != null && items.slice(items.findIndex((i) => rowOf(i) === saved) + 1)
         .some((i) => (rowOf(i) ?? Infinity) < saved)
-      const through = split || unanswered || crossed || (saved != null && !here) ? final ?? saved : gaps.get(id)
+      const checking = items.some((i) => i.kind === 'user' && i.checkingAfter != null)
+      const through = split || checking || unanswered || crossed || (saved != null && !here) ? final ?? saved ?? newestHere(id) : gaps.get(id)
       if (through != null) void fillGap(id, through)
       else if (split || (saved == null && elsewhere && missing)) void catchUp(id, false)
       return

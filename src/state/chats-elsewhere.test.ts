@@ -232,7 +232,7 @@ describe('a message sent before the reply it follows has begun', () => {
     // Hermes takes the first message (its row's known at once), can't steer its reply with the second, and holds that
     // for after the reply.
     rpc.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
-      if (method === 'session.steer') throw new Error('No reply to steer')
+      if (method === 'session.steer') throw Object.assign(new Error('No reply to steer'), { code: 4009 })
       if (method === 'prompt.submit') return params?.text === 'Then find a hotel' ? { status: 'streaming', user_row_id: 3 } : { status: 'queued' }
       return resumed(method)
     })

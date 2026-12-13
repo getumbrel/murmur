@@ -56,9 +56,11 @@ beforeAll(() => wireChats())
 beforeEach(() => {
   get.mockImplementation(async () => ({ messages: LISBON }))
   rpc.mockClear()
-  rpc.mockImplementation(async (method: string) =>
-    method === 'session.resume' ? { session_id: 'rt', running: true } : method === 'prompt.submit' ? { status: 'streaming', user_row_id: 2 } : {},
-  )
+  rpc.mockImplementation(async (method: string) => {
+    if (method === 'session.resume') return { session_id: 'rt', running: true }
+    if (method === 'session.steer') return { status: 'queued' }
+    return method === 'prompt.submit' ? { status: 'streaming', user_row_id: 2 } : {}
+  })
 })
 
 describe('a message for after the reply', () => {
@@ -287,13 +289,40 @@ describe('a message sent mid-reply', () => {
   it('goes as a message of its own when the reply can’t take it', async () => {
     const id = await replying()
     rpc.mockImplementation(async (method: string) => {
-      if (method === 'session.steer') throw new Error('not running')
+      if (method === 'session.steer') throw Object.assign(new Error('not running'), { code: 4009 })
       return method === 'prompt.submit' ? { status: 'streaming', user_row_id: 2 } : {}
     })
     await send(id, 'Keep it cheap')
     expect(submits()).toEqual([expect.objectContaining({ text: 'Keep it cheap' })])
     expect(mine(id)).not.toHaveProperty('steered')
     expect(mine(id)).not.toHaveProperty('steering')
+  })
+
+  it.each([true, false])('checks a lost acknowledgement without sending again (saved: %s)', async (saved) => {
+    const id = await replying()
+    rpc.mockClear()
+    rpc.mockImplementation(async (method) => {
+      if (method === 'session.steer') throw new Error('Lost connection to Hermes')
+      return method === 'session.resume' ? { session_id: 'rt', running: true } : {}
+    })
+    // Even if the words are the same as an earlier question.
+    const text = LISBON[0].content
+    await send(id, text)
+    await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === 'session.resume')).toBe(true))
+    expect(submits()).toEqual([])
+    expect(held(id)).toMatchObject([{ text, after: 1 }])
+    const answer = { id: 2, role: 'assistant', timestamp: 2, content: 'Day one: Alfama.' }
+    const rows = [...LISBON, answer]
+    if (saved) rows.push({ ...LISBON[0], id: 3, timestamp: 3 }, { ...answer, id: 4, timestamp: 4, content: 'Day two.' })
+    get.mockResolvedValue({ messages: rows })
+    emit('message.complete', {
+      status: 'complete', text: rows.at(-1)!.content,
+      persisted_turn: { user_row_id: 1, final_assistant_row_id: rows.at(-1)!.id },
+    })
+    await vi.waitFor(() => expect(getChat(id)!.items.filter((i) => i.kind === 'user').map((i) => i.rowId)).toEqual(saved ? [1, 3] : [1]))
+    expect(submits()).toEqual([])
+    expect(takeBack(id)).toEqual(saved ? [] : [text])
+    expect(held(id)).toEqual([])
   })
 })
 
