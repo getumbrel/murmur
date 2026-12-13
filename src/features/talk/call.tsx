@@ -68,6 +68,8 @@ const buddyFor = (phase: Phase, working: boolean): BuddyState =>
             ? 'working'
             : 'thinking'
 
+const writingSpeech = 'Writing down what you said'
+
 /** What the call is doing, in a word or two, for the island and for screen readers. */
 const labelFor = (phase: Phase, activity?: string, switching?: string) =>
   switching
@@ -79,7 +81,7 @@ const labelFor = (phase: Phase, activity?: string, switching?: string) =>
       : phase === 'listening' || phase === 'hearing'
         ? 'Listening'
         : phase === 'transcribing'
-          ? 'Thinking'
+          ? writingSpeech
           : phase === 'speaking'
             ? 'Speaking'
             : (activity ?? 'Thinking')
@@ -254,7 +256,7 @@ function Surface({ name, hue, seed, local, voice, onType, onSetup, style }: Prop
                         transition={{ duration: 0.2 }}
                         className="text-shimmer"
                       >
-                        Thinking
+                        {writingSpeech}
                       </motion.span>
                     )
                   )}
@@ -390,7 +392,7 @@ function Caption({ compact, working }: { compact?: boolean; working?: boolean })
       transition={{ type: 'spring', duration: 0.45, bounce: 0 }}
     >
       {writing ? (
-        <span className="talk-dots" aria-label={listening ? 'Listening' : 'Writing down what you said'} />
+        <span className="talk-dots" aria-label={listening ? 'Listening' : writingSpeech} />
       ) : (
         <Words text={words!} />
       )}
