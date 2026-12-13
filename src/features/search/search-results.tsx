@@ -58,9 +58,9 @@ export function useFound(search: ChatSearch, text: string) {
     () => onlineManager.isOnline(),
   )
   const out: Away | undefined = online ? away : 'offline'
-  // Offline, what the search holds may be an earlier search's (it's kept while the next is out); and with
-  // everything away, nothing found means nothing asked.
-  const down = typed.length >= MIN_QUERY && (search.failed || !online || (!!away && !search.results.length))
+  // Keep matches already on screen if the connection drops, never a previous search's placeholders.
+  const matches = typed === search.query && !search.previous && search.results.length > 0
+  const down = typed.length >= MIN_QUERY && (search.failed || (!!out && !matches))
   const named = useChatsByName(typed, down)
   return { results: down ? named : search.results, down, out, query: down ? typed : search.query }
 }
@@ -77,7 +77,7 @@ export function SearchResults({ search, text, density, activeIndex = -1, selecte
   useEffect(() => {
     if (was.current && !found.out && failed) retry()
     was.current = found.out
-  })
+  }, [found.out, failed, retry])
 
   if (typed.length < MIN_QUERY) {
     return roomy ? (

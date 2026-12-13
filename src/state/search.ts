@@ -4,7 +4,7 @@
 
 import { create } from 'zustand'
 import { keepPreviousData, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api } from '@/hermes/rest'
 import { useConnections } from '@/hermes/gateway'
 import { hermesIds, hermesOf, noteHome } from '@/hermes/instance'
@@ -208,6 +208,8 @@ export type ChatSearch = {
   /** The query the results belong to (debounced, trimmed). */
   query: string
   results: SearchResult[]
+  /** The results still belong to an earlier search while this one waits. */
+  previous: boolean
   /** True while a search is out, including the debounce wait. */
   searching: boolean
   /** Every agent failed. */
@@ -250,13 +252,16 @@ export function useChatSearch(input: string, delay = 220): ChatSearch {
     },
   })
 
+  const { refetch } = res
+  const retry = useCallback(() => void refetch(), [refetch])
   const typing = input.trim() !== query
   return {
     query: ready ? query : '',
     results: ready ? (res.data ?? []) : [],
+    previous: res.isPlaceholderData,
     searching: input.trim().length >= MIN_QUERY && (typing || res.isFetching),
     failed: ready && (!asked.length || (res.isError && !res.data)),
-    retry: () => void res.refetch(),
+    retry,
   }
 }
 
