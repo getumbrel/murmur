@@ -17,7 +17,7 @@
   font-weight: 600;
 }
 
-.md a {
+.md :is(a, .document-link) {
   color: var(--accent);
   text-decoration: underline;
   text-decoration-color: color-mix(in oklch, var(--accent) 35%, transparent);
@@ -25,7 +25,7 @@
   text-underline-offset: 3px;
   transition: text-decoration-color 160ms var(--ease-out);
 }
-.md a:hover {
+.md :is(a, .document-link):hover {
   text-decoration-color: var(--accent);
 }
 
