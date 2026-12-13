@@ -67,9 +67,12 @@ export function photoBudget(files: File[]) {
  * Up to the group, ready for a message to name. Retried with the same
  * `uploadId`, Hermes keeps the one it already has.
  */
-export async function uploadToGroup(room: string, uploadId: string, file: File, budget: number): Promise<RoomFile> {
+export async function uploadToGroup(
+  room: string, uploadId: string, file: File, budget: number, hermes: string | null, valid: () => boolean,
+): Promise<RoomFile> {
   const sendable = isPhoto(file) ? await fitPhoto(file, budget) : file
   const bytes = new Uint8Array(await sendable.arrayBuffer())
+  if (!valid()) throw new Error('The server changed.')
   const sniffed = sniff(bytes.subarray(0, 16))
   const { kind, mime } = wireType(sendable.type, sniffed, !sniffed && /^text\//i.test(sendable.type) && isText(bytes))
   const data = base64(bytes)
@@ -85,7 +88,8 @@ export async function uploadToGroup(room: string, uploadId: string, file: File, 
     },
     // It goes in one piece: give a slow connection time, at 50 KB a second.
     Math.max(120_000, sendable.size / 50),
-    roomHermes(room),
+    hermes,
+    valid,
   )
   const { attachment_id, name, size } = taken
   return { attachment_id, kind: taken.kind ?? kind, name, size, mime: taken.mime ?? mime }

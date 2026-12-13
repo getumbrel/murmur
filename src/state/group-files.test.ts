@@ -101,7 +101,7 @@ describe('sending a file to a group', () => {
     })
     // Named like a picture by the browser, but it's a PDF.
     const pdf = new File(['%PDF-1.7\n'], 'Lease.pdf', { type: 'image/png' })
-    expect(await uploadToGroup('murmur-room', 'm-1-0', pdf, GROUP_LIMITS.each)).toEqual({
+    expect(await uploadToGroup('murmur-room', 'm-1-0', pdf, GROUP_LIMITS.each, null, () => true)).toEqual({
       attachment_id: 'att_1',
       kind: 'pdf',
       name: 'Lease.pdf',

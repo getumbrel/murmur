@@ -19,7 +19,7 @@ vi.mock('@/hermes/rest', () => ({
 vi.mock('@/hermes/gateway', () => ({
   chatModel: () => 'gateway',
   gateway: { onEvent: () => {}, onRequest: () => {}, onState: () => {} },
-  rpc: (method: string, params: unknown) => rpc(method, params),
+  rpc: (...args: unknown[]) => rpc(...args),
   useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
   whenOpen: async () => {},
   whenRestarted: async () => {},
@@ -252,4 +252,36 @@ describe('a local member Hermes no longer lists', () => {
     await expect(newGroupChat('r1')).rejects.toThrow('Atlas')
     expect(rpc.mock.calls.map(([method]) => method)).not.toContain('groups.create')
   })
+})
+
+it.each(['preparing', 'uploading', 'unchanged'])('keeps a group file and its words on the same server (%s)', async stage => {
+  const { noteHome, setHermesIds } = await import('@/hermes/instance')
+  const { forgetKeptFor } = await import('./kept')
+  const { prefetchGroup, sendToGroup } = await import('./groups')
+  setHermesIds(['env', 'vps'])
+  noteHome(stage, 'vps')
+  const file = new File(['Tea?'], 'note.txt', { type: 'text/plain' })
+  vi.spyOn(file, 'arrayBuffer').mockImplementation(async () => {
+    if (stage === 'preparing') forgetKeptFor('vps')
+    return new TextEncoder().encode('Tea?').buffer
+  })
+  rpc.mockClear()
+  rpc.mockImplementation(async method => {
+    if (method === 'groups.attachment.upload') {
+      if (stage === 'uploading') forgetKeptFor('vps')
+      return { attachment_id: 'note', name: file.name, size: file.size }
+    }
+    if (method === 'groups.state') return { room: room([], '', stage) }
+    return { events: [] }
+  })
+  prefetchGroup(stage)
+  await sendToGroup(stage, 'For this room', [file])
+  const uploads = rpc.mock.calls.filter(([method]) => method === 'groups.attachment.upload')
+  const messages = rpc.mock.calls.filter(([method]) => method === 'groups.send')
+  expect(uploads).toHaveLength(stage === 'preparing' ? 0 : 1)
+  expect(messages).toHaveLength(stage === 'unchanged' ? 1 : 0)
+  if (stage === 'unchanged') {
+    expect(messages[0][1]).toMatchObject({ payload: { text: 'For this room', attachments: [{ attachment_id: 'note' }] } })
+    for (const call of [uploads[0], messages[0]]) expect(call.slice(3)).toEqual(['vps', expect.any(Function)])
+  }
 })

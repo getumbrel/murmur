@@ -552,6 +552,9 @@ type Approval = {
 }
 
 type Outgoing = {
+  /** A retry still belongs to the address where the message was written. */
+  hermes: string | null
+  valid: () => boolean
   id: string
   eventId: string
   /** As typed ("@Atlas"). */
@@ -1281,7 +1284,10 @@ export async function sendToGroup(id: string, text: string, files: File[] = []) 
   const body = text.trim()
   if (!body && !files.length) return
   const eventId = `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  const hermes = hermesOfRoom(id)
   const out: Outgoing = {
+    hermes,
+    valid: stillOn(hermes),
     id: `out-${eventId}`,
     eventId,
     text: body,
@@ -1296,21 +1302,26 @@ export async function sendToGroup(id: string, text: string, files: File[] = []) 
 
 /** Each photo or file up to the group, then the words that name them. Run again, it sends only what didn't get there. */
 async function deliver(id: string, out: Outgoing) {
+  const pending = () => get(id)?.outgoing.find(o => o.id === out.id)
+  const valid = () => out.valid() && !!pending()
+  if (!valid()) return
   try {
     const files = out.files ?? []
     const budget = photoBudget(files)
     for (const [i, file] of files.entries()) {
-      if (get(id)?.outgoing.find((o) => o.id === out.id)?.sent?.[i]) continue
-      const taken = await uploadToGroup(id, `${out.eventId}-${i}`, file, budget).catch((error) => {
+      if (pending()?.sent?.[i]) continue
+      const taken = await uploadToGroup(id, `${out.eventId}-${i}`, file, budget, out.hermes, valid).catch((error) => {
         throw Object.assign(new Error('upload'), { said: uploadError(error, file.name) })
       })
+      if (!valid()) return
       // What you sent shows from here from now on, never fetched back from Hermes.
       keepFile(taken, file)
       patch(id, (l) => ({
         outgoing: l.outgoing.map((o) => (o.id === out.id ? { ...o, sent: Object.assign([...(o.sent ?? [])], { [i]: taken }) } : o)),
       }))
     }
-    const sent = get(id)?.outgoing.find((o) => o.id === out.id)?.sent?.filter((f) => !!f) ?? []
+    const sent = pending()?.sent?.filter((f) => !!f) ?? []
+    if (!valid() || sent.length !== files.length) return
     // Check just before sending, including after an upload or a retry.
     const wire = addressed(id, out.text)
     if (wire !== out.wire) patch(id, (l) => ({ outgoing: l.outgoing.map((o) => o.id === out.id ? { ...o, wire } : o) }))
@@ -1318,7 +1329,8 @@ async function deliver(id: string, out: Outgoing) {
       room_id: id,
       event_id: out.eventId,
       payload: { text: wire, thread_id: THREAD, ...(sent.length ? { attachments: sent } : {}) },
-    })
+    }, undefined, out.hermes, valid)
+    if (!valid()) return
     const stored = res.event?.event_id
     patch(id, (l) => {
       // A quick poll may already have brought it in.
@@ -1331,6 +1343,7 @@ async function deliver(id: string, out: Outgoing) {
       }
     })
   } catch (error) {
+    if (!valid()) return
     const said = (error as { said?: string }).said
     patch(id, (l) => ({ outgoing: l.outgoing.map((o) => (o.id === out.id ? { ...o, failed: said ?? true } : o)) }))
   }
