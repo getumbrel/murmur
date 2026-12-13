@@ -362,6 +362,7 @@ class Model(private val app: Application) {
     while (times.isNotEmpty() && now - times.first() > 60_000_000_000L) times.removeFirst()
     val again = times.size <= REBUILDS
     if (!again) Log.w(TAG, "A page keeps ending its renderer: it isn't built again")
+    if (page == state.value.murmur && again) cover()
     update {
       when {
         page == it.murmur && again -> it.copy(murmur = next(page.kind, path))

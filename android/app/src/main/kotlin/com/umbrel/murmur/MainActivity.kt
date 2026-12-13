@@ -22,8 +22,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -33,6 +35,7 @@ import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -93,6 +96,7 @@ class MainActivity : ComponentActivity() {
   private lateinit var bar: Bar
   private lateinit var cover: Cover
   private var murmurView: PageView? = null
+  private var lastFrame: Bitmap? = null
   private var ownView: PageView? = null
   /** The app's own page on its way down. */
   private var leaving: PageView? = null
@@ -250,6 +254,33 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  // Just for this trip away, in memory. If Android ends the renderer, the window
+  // can keep showing its last frame until the new page has drawn.
+  override fun onPause() {
+    super.onPause()
+    lastFrame = null
+    val view = murmurView ?: return
+    if (!settled || !murmurOnScreen() || !root.isLaidOut || isFinishing) return
+    val path = view.path
+    val scale = minOf(1f, 2400f / maxOf(root.width, root.height))
+    try {
+      val frame = Bitmap.createBitmap((root.width * scale).roundToInt(), (root.height * scale).roundToInt(), Bitmap.Config.ARGB_8888)
+      PixelCopy.request(window, frame, { result ->
+        if (result == PixelCopy.SUCCESS && view === murmurView && path == view.path && !isDestroyed &&
+          !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) lastFrame = frame
+      }, root.handler)
+    } catch (_: IllegalArgumentException) {
+      // The window is already gone.
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    // A renderer's loss may only be reported as the app comes back.
+    val frame = lastFrame ?: return
+    root.postDelayed({ if (lastFrame === frame) lastFrame = null }, 500)
+  }
+
   override fun onStop() {
     super.onStop()
     Notifier.onTokenRefreshed = null
@@ -286,6 +317,8 @@ class MainActivity : ComponentActivity() {
     shown = next
     // Each page is a web view of its own, with storage of its own: a different Murmur is a different one.
     if (next.murmur != before?.murmur) {
+      lastFrame = null
+      if (next.murmur?.kind != before?.murmur?.kind) cover.foreground = null
       murmurView?.let { gone(it) }
       murmurView = next.murmur?.let { page -> PageView(this, page).also { murmurFrame.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) } }
     }
@@ -381,7 +414,7 @@ class MainActivity : ComponentActivity() {
   /** Murmur's colour over the page, on the wait's clock, or lifting from it. At the window's first frame it's there already. */
   private fun cover(next: Shown, first: Boolean) {
     if (!next.covered) return cover.lift()
-    cover.show(next.coveredSince, fade = !first, waiting = model.showMark(next.murmur))
+    cover.show(next.coveredSince, fade = !first && cover.foreground == null, waiting = model.showMark(next.murmur))
     // Nothing to type into under it: a keyboard left up (a sign-in's password, just sent) goes down with it.
     currentFocus?.clearFocus()
     WindowInsetsControllerCompat(window, root).hide(WindowInsetsCompat.Type.ime())
@@ -486,6 +519,7 @@ class MainActivity : ComponentActivity() {
 
   /** A page's renderer went away: it's built again where it was. */
   fun rebuild(view: PageView) {
+    if (view === murmurView && murmurOnScreen()) lastFrame?.let { cover.foreground = BitmapDrawable(resources, it) }
     model.reopen(view.page, view.path)
   }
 
@@ -560,6 +594,7 @@ class MainActivity : ComponentActivity() {
 
   /** Where Murmur's page is (its path), as it moves: in at its welcome, or out of it. */
   fun murmurAt(path: String) {
+    lastFrame = null
     val was = welcome
     welcome = path == "/welcome" || path.startsWith("/welcome/")
     if (welcome != was) Log.d(TAG, if (welcome) "Murmur's page is at its welcome" else "Murmur's page has left its welcome")
@@ -847,7 +882,10 @@ private class Cover(context: Context) : FrameLayout(context) {
   }
 
   fun lift() {
-    fade.to(0f, COVER_MS) { visibility = GONE }
+    fade.to(0f, COVER_MS) {
+      visibility = GONE
+      foreground = null
+    }
   }
 
   /** A Murmur came to be waited on under the cover, or stopped being: the mark comes in on the same clock, or goes. */
