@@ -1,0 +1,62 @@
+import { expect, it, vi } from 'vitest'
+import { appendOlder, nextOffset, type Stored } from '@/features/agent-page/pages'
+import { directChats, frontier, mergeFeed } from './feed'
+import { keepSame } from './keep-same'
+
+vi.mock('@/lib/transitions', () => ({}))
+
+const a = { id: 'scout', name: 'Scout', isDefault: false, role: '', hue: 23 }
+const agents = [a, { ...a, id: 'other~scout' }]
+const row = (n: number): Stored => ({
+  id: String(n), profile: 'scout', title: 'Note ' + n, last_active: n, message_count: 2,
+})
+const part = (server: string | null, sessions: Stored[], total = sessions.length, offset = 0) =>
+  ({ server, offset, page: { sessions, total } })
+
+it('advances by the regular window when an older pin travels along', () => {
+  const first = part(null, [row(4), row(3), { ...row(1), pinned: true }], 4)
+  const last = part(null, [row(2), row(1)], 4, 2)
+  expect(nextOffset(first.page, 0, 2)).toBe(2)
+  expect(nextOffset(last.page, 2, 2)).toBeUndefined()
+  const chats = directChats([first], agents)
+  expect(appendOlder(chats, [last.page]).map(c => c.id)).toEqual(['4', '3', '1', '2'])
+  expect(directChats([first, last], agents).filter(c => c.pinned).map(c => c.id)).toEqual(['1'])
+})
+
+it('waits for the busier server before showing older chats, even with a pin outside its page', () => {
+  const first = part(null, [row(8), row(7), { ...row(1), pinned: true }], 4)
+  const other = part('other', [row(6), row(4)], 3)
+  expect(frontier([first, other], 2)).toEqual({ cutoff: 7000, next: [{ server: null, offset: 2 }] })
+  const second = part(null, [row(5), row(1)], 4, 2)
+  expect(frontier([first, other, second], 2)).toEqual({ cutoff: 4000, next: [{ server: 'other', offset: 2 }] })
+  expect(frontier([first, other, second, part('other', [row(2)], 3, 2)], 2)).toEqual({ cutoff: 0, next: [] })
+})
+
+it('orders chats and rooms together, newest first, with a separate owner for the same name on another server', () => {
+  const direct = directChats([part(null, [row(5), row(1)]), part('other', [row(3)])], agents)
+  const room = { id: 'group', name: 'Weekend', at: 4000, memberIds: [], memberHues: [], memberNames: [],
+    live: false, unread: false, lead: 'room', chats: [{ id: 'room', title: '', at: 4000, unread: false, live: false }] }
+  const list = mergeFeed(direct, [room], 0, new Set(), {})
+  expect(list.map(c => c.id)).toEqual(['5', 'room', '3', '1'])
+  expect(list[1].title).toBe('Weekend')
+  expect(list[2]).toMatchObject({ agent: 'other~scout', latest: true })
+  expect(mergeFeed(direct, [room], 3000, new Set(['5']), {}).map(c => c.id)).toEqual(['room', '3'])
+})
+
+it('keeps the hidden main chat once and omits archived, empty, hidden and unowned rows', () => {
+  const sessions = [{ ...row(1), hidden: true }, { ...row(2), archived: true }, { ...row(3), message_count: 0 },
+    { ...row(4), profile: 'removed' }, row(5)]
+  const chats = directChats([part(null, sessions)], [{ ...a, mainChatAt: 12, mainChatId: '5' }])
+  expect(chats).toHaveLength(1)
+  expect(chats[0]).toMatchObject({ id: '5', main: true })
+})
+
+it('keeps unrelated rows when a chat starts working and when it changes position', () => {
+  const chats = directChats([part(null, [row(5), row(4), row(1)])], agents)
+  const list = mergeFeed(chats, [], 0, new Set(), {})
+  const working = keepSame(list, mergeFeed(chats, [], 0, new Set(), { '1': 'working' }))
+  expect(working[0]).toBe(list[0])
+  expect(working[1]).toBe(list[1])
+  const moved = keepSame(working, mergeFeed([...chats.slice(0, 2), { ...chats[2], at: 6500 }], [], 0, new Set(), {}))
+  expect(moved[2]).toBe(list[1])
+})

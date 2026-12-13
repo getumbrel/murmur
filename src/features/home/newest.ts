@@ -1,51 +1,35 @@
-// An agent's newest chat, for its row. The roster says which it is, but only
-// as of when Hermes was last asked: a reply that has just landed in a chat on
-// this device (a new one, say) isn't in it yet, and for the moment that takes
-// the row would go back to naming the chat before, with its time. So what this
-// device has seen said since the roster was read speaks first, until the
-// roster is read again.
-
+import { settledAt } from '@/state/status'
 import { readable, type Agent } from '@/state/agents'
+import { saidHere } from '@/state/said'
 import type { Chat } from '@/state/chats'
 
-export type Newest = NonNullable<Agent['lastChat']>
+type Finished = Pick<Chat, 'id' | 'profile' | 'items' | 'title'>
 
-type Seen = Pick<Chat, 'id' | 'profile' | 'items' | 'title'>
-
-/** When something was last said in a chat as it stands here: a finished reply, or a message of yours that's been sent. */
-function saidAt(items: Seen['items']) {
-  for (let i = items.length - 1; i >= 0; i--) {
-    const item = items[i]
-    if (item.kind === 'assistant' && !item.streaming && item.text.trim()) return item.at
-    if (item.kind === 'user' && !item.pending) return item.at
-  }
-  return 0
-}
-
-/** A chat's name before the roster has it: Hermes's, or its opening words, as Hermes itself names a new chat. */
-function nameOf(chat: Seen) {
+/** Only a live completion arrives here. Opening history, even history stamped in the future by
+ * Hermes, never counts. The next roster read supplies the server time and the final title. */
+export function withReply(roster: Agent[], chat: Finished, now = Date.now()): Agent[] {
+  const line = saidHere(chat.items)
+  if (!line) return roster
   const opening = chat.items.find((item) => item.kind === 'user')
-  return readable(chat.title, { files: false }) || (opening?.kind === 'user' && readable(opening.text)) || 'New chat'
+  const title = readable(chat.title, { files: false }) || (opening?.kind === 'user' && readable(opening.text)) || 'New chat'
+  return roster.map((a) => {
+    if (a.id !== chat.profile) return a
+    const known = a.lastChat
+    const last = known?.id === chat.id && !known.routine && !known.reported ? known : { id: chat.id, title }
+    return { ...a, lastChat: { ...last, at: now } }
+  })
 }
 
-/**
- * `readAt` is when the roster was last read, by this device's clock, as the
- * time words arrive here is: the two can be compared whatever Hermes's clock
- * says. A chat's older messages carry Hermes's times, though, so one this
- * device has only opened must also be newer than the roster's own newest
- * before it counts.
- */
-export function newestChat(agent: Pick<Agent, 'id' | 'lastChat'>, chats: Record<string, Seen>, readAt: number): Newest | undefined {
-  const known = agent.lastChat
-  let here: Seen | undefined
-  let at = Math.max(readAt, known?.at ?? 0)
-  for (const chat of Object.values(chats)) {
-    if (chat.profile !== agent.id) continue
-    const said = saidAt(chat.items)
-    if (said > at) [here, at] = [chat, said]
-  }
-  if (!here) return known
-  // The same conversation, moved on. (What a routine found there has been answered: it's a conversation again.)
-  if (known?.id === here.id && !known.routine && !known.reported) return { ...known, at }
-  return { id: here.id, title: nameOf(here), at }
+/** When an agent last had its say, for ordering: held while it's at work, so it moves when the reply lands. */
+export const agentAt = (agent: Agent, busy: string[]) =>
+  settledAt(
+    `agent:${agent.id}`,
+    Math.max(agent.lastChat?.at ?? 0, Number(agent.botMeta?.created) || 0),
+    busy.includes(agent.id),
+  )
+
+export function recentAgents(agents: Agent[], busy: string[]) {
+  return agents.map(agent => ({ agent, at: agentAt(agent, busy) }))
+    .sort((a, b) => b.at - a.at || a.agent.id.localeCompare(b.agent.id))
+    .map(({ agent }) => agent)
 }

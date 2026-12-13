@@ -1,0 +1,170 @@
+import { memo, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Link } from 'wouter'
+import { useToday } from '@/features/chat/times'
+import { ChatRow, RowPosition } from '@/features/agent-page/chat-list'
+import { useChatActions, useUnread, type AgentChat } from '@/features/agent-page/chats'
+import { MoreChats } from '@/features/agent-page/pages'
+import { RenameChatSheet } from '@/features/agent-page/rename-chat'
+import { useServerTags } from '@/features/connection/tag'
+import { cn } from '@/lib/cn'
+import { useAgentStatus, useNeedsYou } from '@/state/status'
+import { useChatSaid } from '@/state/said'
+import { Buddy, BuddyStack } from '@/ui/buddy'
+import { Skeleton } from '@/ui/skeleton'
+import type { Side } from '@/ui/swipe'
+import { chatLine } from './chat-line'
+import { byDay, DAY_NAMES, rowTime } from './days'
+import { useFeed, type Entry } from './feed'
+import { clockTime, useTimeLabel } from './time'
+
+type Direct = Extract<Entry, { agent: string }>
+type Room = Extract<Entry, { group: string }>
+type Look = { compact: boolean; first: boolean; selected: boolean }
+type Swipe = { revealed: Side | null; reveal: (id: string, side: Side | null) => void }
+
+export function AllChats({ compact, openChatId, selectedId, children }: {
+  compact: boolean; openChatId?: string; selectedId?: string; children: ReactNode
+}) {
+  const { data, agents, pending, failed, paging } = useFeed()
+  const tag = useServerTags()
+  const today = useToday()
+  const [revealed, setRevealed] = useState<{ id: string; side: Side }>()
+  const reveal = useCallback((id: string, side: Side | null) => setRevealed(side ? { id, side } : undefined), [])
+  useEffect(() => {
+    if (!revealed) return
+    const close = () => setRevealed(undefined)
+    document.addEventListener('scroll', close, { capture: true, passive: true, once: true })
+    return () => document.removeEventListener('scroll', close, { capture: true })
+  }, [revealed])
+  if (pending) return <FeedSkeleton compact={compact} />
+  const owners = new Map(agents.map(a => [a.id, a]))
+  let position = 0
+  return (
+    <>
+      <ul className={cn('isolate', compact ? 'px-2 pt-2' : 'pt-3')}
+        onClickCapture={e => {
+          if (!revealed || (e.target as Element).closest('[data-swipe-action]')) return
+          e.preventDefault()
+          e.stopPropagation()
+          setRevealed(undefined)
+        }}
+      >
+        {byDay(data, today).flatMap(({ day, items }) => [
+          <li key={day} role="presentation" className="pt-3 first:pt-0">
+            <h3 className={cn('pb-0.5 font-semibold text-ink-3', compact ? 'px-2 text-caption' : 'px-5 text-footnote')}>{DAY_NAMES[day]}</h3>
+          </li>,
+          ...items.map((chat, i) => {
+            const agent = 'agent' in chat ? owners.get(chat.agent) : undefined
+            return (
+              <RowPosition key={chat.id} position={position++}>
+                {'group' in chat ? (
+                  <GroupChat chat={chat} compact={compact} first={!i} selected={selectedId === `group:${chat.id}`} />
+                ) : agent && (
+                  <DirectChat chat={chat} name={agent.name} hue={agent.hue} tag={tag(agent.id)}
+                    compact={compact} first={!i} selected={openChatId === chat.id && selectedId === chat.agent}
+                    reveal={reveal} revealed={revealed?.id === chat.id ? revealed.side : null} />
+                )}
+              </RowPosition>
+            )
+          }),
+        ])}
+      </ul>
+      {!data.length && !paging.more && <p className="px-4 py-8 text-center text-subhead text-ink-3">No chats yet. Say hello to start one.</p>}
+      {failed && <p className="px-4 pt-4 text-center text-subhead text-ink-2">Can’t reach all your chats right now.</p>}
+      <MoreChats paging={paging} />
+      {children}
+    </>
+  )
+}
+
+const DirectChat = memo(function DirectChat({ chat, hue, name, tag, compact, first, selected, reveal, revealed }:
+  Look & Swipe & { chat: Direct; hue: number; name: string; tag?: string }) {
+  const act = useChatActions(chat.agent)
+  const [rename, setRename] = useState<AgentChat | null>(null)
+  const said = useChatSaid(chat.agent, chat.id)
+  const unread = useUnread(chat)
+  return (
+    <>
+      <ChatRow chat={chat} agentId={chat.agent} plain lines compact={compact} first={first} selected={selected}
+        coming={false} eased={false} filing={chat.filing} act={act} onRename={setRename} revealed={revealed} onReveal={reveal}>
+        <Buddy seed={chat.agent} hue={hue} size={compact ? 34 : 44} className="flex-none" state={chat.busy ?? 'idle'} />
+        <Words compact={compact} title={chat.title} name={tag ? `${name} · ${tag}` : name}
+          at={chat.at} unread={unread} busy={chat.busy} more>
+          {chat.busy ? <Activity chat={chat} /> : chatLine(chat, { said })?.text}
+        </Words>
+      </ChatRow>
+      {rename && <RenameChatSheet agent={{ id: chat.agent, name, hue }} chat={rename} onClose={() => setRename(null)}
+        onRename={title => act.rename(rename, title)} />}
+    </>
+  )
+})
+
+function Activity({ chat }: { chat: Direct }) {
+  const status = useAgentStatus(chat.agent)
+  const asking = useNeedsYou().find(n => n.chatId === chat.id)?.text
+  return chatLine(chat, { asking, doing: status.chatId === chat.id ? status.activity : undefined })?.text
+}
+
+const GroupChat = memo(function GroupChat({ chat, compact, first, selected }: Look & { chat: Room }) {
+  const split = chat.line?.indexOf(': ') ?? -1
+  const name = split < 0 ? chat.name : chat.line!.slice(0, split)
+  const line = split < 0 ? chat.line : chat.line!.slice(split + 2)
+  return (
+    <Link href={`/group/${chat.id}`} data-place={chat.id} data-nav={compact ? 'chat' : undefined}
+      aria-current={selected ? 'page' : undefined}
+      className={cn('relative flex items-center focus-visible:-outline-offset-2 active:bg-fill-2',
+        selected ? 'bg-accent-soft' : 'hover:bg-fill-1',
+        compact ? 'gap-2.5 rounded-[14px] px-2 py-[7px]' : 'gap-3 px-5 py-2.5',
+        !compact && !first && 'before:absolute before:end-0 before:start-[76px] before:top-0 before:h-[0.5px] before:bg-line')}>
+      <BuddyStack hues={chat.hues} seeds={chat.members} size={compact ? 34 : 44} />
+      <Words compact={compact} title={chat.title} at={chat.at} unread={chat.unread && !chat.live}
+        busy={chat.live ? 'working' : undefined} name={chat.live ? chat.name : name}>
+        {chat.live ? 'Working' : line}
+      </Words>
+    </Link>
+  )
+})
+
+function Words({ compact, title, name, at, unread, busy, more, children }: {
+  compact: boolean; title: string; name: string; at: number; unread: boolean; busy?: AgentChat['busy']; more?: boolean; children: ReactNode
+}) {
+  const waiting = busy === 'waiting'
+  const time = useTimeLabel(() => at && new Date(at).toDateString() === new Date().toDateString() ? clockTime(at) : rowTime(at, { shelved: true }))
+  return (
+    <span className="min-w-0 flex-1">
+      <span className="flex items-baseline gap-2">
+        <span className={cn('min-w-0 flex-1 truncate tracking-[-0.011em]', compact ? 'text-subhead leading-5' : 'text-body leading-[22px]',
+          unread || waiting ? 'font-semibold' : 'font-medium')}>{title}</span>
+        <span className={cn('flex-none tabular-nums', compact ? 'text-caption' : 'text-footnote', unread ? 'text-accent' : 'text-ink-3',
+          more && '[@media(hover:hover)]:group-hover:opacity-0 group-has-[[data-open]]:opacity-0 group-has-[button:focus-visible]:opacity-0')}>{time}</span>
+      </span>
+      <span className="flex items-center gap-2">
+        <span className={cn('min-w-0 flex-1 truncate text-ink-2', compact ? 'text-footnote leading-[18px]' : 'text-subhead leading-[21px]')}>
+          <span className={cn(unread && 'text-ink')}>{name}</span>
+          {children && <><span className="text-ink-3"> · </span>
+            <span className={cn(waiting ? 'font-medium text-accent' : busy ? 'text-shimmer' : unread && 'text-ink')}>{children}</span></>}
+        </span>
+        {(waiting || unread) && <span role="img" aria-label={waiting ? 'Needs you' : 'New messages'}
+          className={cn('flex-none rounded-full', compact ? 'size-2' : 'size-2.5', waiting ? 'bg-warning' : 'bg-accent')} />}
+      </span>
+    </span>
+  )
+}
+
+export function FeedSkeleton({ compact }: { compact: boolean }) {
+  return (
+    <div role="status" className={compact ? 'px-4 pt-2' : 'px-5 pt-3'}>
+      <span className="sr-only">Loading chats</span>
+      <Skeleton className="mb-2 h-3 w-12 rounded-full" />
+      {[60, 72, 52, 68].map(width => (
+        <div key={width} className={cn('flex items-center', compact ? 'gap-2.5 py-[7px]' : 'gap-3 py-2.5')}>
+          <Skeleton className={cn('flex-none rounded-full', compact ? 'size-[34px]' : 'size-11')} />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-3 rounded-full" style={{ width: width + '%' }} />
+            <Skeleton className="h-2.5 w-4/5 rounded-full" />
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}

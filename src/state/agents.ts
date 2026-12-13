@@ -26,7 +26,8 @@ import { listProfiles } from '@/hermes/compat'
 import { isQuietExcerpt, isRunBrief, resultLine, runTitle } from '@shared/routines.ts'
 import { agentName, botTitle } from '@shared/agents.ts'
 import { chatOfRoutine, fetchRunResult, knowRun, runOf } from '@/state/routines'
-import { refreshActivity } from '@/state/status'
+import { withReply } from '@/features/home/newest'
+import { onChatMoment, refreshActivity } from '@/state/status'
 import { askRead, heardReads } from '@/state/seen'
 import { tellTabs } from './tabs'
 import { forgetSaid } from '@/state/said'
@@ -102,6 +103,7 @@ export type Agent = {
   }
   /** When the main chat last moved (Hermes hides it from the lists that say so). */
   mainChatAt?: number
+  mainChatId?: string
   /** Bot Mode's presentation record, kept so edits merge instead of clobbering. */
   botMeta?: Record<string, unknown>
   /** The template it was made from (ui_meta.murmur.template), for its chat starters. */
@@ -204,6 +206,8 @@ export function toAgent(p: Profile, hues = storedHues(), pending = pendingLooks(
     model: p.model ?? undefined,
     provider: p.provider ?? undefined,
     lastChat: newestChat(p),
+    mainChatId: p.canonical_session && (p.canonical_session.message_count ?? 1) > 0
+      ? p.canonical_session.resolved_id || p.canonical_session.id : undefined,
     mainChatAt: p.canonical_session?.id ? activeAt(p.canonical_session) || undefined : undefined,
     botMeta: bots,
     template: text(murmur?.template) || undefined,
@@ -512,6 +516,13 @@ export function useFreshAgents() {
   useEffect(() => {
     rosterClient = qc
     let timer: ReturnType<typeof setTimeout> | undefined
+    // Listen once for the whole roster. A read started before this reply cannot put the old chat back.
+    const finished = onChatMoment(({ kind, chat }) => {
+      if (kind !== 'finished') return
+      void qc.cancelQueries({ queryKey: agentsKey, exact: true })
+      qc.setQueryData<Agent[]>(agentsKey, (list) => list && withReply(list, chat))
+      void qc.invalidateQueries({ queryKey: agentsKey })
+    })
     const off = gateway.onEvent((ev) => {
       if (ev.type !== 'sessions.changed') return
       clearTimeout(timer)
@@ -523,6 +534,7 @@ export function useFreshAgents() {
       if (state === 'open' && unread.has(hermes)) void qc.invalidateQueries({ queryKey: agentsKey })
     })
     return () => {
+      finished()
       off()
       offState()
       rosterClient = undefined
