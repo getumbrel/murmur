@@ -74,7 +74,7 @@ function List({ group, openChatId }: { group: GroupRow; openChatId?: string }) {
             <button
               type="button"
               onClick={() => setAll(true)}
-              className="flex h-8 [@media(pointer:coarse)]:h-11 w-full items-center gap-1.5 rounded-md px-2.5 text-start text-footnote text-ink-3 transition-colors duration-150 select-none hover:bg-fill-1 hover:text-ink active:bg-fill-2"
+              className="flex h-8 pointer-coarse:h-[max(44px,2.75rem)] w-full items-center gap-1.5 rounded-md px-2.5 text-start text-footnote text-ink-3 transition-colors duration-150 select-none hover:bg-fill-1 hover:text-ink active:bg-fill-2"
             >
               <span className="truncate">All {group.chats.length} chats</span>
               <ChevronDown size={13} strokeWidth={2} aria-hidden className="flex-none" />

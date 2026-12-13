@@ -61,7 +61,7 @@ export function Sidebar() {
           and of a tablet's status bar, which the pane's own bars already mind. */}
       <aside data-sidebar="" className="box-content flex h-[calc(100dvh-env(safe-area-inset-top))] w-[308px] flex-none flex-col bg-bg safe-top safe-x">
         {/* On a Mac the traffic lights come first, and the lockup follows them. */}
-        <div className="flex h-14 flex-none items-center gap-0.5 [@media(pointer:coarse)]:gap-3.5 pe-2 ps-6 desktop:h-(--titlebar-h) mac:pl-3">
+        <div className="flex h-14 flex-none items-center gap-0.5 pointer-coarse:gap-[max(0.875rem,46px-2rem)] pe-2 ps-6 desktop:h-(--titlebar-h) mac:pl-3">
           <WindowControlsGap side="start" flexGap={2} />
           <h1 className="flex flex-1">
             <MurmurWordmark size={24} />

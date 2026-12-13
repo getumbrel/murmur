@@ -78,7 +78,7 @@ export const SearchField = forwardRef<HTMLInputElement, Props>(function SearchFi
             // Keep focus in the field.
             onPointerDown={(e) => e.preventDefault()}
             // 28px to look at, 44px to hit.
-            className="pressable relative grid size-7 animate-fade place-items-center rounded-full text-ink-3 before:absolute before:-inset-2 before:content-[''] hover:text-ink-2"
+            className="pressable relative grid size-7 animate-fade place-items-center rounded-full text-ink-3 before:absolute before:inset-[min(-0.5rem,calc(50%-22px))] before:content-[''] hover:text-ink-2"
           >
             <span className="grid size-4.5 place-items-center rounded-full bg-ink-3 text-bg">
               <X size={11} strokeWidth={3} />

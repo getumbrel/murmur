@@ -148,7 +148,7 @@ function List({ agent, openChatId, fill = false }: { agent: Agent; openChatId?: 
       >
         {isPending ? (
           [64, 48, 56].map((w, i) => (
-            <li key={i} className="flex h-8 [@media(pointer:coarse)]:h-11 items-center px-2.5">
+            <li key={i} className="flex h-8 pointer-coarse:h-[max(44px,2.75rem)] items-center px-2.5">
               <Skeleton className="h-2.5 rounded-full" style={{ width: `${w}%` }} />
             </li>
           ))
@@ -331,7 +331,7 @@ export function Item({
       aria-current={selected ? 'page' : undefined}
       {...press}
       className={cn(
-        'relative isolate flex h-8 [@media(pointer:coarse)]:h-11 items-center gap-1.5 rounded-md px-2.5 text-footnote select-none [-webkit-touch-callout:none]',
+        'relative isolate flex h-8 pointer-coarse:h-[max(44px,2.75rem)] items-center gap-1.5 rounded-md px-2.5 text-footnote select-none [-webkit-touch-callout:none]',
         'transition-colors duration-150 active:bg-fill-2',
         selected ? 'font-medium text-ink' : cn(muted ? 'text-ink-3' : 'text-ink-2', 'hover:bg-fill-1 hover:text-ink'),
         open && !selected && 'bg-fill-1 text-ink',

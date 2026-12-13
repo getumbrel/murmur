@@ -946,7 +946,7 @@ function SectionHead({
                 'transition-colors duration-150',
                 roomy
                   ? 'min-h-11 px-5 pt-4 pb-1.5 active:bg-fill-1 data-open:bg-fill-1'
-                  : 'h-8 [@media(pointer:coarse)]:h-11 rounded-lg pe-2 ps-4 focus-visible:-outline-offset-2 hover:bg-fill-1 active:bg-fill-2 data-open:bg-fill-2',
+                  : 'h-8 pointer-coarse:h-[max(44px,2.75rem)] rounded-lg pe-2 ps-4 focus-visible:-outline-offset-2 hover:bg-fill-1 active:bg-fill-2 data-open:bg-fill-2',
                 lit && 'bg-accent-soft text-accent hover:bg-accent-soft',
                 lit && !folded && 'rounded-b-none',
               )}
@@ -1356,7 +1356,7 @@ function RowLink({
           aria-label={`${disclosure.open ? 'Hide' : 'Show'} ${name}’s chats`}
           title={disclosure.open ? 'Hide chats' : 'Show chats'}
           className={cn(
-            'pressable absolute top-1/2 end-2 grid size-7 [@media(pointer:coarse)]:end-0 [@media(pointer:coarse)]:size-11 -translate-y-1/2 place-items-center rounded-full text-ink-3 hover:bg-fill-2 hover:text-ink',
+            'pressable absolute top-1/2 end-2 grid size-7 [@media(pointer:coarse)]:end-0 pointer-coarse:size-[max(44px,2.75rem)] -translate-y-1/2 place-items-center rounded-full text-ink-3 hover:bg-fill-2 hover:text-ink',
             'transition-opacity duration-150 ease-out',
             !disclosure.open &&
               'opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
