@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatItem } from '@/features/chat/types'
 import type { GatewayEvent } from '@/hermes/gateway'
+import { gatewayWire } from '@shared/chat-wire.ts'
 
 // Messages sent while a reply is under way. One sent as usual (or /steer)
 // steers that reply. One for after it (Ask next, /queue) waits at the end of
@@ -297,6 +298,37 @@ describe('a message sent mid-reply', () => {
     expect(submits()).toEqual([expect.objectContaining({ text: 'Keep it cheap' })])
     expect(mine(id)).not.toHaveProperty('steered')
     expect(mine(id)).not.toHaveProperty('steering')
+  })
+
+  it.each(['send', 'now', 'edit'])('asks once when a last-second correction misses the reply (%s)', async (action) => {
+    const id = await replying()
+    const text = 'Keep it cheap'
+    const wire = gatewayWire(async (method) => (method === 'session.info'
+      ? { revision: 1, execution_generation: 7 }
+      : { status: 'rejected', execution_generation: 7, text, authority_epoch: 1 }) as never)
+    rpc.mockImplementation(async (method, params) => method === 'session.steer'
+      ? wire.call(method, params)
+      : { status: 'queued', submission_id: 'second' })
+    if (action === 'send') void send(id, text)
+    else {
+      await sendNext(id, text)
+      const picked = changeNext(id, getChat(id)!.items.at(-1)!.id, action === 'now' ? 'now' : 'edit')
+      if (action === 'edit') void send(id, picked!)
+    }
+    await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === 'session.steer')).toBe(true))
+    expect(submits()).toEqual([])
+    const payload = {
+      status: 'complete', text: 'Day one.',
+      persisted_turn: { complete: true, user_row_id: 1, user_row_ids: [1], final_assistant_row_id: 2 },
+    }
+    wire.event({ type: 'message.complete', session_id: 'rt', execution_generation: 7, payload })
+    emit('message.complete', payload)
+    await vi.waitFor(() => expect(submits()).toEqual([expect.objectContaining({ text })]))
+    emit('message.start')
+    emit('message.complete', { text: 'Walk.', persisted_turn: { user_row_id: 3, final_assistant_row_id: 4, submission_id: 'second' } })
+    expect(said(getChat(id)!.items).slice(-3)).toEqual(['assistant: Day one.', 'user: Keep it cheap', 'assistant: Walk.'])
+    expect(held(id)).toEqual([])
+    expect(takeBack(id)).toEqual([])
   })
 
   it('checks the saved correction before Try again can send it a second time', async () => {

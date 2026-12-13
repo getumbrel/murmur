@@ -120,11 +120,41 @@ const utf16 = (s: string) => s.length
 // the admission's outcome but no reply status. Keep the stream and its place.
 const admissionOnly = (p: Params) => p.status == null && (p.outcome === 'cancelled' || p.outcome === 'steered')
 
+// A nudge can be turned away after the last word, just before the reply
+// ends. The two receipts can arrive in either order on this connection.
+function replyEnd(generation: number) {
+  let finish!: (event?: WireEvent) => void
+  const ended = new Promise<WireEvent | undefined>((resolve) => { finish = resolve })
+  return { generation, finish, ended }
+}
+
+function finishReply(c: Chat, event?: WireEvent) {
+  c.ending?.finish(event)
+  c.ending = undefined
+}
+
+async function missedReply(end: ReturnType<typeof replyEnd>) {
+  // Give a missing end back to the usual history check. Time alone never
+  // means the words can go again.
+  const timer = setTimeout(end.finish, 5000)
+  const event = await end.ended
+  clearTimeout(timer)
+  if (!event || event.execution_generation !== end.generation) return false
+  const p = event.payload as Params | undefined
+  const saved = p?.persisted_turn as Params | undefined
+  // A complete receipt covers the whole, unchanged turn. It must account
+  // for just the original question and the final answer.
+  return p?.status === 'complete' && saved?.complete === true &&
+    num(saved.user_row_id) !== undefined && num(saved.final_assistant_row_id) !== undefined &&
+    Array.isArray(saved.user_row_ids) && saved.user_row_ids.length === 1 && saved.user_row_ids[0] === saved.user_row_id
+}
+
 /** What Murmur knows of one chat on this connection. */
 type Chat = {
   profile?: string
   revision?: number
   generation?: number
+  ending?: ReturnType<typeof replyEnd>
   subscription?: string
   /** Pictures put up for the next message, by where they are. */
   photos: { path: string; mime: string }[]
@@ -626,7 +656,14 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
       case 'session.steer': {
         if (!id) throw missing('Steering')
         // A change of course mustn't stop a later reply that got there first.
-        const correction = (c: Chat) => ({ session_id: id, execution_generation: c.generation ?? 0, text: params.text })
+        let end: Chat['ending']
+        const correction = (c: Chat) => {
+          if (method === 'session.steer' && c.generation != null) {
+            if (c.ending?.generation !== c.generation) c.ending = replyEnd(c.generation)
+            end = c.ending
+          }
+          return { session_id: id, execution_generation: c.generation ?? 0, text: params.text }
+        }
         if (method === 'session.redirect' && chat(id).generation == null) await refresh(id)
         const request = method === 'session.redirect'
           ? raw<Params>(method, correction(chat(id)), timeoutMs)
@@ -641,7 +678,12 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         // A live agent can say rejected even after delivery. Only a definite
         // miss lets Murmur ask again under a new submission.
         if (res.delivered === false) return { ...res, status: 'rejected' } as T
-        return (res.status === 'rejected' ? { ...res, status: 'unknown' } : res) as T
+        if (res.status !== 'rejected') return res as T
+        if (
+          end && res.delivered == null && str(res.text) && res.text === params.text &&
+          res.execution_generation === end.generation && await missedReply(end)
+        ) return { ...res, delivered: false } as T
+        return { ...res, status: 'unknown' } as T
       }
 
       case 'prompt.submit': {
@@ -791,6 +833,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
       case 'message.start':
         if (id) {
           const c = chat(id)
+          finishReply(c)
           c.turn = str(p.turn_id)
           c.have.clear()
           c.stepped = false
@@ -807,6 +850,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
           c.stepped = true
           return ev
         }
+        finishReply(c)
         hooks.event({ type: 'message.complete', session_id: id, payload: { status: 'complete', continuing: true } })
         return { ...ev, type: 'message.start', payload: { turn_id: c.turn } }
       }
@@ -837,6 +881,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         if (admissionOnly(p)) return null
         const c = id ? chats.get(id) : undefined
         if (c) {
+          finishReply(c, ev)
           c.have.clear()
           c.stepped = false
         }
@@ -861,7 +906,10 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
       mutate<{ branched_session_id?: string }>(id, 'branch', { ...(title && { title }), ...(through && { through_message_id: through }) }),
     /** The socket dropped: what it was watching it watches no more. What each page has of a reply stays, for the replay. */
     dropped: () => {
-      for (const c of chats.values()) c.subscription = undefined
+      for (const c of chats.values()) {
+        finishReply(c)
+        c.subscription = undefined
+      }
     },
     /** The chat's version fences, as last seen (tests, and the app's own checks). */
     fences: (id: string) => {

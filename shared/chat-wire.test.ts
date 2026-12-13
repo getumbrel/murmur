@@ -413,6 +413,59 @@ describe('changes made against a version of the chat', () => {
     expect(h.asked('session.steer')).toHaveLength(1)
   })
 
+  it.each(['late', 'end first', 'partial', 'another question', 'another reply', 'dropped', 'redirect'])(
+    'only sends a rejected nudge on to the next reply when the whole saved turn rules it out (%s)', async (when) => {
+      const method = when === 'redirect' ? 'session.redirect' : 'session.steer'
+      let answer!: () => void
+      const h = hermes({
+        'session.info': { revision: 2, execution_generation: 7 },
+        [method]: () => new Promise((resolve) => {
+          answer = () => resolve({ status: 'rejected', text: 'Shorter', execution_generation: 7, authority_epoch: 1 })
+        }),
+      })
+      const wire = gatewayWire(h.send)
+      wire.event({ type: 'message.start', session_id: 's1', execution_generation: 7, payload: {} })
+      wire.event(delta('s1', 'Done', 0))
+      const result = wire.call(method, { session_id: 's1', text: 'Shorter' })
+      await vi.waitFor(() => expect(answer).toBeDefined())
+      if (when !== 'end first') {
+        answer()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
+      if (when === 'dropped') wire.dropped()
+      wire.event({
+        type: 'message.complete', session_id: 's1', execution_generation: when === 'another reply' ? 8 : 7,
+        payload: {
+          status: 'complete', text: 'Done',
+          persisted_turn: {
+            complete: when !== 'partial', user_row_id: 11, user_row_ids: when === 'another question' ? [11, 12] : [11],
+            final_assistant_row_id: 13,
+          },
+        },
+      })
+      if (when === 'end first') answer()
+      await expect(result).resolves.toMatchObject(when === 'late' || when === 'end first'
+        ? { status: 'rejected', delivered: false }
+        : { status: 'unknown' })
+      expect(h.asked(method)).toHaveLength(1)
+    },
+  )
+
+  it('leaves a rejected nudge for a history check if the end never arrives', async () => {
+    const h = hermes({
+      'session.info': { revision: 1, execution_generation: 7 },
+      'session.steer': { status: 'rejected', text: 'Shorter', execution_generation: 7, authority_epoch: 1 },
+    })
+    vi.useFakeTimers()
+    try {
+      const result = gatewayWire(h.send).call('session.steer', { session_id: 's1', text: 'Shorter' })
+      await vi.advanceTimersByTimeAsync(5000)
+      await expect(result).resolves.toMatchObject({ status: 'unknown' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('reads a chat that’s gone, not open here, or busy, in the codes Murmur has always read', async () => {
     const h = hermes({
       'session.stats': [
