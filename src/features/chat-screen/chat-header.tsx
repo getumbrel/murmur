@@ -1,5 +1,5 @@
 import type { HTMLAttributes, ReactNode } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { ChevronRight, SquarePen } from 'lucide-react'
 import { useLocation } from 'wouter'
 import { IconButton } from '@/ui/button'
@@ -59,6 +59,7 @@ export function ChatHeader({
   // Back to wherever this chat was opened from: its agent's page, or Home.
   const [location] = useLocation()
   const up = upFrom(location)
+  const reduce = useReducedMotion()
   const newChat = (
     <IconButton size="lg" label="New chat" onClick={onNewChat} disabled={!agent} className={showBack ? 'text-ink!' : undefined}>
       <SquarePen size={20} strokeWidth={1.85} aria-hidden />
@@ -80,7 +81,7 @@ export function ChatHeader({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
+            transition={{ duration: reduce ? 0.15 : 0.3, ease: [0.4, 0, 0.2, 1] }}
             className="glass absolute inset-x-0 top-0 h-[calc(3.5rem+env(safe-area-inset-top))] hairline-b desktop:h-(--titlebar-h)"
           />
         )}
@@ -158,8 +159,8 @@ export function ChatHeader({
                     key={subtitle}
                     initial={{ opacity: 0, y: 12 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -12, transition: { duration: 0.2, ease: [0.16, 1, 0.3, 1] } }}
-                    transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                    exit={{ opacity: 0, y: -12, transition: { duration: reduce ? 0.15 : 0.2, ease: [0.16, 1, 0.3, 1] } }}
+                    transition={{ duration: reduce ? 0.15 : 0.28, ease: [0.16, 1, 0.3, 1] }}
                     className="block truncate text-caption text-ink-3"
                   >
                     {subtitle}

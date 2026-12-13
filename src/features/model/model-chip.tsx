@@ -87,7 +87,7 @@ function Morph({ id, children }: { id: string; children: ReactNode }) {
             initial={reduce ? { opacity: 0 } : { opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={reduce ? { opacity: 0 } : { opacity: 0, y: -10 }}
-            transition={{ duration: 0.2, ease }}
+            transition={{ duration: reduce ? 0.15 : 0.2, ease }}
           >
             {children}
           </motion.span>

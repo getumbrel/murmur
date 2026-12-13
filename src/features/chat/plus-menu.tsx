@@ -8,7 +8,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { cn } from '@/lib/cn'
 import { Skeleton } from '@/ui/skeleton'
 
@@ -67,6 +67,7 @@ export function PlusMenu({
   capsule: RefObject<HTMLElement | null>
   trigger: RefObject<HTMLElement | null>
 }) {
+  const reduce = useReducedMotion()
   const { open, keyed, close } = state
   const box = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState({ bottom: 0, origin: '18px 100%' })
@@ -126,7 +127,7 @@ export function PlusMenu({
           // Keep focus (and the keyboard) where it was until something's picked.
           onPointerDown={(e) => e.preventDefault()}
           initial={{ opacity: 0, scale: 0.94, y: 6 }}
-          animate={{ opacity: 1, scale: 1, y: 0, transition: enter }}
+          animate={{ opacity: 1, scale: 1, y: 0, transition: reduce ? leave : enter }}
           exit={{ opacity: 0, scale: 0.97, y: 4, transition: leave }}
           style={{ bottom: place.bottom, transformOrigin: place.origin }}
           className="absolute left-0 z-20 w-76 max-w-full rounded-[22px] bg-elevated/90 p-1.5 shadow-float ring-[0.5px] ring-line-strong backdrop-blur-2xl backdrop-saturate-150"
@@ -165,6 +166,7 @@ export function PlusMenu({
 
 /** An item's second line, rolling in over its placeholder once it's known. */
 export function PlusLine({ text }: { text: string | undefined }) {
+  const reduce = useReducedMotion()
   return (
     <span className="relative flex h-[18px] items-center">
       <AnimatePresence mode="popLayout" initial={false}>
@@ -174,7 +176,7 @@ export function PlusLine({ text }: { text: string | undefined }) {
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: reduce ? 0.15 : 0.22, ease: [0.16, 1, 0.3, 1] }}
             className="block truncate"
           >
             {text}
@@ -191,6 +193,7 @@ export function PlusLine({ text }: { text: string | undefined }) {
 
 /** An item's aside, settling in once there's something to show (and out when there isn't). */
 export function PlusAside({ children }: { children: ReactNode }) {
+  const reduce = useReducedMotion()
   return (
     <AnimatePresence initial={false}>
       {children && (
@@ -198,7 +201,7 @@ export function PlusAside({ children }: { children: ReactNode }) {
           initial={{ opacity: 0, scale: 0.9 }}
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.9 }}
-          transition={enter}
+          transition={reduce ? leave : enter}
           className="flex flex-none origin-right"
         >
           {children}
