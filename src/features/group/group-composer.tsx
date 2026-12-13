@@ -305,7 +305,7 @@ export function GroupComposer({
             />
             <ComposerFiles picked={picked} onRemove={remove} />
             {/* The same row as a one-to-one chat's (features/chat/composer.tsx): +, what you write, then
-                @ where its model sits on a wide screen, and Send. They keep to the bottom line as it grows. */}
+                @ where its model sits, and Send. They keep to the bottom line as it grows. */}
             <div className="flex items-end gap-1 p-2">
               {takesFiles && (
                 <button
@@ -362,7 +362,8 @@ export function GroupComposer({
                   aria-activedescendant={open ? `${pickerId}-${index}` : undefined}
                   enterKeyHint={touch ? 'enter' : 'send'}
                   className={cn(
-                    'no-scrollbar relative block w-full resize-none bg-transparent py-1.5 text-body outline-none placeholder:truncate placeholder:text-ink-3 disabled:opacity-50',
+                    'no-scrollbar relative block w-full resize-none bg-transparent py-1.5 text-body outline-none placeholder:overflow-hidden placeholder:whitespace-nowrap placeholder:text-ink-3 disabled:opacity-50',
+                    'placeholder-shown:[-webkit-mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)] placeholder-shown:[mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)]',
                     takesFiles ? 'px-1' : 'pr-1 pl-2.5',
                     tinted ? 'text-transparent caret-ink' : 'text-ink',
                   )}

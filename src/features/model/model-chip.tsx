@@ -35,9 +35,9 @@ export function ModelChip({ agent, pick, effort, onPick, onThinking, open: shown
       >
         <Morph id={`${model}:${thinking}`}>
           {/* On the narrowest phones the name keeps to a short line and thinking is left to the sheet, so the words still have room. */}
-          <span className="truncate max-[22rem]:max-w-[5.5rem]">{model ? prettyModel(model) : 'Model'}</span>
+          <span className="truncate @max-[22rem]:max-w-[5.5rem]">{model ? prettyModel(model) : 'Model'}</span>
           {thinking !== 'auto' && (
-            <span className="flex-none text-ink-3 max-[22rem]:hidden">
+            <span className="flex-none text-ink-3 @max-[22rem]:hidden">
               <span aria-hidden> · </span>
               {thinkingLabel(thinking)}
             </span>

@@ -52,7 +52,7 @@ type Props = {
   busy?: boolean
   disabled?: boolean
   placeholder?: string
-  /** Sits in the row just before the mic, e.g. the model on a wide screen. (A phone keeps the row for words: see `more`.) */
+  /** Sits in the row just before the mic, e.g. the model. */
   accessory?: ReactNode
   /** Unsent text is kept per key (usually the chat id) across reloads. */
   draftKey?: string
@@ -79,10 +79,7 @@ type Props = {
   above?: (text: string) => ReactNode
   /** Sees the text before it's sent; return true when it handled it, and nothing is sent. */
   onBeforeSend?: (text: string) => boolean
-  /**
-   * More that + offers after photos and files (on a phone the model, then an agent's apps, passwords and
-   * cards). Without any, + is the file picker.
-   */
+  /** More that + offers after photos and files. Without any, + is the file picker. */
   more?: PlusItem[]
 }
 
@@ -435,9 +432,9 @@ export function Composer({
 
             <ComposerFiles picked={images} onRemove={removeImage} />
 
-            {/* One row everywhere: +, the words, then the mic (or Send, or Stop). As the words wrap, the
+            {/* One row everywhere: +, the words, the model, then the mic (or Send, or Stop). As the words wrap, the
                 buttons stay on the bottom line. */}
-            <div className="flex items-end gap-1 p-2">
+            <div className="@container flex items-end gap-1 p-2">
               {attach}
               {field}
               {accessory && <div className="flex max-w-[45%] min-w-0 flex-none">{accessory}</div>}
