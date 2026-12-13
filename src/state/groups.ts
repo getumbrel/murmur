@@ -19,7 +19,7 @@ import { friendlyError, resumeHolding } from '@/state/chats'
 import { forgetCopies, joinSteps, readTurns, type CopyTurn } from '@/state/group-steps'
 import { toolLabel } from '@/features/chat/tool-labels'
 import type { ApprovalChoice, ChatItem, Speaker } from '@/features/chat/types'
-import { mentionedIds, toHandles, toNames } from '@shared/mentions.ts'
+import { mentionedIds, mentionRanges, toHandles, toNames } from '@shared/mentions.ts'
 import {
   foldChats,
   guestName,
@@ -456,8 +456,7 @@ export async function renameGroup(id: string, name: string) {
 
 /** Delete a group for good, and tidy away each agent's copy of it. */
 export async function deleteGroup(id: string) {
-  const members =
-    get(id)?.room?.members ?? (qc?.getQueryData<WireRoom[]>(LIST) ?? []).find((r) => r.room_id === id)?.members ?? []
+  const members = seats(id)
   await rpc('groups.disband', { room_id: id })
   stopWatching(id)
   useGroupLive.setState((s) => {
@@ -1231,8 +1230,28 @@ function wire() {
 
 // ── Actions ─────────────────────────────────────────────────────────────────
 
+function seats(id: string) {
+  return get(id)?.room?.members ?? qc?.getQueryData<WireRoom[]>(LIST)?.find((r) => r.room_id === id)?.members ?? []
+}
+
 function wireMembers(id: string) {
-  return (get(id)?.room?.members ?? []).filter((m) => !gone(m)).map((m) => ({ id: m.member_id, name: displayName(m), handle: m.handle }))
+  return seats(id).map((m) => ({ id: m.member_id, name: displayName(m), handle: m.handle, gone: gone(m) }))
+}
+
+/** Hermes keeps old seats for the conversation. An unaddressed message would call them too. */
+function addressed(id: string, text: string) {
+  const all = wireMembers(id)
+  const here = all.filter((m) => !m.gone)
+  if (here.length === all.length) return toHandles(text, here)
+  if (!here.length) throw Object.assign(new Error('empty'), { said: 'No agents are left in this group.' })
+  const everyone = here.map((m) => '@' + m.handle).join(' ')
+  const mentions = mentionRanges(text, all)
+  if (!mentions.length) return (everyone + ' ' + text).trim()
+  for (const { start, end, member } of mentions.reverse()) {
+    if (member?.gone) throw Object.assign(new Error('gone'), { said: `${member.name} is no longer in this group.` })
+    text = text.slice(0, start) + (member ? '@' + member.handle : everyone) + text.slice(end)
+  }
+  return text
 }
 
 /** Names as the person knows them (agents may have been renamed since). */
@@ -1250,7 +1269,7 @@ export async function sendToGroup(id: string, text: string, files: File[] = []) 
     id: `out-${eventId}`,
     eventId,
     text: body,
-    wire: toHandles(body, wireMembers(id)),
+    wire: body,
     ...(files.length ? { files, sent: [] } : {}),
     at: Date.now(),
   }
@@ -1276,10 +1295,13 @@ async function deliver(id: string, out: Outgoing) {
       }))
     }
     const sent = get(id)?.outgoing.find((o) => o.id === out.id)?.sent?.filter((f) => !!f) ?? []
+    // Check just before sending, including after an upload or a retry.
+    const wire = addressed(id, out.text)
+    if (wire !== out.wire) patch(id, (l) => ({ outgoing: l.outgoing.map((o) => o.id === out.id ? { ...o, wire } : o) }))
     const res = await rpc<{ event?: { event_id?: string } }>('groups.send', {
       room_id: id,
       event_id: out.eventId,
-      payload: { text: out.wire, thread_id: THREAD, ...(sent.length ? { attachments: sent } : {}) },
+      payload: { text: wire, thread_id: THREAD, ...(sent.length ? { attachments: sent } : {}) },
     })
     const stored = res.event?.event_id
     patch(id, (l) => {
@@ -1485,9 +1507,11 @@ type View = {
 const faces = new WeakMap<GroupMember, Speaker>()
 const strangers = new Map<string, GroupMember>()
 
-function castOf(members: GroupMember[]) {
-  const byId = new Map(members.map((m) => [m.id, m]))
-  const roster = members.map((m) => ({ id: m.id, name: m.name, handle: m.handle }))
+function castOf(members: GroupMember[], former: GroupMember[] = []) {
+  // Older messages still name everyone. Only the current members get a turn.
+  const history = [...members, ...former]
+  const byId = new Map(history.map((m) => [m.id, m]))
+  const roster = history.map((m) => ({ id: m.id, name: m.name, handle: m.handle }))
   const speaker = (id: string): GroupMember => {
     let m = byId.get(id) ?? strangers.get(id)
     if (!m) strangers.set(id, (m = { id, profile: id, handle: id, name: titleCase(id), hue: hueFor(id), role: '' }))
@@ -1697,7 +1721,7 @@ function present(live: Live, cast: Cast, streams: Stream[], history: ChatItem[])
 
   // Between turns, or before we can hear anyone: say who's up next if we know.
   if (!active && working) {
-    const pendingText = pendingOut ? toHandles(pendingOut.text, roster) : undefined
+    const pendingText = pendingOut?.wire
     const next = predictNext(
       live.events,
       members,
@@ -1769,7 +1793,7 @@ export function useGroup(id: string): GroupView {
   const ready = Boolean(agents) || people.isError
 
   const group = useMemo(() => (room && ready ? toGroup(room, agents, people) : undefined), [room, agents, ready, people.isSuccess, people.dataUpdatedAt])
-  const cast = useMemo(() => castOf(group ? [...group.members, ...(group.former ?? [])] : []), [group])
+  const cast = useMemo(() => castOf(group?.members ?? [], group?.former), [group])
 
   // Streamed words change `streams` alone; everything the log says is worked
   // out again only when the log (or a permission request) moves.

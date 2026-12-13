@@ -16,6 +16,7 @@ type Rule = { test: RegExp; text: string; action?: ErrorAction }
 // Order matters: a service that's out of credit often says so with a 429 or a
 // "quota", so billing is checked before the rate limit.
 const RULES: Rule[] = [
+  { test: /^permission_denied$/i, text: 'This agent doesn’t have permission to do that.' },
   // Hermes lets one program drive a chat at a time; its message ends with
   // "Details: session … opened by <surface>", which says where.
   {

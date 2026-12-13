@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { hueFor } from '@/lib/hues'
 import type { Agent } from './agents'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 
 // Who's who in a group that spans two servers. Every Hermes calls its first
 // agent `default`, so an agent that joined from another one (Hermes seats it
@@ -207,6 +210,38 @@ describe('a local member Hermes no longer lists', () => {
     expect(first.memberNames).toEqual(['Nico', 'Alice'])
     expect(first.lastLine).toBe('Atlas: Hello')
     expect(foldGroups([first, second])).toHaveLength(2)
+  })
+
+  it('addresses introductions and ordinary messages only to the members who are still here', async () => {
+    const { useGroup, sendToGroup, prefetchGroup, useGroupLive } = await import('./groups')
+    const client = new QueryClient()
+    client.setQueryData(['agents'], [nico])
+    const garden = room([ours, atlas], 'Garden', 'garden')
+    client.setQueryData(['groups'], [garden])
+    function Garden() {
+      useGroup('garden')
+      return null
+    }
+    renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Garden)))
+    rpc.mockClear()
+    rpc.mockImplementation(async (method) => method === 'groups.state' ? { room: garden } : { events: [] })
+    prefetchGroup('garden')
+    await vi.waitFor(() => expect(useGroupLive.getState().rooms.garden?.loaded).toBe(true))
+    await sendToGroup('garden', 'Introduce yourself in one line.')
+    await sendToGroup('garden', 'Tea?')
+    await sendToGroup('garden', '@Nico Coffee?')
+    await sendToGroup('garden', '@everyone Lunch?')
+    await sendToGroup('garden', '@Atlas Still there?')
+    const sent = rpc.mock.calls.filter(([method]) => method === 'groups.send')
+    expect(sent.map(([, p]) => (p as { payload: { text: string } }).payload.text)).toEqual([
+      '@hermes Introduce yourself in one line.', '@hermes Tea?', '@hermes Coffee?', '@hermes Lunch?',
+    ])
+    client.clear()
+  })
+
+  it('keeps a refusal in plain words', async () => {
+    const { friendlyError } = await import('./chats')
+    expect(friendlyError('permission_denied')).toBe('This agent doesn’t have permission to do that.')
   })
 
   it('doesn’t try to seat a missing member in a new chat', async () => {
