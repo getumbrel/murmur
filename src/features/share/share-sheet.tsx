@@ -108,9 +108,11 @@ function AgentChoice({ agent, tag, onPick }: { agent: Agent; tag?: string; onPic
         onClick={onPick}
         icon={<Buddy hue={agent.hue} size={28} seed={agent.id} state={state} />}
         title={tag ? (
-          <span className="flex items-baseline gap-1.5">
+          <span className="flex items-baseline gap-1">
             <span className="min-w-0 truncate">{agent.name}</span>
-            <span className="max-w-[55%] flex-none truncate text-footnote text-ink-2">{tag}</span>
+            <span className="max-w-[60%] flex-none text-footnote font-normal whitespace-normal text-ink-2 [overflow-wrap:anywhere]">
+              {tag}
+            </span>
           </span>
         ) : agent.name}
         subtitle={agent.role || (agent.isDefault ? 'Your main agent' : 'Your agent')}

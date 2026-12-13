@@ -1,0 +1,62 @@
+import { useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { setHermesIds } from '@/hermes/instance'
+import { SearchField } from '@/features/search/search-field'
+import { SearchResults, useFound, useResultKeys } from '@/features/search/search-results'
+import { Everyone } from '@/features/share/share-sheet'
+import type { ChatSearch } from '@/state/search'
+import '../styles.css'
+
+const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false, staleTime: Infinity } } })
+const agents = ['default', 'b~default'].map((id) => ({
+  id,
+  name: 'Research and Editorial Planning Team',
+  isDefault: true,
+  hue: 160,
+  role: '',
+}))
+setHermesIds(['a', 'b'])
+client.setQueryData(['agents'], agents)
+client.setQueryData(['murmur', 'connections'], {
+  active: 'a',
+  connections: [
+    { id: 'a', name: 'Home' },
+    { id: 'b', name: 'Work' },
+  ],
+})
+
+const search: ChatSearch = {
+  query: 'Saturday',
+  searching: false,
+  failed: false,
+  retry() {},
+  results: agents.map((agent, i) => ({
+    agent,
+    title: 'Saturday morning',
+    at: Date.now(),
+    chatId: String(i),
+    snippet: [],
+    from: 'agent',
+  })),
+}
+
+function Search() {
+  const [text, set] = useState(search.query)
+  const keys = useResultKeys(useFound(search, text).results, (r) => {
+    location.hash = r.chatId
+  })
+  return (
+    <>
+      <SearchField look="glass" value={text} onValueChange={set} onKeyDown={keys.onKeyDown} />
+      <SearchResults search={search} text={text} density="roomy" activeIndex={keys.active} />
+    </>
+  )
+}
+
+const scene = new URLSearchParams(location.search).get('scene')
+createRoot(document.getElementById('root')!).render(
+  <QueryClientProvider client={client}>
+    {scene === 'picker' ? <Everyone onPick={() => {}} /> : <Search />}
+  </QueryClientProvider>,
+)
