@@ -97,9 +97,9 @@ export function GlassGroup({ children, className }: { children: ReactNode; class
         'soft-glass flex flex-none items-center rounded-full text-ink',
         BAR_H,
         // Its 44px buttons are as tall as it is, wherever a bar is shorter.
-        '[&>.size-11]:size-[var(--bar-control,2.75rem)]',
+        '[--group-size:var(--bar-control,2.75rem)]',
         // (The smallest phone at the largest text: they stand closer, never under 44px, so a name beside them keeps its room.)
-        '@max-[17rem]:[&>.size-11]:w-[max(2.25rem,44px)]',
+        '@max-[17rem]:[--group-width:max(2.25rem,44px)]',
         className,
       )}
     >

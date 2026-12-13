@@ -571,7 +571,7 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
   // Several things to do with a photo share one capsule, as a chat's Call and New chat do: the capsule is the
   // glass, and each is a plain round in it. (At the side they stand apart, each on that solid ground.)
   const inGroup = cn(
-    'pressable touch-target pointer-events-auto relative flex size-11 flex-none items-center justify-center rounded-full text-ink select-none hover:bg-fill-1 active:bg-fill-2',
+    'pressable touch-target pointer-events-auto relative flex h-(--group-size) w-[var(--group-width,var(--group-size))] flex-none items-center justify-center rounded-full text-ink select-none hover:bg-fill-1 active:bg-fill-2',
     solid,
   )
   const several = [share, save, there].filter(Boolean).length > 1

@@ -82,7 +82,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
         variant === 'plain' ? 'disabled:opacity-35' : 'disabled:bg-fill-solid disabled:text-ink-3',
         size === 'sm' && 'size-8',
         size === 'md' && 'size-10',
-        size === 'lg' && 'size-11',
+        size === 'lg' && 'h-[var(--group-size,2.75rem)] w-[var(--group-width,var(--group-size,2.75rem))]',
         variant === 'plain' && 'text-ink-2 hover:bg-fill-1 hover:text-ink active:bg-fill-2 active:text-ink',
         variant === 'filled' && 'bg-fill-2 text-ink hover:bg-fill-3 active:bg-fill-3',
         variant === 'primary' && 'bg-ink text-bg hover:opacity-90 active:opacity-85',
