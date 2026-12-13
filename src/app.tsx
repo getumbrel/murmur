@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Route, Router, Switch, useLocation } from 'wouter'
-import { Toaster } from 'sonner'
+import { Toasts } from '@/ui/toasts'
 import { MotionConfig } from 'motion/react'
 import { create } from 'zustand'
 import { Splash } from '@/ui/splash'
@@ -348,14 +348,7 @@ function Overlays() {
       <ScreenViewer />
       <ScreenSheets />
       {/* On the page itself, not in #root (its own stacking context): over every dialog, the live browser's included. */}
-      {createPortal(
-        <Toaster
-          position="top-center"
-          toastOptions={{ className: 'murmur-toast' }}
-          style={inset ? { left: `calc(${inset}px + var(--edge-left))` } : undefined}
-        />,
-        document.body,
-      )}
+      {createPortal(<Toasts inset={inset} />, document.body)}
     </>
   )
 }
