@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { gateway, openSoon, rpc, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
 import { freeHue, hueFor } from '@/lib/hues'
-import { toAgent, useAgents, type Agent, type Profile } from '@/state/agents'
+import { agentsKey, saysGone, toAgent, useAgents, type Agent, type Profile, type Roster } from '@/state/agents'
 import { forgetFrames } from '@/state/browser-frames'
 import { keptByHome } from '@/hermes/kept'
 import { friendlyError, resumeHolding } from '@/state/chats'
@@ -35,7 +35,7 @@ import {
   type RoomEvent,
 } from '@shared/groups.ts'
 import { agentIdOn, firstHermes, hermesIds, hermesOf, homeOf, noteHome, profileOf, sameHermes } from '@/hermes/instance'
-import { isMissingMethod, listProfiles } from '@/hermes/compat'
+import { isMissingMethod, listProfileNames, listProfiles } from '@/hermes/compat'
 import { approvalText } from '@/features/chat/approval-text'
 import { isPhoto } from '@/features/media/upload'
 import type { UserAttachment } from '@/features/chat/types'
@@ -97,6 +97,8 @@ export type Group = {
   id: string
   name: string
   members: GroupMember[]
+  /** Still named in the history, no longer here to talk to. */
+  former?: GroupMember[]
   createdAt: number
   updatedAt: number
 }
@@ -113,6 +115,7 @@ export type GroupSummary = {
   id: string
   name: string
   memberIds: string[]
+  originalMemberIds?: string[]
   memberHues: number[]
   memberNames: string[]
   lastActivityAt: number
@@ -203,12 +206,20 @@ function toMember(m: WireMember, agents?: Agent[]): GroupMember {
   }
 }
 
-export function toGroup(room: WireRoom, agents?: Agent[]): Group {
-  const members = ownHues(room.members.map((m) => toMember(m, agents)))
+function gone(m: WireMember) {
+  const roster = qc?.getQueryState<Agent[]>(agentsKey)
+  return !isGuest(m) && roster && saysGone({ ...roster, isSuccess: roster.status === 'success' }, m.profile)
+}
+
+export function toGroup(room: WireRoom, agents?: Agent[], roster?: Roster): Group {
+  const all = ownHues(room.members.map((m) => toMember(m, agents)))
+  const former = all.filter((m) => !m.guest && roster && saysGone(roster, m.profile))
+  const members = former.length ? all.filter((m) => !former.includes(m)) : all
   return {
     id: room.room_id,
-    name: room.name?.trim() || joinNames(members.map((m) => m.name)),
+    name: room.name?.trim() || joinNames(all.map((m) => m.name)),
     members,
+    ...(former.length && { former }),
     createdAt: room.created_at * 1000,
     updatedAt: room.updated_at * 1000,
   }
@@ -293,9 +304,10 @@ async function placed(id: string) {
 /** Every group, most recently active first. */
 export function useGroups() {
   bind(useQueryClient())
-  const agents = useAgents().data
+  const people = useAgents()
+  const agents = people.data
   const rooms = useQuery({ queryKey: LIST, queryFn: fetchRooms, staleTime: 5_000 })
-  const data = useMemo(() => rooms.data?.map((r) => toGroup(r, agents)), [rooms.data, agents])
+  const data = useMemo(() => rooms.data?.map((r) => toGroup(r, agents, people)), [rooms.data, agents, people.isSuccess, people.dataUpdatedAt])
   return { ...rooms, data }
 }
 
@@ -395,8 +407,11 @@ export async function newGroupChat(id: string) {
     const where = new Set(visitors.map((m) => m.target?.installation_id)).size > 1 ? 'other servers' : 'another server'
     throw new NewChatProblem(`A new chat can’t include ${names}, who joined from ${where}.`)
   }
-  const next = roomId()
   const hermes = hermesOfRoom(id)
+  const present = new Set(await listProfileNames(hermes))
+  const missing = from.members.find((m) => !present.has(m.profile))
+  if (missing) throw new NewChatProblem(`${displayName(missing)} isn’t here anymore. Start a new group to choose who’s in it.`)
+  const next = roomId()
   noteHome(next, hermes)
   await rpc(
     'groups.create',
@@ -858,7 +873,7 @@ async function listenIn(id: string) {
   await Promise.all(
     room.members
       // A guest's copy of the room is on its own Hermes: its words come by the log.
-      .filter((m) => !isGuest(m) && !attached.has(m.member_id))
+      .filter((m) => !isGuest(m) && !gone(m) && !attached.has(m.member_id))
       .map(async (m) => {
         const key = `${id}/${m.member_id}`
         if (Date.now() - (listening.get(key) ?? 0) < 1500) return
@@ -1078,7 +1093,7 @@ function followSteps(id: string): Promise<unknown> {
   )
   for (const m of live.room.members) {
     // A guest works on its own Hermes, and its steps stay there.
-    if (isGuest(m)) continue
+    if (isGuest(m) || gone(m)) continue
     const key = `${id}/${m.member_id}`
     if (unnamed.has(key) || reading.has(key)) continue
     // Their turns that are over (said, or failed) and haven't been read whole.
@@ -1217,7 +1232,7 @@ function wire() {
 // ── Actions ─────────────────────────────────────────────────────────────────
 
 function wireMembers(id: string) {
-  return (get(id)?.room?.members ?? []).map((m) => ({ id: m.member_id, name: displayName(m), handle: m.handle }))
+  return (get(id)?.room?.members ?? []).filter((m) => !gone(m)).map((m) => ({ id: m.member_id, name: displayName(m), handle: m.handle }))
 }
 
 /** Names as the person knows them (agents may have been renamed since). */
@@ -1753,8 +1768,8 @@ export function useGroup(id: string): GroupView {
   // Faces wait for the agents, so nobody shows up in a stand-in colour first.
   const ready = Boolean(agents) || people.isError
 
-  const group = useMemo(() => (room && ready ? toGroup(room, agents) : undefined), [room, agents, ready])
-  const cast = useMemo(() => castOf(group?.members ?? []), [group])
+  const group = useMemo(() => (room && ready ? toGroup(room, agents, people) : undefined), [room, agents, ready, people.isSuccess, people.dataUpdatedAt])
+  const cast = useMemo(() => castOf(group ? [...group.members, ...(group.former ?? [])] : []), [group])
 
   // Streamed words change `streams` alone; everything the log says is worked
   // out again only when the log (or a permission request) moves.
@@ -1831,8 +1846,10 @@ export function summarize(
   agents: Agent[] | undefined,
   working?: boolean,
   head = '',
+  roster?: Roster,
 ): GroupSummary {
-  const group = toGroup(room, agents)
+  const group = toGroup(room, agents, roster)
+  const history = [...group.members, ...(group.former ?? [])]
   const seen = seenMap()[room.room_id]
   const lastMember = events.findLast((e) => e.kind === 'message.member')
   const said = events.findLast((e) => e.kind !== 'room.renamed')
@@ -1841,17 +1858,19 @@ export function summarize(
     id: group.id,
     name: group.name,
     // A guest by its server too, so it's never taken for an agent of yours, or another server's, with the same name.
-    memberIds: room.members.map(memberKey),
+    memberIds: group.members.map((m) => m.guest ? m.key : m.profile),
+    // Two groups with the same name stay separate even if the same people are left in them.
+    ...(group.former && { originalMemberIds: room.members.map(memberKey) }),
     memberHues: group.members.map((m) => m.hue),
     memberNames: group.members.map((m) => m.name),
     // When something was last said or done. A new name isn't that (Hermes stamps the room
     // with it), or renaming a group would shuffle its chats.
     lastActivityAt: said ? said.created_at * 1000 : renamed ? group.createdAt : group.updatedAt,
     live: working ?? liveFromLog(events),
-    lastLine: lastLine(events, group.members),
+    lastLine: lastLine(events, history),
     unread: Boolean(lastMember && lastMember.seq > (seen ?? 0) && !watchers.has(room.room_id)),
     createdAt: group.createdAt,
-    title: plain(toNames(head || opening(events), group.members)).slice(0, 80),
+    title: plain(toNames(head || opening(events), history)).slice(0, 80),
   }
 }
 
@@ -1861,7 +1880,8 @@ export function summarize(
  */
 export function useGroupSummaries() {
   bind(useQueryClient())
-  const agents = useAgents().data
+  const people = useAgents()
+  const agents = people.data
   const q = useQuery({
     queryKey: SUMMARIES,
     queryFn: async () => {
@@ -1896,11 +1916,12 @@ export function useGroupSummaries() {
             agents,
             own ? isBusy(own) : undefined,
             head || (own ? opening(own.events) : ''),
+            people,
           )
         })
         .sort((a, b) => b.lastActivityAt - a.lastActivityAt),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [q.data, pulse, agents],
+    [q.data, pulse, agents, people.dataUpdatedAt, people.isSuccess],
   )
   // (Only what's read of it: taking the whole query would draw every screen that lists groups again each time it asks.)
   return { data, isPending: q.isPending }

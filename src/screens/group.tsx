@@ -71,12 +71,12 @@ export function GroupScreen({ groupId }: { groupId: string }) {
 
   const members = group?.members ?? []
   // Its @names are its members, a guest from another server as much as one of yours.
-  const mentions = members.map((m) => ({
+  const mentions = [...members, ...(group?.former ?? [])].map((m) => ({
     id: m.guest ? m.key : m.profile,
     handle: m.handle,
     name: m.name,
     hue: m.hue,
-    still: m.guest,
+    still: m.guest || group?.former?.includes(m),
   }))
   // While you type, whoever you're addressing looks down to listen.
   const listening =
@@ -152,7 +152,7 @@ export function GroupScreen({ groupId }: { groupId: string }) {
               onSend={send}
               onStop={() => void stopGroup(groupId)}
               busy={working}
-              disabled={!group}
+              disabled={!members.length}
               hue={active?.member.hue}
               draftKey={groupDraft(groupId)}
               onDraftChange={onDraftChange}
@@ -164,7 +164,7 @@ export function GroupScreen({ groupId }: { groupId: string }) {
 
         {files && (
           <DropZone
-            disabled={!group}
+            disabled={!members.length}
             label={group ? `Send to ${group.name}` : 'Drop to attach'}
             hint={`Photos and files up to ${GROUP_LIMITS.eachLabel}`}
             onFiles={(dropped) => composer.current?.addFiles(dropped)}

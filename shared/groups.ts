@@ -102,10 +102,10 @@ export const teamKey = (name: string, profiles: string[]) => JSON.stringify([nam
  * latest chat. Hermes keeps one memory per agent per room, so a group's every
  * fresh start is a room of its own; this is what makes them one group again.
  */
-export function foldChats<T extends { name: string; memberIds: string[]; lastActivityAt: number }>(chats: T[]): T[][] {
+export function foldChats<T extends { name: string; memberIds: string[]; originalMemberIds?: string[]; lastActivityAt: number }>(chats: T[]): T[][] {
   const groups = new Map<string, T[]>()
   for (const chat of chats) {
-    const key = teamKey(chat.name, chat.memberIds)
+    const key = teamKey(chat.name, chat.originalMemberIds ?? chat.memberIds)
     groups.set(key, [...(groups.get(key) ?? []), chat])
   }
   return [...groups.values()]

@@ -14,6 +14,7 @@ vi.mock('@/hermes/rest', () => ({
   on: () => undefined,
 }))
 vi.mock('@/hermes/gateway', () => ({
+  chatModel: () => 'gateway',
   gateway: { onEvent: () => {}, onRequest: () => {}, onState: () => {} },
   rpc: (method: string, params: unknown) => rpc(method, params),
   useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
@@ -180,5 +181,40 @@ describe('a member whose seat Murmur doesn’t know', () => {
     const odd = { ...guest, target: { kind: 'relay', profile: 'default' } } as unknown as typeof ours
     const [, theirs] = toGroup(room([ours, odd]), [nico]).members
     expect(theirs).toMatchObject({ name: 'Alice', guest: true })
+  })
+})
+
+describe('a local member Hermes no longer lists', () => {
+  it('keeps the name for older messages but leaves only current members and guests to talk to', () => {
+    const r = room([ours, atlas, guest])
+    const roster = { data: [nico], isSuccess: true, dataUpdatedAt: 1 }
+    const group = toGroup(r, [nico], roster)
+    expect(group.members.map((m) => m.name)).toEqual(['Nico', 'Alice'])
+    expect(group.former?.map((m) => m.name)).toEqual(['Atlas'])
+    for (const uncertain of [{ ...roster, dataUpdatedAt: 0 }, { ...roster, isSuccess: false }]) {
+      expect(toGroup(r, [nico], uncertain).members).toHaveLength(3)
+    }
+  })
+
+  it('credits older messages and keeps same-named groups apart after a departure', () => {
+    const roster = { data: [nico], isSuccess: true, dataUpdatedAt: 1 }
+    const message = {
+      kind: 'message.member', actor: { kind: 'member', id: 'atlas' }, payload: { text: 'Hello' },
+      created_at: 1, seq: 1, event_id: 'first',
+    }
+    const first = summarize(room([ours, atlas, guest], 'Trips'), [message], [nico], false, '', roster)
+    const second = summarize(room([ours, guest], 'Trips', 'r2'), [], [nico], false, '', roster)
+    expect(first.memberNames).toEqual(['Nico', 'Alice'])
+    expect(first.lastLine).toBe('Atlas: Hello')
+    expect(foldGroups([first, second])).toHaveLength(2)
+  })
+
+  it('doesn’t try to seat a missing member in a new chat', async () => {
+    const said = { ...room([ours, atlas], 'Trips'), latest_seq: 40 }
+    rpc.mockClear()
+    rpc.mockImplementation(async (method) => method === 'groups.list' ? { rooms: [said] } :
+      method === 'profiles.list' ? { profiles: [{ name: 'default', is_default: true, model: 'here' }] } : {})
+    await expect(newGroupChat('r1')).rejects.toThrow('Atlas')
+    expect(rpc.mock.calls.map(([method]) => method)).not.toContain('groups.create')
   })
 })

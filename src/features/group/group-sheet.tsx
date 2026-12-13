@@ -88,7 +88,7 @@ export function GroupSheet({ open, onOpenChange, group, chats, onOpenChat, onRen
           >
             {group.name}
           </p>
-          <p className="mt-0.5 text-subhead text-ink-2">{group.members.length} agents</p>
+          <p className="mt-0.5 text-subhead text-ink-2">{group.members.length === 1 ? '1 agent' : `${group.members.length} agents`}</p>
         </div>
 
         <form

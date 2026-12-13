@@ -42,6 +42,7 @@ export function NewGroupSheet({ open, onOpenChange, agents, onCreate, submitting
   }
 
   const members = picked.map((id) => agents.find((a) => a.id === id)!).filter(Boolean)
+  if (members.length !== picked.length) setPicked(members.map((m) => m.id))
   const full = picked.length >= MAX
   const ready = picked.length >= MIN
 

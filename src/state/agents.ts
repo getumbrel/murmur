@@ -459,7 +459,7 @@ export function useAgents() {
   return useQuery(rosterQuery)
 }
 
-type Roster = { isSuccess: boolean; dataUpdatedAt: number; data: Agent[] | undefined }
+export type Roster = { isSuccess: boolean; dataUpdatedAt: number; data: Agent[] | undefined }
 
 /**
  * The roster once Hermes has answered, for anything that writes to each agent: undefined while it's only

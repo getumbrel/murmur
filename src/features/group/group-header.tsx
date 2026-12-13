@@ -64,7 +64,7 @@ export function subtitleFor(
   // Writing to some of them: say who.
   const asking = group?.members.filter((m) => mentioned.includes(m.id)) ?? []
   if (asking.length && asking.length < count) return `To ${joinNames(asking.map((m) => m.name))}`
-  return count ? `${count} agents` : ' '
+  return !group ? ' ' : count === 1 ? '1 agent' : `${count} agents`
 }
 
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1)

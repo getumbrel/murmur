@@ -16,6 +16,7 @@ const PAD = 56
 /** A brand-new group: everyone's here, waiting for the first word. */
 export function GroupEmpty({ group, listening, mentioned, onStart }: Props) {
   const count = group.members.length
+  if (!count) return <p className="text-subhead text-ink-2">No agents are left in this group.</p>
   const size = count <= 3 ? 76 : count === 4 ? 64 : 54
   // A soft glow behind each buddy, in its own colour. The aura box overhangs
   // the row by PAD on every side, so each glow is centred on its buddy's slot.
@@ -46,21 +47,21 @@ export function GroupEmpty({ group, listening, mentioned, onStart }: Props) {
         </motion.div>
       </div>
       <p className="mt-6 max-w-[21rem] animate-rise text-footnote text-balance text-ink-3 [animation-delay:200ms]">
-        {joinNames(group.members.map((m) => m.name))} are here
+        {joinNames(group.members.map((m) => m.name))} {count === 1 ? 'is' : 'are'} here
       </p>
       <h2 className="mt-1 animate-rise text-title font-semibold tracking-[-0.02em] [animation-delay:240ms]">
         Start the conversation
       </h2>
       <p className="mt-1 max-w-[21rem] animate-rise text-subhead text-balance text-ink-2 [animation-delay:280ms]">
-        Mention someone with @ to ask just them.
+        {count === 1 ? 'Only one agent is left in this group.' : 'Mention someone with @ to ask just them.'}
       </p>
       <button
         type="button"
-        onClick={() => onStart('Introduce yourselves, one line each.')}
+        onClick={() => onStart(count === 1 ? 'Introduce yourself in one line.' : 'Introduce yourselves, one line each.')}
         className="pressable mt-8 flex h-11 animate-rise items-center gap-2 rounded-full bg-fill-1 pr-4 pl-3.5 text-subhead text-ink ring-[0.5px] ring-line ring-inset select-none [animation-delay:340ms] hover:bg-fill-2"
       >
         <Hand size={17} strokeWidth={1.85} aria-hidden className="text-accent" />
-        Introduce yourselves
+        {count === 1 ? 'Introduce yourself' : 'Introduce yourselves'}
       </button>
     </div>
   )
