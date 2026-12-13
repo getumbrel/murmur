@@ -8,8 +8,8 @@ import { isIOS } from './ios'
 import { api } from '@/hermes/rest'
 import { withoutHangup } from '@shared/message.ts'
 
-/** A blip of silence: playing it inside the tap unlocks audio on phones. */
-export const SILENCE = 'data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA=='
+/** Ten milliseconds of silence to unlock audio in the tap. Shorter clips can fail to decode on iOS. */
+export const SILENCE = 'data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA=='
 
 export type Spoken = { id: number; text: string; startedAt: number; duration: number }
 
