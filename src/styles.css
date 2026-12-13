@@ -660,7 +660,7 @@ html[data-fold='horizontal'] .splash {
    far they reach (--header-hangs, features/chat-screen/header-parts.tsx): the
    toast lands under those, never on the chip that was just pressed. */
 html [data-sonner-toaster][data-y-position='top'] {
-  top: calc(env(safe-area-inset-top) + var(--titlebar-h, 3.5rem) + var(--header-hangs, 0px) + 6px);
+  top: calc(env(safe-area-inset-top) + var(--titlebar-h, 3.5rem) + max(var(--header-hangs, 0px), var(--connection-height, 0px)) + 6px);
   font-family: var(--font-sans);
 }
 /* Centred on what's being read: between the sides that aren't the page's
@@ -1184,6 +1184,10 @@ html[data-native] [data-sidebar] {
 
 /* The notifications offer (src/features/notifications/notify.tsx): a toast's glass, as a card. It lands where a
    toast does, so under whatever a chat hangs from its header (--header-hangs, above). */
+/* Keep the question out of the way, including its buttons, until there's room again. */
+html:has([data-connection-notice='showing'], [data-connection-notice]:not(:empty), [data-sonner-toast]) .notify-offer {
+  display: none;
+}
 .notify-offer {
   margin-top: var(--header-hangs, 0px);
   background: color-mix(in oklab, var(--bg-elevated) 82%, transparent);

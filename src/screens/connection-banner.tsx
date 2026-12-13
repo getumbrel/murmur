@@ -154,6 +154,19 @@ export function Island({
 }) {
   // Open as a capsule first, then widen; fold back before leaving.
   const [open, setOpen] = useState(false)
+  const notice = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const root = document.documentElement.style
+    const observer = new ResizeObserver(([entry]) => {
+      const height = entry.contentRect.height
+      root.setProperty('--connection-height', height ? `${height + 8}px` : '0px')
+    })
+    observer.observe(notice.current!)
+    return () => {
+      observer.disconnect()
+      root.removeProperty('--connection-height')
+    }
+  }, [])
   const visible = phase !== 'hidden'
   useEffect(() => {
     if (!visible) return setOpen(false)
@@ -205,6 +218,8 @@ export function Island({
   return (
     <MotionConfig reducedMotion="user">
       <div
+        ref={notice}
+        data-connection-notice={visible ? 'showing' : 'hidden'}
         role="status"
         aria-live="polite"
         className="pointer-events-none fixed right-(--edge-right) top-[calc(env(safe-area-inset-top)+var(--titlebar-h,3.5rem)+6px)] z-[70] flex justify-center px-4"
