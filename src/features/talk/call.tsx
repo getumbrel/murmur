@@ -110,7 +110,6 @@ function Surface({ name, hue, seed, local, voice, onType, onSetup, style }: Prop
   const open = `circle(${reach}px at ${from.x}px ${from.y}px)`
 
   // Escape minimises the call only while it's in front, never as it folds away.
-  const present = useIsPresent()
   useEffect(() => {
     if (!present) return
     const onKey = (e: KeyboardEvent) => {
