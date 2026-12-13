@@ -195,13 +195,14 @@ it.each(['edit', 'back', 'now', 'wait'] as const)('shows where the other screen 
   expect(getChat(other)!.items[2]).toMatchObject({ text: 'Coffee', stoppedAfter: 12 })
 })
 
-it('reads a change on the other screen when an older chat goes straight back to thinking', async () => {
+it.each([true, false])('reads the other screen’s change on an older chat (asked here: %s)', async (here) => {
   const id = `chat-${n++}`
   await openChat(id, 'default')
+  if (here) await send(id, 'Tea')
   const first = { id: 11, role: 'user', content: 'Tea', timestamp: 1 }
   get.mockResolvedValue({ messages: [first] })
   emit('message.start')
-  await vi.waitFor(() => expect(yours(getChat(id)!.items)).toEqual([['Tea', 11]]))
+  if (!here) await vi.waitFor(() => expect(yours(getChat(id)!.items)).toEqual([['Tea', 11]]))
   emit('message.delta', { text: 'No milk' })
   const rows = [
     first,

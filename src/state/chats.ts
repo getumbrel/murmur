@@ -587,12 +587,12 @@ const changedCourse = (row: Row) =>
 
 /** The new answer can be streaming by the time its question arrives. Keep
  * what it has said since the split, replacing only the earlier part. */
-async function readChange(id: string, elsewhere = false) {
+async function readChange(id: string) {
   const before = new Set(getChat(id)?.items.map((i) => i.id))
   const turn = ends.get(id)
   for (const wait of [0, 200, 400, 800, 1600]) {
     if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
-    if (ends.get(id) !== turn || !(elsewhere ? begunElsewhere : splitTurns).has(id)) return
+    if (ends.get(id) !== turn || !isBusy(getChat(id))) return
     if (await catchUp(id, true, before, undefined, { split: true })) return
   }
 }
@@ -616,6 +616,7 @@ async function catchUp(
 ) {
   const chat = getChat(id)
   if (!chat?.ready) return false
+  const turn = ends.get(id)
   const valid = stillOn(hermesOf(chat.profile))
   const rows = await readRows(id, chat.profile).catch(() => null)
   const current = getChat(id)
@@ -625,7 +626,7 @@ async function catchUp(
   if (latest < newestHere(id) || latest < (gaps.get(id) ?? 0)) return false
   const shown = new Map(current.items.flatMap((i) => (rowOf(i) != null ? [[rowOf(i)!, i] as const] : [])))
   // The turn ended while we read: its end takes the whole saved chat instead.
-  if (live && !begunElsewhere.has(id) && !(split && splitTurns.has(id))) return false
+  if (live && (split ? turn !== ends.get(id) || !isBusy(current) : !begunElsewhere.has(id))) return false
   // The turn's own message (yours or Hermes's), hidden ones included. Rows
   // after it are the turn's steps so far, which are already streaming in.
   const at = rows.findLastIndex((r) => r.role === 'user')
@@ -3348,9 +3349,9 @@ function onEvent(ev: GatewayEvent) {
       // Older dashboards don't announce the new answer to a second screen.
       // Thinking again in the middle of prose is a hint. Only the saved
       // checkpoint can confirm that the question changed.
-      if (!text || !begunElsewhere.has(id)) return
+      if (!text) return
       const { item } = flowTail(getChat(id)?.items ?? [])
-      if (item?.kind === 'assistant' && item.streaming) void readChange(id, true)
+      if (item?.kind === 'assistant' && item.streaming) void readChange(id)
       return
     }
 
