@@ -408,7 +408,11 @@ export function createSaid(deps: SaidDeps) {
    * steps, isn't seen until something is said in the chat.)
    */
   async function lastSaid(hermes: SaidHermes, profile: string, chat: Listed, was?: Chat) {
-    const from = was?.top && revisionIn(was.seen) === chat.revision ? was.top : undefined
+    // Only an append leaves the previous reading intact. Older servers can show a
+    // take-back as a smaller message count alone.
+    const count = (stamp: string) => Number(stamp.split(':')[1])
+    const intact = was && revisionIn(was.seen) === chat.revision && count(chat.stamp) >= count(was.seen)
+    const from = intact ? was.top : undefined
     let offset = 0
     let top: string | undefined
     let reached = false
@@ -437,7 +441,7 @@ export function createSaid(deps: SaidDeps) {
       offset += limit
     }
     // Steps as far back as this reads, with nothing said among them: what was said before them stands.
-    return { said: was?.said, top }
+    return { said: intact ? was.said : undefined, top }
   }
 
   /** Runs `work` over `list`, a few at a time. */

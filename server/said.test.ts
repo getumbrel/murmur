@@ -895,6 +895,27 @@ describe('a chat Hermes changed where it stood', () => {
     expect(state.read).toEqual([])
   })
 
+  it.each(['rewind', 'shrink', 'append'])('only carries words past three pages of steps on an append (%s)', async (change) => {
+    const { state, said, again, file } = setup()
+    const steps = Array.from({ length: 127 }, step).flat()
+    const rows = [you('Start'), ...(change === 'append' ? [] : steps), you('More'), agent('Last reply')]
+    state.rows.c1 = rows
+    const row = { id: 'c1', message_count: rows.length, rewind_count: 0 }
+    state.chats = [row]
+    expect((await said.answer('h1', 'default')).said.c1.text).toBe('Last reply')
+    if (change === 'append') rows.push(...steps)
+    else rows.splice(-2)
+    if (change === 'rewind') row.rewind_count++
+    else row.message_count = rows.length
+    state.read.length = 0
+    const expected = change === 'append' ? 'Last reply' : undefined
+    expect((await again()).said.c1?.text).toBe(expected)
+    expect(state.read).toHaveLength(TAIL.length)
+    said.stop()
+    const restarted = create({ hermes: () => null, file })
+    expect(restarted.list('h1', 'default').said.c1?.text).toBe(expected)
+  })
+
   it('reads back past a run of steps to a message rewritten under them, once Hermes says one was', async () => {
     const { state, said, again } = setup()
     const row = { id: 'c1', last_active: 10, message_count: 10, transcript_revision: 0, rewind_count: 0 }
