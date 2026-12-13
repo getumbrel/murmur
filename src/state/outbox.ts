@@ -1,7 +1,7 @@
 // Messages Hermes hasn't taken yet, kept in this browser by chat so a reload
 // while it's away doesn't lose them: what never got there goes back in the box.
 
-import { hermesOf, scoped } from '@/hermes/instance'
+import { firstHermes, hermesOf, homeOf, scoped } from '@/hermes/instance'
 import { keyForChat } from '@/hermes/kept'
 import { deletedChats, lockChat, stillOn } from './kept'
 
@@ -52,9 +52,9 @@ function keep(chat: Owner, messages: Held[]) {
 // write back a waiting copy that another tab has already taken.
 function change<T>(chat: Owner, work: (messages: Held[]) => T) {
   const key = outboxKey(chat)
-  const valid = typeof chat === 'string' ? undefined : stillOn(hermesOf(chat.profile))
+  const valid = stillOn(typeof chat === 'string' ? homeOf(chat) ?? firstHermes() : hermesOf(chat.profile))
   const update = () => {
-    if (typeof chat !== 'string' && (!valid?.() || deletedChats(chat.profile)?.has(chat.id))) return
+    if (!valid() || key !== outboxKey(chat) || (typeof chat !== 'string' && deletedChats(chat.profile)?.has(chat.id))) return
     return work(held(chat))
   }
   if (globalThis.navigator?.locks) return navigator.locks.request(key, update)

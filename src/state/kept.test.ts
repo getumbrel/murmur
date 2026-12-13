@@ -449,6 +449,17 @@ describe('when something changed while the phone was away', () => {
     expect(localStorage.getItem('murmur:outbox:walk')).toBe('New question')
   })
 
+  it('checks the address again when a waiting question gets its storage turn', async () => {
+    const { hold, held } = await import('./outbox')
+    noteAnswer('env', { sessions: [{ id: 'travel', profile: 'default' }] })
+    await hold('travel', { id: 'a', text: 'Plan the trip', next: true })
+    expect(held('travel')).toHaveLength(1)
+    const pending = hold('travel', { id: 'b', text: 'Include lunch', next: true })
+    replace('http://second')
+    await pending
+    expect(held('travel')).toEqual([])
+  })
+
   it.each([false, true])('clears only the old server’s queued words when its address changes (already changed elsewhere: %s)', async (elsewhere) => {
     await findKept('walk', 'default', true)
     expect(getChat('walk')?.profile).toBe('default')

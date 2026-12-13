@@ -139,7 +139,7 @@ async function run<T>(store: string | string[], mode: IDBTransactionMode, work: 
 export async function lockChat<T>(key: string, change: () => T) {
   let result: T | undefined
   await run(CHATS, 'readwrite', (store) => {
-    store.getKey(key).onsuccess = () => { result = change() }
+    store.get(key).onsuccess = () => { result = change() }
   }).catch(() => {})
   return result
 }
