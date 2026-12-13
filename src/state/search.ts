@@ -3,7 +3,7 @@
 // scenes chats (scheduled runs, group plumbing) are left out.
 
 import { create } from 'zustand'
-import { keepPreviousData, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '@/hermes/rest'
 import { useConnections } from '@/hermes/gateway'
@@ -229,10 +229,16 @@ export function useChatSearch(input: string, delay = 220): ChatSearch {
   const asked = several ? agents.filter((a) => links[hermesOf(a.id) ?? '']?.state === 'open') : agents
   const ids = asked.map((a) => a.id).join(',')
 
-  const res = useQuery({
+  const res = useQuery<SearchResult[]>({
     queryKey: ['search', query, ids],
     enabled: ready && !!asked.length,
-    placeholderData: keepPreviousData,
+    // Losing the last connection changes the key too. Keep matches for these same words
+    // from agents still on the list, even when there is nobody left to ask.
+    placeholderData: (data, last) => {
+      if (asked.length) return data
+      if (last?.queryKey[1] !== query) return
+      return data?.filter((row) => agents.some((agent) => agent.id === row.agent.id))
+    },
     staleTime: several ? 0 : 15_000,
     queryFn: async ({ signal }) => {
       if (!asked.length) throw new Error('No server connected')
@@ -258,9 +264,9 @@ export function useChatSearch(input: string, delay = 220): ChatSearch {
   return {
     query: ready ? query : '',
     results: ready ? (res.data ?? []) : [],
-    previous: res.isPlaceholderData,
+    previous: !!asked.length && res.isPlaceholderData,
     searching: input.trim().length >= MIN_QUERY && (typing || res.isFetching),
-    failed: ready && (!asked.length || (res.isError && !res.data)),
+    failed: ready && (asked.length ? res.isError && !res.data : !res.data?.length),
     retry,
   }
 }
