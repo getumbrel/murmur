@@ -3563,7 +3563,7 @@ function onEvent(ev: GatewayEvent) {
       let again: string | undefined
       runningCalls.delete(id)
       const persisted = payload.persisted_turn as
-        | { user_row_id?: number; final_assistant_row_id?: number; submission_id?: string }
+        | { user_row_id?: number; user_row_ids?: number[]; final_assistant_row_id?: number; submission_id?: string }
         | undefined
       // On a split the submission names the first question and the row can
       // name the last. Read them back together instead of pairing the two.
@@ -3715,7 +3715,10 @@ function onEvent(ev: GatewayEvent) {
       const missing = untold.delete(id)
       const elsewhere = begunElsewhere.delete(id)
       const items = getChat(id)?.items ?? []
-      const here = saved != null && (!!hiddenRows.get(id)?.has(saved) || items.some((i) => rowOf(i) === saved))
+      // A correction taken between steps can share the original question's
+      // answer. Only the list of saved questions names it on the other screen.
+      const absent = (row: number) => !hiddenRows.get(id)?.has(row) && !items.some((i) => rowOf(i) === row)
+      const missingQuestion = (saved != null && absent(saved)) || persisted?.user_row_ids?.some(absent)
       // When two devices send together the question can be here already, but its
       // reply missing. Read through that reply even if a later question is here.
       const final = persisted?.final_assistant_row_id
@@ -3723,7 +3726,7 @@ function onEvent(ev: GatewayEvent) {
       const crossed = sent && elsewhere && saved != null && items.slice(items.findIndex((i) => rowOf(i) === saved) + 1)
         .some((i) => (rowOf(i) ?? Infinity) < saved)
       const checking = items.some((i) => i.kind === 'user' && i.checkingAfter != null)
-      const through = split || checking || unanswered || crossed || (saved != null && !here) ? final ?? saved ?? newestHere(id) : gaps.get(id)
+      const through = split || checking || unanswered || crossed || missingQuestion ? final ?? persisted?.user_row_ids?.at(-1) ?? saved ?? newestHere(id) : gaps.get(id)
       if (through != null) void fillGap(id, through, checking && status === 'complete' && saved == null && final == null)
       else if (saved == null && elsewhere && (missing || !persisted)) void fillGap(id, newestHere(id))
       return

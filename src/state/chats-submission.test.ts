@@ -133,6 +133,33 @@ it.each([true, false])('keeps both replies in order when two devices send togeth
   if (first) expect(getChat(id)!.items.at(-1)).toMatchObject({ id: streaming, rowId: 14, streaming: false })
 })
 
+it('brings in a correction from the other screen between two steps of one reply', async () => {
+  const id = `chat-${n++}`
+  await openChat(id, 'default')
+  await send(id, 'Find a flight')
+  emit('message.start')
+  emit('agent.step', { iteration: 1 })
+  emit('tool.start', { name: 'web_search', tool_id: 'search' })
+  emit('tool.complete', { name: 'web_search', tool_id: 'search' })
+  emit('agent.step', { iteration: 2 })
+  emit('message.delta', { text: 'TAP at 9:40.' })
+  const rows = [
+    { id: 11, role: 'user', content: 'Find a flight', timestamp: 1 },
+    { id: 12, role: 'assistant', tool_calls: [{ id: 'search', function: { name: 'web_search', arguments: '{}' } }], timestamp: 2 },
+    { id: 13, role: 'tool', tool_call_id: 'search', content: 'Done', timestamp: 3 },
+    { id: 14, role: 'user', display_kind: 'steer', content: 'Before noon', timestamp: 4 },
+    { id: 15, role: 'assistant', content: 'TAP at 9:40.', timestamp: 5 },
+  ]
+  get.mockResolvedValue({ messages: rows })
+  emit('message.complete', {
+    status: 'complete', text: 'TAP at 9:40.',
+    persisted_turn: { user_row_id: 11, user_row_ids: [11, 14], final_assistant_row_id: 15, submission_id: 'sub-1' },
+  })
+  await vi.waitFor(() => expect(yours(getChat(id)!.items)).toEqual([['Find a flight', 11], ['Before noon', 14]]))
+  expect(getChat(id)!.items.slice(-2)).toMatchObject([{ rowId: 14, steered: true }, { rowId: 15, text: 'TAP at 9:40.' }])
+  expect(getChat(id)!.items.filter((i) => i.kind === 'assistant')).toHaveLength(1)
+})
+
 it('asks for the missing reply even when the question is already on screen', async () => {
   const id = `chat-${n++}`
   await openChat(id, 'default')
