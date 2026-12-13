@@ -1,5 +1,8 @@
+import { useQuery } from '@tanstack/react-query'
+import { hermesOf } from '@/hermes/instance'
+import { stillOn } from '@/state/kept'
 import { useMediaContext } from '@/features/media/context'
-import { getChat } from '@/state/chats'
+import { getChat, readRows } from '@/state/chats'
 import { editsFile } from './work-line'
 import type { ToolItem } from './work'
 import type { ChatItem } from './types'
@@ -26,17 +29,44 @@ export function replyWords(text: string, id?: string, profile?: string) {
   return chat && chat.profile === profile ? verification(text, chat.items)?.words ?? text : text
 }
 
+export function problemFor(line?: string) {
+  if (line?.includes('Write denied:')) return 'Your agent can’t save files in that folder. Try another folder.'
+  if (line?.includes('Refusing to overwrite')) return 'The file already exists. Ask your agent to read it before making changes.'
+}
+
+// The saved reply has no footer. Read the reasons together, only if
+// someone opens the failed steps. Keep just the words we can show.
+async function savedReasons(id: string, profile: string) {
+  const valid = stillOn(hermesOf(profile))
+  const rows = await readRows(id, profile, 0, { limit: 500, pictures: false })
+  const reasons = new Map<string, string>()
+  if (valid()) for (const row of rows) {
+    if (row.role !== 'tool' || !row.tool_call_id || !editsFile(row.tool_name ?? '')) continue
+    const reason = problemFor(row.content ?? undefined)
+    if (reason) reasons.set(row.tool_call_id, reason)
+  }
+  return reasons
+}
+
 export function FileProblem({ step }: { step: ToolItem }) {
-  const { sessionId, profile } = useMediaContext()
+  const { sessionId, profile, revision } = useMediaContext()
   const chat = sessionId && getChat(sessionId)
   const items = chat && chat.profile === profile ? chat.items : []
-  const at = items.indexOf(step)
+  const at = items.findIndex(i => i.id === step.id && i.kind === 'tool')
   const report = at < 0 ? undefined : items.slice(at + 1).find(i => i.kind === 'user' || i.kind === 'assistant')
   const footer = report?.kind === 'assistant' && verification(report.text, items)
-  const line = footer && footer.lines[footer.failed.indexOf(step)]
+  const line = footer && footer.lines[footer.failed.findIndex(i => i.id === step.id)]
+  const call = step.callId ?? step.id.replace(/^tool-/, '')
+  const { data } = useQuery({
+    queryKey: ['file-problems', profile, sessionId, revision],
+    enabled: !!sessionId && !!profile && !line,
+    queryFn: () => savedReasons(sessionId!, profile!),
+    gcTime: 0,
+    retry: false,
+  })
   return (
     <p className="text-footnote text-ink-2">
-      {line && line.includes('Write denied:') ? 'Your agent can’t save files in that folder. Try another folder.' :
+      {problemFor(line || undefined) ?? data?.get(call) ??
         'The changes weren’t saved. Ask your agent to try again.'}
     </p>
   )

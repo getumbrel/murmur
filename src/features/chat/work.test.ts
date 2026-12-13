@@ -26,9 +26,11 @@ it('still reports both failures when the saved steps come back', () => {
 })
 
 it('only folds the service’s own report alongside the corresponding failed steps', async () => {
-  const { verification } = await import('./file-problem')
+  const { verification, problemFor } = await import('./file-problem')
   const text = 'My answer.\n\n⚠️ File-mutation verifier: 1 file edit(s) FAILED this turn despite any wording above.\n  • apple.md — [write_file] Write denied: outside folder'
   const reply = { kind: 'assistant', id: 'reply', at: 20, text, streaming: false } as const
+  const line = verification(text, [write('apple.md'), reply])?.lines[0]
+  expect(problemFor(line)).toBe('Your agent can’t save files in that folder. Try another folder.')
   expect(verification(text, [write('apple.md'), reply])?.words).toBe('My answer.')
   expect(verification(text, [write('apple.md', 'done'), reply])).toBeUndefined()
   expect(verification(text + '\nOther words', [write('apple.md'), reply])).toBeUndefined()
