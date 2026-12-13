@@ -1,8 +1,8 @@
-import { deletedChats } from '@/state/kept'
+import { deletedChats, onForgetKeptFor, serverGeneration, stillOn } from '@/state/kept'
 import { useSheetState } from '@/lib/restore'
 import { hermesOf } from '@/hermes/instance'
 import { chooseSettingsHermes } from '@/features/connection/scope'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { useLocation } from 'wouter'
 import { MotionConfig } from 'motion/react'
 import { Info } from 'lucide-react'
@@ -167,7 +167,15 @@ type Making = { made: Promise<string>; more: Set<string>; stop?: boolean }
 
 const callOn = () => useTalk.getState().open
 
-export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: string }) {
+type ChatProps = { agentId: string; chatId?: string }
+
+export function ChatScreen(props: ChatProps) {
+  // Retire the box too, even on a blank chat with no conversation to forget.
+  const generation = useSyncExternalStore(onForgetKeptFor, () => serverGeneration(hermesOf(props.agentId)))
+  return <ChatView key={props.agentId + ':' + generation} {...props} />
+}
+
+function ChatView({ agentId, chatId }: ChatProps) {
   const agents = useAgents()
   const agent = agents.data?.find((a) => a.id === agentId)
   const gone = useAgentGone(agentId)
@@ -234,6 +242,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   const run = useRunItems(runOfChat, useSolo(chat?.preview ?? chat?.items ?? (starting ? [starting, ...startingMore] : [])))
   // Asleep while nothing of the agent can be reached (state/reach.ts).
   const hermes = hermesOf(agentId)
+  const valid = useMemo(() => stillOn(hermes), [hermes])
   const away = useAwayOn(hermes)
   const online = useConnection((s) => s.state === 'open' || !s.everOpened, hermes) && !away
   // Your message is waiting for the connection (or for Hermes to be back from a restart under way):
@@ -268,6 +277,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   // The blank chat is a stored one now. Same component, new URL: the thread carries on
   // without a flash, and what's been typed meanwhile stays in the box.
   const bornAs = (newId: string, from: string, at: number) => {
+    if (!valid()) return
     carryDraft(newChatDraft(from), { id: newId, profile: from })
     if (visit.current !== at) return
     born.current = newId
@@ -321,6 +331,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
       settle()
       attachments.forEach((a) => a.kind === 'image' && a.url && URL.revokeObjectURL(a.url))
       // No chat to hold it: what was written stays to send again, unless something new is in the box.
+      if (!valid()) return
       if (newId === undefined && !composer.current?.text().trim()) {
         composer.current?.setText(text)
         if (files.length) composer.current?.addFiles(files)
@@ -1234,7 +1245,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
                     {umbrelKey.above(text)}
                   </>
                 )}
-                onBeforeSend={(text) => (!!id && getChat(id)?.profile !== agentId) || umbrelKey.beforeSend(text)}
+                onBeforeSend={(text) => !valid() || (!!id && getChat(id)?.profile !== agentId) || umbrelKey.beforeSend(text)}
                 more={appsItem && [appsItem, ...vaultItems]}
                 // What the chat thinks with, in sight by the mic at every width: a tap away from changing it.
                 accessory={

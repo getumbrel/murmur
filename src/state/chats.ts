@@ -1367,6 +1367,8 @@ export async function createChat(
   profile: string,
   opts: { speaker?: Speaker; model?: string; provider?: string; reasoning?: string; title?: string } = {},
 ) {
+  const hermes = hermesOf(profile)
+  const valid = stillOn(hermes)
   const res = await rpc<CreateResult>('session.create', {
     profile,
     // Murmur is a graphical chat, so it runs as Hermes's desktop surface: the
@@ -1378,7 +1380,8 @@ export async function createChat(
     ...(opts.model && opts.provider ? { model: opts.model, provider: opts.provider } : {}),
     ...(opts.reasoning ? { reasoning_effort: opts.reasoning } : {}),
     ...(opts.title ? { title: opts.title } : {}),
-  })
+  }, undefined, hermes, valid)
+  if (!valid()) throw new Error('The server changed.')
   const id = res.stored_session_id
   if (getChat(id)) forget(id)
   copies.set(id, Symbol())
@@ -1536,7 +1539,7 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
  */
 export async function sendNext(id: string, text: string) {
   const chat = getChat(id)
-  if (!chat) return
+  if (!chat || !stillHere(id)()) return
   if (!isBusy(chat)) return send(id, text)
   const item: ChatItem = { kind: 'next', id: uid('u'), text, at: Date.now() }
   patch(id, (c) => ({ items: [...c.items, item] }))
@@ -1551,7 +1554,7 @@ const spokenNext = new Map<string, NonNullable<SendOptions['voice']>>()
 export function changeNext(id: string, itemId: string, action: 'now' | 'edit' | 'back') {
   const chat = getChat(id)
   const item = chat?.items.find((i) => i.id === itemId)
-  if (!chat || item?.kind !== 'next') return
+  if (!chat || item?.kind !== 'next' || !stillHere(id)()) return
   const voice = spokenNext.get(itemId)
   spokenNext.delete(itemId)
   const original = unsent.get(itemId)
@@ -1569,7 +1572,7 @@ export function changeNext(id: string, itemId: string, action: 'now' | 'edit' | 
 /** Nothing is cleared from the box unless the reply can still be changed. */
 export function changeCourse(id: string, text: string) {
   const chat = getChat(id)
-  if (!isBusy(chat) || stoppingReply.has(id) || waitingOn(chat)) return false
+  if (!isBusy(chat) || stoppingReply.has(id) || waitingOn(chat) || !stillHere(id)()) return false
   void send(id, text, [], { redirect: true })
   return true
 }
@@ -3112,10 +3115,7 @@ function forget(id: string) {
 }
 
 // A restored page can still be waiting on history when the address changes.
-onForgetKeptFor((hermes, clearStorage) => {
-  const ids = forgetChats((agent) => hermesOf(agent) === hermes)
-  if (clearStorage) for (const id of ids) forgetChatStorage(id, hermes)
-})
+onForgetKeptFor((hermes) => forgetChats((agent) => hermesOf(agent) === hermes))
 
 export function forgetChats(matches: (agent: string) => boolean) {
   const ids = new Set<string>()

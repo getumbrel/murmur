@@ -503,6 +503,27 @@ export function collectChats(ids: Set<string>, key: QueryKey, data: unknown) {
   for (const id of Object.keys(rows.said ?? rows.at ?? {})) ids.add(id)
 }
 
+const draftKeys = ['draft:', 'draft-quote:', 'draft-quotes:']
+const chatKeys = [...draftKeys, 'outbox:', 'chat-pick:', 'stand-in:']
+
+// A chat may never have been opened on this visit. Its draft can even
+// predate its first message, so no list or transcript need name it.
+function forgetChatStorage(hermes: string | null, id?: string) {
+  const prefixes = chatKeys.map((key) => scoped('murmur:' + key, hermes))
+  try {
+    if (id !== undefined) {
+      for (const prefix of prefixes) localStorage.removeItem(prefix + id)
+      return
+    }
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i)
+      if (key && prefixes.some((prefix) => key.startsWith(prefix))) localStorage.removeItem(key)
+    }
+  } catch {
+    // No storage in this window.
+  }
+}
+
 /** Remove a whole agent in one transaction. Other tabs only need to retire their own reads and writes. */
 export async function forgetKeptAgent(agent: string, ids: Set<string>, here: boolean, at?: number) {
   const hermes = hermesOf(agent)
@@ -547,14 +568,12 @@ export async function forgetKeptAgent(agent: string, ids: Set<string>, here: boo
   const seen = keptOn<Record<string, number>>('murmur:seen', hermes)
   try {
     localStorage.removeItem('murmur:chats-tall:' + agent)
-    for (const key of ['draft:', 'draft-quote:', 'draft-quotes:']) {
+    for (const key of draftKeys) {
       localStorage.removeItem(scoped('murmur:' + key, hermes) + profileOf(agent) + ':new')
     }
     for (const id of ids) {
       if (seen) delete seen[id]
-      for (const key of ['draft:', 'draft-quote:', 'draft-quotes:', 'outbox:', 'chat-pick:', 'stand-in:']) {
-        localStorage.removeItem(scoped('murmur:' + key, hermes) + id)
-      }
+      forgetChatStorage(hermes, id)
     }
     if (seen) keepOn('murmur:seen', hermes, seen)
   } catch {
@@ -578,7 +597,10 @@ export function forgetKeptFor(hermes: string) {
   const here = generation(of)
   const next = keptOn<number>(GENERATION, of) ?? here
   generations.set(of, next === here ? here + 1 : next)
-  if (next === here) keepOn(GENERATION, of, here + 1)
+  if (next === here) {
+    keepOn(GENERATION, of, here + 1)
+    forgetChatStorage(hermes)
+  }
   for (const agent of removed.keys()) if (hermesOf(agent) === hermes) removed.delete(agent)
   for (const agent of departed) if (hermesOf(agent) === hermes) departed.delete(agent)
   for (const agent of listedAt.keys()) if (hermesOf(agent) === hermes) listedAt.delete(agent)

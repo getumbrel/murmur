@@ -351,6 +351,8 @@ describe('when something changed while the phone was away', () => {
     forgetUnknown()
     const storage = new Map<string, string>()
     vi.stubGlobal('localStorage', {
+      get length() { return storage.size },
+      key: (n: number) => [...storage.keys()][n] ?? null,
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => storage.set(key, value),
       removeItem: (key: string) => storage.delete(key),
@@ -419,6 +421,32 @@ describe('when something changed while the phone was away', () => {
     notice('atlas', { kind: 'deleted', id: 'walk' })()
     await vi.advanceTimersByTimeAsync(0)
     expect((await keptChat('walk', 'default'))?.items).toEqual(chat.items)
+  })
+
+  it.each(['env', 'vps'])('forgets even unopened drafts and questions on a replacement address for %s', async (server) => {
+    const fields = ['draft:', 'draft-quote:', 'draft-quotes:', 'chat-pick:', 'stand-in:', 'outbox:']
+    const keys = [...fields.map((field) => field + 'walk'), 'draft:default:new', 'draft-quotes:sky:new', 'draft:group:bike']
+    expect(getChat('walk')).toBeUndefined()
+    for (const prefix of ['murmur:', 'murmur@vps:', 'murmur@vps2:']) {
+      for (const key of keys) localStorage.setItem(prefix + key, 'old words')
+      localStorage.setItem(prefix + 'theme', 'dark')
+    }
+    if (server === 'env') replace('http://new-home')
+    else replace('http://first', 'http://new-host')
+    for (const prefix of ['murmur:', 'murmur@vps:', 'murmur@vps2:']) {
+      const changed = prefix === (server === 'env' ? 'murmur:' : 'murmur@vps:')
+      for (const key of keys) expect(localStorage.getItem(prefix + key)).toBe(changed ? null : 'old words')
+      expect(localStorage.getItem(prefix + 'theme')).toBe('dark')
+    }
+  })
+
+  it('keeps drafts already made at the new address in another tab', () => {
+    localStorage.setItem('murmur:kept-generation', String(serverGeneration('env') + 1))
+    localStorage.setItem('murmur:draft:default:new', 'New draft')
+    localStorage.setItem('murmur:outbox:walk', 'New question')
+    replace('http://new-home')
+    expect(localStorage.getItem('murmur:draft:default:new')).toBe('New draft')
+    expect(localStorage.getItem('murmur:outbox:walk')).toBe('New question')
   })
 
   it.each([false, true])('clears only the old server’s queued words when its address changes (already changed elsewhere: %s)', async (elsewhere) => {

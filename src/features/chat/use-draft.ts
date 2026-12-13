@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
+import { stillOn } from '@/state/kept'
 import { hermesOf, scoped } from '@/hermes/instance'
 import { keyForAgent, keyForChat } from '@/hermes/kept'
 
@@ -16,6 +17,13 @@ function stored(key: DraftKey, prefix = PREFIX) {
   if (typeof key !== 'string') return scoped(prefix, hermesOf(key.profile)) + key.id
   if (key.endsWith(NEW)) return keyForAgent(prefix, key.slice(0, -NEW.length), NEW)
   return keyForChat(prefix, key.startsWith(GROUP) ? key.slice(GROUP.length) : key, key)
+}
+
+// A sleeping tab can wake after another one has already changed the address.
+function useDraftOwner(draft?: DraftKey) {
+  const owner = typeof draft === 'string' ? (draft.endsWith(NEW) ? draft.slice(0, -NEW.length) : undefined) : draft?.profile
+  const hermes = owner && hermesOf(owner)
+  return useMemo(() => hermes ? stillOn(hermes) : () => true, [hermes])
 }
 
 function readDraft(key?: string) {
@@ -69,6 +77,7 @@ export function addToDraft(draft: DraftKey, text: string) {
 
 /** Unsent text, kept per key (a chat, a group) across reloads. `clear` forgets it at once. */
 export function useDraft(draft?: DraftKey) {
+  const valid = useDraftOwner(draft)
   const key = draft && stored(draft)
   const [text, setText] = useState(() => readDraft(key))
   const [shown, setShown] = useState(key)
@@ -90,9 +99,9 @@ export function useDraft(draft?: DraftKey) {
   const change = useCallback(
     (next: string) => {
       setText(next)
-      if (key) writeDraft(key, next)
+      if (key && valid()) writeDraft(key, next)
     },
-    [key],
+    [key, valid],
   )
   const clear = useCallback(() => change(''), [change])
   return [text, change, clear] as const
@@ -120,6 +129,7 @@ function readQuotes(key?: string, old?: string): string[] {
 
 /** The passages being answered, in the order they were picked, kept per key like the text under them. */
 export function useDraftQuotes(draft?: DraftKey) {
+  const valid = useDraftOwner(draft)
   const key = draft && stored(draft, QUOTES)
   const old = draft && stored(draft, QUOTE)
   const [quotes, setQuotes] = useState(() => readQuotes(key, old))
@@ -131,7 +141,7 @@ export function useDraftQuotes(draft?: DraftKey) {
   const change = useCallback(
     (next: string[]) => {
       setQuotes(next)
-      if (!key || !old) return
+      if (!key || !old || !valid()) return
       try {
         if (next.length) localStorage.setItem(key, JSON.stringify(next))
         else localStorage.removeItem(key)
@@ -140,7 +150,7 @@ export function useDraftQuotes(draft?: DraftKey) {
         /* storage unavailable: they just don't outlast a reload */
       }
     },
-    [key, old],
+    [key, old, valid],
   )
   return [quotes, change] as const
 }
