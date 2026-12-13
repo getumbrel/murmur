@@ -10,7 +10,11 @@ const UMBREL_HOST = 'hermes-agent_web_1'
 
 /** Whether this is the Hermes Agent app on this Umbrel (at its fixed address), saved or set by umbrelOS. */
 export function isUmbrelHermes(c: Partial<Pick<HermesConnection, 'url'>> | undefined) {
-  return !!c?.url && hostOf(c.url).startsWith(UMBREL_HOST)
+  try {
+    return !!c?.url && new URL(c.url).hostname === UMBREL_HOST
+  } catch {
+    return false
+  }
 }
 
 /** Whether this is the Hermes that comes with Murmur. */
