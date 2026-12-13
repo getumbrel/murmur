@@ -57,6 +57,7 @@ export function wireSessionLists(qc: QueryClient) {
   })
   let timer: ReturnType<typeof setTimeout> | undefined
   const later = new Map<string, ReturnType<typeof setTimeout>>()
+  const servers = new Set<string | null | undefined>()
   let changed = new Map<string, Set<string>>()
   gateway.onEvent((ev) => {
     if (ev.type === 'tool.complete') {
@@ -66,6 +67,7 @@ export function wireSessionLists(qc: QueryClient) {
     if (ev.type !== 'sessions.changed') return
     // A take-back needn't move the chat into the newest dozen. Ask once more after
     // the server's full-list interval, even if this was the last event of the day.
+    servers.add(ev.hermes)
     const { profiles, changes, full_refresh } = (ev as GatewayEvent<'sessions.changed'>).payload ?? {}
     const affected = new Set([...(profiles ?? []), ...(changes ?? []).map((c) => c.profile)])
     const matches = (agent: string) =>
@@ -95,11 +97,15 @@ export function wireSessionLists(qc: QueryClient) {
     }
     clearTimeout(timer)
     timer = setTimeout(async () => {
+      const pages = new Set(servers)
+      servers.clear()
       const batch = changed
       changed = new Map()
       await refreshActivity()
       qc.removeQueries({ queryKey: ['search'], type: 'inactive' })
       void qc.invalidateQueries({ queryKey: ['search'] })
+      void qc.invalidateQueries({ queryKey: ['home-pages'], predicate: q =>
+        pages.has(undefined) || pages.has(null) || pages.has(String(q.queryKey[1])) })
       void qc.invalidateQueries({ queryKey: ['chats'] })
       // An inactive list can still supply names to offline search. Only ask again
       // for lists that actually hold a row Hermes said changed.

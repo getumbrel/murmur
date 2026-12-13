@@ -678,6 +678,17 @@ describe('when something changed while the phone was away', () => {
     expect((await fetchSaid('default')).said).toEqual(answer.said)
   })
 
+  it('drops all pages of the old address without losing another server’s answers', async () => {
+    const keys = [['agents','home','env',60], ['home-pages','env',null], ['home-pages','env','default'], [...list,'home']]
+    for (const key of keys) qc.setQueryData(key, [row])
+    const other = ['home-pages','vps',null]
+    qc.setQueryData(other, [row])
+    replace('http://second')
+    await vi.advanceTimersByTimeAsync(0)
+    for (const key of keys) expect(qc.getQueryData(key)).toBeUndefined()
+    expect(qc.getQueryData(other)).toEqual([row])
+  })
+
   it('a new address leaves behind even a restore in progress and a pending pagehide save', async () => {
     const loading = new QueryClient()
     const reading = Promise.all([keepLists(loading), findKept('walk', 'default', true)])

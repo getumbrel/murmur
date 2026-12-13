@@ -1,45 +1,22 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect } from 'react'
 import { replaceEqualDeep, useQueries, useQueryClient } from '@tanstack/react-query'
-import { agentIdOn, byHermes, hermesOf } from '@/hermes/instance'
-import { api, on } from '@/hermes/rest'
+import { agentIdOn } from '@/hermes/instance'
 import { MAIN_CHAT, toSummary, useAgents, type Agent } from '@/state/agents'
 import { deletedChats } from '@/state/kept'
-import { heardReads } from '@/state/seen'
 import { settledAt, useChatActivities, type ChatActivity } from '@/state/status'
 import { useGone, type AgentChat } from '@/features/agent-page/chats'
-import { filters, nextOffset, PAGE, type Page, type Stored } from '@/features/agent-page/pages'
+import { type Stored } from '@/features/agent-page/pages'
 import { useGroupRows, type GroupChatRow, type GroupRow } from './groups'
 import { useSameRows } from './keep-same'
 
-type Server = string | null
-type Window = { server: Server; offset: number }
-type Part = Window & { page: Page }
+import { useWindows, type Part } from './windows'
+export { frontier } from './windows'
+
 type Direct = AgentChat & { agent: string; filing: boolean }
 type Room = GroupChatRow & { group: string; hues: number[]; members: string[]; name: string }
 export type Entry = Direct | Room
 
 const at = (row: Stored) => (row.last_active ?? row.started_at ?? 0) * 1000
-
-/** Only show the prefix that's complete on every server. A slow-moving server
- * can have weeks in its first page while another has just this morning. */
-export function frontier(parts: Part[], limit = PAGE) {
-  const latest = new Map<Server, Part>()
-  for (const part of parts) latest.set(part.server, part)
-  let cutoff = 0
-  let next: Window[] = []
-  for (const { page, offset, server } of latest.values()) {
-    const more = nextOffset(page, offset, limit)
-    if (more === undefined) continue
-    // Extra pins travel at the end of the window. They can be much older.
-    const time = at(page.sessions[limit - 1])
-    if (time > cutoff) next = []
-    if (time >= cutoff) {
-      cutoff = time
-      next.push({ server, offset: more })
-    }
-  }
-  return { cutoff, next }
-}
 
 export function directChats(parts: Part[], agents: Agent[]) {
   const chats = new Map<string, Direct>()
@@ -102,58 +79,27 @@ const kept = (agent: string) => ['chats', agent, 'home'] as const
 export function useFeed() {
   const qc = useQueryClient()
   const { data: agents = [] } = useAgents()
-  const servers = useMemo(() => [...byHermes(agents.map(a => a.id)).keys()], [agents])
-  // Back can return to a row several pages down. Have every window that's
-  // still in memory drawn before the router puts the page back in place.
-  const [extra, setExtra] = useState<Window[]>(() =>
-    qc.getQueriesData<Part>({ queryKey: ['agents', 'home'] })
-      .flatMap(([, part]) => part?.offset && servers.includes(part.server)
-        ? [{ server: part.server, offset: part.offset }] : [])
-      .sort((a, b) => a.offset - b.offset),
-  )
-  const windows = [...servers.map(server => ({ server, offset: 0 })), ...extra.filter(w => servers.includes(w.server))]
-  const pages = useQueries({ queries: windows.map(({ server, offset }) => ({
-    queryKey: ['agents', 'home', server, offset],
-    staleTime: 10_000,
-    queryFn: async ({ signal }: { signal: AbortSignal }) => {
-      const page = await api.get<Page>(
-        `/api/profiles/sessions?limit=${PAGE}&offset=${offset}&${filters},bot_room`, on(server, { signal }),
-      )
-      heardReads(page.sessions)
-      return { page, server, offset }
-    },
-  })) })
-  const parts = pages.flatMap(p => p.data ? [p.data] : [])
-  const { next, cutoff } = frontier(parts)
+  const { parts, answered, denied, cutoff, failed, paging } = useWindows(agents.map(a => a.id))
   const saved = useQueries({ queries: agents.map(a => ({
     queryKey: kept(a.id), enabled: false, queryFn: async (): Promise<Direct[]> => [],
   })) })
-  const direct = useSameRows(directChats(parts, agents))!
-  const answered = new Set(parts.map(p => p.server))
-  const missing = agents.flatMap((a, i) => answered.has(hermesOf(a.id)) ? [] : saved[i]?.data ?? [])
-  // Only the owner's summaries go into its existing offline store. Removing
-  // an agent, a server or a chat can then forget them in the usual way.
-  const ready = pages.every(p => !!p.data && !p.isFetching && !p.data.page.errors?.length)
+  const direct = useSameRows(directChats(parts, agents.filter(a => !denied.has(a.id))))!
+  const missing = agents.flatMap((a, i) => answered.has(a.id) ? [] : saved[i]?.data ?? [])
+  // Save each answer independently. An unreachable server leaves its
+  // own last good copy intact without holding up another server.
   useEffect(() => {
-    if (!ready) return
     const byAgent = new Map<string, Direct[]>()
-    for (const agent of agents) byAgent.set(agent.id, [])
+    for (const id of answered) byAgent.set(id, [])
     for (const row of direct) byAgent.get(row.agent)?.push(row)
     for (const [id, rows] of byAgent) {
       const previous = qc.getQueryData<Direct[]>(kept(id))
       if (replaceEqualDeep(previous, rows) !== previous) qc.setQueryData(kept(id), rows)
     }
-  }, [direct, agents, ready, qc])
+  }, [direct, answered, qc])
   const groups = useGroupRows()
   const gone = useGone(s => s.ids)
   const activity = useChatActivities()
   const data = useSameRows(mergeFeed([...direct, ...missing], groups, cutoff, gone, activity))!
-  const busy = pages.some(p => p.isPending && p.fetchStatus === 'fetching')
-  const failed = pages.some(p => p.isError || p.isPaused || !!p.data?.page.errors?.length)
-  const pending = !parts.length && !missing.length && busy
-  const load = () => {
-    if (failed) return Promise.all(pages.filter(p => p.isError || p.isPaused || p.data?.page.errors?.length).map(p => p.refetch()))
-    setExtra(old => [...old, ...next.filter(n => !old.some(w => w.server === n.server && w.offset === n.offset))])
-  }
-  return { agents, data, pending, failed, paging: { more: failed || busy || !!next.length, busy, failed, load } }
+  const pending = !data.length && !parts.length && paging.busy
+  return { agents, data, pending, failed, paging }
 }

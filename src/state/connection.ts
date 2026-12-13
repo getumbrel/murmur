@@ -335,6 +335,12 @@ export function applyServers(list: HermesList | undefined, qc: QueryClient) {
   if (!setHermesIds(ids)) return startOver()
   const before = previous
   previous = list.connections
+  for (const old of before) {
+    if (list.connections.some(c => c.id === old.id && c.url === old.url)) continue
+    // A new address may have the very same owner names.
+    qc.removeQueries({ queryKey: ['home-pages', old.id] })
+    qc.removeQueries({ queryKey: ['agents', 'home', old.id] })
+  }
   for (const { id, url } of list.connections) {
     const old = before.find((c) => scopeOf(c.id) === scopeOf(id))
     if (!old || old.url === url) continue

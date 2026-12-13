@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/hermes/rest'
 import { heardReads } from '@/state/seen'
 import { toSummary, type SessionRow, type ChatSummary } from '@/state/agents'
@@ -28,6 +28,7 @@ export function appendOlder(first: ChatSummary[], pages: Page[], gone?: Readonly
 
 /** Page two starts at the first ordinary chat outside fetchAgentChats' window. */
 export function useOlder(agent: string | undefined, first: ChatSummary[] | undefined) {
+  const qc = useQueryClient()
   const possible = !!agent && !!first && first.length >= PAGE
   const older = useInfiniteQuery({
     queryKey: ['chats', agent, 'older'],
@@ -35,16 +36,26 @@ export function useOlder(agent: string | undefined, first: ChatSummary[] | undef
     staleTime: 10_000,
     initialPageParam: PAGE,
     queryFn: async ({ pageParam, signal }) => {
+      const overlap = 4
       const page = await api.get<Page>(
-        `/api/sessions?profile=${encodeURIComponent(agent!)}&limit=${PAGE}&offset=${pageParam}&${filters}`, { signal },
+        `/api/sessions?profile=${encodeURIComponent(agent!)}&limit=${PAGE + overlap}&offset=${pageParam - overlap}&${filters}`, { signal },
       )
       heardReads(page.sessions)
+      const previous = pageParam === PAGE
+        ? first?.filter(row => !row.main)
+        : qc.getQueryData<{ pages: Page[] }>(['chats', agent, 'older'])?.pages[pageParam / PAGE - 2]?.sessions.slice(overlap)
+      const anchor = previous?.[PAGE - 1]?.id
+      if (anchor && page.sessions[overlap - 1]?.id !== anchor) {
+        // Read a changed start again. Keep the overlap until that read
+        // arrives so even a deletion on another device leaves no gap.
+        void qc.invalidateQueries({ queryKey: ['chats', agent], exact: true })
+      }
       // Keep just what a row needs on disk, like the first page.
       const sessions = page.sessions.map(({ id, title, preview, source, started_at, last_active, message_count, hidden, archived, pinned }) =>
         ({ id, title, preview, source, started_at, last_active, message_count, hidden, archived, pinned }))
-      return { sessions, total: page.total }
+      return { sessions, total: page.total, overlap }
     },
-    getNextPageParam: (last, _, offset) => nextOffset(last, offset),
+    getNextPageParam: (last, _, offset) => nextOffset({ ...last, sessions: last.sessions.slice(last.overlap) }, offset),
   })
   return {
     pages: possible ? older.data?.pages : undefined,
