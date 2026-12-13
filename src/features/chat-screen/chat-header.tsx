@@ -141,7 +141,7 @@ export function ChatHeader({
               {/* A small chevron after the name says it opens, as a contact's name does in Messages. */}
               <span className="flex min-w-0 items-center gap-0.5">
                 <span className="truncate text-subhead leading-5 font-semibold tracking-[-0.01em]">
-                  {agent?.name ?? ' '}
+                  {agent?.name ?? '\u00a0'}
                 </span>
                 {agent && (
                   <ChevronRight

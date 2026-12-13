@@ -165,7 +165,7 @@ export function GroupHeader({
                 since where the room is tightest "…" has stepped out and this is the only sign of it. */}
             <span className="flex min-w-0 items-center gap-0.5">
               <span className="truncate text-subhead leading-5 font-semibold tracking-[-0.01em]">
-                {group?.name ?? ' '}
+                {group?.name ?? '\u00a0'}
               </span>
               {group && (
                 <ChevronRight

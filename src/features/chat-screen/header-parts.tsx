@@ -9,7 +9,7 @@ import { BarFade, DEEP_RUN } from '@/ui/bar'
  * Where the page is whole, in from the top: the whole row the name and the buttons stand in (and whatever
  * hangs below them), so it reaches a little past the buttons and nothing can be read right under them.
  */
-const WHOLE = 'env(safe-area-inset-top) + 3.5rem'
+const WHOLE = 'env(safe-area-inset-top) + var(--titlebar-h, 3.5rem)'
 /**
  * How far the dissolve runs below that: down to where a thread's first line rests. It's longer than a line
  * of the thread is tall, so no one line is ever caught half gone on its own: the one leaving is nearly out
@@ -19,6 +19,7 @@ const WHOLE = 'env(safe-area-inset-top) + 3.5rem'
 const RUN = DEEP_RUN
 /** How much deeper it reaches for the chips a chat hangs under its header: none, one, or two. (The thread starts that much lower too.) */
 const HANGS = ['0rem', '2.5rem', '4.875rem']
+let hanging: HTMLElement | null = null
 
 /**
  * Says how far this chat's header hangs to what lands under a screen's row from outside the chat (a toast,
@@ -28,10 +29,16 @@ const HANGS = ['0rem', '2.5rem', '4.875rem']
  */
 export function useHangs(hangs: 0 | 1 | 2, screen: RefObject<HTMLElement | null>) {
   useEffect(() => {
-    if (!hangs || screen.current?.closest('[inert]')) return
+    const page = screen.current
+    if (!hangs || !page || page.closest('[inert]')) return
     const root = document.documentElement
+    hanging = page
     root.style.setProperty('--header-hangs', HANGS[hangs])
-    return () => void root.style.removeProperty('--header-hangs')
+    return () => {
+      if (hanging !== page) return
+      hanging = null
+      root.style.removeProperty('--header-hangs')
+    }
   }, [hangs, screen])
 }
 
