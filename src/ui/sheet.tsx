@@ -263,8 +263,8 @@ function placeSheets() {
   })
 }
 
-/** Rendered inside a sheet: keeps <body>'s pointer events from reaching the page behind while it's up. */
-function PageBehind() {
+/** Rendered inside a sheet or photo to keep <body>'s pointer events from reaching the page behind. */
+export function PageBehind() {
   // Before Radix's own effect turns <body>'s off.
   useLayoutEffect(() => {
     const page = document.getElementById('root')

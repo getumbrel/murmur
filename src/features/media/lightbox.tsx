@@ -7,10 +7,12 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
-import { createPortal, flushSync } from 'react-dom'
+import { flushSync } from 'react-dom'
+import * as Dialog from '@radix-ui/react-dialog'
 import { AnimatePresence, animate, cancelFrame, frame as nextFrame, motion, useMotionValue, useTransform, type MotionValue } from 'motion/react'
 import { ArrowUpRight, ChevronLeft, ChevronRight, Download, Share, X } from 'lucide-react'
 import { usePrefersReducedMotion } from '@/lib/use-media'
+import { PageBehind } from '@/ui/sheet'
 import { carried, edges, fitPicture } from '@/lib/shape'
 import { cn } from '@/lib/cn'
 import { BAR_ROUND, GlassGroup, glassControl } from '@/ui/glass'
@@ -120,7 +122,14 @@ function roomOf(frame: Rect, vp: View) {
 }
 
 export function Lightbox(props: LightboxProps) {
-  return createPortal(<Viewer {...props} />, document.body)
+  // Share the sheet's focus and Escape stack, whichever one opens first.
+  return (
+    <Dialog.Root open>
+      <Dialog.Portal>
+        <Viewer {...props} />
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
 }
 
 function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, start = 0, total, thumbnail, onClose, onDownload, onShare, openIn }: LightboxProps) {
@@ -160,6 +169,11 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
   const panY = useMotionValue(0)
   const moving = useMotionValue(0)
 
+  const opener = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    opener.current = document.activeElement as HTMLElement | null
+  }, [])
+
   // The thumbnail steps aside while its big self is out.
   useLayoutEffect(() => {
     if (!home) return
@@ -172,10 +186,6 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
   useEffect(() => {
     if (reduced) animate(fade, 1, { duration: 0.15 })
     else animate(p, 1, open)
-    // For a keyboard to start from; a finger doesn't need the ring.
-    closeButton.current?.focus({ preventScroll: true, focusVisible: false })
-    const prev = document.activeElement as HTMLElement | null
-    return () => prev?.focus?.({ preventScroll: true })
   }, [p, fade, reduced])
 
   // ── Geometry: thumbnail ⇄ screen, plus gestures ──
@@ -256,19 +266,6 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
     },
     [at, dragX, moving, photos, zoom],
   )
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        close()
-      }
-      if (e.key === 'ArrowRight') turn(1)
-      if (e.key === 'ArrowLeft') turn(-1)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [close, turn])
 
   // ── Gestures ──
   const pointers = useRef(new Map<number, { x: number; y: number }>())
@@ -581,19 +578,49 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
   // what's fixed against the closed screen for a moment after the page itself (and 100vw, 100dvh) has the open one.
   // Contained, so the strip's buttons (fixed too) stand on it rather than on the old screen.
   return (
-    <div
+    <Dialog.Content
       ref={surface}
-      role="dialog"
       aria-modal="true"
       aria-label={alt || name || 'Photo'}
+      aria-describedby={undefined}
+      onOpenAutoFocus={(e) => {
+        e.preventDefault()
+        closeButton.current?.focus({ preventScroll: true, focusVisible: false })
+      }}
+      onCloseAutoFocus={(e) => {
+        e.preventDefault()
+        const target = opener.current
+        if (!target?.isConnected || document.activeElement !== document.body) return
+        // When the thumbnail is the button, even the 1ms reduced-motion
+        // transition can leave it hidden when focus comes back.
+        if (target === home) {
+          for (const a of target.getAnimations()) if (a instanceof CSSTransition && a.transitionProperty === 'visibility') a.finish()
+        }
+        target.focus({ preventScroll: true })
+      }}
+      onEscapeKeyDown={(e) => {
+        e.preventDefault()
+        close()
+      }}
+      onKeyDown={(e) => {
+        if (e.defaultPrevented) return
+        if (e.key === 'Tab' && !chrome && !closing.current) {
+          e.preventDefault()
+          flushSync(() => setChrome(true))
+          closeButton.current?.focus({ preventScroll: true })
+        }
+        if (e.key === 'ArrowRight') turn(1)
+        if (e.key === 'ArrowLeft') turn(-1)
+      }}
       data-lightbox
-      className="fixed inset-0 z-[60] min-h-dvh min-w-screen touch-none select-none contain-layout"
+      className="pointer-events-auto fixed inset-0 z-[60] min-h-dvh min-w-screen touch-none select-none outline-none contain-layout"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onContextMenu={(e) => e.preventDefault()}
     >
+      <PageBehind />
       {/* (Well past the window on every side: for a frame as a folding iPhone opens, iOS still places this by the closed screen.) */}
       <motion.div aria-hidden className="absolute -inset-[100vmax] bg-bg" style={{ opacity: backdrop }} />
 
@@ -733,7 +760,7 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
+    </Dialog.Content>
   )
 }
 

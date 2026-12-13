@@ -109,17 +109,19 @@ function Surface({ name, hue, seed, local, voice, onType, onSetup, style }: Prop
   const closed = `circle(18px at ${from.x}px ${from.y}px)`
   const open = `circle(${reach}px at ${from.x}px ${from.y}px)`
 
-  // Esc minimises; the call keeps going. (A photo, or the agent's browser, open full screen closes first.)
+  // Escape minimises the call only while it's in front, never as it folds away.
+  const present = useIsPresent()
   useEffect(() => {
+    if (!present) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || document.querySelector('[data-lightbox], [data-screen-viewer]')) return
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('[data-lightbox], [data-screen-viewer], [data-raised-sheet]')) return
       e.preventDefault()
       e.stopPropagation()
       setMinimized(true)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [])
+  }, [present])
 
   return (
     <motion.div
