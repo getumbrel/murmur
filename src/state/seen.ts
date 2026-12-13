@@ -104,9 +104,16 @@ function raise(marks: Record<string, number>, server?: string | null, fromHermes
   }
 }
 
+// A list or a single-chat read started before a look can't acknowledge it.
+// Use request order here. The two clocks may be minutes apart.
+let look = 0
+const looked = new Map<string, number>()
+
 /** You've just looked at this chat. */
 export function markChatSeen(chatId: string, profile?: string) {
-  raise({ [chatId]: Date.now() }, profile ? hermesOf(profile) : undefined)
+  const server = profile ? hermesOf(profile) : undefined
+  looked.set(readKey(chatId, server), ++look)
+  raise({ [chatId]: Date.now() }, server)
 }
 
 /** The write succeeded but carries no time. Let the next roster check a first look too. */
@@ -114,6 +121,7 @@ export function sharedLook(chatId: string, unchanged = false, profile?: string) 
   const { shared, seen } = useSeen.getState()
   const server = profile ? hermesOf(profile) : undefined
   const key = readKey(chatId, server)
+  looked.set(key, ++look)
   const mark = shared[key]
   // On reopening the same messages there's no new write to wait for.
   if (unchanged && mark?.pending && mark.at) return raise({ [chatId]: mark.at }, server, true)
@@ -124,22 +132,28 @@ export function sharedLook(chatId: string, unchanged = false, profile?: string) 
 export type ReadRow = { id: string; last_read_at?: number | null }
 
 /** Takes in how far Hermes says these chats have been read, on whatever device. */
-export function heardReads(rows: readonly ReadRow[], server?: string | null) {
+export function heardReads(rows: readonly ReadRow[], server?: string | null, started = look) {
   const { shared } = useSeen.getState()
   const marks: Record<string, number> = {}
   for (const row of rows) {
+    const key = readKey(row.id, server)
+    if ((looked.get(key) ?? 0) > started) continue
     const at = typeof row.last_read_at === 'number' ? row.last_read_at * 1000 : 0
-    if (at > (marks[row.id] ?? shared[readKey(row.id, server)]?.at ?? 0)) marks[row.id] = at
+    if (at > (marks[row.id] ?? shared[key]?.at ?? 0)) marks[row.id] = at
   }
   if (Object.keys(marks).length) raise(marks, server, true)
 }
 
 /** A list can arrive after its server was replaced, with the same names on the new one. */
 export function readsFor(agent: string) {
-  const server = hermesOf(agent)
+  return readsOn(hermesOf(agent))
+}
+
+export function readsOn(server: string | null) {
+  const started = look
   const valid = stillOn(server)
   return (rows: readonly ReadRow[]) => {
-    if (valid()) heardReads(rows, server)
+    if (valid()) heardReads(rows, server, started)
   }
 }
 
@@ -154,6 +168,7 @@ onForgetKeptFor((server, clearStorage) => {
     const shared = { ...state.shared }
     for (const key of Object.keys(seen)) {
       if (hermesOf(key) !== server) continue
+      looked.delete(key)
       delete seen[key]
       delete shared[key]
     }
@@ -185,6 +200,7 @@ export async function askRead(chats: readonly { id: string; at: number; agent: s
     ask.map(async (c) => {
       const server = hermesOf(c.agent)
       const valid = stillOn(server)
+      const started = look
       try {
         const row = await api.get<Omit<ReadRow, 'id'>>(
           `/api/sessions/${encodeURIComponent(c.id)}?profile=${encodeURIComponent(c.agent)}`,
@@ -192,7 +208,7 @@ export async function askRead(chats: readonly { id: string; at: number; agent: s
         )
         if (!valid()) return
         keepsReads.set(server, 'last_read_at' in row)
-        heardReads([{ id: c.id, last_read_at: row.last_read_at }], server)
+        heardReads([{ id: c.id, last_read_at: row.last_read_at }], server, started)
       } catch {
         // Gone, or Hermes is slow to say: it stays as it looks here.
       }

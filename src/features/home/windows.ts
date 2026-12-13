@@ -5,7 +5,7 @@ import { api, HermesError, on } from '@/hermes/rest'
 import type { Agent } from '@/state/agents'
 import { useServers } from '@/state/connection'
 import { stillOn } from '@/state/kept'
-import { heardReads } from '@/state/seen'
+import { readsOn } from '@/state/seen'
 import { filters, nextOffset, PAGE, type Page, type Stored } from '@/features/agent-page/pages'
 
 type Server = string | null
@@ -99,13 +99,14 @@ export async function readListing(source: Source, before: Part[], more: boolean,
   const read: Read = async (offset, limit) => {
     const path = owner ? '/api/sessions?profile=' + encodeURIComponent(owner) + '&' : '/api/profiles/sessions?'
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(owner ? 10000 : 4000)])
+    const complete = readsOn(server)
     const page = await api.get<Page>(path + 'limit=' + limit + '&offset=' + offset + '&' + filters + ',bot_room', on(server, { signal: deadline }))
     if (!valid() || signal.aborted || !usable(page, offset, limit, !owner)) throw new Error('Incomplete list')
     // With no version to go by, don't let other owners fill the gap
     // left by the 500-row limit in older combined lists.
     if (!owner && !knownVersion && page.total! > 500) throw new Error('Check individual lists')
     if (owner) page.sessions = page.sessions.map(row => ({ ...row, profile: profileOf(owner) }))
-    heardReads(page.sessions, server)
+    complete(page.sessions)
     return page
   }
   try {

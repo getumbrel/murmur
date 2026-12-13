@@ -179,3 +179,15 @@ it('leaves saved and late read marks at the old address', async () => {
   expect(isUnread(useSeen.getState(), 'morning', at, 'other~sky')).toBe(true)
   expect(isUnread(useSeen.getState(), 'morning', at, 'sky')).toBe(false)
 })
+
+it('keeps the last local look when a pre-look list arrives after it', async () => {
+  const { readsFor } = await import('./seen')
+  const completeList = readsFor('default')
+  const now = Date.now()
+  const old = now - 60_000
+  markChatSeen('late-list')
+  sharedLook('late-list')
+  expect(looksNew('late-list', now - 10_000)).toBe(false)
+  completeList([{ id: 'late-list', last_read_at: old / 1000 }])
+  expect(looksNew('late-list', now - 10_000)).toBe(false)
+})
