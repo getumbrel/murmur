@@ -18,6 +18,7 @@ import {
   lineFor,
   mergeSaid,
   noteRead,
+  saidAt,
   saidHere,
   saidKey,
   saidForRow,
@@ -38,6 +39,13 @@ const agent = (text: string, at: number, streaming = false): ChatItem => ({ kind
 const step = (at: number): ChatItem => ({ kind: 'tool', id: `t${at}`, name: 'web_search', label: 'Searching the web', status: 'done', startedAt: at })
 
 describe('the last thing said in a chat open on this device', () => {
+  it('dates the chat by the same words or photo the row will show', () => {
+    const photo = you('', 2000, { images: ['blob:a'] })
+    expect(saidAt([agent('Hello', 1000), photo, agent('[SILENT]', 3000), agent('---', 4000)])).toBe(2000)
+    expect(saidAt([you('Sending', 5000, { pending: true }), agent('Writing', 6000, true)])).toBe(0)
+    expect(saidAt([photo, agent('🌅', 7000)])).toBe(7000)
+  })
+
   it('is the reply once it has finished, not while it’s being written', () => {
     const asked = you('What size furnace filter do I need?', 1000)
     expect(saidHere([asked, step(1500), agent('It takes a 16×25', 2000, true)])).toEqual({

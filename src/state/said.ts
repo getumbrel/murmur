@@ -231,6 +231,9 @@ export function saidHere(items: readonly ChatItem[]): Said | null {
   return null
 }
 
+/** Date a chat by the same line its row shows, including a photo without words. */
+export const saidAt = (items: readonly ChatItem[]) => saidHere(items)?.at ?? 0
+
 /** The same for every chat of an agent's that this device has open or has opened. */
 export function saidOnDevice(chats: Record<string, Pick<Chat, 'id' | 'profile' | 'items'>>, agentId: string | undefined) {
   const here: Record<string, Said> = {}
@@ -540,14 +543,22 @@ export function mergeSaid(fetched: Record<string, Said> | undefined, here: Recor
 
 /** By chat id. Empty until it's known, and for an agent nothing has been said to. */
 export function useSaid(agentId: string | undefined): Record<string, Said> {
+  return useSaidList(agentId).said
+}
+
+/** The lines and whether more are on their way, from the same look at the agent's chats. */
+export function useSaidList(agentId: string | undefined) {
   const client = useQueryClient()
   // (The app is watching already. This is for a page with a client of its own: the ones that show its pieces.)
   useEffect(() => void watchSaid(client), [client])
-  const fetched = useQuery(saidQuery(agentId)).data?.said
+  const query = useQuery(saidQuery(agentId))
+  const fetched = query.data?.said
   const here = useChats(useShallow((s) => saidOnDevice(s.chats, agentId)))
   const at = useSyncExternalStore(onTurn, () => turn)
   // (`at`: which line stands has changed, though neither list has.)
-  return useMemo(() => mergeSaid(fetched, here, agentId), [fetched, here, agentId, at])
+  const said = useMemo(() => mergeSaid(fetched, here, agentId), [fetched, here, agentId, at])
+  const coming = !!agentId && (query.data ? query.data.reading : query.isPending && !query.isPaused)
+  return { said, coming }
 }
 
 // ── One chat's, for the roster ─────────────────────────────────────────────
