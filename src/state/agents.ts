@@ -9,7 +9,7 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { api } from '@/hermes/rest'
 import { useEffect, useMemo } from 'react'
-import { gateway, openSoon, rpc } from '@/hermes/gateway'
+import { gateway, openSoon, rpc, type GatewayEvent } from '@/hermes/gateway'
 import { ensureAgentTimezone, madeHere } from '@/state/timezone'
 import { forgetInheritedMail } from '@/state/mail'
 import { hideDesktopToolsets } from '@/state/toolsets'
@@ -22,7 +22,7 @@ import { parseUserMessage, splitQuotes } from '@/features/media/parse'
 import type { Speaker } from '@/features/chat/types'
 import { agentIdOn, firstHermes, hermesIds, hermesOf, profileOf } from '@/hermes/instance'
 import { everyHermes, keepOn, keptByAgent, keptOn } from '@/hermes/kept'
-import { listProfiles } from '@/hermes/compat'
+import { forgetMoves, listProfiles } from '@/hermes/compat'
 import { isQuietExcerpt, isRunBrief, resultLine, runTitle } from '@shared/routines.ts'
 import { agentName, botTitle } from '@shared/agents.ts'
 import { chatOfRoutine, fetchRunResult, knowRun, runOf } from '@/state/routines'
@@ -32,7 +32,7 @@ import { onChatMoment, refreshActivity } from '@/state/status'
 import { askRead, readsFor } from '@/state/seen'
 import { tellTabs } from './tabs'
 import { forgetSaid } from '@/state/said'
-import { agentListed, agentRemoved, collectChats, deletedChats, forgetKeptAgent, rosterRevision, stillOn } from '@/state/kept'
+import { agentListed, agentRemoved, collectChats, deletedChats, forgetKeptAgent, onForgetKeptFor, rosterRevision, stillOn } from '@/state/kept'
 import { forgetChats } from '@/state/chats'
 import { forgetAgentPlaces } from '@/lib/restore'
 import { atAddress } from './connection'
@@ -512,6 +512,8 @@ export function useInvalidateAgents() {
   return () => qc.invalidateQueries({ queryKey: agentsKey })
 }
 
+onForgetKeptFor(server => forgetMoves(server))
+
 let rosterClient: QueryClient | undefined
 
 /** Latest chats move as they happen: Hermes says when any chat list changes. Mount once. */
@@ -529,6 +531,7 @@ export function useFreshAgents() {
     })
     const off = gateway.onEvent((ev) => {
       if (ev.type !== 'sessions.changed') return
+      forgetMoves(ev.hermes ?? firstHermes(), (ev as GatewayEvent<'sessions.changed'>).payload)
       clearTimeout(timer)
       // After hearing who's mid-turn, so the roster holds a busy agent in place (state/status.ts).
       timer = setTimeout(() => refreshActivity().then(() => qc.invalidateQueries({ queryKey: agentsKey })), 700)

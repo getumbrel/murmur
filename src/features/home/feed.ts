@@ -140,12 +140,15 @@ export function useFeed() {
     ...saidQuery(agent.id), enabled: false,
     select: (answer: Known) => agent.mainChatId ? answer.said[agent.mainChatId]?.at : undefined,
   })) })
+  const savedByAgent = new Map(agents.map((a, i) => [a.id, saved[i].data]))
   const current = allowed.map((a, i) => {
-    const time = times[i].data
-    return time && time > (a.mainChatAt ?? 0) ? { ...a, mainChatAt: time } : a
+    if (!a.mainChatId) return a
+    const mainChatAt = Math.max(times[i].data ?? 0, a.mainChatAt ?? 0)
+    const mainChatPinned = a.mainChatPinned ?? savedByAgent.get(a.id)?.find(c => c.id === a.mainChatId)?.pinned
+    return { ...a, mainChatAt, mainChatPinned }
   })
   const direct = useSameRows(directChats(parts, current, findings))!
-  const missing = agents.flatMap((a, i) => answered.has(a.id) ? [] : saved[i]?.data ?? [])
+  const missing = allowed.flatMap(a => answered.has(a.id) ? [] : savedByAgent.get(a.id) ?? [])
   // Save each answer independently. An unreachable server leaves its
   // own last good copy intact without holding up another server.
   useEffect(() => {

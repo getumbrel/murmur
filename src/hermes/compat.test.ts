@@ -98,3 +98,19 @@ describe('when an agent’s newest chat last moved', () => {
     expect(get).not.toHaveBeenCalled()
   })
 })
+
+it.each(['gateway', 'legacy'])('keeps the hidden main chat’s pin across unchanged rosters on %s', async mode => {
+  model = mode
+  const main = { id: 'main-' + mode, message_count: 2, last_active: 100 }
+  rpc.mockResolvedValue({ profiles: [{ name: 'default', is_default: true, canonical_session: main }] })
+  const read = async () => (await listProfiles({ include_sessions: true }))[0].canonical_session
+  get.mockResolvedValue({ last_active: 100, pinned: 1 })
+  expect(await read()).toMatchObject({ pinned: true, last_active: 100 })
+  expect(await read()).toMatchObject({ pinned: true })
+  expect(get).toHaveBeenCalledTimes(1)
+  const { forgetMoves } = await import('./compat')
+  forgetMoves(null, { changes: [{ profile: 'default', seq: 1, session_ids: [main.id] }] })
+  get.mockResolvedValue({ pinned: 0 })
+  expect(await read()).toMatchObject({ pinned: false, last_active: 100 })
+  expect(get).toHaveBeenCalledTimes(2)
+})

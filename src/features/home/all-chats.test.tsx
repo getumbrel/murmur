@@ -109,3 +109,25 @@ it.each([false, true])('shows the latest finding once with its clock, pinned or 
     client.clear()
   }
 })
+
+it('keeps the saved main pin until a page or the roster explicitly removes it', () => {
+  const client = new QueryClient()
+  const agent = { id: 'scout', name: 'Scout', isDefault: false, role: '', hue: 23, mainChatId: 'main', mainChatAt: 6000 }
+  const row = { id: 'main', profile: agent.id, hidden: true, pinned: true, last_active: 6, message_count: 2 }
+  const part = { server: null, offset: 0, page: { sessions: [row] } }
+  client.setQueryData(agentsKey, [agent])
+  client.setQueryData(['chats', agent.id, 'home'], directChats([part], [agent]))
+  client.setQueryData(routineRunsKey(agent.id), [])
+  const render = () => renderToStaticMarkup(<QueryClientProvider client={client}>
+    <AllChats compact>{null}</AllChats>
+  </QueryClientProvider>)
+  expect(render()).toContain('aria-label="Pinned"')
+  client.setQueryData(['home-pages', null, null], { parts: [] })
+  expect(render()).toContain('aria-label="Pinned"')
+  client.setQueryData(agentsKey, [{ ...agent, mainChatPinned: false }])
+  expect(render()).not.toContain('aria-label="Pinned"')
+  client.setQueryData(agentsKey, [{ ...agent, mainChatPinned: true }])
+  client.setQueryData(['home-pages', null, null], { parts: [{ ...part, page: { sessions: [{ ...row, pinned: false }] } }] })
+  expect(render()).not.toContain('aria-label="Pinned"')
+  client.clear()
+})

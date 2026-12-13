@@ -2,7 +2,7 @@
 // groups.* methods). Murmur keeps working on them: agent lists fall back to the
 // REST API, and features that need newer methods simply stay hidden.
 
-import { chatModel, isOpen, rpc, wireOf } from './gateway'
+import { chatModel, isOpen, rpc, wireOf, type GatewayEvent } from './gateway'
 import { api, on, within } from './rest'
 import { agentIdOn, firstHermes, hermesIds, hermesOf } from './instance'
 
@@ -74,62 +74,77 @@ async function withModels<P extends ListedProfile>(profiles: P[], hermes: string
   })
 }
 
-type ListedChat = { id?: string; resolved_id?: string; last_active?: number; message_count?: number; preview?: string }
+type ListedChat = { id?: string; resolved_id?: string; last_active?: number; message_count?: number; preview?: string; pinned?: boolean | number }
 
-/** Each listed chat's last move as its own row says it (by Hermes and chat), and what the list said of the chat then. */
-const moves = new Map<string, { said: string; at: Promise<number | undefined> }>()
+type Move = { at?: number; pinned?: boolean }
+type CachedMove = { hermes: string | null; profile: string; id: string; said: string; read: Promise<Move> }
+const moves = new Map<string, CachedMove>()
 const MOVES_KEPT = 200
 const MOVES_MS = 3_000
 
-/** When this chat last moved, by its own row: asked once each time the list says something new of it. */
-function lastMove(hermes: string | null, profile: string, chat: ListedChat): Promise<number | undefined> {
+/** Filing can change without a new word or a new time. */
+export function forgetMoves(hermes: string | null, payload?: GatewayEvent<'sessions.changed'>['payload']) {
+  for (const [key, row] of moves) {
+    if (row.hermes !== hermes) continue
+    if (!payload?.full_refresh) {
+      if (payload?.changes?.length) {
+        if (!payload.changes.some(c => c.profile === row.profile && (c.full_refresh ||
+          !c.session_ids?.length || c.session_ids.includes(row.id) || c.deleted_ids?.includes(row.id)))) continue
+      } else if (payload?.profiles?.length && !payload.profiles.includes(row.profile)) continue
+    }
+    moves.delete(key)
+  }
+}
+
+/** The hidden main chat's own row can be the only place Hermes says it's pinned.
+ * Keep that answer with its time until Hermes says the chat changed. */
+function lastMove(hermes: string | null, profile: string, chat: ListedChat): Promise<Move> | undefined {
   const id = chat.resolved_id || chat.id
-  if (!id) return Promise.resolve(undefined)
-  const key = `${hermes}\n${id}`
-  const said = `${chat.message_count}|${chat.last_active}|${chat.preview}`
+  if (!id) return
+  const key = JSON.stringify([hermes, profile, id])
+  const said = `${chat.message_count}|${chat.last_active}|${chat.preview}|${chat.pinned}`
   const kept = moves.get(key)
-  if (kept?.said === said) return kept.at
-  const at: Promise<number | undefined> = api
+  if (kept?.said === said) return kept.read
+  const read: Promise<Move> = api
     .get<ListedChat>(
       `/api/sessions/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile)}`,
       within(MOVES_MS, hermes),
     )
     .then(
-      (row) => (typeof row.last_active === 'number' ? row.last_active : undefined),
+      row => ({
+        at: typeof row.last_active === 'number' ? row.last_active : undefined,
+        pinned: row.pinned == null ? undefined : !!row.pinned,
+      }),
       () => {
-        // Asked again next time.
-        if (moves.get(key)?.at === at) moves.delete(key)
-        return undefined
+        if (moves.get(key)?.read === read) moves.delete(key)
+        return {}
       },
     )
   moves.delete(key)
-  moves.set(key, { said, at })
+  moves.set(key, { hermes, profile, id, said, read })
   if (moves.size > MOVES_KEPT) moves.delete(moves.keys().next().value!)
-  return at
+  return read
 }
 
-/**
- * A gateway Hermes (1.0 on) lists an agent's newest chat as last moving when its turn began: the time
- * it keeps for that is touched only now and then while a turn runs, not when the reply lands. The
- * chat's own row counts its messages too, so a reply that came in after you looked still reads as new.
- */
+/** On newer releases the roster can give the start of a turn instead of the reply's time. */
 async function withLastMoves<P extends ListedProfile>(profiles: P[], hermes: string | null) {
-  if (chatModel(hermes) !== 'gateway') return profiles
-  const later = (chat: ListedChat, at: number | undefined) =>
-    at !== undefined && at > (chat.last_active ?? 0) ? { ...chat, last_active: at } : chat
+  const gateway = chatModel(hermes) === 'gateway'
+  const later = (chat: ListedChat, move?: Move) =>
+    gateway && move?.at !== undefined && move.at > (chat.last_active ?? 0) ? { ...chat, last_active: move.at } : chat
   return Promise.all(
     profiles.map(async (p) => {
       const last = p.last_session as ListedChat | null | undefined
       const main = p.canonical_session as ListedChat | null | undefined
       if (!last && !main) return p
-      const [lastAt, mainAt] = await Promise.all([
-        last ? lastMove(hermes, p.name, last) : undefined,
-        main ? lastMove(hermes, p.name, main) : undefined,
+      const [lastRow, mainRow] = await Promise.all([
+        gateway && last ? lastMove(hermes, p.name, last) : undefined,
+        main && (gateway || (main.pinned == null && main.message_count !== 0)) ? lastMove(hermes, p.name, main) : undefined,
       ])
+      const pin = main?.pinned ?? mainRow?.pinned
       return {
         ...p,
-        ...(last && { last_session: later(last, lastAt) }),
-        ...(main && { canonical_session: later(main, mainAt) }),
+        ...(last && { last_session: later(last, lastRow) }),
+        ...(main && { canonical_session: { ...later(main, mainRow), ...(pin != null && { pinned: !!pin }) } }),
       }
     }),
   )
