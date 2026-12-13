@@ -9,7 +9,7 @@
 import { create } from 'zustand'
 import { chatModel, gateway, rpc, useConnection, whenRestarted, wireOf, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
 import { noteRestart, openedSince } from '@/hermes/restarts'
-import type { GatewayWire } from '@shared/chat-wire.ts'
+import { requestId, type GatewayWire } from '@shared/chat-wire.ts'
 import { api, HermesError, on } from '@/hermes/rest'
 import { isMissingMethod } from '@/hermes/compat'
 import { attachmentsDir, fitPhoto, isPhoto, upload } from '@/features/media/upload'
@@ -37,7 +37,7 @@ import { foundIn, pendingIn } from '@/features/umbrel/finds'
 import { unaskedOf, type Unasked } from '@/features/chat/asking'
 import { firstHermes, hermesIds, hermesOf, homeOf, mainOn, noteHome, scoped } from '@/hermes/instance'
 import { forgetFrames } from '@/state/browser-frames'
-import { held, hold, release, type Held } from '@/state/outbox'
+import { claimNext, held, hold, outboxKey, release, waitingHere, type Held } from '@/state/outbox'
 import {
   isTodoTool,
   planFromResult,
@@ -1470,6 +1470,8 @@ export function attachmentsOf(files: File[]): UserAttachment[] {
 }
 
 type SendOptions = {
+  /** Send now already took this message from the waiting list. */
+  claimed?: boolean
   /** Change course on the reply in progress. Never fall through to a fresh submission. */
   redirect?: boolean
   /** A caller that already showed the message keeps its id (and its thumbnails, from attachmentsOf(files)). */
@@ -1518,10 +1520,11 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
   const now = busy || useConnection.getState(hermesOf(chat.profile)).state !== 'open' ? undefined : 'thinking'
   patch(id, (c) => ({ items: [...c.items, item], status: now ?? c.status }))
   unsent.set(itemId, { text, files })
-  hold(chat, { id: itemId, text: shown, ...(files.length ? { files: files.map((f) => f.name) } : {}), after })
+  const saving = !opts.claimed && hold(chat, { id: itemId, text: shown, ...(files.length ? { files: files.map((f) => f.name) } : {}), after })
   // Stop can be acknowledged while Hermes still accepts (then discards)
   // corrections. Keep these words here until that reply actually ends.
   if (stopping) await new Promise<void>((resolve) => stopping.add(resolve))
+  if (saving) await saving
   if (!valid() || !unsent.has(itemId)) return
   // (A copy's first message: Hermes names the chat from it.)
   await releaseStandIn(id)
@@ -1540,9 +1543,10 @@ export async function sendNext(id: string, text: string) {
   const chat = getChat(id)
   if (!chat || !stillHere(id)()) return
   if (!isBusy(chat)) return send(id, text)
-  const item: ChatItem = { kind: 'next', id: uid('u'), text, at: Date.now() }
+  const item: ChatItem = { kind: 'next', id: requestId(), text, at: Date.now() }
+  const saving = hold(chat, { id: item.id, text, after: newestHere(id), next: true })
   patch(id, (c) => ({ items: [...c.items, item] }))
-  hold(chat, { id: item.id, text, after: Math.max(-1, ...chat.items.map((i) => rowOf(i) ?? -1)), next: true })
+  await saving
 }
 
 /** Spoken messages waiting for the reply's end: asked then as spoken still. */
@@ -1552,20 +1556,25 @@ const spokenNext = new Map<string, NonNullable<SendOptions['voice']>>()
  * the reply can already have ended and the message be on its way. */
 export function changeNext(id: string, itemId: string, action: 'now' | 'edit' | 'back') {
   const chat = getChat(id)
-  const item = chat?.items.find((i) => i.id === itemId)
-  if (!chat || item?.kind !== 'next' || !stillHere(id)()) return
-  const voice = spokenNext.get(itemId)
-  spokenNext.delete(itemId)
-  const original = unsent.get(itemId)
-  patch(id, (c) => ({ items: c.items.filter((i) => i !== item) }))
-  if (action === 'now') {
-    void send(id, original?.text ?? item.text, [], { itemId, shown: item.text, voice })
-    return
-  }
-  unsent.delete(itemId)
-  prompts.delete(itemId)
-  release(chat, [itemId])
-  if (action === 'edit') return item.text
+  if (!chat) return
+  const valid = stillHere(id)
+  return claimNext(chat, itemId, (take) => {
+    const item = getChat(id)?.items.find((i) => i.id === itemId)
+    if (!valid() || item?.kind !== 'next') return
+    const mine = take(action === 'now' ? { id: itemId, text: item.text, after: newestHere(id), checking: true } : undefined)
+    if (mine === undefined) return
+    const voice = spokenNext.get(itemId)
+    spokenNext.delete(itemId)
+    const original = unsent.get(itemId)
+    patch(id, (c) => ({ items: c.items.filter((i) => i !== item) }))
+    if (mine && action === 'now') {
+      void send(id, original?.text ?? item.text, [], { itemId, shown: item.text, voice, claimed: true })
+      return
+    }
+    unsent.delete(itemId)
+    prompts.delete(itemId)
+    if (mine && action === 'edit') return item.text
+  })
 }
 
 /** Nothing is cleared from the box unless the reply can still be changed. */
@@ -1585,7 +1594,7 @@ function forAfterReply(id: string, itemId: string, voice?: SendOptions['voice'])
     items: c.items.map((i): ChatItem => (i.id === itemId && i.kind === 'user' ? { kind: 'next', id: i.id, text: i.text, at: i.at } : i)),
   }))
   const kept = held(chat).find((m) => m.id === itemId)
-  if (kept) hold(chat, { ...kept, next: true })
+  if (kept) hold(chat, { ...kept, checking: undefined, next: true })
 }
 
 /**
@@ -1637,7 +1646,27 @@ function afterReply(id: string, finished: boolean) {
       returned: [...(c.returned ?? []), ...next.map(({ id, text }) => ({ id, text }))],
     }))
   }
-  const [first, ...rest] = next
+  const valid = stillHere(id)
+  const first = next[0]
+  void claimNext(chat, first.id, (take) => {
+    const current = getChat(id)
+    if (!valid() || !current || isBusy(current) || !current.items.includes(first)) return
+    const submission = requestId()
+    const taken = take({ id: first.id, text: first.text, after: newestHere(id), checking: true, submission })
+    if (taken === undefined) return
+    if (!taken) {
+      spokenNext.delete(first.id)
+      unsent.delete(first.id)
+      prompts.delete(first.id)
+      return patch(id, (c) => ({ items: c.items.filter((i) => i !== first) }))
+    }
+    askNext(current, first)
+  })
+}
+
+function askNext(chat: Chat, first: Extract<ChatItem, { kind: 'next' }>) {
+  const id = chat.id
+  const rest = chat.items.filter((i) => i.kind === 'next' && i !== first)
   const mine: ChatItem = { kind: 'user', id: first.id, text: first.text, at: Date.now(), pending: true }
   asked.set(id, mine.at)
   // (As in send: with the connection down, it isn't thinking yet.)
@@ -1775,7 +1804,8 @@ async function deliver(
     if (!question && steer && !files.length) {
       const after = newestHere(id)
       const kept = held(chat).find((m) => m.id === itemId)
-      if (kept) hold(chat, { ...kept, after, checking: true })
+      if (kept) await hold(chat, { ...kept, after, checking: true })
+      if (!valid()) return
       try {
         type Verdict = { status?: string; voice_stopped?: boolean; execution_generation?: number }
         const current = () => valid() && (ends.get(id) ?? 0) === change && isBusy(getChat(id)) && !stoppingReply.has(id)
@@ -1814,7 +1844,8 @@ async function deliver(
         patch(id, (c) => ({ items: c.items.map((i) => (i === mine ? { ...mine, checkingAfter: after } : i)) }))
         return reattach(id)
       }
-      if (kept && (steering === 'rejected' || steering === 'refused')) hold(chat, kept)
+      if (kept && (steering === 'rejected' || steering === 'refused')) await hold(chat, kept)
+      if (!valid()) return
     }
     const steered = steering === 'queued' || steering === 'redirected'
     // Too late: the reply's over at Hermes, its end still on its way here. It's for after the reply,
@@ -1843,11 +1874,14 @@ async function deliver(
           }
         : {}
       if (steer) asking()
+      const submission = held(chat).find((m) => m.id === itemId)?.submission
       let from = 0
       const submit = () => {
         if (!valid()) throw new Error('The chat changed.')
         from = ends.get(id) ?? 0
-        return onChat<SubmitResult>(id, 'prompt.submit', { text: prompt, profile: chat.profile, ...spoken, ...(queued && { queued: true }) })
+        return onChat<SubmitResult>(id, 'prompt.submit', {
+          text: prompt, profile: chat.profile, ...spoken, ...(queued && { queued: true }), ...(submission && { submission_id: submission }),
+        })
       }
       const res = question ? await whileSettling(submit) : await submit()
       if (!valid()) return
@@ -1861,6 +1895,11 @@ async function deliver(
   } catch (e) {
     if (!valid()) return
     taken(id, itemId)
+    const sending = held(chat).find((m) => m.id === itemId && m.submission)
+    if (sending) {
+      unsent.delete(itemId)
+      patch(id, (c) => ({ items: c.items.map((i) => i.id === itemId && i.kind === 'user' ? { ...i, checkingAfter: sending.after } : i) }))
+    }
     patch(id, (c) => ({
       status: 'error',
       items: [...c.items, { kind: 'error', id: uid('e'), message: attachError(e), retryable: true }],
@@ -4145,6 +4184,20 @@ export function wireChats() {
   document.addEventListener('visibilitychange', () => document.hidden && saveOpen())
   document.addEventListener('freeze', saveOpen)
   window.addEventListener('pagehide', saveOpen)
+  // Another tab can take a waiting message. Check again on wake in case
+  // storage events were suspended with the page.
+  const recheck = (key?: string | null) => {
+    for (const chat of Object.values(useChats.getState().chats)) {
+      if (key && key !== outboxKey(chat)) continue
+      if (!chat.items.some((i) => i.kind === 'next')) continue
+      const waiting = waitingHere(chat)
+      patch(chat.id, (c) => ({ items: c.items.filter((i) => i.kind !== 'next' || waiting(i.id)) }))
+    }
+  }
+  window.addEventListener('storage', (event) => {
+    if (!event.key || event.key.includes(':outbox:')) recheck(event.key)
+  })
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && recheck())
   // Each conversation is kept as it comes to rest, to show when it can't be read (state/kept.ts).
   const resting = new Map<string, ReturnType<typeof setTimeout>>()
   useChats.subscribe((now, before) => {

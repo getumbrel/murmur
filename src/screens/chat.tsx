@@ -781,12 +781,14 @@ function ChatView({ agentId, chatId }: ChatProps) {
   const callAction = useCallAction(agentId, inCall)
   const working = !!id && busy && !inCall && !runOfChat
   const controls = useReplyControls(hermes, working && connected)
-  const onWaiting = useCallback((itemId: string, action: 'now' | 'edit' | 'back') => {
+  const onWaiting = useCallback(async (itemId: string, action: 'now' | 'edit' | 'back') => {
     if (!id || getChat(id)?.profile !== agentId) return
-    const message = changeNext(id, itemId, action)
+    const at = visit.current
+    const message = await changeNext(id, itemId, action)
+    if (visit.current !== at || !valid() || getChat(id)?.profile !== agentId) return
     if (message) composer.current?.editWaiting(message)
     else if (fine) composer.current?.focus()
-  }, [id, fine, agentId])
+  }, [id, fine, agentId, valid])
   // Give focus back as soon as the chat can take it, even while the call folds away.
   const returnTo = useRef<'call' | 'composer'>(undefined)
   useLayoutEffect(() => {

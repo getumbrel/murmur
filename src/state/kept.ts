@@ -133,6 +133,17 @@ async function run<T>(store: string | string[], mode: IDBTransactionMode, work: 
   })
 }
 
+/** On plain HTTP, Web Locks may be unavailable. Overlapping readwrite
+ * transactions run one at a time, including across tabs. Run the change
+ * while this one is active, without adding a row to the chat store. */
+export async function lockChat<T>(key: string, change: () => T) {
+  let result: T | undefined
+  await run(CHATS, 'readwrite', (store) => {
+    store.getKey(key).onsuccess = () => { result = change() }
+  }).catch(() => {})
+  return result
+}
+
 // ── Lists ───────────────────────────────────────────────────────────────────
 
 type KeptList = {

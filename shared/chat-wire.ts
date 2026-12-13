@@ -702,7 +702,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         const c = chat(id)
         const photos = c.photos.splice(0)
         // `clarify_batch`: several questions at once come as one card, as they always have.
-        const out: Params = { session_id: id, text: params.text, submission_id: requestId(), clarify_batch: true }
+        const out: Params = { session_id: id, text: params.text, submission_id: str(params.submission_id) ?? requestId(), clarify_batch: true }
         for (const key of SUBMIT_KEYS) if (params[key] !== undefined) out[key] = params[key]
         if (photos.length) out.attachments = photos
         try {

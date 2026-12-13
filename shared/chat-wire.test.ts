@@ -300,13 +300,14 @@ describe('sending', () => {
     const again = vi.fn((e: unknown) => new Promise<boolean>((resolve) => (back = () => resolve((e as Error).message.startsWith('Lost')))))
     const wire = gatewayWire(h.send, { again })
     await wire.call('image.attach_bytes', { session_id: 's1', data: 'AAA' })
-    const sending = wire.call<Params>('prompt.submit', { session_id: 's1', text: 'Look' })
+    const sending = wire.call<Params>('prompt.submit', { session_id: 's1', text: 'Look', submission_id: 'saved' })
     await vi.waitFor(() => expect(again).toHaveBeenCalledTimes(1))
     // Not until the connection is back.
     expect(h.asked('prompt.submit')).toHaveLength(1)
     back()
     const res = await sending
     const [first, second] = h.asked('prompt.submit')
+    expect(first.submission_id).toBe('saved')
     // The same message, by the same name: Hermes takes it once, whether or not the first got there.
     expect(second).toEqual(first)
     expect(second).toMatchObject({ attachments: [{ path: '/att/a.png', mime: 'image/png' }] })

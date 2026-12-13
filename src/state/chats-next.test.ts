@@ -573,3 +573,44 @@ it('asks once after Stop even if the first reconnect also drops', async () => {
   await sending
   expect(submits()).toEqual([expect.objectContaining({ text: 'Keep it cheap' })])
 })
+
+describe('a waiting message shared by two tabs', () => {
+  it.each(['back', 'edit', 'now', 'wait'] as const)('only one tab can take it (%s)', async (choice) => {
+    const id = await replying()
+    await sendNext(id, 'Lunch')
+    const item = getChat(id)!.items.at(-1)!
+    vi.resetModules()
+    const other = await import('./chats')
+    other.wireChats()
+    await other.openChat(id, 'default')
+    expect(other.getChat(id)?.items.at(-1)).toMatchObject({ kind: 'next', id: item.id })
+    if (choice !== 'wait') await other.changeNext(id, item.id, choice)
+    emit('message.complete', { status: 'complete', text: 'Day one.', persisted_turn: { user_row_id: 1 } })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const messages = rpc.mock.calls.filter(([m]) => m === 'session.steer' || m === 'prompt.submit')
+    expect(messages.map(([m]) => m)).toEqual(choice === 'now' ? ['session.steer'] : choice === 'wait' ? ['prompt.submit'] : [])
+    expect(getChat(id)?.items.some((i) => i.kind === 'next')).toBe(false)
+    expect(other.getChat(id)?.items.some((i) => i.kind === 'next')).toBe(false)
+  })
+})
+
+it('remembers an automatic submission before its receipt and recognises it on reload', async () => {
+  const id = await replying()
+  const text = 'And a hotel'
+  await sendNext(id, text)
+  rpc.mockImplementation(async () => new Promise(() => {}))
+  emit('message.complete', { status: 'complete', text: 'Day one.', persisted_turn: { user_row_id: 1, final_assistant_row_id: 2 } })
+  await vi.waitFor(() => expect(submits()).toHaveLength(1))
+  expect(submits()[0]?.submission_id).toEqual(expect.any(String))
+  expect(held(id)).toMatchObject([{ checking: true, submission: submits()[0]?.submission_id, after: 2 }])
+  get.mockResolvedValue({ messages: [...LISBON,
+    { id: 2, role: 'assistant', timestamp: 2, content: 'Day one.' },
+    { id: 3, role: 'user', timestamp: 3, content: text },
+  ] })
+  const page = await reopen(id)
+  expect(said(page.getChat(id)!.items).filter((line) => line.includes(text))).toEqual(['user: ' + text])
+  expect(held(id)).toEqual([])
+  emit('message.complete', { status: 'complete', text: 'Done', persisted_turn: { user_row_id: 3 } })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(submits()).toHaveLength(1)
+})
