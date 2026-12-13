@@ -250,17 +250,25 @@ export function troubleOf(c: Partial<HermesConnection> | undefined): Trouble | u
   if (c?.status === 'needs-login' || c?.status === 'bad-login') return c.mode === 'token' ? 'access' : 'sign-in'
 }
 
+// Each change answers with the whole list. Keep them in order, and never
+// let a read started before a change retire a server it couldn't know about.
+export const serverChange = { id: 'murmur:connections' }
+export function publishServers(qc: QueryClient, next: HermesList) {
+  void qc.cancelQueries({ queryKey: connectionsKey })
+  qc.setQueryData(connectionsKey, { active: next.active, connections: next.connections })
+  channel?.postMessage('changed')
+}
+
 /** The list, plus adding, renaming, changing and removing. */
 export function useHermesManager() {
   const qc = useQueryClient()
   const list = useHermesList()
   const settle = (next: Partial<HermesList>) => {
-    if (!next.connections) return
-    qc.setQueryData(connectionsKey, { active: next.active!, connections: next.connections })
-    channel?.postMessage('changed')
+    if (next.connections) publishServers(qc, { active: next.active!, connections: next.connections })
   }
-  const add = useMutation({ mutationFn: connectionsApi.add, onSuccess: settle })
+  const add = useMutation({ scope: serverChange, mutationFn: connectionsApi.add, onSuccess: settle })
   const rename = useMutation({
+    scope: serverChange,
     mutationFn: ({ id, name }: { id: string; name: string }) => connectionsApi.rename(id, name),
     onSuccess: (next) => {
       settle(next)
@@ -268,6 +276,7 @@ export function useHermesManager() {
     },
   })
   const update = useMutation({
+    scope: serverChange,
     mutationFn: ({ id, ...req }: ConnectionRequest & { id: string }) => connectionsApi.update(id, req),
     onSuccess: (next) => {
       settle(next)
@@ -279,6 +288,7 @@ export function useHermesManager() {
     },
   })
   const remove = useMutation({
+    scope: serverChange,
     mutationFn: (id: string) => connectionsApi.remove(id),
     onSuccess: (next) => {
       applyServers(next, qc)

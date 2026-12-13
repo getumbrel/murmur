@@ -35,7 +35,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   connectionKey,
-  connectionsKey,
+  publishServers,
   startOver,
   takeListed,
   type HermesConnection,
@@ -256,7 +256,7 @@ export function useCarryOn() {
       return false
     }
     qc.setQueryData(connectionKey, connection)
-    qc.setQueryData(connectionsKey, { active: result.active, connections: result.connections })
+    publishServers(qc, result)
     void qc.invalidateQueries({ queryKey: setupKey })
     if (connection.status === 'connected') void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'murmur' })
     return true

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { LayoutGroup, motion } from 'motion/react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Check, ChevronRight, Plus } from 'lucide-react'
 import { Buddy, BuddyStack } from '@/ui/buddy'
@@ -11,7 +11,8 @@ import { Spinner } from '@/ui/spinner'
 import { cn } from '@/lib/cn'
 import {
   connectionApi,
-  connectionsKey,
+  publishServers,
+  serverChange,
   ssoOnly,
   useHermesManager,
   type ConnectionRequest,
@@ -145,6 +146,7 @@ function Suggestions({
 }) {
   const qc = useQueryClient()
   const [busy, setBusy] = useState<string | null>(null)
+  const found = useMutation({ scope: serverChange, mutationFn: (id: string) => addFoundHermes(id) })
   const items: Suggestion[] = [
     ...setup.found.filter((f) => !f.away && !hidden.has(f.id) && !added.some((c) => c.url === f.url)).map((hermes) => ({ kind: 'found' as const, hermes })),
     ...(setup.builtin && !setup.builtin.added && !hidden.has(BUILTIN_ID) && !added.some(isBuiltinHermes) ? [{ kind: 'builtin' as const }] : []),
@@ -167,7 +169,7 @@ function Suggestions({
     if (busy) return
     setBusy(id)
     try {
-      const result = await addFoundHermes(id)
+      const result = await found.mutateAsync(id)
       if (!result.ok) {
         if (result.reason === 'failed' && result.connection.status === 'needs-login' && !tokenError(result.connection)) {
           const f = setup.found.find((x) => x.id === id)
@@ -181,7 +183,7 @@ function Suggestions({
       const connection = result.connection
       // One render: the suggestion goes, its server row arrives in its place, and they spring as one.
       onAdded(id, connection.id)
-      qc.setQueryData(connectionsKey, { active: result.active, connections: result.connections })
+      publishServers(qc, result)
       void qc.invalidateQueries({ queryKey: setupKey })
       toast(`Added ${connection.name}`)
     } catch (e) {

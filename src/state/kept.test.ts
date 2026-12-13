@@ -1,15 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { addToDraft, newChatDraft } from '@/features/chat/use-draft'
 import { Helpers } from '@/features/chat/helpers'
 import type { ChatItem } from '@/features/chat/types'
-import { QueryClient, QueryObserver } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query'
 import * as connection from '@/hermes/gateway'
 import { gateway, type GatewayEvent } from '@/hermes/gateway'
 import { api } from '@/hermes/rest'
 import { agentsKey, deleteAgent, forgetAgent, rosterQuery, saysGone, toAgent, toSummary } from './agents'
 import { deleteChat, findKept, getChat, updateChat, useChats } from './chats'
-import { applyServers, type KnownHermes } from './connection'
+import { applyServers, connectionsApi, connectionsKey, useHermesManager, type KnownHermes } from './connection'
 import { agentListed, keepChat, keptChat, keepLists, rewriteKeptList, rosterRevision, serverGeneration } from './kept'
 import { tellTabs } from './tabs'
 import { noteAnswer } from '@/hermes/route'
@@ -890,6 +891,36 @@ describe('when something changed while the phone was away', () => {
 
     expect(offline.getQueryData(queryKey)).toContainEqual({ id: 'b', title: 'Keep me' })
     offline.clear()
+  })
+
+  it('keeps a draft on a newly added server when an older list arrives late', async () => {
+    const first = { id: 'env', url: 'http://first' }
+    const added = { id: 'new', url: 'http://new' }
+    const before = { active: 'env', connections: [first] }
+    const after = { ...before, connections: [first, added], connection: added }
+    qc.setQueryData(connectionsKey, before)
+    const apply = () => applyServers(qc.getQueryData(connectionsKey), qc)
+    apply()
+    let manager!: ReturnType<typeof useHermesManager>
+    function Settings() {
+      manager = useHermesManager()
+      return null
+    }
+    renderToStaticMarkup(createElement(QueryClientProvider, { client: qc }, createElement(Settings)))
+    let finish!: (reply: Response) => void
+    const pending = new Promise<Response>(resolve => { finish = resolve })
+    vi.stubGlobal('fetch', async (_: string, request: RequestInit) =>
+      request.method === 'GET' ? pending : Response.json(after))
+    const reading = qc.fetchQuery({ queryKey: connectionsKey, queryFn: connectionsApi.list })
+    await manager.add.mutateAsync({ url: added.url })
+    apply()
+    addToDraft(newChatDraft('new~default'), 'Unfinished note')
+    expect(localStorage.getItem('murmur@new:draft:default:new')).toBe('Unfinished note')
+    finish(Response.json(before))
+    await reading
+    apply()
+    expect(localStorage.getItem('murmur@new:draft:default:new')).toBe('Unfinished note')
+    expect(qc.getQueryData(connectionsKey)).toMatchObject({ connections: after.connections })
   })
 
   it('retires a secondary server removed on a different device', async () => {
