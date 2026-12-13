@@ -1298,6 +1298,26 @@ html:has([data-connection-notice='showing'], [data-connection-notice]:not(:empty
   }
 }
 
+/* In a Home Screen app the iPhone softens the area under its clock.
+   Leave the same clearance below the status area on every iPhone,
+   moving the buttons, the dissolve and the first row together. */
+:root {
+  --bar-top: env(safe-area-inset-top);
+}
+
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) and (orientation: portrait) and (width < 40rem) {
+    html:not([data-native]) {
+      --bar-top: calc(env(safe-area-inset-top) + 24px);
+    }
+
+    /* The thread already allows for the usual inset inside its scroll area. */
+    html:not([data-native]) .h-dvh:has(> .chat-header) {
+      padding-top: calc(var(--bar-top) - env(safe-area-inset-top));
+    }
+  }
+}
+
 @utility safe-top {
   padding-top: env(safe-area-inset-top);
 }

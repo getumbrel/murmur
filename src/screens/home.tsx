@@ -167,16 +167,16 @@ function PhoneHome() {
           <motion.header
             key="top"
             // In the column it only holds the row's place: the bar itself is the screen's (below).
-            className="pointer-events-none relative z-20 h-[calc(env(safe-area-inset-top)+var(--row))] [--row:3.25rem] desktop:[--row:var(--titlebar-h)] rail:[--row:2.25rem]"
+            className="pointer-events-none relative z-20 h-[calc(var(--bar-top)+var(--row))] [--row:3.25rem] desktop:[--row:var(--titlebar-h)] rail:[--row:2.25rem]"
             initial={returning ? { opacity: 0 } : false}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0, transition: { duration: 0.12 } }}
             transition={{ duration: calm ? 0.12 : 0.24, ease: 'easeOut' }}
           >
-            <div className="fixed inset-x-0 top-0 safe-top safe-x">
+            <div className="fixed inset-x-0 top-0 pt-(--bar-top) safe-x">
               <BarFade
                 deepens
-                className="inset-x-0 -z-10 [--foot:calc(env(safe-area-inset-top)+var(--row))] [--run:1rem] [--whole:calc(var(--foot)-0.375rem)]"
+                className="inset-x-0 -z-10 [--foot:calc(var(--bar-top)+var(--row))] [--run:1rem] [--whole:calc(var(--foot)-0.375rem)]"
               />
               <div className="mx-auto flex h-(--row) max-w-[40rem] items-center justify-between ps-5 pe-4">
                 <WindowControlsGap side="start" />
@@ -200,14 +200,14 @@ function PhoneHome() {
             ref={results}
             onScroll={(e) => (resultsAt = e.currentTarget.scrollTop)}
             // (A result lit from the keyboard is brought into view clear of the bar at the foot.)
-            className="absolute inset-0 scroll-pt-4 scroll-pb-[calc(var(--foot)+1.5rem)] overflow-y-auto overscroll-contain pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-[calc(var(--foot)+1.5rem)] safe-x desktop:pt-(--titlebar-h)"
+            className="absolute inset-0 scroll-pt-4 scroll-pb-[calc(var(--foot)+1.5rem)] overflow-y-auto overscroll-contain pt-[calc(var(--bar-top)+0.75rem)] pb-[calc(var(--foot)+1.5rem)] safe-x desktop:pt-(--titlebar-h)"
           >
             <SearchResults search={search} text={text} density="roomy" activeIndex={keys.active} className="animate-fade" />
           </div>
           {/* They dissolve into the status bar as the page does. */}
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[calc(env(safe-area-inset-top)+0.75rem)] bg-[linear-gradient(to_bottom,var(--bg)_env(safe-area-inset-top,0px),transparent)] desktop:h-(--titlebar-h)"
+            className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[calc(var(--bar-top)+0.75rem)] bg-[linear-gradient(to_bottom,var(--bg)_var(--bar-top),transparent)] desktop:h-(--titlebar-h)"
           />
         </>
       ) : (

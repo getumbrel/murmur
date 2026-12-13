@@ -113,7 +113,7 @@ export function GroupHeader({
     // and a group nothing in it shifts: short of the sidebar's width the row spans the screen, the way
     // back and the capsule floating as soft glass 16px in from its edges; the faces and the name stand
     // on the page, and the thread dissolves before it reaches them (HeaderFade, in the screen).
-    <header className="safe-top pointer-events-none absolute top-0 z-20 inset-x-safe @container">
+    <header className="chat-header pt-(--bar-top) pointer-events-none absolute top-0 z-20 inset-x-safe @container">
       <div
         className={cn(
           'pointer-events-auto relative flex h-14 items-center desktop:h-(--titlebar-h)',

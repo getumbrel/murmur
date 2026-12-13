@@ -69,7 +69,7 @@ export function ChatHeader({
     // Nothing spans the screen here: the way back and the chat's buttons float as soft glass, the agent's
     // name stands on the page, and the thread dissolves before it reaches any of them (HeaderFade, in the
     // screen). (Only the bar itself takes touches; what hangs below it lets them through.)
-    <header className="safe-top pointer-events-none absolute top-0 z-20 inset-x-safe @container">
+    <header className="chat-header pt-(--bar-top) pointer-events-none absolute top-0 z-20 inset-x-safe @container">
       {/* Find's own ground: its field is a bar across the screen, so it keeps a strip of frost and an edge.
           It's in the page only while Find is: frost that can't be seen still costs a blur on every frame.
           (It comes and goes in step with HeaderFade, which steps aside for it.) */}
@@ -82,7 +82,7 @@ export function ChatHeader({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: reduce ? 0.15 : 0.3, ease: [0.4, 0, 0.2, 1] }}
-            className="glass absolute inset-x-0 top-0 h-[calc(3.5rem+env(safe-area-inset-top))] hairline-b desktop:h-(--titlebar-h)"
+            className="glass absolute inset-x-0 top-0 h-[calc(3.5rem+var(--bar-top))] hairline-b desktop:h-(--titlebar-h)"
           />
         )}
       </AnimatePresence>

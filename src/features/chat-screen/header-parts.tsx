@@ -9,7 +9,7 @@ import { BarFade, DEEP_RUN } from '@/ui/bar'
  * Where the page is whole, in from the top: the whole row the name and the buttons stand in (and whatever
  * hangs below them), so it reaches a little past the buttons and nothing can be read right under them.
  */
-const WHOLE = 'env(safe-area-inset-top) + var(--titlebar-h, 3.5rem)'
+const WHOLE = 'var(--bar-top) + var(--titlebar-h, 3.5rem)'
 /**
  * How far the dissolve runs below that: down to where a thread's first line rests. It's longer than a line
  * of the thread is tall, so no one line is ever caught half gone on its own: the one leaving is nearly out
