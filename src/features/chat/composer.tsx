@@ -19,7 +19,7 @@ import { formatSize } from '@/features/media/files'
 import { MAX_UPLOAD } from '@/features/media/upload'
 import { CommandPalette, useCommandPalette } from '@/features/commands/command-palette'
 import { parseCommand, type Command } from '@/features/commands/commands'
-import { useAutoGrow, useDraft, useDraftQuotes } from './use-draft'
+import { useAutoGrow, useDraft, useDraftQuotes, type DraftKey } from './use-draft'
 import { ComposerQuotes, addQuote } from './quote'
 import { splitQuotes, withQuotes } from '@/features/media/parse'
 import { useKeyboardInset } from './use-keyboard-inset'
@@ -59,7 +59,7 @@ type Props = {
   /** Sits in the row just before the mic, e.g. the model. */
   accessory?: ReactNode
   /** Unsent text is kept per key (usually the chat id) across reloads. */
-  draftKey?: string
+  draftKey?: DraftKey
   className?: string
   /** Accept any file, not just images. */
   files?: boolean

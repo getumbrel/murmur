@@ -268,7 +268,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   // The blank chat is a stored one now. Same component, new URL: the thread carries on
   // without a flash, and what's been typed meanwhile stays in the box.
   const bornAs = (newId: string, from: string, at: number) => {
-    carryDraft(newChatDraft(from), newId)
+    carryDraft(newChatDraft(from), { id: newId, profile: from })
     if (visit.current !== at) return
     born.current = newId
     navigate(`/chat/${from}/${newId}`, { replace: true })
@@ -348,7 +348,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   // there: their words come back in the box, ahead of anything typed since.
   const ready = !!chat?.ready
   useEffect(() => {
-    if (!id || !ready) return
+    if (!id || !ready || getChat(id)?.profile !== agentId) return
     const back = heldBack(id)
     if (!back.length) return
     const box = composer.current
@@ -359,16 +359,16 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
     toast(`${said} ready to send again.`, {
       description: names && `Attach ${names} again to send ${files.length > 1 ? 'them' : 'it'} too.`,
     })
-  }, [id, ready])
+  }, [id, ready, agentId])
 
   // A reply stopped (or failed) takes the messages for after it with it: their words come back in the box.
   const returned = chat?.returned
   useEffect(() => {
-    if (!id || !returned?.length) return
+    if (!id || !returned?.length || getChat(id)?.profile !== agentId) return
     const box = composer.current
     box?.setText([...takeBack(id), box.text()].filter((t) => t.trim()).join('\n\n'))
     if (fine) box?.focus()
-  }, [id, returned, fine])
+  }, [id, returned, fine, agentId])
 
   // A search result opens at the message it was found in, once the chat is
   // read, with the words it was found by marked; something an agent made, at
@@ -771,11 +771,11 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
   const working = !!id && busy && !inCall && !runOfChat
   const controls = useReplyControls(hermes, working && connected)
   const onWaiting = useCallback((itemId: string, action: 'now' | 'edit' | 'back') => {
-    if (!id) return
+    if (!id || getChat(id)?.profile !== agentId) return
     const message = changeNext(id, itemId, action)
     if (message) composer.current?.editWaiting(message)
     else if (fine) composer.current?.focus()
-  }, [id, fine])
+  }, [id, fine, agentId])
   // Give focus back as soon as the chat can take it, even while the call folds away.
   const returnTo = useRef<'call' | 'composer'>(undefined)
   useLayoutEffect(() => {
@@ -1211,7 +1211,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
                 busy={busy}
                 disabled={!typable}
                 placeholder={agent ? `Message ${clip(agent.name)}` : 'Message'}
-                draftKey={id ?? newChatDraft(agentId)}
+                draftKey={id ? { id, profile: agentId } : newChatDraft(agentId)}
                 commands={commands}
                 extraCommands={id ? catalog.data?.commands : undefined}
                 onCommand={onCommand}
@@ -1234,7 +1234,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
                     {umbrelKey.above(text)}
                   </>
                 )}
-                onBeforeSend={umbrelKey.beforeSend}
+                onBeforeSend={(text) => (!!id && getChat(id)?.profile !== agentId) || umbrelKey.beforeSend(text)}
                 more={appsItem && [appsItem, ...vaultItems]}
                 // What the chat thinks with, in sight by the mic at every width: a tap away from changing it.
                 accessory={

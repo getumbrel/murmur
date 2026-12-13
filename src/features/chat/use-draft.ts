@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from 'react'
+import { hermesOf, scoped } from '@/hermes/instance'
 import { keyForAgent, keyForChat } from '@/hermes/kept'
 
 // What every message box shares: unsent text that survives a reload, and a
@@ -9,7 +10,10 @@ const NEW = ':new'
 const GROUP = 'group:'
 
 // Kept with the Hermes the chat, group or agent is on, under the names it always had.
-function stored(key: string, prefix = PREFIX) {
+export type DraftKey = string | { id: string; profile: string }
+
+function stored(key: DraftKey, prefix = PREFIX) {
+  if (typeof key !== 'string') return scoped(prefix, hermesOf(key.profile)) + key.id
   if (key.endsWith(NEW)) return keyForAgent(prefix, key.slice(0, -NEW.length), NEW)
   return keyForChat(prefix, key.startsWith(GROUP) ? key.slice(GROUP.length) : key, key)
 }
@@ -17,7 +21,7 @@ function stored(key: string, prefix = PREFIX) {
 function readDraft(key?: string) {
   if (!key) return ''
   try {
-    return localStorage.getItem(stored(key)) ?? ''
+    return localStorage.getItem(key) ?? ''
   } catch {
     return ''
   }
@@ -25,8 +29,8 @@ function readDraft(key?: string) {
 
 function writeDraft(key: string, text: string) {
   try {
-    if (text) localStorage.setItem(stored(key), text)
-    else localStorage.removeItem(stored(key))
+    if (text) localStorage.setItem(key, text)
+    else localStorage.removeItem(key)
   } catch {
     /* storage unavailable: drafts just don't persist */
   }
@@ -38,7 +42,7 @@ export const newChatDraft = (agentId: string) => `${agentId}${NEW}`
 export const groupDraft = (groupId: string) => `${GROUP}${groupId}`
 
 /** A blank chat that's become a stored one keeps what was typed in it meanwhile (and the passages it answers). */
-export function carryDraft(from: string, to: string) {
+export function carryDraft(from: string, to: DraftKey) {
   try {
     for (const prefix of [PREFIX, QUOTES, QUOTE]) {
       const kept = localStorage.getItem(stored(from, prefix))
@@ -55,7 +59,8 @@ export function carryDraft(from: string, to: string) {
 const showing = new Map<string, Set<(text: string) => void>>()
 
 /** Puts `text` in a message box, a blank line under whatever's there already, and shows it if the box is on screen. */
-export function addToDraft(key: string, text: string) {
+export function addToDraft(draft: DraftKey, text: string) {
+  const key = stored(draft)
   const before = readDraft(key).trimEnd()
   const next = before ? `${before}\n\n${text}` : text
   writeDraft(key, next)
@@ -63,7 +68,8 @@ export function addToDraft(key: string, text: string) {
 }
 
 /** Unsent text, kept per key (a chat, a group) across reloads. `clear` forgets it at once. */
-export function useDraft(key?: string) {
+export function useDraft(draft?: DraftKey) {
+  const key = draft && stored(draft)
   const [text, setText] = useState(() => readDraft(key))
   const [shown, setShown] = useState(key)
   if (shown !== key) {
@@ -97,15 +103,15 @@ const QUOTES = 'murmur:draft-quotes:'
 /** Where the one passage a message could answer was kept, before it could answer several. */
 const QUOTE = 'murmur:draft-quote:'
 
-function readQuotes(key?: string): string[] {
-  if (!key) return []
+function readQuotes(key?: string, old?: string): string[] {
+  if (!key || !old) return []
   try {
-    const kept = localStorage.getItem(stored(key, QUOTES))
+    const kept = localStorage.getItem(key)
     if (kept) {
       const list: unknown = JSON.parse(kept)
       return Array.isArray(list) ? list.filter((q): q is string => typeof q === 'string' && !!q) : []
     }
-    const one = localStorage.getItem(stored(key, QUOTE))
+    const one = localStorage.getItem(old)
     return one ? [one] : []
   } catch {
     return []
@@ -113,26 +119,28 @@ function readQuotes(key?: string): string[] {
 }
 
 /** The passages being answered, in the order they were picked, kept per key like the text under them. */
-export function useDraftQuotes(key?: string) {
-  const [quotes, setQuotes] = useState(() => readQuotes(key))
+export function useDraftQuotes(draft?: DraftKey) {
+  const key = draft && stored(draft, QUOTES)
+  const old = draft && stored(draft, QUOTE)
+  const [quotes, setQuotes] = useState(() => readQuotes(key, old))
   const [shown, setShown] = useState(key)
   if (shown !== key) {
     setShown(key)
-    setQuotes(readQuotes(key))
+    setQuotes(readQuotes(key, old))
   }
   const change = useCallback(
     (next: string[]) => {
       setQuotes(next)
-      if (!key) return
+      if (!key || !old) return
       try {
-        if (next.length) localStorage.setItem(stored(key, QUOTES), JSON.stringify(next))
-        else localStorage.removeItem(stored(key, QUOTES))
-        localStorage.removeItem(stored(key, QUOTE))
+        if (next.length) localStorage.setItem(key, JSON.stringify(next))
+        else localStorage.removeItem(key)
+        localStorage.removeItem(old)
       } catch {
         /* storage unavailable: they just don't outlast a reload */
       }
     },
-    [key],
+    [key, old],
   )
   return [quotes, change] as const
 }

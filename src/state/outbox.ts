@@ -1,10 +1,13 @@
 // Messages Hermes hasn't taken yet, kept in this browser by chat so a reload
 // while it's away doesn't lose them: what never got there goes back in the box.
 
+import { hermesOf, scoped } from '@/hermes/instance'
 import { keyForChat } from '@/hermes/kept'
 
-// Kept with the Hermes the chat is on.
-const key = (chatId: string) => keyForChat('murmur:outbox:', chatId)
+// A list can mention a copy elsewhere while this chat is open.
+type Owner = string | { id: string; profile: string }
+const prefix = 'murmur:outbox:'
+const key = (chat: Owner) => typeof chat === 'string' ? keyForChat(prefix, chat) : scoped(prefix, hermesOf(chat.profile)) + chat.id
 
 export type Held = {
   id: string
@@ -20,29 +23,29 @@ export type Held = {
   next?: boolean
 }
 
-export function held(chatId: string): Held[] {
+export function held(chat: Owner): Held[] {
   try {
-    return JSON.parse(localStorage.getItem(key(chatId)) ?? '[]') as Held[]
+    return JSON.parse(localStorage.getItem(key(chat)) ?? '[]') as Held[]
   } catch {
     return []
   }
 }
 
-function keep(chatId: string, messages: Held[]) {
+function keep(chat: Owner, messages: Held[]) {
   try {
-    if (messages.length) localStorage.setItem(key(chatId), JSON.stringify(messages))
-    else localStorage.removeItem(key(chatId))
+    if (messages.length) localStorage.setItem(key(chat), JSON.stringify(messages))
+    else localStorage.removeItem(key(chat))
   } catch {
     /* storage unavailable: nothing outlives the page */
   }
 }
 
-export function hold(chatId: string, message: Held) {
-  keep(chatId, [...held(chatId).filter((m) => m.id !== message.id), message])
+export function hold(chat: Owner, message: Held) {
+  keep(chat, [...held(chat).filter((m) => m.id !== message.id), message])
 }
 
-export function release(chatId: string, ids: string[]) {
-  const now = held(chatId)
+export function release(chat: Owner, ids: string[]) {
+  const now = held(chat)
   const left = now.filter((m) => !ids.includes(m.id))
-  if (left.length < now.length) keep(chatId, left)
+  if (left.length < now.length) keep(chat, left)
 }

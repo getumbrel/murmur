@@ -1,10 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/hermes/kept', () => ({
-  keyForAgent: (prefix: string, agentId: string, rest = '') => `${prefix}${agentId}${rest}`,
-  keyForChat: (prefix: string, _id: string, name: string) => `${prefix}${name}`,
-}))
-
 const kept = new Map<string, string>()
 vi.stubGlobal('localStorage', {
   getItem: (k: string) => kept.get(k) ?? null,
@@ -31,5 +26,22 @@ describe('a blank chat that becomes a stored one', () => {
     kept.set('murmur:draft:local-1', 'from before')
     carryDraft(newChatDraft('default'), 'local-1')
     expect(Object.fromEntries(kept)).toEqual({ 'murmur:draft:local-1': 'from before' })
+  })
+})
+
+it('carries the words and quotes to the copy on the same server', async () => {
+  const { noteAnswer } = await import('@/hermes/route')
+  const { setHermesIds } = await import('@/hermes/instance')
+  setHermesIds(['env', 'vps'])
+  kept.clear()
+  kept.set('murmur@vps:draft:default:new', 'Bring tea')
+  kept.set('murmur@vps:draft-quotes:default:new', '["Lunch?"]')
+  kept.set('murmur:draft:copy', 'Coffee')
+  noteAnswer('env', { sessions: [{ id: 'copy' }] })
+  carryDraft(newChatDraft('vps~default'), { id: 'copy', profile: 'vps~default' })
+  expect(Object.fromEntries(kept)).toEqual({
+    'murmur@vps:draft:copy': 'Bring tea',
+    'murmur@vps:draft-quotes:copy': '["Lunch?"]',
+    'murmur:draft:copy': 'Coffee',
   })
 })

@@ -731,9 +731,9 @@ async function catchUp(
   })
   for (const mine of saved.values()) {
     onceSaved(mine.id)
-    if (mine.checkingAfter != null) release(id, [mine.id])
+    if (mine.checkingAfter != null) release(chat, [mine.id])
   }
-  if (joined.length) release(id, joined)
+  if (joined.length) release(chat, joined)
   if (!live) gaps.delete(id)
   newest.set(id, Math.max(newest.get(id) ?? 0, newestOf(live ? rows.slice(0, at + 1) : rows)))
   // Helpers read back with it: Hermes is asked whether they're at work.
@@ -1470,7 +1470,7 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
   const now = busy || useConnection.getState(hermesOf(chat.profile)).state !== 'open' ? undefined : 'thinking'
   patch(id, (c) => ({ items: [...c.items, item], status: now ?? c.status }))
   unsent.set(itemId, { text, files })
-  hold(id, { id: itemId, text: shown, ...(files.length ? { files: files.map((f) => f.name) } : {}), after })
+  hold(chat, { id: itemId, text: shown, ...(files.length ? { files: files.map((f) => f.name) } : {}), after })
   // Stop can be acknowledged while Hermes still accepts (then discards)
   // corrections. Keep these words here until that reply actually ends.
   if (stopping) await new Promise<void>((resolve) => stopping.add(resolve))
@@ -1493,7 +1493,7 @@ export async function sendNext(id: string, text: string) {
   if (!isBusy(chat)) return send(id, text)
   const item: ChatItem = { kind: 'next', id: uid('u'), text, at: Date.now() }
   patch(id, (c) => ({ items: [...c.items, item] }))
-  hold(id, { id: item.id, text, after: Math.max(-1, ...chat.items.map((i) => rowOf(i) ?? -1)), next: true })
+  hold(chat, { id: item.id, text, after: Math.max(-1, ...chat.items.map((i) => rowOf(i) ?? -1)), next: true })
 }
 
 /** Spoken messages waiting for the reply's end: asked then as spoken still. */
@@ -1502,8 +1502,9 @@ const spokenNext = new Map<string, NonNullable<SendOptions['voice']>>()
 /** Claim only a message still waiting here. By the time the menu is picked
  * the reply can already have ended and the message be on its way. */
 export function changeNext(id: string, itemId: string, action: 'now' | 'edit' | 'back') {
-  const item = getChat(id)?.items.find((i) => i.id === itemId)
-  if (item?.kind !== 'next') return
+  const chat = getChat(id)
+  const item = chat?.items.find((i) => i.id === itemId)
+  if (!chat || item?.kind !== 'next') return
   const voice = spokenNext.get(itemId)
   spokenNext.delete(itemId)
   const original = unsent.get(itemId)
@@ -1514,7 +1515,7 @@ export function changeNext(id: string, itemId: string, action: 'now' | 'edit' | 
   }
   unsent.delete(itemId)
   prompts.delete(itemId)
-  release(id, [itemId])
+  release(chat, [itemId])
   if (action === 'edit') return item.text
 }
 
@@ -1528,12 +1529,14 @@ export function changeCourse(id: string, text: string) {
 
 /** A message that came too late to steer the reply: it waits for the reply's end, to be asked then. */
 function forAfterReply(id: string, itemId: string, voice?: SendOptions['voice']) {
+  const chat = getChat(id)
+  if (!chat) return
   if (voice) spokenNext.set(itemId, voice)
   patch(id, (c) => ({
     items: c.items.map((i): ChatItem => (i.id === itemId && i.kind === 'user' ? { kind: 'next', id: i.id, text: i.text, at: i.at } : i)),
   }))
-  const kept = held(id).find((m) => m.id === itemId)
-  if (kept) hold(id, { ...kept, next: true })
+  const kept = held(chat).find((m) => m.id === itemId)
+  if (kept) hold(chat, { ...kept, next: true })
 }
 
 /**
@@ -1545,7 +1548,7 @@ function bringBackNext(id: string) {
   const chat = getChat(id)
   if (!chat) return
   const here = new Set([...chat.items, ...(chat.returned ?? [])].map((i) => i.id))
-  const absent = held(id).filter((m) => !here.has(m.id))
+  const absent = held(chat).filter((m) => !here.has(m.id))
   const checks = absent.filter((m) => m.checking)
   if (checks.length) {
     const seen = new Set<string>()
@@ -1554,7 +1557,7 @@ function bringBackNext(id: string) {
       const match = chat.items.find((i) => i.kind === 'user' && !seen.has(i.id) && (i.rowId ?? -1) > (m.after ?? -1) && i.text === m.text)
       if (match) {
         seen.add(match.id)
-        release(id, [m.id])
+        release(chat, [m.id])
       } else {
         restored.push({ kind: 'user', id: m.id, text: m.text, at: Date.now(), pending: true, checkingAfter: m.after ?? 0, steered: true, steering: true })
       }
@@ -1601,11 +1604,12 @@ function afterReply(id: string, finished: boolean) {
 
 /** The words of what a reply took with it (see `returned`), once: for the message box. */
 export function takeBack(id: string) {
-  const back = getChat(id)?.returned ?? []
-  if (!back.length) return []
+  const chat = getChat(id)
+  const back = chat?.returned
+  if (!back?.length) return []
   patch(id, () => ({ returned: undefined }))
   // In the box now (till then, a page closed gives them back from the outbox).
-  release(id, back.map((m) => m.id))
+  release(chat, back.map((m) => m.id))
   return back.map((m) => m.text)
 }
 
@@ -1616,11 +1620,12 @@ export function takeBack(id: string) {
  */
 export function heldBack(id: string): Held[] {
   const chat = getChat(id)
-  const items = chat?.items ?? []
+  if (!chat) return []
+  const items = chat.items
   // (What a reply took with it comes back by takeBack; what was for after it, by bringBackNext.)
   const here = new Set([...items, ...(chat?.returned ?? [])].map((i) => i.id))
-  const gone = held(id).filter((m) => !here.has(m.id) && !m.next && !m.checking)
-  release(id, gone.map((m) => m.id))
+  const gone = held(chat).filter((m) => !here.has(m.id) && !m.next && !m.checking)
+  release(chat, gone.map((m) => m.id))
   const saved = (m: Held) => items.some((i) => i.kind === 'user' && (i.rowId ?? -1) > (m.after ?? -1) && i.text === m.text)
   return gone.filter((m) => !saved(m))
 }
@@ -1709,8 +1714,8 @@ async function deliver(
     let steering: 'queued' | 'redirected' | 'rejected' | 'refused' | 'unknown' | undefined
     if (!question && steer && !files.length) {
       const after = newestHere(id)
-      const kept = held(id).find((m) => m.id === itemId)
-      if (kept) hold(id, { ...kept, after, checking: true })
+      const kept = held(chat).find((m) => m.id === itemId)
+      if (kept) hold(chat, { ...kept, after, checking: true })
       try {
         type Verdict = { status?: string; voice_stopped?: boolean; execution_generation?: number }
         const current = () => (ends.get(id) ?? 0) === change && isBusy(getChat(id)) && !stoppingReply.has(id)
@@ -1744,11 +1749,11 @@ async function deliver(
         unsent.delete(itemId)
         const mine = getChat(id)?.items.find((i) => i.id === itemId)
         if (mine?.kind !== 'user') return
-        if (mine.rowId != null) return release(id, [itemId])
+        if (mine.rowId != null) return release(chat, [itemId])
         patch(id, (c) => ({ items: c.items.map((i) => (i === mine ? { ...mine, checkingAfter: after } : i)) }))
         return reattach(id)
       }
-      if (kept && (steering === 'rejected' || steering === 'refused')) hold(id, kept)
+      if (kept && (steering === 'rejected' || steering === 'refused')) hold(chat, kept)
     }
     const steered = steering === 'queued' || steering === 'redirected'
     // Too late: the reply's over at Hermes, its end still on its way here. It's for after the reply,
@@ -1788,7 +1793,7 @@ async function deliver(
       taking(id, itemId, res, from)
     }
     unsent.delete(itemId)
-    release(id, [itemId])
+    release(chat, [itemId])
     taken(id, itemId)
   } catch (e) {
     taken(id, itemId)

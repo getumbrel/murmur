@@ -12,7 +12,7 @@ const events: ((ev: GatewayEvent) => void)[] = []
 vi.mock('@/hermes/rest', () => ({ api: { get: () => get() }, HermesError: class extends Error {} }))
 vi.mock('@/hermes/gateway', () => ({
   gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn), onRequest: () => {}, onModel: () => {}, onState: () => {} },
-  rpc: (method: string, params: Record<string, unknown>) => rpc(method, params),
+  rpc: (...args: unknown[]) => rpc(...args),
   useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
   whenOpen: async () => {},
   whenRestarted: async () => {},
@@ -247,4 +247,64 @@ it.each([true, false])('reads the other screen’s change on an older chat (aske
   emit('message.complete', { text: 'More milk', status: 'complete' })
   await vi.waitFor(() => expect(getChat(id)!.items.at(-1)).toMatchObject({ rowId: 14 }))
   expect(yours(getChat(id)!.items)).toEqual([['Tea', 11], ['Coffee', 13]])
+})
+
+describe('two servers with a copy of the same chat', () => {
+  beforeEach(async () => {
+    const { setHermesIds } = await import('@/hermes/instance')
+    setHermesIds(['env', 'vps'])
+    rpc.mockImplementation(async (method, params) => {
+      if (method === 'session.resume') return { session_id: params.profile === 'default' ? 'first' : 'rt', running: true }
+      if (method === 'session.steer') return { status: 'queued' }
+      if (method === 'session.redirect') return { status: 'redirected', execution_generation: 2 }
+      return {}
+    })
+  })
+
+  it('keeps Ask next with the open copy even when the other list arrives last and its reply finishes first', async () => {
+    const { noteAnswer } = await import('@/hermes/route')
+    const { leaveChat } = await import('./chats')
+    const id = 'copied'
+    await openChat(id, 'default')
+    noteAnswer('vps', { sessions: [{ id, profile: 'default' }] })
+    await sendNext(id, 'For first only')
+    expect(stored.get('murmur:outbox:copied')).toContain('For first only')
+    expect(stored.has('murmur@vps:outbox:copied')).toBe(false)
+    leaveChat(id)
+    await openChat(id, 'vps~default')
+    emit('message.complete', { text: 'Done', status: 'complete' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(rpc.mock.calls.filter(([method]) => method === 'prompt.submit')).toEqual([])
+    await openChat(id, 'default')
+    expect(getChat(id)?.items).toMatchObject([{ kind: 'next', text: 'For first only' }])
+  })
+
+  it.each(['default', 'vps~default'])('changes only the waiting messages for %s', async (profile) => {
+    const { noteAnswer } = await import('@/hermes/route')
+    const { changeNext, changeCourse } = await import('./chats')
+    const [here, there] = profile === 'default' ? ['env', 'vps'] : ['vps', 'env']
+    const id = 'waiting-' + here
+    const key = (server: string) => (server === 'env' ? 'murmur:' : 'murmur@vps:') + 'outbox:' + id
+    await openChat(id, profile)
+    noteAnswer(there, { sessions: [{ id, profile: 'default' }] })
+    const other = JSON.stringify([{ id: 'other', text: 'Leave this alone', next: true }])
+    stored.set(key(there), other)
+    for (const action of ['edit', 'back', 'now'] as const) {
+      await sendNext(id, 'Pack lunch')
+      const waiting = getChat(id)!.items.at(-1)!
+      expect(stored.get(key(here))).toContain('Pack lunch')
+      expect(changeNext(id, waiting.id, action)).toBe(action === 'edit' ? 'Pack lunch' : undefined)
+      await vi.waitFor(() => expect(stored.has(key(here))).toBe(false))
+      expect(stored.get(key(there))).toBe(other)
+    }
+    expect(changeCourse(id, 'Have lunch here')).toBe(true)
+    expect(stored.get(key(here))).toContain('Have lunch here')
+    await vi.waitFor(() => expect(stored.has(key(here))).toBe(false))
+    expect(stored.get(key(there))).toBe(other)
+    expect(rpc.mock.calls.filter(([method]) => ['session.steer', 'session.redirect', 'prompt.submit'].includes(method))
+      .map(([method, params, , server]) => [method, params.text, server])).toEqual([
+      ['session.steer', 'Pack lunch', here],
+      ['session.redirect', 'Have lunch here', here],
+    ])
+  })
 })
