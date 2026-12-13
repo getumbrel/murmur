@@ -678,6 +678,12 @@ html [data-sonner-toaster][data-x-position='center'] {
 html:has([data-sheet][data-state='open'], [data-screen-viewer]) [data-sonner-toaster][data-x-position='center'] {
   left: var(--edge-left) !important;
 }
+/* A sheet opened over a call, a photo or the agent's browser needs its scrim above that surface too.
+   All are portals on the body. A viewer opened later still comes out over the sheet it came from. */
+body > :is(.talk, [data-lightbox], [data-screen-viewer]) ~ :is([data-sheet-scrim], [data-sheet]) {
+  z-index: 80;
+}
+
 /* A sheet's scrim is over the row then, and nothing in it can be pressed: the toast keeps to the top of the
    screen, clear of the sheet's own title and Close. */
 html:has([data-sheet][data-state='open']) [data-sonner-toaster][data-y-position='top'] {

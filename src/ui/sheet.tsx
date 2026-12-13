@@ -127,7 +127,7 @@ export function Sheet({
         {open && (
           <Dialog.Portal forceMount>
             <Dialog.Overlay asChild forceMount>
-              <motion.div className="fixed inset-0 z-40 bg-scrim" style={{ opacity: scrim }} />
+              <motion.div data-sheet-scrim="" className="fixed inset-0 z-40 bg-scrim" style={{ opacity: scrim }} />
             </Dialog.Overlay>
             <Dialog.Content
               asChild
