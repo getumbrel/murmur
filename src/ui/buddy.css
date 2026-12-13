@@ -1254,3 +1254,12 @@
   transition-duration: 150ms !important;
   transition-timing-function: ease-out !important;
 }
+
+.buddy[data-paused],
+.buddy[data-paused] *,
+.buddy[data-paused]::before,
+.buddy[data-paused]::after,
+.buddy[data-paused] *::before,
+.buddy[data-paused] *::after {
+  animation-play-state: paused !important;
+}

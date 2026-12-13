@@ -312,6 +312,7 @@ export function Buddy({ hue, size = 44, state = 'idle', seed = '', className, la
 
   return (
     <span
+      ref={watchFace}
       className={cn('buddy', className)}
       data-state={state}
       data-from={track.from}
@@ -482,4 +483,39 @@ export function BuddyRow({
       })}
     </span>
   )
+}
+
+// Share one observer across every size of face, including the several that make up a group.
+// Pausing the CSS clock keeps its expression and the phase of its blink when it returns.
+const faces = new Map<Element, boolean>()
+let observer: IntersectionObserver | undefined
+function pauseFace(visible: boolean, face: Element) {
+  face.toggleAttribute('data-paused', !visible || document.hidden)
+}
+function visibility() {
+  faces.forEach(pauseFace)
+}
+function watchFace(face: HTMLSpanElement | null) {
+  if (!face || typeof IntersectionObserver === 'undefined') return
+  if (!observer) {
+    observer = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (!faces.has(target)) continue
+        faces.set(target, isIntersecting)
+        pauseFace(isIntersecting, target)
+      }
+    })
+    document.addEventListener('visibilitychange', visibility)
+  }
+  faces.set(face, false)
+  pauseFace(false, face)
+  observer.observe(face)
+  return () => {
+    faces.delete(face)
+    observer?.unobserve(face)
+    if (faces.size) return
+    observer?.disconnect()
+    observer = undefined
+    document.removeEventListener('visibilitychange', visibility)
+  }
 }
