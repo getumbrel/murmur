@@ -436,7 +436,7 @@ export function Composer({
             <div className="@container flex items-end gap-1 p-2">
               {attach}
               {field}
-              {accessory && <div className="flex max-w-[45%] min-w-0 flex-none">{accessory}</div>}
+              {accessory && <div className="flex max-w-[min(45%,max(4rem,100%-12rem))] min-w-0 flex-none">{accessory}</div>}
               {submit}
             </div>
 

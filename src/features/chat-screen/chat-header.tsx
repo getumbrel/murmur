@@ -96,7 +96,7 @@ export function ChatHeader({
           showBack
             ? find
               ? 'gap-1 sm:pr-2'
-              : 'gap-2.5 px-4 @max-[17rem]:gap-1.5 rail:gap-1 rail:pr-0 rail:pl-2'
+              : 'gap-2.5 px-4 @max-[20rem]:gap-1.5 rail:gap-1 rail:pr-0 rail:pl-2'
             : cn('mx-auto max-w-[736px] gap-1 pr-0 sm:pr-2', find ? 'pl-0' : 'pl-2'),
         )}
       >
@@ -124,18 +124,18 @@ export function ChatHeader({
               // On the narrowest phones the name needs the room more than the air after it does, and at the
               // largest text there every gap gives a little too. (The capsule gives as well: src/ui/glass.tsx,
               // and New chat while a call is on, talk.css.)
-              '@max-[22rem]:pr-1 @max-[17rem]:gap-1.5 @max-[17rem]:pr-0',
+              '@max-[22rem]:pr-1 @max-[20rem]:gap-1.5 @max-[20rem]:pr-0',
               showBack ? 'rail:pl-2.5' : 'pl-2.5',
             )}
             title={agent ? `${agent.name}’s chats and settings` : undefined}
           >
             {agent ? (
-              <span className="relative flex-none">
+              <span className="relative flex-none @max-[20rem]:hidden">
                 <Orb hue={agent.hue} size={34} state={orb} seed={agent.id} />
                 <Hearts count={vibes} />
               </span>
             ) : (
-              <span className="size-[34px] flex-none rounded-full bg-fill-2" />
+              <span className="size-[34px] flex-none rounded-full bg-fill-2 @max-[20rem]:hidden" />
             )}
             <span className="min-w-0 flex-1">
               {/* A small chevron after the name says it opens, as a contact's name does in Messages. */}
@@ -148,7 +148,7 @@ export function ChatHeader({
                     size={14}
                     strokeWidth={2.5}
                     aria-hidden
-                    className="flex-none text-ink-3 transition-transform @max-[17rem]:hidden duration-200 ease-[var(--ease-out)] [@media(hover:hover)]:group-hover/agent:translate-x-0.5"
+                    className="flex-none text-ink-3 transition-transform @max-[20rem]:hidden duration-200 ease-[var(--ease-out)] [@media(hover:hover)]:group-hover/agent:translate-x-0.5"
                   />
                 )}
               </span>

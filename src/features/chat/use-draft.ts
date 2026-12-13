@@ -138,7 +138,6 @@ export function useDraftQuotes(key?: string) {
 }
 
 const MAX_LINES = 8
-const LINE = 24
 
 /** Grow a textarea with its text, 1 → 8 lines, then scroll. */
 export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, text: string) {
@@ -162,7 +161,7 @@ export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, text: st
       const style = getComputedStyle(el)
       const pad = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
       const content = el.scrollHeight - pad
-      const max = MAX_LINES * LINE
+      const max = MAX_LINES * parseFloat(style.lineHeight)
       el.style.height = `${pad + Math.min(content, max)}px`
       el.style.overflowY = content > max ? 'auto' : 'hidden'
     }
@@ -170,7 +169,16 @@ export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, text: st
     // The same words take other lines when the window changes width, or the device's text a size
     // (which the iPhone app says the same way: docs/IOS.md).
     window.addEventListener('resize', fit)
+    // A change of model can wrap a draft without changing the window. Ignore our own height changes.
+    let width = el.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (width === el.clientWidth) return
+      width = el.clientWidth
+      fit()
+    })
+    observer.observe(el)
     return () => {
+      observer.disconnect()
       cancelAnimationFrame(frame)
       window.removeEventListener('resize', fit)
     }
