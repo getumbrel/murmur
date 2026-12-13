@@ -11,7 +11,7 @@
 
 import { sentFiles } from './groups.ts'
 import { holdsSummary, yoursOf } from './wake.ts'
-import { DIAGRAM, isRule, isTableRule, plainLine, splitMessage, unquote } from './message.ts'
+import { DIAGRAM, isRule, isTableRule, plainLine, splitMessage, unquote, withoutCode } from './message.ts'
 import { ALONG, isQuiet, isRunBrief } from './routines.ts'
 
 export type Said = {
@@ -48,7 +48,7 @@ export type SaidRow = {
  * Which reading of a chat this is. Lines are kept (by the server, and by the app for offline), so when a
  * change here makes a chat read differently, this goes up by one and what was kept is read again.
  */
-export const SAID_READING = 2
+export const SAID_READING = 3
 
 /** About what a row can show; the row cuts it shorter with an ellipsis of its own. */
 export const SAID_LENGTH = 140
@@ -177,12 +177,9 @@ function handingOver(words: string) {
  */
 export function agentLine(reply: string) {
   if (!reply.trim() || isQuiet(reply)) return ''
-  // A long reply's opening is enough; a code block the cut left open is closed, so it still reads as one.
-  let opening = reply.length > LOOK ? reply.slice(0, LOOK) : reply
-  if (opening !== reply && (opening.match(/```/g)?.length ?? 0) % 2) opening += '\n```'
-  const segments = splitMessage(opening)
+  const segments = splitMessage(reply.slice(0, LOOK))
   let diagrams = 0
-  const prose = segments
+  const markdown = segments
     .flatMap((s) => (s.kind === 'md' ? [s.text] : []))
     .join('\n\n')
     .replace(DIAGRAM, () => {
@@ -191,6 +188,7 @@ export function agentLine(reply: string) {
     })
   // A sentence that hands over to a table is the line, without the colon it handed over with; a table
   // that opens the reply reads cell by cell, with a dot between cells.
+  const prose = withoutCode(markdown)
   const lead = beforeTable(prose)
   const words =
     (lead && handingOver(plainLine(unopened(lead)))) || plainLine(unopened(prose)).replace(/([:;,.!?…])\s+·\s+/g, '$1 ')
@@ -198,7 +196,7 @@ export function agentLine(reply: string) {
   if (line) return line
   // Nothing but code: the code is what it said. (A rule across the page is neither words nor code.)
   const code = oneLine(
-    prose
+    markdown
       .split('\n')
       .filter((written) => !FENCE.test(written) && !isRule(written))
       .join('\n'),

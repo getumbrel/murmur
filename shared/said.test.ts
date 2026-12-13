@@ -192,6 +192,14 @@ describe('an agent’s reply as a line', () => {
     expect(agentLine('Above\n\n* * *\n\nBelow\n- - -\n- and an item')).toBe('Above Below and an item')
   })
 
+  it('reads past tilde fences of matching length, including an unfinished block', () => {
+    expect(agentLine('~~~js\nconst x = 1\n~~~\nHere it is.')).toBe('Here it is.')
+    expect(agentLine('~~~~js\n~~~\nmore\n~~~~~\n~~Old~~ New')).toBe('Old New')
+    expect(agentLine('Done.\n~~~js\n' + 'x'.repeat(20_000))).toBe('Done.')
+    expect(agentLine('~~~js\nconst x = 1\n~~~')).toBe('const x = 1')
+    expect(agentLine('~~~mermaid\ngraph LR\n~~~\nHere.')).toBe('Here.')
+  })
+
   it('opens with its words, not the code it leads with; code alone is what it said', () => {
     expect(agentLine('```sh\nnpm test\n```\nAll 212 pass.')).toBe('All 212 pass.')
     expect(agentLine('```sh\nnpm   test\n```')).toBe('npm test')

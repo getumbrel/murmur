@@ -89,6 +89,22 @@ const ATTR = /([a-z][\w-]{0,63})=(?:"([^"]*)"|'([^']*)')/gi
 export const DIAGRAM = /^[^\S\n]*(`{3,}|~{3,})[^\S\n]*mermaid\b[^\n]*\n[\s\S]*?(?:^[^\S\n]*\1[^\S\n]*$|(?![\s\S]))/gim
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})/
+
+function fenceAfter(line: string, fence: string | null) {
+  const mark = FENCE.exec(line)?.[1]
+  if (!fence) return mark ?? null
+  return mark && mark[0] === fence[0] && mark.length >= fence.length && line.trim() === mark ? null : fence
+}
+
+/** Leave out fenced blocks, including one still being written or cut short in a preview. */
+export function withoutCode(text: string) {
+  let fence: string | null = null
+  return text.split('\n').filter((line) => {
+    const inside = !!fence
+    fence = fenceAfter(line, fence)
+    return !inside && !fence
+  }).join('\n')
+}
 /** At the end of a line or alone on one: written for Murmur, never shown or said. */
 const HANGUP = /[^\S\n]*::hangup(?:\{\})?[^\S\n]*$/gm
 
@@ -136,20 +152,9 @@ export function splitMessage(text: string, streaming = false): Segment[] {
   let fence: string | null = null
 
   lines.forEach((line, i) => {
-    const open = FENCE.exec(line)
-    if (fence) {
-      if (
-        open &&
-        open[1][0] === fence[0] &&
-        open[1].length >= fence.length &&
-        !line.trim().slice(open[1].length).trim()
-      )
-        fence = null
-      prose.push(line)
-      return
-    }
-    if (open) {
-      fence = open[1]
+    const inside = !!fence
+    fence = fenceAfter(line, fence)
+    if (inside || fence) {
       prose.push(line)
       return
     }
@@ -300,8 +305,7 @@ const barsAsDots = (fragment: string) => fragment.replace(RULE_CELL, '').replace
  * dot between two cells.
  */
 export function plainLine(markdown: string, { fragment = false } = {}) {
-  const words = withoutHangup(markdown)
-    .replace(/```[\s\S]*?```/g, ' ')
+  const words = withoutCode(withoutHangup(markdown))
     // In code a backslash is a backslash (but "\|" is still a bar of its own, as a table has it).
     .replace(CODE, (_, ticks: string, code: string) => ticks + code.replace(/\\(?!\|)/g, aside('\\')) + ticks)
     .replace(ESCAPED, (_, char: string) => aside(char))

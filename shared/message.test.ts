@@ -21,6 +21,7 @@ describe('plainLine', () => {
   it('reads markdown as its words', () => {
     expect(plainLine('## Two new emails\n\n- **Sam**: the venue moved to [Hall B](https://x.y)')).toBe('Two new emails - Sam: the venue moved to Hall B')
     expect(plainLine('```\nraw\n```\nDone.')).toBe('Done.')
+    expect(plainLine('~~~js\nraw\n```\nstill code\n~~~\nDone.', { fragment: true })).toBe('Done.')
     expect(plainLine('> quoted *softly* and _gently_, ~~not~~ `code`')).toBe('quoted softly and gently, not code')
     expect(plainLine('| Task | Status |\n|---|:---:|\n| Email | Done |')).toBe('Task · Status · Email · Done')
   })
