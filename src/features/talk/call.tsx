@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
 import { Check, ChevronDown, Keyboard, Mic, MicOff, Phone, X } from 'lucide-react'
 import { Buddy, type BuddyState } from '@/ui/buddy'
 import { Rail } from '@/ui/rail'
@@ -97,6 +97,11 @@ function Surface({ name, hue, seed, local, voice, onType, onSetup, style }: Prop
   const onStage = stage.length > 0
   const working = phase === 'thinking' && !switching
   const buddy = buddyFor(phase, !!activity)
+  const dialog = useRef<HTMLDivElement>(null)
+  const present = useIsPresent()
+  useLayoutEffect(() => {
+    if (present) dialog.current?.focus({ preventScroll: true })
+  }, [present])
 
   // It grows out of the call button and folds back into it.
   const [from] = useState(() => origin ?? { x: innerWidth / 2, y: innerHeight - 60 })
@@ -118,6 +123,9 @@ function Surface({ name, hue, seed, local, voice, onType, onSetup, style }: Prop
 
   return (
     <motion.div
+      ref={dialog}
+      tabIndex={-1}
+      inert={!present}
       role="dialog"
       aria-modal
       aria-label={`Call with ${name}`}

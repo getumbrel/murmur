@@ -763,6 +763,16 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
     (s.chatId ? s.chatId === id || s.chatId === born.current : isDraft || (!!id && id === born.current))
   const talkOpen = useTalk((s) => s.open && !s.minimized && ours(s))
   const inCall = useTalk((s) => s.open && ours(s))
+  // Give focus back as soon as the chat can take it, even while the call folds away.
+  const returnTo = useRef<'call' | 'composer'>(undefined)
+  useLayoutEffect(() => {
+    if (talkOpen) returnTo.current = 'call'
+    else if (returnTo.current) {
+      if (returnTo.current === 'composer') composer.current?.focus()
+      else root.current?.querySelector<HTMLButtonElement>('[data-call]')?.focus({ preventScroll: true })
+      returnTo.current = undefined
+    }
+  }, [talkOpen])
   const [secure, setSecure] = useState(false)
   const talkVoice = useVoice(agent ? agentId : undefined)
   const [voiceSheet, setVoiceSheet] = useState<'start' | 'change' | null>(null)
@@ -1028,6 +1038,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
         // With the keyboard up, the chat is what's left above it.
         className="hue-scope relative flex h-dvh flex-col overflow-hidden bg-bg safe-x talk-under keyboard:h-[calc(100dvh-var(--keyboard))]"
         data-talk={talkOpen || undefined}
+        inert={!!agent && talkOpen}
         style={{ '--hue': agent?.hue ?? 278 } as CSSProperties}
       >
         {/* The agent's colour, barely there, behind the header. */}
@@ -1291,8 +1302,8 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
             seed={agent.id}
             media={media}
             onType={() => {
+              returnTo.current = 'composer'
               setMinimized(true)
-              composer.current?.focus()
             }}
             local={talkVoice.data?.local}
             voice={talkVoice.data?.choice}
