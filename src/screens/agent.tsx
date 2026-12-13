@@ -185,7 +185,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           />
 
           <div className="mt-7 space-y-8 px-5">
-            <div className="mx-auto flex items-center gap-2.5 sm:max-w-[20rem]">
+            <div className="mx-auto flex items-center motion-reduce:gap-2.5 sm:max-w-[20rem]">
               <Button
                 variant="accent"
                 size="lg"

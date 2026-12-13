@@ -1,3 +1,5 @@
+import { AnimatePresence, motion } from 'motion/react'
+import { usePrefersReducedMotion } from '@/lib/use-media'
 import { Phone } from 'lucide-react'
 import { useLocation } from 'wouter'
 import { hermesOf } from '@/hermes/instance'
@@ -28,6 +30,7 @@ export function CallButton({
   plain,
   round,
   onCall,
+  onResume,
 }: {
   name: string
   live?: boolean
@@ -36,6 +39,7 @@ export function CallButton({
   plain?: boolean
   round?: 'card' | 'page'
   /** Gets where the button is, so the call can grow from it. */
+  onResume?: () => void
   onCall: (from: { x: number; y: number }) => void
 }) {
   const phase = useTalk((s) => s.phase)
@@ -53,7 +57,10 @@ export function CallButton({
       // (How a chat opened to call finds it: src/screens/chat.tsx.)
       data-call={round ? undefined : ''}
       onClick={(e) => {
-        if (live) return setMinimized(false)
+        if (live) {
+          onResume?.()
+          return setMinimized(false)
+        }
         const r = e.currentTarget.getBoundingClientRect()
         onCall({ x: r.left + r.width / 2, y: r.top + r.height / 2 })
       }}
@@ -68,11 +75,35 @@ export function CallButton({
   )
 }
 
+export function useCallAction(id: string, here?: boolean) {
+  const away = useAwayOn(hermesOf(id))
+  const calling = useTalk(s => s.open)
+  const mine = useTalk(s => s.profile === id)
+  if (calling) return (here ?? mine) ? 'resume' : null
+  return away ? null : 'start'
+}
+
 /** Enter through the chat's own Call button, including its voice and microphone checks. */
 export function CallAgent({ agent, round }: { agent: { id: string; name: string }; round: 'card' | 'page' }) {
   const [, navigate] = useLocation()
-  const away = useAwayOn(hermesOf(agent.id))
-  const calling = useTalk((s) => s.open)
-  if (away || calling) return null
-  return <CallButton name={agent.name} round={round} onCall={() => navigate(`/chat/${agent.id}/new?call=1`)} />
+  const action = useCallAction(agent.id)
+  const chat = useTalk(s => s.chatId)
+  const calm = usePrefersReducedMotion()
+  const button = action && (
+    <CallButton name={agent.name} round={round} live={action === 'resume'}
+      onResume={() => navigate(`/chat/${agent.id}/${chat ?? 'new'}`)}
+      onCall={() => navigate(`/chat/${agent.id}/new?call=1`)} />
+  )
+  if (round === 'card' || calm) return button
+  return (
+    <AnimatePresence initial={false}>
+      {button && (
+        <motion.span className="flex flex-none justify-end" initial={{ width: 0, opacity: 0 }}
+          animate={{ width: 62, opacity: 1 }} exit={{ width: 0, opacity: 0 }}
+          transition={{ duration: 0.2, ease: 'easeOut' }}>
+          {button}
+        </motion.span>
+      )}
+    </AnimatePresence>
+  )
 }

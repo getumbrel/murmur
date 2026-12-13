@@ -58,7 +58,7 @@ import { endCall, setMinimized, startCall, switchVoice, useTalk, type CallPlan }
 import { micSupported } from '@/features/talk/mic'
 import { SecureSheet } from '@/features/talk/secure-sheet'
 import { CallOffer } from '@/features/talk/call-offer'
-import { CallButton } from '@/features/talk/call-button'
+import { CallButton, useCallAction } from '@/features/talk/call-button'
 import { VoiceSheet } from '@/features/talk/voice-sheet'
 import {
   VOICE_NAMES,
@@ -765,6 +765,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
     (s.chatId ? s.chatId === id || s.chatId === born.current : isDraft || (!!id && id === born.current))
   const talkOpen = useTalk((s) => s.open && !s.minimized && ours(s))
   const inCall = useTalk((s) => s.open && ours(s))
+  const callAction = useCallAction(agentId, inCall)
   // Give focus back as soon as the chat can take it, even while the call folds away.
   const returnTo = useRef<'call' | 'composer'>(undefined)
   useLayoutEffect(() => {
@@ -895,7 +896,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
     return landed(() => {
       toCall.current = undefined
       const button = root.current?.querySelector<HTMLButtonElement>('[data-call]')
-      if (!button) return
+      if (!button || button.disabled) return
       // A phone only lets a call make sound from a tap. Arriving from one (Home's Call) is that tap;
       // arriving cold (a link, a shortcut) isn't, so the call is offered, one tap away. (Not the sheet for
       // coming back over HTTPS: nobody here changed how they're connected.)
@@ -1072,7 +1073,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
           backBadge={<BackBadge unread={elsewhere.unread} waiting={elsewhere.waiting} />}
           backHint={backHint(elsewhere.unread, elsewhere.waiting)}
           menu={wide && hasMessages && <ChatMenuButton menu={menu} />}
-          call={agent && <CallButton name={agent.name} live={inCall} disabled={openError} plain={!wide} onCall={onCall} />}
+          call={agent && callAction && <CallButton name={agent.name} live={inCall} disabled={openError} plain={!wide} onCall={onCall} />}
           titleProps={hasMessages ? menu.hold : undefined}
           find={find.open && <FindBar find={find} onDone={doneFinding} />}
         />
