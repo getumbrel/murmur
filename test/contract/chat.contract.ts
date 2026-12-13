@@ -430,9 +430,8 @@ describe('a running turn', () => {
 
   // A nudge as the reply wraps up, after its last word: Hermes 1.0 took it in there and kept it until
   // the next message, answered only then. Umbrel's image turns it away instead (patch-umbrel-late-steer.py
-  // in hermes-agent-umbrel), as 0.23 did, so Murmur asks it next (src/state/chats.ts deliver). Each
-  // nudge sent through the wrap-up is either answered with this reply or turned away: none is kept.
-  // (Stock 1.0 still keeps one: Murmur can't tell, and the person sees it answered after their next message.)
+  // in hermes-agent-umbrel), as 0.23 did. A nudge taken in must be answered before the next question.
+  // Stock 1.0.3 can still answer an accepted nudge after the person's next question.
   it.skipIf(!UMBREL_IMAGE)('answers a nudge as a reply wraps up, or turns it away, never keeping it for later', async () => {
     const { runtime, stored } = await newChat(socket)
     const running = async () =>
@@ -443,11 +442,13 @@ describe('a running turn', () => {
       for (let i = 0; i < 60 && (await running()); i++) await sleep(250)
     }
     const kept: number[] = []
+    const expected: string[] = []
     let turnedAway = 0
     // A reply, then a nudge a little later each time: from its last word until well after Hermes lets the chat go.
     for (let wait = 0; wait <= 400; wait += 40) {
       const from = socket.events.length
       const words = `w${wait} x y z`
+      expected.push(words)
       await socket.request('prompt.submit', { session_id: runtime, text: `Go [[slow: 30]] [[say: ${words}]]` })
       await socket.until('the whole reply', () =>
         socket.events
@@ -467,13 +468,20 @@ describe('a running turn', () => {
         continue
       }
       // Taken in: answered with nothing else sent (in this reply, or as a turn of its own just after it).
+      expected.push(`Got ${wait}`)
       const answered = async () =>
-        (await history(stored)).some((r) => r.role === 'assistant' && (r.content ?? '').includes(`Got ${wait}`))
+        (await history(stored)).some((r) => r.role === 'assistant' && r.content === `Got ${wait}`)
       let found = await answered()
       for (let i = 0; i < 20 && !found; i++) found = (await sleep(250), await answered())
       if (!found) kept.push(wait)
       await quiet()
     }
+    // A last question flushes anything still held. Check the saved order too:
+    // each accepted nudge answered once, before the next answer, none after it.
+    await turn(socket, runtime, 'One more [[say: Last]]')
+    await quiet()
+    const answers = (await history(stored)).filter((r) => r.role === 'assistant' && r.content).map((r) => r.content)
+    expect(answers).toEqual([...expected, 'Last'])
     expect(kept).toEqual([])
     // (The nudges did go on past the reply's end at Hermes, where they were turned away.)
     expect(turnedAway).toBeGreaterThan(0)
