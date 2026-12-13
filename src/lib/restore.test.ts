@@ -224,14 +224,13 @@ describe('where a phone keeps its place', () => {
     expect(readingAt(path)).toBeUndefined()
   })
 
-  it('ignores a final scroll after replacing the server', async () => {
+  it.each(['/chat/sky/old-chat', '/group/trip'])('ignores a final scroll after replacing the server for %s', async path => {
     const { markPlace, restorePlace, watchSidebar } = await device(true)
     const page = Object.assign(new EventTarget(), window)
     vi.stubGlobal('window', page)
     vi.stubGlobal('document', Object.assign(new EventTarget(), document))
     const { forgetKeptFor } = await import('@/state/kept')
     Object.assign(window, { localStorage, sessionStorage })
-    const path = '/chat/sky/old-chat'
     markPlace('/', { top: 10 })
     location.pathname = path
     markPlace(path, { top: 70 })

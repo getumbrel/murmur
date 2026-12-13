@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from 'react'
 import { firstHermes, hermesOf, homeOf, linkedHermes, scoped } from '@/hermes/instance'
-import { agentRemoved, deletedChats, onForgetKeptChat, onForgetKeptFor, stillOn } from '@/state/kept'
+import { agentRemoved, deletedChats, onForgetKeptChat, onForgetKeptFor } from '@/state/kept'
 
 // A tab keeps its own place. The apps and Home Screen can lose the tab itself,
 // so keep theirs with the drafts. Only screen names and positions go here.
@@ -122,7 +122,12 @@ function belongsTo(path: string, server: string) {
 onForgetKeptFor((server, shared) => {
   forgetOwners((id) => hermesOf(id) === server || id.startsWith(server + '~'), undefined, shared)
   updatePlaces(place => belongsTo(place.path, server) ? undefined : place, shared)
-  if (typeof location !== 'undefined' && belongsTo(location.pathname, server)) location.replace?.('/')
+  if (typeof location !== 'undefined' && belongsTo(location.pathname, server)) {
+    // Leaving this document flushes the sidebar, sheets and reading
+    // position. None of them should put the retired page back.
+    stopped = true
+    location.replace?.('/')
+  }
 })
 
 onForgetKeptChat((agent, id) => {
@@ -139,11 +144,7 @@ export function savedHome() {
 export function watchSidebar(el: HTMLElement, path: string) {
   const top = savedHome()?.sidebarTop
   const stop = putBack(el, Number.isFinite(top) ? top! : 0)
-  const page = owner(path)
-  const valid = page && stillOn(hermesOf(page.agent))
-  const unwatch = watchPosition(el, () => {
-    if (!valid || valid()) markPlace(path, { sidebarTop: el.scrollTop })
-  })
+  const unwatch = watchPosition(el, () => markPlace(path, { sidebarTop: el.scrollTop }))
   return () => {
     stop?.()
     unwatch()
