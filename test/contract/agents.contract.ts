@@ -109,9 +109,7 @@ describe('an agent', () => {
     const { runtime, stored } = await newChat(socket, id)
     await turn(socket, runtime, 'Any post? [[say: None]]', id)
     const job = await api.post(`/api/cron/jobs?profile=${id}`, { name: 'Inbox watch', prompt: 'Check [[say: Nothing new]]', schedule: 'every 1h', deliver: 'local' })
-    // Up to Hermes 0.22.2 two runs that start in the same second share one chat.
     await api.post(`/api/cron/jobs/${job.id}/trigger?profile=${id}`)
-    await sleep(1100)
     // Hermes 1.0 turns a run away while the one before is still going (409): then once it's done.
     for (const until = Date.now() + 60_000; ; await sleep(1000)) {
       const again = await api.call('POST', `/api/cron/jobs/${job.id}/trigger?profile=${id}`)

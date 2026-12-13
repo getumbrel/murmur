@@ -13,7 +13,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useHermesConnection, type ConnectionRequest, type HermesConnection } from '@/state/connection'
 import { looksFinished, useSsoSignIn } from '@/state/sign-in'
 import { fetchSetup, setupKey } from '@/state/setup'
-import { isBuiltinHermes, isUmbrelHermes, tokenError } from './describe'
+import { isBuiltinHermes, isUmbrelHermes, tokenError, toneOf, updateInstructions } from './describe'
 import { BackPill, STEP_COLUMN, StepHeader } from '@/features/onboarding/step'
 import { useKeyboardInset } from '@/features/chat/use-keyboard-inset'
 import { BrandHeader } from './brand-header'
@@ -143,12 +143,12 @@ export function HermesConnectionFormView({
   const signingIn = sso.phase.step !== 'idle'
 
   // Has the person changed anything since the last answer?
-  const unchanged = !!known && known.status === 'connected' && sameUrl(url, known.url) && username === (known.username ?? '') && !password
-  const status = result?.status
+  const unchanged = !!known && !known.outdated && known.status === 'connected' && sameUrl(url, known.url) && username === (known.username ?? '') && !password
+  const status = result?.outdated ? 'outdated' : result?.status
   const savedPassword = !!known?.username && sameUrl(url, known.url) && username === known.username
   // How this address's Hermes lets people in: the last answer for it, else what's known of the saved one.
   const facts = result ?? (known && sameUrl(url, known.url) ? known : undefined)
-  const offersSso = !!facts?.signIns?.includes('sso') || facts?.mode === 'sso'
+  const offersSso = !facts?.outdated && (!!facts?.signIns?.includes('sso') || facts?.mode === 'sso')
   const offersPassword = !facts?.signIns || facts.signIns.includes('password')
   // Single sign-on leads; a username typed into the password fields takes over.
   const viaSso = offersSso && !(offersPassword && showAuth && username.trim())
@@ -168,7 +168,9 @@ export function HermesConnectionFormView({
       const answer = await onTest({ url: address })
       if (probed.current !== address) return
       // Leaving the field only opens doors; problems wait until Connect.
-      if (answer.status === 'needs-login') {
+      if (answer.outdated) {
+        setResult({ ...answer, error: undefined })
+      } else if (answer.status === 'needs-login') {
         setResult(answer)
         if (!showAuth && wantsPassword(answer)) reveal('username')
       } else setResult(answer.status === 'connected' ? answer : undefined)
@@ -231,12 +233,13 @@ export function HermesConnectionFormView({
     // A Hermes chosen by id keeps its address out of the field, whatever the answer.
     if (via) answer = { ...answer, url: url }
     // A sign-in that worked but didn't connect: say why where the sign-in starts again.
-    if (req.signIn && answer.status !== 'connected') {
+    const connected = answer.status === 'connected' && !answer.outdated
+    if (req.signIn && !connected) {
       setPhase('idle')
       return sso.report(answer.error)
     }
     setResult(answer)
-    if (answer.status === 'connected') {
+    if (connected) {
       haptic('success')
       setPhase('connected')
       setPassword('')
@@ -247,6 +250,7 @@ export function HermesConnectionFormView({
     }
     setPhase('idle')
     setPicked(undefined)
+    if (answer.outdated) return haptic('warning')
     // Opened only on the way to a password: one the Hermes asks for, or one being typed.
     if (answer.status === 'needs-login' && !tokenError(answer) && (wantsPassword(answer) || !!req.username))
       reveal(req.username ? 'password' : 'username')
@@ -274,10 +278,10 @@ export function HermesConnectionFormView({
     if (result && result.status !== 'connected' && (field === 'url' ? result.status === 'unreachable' : result.status === 'bad-login')) {
       setResult(undefined)
     }
-    if (field === 'url' && (result?.status === 'connected' || tokenError(result))) setResult(undefined)
+    if (field === 'url' && (result?.outdated || result?.status === 'connected' || tokenError(result))) setResult(undefined)
   }
 
-  const urlError = status === 'unreachable' ? result?.error : tokenError(facts)
+  const urlError = status === 'outdated' || status === 'unreachable' ? result?.error : tokenError(facts)
   const authError = status === 'bad-login' ? result?.error : undefined
   // needs-login normally just opens the fields; anything else it says is worth showing.
   const unsupported = status === 'needs-login' && result?.mode === 'password' && result.error && !/username and password\.$/.test(result.error) ? result.error : undefined
@@ -459,7 +463,7 @@ export function HermesConnectionFormView({
               animate
               focus
               title="Connect to Hermes"
-              body="Murmur works with any Hermes. Pick one it found, or enter its address."
+              body="Pick a server Murmur found, or enter its address."
               before={onBack && <BackPill onClick={onBack} disabled={phase !== 'idle'} />}
               className="pb-8 md:pt-0 keyboard:pb-4"
             />
@@ -486,7 +490,7 @@ export function HermesConnectionFormView({
         <BrandHeader
           hop={phase === 'connected'}
           title="Connect to Hermes"
-          body="Murmur works with any Hermes. Pick one it found, or enter its address."
+          body="Pick a server Murmur found, or enter its address."
         />
         <div className="mt-9">{fields}</div>
       </div>
@@ -525,8 +529,8 @@ export function CurrentStatus({
   const [forgetting, setForgetting] = useState(false)
   const umbrel = isUmbrelHermes(c)
   const builtin = isBuiltinHermes(c)
-  const ok = c.status === 'connected'
-  const tone = ok ? 'success' : starting || c.status === 'needs-login' || c.status === 'bad-login' ? 'warning' : 'danger'
+  const ok = c.status === 'connected' && !c.outdated
+  const tone = toneOf(c, starting)
   const title = ok
     ? 'Connected'
     : builtin && starting
@@ -543,6 +547,8 @@ export function CurrentStatus({
       : umbrel && c.status === 'unreachable'
         ? 'Check that the Hermes Agent app is running.'
         : [where, ok && c.hermesVersion && `Hermes\u00a0${c.hermesVersion}`].filter(Boolean).join(' · ')
+
+  const update = builtin ? 'Update Murmur to get a newer Hermes.' : updateInstructions(umbrel, c.fromImage)
 
   const forget = async () => {
     if (!onForget || forgetting) return
@@ -564,8 +570,8 @@ export function CurrentStatus({
   }
 
   return (
-    <ListGroup footer={tokenError(c) ?? footer}>
-      <ListRow icon={<StatusDot tone={tone} />} title={title} subtitle={subtitle} />
+    <ListGroup footer={c.outdated ? update : tokenError(c) ?? footer}>
+      <ListRow icon={<StatusDot tone={tone} />} title={c.outdated ? 'Needs an update' : title} subtitle={c.outdated ? where : subtitle} />
       {onForget && (
         <ListRow
           title="Forget this server"

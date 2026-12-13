@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { MIN_HERMES_VERSION } from '../../server/hermes.ts'
 
 const run = promisify(execFile)
 const root = fileURLToPath(new URL('../..', import.meta.url))
@@ -24,7 +25,9 @@ export const isUmbrelImage = (image: string) => /hermes-agent-umbrel/.test(image
 
 /** The Hermes Murmur ships (the umbrelOS package's), unless HERMES_IMAGE names another. */
 export function hermesImage({ pinned = false } = {}) {
-  if (process.env.HERMES_IMAGE && !pinned) return process.env.HERMES_IMAGE
+  const requested = !pinned && process.env.HERMES_IMAGE
+  if (requested === 'minimum') return `nousresearch/hermes-agent:v${MIN_HERMES_VERSION}`
+  if (requested) return requested
   const compose = readFileSync(`${root}/umbrel/murmur/docker-compose.yml`, 'utf8')
   const image = compose.match(/^ {2}hermes:\n(?: {4}.*\n)*? {4}image: *(\S+)/m)?.[1]
   if (!image) throw new Error('No hermes image in umbrel/murmur/docker-compose.yml')

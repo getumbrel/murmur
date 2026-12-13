@@ -120,6 +120,8 @@ export function HermesGate({ children }: { children: ReactNode }) {
       />
     )
   }
+  // Updating comes before signing in again, even while Hermes is restarting.
+  if (connection?.outdated) return <UpdateHermes connection={connection} onCheck={refetch} />
   if (readying === 'yes' || seenStarting) {
     return (
       <GettingReady
@@ -144,7 +146,5 @@ export function HermesGate({ children }: { children: ReactNode }) {
         }}
       />
     )
-  // Too old for what Murmur needs: say so, rather than load an app that half works.
-  if (connection?.outdated) return <UpdateHermes connection={connection} onCheck={refetch} />
   return <>{children}</>
 }

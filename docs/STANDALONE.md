@@ -1,6 +1,6 @@
 # Running Murmur on its own
 
-Murmur ships as an umbrelOS app, but it is plain MIT software. It runs anywhere Node 22 or Docker runs. It can come with its own Hermes, or use any Hermes Agent dashboard you already have: one on the same computer, or one somewhere else on your network.
+Murmur ships as an umbrelOS app, but it is plain MIT software. It runs anywhere Node 22 or Docker runs. It can come with its own Hermes, or use the Hermes Agent dashboard you already have on this computer or elsewhere on your network.
 
 Murmur is a small server plus a web app. The server serves the app and talks to Hermes for it. It signs in to Hermes itself, so Hermes passwords and tokens never reach the browser.
 
@@ -53,6 +53,8 @@ HERMES_URL=http://localhost:9119 node server/index.ts   # or leave HERMES_URL ou
 Open http://localhost:3000. The Node server listens on all interfaces by default. Anyone who can reach it can use your agents unless you [protect Murmur](#protecting-murmur-itself).
 
 ## Connecting to Hermes
+
+Murmur needs **Hermes Agent 0.22.7 or newer**. If yours is older, update it in place, keeping its data folder, then choose **Check again** in Murmur.
 
 Murmur works out how to sign in by reading Hermes's public `/api/status`.
 
@@ -228,6 +230,9 @@ type Connection = {
   signIns?: Array<'password' | 'sso'>  // what a Hermes that needs a sign-in takes, once asked
   status: 'connected' | 'unreachable' | 'needs-login' | 'bad-login'
   hermesVersion?: string
+  outdated?: boolean          // update before use, even when signed in
+  minVersion?: string         // with outdated
+  fromImage?: boolean         // update the Docker image
   username?: string
   error?: string              // ready to show: "Couldn’t reach that address. …"
 }

@@ -23,8 +23,8 @@ export function isBuiltinHermes(c: Partial<Pick<HermesConnection, 'id' | 'source
 }
 
 /** Which way a Hermes's dot goes. The built-in on its first start is on its way, not down. */
-export const toneOf = (c: Pick<KnownHermes, 'status'>, starting = false): 'success' | 'danger' | 'warning' =>
-  c.status === 'connected' ? 'success' : starting ? 'warning' : c.status === 'unreachable' ? 'danger' : 'warning'
+export const toneOf = (c: Pick<KnownHermes, 'status' | 'outdated'>, starting = false): 'success' | 'danger' | 'warning' =>
+  c.outdated ? 'warning' : c.status === 'connected' ? 'success' : c.status === 'unreachable' && !starting ? 'danger' : 'warning'
 
 /** A token failure needs attention on the server. There is no password to type here. */
 export const tokenError = (c?: HermesConnection) =>
@@ -38,12 +38,13 @@ export function troubleLine(name: string, trouble: Trouble) {
 }
 
 /**
- * "umbrel.local · Hermes 0.21.5", or what's wrong, in a few words. Where it
+ * "umbrel.local · Hermes 0.22.7", or what's wrong, in a few words. Where it
  * is, never a container's name: the built-in "Comes with Murmur", the Hermes
  * Agent app is "On this Umbrel".
  */
 export function hermesDetail(c: KnownHermes, { starting = false } = {}) {
   const where = isBuiltinHermes(c) ? 'Comes with Murmur' : isUmbrelHermes(c) ? 'On this Umbrel' : hostOf(c.url)
+  if (c.outdated) return `Needs an update · ${where}`
   if (c.status !== 'connected' && starting) return `Starting up · ${where}`
   if (c.status === 'unreachable') return `Can’t reach it · ${where}`
   if (tokenError(c)) return `Needs access · ${where}`
@@ -58,4 +59,12 @@ export function hostOf(url: string) {
   } catch {
     return url
   }
+}
+
+export const UPDATE_IMAGE = 'In Docker, run the latest Hermes image with the same data folder.'
+
+export function updateInstructions(umbrel: boolean, fromImage?: boolean) {
+  if (umbrel) return 'Open the App Store on your Umbrel, find Hermes Agent and tap Update.'
+  if (fromImage) return UPDATE_IMAGE
+  return 'On the computer running Hermes, run “hermes update”, then restart it.'
 }

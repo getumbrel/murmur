@@ -17,7 +17,7 @@
 
 import { createHash } from 'node:crypto'
 import { isThisComputer, keyFor, memo, normalizeUrl, setting, UMBREL_HOST } from './config.ts'
-import { ConnectError, createHermes, MIN_HERMES_VERSION, olderThan, waysIn, type Hermes, type SignIn } from './hermes.ts'
+import { ConnectError, createHermes, MIN_HERMES_VERSION, outdatedHermes, waysIn, type Hermes, type SignIn } from './hermes.ts'
 import { localDashboard } from './local-dashboard.ts'
 
 // ── Where to look ───────────────────────────────────────────────────────────
@@ -268,7 +268,7 @@ async function look(c: Candidate): Promise<Found | null> {
     version: status.version,
     installId: status.installId,
   }
-  if (olderThan(status.version, MIN_HERMES_VERSION))
+  if (outdatedHermes(status.version))
     Object.assign(found, { outdated: true, minVersion: MIN_HERMES_VERSION, ...(status.fromImage && { fromImage: true }) })
   // Behind a sign-in, without a key for it: nothing more is sent its way until someone signs in, beyond asking how.
   if (status.authRequired && !keyFor(c.url))
@@ -402,9 +402,10 @@ async function report(hermes: Hermes): Promise<BuiltinReport> {
   if (!up) return { state: quietState({ now, startedAt, lastUpAt }) }
   if (!builtinInstall) builtinInstall = (await publicStatus(hermes.target.url))?.installId
   const version = up.version
-  if (version && olderThan(version, MIN_HERMES_VERSION))
+  if (version && outdatedHermes(version))
     return { state: 'outdated', version, minVersion: MIN_HERMES_VERSION }
   const info = await hermes.status()
+  if (info.outdated) return { state: 'outdated', version: info.hermesVersion, minVersion: info.minVersion }
   if (info.status !== 'connected') {
     // Up, but Murmur can't sign in: a password that doesn't match is a setup mistake, not a slow start.
     if (info.status === 'bad-login' || info.status === 'needs-login') {

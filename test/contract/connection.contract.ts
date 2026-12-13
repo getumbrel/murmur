@@ -2,7 +2,7 @@
 // public status probe, password sign-in, token refresh and socket tickets.
 
 import { describe, expect, inject, it } from 'vitest'
-import { MIN_HERMES_VERSION, olderThan, readCookies } from '../../server/hermes.ts'
+import { MIN_HERMES_VERSION, outdatedHermes, readCookies } from '../../server/hermes.ts'
 import { HERMES_PASSWORD, HERMES_USERNAME } from './harness'
 import { api, MURMUR } from './client'
 
@@ -24,7 +24,8 @@ describe('finding Hermes', () => {
     const status = await (await fetch(`${HERMES}/api/status`)).json()
     expect(status.version).toEqual(expect.any(String))
     expect(status.auth_required).toBe(true)
-    expect(olderThan(status.version, MIN_HERMES_VERSION)).toBe(false)
+    expect(outdatedHermes(status.version)).toBe(false)
+    if (process.env.HERMES_IMAGE === 'minimum') expect(status.version).toBe(MIN_HERMES_VERSION)
     expect(status.gateway_running).toBe(true)
     expect(typeof status.gateway_busy).toBe('boolean')
     expect(status.install_id).toEqual(expect.any(String))
@@ -34,7 +35,7 @@ describe('finding Hermes', () => {
 
   it('answers /api/health with its version', async () => {
     const health = await (await fetch(`${HERMES}/api/health`)).json()
-    expect(health.version).toEqual(expect.any(String))
+    expect(health.version).toBe(inject('hermes').version)
   })
 
   it('keeps its API behind the sign-in', async () => {

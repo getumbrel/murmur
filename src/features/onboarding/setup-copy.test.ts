@@ -8,7 +8,7 @@ const app = (over: Partial<FoundHermes> = {}): FoundHermes => ({
   where: 'umbrel',
   url: 'http://hermes-agent_web_1:18789',
   host: 'hermes-agent_web_1:18789',
-  version: '0.22.0',
+  version: '0.22.7',
   agents: [
     { id: 'default', name: 'Juniper', isDefault: true },
     { id: 'sage', name: 'Sage' },
@@ -68,7 +68,7 @@ describe('the card', () => {
   })
   it('a problem shows where and which version, never a container name', () => {
     expect(problemLine(app({ outdated: true, version: '0.20.1' }))).toBe('On this Umbrel · Hermes 0.20.1')
-    expect(problemLine(studio())).toBe('studio.local:9119 · Hermes 0.22.0')
+    expect(problemLine(studio())).toBe('studio.local:9119 · Hermes 0.22.7')
   })
   it('places for sentences', () => {
     expect(placeOf(app())).toBe('this Umbrel')

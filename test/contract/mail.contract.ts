@@ -61,7 +61,12 @@ let mail: GreenMail
 let socket: Socket
 let other: string | undefined
 
+// Stock Hermes comes without email. An Umbrel build or an explicitly supplied plugin must work.
+const stock = hermes.image.startsWith('nousresearch/hermes-agent:') && !MAIL_PLUGIN
+const describeMail = describe.skipIf(stock)
+
 beforeAll(async () => {
+  if (stock) return
   startGateway()
   // A Hermes of someone's own, given the plugin the way Murmur gives it one.
   if (MAIL_PLUGIN === 'add') await addMailPlugin(qc, 'default')
@@ -69,7 +74,7 @@ beforeAll(async () => {
     throw new Error(
       `The Hermes image under test (${hermes.image}) has no murmur-mail plugin, so Murmur can't offer email. ` +
         'Pin a getumbrel/hermes-agent-umbrel release that bundles murmur-mail in umbrel/murmur/docker-compose.yml, ' +
-        'test a local build (HERMES_IMAGE=murmur-local/hermes-agent-umbrel:v0.22.5-mail npm run test:contract), ' +
+        'test a local build (HERMES_IMAGE=murmur-local/hermes-agent-umbrel:v1.0.2-mail npm run test:contract), ' +
         'or put the plugin into this image: MURMUR_MAIL_PLUGIN=pinned (the pinned image’s), MURMUR_MAIL_PLUGIN=<its folder>, ' +
         'or MURMUR_MAIL_PLUGIN=add (Murmur adds it from GitHub).',
     )
@@ -82,6 +87,7 @@ beforeAll(async () => {
 }, 180_000)
 
 afterAll(async () => {
+  if (stock) return
   await disconnectMail(qc, 'default').catch(() => {})
   if (other) await removeAgent(other)
   socket?.close()
@@ -120,7 +126,7 @@ async function seenByModel() {
   return messages.filter((m) => m.role === 'tool').map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)))
 }
 
-describe('the plugin', () => {
+describeMail('the plugin', () => {
   it('is in the image, and on for the main agent from the start', async () => {
     expect(await fetchMailStatus('default')).toMatchObject({ enabled: true, configured: false, account: null })
     const config = await api.get(`/api/config?${q('default')}&include_defaults=false`)
@@ -134,7 +140,7 @@ describe('the plugin', () => {
   })
 })
 
-describe('connecting', () => {
+describeMail('connecting', () => {
   it('signs in and shows the newest three messages as proof', async () => {
     await mail.purge()
     const day = (n: number) => new Date(Date.UTC(2026, 9, 20 + n, 9))
@@ -239,7 +245,7 @@ const body = (who: keyof typeof MAILBOXES) => ({
   smtp_security: 'none' as const,
 })
 
-describe('in a chat', () => {
+describeMail('in a chat', () => {
   it('offers the email tools once the agent has an account', async () => {
     const { runtime } = await newChat(socket)
     await turn(socket, runtime, 'Hello')
@@ -351,8 +357,8 @@ async function holdingSocket() {
   return { client, events, held, until, close: () => client.close() }
 }
 
-describe('sending', () => {
-  const lunch = { to: ['Bob <bob@example.com>'], subject: 'Lunch on Thursday', body: 'Hi Bob,\n\nLunch on Thursday at 1?\n\nAda' }
+describeMail('sending', () => {
+  const lunch = { to: ['Bob <bob@example.com>'], subject: 'Lunch on Thursday', body: 'Hi Bob,\n\nLunch on Thursday at 1?\n\nLet me know.' }
   const inbox = () => mail.messages(MAILBOXES.bob.address)
 
   let holding: Awaited<ReturnType<typeof holdingSocket>>
@@ -390,7 +396,7 @@ describe('sending', () => {
       cc: [],
       bcc: [],
       subject: 'Lunch on Thursday',
-      body: 'Hi Bob,\n\nLunch on Thursday at 1?\n\nAda',
+      body: lunch.body,
     })
 
     // Held: the mail server has nothing.
@@ -447,7 +453,7 @@ describe('sending', () => {
   })
 })
 
-describe('disconnecting', () => {
+describeMail('disconnecting', () => {
   it('takes the account and its keys away, and the tools with them', async () => {
     await disconnectMail(qc, 'default')
     expect(await fetchMailStatus('default')).toMatchObject({ enabled: true, configured: false, account: null })

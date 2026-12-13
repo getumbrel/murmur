@@ -77,10 +77,19 @@ jobs:
       - if: failure()
         run: docker logs murmur || true; docker logs murmur-keyed || true
 
-  # Murmur's expectations of Hermes, checked against the Hermes it ships
-  # (test/contract). A fake model stands in for a real one, so no key is needed.
+  # The Hermes Murmur ships and the oldest stock Hermes it works with.
   hermes-contract:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: bundled
+            image: ''
+          - name: minimum
+            image: minimum
+    env:
+      HERMES_IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -92,5 +101,5 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hermes-contract-logs
+          name: hermes-contract-logs-${{ matrix.name }}
           path: test-results/contract/

@@ -300,13 +300,10 @@ async function trial(res: http.ServerResponse, body: Body, saved?: Target) {
       ? instance(saved)
       : createHermes({ id, name: '', url: next.url, source: 'saved', credentials: next.credentials, sso: next.sso })
   const info = await hermes.check()
-  if (info.status !== 'connected') {
-    sendJson(res, 422, { id, name: saved?.name ?? '', ...info })
-    return null
-  }
-  // Reachable but too old: saying so now beats an app that half works.
-  if (info.outdated) {
-    const error = `This Hermes is version ${info.hermesVersion}. Murmur needs ${MIN_HERMES_VERSION} or newer, so update Hermes and try again.`
+  if (info.outdated || info.status !== 'connected') {
+    const error = info.outdated
+      ? `This is Hermes ${info.hermesVersion}. Update it to ${MIN_HERMES_VERSION} or newer, then try again.`
+      : info.error
     sendJson(res, 422, { id, name: saved?.name ?? '', ...info, error })
     return null
   }

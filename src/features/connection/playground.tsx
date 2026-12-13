@@ -25,7 +25,7 @@ import { LoginScreen } from './login'
 const view = new URLSearchParams(location.search).get('view') ?? 'form'
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-const base = { managed: false, source: 'saved' as const, hermesVersion: '0.21.5' }
+const base = { managed: false, source: 'saved' as const, hermesVersion: '0.22.7' }
 
 async function fake(req: ConnectionRequest): Promise<HermesConnection> {
   await wait(700)
@@ -85,14 +85,14 @@ const savedConnection: HermesConnection = { ...base, url: 'https://hermes.exampl
 
 // ── A fake Murmur server for Settings → Server ─────────────────────────────
 
-const builtin: KnownHermes = { id: 'builtin', name: 'Built-in', url: 'http://murmur_hermes_1:9119', managed: true, source: 'builtin', mode: 'password', status: 'connected', hermesVersion: '0.22.0' }
-const agentApp: KnownHermes = { id: 'main', name: 'Hermes Agent', url: 'http://hermes-agent_web_1:18789', managed: false, source: 'saved', mode: 'token', status: 'connected', hermesVersion: '0.22.0' }
+const builtin: KnownHermes = { id: 'builtin', name: 'Built-in', url: 'http://murmur_hermes_1:9119', managed: true, source: 'builtin', mode: 'password', status: 'connected', hermesVersion: '0.22.7' }
+const agentApp: KnownHermes = { id: 'main', name: 'Hermes Agent', url: 'http://hermes-agent_web_1:18789', managed: false, source: 'saved', mode: 'token', status: 'connected', hermesVersion: '0.22.7' }
 const PEOPLE = [
   { id: 'default', name: 'Juniper', hue: 278, isDefault: true },
   { id: 'sage', name: 'Sage', hue: 160 },
   { id: 'otto', name: 'Otto', hue: 52 },
 ]
-const foundApp: FoundHermes = { id: 'f-umbrel', name: 'Hermes Agent', where: 'umbrel', url: agentApp.url, host: 'hermes-agent_web_1:18789', version: '0.22.0', agents: PEOPLE, agentCount: 6, chats: 140, hasModel: true }
+const foundApp: FoundHermes = { id: 'f-umbrel', name: 'Hermes Agent', where: 'umbrel', url: agentApp.url, host: 'hermes-agent_web_1:18789', version: '0.22.7', agents: PEOPLE, agentCount: 6, chats: 140, hasModel: true }
 
 const SERVERS: Record<string, { list: KnownHermes[]; setup: Setup }> = {
   'server-builtin': { list: [builtin], setup: { decided: true, umbrel: true, builtin: { state: 'ready', added: true }, found: [foundApp] } },
@@ -110,7 +110,7 @@ const SERVERS: Record<string, { list: KnownHermes[]; setup: Setup }> = {
       builtin: { state: 'ready', added: true },
       found: [
         { ...foundApp, id: 'f-old', name: 'Hermes on this computer', where: 'computer', url: 'http://localhost:9119', host: 'localhost:9119', outdated: true, version: '0.20.1' },
-        { id: 'f-studio', name: 'Hermes on studio.local', where: 'network', url: 'http://studio.local:9119', host: 'studio.local:9119', version: '0.22.0', needsSignIn: true },
+        { id: 'f-studio', name: 'Hermes on studio.local', where: 'network', url: 'http://studio.local:9119', host: 'studio.local:9119', version: '0.22.7', needsSignIn: true },
       ],
     },
   },
@@ -158,7 +158,7 @@ export function ConnectionPlayground() {
     )
   }
   if (view === 'update-builtin') {
-    return <UpdateHermes connection={{ ...builtin, outdated: true, hermesVersion: '0.21.2', minVersion: '0.21.4' }} onCheck={() => wait(800)} />
+    return <UpdateHermes connection={{ ...builtin, outdated: true, hermesVersion: '0.21.2', minVersion: '0.22.7' }} onCheck={() => wait(800)} />
   }
   if (view === 'no-hermes') return <NoHermesSheet open onOpenChange={() => {}} />
   if (view === 'servers') return <ServersPreview />
@@ -186,8 +186,8 @@ export function ConnectionPlayground() {
           : view === 'managed-down'
         ? { url: 'http://hermes-agent_web_1:18789', managed: true, source: 'env', mode: 'unknown', status: 'unreachable', error: 'Couldn’t reach that address.' }
         : view === 'managed-env'
-          ? { url: 'http://10.0.0.5:9119', managed: true, source: 'env', mode: 'token', status: 'connected', hermesVersion: '0.21.5' }
-          : { url: 'http://hermes-agent_web_1:18789', managed: true, source: 'env', mode: 'token', status: 'connected', hermesVersion: '0.21.5' }
+          ? { url: 'http://10.0.0.5:9119', managed: true, source: 'env', mode: 'token', status: 'connected', hermesVersion: '0.22.7' }
+          : { url: 'http://hermes-agent_web_1:18789', managed: true, source: 'env', mode: 'token', status: 'connected', hermesVersion: '0.22.7' }
     return (
       <Page title="Server" back={{ label: 'Settings', onClick: () => {} }}>
         <div>

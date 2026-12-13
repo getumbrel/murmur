@@ -47,12 +47,14 @@ export type ConnectionInfo = {
   error?: string
 }
 
-/**
- * The oldest Hermes with every API Murmur uses (0.21.4, tag v2026.9.21): the
- * first with client.capabilities, without which agents can't ask before risky
- * commands. Older ones also lack profiles.*, groups.* and session replay.
- */
-export const MIN_HERMES_VERSION = '0.21.4'
+/** The oldest Hermes Murmur supports for chats, calls and groups. */
+export const MIN_HERMES_VERSION = '0.22.7'
+
+/** Calendar tags predate the switch to semver. Hermes still sends the old release_date alongside its version. */
+export function outdatedHermes(version: string) {
+  const number = version.replace(/^v/, '')
+  return /^\d{4}\./.test(number) || olderThan(number, MIN_HERMES_VERSION)
+}
 
 /** a < b for dotted versions; anything after the numbers ("+canary…") is ignored. */
 export function olderThan(a: string, b: string) {
@@ -367,9 +369,6 @@ export function createHermes(target: Target) {
       await detect()
       info.mode = mode
       if (signIns) info.signIns = signIns
-      info.hermesVersion = version
-      if (fromImage) info.fromImage = true
-      if (version && olderThan(version, MIN_HERMES_VERSION)) Object.assign(info, { outdated: true, minVersion: MIN_HERMES_VERSION })
       for (let attempt = 0; ; attempt++) {
         const { headers, credential } = await restAuth()
         const res = await call('/api/sessions?limit=1', { headers })
@@ -394,6 +393,10 @@ export function createHermes(target: Target) {
       info.status = error instanceof ConnectError ? error.status : 'unreachable'
       info.error = error instanceof ConnectError ? error.message : COPY.unreachable
     }
+    // An update can take Hermes offline. Keep asking for it until a newer version answers.
+    info.hermesVersion = version
+    if (fromImage) info.fromImage = true
+    if (version && outdatedHermes(version)) Object.assign(info, { outdated: true, minVersion: MIN_HERMES_VERSION })
     checked = { info, at: Date.now() }
     return info
   }

@@ -5,8 +5,8 @@ import { Buddy } from '@/ui/buddy'
 import { ByUmbrel } from '@/ui/brand'
 import type { HermesConnection } from '@/state/connection'
 import { WindowControlsGap } from '@/ui/titlebar'
-import { hostOf } from './describe'
-import { isBuiltinHermes, isUmbrelHermes, useOnUmbrel } from './hermes-connection-form'
+import { hostOf, UPDATE_IMAGE } from './describe'
+import { isBuiltinHermes, useHermesOnThisUmbrel } from './hermes-connection-form'
 
 /**
  * In front of the app when its only Hermes is too old for Murmur: plainly
@@ -18,8 +18,7 @@ export function UpdateHermes({ connection: c, onCheck }: { connection: HermesCon
   const name = c.name || hostOf(c.url)
   // Murmur's own Hermes is updated by updating Murmur.
   const builtin = isBuiltinHermes(c)
-  const onUmbrel = useOnUmbrel()
-  const umbrel = builtin ? onUmbrel : isUmbrelHermes(c) || /umbrel/i.test(hostOf(c.url))
+  const umbrel = useHermesOnThisUmbrel(c)
 
   return (
     <main className="flex min-h-dvh flex-col bg-bg safe-px-6 safe-top safe-bottom">
@@ -33,7 +32,7 @@ export function UpdateHermes({ connection: c, onCheck }: { connection: HermesCon
         </h1>
         <p className="mt-2 text-subhead text-ink-2 text-pretty">
           {builtin ? 'Its built-in Hermes is' : `${name} is running Hermes`} {c.hermesVersion ?? 'an older version'}. Murmur needs{' '}
-          {c.minVersion ?? 'a newer version'} or newer.
+          {c.minVersion ? `${c.minVersion} or newer` : 'a newer version'}.
         </p>
         <div className="mt-6 w-full rounded-xl bg-fill-1 px-4 py-3.5 text-left text-subhead text-ink-2">
           {builtin ? (
@@ -43,17 +42,17 @@ export function UpdateHermes({ connection: c, onCheck }: { connection: HermesCon
                 <span className="font-medium text-ink">Murmur</span> and tap <span className="font-medium text-ink">Update</span>.
               </>
             ) : (
-              'Pull the latest Murmur and restart it.'
+              'Update Murmur and restart it with the same data folder.'
             )
           ) : umbrel ? (
             <>
-              On that Umbrel, open the <span className="font-medium text-ink">App Store</span>, find{' '}
+              Open the <span className="font-medium text-ink">App Store</span> on your Umbrel, find{' '}
               <span className="font-medium text-ink">Hermes Agent</span> and tap{' '}
               <span className="font-medium text-ink">Update</span>.
             </>
           ) : c.fromImage ? (
             // In a container, where `hermes update` can't apply.
-            'On the computer running Hermes, pull the newer Hermes image, then restart it.'
+            UPDATE_IMAGE
           ) : (
             <>
               On the computer running Hermes, run <code className="rounded-sm bg-fill-2 px-1 py-0.5 font-mono text-footnote text-ink">hermes update</code>, then restart it.

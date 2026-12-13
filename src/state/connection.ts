@@ -170,6 +170,7 @@ export function useHermesConnection() {
   const query = useQuery({ queryKey: connectionKey, queryFn: connectionApi.get, staleTime: 15_000, ...connectionStart })
 
   const switched = (next: HermesConnection) => {
+    if (next.outdated) return
     // A first run sets up the Hermes it was already showing: carry on with it.
     if (!takeListed()) return startOver()
     qc.setQueryData(connectionKey, next)

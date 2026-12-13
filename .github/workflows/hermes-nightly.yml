@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       image:
-        description: Hermes image to test
+        description: Hermes image to test (or "minimum" for the oldest supported release)
         default: nousresearch/hermes-agent:latest
       mail_plugin:
         description: murmur-mail to put into it ("pinned" for the pinned Umbrel image's, "add" for Murmur to add it; empty for the image's own)

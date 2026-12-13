@@ -1,12 +1,12 @@
 // Long chats stay light (src/state/long-chats.ts). What Murmur sets on an
 // agent is what Hermes acts on: a chat is summarized by 128K instead of at
-// three quarters of the window, an older tool result is sent to the model as a
-// line saying where the whole of it is kept once the chat is past 48K, and a
-// new agent starts out the way the main agent works. The fake model's window
+// three quarters of the window, an older tool result is sent to the model as
+// one line once the chat is past 48K, and a new agent starts out the way the
+// main agent works. The fake model's window
 // is 256K (Hermes's guess for a model it can't look up), so Hermes on its own
 // summarizes at 192K.
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { createAgent } from '@/state/agents'
 import { LIGHT } from '@/state/long-chats'
@@ -110,7 +110,7 @@ describe('a long chat', () => {
     expect(kinds.lastIndexOf('compacted')).toBeGreaterThan(kinds.indexOf('compacting'))
   })
 
-  it('sends an older tool result as a line saying where the whole of it is kept, from the next step past 48K', async () => {
+  it('sends an older tool result as one line from the next step past 48K', async () => {
     const plain = await plainAgent('untrimmed')
     const results = await toolResultsAfterALongChat(plain)
     // Hermes alone sends it whole, every step.
@@ -121,7 +121,9 @@ describe('a long chat', () => {
     await settled(agent)
     const trimmed = await toolResultsAfterALongChat(agent)
     expect(trimmed.every((r) => r.length < 1000)).toBe(true)
-    expect(trimmed.some((r) => r.includes('full result:'))).toBe(true)
+    // Hermes 0.22.7 summarizes the command. Where Hermes archives the result it says where to find it.
+    const marker = inject('hermes').version === '0.22.7' ? '[terminal] ran `seq ' : 'full result:'
+    expect(trimmed).toContainEqual(expect.stringContaining(marker))
   })
 
   it('starts a new agent out the way the main agent works, and keeps what an agent was given', async () => {

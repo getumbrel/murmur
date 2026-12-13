@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { Check, ChevronRight, RefreshCw } from 'lucide-react'
 import { Button } from '@/ui/button'
 import { Buddy, type BuddyState } from '@/ui/buddy'
+import { UPDATE_IMAGE } from '@/features/connection/describe'
 import { ByUmbrel } from '@/ui/brand'
 import { Spinner } from '@/ui/spinner'
 import { cn } from '@/lib/cn'
@@ -152,7 +153,7 @@ export function WhereStep({
     }
     const c = result.connection
     if (c.outdated) {
-      setPatch({ outdated: true, version: c.hermesVersion ?? shown.version })
+      setPatch({ outdated: true, version: c.hermesVersion ?? shown.version, fromImage: c.fromImage })
       return 'error'
     }
     if (c.status === 'needs-login') {
@@ -516,7 +517,7 @@ function FoundCard({
                 <span className="font-medium text-ink">Update</span>.
               </>
             ) : f.fromImage ? (
-              'On the computer running Hermes, pull the newer Hermes image, then restart it.'
+              UPDATE_IMAGE
             ) : (
               <>
                 On the computer running Hermes, run{' '}

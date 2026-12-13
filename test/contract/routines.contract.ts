@@ -37,7 +37,10 @@ import { placeLastChats, toAgent, type Profile } from '@/state/agents'
 import { parseUserMessage } from '@/features/media/parse'
 import { GATEWAY, agentName, api, connect, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { toolsTag, UMBREL_KEY, UMBREL_MACHINE } from './fake-model'
+import { olderThan } from '../../server/hermes.ts'
 
+const version = inject('hermes').version
+const strictJobs = !olderThan(version, '0.23.2')
 const agent = agentName('routines')
 const p = q(agent)
 const job = (id: string, action = '') => `/api/cron/jobs/${id}${action ? `/${action}` : ''}?${p}`
@@ -139,11 +142,12 @@ describe('making routines', () => {
     }
   })
 
-  it('takes only its own fields on a routine, and Murmur’s notes stay with the agent', async () => {
+  it('keeps Murmur’s notes with the agent, even where Hermes accepts extra fields', async () => {
     const made = await create('Noted', 'x', '0 8 * * *')
     // From 0.23.2 a routine takes nothing Hermes doesn't know, and refuses the whole change with it.
-    const refused = await api.call('PUT', job(made.id), { updates: { murmur_template: 'custom', name: 'Lost' } })
-    expect(refused.status).toBe(400)
+    const change = await api.call('PUT', job(made.id), { updates: { murmur_template: 'other', name: 'Changed' } })
+    expect(change.status).toBe(strictJobs ? 400 : 200)
+    expect((await api.get<Job>(job(made.id))).name).toBe(strictJobs ? 'Noted' : 'Changed')
     await api.put(job(made.id), { updates: { name: 'Renamed' } })
     const listed = (await api.get<Job[]>(`/api/cron/jobs?${p}`)).find((j) => j.id === made.id)!
     expect(listed).toMatchObject({ name: 'Renamed', deliver: 'local', enabled: true, state: 'scheduled' })
@@ -154,12 +158,14 @@ describe('making routines', () => {
     expect(await notes()).not.toHaveProperty(made.id)
   })
 
-  it('works a routine’s next run out in the timezone Murmur gives it, and won’t take the time itself', async () => {
+  it('takes the next run time or works it out in the timezone Murmur gives it', async () => {
     const made = await api.post<Job>(`/api/cron/jobs?${p}`, { name: 'Zoned', prompt: 'x', schedule: '0 8 * * *', deliver: 'local' })
     const next = new Date(Date.now() + 3 * 86_400_000)
     next.setUTCHours(8, 0, 0, 0)
     // What setNextRun tries first, for a Hermes up to 0.23.1.
-    expect((await api.call('PUT', job(made.id), { updates: { next_run_at: next.toISOString() } })).status).toBe(400)
+    const change = await api.call('PUT', job(made.id), { updates: { next_run_at: next.toISOString() } })
+    expect(change.status).toBe(strictJobs ? 400 : 200)
+    if (!strictJobs) expect(Date.parse(change.body.next_run_at)).toBe(next.getTime())
     for (const [zone, offset] of [['Asia/Tokyo', '+09:00'], ['Asia/Kolkata', '+05:30']]) {
       const zoned = await api.put<Job>(job(made.id), { updates: { timezone: zone } })
       expect(zoned.timezone).toBe(zone)
@@ -189,8 +195,6 @@ describe('a run', () => {
   beforeAll(async () => {
     chatty = await create('Flight watch', 'Check my flight [[say: Your flight to Lisbon moved to 14:10]]')
     expect(await trigger(chatty.id)).toMatchObject({ last_status: 'ok' })
-    // Up to Hermes 0.22.2 a run is named to the second, and two that start in the same second share one chat.
-    await sleep(1100)
     await trigger(chatty.id)
     ;[second, first] = await runs(chatty.id)
   })
@@ -199,10 +203,9 @@ describe('a run', () => {
     for (const run of [first, second]) {
       expect(run.source).toBe('cron')
       expect(runTitle(run.title)).toBe('Flight watch')
-      // Up to Hermes 0.22.2 its id says (`cron_<routine>_<when>`); after that, its own row.
       const row = await api.get<Run & { cron_job_id?: string }>(`/api/sessions/${run.id}?${p}`)
       expect(row.source).toBe('cron')
-      if (!run.id.startsWith('cron_')) expect(row.cron_job_id).toBe(chatty.id)
+      expect(row.cron_job_id).toBe(chatty.id)
       expect(await runOf(agent, run.id)).toEqual({ routineId: chatty.id })
     }
     expect(first.title).toMatch(/^Flight watch · [A-Z][a-z]{2} \d{1,2} \d{1,2}:\d{2}$/)
@@ -309,11 +312,15 @@ describe('a quiet run', () => {
     const answers = [
       '[SILENT]', ' [silent] ', 'SILENT', 'NO_REPLY', 'no reply', '*NO_REPLY*', '.SILENT.', '[静默]', '沉默',
       'Nothing changed since this morning.\n[SILENT]', 'NO_REPLY\n\nInbox is empty.', '[SILENT] No new mail.',
-      'The agent replied [SILENT] when there was nothing new.', 'Silent retry succeeded', '[SILENT', '',
-      'Good morning! Octopuses have three hearts.',
-      '`[SILENT]`', '```\n[SILENT]\n```', '`[SILENT]` Nothing new.', '[ SILENT ]', '[\u200bSILENT]', '[SLENT]', '[SLIENT]',
-      '[SIL', '[', '[审核]', '[URGENT]', '[SILVER]', '[SLENT] and the rest of the news', '```\n[SILENT]\nmore\n```',
+      'The agent replied [SILENT] when there was nothing new.', 'Silent retry succeeded', '',
+      'Good morning! Octopuses have three hearts.', '[URGENT]', '[SILVER]', '[SLENT] and the rest of the news',
     ]
+    // From 0.23.4 Hermes also catches a marker wrapped as code, cut short or misspelt.
+    if (!olderThan(version, '0.23.4')) answers.push(
+      '[SILENT',
+      '`[SILENT]`', '```\n[SILENT]\n```', '`[SILENT]` Nothing new.', '[ SILENT ]', '[\u200bSILENT]', '[SLENT]', '[SLIENT]',
+      '[SIL', '[', '[审核]', '```\n[SILENT]\nmore\n```',
+    )
     const script = 'import json,sys\nfrom gateway.response_filters import is_autonomous_silence_response as quiet\nprint(json.dumps([quiet(a) for a in json.loads(sys.argv[1])]))'
     const { stdout } = await promisify(execFile)('docker', ['exec', '-w', '/opt/hermes', inject('hermes').container, 'python', '-c', script, JSON.stringify(answers)])
     const hermes: boolean[] = JSON.parse(stdout)
@@ -324,10 +331,7 @@ describe('a quiet run', () => {
 describe('an agent’s runs', () => {
   it('are each placed with their routine, many new ones at once, and ones whose routine is gone', async () => {
     const tides = await create('Tide watch', 'Check the tides [[say: High tide at 6]]')
-    for (let i = 0; i < 4; i++) {
-      expect(await trigger(tides.id)).toMatchObject({ last_status: 'ok' })
-      await sleep(1100)
-    }
+    for (let i = 0; i < 4; i++) expect(await trigger(tides.id)).toMatchObject({ last_status: 'ok' })
     const theirs = (await runs(tides.id)).map((r) => r.id)
     expect(theirs).toHaveLength(4)
 
@@ -429,7 +433,6 @@ describe('a failed run', () => {
   it('isn’t a result, though Hermes’s apology is its answer, and says why; its routine counts it', async () => {
     const made = await create('Turned away', 'Look [[fail]]')
     await trigger(made.id)
-    await sleep(1100)
     await trigger(made.id)
     const [run] = await runs(made.id)
     const said = await read(run.id)
