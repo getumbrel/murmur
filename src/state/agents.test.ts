@@ -120,6 +120,19 @@ describe('a new agent', () => {
 })
 
 describe('a deleted agent', () => {
+  it.each([true, false])('checks the roster after an unfinished deletion (still listed: %s)', async (listed) => {
+    const qc = roster()
+    const off = new QueryObserver(qc, rosterQuery).subscribe(() => {})
+    rpc.mockResolvedValue({ sessions: [] })
+    api.delete = vi.fn(async () => { throw new Error('Run hermes profile delete zed') })
+    if (!listed) listProfiles.mockResolvedValue([{ name: 'default', is_default: true }])
+    await expect(deleteAgent(agent('zed'), qc)).rejects.toThrow('Hermes couldn’t finish removing this agent.')
+    expect(listProfiles).toHaveBeenCalled()
+    expect(qc.getQueryData<Agent[]>(agentsKey)?.some((a) => a.id === 'zed')).toBe(listed)
+    off()
+    qc.clear()
+  })
+
   it('has its chats that are open in Hermes closed first, so none outlives it there', async () => {
     const asked: string[] = []
     rpc.mockImplementation(async (method: string, params: { session_id?: string }) => {

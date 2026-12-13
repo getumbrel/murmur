@@ -28,6 +28,7 @@ import { agentName, botTitle } from '@shared/agents.ts'
 import { chatOfRoutine, fetchRunResult, knowRun, runOf } from '@/state/routines'
 import { refreshActivity } from '@/state/status'
 import { askRead, heardReads } from '@/state/seen'
+import { tellTabs } from './tabs'
 import { forgetSaid } from '@/state/said'
 import { deletedChats, stillOn } from '@/state/kept'
 
@@ -493,10 +494,13 @@ export function useInvalidateAgents() {
   return () => qc.invalidateQueries({ queryKey: agentsKey })
 }
 
+let rosterClient: QueryClient | undefined
+
 /** Latest chats move as they happen: Hermes says when any chat list changes. Mount once. */
 export function useFreshAgents() {
   const qc = useQueryClient()
   useEffect(() => {
+    rosterClient = qc
     let timer: ReturnType<typeof setTimeout> | undefined
     const off = gateway.onEvent((ev) => {
       if (ev.type !== 'sessions.changed') return
@@ -511,6 +515,7 @@ export function useFreshAgents() {
     return () => {
       off()
       offState()
+      rosterClient = undefined
       clearTimeout(timer)
     }
   }, [qc])
@@ -722,10 +727,21 @@ export async function writeMeta(
 }
 
 /** Remove an agent with its chats and memory. The main agent can't be deleted. */
-export async function deleteAgent(agent: Agent) {
+export async function deleteAgent(agent: Agent, qc = rosterClient) {
   if (agent.isDefault) throw new Error('The main agent can’t be deleted.')
-  await closeOpenChats(agent.id)
-  await api.delete(`/api/profiles/${encodeURIComponent(agent.id)}`)
+  const valid = stillOn(hermesOf(agent.id))
+  try {
+    await closeOpenChats(agent.id)
+    await api.delete(`/api/profiles/${encodeURIComponent(agent.id)}`)
+  } catch (cause) {
+    // Hermes can stop listing an agent before it finishes removing its files.
+    if (valid()) {
+      tellTabs(agent.id, { kind: 'roster' })
+      await qc?.invalidateQueries({ queryKey: agentsKey })
+    }
+    throw new Error('Hermes couldn’t finish removing this agent.', { cause })
+  }
+  if (!valid()) return
   // What its chats last said leaves Murmur's server with it.
   forgetSaid(agent.id)
   setPendingLook(agent.id)
