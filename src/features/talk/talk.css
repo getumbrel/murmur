@@ -165,6 +165,43 @@ html[data-fold='horizontal'] .talk-light:not([data-stage]) {
     margin-block: -37px;
   }
 }
+/* The face keeps its seat. While it works the first line brings its own space above it. */
+.talk-full[data-working] {
+  gap: 0;
+}
+.talk-work {
+  container-type: size;
+}
+.talk-work .text-title3 {
+  font-size: var(--text-title);
+}
+/* Hold the newest lines against the bottom as more words arrive. */
+.talk-tail {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.talk-tail > span {
+  flex: none;
+}
+
+/* A phone on its side can have less than six lines left below the face. */
+@container (height < 13rem) {
+  .talk-step-line { padding-top: 1rem; }
+  .talk-question { padding-bottom: 0.5rem; }
+  .talk-question .talk-tail { max-height: 2lh; }
+}
+@container (height < 9rem) {
+  .talk-step-line { padding-top: 0.5rem; }
+  .talk-question { padding-bottom: 0; }
+  .talk-question .talk-tail { max-height: 1lh; }
+}
+@container (height < 6.25rem) {
+  .talk-step-line .text-shimmer { -webkit-line-clamp: 1; }
+}
+
 .talk-activity {
   min-height: 22px;
   font-size: 15px;

@@ -54,3 +54,14 @@ export function reasoningLines(text: string): ReasoningLine[] {
   }
   return lines
 }
+
+/** The prose beneath the latest title. Don't show the next title as prose while its bold marks are still arriving. */
+export function latestThinking(text: string) {
+  const lines = reasoningLines(text)
+  if (lines.at(-1)?.text.trimStart().startsWith('**')) lines.pop()
+  return lines
+    .slice(lines.findLastIndex((line) => line.title) + 1)
+    .map((line) => line.text)
+    .join('\n')
+    .trim()
+}

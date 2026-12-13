@@ -79,6 +79,8 @@ type Talk = {
   spoken?: Spoken
   /** What the agent is doing: "Searching the web". */
   activity?: string
+  /** Your message at the start of the work shown on this call. */
+  workFrom?: string
   /** The voice it's moving to. */
   switching?: string
   stage: StageItem[]
@@ -233,6 +235,7 @@ export function startCall(opts: Partial<CallPlan> & {
     you: undefined,
     spoken: undefined,
     activity: undefined,
+    workFrom: undefined,
     stage: [],
     error: undefined,
     switching: undefined,
@@ -279,7 +282,7 @@ function startChained(profile: string, mine: number, setup?: Promise<unknown>) {
     speechStart: () => {
       // Saying something after its goodbye holds the line, until it's clear what it was.
       clearTimeout(parting)
-      set({ phase: 'hearing', hearing: undefined, you: undefined, error: undefined })
+      set({ phase: 'hearing', workFrom: undefined, hearing: undefined, you: undefined, error: undefined })
     },
     turn: (wav) => void heard(wav, mine),
     barge: () => {
@@ -289,7 +292,7 @@ function startChained(profile: string, mine: number, setup?: Promise<unknown>) {
       const id = get().chatId
       if (id && busy(id)) void stopReply(id)
       interrupted = true
-      set({ phase: 'hearing', spoken: undefined, you: undefined })
+      set({ phase: 'hearing', workFrom: undefined, spoken: undefined, you: undefined })
     },
     nothing: () => {
       if (get().phase !== 'hearing') return
@@ -363,7 +366,7 @@ function startLive(profile: string, name: string | undefined, mine: number, way:
       lastHeard = undefined
       // The voice answers some things itself: whatever you say after its goodbye, the call goes on.
       stay()
-      set({ phase: 'hearing', hearing: words, you: undefined, spoken: undefined, error: undefined })
+      set({ phase: 'hearing', workFrom: undefined, hearing: words, you: undefined, spoken: undefined, error: undefined })
     },
     heard: (text) => {
       if (!now()) return
@@ -613,7 +616,7 @@ export function endCall() {
   release = undefined
   void awake?.release().catch(() => {})
   awake = undefined
-  set({ open: false, minimized: false, level: 0, spoken: undefined, activity: undefined, switching: undefined })
+  set({ open: false, minimized: false, workFrom: undefined, level: 0, spoken: undefined, activity: undefined, switching: undefined })
 }
 
 /** Its goodbye is said: a moment for one more thing, then it hangs up. */
@@ -621,7 +624,7 @@ function part() {
   watch?.()
   watch = undefined
   mic?.setMode('listen')
-  set({ phase: 'listening', activity: undefined, spoken: undefined, hearing: undefined, you: undefined })
+  set({ phase: 'listening', activity: undefined, workFrom: undefined, spoken: undefined, hearing: undefined, you: undefined })
   clearTimeout(parting)
   const mine = run
   // Still saying it (the live voice can finish its own words first): once it's quiet, this starts again.
@@ -724,7 +727,7 @@ function ask(chatId: string, text: string, mine: number) {
   const itemId = `talk-${Date.now()}-${++turn}`
   spokenIds.add(itemId)
   // What's on the stage stays for the next turn ("open that one"), until this one brings something.
-  set({ you: text, hearing: undefined, phase: 'thinking', activity: undefined, error: undefined })
+  set({ you: text, workFrom: itemId, hearing: undefined, phase: 'thinking', activity: undefined, error: undefined })
   const context = recent(chatId)
   void send(chatId, text, [], { itemId, voice: { interrupted, context } }).catch(() => {})
   interrupted = false
@@ -1006,7 +1009,7 @@ function settle() {
   watch = undefined
   mic?.setMode('listen')
   // It has answered: your words don't come back once its own have gone.
-  set({ phase: 'listening', activity: undefined, spoken: undefined, hearing: undefined, you: undefined })
+  set({ phase: 'listening', activity: undefined, workFrom: undefined, spoken: undefined, hearing: undefined, you: undefined })
   cutOver()
 }
 

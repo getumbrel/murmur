@@ -7,9 +7,10 @@ import type { ChatItem } from './types'
 import { didSummary, pastLabel, toolCategory } from './tool-labels'
 import { ToolIcon } from './tool-icon'
 import { AppIcon } from '@/features/apps/app-icon'
-import { formatDuration, formatStep } from './format'
+import { formatDuration } from './format'
 import { LOCAL_WAIT } from './errors'
-import { currentTitle, reasoningLines } from './reasoning'
+import { reasoningLines } from './reasoning'
+import { liveLine, said, stepTime, toolWords } from './work-line'
 import './work.css'
 
 export type ToolItem = Extract<ChatItem, { kind: 'tool' }>
@@ -19,8 +20,6 @@ export type ApprovalItem = Extract<ChatItem, { kind: 'approval' }>
 export type WorkItem = ToolItem | ThinkingItem | ApprovalItem
 
 const timed = (items: WorkItem[]) => items.filter((i) => i.kind !== 'approval')
-
-const said = (label: string, detail?: string) => (detail ? `${label} · ${detail}` : label)
 
 /** What happened, in human words: "Searched the web · 19s", "Thought for 8s", "Worked for 34s · 5 steps". */
 export function summary(items: WorkItem[]) {
@@ -34,7 +33,7 @@ export function summary(items: WorkItem[]) {
   const only = items.length === 1 ? items[0] : undefined
   // A single step says it all: "Read notes.md · 2s".
   if (only?.kind === 'tool') {
-    const what = said(pastLabel(only.label), only.detail)
+    const what = said(toolWords(only), only.detail)
     return only.status === 'error' ? `${what} · Didn’t finish` : time ? `${what} · ${time}` : what
   }
   // Getting ready to answer isn't something it did for you, but it's where the time went.
@@ -51,17 +50,6 @@ export function summary(items: WorkItem[]) {
   return time ? `Worked for ${time} · ${tools.length} steps` : `${tools.length} steps`
 }
 
-function liveLine(items: WorkItem[]) {
-  const last = items.at(-1)
-  if (last?.kind === 'tool' && last.status === 'running') {
-    return { key: last.id, text: said(last.label, last.detail), state: 'working' as const }
-  }
-  // What it's thinking about, when its reasoning comes in titled sections: each new one rolls in.
-  const title = last?.kind === 'thinking' && currentTitle(last.text)
-  if (title) return { key: `${last.id}:${title}`, text: title, state: 'thinking' as const }
-  return { key: 'thinking', text: 'Thinking', state: 'thinking' as const }
-}
-
 const spring = { type: 'spring', duration: 0.35, bounce: 0 } as const
 const swap = { duration: 0.28, ease: [0.16, 1, 0.3, 1] } as const
 
@@ -73,7 +61,7 @@ const swap = { duration: 0.28, ease: [0.16, 1, 0.3, 1] } as const
 export function Work({ items, live, hue, seed }: { items: WorkItem[]; live: boolean; hue: number; seed?: string }) {
   const [open, setOpen] = useState(false)
   const reduce = useReducedMotion()
-  const line = live ? liveLine(items) : null
+  const line = live ? liveLine(items.at(-1)) : null
   // One step is already said in full on the line itself; there's nothing more to open.
   const only = items.length === 1 ? items[0] : undefined
   const canOpen = items.length > 1 || only?.kind === 'approval' || (only?.kind === 'thinking' && !!only.text.trim())
@@ -171,7 +159,7 @@ const Step = memo(function Step({
   const [rising] = useState(rise)
   const running = item.kind === 'tool' ? item.status === 'running' : item.kind === 'thinking' && item.streaming
   const failed = item.kind === 'tool' && item.status === 'error'
-  const took = item.kind !== 'approval' && item.endedAt ? formatStep(item.endedAt - item.startedAt) : ''
+  const took = stepTime(item)
   // Only a step you watched finish draws its check.
   const watched = useRef(false)
   if (running) watched.current = true
@@ -185,7 +173,7 @@ const Step = memo(function Step({
     ) : (
       <ToolIcon category={toolCategory(item.name)} size={13} />
     )
-    label = running ? item.label : pastLabel(item.label)
+    label = toolWords(item)
     detail = item.detail
   } else if (item.kind === 'approval') {
     const Icon = item.status === 'approved' ? ShieldCheck : item.status === 'expired' ? Clock : Ban

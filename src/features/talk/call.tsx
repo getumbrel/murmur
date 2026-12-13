@@ -16,6 +16,7 @@ import { MachineScreen } from '@/features/machine/machine-screen'
 import { useShowable } from '@/state/screen'
 import { HandCard, Peek } from '@/features/screen'
 import { reelShift } from './spoken'
+import { CallWork } from './work'
 import { groups, hasPhotos, stepsTitle } from './stage-groups'
 import { FindPhotos, StagePhotos, type StagePhoto } from './stage-photos'
 import { endCall, finishTurn, setMinimized, setMuted, useTalk, voicePosition, type Phase, type StageItem, type Step } from './talk'
@@ -94,6 +95,7 @@ function Surface({ name, hue, seed, local, voice, onType, onSetup, style }: Prop
   const onItsOwn = useTalk((s) => s.local)
   const reduce = useReducedMotion()
   const onStage = stage.length > 0
+  const working = phase === 'thinking' && !switching
   const buddy = buddyFor(phase, !!activity)
 
   // It grows out of the call button and folds back into it.
@@ -168,7 +170,13 @@ function Surface({ name, hue, seed, local, voice, onType, onSetup, style }: Prop
               <motion.div layoutId="talk-buddy" className="flex-none" transition={{ type: 'spring', duration: 0.55, bounce: 0.12 }}>
                 <Buddy hue={hue} size={40} seed={seed} state={buddy} />
               </motion.div>
-              <Label phase={phase} activity={activity} switching={switching} />
+              {working ? (
+                <div className="min-w-0 flex-1 text-subhead font-medium">
+                  <CallWork compact />
+                </div>
+              ) : (
+                <Label phase={phase} activity={activity} switching={switching} />
+              )}
               <Bars phase={phase} />
             </div>
             <Stage items={stage} name={name} hue={hue} seed={seed} />
@@ -177,7 +185,7 @@ function Surface({ name, hue, seed, local, voice, onType, onSetup, style }: Prop
             </div>
           </div>
         ) : (
-          <div className="talk-full">
+          <div className="talk-full" data-working={working || undefined}>
             <div className="talk-face">
               <motion.div
                 layoutId="talk-buddy"
@@ -185,64 +193,70 @@ function Surface({ name, hue, seed, local, voice, onType, onSetup, style }: Prop
                 animate={{ scale: 1, opacity: 1 }}
                 transition={{ type: 'spring', duration: 0.6, bounce: 0.18, delay: reduce ? 0 : 0.12 }}
               >
-                <Buddy hue={hue} size={148} seed={seed} state={buddy} label={labelFor(phase, activity, switching)} />
+                <Buddy hue={hue} size={148} seed={seed} state={buddy} label={working ? undefined : labelFor(phase, activity, switching)} />
               </motion.div>
             </div>
-            <div className="talk-activity" aria-live="polite">
-              <AnimatePresence mode="wait">
-                {phase === 'waiting' ? (
-                  // It's asking you something on screen (an OK, a question): show the chat.
-                  <motion.button
-                    key="waiting"
-                    type="button"
-                    className="talk-needs pressable"
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    onClick={() => setMinimized(true)}
-                  >
-                    {name} needs you · Show
-                  </motion.button>
-                ) : switching || phase === 'connecting' ? (
-                  // Until it can really hear you, it says so.
-                  <motion.span
-                    key={switching ?? 'connecting'}
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    transition={{ duration: 0.2 }}
-                    className="text-shimmer"
-                  >
-                    {switching ? `Switching to ${switching}` : 'Connecting…'}
-                  </motion.span>
-                ) : phase === 'ended' ? (
-                  // It said goodbye and hung up.
-                  <motion.span
-                    key="ended"
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.2 }}
-                    className="text-ink-2"
-                  >
-                    Call ended
-                  </motion.span>
-                ) : (
-                  (phase === 'thinking' || phase === 'transcribing') && (
-                    <motion.span
-                      key={activity ?? 'thinking'}
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -6 }}
-                      transition={{ duration: 0.2 }}
-                      className="text-shimmer"
-                    >
-                      {activity ?? 'Thinking'}
-                    </motion.span>
-                  )
-                )}
-              </AnimatePresence>
-            </div>
-            <Caption />
+            {working ? (
+              <CallWork />
+            ) : (
+              <>
+                <div className="talk-activity" aria-live="polite">
+                  <AnimatePresence mode="wait">
+                    {phase === 'waiting' ? (
+                      // It's asking you something on screen (an OK, a question): show the chat.
+                      <motion.button
+                        key="waiting"
+                        type="button"
+                        className="talk-needs pressable"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        onClick={() => setMinimized(true)}
+                      >
+                        {name} needs you · Show
+                      </motion.button>
+                    ) : switching || phase === 'connecting' ? (
+                      // Until it can really hear you, it says so.
+                      <motion.span
+                        key={switching ?? 'connecting'}
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.2 }}
+                        className="text-shimmer"
+                      >
+                        {switching ? `Switching to ${switching}` : 'Connecting…'}
+                      </motion.span>
+                    ) : phase === 'ended' ? (
+                      // It said goodbye and hung up.
+                      <motion.span
+                        key="ended"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.2 }}
+                        className="text-ink-2"
+                      >
+                        Call ended
+                      </motion.span>
+                    ) : (
+                      phase === 'transcribing' && (
+                        <motion.span
+                          key="transcribing"
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          transition={{ duration: 0.2 }}
+                          className="text-shimmer"
+                        >
+                          Thinking
+                        </motion.span>
+                      )
+                    )}
+                  </AnimatePresence>
+                </div>
+                <Caption />
+              </>
+            )}
           </div>
         )}
 

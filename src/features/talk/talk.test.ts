@@ -304,6 +304,23 @@ describe('its browser on a call', () => {
     vi.useRealTimers()
   })
 
+  it('follows only the current spoken question and never reads its work aloud', async () => {
+    const thought = { kind: 'thinking', id: 't', text: 'I’ll check the price.', streaming: true, startedAt: 1 }
+    const next = await asked(thought, tool('read_file', 'coffee.txt'))
+    expect(useTalk.getState().workFrom).toBe((items[0] as { id: string }).id)
+    expect(said).not.toHaveBeenCalled()
+    expect(told).not.toHaveBeenCalled()
+    on.saying('One moment.')
+    expect(useTalk.getState().phase).toBe('speaking')
+    on.said()
+    expect(useTalk.getState().phase).toBe('thinking')
+    on.hearing('Actually')
+    on.heard('Actually, how much is it?')
+    next(thought)
+    expect(useTalk.getState().workFrom).toBeUndefined()
+    expect(said).not.toHaveBeenCalled()
+  })
+
   it('shows a machine it drives as one screen, its latest picture', async () => {
     const shot = (n: number) => ({ key: 'umbrel/ubuntu', machine: 'ubuntu', path: `/opt/data/${n}.jpg`, w: 1280, h: 800 })
     const step = (n: number) => ({ ...tool('mcp__umbrel__control_machine', '', 'done'), id: `m${n}`, shot: shot(n) })

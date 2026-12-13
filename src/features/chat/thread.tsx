@@ -57,7 +57,8 @@ import { BubbleQuote, REPLY_SURFACE, ReplyFace, ReplyPill, passageRange, sourceO
 import { splitQuotes } from '@/features/media/parse'
 import { useMedia } from '@/lib/use-media'
 import { BrowserCard, browserKey, foldedIn, HandCard, placeBrowsers } from '@/features/screen'
-import { ASK_TOOL, OPENS_PAGES } from '@/state/screen'
+import { OPENS_PAGES } from '@/state/screen'
+import { toolDisplay } from './work-line'
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
 
@@ -197,12 +198,13 @@ function toRows(items: ChatItem[], busy: boolean, live: Set<string>): Row[] {
     const last = section.blocks.at(-1)
     // The same failure reported twice (as an event and as the reply's end) reads once.
     if (item.kind === 'error' && last?.kind === 'error' && last.item.message === item.message) continue
-    // Sending helpers off: their card takes the step's place as soon as the call returns (a failed one stays a step).
-    if (item.kind === 'tool' && item.name === 'delegate_task' && item.status === 'running') continue
-    // Asking for a hand: a card while it waits, then a line once it's handed back (unanswered, it's just a step).
-    if (item.kind === 'tool' && item.name === ASK_TOOL && (item.status === 'running' || item.took !== undefined)) {
-      section.blocks.push({ kind: 'hand', id: item.id, item })
-      continue
+    if (item.kind === 'tool') {
+      const display = toolDisplay(item)
+      if (display === 'hidden') continue
+      if (display === 'hand') {
+        section.blocks.push({ kind: 'hand', id: item.id, item })
+        continue
+      }
     }
     if (item.kind === 'compaction') {
       // Summarizing the chat so far is a moment in the reply, not one of its steps.
