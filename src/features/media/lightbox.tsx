@@ -607,7 +607,11 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
         if (e.key === 'Tab' && !chrome && !closing.current) {
           e.preventDefault()
           flushSync(() => setChrome(true))
-          closeButton.current?.focus({ preventScroll: true })
+          // Rejoin the same Tab loop from either direction after hiding the controls.
+          const last = e.shiftKey && Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:enabled, a[href]'))
+            .filter((el) => el.getClientRects().length).at(-1)
+          const target = last || closeButton.current
+          target?.focus({ preventScroll: true })
         }
         if (e.key === 'ArrowRight') turn(1)
         if (e.key === 'ArrowLeft') turn(-1)
