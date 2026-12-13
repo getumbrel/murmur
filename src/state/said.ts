@@ -305,8 +305,6 @@ type Standing = {
   behind: Set<string>
   /** The server's line when this device learned its own, with the reading of the chat it was from. */
   against?: Said
-  /** The server has said the same since: anything else it says from here on is newer. */
-  met: boolean
   /** When the server first answered from a later reading of the chat with a line that isn't this one (this device's clock). */
   doubted?: number
 }
@@ -349,7 +347,7 @@ const wordsOf = (line: Said | null | undefined) => (line ? `${line.by}\n${line.t
 function stand(chat: Pick<Chat, 'id' | 'profile'>, line: Said | null, passed: (Said | null)[], theirs: Said | undefined) {
   const before = standing.get(chat.id)
   // What it knew to be older before still is, unless the server had caught up: then only what's passed since.
-  const behind = new Set(before && !before.met && before.agent === chat.profile ? before.behind : [])
+  const behind = new Set(before?.agent === chat.profile ? before.behind : [])
   for (const older of [...passed, theirs]) {
     // (Said again, it's the latest of them again.)
     behind.delete(wordsOf(older))
@@ -360,7 +358,7 @@ function stand(chat: Pick<Chat, 'id' | 'profile'>, line: Said | null, passed: (S
     if (behind.size <= BEHIND) break
     behind.delete(oldest)
   }
-  standing.set(chat.id, { agent: chat.profile, line, behind, against: theirs, met: false })
+  standing.set(chat.id, { agent: chat.profile, line, behind, against: theirs })
 }
 
 /** Read from Hermes (or begun here), as opposed to shown from this device's own copy while Hermes can't be read. */
@@ -415,25 +413,19 @@ export function serverSaid(agentId: string, said: Record<string, Said>, { readin
     const words = wordsOf(theirs)
     // Opened by link before the first list arrived: an unfamiliar line can still be
     // the server's old copy. Wait for it to finish reading before giving way.
-    if (reading && !mine.met && !mine.against && words !== wordsOf(mine.line)) continue
+    if (reading && !mine.against && words !== wordsOf(mine.line)) continue
     // The very line it had when this device learned its own, whatever that line reads like; or another this device knows to be older.
     const theSame = !!theirs && !!mine.against && theirs.at === mine.against.at && words === wordsOf(mine.against)
-    if (!mine.met && (theSame || (words !== wordsOf(mine.line) && mine.behind.has(words)))) {
+    if (theSame || (words !== wordsOf(mine.line) && mine.behind.has(words))) {
       // From the reading it was from then (or with nothing to say which): it hasn't read the chat since.
       if (theirs?.v === undefined || theirs.v === mine.against?.v) continue
       // It has, and this still isn't what it says: this device's line has its grace, and then the server's word, once it's done reading, is the word.
       mine.doubted ??= now
       if (reading || now - mine.doubted < GRACE_MS) continue
-      standing.delete(id)
-      changed = true
-    } else if (words === wordsOf(mine.line)) {
-      mine.met = true
-      mine.doubted = undefined
-    } else {
-      // Caught up before and saying something else now, or saying something this device never saw go by.
-      standing.delete(id)
-      changed = true
     }
+    // Caught up or moved on: the server's words stand now, with the time it gives them.
+    standing.delete(id)
+    changed = true
   }
   if (changed) turned()
 }
@@ -442,7 +434,7 @@ export function serverSaid(agentId: string, said: Record<string, Said>, { readin
 export function graceEnds(agentId: string) {
   let ends: number | undefined
   for (const mine of standing.values()) {
-    if (mine.agent === agentId && !mine.met && mine.doubted !== undefined) ends = Math.min(ends ?? Infinity, mine.doubted + GRACE_MS)
+    if (mine.agent === agentId && mine.doubted !== undefined) ends = Math.min(ends ?? Infinity, mine.doubted + GRACE_MS)
   }
   return ends
 }

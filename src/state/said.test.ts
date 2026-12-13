@@ -140,6 +140,15 @@ describe('the server’s lines and this device’s, together', () => {
     happens([you('Hi', HERMES - 1000), agent('Hello!', HERMES)])
   }
 
+  it('uses Hermes’s time when it catches up and when the same words are said again', () => {
+    opened()
+    happens([...chats.c1.items, agent('Done.', 9000)])
+    answers({ c1: said('Done.', HERMES + 60_000) })
+    expect(shown()).toBe(server.c1)
+    answers({ c1: said('Done.', HERMES + 120_000) })
+    expect(shown()).toBe(server.c1)
+  })
+
   it('shows a reply that has just landed here, until the server has read it too', () => {
     opened()
     happens([...chats.c1.items, you('Any flights to Lisbon?', 5000)])
