@@ -6,9 +6,9 @@ import { create } from 'zustand'
 import { keepPreviousData, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { api } from '@/hermes/rest'
-import { isOpen } from '@/hermes/gateway'
+import { useConnections } from '@/hermes/gateway'
 import { hermesIds, hermesOf, noteHome } from '@/hermes/instance'
-import { fetchChatRows, readable, useAgents, type Agent } from '@/state/agents'
+import { agentsKey, fetchChatRows, readable, useAgents, type Agent, type ChatSummary } from '@/state/agents'
 import { plainLine } from '@shared/message.ts'
 import type { Found } from '@/state/seek'
 
@@ -43,7 +43,7 @@ export type SearchResult = {
 }
 
 const HIDDEN_SOURCES = ['cron', 'bot_room']
-const hidden = (source?: string | null, title?: string | null) =>
+export const hidden = (source?: string | null, title?: string | null) =>
   HIDDEN_SOURCES.includes(source ?? '') || (title ?? '').startsWith('Group: ')
 
 // Attachment paths read as their file names: "MEDIA:/opt/data/fruits.csv" → "fruits.csv".
@@ -140,7 +140,7 @@ async function searchAgent(agent: Agent, q: string, signal?: AbortSignal): Promi
   })
 }
 
-type Session = {
+export type Session = {
   id: string
   title?: string | null
   preview?: string | null
@@ -152,6 +152,27 @@ type Session = {
 
 /** How many of an agent's chats are searched by name: the most recently active, two pages of them. */
 const TITLES = 200
+
+/** A confirmed deletion or rename reaches even lists that aren't on screen to be refreshed. */
+export function changeChatName(qc: QueryClient, agentId: string, id: string, title?: string) {
+  const edit = <T extends { id: string }>(rows: T[]) =>
+    title === undefined ? rows.filter((r) => r.id !== id) : rows.map((r) => r.id === id ? { ...r, title } : r)
+  const list = ['chats', agentId]
+  const titles = ['chat-titles', agentId]
+  // A request already on its way could put the old name back.
+  void qc.cancelQueries({ queryKey: titles })
+  void qc.cancelQueries({ queryKey: list, predicate: (q) => q.queryKey[2] !== 'said' })
+  qc.setQueryData<Session[]>(titles, (rows) => rows && edit(rows))
+  for (const key of [list, [...list, 'archived']]) qc.setQueryData<ChatSummary[]>(key, (rows) => rows && edit(rows))
+  qc.setQueryData<{ pinned: ChatSummary[] }>([...list, 'activity'], (a) => a && { ...a, pinned: edit(a.pinned) })
+  const roster = qc.getQueryState<Agent[]>(agentsKey)
+  if (roster?.data?.some((a) => a.id === agentId && a.lastChat?.id === id)) {
+    qc.setQueryData(agentsKey, roster.data.map((agent) =>
+      agent.id === agentId && agent.lastChat?.id === id ? { ...agent, lastChat: edit([agent.lastChat])[0] } : agent,
+    ), { updatedAt: roster.dataUpdatedAt })
+  }
+  void qc.resetQueries({ queryKey: ['search'] })
+}
 
 /** Chats whose name matches: people search by what they called a chat. Lists are cached briefly. */
 async function searchTitles(qc: QueryClient, agent: Agent, q: string): Promise<SearchResult[]> {
@@ -199,16 +220,19 @@ export function useChatSearch(input: string, delay = 220): ChatSearch {
   const { data: agents = [] } = useAgents()
   const query = useDebounced(input.trim(), delay)
   const ready = query.length >= MIN_QUERY && agents.length > 0
-  const ids = agents.map((a) => a.id).join(',')
+  // When another server comes back, the same words have more chats to search.
+  const links = useConnections()
+  const several = hermesIds().length > 1
+  const asked = several ? agents.filter((a) => links[hermesOf(a.id) ?? '']?.state === 'open') : agents
+  const ids = asked.map((a) => a.id).join(',')
 
   const res = useQuery({
     queryKey: ['search', query, ids],
-    enabled: ready,
+    enabled: ready && !!asked.length,
     placeholderData: keepPreviousData,
-    staleTime: 15_000,
+    staleTime: several ? 0 : 15_000,
     queryFn: async ({ signal }) => {
-      // With several Hermes, one that's away is left out: the others' chats are found without waiting for it.
-      const asked = hermesIds().length > 1 ? agents.filter((a) => isOpen(hermesOf(a.id))) : agents
+      if (!asked.length) throw new Error('No server connected')
       const [settled, titled] = await Promise.all([
         Promise.allSettled(asked.map((a) => searchAgent(a, query, signal))),
         Promise.allSettled(asked.map((a) => searchTitles(qc, a, query))),
@@ -230,7 +254,7 @@ export function useChatSearch(input: string, delay = 220): ChatSearch {
     query: ready ? query : '',
     results: ready ? (res.data ?? []) : [],
     searching: input.trim().length >= MIN_QUERY && (typing || res.isFetching),
-    failed: ready && res.isError && !res.data,
+    failed: ready && (!asked.length || (res.isError && !res.data)),
     retry: () => void res.refetch(),
   }
 }

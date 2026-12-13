@@ -6,6 +6,7 @@ import { useLocation } from 'wouter'
 import { MotionConfig } from 'motion/react'
 import { Info } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { changeChatName } from '@/state/search'
 import { toast } from 'sonner'
 import { AskAgainContext, Thread, type AskAgain } from '@/features/chat/thread'
 import { RunHeader, useRunItems } from '@/features/routines/run-view'
@@ -621,6 +622,7 @@ export function ChatScreen({ agentId, chatId }: { agentId: string; chatId?: stri
           }
           return void renameChat(id, arg).then(
             () => {
+              changeChatName(qc, agentId, id, arg)
               void qc.invalidateQueries({ queryKey: ['chats', agentId] })
               toast.success(`Renamed to “${arg}”`)
             },

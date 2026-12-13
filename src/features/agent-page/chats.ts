@@ -8,6 +8,7 @@ import { replaceGone } from '@/lib/transitions'
 import { routineRunsKey, useContinuedRuns, useRoutineNews, type RoutineRun } from '@/state/routines'
 import { deleteChat, updateChat, type ChatChange } from '@/state/chats'
 import { setDeleted } from '@/state/made'
+import { changeChatName } from '@/state/search'
 import { settledAt, useChatActivities, useChatUnread, type ChatActivity } from '@/state/status'
 import { heardReads } from '@/state/seen'
 import { resultLine, standingResults } from '@shared/routines.ts'
@@ -349,10 +350,7 @@ function chatActions(qc: QueryClient, agentId: string) {
   const rename = (chat: AgentChat, title: string) =>
     lane(chat, async () => {
       await change(chat, { title })
-      const named = <T extends ChatSummary>(c: T) => (c.id === chat.id ? { ...c, title } : c)
-      qc.setQueryData<ChatSummary[]>(list, (l) => l?.map(named))
-      qc.setQueryData<AgentChat[]>(archivedKey(agentId), (l) => l?.map(named))
-      qc.setQueryData<Activity>(activityKey(agentId), (a) => a && { ...a, pinned: a.pinned.map(named) })
+      changeChatName(qc, agentId, chat.id, title)
       void settle()
     })
 
@@ -377,6 +375,7 @@ function chatActions(qc: QueryClient, agentId: string) {
           return
         }
         // If it's the chat you came here from, Back goes to the main chat (or Home) instead.
+        changeChatName(qc, agentId, chat.id)
         const to = away(chat)
         for (const path of new Set([
           `/chat/${agentId}/${chat.id}`,

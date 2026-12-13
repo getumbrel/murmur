@@ -8,7 +8,8 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { gateway, type GatewayEvent } from '@/hermes/gateway'
 import { refreshActivity } from '@/state/status'
-import { hermesOf, profileOf } from '@/hermes/instance'
+import { agentIdOn, hermesOf, profileOf } from '@/hermes/instance'
+import { changeChatName } from '@/state/search'
 import { SAID_WHOLE_MS } from '@shared/said.ts'
 
 /** Hermes 0.22's `browser_vault` with action save_login, or 0.21's `browser_vault_save_login`. */
@@ -19,6 +20,7 @@ const savedLogin = (name: string, args: unknown) =>
 export function wireSessionLists(qc: QueryClient) {
   let timer: ReturnType<typeof setTimeout> | undefined
   const later = new Map<string, ReturnType<typeof setTimeout>>()
+  let changed = new Map<string, Set<string>>()
   gateway.onEvent((ev) => {
     if (ev.type === 'tool.complete') {
       const done = (ev as GatewayEvent<'tool.complete'>).payload
@@ -29,11 +31,22 @@ export function wireSessionLists(qc: QueryClient) {
     // the server's full-list interval, even if this was the last event of the day.
     const { profiles, changes, full_refresh } = (ev as GatewayEvent<'sessions.changed'>).payload ?? {}
     const affected = new Set([...(profiles ?? []), ...(changes ?? []).map((c) => c.profile)])
+    const matches = (agent: string) =>
+      (!ev.hermes || hermesOf(agent) === ev.hermes) && (full_refresh || !affected.size || affected.has(profileOf(agent)))
+    for (const change of changes ?? []) {
+      const agent = agentIdOn(ev.hermes, change.profile)
+      const ids = changed.get(agent) ?? new Set<string>()
+      for (const id of change.session_ids ?? []) ids.add(id)
+      changed.set(agent, ids)
+      for (const id of change.deleted_ids ?? []) changeChatName(qc, agent, id)
+    }
+    // Title pages are only consulted by search. An invalidated page can still
+    // be read offline, so discard it as soon as its chats change.
+    qc.removeQueries({ queryKey: ['chat-titles'], predicate: (q) => matches(String(q.queryKey[1])) })
     for (const { queryKey } of qc.getQueryCache().findAll({ queryKey: ['chats'], type: 'active' })) {
       const [, agent, what] = queryKey
       if (what !== 'said' || typeof agent !== 'string') continue
-      if (ev.hermes && hermesOf(agent) !== ev.hermes) continue
-      if (!full_refresh && affected.size && !affected.has(profileOf(agent))) continue
+      if (!matches(agent)) continue
       clearTimeout(later.get(agent))
       later.set(agent, setTimeout(() => {
         later.delete(agent)
@@ -42,8 +55,24 @@ export function wireSessionLists(qc: QueryClient) {
     }
     clearTimeout(timer)
     timer = setTimeout(async () => {
+      const batch = changed
+      changed = new Map()
       await refreshActivity()
+      qc.removeQueries({ queryKey: ['search'], type: 'inactive' })
+      void qc.invalidateQueries({ queryKey: ['search'] })
       void qc.invalidateQueries({ queryKey: ['chats'] })
+      // An inactive list can still supply names to offline search. Only ask again
+      // for lists that actually hold a row Hermes said changed.
+      void qc.refetchQueries({
+        queryKey: ['chats'],
+        type: 'inactive',
+        predicate: ({ queryKey: [, agent, what], state, options }) => {
+          const ids = batch.get(String(agent))
+          if (!ids?.size || !options.queryFn || what === 'said') return false
+          const rows = what === 'activity' ? (state.data as { pinned?: unknown } | undefined)?.pinned : state.data
+          return Array.isArray(rows) && rows.some((row) => ids.has(row.id))
+        },
+      })
       void qc.invalidateQueries({ queryKey: ['routine-runs'] })
       void qc.invalidateQueries({ queryKey: ['routine-job-runs'] })
     }, 400)

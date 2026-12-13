@@ -23,6 +23,33 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+it('refreshes an inactive list that holds a renamed chat when another device changes it', async () => {
+  const emit = listen()
+  const key = ['chats', 'default']
+  let title = 'Before'
+  await client.fetchQuery({ queryKey: key, queryFn: () => [{ id: 'c', title }] })
+  title = 'After'
+  emit({ changes: [{ profile: 'default', seq: 1, session_ids: ['c'] }] })
+  emit({ changes: [{ profile: 'other', seq: 1, session_ids: ['different'] }] })
+  await vi.advanceTimersByTimeAsync(500)
+  expect(client.getQueryData(key)).toEqual([{ id: 'c', title: 'After' }])
+})
+
+it('forgets deleted rows from both changes in a burst, including inactive title pages', async () => {
+  const emit = listen()
+  for (const profile of ['default', 'other']) {
+    const rows = [{ id: 'gone', title: 'Old', message_count: 1 }]
+    client.setQueryData(['chat-titles', profile], rows)
+    client.setQueryData(['chats', profile, 'archived'], rows)
+    emit({ changes: [{ profile, seq: 1, deleted_ids: ['gone'] }] })
+  }
+  await vi.advanceTimersByTimeAsync(500)
+  for (const profile of ['default', 'other']) {
+    expect(client.getQueryData(['chat-titles', profile]) ?? []).toEqual([])
+    expect(client.getQueryData(['chats', profile, 'archived'])).toEqual([])
+  }
+})
+
 it.each([{}, { changes: [{ profile: 'default', seq: 1, session_ids: ['older', 'archived'] }] }])(
   'rechecks older and archived lines after a single change with no focus or polling (%j)', async (event) => {
     const emit = listen()
