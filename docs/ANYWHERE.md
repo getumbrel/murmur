@@ -5,7 +5,7 @@ Anywhere is how Murmur's own app on a phone reaches a person's Murmur: at home, 
 - **One code, once.** Settings › Devices › Add a device shows a code. The phone scans it (or opens it, when Murmur is open on that same phone), and from then on it finds Murmur wherever either of them is.
 - **Encrypted from the phone to Murmur's server.** The two connect directly where their networks allow (on the same Wi-Fi, straight across it), and through a relay server where they don't. A relay passes bytes it can't read.
 - **Only phones this Murmur knows.** A phone is known by its key, and comes to be known only by a one-time code from Settings. Nothing on the network can add itself.
-- **Optional, all the way down.** The server still has no dependencies it needs. The one library Anywhere uses is loaded the first time it's wanted, and where it can't be, Settings has no row for it and nothing else changes.
+- **Optional, all the way down.** The server needs only a small hashing package. The one library Anywhere uses is loaded the first time it's wanted, and where it can't be, Settings has no row for it and nothing else changes.
 
 On screen it's **Devices** (Settings › Devices): the phones and tablets Murmur's app runs on, each "a device" or its name, and what's scanned or pasted is "a code". "Anywhere" is the name in the code and in this document, for what it does. Nobody using Murmur sees the library's name or any of its words.
 

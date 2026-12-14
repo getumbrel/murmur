@@ -200,7 +200,7 @@ Murmur comes with **Hermes 1.0.2**, and works with any **Hermes Agent 0.22.7 or 
 
 - **Hermes does the work.** Agents are Hermes profiles and chats are Hermes sessions. Murmur reads and writes the same data, so it stays in sync with the Hermes dashboard, Hermes Desktop and Telegram.
 - **Hermes comes along.** On umbrelOS and with Docker Compose, Murmur runs its own Hermes right beside it, private to Murmur. Or it uses a Hermes you already have.
-- **Murmur is the experience.** A mobile-first React app and a tiny Node server with no dependencies. The browser never sees Hermes's access key.
+- **Murmur is the experience.** A mobile-first React app and a tiny Node server with one small dependency. The browser never sees Hermes's access key.
 - **The desktop app** is the same Murmur in a native window, with its server built in.
 
 ## Privacy and security
