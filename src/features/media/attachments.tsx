@@ -18,6 +18,7 @@ import {
   type Source,
 } from './files'
 import { Lightbox } from './lightbox'
+import { useChatAlbum, type Opened } from './album'
 
 /** What the person attached, above their bubble: photos as thumbnails, files as chips. */
 export function UserAttachments({
@@ -75,6 +76,22 @@ function Thumb({ item, single }: { item: Extract<UserAttachment, { kind: 'image'
   const img = useRef<HTMLImageElement>(null)
   const [open, setOpen] = useState(false)
   const [ready, setReady] = useState(false)
+  const onDownload =
+    !src || savesByShare()
+      ? undefined
+      : () => {
+          if (ref) return void download(ref, item.name).catch(() => toast.error('Couldn’t load this photo.'))
+          const a = document.createElement('a')
+          a.href = src
+          a.download = item.name
+          a.click()
+        }
+  const onShare =
+    src && canShareFiles()
+      ? () => void (ref ? shareFile(ref, item.name) : fetch(src).then(async (r) => shareBlob(await r.blob(), item.name)))
+      : undefined
+  const gather = useChatAlbum(img, src && ready ? { src, name: item.name, onDownload, onShare } : undefined)
+  const [album, setAlbum] = useState<Opened>()
   // One photo keeps its shape; several sit as a grid of squares.
   const size = single ? (ready ? '' : 'size-40') : 'size-24 sm:size-28'
 
@@ -93,7 +110,11 @@ function Thumb({ item, single }: { item: Extract<UserAttachment, { kind: 'image'
     <>
       <button
         type="button"
-        onClick={() => ready && setOpen(true)}
+        onClick={() => {
+          if (!ready) return
+          setAlbum(gather())
+          setOpen(true)
+        }}
         aria-label={`Open ${item.name}`}
         className={cn(
           'media-photo relative overflow-hidden rounded-lg bg-fill-1 ring-[0.5px] ring-line-strong',
@@ -125,22 +146,9 @@ function Thumb({ item, single }: { item: Extract<UserAttachment, { kind: 'image'
           origin={img.current}
           radius={16}
           onClose={() => setOpen(false)}
-          onDownload={
-            savesByShare()
-              ? undefined
-              : () => {
-                  if (ref) return void download(ref, item.name).catch(() => toast.error('Couldn’t load this photo.'))
-                  const a = document.createElement('a')
-                  a.href = src
-                  a.download = item.name
-                  a.click()
-                }
-          }
-          onShare={
-            canShareFiles()
-              ? () => void (ref ? shareFile(ref, item.name) : fetch(src).then(async (r) => shareBlob(await r.blob(), item.name)))
-              : undefined
-          }
+          {...album}
+          onDownload={album ? undefined : onDownload}
+          onShare={album ? undefined : onShare}
         />
       )}
     </>

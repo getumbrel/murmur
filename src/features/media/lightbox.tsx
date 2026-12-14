@@ -21,7 +21,8 @@ import { WindowControlsGap } from '@/ui/titlebar'
 
 // A photo, full screen, the way Photos does it: it grows out of the thumbnail
 // you tapped, pinches and double-taps to zoom, pans when zoomed, flicks down to
-// shrink back into place, and swipes on to the next one in an album.
+// shrink back into place, and swipes on to the next one in an album. (A video
+// in the album takes its turn the same way, and plays there.)
 //
 // Everything visual is driven by motion values (no React renders while you
 // drag): `p` runs 0 (sitting on the thumbnail) → 1 (fitted on screen), and the
@@ -31,6 +32,8 @@ export type AlbumPhoto = {
   src: string
   name?: string
   size?: Size
+  /** A video: it plays where a photo would stand, with its own controls, and doesn't zoom. */
+  video?: boolean
   /** When it was made, under its name ("Today, 16:05"), in place of where it is in the album. */
   when?: string
   /** What asked for it, at the foot: a tap goes to where that was said. `quoted` when they're the person's own words. */
@@ -76,6 +79,8 @@ const settle = { type: 'spring', duration: 0.38, bounce: 0 } as const
 const MAX_ZOOM = 5
 /** Between one photo and the next as they slide. */
 const PAGE_GAP = 24
+/** The foot of a video, where its own controls are: a touch that starts there is theirs. */
+const VIDEO_CONTROLS = 72
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
@@ -177,6 +182,8 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
   // The thumbnail steps aside while its big self is out.
   useLayoutEffect(() => {
     if (!home) return
+    // (A video on the page stops for the one out here.)
+    if (home instanceof HTMLVideoElement) home.pause()
     home.style.visibility = 'hidden'
     return () => {
       home.style.visibility = ''
@@ -278,6 +285,8 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
     mid0: { x: number; y: number }
     track: { x: number; y: number; t: number }[]
     moved: boolean
+    /** It began on a video, whose taps are its own. */
+    video: boolean
   }>({
     mode: 'none',
     start: { x: 0, y: 0, t: 0 },
@@ -287,6 +296,7 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
     mid0: { x: 0, y: 0 },
     track: [],
     moved: false,
+    video: false,
   })
   const lastTap = useRef<{ x: number; y: number; t: number } | null>(null)
   const tapTimer = useRef<number | undefined>(undefined)
@@ -308,7 +318,7 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
   }
 
   const zoomTo = (z: number, at?: { x: number; y: number }) => {
-    const target = clamp(z, 1, MAX_ZOOM)
+    const target = here.video ? 1 : clamp(z, 1, MAX_ZOOM)
     let px = 0
     let py = 0
     if (target > 1 && at) {
@@ -335,11 +345,20 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
 
   const onPointerDown = (e: ReactPointerEvent) => {
     if (closing.current || (e.target as HTMLElement).closest('[data-chrome]')) return
-    e.currentTarget.setPointerCapture(e.pointerId)
+    // A video keeps its own taps and the strip of controls along its foot; a drag across the rest of it still
+    // turns the page or flicks it away. (Not captured, so its taps reach it.)
+    const video = (e.target as HTMLElement).closest('video')
+    if (video && e.clientY > video.getBoundingClientRect().bottom - VIDEO_CONTROLS) return
+    if (!video) e.currentTarget.setPointerCapture(e.pointerId)
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     const g = gesture.current
+    g.video = !!video
     const pts = [...pointers.current.values()]
-    if (pts.length === 1) {
+    if (here.video && pts.length > 1) {
+      // (Nothing to pinch.)
+      g.mode = 'none'
+      g.moved = true
+    } else if (pts.length === 1) {
       g.mode = 'pending'
       g.start = { x: e.clientX, y: e.clientY, t: performance.now() }
       g.pan0 = { x: panX.get(), y: panY.get() }
@@ -459,7 +478,7 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
     // A tap: two in a row zoom; one alone toggles the controls (or, with a
     // mouse, a click beside the photo closes it).
     g.mode = 'none'
-    if (g.moved || performance.now() - g.start.t > 400) return
+    if (g.moved || g.video || performance.now() - g.start.t > 400) return
     const now = performance.now()
     const tap = { x: e.clientX, y: e.clientY, t: now }
     const prev = lastTap.current
@@ -490,7 +509,7 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
     if (!el) return
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
-      if (closing.current) return
+      if (closing.current || here.video) return
       if (e.ctrlKey) {
         const z = clamp(zoom.get() * Math.exp(-e.deltaY / 100), 1, MAX_ZOOM)
         const q = centred({ x: e.clientX, y: e.clientY })
@@ -799,6 +818,32 @@ function Slide({ photo, alt, beside, frame, inputs, geometry, opacity, onSize }:
     const [pv, dx, dy, z, px, py, left] = v as number[]
     return beside ? 'none' : geometry(pv, dx, dy, z, px, py, left).clip
   })
+  // A video that's slid aside stops.
+  const video = useRef<HTMLVideoElement>(null)
+  useEffect(() => {
+    if (beside) video.current?.pause()
+  }, [beside])
+  const className = 'absolute max-w-none origin-center will-change-transform'
+  const style = { left: frame.x, top: frame.y, width: frame.w, height: frame.h, transform, clipPath, opacity }
+  if (photo.video) {
+    return (
+      <motion.video
+        ref={video}
+        data-photo
+        src={photo.src}
+        aria-label={alt || photo.name}
+        controls
+        playsInline
+        preload="metadata"
+        onLoadedMetadata={(e) => {
+          const { videoWidth: w, videoHeight: h } = e.currentTarget
+          if (w && h) onSize({ w, h })
+        }}
+        className={cn(className, 'bg-black')}
+        style={style}
+      />
+    )
+  }
   return (
     <motion.img
       data-photo
@@ -809,8 +854,8 @@ function Slide({ photo, alt, beside, frame, inputs, geometry, opacity, onSize }:
         const { naturalWidth: w, naturalHeight: h } = e.currentTarget
         if (w && h) onSize({ w, h })
       }}
-      className="absolute max-w-none origin-center will-change-transform"
-      style={{ left: frame.x, top: frame.y, width: frame.w, height: frame.h, transform, clipPath, opacity }}
+      className={className}
+      style={style}
     />
   )
 }

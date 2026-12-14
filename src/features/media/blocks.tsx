@@ -38,6 +38,7 @@ import {
   type TextFile,
 } from './files'
 import { Lightbox } from './lightbox'
+import { useChatAlbum, type Opened } from './album'
 
 import { Markdown } from '@/features/chat/lazy-markdown'
 const PreviewFrame = lazy(() => import('./preview-frame').then((m) => ({ default: m.PreviewFrame })))
@@ -119,12 +120,19 @@ function Photo({ src, alt, name, remote, onError, onDownload, onShare }: PhotoPr
   const [loaded, setLoaded] = useState(false)
   const [open, setOpen] = useState(false)
   const [ratio, setRatio] = useState<number>()
+  // With the chat's other photos and videos either side of it, as they stood when it was opened.
+  const gather = useChatAlbum(img, src && loaded ? { src, name, onDownload, onShare } : undefined)
+  const [album, setAlbum] = useState<Opened>()
 
   return (
     <span className="my-1 flex">
       <button
         type="button"
-        onClick={() => loaded && setOpen(true)}
+        onClick={() => {
+          if (!loaded) return
+          setAlbum(gather())
+          setOpen(true)
+        }}
         aria-label={`Open ${alt || 'image'}`}
         data-box
         className={cn(
@@ -162,9 +170,10 @@ function Photo({ src, alt, name, remote, onError, onDownload, onShare }: PhotoPr
           name={name}
           origin={img.current}
           radius={16}
+          {...album}
           onClose={() => setOpen(false)}
-          onDownload={onDownload}
-          onShare={onShare}
+          onDownload={album ? undefined : onDownload}
+          onShare={album ? undefined : onShare}
         />
       )}
     </span>
@@ -187,11 +196,21 @@ function Broken({ name, message }: { name: string; message: string }) {
 
 function VideoBlock({ fileRef }: { fileRef: FileRef }) {
   const [ready, setReady] = useState(false)
+  const video = useRef<HTMLVideoElement>(null)
+  const src = fileUrl(fileRef)
+  useChatAlbum(video, {
+    src,
+    name: baseName(fileRef.path),
+    video: true,
+    onDownload: savesByShare() ? undefined : () => download(fileRef),
+    onShare: canShareFiles() ? () => void shareFile(fileRef) : undefined,
+  })
   return (
     <div className="my-1 flex">
       <video
+        ref={video}
         data-box
-        src={fileUrl(fileRef)}
+        src={src}
         controls
         playsInline
         preload="metadata"

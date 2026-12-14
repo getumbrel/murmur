@@ -33,6 +33,7 @@ import { placeFinds } from '@/features/umbrel/finds'
 import { MachineScreen } from '@/features/machine/machine-screen'
 import { placeScreens } from '@/features/machine/shots'
 import { MediaProvider, type MediaContext } from '@/features/media/context'
+import { ChatAlbum } from '@/features/media/album'
 import { mediaPathsOf, proseOf } from '@shared/message.ts'
 import { spokenIds } from '@/features/talk/spoken'
 import { Waveform } from '@/features/talk/call-button'
@@ -1075,6 +1076,7 @@ export function Thread({
   return (
     <MotionConfig reducedMotion="user">
       <MediaProvider value={media}>
+        <ChatAlbum>
         <MentionsProvider members={mentions}>
           <div className={cn('hue-scope relative h-full min-h-0', className)}>
             {/* (A layer of its own: what's stacked inside a message stays under whatever floats over the thread.) */}
@@ -1274,6 +1276,7 @@ export function Thread({
             {!touch && <ReplyPill passage={passage} {...(passage ? sight() : { top: 0, bottom: 0 })} onReply={reply} />}
           </div>
         </MentionsProvider>
+        </ChatAlbum>
       </MediaProvider>
     </MotionConfig>
   )
