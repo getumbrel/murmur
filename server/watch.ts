@@ -376,9 +376,10 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
 
   async function firstRequest(row: LiveRow, chat: string) {
     const { id, turn_started_at } = row
-    const res = await read<{ open_requests?: OpenRequest[]; gatewayEvents?: WireEvent[]; events?: WireEvent[] }>(
+    const pending = () => read<{ open_requests?: OpenRequest[]; gatewayEvents?: WireEvent[]; events?: WireEvent[] }>(
       'session.events.since', { session_id: id, last_seen: id === chat || turn_started_at !== undefined ? LATEST : 0 },
     )
+    const res = await pending()
     if (!Array.isArray(res.open_requests)) throw Error('Incomplete requests')
     const requests = res.open_requests
     const source = { hermes, chat }
@@ -399,27 +400,41 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
     } catch {
       // Keep the ordinary note even if the step or version couldn't be read.
     }
-    const cards = requests.map((r) => ({ ...r, detail: liveAsk(r.id, r.method, r.params ?? {}, { ...source, version, terminal }) }))
-    const selected = oldestAsk(cards, (r) => r.detail) ?? cards.find((r) => askText(r.method, r.params ?? {}))
+    // Two questions can share both the runtime and the turn. Read the
+    // list last, using the same evidence to compare the whole decision.
+    const choose = (res: Awaited<ReturnType<typeof pending>>) => {
+      if (!Array.isArray(res.open_requests)) throw Error('Incomplete requests')
+      const cards = res.open_requests.map((r) => ({ ...r, detail: liveAsk(r.id, r.method, r.params ?? {}, { ...source, version, terminal }) }))
+      const selected = oldestAsk(cards, (r) => r.detail) ?? cards.find((r) => askText(r.method, r.params ?? {}))
+      if (!selected) return
+      const ask = selected.detail
+      const card = ask?.key
+      // A runtime can host successive turns. The dashboard records a
+      // fresh turn id at each start. Gateway requests carry the turn's admission.
+      const start = res.events?.findLast((e) => e.type === 'message.start' || e.type === 'message.complete')
+      const turnId = start?.session_id === id && start.type === 'message.start'
+        ? (start.payload as Record<string, unknown>)?.turn_id : undefined
+      const admission = res.gatewayEvents?.findLast((e) => e.type === selected.method + '.request' &&
+        (e.payload as Record<string, unknown>)?.prompt_id === selected.id)?.admission_id
+      const turn = Number.isFinite(turn_started_at) ? ['time', turn_started_at]
+        : typeof admission === 'string' && admission ? ['admission', admission]
+        : typeof turnId === 'string' && turnId ? ['start', turnId] : undefined
+      // The page matches its local card separately. Only the turn-bound key
+      // travels with controls. Missing history still permits a plain question.
+      const detail = !ask ? undefined : turn
+        ? { ...ask, key: createHash('sha256').update(JSON.stringify([card, id, turn])).digest('base64url') }
+        : { key: ask.key, words: ask.words }
+      return { ...selected, card, detail }
+    }
+    const selected = choose(res)
     if (!selected) return
-    const ask = selected.detail
-    const card = ask?.key
-    // A runtime can host successive turns. The dashboard records a
-    // fresh turn id at each start. Gateway requests carry the turn's admission.
-    const start = res.events?.findLast((e) => e.type === 'message.start' || e.type === 'message.complete')
-    const turnId = start?.session_id === id && start.type === 'message.start'
-      ? (start.payload as Record<string, unknown>)?.turn_id : undefined
-    const admission = res.gatewayEvents?.findLast((e) => e.type === selected.method + '.request' &&
-      (e.payload as Record<string, unknown>)?.prompt_id === selected.id)?.admission_id
-    const turn = Number.isFinite(turn_started_at) ? ['time', turn_started_at]
-      : typeof admission === 'string' && admission ? ['admission', admission]
-      : typeof turnId === 'string' && turnId ? ['start', turnId] : undefined
-    // The page matches its local card separately. Only the turn-bound key
-    // travels with controls. Missing history still permits a plain question.
-    const detail = !ask ? undefined : turn
-      ? { ...ask, key: createHash('sha256').update(JSON.stringify([card, id, turn])).digest('base64url') }
-      : { key: ask.key, words: ask.words }
-    return { ...selected, card, detail }
+    return { ...selected, async stillOpen() {
+      const list = await pending()
+      if (terminal && list.open_requests?.length !== 1) return false
+      const latest = choose(list)
+      return !!latest && latest.id === selected.id && latest.method === selected.method &&
+        latest.card === selected.card && latest.detail?.key === selected.detail?.key
+    } }
   }
 
   /** The phone needs the same identity as the page, even for a wait kept after the turn ended. */
@@ -455,6 +470,7 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
     const latest = (await readTurns()).get(key)
     if (latest?.status !== 'waiting' || latest.id !== row.id || latest.turn_started_at !== row.turn_started_at) return
     if (!request) return { state: 'working' as const }
+    if (!await request.stillOpen()) return
     return { state: 'asking' as const, ask: request.detail, card: request.card }
   }
 
@@ -487,7 +503,7 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
         if (replay.session_id !== key || replay.prompts?.length !== 1 || !sameApproval(source, request.card!, replay.prompts[0])) return 'stale'
         const current = await firstRequest(row, key)
         if (current?.detail?.key !== wanted || !current.detail.answers?.includes(choice)) return 'stale'
-        if (!(await stillWaiting())) return 'stale'
+        if (!(await stillWaiting()) || !(await current.stillOpen())) return 'stale'
         const result = await call<{ status: string; prompt_id: string }>('approval.respond', {
           session_id, prompt_id: p.request_id, execution_generation: p.execution_generation, choice,
         })
@@ -497,10 +513,7 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
       }
     }
     if (!(await stillWaiting())) return 'stale'
-    if (row.turn_started_at === undefined) {
-      const again = await firstRequest(row, key)
-      if (again?.detail?.key !== wanted || !again.detail.answers?.includes(choice)) return 'stale'
-    }
+    if (!await request.stillOpen()) return 'stale'
     const result = await call<{ resolved: number }>('approval.respond', { session_id, request_id: p.request_id, choice })
     return result.resolved === 1 ? 'accepted' : 'stale'
   }
@@ -510,6 +523,7 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
     if (!request) return answered(chat)
     const p = request.params ?? {}
     const detail = request.detail
+    if (!await request.stillOpen()) return 'retry'
     const snapshot = JSON.stringify(detail)
     if (snapshot === chat.detail && request.id === chat.ask) return
     if (request.id !== chat.ask) {

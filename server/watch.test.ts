@@ -44,6 +44,7 @@ function fakeHermes() {
     pending: {} as Record<string, { kind: string; task_id: string; request_id?: string; member_id?: string }[]>,
     /** REST reads Hermes doesn't answer. */
     failing: new Set<string>(),
+    status: undefined as (() => boolean) | undefined,
     beforeHistory: undefined as (() => void) | undefined,
     calls: [] as string[],
     answers: [] as Record<string, unknown>[],
@@ -89,7 +90,7 @@ function fakeHermes() {
     throw new RpcError(-32601, `unknown method ${method}`)
   }
   const get = async <T,>(path: string): Promise<T | null> => {
-    if (path === '/api/status') return { version: '0.22.7' } as T
+    if (path === '/api/status') return state.status?.() === false ? null : { version: '0.22.7' } as T
     const url = new URL(path, 'http://hermes')
     if (state.failing.has(url.pathname)) return null
     const profile = url.searchParams.get('profile') ?? ''
@@ -786,4 +787,20 @@ it('shares an owner refresh and publishes it only after every agent answers', as
   await second
   expect(settled.mock.calls[0][0].agent.id).toBe('atlas')
   expect(lists).toEqual(['atlas', 'ada'])
+})
+
+it.each([false, true])('withholds a question replaced while reading its version (missed first read: %s)', async (miss) => {
+  const { state, watcher } = fakeHermes()
+  state.sessions.atlas = [{ id: 'c' }]
+  state.live = [{ session_key: 'c', id: 'r', status: 'waiting', turn_started_at: 100 }]
+  const request = (command: string) => ({ id: 'same', method: 'approval', params: { command, request_id: 'inner' } })
+  state.open.r = [request('first')]
+  let reads = 0
+  state.status = () => {
+    if (miss && !reads++) return false
+    state.open.r = [request('second')]
+    return true
+  }
+  expect(await watcher.selection('c')).toBeUndefined()
+  expect((await watcher.selection('c'))?.ask?.words).toBe('second')
 })
