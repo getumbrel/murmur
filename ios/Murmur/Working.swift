@@ -96,6 +96,8 @@ final class Working {
   private var coverage: (id: String, tag: String, hermes: String)?
   // Only while the intent is running. Never restore a press after termination.
   private var pressing = [String: WorkState]()
+  // Cards showing ‘Telling…’ while a press waits for adoption and the signed read: nothing else redraws them.
+  private var verifying = Set<String>()
   private var adopting: [String: Task<Void, Never>] = [:]
   private var heard = Set<String>()
   private var passwordless = [String: UUID]()
@@ -592,13 +594,14 @@ final class Working {
     let version = each.revision
     let previous = each.tail
     let payload = content(next, since: each.entry.since)
+    let held = verifying.contains(card.id)
     each.tail = Task {
       await previous?.value
       guard self.kept[each.entry.key] === each, self.current(each.owner), version == each.revision else { return }
-      let alert = each.confirmed && next.state == .asking && next.delivery == nil && next.numbered &&
+      let alert = !held && each.confirmed && next.state == .asking && next.delivery == nil && next.numbered &&
         self.alert(each.owner, q: next.q, ask: next.local?.ask, name: card.attributes.name,
           call: false, hidden: card.attributes.hidden == true)
-      if alert || card.content.state != next || (next.staleDate != nil && next.staleDate != card.content.staleDate) {
+      if !held, alert || card.content.state != next || (next.staleDate != nil && next.staleDate != card.content.staleDate) {
         await card.update(payload, alertConfiguration: alert ? .asking : nil)
       }
     }
@@ -701,7 +704,10 @@ final class Working {
     guard card.activityState == .active, let decision = drawn.decision, !LiveHistory.contains(stamp, decision),
       press.matches(drawn, detail: drawn.local, receipt: receipt, now: moment) else { return }
     pressing[card.id] = drawn
-    defer { pressing[card.id] = nil }
+    defer {
+      pressing[card.id] = nil
+      verifying.remove(card.id)
+    }
 
     // On a cold launch the activity can be ahead of both adoption and its observer.
     // Acknowledge that exact receipt first. No write leaves the phone until the
@@ -715,6 +721,7 @@ final class Working {
         held.revision += 1
         held.restored = nil
       }
+      verifying.insert(card.id)
       await card.update(content(pending.state, since: a.since))
       await adopting[card.id]?.value
     }
@@ -737,12 +744,14 @@ final class Working {
         var plain = drawn.withoutActions
         plain.delivery = .stale
         plain.feedbackUntil = nil
+        verifying.remove(card.id)
         await card.update(content(plain, since: a.since))
         reconcile(each)
         return
       }
       drawn.rev = live.rev
       each.confirmed = true
+      verifying.remove(card.id)
     }
     let previous = each.reader.state
     guard previous.rev == drawn.rev, previous.decision == decision, previous.local == drawn.local,
