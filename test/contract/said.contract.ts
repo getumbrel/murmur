@@ -223,8 +223,8 @@ describe('what Hermes does that the line is read by', () => {
     const { messages } = await newest(stored, 6)
     const result = messages.find((m) => m.role === 'tool')
     expect(result).toBeTruthy()
-    // Thousands of characters of output, as a few.
-    expect(String(result!.content).length).toBeLessThan(600)
+    // Hermes 1.0 cuts the output down on request. Older versions send it all.
+    if (modern) expect(String(result!.content).length).toBeLessThan(600)
     expect(messages.at(-1)).toMatchObject({ role: 'assistant', content: '[[tool done]]' })
     const call = messages.find((m) => m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length)
     expect(call).toBeTruthy()
