@@ -135,6 +135,8 @@ export const useChats = create<State>(() => ({ chats: {} }))
 // Two servers can use the same name for a live reply too.
 const runtimeKey = (runtime: string, hermes = firstHermes()) => (hermes ?? '') + ':' + runtime
 const runtimeToStored = new Map<string, string>()
+/** The chat a live one's events belong to, if this page has it open. */
+export const chatOfLive = (runtime: string, hermes?: string | null) => runtimeToStored.get(runtimeKey(runtime, hermes ?? undefined))
 const requests = new Map<string, ServerRequest>()
 /** Requests for a runtime id we haven't bound yet: `session.resume` delivers
  *  its open_requests just before its own result, so they wait for the bind. */

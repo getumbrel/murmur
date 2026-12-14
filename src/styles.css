@@ -800,6 +800,12 @@ html [data-sonner-toast].murmur-toast [data-button] {
 html [data-sonner-toast].murmur-toast [data-button]:active {
   transform: scale(0.95);
 }
+/* A second, quieter answer (a notice that can be put off) stands before the first. */
+html [data-sonner-toast].murmur-toast [data-button][data-cancel] {
+  margin-right: 0;
+  background: var(--fill-2);
+  color: var(--ink);
+}
 html [data-sonner-toast].murmur-toast .sonner-loading-bar {
   background: var(--ink-2);
 }

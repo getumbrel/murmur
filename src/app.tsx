@@ -25,6 +25,7 @@ import { useScreenSync } from '@/state/screen'
 import { useQuestionWaitSync } from '@/state/questions'
 import { ScreenSheets, ScreenViewer } from '@/features/screen'
 import { wireNotices } from '@/features/chat/notices'
+import { LowSpaceHost } from '@/features/chat/low-space'
 import { useUmbrelMcpSync } from '@/state/umbrel-mcp'
 import { useSharedServicesSync } from '@/state/shared-services'
 import { ensureTimezone } from '@/state/timezone'
@@ -110,6 +111,8 @@ export function App() {
               {/* Murmur's own app, offered (features/get-app), and what's new after an update, once Home is quiet. */}
               <GetAppHost />
               <WhatsNewHost />
+              {/* Hermes running out of room, and what to do about it (features/chat/low-space.tsx). */}
+              <LowSpaceHost />
               <Shell>
                 <Suspense>
                   <Switch>
