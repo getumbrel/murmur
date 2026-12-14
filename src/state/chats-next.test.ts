@@ -761,3 +761,36 @@ it('checks history before Try again after a lost Ask next receipt', async () => 
   expect(held(id)).toEqual([])
   expect(takeBack(id)).toEqual([])
 })
+
+it('announces the saved reply once even if Ask next starts while its history comes back', async () => {
+  const { createWatcher } = await import('../../server/watch.ts')
+  const id = await replying()
+  await sendNext(id, 'Then find a hotel')
+  let working = true
+  const notes: string[] = []
+  const messages = [...LISBON, { id: 2, role: 'assistant', timestamp: 2, content: 'Alfama.' }]
+  const watcher = createWatcher({
+    call: async <T>(method: string) => (method === 'profiles.list' ? { profiles: [{ name: 'default' }] }
+      : method === 'session.list' ? { sessions: [{ id, source: 'desktop' }] }
+      : { sessions: [{ id: 'rt', session_key: id, status: working ? 'working' : 'idle', message_count: messages.length }] }) as T,
+    get: async <T>() => {
+      if (!submits().length) {
+        emit('message.complete', { text: 'Alfama.', status: 'complete', persisted_turn: { user_row_id: 1 } })
+        await vi.waitFor(() => expect(submits()).toEqual([expect.objectContaining({ text: 'Then find a hotel', queued: true })]))
+        working = true
+      }
+      return { messages } as T
+    },
+    tell: (moment) => { if (moment.kind === 'note') notes.push(moment.note.body) },
+  })
+  await watcher.chats()
+  working = false
+  await watcher.chats()
+  await watcher.chats()
+  messages.push({ id: 3, role: 'user', timestamp: 3, content: 'Then find a hotel' },
+    { id: 4, role: 'assistant', timestamp: 4, content: 'Casa do Largo.' })
+  working = false
+  await watcher.chats()
+  await watcher.chats()
+  expect(notes).toEqual(['Alfama.', 'Casa do Largo.'])
+})

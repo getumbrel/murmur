@@ -65,9 +65,9 @@ export type Moment =
   | { kind: 'answered'; tag: string; key: string; decision: string; going?: boolean }
   | { kind: 'ended'; tag: string }
 
-// Only an accepted notice is remembered. A newer turn supersedes the
-// notice, while an incomplete look leaves it for the next poll.
-export type Delivery = 'sent' | 'stale' | 'retry'
+// A saved reply can reach its readers even when the live selection
+// needs another look. In that case only the end remains outstanding.
+export type Delivery = 'sent' | 'stale' | 'retry' | 'retryEnd'
 export type Tell = (moment: Moment, turn?: string) => Delivery | Promise<Delivery>
 
 export type WatchDeps = {
@@ -254,7 +254,7 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
 
   // ── Chats ─────────────────────────────────────────────────────────────────
 
-  type Live = { key: string; turn?: string; since?: number; title?: string; count: number; busy: boolean; ask?: string; decision?: string; detail?: string; told?: string; baseline?: string | number; absent?: number; pending?: number }
+  type Live = { key: string; turn?: string; since?: number; title?: string; count: number; busy: boolean; ask?: string; decision?: string; detail?: string; told?: string; owed?: { note: Note; turn?: string; identity?: string }; baseline?: string | number; absent?: number; pending?: number }
 
   /** Live chats by their live id, as last seen: how many messages each held, whether it was busy, the ask it waits on, the reply last told. */
   const live = new Map<string, Live>()
@@ -299,12 +299,16 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
       // requests. The displaced runtime doesn't get to end this turn.
       if (!live.has(row.id)) live.set(row.id, { ...chat, since: undefined })
     }
+    // A scheduler may still have been settling the answer. Keep the
+    // saved words even when the next question has since replaced them.
+    for (const chat of live.values()) if (chat.owed) await deliverReply(chat)
     const present = new Set<string>()
     for (const row of current.values()) {
       if (!row) continue
       present.add(row.id)
       const count = row.message_count ?? 0
       const was = live.get(row.id)
+      if (was?.owed) continue
       const chat: Live = was ?? { key: row.session_key, count, busy: false }
       live.set(row.id, chat)
       const grew = count > chat.count
@@ -341,7 +345,7 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
     }
     // Hermes can let go of a turn before saving its last words.
     for (const [id, chat] of live) {
-      if (present.has(id) || current.has(chat.key)) continue
+      if (chat.owed || present.has(id) || current.has(chat.key)) continue
       if (chat.busy || chat.pending !== undefined) await finish(chat)
       // A runtime can disappear for a poll while its replacement opens.
       if (!chat.busy && chat.pending === undefined) {
@@ -552,6 +556,17 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
     chat.pending = undefined
   }
 
+  async function deliverReply(chat: Live) {
+    const { note, turn, identity } = chat.owed!
+    const result = await tell({ kind: 'note', note }, turn)
+    if (result !== 'retry') {
+      chat.owed = undefined
+      chat.told = identity
+      chat.baseline = undefined
+    }
+    return result
+  }
+
   async function finished(chat: Live, initial?: string) {
     const since = chat.pending
     // Hermes may still be saving the reply (or the conversation itself).
@@ -587,16 +602,19 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
       if (!note && attempt < 2) continue
       if (!note && since) return
 
-      const current = await readTurns()
-      const row = current.get(chat.key)
-      if (current.has(chat.key) && (!row || row.status !== 'idle')) return 'retry'
+      if (!note) {
+        const current = await readTurns()
+        const row = current.get(chat.key)
+        if (current.has(chat.key) && (!row || row.status !== 'idle')) return 'retry'
+        if (await answered(chat)) return 'retry'
+        return tell({ kind: 'ended', tag: chatTag(chat.key) }, chat.turn)
+      }
+      // Ask next can already be running by the time history arrives.
+      // The sender chooses the live state separately from the saved reply.
       const settlement = await answered(chat)
-      if (settlement) return 'retry'
-      if (!note) return tell({ kind: 'ended', tag: chatTag(chat.key) }, chat.turn)
-      const result = await tell({ kind: 'note', note }, chat.turn)
-      if (result === 'retry' || result === 'stale') return result
-      chat.told = identity
-      chat.baseline = undefined
+      chat.owed = { note, turn: chat.turn, identity }
+      const result = await deliverReply(chat)
+      if (result === 'retry' || result === 'retryEnd' || settlement === 'retry') return 'retry'
       return
     }
     return 'retry'

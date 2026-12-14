@@ -321,7 +321,7 @@ it.each(Object.entries(all))('keeps deliveries through a missed or late read dur
   // A later step can make the earlier one unobservable. For example,
   // a failed first poll can span the entire life of a question. Never
   // replay closed buttons. Compare the full sequence in each case.
-  function deliveries(overlap?: string) {
+  function deliveries(overlap: string | undefined, missedReply: boolean) {
     const { browser, apple, android } = clean.sent
     const allowed = [clean.sent]
     const skip = (words: string[], ...values: string[]) => {
@@ -341,7 +341,12 @@ it.each(Object.entries(all))('keeps deliveries through a missed or late read dur
         // This is the same address, even if cancellation beat replay.
         allowed.push({ browser, apple: ['waiting', 'gone'], android: ['waiting', 'gone'] })
         break
-      case 'hold/retry': omit('Stopped'); break
+      case 'hold/retry':
+        omit('Stopped')
+        // Once the wait has given way to work, the phone can receive
+        // the same ordinary failure note as the browser.
+        allowed.push({ browser, apple, android: ['waiting', 'working', 'Stopped', 'done', notes.reply] })
+        break
       case 'retry/reply':
         // Another writer finished before this press could submit.
         omit('', 'working')
@@ -369,13 +374,19 @@ it.each(Object.entries(all))('keeps deliveries through a missed or late read dur
         } else omit(notes.reply)
         break
       case 'replace/again': omit(notes.replace); break
-      case 'reply/work':
-        omit(notes.reply)
-        // The next turn can start before the question is settled.
-        if (apple.includes('asking') && !apple.includes('working')) allowed.push({
-          browser: skip(browser, notes.reply), apple: ['asking', 'working', 'done'],
-          android: ['asking', 'working', 'done', notes.next],
+      case 'reply/work': {
+        // Only losing the idle inventory itself can hide this reply.
+        // A later crossing changes when the card ends, never the note.
+        if (missedReply) omit(notes.reply)
+        const working = apple.includes('asking') && !apple.includes('working')
+        const progress = working ? ['asking', 'working'] : skip(apple, 'done')
+        allowed.push({
+          browser: missedReply ? skip(browser, notes.reply) : browser,
+          apple: [...progress, 'done'],
+          android: [...progress, ...(missedReply ? [] : [notes.reply]), 'done', notes.next],
         })
+        break
+      }
     }
     return allowed
   }
@@ -387,7 +398,8 @@ it.each(Object.entries(all))('keeps deliveries through a missed or late read dur
     for (const fault of ['miss', 'during', 'both'] as const) {
       const run = await follow(steps, index, fault, fast)
       expect(run.reads[index]).toBe(read)
-      expect(deliveries(run.overlap), fault + ' ' + read + ' at ' + index).toContainEqual(run.sent)
+      const missedReply = fault === 'both' && read === 'reply/session.active_list' && index === clean.reads.indexOf(read)
+      expect(deliveries(run.overlap, missedReply), fault + ' ' + read + ' at ' + index).toContainEqual(run.sent)
       expect(run.signed.at(-1)).toBe('gone')
       if (fault === 'miss') for (const [i, state] of run.signed.entries()) if (state) expect(state).toBe(clean.signed[i])
     }

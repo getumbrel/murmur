@@ -1424,6 +1424,16 @@ describe('Live Activities', () => {
     expect(last.live.rev).toBeGreaterThan(fallback.notification.data.rev)
   })
 
+  it('delivers a saved answer without ending the next turn', async () => {
+    await start({ selection: async () => ({ state: 'working' }) })
+    await register(1)
+    await track(1, note.tag, { key, knows: 2 })
+    await tell!({ kind: 'note', note }, 'first')
+    await settle()
+    expect(to()).toEqual(['device-1'])
+    expect(updates).toEqual([])
+  })
+
   it('orders ordinary pushes before work and suppresses a late or held reply only on the waiting device', async () => {
     await start()
     const device = await register(1)

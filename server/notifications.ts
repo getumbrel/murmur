@@ -391,14 +391,14 @@ export function createNotifications(options: NotifyOptions = {}) {
   // may have returned or a newer note replaced it during that read.
   const releasing = new Set<Note>()
   function releaseNote(note: Note, hermes: string, finish: (result: Delivery) => void, ask?: Ask) {
-    if (!note.tag.startsWith(chatTag('')) || !watchers.get(hermes)?.selection) return finish('sent')
+    if (!ask || !note.tag.startsWith(chatTag('')) || !watchers.get(hermes)?.selection) return finish('sent')
     if (releasing.has(note)) return
     releasing.add(note)
     void ordered(hermes, note.tag, async () => {
       const now = await fresh(hermes, note.tag)
       releasing.delete(note)
       if (!now) return finish('retry')
-      const matches = ask ? now.turn.state === 'asking' && now.turn.ask?.key === ask.ask?.key : now.turn.state === 'gone'
+      const matches = now.turn.state === 'asking' && now.turn.ask?.key === ask.ask?.key
       finish(matches && !now.wait ? 'sent' : 'stale')
     })
   }
@@ -1169,8 +1169,27 @@ export function createNotifications(options: NotifyOptions = {}) {
   function notice(hermes: string, moment: Moment, turn?: string) {
     const tag = 'note' in moment ? moment.note.tag : moment.tag
     if (!tag?.startsWith(chatTag('')) || !watchers.get(hermes)?.selection) return hear(hermes, moment, turn)
+    const watcher = watchers.get(hermes)
     return ordered<Delivery>(hermes, tag, async () => {
       const now = await fresh(hermes, tag)
+      if (moment.kind === 'note') {
+        if (stopped || watchers.get(hermes) !== watcher || watcher?.hermes !== hermesById(hermes)) return 'stale'
+        // Let a retry already settling this answer number its end first.
+        if (!now && options.keepingWait?.(hermes, tag.slice(chatTag('').length))) return 'retry'
+        if (now?.turn.state === 'gone' && !now.wait && hear(hermes, moment, turn) === 'sent') return 'sent'
+        // A later turn owns the card. A closed question may still be
+        // on it if that turn began between settlement and this read.
+        if (now?.turn.state === 'working') {
+          for (const a of liveActivities()) {
+            if (a.hermes === hermes && a.tag === tag && a.asking) sendActivity(a, { state: 'working', hermes })
+          }
+        }
+        const note = { ...moment.note }
+        const rev = revision(hermes, tag)
+        if (rev) noteRevisions.set(note, rev)
+        tell(note, hermes)
+        return now ? 'sent' : 'retryEnd'
+      }
       if (!now) return 'retry'
       if (moment.kind === 'ask') {
         if (now.turn.state !== 'asking' || JSON.stringify(now.turn.ask) !== JSON.stringify(moment.ask)) return 'stale'
