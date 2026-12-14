@@ -13,6 +13,7 @@ import {
   FileText,
   FileVideo,
   ImageOff,
+  Play,
   Presentation,
   Share,
 } from 'lucide-react'
@@ -194,32 +195,70 @@ function Broken({ name, message }: { name: string; message: string }) {
 
 // ── Video and audio ─────────────────────────────────────────────────────────
 
+/**
+ * A video in the thread stands as its first frame under a play mark, as a photo stands as its thumbnail: a tap
+ * opens it full screen, playing, with the chat's other photos and videos either side.
+ */
 function VideoBlock({ fileRef }: { fileRef: FileRef }) {
   const [ready, setReady] = useState(false)
+  const [open, setOpen] = useState(false)
   const video = useRef<HTMLVideoElement>(null)
   const src = fileUrl(fileRef)
-  useChatAlbum(video, {
-    src,
-    name: baseName(fileRef.path),
-    video: true,
-    onDownload: savesByShare() ? undefined : () => download(fileRef),
-    onShare: canShareFiles() ? () => void shareFile(fileRef) : undefined,
-  })
+  const name = baseName(fileRef.path)
+  const onDownload = savesByShare() ? undefined : () => download(fileRef)
+  const onShare = canShareFiles() ? () => void shareFile(fileRef) : undefined
+  const gather = useChatAlbum(video, { src, name, video: true, onDownload, onShare })
+  const [album, setAlbum] = useState<Opened>()
   return (
     <div className="my-1 flex">
-      <video
-        ref={video}
+      <button
+        type="button"
+        onClick={() => {
+          if (!ready) return
+          setAlbum(gather())
+          setOpen(true)
+        }}
+        aria-label={`Play ${name}`}
         data-box
-        src={src}
-        controls
-        playsInline
-        preload="metadata"
-        onLoadedMetadata={() => setReady(true)}
         className={cn(
-          'block max-h-[min(62vh,520px)] max-w-full rounded-lg bg-black ring-[0.5px] ring-line',
+          'media-photo relative block max-w-full overflow-hidden rounded-lg bg-black ring-[0.5px] ring-line',
           !ready && 'media-skeleton aspect-video w-[min(100%,420px)]',
         )}
-      />
+      >
+        {/* (A hair past the start: an iPhone draws no frame of a video that hasn't played otherwise.) */}
+        <video
+          ref={video}
+          src={`${src}#t=0.001`}
+          muted
+          playsInline
+          preload="metadata"
+          tabIndex={-1}
+          onLoadedMetadata={() => setReady(true)}
+          className={cn('block max-h-[min(62vh,520px)] max-w-full', !ready && 'opacity-0')}
+        />
+        {ready && (
+          <span
+            aria-hidden
+            className="absolute top-1/2 left-1/2 flex size-14 -translate-1/2 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md"
+          >
+            <Play size={22} strokeWidth={0} className="translate-x-px fill-current" />
+          </span>
+        )}
+      </button>
+      {open && video.current && (
+        <Lightbox
+          src={src}
+          alt={name}
+          name={name}
+          video
+          origin={video.current}
+          radius={16}
+          {...album}
+          onClose={() => setOpen(false)}
+          onDownload={album ? undefined : onDownload}
+          onShare={album ? undefined : onShare}
+        />
+      )}
     </div>
   )
 }

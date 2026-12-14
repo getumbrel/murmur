@@ -47,6 +47,8 @@ export type LightboxProps = {
   src: string
   alt?: string
   name?: string
+  /** It's a video: opened from its own first frame, it starts playing. */
+  video?: boolean
   /** The thumbnail it grows from and returns to. */
   origin: HTMLElement
   /** The thumbnail's corner radius, so the morph starts from its exact shape. */
@@ -126,6 +128,13 @@ function roomOf(frame: Rect, vp: View) {
   return { x: middle - half, w: half * 2, h: vp.h }
 }
 
+/** How big the picture is, as far as its thumbnail knows. */
+function sizeAt(origin: HTMLElement): Size {
+  if (origin instanceof HTMLVideoElement && origin.videoWidth) return { w: origin.videoWidth, h: origin.videoHeight }
+  const img = origin instanceof HTMLImageElement ? origin : origin.querySelector('img')
+  return { w: img?.naturalWidth || 1200, h: img?.naturalHeight || 900 }
+}
+
 export function Lightbox(props: LightboxProps) {
   // Share the sheet's focus and Escape stack, whichever one opens first.
   return (
@@ -137,15 +146,14 @@ export function Lightbox(props: LightboxProps) {
   )
 }
 
-function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, start = 0, total, thumbnail, onClose, onDownload, onShare, openIn }: LightboxProps) {
+function Viewer({ src, alt = '', name, video, origin, radius = 12, fixedSize, album, start = 0, total, thumbnail, onClose, onDownload, onShare, openIn }: LightboxProps) {
   const reduced = usePrefersReducedMotion()
-  const img = origin instanceof HTMLImageElement ? origin : origin.querySelector('img')
-  const photos = album ?? [{ src, name }]
+  const photos = album ?? [{ src, name, video }]
   const [at, setAt] = useState(start)
   const here = photos[at]
   const opens = openIn?.(at)
   const there = opens && { label: opens.label, link: { href: opens.href, target: opens.target, rel: opens.rel } }
-  const [sizes, setSizes] = useState<Record<string, Size>>({ [src]: fixedSize ?? { w: img?.naturalWidth || 1200, h: img?.naturalHeight || 900 } })
+  const [sizes, setSizes] = useState<Record<string, Size>>({ [src]: fixedSize ?? sizeAt(origin) })
   const sizeOf = (p: AlbumPhoto) => sizes[p.src] ?? p.size ?? { w: 1200, h: 900 }
   const [view, setView] = useState(() => viewOf(null))
   const frame = fit(sizeOf(here), view)
@@ -655,6 +663,7 @@ function Viewer({ src, alt = '', name, origin, radius = 12, fixedSize, album, st
               photo={photos[i]}
               alt={i === at ? alt : ''}
               beside={i - at}
+              play={photos[i].src === src && origin instanceof HTMLVideoElement}
               frame={fit(sizeOf(photos[i]), view)}
               inputs={inputs}
               geometry={geometry}
@@ -799,6 +808,8 @@ type SlideProps = {
   alt: string
   /** 0 for the photo you're on; -1 and 1 wait either side of it. */
   beside: number
+  /** A video that was opened by its own play mark: it starts as it arrives. */
+  play?: boolean
   frame: Rect
   inputs: MotionValue<number>[]
   geometry: Geometry
@@ -807,7 +818,7 @@ type SlideProps = {
 }
 
 /** One photo of the album. The same element carries it from waiting at the side to centre stage. */
-function Slide({ photo, alt, beside, frame, inputs, geometry, opacity, onSize }: SlideProps) {
+function Slide({ photo, alt, beside, play, frame, inputs, geometry, opacity, onSize }: SlideProps) {
   const transform = useTransform(inputs, (v) => {
     const [pv, dx, dy, z, px, py, left] = v as number[]
     if (beside) return `translate3d(${dx + beside * (viewport().w + PAGE_GAP)}px, 0, 0)`
@@ -820,6 +831,11 @@ function Slide({ photo, alt, beside, frame, inputs, geometry, opacity, onSize }:
   })
   // A video that's slid aside stops.
   const video = useRef<HTMLVideoElement>(null)
+  // (In the tap that opened it, which is what lets it play with its sound.)
+  useLayoutEffect(() => {
+    if (play) void video.current?.play().catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   useEffect(() => {
     if (beside) video.current?.pause()
   }, [beside])
