@@ -692,7 +692,8 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
           end && res.delivered == null && str(res.text) && res.text === params.text &&
           res.execution_generation === end.generation && await missedReply(end)
         ) return { ...res, delivered: false } as T
-        return { ...res, status: 'unknown' } as T
+        // (Still told it was a refusal: a caller with another way to say it may take that instead.)
+        return { ...res, status: 'unknown', refused: true } as T
       }
 
       case 'prompt.submit': {

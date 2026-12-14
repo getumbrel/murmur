@@ -704,7 +704,7 @@ describe('changing course', () => {
     const h = hermes({ 'session.redirect': [{ status: 'rejected' }, { status: 'rejected', delivered: false }] })
     const wire = gatewayWire(h.send)
     const change = () => wire.call('session.redirect', { session_id: 's1', text: 'Dinner' })
-    await expect(change()).resolves.toMatchObject({ status: 'unknown' })
+    await expect(change()).resolves.toMatchObject({ status: 'unknown', refused: true })
     await expect(change()).resolves.toMatchObject({ status: 'rejected' })
   })
 })

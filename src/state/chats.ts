@@ -1531,7 +1531,10 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
   const { itemId = uid('u'), shown = text } = opts
   const busy = isBusy(chat)
   const stopping = stoppingReply.get(id)
-  const reply = opts.redirect ? ends.get(id) ?? 0 : undefined
+  // Only thinking, the agent has no step coming for a nudge to ride in on: your words change its course now.
+  const rethink = !opts.redirect && busy && !stopping && !files.length && !opts.voice && !opts.claimed && !waitingOn(chat) &&
+    onlyThinking(chat) && !!useConnection.getState(hermesOf(chat.profile)).controls?.redirect
+  const reply = opts.redirect || rethink ? ends.get(id) ?? 0 : undefined
   const attachments = opts.attachments ?? attachmentsOf(files)
   const urls = attachments.flatMap((a) => (a.kind === 'image' && a.url ? [a.url] : []))
   if (urls.length) pictures.set(id, [...(pictures.get(id) ?? []), ...urls])
@@ -1560,8 +1563,12 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
   // (A copy's first message: Hermes names the chat from it.)
   await releaseStandIn(id)
   if (!valid()) return
-  await deliver(id, itemId, { steer: busy && !stopping, change: reply, queued: !!stopping, voice: opts.voice, now: opts.claimed })
+  await deliver(id, itemId, { steer: busy && !stopping, change: reply, soft: rethink, queued: !!stopping, voice: opts.voice, now: opts.claimed })
 }
+
+/** Working with nothing under way to lose: no step running, no words being written. */
+const onlyThinking = (c: Chat) =>
+  !c.items.some((i) => ('status' in i && i.status === 'running') || (i.kind === 'assistant' && i.streaming))
 
 /**
  * Ask next (/queue): a message for after the reply under way, instead of one
@@ -1744,7 +1751,15 @@ export function heldBack(id: string): Held[] {
 async function deliver(
   id: string,
   itemId: string,
-  { steer = false, change, voice, queued = false, now }: { steer?: boolean; change?: number; voice?: SendOptions['voice']; queued?: boolean; now?: boolean } = {},
+  { steer = false, change, soft, voice, queued = false, now }: {
+    steer?: boolean
+    change?: number
+    /** A change of course Murmur chose for you: one Hermes won't take steers the reply instead. */
+    soft?: boolean
+    voice?: SendOptions['voice']
+    queued?: boolean
+    now?: boolean
+  } = {},
 ) {
   const chat = getChat(id)
   const message = unsent.get(itemId)
@@ -1819,8 +1834,8 @@ async function deliver(
     prompts.set(itemId, prompt)
     // Written while the agent waits on a question, it's the reply: Hermes would hold it behind the
     // question until the wait ran out, so the wait ends and it goes in as a message of its own.
-    const redirect = change != null
-    const question = steer && !redirect ? waitingOn(getChat(id)) : undefined
+    let redirect = change != null
+    const question = steer && (!redirect || soft) ? waitingOn(getChat(id)) : undefined
     if (question) await replyInstead(id, question)
     if (!valid()) return
     // While it's working, a new message steers the current reply instead of
@@ -1831,7 +1846,8 @@ async function deliver(
     if (!question && steer && !files.length) {
       const after = newestHere(id)
       const kept = held(chat).find((m) => m.id === itemId)
-      if (kept) {
+      const keep = async () => {
+        if (!kept) return
         const before = chat.items.slice(0, chat.items.findIndex((i) => i.id === itemId))
         const start = before.findLastIndex((i) => i.kind === 'user' && (!i.steered || i.rowId != null))
         const question = before[start]
@@ -1840,27 +1856,41 @@ async function deliver(
         const group = !redirect && others.length ? [...others, { id: itemId, text: kept.text }] : undefined
         await hold(chat, { ...kept, after, checking: true, original, group })
       }
-      if (!valid()) return
-      try {
-        type Verdict = { status?: string; voice_stopped?: boolean; execution_generation?: number }
-        const current = () => valid() && (ends.get(id) ?? 0) === change && isBusy(getChat(id)) && !stoppingReply.has(id)
-        const res = redirect
-          ? await rpc<Verdict>('session.redirect', { session_id: await live(id), text: prompt }, undefined, hermes, current)
-          : await onChat<Verdict>(id, 'session.steer', { text: prompt })
-        steering = res?.voice_stopped || res?.status === 'queued' ? 'queued'
-          : redirect && res?.status === 'redirected' ? 'redirected' : res?.status === 'rejected' ? 'rejected' : 'unknown'
-        // An older dashboard streams straight through the change, with no
-        // second first step. Keep the earlier words until its rows arrive.
-        if (steering === 'redirected' && res.execution_generation == null && current()) {
-          splitTurns.add(id)
-          patch(id, (c) => ({ items: settle(c.items) }))
-          void readChange(id)
+      const correct = async (): Promise<NonNullable<typeof steering>> => {
+        await keep()
+        if (!valid()) return 'unknown'
+        try {
+          type Verdict = { status?: string; refused?: boolean; voice_stopped?: boolean; execution_generation?: number }
+          const current = () => valid() && (ends.get(id) ?? 0) === change && isBusy(getChat(id)) && !stoppingReply.has(id)
+          const res = redirect
+            ? await rpc<Verdict>('session.redirect', { session_id: await live(id), text: prompt }, undefined, hermes, current)
+            : await onChat<Verdict>(id, 'session.steer', { text: prompt })
+          // (Turned down with no word on whether it landed, as Hermes 1.0 does between the agent's
+          // model calls: a change you asked for by name waits to be sure; Murmur's own nudges instead.)
+          const verdict = res?.voice_stopped || res?.status === 'queued' ? 'queued'
+            : redirect && res?.status === 'redirected' ? 'redirected'
+            : res?.status === 'rejected' || (soft && redirect && res?.refused) ? 'rejected' : 'unknown'
+          // An older dashboard streams straight through the change, with no
+          // second first step. Keep the earlier words until its rows arrive.
+          if (verdict === 'redirected' && res.execution_generation == null && current()) {
+            splitTurns.add(id)
+            patch(id, (c) => ({ items: settle(c.items) }))
+            void readChange(id)
+          }
+          return verdict
+        } catch (e) {
+          const code = (e as { code?: number } | null)?.code
+          return code === 4010 || code === -32601 ? 'rejected' : code === 4009 ? 'refused' : 'unknown'
         }
-      } catch (e) {
-        const code = (e as { code?: number } | null)?.code
-        steering = code === 4010 || code === -32601 ? 'rejected' : code === 4009 ? 'refused' : 'unknown'
       }
+      steering = await correct()
       if (!valid()) return
+      // Not one you asked for by name, a change Hermes won't take is the nudge it would have been.
+      if (soft && redirect && (steering === 'rejected' || steering === 'refused')) {
+        redirect = false
+        steering = await correct()
+        if (!valid()) return
+      }
       if (redirect && (steering === 'rejected' || steering === 'refused')) {
         unsent.delete(itemId)
         prompts.delete(itemId)

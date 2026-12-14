@@ -4,7 +4,8 @@ import type { GatewayEvent } from '@/hermes/gateway'
 import { gatewayWire } from '@shared/chat-wire.ts'
 
 // Messages sent while a reply is under way. One sent as usual (or /steer)
-// steers that reply. One for after it (Ask next, /queue) waits at the end of
+// steers that reply, or changes its course while the agent is only thinking,
+// with no step for a nudge to ride in on. One for after it (Ask next, /queue) waits at the end of
 // the chat, which the reply carries on past, and is asked once the reply is
 // done; a reply stopped or failed gives its words back.
 
@@ -14,13 +15,15 @@ const get = vi.fn(async (): Promise<{ messages: Saved[] }> => ({ messages: LISBO
 const rpc = vi.fn(async (method: string, _params?: Record<string, unknown>): Promise<unknown> =>
   method === 'session.resume' ? { session_id: 'rt', running: true } : {},
 )
+/** What this Hermes can do to a reply under way, once Murmur has asked. */
+const link: { controls?: { redirect: boolean; steer: boolean } } = {}
 const reconnect: ((state: string, hermes: null) => void)[] = []
 const events: ((ev: GatewayEvent) => void)[] = []
 vi.mock('@/hermes/rest', () => ({ api: { get: () => get() }, HermesError: class extends Error {} }))
 vi.mock('@/hermes/gateway', () => ({
   gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn), onRequest: () => {}, onModel: () => {}, onState: (fn: typeof reconnect[number]) => reconnect.push(fn) },
   rpc: (method: string, params: Record<string, unknown>) => rpc(method, params),
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
+  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open', ...link }) }),
   whenOpen: async () => {},
   whenRestarted: async () => {},
 }))
@@ -56,6 +59,7 @@ async function replying() {
 
 beforeAll(() => wireChats())
 beforeEach(() => {
+  link.controls = undefined
   get.mockImplementation(async () => ({ messages: LISBON }))
   rpc.mockClear()
   rpc.mockImplementation(async (method: string) => {
@@ -396,6 +400,70 @@ async function reopen(id: string, { running = true } = {}) {
   await page.openChat(id, 'default')
   return page
 }
+
+describe('a message sent while the agent is only thinking', () => {
+  const corrections = () => rpc.mock.calls.map(([m]) => m).filter((m) => m === 'session.redirect' || m === 'session.steer')
+  /** A chat whose reply has begun, with nothing written and no step under way. */
+  async function thinking() {
+    const id = `chat-${n++}`
+    await openChat(id, 'default')
+    emit('message.start')
+    emit('reasoning.delta', { text: 'Lisbon in spring' })
+    link.controls = { redirect: true, steer: true }
+    rpc.mockClear()
+    return id
+  }
+
+  it('changes its course at once, where a nudge would wait for a step that may never come', async () => {
+    const id = await thinking()
+    rpc.mockResolvedValueOnce({ status: 'redirected', execution_generation: 2 })
+    await send(id, 'Make it Porto')
+    expect(corrections()).toEqual(['session.redirect'])
+    expect(rpc.mock.calls[0][1]).toMatchObject({ text: 'Make it Porto' })
+    expect(submits()).toEqual([])
+    expect(getChat(id)!.items.at(-1)).toMatchObject({ kind: 'user', text: 'Make it Porto', steered: true })
+  })
+
+  it('steers instead while a step runs or words are being written: nothing under way is lost', async () => {
+    const step = await thinking()
+    emit('tool.start', { tool_id: 't1', name: 'web_search', args: { query: 'hotels in Alfama' } })
+    await send(step, 'Keep it cheap')
+    expect(corrections()).toEqual(['session.steer'])
+    const writing = await thinking()
+    emit('message.delta', { text: 'Day one: ' })
+    await send(writing, 'Keep it cheap')
+    expect(corrections()).toEqual(['session.steer'])
+  })
+
+  it('steers on a Hermes that can’t change course, or hasn’t said yet', async () => {
+    const id = await thinking()
+    link.controls = { redirect: false, steer: true }
+    await send(id, 'Keep it cheap')
+    link.controls = undefined
+    await send(id, 'And short')
+    expect(corrections()).toEqual(['session.steer', 'session.steer'])
+  })
+
+  // (Hermes 1.0 turns a change down between the agent's model calls without saying it missed:
+  // shared/chat-wire.ts reads that as unknown, and says it was a refusal.)
+  it.each([{ status: 'rejected' }, { status: 'unknown', refused: true }])('steers when Hermes won’t take the change, the words staying in the chat (%o)', async (answer) => {
+    const id = await thinking()
+    rpc.mockResolvedValueOnce(answer)
+    await send(id, 'Make it Porto')
+    expect(corrections()).toEqual(['session.redirect', 'session.steer'])
+    expect(getChat(id)!.returned ?? []).toEqual([])
+    expect(getChat(id)!.items.at(-1)).toMatchObject({ kind: 'user', text: 'Make it Porto', steering: true })
+    expect(submits()).toEqual([])
+  })
+
+  it('leaves a spoken message and Send now as they were', async () => {
+    const id = await thinking()
+    await send(id, 'Make it Porto', [], { voice: {} })
+    await sendNext(id, 'Then find a hotel')
+    changeNext(id, getChat(id)!.items.at(-1)!.id, 'now')
+    await vi.waitFor(() => expect(corrections()).toEqual(['session.steer', 'session.steer']))
+  })
+})
 
 describe('picking a waiting message', () => {
   it.each(['edit', 'back'] as const)('keeps a local %s through a reconnect, leaving the others in place', async (action) => {
