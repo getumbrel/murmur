@@ -165,6 +165,10 @@ class PushTest {
 
     // What the forwarder hands Google is opened with the subscription its key id names; anything else is nothing.
     val mine = assertNotNull(other.subscription(elsewhere))
+    // After a downgrade this decoder has the keys but no note to display.
+    // Notifications uses its generic fallback in that case.
+    val live = Push.b64(encrypt("""{"live":{"state":"gone","tag":"murmur:chat:c"}}""".toByteArray(), mine))
+    assertNull(Push.note(mapOf("m" to live, "k" to elsewhere), store))
     val note = Push.b64(encrypt(servedPayload.toByteArray(), mine))
     assertEquals(Push.Opened(assertNotNull(Push.Note.of(servedPayload.toByteArray())), "http://studio.local:3000"), Push.note(mapOf("m" to note, "k" to elsewhere), store))
     assertNull(Push.note(mapOf("m" to note, "k" to renewed), store))

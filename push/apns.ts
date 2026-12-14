@@ -3,8 +3,8 @@
 // development on a Mac, a simulator. Either way it's one alert whose visible
 // words are Murmur's own and the same for everyone, carrying the note still
 // encrypted for the device; the app's notification extension reads it and
-// shows the note in their place. A Live Activity is told only how its agent is
-// doing, in one word. What either says back is turned into what a push service
+// shows the note in their place. A Live Activity is told how its agent is
+// doing, with any private words still sealed. What either says back is turned into what a push service
 // would have said, which is all Murmur's server understands.
 
 import { spawn } from 'node:child_process'
@@ -27,15 +27,17 @@ export type Alert = {
   urgency?: 'very-low' | 'low' | 'normal' | 'high'
 }
 
-/** What a Live Activity can be told: how the agent it shows is doing, and nothing else. */
-export const STATES = ['working', 'asking', 'done'] as const
+/** What a Live Activity can be told: a word, a time and what only the phone can read. */
+export const STATES = ['working', 'asking', 'done', 'waiting', 'gone'] as const
 export type State = (typeof STATES)[number]
 
-/** One Live Activity's new state, as the forwarder took it. */
-export type Update = {
+/** Exactly what iOS receives as content-state. */
+export type Content = { state: State; rev?: number; q?: string; sealed?: string; until?: number }
+
+export type Update = Content & {
   /** The activity, as Apple knows it (hex): its own token, not the device's. */
   token: string
-  state: State
+  urgency?: 'low'
   /** How long it's worth trying a device that's away, in seconds. */
   ttl: number
 }
@@ -55,20 +57,20 @@ export function payloadFor({ body, kid }: Pick<Alert, 'body' | 'kid'>) {
 const QUARTER_HOUR = 15 * 60
 
 /**
- * What Apple is sent for a Live Activity: the word alone. iOS reads it itself,
- * so it can't be encrypted, and the phone has the rest from when the activity
- * began. Done ends it: it leaves the island and stays on the Lock Screen.
+ * iOS reads the state itself. The widget opens any sealed words on the phone.
+ * Done ends it: it leaves the island and stays on the Lock Screen.
  * When `after` is given (the previous timestamp sent for this activity), the
  * new timestamp strictly advances past it so rapid updates within one second
  * never collide.
  */
-export function livePayloadFor(state: State, now = Date.now(), after?: number) {
+export function livePayloadFor(state: State, now = Date.now(), after?: number, { sealed, until, rev, q }: Omit<Content, 'state'> = {}) {
+  const content = { state, sealed, until, rev, q }
   const floor = Math.floor(now / 1000)
   const timestamp = after !== undefined && after >= floor ? after + 1 : floor
   const aps =
-    state === 'done'
-      ? { timestamp, event: 'end', 'content-state': { state }, 'dismissal-date': timestamp + QUARTER_HOUR }
-      : { timestamp, event: 'update', 'content-state': { state }, 'stale-date': timestamp + QUARTER_HOUR }
+    state === 'done' || state === 'gone'
+      ? { timestamp, event: 'end', 'content-state': content, 'dismissal-date': state === 'gone' ? floor : timestamp + QUARTER_HOUR }
+      : { timestamp, event: 'update', 'content-state': content, 'stale-date': (until ?? timestamp) + QUARTER_HOUR }
   return JSON.stringify({ aps })
 }
 
@@ -366,11 +368,11 @@ export function createApns(options: ApnsOptions) {
       {
         'apns-push-type': 'liveactivity',
         'apns-topic': `${options.topic}.push-type.liveactivity`,
-        // At once too: a state held back for a better moment is the wrong one by then.
-        'apns-priority': '10',
+        // News that can wait needn't spend an immediate update.
+        'apns-priority': u.urgency === 'low' ? '5' : '10',
         'apns-expiration': expiration(u.ttl),
       },
-      livePayloadFor(u.state, now, prev),
+      livePayloadFor(u.state, now, prev, u),
     )
   }
 

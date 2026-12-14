@@ -20,7 +20,7 @@ It also moves the app's Live Activity, "an agent at work", once the app is off t
 - **Google sees** the same as Apple, without even that line: a phone's Google token, the key id and the ciphertext, as a data message that only the app's own code reads (it has no `notification` part for Android to show by itself). The app opens it with the device's keys and shows it; if it can't, it shows that same general line.
 - **It keeps nothing.** No database, nothing on disk. In memory it keeps a bounded count of hashed tokens for the last minute (at most 120 a minute per device, and 60 per key so one Murmur can't crowd out another).
 - **It logs nothing of anyone's**: no token, key id or note. Only what happened, such as Apple turning one away and why.
-- **A Live Activity is the one exception to the encryption**, as iOS reads its updates itself and no code of the app's runs. So it passes one word and nothing else: `working`, `asking` or `done`.
+- **iOS reads a Live Activity’s state itself.** The public fields are the state, revision, question digest and any wait time. The widget can open the rest.
 
 Each request must be a well-formed Web Push one: `Content-Encoding: aes128gcm`, a `TTL`, at most 2,800 bytes (Apple and Google take 4 KB, and the note travels as base64), and a VAPID signature (RFC 8292) made for the forwarder's own address, current, and good for no more than a day. That proves little about who's asking, since anyone can make a key, but it's what a push service checks and it keeps junk out. The device's token is the secret.
 
@@ -65,16 +65,24 @@ The forwarder signs in to Google as a service account: a JWT the account's key s
 
 ## A Live Activity
 
-While an agent works for the person, the app shows it in the Dynamic Island and on the Lock Screen. Once the app is off the screen, only Apple can change that, addressed to a token that belongs to that one activity. The app gives Murmur's server an address here for it (`POST /murmur/notifications/activities`, in `server/notifications.ts`), and the server sends it one word each time the agent asks before acting, goes on after the answer, or finishes.
+While an agent works for the person, the app shows it in the Dynamic Island and on the Lock Screen. Once the app is off the screen, only Apple can change that, addressed to a token that belongs to that one activity. The app gives Murmur's server an address here for it (`POST /murmur/notifications/activities`, in `server/notifications.ts`), and the server updates it each time the agent asks before acting, goes on after the answer, or finishes.
 
 ```
 POST https://<forwarder>/apns-live/<activity token>
 {"state": "asking"}
 ```
 
-`<activity token>` is 64 to 400 hex characters. The request is checked as on the other route (a current VAPID signature for the forwarder's own address, a `TTL`, the same limit per token), and answered the same way. The body must be JSON of at most 64 bytes, and exactly an object with the one key `state` holding `working`, `asking` or `done`: anything else is `400`. That is the promise that nothing but the word goes through.
+`<activity token>` is 64 to 400 hex characters. The request is checked as on the other route (a current VAPID signature for the forwarder's own address, a `TTL`, the same limit per token), and answered the same way. The body is a JSON object of at most 1400 bytes. Besides `state` (`working`, `asking`, `waiting`, `done` or `gone`), it takes only:
 
-What Apple gets, with `apns-push-type: liveactivity`, `apns-topic: <APNS_TOPIC>.push-type.liveactivity`, `apns-priority: 10` and `apns-expiration` from the `TTL`:
+- `sealed`, one to 1024 base64url characters, without padding. The phone gave its own Murmur a key for this activity. The forwarder never sees that key or opens the seal.
+- `rev`, a positive safe integer giving the order, and on `asking` only, `q`, the unpadded base64url of a 16-byte digest. The decision key stays sealed.
+- Required for `waiting` and only then, `until`, the time to ask again in whole Unix seconds, at most a day ahead. A wait goes stale a quarter of an hour after that time.
+
+A wait's id and whether it can be tried early stay inside the seal. A wait that ends without another try sends `gone` with no time or seal. Apple gets an end with the dismissal date set to now.
+
+The whole object goes through as `content-state`. The forwarder remembers the last timestamp for each of the 10,000 most recent activity tokens in memory. Two updates in one second get increasing timestamps so the later one wins. After eviction or a restart, two updates within one second can tie. The sender keeps the original turn’s end queued while it finds out whether a forwarder accepts a wait. If refused, only the original updates reach the activity. Nothing starts an activity here. Too long is `413`, the wrong shape is `400`. A Murmur turned away either way keeps to the original updates. It remembers for an hour only after a one-word update succeeds.
+
+What Apple gets, with `apns-push-type: liveactivity`, `apns-topic: <APNS_TOPIC>.push-type.liveactivity`, `apns-priority: 10` (5 for `Urgency: low`) and `apns-expiration` from the `TTL`:
 
 ```json
 { "aps": { "timestamp": 1796734295, "event": "update", "content-state": { "state": "asking" }, "stale-date": 1796735195 } }
@@ -142,4 +150,4 @@ Then give the app the forwarder's `https` address (in a debug build, the `MURMUR
 
 ## Tests
 
-`push/*.test.ts` run with the rest (`npm test`). They check what the forwarder takes and turns away (on the Live Activity route, anything but the one word), the signature, the limit, what Apple and Google are sent and how their answers are passed back (against a stand-in Apple, and a stand-in Google with its token endpoint: signing in, the token kept and renewed, one sign-in for many notes), the simulator (against a stand-in `xcrun`), and, end to end, a note from Murmur's own server code reaching a stand-in Apple and a stand-in Google and being read back with the device's keys.
+`push/*.test.ts` run with the rest (`npm test`). They check what the forwarder takes and turns away (on the Live Activity route, anything outside the state, seal and time), the signature, the limit, what Apple and Google are sent and how their answers are passed back (against a stand-in Apple, and a stand-in Google with its token endpoint: signing in, the token kept and renewed, one sign-in for many notes), the simulator (against a stand-in `xcrun`), and, end to end, a note from Murmur's own server code reaching a stand-in Apple and a stand-in Google and being read back with the device's keys.

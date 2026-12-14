@@ -288,15 +288,46 @@ describe('a Live Activity’s door', () => {
     expect((await fetch(`${base}/apns-live/${token}`)).status).toBe(404)
     expect((await live(`/apns-live/${'Ab'.repeat(200)}`, '{"state":"done"}')).status).toBe(201)
     expect((await live(undefined, '{"state":"working"}')).status).toBe(201)
-    expect(updated.map((u) => u.state)).toEqual(['asking', 'done', 'working'])
+    expect((await live(undefined, '{"state":"gone"}')).status).toBe(201)
+    expect(updated.map((u) => u.state)).toEqual(['asking', 'done', 'working', 'gone'])
     expect(delivered).toEqual([])
   })
 
-  it('lets nothing by but the one word', async () => {
+  it('takes sealed words and a time for a wait, and passes low urgency along', async () => {
+    await start()
+    const content = { state: 'waiting', sealed: 'a_-9'.repeat(256), until: Math.floor(Date.now() / 1000) + 86400 }
+    expect((await live(undefined, JSON.stringify(content), { headers: { urgency: 'low' } })).status).toBe(201)
+    expect(updated).toEqual([{ token, ...content, ttl: 300, urgency: 'low' }])
+  })
+
+  it('passes the question digest and revision through unchanged', async () => {
+    await start()
+    const content = { state: 'asking', sealed: 'abc', rev: 123, q: 'xgAqDuzF89gvhelM5ebOVw' }
+    expect((await live(undefined, JSON.stringify(content))).status).toBe(201)
+    expect(updated).toEqual([{ token, ...content, ttl: 300 }])
+    for (const change of [{ q: 'short' }, { q: content.q + '=' }, { q: 'b'.repeat(22) }, { state: 'done' },
+      { rev: -1 }, { rev: 1.2 }, { rev: '1' }, { rev: 2 ** 53 }]) {
+      expect((await live(undefined, JSON.stringify({ ...content, ...change }))).status).toBe(400)
+    }
+  })
+
+  it('keeps private words, starts and malformed updates out', async () => {
     await start()
     for (const body of [
       '',
       'asking',
+      '{"state":"asking","sealed":"a/b="}',
+      '{"state":"working","sealed":""}',
+      '{"state":"done","sealed":1}',
+      '{"state":"start"}',
+      '{"state":"waiting"}',
+      '{"state":"gone","until":1}',
+      '{"state":"gone","sealed":"abc"}',
+      '{"state":"waiting","until":1.5}',
+      '{"state":"working","until":33}',
+      '{"state":"waiting","until":"9"}',
+      JSON.stringify({ state: 'asking', sealed: 'x'.repeat(1025) }),
+      JSON.stringify({ state: 'waiting', until: Math.floor(Date.now() / 1000) + 90000 }),
       '"asking"',
       'null',
       '[{"state":"asking"}]',
@@ -308,8 +339,7 @@ describe('a Live Activity’s door', () => {
     ]) {
       expect((await live(undefined, body)).status, body).toBe(400)
     }
-    // A note's worth, sealed or not, is too long to be the word.
-    expect((await live(undefined, encrypt(phone.subscription(ORIGIN + path), Buffer.from('{"state":"asking"}')))).status).toBe(413)
+    expect((await live(undefined, encrypt(phone.subscription(ORIGIN + path), Buffer.from('{"state":"asking"}')))).status).toBe(400)
     expect((await live(undefined, `{"state":"asking"${' '.repeat(MAX_LIVE_BODY - 17)}}`)).status).toBe(413)
     expect(updated).toEqual([])
     expect((await live(undefined, `{"state":"asking"${' '.repeat(MAX_LIVE_BODY - 18)}}`)).status).toBe(201)

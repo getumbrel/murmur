@@ -105,6 +105,7 @@ describe('what a Live Activity is sent', () => {
     const at = now / 1000
     expect(JSON.parse(livePayloadFor('asking', now))).toEqual({ aps: { timestamp: at, event: 'update', 'content-state': { state: 'asking' }, 'stale-date': at + 900 } })
     expect(JSON.parse(livePayloadFor('working', now))).toEqual({ aps: { timestamp: at, event: 'update', 'content-state': { state: 'working' }, 'stale-date': at + 900 } })
+    expect(JSON.parse(livePayloadFor('gone', now, at))).toEqual({ aps: { timestamp: at + 1, event: 'end', 'content-state': { state: 'gone' }, 'dismissal-date': at } })
     expect(JSON.parse(livePayloadFor('done', now))).toEqual({ aps: { timestamp: at, event: 'end', 'content-state': { state: 'done' }, 'dismissal-date': at + 900 } })
     expect(JSON.parse(livePayloadFor('done', now, at))).toEqual({ aps: { timestamp: at + 1, event: 'end', 'content-state': { state: 'done' }, 'dismissal-date': at + 901 } })
   })
@@ -118,8 +119,23 @@ describe('what a Live Activity is sent', () => {
     expect(await apns.update({ token: liveA, state: 'asking', ttl: 300 })).toEqual({ status: 201 })
     expect(await apns.update({ token: liveA, state: 'done', ttl: 300 })).toEqual({ status: 201 })
     expect(await apns.update({ token: liveB, state: 'working', ttl: 300 })).toEqual({ status: 201 })
+    // Delivered newest first, then the delayed question. The timestamp
+    // that wins still belongs to the end, even with the clock frozen.
+    const [end, late] = seen.slice(0, 2).reverse().map((s) => JSON.parse(s.body).aps)
+    expect(end.timestamp > late.timestamp ? end : late).toMatchObject({
+      event: 'end', 'content-state': { state: 'done' },
+    })
     const timestamps = seen.map((s) => JSON.parse(s.body).aps.timestamp as number)
     expect(timestamps).toEqual([Math.floor(frozen / 1000), Math.floor(frozen / 1000) + 1, Math.floor(frozen / 1000)])
+    apns.close()
+  })
+
+  it('lets a quiet wait go stale a quarter hour after its time', async () => {
+    const apns = createApns({ origin, key, keyId: 'K', teamId: 'T', topic: 'com.umbrel.murmur' })
+    const content = { state: 'waiting' as const, until: Math.floor(Date.now() / 1000) + 600, sealed: 'abc_DEF' }
+    await apns.update({ token: 'ab'.repeat(80), ...content, ttl: 300, urgency: 'low' })
+    expect(seen[0].headers['apns-priority']).toBe('5')
+    expect(JSON.parse(seen[0].body).aps).toMatchObject({ event: 'update', 'content-state': content, 'stale-date': content.until + 900 })
     apns.close()
   })
 

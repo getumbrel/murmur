@@ -4,22 +4,22 @@
 // and Murmur's server
 // sends each note there as it would to any browser's push service: encrypted
 // for the device alone, signed with that Murmur's own key (server/web-push.ts).
-// A Live Activity's address names the activity's own token, and is sent one
-// word in the clear, as iOS reads it itself: this door lets nothing else by.
+// A Live Activity's address names the activity's own token, and takes a
+// state and a time in the clear, with private words sealed for that phone.
 //
 //   GET  /                     → one plain line saying what this is
 //   POST /apns/<token>/<kid>   a Web Push request → 201, or 400/404/410/413/429/501/502/503
 //   POST /fcm/<token>/<kid>    the same, for an Android phone, through Google → the same answers
-//   POST /apns-live/<token>    {"state": "working" | "asking" | "done"}, signed the same → the same answers
+//   POST /apns-live/<token>    {state, sealed?, until?}, signed the same → the same answers
 //
 // A note goes on to Apple (apns.ts) or Google (fcm.ts) as it came; a Live
-// Activity's word, in a payload the forwarder makes itself. A door whose
+// Activity's state, in a payload the forwarder makes itself. A door whose
 // service isn't set up answers 501. Nothing is kept but a count
 // of each device's last minute, in memory; nothing anyone sent is logged.
 
 import type http from 'node:http'
 import { createHash, createPublicKey, createVerify } from 'node:crypto'
-import { STATES, type Alert, type Answer, type State, type Update } from './apns.ts'
+import { STATES, type Alert, type Answer, type Content, type State, type Update } from './apns.ts'
 
 export type ForwarderOptions = {
   /** Hands a note for an iPhone on: to Apple, or a simulator (apns.ts). Without it, those doors answer 501. */
@@ -48,8 +48,8 @@ const MINUTE = 60_000
 /** Hard cap on in-memory rate-limit entries so random tokens can't exhaust RAM. */
 export const MAX_TRACKED = 100_000
 
-/** `{"state":"working"}` with room to spare, and nothing as long as a sentence. */
-export const MAX_LIVE_BODY = 64
+/** Room for 1024 base64url characters beside the state and time. */
+export const MAX_LIVE_BODY = 1400
 
 const ROUTE = /^\/apns\/([0-9a-fA-F]{64,200})\/([A-Za-z0-9_-]{1,32})$/
 /** Google's registration token: about 160 of these characters, with a colon in it; room to spare either way. */
@@ -115,14 +115,22 @@ function sealed(body: Buffer) {
   return rs >= 18 && body[20] === 65 && body[21] === 0x04 && body.length - 86 <= rs
 }
 
-/** The word in a Live Activity's body, when the body is exactly `{"state": <one of them>}` and nothing more. */
-export function stateOf(body: Buffer): State | undefined {
+/** Only what iOS reads and the seal. No attributes, alert or way to start one. */
+export function contentOf(body: Buffer): Content | undefined {
   try {
-    const value = JSON.parse(body.toString()) as unknown
+    const value = JSON.parse(body.toString()) as Record<string, unknown>
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-    const keys = Object.keys(value)
-    const state = (value as { state?: unknown }).state
-    return keys.length === 1 && keys[0] === 'state' && STATES.includes(state as State) ? (state as State) : undefined
+    if (Object.keys(value).some((key) => !['state', 'sealed', 'until', 'rev', 'q'].includes(key))) return undefined
+    const { state, sealed, until, rev, q } = value
+    if (rev !== undefined && (typeof rev !== 'number' || !Number.isSafeInteger(rev) || rev < 1)) return undefined
+    if (q !== undefined && (state !== 'asking' || typeof q !== 'string' || !/^[A-Za-z0-9_-]{21}[AQgw]$/.test(q))) return undefined
+    if (!STATES.includes(state as State)) return undefined
+    if (state === 'gone' && sealed !== undefined) return undefined
+    if (state === 'waiting' && until === undefined) return undefined
+    if (sealed !== undefined && (typeof sealed !== 'string' || sealed.length > 1024 || !B64URL.test(sealed))) return undefined
+    if (until !== undefined && (state !== 'waiting' || typeof until !== 'number' || !Number.isSafeInteger(until) ||
+      until < 0 || until > Math.floor(Date.now() / 1000) + 86400)) return undefined
+    return value as Content
   } catch {
     return undefined
   }
@@ -242,7 +250,7 @@ export function createForwarder(options: ForwarderOptions) {
     const topic = req.headers.topic === undefined ? undefined : String(req.headers.topic)
     const said = String(req.headers.urgency ?? '').toLowerCase()
     const urgency = URGENCIES.find((u) => u === said)
-    // A Live Activity's word goes as it is: iOS reads it, not the app.
+    // A Live Activity's content state goes as it is: iOS reads it, not the app.
     if (!live && String(req.headers['content-encoding']).toLowerCase() !== 'aes128gcm') return reply(res, 400)
     if (!/^\d+$/.test(String(req.headers.ttl)) || ttl > MAX_TTL) return reply(res, 400)
     if (topic !== undefined && !/^[A-Za-z0-9_-]{1,32}$/.test(topic)) return reply(res, 400)
@@ -258,16 +266,16 @@ export function createForwarder(options: ForwarderOptions) {
       if (!res.writableEnded && !res.destroyed) reply(res, 400, { connection: 'close' })
       return
     }
-    const state = live ? stateOf(body) : undefined
-    if (live ? !state : !sealed(body)) return reply(res, 400)
+    const content = live ? contentOf(body) : undefined
+    if (live ? !content : !sealed(body)) return reply(res, 400)
 
     // Count only after the request and body are valid so malformed traffic can't pollute rate-limit state.
     // (Apple's and Google's tokens never look alike, so they share the map.)
     const later = wait(token, kid)
     if (later) return reply(res, 429, { 'retry-after': String(later) })
 
-    const answer = state
-      ? await options.update!({ token, state, ttl })
+    const answer = content
+      ? await options.update!({ token, ...content, ttl, ...(urgency === 'low' && { urgency }) })
       : await (to as (alert: Alert) => Promise<Answer>)({ token, kid, body, ttl, ...(topic && { topic }), ...(urgency && { urgency }) })
     reply(res, answer.status, answer.retryAfter ? { 'retry-after': String(answer.retryAfter) } : {})
   }
