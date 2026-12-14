@@ -63,7 +63,8 @@ const mouths: FakeMouth[] = []
 
 vi.mock('@/hermes/rest', () => ({ api: { post: async () => ({ ok: true }), get: async () => ({}) }, HermesError: class extends Error {} }))
 vi.mock('@/state/chats', () => ({
-  getChat: () => ({ status, items }),
+  getChat: () => ({ status, items, profile: 'agent' }),
+  besideReply: () => false,
   keepSpoken: async () => {},
   send,
   stop: async () => {},
@@ -145,6 +146,23 @@ describe('the agent hanging up', () => {
   afterEach(() => {
     endCall()
     vi.useRealTimers()
+  })
+
+  it('confirms release only when all of this call’s tracks have ended', async () => {
+    const { callMic } = await import('./call-mic')
+    const stuck = { readyState: 'live', stop: vi.fn() }
+    const live = { readyState: 'live', stop() { this.readyState = 'ended' } }
+    const getUserMedia = vi.fn().mockResolvedValueOnce({ getTracks: () => [stuck, live] })
+    const original = navigator
+    vi.stubGlobal('navigator', { ...original, mediaDevices: { getUserMedia } })
+    try {
+      await callMic({ audio: true })
+      expect(await endCall()).toBe(false)
+      expect(stuck.stop).toHaveBeenCalled()
+      expect(live.readyState).toBe('ended')
+    } finally {
+      vi.stubGlobal('navigator', original)
+    }
   })
 
   it('tells the agent it can, every turn', async () => {

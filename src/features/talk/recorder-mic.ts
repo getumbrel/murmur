@@ -7,6 +7,7 @@
 
 import { hermesOf, profileOf } from '@/hermes/instance'
 import { hermesSocket } from '@/hermes/rest'
+import { callMic } from './call-mic'
 import { BARGE_MS, END_SILENCE_MS, MAX_TURN_MS, MIN_SPEECH_MS, type MicEvents, type MicMode } from './mic'
 
 const FRAME_MS = 100
@@ -60,7 +61,7 @@ export class RecorderMic {
   ) {}
 
   async open() {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO })
+    const stream = await callMic({ audio: AUDIO })
     // Hung up, or moved to another voice, while it was asking.
     if (this.closed) return stream.getTracks().forEach((t) => t.stop())
     this.stream = stream
@@ -213,7 +214,7 @@ export class RecorderMic {
     if (this.reviving || !this.stream) return
     this.reviving = true
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO })
+      const stream = await callMic({ audio: AUDIO })
       const old = this.stream
       if (!old) return stream.getTracks().forEach((t) => t.stop())
       this.stream = stream

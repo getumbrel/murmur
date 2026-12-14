@@ -10,6 +10,17 @@ import type { Phase } from './talk'
 /** Only the question the voice handed over can put work on the call. */
 export function callWork(phase: Phase, items: ChatItem[] | undefined, from: string | undefined, compact: boolean) {
   if (phase !== 'thinking') return null
+  const { line, thinking, finished } = work(items, from, compact)
+  return { step: line.text, thinking, finished }
+}
+
+/** Leave the fallback to the phone. Until there's a step, it can show what it heard. */
+export function callStep(items: ChatItem[], from?: string) {
+  const { line } = work(items, from, true)
+  if (line.key !== 'thinking') return line.text
+}
+
+function work(items: ChatItem[] | undefined, from: string | undefined, compact: boolean) {
   const finished: ToolItem[] = []
   let tail: WorkItem | undefined
   let thought: string | undefined
@@ -29,7 +40,7 @@ export function callWork(phase: Phase, items: ChatItem[] | undefined, from: stri
       if (thought !== undefined && finished.length === 2) break
     }
   }
-  return { step: liveLine(tail).text, thinking: thought ? latestThinking(thought) : '', finished }
+  return { line: liveLine(tail), thinking: thought ? latestThinking(thought) : '', finished }
 }
 
 /** Fit whole blocks in the space between the step and the person's words. */

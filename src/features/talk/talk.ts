@@ -1,3 +1,4 @@
+import { pendingQuestion } from '@/features/chat/types'
 // A call with an agent: you talk, it answers out loud, and every turn is an
 // ordinary message in the chat. Usually listening, transcribing and speaking
 // all go through Hermes's own voice settings (POST /api/audio/transcribe and
@@ -9,6 +10,10 @@
 // it ends its goodbye with ::hangup and puts the phone down once that's said.
 // Murmur keeps nothing of its own beyond the call itself.
 
+import { cardOwner } from '@/hermes/instance'
+import { onSelection, readSelection } from '@/state/native-selection'
+import { chatTag } from '@shared/notes.ts'
+import { oldestAsk } from '@shared/live.ts'
 import { create } from 'zustand'
 import { api, HermesError } from '@/hermes/rest'
 import { getChat, keepSpoken, send, stop as stopReply, useChats } from '@/state/chats'
@@ -21,6 +26,8 @@ import type { BrowserStep } from '@/features/screen/drawn'
 import { stopSpeaking } from '@/features/voice/speech'
 import { LiveCall, liveInstructions, liveStartError, openaiLiveInstructions } from './live'
 import { developerMessage, liveHistory } from './live-history'
+import { callStep } from './working'
+import { releasedMic } from './call-mic'
 import { Mic, micError, type MicEvents } from './mic'
 import { PieceVoice, piecesSupported } from './piece-voice'
 import { RecorderMic, recorderSupported } from './recorder-mic'
@@ -268,7 +275,7 @@ export function startCall(opts: Partial<CallPlan> & {
   connect = go
   if (!opts.plan) return go({ ...opts, engine })
   opts.plan.then(
-    (plan) => (plan ? go(plan) : mine === run && endCall()),
+    (plan) => (plan ? go(plan) : mine === run && void endCall()),
     () => go({ engine: 'chained' }),
   )
 }
@@ -607,6 +614,7 @@ export function endCall() {
   handing = false
   mic?.close()
   mic = undefined
+  const released = releasedMic()
   for (const mouth of mouths ? [mouths.plain, mouths.streamed] : [voice]) {
     if (mouth instanceof PieceVoice) mouth.close()
     else mouth?.stop()
@@ -617,6 +625,7 @@ export function endCall() {
   void awake?.release().catch(() => {})
   awake = undefined
   set({ open: false, minimized: false, workFrom: undefined, level: 0, spoken: undefined, activity: undefined, switching: undefined })
+  return released
 }
 
 /** Its goodbye is said: a moment for one more thing, then it hangs up. */
@@ -809,10 +818,15 @@ function follow(chatId: string, itemId: string, mine: number) {
   const landed = new Set<string>()
   let tickedAt = 0
   let wasWaiting = false
+  let cards = ''
+  let confirmed: string | undefined
+  let revision = 0
+  let selected: string | undefined
+  let reading: ReturnType<typeof readSelection> | undefined
   const update = () => {
     if (mine !== run) return
     const chat = getChat(chatId)
-    if (!chat) return
+    if (!chat || chat.profile !== get().profile) return
     const at = chat.items.findIndex((i) => i.id === itemId)
     if (at < 0) return
     // Stop is still settling. Its last words and its end belong to the old answer.
@@ -875,7 +889,30 @@ function follow(chatId: string, itemId: string, mine: number) {
     )
     handing = !!ask
     const waiting = chat.status === 'waiting' || handing
-    const asking = after.findLast((i) => i.kind === 'approval' && i.status === 'pending')
+    // The page can know a version the server couldn't check. Keep the
+    // stage and voice plain until both pick the same pending card.
+    const local = waiting && !handing ? oldestAsk(after, pendingQuestion) : undefined
+    const profile = get().profile
+    const hermes = profile && cardOwner(profile)?.hermes
+    const key = local && pendingQuestion(local)?.key
+    const next = key && hermes ? JSON.stringify([hermes, key, after.map(pendingQuestion).filter(Boolean)]) : ''
+    if (next !== cards) {
+      cards = next
+      revision = 0
+      selected = undefined
+      confirmed = undefined
+      reading = undefined
+      if (next && hermes) {
+        const read = reading = readSelection({ hermes, tag: chatTag(chatId) })
+        void read.then((selection) => {
+          if (reading !== read || watch !== unsubscribe || mine !== run || selection?.live.state !== 'asking') return
+          if (selected !== key || (selection.card ?? selection.live.detail?.ask?.key) !== key) return
+          confirmed = key
+          update()
+        })
+      }
+    }
+    const asking = confirmed && confirmed === key ? local : undefined
     // The live voice keeps the person company while the agent works: it knows what it's doing.
     // An OK or a hand it needs is always said; the rest only when it's been quiet a while.
     const needs = ask
@@ -883,7 +920,7 @@ function follow(chatId: string, itemId: string, mine: number) {
       : waiting && asking?.kind === 'approval'
         ? `Waiting for their OK on screen to ${lower(asking.title)}.`
         : undefined
-    const doing = needs ?? (activity && `Still working on it: ${lower(activity)}.`)
+    const doing = needs ?? (!waiting && activity && `Still working on it: ${lower(activity)}.`)
     if (live && answer && doing && (!answering || ask) && !noted.has(doing) && (needs || Date.now() - notedAt >= NOTE_GAP)) {
       noted.add(doing)
       notedAt = Date.now()
@@ -911,10 +948,13 @@ function follow(chatId: string, itemId: string, mine: number) {
     const phase = get().phase
     const failed = chat.status === 'error' ? after.findLast((i) => i.kind === 'error') : undefined
     set({
-      activity: waiting ? 'Needs you' : activity,
+      activity: waiting ? 'Needs you' : callStep(chat.items, get().workFrom),
       ...(failed?.kind === 'error' ? { error: failed.message } : {}),
       stage: order.flatMap((key) => {
         const item = shown.get(key)!
+        // A card answered elsewhere can disappear while another is still open.
+        if (item.kind === 'approval' && (!after.includes(item.item) ||
+          (item.item.status === 'pending' && item.item !== asking))) return []
         // A picture of a photo it found is already on the stage, in its card.
         return item.kind === 'media' && inCards.has(item.path) ? [] : [item]
       }),
@@ -931,7 +971,25 @@ function follow(chatId: string, itemId: string, mine: number) {
     }
     if (replyDone) settle()
   }
-  watch = useChats.subscribe(update)
+  const stopWatching = useChats.subscribe(update)
+  // The island checks again before offering answers. A newer reading
+  // can take a card off stage, but only this turn's own read can add it.
+  const stopReading = onSelection(({ tag, hermes, live, card }) => {
+    const profile = get().profile
+    if (!cards || mine !== run || !profile || tag !== chatTag(chatId) || hermes !== cardOwner(profile)?.hermes ||
+      live.rev <= revision) return
+    revision = live.rev
+    selected = live.state === 'asking' ? card ?? live.detail?.ask?.key : undefined
+    if (confirmed && selected !== confirmed) {
+      confirmed = undefined
+      update()
+    }
+  })
+  const unsubscribe = () => {
+    stopWatching()
+    stopReading()
+  }
+  watch = unsubscribe
   update()
 }
 

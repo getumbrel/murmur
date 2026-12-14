@@ -13,6 +13,7 @@
 //
 // Either way no key or token ever reaches the browser.
 
+import { callMic } from './call-mic'
 import type { LiveMessage } from './live-history'
 import { api, HermesError, hermesSocket } from '@/hermes/rest'
 import { hermesOf } from '@/hermes/instance'
@@ -150,14 +151,12 @@ export class LiveCall {
     const pc = (this.pc = new RTCPeerConnection())
     // The microphone joins this when it's lent; the offer doesn't wait for it.
     const audio = pc.addTransceiver('audio', { direction: 'sendrecv' })
-    const mic = navigator.mediaDevices
-      .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
-      .then(async (stream) => {
-        this.mic = stream
-        if (this.closed) return this.release()
-        this.meter(stream)
-        await audio.sender.replaceTrack(stream.getAudioTracks()[0] ?? null)
-      })
+    const mic = callMic({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(async (stream) => {
+      this.mic = stream
+      if (this.closed) return this.release()
+      this.meter(stream)
+      await audio.sender.replaceTrack(stream.getAudioTracks()[0] ?? null)
+    })
     pc.ontrack = (e) => {
       const stream = e.streams[0] ?? new MediaStream([e.track])
       this.out.srcObject = stream

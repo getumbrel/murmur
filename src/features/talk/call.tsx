@@ -1,3 +1,4 @@
+import { oldestAsk } from '@shared/live.ts'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
@@ -15,7 +16,7 @@ import { answerApproval, useChats } from '@/state/chats'
 import { MachineScreen } from '@/features/machine/machine-screen'
 import { useShowable } from '@/state/screen'
 import { HandCard, Peek } from '@/features/screen'
-import { reelShift } from './spoken'
+import { lighting, reelShift } from './spoken'
 import { CallWork } from './work'
 import { groups, hasPhotos, stepsTitle } from './stage-groups'
 import { FindPhotos, StagePhotos, type StagePhoto } from './stage-photos'
@@ -450,25 +451,13 @@ function keepInView(said: HTMLElement, word: Element | undefined) {
  * the clip's real duration, then read off the audio's own clock every frame.
  */
 function Lit({ text, duration, id }: { text: string; duration: number; id: number }) {
-  const words = useMemo(() => text.split(/\s+/).filter(Boolean), [text])
-  const starts = useMemo(() => {
-    const weight = (w: string) => w.replace(/[^\p{L}\p{N}]/gu, '').length + 2 + (/[,;:]$/.test(w) ? 4 : /[.!?…]$/.test(w) ? 7 : 0)
-    const total = words.reduce((s, w) => s + weight(w), 0)
-    let acc = 0
-    return words.map((w) => {
-      const at = (acc / total) * duration * 0.96
-      acc += weight(w)
-      return at
-    })
-  }, [words, duration])
+  const { words, litAt } = useMemo(() => lighting(text, duration), [text, duration])
   const ref = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     let raf = 0
     let lit = -1
     const tick = () => {
-      const pos = voicePosition()
-      let n = 0
-      while (n < starts.length && starts[n] <= pos + 0.04) n++
+      const { count: n } = litAt(voicePosition())
       if (n !== lit) {
         lit = n
         const said = ref.current
@@ -478,11 +467,11 @@ function Lit({ text, duration, id }: { text: string; duration: number; id: numbe
           keepInView(said, spans[n - 1])
         }
       }
-      if (n < starts.length) raf = requestAnimationFrame(tick)
+      if (n < words.length) raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [starts, id])
+  }, [words, litAt, id])
   return (
     <span ref={ref} className="talk-said">
       {words.map((w, i) => (
@@ -527,7 +516,10 @@ function Stage({ items, name, hue, seed }: { items: StageItem[]; name: string; h
   const [picked, setPicked] = useState<string>()
   const working = useChats((s) => !!chatId && s.chats[chatId]?.status === 'working')
   // What it's asking you comes first, until you've answered.
-  const asking = all.findLast((g) => asks(g.items[0]))
+  const asking = oldestAsk(all, (g) => {
+    const first = g.items[0]
+    return first?.kind === 'approval' && first.item.status === 'pending' ? first.item.ask : undefined
+  }) ?? all.find((g) => asks(g.items[0]))
   const front = asking ?? all.find((g) => g.key === picked) ?? all.at(-1)!
   useEffect(() => setPicked(undefined), [all.length])
   return (
@@ -580,7 +572,7 @@ function Stage({ items, name, hue, seed }: { items: StageItem[]; name: string; h
                     item={it.item}
                     hue={hue}
                     seed={seed}
-                    onApprove={(requestId, choice) => chatId && answerApproval(chatId, requestId, choice)}
+                    onApprove={(requestId, choice, key) => chatId && answerApproval(chatId, requestId, choice, key)}
                   />
                 ) : it.kind === 'machine' ? (
                   <MachineScreen key={it.key} screen={it.screen} live={working} />

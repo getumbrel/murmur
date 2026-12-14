@@ -1,3 +1,6 @@
+import { liveAsk, pageAsk, questionTag } from '@shared/live.ts'
+import { setHermesIds } from '@/hermes/instance'
+import { createWatcher } from '../../../server/watch.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // What a live call keeps in the chat. The call's own parts are stand-ins: only the bookkeeping runs.
@@ -29,7 +32,8 @@ vi.mock('@/hermes/rest', () => ({
   },
 }))
 vi.mock('@/state/chats', () => ({
-  getChat: () => ({ status, items }),
+  getChat: () => ({ status, items, profile: 'agent' }),
+  besideReply: () => false,
   keepSpoken,
   send,
   stop: stopReply,
@@ -332,6 +336,9 @@ describe('its browser on a call', () => {
   it('follows only the current spoken question and never reads its work aloud', async () => {
     const thought = { kind: 'thinking', id: 't', text: 'I’ll check the price.', streaming: true, startedAt: 1 }
     const next = await asked(thought, tool('read_file', 'coffee.txt'))
+    expect(useTalk.getState().activity).toBe('read_file · coffee.txt')
+    next(thought)
+    expect(useTalk.getState().activity).toBeUndefined()
     expect(useTalk.getState().workFrom).toBe((items[0] as { id: string }).id)
     expect(said).not.toHaveBeenCalled()
     expect(told).not.toHaveBeenCalled()
@@ -344,6 +351,80 @@ describe('its browser on a call', () => {
     next(thought)
     expect(useTalk.getState().workFrom).toBeUndefined()
     expect(said).not.toHaveBeenCalled()
+  })
+
+  it.each(['approval', 'clarify'])('keeps stage and voice plain if the server still selects the first %s', async (method) => {
+    setHermesIds(['main', 'other'])
+    const change = await asked()
+    const source = { chat: 'chat-1', hermes: 'main', version: '0.22.7' }
+    const first = { id: 'a', method, params: method === 'approval'
+      ? { request_id: 'a', command: 'echo first', choices: ['once', 'deny'] }
+      : { questions: [{ qid: 'q0', question: 'Which colour?' }] } }
+    const second = { id: 'b', method: 'approval', params: {
+      request_id: 'i', command: 'echo second', choices: ['once', 'deny'], pattern_key: 'find -delete', pattern_keys: ['find -delete'],
+    } }
+    const one = liveAsk('a', method, first.params, source)
+    const two = pageAsk('b', second.params, source)
+    const earlier = { kind: method, id: 'a', status: 'pending', ask: one, question: one, title: 'First' }
+    const later = { kind: 'approval', id: 'b', status: 'pending', ask: two, title: 'Second' }
+    let online = false
+    const watcher = createWatcher({
+      hermes: source.hermes, tell() {},
+      get: async <T,>() => {
+        if (!online) throw Error('offline')
+        return { version: source.version } as T
+      },
+      call: async <T,>(method: string) => {
+        if (method === 'profiles.list') return { profiles: [{ name: 'agent' }] } as T
+        if (method === 'session.list') return { sessions: [{ id: source.chat }] } as T
+        if (method === 'session.active_list') return { sessions: [
+          { id: 'rt', session_key: source.chat, status: 'waiting', turn_started_at: 100 },
+        ] } as T
+        return { open_requests: [first, second] } as T
+      },
+    })
+    let revision = 0
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+      const turn = await watcher.selection(source.chat)
+      const ask = turn!.ask!
+      return Response.json({ ...JSON.parse(String(init?.body)), card: turn!.card,
+        live: { rev: ++revision, state: 'asking', q: questionTag(ask.key), detail: { v: 1, ask } } })
+    })
+    try {
+      status = 'waiting'
+      change(earlier, later)
+      await settle(1)
+      expect(useTalk.getState().stage).toEqual([])
+      expect(told).not.toHaveBeenCalled()
+      status = 'running'
+      change()
+      online = true
+      status = 'waiting'
+      change(earlier, later)
+      await settle(1)
+      expect(useTalk.getState().stage).toMatchObject([{ item: { id: 'b' } }])
+      expect(told).toHaveBeenCalledWith('d1', expect.stringContaining('second'))
+      // With the very same cards on stage the phone checks again.
+      const { readSelection } = await import('@/state/native-selection')
+      const target = { tag: 'murmur:chat:chat-1', hermes: source.hermes }
+      await readSelection(target)
+      expect(useTalk.getState().stage).toMatchObject([{ item: { id: 'b' } }])
+      told.mockClear()
+      online = false
+      const latest = revision
+      revision = 0
+      await readSelection(target)
+      revision = latest
+      await readSelection({ ...target, hermes: 'other' })
+      expect(useTalk.getState().stage).toMatchObject([{ item: { id: 'b' } }])
+      await readSelection(target)
+      change(earlier, later)
+      await settle(100)
+      expect(useTalk.getState().stage).toEqual([])
+      expect(told).not.toHaveBeenCalled()
+    } finally {
+      fetch.mockRestore()
+    }
   })
 
   it('shows a machine it drives as one screen, its latest picture', async () => {

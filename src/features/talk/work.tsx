@@ -11,7 +11,8 @@ export function CallWork({ compact = false }: { compact?: boolean }) {
   const phase = useTalk((s) => s.phase)
   const from = useTalk((s) => s.workFrom)
   const chatId = useTalk((s) => s.chatId)
-  const items = useChats((s) => (chatId && from ? s.chats[chatId]?.items : undefined))
+  const profile = useTalk((s) => s.profile)
+  const items = useChats((s) => (chatId && from && s.chats[chatId]?.profile === profile ? s.chats[chatId]?.items : undefined))
   const work = callWork(phase, items, from, compact)
   if (!work) return null
   if (compact) return <StepLine step={work.step} compact />

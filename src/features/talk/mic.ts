@@ -9,6 +9,8 @@
 // interruption, so the agent's own voice (mostly removed by echo
 // cancellation) doesn't cut it off.
 
+import { callMic } from './call-mic'
+
 const RATE = 16_000
 /** How often the level is judged. */
 const FRAME_MS = 20
@@ -81,7 +83,7 @@ export class Mic {
   }
 
   async open() {
-    const stream = await navigator.mediaDevices.getUserMedia({
+    const stream = await callMic({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     })
     // Hung up, or moved to another voice, while it was asking.
