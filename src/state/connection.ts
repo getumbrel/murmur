@@ -10,7 +10,7 @@
 import { type Query, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { hermesHeaders, SESSION_CHECK } from '@/hermes/rest'
-import { redialNow, replaceGateway, setBenched, stopGateway } from '@/hermes/gateway'
+import { gateway, redialNow, replaceGateway, setBenched, stopGateway } from '@/hermes/gateway'
 import {
   browserServers,
   firstHermes,
@@ -385,8 +385,9 @@ export function applyServers(list: HermesList | undefined, qc: QueryClient) {
 /**
  * Keep up with the list wherever it changes: here (the list's own answers),
  * in another tab (at once), in another window or on another device (looked at
- * when this one comes back into view, and when a Hermes it names turns out to
- * be gone). Every list made of each Hermes's things is then made again.
+ * when a Hermes's socket hangs up, when this one comes back into view, and
+ * when a Hermes it names turns out to be gone). Every list made of each
+ * Hermes's things is then made again.
  */
 export function useServersSync() {
   const qc = useQueryClient()
@@ -399,11 +400,20 @@ export function useServersSync() {
       look()
     }
     const changed = onHermesIds(() => void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'murmur' }))
+    // The server hangs up a Hermes's sockets the moment it's told to forget it, or to find it somewhere
+    // else, from any device. So a socket that was up and drops asks what the list is now: a Hermes removed
+    // elsewhere goes from this screen then, not after its redials have failed or one of its chats is opened.
+    const up = new Set<string | null>()
+    const hungUp = gateway.onState((state, hermes) => {
+      if (state === 'open') up.add(hermes)
+      else if ((state === 'closed' || state === 'error') && up.delete(hermes)) look()
+    })
     channel?.addEventListener('message', look)
     document.addEventListener('visibilitychange', seen)
     window.addEventListener(HERMES_GONE, look)
     return () => {
       changed()
+      hungUp()
       channel?.removeEventListener('message', look)
       document.removeEventListener('visibilitychange', seen)
       window.removeEventListener(HERMES_GONE, look)
