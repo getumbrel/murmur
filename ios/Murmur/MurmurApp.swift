@@ -24,6 +24,8 @@ struct MurmurApp: App {
         .preferredColorScheme(model.scheme)
         .onOpenURL { url in
           // A tap on an agent's activity opens its chat (Working.swift); anything else is a code from a Murmur's Settings.
+          // Leave the current page in place so returning to a call never reloads it.
+          if url.scheme == "murmur", url.host == "call" { return }
           if let destination = Working.destination(for: url) {
             model.open(destination.place, in: destination.murmurId)
           } else {

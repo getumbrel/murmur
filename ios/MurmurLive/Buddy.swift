@@ -6,23 +6,26 @@
 import SwiftUI
 
 struct BuddyView: View {
+  @Environment(\.isLuminanceReduced) private var dim
   let hue: Double
   let seed: String
   let state: BuddyPose
   let size: CGFloat
+  let glow: Bool
 
-  init(hue: Double, seed: String, state: BuddyPose, size: CGFloat) {
+  init(hue: Double, seed: String, state: BuddyPose, size: CGFloat, glow: Bool = true) {
     self.hue = hue
     self.seed = seed
     self.state = state
     self.size = size
+    self.glow = glow
   }
 
   var body: some View {
     let look = BuddyLook(hue: hue, seed: seed, pose: state, size: size)
     ZStack(alignment: .topLeading) {
-      if let glow = look.frame.glow { BuddyGlow(look: look, scale: glow.0, opacity: glow.1) }
-      if let ripple = look.frame.ripple { BuddyRipple(look: look, scale: ripple.0, opacity: ripple.1) }
+      if !dim, glow, let glow = look.frame.glow { BuddyGlow(look: look, scale: glow.0, opacity: glow.1) }
+      if !dim, let ripple = look.frame.ripple { BuddyRipple(look: look, scale: ripple.0, opacity: ripple.1) }
       BuddyContactShadow(look: look)
       ZStack(alignment: .topLeading) {
         if let accessory = look.accessory { BuddyAccessoryView(look: look, kind: accessory) }
@@ -357,5 +360,17 @@ private struct BuddyRipple: View {
       .scaleEffect(scale)
       .opacity(opacity)
       .offset(x: look.u(-14), y: look.u(mid - 64))
+  }
+}
+
+extension BuddyPose {
+  /// In the upright island the compact regions share a centre. Account for the lean about the
+  /// feet and the hop, so it's the body that lines up with the clock, whatever the seed.
+  func upright(seed: String) -> CGSize {
+    let traits = BuddyTraits(seed: seed)
+    let frame = BuddyFrame(pose: self, traits: traits)
+    let transform = CGAffineTransform(scaleX: 0.24, y: 0.24).concatenating(frame.body(size: 24))
+    let bounds = traits.body(tiny: false).applying(transform).cgPath.boundingBoxOfPath
+    return CGSize(width: 2.5 + 12 - bounds.midX, height: 2.5 - bounds.minY)
   }
 }

@@ -490,6 +490,7 @@
 				DEVELOPMENT_TEAM = JABS8D63XG;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				CODE_SIGN_ENTITLEMENTS = MurmurLive/MurmurLive.entitlements;
 				INFOPLIST_FILE = MurmurLive/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -514,6 +515,7 @@
 				DEVELOPMENT_TEAM = JABS8D63XG;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				CODE_SIGN_ENTITLEMENTS = MurmurLive/MurmurLive.entitlements;
 				INFOPLIST_FILE = MurmurLive/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

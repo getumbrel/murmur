@@ -2,7 +2,7 @@
 // the app starts it, keeps it right while it's in front, and tells Murmur where it can be reached: Working.swift). Both
 // targets compile this file, so the two always agree on its shape.
 //
-// What changes on it is one word, `WorkState` (MurmurKit's LiveWork.swift), because off the screen only Apple's push
+// What changes on it is `WorkState` (MurmurKit's LiveWork.swift), because off the screen only Apple's push
 // service can change it and iOS decodes the forwarder's payload into it itself. Everything else is fixed at the start.
 
 import ActivityKit
@@ -10,7 +10,7 @@ import Foundation
 import MurmurKit
 
 struct WorkAttributes: ActivityAttributes {
-  /// `{"state": "working" | "asking" | "done"}`, exactly what the forwarder sends (push/README.md, "A Live Activity").
+  /// Decoded by iOS itself on a push.
   typealias ContentState = WorkState
 
   /// The agent: its name, its colour (an OKLCH hue) and the seed its Buddy grows from.
@@ -24,6 +24,12 @@ struct WorkAttributes: ActivityAttributes {
   var since: Date
   /// Which Murmur this chat belongs to (`Server.id`), so tapping opens the right one.
   var murmurId: String = ""
+  var tag: String?
+  var hermes: String?
+  var ownership: String?
+  var agent: String?
+  var created: Date?
+  var hidden: Bool?
 }
 
 extension WorkAttributes {

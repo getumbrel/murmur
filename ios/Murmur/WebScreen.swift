@@ -32,7 +32,7 @@ struct WebScreen: UIViewRepresentable {
     }
 
     let web = PageView(frame: .zero, configuration: configuration)
-    web.bridge = WKUserScript(source: Bridge.script(for: page, model: model, since: model.loading(page)), injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    web.bridge = WKUserScript(source: Bridge.script(for: page, model: model, since: model.loading(page), document: context.coordinator.document), injectionTime: .atDocumentStart, forMainFrameOnly: true)
     let background = UIColor(named: "Background")
     web.isOpaque = false
     web.backgroundColor = background
@@ -99,7 +99,11 @@ struct WebScreen: UIViewRepresentable {
     private var microphone: NSKeyValueObservation?
     private var sizes: NSObjectProtocol?
     private var notifications: NSObjectProtocol?
-    private var presses: NSObjectProtocol?
+    private(set) var document = UUID().uuidString
+    private var reports: Task<Void, Never>?
+    private var lastStart: Int64?
+    private weak var store: WKHTTPCookieStore?
+    private var cookies: CookieChanges?
     private var downloads: [WKDownload: URL] = [:]
     private var retries = 0
     private var terminations: [Date] = []
@@ -121,7 +125,6 @@ struct WebScreen: UIViewRepresentable {
     deinit {
       if let sizes { NotificationCenter.default.removeObserver(sizes) }
       if let notifications { NotificationCenter.default.removeObserver(notifications) }
-      if let presses { NotificationCenter.default.removeObserver(presses) }
     }
 
     private var relay: Relay { model.relay }
@@ -198,14 +201,20 @@ struct WebScreen: UIViewRepresentable {
         // which may await and returns its answer) and tmp/eval-own.out.
         DebugEval.watch(web, own: page.kind == .shell)
       #endif
-      // What the person pressed on the call in the Dynamic Island or on the Lock Screen (Live.swift): Murmur's page does it.
-      if case .murmur = page.kind {
-        presses = NotificationCenter.default.addObserver(forName: Live.pressed, object: nil, queue: .main) { [weak web] note in
-          guard let action = note.userInfo?["action"] as? String, ["end", "mute", "unmute"].contains(action) else { return }
-          MainActor.assumeIsolated {
-            web?.evaluateJavaScript(Bridge.only("dispatchEvent(new CustomEvent('murmur:call', { detail: { action: '\(action)' } }))"))
-          }
-        }
+      if case .murmur(let id) = page.kind {
+        let observer = CookieChanges(id)
+        cookies = observer
+        store = web.configuration.websiteDataStore.httpCookieStore
+        store?.add(observer)
+      }
+    }
+
+    private final class CookieChanges: NSObject, WKHTTPCookieStoreObserver {
+      let id: String
+      init(_ id: String) { self.id = id }
+
+      func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+        Task { @MainActor [id] in _ = await Working.shared.identity(id) }
       }
     }
 
@@ -230,6 +239,35 @@ struct WebScreen: UIViewRepresentable {
       lastFrame = nil
     }
 
+    private func leave() {
+      reports?.cancel()
+      reports = nil
+      Live.shared.leave(document)
+      document = UUID().uuidString
+      lastStart = nil
+    }
+
+    func owns(_ owner: String, _ lifetime: String, _ since: Int64) -> Bool {
+      document == lifetime && page == model.murmur && page.kind == .murmur(owner) &&
+        lastStart == since && relay.server?.id == owner && isLocal(web?.url)
+    }
+
+    func send(_ detail: [String: Any]) {
+      guard let data = try? JSONSerialization.data(withJSONObject: detail),
+        let json = String(data: data, encoding: .utf8) else { return }
+      web?.evaluateJavaScript(Bridge.only("""
+        if (window.murmurNative?.documentID === '\(document)')
+          dispatchEvent(new CustomEvent('murmur:call', { detail: \(json) }))
+        """))
+    }
+
+    func releaseCapture() {
+      guard let web else { return }
+      web.setMicrophoneCaptureState(.none, completionHandler: nil)
+      web.pauseAllMediaPlayback(completionHandler: nil)
+      web.reload()
+    }
+
     private func moved(to url: URL?) {
       // Only Murmur's page ever leaves for someone else's (a sign-in in front of it). The app's own page never does.
       guard case .murmur = page.kind, let url, url.scheme == "http" || url.scheme == "https" else { return }
@@ -251,6 +289,7 @@ struct WebScreen: UIViewRepresentable {
 
     /// The window is going: whatever it held up isn't held up by it any more.
     func gone() {
+      if let cookies { store?.remove(cookies) }
       for tab in tabs { tab.close() }
       tabs.removeAll()
       if welcoming { Notifier.shared.hold(false, for: self) }
@@ -259,7 +298,7 @@ struct WebScreen: UIViewRepresentable {
       if case .murmur = page.kind {
         model.listeningIn = false
         Working.shared.looking = nil
-        Live.shared.page(nil)
+        leave()
       }
     }
 
@@ -289,14 +328,27 @@ struct WebScreen: UIViewRepresentable {
       case "haptic":
         // A tap you can feel, by what it means (Haptics.swift).
         Haptics.shared.play(body["kind"] as? String ?? "")
-      case "call":
-        // Murmur's own page says what its call is doing, for the Dynamic Island and the Lock Screen.
-        guard case .murmur = page.kind else { break }
-        Live.shared.page(body["now"])
-      case "working":
-        // Murmur's own page says which chats have an agent at work, for the Dynamic Island and the Lock Screen.
-        guard case .murmur = page.kind else { break }
-        Working.shared.page(body["now"])
+      case "call", "callResult", "working":
+        guard case .murmur(let id) = page.kind, model.murmur == page, relay.server?.id == id,
+          let lifetime = body["document"] as? String, lifetime == document else { break }
+        let now = body["now"]
+        if type == "callResult" {
+          Live.shared.result(now, from: self)
+          break
+        }
+        if type == "call", let report = now as? [String: Any], let start = report["since"] as? Int64 {
+          lastStart = start
+        }
+        let previous = reports
+        let generation = relay.generation(id)
+        reports = Task { [weak self] in
+          await previous?.value
+          guard !Task.isCancelled, let owner = await Working.shared.identity(id),
+            let self, self.document == lifetime, self.page == self.model.murmur,
+            self.relay.server?.id == id, owner.generation == generation else { return }
+          if type == "call" { Live.shared.page(now, from: self, owner: owner) }
+          else { Working.shared.page(now, owner: owner) }
+        }
       case "searching":
         (web as? PageView)?.searching = body["value"] as? Bool == true
       case "chrome":
@@ -311,10 +363,6 @@ struct WebScreen: UIViewRepresentable {
       case "update":
         // The App Store's page for this app, where it's updated.
         if let url = Bridge.store { UIApplication.shared.open(url) }
-      #if DEBUG
-        case "console":
-          log.debug("Page \(body["level"] as? String ?? "", privacy: .public): \(body["text"] as? String ?? "", privacy: .public)")
-      #endif
       default:
         break
       }
@@ -387,7 +435,8 @@ struct WebScreen: UIViewRepresentable {
     /// began, so its own splash carries on from the mark the app has been drawing over it (MurmurApp's Cover).
     private func began(_ web: WKWebView) {
       guard case .murmur = page.kind, let web = web as? PageView else { return }
-      web.bridge = WKUserScript(source: Bridge.script(for: page, model: model, since: model.loading(page)), injectionTime: .atDocumentStart, forMainFrameOnly: true)
+      leave()
+      web.bridge = WKUserScript(source: Bridge.script(for: page, model: model, since: model.loading(page), document: document), injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }
 
     func webView(_ web: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
@@ -500,7 +549,7 @@ struct WebScreen: UIViewRepresentable {
       if case .murmur = page.kind {
         model.listeningIn = false
         Working.shared.looking = nil
-        Live.shared.page(nil)
+        leave()
       }
       let now = Date()
       terminations = terminations.filter { now.timeIntervalSince($0) < 30 }
@@ -655,7 +704,7 @@ enum Bridge {
 
   /// Runs before the page's own scripts, on Murmur's page (or the app's own) alone.
   @MainActor
-  static func script(for page: Page, model: AppModel, since: Date) -> String {
+  static func script(for page: Page, model: AppModel, since: Date, document: String) -> String {
     let relay = model.relay
     var address: String?
     var covered = ""
@@ -670,12 +719,15 @@ enum Bridge {
       // The clock the launch colour's mark rises by, which the page's own splash keeps (src/ui/splash.tsx).
       covered = "coveredSince: \(Int(since.timeIntervalSince1970 * 1000)),"
       // The call in the Dynamic Island and on the Lock Screen (Live.swift).
-      call = "call: (now) => post({ type: 'call', now: now ? JSON.parse(JSON.stringify(now)) : null }),"
+      call = """
+        call: (now) => post({ type: 'call', document: documentID, now: now ? JSON.parse(JSON.stringify(now)) : null }),
+        callResult: (now) => post({ type: 'callResult', document: documentID, now: JSON.parse(JSON.stringify(now)) }),
+        """
       // Murmur itself is on the screen (Notifications.swift asks then).
       settled = "settled: () => post({ type: 'settled' }),"
       // An agent at work there too (Working.swift): only in a build with a forwarder, since off the screen only a push moves it.
       if Working.shared.available {
-        working = "working: (now) => post({ type: 'working', now: Array.isArray(now) ? JSON.parse(JSON.stringify(now)) : [] }),"
+        working = "working: (now) => post({ type: 'working', document: documentID, now: Array.isArray(now) ? JSON.parse(JSON.stringify(now)) : null }),"
       }
       // Only in a build with a forwarder to sign up at: without it the page offers nothing, as in an older app.
       if Notifier.shared.available {
@@ -695,27 +747,15 @@ enum Bridge {
       // It may use the camera, to scan the code a Murmur shows (Info.plist says why; the permission callback grants it).
       camera = "camera: true,"
     }
-    #if DEBUG
-      // While developing, what the page complains of turns up in the app's log.
-      let console = """
-        for (const level of ['error', 'warn']) {
-          const said = console[level]
-          console[level] = (...args) => { post({ type: 'console', level, text: args.map((a) => (a instanceof Error ? a.stack || a.message : typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ').slice(0, 2000) }); said.apply(console, args) }
-        }
-        addEventListener('error', (e) => post({ type: 'console', level: 'error', text: String(e.message) + ' ' + (e.filename || '') + ':' + (e.lineno || '') }))
-        addEventListener('unhandledrejection', (e) => post({ type: 'console', level: 'error', text: 'unhandled: ' + String(e.reason && (e.reason.stack || e.reason.message) || e.reason) }))
-        """
-    #else
-      let console = ""
-    #endif
     return """
     (() => {
       if (location.origin !== \(quoted(relay.origin))) return
+      const documentID = \(quoted(document))
       const post = (message) => { try { window.webkit.messageHandlers.\(name).postMessage(message) } catch {} }
       const ask = (message) => window.webkit.messageHandlers.\(asking).postMessage(message)
       Object.defineProperty(window, 'murmurNative', {
         value: Object.freeze({
-          platform: 'ios',
+          platform: 'ios', documentID,
           version: \(quoted(AppModel.version)),
           haptic: (kind) => post({ type: 'haptic', kind: String(kind) }),
           openSettings: () => post({ type: 'settings' }),
@@ -731,7 +771,6 @@ enum Bridge {
           \(notifications)
         }),
       })
-      \(console)
       // A Murmur from before it knew this app takes it for one opened from the Home Screen, which is how it should behave.
       try { Object.defineProperty(navigator, 'standalone', { value: true }) } catch {}
 

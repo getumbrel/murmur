@@ -259,6 +259,55 @@ public final class Relay: @unchecked Sendable {
   /// The cookies the page's last screen went to Murmur with (its sign-in to Murmur among them), for what the app
   /// asks of Murmur on its own behalf (`activity`, `forget`).
   private var pageCookies: String?
+  var generations: [String: UUID] = [:]
+  private var addresses: [String: Set<String>] = [:]
+  public var cardsRetired: (@Sendable (String) -> Void)?
+
+  /// The relay sees a change of sign-in before WebKit does. Revoke queued writes before dialing.
+  func retireCards(_ id: String) {
+    generations[id] = UUID()
+    let cookies = cookiesForActivity(id)
+    if known.current == id { pageCookies = nil }
+    LiveHistory.retire(id)
+    LiveKeys.shared?.forget(id)
+    cardsRetired?(id)
+    let old = addresses.removeValue(forKey: id) ?? []
+    guard let server = all.first(where: { $0.id == id }), let dial = dial(server) else { return }
+    for address in old {
+      let data = try? JSONEncoder().encode(["address": address])
+      Ask.send(via: dial, "DELETE", LiveWork.route, body: data, cookies: cookies, queue: queue) { _ in }
+    }
+  }
+
+  public func generation(_ id: String) -> UUID {
+    queue.sync {
+      if let current = generations[id] { return current }
+      let next = UUID()
+      generations[id] = next
+      return next
+    }
+  }
+
+  /// A missed WebKit read is not a logout. Cancel old writes without using an old cookie, even for removal.
+  public func pauseCards(_ id: String) {
+    queue.sync {
+      generations[id] = UUID()
+      LiveHistory.mark(id, stamp: nil)
+    }
+  }
+
+  public func revoke(_ id: String) {
+    queue.sync { retireCards(id) }
+  }
+
+  /// Only an explicit answer establishes that no password is needed.
+  public func passwordless(_ id: String) async -> Bool? {
+    guard let dial = queue.sync(execute: { all.first(where: { $0.id == id }).flatMap { self.dial($0) } }) else { return nil }
+    let result = await Ask.send(via: dial, "GET", "/murmur/session", queue: queue, timeout: 2)
+    guard let answer = try? result.get(), answer.status == 200, let required = answer.json?["required"] as? Bool,
+      let signed = answer.json?["signedIn"] as? Bool else { return nil }
+    return !required && signed
+  }
 
   /// The Murmur this device opens. On `queue`.
   var saved: Server? { known.murmurs.first { $0.id == known.current } }
@@ -442,9 +491,10 @@ public final class Relay: @unchecked Sendable {
 
   private func letGo(_ id: String?, tell: Bool) {
     guard let server = known.murmurs.first(where: { $0.id == id ?? known.current }) else { return }
+    let cookies = cookiesForActivity(server.id)
+    retireCards(server.id)
     if tell, let carrier = _carrier {
       // (Asked as the page is signed in, when it's the one that was open. Not waited on: forgetting works with no way out too.)
-      let cookies = server.id == known.current ? pageCookies : nil
       Ask.send(via: Dial.to(server.remote, by: carrier), "DELETE", "/murmur/anywhere/phones/\(carrier.id)", body: Data("{}".utf8), cookies: cookies, queue: queue) { _ in }
     }
     // Cancel any in-flight keep task for this server before removing disk state so it can never resurrect deleted files.
@@ -664,7 +714,7 @@ public final class Relay: @unchecked Sendable {
     reach = nil
     failedAt = .distantPast
     note(away: nil)
-    if let cookies { pageCookies = cookies }
+    pageCookies = cookies
     guard let saved, saved.id == id, let kept, let dial = dial(saved) else { return }
     let keeper = self.keeper
     queue.asyncAfter(deadline: .now() + Relay.keepAfter) { [weak self] in
@@ -746,14 +796,19 @@ public final class Relay: @unchecked Sendable {
   /// Tells a Murmur where one of its agent-at-work Live Activities can be reached (`POST`, with the chat's tag
   /// and which Hermes), or that it's gone (`DELETE`): `POST|DELETE /murmur/notifications/activities` (server/notifications.ts).
   /// Signed in as the page is (when targeting the currently open Murmur). Says Murmur's answer's status, or nil when unreachable.
-  public func activity(_ method: String, address: String, tag: String? = nil, hermes: String? = nil, for serverId: String? = nil) async -> Int? {
-    var body: [String: String] = ["address": address]
+  public func activity(_ method: String, address: String, tag: String? = nil, hermes: String? = nil, key: String? = nil, cookies: String? = nil, generation: UUID? = nil, for serverId: String? = nil) async -> Int? {
+    var body: [String: Any] = ["address": address]
     if method == "POST" {
       body["tag"] = tag
       body["hermes"] = hermes
+      if let key {
+        body["knows"] = 2
+        body["key"] = key
+      }
     }
     guard ["POST", "DELETE"].contains(method), let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else { return nil }
-    return await sendActivity(method: method, body: data, for: serverId)
+    return await sendActivity(method: method, body: data, for: serverId, credential: cookies,
+      generation: generation, address: address)
   }
 
   /// Sends a pre-encoded Live Activity registration/removal JSON body to `serverId` (or the currently open Murmur when `nil`).
@@ -763,7 +818,12 @@ public final class Relay: @unchecked Sendable {
     return await sendActivity(method: method, body: body, for: serverId) ?? 0
   }
 
-  private func sendActivity(method: String, body: Data, for serverId: String?) async -> Int? {
+  func cookiesForActivity(_ id: String) -> String? {
+    id == known.current ? pageCookies : nil
+  }
+
+  private func sendActivity(method: String, body: Data, for serverId: String?, credential: String? = nil,
+    generation: UUID? = nil, address: String? = nil) async -> Int? {
     let ask: (Dialer, String?)? = queue.sync {
       let target: Server?
       if let serverId {
@@ -773,14 +833,25 @@ public final class Relay: @unchecked Sendable {
       }
       guard let target, let dial = dial(target) else { return nil }
       // Never send the currently open Murmur's session cookies to a different Murmur.
-      let cookies = target.id == known.current ? pageCookies : nil
+      if let generation, generations[target.id] != generation { return nil }
+      let cookies = credential ?? cookiesForActivity(target.id)
       return (dial, cookies)
     }
     guard let (dial, cookies) = ask else { return nil }
     return await withCheckedContinuation { continuation in
       queue.async {
-        Ask.send(via: dial, method, LiveWork.route, body: body, cookies: cookies, queue: self.queue) { result in
-          continuation.resume(returning: (try? result.get())?.status)
+        Ask.send(via: dial, method, LiveWork.route, body: body, cookies: cookies, queue: self.queue,
+          current: {
+            guard let generation, let serverId else { return true }
+            guard self.generations[serverId] == generation else { return false }
+            if let address, method == "POST" { self.addresses[serverId, default: []].insert(address) }
+            return true
+          }) { result in
+          let status = (try? result.get())?.status
+          if let serverId, let address, method == "DELETE", let status, (200..<300).contains(status) {
+            self.addresses[serverId]?.remove(address)
+          }
+          continuation.resume(returning: status)
         }
       }
     }

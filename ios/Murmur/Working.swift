@@ -1,394 +1,751 @@
-// An agent at work in the Dynamic Island and on the Lock Screen (ios/MurmurLive draws it; …/live/DESIGN.md, section B).
-//
-// The page says which chats have an agent working for the person right now (`working`, src/state/native-working.ts),
-// whenever that changes. A turn that has been going for 8 seconds while the app is in front gets a Live Activity (iOS only
-// lets an app start one while it's in front, and a quick reply never flashes one): the chat most recently started, two at
-// most. While the app is in front the page's word keeps it right. Once the app is off the screen iOS suspends it, and only
-// a push can change the activity: so as soon as an activity has its push token the app tells Murmur's server where it is
-// (`POST /murmur/notifications/activities`, through the relay, `Relay.activity`), Murmur tells the forwarder one word when
-// the agent asks or finishes, and Apple delivers that word as the activity's content state (`WorkState`). When the
-// activity ends on the phone, for whatever reason, Murmur is told it's gone (`DELETE`).
-//
-// When the app comes back to the front, the page's next word is the truth: an activity for a chat no longer in it ends at
-// once if the person is looking at that chat, and otherwise is left saying "done" for the quarter hour the design gives.
-// A turn that ends while the app is in front, and was never away, ends its activity at once and leaves nothing (the person
-// watched it finish). Every activity goes stale 15 minutes after the last thing the app told it, so one that hears nothing
-// says "lost touch" rather than show what may be over. Leftovers from an app that was quit end at launch, as the call's do.
-//
-// Only in a build with a forwarder (the same `MurmurPushURL`/`MURMUR_PUSH` notifications use): without one, nothing could
-// change the activity off the screen, so the bridge has no `working` and nothing here runs. If Live Activities are off for
-// Murmur in Settings, iOS says so and nothing starts. Nothing of the person's (no title, no name) is ever logged.
+// Work on this phone. The page starts a turn. Its card then has one reader for the page,
+// pushes and replies, and one queue for writing to ActivityKit. Nothing private goes in the log.
 
 import ActivityKit
+import CryptoKit
 import MurmurKit
 import UIKit
+import WebKit
 
 @MainActor
 final class Working {
   static let shared = Working()
-
-  /// How long a turn has been going, with the app in front, before it gets an activity.
-  static let startAfter: TimeInterval = 8
-  /// How soon an activity counts as stale with nothing new: pushed forward with every local update.
-  static let freshFor: TimeInterval = 15 * 60
-  /// How long a finished one stays on the Lock Screen when the person didn't see it finish.
-  static let doneFor: TimeInterval = 15 * 60
-  /// At most this many at once.
-  static let atMost = 2
-
-  /// There's a forwarder for Murmur to reach an activity by: the bridge has `working`.
   var available: Bool { Notifier.shared.forwarder != nil }
-
-  /// The path the page on screen is at (WebScreen keeps it), so a turn that ended under the person's eyes leaves nothing.
   var looking: String?
+  private var relay: Relay { AppModel.shared.relay }
+  private var defaults: UserDefaults { .standard }
 
-  /// Identifies one chat within a specific Murmur so multi-Murmur activities never collide.
-  struct Key: Hashable {
-    let serverId: String
+  struct Owner {
+    let id: String
+    let generation: UUID
+    let stamp: String
+    let servers: [String]
+    let cookie: String
+  }
+
+  private struct Key: Hashable {
+    let id: String
     let href: String
   }
 
-  /// One chat with an agent at work, as the page says it.
-  struct Entry: Equatable {
-    var tag: String
-    var hermes: String?
-    var name: String
-    var hue: Double
-    var seed: String
-    var title: String
-    var href: String
-    var since: Date
-    var state: WorkState.State
+  private struct Entry: Equatable {
+    let key: Key
+    let tag: String
+    let hermes: String
+    let agent: String
+    let name: String
+    let hue: Double
+    let seed: String
+    let title: String
+    let since: Date
+    var state: WorkState
   }
 
-  /// An activity the app started, and what it knows of it.
   private final class Kept {
-    let serverId: String
+    let owner: Owner
     let activity: Activity<WorkAttributes>
-    var entry: Entry
-    /// It has been off the screen since it started: it's been seen in the island or on the Lock Screen.
+    let entry: Entry
+    var reader: LiveSelection
     var away = false
-    /// Most recent push token received from ActivityKit, kept so transient POST failures can retry.
-    var latestToken: Data?
-    /// Where Murmur reaches it, set only once Murmur accepted registration (200/201).
-    var address: String?
-    var watching: [Task<Void, Never>] = []
-    /// Serializes ActivityKit `update`/`end` calls for this activity in FIFO order.
-    private var tail: Task<Void, Never>?
+    var tasks: [Task<Void, Never>] = []
+    var tail: Task<Void, Never>?
+    var revision = 0
+    var desired: String?
+    var addresses = Set<String>()
+    var registered: String?
+    var registering = false
+    var confirmed = false
+    var reading: Task<Void, Never>?
+    var expiry: Task<Void, Never>?
+    var published: WorkState?
+    // An intent can arrive just after adoption put up the plain version.
+    var restored: WorkState?
+    var sending: LivePermit?
 
-    var key: Key { Key(serverId: serverId, href: entry.href) }
-
-    init(_ activity: Activity<WorkAttributes>, _ entry: Entry, serverId: String) {
-      self.serverId = serverId
+    init(_ activity: Activity<WorkAttributes>, _ entry: Entry, owner: Owner) {
+      self.owner = owner
       self.activity = activity
       self.entry = entry
-    }
-
-    func enqueue(_ work: @escaping @Sendable () async -> Void) {
-      let previous = tail
-      tail = Task {
-        await previous?.value
-        await work()
-      }
+      reader = LiveSelection(entry.state)
     }
   }
 
   private var kept: [Key: Kept] = [:]
-  private var latest: [Entry] = []
-  private var latestServerId: String?
-  /// Chats whose turn has had an activity, while the page still lists them: one ended by a push, or swiped away by the
-  /// person, isn't started again for the same turn.
-  private var started: Set<Key> = []
-  /// The page has spoken since the app came to the front: before it has, what the app last heard may be out of date.
-  private var heard = false
-  private var waiting: Task<Void, Never>?
-  private var keeping: Task<Void, Never>?
-  /// Addresses of leftovers from an app that was quit, told gone once the page has loaded (and so the relay has its sign-in).
-  private var leftovers: [(address: String, serverId: String?)] = []
+  private var started: [Key: Date] = [:]
+  private var latest: [String: [Key: Entry]] = [:]
+  private var retired: [Key: Set<Date>] = [:]
+  // A link can change between turns. Order by the destination Murmur numbers.
+  private struct Destination: Hashable {
+    let id: String
+    let hermes: String
+    let tag: String
+  }
 
-  private var relay: Relay { AppModel.shared.relay }
+  private var newest: [Destination: Int64] = [:]
 
-  // ── Launch, front and back ────────────────────────────────────────────────
+  private func route(_ entry: Entry) -> Destination {
+    Destination(id: entry.key.id, hermes: entry.hermes, tag: entry.tag)
+  }
 
-  /// At launch: an activity the app didn't see to its end (it was quit, or it crashed) leaves nothing behind.
+  private func remember(_ rev: Int64?, for destination: Destination) {
+    guard let rev, (1...9_007_199_254_740_991).contains(rev) else { return }
+    newest[destination] = max(newest[destination] ?? 0, rev)
+  }
+  private var waiting: [String: Task<Void, Never>] = [:]
+  private var retry: [String: Task<Void, Never>] = [:]
+  private var coverage: (id: String, tag: String, hermes: String)?
+  // Only while the intent is running. Never restore a press after termination.
+  private var pressing = [String: WorkState]()
+  private var adopting: [String: Task<Void, Never>] = [:]
+  private var heard = Set<String>()
+  private var passwordless = [String: UUID]()
+
+  // A new installation has no stamp. Reusing the same address after signing out gets a new one too.
+  func current(_ owner: Owner) -> Bool {
+    relay.generation(owner.id) == owner.generation && defaults.string(forKey: "live." + owner.id) == owner.stamp
+  }
+
+  func identity(_ id: String) async -> Owner? {
+    guard !Task.isCancelled, relay.servers.contains(where: { $0.id == id }) else { return nil }
+    let generation = relay.generation(id)
+    let key = "live." + id
+    guard let cookies = await cookies(id) else {
+      if relay.generation(id) == generation { uncertain(id) }
+      return nil
+    }
+    guard relay.generation(id) == generation else { return nil }
+    let cookie = cookies["murmur_session"].map { "murmur_session=" + $0 } ?? ""
+    let fingerprint = Data(SHA256.hash(data: Data(cookie.utf8))).base64EncodedString()
+    if let old = defaults.string(forKey: key + ".sign"), old != fingerprint {
+      relay.revoke(id)
+      return nil
+    }
+    if cookie.isEmpty, passwordless[id] != generation {
+      let open = await relay.passwordless(id)
+      guard relay.generation(id) == generation else { return nil }
+      guard let open else { uncertain(id); return nil }
+      guard open else { relay.revoke(id); return nil }
+      passwordless[id] = generation
+    }
+    guard relay.generation(id) == generation, !Task.isCancelled else { return nil }
+    let servers = (cookies["murmur_servers"] ?? cookies["murmur_hermes"] ?? "").split(separator: ".").map(String.init)
+    let stamp = defaults.string(forKey: key) ?? UUID().uuidString
+    defaults.set(stamp, forKey: key)
+    LiveHistory.mark(id, stamp: stamp)
+    defaults.set(fingerprint, forKey: key + ".sign")
+    let owner = Owner(id: id, generation: generation, stamp: stamp, servers: servers, cookie: cookie)
+    for each in kept.values where each.owner.id == id && !LiveRoute.owns(each.entry.agent, hermes: each.entry.hermes, servers: servers) {
+      finish(each)
+    }
+    return owner
+  }
+
+  private func cookies(_ id: String) async -> [String: String]? {
+    let store = WKWebsiteDataStore(forIdentifier: Page(kind: .murmur(id), path: "/").store)
+    return await withCheckedContinuation { continuation in
+      var pending = true
+      store.httpCookieStore.getAllCookies { cookies in
+        guard pending else { return }
+        pending = false
+        var values = [String: String]()
+        for cookie in cookies where cookie.domain == "127.0.0.1" && cookie.path == "/" &&
+          (cookie.expiresDate ?? .distantFuture) > Date() {
+          values[cookie.name] = cookie.value
+        }
+        continuation.resume(returning: values)
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+        guard pending else { return }
+        pending = false
+        continuation.resume(returning: nil)
+      }
+    }
+  }
+
+  private func uncertain(_ id: String) {
+    passwordless[id] = nil
+    relay.pauseCards(id)
+    heard.remove(id)
+    for each in kept.values where each.owner.id == id {
+      started[each.entry.key] = nil
+      finish(each)
+    }
+    Live.shared.forget(id)
+    guard retry[id] == nil else { return }
+    retry[id] = Task {
+      try? await Task.sleep(for: .seconds(3))
+      guard !Task.isCancelled else { return }
+      self.retry[id] = nil
+      _ = await self.identity(id)
+    }
+  }
+
+  func forget(_ id: String) {
+    let key = "live." + id
+    passwordless[id] = nil
+    LiveHistory.mark(id, stamp: nil)
+    if let stamp = defaults.string(forKey: key) {
+      LiveHistory.remove(stamp)
+      LiveKeys.shared?.forget(stamp)
+    }
+    defaults.removeObject(forKey: key)
+    defaults.removeObject(forKey: key + ".sign")
+    LiveKeys.shared?.forget(id)
+    heard.remove(id)
+    latest[id] = nil
+    waiting[id]?.cancel()
+    retry.removeValue(forKey: id)?.cancel()
+    for each in kept.values where each.owner.id == id { finish(each) }
+    started = started.filter { $0.key.id != id }
+    newest = newest.filter { $0.key.id != id }
+    retired = retired.filter { $0.key.id != id }
+    Live.shared.forget(id)
+  }
+
+  func settled(_ owner: Owner, _ decision: String) -> Bool {
+    LiveHistory.contains(owner.stamp, decision)
+  }
+
+  func claim(_ owner: Owner, _ decision: String) -> Bool {
+    current(owner) && LiveHistory.insert(owner.stamp, decision)
+  }
+
+  func alert(_ owner: Owner, q: String?, ask: LiveAsk?, name: String, call: Bool, hidden: Bool) -> Bool {
+    guard !hidden, let q, let ask, ask.question == q, ask.offersAnswers,
+      !settled(owner, "q." + q) else { return false }
+    #if os(iOS)
+      // The app knows the text setting and the explicit privacy flag. Only
+      // the system knows whether it is redacting a particular presentation.
+      let size = UIApplication.shared.preferredContentSizeCategory
+      guard !size.isAccessibilityCategory,
+        CommandFit(name: name, words: ask.words, call: call, expanded: true).width <= 330 else { return false }
+    #endif
+    return claim(owner, "alert." + q)
+  }
+
   func start() {
     #if DEBUG
       DebugLive.watch()
     #endif
-    let old = Activity<WorkAttributes>.activities
-    if !old.isEmpty { log.info("Working: ending \(old.count, privacy: .public) left over from before") }
-    for leftover in old {
-      if let token = leftover.pushToken, let forwarder = Notifier.shared.forwarder {
-        let serverId = leftover.attributes.murmurId.isEmpty ? nil : leftover.attributes.murmurId
-        leftovers.append((address: LiveWork.address(forwarder: forwarder, token: token), serverId: serverId))
+    relay.cardsRetired = { id in Task { @MainActor in Working.shared.forget(id) } }
+    AnswerIntent.pressed = { id, press, receipt in
+      #if DEBUG && targetEnvironment(simulator)
+        if await DebugLive.press(id, press, receipt) { return }
+      #endif
+      if let card = Activity<WorkAttributes>.activities.first(where: { $0.id == id }) {
+        await self.press(card, press, receipt)
+      } else {
+        await Live.shared.answer(id, press, receipt)
       }
-      Task { await leftover.end(nil, dismissalPolicy: .immediate) }
+    }
+    for card in Activity<WorkAttributes>.activities {
+      #if DEBUG && targetEnvironment(simulator)
+        if card.attributes.ownership == "sample" { continue }
+      #endif
+      adopting[card.id] = Task {
+        defer { self.adopting[card.id] = nil }
+        let a = card.attributes
+        guard let stamp = a.ownership, self.defaults.string(forKey: "live." + a.murmurId) == stamp,
+          let owner = await self.identity(a.murmurId), owner.stamp == stamp,
+          let tag = a.tag, let hermes = a.hermes, let agent = a.agent,
+          LiveRoute.owns(agent, hermes: hermes, servers: owner.servers),
+          LiveRoute.matches(a.href, tag: tag, agent: agent) else {
+          await card.end(nil, dismissalPolicy: .immediate)
+          return
+        }
+        var state = self.pressing[card.id] ?? card.content.state.opened(with: LiveKeys.shared?.read(owner.stamp))
+        guard LiveHistory.permits(card.id, state: state) else {
+          await card.end(nil, dismissalPolicy: .immediate)
+          return
+        }
+        if state.delivery == .telling || card.activityState == .stale || state.expired(at: Date()) {
+          state = state.withoutActions
+          state.delivery = .stale
+          state.feedbackUntil = nil
+          state.feedbackWords = nil
+        }
+        let entry = Entry(key: Key(id: owner.id, href: a.href), tag: tag, hermes: hermes, agent: agent,
+          name: a.name, hue: a.hue, seed: a.seed, title: a.title, since: a.since, state: state)
+        guard self.kept[entry.key] == nil else { await card.end(nil, dismissalPolicy: .immediate); return }
+        self.watch(card, entry, owner: owner, away: true)
+      }
     }
   }
 
   func foreground() {
-    heard = false
-    keep()
+    heard.removeAll()
+    passwordless.removeAll()
+    for id in Set(kept.keys.map(\.id)) {
+      Task {
+        guard let owner = await identity(id) else { return }
+        for each in kept.values where each.owner.stamp == owner.stamp {
+          register(each, renew: true)
+          reconcile(each)
+        }
+      }
+    }
   }
 
   func background() {
     for each in kept.values { each.away = true }
-    waiting?.cancel()
-    waiting = nil
-    keeping?.cancel()
-    keeping = nil
+    for task in waiting.values { task.cancel() }
+    heard.removeAll()
   }
 
-  /// A Murmur was forgotten: immediately end any activities belonging to it.
-  func forget(_ serverId: String) {
-    let matching = kept.values.filter { $0.serverId == serverId }
-    for each in matching {
-      for task in each.watching { task.cancel() }
-      each.watching = []
-      each.address = nil
-      finish(each, watched: true)
-    }
-    started = started.filter { $0.serverId != serverId }
-    leftovers.removeAll { $0.serverId == serverId }
-    if latestServerId == serverId {
-      latest = []
-      latestServerId = nil
-      waiting?.cancel()
-      waiting = nil
-    }
-    if kept.isEmpty {
-      keeping?.cancel()
-      keeping = nil
+  func cover(_ owner: Owner, tag: String?, hermes: String?) {
+    guard let tag, let hermes else { return }
+    coverage = (owner.id, tag, hermes)
+    for each in kept.values where covered(each.entry) {
+      finish(each)
+      started[each.entry.key] = nil
     }
   }
 
-  // ── What the page says ────────────────────────────────────────────────────
+  private func covered(_ entry: Entry) -> Bool {
+    coverage?.id == entry.key.id && coverage?.hermes == entry.hermes && coverage?.tag == entry.tag
+  }
 
-  /// The bridge's `working(now)`: every chat where an agent is at work for the person, or none.
-  func page(_ now: Any?) {
-    guard available, let serverId = relay.server?.id else { return }
-    let back = !heard
-    heard = true
-    latestServerId = serverId
-    latest = ((now as? [Any]) ?? []).prefix(16).compactMap { Self.entry($0) }
-    if !leftovers.isEmpty {
-      let matching = leftovers.filter { $0.serverId == nil || $0.serverId == serverId }
-      if !matching.isEmpty {
-        leftovers.removeAll { $0.serverId == nil || $0.serverId == serverId }
-        Task {
-          for item in matching {
-            _ = await relay.activity("DELETE", address: item.address, for: item.serverId ?? serverId)
-          }
-        }
+  func uncover() {
+    guard let id = coverage?.id else { return }
+    coverage = nil
+    // A fresh page report must confirm that work outlived the call.
+    heard.remove(id)
+  }
+
+  func page(_ value: Any?, owner: Owner) {
+    guard available, current(owner), let rows = value as? [Any] else { return }
+    let id = owner.id
+    // A withdrawal can name just the route already verified when this card began.
+    for row in rows {
+      if let item = row as? [String: Any], let tag = item["tag"] as? String, LiveRoute.destination(tag) != nil,
+        let hermes = item["hermes"] as? String, owner.servers.contains(hermes),
+        let rev = LiveRoute.withdrawal(row, tag: tag, hermes: hermes, after: nil) {
+        remember(rev, for: Destination(id: id, hermes: hermes, tag: tag))
+      }
+      for (key, each) in kept where key.id == id {
+        guard let rev = LiveRoute.withdrawal(row, tag: each.entry.tag, hermes: each.entry.hermes,
+          after: each.reader.state.rev) else { continue }
+        var gone = WorkState(.gone)
+        gone.rev = rev
+        latest[id]?[key] = nil
+        receive(gone, each)
       }
     }
-    reconcile(for: serverId)
-    // Back in front: refresh active ones and retry any registration that failed earlier.
-    if back, UIApplication.shared.applicationState == .active {
-      for each in kept.values where each.serverId == serverId && each.activity.activityState == .active {
-        show(each)
-        if each.address == nil, let token = each.latestToken {
-          Task { await self.tell(each, token: token) }
-        }
+    let entries = rows.compactMap { entry($0, owner) }
+    for entry in entries { remember(entry.state.rev, for: route(entry)) }
+    var complete = entries.count == rows.count
+    if !complete {
+      for row in rows where entry(row, owner) == nil {
+        guard let item = row as? [String: Any], let href = item["href"] as? String,
+          let each = kept[Key(id: id, href: href)] else { continue }
+        if let tag = item["tag"] as? String, let hermes = item["hermes"] as? String,
+          tag != each.entry.tag || hermes != each.entry.hermes {
+          finish(each)
+        } else { receive(WorkState(.working), each) }
       }
     }
-  }
-
-  private func reconcile(for serverId: String) {
-    var now: [String: Entry] = [:]
-    for entry in latest { now[entry.href] = entry }
-    let front = UIApplication.shared.applicationState == .active
-    for (key, each) in kept where key.serverId == serverId {
-      if let entry = now[key.href], entry.title != each.entry.title, front {
-        // Hermes names a chat a little after its first message, often after the activity began: an activity's title is
-        // fixed, so while the app is in front (and nobody sees the island) it's started again under the chat's name.
-        finish(each, watched: true)
-        started.remove(key)
-      } else if let entry = now[key.href] {
-        if entry.state != each.entry.state {
-          each.entry = entry
-          show(each)
-        }
+    var now = [Key: Entry]()
+    var conflicts = Set<Key>()
+    for entry in entries where entry.state.state == .gone {
+      let key = entry.key
+      if let rev = entry.state.rev, rev < (newest[route(entry)] ?? 0) { continue }
+      if let old = kept[key], old.entry.since == entry.since, let rev = old.reader.state.rev,
+        (entry.state.rev ?? 0) < rev { continue }
+      retired[key, default: []].insert(entry.since)
+      if let old = kept[key], old.entry.tag == entry.tag, old.entry.hermes == entry.hermes,
+        old.entry.since == entry.since, (entry.state.rev ?? 0) >= (old.reader.state.rev ?? 0) {
+        finish(old)
+      }
+      if started[key] == entry.since { started[key] = nil }
+      if latest[id]?[key]?.since == entry.since { latest[id]?[key] = nil }
+    }
+    for entry in entries where entry.state.state != .gone {
+      if retired[entry.key]?.contains(entry.since) == true { continue }
+      if let floor = newest[route(entry)], let rev = entry.state.rev, rev < floor { continue }
+      if let other = now[entry.key], other != entry {
+        complete = false
+        conflicts.insert(entry.key)
+      }
+      now[entry.key] = entry
+    }
+    for key in conflicts {
+      now[key] = nil
+      if let each = kept[key] { finish(each) }
+    }
+    heard.insert(id)
+    for (key, each) in kept where key.id == id {
+      guard let entry = now[key] else {
+        if complete && rows.isEmpty && each.reader.state.rev == nil {
+          finish(each, done: each.away && looking != key.href && each.reader.state.state != .waiting)
+        } else { reconcile(each) }
+        continue
+      }
+      if let rev = each.reader.state.rev, (entry.state.rev ?? 0) < rev {
+        if !entry.state.numbered { receive(entry.state, each) }
+        continue
+      }
+      if entry.hermes != each.entry.hermes || entry.tag != each.entry.tag || entry.since != each.entry.since ||
+        (entry.title != each.entry.title && UIApplication.shared.applicationState == .active) {
+        if entry.since != each.entry.since { retired[key, default: []].insert(each.entry.since) }
+        finish(each)
+        started[key] = nil
       } else {
-        // (Looking at the chat counts only with the app in front: off the screen the page still shows it, to nobody.)
-        finish(each, watched: !each.away || (front && looking == key.href))
+        receive(entry.state, each)
       }
     }
-    // A chat the page no longer lists has finished its turn: its next one may have an activity of its own.
-    started = started.filter { $0.serverId != serverId || now[$0.href] != nil }
-    // Starting is for the app in front, once it has heard the page.
-    guard heard, front else { return }
-    let moment = Date()
-    let due = latest.filter {
-      let key = Key(serverId: serverId, href: $0.href)
-      return kept[key] == nil && !started.contains(key) && moment.timeIntervalSince($0.since) >= Self.startAfter
-    }
-    for entry in due.sorted(by: { $0.since > $1.since }) {
-      if kept.count >= Self.atMost {
-        // The most recently started win: an older one makes room, never a newer.
-        guard let oldest = kept.values.min(by: { $0.entry.since < $1.entry.since }), oldest.entry.since < entry.since else { break }
-        finish(oldest, watched: true)
+    if !complete {
+      for (key, previous) in latest[id] ?? [:] where now[key] == nil && !conflicts.contains(key) && kept[key] != nil {
+        now[key] = previous
       }
-      begin(entry, serverId: serverId)
     }
-    wait(for: serverId)
+    latest[id] = now
+    startDue(owner)
   }
 
-  /// Looks again when the next turn on the page reaches its 8 seconds.
-  private func wait(for serverId: String) {
-    waiting?.cancel()
-    waiting = nil
+  private func startDue(_ owner: Owner) {
+    guard current(owner), heard.contains(owner.id), UIApplication.shared.applicationState == .active else { return }
     let moment = Date()
-    let next = latest.filter {
-      let key = Key(serverId: serverId, href: $0.href)
-      return kept[key] == nil && !started.contains(key)
-    }.map { $0.since.addingTimeInterval(Self.startAfter) }.filter { $0 > moment }.min()
-    guard let next else { return }
-    waiting = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(next.timeIntervalSince(moment) + 0.05))
-      guard let self, !Task.isCancelled, self.latestServerId == serverId else { return }
-      self.reconcile(for: serverId)
+    var next: Date?
+    for entry in (latest[owner.id] ?? [:]).values.sorted(by: { $0.since > $1.since }) {
+      guard kept[entry.key] == nil, started[entry.key] != entry.since, !covered(entry),
+        retired[entry.key]?.contains(entry.since) != true,
+        (entry.state.rev ?? 0) >= (newest[route(entry)] ?? 0) else { continue }
+      let due = entry.state.deadline?.addingTimeInterval(-28800) ?? entry.since.addingTimeInterval(8)
+      if due > moment { next = min(next ?? due, due); continue }
+      guard entry.state.mayStart(at: moment, since: entry.since) else { continue }
+      if kept.count >= 2 {
+        guard let oldest = kept.values.min(by: { $0.entry.since < $1.entry.since }), oldest.entry.since < entry.since else { continue }
+        finish(oldest)
+      }
+      begin(entry, owner)
+    }
+    waiting[owner.id]?.cancel()
+    if let next {
+      waiting[owner.id] = Task {
+        try? await Task.sleep(for: .seconds(next.timeIntervalSinceNow + 0.1))
+        guard !Task.isCancelled, let fresh = await identity(owner.id), fresh.stamp == owner.stamp else { return }
+        startDue(fresh)
+      }
     }
   }
 
-  // ── The activity ──────────────────────────────────────────────────────────
-
-  private func content(_ state: WorkState.State) -> ActivityContent<WorkState> {
-    ActivityContent(state: WorkState(state), staleDate: Date().addingTimeInterval(Self.freshFor))
+  private func entry(_ value: Any, _ owner: Owner) -> Entry? {
+    guard let item = value as? [String: Any], let tag = item["tag"] as? String,
+      let hermes = item["hermes"] as? String, let agent = item["agent"] as? [String: Any],
+      let id = agent["id"] as? String, LiveRoute.owns(id, hermes: hermes, servers: owner.servers),
+      let name = agent["name"] as? String, !name.isEmpty, let hue = agent["hue"] as? Double, hue.isFinite,
+      let seed = agent["seed"] as? String, let title = item["title"] as? String,
+      let href = item["href"] as? String, Push.place(href) == href, LiveRoute.matches(href, tag: tag, agent: id),
+      let ms = item["since"] as? Int64, ms > 1, ms <= 9_007_199_254_740_991, var state = WorkState(page: item)
+    else { return nil }
+    let since = Date(timeIntervalSince1970: Double(ms) / 1000)
+    if state.state != .waiting { state.since = since }
+    return Entry(key: Key(id: owner.id, href: href), tag: tag, hermes: hermes, agent: id,
+      name: String(name.prefix(100)), hue: hue.truncatingRemainder(dividingBy: 360), seed: String(seed.prefix(200)),
+      title: String(title.prefix(200)), since: since, state: state)
   }
 
-  private func begin(_ entry: Entry, serverId: String) {
+  private func content(_ state: WorkState) -> ActivityContent<WorkState> {
+    ActivityContent(state: state, staleDate: state.staleDate ?? Date().addingTimeInterval(900))
+  }
+
+  private func begin(_ entry: Entry, _ owner: Owner) {
     guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-    let key = Key(serverId: serverId, href: entry.href)
-    let attributes = WorkAttributes(
-      name: entry.name, hue: entry.hue, seed: entry.seed, title: entry.title,
-      href: entry.href, since: entry.since, murmurId: serverId)
+    let a = WorkAttributes(name: entry.name, hue: entry.hue, seed: entry.seed, title: entry.title,
+      href: entry.key.href, since: entry.since, murmurId: owner.id, tag: entry.tag, hermes: entry.hermes,
+      ownership: owner.stamp, agent: entry.agent, created: Date())
     do {
-      let activity = try Activity.request(attributes: attributes, content: content(entry.state), pushType: .token)
-      started.insert(key)
-      let each = Kept(activity, entry, serverId: serverId)
-      kept[key] = each
-      each.watching = [
-        Task { [weak self] in
-          for await token in activity.pushTokenUpdates { await self?.tell(each, token: token) }
-        },
-        Task { [weak self] in
-          for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
-            self?.gone(each)
-            return
-          }
-        },
-      ]
-      keep()
-      log.info("Working: an activity started")
+      let first = LiveSelection(entry.state).state.withoutActions
+      let card = try Activity.request(attributes: a, content: content(first), pushType: .token)
+      watch(card, entry, owner: owner, away: false)
     } catch {
-      log.info("Working: iOS didn't start an activity (\(error.localizedDescription, privacy: .public))")
+      log.info("Work start: \((error as NSError).code, privacy: .public)")
     }
+  }
+
+  private func watch(_ card: Activity<WorkAttributes>, _ entry: Entry, owner: Owner, away: Bool) {
+    let each = Kept(card, entry, owner: owner)
+    each.away = away
+    if away && entry.state.delivery == nil { each.restored = entry.state }
+    started[entry.key] = entry.since
+    kept[entry.key] = each
+    each.tasks = [
+      Task {
+        for await token in card.pushTokenUpdates where !Task.isCancelled {
+          self.register(each, token: token)
+        }
+      },
+      Task {
+        for await content in card.contentUpdates where !Task.isCancelled {
+          guard self.pressing[card.id] == nil || content.state.delivery != .telling,
+            card.content.state == content.state, content.state != each.published else { continue }
+          self.receive(content.state, each, pushed: true)
+        }
+      },
+      Task {
+        for await state in card.activityStateUpdates {
+          guard !Task.isCancelled, self.kept[entry.key] === each else { return }
+          if state == .ended || state == .dismissed { self.remove(each); return }
+          if state == .stale { self.checkExpiry(each) }
+        }
+      },
+    ]
+    register(each, token: card.pushToken)
+    if pressing[card.id] == nil { reconcile(each) }
+  }
+
+  func read(_ owner: Owner, tag: String, hermes: String) async -> WorkState? {
+    guard current(owner), let fresh = await identity(owner.id), fresh.stamp == owner.stamp, current(owner),
+      fresh.servers.contains(hermes) else { return nil }
+    return await relay.live(for: owner.id, tag: tag, hermes: hermes, cookies: fresh.cookie, generation: owner.generation)
+  }
+
+  private func reconcile(_ each: Kept) {
+    guard kept[each.entry.key] === each, current(each.owner), each.reader.pending == nil else { return }
+    each.confirmed = false
+    show(each)
+    guard each.reading == nil else { return }
+    each.reading = Task {
+      defer { each.reading = nil }
+      let entry = each.entry
+      for delay in [0, 2, 6, 18] {
+        if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+        guard !Task.isCancelled, kept[entry.key] === each, current(each.owner),
+          !each.confirmed, each.reader.pending == nil else { return }
+        guard let live = await read(each.owner, tag: entry.tag, hermes: entry.hermes),
+          !Task.isCancelled, kept[entry.key] === each, current(each.owner), each.reader.pending == nil,
+          (live.rev ?? 0) >= (newest[route(entry)] ?? 0) else { continue }
+        guard pressing[each.activity.id] == nil else { return }
+        each.reader.read(live, confirmed: true)
+        each.confirmed = !each.reader.needsRead
+        show(each)
+        if each.confirmed { return }
+      }
+    }
+  }
+
+  private func receive(_ report: WorkState, _ each: Kept, pushed: Bool = false) {
+    guard kept[each.entry.key] === each, current(each.owner) else { return }
+    let old = each.reader.state
+    let next = report.opened(with: LiveKeys.shared?.read(each.owner.stamp))
+    if next == old {
+      if !each.confirmed && !pushed { reconcile(each) }
+      return
+    }
+    if pushed && report.sealed != nil && next.local == nil {
+      var unknown = next
+      unknown.q = nil
+      each.reader.read(unknown)
+    } else { each.reader.read(next) }
+    if each.reader.needsRead || (!each.confirmed && each.registered == nil) {
+      reconcile(each)
+    } else if each.reader.state != old || pushed {
+      each.confirmed = true
+      show(each)
+    }
+  }
+
+  private func checkExpiry(_ each: Kept) {
+    guard kept[each.entry.key] === each, current(each.owner), each.reader.expire(at: Date()) else { return }
+    reconcile(each)
   }
 
   private func show(_ each: Kept) {
-    let next = content(each.entry.state)
-    let activity = each.activity
-    each.enqueue { await activity.update(next) }
-  }
-
-  /// The turn is over, or makes room. Watched (the app never left, or the person is looking at the chat): gone at once.
-  /// Otherwise it stays on the Lock Screen saying "done" for a quarter of an hour, as a push's "done" would leave it.
-  private func finish(_ each: Kept, watched: Bool) {
-    if kept[each.key] === each { kept[each.key] = nil }
-    if kept.isEmpty {
-      keeping?.cancel()
-      keeping = nil
-    }
-    let done = ActivityContent(state: WorkState(.done), staleDate: nil)
-    let policy: ActivityUIDismissalPolicy = watched ? .immediate : .after(Date().addingTimeInterval(Self.doneFor))
-    let activity = each.activity
-    each.enqueue { await activity.end(done, dismissalPolicy: policy) }
-  }
-
-  /// It ended on the phone, whatever ended it (the app, a push's "done", the person swiping it away): Murmur is told.
-  private func gone(_ each: Kept) {
-    if kept[each.key] === each { kept[each.key] = nil }
-    for task in each.watching { task.cancel() }
-    each.watching = []
-    if kept.isEmpty {
-      keeping?.cancel()
-      keeping = nil
-    }
-    guard let address = each.address else { return }
-    each.address = nil
-    let serverId = each.serverId
-    Task {
-      let status = await relay.activity("DELETE", address: address, for: serverId)
-      log.info("Working: told Murmur an activity is gone (\(status.map(String.init) ?? "unreachable", privacy: .public))")
-    }
-  }
-
-  /// The activity's push token, new or changed: Murmur is told where it is now (and that the old address is gone).
-  private func tell(_ each: Kept, token: Data) async {
-    each.latestToken = token
-    // (A token that arrives after its activity was already ended, say restarted under the chat's name, is nobody's.)
-    guard let forwarder = Notifier.shared.forwarder, kept[each.key] === each, each.activity.activityState == .active else { return }
-    let address = LiveWork.address(forwarder: forwarder, token: token)
-    guard address != each.address else { return }
-    let old = each.address
-    let serverId = each.serverId
-    let status = await relay.activity("POST", address: address, tag: each.entry.tag, hermes: each.entry.hermes, for: serverId)
-    log.info("Working: told Murmur where an activity is (\(status.map(String.init) ?? "unreachable", privacy: .public))")
-    guard status == 200 || status == 201 else { return }
-    if let old, old != address {
-      _ = await relay.activity("DELETE", address: old, for: serverId)
-    }
-    // Ended while Murmur was being told: it's told the address is gone, too.
-    if kept[each.key] !== each || each.activity.activityState != .active {
-      _ = await relay.activity("DELETE", address: address, for: serverId)
+    let card = each.activity
+    each.expiry?.cancel()
+    each.reader.expire(at: Date())
+    var next = each.reader.state
+    remember(next.rev, for: route(each.entry))
+    if next.state == .gone || next.state == .done {
+      retired[each.entry.key, default: []].insert(each.entry.since)
+      finish(each, done: next.state == .done && each.away)
       return
     }
-    each.address = address
+    if next.state == .waiting, let deadline = next.deadline,
+      deadline.timeIntervalSince(card.attributes.created ?? Date()) > 28800 {
+      var entry = each.entry
+      entry.state = next
+      latest[each.owner.id, default: [:]][entry.key] = entry
+      started[entry.key] = nil
+      finish(each)
+      startDue(each.owner)
+      return
+    }
+    if each.reader.pending == nil { each.sending?.cancel() }
+    if each.confirmed || next != each.restored { each.restored = nil }
+    LiveHistory.remember(card.id, state: next)
+    if !each.confirmed || (next.decision.map { settled(each.owner, $0) } == true && next.delivery == nil) {
+      next = next.withoutActions
+    }
+    // ActivityKit can defer its stale redraw. While running we can also publish
+    // the plain card ourselves, including if a cookie read or reply never returned.
+    if let deadline = next.staleDate {
+      each.expiry = Task {
+        try? await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
+        if !Task.isCancelled { self.checkExpiry(each) }
+      }
+    }
+    each.published = next
+    each.revision += 1
+    let version = each.revision
+    let previous = each.tail
+    let payload = content(next)
+    each.tail = Task {
+      await previous?.value
+      guard self.kept[each.entry.key] === each, self.current(each.owner), version == each.revision else { return }
+      let alert = each.confirmed && next.state == .asking && next.delivery == nil && next.numbered &&
+        self.alert(each.owner, q: next.q, ask: next.local?.ask, name: card.attributes.name,
+          call: false, hidden: card.attributes.hidden == true)
+      if alert || card.content.state != next || (next.staleDate != nil && next.staleDate != card.content.staleDate) {
+        await card.update(payload, alertConfiguration: alert ? .asking : nil)
+      }
+    }
   }
 
-  /// While the app is in front, every minute each activity is told it's still current (it only goes stale if nothing
-  /// is told it), and unregistered tokens retry cleanly.
-  private func keep() {
-    keeping?.cancel()
-    keeping = nil
-    guard !kept.isEmpty else { return }
-    keeping = Task { [weak self] in
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(60))
-        guard let self, !Task.isCancelled else { return }
-        if self.kept.isEmpty {
-          self.keeping = nil
-          return
-        }
-        guard self.heard, UIApplication.shared.applicationState == .active else { continue }
-        for each in self.kept.values where each.activity.activityState == .active {
-          self.show(each)
-          if each.address == nil, let token = each.latestToken {
-            Task { await self.tell(each, token: token) }
-          }
+  private func remove(_ each: Kept) {
+    if kept[each.entry.key] === each { kept[each.entry.key] = nil }
+    each.sending?.cancel()
+    each.reading?.cancel()
+    each.expiry?.cancel()
+    LiveHistory.forget(each.activity.id)
+    for task in each.tasks { task.cancel() }
+    each.tasks = []
+    each.desired = nil
+    if LiveHistory.current(each.owner.id, stamp: each.owner.stamp) { register(each) }
+  }
+
+  private func finish(_ each: Kept, done: Bool = false) {
+    remove(each)
+    var last = WorkState(done ? .done : .gone)
+    last.since = each.reader.state.since
+    last.ended = Date()
+    let policy: ActivityUIDismissalPolicy = done ? .after(Date().addingTimeInterval(900)) : .immediate
+    Task {
+      await each.tail?.value
+      await each.activity.end(ActivityContent(state: last, staleDate: nil), dismissalPolicy: policy)
+    }
+  }
+
+  /// Only one address change in flight. An end during a POST queues removal of that address too.
+  private func register(_ each: Kept, token: Data? = nil, renew: Bool = false) {
+    if let token, kept[each.entry.key] === each, let forwarder = Notifier.shared.forwarder {
+      let address = LiveWork.address(forwarder: forwarder, token: token)
+      if each.desired != address, each.desired != nil { reconcile(each) }
+      each.desired = address
+      if each.away { each.addresses.insert(address) }
+    }
+    if renew { each.registered = nil }
+    guard !each.registering else { return }
+    each.registering = true
+    Task {
+      defer { each.registering = false }
+      var delay = 1
+      let owner = each.owner
+      while current(owner), LiveHistory.current(owner.id, stamp: owner.stamp) {
+        let post = each.desired != nil && each.desired != each.registered
+        guard let address = post ? each.desired : each.addresses.first(where: { $0 != each.desired }) else { return }
+        guard let fresh = await identity(owner.id), fresh.stamp == owner.stamp, current(owner) else { return }
+        if post && each.desired != address { continue }
+        if post { each.addresses.insert(address) }
+        let status = await relay.activity(post ? "POST" : "DELETE", address: address, tag: each.entry.tag,
+          hermes: each.entry.hermes, key: post ? LiveKeys.shared?.registration(owner.stamp) : nil,
+          cookies: fresh.cookie, generation: owner.generation, for: owner.id)
+        if status == 200 || status == 201 || (!post && (status == 204 || status == 404)) {
+          if post {
+            each.registered = address
+            if !each.confirmed { reconcile(each) }
+          } else { each.addresses.remove(address) }
+          delay = 1
+        } else if post && each.desired != address {
+          continue
+        } else {
+          if delay >= 64 && each.desired == nil { return }
+          try? await Task.sleep(for: .seconds(delay))
+          delay = min(64, delay * 2)
         }
       }
     }
   }
 
-  // ── Reading ───────────────────────────────────────────────────────────────
+  private func press(_ card: Activity<WorkAttributes>, _ press: LivePress, _ receipt: String) async {
+    let moment = Date()
+    let a = card.attributes
+    let key = Key(id: a.murmurId, href: a.href)
+    guard pressing[card.id] == nil, let stamp = a.ownership,
+      LiveHistory.current(a.murmurId, stamp: stamp), a.hidden != true else { return }
+    let held = kept[key]
+    var drawn = card.content.state.opened(with: LiveKeys.shared?.read(stamp))
+    if let held, held.activity.id == card.id, !held.confirmed, let original = held.restored,
+      original.withoutActions == drawn, held.published == drawn {
+      drawn = original
+    }
+    guard LiveHistory.permits(card.id, state: drawn) else { return }
+    if card.activityState == .stale || (card.content.staleDate ?? .distantFuture) <= moment || drawn.expired(at: moment) {
+      var plain = drawn.withoutActions
+      plain.delivery = .stale
+      plain.feedbackUntil = nil
+      await card.update(content(plain))
+      if let each = kept[key], each.activity.id == card.id { reconcile(each) }
+      return
+    }
+    guard card.activityState == .active, let decision = drawn.decision, !LiveHistory.contains(stamp, decision),
+      press.matches(drawn, detail: drawn.local, receipt: receipt, now: moment) else { return }
+    pressing[card.id] = drawn
+    defer { pressing[card.id] = nil }
 
-  /// One of the page's entries, checked: anything not in its shape is left out.
-  static func entry(_ value: Any) -> Entry? {
-    guard let item = value as? [String: Any], let tag = item["tag"] as? String, tag.hasPrefix("murmur:chat:"), tag.count <= 512,
-      let agent = item["agent"] as? [String: Any], let name = agent["name"] as? String, !name.isEmpty,
-      let hue = (agent["hue"] as? NSNumber)?.doubleValue, hue.isFinite, let seed = agent["seed"] as? String,
-      let title = item["title"] as? String, let href = item["href"] as? String, href.hasPrefix("/chat/"), Push.place(href) == href,
-      let since = (item["since"] as? NSNumber)?.doubleValue, since.isFinite, since > 0,
-      let word = item["state"] as? String, let state = WorkState.State(rawValue: word), state != .done
-    else { return nil }
-    let hermes = (item["hermes"] as? String).flatMap { $0.isEmpty || $0.count > 64 ? nil : $0 }
-    // (An activity's whole description has to stay small: no name or title is anywhere near this long.)
-    return Entry(
-      tag: tag, hermes: hermes, name: String(name.prefix(100)), hue: hue.truncatingRemainder(dividingBy: 360), seed: String(seed.prefix(200)),
-      title: String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)), href: href,
-      since: min(Date(timeIntervalSince1970: since / 1000), Date()), state: state)
+    // On a cold launch the activity can be ahead of both adoption and its observer.
+    // Acknowledge that exact receipt first. No write leaves the phone until the
+    // signed read confirms the very same revision, question and choices.
+    let verify = held?.confirmed != true || held?.reader.state.rev != drawn.rev ||
+      held?.reader.state.local != drawn.local || held?.reader.state.decision != decision
+    if verify {
+      var pending = LiveSelection(drawn)
+      guard pending.begin(press, receipt: receipt, at: moment) else { return }
+      if let held, held.activity.id == card.id {
+        held.revision += 1
+        held.restored = nil
+      }
+      await card.update(content(pending.state))
+      await adopting[card.id]?.value
+    }
+    guard let each = kept[key], each.activity.id == card.id, current(each.owner),
+      each.owner.stamp == stamp, !covered(each.entry), !settled(each.owner, decision) else { return }
+    let owner = each.owner
+    if verify {
+      let live = await read(owner, tag: each.entry.tag, hermes: each.entry.hermes)
+      guard kept[key] === each, current(owner) else { return }
+      if let live { each.reader.read(live, confirmed: true) }
+      let visible = card.content.state
+      guard let live, live.rev == drawn.rev, live.decision == decision,
+        live.local == drawn.local, live.until == drawn.until,
+        live.rev == each.reader.state.rev, visible.rev == drawn.rev,
+        visible.delivery == .telling || visible.opened(with: LiveKeys.shared?.read(stamp)).decision == decision,
+        Date().timeIntervalSince(moment) < 8 else {
+        reconcile(each)
+        return
+      }
+      each.confirmed = true
+    }
+    let previous = each.reader.state
+    guard previous.rev == drawn.rev, previous.decision == decision, previous.local == drawn.local,
+      (previous.rev ?? 0) >= (newest[route(each.entry)] ?? 0),
+      press.matches(previous, detail: previous.local, receipt: receipt, now: Date()),
+      !settled(owner, decision), each.reader.begin(press, receipt: receipt, at: moment),
+      claim(owner, decision) else { reconcile(each); return }
+    let permit = LivePermit()
+    each.sending = permit
+    show(each)
+    await each.tail?.value
+    guard let fresh = await identity(owner.id), fresh.stamp == owner.stamp, current(owner),
+      kept[each.entry.key] === each, each.reader.pending == decision, permit.valid,
+      card.content.state.delivery == .telling, !each.reader.state.expired(at: Date()) else { return }
+    let reply = await relay.press(press, for: owner.id, tag: each.entry.tag, hermes: each.entry.hermes,
+      state: previous, detail: previous.local, receipt: receipt, cookies: fresh.cookie, generation: owner.generation,
+      current: { permit.valid && Date().timeIntervalSince(moment) < 8 })
+    guard kept[each.entry.key] === each, current(owner) else { return }
+    each.reader.finish(decision, reply: reply, at: Date())
+    show(each)
+    if reply.live == nil || each.reader.needsRead { reconcile(each) }
   }
 
   /// A tap on an activity (`murmur://open?to=<the chat's path>&in=<murmur id>`, WorkAttributes.link):
@@ -422,15 +779,48 @@ final class Working {
       let folder = FileManager.default.temporaryDirectory
       let say = { (text: String) in _ = try? text.write(to: folder.appendingPathComponent("live.out"), atomically: true, encoding: .utf8) }
       guard let data = try? Data(contentsOf: folder.appendingPathComponent("live.json")),
-        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let payload = json["payload"],
-        let raw = try? JSONSerialization.data(withJSONObject: payload), let update = LiveUpdate(payload: raw)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+      else {
+        say("not an update")
+        return
+      }
+      #if targetEnvironment(simulator)
+        if let sample = json["sample"] as? String, ProcessInfo.processInfo.environment["MURMUR_SHOTS"] == "1" {
+          do { say(try await show(sample, json)) } catch { say("could not start") }
+          return
+        }
+      #endif
+      guard let payload = json["payload"], JSONSerialization.isValidJSONObject(payload),
+        let raw = try? JSONSerialization.data(withJSONObject: payload), var update = LiveUpdate(payload: raw)
       else {
         say("not an update")
         return
       }
       let all = Activity<WorkAttributes>.activities
-      guard let activity = (json["href"] as? String).flatMap({ href in all.first { $0.attributes.href == href } }) ?? all.last else {
+      let href = json["href"] as? String
+      guard let activity = href == nil ? all.last : all.first(where: { $0.attributes.href == href }) else {
         say("no activity")
+        return
+      }
+      #if targetEnvironment(simulator)
+        if activity.attributes.ownership == "sample" {
+          if update.content.state != .waiting { update.content.since = activity.attributes.since }
+          if update.content.state == .done { update.content.ended = Date() }
+          if update.content.delivery != nil {
+            var request = update.content
+            request.delivery = nil
+            update.content.feedbackWords = request.detail(key: Data(0..<32))?.ask?.words
+            update.content.sealed = nil
+          }
+          if update.content.delivery == .telling {
+            update.content.feedbackUntil = Date().addingTimeInterval(8)
+            update.staleDate = update.content.feedbackUntil
+          } else if let deadline = update.content.deadline { update.staleDate = deadline }
+        }
+      #endif
+      if update.content.state == .gone {
+        await activity.end(ActivityContent(state: update.content, staleDate: nil), dismissalPolicy: .immediate)
+        say("end gone")
         return
       }
       switch update.event {
@@ -441,5 +831,109 @@ final class Working {
       }
       say("\(update.event.rawValue) \(update.content.state.rawValue) stale \(update.staleDate.map { "\($0)" } ?? "none") dismissal \(update.dismissalDate.map { "\($0)" } ?? "none")")
     }
+
+    #if targetEnvironment(simulator)
+      // Film a real intent with a scripted reply. Only a simulator sample can enter here.
+      // No account, page, microphone, token or network request is involved.
+      static func press(_ id: String, _ action: LivePress, _ receipt: String) async -> Bool {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("live.json")
+        guard let data = try? Data(contentsOf: file),
+          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let scene = json["play"] as? String else { return false }
+        let now = Date()
+        if let card = Activity<WorkAttributes>.activities.first(where: { $0.id == id && $0.attributes.ownership == "sample" }) {
+          let state = card.content.state.opened(with: Data(0..<32))
+          var selection = LiveSelection(state)
+          guard selection.begin(action, receipt: receipt, at: now), let decision = selection.pending else { return true }
+          let pending = selection.state
+          await card.update(ActivityContent(state: pending, staleDate: pending.staleDate))
+          try? await Task.sleep(for: .seconds(scene == "slow" ? 3 : 1.4))
+          guard card.content.state == pending else { return true }
+          var next = WorkState(.working)
+          next.rev = (state.rev ?? 0) + 1
+          let reply = scene == "failure" ? LivePress.Reply(result: .unreachable) : LivePress.Reply(result: .accepted, live: next)
+          selection.finish(decision, reply: reply, at: Date())
+          await card.update(ActivityContent(state: selection.state, staleDate: nil))
+          return true
+        }
+        guard let call = Activity<CallAttributes>.activities.first(where: {
+          $0.attributes.owner == "sample" && $0.attributes.target($0.id) == id
+        }) else { return false }
+        var state = call.content.state
+        guard let ask = state.offered, ask.receipt == receipt, action.choice != nil else { return true }
+        state.delivery = .telling
+        state.ask = ask.withoutAnswers
+        state.feedbackUntil = now.addingTimeInterval(8)
+        await call.update(ActivityContent(state: state, staleDate: state.feedbackUntil))
+        try? await Task.sleep(for: .seconds(2))
+        guard call.content.state == state else { return true }
+        state.delivery = nil
+        state.feedbackUntil = nil
+        state.q = nil
+        state.ask = nil
+        state.doing = json["after"] as? String
+        await call.update(ActivityContent(state: state, staleDate: nil))
+        return true
+      }
+
+      // Give the photographer a moment to send a change with the app off screen. No sound, microphone or push address.
+      private static var time = UIBackgroundTaskIdentifier.invalid
+
+      private static func releaseTime() {
+        if time != .invalid { UIApplication.shared.endBackgroundTask(time) }
+        time = .invalid
+      }
+
+      private static func show(_ sample: String, _ json: [String: Any]) async throws -> String {
+        let calls = Activity<CallAttributes>.activities
+        let jobs = Activity<WorkAttributes>.activities
+        if sample == "clear" {
+          for call in calls { await call.end(nil, dismissalPolicy: .immediate) }
+          for job in jobs { await job.end(nil, dismissalPolicy: .immediate) }
+          releaseTime()
+          return "clear"
+        }
+        guard UIApplication.shared.applicationState == .active || time != .invalid else { return "not ready" }
+        if UIApplication.shared.applicationState == .active { releaseTime() }
+        if time == .invalid {
+          time = UIApplication.shared.beginBackgroundTask { releaseTime() }
+        }
+        let name = String((json["name"] as? String ?? "Hermes").prefix(100))
+        let since = Date().addingTimeInterval(-134)
+        switch sample {
+        case "work", "second":
+          let second = sample == "second"
+          let href = second ? "/chat/second" : "/chat/sample"
+          if !jobs.contains(where: { $0.attributes.href == href }) {
+            let attributes = WorkAttributes(
+              name: second ? "Atlas" : name, hue: second ? 155 : 278, seed: sample,
+              title: String((json["title"] as? String ?? "Plan the Lisbon trip").prefix(200)), href: href, since: since,
+              murmurId: "sample", tag: "murmur:chat:sample", hermes: "h", ownership: "sample", hidden: json["hidden"] as? Bool)
+            _ = try Activity.request(attributes: attributes, content: ActivityContent(state: WorkState(.working), staleDate: nil))
+          }
+        case "call":
+          guard let word = json["state"] as? String,
+            let phase = CallAttributes.ContentState.Phase(rawValue: word == "muted" ? "listening" : word)
+          else { return "unknown state" }
+          let call = calls.first
+          let state = CallAttributes.ContentState(
+            phase: phase, since: call?.content.state.since ?? since, muted: word == "muted" || json["muted"] as? Bool == true, ended: phase == .ended ? Date() : nil,
+            doing: json["doing"] as? String, saying: CallCaption(json["saying"], following: call?.content.state.saying), ask: LiveAsk.read(json["ask"]),
+            delivery: (json["delivery"] as? String).flatMap(WorkState.Delivery.init(rawValue:)),
+            feedbackUntil: json["delivery"] as? String == "telling" ? Date().addingTimeInterval(8) : nil,
+            tag: "murmur:chat:sample", hermes: "h", rev: json["rev"] as? Int64, q: json["q"] as? String,
+            hidden: json["hidden"] as? Bool)
+          let content = ActivityContent(state: state, staleDate: state.feedbackUntil)
+          if let call {
+            await call.update(content)
+          } else {
+            let attributes = CallAttributes(agent: sample, name: name, hue: 278, seed: sample, owner: "sample", page: "sample", start: 1)
+            _ = try Activity.request(attributes: attributes, content: content)
+          }
+        default: return "unknown sample"
+        }
+        return sample
+      }
+    #endif
   }
 #endif

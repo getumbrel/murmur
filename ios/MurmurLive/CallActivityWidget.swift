@@ -2,21 +2,28 @@
 
 import ActivityKit
 import AppIntents
+import MurmurKit
 import SwiftUI
 import WidgetKit
 
 struct CallActivityWidget: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: CallAttributes.self) { context in
-      LockScreenCall(look: CallLook(context), press: CallPress.init)
-        .activityBackgroundTint(LockScreenCall<CallPress>.glass)
-        .activitySystemActionForegroundColor(.white)
+      let look = CallLook(context)
+      ActivityCard(small: SmallActivity(look)) {
+        CallCard(look: look, expanded: false, press: { CallPress(kind: $0, target: look.activity) })
+      }
+      .activityBackgroundTint(activityGlass)
+      .activitySystemActionForegroundColor(.white)
     } dynamicIsland: { context in
       let look = CallLook(context)
       return DynamicIsland {
-        // All of it under the camera, as Apple's own expanded activities lay out a row that long.
+        // Keep the full header together below the camera. Only the bottom grows.
+        DynamicIslandExpandedRegion(.center) {
+          CallCard(look: look, expanded: true, part: .header, press: { CallPress(kind: $0, target: look.activity) })
+        }
         DynamicIslandExpandedRegion(.bottom) {
-          ExpandedCall(look: look, press: CallPress.init)
+          CallCard(look: look, expanded: true, part: .actions, press: { CallPress(kind: $0, target: look.activity) })
         }
       } compactLeading: {
         CompactBuddy(look: look)
@@ -26,10 +33,10 @@ struct CallActivityWidget: Widget {
         MinimalBuddy(look: look)
       }
       .contentMargins(.horizontal, 16, for: .expanded)
-      .contentMargins(.bottom, 16, for: .expanded)
+      .contentMargins(.bottom, 20, for: .expanded)
       .contentMargins(.leading, 8, for: .compactLeading)
       .contentMargins(.trailing, 12, for: .compactTrailing)
-      .keylineTint(look.tint)
+      .keylineTint(look.asking ? WorkLook.amber : look.tint)
     }
   }
 }
@@ -45,9 +52,18 @@ extension CallLook {
       case .speaking: .speaking
       case .ended: .ended
       }
+    var current = LiveHistory.current(context.attributes.owner ?? "", stamp: context.attributes.ownership)
+    #if DEBUG && targetEnvironment(simulator)
+      if context.attributes.owner == "sample" { current = true }
+    #endif
+    let alive = state.aliveUntil.map { $0 > Date() } ?? (!context.isStale || state.delivery == .telling)
+    let expired = state.expired || (context.isStale && alive)
     self.init(
       name: context.attributes.name, hue: context.attributes.hue, seed: context.attributes.seed, phase: phase,
-      since: state.since, muted: state.muted, ended: state.ended, stale: context.isStale)
+      since: state.since, muted: state.muted, ended: state.ended, stale: !current || !alive,
+      activity: context.attributes.target(context.activityID), doing: state.doing, saying: state.saying, ask: expired ? nil : state.ask,
+      delivery: expired ? .stale : state.delivery,
+      canAct: current && alive && !expired && state.offered != nil, hidden: !current || state.hidden == true, awaitingDetail: !expired && state.asking == true)
   }
 }
 
@@ -55,18 +71,16 @@ extension CallLook {
 struct CallPress: View {
   let kind: CallButtonKind
 
-  init(_ kind: CallButtonKind) {
-    self.kind = kind
-  }
+  let target: String
 
   var body: some View {
     switch kind {
-    case .mute(let muted):
-      Button(intent: MuteCallIntent(muted: !muted)) { MuteFace(muted: muted) }
-        .buttonStyle(.plain)
+    case .mute(true):
+      Button(intent: UnmuteCallIntent(target)) { MuteFace(muted: true) }.buttonStyle(.plain)
+    case .mute(false):
+      Button(intent: MuteCallIntent(target)) { MuteFace(muted: false) }.buttonStyle(.plain)
     case .end(let wide):
-      Button(intent: EndCallIntent()) { EndFace(wide: wide) }
-        .buttonStyle(.plain)
+      Button(intent: EndCallIntent(target)) { EndFace(wide: wide) }.buttonStyle(.plain)
     }
   }
 }

@@ -311,6 +311,9 @@ final class Exchange: @unchecked Sendable {
   }
 
   private func proxy(to server: Server) {
+    if request.method == "POST", path == "/murmur/logout" || path == "/murmur/login" {
+      relay.retireCards(server.id)
+    }
     let page = isPage
     let keptPage = page ? relay.kept?.page : nil
     let upgrade = request.lists("Connection", "upgrade")

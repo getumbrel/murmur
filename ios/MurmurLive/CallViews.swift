@@ -3,6 +3,8 @@
 // Plain values in, so each piece can be drawn anywhere (CallActivityWidget.swift hands them over from the activity).
 
 import SwiftUI
+import MurmurKit
+import WidgetKit
 
 /// One moment of a call, as the activity knows it.
 struct CallLook {
@@ -15,14 +17,24 @@ struct CallLook {
   var since: Date
   var muted: Bool
   var ended: Date?
-  /// Nothing has been heard from the app for a while (it was quit): the call is taken as over, with no time.
+  /// Loss of contact says nothing about when a call ended.
   var stale = false
+  var activity = ""
+  var doing: String?
+  var saying: CallCaption?
+  var ask: LiveAsk?
+  var delivery: WorkState.Delivery?
+  var canAct = false
+  var hidden = false
+  var awaitingDetail = false
+  var asking: Bool { (ask != nil || awaitingDetail) && delivery == nil && !over }
 
   var over: Bool { phase == .ended || ended != nil || stale }
 
   /// The Buddy's pose: connecting and ended are at rest, as on the call screen.
   var pose: BuddyPose {
     if over { return .idle }
+    if asking { return .waiting }
     switch phase {
     case .listening: return .listening
     case .thinking: return .thinking
@@ -32,7 +44,11 @@ struct CallLook {
   }
 
   var word: String {
-    if over { return "Call ended" }
+    if phase == .ended || ended != nil { return "Call ended" }
+    if stale || delivery == .stale { return "Open Murmur to check" }
+    if delivery == .telling { return "Telling \(name)…" }
+    if delivery == .unreachable { return "Couldn’t reach \(name)" }
+    if asking { return "Asking first" }
     if muted { return "Muted" }
     switch phase {
     case .connecting: return "Connecting"
@@ -55,6 +71,7 @@ struct CallLook {
 
   /// "Call with Basil, 1 minute 15 seconds".
   var spoken: Text {
+    if stale { return Text(name) }
     if let ended {
       let length = Duration.seconds(max(0, ended.timeIntervalSince(since))).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
       return Text("Call with \(name) ended, \(length)")
@@ -77,6 +94,7 @@ enum CallButtonKind {
 /// stays red and never turns brown or grey on the way), and it reaches black with a flat tangent, so there's no ring.
 /// Over black it's exactly those shades; over the Lock Screen's glass it lets the glass through as it fades.
 struct HueLight: View {
+  @Environment(\.isLuminanceReduced) private var dim
   let hue: Double
   let radius: CGFloat
   /// Taller or shorter than it is wide, where the room it has calls for it.
@@ -91,6 +109,7 @@ struct HueLight: View {
       .fill(RadialGradient(stops: Self.stops(hue: hue, strength: strength, lightness: lightness), center: .center, startRadius: 0, endRadius: radius))
       .frame(width: radius * 2, height: radius * 2)
       .scaleEffect(x: 1, y: (height ?? radius) / radius)
+      .opacity(dim ? 0 : 1)
       .frame(width: radius * 2, height: (height ?? radius) * 2)
       .allowsHitTesting(false)
       .accessibilityHidden(true)
@@ -145,6 +164,7 @@ struct CallTime: View {
         EmptyView()
       } else {
         Text(timerInterval: look.since...Date.distantFuture, countsDown: false)
+          .contentTransition(.numericText(countsDown: false))
           .foregroundStyle(look.tint)
           .multilineTextAlignment(.trailing)
           // A running timer takes the room of its longest text: held to what it shows now.
@@ -162,27 +182,6 @@ struct CallTime: View {
     let digits: CGFloat = s < 590 ? 3 : s < 3590 ? 4 : s < 35990 ? 5 : 6
     let colons: CGFloat = s < 3590 ? 1 : 2
     return ceil((digits * 0.62 + colons * 0.3) * size) + 1
-  }
-}
-
-/// The agent's name over what it's doing.
-struct CallTitle: View {
-  let look: CallLook
-  let nameSize: CGFloat
-  let wordSize: CGFloat
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 2) {
-      Text(look.name)
-        .font(.system(size: nameSize, weight: .semibold))
-        .foregroundStyle(.white)
-      Text(look.word)
-        .font(.system(size: wordSize))
-        .foregroundStyle(.white.opacity(0.6))
-        .contentTransition(.opacity)
-    }
-    .lineLimit(1)
-    .truncationMode(.tail)
   }
 }
 
@@ -236,12 +235,12 @@ struct LitBuddy: View {
 
   var body: some View {
     ZStack {
-      HueLight(hue: look.hue, radius: light.width, height: light.height, strength: strength)
+      HueLight(hue: look.asking ? 74 : look.hue, radius: light.width, height: light.height, strength: strength, lightness: look.asking ? 0.68 : 0.58)
         .offset(shift)
       BuddyView(hue: look.hue, seed: look.seed, state: look.pose, size: size)
     }
     .frame(width: room?.width ?? size, height: room?.height ?? size)
-    .animation(.easeOut(duration: 0.3), value: look.pose)
+    .animation(.smooth(duration: 0.3), value: look.pose)
   }
 }
 
@@ -249,124 +248,202 @@ struct LitBuddy: View {
 
 /// Compact, leading: the Buddy, 24 points, on a faint glow of its hue.
 struct CompactBuddy: View {
+  @Environment(\.privateCard) private var privacy
+  @Environment(\.narrowIsland) private var narrow
   let look: CallLook
 
   var body: some View {
     // The leading region is as big as what's in it, and clips there: the light fits inside a box a little bigger than the Buddy.
     LitBuddy(look: look, size: 24, light: CGSize(width: 18, height: 18), room: CGSize(width: 36, height: 36), strength: 0.85)
       .padding(.leading, -6)
+      .offset(narrow ? look.pose.upright(seed: look.seed) : .zero)
       .accessibilityElement()
-      .accessibilityLabel(look.spoken)
+      .accessibilityLabel(privacy || look.hidden ? Text("Murmur") : look.spoken)
+      .modifier(LiveMotion(pose: look.pose))
+  }
+}
+
+extension EnvironmentValues {
+  /// In a vertical island the two compact regions sit one above the other. The timer has only 29 points across.
+  var narrowIsland: Bool {
+    if #available(iOS 27, *) { return isDynamicIslandLimitedInWidth }
+    return false
+  }
+}
+
+/// A clock that fits across the island when it stands on end. Keep the seconds and make room
+/// for another digit as the minutes go by, without having to wake the app.
+struct NarrowTime: View {
+  let since: Date
+  let tint: Color
+  var length: String?
+
+  var body: some View {
+    Group {
+      if let length {
+        Text(length).foregroundStyle(.white.opacity(0.5))
+      } else {
+        Text(timerInterval: since...Date.distantFuture, countsDown: false)
+          .foregroundStyle(tint)
+          .contentTransition(.numericText(countsDown: false))
+      }
+    }
+    .font(.system(size: 12, weight: .semibold))
+    .monospacedDigit()
+    .lineLimit(1)
+    .minimumScaleFactor(0.5)
+    .multilineTextAlignment(.center)
+    .frame(width: 29)
   }
 }
 
 /// Compact, trailing: the time, with a muted microphone before it while muted.
 struct CompactTime: View {
+  @Environment(\.narrowIsland) private var narrow
   let look: CallLook
 
   var body: some View {
-    HStack(spacing: 4) {
+    let row = narrow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 4))
+    row {
       if look.muted && !look.over {
-        Image(systemName: "mic.slash.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(look.tint)
+        Image(systemName: "mic.slash.fill")
+          .font(.system(size: narrow ? 10 : 13, weight: .semibold))
+          .foregroundStyle(look.tint)
       }
-      CallTime(look: look, size: 15)
+      if narrow {
+        if !look.stale || look.length != nil {
+          NarrowTime(since: look.since, tint: look.tint, length: look.length)
+        }
+      } else {
+        CallTime(look: look, size: 15)
+      }
     }
+    .offset(x: narrow ? 2.5 : 0, y: narrow ? (look.muted && !look.over ? -1 : 5) : 0)
     .accessibilityHidden(true)
+    .modifier(LiveMotion(pose: look.pose))
   }
 }
 
 /// Minimal: the Buddy alone, 22 points, in its light.
 struct MinimalBuddy: View {
+  @Environment(\.privateCard) private var privacy
   let look: CallLook
 
   var body: some View {
     LitBuddy(look: look, size: 22, light: CGSize(width: 18, height: 18), room: CGSize(width: 36, height: 36), strength: 0.85)
+      // The listening tilt puts the body one pixel to the right of the centre of its light.
+      .offset(x: look.pose == .listening ? -1.0 / 3 : 0)
       .accessibilityElement()
-      .accessibilityLabel(look.spoken)
+      .accessibilityLabel(privacy || look.hidden ? Text("Murmur") : look.spoken)
+      .modifier(LiveMotion(pose: look.pose))
   }
 }
 
-/// Expanded, touch and hold: the Buddy in its light, name and state beside it, the time at the right; Mute and End below.
-struct ExpandedCall<Press: View>: View {
-  let look: CallLook
-  /// The buttons, made by whoever can make them do something.
-  let press: (CallButtonKind) -> Press
-
-  var body: some View {
-    VStack(spacing: 12) {
-      HStack(alignment: .top, spacing: 12) {
-        // As far as the island lets it go: iOS clips its content 13 points in from the edge, a little short of the Buddy's own
-        // speaking ring, so the row sits 8 points further in than the mock-ups have it, and the light leans right and down.
-        LitBuddy(look: look, size: 52, light: CGSize(width: 40, height: 40), shift: CGSize(width: 3, height: 4))
-          .accessibilityHidden(true)
-        CallTitle(look: look, nameSize: 15, wordSize: 13)
-          .padding(.top, 6)
-        Spacer(minLength: 8)
-        CallTime(look: look, size: 15)
-          .padding(.top, 6)
-          .padding(.trailing, 4)
-      }
-      .accessibilityElement(children: .combine)
-      .accessibilityLabel(look.spoken)
-      if !look.over {
-        HStack {
-          press(.mute(look.muted)).padding(.leading, 4)
-          Spacer()
-          press(.end(wide: true)).padding(.trailing, 4)
-        }
-        .transition(.opacity)
-      }
-    }
-    .padding(.leading, 8)
-  }
-}
-
-// ── The Lock Screen ──────────────────────────────────────────────────────────
-
-/// How strong the light is on the Lock Screen's card, the call's and an agent's at work alike. The system's glass lifts the
-/// card on the device, so it reads fainter there than the same number does over black: 0.85 matches live-call.png's card
-/// on the device (0.6 was right on the Mac, and faint on the phone).
 let lockScreenLight = 0.85
+let activityGlass = Color(red: 14 / 255, green: 14 / 255, blue: 18 / 255).opacity(0.86)
 
-/// The Lock Screen card (and the banner on a phone without the island): the call screen in miniature, the hue as a soft
-/// light falling from the top left over dark glass.
-struct LockScreenCall<Press: View>: View {
+struct CallCard<Press: View>: View {
+  @Environment(\.privateCard) private var privacy
+  @Environment(\.dynamicTypeSize) private var size
   let look: CallLook
+  let expanded: Bool
+  var part: CardPart = .both
   let press: (CallButtonKind) -> Press
 
-  /// The card's dark glass.
-  static var glass: Color { Color(red: 14 / 255, green: 14 / 255, blue: 18 / 255).opacity(0.86) }
+  private var hidden: Bool { privacy || look.hidden }
+  private var feedback: Bool { look.delivery == .telling || look.delivery == .unreachable }
+  private var offer: CommandFit? {
+    guard !hidden, look.asking, look.canAct, let ask = look.ask, ask.offersAnswers else { return nil }
+    return CommandFit(name: look.name, words: ask.words, call: true, expanded: expanded)
+  }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack(alignment: .top, spacing: 12) {
-        BuddyView(hue: look.hue, seed: look.seed, state: look.pose, size: 52)
-        CallTitle(look: look, nameSize: 17, wordSize: 15)
-          .padding(.top, 6)
-        Spacer(minLength: 8)
-        CallTime(look: look, size: 17)
-          .padding(.top, 6)
-          .padding(.trailing, 4)
-      }
-      .accessibilityElement(children: .combine)
-      .accessibilityLabel(look.spoken)
-      if !look.over {
-        Spacer(minLength: 0)
-        HStack {
-          press(.mute(look.muted)).padding(.leading, 4)
-          Spacer()
+    CardLayout(part: part, call: true, offer: offer) { fits in
+      HStack(alignment: .top, spacing: 8) {
+        LitBuddy(look: look, size: 44, light: CGSize(width: 36, height: 36), strength: expanded ? 1 : 0)
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 6) {
+            Text(verbatim: hidden ? "Murmur" : look.name)
+              .font(.system(size: expanded ? 15 : 17, weight: .semibold))
+              .lineLimit(1).minimumScaleFactor(0.85)
+              .privacySensitive(!hidden)
+            if shouldOpen(fits) {
+              Spacer(minLength: 0)
+              Link("Open", destination: URL(string: "murmur://call")!)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(look.asking ? WorkLook.amber : look.tint)
+                .fixedSize()
+            } else {
+              CallTime(look: look, size: expanded ? 13 : 14).layoutPriority(1)
+            }
+          }
+          detail(fits)
+            .frame(maxWidth: .infinity, minHeight: expanded ? 32 : 38,
+              maxHeight: expanded ? 32 : 38, alignment: .topLeading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(hidden && feedback ? "Open Murmur to check" : look.word)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        if !look.over {
+          press(.mute(look.muted))
           press(.end(wide: false))
         }
-        .padding(.trailing, 4)
+      }
+    } actions: { fits in
+      if feedback && !hidden {
+        Feedback(name: look.name, failed: look.delivery == .unreachable, tint: look.tint, link: nil)
+      } else if fits, let ask = look.ask {
+        Answers(activity: look.activity, receipt: ask.receipt)
       }
     }
-    .padding(16)
-    .frame(maxWidth: .infinity, alignment: .topLeading)
-    .frame(height: look.over ? 84 : 148, alignment: .topLeading)
+    .foregroundStyle(.white)
     .background(alignment: .topLeading) {
-      HueLight(hue: look.hue, radius: 180, strength: look.over ? 0.35 : lockScreenLight)
-        .offset(x: 30 - 180, y: 6 - 180)
+      if !expanded {
+        HueLight(hue: look.asking ? 74 : look.hue, radius: 180, strength: look.over ? 0.35 : lockScreenLight,
+          lightness: look.asking ? 0.68 : 0.58)
+          .offset(x: 30 - 180, y: 6 - 180)
+      }
     }
-    .clipped()
+    .modifier(LiveMotion(pose: look.pose))
+  }
+
+  private func shouldOpen(_ fits: Bool) -> Bool {
+    look.stale || look.delivery == .stale || (look.asking && !fits) || (hidden && feedback)
+  }
+
+  private func detail(_ fits: Bool) -> some View {
+    let plain = hidden || look.over
+    let offer = plain ? nil : look.ask?.words
+    let saying = plain || look.asking || look.delivery != nil ? nil : look.saying
+    let step = plain || look.delivery != nil ? nil : look.doing
+    let line = hidden && feedback ? "Open Murmur to check" : offer ?? saying?.text ?? step ?? look.word
+    return CallLine(line: line, saying: saying, command: offer != nil && (fits || feedback), expanded: expanded)
+      .privacySensitive(!hidden && (feedback || saying != nil || step != nil || offer != nil))
+  }
+}
+
+private struct CallLine: View {
+  let line: String
+  let saying: CallCaption?
+  let command: Bool
+  let expanded: Bool
+
+  var body: some View {
+    GeometryReader { column in
+      let size: CGFloat = expanded ? 13 : (command ? 14 : 15)
+      let face = command ? UIFont.monospacedSystemFont(ofSize: size, weight: .regular) : UIFont.systemFont(ofSize: size)
+      let width = max(1, column.size.width - 2)
+      let words = saying?.fitting {
+        let bounds = ($0 as NSString).boundingRect(with: CGSize(width: width, height: 1000),
+          options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: face], context: nil)
+        return bounds.height <= ceil(face.lineHeight) * 2
+      } ?? line
+      let wrap = command && (line as NSString).size(withAttributes: [.font: face]).width > width
+      Text(verbatim: wrap ? LiveAsk.commandLines(line).joined(separator: "\n") : words)
+        .font(.system(size: size, design: command ? .monospaced : .default))
+        .lineLimit(2)
+        .foregroundStyle(.white.opacity(saying?.by == .agent ? 1 : 0.78))
+        .replaceLine(saying?.line)
+    }
   }
 }

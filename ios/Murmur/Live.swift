@@ -1,231 +1,339 @@
-// A call in the Dynamic Island and on the Lock Screen (ios/MurmurLive draws it). The page says what the call is doing
-// through the bridge (`call`, src/features/talk/native-call.ts) and the app keeps a Live Activity in step: started when the
-// page first says there's a call (the app is on screen then, as iOS requires), changed with each change, and, once the
-// page says it's over, left a few seconds saying "Call ended" before it goes. The app is awake through a call (its audio
-// mode), so this needs no push and no server. What the person presses there comes back through App Intents
-// (CallActivity.swift) and goes to the page as `murmur:call`.
-//
-// If Live Activities are off for Murmur in Settings, iOS says so and nothing here does anything.
+// One call, on one page. Every button names the card it came from and every reply
+// names the particular press. Only the page knows when the microphone changed.
 
 import ActivityKit
+import MurmurKit
 import UIKit
 
 @MainActor
 final class Live {
   static let shared = Live()
-
-  /// Said with `userInfo["action"]` when the person pressed Mute, Unmute or End: Murmur's page is told.
-  static let pressed = Notification.Name("murmur.call.pressed")
-
-  /// How long "Call ended" stays. (While developing, MURMUR_ENDED_FOR in the environment holds it longer, to look at.)
-  private static let lingering: Duration = {
-    #if DEBUG
-      if let given = ProcessInfo.processInfo.environment["MURMUR_ENDED_FOR"].flatMap(Double.init) { return .seconds(given) }
-    #endif
-    return .seconds(4)
-  }()
-  /// How soon an activity counts as stale if the app stops keeping it (it was quit mid-call). The app looks in well before.
-  private static let freshFor: TimeInterval = 5 * 60
-
+  private typealias State = CallAttributes.ContentState
   private var activity: Activity<CallAttributes>?
-  private var state: CallAttributes.ContentState?
+  private var state: State?
+  private weak var page: WebScreen.Coordinator?
+  private var owner: Working.Owner?
+  private var writing: Task<Void, Never>?
+  private var reading: Task<Void, Never>?
   private var keeping: Task<Void, Never>?
-  private var leaving: Task<Void, Never>?
+  private var pageOffer: WorkState?
+  private var offerLimit: (question: String, date: Date)?
   private var observing: Task<Void, Never>?
-  /// Serialized tail task per activity id so update/end calls never reorder.
-  private var tails: [String: Task<Void, Never>] = [:]
-  /// Incremented for each call so a previous call's async `letGo()` can never end a newer call's background task.
-  private var generation = 0
-  private var taskGeneration = 0
-  private var task: UIBackgroundTaskIdentifier = .invalid
+  private var end: Attempt?
+  private var answer: Attempt?
+  private var limit: Task<Void, Never>?
+  private var release: Task<Void, Never>?
+  private var time = UIBackgroundTaskIdentifier.invalid
 
-  /// At launch: the buttons are heard, and a call the app didn't see to its end (it was quit, or it crashed) leaves nothing behind.
+  private typealias Attempt = LiveAttempt
+  private var selection = LiveSelection(WorkState(.working))
+
   func start() {
-    CallAction.pressed = { [weak self] action in self?.press(action) }
-    for leftover in Activity<CallAttributes>.activities {
-      Task { await leftover.end(nil, dismissalPolicy: .immediate) }
+    CallAction.pressed = { [weak self] action, target in self?.press(action, target) }
+    for old in Activity<CallAttributes>.activities {
+      #if DEBUG && targetEnvironment(simulator)
+        if old.attributes.owner == "sample" { continue }
+      #endif
+      Task { await old.end(nil, dismissalPolicy: .immediate) }
     }
   }
 
-  // ── What the page says ────────────────────────────────────────────────────
-
-  /// The bridge's `call(now)`: the call as the page knows it, or nothing when there's none.
-  func page(_ now: Any?) {
-    guard let now = now as? [String: Any], let call = Call(now) else { return over() }
-    if call.state.phase == .ended { return over(at: Date()) }
-    // A new call while the last one is still saying goodbye: that one goes now.
-    if let activity, activity.attributes.agent != call.attributes.agent || leaving != nil {
-      finish(activity, now: true, generation: generation)
-    }
-    if activity == nil { begin(call) } else { show(call.state) }
+  func leave(_ lifetime: String) {
+    if activity?.attributes.page == lifetime { finish(confirmed: false) }
   }
 
-  private func begin(_ call: Call) {
-    guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-    do {
-      generation += 1
-      let made = try Activity.request(attributes: call.attributes, content: content(call.state), pushType: nil)
-      activity = made
-      state = call.state
-      observe(made)
-      keep()
-    } catch {
-      log.info("Call activity: iOS didn't start it (\(error.localizedDescription, privacy: .public))")
-    }
+  func forget(_ id: String) {
+    guard owner?.id == id else { return }
+    if end != nil, let a = activity?.attributes, let lifetime = a.page, let since = a.start,
+      page?.owns(id, lifetime, since) == true { page?.releaseCapture() }
+    finish(confirmed: false)
   }
 
-  private func observe(_ current: Activity<CallAttributes>) {
-    observing?.cancel()
-    let gen = generation
-    observing = Task { [weak self] in
-      for await activityState in current.activityStateUpdates where activityState == .ended || activityState == .dismissed {
-        guard let self, !Task.isCancelled else { return }
-        self.dismissed(current, generation: gen)
+  func page(_ value: Any?, from source: WebScreen.Coordinator, owner: Working.Owner) {
+    guard let now = value as? [String: Any] else {
+      if value is NSNull, source === page, end == nil, let activity,
+        current(activity.attributes.target(activity.id)) { finish(confirmed: true) }
+      return
+    }
+    guard let agent = now["agent"] as? [String: Any], let id = agent["id"] as? String,
+      let name = agent["name"] as? String, !name.isEmpty, let hue = agent["hue"] as? Double, hue.isFinite,
+      let seed = agent["seed"] as? String, let word = now["state"] as? String, let phase = State.Phase(rawValue: word),
+      let start = now["since"] as? Int64, start > 1, start <= 9_007_199_254_740_991, let muted = now["muted"] as? Bool,
+      source.owns(owner.id, source.document, start) else { return }
+    if let activity, source !== page || activity.attributes.start != start || activity.attributes.agent != id ||
+      self.owner?.stamp != owner.stamp {
+      finish(confirmed: false)
+    }
+    if phase == .ended {
+      if end == nil { finish(confirmed: true) }
+      return
+    }
+    if end != nil { return }
+    let hermes = now["hermes"] as? String
+    let tag = now["tag"] as? String
+    if let hermes, !LiveRoute.owns(id, hermes: hermes, servers: owner.servers) {
+      finish(confirmed: false)
+      return
+    }
+    let routed = hermes != nil && tag.flatMap(LiveRoute.destination) != nil
+    if let state, state.tag != nil && (tag != state.tag || hermes != state.hermes) {
+      finish(confirmed: false)
+    }
+    var next = State(phase: phase, since: Date(timeIntervalSince1970: Double(start) / 1000), muted: muted)
+    next.doing = (now["doing"] as? String).map { String($0.prefix(160)) }
+    next.hidden = now["hidden"] as? Bool
+    next.saying = next.hidden == true ? nil : CallCaption(now["saying"], following: state?.saying)
+    next.tag = tag
+    next.hermes = hermes
+    var offer = WorkState(now["ask"] != nil || now["q"] != nil ? .asking : .working)
+    if let ask = LiveAsk.read(now["ask"]) { offer.local = LiveDetail(ask: ask) }
+    if routed, let number = now["rev"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), let rev = number as? Int64 {
+      offer.rev = rev
+      offer.q = now["q"] as? String
+    }
+    // Only the page knows whether this particular question is on its stage.
+    // A signed read can fill in the words, but cannot put it there.
+    pageOffer = offer.numbered && phase == .thinking ? offer : nil
+    if let q = pageOffer?.q, offer.local?.ask?.question == q, offerLimit?.question != q {
+      offerLimit = (q, Date().addingTimeInterval(300))
+    }
+    selection.read(offer, confirmed: pageOffer != nil && selection.needsRead, onCall: true)
+    applySelection(to: &next, owner: owner)
+    if activity == nil {
+      guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+      let attributes = CallAttributes(agent: id, name: String(name.prefix(100)), hue: hue.truncatingRemainder(dividingBy: 360),
+        seed: String(seed.prefix(200)), owner: owner.id, page: source.document, start: start, ownership: owner.stamp)
+      do {
+        next.aliveUntil = Date().addingTimeInterval(300)
+        let made = try Activity.request(attributes: attributes, content: content(next))
+        activity = made
+        self.owner = owner
+        page = source
+        let target = made.attributes.target(made.id)
+        keeping = Task {
+          while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled, self.current(target), let state = self.state else { return }
+            self.show(state, renew: true)
+          }
+        }
+        observing = Task {
+          for await change in made.activityStateUpdates where change == .ended || change == .dismissed {
+            if self.activity?.id == made.id && self.end == nil { self.finish(confirmed: false) }
+            return
+          }
+        }
+      } catch {
+        log.info("Call start: \((error as NSError).code, privacy: .public)")
         return
       }
     }
+    if routed { Working.shared.cover(owner, tag: tag, hermes: hermes) }
+    show(next)
+    if routed && !offer.numbered && phase == .thinking { reconcile() }
   }
 
-  private func dismissed(_ old: Activity<CallAttributes>, generation gen: Int) {
-    guard activity?.id == old.id else { return }
-    leaving?.cancel()
-    leaving = nil
-    keeping?.cancel()
-    keeping = nil
-    observing?.cancel()
-    observing = nil
-    activity = nil
-    state = nil
-    letGo(generation: gen)
-  }
-
-  private func enqueue(for id: String, cleanup: Bool = false, then done: (@MainActor () -> Void)? = nil, _ work: @escaping @Sendable () async -> Void) {
-    let previous = tails[id]
-    let next = Task {
-      await previous?.value
-      await work()
-    }
-    tails[id] = next
-    if cleanup || done != nil {
-      Task { @MainActor [weak self] in
-        await next.value
-        if cleanup, self?.tails[id] == next { self?.tails.removeValue(forKey: id) }
-        done?()
+  private func reconcile() {
+    guard let activity, let owner, let tag = state?.tag, let hermes = state?.hermes, reading == nil,
+      LiveRoute.destination(tag) != nil else { return }
+    let target = activity.attributes.target(activity.id)
+    reading = Task {
+      defer { if self.activity?.id == activity.id { self.reading = nil } }
+      for delay in [0, 2, 6, 18] {
+        if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+        guard !Task.isCancelled, self.current(target), self.state?.phase == .thinking,
+          self.end == nil, self.answer == nil else { return }
+        guard let live = await Working.shared.read(owner, tag: tag, hermes: hermes) else { continue }
+        guard !Task.isCancelled, self.current(target), self.end == nil, self.answer == nil,
+          var next = self.state, next.phase == .thinking, next.tag == tag, next.hermes == hermes else { return }
+        self.selection.read(live, confirmed: true)
+        self.applySelection(to: &next, owner: owner)
+        self.show(next)
+        if !self.selection.needsRead { return }
       }
     }
   }
 
-  private func show(_ next: CallAttributes.ContentState) {
-    guard let activity, next != state else { return }
+  private func applySelection(to next: inout State, owner: Working.Owner) {
+    let selected = selection.state
+    next.asking = selected.state == .asking && next.phase == .thinking
+    next.ask = next.asking == true ? selected.local?.ask : nil
+    if let ask = next.ask, pageOffer?.rev != selected.rev || pageOffer?.q != selected.q ||
+      pageOffer?.local?.ask != ask {
+      next.ask = selected.withoutActions.local?.ask
+    }
+    next.answerUntil = next.ask?.offersAnswers == true ? offerLimit?.date : nil
+    next.rev = selected.rev
+    next.q = selected.q
+    next.delivery = selected.delivery
+    next.feedbackUntil = selected.feedbackUntil
+    if selection.pending == nil {
+      answer = nil
+      limit?.cancel()
+      if let decision = selected.decision, Working.shared.settled(owner, decision) {
+        next.ask = selected.withoutActions.local?.ask
+      }
+    }
+    if next.delivery != nil || next.asking == true {
+      next.doing = nil
+      next.saying = nil
+      if let words = selected.feedbackWords, let prior = state?.ask, prior.words == words, prior.question == selected.q {
+        next.ask = prior.withoutAnswers
+      }
+    }
+  }
+
+  private func content(_ state: State) -> ActivityContent<State> {
+    let expiry = [state.aliveUntil, state.feedbackUntil, state.answerUntil].compactMap { $0 }.min()
+    return ActivityContent(state: state, staleDate: expiry)
+  }
+
+  private func show(_ report: State, renew: Bool = false) {
+    guard let activity, let owner, Working.shared.current(owner) else { return }
+    var next = report
+    next.aliveUntil = state?.aliveUntil ?? report.aliveUntil
+    if renew || next != state { next.aliveUntil = Date().addingTimeInterval(300) }
+    if next.expired {
+      next.delivery = .stale
+      next.ask = nil
+      next.feedbackUntil = nil
+      next.answerUntil = nil
+    }
+    guard next != state else { return }
+    let previous = writing
     state = next
     let payload = content(next)
-    enqueue(for: activity.id) { await activity.update(payload) }
-  }
-
-  private func content(_ state: CallAttributes.ContentState) -> ActivityContent<CallAttributes.ContentState> {
-    ActivityContent(state: state, staleDate: state.phase == .ended ? nil : Date().addingTimeInterval(Self.freshFor))
-  }
-
-  /// While the call is on, the activity is told every minute that it's still current (so it only goes stale if the app is
-  /// gone), which also lets the time's width follow the call past ten minutes and an hour.
-  private func keep() {
-    keeping?.cancel()
-    keeping = Task { [weak self] in
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(60))
-        guard let self, let activity = self.activity, let state = self.state, state.phase != .ended, !Task.isCancelled else { return }
-        let payload = self.content(state)
-        self.enqueue(for: activity.id) { await activity.update(payload) }
-      }
+    writing = Task {
+      await previous?.value
+      guard self.activity?.id == activity.id, self.state == next, Working.shared.current(owner) else { return }
+      let alert = Working.shared.alert(owner, q: next.q, ask: next.offered, name: activity.attributes.name,
+        call: true, hidden: next.hidden == true)
+      await activity.update(payload, alertConfiguration: alert ? .asking : nil)
     }
   }
 
-  // ── Over ──────────────────────────────────────────────────────────────────
+  private func current(_ target: String) -> Bool {
+    guard let activity, let owner, let lifetime = activity.attributes.page, let since = activity.attributes.start,
+      !target.isEmpty, activity.attributes.target(activity.id) == target,
+      Working.shared.current(owner), page?.owns(owner.id, lifetime, since) == true else { return false }
+    return true
+  }
 
-  /// The call is over: "Call ended" with the final time, then gone.
-  private func over(at moment: Date = Date()) {
-    guard let activity, var ended = state, leaving == nil else { return }
+  private func press(_ action: CallAction, _ target: String) {
+    guard current(target), let activity, activity.activityState != .ended, activity.activityState != .dismissed, let state, end == nil,
+      let start = activity.attributes.start else { return }
+    let attempt = Attempt(action: action.rawValue, key: nil, since: start, deadline: Date().addingTimeInterval(2))
+    switch action {
+    case .mute, .unmute:
+      guard state.muted == (action == .unmute) else { return }
+    case .end:
+      end = attempt
+      time = UIApplication.shared.beginBackgroundTask { [weak self] in
+        MainActor.assumeIsolated { self?.stop(target, id: attempt.id) }
+      }
+      release = Task {
+        try? await Task.sleep(for: .seconds(max(0, attempt.deadline.timeIntervalSinceNow)))
+        if !Task.isCancelled { self.stop(target, id: attempt.id) }
+      }
+    }
+    page?.send(attempt.detail)
+  }
+
+  private func stop(_ target: String, id: String) {
+    guard end?.id == id else { return }
+    if current(target) { page?.releaseCapture() }
+    finish(confirmed: false)
+  }
+
+  func answer(_ target: String, _ press: LivePress, _ receipt: String) async {
+    guard current(target), let activity, let owner, let start = activity.attributes.start else { return }
+    if var stale = state, stale.expired || activity.activityState == .stale {
+      stale.delivery = .stale
+      stale.ask = nil
+      stale.answerUntil = nil
+      stale.feedbackUntil = nil
+      show(stale)
+      await writing?.value
+      return
+    }
+    guard activity.activityState == .active,
+      var next = state, let ask = next.offered, let q = next.q, ask.receipt == receipt, press.choice != nil,
+      answer == nil, end == nil, !Working.shared.settled(owner, "q." + q),
+      selection.begin(press, receipt: receipt, at: Date()), Working.shared.claim(owner, "q." + q) else { return }
+    let attempt = Attempt(action: press.rawValue, key: ask.key, since: start, deadline: Date().addingTimeInterval(8))
+    answer = attempt
+    applySelection(to: &next, owner: owner)
+    show(next)
+    limit = Task {
+      try? await Task.sleep(for: .seconds(max(0, attempt.deadline.timeIntervalSinceNow)))
+      if !Task.isCancelled, self.answer?.id == attempt.id { self.settle(.stale, live: nil) }
+    }
+    await writing?.value
+    guard current(target), answer?.id == attempt.id, end == nil, state?.delivery == .telling,
+      state?.phase == .thinking, state?.q == q, attempt.deadline > Date(),
+      await Working.shared.identity(owner.id)?.stamp == owner.stamp,
+      current(target), answer?.id == attempt.id, end == nil, state?.phase == .thinking, state?.q == q,
+      state?.delivery == .telling, attempt.deadline > Date(),
+      pageOffer?.rev == next.rev, pageOffer?.q == q, pageOffer?.local?.ask == ask else { return }
+    page?.send(attempt.detail)
+  }
+
+  func result(_ value: Any?, from source: WebScreen.Coordinator) {
+    guard source === page, let activity, current(activity.attributes.target(activity.id)),
+      let reply = value as? [String: Any], let word = reply["result"] as? String else { return }
+    if end?.matches(reply) == true && word == "released" {
+      finish(confirmed: true)
+    } else if answer?.matches(reply) == true && end == nil {
+      guard let result = LivePress.Outcome(rawValue: word), result != .tooLate else { return }
+      settle(result, live: WorkState.answer(reply["live"]))
+    }
+  }
+
+  private func settle(_ result: LivePress.Outcome, live: WorkState?) {
+    guard var next = state, let owner, let pending = selection.pending else { return }
+    selection.finish(pending, reply: .init(result: result, live: live), at: Date())
+    applySelection(to: &next, owner: owner)
+    show(next)
+    if live == nil || selection.needsRead { reconcile() }
+  }
+
+  private func finish(confirmed: Bool) {
+    guard let activity, var final = state else { return }
+    if time != .invalid { UIApplication.shared.endBackgroundTask(time); time = .invalid }
+    reading?.cancel()
+    reading = nil
     keeping?.cancel()
     keeping = nil
-    ended.phase = .ended
-    ended.ended = ended.ended ?? moment
-    state = ended
-    let gen = generation
-    // Off the screen the app may have only moments left once the call's audio stops: enough for these few seconds.
-    if task != .invalid, taskGeneration != gen {
-      UIApplication.shared.endBackgroundTask(task)
-      task = .invalid
+    pageOffer = nil
+    offerLimit = nil
+    observing?.cancel()
+    release?.cancel()
+    limit?.cancel()
+    end = nil
+    answer = nil
+    selection = LiveSelection(WorkState(.working))
+    self.activity = nil
+    state = nil
+    owner = nil
+    page = nil
+    let prior = writing
+    writing = nil
+    final.phase = .ended
+    final.ended = Date()
+    final.ask = nil
+    final.asking = nil
+    final.answerUntil = nil
+    final.aliveUntil = nil
+    final.saying = nil
+    final.doing = nil
+    final.delivery = nil
+    final.feedbackUntil = nil
+    let last = confirmed ? ActivityContent(state: final, staleDate: nil) : nil
+    let policy: ActivityUIDismissalPolicy = confirmed ? .after(Date().addingTimeInterval(4)) : .immediate
+    Task {
+      await prior?.value
+      await activity.end(last, dismissalPolicy: policy)
     }
-    if task == .invalid {
-      taskGeneration = gen
-      task = UIApplication.shared.beginBackgroundTask(withName: "murmur.call.ended") { [weak self] in
-        MainActor.assumeIsolated { self?.letGo(generation: gen) }
-      }
-    }
-    let finalContent = ActivityContent(state: ended, staleDate: nil)
-    enqueue(for: activity.id) { await activity.update(finalContent) }
-    leaving = Task { [weak self] in
-      try? await Task.sleep(for: Self.lingering)
-      guard let self, !Task.isCancelled else { return }
-      self.finish(activity, now: false, generation: gen)
-    }
-  }
-
-  private func finish(_ old: Activity<CallAttributes>, now: Bool, generation gen: Int) {
-    if now { leaving?.cancel() }
-    let last = state.map { ActivityContent(state: $0, staleDate: nil) }
-    if activity?.id == old.id {
-      activity = nil
-      state = nil
-      leaving = nil
-      keeping?.cancel()
-      keeping = nil
-      observing?.cancel()
-      observing = nil
-    }
-    enqueue(for: old.id, cleanup: true, then: { [weak self] in
-      self?.letGo(generation: gen)
-    }) {
-      await old.end(last, dismissalPolicy: .immediate)
-    }
-  }
-
-  private func letGo(generation gen: Int) {
-    guard task != .invalid, taskGeneration == gen else { return }
-    UIApplication.shared.endBackgroundTask(task)
-    task = .invalid
-  }
-
-  // ── What the person presses ───────────────────────────────────────────────
-
-  /// End is shown at once, before the page has hung up; Mute too. The page then says the same, and nothing changes.
-  private func press(_ action: CallAction) {
-    switch action {
-    case .end:
-      over()
-    case .mute, .unmute:
-      if var next = state, next.phase != .ended {
-        next.muted = action == .mute
-        show(next)
-      }
-    }
-    NotificationCenter.default.post(name: Self.pressed, object: nil, userInfo: ["action": action.rawValue])
-  }
-}
-
-/// The page's `call(now)`, checked: anything not in its shape is no call at all.
-private struct Call {
-  let attributes: CallAttributes
-  let state: CallAttributes.ContentState
-
-  init?(_ now: [String: Any]) {
-    guard let agent = now["agent"] as? [String: Any], let id = agent["id"] as? String, let name = agent["name"] as? String,
-      let hue = (agent["hue"] as? NSNumber)?.doubleValue, hue.isFinite, let seed = agent["seed"] as? String,
-      let word = now["state"] as? String, let phase = CallAttributes.ContentState.Phase(rawValue: word),
-      let since = (now["since"] as? NSNumber)?.doubleValue, since.isFinite, let muted = now["muted"] as? Bool
-    else { return nil }
-    // (An activity's whole description has to stay small: no agent's name or id is anywhere near this long.)
-    attributes = CallAttributes(agent: String(id.prefix(200)), name: String(name.prefix(100)), hue: hue.truncatingRemainder(dividingBy: 360), seed: String(seed.prefix(200)))
-    state = .init(phase: phase, since: Date(timeIntervalSince1970: since / 1000), muted: muted, ended: nil)
+    Working.shared.uncover()
   }
 }

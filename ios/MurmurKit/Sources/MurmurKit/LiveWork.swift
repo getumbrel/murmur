@@ -1,21 +1,83 @@
-// An agent at work, as a Live Activity: what changes on it, and how Apple delivers that.
-//
-// While an agent works for the person the app shows it in the Dynamic Island and on the Lock Screen (ios/MurmurLive).
-// Once the app is off the screen only Apple can change it, addressed to a token of that one activity. The app tells the
-// person's Murmur where that is (`Relay.activity`), Murmur tells the forwarder one word (push/), and the forwarder hands
-// Apple that word as the activity's content state. iOS decodes it into `WorkState` itself, with no code of the app's
-// running, so this type's coding must be exactly the forwarder's payload: `{"state": "working" | "asking" | "done"}`.
+// An agent at work, as the app, widget and forwarder know it. iOS itself decodes the content state.
+// All the forwarder's dates are Unix seconds. A page also knows the exact millisecond of a wait.
 
 import Foundation
 
-/// What changes on an agent's activity: one word, and nothing else (the agent's name, the chat's title and when it began
-/// are the activity's fixed attributes, set by the app as it starts). The app's `WorkAttributes.ContentState`.
 public struct WorkState: Codable, Hashable, Sendable {
   public enum State: String, Codable, Hashable, Sendable {
-    case working, asking, done
+    case working, asking, done, waiting, gone
   }
 
   public var state: State
+
+  public var rev: Int64?
+  public var q: String?
+  public var feedbackWords: String?
+  public var feedbackUntil: Date?
+  public var numbered: Bool { (1...9_007_199_254_740_991).contains(rev ?? 0) }
+
+  public var sealed: String?
+  public var until: Int64?
+
+  // Local only. A push always replaces the entire state, never retaining a previous question.
+  public var local: LiveDetail?
+  public var at: Int64?
+  public var since: Date?
+  public var ended: Date?
+  public enum Delivery: String, Codable, Sendable { case telling, unreachable, stale }
+  public var delivery: Delivery?
+
+  public var deadline: Date? {
+    if let at { return Date(timeIntervalSince1970: Double(at) / 1000) }
+    return until.map { Date(timeIntervalSince1970: Double($0)) }
+  }
+
+  public func detail(key: Data?) -> LiveDetail? {
+    guard state != .gone, state != .done, delivery == nil else { return nil }
+    guard let sealed else { return local }
+    guard let key else { return nil }
+    return LiveDetail.open(sealed, state: state, key: key)
+  }
+
+  /// The page counts milliseconds, including the fraction a push can't carry. Keep only the
+  /// detail belonging to this word. A withdrawn wait has its own final word.
+  public init?(page item: [String: Any]) {
+    guard let word = item["state"] as? String, let state = State(rawValue: word) else { return nil }
+    self.init(state)
+    if let number = item["rev"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+      rev = number as? Int64
+    }
+    q = item["q"] as? String
+    switch state {
+    case .waiting:
+      guard let ms = item["until"] as? NSNumber, CFGetTypeID(ms) != CFBooleanGetTypeID(),
+        let exact = ms as? Int64, exact > 0 else { return nil }
+      at = exact
+      until = exact / 1000
+      if let wait = item["wait"], JSONSerialization.isValidJSONObject(wait),
+        let data = try? JSONSerialization.data(withJSONObject: wait),
+        var value = try? JSONDecoder().decode(LiveDetail.Wait.self, from: data) {
+        if item["tryNow"] as? Bool == false { value.now = false }
+        local = LiveDetail(wait: value)
+      }
+    case .asking:
+      if let ask = LiveAsk.read(item["ask"]) { local = LiveDetail(ask: ask) }
+    case .working:
+      if let doing = item["doing"] as? String { local = LiveDetail(doing: String(doing.prefix(160))) }
+    case .gone: break
+    case .done: return nil
+    }
+  }
+
+  public func mayStart(at now: Date, since start: Date) -> Bool {
+    switch state {
+    case .done, .gone: return false
+    case .waiting:
+      guard let deadline else { return false }
+      return deadline > now && deadline.timeIntervalSince(now) <= 8 * 3600
+    case .working, .asking: return now.timeIntervalSince(start) >= LiveWork.startAfter
+    }
+  }
 
   public init(_ state: State) {
     self.state = state
@@ -58,6 +120,8 @@ public struct LiveUpdate: Equatable, Sendable {
 }
 
 public enum LiveWork {
+  public static let startAfter: TimeInterval = 8
+
   /// Where Murmur's server reaches one activity: the forwarder's Live Activity door, with the activity's push token as hex.
   public static func address(forwarder: String, token: Data) -> String {
     var base = forwarder

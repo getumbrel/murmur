@@ -9,7 +9,7 @@ import Foundation
 /// in call.tsx), and an agent at work's four: working, waiting on the person (asking first), done, and asleep (`offline`:
 /// lost touch). Named as buddy.tsx names its states.
 enum BuddyPose: String, CaseIterable {
-  case idle, listening, thinking, speaking, working, waiting, done, offline
+  case idle, listening, thinking, speaking, working, waiting, done, asleep, offline
 
   /// When each loop is held, in milliseconds into it, chosen so every pose reads clearly.
   var moment: Double {
@@ -21,7 +21,7 @@ enum BuddyPose: String, CaseIterable {
     case .working: 1900
     case .done: 2300
     case .waiting: 3900
-    case .offline: 2300
+    case .asleep, .offline: 2300
     }
   }
 }
@@ -211,7 +211,7 @@ struct BuddyFrame {
     let delay = f(-t.phase * 10)
     let side = t.side
     rotation = f(t.tilt)
-    if pose == .offline {
+    if pose == .offline || pose == .asleep {
       if let p = Keyframes.progress(ms, duration: 6.5, delay: delay) {
         let v = Keyframes.sleep.at(p)
         breath = (v[0], v[1])
@@ -325,11 +325,11 @@ struct BuddyFrame {
         shadow = (s[0], s[1], s[2])
       }
       if let p = Keyframes.progress(ms, duration: 3.6, delay: 1.2) { actRotation = Keyframes.content.at(p)[0] }
-    case .offline:
+    case .asleep, .offline:
       // Grey and asleep: eyes closed, slow deep breaths, a little slumped, the accessory drooping.
       scale = (1.035, 0.955)
       gaze = (0, 0.03)
-      closed = .asleep
+      closed = pose == .asleep ? .asleep : nil
       cheeks = 0
       asleep = true
       opacity = 0.85

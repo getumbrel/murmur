@@ -205,8 +205,8 @@ enum Ask {
 
   /// Asks a Murmur for one thing and reads the whole answer. A `body` is sent as JSON. Redirects aren't followed: where one points is the answer.
   static func send(
-    via dial: @escaping Dialer, _ method: String, _ target: String, body: Data? = nil, cookies: String? = nil,
-    queue: DispatchQueue, timeout: TimeInterval = 8,
+    via dial: @escaping Dialer, _ method: String, _ target: String, body: Data? = nil, cookies: String? = nil, hermes: String? = nil,
+    queue: DispatchQueue, timeout: TimeInterval = 8, current: @escaping () -> Bool = { true },
     _ done: @escaping (Result<Answer, DialError>) -> Void
   ) {
     var settled = false
@@ -231,6 +231,7 @@ enum Ask {
       // As it is on disk: a kept file is stored once and served to whatever asks.
       request.set("Accept-Encoding", "identity")
       request.set("User-Agent", "Murmur")
+      if let hermes { request.set("X-Murmur-Hermes", hermes) }
       if let cookies, !cookies.isEmpty { request.set("Cookie", cookies) }
       if let body {
         request.set("Content-Type", "application/json")
@@ -239,6 +240,7 @@ enum Ask {
         request.set("Origin", upstream.origin)
       }
       request.set("Connection", "close")
+      guard current() else { return settle(.failure(.unreachable)) }
       up.write(request.serialized + (body ?? Data())) { sent in
         if !sent { settle(.failure(.unreachable)) }
       }
@@ -302,9 +304,9 @@ enum Ask {
     }
   }
 
-  static func send(via dial: @escaping Dialer, _ method: String, _ target: String, body: Data? = nil, cookies: String? = nil, queue: DispatchQueue, timeout: TimeInterval = 8) async -> Result<Answer, DialError> {
+  static func send(via dial: @escaping Dialer, _ method: String, _ target: String, body: Data? = nil, cookies: String? = nil, hermes: String? = nil, queue: DispatchQueue, timeout: TimeInterval = 8, current: @escaping () -> Bool = { true }) async -> Result<Answer, DialError> {
     await withCheckedContinuation { continuation in
-      queue.async { send(via: dial, method, target, body: body, cookies: cookies, queue: queue, timeout: timeout) { continuation.resume(returning: $0) } }
+      queue.async { send(via: dial, method, target, body: body, cookies: cookies, hermes: hermes, queue: queue, timeout: timeout, current: current) { continuation.resume(returning: $0) } }
     }
   }
 }
