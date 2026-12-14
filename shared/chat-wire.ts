@@ -18,10 +18,13 @@
 // any other Hermes it isn't used at all. Shared by the app (src/hermes) and
 // Murmur's server (server/socket.ts), one per connection.
 
+// Keep an explicit refusal distinct from a missing reply across the socket.
+export class SubmissionMismatch extends Error {}
+
 export type ChatModel = 'legacy' | 'gateway'
 
 type Params = Record<string, unknown>
-type WireEvent = { type: string; session_id?: string; payload?: unknown; seq?: number; execution_generation?: unknown; [key: string]: unknown }
+export type WireEvent = { type: string; session_id?: string; payload?: unknown; seq?: number; execution_generation?: unknown; [key: string]: unknown }
 export type Send = <T>(method: string, params: Params, timeoutMs?: number) => Promise<T>
 
 /**
@@ -46,6 +49,30 @@ export type Prompt = {
   /** Brought back by opening the chat (it was already waiting), not asked just now. */
   replayed: boolean
   respond: (result: Params) => Promise<unknown>
+}
+
+// Keep the same decision across event, pending read and replay.
+// The pending list also contains transport-only fields (allow_permanent).
+export function approvalParams(id: string, promptId: string, p: Params) {
+  const generation = num(p.execution_generation)
+  return {
+    session_id: id,
+    request_id: promptId,
+    gateway: true,
+    execution_generation: generation,
+    command: p.command,
+    kind: p.kind,
+    tool: p.tool,
+    tool_name: p.tool_name,
+    email: p.email,
+    mail: p.mail,
+    pattern_key: p.pattern_key,
+    ...(p.pattern_keys !== undefined && { pattern_keys: p.pattern_keys }),
+    payment: p.payment,
+    description: p.description,
+    choices: p.choices,
+    ...(p.edit !== undefined && { edit: p.edit }),
+  }
 }
 
 export type WireHooks = {
@@ -299,14 +326,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
     if (timeout) chat(id).deadlines.set(promptId, Date.now() + timeout * 1000)
     const params: Params =
       kind === 'approval'
-        ? {
-            session_id: id,
-            request_id: promptId,
-            command: p.command,
-            description: p.description,
-            choices: p.choices,
-            ...(p.edit !== undefined && { edit: p.edit }),
-          }
+        ? approvalParams(id, promptId, p)
         : { session_id: id, question: p.question, choices: p.choices, multi_select: p.multi_select }
     hooks.prompt?.({
       sessionId: id,
@@ -394,14 +414,12 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
    * are read from the chat's newest events, where a question waiting is the
    * last thing said (nothing streams while it waits).
    */
-  async function waiting(id: string, latest: Params): Promise<Params[]> {
-    const pending = await raw<{ approvals?: Params[] }>('approval.pending', { session_id: id }).catch(() => null)
-    const approvals = (pending?.approvals ?? []).flatMap((a) => {
-      const promptId = str(a.request_id)
-      return promptId
-        ? [{ id: promptId, method: 'approval', params: { session_id: id, request_id: promptId, command: a.command, description: a.description, choices: a.choices } }]
-        : []
-    })
+  async function waiting(id: string, latest: Params) {
+    let gatewayEvents: WireEvent[] = []
+    const pending = await raw<{ approvals?: Params[] }>('approval.pending', { session_id: id })
+    // approval.pending says which are still open. Only the matching
+    // request event may know the generation a reply has to name.
+    const approvalsById = new Map<string, Params>()
     const epoch = str(latest.replay_epoch)
     const newest = num(latest.latest_seq) ?? num(latest.last_sequence) ?? 0
     const open = new Map<string, Params>()
@@ -413,16 +431,26 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         last_sequence: Math.max(0, newest - back),
       }).catch(() => null)
       if (!tail || tail.truncated) continue
+      gatewayEvents = tail.events ?? []
       for (const ev of tail.events ?? []) {
         const p = (ev.payload ?? {}) as Params
         const promptId = str(p.prompt_id)
         if (!promptId) continue
-        if (ev.type === 'clarify.request') open.set(promptId, { id: promptId, method: 'clarify', params: { session_id: id, question: p.question, choices: p.choices } })
+        const generation = num(p.execution_generation) ?? num(ev.execution_generation)
+        if (ev.type === 'approval.request') approvalsById.set(promptId, { ...p, execution_generation: generation })
+        if (ev.type === 'clarify.request') open.set(promptId, { id: promptId, method: 'clarify', params: { session_id: id, question: p.question, choices: p.choices, multi_select: p.multi_select } })
         if (ev.type === 'clarify.settled') open.delete(promptId)
       }
       break
     }
-    return [...approvals, ...open.values()]
+    const approvals = (pending?.approvals ?? []).flatMap((a) => {
+      const prompt = str(a.request_id)
+      if (!prompt) return []
+      const event = approvalsById.get(prompt)
+      const generation = num(a.execution_generation) ?? event?.execution_generation
+      return [{ id: prompt, method: 'approval', params: approvalParams(id, prompt, { kind: 'approval', ...event, ...a, execution_generation: generation }) }]
+    })
+    return { requests: [...approvals, ...open.values()], gatewayEvents }
   }
 
   // ── Asking first ───────────────────────────────────────────────────────
@@ -555,22 +583,30 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         const one = str(params.profile)
         const names = one ? [one] : await agentNames().catch(() => null)
         if (!names) return raw(method, params, timeoutMs)
+        let partial = false
         const lists = await Promise.all(
           names.map((profile) =>
             raw<{ sessions?: Params[] }>(method, { ...params, profile }, timeoutMs).then(
-              (res) => (res.sessions ?? []).map((row) => {
-                // Whose it is goes with every later call about it, as for a chat opened here.
-                if (str(row.id)) chat(String(row.id)).profile ??= profile
-                return row
-              }),
+              (res) => {
+                if (!Array.isArray(res.sessions)) {
+                  partial = true
+                  return []
+                }
+                return res.sessions.map((row) => {
+                  // Whose it is goes with every later call about it, as for a chat opened here.
+                  if (str(row.id)) chat(String(row.id)).profile ??= profile
+                  return row
+                })
+              },
               (error) => {
                 if (one) throw error
+                partial = true
                 return []
               },
             ),
           ),
         )
-        return { sessions: lists.flat() } as T
+        return { sessions: lists.flat(), ...(partial ? { partial: true } : {}) } as T
       }
 
       case 'reload.mcp': {
@@ -638,8 +674,20 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         // What's waiting there (the watcher's ask): the gateway keeps the agent's own questions apart from its requests.
         const res = await raw<Params>(method, params, timeoutMs)
         if (!id) return res as T
-        const asked = await waiting(id, res)
-        return { ...res, open_requests: [...((res.open_requests as Params[] | undefined) ?? []), ...asked] } as T
+        const { requests, gatewayEvents } = await waiting(id, res)
+        const open = ((res.open_requests as Params[] | undefined) ?? []).map((r) => r.method === 'approval'
+          ? { ...r, params: { ...(r.params as Params), gateway: true } } : r)
+        // The pending list establishes membership. Only the replay interleaves
+        // approvals with clarifications in arrival order.
+        const order = new Map<string, number>()
+        for (const event of gatewayEvents) {
+          const prompt = str((event.payload as Params | undefined)?.prompt_id)
+          if (prompt && (event.type === 'approval.request' || event.type === 'clarify.request') && !order.has(prompt))
+            order.set(prompt, order.size)
+        }
+        const rank = (r: Params) => order.get(String(r.id)) ?? -1
+        const open_requests = [...open, ...requests].sort((a, b) => rank(a) - rank(b))
+        return { ...res, gatewayEvents, open_requests } as T
       }
 
       case 'session.list': {
@@ -711,6 +759,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
             check()
             return raw<Params>('prompt.submit', out, timeoutMs)
           })
+          if (res.submission_id != null && res.submission_id !== out.submission_id) throw new SubmissionMismatch('Unexpected submission')
           note(id, res)
           // Under the name it went as: a turn's end names its message by it (persisted_turn.submission_id),
           // where the receipt can't say which saved message is yours yet.
@@ -817,7 +866,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
     switch (ev.type) {
       case 'approval.request':
       case 'clarify.request':
-        if (id) asked(id, p, (ev as { replayed?: unknown }).replayed === true)
+        if (id) asked(id, { ...p, execution_generation: p.execution_generation ?? ev.execution_generation }, (ev as { replayed?: unknown }).replayed === true)
         return null
 
       case 'approval.settled':
@@ -830,7 +879,9 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         // Past its wait: given up on. Before it: answered on another device (or the reply was stopped).
         const timedOut = due !== undefined && Date.now() >= due - 2000
         const method = ev.type === 'clarify.settled' ? 'clarify' : 'approval'
-        return { type: 'request.cancel', session_id: id, payload: { id: promptId, method, reason: timedOut ? 'timeout' : 'settled' } }
+        const generation = num(p.execution_generation ?? ev.execution_generation)
+        return { type: 'request.cancel', session_id: id, payload: { id: promptId, method,
+          ...(method === 'approval' && generation !== undefined && { execution_generation: generation }), reason: timedOut ? 'timeout' : 'settled' } }
       }
 
       case 'tool.complete':

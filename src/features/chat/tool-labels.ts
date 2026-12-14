@@ -1,6 +1,7 @@
 // Hermes tool names → warm, present-tense words people understand. The raw
 // name never reaches the screen; unknown tools fall back to humanized text.
 
+import { peopleOf } from '@shared/mail-approval.ts'
 import { connectorTool, hostedAppFrom } from '@/state/hosted-apps-names'
 import { readMailResult } from '@/state/mail-chat'
 import { skillTitle } from '@/state/skill-names'
@@ -379,25 +380,7 @@ const clip = (s: string, max = 48) => {
 
 // ── Email (the murmur-mail plugin) and apps through Nous ─────────────────────
 
-/** Who an address is ("Priya Raman <priya@…>" → "Priya Raman", "sam@…" → "sam"). */
-export function personOf(address: string) {
-  const named = /^\s*"?([^"<]*?)"?\s*<([^>]*)>\s*$/.exec(address)
-  const name = named?.[1].trim()
-  if (name) return name
-  const bare = (named?.[2] ?? address).trim()
-  return bare.split('@')[0] || bare
-}
-
-/** "Priya Raman", "Priya and Sam", "Priya and 2 others". */
-export function peopleOf(addresses: unknown) {
-  const list = (Array.isArray(addresses) ? addresses : typeof addresses === 'string' ? addresses.split(',') : [])
-    .filter((a): a is string => typeof a === 'string' && !!a.trim())
-    .map(personOf)
-  if (list.length <= 1) return list[0]
-  const first = (n: string) => n.split(/\s+/)[0]
-  if (list.length === 2) return `${first(list[0])} and ${first(list[1])}`
-  return `${first(list[0])} and ${list.length - 1} others`
-}
+export { peopleOf, personOf } from '@shared/mail-approval.ts'
 
 /** "Reading ‘Your boarding pass’": an email, by its subject once Murmur knows it. */
 export const readingLabel = (subject?: string) => (subject?.trim() ? `Reading ‘${clip(subject, 40)}’` : 'Reading an email')

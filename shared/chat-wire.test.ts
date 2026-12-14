@@ -214,7 +214,7 @@ describe('what’s going on right now', () => {
         'session.active_list': (p: Params) => (p.profile === 'atlas' ? new Error('gone') : { sessions: live.default }),
       })
       const wire = gatewayWire(h.send)
-      expect(await wire.call('session.active_list')).toEqual({ sessions: live.default })
+      expect(await wire.call('session.active_list')).toEqual({ partial: true, sessions: live.default })
       await wire.call('session.active_list')
       expect(h.asked('profiles.list')).toHaveLength(1)
       vi.advanceTimersByTime(11_000)
@@ -707,4 +707,35 @@ describe('changing course', () => {
     await expect(change()).resolves.toMatchObject({ status: 'unknown', refused: true })
     await expect(change()).resolves.toMatchObject({ status: 'rejected' })
   })
+})
+
+it('takes the generation only from the matching approval, even when the pending list omits it', async () => {
+  const h = hermes({
+    'approval.pending': { approvals: [{ request_id: 'a', command: 'ls', choices: ['once', 'deny'] }] },
+    'session.events.since': [
+      { replay_epoch: 'e', latest_seq: 19 },
+      { events: [
+        { type: 'approval.request', payload: { prompt_id: 'a', execution_generation: 5 } },
+        { type: 'approval.request', payload: { prompt_id: 'b', execution_generation: 6 } },
+      ] },
+    ],
+  })
+  expect(await gatewayWire(h.send).call('session.events.since', { session_id: 's' })).toMatchObject({
+    open_requests: [{ id: 'a', method: 'approval', params: { gateway: true, request_id: 'a', execution_generation: 5 } }],
+  })
+})
+
+it.each([false, true])('preserves mixed question order on replay (approval first %s)', async (reverse) => {
+  const events = [
+    { type: 'clarify.request', payload: { prompt_id: 'one', question: 'Which colour?', multi_select: true } },
+    { type: 'approval.request', payload: { prompt_id: 'two', execution_generation: 1, command: 'echo second' } },
+  ]
+  if (reverse) events.reverse()
+  const { send } = hermes({
+    'session.events.since': [{ replay_epoch: 'epoch', latest_seq: 2 }, { events }],
+    'approval.pending': { approvals: [{ request_id: 'two' }] },
+  })
+  const result = await gatewayWire(send).call<{ open_requests: { id: string }[] }>('session.events.since', { session_id: 'c' })
+  expect(result.open_requests.map((r) => r.id)).toEqual(events.map((e) => e.payload.prompt_id))
+  expect(result.open_requests.find((r) => r.id === 'one')).toMatchObject({ params: { multi_select: true } })
 })
