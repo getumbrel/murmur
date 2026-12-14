@@ -60,16 +60,51 @@ RUN node -e ' \
   })().catch((err) => { console.error(err); process.exit(1); }); \
 '
 
+# The one package the server needs: @noble/hashes, for the sha256 that the
+# server and the page both take from shared/live.ts. It's plain JavaScript, the
+# same on every platform, fetched like iroh above: by package-lock.json's
+# resolved URL, checked against its SHA-512 integrity hash.
+FROM --platform=$BUILDPLATFORM node:22-alpine3.24@sha256:c61d3350ca158f233d0089b94230c2225bbad04cf25d7c7b9f7dd1a113ff8a75 AS hashes
+WORKDIR /hashes
+COPY package-lock.json ./
+RUN node -e ' \
+  const { execFileSync } = require("node:child_process"); \
+  const { createHash } = require("node:crypto"); \
+  const fs = require("node:fs"); \
+  const os = require("node:os"); \
+  const path = require("node:path"); \
+  const entry = JSON.parse(fs.readFileSync("package-lock.json", "utf8")).packages["node_modules/@noble/hashes"]; \
+  const root = "/hashes/node_modules/@noble"; \
+  fs.mkdirSync(root, { recursive: true }); \
+  (async () => { \
+    if (!entry || !entry.resolved || !entry.integrity || !entry.integrity.startsWith("sha512-")) { \
+      throw new Error("Missing lockfile pin for @noble/hashes"); \
+    } \
+    const res = await fetch(entry.resolved, { signal: AbortSignal.timeout(60_000) }); \
+    if (!res.ok) throw new Error("Failed to fetch " + entry.resolved + ": " + res.status); \
+    const bytes = Buffer.from(await res.arrayBuffer()); \
+    const actual = "sha512-" + createHash("sha512").update(bytes).digest("base64"); \
+    if (actual !== entry.integrity) throw new Error("Integrity mismatch for @noble/hashes"); \
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hashes-")); \
+    try { \
+      execFileSync("tar", ["-xzf", "-", "-C", tmp], { input: bytes }); \
+      fs.renameSync(path.join(tmp, "package"), path.join(root, "hashes")); \
+    } finally { \
+      fs.rmSync(tmp, { recursive: true, force: true }); \
+    } \
+  })().catch((err) => { console.error(err); process.exit(1); }); \
+'
+
 # The Node binary and C++ runtime libraries for the target platform.
 FROM node:22-alpine3.24@sha256:c61d3350ca158f233d0089b94230c2225bbad04cf25d7c7b9f7dd1a113ff8a75 AS node
 
 # ── Runtime ─────────────────────────────────────────────────────────────────
-# The server has no dependencies but one optional library, for Anywhere alone,
-# and Node 22.18+ runs TypeScript natively, so the image is plain Alpine with
-# the node binary (and the two C++ runtime libraries it links, which that
-# library's binary links too), the server's .ts files, the shared/ ones it
-# imports, that library and the static build. No npm, npx, corepack or yarn:
-# nothing installs at runtime.
+# The server has one small dependency (@noble/hashes) and one optional library,
+# for Anywhere alone, and Node 22.18+ runs TypeScript natively, so the image is
+# plain Alpine with the node binary (and the two C++ runtime libraries it
+# links, which that library's binary links too), the server's .ts files, the
+# shared/ ones it imports, those two packages and the static build. No npm,
+# npx, corepack or yarn: nothing installs at runtime.
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 # Alpine fixes newer than the digest above: Docker rebuilds alpine:3.24 at
 # Alpine's point releases, and fixes land in between. Delete this when the
@@ -84,6 +119,7 @@ WORKDIR /app
 COPY --from=build /app/dist ./dist
 COPY server ./server
 COPY shared ./shared
+COPY --from=hashes /hashes/node_modules/@noble ./node_modules/@noble
 # Without it the server runs just the same, and says Anywhere isn't available.
 COPY --from=iroh /anywhere/node_modules/@number0 ./node_modules/@number0
 # MIT asks for these notices to travel with every copy, and the bundle in
