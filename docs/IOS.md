@@ -304,6 +304,10 @@ xcrun simctl openurl booted 'murmur://anywhere/…'
 
 The Simulator has no camera to scan with.
 
+### Pictures of the island and the Lock Screen
+
+[`ios/tools/live-shots`](../ios/tools/live-shots/README.md) makes a phone of its own, installs the debug build and takes each picture in light and dark. It can also record a change and lay out the frames side by side. On the Duo it folds and unfolds the same phone and takes each picture from the display that's on. No connection is needed. Only on a Simulator launched with `MURMUR_SHOTS=1` does `DebugLive` also take `sample` in the file above to start a call or work locally.
+
 ### Without a simulator
 
 The relay runs on a Mac, where a browser stands in for the web view:
