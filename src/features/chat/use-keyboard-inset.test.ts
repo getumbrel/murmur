@@ -14,8 +14,10 @@ describe('space above the keyboard', () => {
     expect(keyboardInset(689, 411, 1, NaN)).toBe(278)
   })
 
-  it('keeps the docked keyboard edge when folding leaves a second keyboard’s worth of space missing', () => {
+  it('keeps the docked keyboard edge when folding leaves more than the keyboard missing', () => {
     expect(keyboardInset(644, 144, 1, 306)).toBe(338)
+    // The first fold from half open takes less: 107px, still more than any toolbar.
+    expect(keyboardInset(644, 198.625, 1, 306)).toBe(338)
     // A guide still moving up from the bottom is not the docked keyboard yet.
     expect(keyboardInset(644, 306, 1, 521)).toBe(338)
   })

@@ -46,18 +46,21 @@ function subscribe(listener: () => void) {
 // Longer than the keyboard takes to come up or go away.
 const SETTLE_MS = 500
 const MIN_KEYBOARD = 150
+// Taller than any toolbar the keys wear, shorter than what a fold takes.
+const MAX_TOOLBAR = 80
 
 /** The app can see the keyboard's toolbar even when WebKit reports only the keys.
  * Both heights start at the top of the screen, so the same space is never taken twice. */
 export function keyboardInset(full: number, visible: number, scale: number, nativeTop: number) {
   // Between displays WebKit can report a zero or negative height and leave it there.
   const viewport = visible > 0 ? visible : full
-  // On folding shut the viewport can lose a second keyboard's worth of height.
-  // A difference that large isn't a toolbar. Trust the docked guide, but not
-  // one still sliding up from the bottom of the window.
+  // On folding shut the viewport can lose more than the keyboard: a third of
+  // it again the first time, half the next. More than a toolbar is missing
+  // room, not a toolbar. Trust the docked guide, but not one still sliding up
+  // from the bottom of the window.
   let bottom = viewport
   if (nativeTop > 0 && full - nativeTop > MIN_KEYBOARD) {
-    bottom = nativeTop - viewport > MIN_KEYBOARD ? nativeTop : Math.min(viewport, nativeTop)
+    bottom = nativeTop - viewport > MAX_TOOLBAR ? nativeTop : Math.min(viewport, nativeTop)
   }
   const covered = full - bottom
   // Smaller gaps are browser chrome settling, and pinch zoom isn't a keyboard.
@@ -89,7 +92,13 @@ function watch() {
     const column = field?.closest('[data-keyboard-fields]')
     // On return iOS can pan the page a toolbar's height *after* reporting the final
     // keyboard size. These screens scroll inside their own bounds, never as a page.
-    if (inset && vv.pageTop > 0 && (column || field?.matches('[data-composer]'))) window.scrollTo(0, 0)
+    if (inset && vv.pageTop > 0 && (column || field?.matches('[data-composer]'))) {
+      window.scrollTo(0, 0)
+      // Android can bring the field into view before the page has shrunk to fit, by moving
+      // what's seen within a page that never scrolled: the header is off the top, with empty
+      // room under the field. Scrolling the page can't undo that. Showing its top does.
+      if (vv.offsetTop > 0) document.documentElement.scrollIntoView()
+    }
     if (inset && column && field) {
       const box = column.getBoundingClientRect()
       const input = field.getBoundingClientRect()
