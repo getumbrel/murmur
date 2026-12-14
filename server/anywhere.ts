@@ -593,6 +593,11 @@ export function createAnywhere(deps: Deps) {
   let id: string | undefined
   /** The one code that's out, until it's used, replaced or late. */
   let code: { secret: Buffer; expires: number; letters: string } | null = null
+  /**
+   * The code last spent and the phone it let in, until the code would have run out: that phone showing it again is only
+   * asking because its answer was lost on the way, so it's answered again. Forgotten with a new code, or when it's off.
+   */
+  let spent: { secret: Buffer; expires: number; phone: string } | null = null
   /** Everyone connected right now, known or not yet. */
   const calls = new Set<Connection>()
   /** When codes were wrong lately, and until when the door is shut to strangers because of it. */
@@ -787,6 +792,7 @@ export function createAnywhere(deps: Deps) {
     unmind?.()
     unmind = undefined
     code = null
+    spent = null
     const was = endpoint
     endpoint = null
     for (const call of calls) call.close('off')
@@ -835,20 +841,28 @@ export function createAnywhere(deps: Deps) {
 
   /**
    * A pair request, from anyone: answered here. A good code makes whoever sent
-   * it a known phone, and is spent. Resolves to whether it did.
+   * it a known phone, and is spent; the phone it let in can show it again, and
+   * is answered again, until it would have run out. Resolves to whether it did.
    */
   async function pair(connection: Connection, stream: Stream, head: Head, isKnown = false) {
     const body = await readPair(stream, head)
     const lib = await theLibrary()
-    if (!lib || !codeMatches(body?.code, myId(lib), code)) {
+    const good = !!lib && codeMatches(body?.code, myId(lib), code)
+    // The code that let this phone in, while it's the last one spent: shown again, it's because the answer was lost.
+    const theirs = spent?.phone === connection.remoteId && known(spent.phone) ? spent : null
+    const again = !good && !!lib && codeMatches(body?.code, myId(lib), theirs)
+    if (!good && !again) {
       if (!isKnown) wrongCode()
       await answer(stream, 403, { error: 'code' })
       return false
     }
-    code = null
-    remember(connection.remoteId, body?.name, true)
-    // The few minutes its code got it at the relays become its own, now that it's this Murmur's.
-    void vouch()
+    if (good && code) {
+      spent = { secret: code.secret, expires: code.expires, phone: connection.remoteId }
+      code = null
+      remember(connection.remoteId, body?.name, true)
+      // The few minutes its code got it at the relays become its own, now that it's this Murmur's.
+      void vouch()
+    }
     // What a phone needs to know of this Murmur: the port its requests name, and where its person opens it in a browser
     // (for show, and for what Murmur's page works out from where it lives; a phone never calls it there).
     const address = kept.address ?? machineAddress(deps.port, deps.machine?.())
@@ -1096,6 +1110,7 @@ export function createAnywhere(deps: Deps) {
       const secret = randomBytes(SECRET_BYTES)
       const fresh = { secret, expires: Date.now() + CODE_MS, letters: lettersOf(myId(lib), secret) }
       code = fresh
+      spent = null
       // The relays let the phone in on the strength of this code, so the gate hears of it before anyone can scan it.
       await vouch()
       return { code: writeCode(myId(lib), fresh.secret, endpoint?.relay()), expires: fresh.expires }

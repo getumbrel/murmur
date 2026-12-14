@@ -823,6 +823,55 @@ describe('someone it doesn’t know', () => {
     expect((await on()).phones.map((p) => p.id)).toEqual([STRANGER])
   })
 
+  it('is answered again when it shows the code that let it in, as when the answer never reached it', async () => {
+    const { code } = await anywhere.newCode()
+    const first = await answerTo(transport.call(STRANGER).ask(pairWith(middle(code))))
+    const [before] = (await on()).phones
+    await sleep(5)
+    const again = await answerTo(transport.call(STRANGER).ask(pairWith(middle(code))))
+    expect(again).toMatchObject({ status: 200, text: first.text })
+    // Let in once: the same phone, added when it was.
+    expect((await on()).phones).toMatchObject([{ id: STRANGER, added: before.added }])
+    expect(kept().phones).toHaveLength(1)
+  })
+
+  it('counts a code another phone used as a wrong one, as ever', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { code } = await anywhere.newCode()
+    expect((await answerTo(transport.call(STRANGER).ask(pairWith(middle(code))))).status).toBe(200)
+    for (let i = 0; i < MAX_FAILURES; i++) {
+      const phone = transport.call(hex(0xd0 + i))
+      expect(await answerTo(phone.ask(pairWith(middle(code))))).toMatchObject({ status: 403, text: '{"error":"code"}' })
+      await vi.waitFor(() => expect(phone.caller.closed).toBe('refused'))
+    }
+    const next = await anywhere.newCode()
+    expect((await answerTo(transport.call(OTHER).ask(pairWith(middle(next.code))))).status).toBe(429)
+    expect((await on()).phones.map((p) => p.id)).toEqual([STRANGER])
+  })
+
+  it('answers that phone again only until the code would have run out', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { code, expires } = await anywhere.newCode()
+    expect((await answerTo(transport.call(STRANGER).ask(pairWith(middle(code))))).status).toBe(200)
+    vi.setSystemTime(expires - 1)
+    expect((await answerTo(transport.call(STRANGER).ask(pairWith(middle(code))))).status).toBe(200)
+    vi.setSystemTime(expires)
+    expect((await answerTo(transport.call(STRANGER).ask(pairWith(middle(code))))).status).toBe(403)
+  })
+
+  it('forgets a spent code once there’s a new one, or once it’s been turned off', async () => {
+    const first = await anywhere.newCode()
+    expect((await answerTo(transport.call(STRANGER).ask(pairWith(middle(first.code))))).status).toBe(200)
+    await anywhere.newCode()
+    expect((await answerTo(transport.call(STRANGER).ask(pairWith(middle(first.code))))).status).toBe(403)
+
+    const second = await anywhere.newCode()
+    expect((await answerTo(transport.call(OTHER).ask(pairWith(middle(second.code))))).status).toBe(200)
+    await anywhere.turn(false)
+    await anywhere.turn(true)
+    expect((await answerTo(transport.call(OTHER).ask(pairWith(middle(second.code))))).status).toBe(403)
+  })
+
   it('can’t use a code that has run out, or one a newer code replaced', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const late = await anywhere.newCode()

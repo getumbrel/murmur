@@ -760,7 +760,7 @@ public final class Relay: @unchecked Sendable {
     guard !id.isEmpty else { return done(.failure(.device)) }
     claim(code, as: id) { [weak self] in
       guard let self else { return }
-      Ask.send(via: Dial.to(code.remote, by: carrier), "POST", "/murmur/anywhere/pair", body: body, queue: self.queue, timeout: 20) { [weak self] result in
+      Ask.send(via: Dial.to(code.remote, by: carrier), "POST", "/murmur/anywhere/pair", body: body, queue: self.queue, timeout: Relay.pairPatience) { [weak self] result in
         guard let self, case .success(let answer) = result else { return done(.failure(.unreachable)) }
         if answer.status == 429 { return done(.failure(.busy)) }
         guard answer.status == 200, let json = answer.json, let port = json["port"] as? Int, let port = UInt16(exactly: port), port > 0 else {
@@ -777,6 +777,10 @@ public final class Relay: @unchecked Sendable {
 
   /// How long the gate is waited for before the code is tried anyway.
   static let gatePatience: TimeInterval = 4
+
+  /// How long the Murmur a code names gets to answer it. That first answer comes by a relay, and a relay connection that
+  /// has gone quiet on the way takes iroh up to 20 s to notice and make again: time enough for that to happen twice.
+  static let pairPatience: TimeInterval = 60
 
   /// Shows the gate this code's scramble, so Murmur's relays let this device through to the Murmur that made it. Then
   /// goes on, on `queue`, whatever the gate said: its Murmur may be reachable without a relay, and says no for itself.

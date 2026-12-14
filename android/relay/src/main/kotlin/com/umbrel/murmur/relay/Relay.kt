@@ -215,6 +215,12 @@ public class Relay(
     /** The most local connections served at once, capping thread and memory use against local DoS. */
     internal const val MAX_CONNECTIONS: Int = 128
 
+    /**
+     * How long the Murmur a code names gets to answer it. That first answer comes by a relay, and a relay connection that
+     * has gone quiet on the way takes iroh up to 20 s to notice and make again: time enough for that to happen twice.
+     */
+    internal const val PAIR_PATIENCE_MS: Long = 60_000
+
     private val LOOPBACK: InetAddress = InetAddress.getByAddress("localhost", byteArrayOf(127, 0, 0, 1))
 
     /** The header Anywhere puts on every answer it gives itself, never on one of Murmur's own (server/anywhere.ts, `MARK`). */
@@ -751,7 +757,7 @@ public class Relay(
     }.toString().toByteArray(Charsets.UTF_8)
     gate?.let { Gate.claim(it, code, carrier.id) }
     val answer = try {
-      Ask.send(Dial.to(code.remote, carrier), "POST", "/murmur/anywhere/pair", body, timeoutMs = 20_000)
+      Ask.send(Dial.to(code.remote, carrier), "POST", "/murmur/anywhere/pair", body, timeoutMs = PAIR_PATIENCE_MS)
     } catch (_: DialException) {
       return Paired.Failed(CodeError.UNREACHABLE)
     }
