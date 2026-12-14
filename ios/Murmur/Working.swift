@@ -574,7 +574,8 @@ final class Working {
     if each.reader.pending == nil { each.sending?.cancel() }
     if each.confirmed || next != each.restored { each.restored = nil }
     LiveHistory.remember(card.id, state: next)
-    if !each.confirmed || (next.decision.map { settled(each.owner, $0) } == true && next.delivery == nil) {
+    // Without the app group no press can be checked or remembered: show the plain card, never dead buttons.
+    if !each.confirmed || LiveKeys.shared == nil || (next.decision.map { settled(each.owner, $0) } == true && next.delivery == nil) {
       next = next.withoutActions
     }
     // ActivityKit can defer its stale redraw. While running we can also publish
@@ -671,6 +672,14 @@ final class Working {
     let moment = Date()
     let a = card.attributes
     let key = Key(id: a.murmurId, href: a.href)
+    // A build without the app group can't check a press: turn the buttons into the plain card at once.
+    if LiveKeys.shared == nil, pressing[card.id] == nil {
+      var plain = card.content.state.withoutActions
+      plain.delivery = .stale
+      plain.feedbackUntil = nil
+      await card.update(content(plain))
+      return
+    }
     guard pressing[card.id] == nil, let stamp = a.ownership,
       LiveHistory.current(a.murmurId, stamp: stamp), a.hidden != true else { return }
     let held = kept[key]
@@ -716,14 +725,22 @@ final class Working {
       guard kept[key] === each, current(owner) else { return }
       if let live { each.reader.read(live, confirmed: true) }
       let visible = card.content.state
-      guard let live, live.rev == drawn.rev, live.decision == decision,
+      // The same selection can come back at a later revision (the card was drawn before Murmur
+      // republished it). Same question, same request and same choices is the same selection.
+      guard let live, (live.rev ?? 0) >= (drawn.rev ?? 1), live.decision == decision,
         live.local == drawn.local, live.until == drawn.until,
         live.rev == each.reader.state.rev, visible.rev == drawn.rev,
         visible.delivery == .telling || visible.opened(with: LiveKeys.shared?.read(stamp)).decision == decision,
         Date().timeIntervalSince(moment) < 8 else {
+        // Never leave buttons that did nothing: the plain card at once, then the true state.
+        var plain = drawn.withoutActions
+        plain.delivery = .stale
+        plain.feedbackUntil = nil
+        await card.update(content(plain))
         reconcile(each)
         return
       }
+      drawn.rev = live.rev
       each.confirmed = true
     }
     let previous = each.reader.state
