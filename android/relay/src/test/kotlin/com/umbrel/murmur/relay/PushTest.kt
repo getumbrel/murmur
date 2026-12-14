@@ -132,6 +132,20 @@ class PushTest {
   }
 
   @Test
+  fun aNewSignInCannotInheritTheOldKeysEvenIfCleanupNeverRan() {
+    val file = File(folder(), "subscriptions")
+    val before = Subscriptions(file)
+    val legacy = before.subscription("one", "key").first
+    val first = before.subscription("one", "key", "first").first
+    assertNull(before.subscription(legacy))
+    val after = Subscriptions(file)
+    assertEquals("first", after.subscription(first)?.owner)
+    val second = after.subscription("one", "key", "second").first
+    assertNull(after.subscription(first))
+    assertEquals(second, Subscriptions(file).subscription("one", "key", "second").first)
+  }
+
+  @Test
   fun subscriptionsAreKeptAndFound() {
     val file = File(folder(), "Push/subscriptions.json")
     val store = Subscriptions(file)

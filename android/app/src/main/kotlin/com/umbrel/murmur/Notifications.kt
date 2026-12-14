@@ -103,6 +103,18 @@ object Notifier {
   /** Firebase has started, or never will in this process. */
   private val started = CountDownLatch(1)
 
+  // A message may already be open when the person signs out. Retire its keys
+  // immediately, even if the disk queue is still waiting for a push token.
+  private val retired = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+  private val generations get() = app.getSharedPreferences("sign-ins", Context.MODE_PRIVATE)
+  private val retiring = java.util.concurrent.ConcurrentHashMap<String, Long>()
+  internal fun generation(murmur: String) = retiring[murmur] ?: generations.getLong(digest(murmur), 0)
+
+  internal fun binding(murmur: String): String? {
+    val session = generation(murmur)
+    val owner = CardRoute(app, murmur).owner() ?: return null
+    return digest(owner, session.toString()).takeIf { generation(murmur) == session && murmur !in retired }
+  }
   private val nonceLock = Any()
   @Volatile
   private var cachedNonce: String? = null
@@ -210,12 +222,14 @@ object Notifier {
   private fun subscribe(key: String?, murmur: String, done: (Any?) -> Unit) {
     val point = key?.let { Push.unb64(it) }
     if (key == null || point == null || point.size != 65 || point[0].toInt() != 4 || permission(app, true) != "granted") return done(null)
+    val session = generation(murmur)
     work.execute {
       val answer = try {
         val token = token()
-        if (token == null) null
+        val owner = binding(murmur)
+        if (owner == null || token == null || generation(murmur) != session || murmur in retired) null
         else {
-          val (id, subscription) = subscriptions.subscription(murmur, key)
+          val (id, subscription) = subscriptions.subscription(murmur, key, owner)
           JSONObject()
             .put("endpoint", "$forwarder/fcm/$token/$id")
             .put("keys", JSONObject().put("p256dh", subscription.p256dh).put("auth", subscription.auth))
@@ -224,7 +238,7 @@ object Notifier {
         Log.e(TAG, "Notifications: couldn't make this device's keys (${e.javaClass.simpleName})")
         null
       }
-      main.post { done(answer) }
+      main.post { done(answer.takeIf { session == generation(murmur) }) }
     }
   }
 
@@ -239,17 +253,38 @@ object Notifier {
     if (!messaging.isAutoInitEnabled) messaging.isAutoInitEnabled = true
     token
   } catch (e: Exception) {
-    Log.w(TAG, "Notifications: Google gave no token (${(e.cause ?: e).javaClass.simpleName}: ${(e.cause ?: e).message?.take(120)})")
+    Log.w(TAG, "Notifications: Google gave no token (${(e.cause ?: e).javaClass.simpleName})")
     null
   }
 
   /** A Murmur forgotten, or that removed this device: what it sends from now on can't be opened here. */
-  fun forget(murmur: String) {
+  @SuppressLint("UseKtx") // Retry until commit succeeds.
+  fun forget(murmur: String) = forget(murmur) { session ->
+    generations.edit().putLong(digest(murmur), session).commit()
+  }
+
+  @Synchronized
+  internal fun forget(murmur: String, persist: (Long) -> Boolean) {
     if (!::app.isInitialized) return
+    retired.add(murmur)
+    val session = generation(murmur) + 1
+    retiring[murmur] = session
+    if (Looper.myLooper() == Looper.getMainLooper()) CallService.retire(murmur, session)
+    else main.post { CallService.retire(murmur, session) }
+    Working.forget(murmur, session) { retire(murmur, session, persist) }
+  }
+
+  private fun retire(murmur: String, session: Long, persist: (Long) -> Boolean) {
     work.execute {
-      try {
-        subscriptions.forget(murmur)
-      } catch (_: Exception) {
+      if (generation(murmur) != session) return@execute
+      val removed = runCatching { subscriptions.forget(murmur) }.isSuccess
+      val saved = runCatching { persist(session) }.getOrDefault(false)
+      synchronized(this) {
+        if (generation(murmur) != session) return@synchronized
+        if (removed && saved) {
+          retiring.remove(murmur)
+          retired.remove(murmur)
+        } else main.postDelayed({ retire(murmur, session, persist) }, 3000)
       }
     }
   }
@@ -269,24 +304,66 @@ object Notifier {
       Log.i(TAG, "Notifications: one for keys this device no longer has, let go")
       return
     }
-    val opened = Push.note(data, keys)
-    if (opened == null) Log.w(TAG, "Notifications: one couldn't be opened, so it says only that there's something new")
-    val note = opened?.note
-    val murmur = keys.murmur
+    if (keys.murmur in retired) return
+    val session = generation(keys.murmur)
+    val owner = binding(keys.murmur)
+    if (owner == null) {
+      if (app.model.relay.servers.any { it.id == keys.murmur }) {
+        Working.unknown(keys.murmur, session)
+        main.postDelayed({
+          if (generation(keys.murmur) == session) work.execute { show(context.applicationContext, data) }
+        }, 5000)
+      }
+      return
+    }
+    if (owner != keys.owner) return
+    val body = data["m"]?.let(Push::unb64)
+    val plain = try {
+      body?.let(keys::decrypt)
+    } catch (_: Push.Unopened) {
+      null
+    }
+    val envelope = plain?.decodeToString()?.json()
+    if (generation(keys.murmur) != session || keys.murmur in retired || subscriptions.subscription(data.getValue("k")) != keys) return
+    val live = envelope?.get("live")
+    if (live != null) {
+      Working.push(keys.murmur, live.toString(), session, owner)
+      return
+    }
+    val note = plain?.let(Push.Note::of)
+    if (note == null) Log.w(TAG, "Notifications: one couldn't be opened, so it says only that there's something new")
+    val notification = envelope?.get("notification") as? kotlinx.serialization.json.JsonObject
+    val info = notification?.get("data") as? kotlinx.serialization.json.JsonObject
+    val rev = info?.time("rev")
+    if (note == null || info?.containsKey("rev") == true && rev == null) return Working.unknown(keys.murmur, session)
+    Working.note(keys.murmur, note, rev, info?.text("kind"), info?.text("q"), info?.agent(), session, owner,
+      info?.get("ask") == kotlinx.serialization.json.JsonPrimitive(true))
+  }
+
+  internal fun tap(context: Context, tag: String): PendingIntent {
+    val open = Intent(context, MainActivity::class.java)
+      .setAction(OPEN)
+      .setData(Uri.fromParts("murmur-note", tag, null))
+      .setIdentifier(tag)
+      .putExtra(NONCE, openToken(context))
+    return PendingIntent.getActivity(context, tag.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+  }
+
+  @SuppressLint("MissingPermission")
+  internal fun showNote(context: Context, tag: String, note: Push.Note?, agent: Agent?, asking: Boolean, alert: Boolean) {
     channels(context)
     // Murmur's server holds back the one about what the person is looking at, so with the app in front this is another
     // chat's: it slides down to be tapped across to, without a sound.
     val quiet = inFront
-    val tag = murmur + "\n" + (note?.tag ?: "general")
-    val open = Intent(context, MainActivity::class.java)
-      .setAction(OPEN)
-      .setData(Uri.fromParts("murmur-note", tag, null))
-      .putExtra(MURMUR, murmur)
-      .putExtra(PLACE, note?.let { Push.place(it) } ?: "/")
-      .putExtra(NONCE, openToken(context))
-    val tap = PendingIntent.getActivity(context, tag.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val tap = tap(context, tag)
     val title = note?.title ?: context.getString(R.string.app_name)
     val body = note?.body ?: context.getString(R.string.something_new)
+    // A routine or group title can itself be private. Use only an agent
+    // explicitly supplied for this conversation, never a note's title.
+    val public = if (agent == null)
+      context.publicCard(context.getString(R.string.app_name), line = context.getString(R.string.something_new))
+    else context.publicCard(agent.name, agent, if (asking) Pose.Waiting else Pose.Done,
+      if (asking) context.getString(R.string.asking_first) else context.getString(R.string.replied, "").trim())
     val notification = NotificationCompat.Builder(context, if (quiet) QUIET else AGENTS)
       .setSmallIcon(R.drawable.ic_note)
       .setColor(context.getColor(R.color.accent))
@@ -298,6 +375,11 @@ object Notifier {
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setContentIntent(tap)
+      .setOnlyAlertOnce(!alert)
+      .setSilent(!alert)
+      .setLocalOnly(true)
+      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+      .setPublicVersion(public)
       .setAutoCancel(true)
       .build()
     try {
@@ -340,14 +422,12 @@ object Notifier {
 
   /** A tapped notification (MainActivity's `take`), with the Murmur it's from and the place it opens. */
   const val OPEN = "com.umbrel.murmur.OPEN"
-  const val MURMUR = "murmur"
-  const val PLACE = "place"
   private const val NONCE = "nonce"
 
-  private const val AGENTS = "agents"
+  internal const val AGENTS = "agents"
   private const val QUIET = "agents-quiet"
   /** Every note has this id, under a tag of its own Murmur and chat: a newer one for that chat replaces the older. */
-  private const val NOTE = 2
+  internal const val NOTE = 2
 }
 
 /** Google hands each note here, still encrypted, whether the app is open or not. */
@@ -356,6 +436,7 @@ class Messages : FirebaseMessagingService() {
     // Wait for hand-started Firebase off the main thread (never in Service.onCreate, which runs on main).
     Notifier.whenStarted()
     Notifier.show(this, message.data)
+    Working.delivered()
   }
 
   /** Google renewed this device's token: notify any active page so it registers the new address with Murmur. */

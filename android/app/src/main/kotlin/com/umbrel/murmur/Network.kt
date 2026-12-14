@@ -32,7 +32,7 @@ object Network {
     relay.online = { online.get() }
     connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
       override fun onAvailable(network: Link) {
-        online.set(true)
+        if (online.getAndSet(true) == false) Working.connected()
       }
 
       override fun onLost(network: Link) {

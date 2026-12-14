@@ -214,6 +214,7 @@ class Model(private val app: Application) {
     shown = state.asStateFlow()
     unstick()
     relay.onServerChange = { server -> main.post { changed(server) } }
+    relay.onSessionChange = Notifier::forget
     relay.onForgotten = { id -> main.post { forgot(id) } }
     // A request carried while the app is off the screen woke the carrier: it rests again a while later.
     carrier.opened = {
@@ -405,8 +406,7 @@ class Model(private val app: Application) {
    */
   private fun forgot(id: String) {
     prefs.edit { remove("place.$id") }
-    // Its notifications' keys too: what it sends from now on can't be opened here.
-    Notifier.forget(id)
+    // onSessionChange already retired its notifications and keys.
     val page = Page(Page.Kind.Murmur(id), "/")
     forgotten.add(page.profile)
     prefs.edit { putStringSet("forgotten", forgotten.toSet()) }
@@ -573,6 +573,8 @@ class Model(private val app: Application) {
       update { it.copy(murmur = it.murmur?.let { page -> next(page.kind, page.path) }, own = it.own?.let { page -> next(page.kind, page.path) }) }
     }
     update { it.copy(asleep = false) }
+    // The live cards (Working.kt) learn the app is on the screen.
+    Working.front()
   }
 
   /**
@@ -584,6 +586,8 @@ class Model(private val app: Application) {
     if (windows > 0) return
     away = true
     Notifier.inFront = false
+    // And that it's off it.
+    Working.away()
     Log.d(TAG, "Off the screen${if (listeningIn) ", with the microphone" else ""}")
     if (listeningIn) return
     main.postDelayed(rest, REST_MS)

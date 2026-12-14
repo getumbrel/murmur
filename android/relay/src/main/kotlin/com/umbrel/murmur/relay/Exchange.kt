@@ -487,6 +487,10 @@ internal class Exchange(
             // Anything else of its own (the door shut for a minute after wrong codes, say) is Murmur out of reach for now.
             return away(DialError.UNREACHABLE)
           }
+          if (request.method == "POST" && head.status in 200..299 &&
+            (path == "/murmur/login" || path == "/murmur/logout")) {
+            relay.onSessionChange?.invoke(server.id)
+          }
           // Something in front of Murmur saying it's away isn't Murmur (sw.js).
           if (keptPage != null && head.status in listOf(502, 503, 504)) {
             if (claim()) serve(keptPage, kept = true, claimed = true)

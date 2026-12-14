@@ -11,6 +11,34 @@
   <!-- A call that goes on with the app off the screen. -->
   <string name="calls">Calls</string>
   <string name="listening">Murmur is listening</string>
+  <string name="mute">Mute</string>
+  <string name="unmute">Unmute</string>
+  <string name="connecting">Connecting</string>
+  <string name="hearing">Listening</string>
+  <string name="thinking">Thinking</string>
+  <string name="speaking">Speaking</string>
+  <string name="muted">Muted</string>
+  <!-- An agent off the screen. The first argument is its name. -->
+  <string name="replied">%1$s replied</string>
+  <string name="working">%1$s is working</string>
+  <string name="asking">%1$s is asking first</string>
+  <!-- On the locked phone the agent’s name has a separate line. -->
+  <string name="at_work">Working</string>
+  <string name="asking_first">Asking first</string>
+  <!-- Keep below seven characters for the status bar. -->
+  <string name="asking_chip">Asking</string>
+  <string name="telling">Telling %1$s…</string>
+  <string name="unreachable">Couldn’t reach %1$s</string>
+  <string name="changed">Open Murmur to check</string>
+  <!-- The phone's clock time. In a narrow space the time gets its own line. -->
+  <string name="asking_again">Asking again</string>
+  <string name="again">Asking again at %1$s</string>
+  <!-- Allow this request just once. -->
+  <string name="deny">Don’t allow</string>
+  <string name="allow">Allow</string>
+  <!-- Cancel a scheduled retry. -->
+  <string name="cancel_wait">Cancel</string>
+  <string name="try_now">Try now</string>
   <string name="saved">Saved to Downloads</string>
   <string name="not_saved">Couldn’t save that file</string>
   <!-- What agents did, with the app closed (Notifications.kt): the two kinds Android's settings list for the app, and the

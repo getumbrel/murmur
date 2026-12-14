@@ -25,6 +25,7 @@ android {
   defaultConfig {
     applicationId = "com.umbrel.murmur"
     minSdk = 29
+    testInstrumentationRunner = "com.umbrel.murmur.CardChecks"
     targetSdk = 37
     versionCode = 1
     versionName = "0.1.0"

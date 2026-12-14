@@ -157,7 +157,7 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
   }
 
   private fun scripts(): List<String> =
-    listOfNotNull(if (BuildConfig.DEBUG) Bridge.console(token) else null, Bridge.share(token), Bridge.save(token), Bridge.listening(token))
+    listOfNotNull(Bridge.share(token), Bridge.save(token), Bridge.listening(token))
 
   private fun isLocal(url: String?): Boolean = url != null && origin(url.toUri()) == relay.origin
 
@@ -210,13 +210,38 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
     windows.clear()
   }
 
+  private var document = Any()
+  private var generation = Notifier.generation(page.profile)
+  private var callSince: Long? = null
+
+  internal fun microphoneAnswer(request: PermissionRequest): (Boolean) -> Unit {
+    val source = document
+    val started = callSince
+    return { granted ->
+      if (granted && currentDocument() && source === document && started == callSince)
+        request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+      else quietly { request.deny() }
+    }
+  }
+
+  private fun currentDocument() = !gone && generation == Notifier.generation(page.profile)
+
+  private fun left() {
+    if (CallService.left(document)) model.listeningIn = false
+    document = Any()
+    callSince = null
+    generation = Notifier.generation(page.profile)
+    Working.left(page.profile)
+  }
+
   override fun destroy() {
+    if (gone) return
     gone = true
     dialogs.toList().forEach { quietly { it.dismiss() } }
     dialogs.clear()
     closeWindows()
     // A page that goes away mid-call never says it let the microphone go.
-    if (isMurmur) model.listeningIn = false
+    if (isMurmur) left()
     super.destroy()
   }
 
@@ -271,9 +296,35 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
       }
       // Google Play's page for this app, where it's updated (offered only when Play installed it, Bridge.updatable).
       "update" -> if (Bridge.updatable(context)) window.openStore()
-      // (While developing only: what a page logs may be anyone's words.)
-      "console" -> if (BuildConfig.DEBUG) Log.d(TAG, "Page ${message.optString("level")}: ${message.optString("text")}")
-      "listening" -> if (isMurmur) model.listeningIn = message.optBoolean("value")
+      "call" -> if (isMurmur && currentDocument()) {
+        val now = message.optJSONObject("now")?.toString()?.json()
+        val call = now?.let(Call::read)
+        callSince = call?.since
+        val source = document
+        CallService.changed(source, page.profile, call, generation, now?.saying()) { action, key, attempt ->
+          if (currentDocument() && document === source && call != null) evaluate(Bridge.pressed(action, key, call.since, attempt))
+        }
+      }
+      "callResult" -> if (isMurmur && currentDocument()) {
+        val result = message.optJSONObject("result")?.toString()?.json() ?: return
+        CallService.result(document, result)
+      }
+      "working" -> if (isMurmur && currentDocument() && Notifier.available) {
+        val now = message.optJSONArray("now") ?: return
+        val device = message.opt("device") as? String
+        Working.page(page.profile, device, List(now.length()) { now.optString(it) }, message.optBoolean("cached"), generation)
+      }
+      "listening" -> if (isMurmur && currentDocument()) {
+        val active = message.optBoolean("value")
+        val source = document
+        if (active) CallService.capture(source, page.profile, generation) {
+          if (!gone && document === source) {
+            model.listeningIn = false
+            window.releaseMicrophone(this)
+          }
+        }
+        if (active || CallService.owns(source)) model.listeningIn = active
+      }
       "share" -> {
         val ok = Files.sheet(window, message.optString("batch"), message.optString("title"), message.optString("text"), message.optString("url"))
         val id = message.optString("id")
@@ -282,11 +333,11 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
       // Notifications with the app closed (Notifications.kt): what the page asks, answered when the app knows.
       "notifications" -> {
         val kind = page.kind as? Page.Kind.Murmur ?: return
-        if (!Notifier.available) return
+        if (!Notifier.available || !currentDocument()) return
         val id = message.optString("id")
         val key = message.optString("key").takeIf { message.has("key") }
         Notifier.answer(window, message.optString("call"), key, kind.id) { value ->
-          if (gone) return@answer
+          if (!currentDocument()) return@answer
           val answer = JSONObject().put("id", id).put("value", value ?: JSONObject.NULL).toString()
           if (reply != null) reply.postMessage(answer) else evaluate(Bridge.reply(answer))
         }
@@ -380,7 +431,7 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
       whole = false
       // A new page from the start (a reload, a sign-in on its way): whatever had the microphone has gone with the old one.
-      if (isMurmur) model.listeningIn = false
+      if (isMurmur) left()
       moved(url)
       if (!modern && isLocal(url)) {
         val bundle = (listOf(coreScript()) + scripts() + Shape.script(fold)).joinToString("\n")
@@ -431,7 +482,7 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
     /** Android ended the page's renderer: it's built again where it was. */
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
       Log.w(TAG, "A page's renderer went away (crashed: ${detail.didCrash()})")
-      if (isMurmur) model.listeningIn = false
+      if (isMurmur) left()
       window.rebuild(this@PageView)
       return true
     }
@@ -442,6 +493,7 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
     val uri = url?.toUri() ?: return
     if (!isMurmur || (uri.scheme != "http" && uri.scheme != "https")) return
     model.moved(if (isLocal(url)) null else uri.host?.let { Elsewhere(it, uri.scheme == "https") })
+    Working.looking(page.profile, if (isLocal(url)) (uri.encodedPath ?: "/") + (uri.encodedQuery?.let { "?$it" } ?: "") else null)
     if (isLocal(url)) {
       window.murmurAt(uri.path ?: "/")
       val here = uri.encodedPath ?: "/"
@@ -527,7 +579,7 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
       val video = own && !isMurmur && only(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
       Log.d(TAG, "Page asked for ${request.resources.joinToString()}: ${if (audio || video) "its own" else "refused"}")
       when {
-        audio -> window.microphone { granted -> if (granted) request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else request.deny() }
+        audio -> window.microphone(microphoneAnswer(request))
         video -> window.camera { granted -> if (granted) request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) else request.deny() }
         else -> request.deny()
       }
@@ -657,6 +709,13 @@ object Profiles {
 
   /** The cookies of the page's own storage. */
   fun cookies(web: WebView): CookieManager = if (supported) WebViewCompat.getProfile(web).cookieManager else CookieManager.getInstance()
+
+  /** A press can start the process with no window. Never borrow the open page's sign-in. */
+  fun cookiesFor(relay: Relay, murmur: String): String? {
+    val manager = if (supported) ProfileStore.getInstance().getProfile(murmur)?.cookieManager
+      else null
+    return manager?.let { it.getCookie(relay.origin).orEmpty() }
+  }
 
   /** The cookie that says a request is the app's own web view's (relay's `Relay.COOKIE`). */
   fun relayCookie(relay: Relay): String = "${Relay.COOKIE}=${relay.secret}; Path=/; HttpOnly; SameSite=Lax"

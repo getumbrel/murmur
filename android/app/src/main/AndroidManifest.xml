@@ -17,6 +17,7 @@
   <!-- What agents did, with the app closed (Notifications.kt), and the quiet notification while a call goes on off the
        screen (asked once, at the first open). -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
   <!-- Scanning the code a Murmur shows (Settings › Devices › Add a device), on the app's own page only, asked at that
        moment. A device without a camera still installs the app: it just isn't offered scanning. -->
   <uses-permission android:name="android.permission.CAMERA" />
@@ -90,6 +91,8 @@
         android:name="android.app.shortcuts"
         android:resource="@xml/shortcuts" />
     </activity>
+
+    <receiver android:name=".CardPress" android:exported="false" />
 
     <!-- Notifications with the app closed: Google hands each note, still encrypted, to this (Notifications.kt). Only in a
          build given Firebase's values; in any other, Firebase is never started and this is never called. -->

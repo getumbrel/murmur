@@ -248,6 +248,11 @@ public class Relay(
   @Volatile
   public var onForgotten: ((String) -> Unit)? = null
 
+  /** Invalidate any pending decisions before the page can use a new sign-in.
+   * Called on the exchange thread. The listener must not wait on the relay. */
+  @Volatile
+  public var onSessionChange: ((String) -> Unit)? = null
+
   /** The way to a Murmur, which the app brings (Anywhere.kt). Set before `start`. Without it no Murmur can be reached. */
   @Volatile
   public var carrier: Carrier? = null
@@ -494,6 +499,7 @@ public class Relay(
     keeper.forget(toForget.key)
     save()
     val gone = target.id
+    onSessionChange?.invoke(gone)
     onForgotten?.let { told -> tell { told(gone) } }
     if (wasCurrent) announce()
   }
@@ -719,6 +725,20 @@ public class Relay(
   /** The way to a Murmur: by its key, whichever network either is on. Null with no carrier to take it (the app always brings one). */
   internal fun dial(server: Server): Dialer? = carrier?.let { Dial.to(server.remote, it) }
 
+  /** The phone can answer a card while another Murmur is on screen. Dial the one that sent
+   * it, with just that page's cookies, without changing which one the window is showing. */
+  public fun card(id: String, hermes: String?, path: String, method: String, body: String?, cookies: String?, timeoutMs: Long): String? {
+    val server = servers.firstOrNull { it.id == id } ?: return null
+    val dial = dial(server) ?: return null
+    val pairs = Cookies.pairs(cookies).filterNot { it.first.equals(COOKIE, ignoreCase = true) }
+    val answer = Ask.send(dial, method, path, body?.encodeToByteArray(), Cookies.header(pairs), timeoutMs, hermes)
+    if (isRemoval(answer.head)) wasRemoved(id)
+    // This address was rejected before registration. A missing device
+    // cannot be removed again. Transport failures still need a retry.
+    if (path == "/murmur/notifications/activities" && answer.status == 422) return """{"refused":true}"""
+    return if (answer.status in 200..299) answer.body.decodeToString() else null
+  }
+
   /**
    * Shows a code to the Murmur it names. If the Murmur takes it, this device is one it lets in from then on, and the
    * Murmur is the one this device opens. Waits for the answer.
@@ -742,6 +762,7 @@ public class Relay(
     // Where it says it's opened in a browser: only ever shown, and only if it's an address at all.
     val address = (json["address"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { Upstream.parse(it)?.origin }
     val server = Server(Remote(code.remote.id, code.remote.relay, port), address)
+    onSessionChange?.invoke(server.id)
     open(server)
     return Paired.Led(server)
   }

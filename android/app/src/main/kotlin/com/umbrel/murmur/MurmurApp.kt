@@ -37,6 +37,12 @@ class MurmurApp : Application() {
     // (First: Google may have started the process to hand over a note, which Messages opens once Firebase has started.)
     Notifier.start(this)
     model = Model(this)
+    Working.start(this)
+  }
+
+  override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+    super.onConfigurationChanged(newConfig)
+    Working.refresh()
   }
 }
 

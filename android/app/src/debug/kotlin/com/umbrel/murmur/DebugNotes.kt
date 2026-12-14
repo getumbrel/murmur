@@ -30,7 +30,8 @@ class DebugNotes : BroadcastReceiver() {
               pending.resultData = "no Murmur open"
               return@thread
             }
-            val (id, keys) = Notifier.subscriptions.subscription(murmur, intent.getStringExtra("key") ?: return@thread)
+            val (id, keys) = Notifier.subscriptions.subscription(murmur, intent.getStringExtra("key") ?: return@thread,
+              Notifier.binding(murmur) ?: return@thread)
             pending.resultData = JSONObject().put("k", id).put("p256dh", keys.p256dh).put("auth", keys.auth).toString()
           }
           "com.umbrel.murmur.debug.NOTE" -> {

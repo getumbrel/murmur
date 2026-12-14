@@ -189,6 +189,8 @@ public object Push {
     val path = place(note.href)
     val hermes = note.hermes?.takeIf { it.isNotEmpty() && it.all { c -> c.isLetterOrDigit() && c.code < 128 } } ?: return path
     if (path == "/" && note.href != "/") return path
+    val supplied = path.substringAfter('?', "").substringBefore('#').split('&').filter { it.startsWith("hermes=") }
+    if (supplied.isNotEmpty()) return if (supplied.singleOrNull() == "hermes=$hermes") path else "/"
     val hash = path.indexOf('#').let { if (it < 0) path.length else it }
     val (before, after) = path.substring(0, hash) to path.substring(hash)
     return before + (if ('?' in before) "&" else "?") + "hermes=" + hermes + after
@@ -251,6 +253,7 @@ public data class Subscription(
   val p256dh: String,
   /** The secret, base64url. */
   val auth: String,
+  val owner: String? = null,
 ) {
   public fun decrypt(body: ByteArray): ByteArray {
     val private = Push.unb64(privateKey)
@@ -266,6 +269,7 @@ public data class Subscription(
     put("privateKey", privateKey)
     put("p256dh", p256dh)
     put("auth", auth)
+    owner?.let { put("owner", it) }
   }
 
   public companion object {
@@ -276,7 +280,7 @@ public data class Subscription(
 
     internal fun of(json: JsonObject): Subscription? {
       fun text(key: String) = (json[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
-      return Subscription(text("murmur") ?: return null, text("key") ?: return null, text("privateKey") ?: return null, text("p256dh") ?: return null, text("auth") ?: return null)
+      return Subscription(text("murmur") ?: return null, text("key") ?: return null, text("privateKey") ?: return null, text("p256dh") ?: return null, text("auth") ?: return null, text("owner"))
     }
   }
 }
@@ -327,11 +331,11 @@ public class Subscriptions(private val file: File, private val seal: Seal = Seal
    * This Murmur's subscription for that push key, made the first time it's asked for. One made for an older key goes:
    * Murmur no longer sends with it.
    */
-  public fun subscription(murmur: String, key: String): Pair<String, Subscription> = synchronized(lock) {
+  public fun subscription(murmur: String, key: String, owner: String? = null): Pair<String, Subscription> = synchronized(lock) {
     val all = read()
-    all.entries.firstOrNull { it.value.murmur == murmur && it.value.key == key }?.let { return it.key to it.value }
+    all.entries.firstOrNull { it.value.murmur == murmur && it.value.key == key && it.value.owner == owner }?.let { return it.key to it.value }
     val id = Push.b64(ByteArray(16).also(random::nextBytes))
-    val made = Subscription.make(murmur, key, random)
+    val made = Subscription.make(murmur, key, random).copy(owner = owner)
     write(all.filterValues { it.murmur != murmur } + (id to made))
     id to made
   }

@@ -242,7 +242,7 @@ internal object Ask {
    * Asks a Murmur for one thing and reads the whole answer, all within `timeoutMs`. A `body` is sent as JSON. Redirects
    * aren't followed: where one points is the answer. Throws a `DialException` when there's no answer.
    */
-  fun send(dial: Dialer, method: String, target: String, body: ByteArray? = null, cookies: String? = null, timeoutMs: Long = 8_000): Answer {
+  fun send(dial: Dialer, method: String, target: String, body: ByteArray? = null, cookies: String? = null, timeoutMs: Long = 8_000, hermes: String? = null): Answer {
     if (method.isEmpty() || method.any { it.isUnicodeWhitespace() || it.code < 0x21 || it.code >= 0x7f }) {
       throw DialException(DialError.UNREACHABLE)
     }
@@ -265,6 +265,10 @@ internal object Ask {
       // As it is on disk: a kept file is stored once and served to whatever asks.
       request.set("Accept-Encoding", "identity")
       request.set("User-Agent", "Murmur")
+      if (hermes != null) {
+        require(hermes.matches(Regex("[a-zA-Z0-9_-]{1,64}")))
+        request.set("X-Murmur-Hermes", hermes)
+      }
       if (!cookies.isNullOrEmpty()) request.set("Cookie", cookies)
       if (body != null) {
         request.set("Content-Type", "application/json")

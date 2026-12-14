@@ -9,7 +9,7 @@ package com.umbrel.murmur
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import org.json.JSONObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.util.Locale
 
 object Bridge {
@@ -17,7 +17,7 @@ object Bridge {
   const val NAME = "murmurBridge"
 
   /** A string as a JavaScript literal, or `undefined`. */
-  fun quoted(value: String?): String = if (value == null) "undefined" else JSONObject.quote(value)
+  fun quoted(value: String?): String = if (value == null) "undefined" else JsonPrimitive(value).toString()
 
   /**
    * The device's text size, as the scale the page multiplies its own by (`--device-text-scale` in src/styles.css). It
@@ -84,6 +84,7 @@ object Bridge {
           camera: ${if (camera) "true" else "undefined"},
           settled: ${if (since != null) "() => post({ type: 'settled' })" else "undefined"},
           anywhere: Object.freeze({ id: ${quoted(id.ifEmpty { null })} }),
+          ${cards(since != null, notifications)}
           notifications: ${if (notifications) NOTIFICATIONS else "undefined"},
         }),
       })
@@ -185,20 +186,6 @@ object Bridge {
   /** The device's text size changed while the page was open: set again, and said as a resize so it's measured again. */
   fun rescale(size: Double): String =
     "document.documentElement.style.setProperty('--device-text-scale', '${scale(size)}'); dispatchEvent(new Event('resize'))"
-
-  /** While developing, what the page complains of turns up in logcat. */
-  fun console(token: String?): String = """
-    (() => {
-      const bridge = window.$NAME
-      ${post(token)}
-      for (const level of ['error', 'warn']) {
-        const said = console[level]
-        console[level] = (...args) => { post({ type: 'console', level, text: args.map((a) => (a instanceof Error ? a.stack || a.message : typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ').slice(0, 2000) }); said.apply(console, args) }
-      }
-      addEventListener('error', (e) => post({ type: 'console', level: 'error', text: String(e.message) + ' ' + (e.filename || '') + ':' + (e.lineno || '') }))
-      addEventListener('unhandledrejection', (e) => post({ type: 'console', level: 'error', text: 'unhandled: ' + String(e.reason && (e.reason.stack || e.reason.message) || e.reason) }))
-    })()
-  """.trimIndent()
 
   /**
    * Sharing, which Android's web view doesn't have. Each file goes to the app (`/__app/api/share`, Files.kt), then the
@@ -347,6 +334,31 @@ object Bridge {
       post({ ...message, type: 'notifications', id })
     })
   """.trimIndent()
+
+  internal fun cards(murmur: Boolean, notifications: Boolean) = """
+    call: ${if (murmur) "(now) => post({ type: 'call', now })" else "undefined"},
+    callResult: ${if (murmur) "(result) => post({ type: 'callResult', result })" else "undefined"},
+    working: ${if (murmur && notifications) WORKING else "undefined"},
+  """.trimIndent()
+
+  /** The page keeps the id its Murmur gave this subscription. Include it on the way off screen,
+   * even when the subscription was made after the last change of work. */
+  private val WORKING = """
+    (() => {
+      let latest
+      const say = (cached) => {
+        if (!latest) return
+        let device
+        try { device = localStorage.getItem('murmur:notifications-device') } catch {}
+        post({ type: 'working', now: latest, device, cached })
+      }
+      document.addEventListener('visibilitychange', () => say(true))
+      return (now) => { latest = JSON.parse(JSON.stringify(now)); say(false) }
+    })()
+  """.trimIndent()
+
+  fun pressed(action: String, key: String?, since: Long, attempt: String): String =
+    "dispatchEvent(new CustomEvent('murmur:call', { detail: { action: ${quoted(action)}, key: ${quoted(key)}, since: $since, attempt: ${quoted(attempt)} } }))"
 
   /** Notifications with the app closed, as iOS's bridge has them (docs/IOS.md, "The bridge"). */
   private const val NOTIFICATIONS =

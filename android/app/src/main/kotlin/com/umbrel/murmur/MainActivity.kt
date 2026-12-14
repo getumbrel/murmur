@@ -235,8 +235,9 @@ class MainActivity : ComponentActivity() {
       // A notification: the chat it's about, in the Murmur that sent it (Notifications.kt). Reject forged third-party intents.
       intent.action == Notifier.OPEN -> {
         if (!Notifier.isOwnOpen(this, intent)) return
-        val murmur = intent.getStringExtra(Notifier.MURMUR)?.takeIf { id -> model.relay.servers.any { it.id == id } } ?: return
-        model.open(Push.place(intent.getStringExtra(Notifier.PLACE)), murmur)
+        Working.open(intent.identifier ?: return) { murmur, path ->
+          if (!isDestroyed && model.relay.servers.any { it.id == murmur }) model.open(Push.place(path), murmur)
+        }
       }
     }
   }
@@ -520,6 +521,14 @@ class MainActivity : ComponentActivity() {
   // ── What the pages ask of the window ──────────────────────────────────────
 
   /** A page's renderer went away: it's built again where it was. */
+  fun releaseMicrophone(view: PageView) {
+    if (view !== murmurView) return
+    val path = view.path
+    murmurView = null
+    gone(view)
+    model.reopen(view.page, path)
+  }
+
   fun rebuild(view: PageView) {
     if (view === murmurView && murmurOnScreen()) lastFrame?.let { cover.foreground = BitmapDrawable(resources, it) }
     model.reopen(view.page, view.path)

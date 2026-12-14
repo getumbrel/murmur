@@ -212,6 +212,8 @@ class AnywhereTest : Harness() {
       // What isn't an address isn't kept at all: it would only ever be shown.
       if (name == null) assertNull(relay.server?.address, said)
       assertEquals(name, page.get("/__app/api/state", listOf(header("Sec-Fetch-Site", "same-origin")))?.json.obj("murmur").string("name"), said)
+      // Each example is independent. Leave the port free for the next one.
+      relay.close()
     }
     // And one that says nothing is known all the same.
     val quiet = murmur("far", address = null)
