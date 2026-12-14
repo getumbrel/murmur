@@ -84,7 +84,7 @@ object Notifier {
   var available = false
     private set
 
-  /** The app is on the screen: a note still slides down, but without a sound (MainActivity's onStart and onStop). */
+  /** The app is on the screen: a note still slides down, but without a sound (Model's foreground and background). */
   @Volatile
   var inFront = false
 

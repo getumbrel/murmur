@@ -223,6 +223,8 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
   // ── What the page says ────────────────────────────────────────────────────
 
   private fun received(data: String?, reply: JavaScriptReplyProxy?) {
+    // Said just before its window let it go (Back, then straight back in): there's nothing left to tell.
+    if (gone) return
     val message = runCatching { JSONObject(data.orEmpty()) }.getOrNull() ?: return
     when (message.optString("type")) {
       "ready" -> {

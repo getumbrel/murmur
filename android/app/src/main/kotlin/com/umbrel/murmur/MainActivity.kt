@@ -132,6 +132,9 @@ class MainActivity : ComponentActivity() {
   /** Murmur's page is at its welcome (`/welcome` and under: the agents gathering, the first-run steps). */
   private var welcome = false
 
+  /** Firebase renewed this device's push token: Murmur's page signs up again. This window's, while it's on the screen. */
+  private val tokenRefreshed = { notificationsChanged() }
+
   /** Back: the app's own page down, then back in the page, then the system's (home), so predictive back shows where it leads. */
   private val back = object : OnBackPressedCallback(false) {
     override fun handleOnBackPressed() {
@@ -241,8 +244,7 @@ class MainActivity : ComponentActivity() {
   override fun onStart() {
     super.onStart()
     model.foreground()
-    Notifier.inFront = true
-    Notifier.onTokenRefreshed = { notificationsChanged() }
+    Notifier.onTokenRefreshed = tokenRefreshed
     // Notifications may have been turned on or off in Settings meanwhile: Murmur's page looks again.
     notificationsChanged()
     // A question that came up while the window was away is put now.
@@ -283,8 +285,8 @@ class MainActivity : ComponentActivity() {
 
   override fun onStop() {
     super.onStop()
-    Notifier.onTokenRefreshed = null
-    Notifier.inFront = false
+    // (Not a newer window's: Back, then straight back in, starts the new one before this one stops.)
+    if (Notifier.onTokenRefreshed === tokenRefreshed) Notifier.onTokenRefreshed = null
     model.background()
   }
 

@@ -180,6 +180,11 @@ class Model(private val app: Application) {
   private var coverings = 0
   /** The app is off the screen. */
   private var away = false
+  /**
+   * The app's windows that are on the screen. Usually one, but a new window is up before the one it replaces has stopped
+   * (Back, then straight back in): only when the last one stops is the app off the screen.
+   */
+  private var windows = 0
 
   init {
     val storage = File(app.filesDir, "Murmur")
@@ -556,8 +561,11 @@ class Model(private val app: Application) {
     carrier.rest()
   }
 
+  /** A window is on the screen (its onStart). */
   fun foreground() {
+    windows++
     away = false
+    Notifier.inFront = true
     main.removeCallbacks(rest)
     if (listeningIn && !CallService.isRunning) CallService.start(app, inForeground = true)
     // Every port it tries was taken at launch: tried again, and the pages opened afresh at the address it has now.
@@ -567,9 +575,15 @@ class Model(private val app: Application) {
     update { it.copy(asleep = false) }
   }
 
-  /** The pages rest, and so does the carrier a little later, unless a call is going on. */
+  /**
+   * A window has left the screen (its onStop). Once none is left, the pages rest, and so does the carrier a little later,
+   * unless a call is going on.
+   */
   fun background() {
+    windows = maxOf(0, windows - 1)
+    if (windows > 0) return
     away = true
+    Notifier.inFront = false
     Log.d(TAG, "Off the screen${if (listeningIn) ", with the microphone" else ""}")
     if (listeningIn) return
     main.postDelayed(rest, REST_MS)
