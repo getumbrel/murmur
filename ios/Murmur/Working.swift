@@ -725,12 +725,20 @@ final class Working {
       await card.update(content(pending.state, since: a.since))
       await adopting[card.id]?.value
     }
+    // Adoption's own redraw was skipped while the card was held on "Telling…". Any way out
+    // after the hold drops it and redraws the card that is still kept, so it never outlives the press.
+    func release() {
+      guard verify else { return }
+      verifying.remove(card.id)
+      guard let each = kept[key], each.activity.id == card.id else { return }
+      if each.reader.pending == nil { reconcile(each) } else { show(each) }
+    }
     guard let each = kept[key], each.activity.id == card.id, current(each.owner),
-      each.owner.stamp == stamp, !covered(each.entry), !settled(each.owner, decision) else { return }
+      each.owner.stamp == stamp, !covered(each.entry), !settled(each.owner, decision) else { release(); return }
     let owner = each.owner
     if verify {
       let live = await read(owner, tag: each.entry.tag, hermes: each.entry.hermes)
-      guard kept[key] === each, current(owner) else { return }
+      guard kept[key] === each, current(owner) else { release(); return }
       if let live { each.reader.read(live, confirmed: true) }
       let visible = card.content.state
       // The same selection can come back at a later revision (the card was drawn before Murmur
