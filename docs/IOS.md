@@ -296,6 +296,8 @@ Or from the command line:
 xcodebuild -project ios/Murmur.xcodeproj -scheme Murmur -destination 'platform=iOS Simulator,name=iPhone 17' build
 ```
 
+A simulator build for captures or smoke runs must be ad hoc signed (`CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO`): with `CODE_SIGNING_ALLOWED=NO` there are no entitlements, so no app group, and the cards can’t be answered.
+
 To give the app a Murmur, run one with `npm start` and open Settings › Devices › Add a device there (the first code asked for turns Anywhere on). Copy the code and paste it under **Enter the code**, or hand it to the app as the Camera would:
 
 ```sh
