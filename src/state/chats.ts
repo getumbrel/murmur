@@ -1599,7 +1599,9 @@ export function changeNext(id: string, itemId: string, action: 'now' | 'edit' | 
   return claimNext(chat, itemId, (take) => {
     const item = getChat(id)?.items.find((i) => i.id === itemId)
     if (!valid() || item?.kind !== 'next') return
-    const mine = take(action === 'now' ? { id: itemId, text: item.text, after: newestHere(id), checking: true } : undefined)
+    // (Under a name of its own, as one asked at the reply's end is: should it go as a message after all, with
+    // Stop settling, say, a receipt that never comes has Try again read the chat rather than ask twice.)
+    const mine = take(action === 'now' ? { id: itemId, text: item.text, after: newestHere(id), checking: true, submission: requestId() } : undefined)
     if (mine === undefined) return
     const voice = spokenNext.get(itemId)
     spokenNext.delete(itemId)
