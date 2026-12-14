@@ -99,7 +99,7 @@ type Device = Subscription & { id: string; knows?: 2; /** Where its links open. 
 /** A question told, as kept across restarts: by Hermes and its key, whom it was told to, and when. */
 type ToldAsk = { key: string; decision: string; confirmed?: string[]; told: string[]; everyone: boolean; at: number }
 type Route = { device: string; tag: string; hermes: string; closing?: boolean }
-type Stored = { routes?: Route[]; rev?: number; vapid?: VapidKeys; devices?: Device[]; native?: boolean; asked?: ToldAsk[] }
+type Stored = { waiting?: { digest: string; expires: number }[]; routes?: Route[]; rev?: number; vapid?: VapidKeys; devices?: Device[]; native?: boolean; asked?: ToldAsk[] }
 type Tab = { device?: string; hermes?: string; active: boolean; here: boolean; viewing?: string; at: number }
 /** A question told and not yet answered: who was told it, and whether that was every device. */
 type Ask = { note: Note; decision: string; ask?: LiveAsk; hermes: string; told: Set<string>; everyone: boolean }
@@ -698,6 +698,22 @@ export function createNotifications(options: NotifyOptions = {}) {
     return [...activities.values()]
   }
 
+  // An Apple address and its key live only in memory. Remember just
+  // enough to recognise a returning address that was told to wait.
+  const waitingAddress = (a: Activity) =>
+    createHash('sha256').update(JSON.stringify([a.hermes, a.tag, a.address])).digest('base64url')
+
+  function delivered(a: Activity, state: ActivityState) {
+    if (a.device || !a.rich || stopped) return
+    const digest = waitingAddress(a)
+    const prior = stored.waiting ?? []
+    const next = prior.filter((r) => r.digest !== digest && r.expires > Date.now())
+    if (state === 'waiting') next.push({ digest, expires: a.expires })
+    else if (next.length === prior.length) return
+    stored.waiting = next.slice(-MAX_ACTIVITIES.all)
+    save()
+  }
+
   function track(activity: Activity, replay?: { turn: Turn; wait?: Wait } | null) {
     const prior = activities.get(activity.address)
     if (prior?.device && prior.rich && activity.rich) {
@@ -705,6 +721,10 @@ export function createNotifications(options: NotifyOptions = {}) {
       activity.followed = prior.followed
       activity.restarted = prior.restarted
       activity.waitId = prior.waitId
+    }
+    if (!activity.device && activity.rich && stored.waiting?.some((r) =>
+      r.expires > Date.now() && r.digest === waitingAddress(activity))) {
+      activity.waiting = activity.followed = activity.restored = true
     }
     const remembered = stored.routes?.find((r) => addressOf(r) === activity.address)
     if (remembered?.closing) {
@@ -906,6 +926,7 @@ export function createNotifications(options: NotifyOptions = {}) {
     try {
       const result = await (activity.device ? android(activity, news) : apple(activity, news))
       sent = !!result && result.status >= 200 && result.status < 300
+      if (sent || result?.gone) delivered(activity, result?.gone ? 'gone' : news.state)
       if (result?.gone && !stopped) {
         retire(activity)
         queue.pending = queue.pending?.filter((next) => next.activity !== activity)
@@ -1002,7 +1023,8 @@ export function createNotifications(options: NotifyOptions = {}) {
         a.restarted = undefined
         if (a.device) a.expires = until * 1000 + ACTIVITY_MS
       } else {
-        if (wait && a.waitId !== wait.id) continue
+        // Cancellation can beat the scheduler's first verified replay.
+        if (wait && a.waitId !== wait.id && !(state === 'gone' && a.restored && !a.waitId)) continue
         if (!a.waiting && !a.followed && !a.restarted && state !== 'gone') continue
         if (!a.device && old(a) && !a.followed) continue
         if (state === 'working' && a.waiting) a.restarted = Date.now()
@@ -1206,6 +1228,7 @@ export function createNotifications(options: NotifyOptions = {}) {
           } else if (turn.state === 'gone') {
             if (!options.keepingWait?.(hermes, chat)) {
               if (a.device) withdraw(a)
+              else if (a.waiting && a.followed) sendActivity(a, { state: 'gone', hermes, retry: true })
               else a.restored = false
             }
           } else {
@@ -1482,6 +1505,7 @@ export function createNotifications(options: NotifyOptions = {}) {
         const remove = async () => {
           if (activities.get(address) !== a) return
           invalidate(address)
+          if (a) delivered(a, 'gone')
           if (owed) {
             owed.closing = true
             save()

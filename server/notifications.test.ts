@@ -644,6 +644,22 @@ describe('Live Activities', () => {
     expect(JSON.parse(Buffer.concat([open.update(seal.subarray(12, -16)), open.final()]).toString())).toEqual(expected)
   })
 
+  it('withdraws a cancelled wait only from continuing addresses before their first replay', async () => {
+    await start()
+    for (const n of [1, 2]) await track(n, ask.tag, { key, knows: 2 })
+    retry('env', 'c2', 'waiting', Date.now() + 60000, { id: 'kept' })
+    await settle()
+    const saved = readFileSync(join(dir, 'notifications.json'), 'utf8')
+    expect(saved).not.toContain(activity(1))
+    expect(saved).not.toContain(key)
+    stop()
+    await start()
+    for (const n of [1, 2, 3]) await track(n, ask.tag, { key, knows: 2 })
+    retry('env', 'c2', 'gone', undefined, { id: 'kept' })
+    await settle()
+    expect(told()).toEqual(['01 waiting', '02 waiting', '01 gone', '02 gone'])
+  })
+
   it('waits past a late end, resumes and ends, leaving older phones at done', async () => {
     await start()
     await track(1, ask.tag, { key, knows: 2 })

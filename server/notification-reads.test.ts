@@ -338,9 +338,8 @@ it.each(Object.entries(all))('keeps deliveries through a missed or late read dur
         allowed.push({ browser, apple: [], android: [] })
         break
       case 'restart/cancel': case 'restore/cancel':
-        // Cancel before replay. A newly registered activity hasn't
-        // followed that wait yet, so only its old address can clear it.
-        allowed.push({ browser, apple: overlap === 'restart/cancel' ? ['waiting'] : ['waiting', 'gone'], android: ['waiting', 'gone'] })
+        // This is the same address, even if cancellation beat replay.
+        allowed.push({ browser, apple: ['waiting', 'gone'], android: ['waiting', 'gone'] })
         break
       case 'hold/retry': omit('Stopped'); break
       case 'retry/reply':
