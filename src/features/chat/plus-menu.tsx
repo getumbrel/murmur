@@ -142,11 +142,20 @@ export function PlusMenu({
                   key={label} type="button" role="menuitem" tabIndex={-1}
                   onClick={() => { close(); onSelect() }}
                   onKeyDown={(e) => { if (e.key === 'Tab') close() }}
-                  className="flex min-w-0 flex-1 flex-col items-start rounded-[16px] bg-fill-1 px-3 py-2.5 text-start wrap-anywhere outline-none hover:bg-fill-2 focus-visible:bg-fill-2 active:bg-fill-3"
+                  className={cn(
+                    'flex min-w-0 flex-1 rounded-[16px] bg-fill-1 text-start wrap-anywhere outline-none hover:bg-fill-2 focus-visible:bg-fill-2 active:bg-fill-3',
+                    // Two stand side by side, each under its icon. One alone would be a wide tile with its icon on a
+                    // line of its own, so it lies down as the rows under it do, its icon in line with theirs.
+                    choices.length > 1 ? 'flex-col items-start px-3 py-2.5' : 'min-h-13 items-center gap-3 py-2 pr-3 pl-1',
+                  )}
                 >
-                  <Icon size={19} strokeWidth={1.9} className="mb-1 text-ink-2" aria-hidden />
-                  <span className="text-subhead leading-5 font-medium text-ink">{label}</span>
-                  <span className="text-footnote text-balance text-ink-2">{detail}</span>
+                  <span className={cn('flex flex-none', choices.length > 1 ? 'mb-1' : 'size-8 items-center justify-center')}>
+                    <Icon size={19} strokeWidth={1.9} className="text-ink-2" aria-hidden />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-subhead leading-5 font-medium text-ink">{label}</span>
+                    <span className="block text-footnote text-balance text-ink-2">{detail}</span>
+                  </span>
                 </button>
               ))}
             </div>
