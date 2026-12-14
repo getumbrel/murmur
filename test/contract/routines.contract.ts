@@ -35,7 +35,7 @@ import { clearUnread } from '@/state/chats'
 import { isUnread, useSeen } from '@/state/seen'
 import { placeLastChats, toAgent, type Profile } from '@/state/agents'
 import { parseUserMessage } from '@/features/media/parse'
-import { GATEWAY, agentName, api, connect, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
+import { GATEWAY, UMBREL_IMAGE, agentName, api, connect, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { toolsTag, UMBREL_KEY, UMBREL_MACHINE } from './fake-model'
 import { olderThan } from '../../server/hermes.ts'
 
@@ -471,7 +471,9 @@ describe('a routine removed while it runs', () => {
   })
   afterAll(() => api.call('DELETE', `/api/mcp/servers/${server}?${p}`).catch(() => {}))
 
-  it('leaves the agent’s steps after it alone', async () => {
+  it('leaves the agent’s steps after it alone', async ({ skip }) => {
+    // Only Umbrel's image has that patch. Hermes's own from 1.0 still lets a stop outlive its thread.
+    if (!UMBREL_IMAGE && !olderThan(version, '1.0.0')) skip('Hermes’s own image from 1.0 lets a removed routine’s stop reach later steps')
     const look = `[[tool: tool_call ${JSON.stringify({ calls: [{ name: `mcp__${server}__get_machine_screenshot`, arguments: { machineId: UMBREL_MACHINE } }] })}]]`
     const missed: string[] = []
     for (let round = 0; round < 3; round++) {
