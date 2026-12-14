@@ -119,6 +119,7 @@ describe('a chat', () => {
       kind: 'ask',
       // The question's own id (a gateway's prompt id; the dashboard's server request id).
       key: GATEWAY ? expect.any(String) : expect.stringMatching(/^srq-/),
+      ask: { key: expect.any(String), words: 'rm -rf /opt/data/contract-notify', answers: ['once', 'deny'] },
       note: { title: 'Hermes', body: 'Wants to run “rm -rf /opt/data/contract-notify”', tag: `murmur:chat:${stored}`, href: `/chat/default/${stored}` },
     })
     // Looked at again, it's the same question: told once.

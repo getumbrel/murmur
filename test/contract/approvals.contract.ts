@@ -7,7 +7,8 @@ import { promisify } from 'node:util'
 import { afterEach, describe, expect, inject, it } from 'vitest'
 import { approvalText } from '@/features/chat/approval-text'
 import type { ApprovalChoice } from '@/features/chat/types'
-import { api, connect, GATEWAY, newChat, turn, type Socket } from './client'
+import { liveAsk, questionTag } from '@shared/live.ts'
+import { api, connect, GATEWAY, MURMUR, newChat, turn, type Socket } from './client'
 
 const inHermes = (...args: string[]) => promisify(execFile)('docker', ['exec', '-w', '/opt/hermes', inject('hermes').container, ...args])
 
@@ -37,6 +38,45 @@ describe('approval', () => {
     for (const choice of params.choices as string[]) expect(known).toContain(choice)
     const card = approvalText({ command: params.command as string, choices: params.choices as ApprovalChoice[], patternKeys: params.pattern_keys as string[] })
     expect(card).toMatchObject({ title: 'Your agent wants to run a command', command: 'rm -rf /opt/data/contract-scratch' })
+  })
+
+  it.each([
+    ['rm -rf /tmp/contract-scratch', 'delete in root path'],
+    ['rm -rf contract-scratch', 'recursive delete'],
+    ['find /tmp/contract-missing -delete', 'find -delete'],
+  ])('accepts one phone answer for %s under the rule %s', async (command, rule) => {
+    const mine = (socket = await connect(() => true))
+    const { runtime, stored } = await newChat(mine)
+    const tag = `murmur:chat:${stored}`
+    await mine.request('prompt.submit', { session_id: runtime, text: risky.replace('rm -rf /opt/data/contract-scratch', command), profile: 'default' })
+    const request = await mine.serverRequest('approval')
+    expect(request.params).toMatchObject({ command, description: rule, ...(!GATEWAY && { pattern_key: rule }) })
+    const card = liveAsk(request.id, request.method, request.params, { hermes: 'env', chat: stored })!
+    const read = await fetch(`${MURMUR}/murmur/notifications/live`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tag, hermes: 'env' }),
+    })
+    expect(read.headers.get('cache-control')).toBe('no-store')
+    const selected = await read.json()
+    expect(selected).toMatchObject({ tag, hermes: 'env', card: card.key, live: { state: 'asking' } })
+    const ask = selected.live.detail.ask
+    expect(ask).toMatchObject({ words: command, answers: ['once', 'deny'] })
+    expect(selected.live.q).toBe(questionTag(ask.key))
+    // Only the server sees the saved step and binds the request to this turn.
+    const answer = async (key: string, choice = 'deny') => {
+      const response = await fetch(`${MURMUR}/murmur/notifications/answers`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tag, key, choice }),
+      })
+      expect(response.headers.get('cache-control')).toBe('no-store')
+      return (await response.json()).result
+    }
+    expect(await answer('old')).toBe('stale')
+    expect(await answer(card.key)).toBe('stale')
+    const results = await Promise.all([answer(ask.key, 'once'), answer(ask.key)])
+    expect([...results].sort()).toEqual(['accepted', 'stale'])
+    const complete = await mine.until('the step', () => mine.of(runtime).find((e) => e.type === 'tool.complete'))
+    expect((complete.payload as { result: unknown }).result).toMatchObject(results[0] === 'accepted' ? { exit_code: command.startsWith('find') ? 1 : 0 } : { status: 'blocked' })
+    await mine.until('the reply', () => mine.of(runtime).find((e) => e.type === 'message.complete'))
+    expect(await answer(ask.key)).toBe('stale')
   })
 
   it('blocks the command when denied, and says so in the tool result', async () => {

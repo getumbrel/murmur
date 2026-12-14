@@ -24,6 +24,7 @@ export class RpcError extends Error {
 }
 
 export type HermesSocket = {
+  readonly model?: ChatModel
   /** One call. Rejects while the socket is down, on Hermes's error, or when time runs out. */
   call<T>(method: string, params?: Record<string, unknown>, timeout?: number): Promise<T>
   close(): void
@@ -182,6 +183,7 @@ export function openSocket(hermes: Pick<Hermes, 'socketUrl'>, handlers: Handlers
 
   return {
     call,
+    get model() { return model },
     close() {
       closed = true
       clearTimeout(redial)

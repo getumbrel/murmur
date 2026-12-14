@@ -18,6 +18,11 @@
 // What had already happened at the first look isn't news; what's still going
 // then (a reply, a question waiting, a run, a round) is told as it would be.
 
+import { createHash } from 'node:crypto'
+import { sameApproval, terminalTurn, type Turn } from './terminal.ts'
+import type { WireEvent } from '../shared/chat-wire.ts'
+import { liveAsk, oldestAsk, type LiveAsk, type LiveAgent } from '../shared/live.ts'
+import { hexHue, hueFor } from '../shared/hues.ts'
 import { agentName, titleCase, type NamedProfile } from '../shared/agents.ts'
 import { guestName, isGuest, joinNames, lastLine, liveFromLog, TERMINAL, type RoomEvent } from '../shared/groups.ts'
 import { askNote, askText, chatTag, groupAskNote, groupNote, groupTag, replyNote, runNote, type Note, type StoredMessage } from '../shared/notes.ts'
@@ -56,23 +61,33 @@ import { openSocket, RpcError, type HermesEvent } from './socket.ts'
  */
 export type Moment =
   | { kind: 'note'; note: Note }
-  | { kind: 'ask'; key: string; note: Note }
-  | { kind: 'answered'; key: string; going?: boolean }
+  | { kind: 'ask'; key: string; note: Note; ask?: LiveAsk }
+  | { kind: 'answered'; tag: string; key: string; decision: string; going?: boolean }
   | { kind: 'ended'; tag: string }
 
+// Only an accepted notice is remembered. A newer turn supersedes the
+// notice, while an incomplete look leaves it for the next poll.
+export type Delivery = 'sent' | 'stale' | 'retry'
+export type Tell = (moment: Moment, turn?: string) => Delivery | Promise<Delivery>
+
 export type WatchDeps = {
+  hermes?: string
   call: <T>(method: string, params?: Record<string, unknown>) => Promise<T>
   /** A signed-in REST read; null when it didn't answer. */
   get: <T>(path: string) => Promise<T | null>
-  tell: (moment: Moment) => void
+  // A local observer can simply collect the moments it accepts.
+  tell: Tell | ((moment: Moment, turn?: string) => void)
+  /** Only a successful look can settle a remembered destination. */
+  observed?: (current: ReadonlyMap<string, LiveRow | undefined>, announced?: ReadonlySet<string>) => void
+  changedChat?: (id: string) => void
   now?: () => number
   /** Waits between looks at a chat that just finished, while Hermes saves it. */
   pause?: (ms: number) => Promise<void>
 }
 
-type LiveRow = { id: string; session_key: string; status: string; title?: string; message_count?: number }
+type LiveRow = { id: string; session_key: string; status: string; title?: string; turn_started_at?: number; message_count?: number }
 type OpenRequest = { id: string; method: string; params?: Record<string, unknown> }
-type Owner = { profile: string; source: string }
+type Owner = { profile: string; source: string; title?: string }
 type SessionRow = {
   id: string
   title?: string | null
@@ -82,7 +97,7 @@ type SessionRow = {
   end_reason?: string | null
   cron_job_id?: string | null
 }
-type MessageRow = StoredMessage & { id?: number; timestamp?: number; tool_name?: string | null }
+type MessageRow = StoredMessage & { display_kind?: string; id?: number; timestamp?: number; tool_name?: string | null }
 type JobRow = Reporting & { id: string; name?: string; prompt?: string; deliver?: unknown; last_status?: unknown; last_error?: unknown; last_failure?: unknown; failure_streak?: unknown; last_run_at?: unknown }
 type WireMember = {
   member_id: string
@@ -102,7 +117,7 @@ const GROUP_CHAT = 'bot_room'
 const RUN = 'cron'
 /** How far a reply's time may trail the last look (clocks, and Hermes saving it). */
 const SLACK_MS = 3000
-/** Past every event Hermes keeps, so asking for what's waiting brings no history with it. */
+/** Gateway replay has its own bounded tail. */
 const LATEST = Number.MAX_SAFE_INTEGER
 const q = encodeURIComponent
 
@@ -110,7 +125,37 @@ const missing = (error: unknown) => error instanceof RpcError && error.code === 
 /** How often a note is written again on top of someone else's write (Murmur in a browser, Hermes Desktop). */
 const TRIES = 3
 
-export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) => new Promise((done) => setTimeout(done, ms)) }: WatchDeps) {
+// Compare every runtime before asking what the newest one is doing.
+// A tie or a missing start among competing turns is not a choice.
+function currentTurns(rows: LiveRow[]) {
+  const candidates = new Map<string, LiveRow[]>()
+  for (const row of rows) {
+    if (row.title?.startsWith('Group: ')) continue
+    const list = candidates.get(row.session_key) ?? []
+    list.push(row)
+    candidates.set(row.session_key, list)
+  }
+  const current = new Map<string, LiveRow | undefined>()
+  for (const [key, list] of candidates) {
+    list.sort((a, b) => (b.turn_started_at ?? 0) - (a.turn_started_at ?? 0))
+    const uncertain = list.length > 1 && (list.some((r) => !Number.isFinite(r.turn_started_at)) ||
+      list[0].turn_started_at === list[1].turn_started_at)
+    current.set(key, uncertain ? undefined : list[0])
+  }
+  return current
+}
+
+export function createWatcher({ hermes = 'env', call, get, tell, observed, changedChat, now = Date.now, pause = (ms) => new Promise((done) => setTimeout(done, ms)) }: WatchDeps) {
+  // A short turn can be over by the next poll. Give a failed read
+  // one more try here. Never repeat a write or an answer.
+  function read<T>(method: 'profiles.list' | 'session.list' | 'session.events.since' | 'session.active_list', params?: Record<string, unknown>, started?: number) {
+    return call<T>(method, params).catch((error) => {
+      if (error instanceof RpcError) throw error
+      if (started && !looked) missedStart ||= started
+      return call<T>(method, params)
+    })
+  }
+
   // ── Agents ────────────────────────────────────────────────────────────────
 
   let profiles: { list: NamedProfile[]; at: number } | null = null
@@ -119,11 +164,14 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
     if (profiles && now() - profiles.at < 60_000) return profiles.list
     let list: NamedProfile[]
     try {
-      list = (await call<{ profiles: NamedProfile[] }>('profiles.list')).profiles
+      list = (await read<{ profiles: NamedProfile[] }>('profiles.list')).profiles
     } catch (error) {
       if (!missing(error)) throw error
-      list = (await get<{ profiles: NamedProfile[] }>('/api/profiles'))?.profiles ?? []
+      const data = await get<{ profiles: NamedProfile[] }>('/api/profiles')
+      if (!data) throw error
+      list = data.profiles
     }
+    if (!Array.isArray(list)) throw Error('Incomplete profiles')
     profiles = { list, at: now() }
     return list
   }
@@ -172,132 +220,372 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
   }
 
   // Live sessions know their stored id but not their agent: each agent's newest chats say.
-  const owners = new Map<string, Owner>()
+  let owners = new Map<string, Owner>()
+  let refreshing: Promise<void> | undefined
   let ownersAt = 0
 
   async function ownerOf(key: string, fresh = false): Promise<Owner | undefined> {
-    if ((!owners.has(key) && now() - ownersAt > 5000) || fresh) {
-      ownersAt = now()
-      owners.clear()
-      for (const p of await agents()) {
-        const res = await call<{ sessions: SessionRow[] }>('session.list', { profile: p.name, limit: 40, include_hidden: true })
-        for (const s of res.sessions ?? []) owners.set(s.id, { profile: p.name, source: s.source ?? '' })
+    if (refreshing || fresh || (!owners.has(key) && now() - ownersAt > 5000)) {
+      refreshing ??= refreshOwners().finally(() => { refreshing = undefined })
+      await refreshing
+    }
+    if (owners.has(key)) return owners.get(key)
+    // An older conversation can still be open outside the recent list.
+    for (const p of await agents()) {
+      const row = await get<SessionRow>(`/api/sessions/${q(key)}?profile=${q(p.name)}`).catch(() => null)
+      if (row?.id === key) {
+        const owner = { profile: p.name, source: row.source ?? '', title: row.title ?? undefined }
+        owners.set(key, owner)
+        return owner
       }
     }
-    return owners.get(key)
+  }
+
+  async function refreshOwners() {
+    const next = new Map<string, Owner>()
+    for (const p of await agents()) {
+      const res = await read<{ sessions: SessionRow[]; partial?: boolean }>('session.list', { profile: p.name, limit: 40, include_hidden: true })
+      if (!Array.isArray(res.sessions) || res.partial) throw Error('Incomplete sessions')
+      for (const s of res.sessions) next.set(s.id, { profile: p.name, source: s.source ?? '', title: s.title ?? undefined })
+    }
+    owners = next
+    ownersAt = now()
   }
 
   // ── Chats ─────────────────────────────────────────────────────────────────
 
-  type Live = { key: string; count: number; busy: boolean; ask?: string; told?: number }
+  type Live = { key: string; turn?: string; since?: number; title?: string; count: number; busy: boolean; ask?: string; decision?: string; detail?: string; told?: string; baseline?: string | number; absent?: number; pending?: number }
 
   /** Live chats by their live id, as last seen: how many messages each held, whether it was busy, the ask it waits on, the reply last told. */
   const live = new Map<string, Live>()
   let looked = 0
+  // A runtime missing from the first complete list after an outage
+  // may return within the clock margin with its original answer.
+  let missedStart = 0
   /** Chats Hermes said changed since the last look. */
   const changed = new Set<string>()
+  let unnamed = false
 
   /** What Hermes says as it goes: which chats changed, for a look at them even where nothing else shows it. */
   function heard(event: { type: string; payload?: unknown }) {
     if (event.type !== 'sessions.changed') return
     const changes = (event.payload as { changes?: { session_ids?: unknown }[] } | undefined)?.changes
-    for (const change of Array.isArray(changes) ? changes : [])
-      for (const id of Array.isArray(change?.session_ids) ? change.session_ids : []) if (typeof id === 'string') changed.add(id)
+    const ids = Array.isArray(changes) ? changes.flatMap((c) => Array.isArray(c?.session_ids) ? c.session_ids : []) : []
+    if (!ids.length) unnamed = true
+    for (const id of ids) if (typeof id === 'string') changed.add(id)
   }
 
   async function chats() {
+    const unnamedChange = unnamed
+    unnamed = false
+    const announced = new Set<string>()
     const touched = new Set(changed)
     changed.clear()
-    const { sessions: rows } = await call<{ sessions: LiveRow[] }>('session.active_list')
+    const started = now()
+    const current = await readTurns(started).catch((error) => {
+      if (!looked) missedStart ||= started
+      unnamed ||= unnamedChange
+      for (const id of touched) changed.add(id)
+      throw error
+    })
+    for (const id of touched) changedChat?.(live.get(id)?.key ?? id)
     const since = looked
-    looked = now()
+    looked = started
+    for (const [id, chat] of live) {
+      const row = current.get(chat.key)
+      if (!row || row.id === id) continue
+      live.delete(id)
+      // Keep the question until we can compare the replacement's open
+      // requests. The displaced runtime doesn't get to end this turn.
+      if (!live.has(row.id)) live.set(row.id, { ...chat, since: undefined })
+    }
     const present = new Set<string>()
-    for (const row of rows ?? []) {
-      if (row.title?.startsWith('Group: ')) continue
+    for (const row of current.values()) {
+      if (!row) continue
       present.add(row.id)
       const count = row.message_count ?? 0
       const was = live.get(row.id)
-      const chat = was ?? { key: row.session_key, count, busy: false }
+      const chat: Live = was ?? { key: row.session_key, count, busy: false }
       live.set(row.id, chat)
       const grew = count > chat.count
-      chat.count = count
+      if (grew) chat.baseline = undefined
+      const returned = chat.absent
+      chat.absent = undefined
       // Compacting a long chat saves it afresh, under a new id.
       chat.key = row.session_key
       if (BUSY.has(row.status)) {
+        if (!chat.busy || !chat.since || row.turn_started_at) chat.since = row.turn_started_at ? Math.round(row.turn_started_at * 1000) : now()
+        chat.turn = JSON.stringify([row.id, chat.since])
+        chat.title = row.title
         chat.busy = true
-        if (row.status === 'waiting') await asking(row.id, chat)
-        else answered(chat, true)
-      } else if (chat.busy) {
-        chat.busy = false
-        await finished(chat)
-      } else if (since && (grew || (!was && count) || touched.has(row.id) || touched.has(row.session_key))) {
-        // A reply that came and went between looks: told if it's new since the last one. (One asked
-        // again in the place of a failed one leaves the count as it was; Hermes still says it changed.)
-        await finished(chat, since)
+        if (typeof chat.baseline === 'number') chat.baseline = undefined
+        chat.pending = undefined
+        chat.count = count
+        if (row.status === 'waiting') {
+          const result = await asking(row, chat).catch(() => 'retry' as const)
+          if (result === 'retry') current.set(chat.key, undefined)
+          if (result === 'sent') announced.add(chat.key)
+        } else await answered(chat, true)
+      } else if (!since && count) {
+        // Only this first look can tell us what was already here. A
+        // failed history read mustn't make the next poll another first.
+        chat.baseline = missedStart || started
+        await finished(chat, row.id).catch(() => {})
+      } else if (chat.busy || chat.pending !== undefined || (since && (grew || ((!was || returned || unnamedChange) && count) ||
+        touched.has(row.id) || touched.has(row.session_key)))) {
+        if (!was && missedStart && started - missedStart <= SLACK_MS) chat.baseline = missedStart
+        if (!chat.busy) chat.pending ??= since
+        await finish(chat)
+        if (!chat.busy && chat.pending === undefined) chat.count = count
       }
     }
-    // Gone from the list: let go of by Hermes, finished if it was busy.
+    // Hermes can let go of a turn before saving its last words.
     for (const [id, chat] of live) {
-      if (present.has(id)) continue
-      live.delete(id)
-      if (chat.busy) await finished(chat)
+      if (present.has(id) || current.has(chat.key)) continue
+      if (chat.busy || chat.pending !== undefined) await finish(chat)
+      // A runtime can disappear for a poll while its replacement opens.
+      if (!chat.busy && chat.pending === undefined) {
+        chat.absent ??= started
+        if (started - chat.absent >= SLACK_MS) live.delete(id)
+      }
     }
+    observed?.(current, announced)
+  }
+
+  async function readTurns(startedAt?: number) {
+    const { sessions, partial } = await read<{ sessions: LiveRow[]; partial?: boolean }>('session.active_list', undefined, startedAt)
+    if (!Array.isArray(sessions) || partial) throw Error('Incomplete active list')
+    return currentTurns(sessions)
   }
 
   /** Whether a chat is busy, so it's looked at often. */
-  const busy = () => [...live.values()].some((chat) => chat.busy)
+  const busy = () => [...live.values()].some((chat) => chat.busy || chat.pending !== undefined)
 
   /** A question settled; `going` when the chat's working again, so the person answered it. */
-  function answered(chat: Live, going = false) {
+  async function answered(chat: Live, going = false) {
     if (!chat.ask) return
-    tell({ kind: 'answered', key: chat.ask, ...(going && { going }) })
+    const result = await tell({ kind: 'answered', tag: chatTag(chat.key), key: chat.ask, decision: chat.decision ?? chat.ask, ...(going && { going }) })
+    if (result === 'retry') return result
+    // A newer look can still see the question open. Drop the belief
+    // that it closed, keeping its key for the next comparison.
+    chat.detail = undefined
+    if (result === 'stale') return result
     chat.ask = undefined
+    chat.decision = undefined
   }
 
-  async function asking(id: string, chat: Live) {
-    // Only read: an answer from here, even a refusal, would settle the question for the person.
-    const res = await call<{ open_requests?: OpenRequest[] }>('session.events.since', { session_id: id, last_seen: LATEST })
-    // The oldest question Murmur can answer; others (a terminal read) aren't the person's.
-    const request = (res.open_requests ?? []).find((r) => askText(r.method, r.params ?? {}))
-    if (request?.id === chat.ask) return
-    answered(chat)
-    if (!request) return
-    const owner = await ownerOf(chat.key)
+  async function firstRequest(row: LiveRow, chat: string) {
+    const { id, turn_started_at } = row
+    const res = await read<{ open_requests?: OpenRequest[]; gatewayEvents?: WireEvent[]; events?: WireEvent[] }>(
+      'session.events.since', { session_id: id, last_seen: id === chat || turn_started_at !== undefined ? LATEST : 0 },
+    )
+    if (!Array.isArray(res.open_requests)) throw Error('Incomplete requests')
+    const requests = res.open_requests
+    const source = { hermes, chat }
+    let terminal = false
+    let version: string | undefined
+    try {
+      if (requests.some((r) => r.method === 'approval')) {
+        const status = () => get<{ version?: string }>('/api/status')
+        version = (await status() ?? await status())?.version
+      }
+      if (id === chat && requests.length === 1 && requests[0].params?.gateway && res.gatewayEvents?.length) {
+        const owner = await ownerOf(chat)
+        if (owner && owner.source !== GROUP_CHAT) {
+          const turn = await get<Turn>(`/api/sessions/${q(chat)}/messages?profile=${q(owner.profile)}&order=latest&limit=100`)
+          terminal = terminalTurn(source, owner.profile, turn, res.gatewayEvents, requests[0].id, requests[0].params)
+        }
+      }
+    } catch {
+      // Keep the ordinary note even if the step or version couldn't be read.
+    }
+    const cards = requests.map((r) => ({ ...r, detail: liveAsk(r.id, r.method, r.params ?? {}, { ...source, version, terminal }) }))
+    const selected = oldestAsk(cards, (r) => r.detail) ?? cards.find((r) => askText(r.method, r.params ?? {}))
+    if (!selected) return
+    const ask = selected.detail
+    const card = ask?.key
+    // A runtime can host successive turns. The dashboard records a
+    // fresh turn id at each start. Gateway requests carry the turn's admission.
+    const start = res.events?.findLast((e) => e.type === 'message.start' || e.type === 'message.complete')
+    const turnId = start?.session_id === id && start.type === 'message.start'
+      ? (start.payload as Record<string, unknown>)?.turn_id : undefined
+    const admission = res.gatewayEvents?.findLast((e) => e.type === selected.method + '.request' &&
+      (e.payload as Record<string, unknown>)?.prompt_id === selected.id)?.admission_id
+    const turn = Number.isFinite(turn_started_at) ? ['time', turn_started_at]
+      : typeof admission === 'string' && admission ? ['admission', admission]
+      : typeof turnId === 'string' && turnId ? ['start', turnId] : undefined
+    // The page matches its local card separately. Only the turn-bound key
+    // travels with controls. Missing history still permits a plain question.
+    const detail = !ask ? undefined : turn
+      ? { ...ask, key: createHash('sha256').update(JSON.stringify([card, id, turn])).digest('base64url') }
+      : { key: ask.key, words: ask.words }
+    return { ...selected, card, detail }
+  }
+
+  /** The phone needs the same identity as the page, even for a wait kept after the turn ended. */
+  async function identity(key: string) {
+    const owner = await ownerOf(key)
     if (!owner || owner.source === GROUP_CHAT) return
-    chat.ask = request.id
-    const ask = askText(request.method, request.params ?? {})!
-    tell({ kind: 'ask', key: request.id, note: askNote(await nameOf(owner.profile), { id: chat.key, profile: owner.profile }, ask) })
+    const profile = (await agents()).find((p) => p.name === owner.profile)
+    if (!profile) return
+    const id = profile.name
+    const hue = (profile.ui_meta?.murmur as { hue?: unknown })?.hue
+    const color = (profile.ui_meta?.['hermes-bots'] as { color?: unknown })?.color
+    const agent: LiveAgent = {
+      id, name: agentName(profile), seed: id,
+      hue: typeof hue === 'number' ? hue : hexHue(color) ?? (profile.is_default ? 278 : hueFor(id)),
+    }
+    const turn = [...live.values()].find((s) => s.key === key)
+    return { agent, title: turn?.title || owner.title || '', since: turn?.since }
   }
 
-  /** A chat stopped working: its reply, if it has one (and, when it wasn't seen working, one written `since` then). */
-  async function finished(chat: Live, since?: number) {
-    answered(chat)
-    // Hermes may still be saving the reply (or the chat, when it's new) for a moment.
+  /** Read without announcing anything. A press and the page both need
+   * the present selection, even before the next poll. */
+  async function selection(key: string, includeMissing = false) {
+    const owner = await ownerOf(key, true)
+    if ((!owner && !includeMissing) || owner?.source === GROUP_CHAT) return
+    const current = await readTurns()
+    const row = current.get(key)
+    if (!row && current.has(key)) return
+    if (!row || row.status === 'idle') return { state: 'gone' as const }
+    if (!owner || !BUSY.has(row.status)) return
+    if (row.status !== 'waiting') return { state: 'working' as const }
+    const request = await firstRequest(row, key)
+    // The pending list and status read can take longer than the question.
+    const latest = (await readTurns()).get(key)
+    if (latest?.status !== 'waiting' || latest.id !== row.id || latest.turn_started_at !== row.turn_started_at) return
+    if (!request) return { state: 'working' as const }
+    return { state: 'asking' as const, ask: request.detail, card: request.card }
+  }
+
+  /** Re-read the oldest question on the live session. Neither transport may
+   * fall back to answering whichever question is first when the answer lands. */
+  async function answer(key: string, wanted: string, choice: 'once' | 'deny'): Promise<'accepted' | 'stale' | 'unreachable'> {
+    const source = { hermes, chat: key }
+    if (!/^[A-Za-z0-9_-]{43}$/.test(wanted)) return 'stale'
+    const owner = await ownerOf(key, true)
+    if (!owner || owner.source === GROUP_CHAT) return 'stale'
+    const row = (await readTurns()).get(key)
+    if (row?.status !== 'waiting') return 'stale'
+    const session_id = row.id
+    const request = await firstRequest(row, key)
+    if (!request || request.method !== 'approval') return 'stale'
+    const p = request.params ?? {}
+    const ask = request.detail
+    if (!ask?.answers?.includes(choice) || ask.key !== wanted || typeof p.request_id !== 'string' || !p.request_id.trim()) return 'stale'
+    async function stillWaiting() {
+      const winner = (await readTurns()).get(key)
+      return winner?.status === 'waiting' && winner.id === session_id && winner.turn_started_at === row?.turn_started_at
+    }
+    if (p.gateway) {
+      // Only a subscriber may respond. This socket belongs to one press.
+      // Compare the replay, then read the pending step again after attaching.
+      try {
+        const replay = await call<{ session_id: string; prompts?: Record<string, unknown>[] }>('session.resume', {
+          session_id, profile: owner.profile, omit_messages: true,
+        })
+        if (replay.session_id !== key || replay.prompts?.length !== 1 || !sameApproval(source, request.card!, replay.prompts[0])) return 'stale'
+        const current = await firstRequest(row, key)
+        if (current?.detail?.key !== wanted || !current.detail.answers?.includes(choice)) return 'stale'
+        if (!(await stillWaiting())) return 'stale'
+        const result = await call<{ status: string; prompt_id: string }>('approval.respond', {
+          session_id, prompt_id: p.request_id, execution_generation: p.execution_generation, choice,
+        })
+        return result.status === 'resolved' && result.prompt_id === p.request_id ? 'accepted' : 'stale'
+      } finally {
+        await call('session.close', { session_id }).catch(() => {})
+      }
+    }
+    if (!(await stillWaiting())) return 'stale'
+    if (row.turn_started_at === undefined) {
+      const again = await firstRequest(row, key)
+      if (again?.detail?.key !== wanted || !again.detail.answers?.includes(choice)) return 'stale'
+    }
+    const result = await call<{ resolved: number }>('approval.respond', { session_id, request_id: p.request_id, choice })
+    return result.resolved === 1 ? 'accepted' : 'stale'
+  }
+
+  async function asking(row: LiveRow, chat: Live) {
+    const request = await firstRequest(row, chat.key)
+    if (!request) return answered(chat)
+    const p = request.params ?? {}
+    const detail = request.detail
+    const snapshot = JSON.stringify(detail)
+    if (snapshot === chat.detail && request.id === chat.ask) return
+    if (request.id !== chat.ask) {
+      const result = await answered(chat)
+      if (result) return result
+    }
+    const owner = await ownerOf(chat.key)
+    if (!owner || owner.source === GROUP_CHAT) return 'retry'
+    // Keep the original note's inputs. The extra fields on a gateway
+    // approval belong to the private card alone.
+    const ask = askText(request.method, p.gateway ? { command: p.command, description: p.description, choices: p.choices } : p)!
+    const result = await tell({ kind: 'ask', key: request.id, ask: detail, note: askNote(await nameOf(owner.profile), { id: chat.key, profile: owner.profile }, ask) }, chat.turn)
+    if (result === 'retry' || result === 'stale') return result
+    chat.ask = request.id
+    chat.decision = detail?.key
+    chat.detail = snapshot
+    return 'sent'
+  }
+
+  // Keep the original cutoff through a failed look. In particular a short
+  // reply needn't grow the count or give us another change event.
+  async function finish(chat: Live) {
+    const result = await finished(chat).catch(() => 'retry' as const)
+    if (result === 'retry') return
+    chat.busy = false
+    chat.pending = undefined
+  }
+
+  async function finished(chat: Live, initial?: string) {
+    const since = chat.pending
+    // Hermes may still be saving the reply (or the conversation itself).
     for (let attempt = 0; attempt < 3; attempt++) {
-      if (attempt) await pause(1500)
-      const owner = await ownerOf(chat.key, attempt > 0)
+      if (attempt && initial === undefined) await pause(1500)
+      const owner = await ownerOf(chat.key, attempt > 0).catch(() => undefined)
       if (!owner) continue
       if (owner.source === GROUP_CHAT) return
-      const res = await get<{ messages?: MessageRow[] }>(`/api/sessions/${q(chat.key)}/messages?profile=${q(owner.profile)}&order=latest&limit=20`)
-      const messages = chronological(res?.messages ?? [])
+      const res = await get<{ messages?: MessageRow[] }>(`/api/sessions/${q(chat.key)}/messages?profile=${q(owner.profile)}&order=latest&limit=20`).catch(() => null)
+      if (!Array.isArray(res?.messages)) continue
+      const messages = chronological(res.messages)
+      const answer = messages.findLast((m) => m.role === 'assistant')
+      // Replacing an answer can reuse its timestamp, or even its row.
+      const identity = answer && createHash('sha256').update(JSON.stringify([
+        answer.id, answer.timestamp, answer.content, answer.display_kind,
+      ])).digest('hex')
+      if (initial !== undefined && typeof chat.baseline === 'number') {
+        // A later read can't move the inventory's count or time forward.
+        // If a change intervened, leave the next look the original cutoff.
+        if (messages.length > chat.count || (answer?.timestamp ?? 0) * 1000 > chat.baseline) {
+          chat.pending = chat.baseline
+          chat.baseline = undefined
+        } else if (!unnamed && !changed.has(initial) && !changed.has(chat.key)) chat.baseline = identity
+        return
+      }
       if (owner.source === RUN && !repliedIn(messages)) return
       if (owner.source !== RUN) await settle(owner.profile, chat.key, messages)
-      // A chat opened again isn't a reply: its newest answer is older than the last look.
-      const answeredAt = messages.findLast((m) => m.role === 'assistant')?.timestamp ?? 0
-      if (since && answeredAt * 1000 < since - SLACK_MS) return
-      // Told once, however many ways it's seen. On a busy turn (!since), Hermes may still be saving a new reply;
-      // if none arrives across attempts, fall through and emit `ended` so Live Activities never stick on "Working...".
-      if (answeredAt && answeredAt === chat.told) {
-        if (since) return
-        continue
-      }
-      const note = replyNote(await nameOf(owner.profile), { id: chat.key, profile: owner.profile }, messages)
-      if (!note) continue
-      chat.told = answeredAt
-      return tell({ kind: 'note', note })
+      if (since && (answer?.timestamp ?? 0) * 1000 < since - SLACK_MS) return
+      if (typeof chat.baseline === 'number' && (answer?.timestamp ?? 0) * 1000 <= chat.baseline) return
+      const seen = identity && (identity === chat.told || identity === chat.baseline)
+      if (seen && since) return
+      const note = !seen && replyNote(await nameOf(owner.profile), { id: chat.key, profile: owner.profile }, messages)
+      if (!note && attempt < 2) continue
+      if (!note && since) return
+
+      const current = await readTurns()
+      const row = current.get(chat.key)
+      if (current.has(chat.key) && (!row || row.status !== 'idle')) return 'retry'
+      const settlement = await answered(chat)
+      if (settlement) return 'retry'
+      if (!note) return tell({ kind: 'ended', tag: chatTag(chat.key) }, chat.turn)
+      const result = await tell({ kind: 'note', note }, chat.turn)
+      if (result === 'retry' || result === 'stale') return result
+      chat.told = identity
+      chat.baseline = undefined
+      return
     }
-    // Stopped, or failed: no note, but the turn's over.
-    if (!since) tell({ kind: 'ended', tag: chatTag(chat.key) })
+    return 'retry'
   }
 
   /** A routine the agent set up in this chat (one Murmur may not have seen made) reports to it. */
@@ -323,8 +611,8 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
   async function runsOf(agent: string) {
     // Only Hermes's scheduler makes chats from "cron", so these are all runs.
     const res = await get<{ sessions?: SessionRow[] }>(`/api/sessions?profile=${q(agent)}&source=cron&order=recent&limit=20`)
-    if (!res) return
-    const rows = (res.sessions ?? []).map(
+    if (!Array.isArray(res?.sessions)) return
+    const rows = res.sessions.map(
       (s): RunRow & { routineId?: string; endedAt?: number } => ({
         id: s.id,
         startedAt: s.started_at ?? 0,
@@ -338,19 +626,22 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
     memories.set(agent, memory)
     if (!landed.length) return
     const jobs = await jobsOf(agent)
+    const revisit = (id: string) => {
+      memory.done.delete(id)
+      memory.going.add(id)
+    }
     const found = new Map<JobRow, Finding[]>()
     for (const run of landed) {
       const routineId = run.routineId ?? (await get<SessionRow>(`/api/sessions/${q(run.id)}?profile=${q(agent)}`))?.cron_job_id
       const said = await get<{ messages?: MessageRow[] }>(`/api/sessions/${q(run.id)}/messages?profile=${q(agent)}&order=latest&limit=20`)
       // Hermes didn't answer: the next look tries this run again.
-      if (!jobs || !said) {
-        memory.done.delete(run.id)
-        memory.going.add(run.id)
+      if (!jobs || !Array.isArray(said?.messages)) {
+        revisit(run.id)
         continue
       }
       const job = jobs.find((j) => j.id === routineId)
       if (job && deliversElsewhere(job.deliver)) continue
-      const messages = chronological(said.messages ?? [])
+      const messages = chronological(said.messages)
       const chat = job && reportsTo(job)
       const routine = (job?.name || job?.prompt || runTitle(run.title) || 'Routine').trim()
       // A run you've replied in is a conversation, told like any chat.
@@ -360,12 +651,11 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
         const failing = job && failingOf(job)
         const counted = Date.parse(String(job?.last_run_at ?? '')) >= run.startedAt * 1000
         if (job && !counted && now() - (run.endedAt ?? run.startedAt) * 1000 < 60_000) {
-          memory.done.delete(run.id)
-          memory.going.add(run.id)
+          revisit(run.id)
           continue
         }
         const note = failing?.times === 1 && counted && runNote({ agentId: agent, runId: run.id, routine, text: couldntRun(failing.why), chat: chat || undefined })
-        if (note) tell({ kind: 'note', note })
+        if (note && await tell({ kind: 'note', note }) === 'retry') revisit(run.id)
         continue
       }
       const text = chat ? findingIn(messages) : (messages.findLast((m) => m.role === 'assistant' && m.content?.trim())?.content ?? '').trim()
@@ -373,7 +663,7 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
       if (!text || isQuiet(text)) continue
       if (job && chat) found.set(job, [...(found.get(job) ?? []), { run: run.id, at: (run.endedAt ?? run.startedAt) * 1000 }])
       const note = runNote({ agentId: agent, runId: run.id, routine, text, chat: chat || undefined })
-      if (note) tell({ kind: 'note', note })
+      if (note && await tell({ kind: 'note', note }) === 'retry') revisit(run.id)
     }
     // Kept with the routine, so the chat it reports to still has them when Hermes lists only its newest runs.
     for (const [job, list] of found) {
@@ -389,7 +679,8 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
   async function groups() {
     let list: WireRoom[]
     try {
-      list = (await call<{ rooms: WireRoom[] }>('groups.list', { limit: 200 })).rooms ?? []
+      list = (await call<{ rooms: WireRoom[] }>('groups.list', { limit: 200 })).rooms
+      if (!Array.isArray(list)) return
     } catch (error) {
       if (missing(error)) return // A Hermes from before group chats.
       throw error
@@ -397,8 +688,10 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
     const present = new Set(list.map((r) => r.room_id))
     for (const [id, room] of rooms) {
       if (present.has(id)) continue
-      for (const key of room.asks) tell({ kind: 'answered', key })
-      rooms.delete(id)
+      for (const key of room.asks) {
+        if (await tell({ kind: 'answered', tag: groupTag(id), key, decision: key }) !== 'retry') room.asks.delete(key)
+      }
+      if (!room.asks.size) rooms.delete(id)
     }
     for (const room of list) await groupOf(room)
   }
@@ -429,20 +722,21 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
     }
     for (const key of asks) {
       if (open.has(key)) continue
+      const result = await tell({ kind: 'answered', tag: groupTag(group.id), key, decision: key, ...(isLive && { going: true }) })
+      if (result === 'retry') return
       asks.delete(key)
-      tell({ kind: 'answered', key, ...(isLive && { going: true }) })
     }
     for (const [key, action] of open) {
       if (asks.has(key)) continue
-      asks.add(key)
       const who = roster.find((m) => m.id === action.member_id)?.name ?? 'An agent'
-      tell({ kind: 'ask', key, note: groupAskNote(group, who) })
+      const result = await tell({ kind: 'ask', key, note: groupAskNote(group, who) })
+      if (result !== 'retry' && result !== 'stale') asks.add(key)
     }
-    rooms.set(room.room_id, { seq, live: isLive, asks })
     if (known?.live && !isLive) {
       const note = groupNote({ ...group, lastLine: lastLine(events, roster) })
-      tell(note ? { kind: 'note', note } : { kind: 'ended', tag: groupTag(group.id) })
+      if (await tell(note ? { kind: 'note', note } : { kind: 'ended', tag: groupTag(group.id) }) === 'retry') return
     }
+    rooms.set(room.room_id, { seq, live: isLive, asks })
   }
 
   /** A room's newest events: enough to say whether a round is running, reading further back while one runs long. */
@@ -457,7 +751,7 @@ export function createWatcher({ call, get, tell, now = Date.now, pause = (ms) =>
   /** Whether a round is running somewhere, so groups are looked at often. */
   const rounds = () => [...rooms.values()].some((r) => r.live)
 
-  return { chats, busy, runs, groups, rounds, heard }
+  return { chats, busy, runs, groups, rounds, heard, identity, answer, selection }
 }
 
 /** Oldest first, in the order Hermes saved them (its ids count up; two can share a timestamp). */
@@ -508,7 +802,7 @@ function loop(pass: () => Promise<void>, every: () => number) {
 }
 
 /** Watches one Hermes until stopped, telling `tell` what the person should hear. */
-export function watchHermes(hermes: Hermes, tell: (moment: Moment) => void) {
+export function watchHermes(hermes: Hermes, tell: Tell, changedChat?: (id: string) => void, observed?: WatchDeps['observed']) {
   const loops: ReturnType<typeof loop>[] = []
   const socket = openSocket(hermes, {
     onOpen: () => loops.forEach((l) => l.soon(0)),
@@ -524,7 +818,9 @@ export function watchHermes(hermes: Hermes, tell: (moment: Moment) => void) {
     },
   })
   const watcher = createWatcher({
+    hermes: hermes.target.id,
     call: socket.call,
+    changedChat, observed,
     get: (path) => hermes.read(path, 10_000),
     tell,
   })
@@ -533,9 +829,42 @@ export function watchHermes(hermes: Hermes, tell: (moment: Moment) => void) {
   const runs = loop(watcher.runs, () => 60_000)
   loops.push(chats, groups, runs)
   return {
+    identity: watcher.identity,
+    selection: watcher.selection,
+    async answer(...args: Parameters<typeof watcher.answer>) {
+      const result = await answerOnce(hermes, ...args)
+      chats.soon(0)
+      return result
+    },
     stop() {
       for (const l of loops) l.stop()
       socket.close()
     },
+  }
+}
+
+/** An answer can come after Murmur restarted, with no watcher left.
+ * Open only long enough to check and answer it. */
+export async function answerOnce(hermes: Hermes, ...args: Parameters<ReturnType<typeof createWatcher>['answer']>) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(args[1])) return 'stale'
+  return withWatcher(hermes, (watcher) => watcher.answer(...args))
+}
+
+export function selectionOnce(hermes: Hermes, chat: string, includeMissing = false) {
+  return withWatcher(hermes, (watcher) => watcher.selection(chat, includeMissing))
+}
+
+async function withWatcher<T>(hermes: Hermes, read: (watcher: ReturnType<typeof createWatcher>) => Promise<T>) {
+  let socket!: ReturnType<typeof openSocket>
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await new Promise<void>((resolve, reject) => {
+      timer = setTimeout(reject, 10_000)
+      socket = openSocket(hermes, { onOpen: resolve })
+    })
+    return await read(createWatcher({ hermes: hermes.target.id, call: socket.call, get: (path) => hermes.read(path, 10_000), tell: () => {} }))
+  } finally {
+    clearTimeout(timer)
+    socket?.close()
   }
 }

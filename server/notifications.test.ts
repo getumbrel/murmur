@@ -1,4 +1,4 @@
-import { createECDH } from 'node:crypto'
+import { createDecipheriv, createECDH } from 'node:crypto'
 import http from 'node:http'
 import type net from 'node:net'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
@@ -7,7 +7,12 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Note } from '../shared/notes.ts'
 import { startServer } from './app.ts'
-import { useEnv } from './config.ts'
+import { createAskAgain } from './ask-again.ts'
+import type { NotifyOptions } from './notifications.ts'
+import { createWatcher } from './watch.ts'
+import { readOnlyApprovals } from '../shared/live-fixtures.ts'
+import { questionTag, liveAsk, type LiveSelection } from '../shared/live.ts'
+import { addTarget, removeTarget, useEnv } from './config.ts'
 import { reload } from './connection.ts'
 import { createNotifications, pushAddress, sendState, TAB_TTL_MS, type ActivityState, type NativeNote } from './notifications.ts'
 import type { Moment } from './watch.ts'
@@ -35,36 +40,49 @@ let dir: string
 let server: http.Server
 let base: string
 let stop: () => void
-let tell: ((moment: Moment) => void) | undefined
+let tell: ((moment: Moment, turn?: string) => void) | undefined
+const from = new Map<string, (moment: Moment, turn?: string) => void>()
 let watching: number
 let pushes: { endpoint: string; payload: Record<string, any>; urgency: string; ttl: number }[]
 let shown: NativeNote[]
-let updates: { address: string; state: ActivityState }[]
-let answer: (endpoint: string) => PushResult
+let updates: { address: string; state: ActivityState; rev?: number; q?: string; sealed?: string; until?: number }[]
+let retry: ReturnType<typeof createNotifications>['retry']
+let answer: (endpoint: string) => PushResult | Promise<PushResult>
 
-async function start({ native = false } = {}) {
+async function start({ native = false, approvals, identity, selection, connect }: {
+  connect?: NotifyOptions['watch']
+  selection?: ReturnType<typeof createWatcher>['selection']
+  identity?: ReturnType<typeof createWatcher>['identity']
+  native?: boolean
+  approvals?: (hermes: string) => ReturnType<typeof createWatcher>['answer']
+} = {}) {
   const notifications = createNotifications({
     file: () => join(dir, 'notifications.json'),
     notify: native ? (n) => void shown.push(n) : undefined,
-    watch: (_hermes, onMoment) => {
+    watch: connect ?? ((_hermes, onMoment) => {
       watching++
+      from.set(_hermes.target.id, onMoment)
       tell = onMoment
       return {
+        selection,
+        identity: identity ?? (async () => ({ agent: { id: 'atlas', name: 'Atlas', hue: 28, seed: 'atlas' }, title: 'Trip', since: 5000 })),
+        answer: approvals?.(_hermes.target.id) ?? (async () => 'accepted'),
         stop: () => {
           watching--
           tell = undefined
         },
       }
-    },
+    }),
     push: async (sub, payload, _keys, options) => {
       pushes.push({ endpoint: sub.endpoint, payload: JSON.parse(payload), urgency: options.urgency, ttl: options.ttl })
       return answer(sub.endpoint)
     },
-    update: async (address, state) => {
-      updates.push({ address, state })
+    update: async (address, state, _keys, extra) => {
+      updates.push({ address, state, ...extra })
       return answer(address)
     },
   })
+  retry = notifications.retry
   server = http.createServer(async (req, res) => {
     if (!(await notifications.handle(req, res, new URL(req.url!, 'http://x').pathname))) res.writeHead(404).end()
   })
@@ -87,6 +105,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'murmur-notify-'))
   useEnv({ DATA_DIR: dir, HERMES_URL: 'http://hermes.test:9119' })
   reload()
+  from.clear()
   watching = 0
   pushes = []
   shown = []
@@ -405,11 +424,12 @@ describe('catching up', () => {
     await start()
     await register(1)
     tell!(reply('a', 'First'))
-    tell!({ kind: 'ask', key: 'srq-1', note: ask })
+    tell!({ kind: 'ask', key: 'srq-1', note: ask, ask: { key: 'k', words: 'Open' } })
     const [question] = await shownOn(1, idOf(0))
-    expect(question).toMatchObject({ body: ask.body, data: { ask: true } })
+    expect(question).toMatchObject({ body: ask.body, data: { ask: true, kind: 'ask', q: questionTag('k') } })
     expect(pushes[0].payload.notification.data).not.toHaveProperty('ask')
-    expect(pushes[1].payload.notification.data).toMatchObject({ ask: true })
+    expect(pushes[1].payload.notification.data).toMatchObject({ ask: true, kind: 'ask', q: questionTag('k') })
+    expect(pushes[0].payload.notification.data.kind).toBe('reply')
   })
 
   it('only the newest note for each chat', async () => {
@@ -428,7 +448,7 @@ describe('catching up', () => {
     tell!({ kind: 'ask', key: 'srq-1', note: ask })
     tell!(reply('a', 'Seen on the laptop'))
     tell!(reply('b', 'Still news'))
-    tell!({ kind: 'answered', key: 'srq-1' })
+    tell!({ kind: 'answered', tag: ask.tag, decision: 'srq-1', key: 'srq-1' })
     await beat('t1', { device: laptop, active: true, viewing: 'murmur:chat:a' })
     expect((await shownOn(1)).map((m) => m.body)).toEqual(['Still news'])
   })
@@ -518,7 +538,7 @@ describe('questions', () => {
     const laptop = await register(2)
     await beat('t1', { device: laptop, active: true, viewing: 'murmur:chat:c2' })
     tell!({ kind: 'ask', key: 'srq-1', note: ask })
-    tell!({ kind: 'answered', key: 'srq-1' })
+    tell!({ kind: 'answered', tag: ask.tag, decision: 'srq-1', key: 'srq-1' })
     await post('/murmur/presence', { tab: 't1', gone: true })
     expect(pushes).toEqual([])
   })
@@ -567,6 +587,1002 @@ describe('Live Activities', () => {
     expect((await track(2, 'murmur:group:g1')).status).toBe(200)
   })
 
+  const key = Buffer.alloc(32, 5).toString('base64url')
+  const detail = { key: 'q', words: 'Private words' }
+
+  it('only seals for a phone that knows how to open it and never saves its key', async () => {
+    await start()
+    expect((await track(1, ask.tag, { key: key.slice(1), knows: 2 })).status).toBe(422)
+    await track(1, ask.tag, { key, knows: 2 })
+    await track(2, ask.tag, { key })
+    await track(3, ask.tag, { knows: 2 })
+    tell!({ kind: 'ask', key: 'q', note: ask, ask: detail })
+    expect(updates.map((u) => u.sealed)).toEqual([expect.stringMatching(/^[a-zA-Z0-9_-]+$/), undefined, undefined])
+    expect(JSON.stringify(updates)).not.toContain('Private words')
+    expect(readFileSync(join(dir, 'notifications.json'), 'utf8')).not.toContain(key)
+  })
+
+  it.each([400, 413])('remembers a refusal (%s) for one hour only after the old word works', async (status) => {
+    await start()
+    await track(1, ask.tag, { key, knows: 2 })
+    let fail = true
+    answer = () => ({ gone: false, status: fail || updates.at(-1)?.sealed ? status : 201 })
+    const asking = async () => {
+      tell!({ kind: 'ask', key: 'q', note: ask, ask: detail })
+      await settle()
+    }
+    await asking()
+    fail = false
+    await asking()
+    await asking()
+    expect(updates.map((u) => !!u.sealed)).toEqual([true, false, true, false, false])
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3600_001)
+    await asking()
+    expect(updates.slice(-2).map((u) => !!u.sealed)).toEqual([true, false])
+    clock.mockRestore()
+    retry('env', 'c2', 'waiting', Date.now() + 60000, { id: 'kept' })
+    expect(updates.at(-1)?.state).toBe('asking')
+    tell!({ kind: 'ended', tag: ask.tag })
+    expect(updates.at(-1)?.state).toBe('done')
+  })
+
+  it.each([true, false])('keeps Cancel alone in the private wait, including on replay (kept first: %s)', async (first) => {
+    await start()
+    const device = await register(1)
+    const keep = () => retry('env', 'c2', 'waiting', Date.now() + 60_000, { id: 'kept', now: false })
+    if (first) keep()
+    await track(1, ask.tag, { key, knows: 2 })
+    await post('/murmur/notifications/activities', { device, tag: ask.tag, knows: 2 })
+    if (!first) keep()
+    await settle()
+    const expected = { v: 1, wait: { id: 'kept', now: false } }
+    expect(pushes[0].payload.live.detail).toEqual(expected)
+    const seal = Buffer.from(updates[0].sealed!, 'base64url')
+    const open = createDecipheriv('aes-256-gcm', Buffer.from(key, 'base64url'), seal.subarray(0, 12))
+    open.setAAD(Buffer.from('murmur-live-1 waiting'))
+    open.setAuthTag(seal.subarray(-16))
+    expect(JSON.parse(Buffer.concat([open.update(seal.subarray(12, -16)), open.final()]).toString())).toEqual(expected)
+  })
+
+  it('waits past a late end, resumes and ends, leaving older phones at done', async () => {
+    await start()
+    await track(1, ask.tag, { key, knows: 2 })
+    await track(2)
+    const at = Date.now() + 60000
+    retry('env', 'c2', 'waiting', at, { id: 'kept' })
+    tell!({ kind: 'ended', tag: ask.tag })
+    await settle()
+    expect(updates[0].until).toBe(Math.floor(at / 1000))
+    retry('env', 'c2', 'working')
+    retry('env', 'c2', 'done')
+    await settle()
+    expect(told()).toEqual(['01 waiting', '02 done', '01 working', '01 done'])
+  })
+
+  it('sends the whole update by subscription only to the device that asked for it', async () => {
+    await start()
+    const device = await register(1)
+    await register(2)
+    const path = '/murmur/notifications/activities'
+    expect((await post(path, { device: 'unknown', tag: ask.tag })).status).toBe(422)
+    expect((await post(path, { device, tag: ask.tag })).status).toBe(200)
+    await beat('t', { active: true, device })
+    tell!({ kind: 'ask', note: ask, key: 'q', ask: detail })
+    await settle()
+    expect(to()).toEqual(['device-1'])
+    expect(pushes[0].payload).toEqual({ live: {
+      tag: ask.tag, state: 'asking', q: questionTag(detail.key), detail: { v: 1, ask: detail }, title: 'Trip', href: ask.href, since: 5000,
+      agent: { id: 'atlas', name: 'Atlas', hue: 28, seed: 'atlas' },
+    } })
+    tell!({ kind: 'answered', tag: ask.tag, decision: 'q', key: 'q', going: true })
+    tell!({ kind: 'ended', tag: ask.tag })
+    await settle()
+    expect(pushes.map((p) => p.payload.live.state)).toEqual(['asking', 'working', 'done'])
+  })
+
+  it('uses the ordinary ask if the live push fails, and sends the reply after done', async () => {
+    await start()
+    const device = await register(1)
+    await post('/murmur/notifications/activities', { device, tag: ask.tag })
+    answer = () => ({ status: pushes.length === 1 ? 503 : 201, gone: false })
+    tell!({ kind: 'ask', note: ask, key: 'q', ask: detail })
+    await settle()
+    tell!({ kind: 'answered', tag: ask.tag, key: 'q', decision: detail.key })
+    tell!({ kind: 'note', note: { ...note, tag: ask.tag } })
+    await settle()
+    expect(pushes.map((p) => p.payload.live?.state ?? p.payload.notification.body)).toEqual(['asking', ask.body, 'done', note.body])
+  })
+
+  it('does not revive an old forwarder’s ended wait, even with another update queued', async () => {
+    await start()
+    await track(1, ask.tag, { key, knows: 2 })
+    answer = () => ({ status: updates.length === 1 ? 400 : 201, gone: false })
+    retry('env', 'c2', 'waiting', Date.now() + 120000, { id: 'kept' })
+    tell!({ kind: 'ended', tag: ask.tag })
+    retry('env', 'c2', 'working')
+    await settle()
+    expect(told()).toEqual(['01 waiting', '01 done'])
+  })
+
+  const path = '/murmur/notifications/activities'
+  const states = () => pushes.map((p) => p.payload.live?.state ?? p.payload.notification.body)
+  const ok = { status: 201, gone: false }
+  function defer() {
+    let release!: (value: PushResult) => void
+    const result = new Promise<PushResult>((resolve) => { release = resolve })
+    answer = () => result
+    return () => { answer = () => ok; release(ok) }
+  }
+
+  describe('one current turn', () => {
+    const older = { id: 'r1', session_key: 'c2', status: 'waiting', turn_started_at: 100 }
+    const later = { ...older, id: 'r2', turn_started_at: 102 }
+    const command = (words: string) => ({ id: 'q', method: 'approval', params: {
+      request_id: 'i', command: words, choices: ['once', 'deny'], pattern_key: 'recursive delete', pattern_keys: ['recursive delete'],
+    } })
+    const target = { hermes: 'env', tag: ask.tag }
+    const read = async () => (await (await post('/murmur/notifications/live', target)).json() as { live: LiveSelection }).live
+    const press = async (key: string) => (await post('/murmur/notifications/answers', { ...target, key, choice: 'once' })).json()
+    const routes = () => JSON.parse(readFileSync(join(dir, 'notifications.json'), 'utf8')).routes
+
+    async function setup() {
+      const state = { rows: [older], online: true, readable: true, words: 'echo one', later: 'echo later', outer: 'q', changed: undefined as undefined | ((id: string) => void), actions: [] as unknown[] }
+      let watcher!: ReturnType<typeof createWatcher>
+      const startWatching = () => start({
+        connect: (hermes, tell, changedChat, observed) => {
+          watcher = createWatcher({
+            hermes: hermes.target.id, tell, changedChat: (id) => (state.changed ?? changedChat)?.(id), observed, pause: async () => {},
+            get: async <T,>(path: string) => path === '/api/status' ? { version: '0.22.7' } as T : null,
+            call: async <T,>(method: string, params?: Record<string, unknown>) => {
+              if (method === 'profiles.list') return { profiles: [{ name: 'atlas' }] } as T
+              if (method === 'session.list') return { sessions: [{ id: 'c2' }] } as T
+              if (method === 'session.active_list' && state.readable) return { sessions: state.rows } as T
+              if (method === 'session.events.since') return { open_requests: [
+                { ...command(params?.session_id === 'r1' ? state.words : state.later), id: state.outer },
+              ] } as T
+              if (method === 'approval.respond') {
+                state.actions.push(params)
+                return { resolved: 1 } as T
+              }
+              throw Error(method)
+            },
+          })
+          return { stop() {}, answer: watcher.answer, selection: watcher.selection,
+            identity: async (id) => state.online ? watcher.identity(id) : undefined }
+        },
+      })
+      await startWatching()
+      const body = { device: await register(1), tag: ask.tag, hermes: 'env', knows: 2 }
+      await post(path, body)
+      const poll = async () => { await watcher.chats(); await settle() }
+      const restart = async () => { stop(); await startWatching() }
+      return { state, poll, restart, body, watcher }
+    }
+
+    it.each(['working', 'waiting', 'idle', 'tied'])('checks both runtimes on a press with a newer one %s', async (status) => {
+      const { state, poll } = await setup()
+      await poll()
+      const issued = (await read()).detail!.ask!.key
+      state.rows = [older, status === 'tied' ? { ...later, turn_started_at: 100 } : { ...later, status }]
+      await poll()
+      expect(await press(issued)).toMatchObject({ result: 'stale' })
+      expect(state.actions).toEqual([])
+      if (status === 'waiting') {
+        expect(await press((await read()).detail!.ask!.key)).toMatchObject({ result: 'accepted' })
+        expect(state.actions).toEqual([{ session_id: 'r2', request_id: 'i', choice: 'once' }])
+      }
+    })
+
+    it.each(['same', 'runtime', 'start', 'both', 'request', 'correction'])('turn ownership on a second wait with %s', async (stage) => {
+      const { state, poll } = await setup()
+      state.later = state.words
+      await poll()
+      const first = await read()
+      const issued = first.detail!.ask!.key
+      if (stage === 'request') state.outer = 'new'
+      if (stage === 'correction') state.words = 'echo corrected'
+      state.rows = [{ ...older, id: ['runtime', 'both'].includes(stage) ? later.id : older.id,
+        turn_started_at: ['start', 'both'].includes(stage) ? later.turn_started_at : older.turn_started_at }]
+      await poll()
+      const next = await read()
+      const result = await press(issued)
+      if (stage === 'same') {
+        expect(next.q).toBe(first.q)
+        expect(result).toMatchObject({ result: 'accepted' })
+        expect(state.actions).toHaveLength(1)
+        return
+      }
+      expect.soft(next.q).not.toBe(first.q)
+      expect.soft(result).toMatchObject({ result: 'stale', live: { state: 'asking', q: next.q } })
+      expect.soft(state.actions).toEqual([])
+      expect(pushes.at(-1)?.payload.live.q).toBe(next.q)
+      expect(pushes.at(-1)?.payload.live.silent).toBeUndefined()
+    })
+
+    it.each(['offline', 'refused'])('turn ownership retries restored work through %s', async (stage) => {
+      const { state, poll, restart } = await setup()
+      await poll()
+      await restart()
+      state.rows = [{ ...later, status: 'working' }]
+      if (stage === 'offline') state.online = false
+      else answer = () => ({ status: 503, gone: false })
+      await poll()
+      state.online = true
+      answer = () => ok
+      await poll()
+      await poll()
+      expect(states()).toEqual(stage === 'offline' ? ['asking', 'working'] : ['asking', 'working', 'working'])
+      expect(routes()).toHaveLength(1)
+    })
+
+    const failed = [{ role: 'user', id: 1, content: 'Earlier' }, { role: 'assistant', id: 2, display_kind: 'failed_turn' }]
+    const scheduler = (read = async () => failed, tell?: typeof retry) => createAskAgain({
+      file: () => join(dir, 'wait.json'), tell, hermes: () => ({
+        open: () => { throw Error() },
+        read: async <T,>() => ({ messages: await read() }) as T,
+      }),
+    })
+    const save = (store: ReturnType<typeof scheduler>) => store.hold('env', 'atlas', 'c2', Date.now() + 600000, 1)
+
+    it.each(['empty', 'after poll starts', 'restart', 'no event', 'read before poll', 'cancel'])(
+      'drops a delayed wait behind a newer question on both phones (%s)', async (stage) => {
+        const { state, poll, watcher } = await setup()
+        state.rows = []
+        await track(1, ask.tag, { key, knows: 2 })
+        if (stage === 'restart') {
+          const original = scheduler()
+          expect(await save(original)).toBeTruthy()
+          original.stop()
+        }
+        let release!: () => void
+        const gate = new Promise<void>((done) => { release = done })
+        const store = scheduler(async () => { await gate; return failed }, retry)
+        const pending = stage === 'restart' ? store.resume() : save(store)
+        state.rows = [later]
+        if (stage === 'empty' || stage === 'cancel') watcher.heard({ type: 'sessions.changed', payload: {} })
+        if (stage === 'read before poll') {
+          expect((await read()).state).toBe('asking')
+          release()
+          await pending
+        }
+        const checking = poll()
+        if (stage === 'after poll starts') watcher.heard({ type: 'sessions.changed', payload: { changes: [{ session_ids: ['c2'] }] } })
+        await checking
+        const first = await read()
+        expect(first.state).toBe('asking')
+        release()
+        await pending
+        const held = store.list('env')
+        if (stage === 'cancel' && held[0]) store.cancel('env', 'c2', held[0].id)
+        await settle()
+        expect.soft(held).toEqual([])
+        expect.soft(await press('previous')).toMatchObject({ result: 'stale', live: { state: 'asking', q: first.q } })
+        expect.soft(states()).toEqual(['asking'])
+        expect.soft(told()).toEqual(['01 asking'])
+        store.stop()
+      })
+
+    it('checks the saved tail again even with no active turn', async () => {
+      const { state } = await setup()
+      state.rows = []
+      let reads = 0
+      const store = scheduler(async () => ++reads === 1 ? failed : [], retry)
+      expect(await save(store)).toBe(false)
+      expect(states()).toEqual([])
+      store.stop()
+    })
+
+    it.each(['idle', 'absent', 'waiting'])('retries a refused restored state until delivered (%s)', async (stage) => {
+      const { state, poll, restart } = await setup()
+      await poll()
+      if (stage === 'waiting') {
+        const earlier = scheduler()
+        await save(earlier)
+        earlier.stop()
+      }
+      await restart()
+      state.rows = stage === 'idle' ? [{ ...older, status: 'idle' }] : []
+      answer = () => ({ status: 503, gone: false })
+      const store = scheduler(undefined, retry)
+      if (stage === 'waiting') await store.resume()
+      else await poll()
+      await settle()
+      const word = stage === 'waiting' ? stage : 'gone'
+      expect(states()).toEqual(['asking', word])
+      await poll()
+      expect(routes()).toHaveLength(1)
+      answer = () => ok
+      await poll()
+      await poll()
+      expect(states()).toEqual(['asking', word, word, word])
+      expect(routes()).toHaveLength(stage === 'waiting' ? 1 : 0)
+      store.stop()
+    })
+
+    it('keeps a refused unsubscribe through restart without restoring the question', async () => {
+      const { poll, restart, body } = await setup()
+      await poll()
+      answer = () => ({ status: 503, gone: false })
+      await fetch(base + path, { method: 'DELETE', body: JSON.stringify(body) })
+      await settle()
+      await restart()
+      answer = () => ok
+      await poll()
+      await poll()
+      expect(states()).toEqual(['asking', 'gone', 'gone'])
+      expect(routes()).toEqual([])
+    })
+
+    it('withdraws a cancelled wait on the next good read', async () => {
+      const { state, poll } = await setup()
+      state.rows = []
+      const store = scheduler(undefined, retry)
+      await save(store)
+      await settle()
+      state.readable = false
+      store.cancel('env', 'c2', store.list('env')[0].id)
+      await settle()
+      state.readable = true
+      await poll()
+      await poll()
+      expect(states()).toEqual(['waiting', 'gone'])
+      expect(routes()).toEqual([])
+      store.stop()
+    })
+
+    it.each(['late hold', 'working', 'asking'])('turn ownership through a delayed check at %s', async (stage) => {
+      const { state, poll, watcher } = await setup()
+      await track(1, ask.tag, { key, knows: 2 })
+      const rows = [{ role: 'user', id: 1, content: 'Earlier' }, { role: 'assistant', id: 2, display_kind: 'failed_turn' }]
+      let release!: () => void
+      const gate = new Promise<void>((done) => { release = done })
+      let checking = false
+      const store = createAskAgain({ file: () => join(dir, 'wait.json'), tell: retry, hermes: () => ({
+        open: () => { throw Error() },
+        read: async <T,>() => {
+          if (!checking && stage !== 'late hold') return { messages: rows } as T
+          await gate
+          return { messages: checking ? [...rows, { role: 'user', id: 3, content: 'Later' }] : rows } as T
+        },
+      }) })
+      state.rows = []
+      const hold = store.hold('env', 'atlas', 'c2', Date.now() + 600000, 1)
+      if (stage !== 'late hold') {
+        await hold
+        await settle()
+        checking = true
+      }
+      let check: Promise<unknown> | undefined
+      state.changed = (id) => { check = store.changed('env', id) }
+      const expected = stage === 'working' ? 'working' : 'asking'
+      state.rows = [{ ...later, status: expected === 'working' ? 'working' : 'waiting' }]
+      watcher.heard({ type: 'sessions.changed', payload: { changes: [{ session_ids: ['c2'] }] } })
+      await poll()
+      expect.soft((await read()).state).toBe(expected)
+      expect.soft(await press('previous')).toMatchObject({ result: 'stale', live: { state: expected } })
+      release()
+      await check
+      await hold
+      await settle()
+      expect.soft(store.list('env')).toEqual([])
+      if (stage === 'late hold') await store.cancel('env', 'c2', store.list('env')[0]?.id)
+      state.rows = [later]
+      await poll()
+      store.stop()
+      expect.soft(states().at(-1)).toBe('asking')
+      expect.soft(told().at(-1)).toBe('01 asking')
+      expect((await read()).state).toBe('asking')
+    })
+
+    it.each(['idle', 'absent', 'replace', 'downgrade', 'delete'])('withdraws after restart on %s', async (stage) => {
+      const { state, poll, restart, body } = await setup()
+      await poll()
+      await restart()
+      state.online = false
+      state.readable = false
+      await expect(poll()).rejects.toThrow()
+      expect(states()).toEqual(['asking'])
+      expect(routes()).toHaveLength(1)
+      state.readable = true
+      if (stage === 'idle' || stage === 'absent') {
+        state.rows = stage === 'idle' ? [{ ...older, status: 'idle' }] : []
+        await poll()
+        await poll()
+      } else {
+        if (stage !== 'delete') await post(path, { ...body, knows: stage === 'replace' ? 2 : undefined })
+        await fetch(base + path, { method: 'DELETE', body: JSON.stringify(body) })
+        await settle()
+      }
+      expect(states()).toEqual(['asking', 'gone'])
+      expect(routes()).toEqual([])
+    })
+
+    it.each(['restart', 'offline', 'offline restart', 'refused'])('turn ownership delivers the latest detail after %s', async (stage) => {
+      const { state, poll, restart } = await setup()
+      await poll()
+      if (stage.includes('restart')) await restart()
+      if (stage !== 'restart') state.words = 'echo two'
+      if (stage.includes('offline')) state.online = false
+      if (stage === 'refused') answer = () => ({ status: 503, gone: false })
+      await poll()
+      state.online = true
+      answer = () => ok
+      await poll()
+      await poll()
+      const live = pushes.flatMap((p) => p.payload.live ? [p.payload.live] : [])
+      expect.soft(live).toHaveLength(stage === 'refused' ? 3 : 2)
+      expect(live.at(-1)?.silent).toBe(stage === 'restart' ? true : undefined)
+      expect(live.at(-1)).toMatchObject({ detail: { ask: { words: state.words, answers: ['once', 'deny'] } } })
+    })
+
+    it('numbers the same selection once for Android and iPhone while an older registration gets just the word', async () => {
+      const { poll } = await setup()
+      await track(1, ask.tag, { key, knows: 2 })
+      await track(2)
+      await track(3, ask.tag, { knows: 2 })
+      await poll()
+      const { rev, q } = pushes[0].payload.live
+      expect(updates[0]).toMatchObject({ rev, q, sealed: expect.any(String), state: 'asking' })
+      expect(updates[1]).toEqual({ address: activity(2), state: 'asking' })
+      expect(updates[2]).toEqual({ address: activity(3), state: 'asking', rev, q })
+    })
+
+    it('keeps a newer question on both phones when the delayed read lets an earlier wait go', async () => {
+      await start()
+      const device = await register(1)
+      await post(path, { device, tag: ask.tag, knows: 2 })
+      await track(1, ask.tag, { key, knows: 2 })
+      const rows = [{ role: 'user', id: 1, content: 'Earlier' }, { role: 'assistant', id: 2, display_kind: 'failed_turn' }]
+      let release!: () => void
+      const gate = new Promise<void>((done) => { release = done })
+      let checking = false
+      const store = createAskAgain({ file: () => join(dir, 'wait.json'), tell: retry, hermes: () => ({
+        open: () => { throw Error() },
+        read: async <T,>() => {
+          if (checking) await gate
+          return { messages: checking ? [...rows, { role: 'user', id: 3, content: 'Later' }] : rows } as T
+        },
+      }) })
+      await store.hold('env', 'atlas', 'c2', Date.now() + 600000, 1)
+      await settle()
+      let check: Promise<unknown> | undefined
+      const watcher = createWatcher({
+        tell: tell!, changedChat: (id) => { check = store.changed('env', id) },
+        get: async () => null,
+        call: async <T,>(method: string) => (method === 'profiles.list' ? { profiles: [{ name: 'atlas' }] }
+          : method === 'session.list' ? { sessions: [{ id: 'c2' }] }
+          : method === 'session.active_list' ? { sessions: [later] } : { open_requests: [command('echo two')] }) as T,
+      })
+      checking = true
+      watcher.heard({ type: 'sessions.changed', payload: { changes: [{ session_ids: ['c2'] }] } })
+      await watcher.chats()
+      await settle()
+      release()
+      await check
+      await watcher.chats()
+      await settle()
+      expect(store.list('env')).toEqual([])
+      store.stop()
+      expect.soft(states()).toEqual(['waiting', 'asking'])
+      expect(told()).toEqual(['01 waiting', '01 asking'])
+      expect(updates[0].rev).toBe(pushes[0].payload.live.rev)
+    })
+
+    it.each(['reply', 'end'])('keeps a registration through an unowned late %s', async (stage) => {
+      await start()
+      await post(path, { device: await register(1), tag: ask.tag, knows: 2 })
+      await track(1, ask.tag, { key, knows: 2 })
+      const wait = { id: 'old' }
+      if (stage === 'reply') {
+        retry('env', 'c2', 'waiting', Date.now() + 60000, wait)
+        await settle()
+        retry('env', 'c2', 'working', undefined, wait)
+        await settle()
+        tell!({ kind: 'note', note: { ...note, tag: ask.tag } })
+        await settle()
+      }
+      tell!({ kind: 'ask', key: 'q', note: ask, ask: detail }, 'current')
+      await settle()
+      if (stage === 'end') tell!({ kind: 'ended', tag: ask.tag })
+      await settle()
+      expect(states()).toEqual(stage === 'reply' ? ['waiting', 'working', 'asking'] : ['asking'])
+      expect(told().at(-1)).toBe('01 asking')
+      tell!({ kind: 'answered', tag: ask.tag, key: 'q', decision: detail.key, going: true })
+      await settle()
+      tell!({ kind: 'ended', tag: ask.tag }, 'current')
+      await settle()
+      expect(states().slice(-2)).toEqual(['working', 'done'])
+      expect(told().slice(-2)).toEqual(['01 working', '01 done'])
+    })
+
+    it.each(['gone', 'done'] as const)('ignores a late retry %s before numbering it', async (state) => {
+      await start()
+      await post(path, { device: await register(1), tag: ask.tag, knows: 2 })
+      await track(1, ask.tag, { key, knows: 2 })
+      const wait = { id: 'old' }
+      retry('env', 'c2', 'waiting', Date.now() + 60000, wait)
+      await settle()
+      retry('env', 'c2', 'working', undefined, wait)
+      await settle()
+      tell!({ kind: 'ask', key: 'q', note: ask, ask: detail }, 'new')
+      await settle()
+      const rev = () => JSON.parse(readFileSync(join(dir, 'notifications.json'), 'utf8')).rev
+      const before = rev()
+      retry('env', 'c2', state, undefined, wait)
+      tell!({ kind: 'ended', tag: ask.tag }, 'old')
+      await settle()
+      expect.soft(rev()).toBe(before)
+      expect.soft(states()).toEqual(['waiting', 'working', 'asking'])
+      expect(told()).toEqual(['01 waiting', '01 working', '01 asking'])
+    })
+  })
+
+  // Accepted bodies at d376beb. Rejected probes do not reach the phone.
+  describe.each(['old registration', 'old forwarder'])('%s', (version) => {
+    it.each([
+      ['wait', ['done']],
+      ['wait first', ['done']],
+      ['correction', ['asking', 'working', 'done']],
+      ['slow ask', ['asking', 'done']],
+      ['slow wait', ['asking', 'done']],
+      ['early withdrawal', ['done']],
+    ] as const)('matches islands for %s', async (script, expected) => {
+      await start()
+      const rich = version === 'old forwarder'
+      const wait = () => retry('env', 'c2', 'waiting', Date.now() + 60000, { id: 'kept' })
+      const end = () => tell!({ kind: 'ended', tag: ask.tag })
+      const question = (key = 'q') => tell!({ kind: 'ask', key: 'same', note: ask, ask: { ...detail, key } })
+      const resume = (decision = 'q') => tell!({ kind: 'answered', tag: ask.tag, key: 'same', decision, going: true })
+      if (script === 'wait first') wait()
+      let release!: () => void
+      const gate = new Promise<void>((done) => { release = done })
+      const accepted: string[] = []
+      answer = async () => {
+        const { address: _, ...body } = updates.at(-1)!
+        if (script.startsWith('slow')) await gate
+        if (body.sealed || body.state === 'waiting' || body.state === 'gone') return { status: 413, gone: false }
+        accepted.push(JSON.stringify(body))
+        return ok
+      }
+      await track(1, ask.tag, rich ? { key, knows: 2 } : {})
+      if (script === 'correction') {
+        question()
+        await settle()
+        question('changed')
+        await settle()
+        resume('changed')
+        await settle()
+        end()
+      } else if (script === 'slow ask') {
+        question()
+        wait()
+        end()
+        retry('env', 'c2', 'gone')
+      } else if (script === 'slow wait') {
+        wait()
+        question()
+        resume()
+        end()
+      } else if (script === 'early withdrawal') {
+        retry('env', 'c2', 'gone')
+        await settle()
+        end()
+      } else {
+        if (script === 'wait') wait()
+        await settle()
+        end()
+        await settle()
+        retry('env', 'c2', 'working')
+        retry('env', 'c2', 'done')
+      }
+      release()
+      await settle()
+      expect(accepted).toEqual(expected.map((state) => JSON.stringify({ state })))
+    })
+  })
+
+  it('preserves a wait and its own end behind a slow sealed question', async () => {
+    await start()
+    await track(1, ask.tag, { key, knows: 2 })
+    const release = defer()
+    tell!({ kind: 'ask', note: ask, key: 'q', ask: detail })
+    retry('env', 'c2', 'waiting', Date.now() + 60000, { id: 'kept' })
+    tell!({ kind: 'ended', tag: ask.tag })
+    retry('env', 'c2', 'working')
+    retry('env', 'c2', 'done')
+    release()
+    await settle()
+    expect(told()).toEqual(['01 asking', '01 waiting', '01 done'])
+  })
+
+  it('includes the ordinary agent name on encrypted deliveries', async () => {
+    const other = addTarget({ url: 'https://other.invalid', name: 'The library' })
+    reload()
+    await start()
+    await register(1)
+    from.get(other.id)!({ kind: 'ask', note: ask, key: 'q', ask: detail })
+    await settle()
+    expect(pushes[0].payload.notification.data).toMatchObject({ hermes: other.id, agent: 'The library', kind: 'ask' })
+  })
+
+  it('keeps one question quiet on replay and identifies it on both routes', async () => {
+    await start()
+    const device = await register(1)
+    await track(1, ask.tag, { key, knows: 2 })
+    await post(path, { device, tag: ask.tag, knows: 2 })
+    for (const words of ['First', 'Again']) {
+      tell!({ kind: 'ask', note: ask, key: 'same', ask: { ...detail, words } })
+      await settle()
+    }
+    const q = questionTag(detail.key)
+    expect(updates).toHaveLength(2)
+    for (const update of updates) expect(update).toMatchObject({ state: 'asking', q, rev: expect.any(Number) })
+    expect(pushes).toHaveLength(2)
+    expect(pushes[0].payload.live.q).toBe(q)
+    expect(pushes[1].payload.live).toMatchObject({ q, silent: true })
+  })
+
+  it('settles only the exact decision and alerts on a new question', async () => {
+    await start()
+    const device = await register(1)
+    await register(2)
+    await post(path, { device, tag: ask.tag, knows: 2 })
+    tell!({ kind: 'ask', note: ask, key: 'same', ask: detail })
+    await settle()
+    tell!({ kind: 'ask', note: ask, key: 'same', ask: { ...detail, key: 'new' } })
+    tell!({ kind: 'answered', tag: ask.tag, key: 'same', decision: 'q', going: true })
+    tell!({ kind: 'note', note: { ...note, tag: ask.tag } })
+    await settle()
+    expect(pushes.filter((p) => p.payload.notification)).toHaveLength(1)
+    expect(pushes.at(-1)?.payload.live).toMatchObject({ state: 'asking', q: questionTag('new'), detail: { ask: { key: 'new' } } })
+    expect(pushes.at(-1)?.payload.live.silent).toBeUndefined()
+    tell!({ kind: 'answered', tag: ask.tag, key: 'same', decision: 'new', going: true })
+    await settle()
+    expect(states().at(-1)).toBe('working')
+  })
+
+  it.each(['replacement', 'restart', 'removed'])('withdraws a delivered update after %s', async (stage) => {
+    const hermes = addTarget({ url: 'https://other.invalid' }).id
+    reload()
+    let online = true
+    const identity = async () => online ? { agent: { id: 'atlas', name: 'Atlas', hue: 28, seed: 'atlas' }, title: 'Trip', since: 5000 } : undefined
+    await start({ identity })
+    const device = await register(1)
+    const body = { device, tag: ask.tag, hermes, knows: 2 }
+    await post(path, body)
+    from.get(hermes)!({ kind: 'ask', note: ask, key: 'q', ask: detail })
+    await settle()
+    const routes = () => JSON.parse(readFileSync(join(dir, 'notifications.json'), 'utf8')).routes
+    expect(routes()).toEqual([{ device, tag: ask.tag, hermes }])
+    online = false
+    if (stage === 'removed') {
+      removeTarget(hermes)
+      reload()
+    } else {
+      if (stage === 'restart') {
+        stop()
+        await start({ identity })
+      } else await post(path, body)
+      retry(hermes, 'c2', 'gone')
+    }
+    await settle()
+    expect(states()).toEqual(['asking', 'gone'])
+    expect(pushes[1].payload.live).toMatchObject({ hermes, tag: ask.tag, rev: expect.any(Number) })
+    expect(routes()).toEqual([])
+  })
+
+  it.each([true, false])('keeps the islands sequence when the wait came first: %s', async (first) => {
+    await start()
+    const at = Date.now() + 60000
+    if (first) retry('env', 'c2', 'waiting', at, { id: 'kept' })
+    await track(1)
+    answer = () => ({ status: updates.at(-1)?.state === 'waiting' ? 400 : 201, gone: false })
+    await track(2, ask.tag, { key, knows: 2 })
+    if (!first) retry('env', 'c2', 'waiting', at, { id: 'kept' })
+    await settle()
+    expect(told().filter((s) => !s.includes('waiting'))).toEqual([])
+    tell!({ kind: 'ended', tag: ask.tag })
+    retry('env', 'c2', 'working')
+    retry('env', 'c2', 'gone')
+    await settle()
+    // d376beb: one watcher end, nothing from the scheduler.
+    for (const id of ['01', '02']) {
+      expect(updates.filter((u) => u.address.endsWith(id) && u.state !== 'waiting')
+        .map(({ address: _, ...body }) => JSON.stringify(body))).toEqual(['{"state":"done"}'])
+    }
+  })
+
+  it.each(['done', 'gone'])('gives a reply the last word after %s even with a slow push and the clock set back', async (end) => {
+    await start()
+    const device = await register(1)
+    const tag = ask.tag
+    await post(path, { device, tag, knows: 2 })
+    const at = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(at)
+    try {
+      const release = defer()
+      tell!({ kind: 'ask', note: ask, key: 'q', ask: detail })
+      await settle()
+      clock.mockReturnValue(at - 5000)
+      tell!({ kind: 'answered', tag, key: 'q', decision: detail.key })
+      if (end === 'gone') retry('env', 'c2', 'gone')
+      tell!({ kind: 'note', note: { ...note, tag, href: ask.href } })
+      release()
+      await settle()
+      expect(states()).toEqual(['asking', end, note.body])
+      const [first, last, reply] = pushes.map((p) => p.payload)
+      const target = { hermes: 'env', href: '/chat/atlas/c2?hermes=env' }
+      expect(first.live).toMatchObject({ ...target, tag, rev: at })
+      // The ordinary ask reserved a number too, but wasn't needed.
+      expect(last.live).toMatchObject({ ...target, tag, rev: at + 2 })
+      expect(reply.notification).toMatchObject({ tag, data: { ...target, kind: 'reply', rev: at + 3 } })
+      // Both arrival orders leave the ordinary reply, and a late ask loses too.
+      for (const order of [[last, reply, first], [reply, first, last]]) {
+        const rev = (p: typeof first) => p.live?.rev ?? p.notification.data.rev
+        expect(order.reduce((a, b) => rev(a) > rev(b) ? a : b)).toBe(reply)
+      }
+
+      stop()
+      await start()
+      tell!({ kind: 'note', note: { ...note, tag, href: ask.href } })
+      expect(pushes.at(-1)?.payload.notification.data.rev).toBe(at + 4)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('uses the same subscription’s new format even on work registered earlier', async () => {
+    await start()
+    const device = await register(1)
+    await post(path, { device, tag: ask.tag })
+    tell!({ kind: 'ask', note: ask, key: 'q', ask: detail })
+    await settle()
+    expect(pushes[0].payload.live.rev).toBeUndefined()
+    expect(pushes[0].payload.live.q).toBe(questionTag(detail.key))
+    await post(path, { device, tag: note.tag, knows: 2 })
+    tell!({ kind: 'ended', tag: ask.tag })
+    await settle()
+    expect(pushes[1].payload.live).toMatchObject({
+      tag: ask.tag, state: 'done', hermes: 'env', href: ask.href + '?hermes=env', rev: expect.any(Number),
+    })
+  })
+
+  it('numbers a missed note kept before the phone first registered for live work', async () => {
+    await start()
+    const device = await register(1)
+    tell!({ kind: 'note', note })
+    expect(pushes[0].payload.notification.data.rev).toBeUndefined()
+    await post(path, { device, tag: note.tag, knows: 2 })
+    const { missed } = await (await post('/murmur/notifications/shown', { endpoint: subscription(1).endpoint })).json() as { missed: { data: unknown }[] }
+    expect(missed[0].data).toMatchObject({ hermes: 'env', href: note.href + '?hermes=env', rev: expect.any(Number) })
+  })
+
+  it('keeps two Hermes with the same conversation id apart, including notes caught up later', async () => {
+    const other = addTarget({ url: 'https://other.invalid' }).id
+    reload()
+    await start()
+    const device = await register(1)
+    const tag = 'murmur:chat:a/b'
+    for (const hermes of ['env', other]) {
+      await post(path, { device, tag, hermes, knows: 2 })
+      retry(hermes, 'a/b', 'waiting', Date.now() + 60_000, { id: hermes })
+      await settle()
+      retry(hermes, 'a/b', 'working')
+      await settle()
+      from.get(hermes)!({ kind: 'note', note: { ...note, tag, href: '/chat/atlas/a%2Fb' } }, 'current')
+      await settle()
+    }
+    expect(states()).toEqual(['waiting', 'working', 'done', note.body, 'waiting', 'working', 'done', note.body])
+    const { missed } = await (await post('/murmur/notifications/shown', { endpoint: subscription(1).endpoint })).json() as { missed: { data: unknown }[] }
+    expect(missed).toHaveLength(2)
+    for (const [index, hermes] of ['env', other].entries()) {
+      const href = '/chat/atlas/a%2Fb?hermes=' + hermes
+      const batch = pushes.slice(index * 4, index * 4 + 4)
+      let prev = 0
+      for (const { payload } of batch) {
+        const message = payload.live ?? payload.notification.data
+        expect(message).toMatchObject({ hermes, href })
+        expect((payload.live ?? payload.notification).tag).toBe(tag)
+        expect(message.rev).toBeGreaterThan(prev)
+        prev = message.rev
+      }
+      expect(missed[index]).toEqual(batch[3].payload.notification)
+    }
+  })
+
+  it('keeps a failed live ask and its ordinary fallback in order before the next state', async () => {
+    await start()
+    const device = await register(1)
+    await post(path, { device, tag: ask.tag, knows: 2 })
+    answer = () => ({ status: pushes.length === 1 ? 503 : 201, gone: false })
+    tell!({ kind: 'ask', note: ask, key: 'q', ask: detail })
+    await settle()
+    tell!({ kind: 'answered', tag: ask.tag, decision: 'q', key: 'q', going: true })
+    await settle()
+    expect(states()).toEqual(['asking', ask.body, 'working'])
+    const [first, fallback, last] = pushes.map((p) => p.payload)
+    expect(first.live.q).toBe(questionTag(detail.key))
+    expect(fallback.notification.data).toMatchObject({ kind: 'ask', q: first.live.q })
+    expect(last.live.q).toBeUndefined()
+    expect(fallback.notification.data.rev).toBeGreaterThan(first.live.rev)
+    expect(last.live.rev).toBeGreaterThan(fallback.notification.data.rev)
+  })
+
+  it('orders ordinary pushes before work and suppresses a late or held reply only on the waiting device', async () => {
+    await start()
+    const device = await register(1)
+    await post(path, { device, tag: ask.tag, knows: 2 })
+    const release = defer()
+    retry('env', 'c2', 'waiting', Date.now() + 60000, { id: 'kept' })
+    await settle()
+    tell!({ kind: 'note', note: { ...note, tag: ask.tag, body: 'Too late' } })
+    release()
+    await settle()
+    expect(states().at(-1)).toBe('waiting')
+    const other = await register(2)
+    await beat('t', { device: other, here: true })
+    tell!({ kind: 'note', note: { ...note, tag: ask.tag, body: 'Held' } })
+    retry('env', 'c2', 'gone')
+    await post('/murmur/presence', { tab: 't', gone: true })
+    await settle()
+    expect(pushes.filter((p) => p.endpoint === subscription(1).endpoint).map((p) => p.payload.notification?.body)).not.toContain('Held')
+    expect(states().filter((s) => s === 'Held')).toHaveLength(1)
+    expect(states()).not.toContain('Too late')
+  })
+
+  it('withdraws without another lookup and restarts the clock only once', async () => {
+    const identity = vi.fn().mockResolvedValue(undefined).mockResolvedValueOnce({
+      agent: { id: 'atlas', name: 'Atlas', hue: 28, seed: 'atlas' }, title: 'Trip', since: 5000,
+    })
+    await start({ identity })
+    const device = await register(1)
+    await post(path, { device, tag: ask.tag, knows: 2 })
+    retry('env', 'c2', 'waiting')
+    expect(identity).not.toHaveBeenCalled()
+    retry('env', 'c2', 'waiting', Date.now() + 60000, { id: 'kept' })
+    await settle()
+    const before = Date.now()
+    retry('env', 'c2', 'working')
+    await settle()
+    tell!({ kind: 'ask', note: ask, key: 'q', ask: detail })
+    await settle()
+    retry('env', 'c2', 'gone')
+    await settle()
+    expect(states()).toEqual(['waiting', 'working', 'asking', 'gone'])
+    expect(pushes[1].payload.live.since).toBeGreaterThanOrEqual(before)
+    expect(pushes[2].payload.live.since).toBe(pushes[1].payload.live.since)
+    expect(pushes[3].payload.live).not.toHaveProperty('until')
+    expect(identity).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(['DELETE', 'POST'])('invalidates a pending lookup and deferred fallback on %s', async (method) => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    await start({ identity: async () => {
+      await gate
+      return { agent: { id: 'atlas', name: 'Atlas', hue: 28, seed: 'atlas' }, title: 'Trip', since: 5000 }
+    } })
+    const device = await register(1)
+    const body = { device, tag: ask.tag, knows: 2 }
+    await post(path, body)
+    tell!({ kind: 'ask', note: ask, key: 'q', ask: detail })
+    tell!({ kind: 'answered', tag: ask.tag, decision: 'q', key: 'q', going: true })
+    await fetch(base + path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    release()
+    await settle()
+    expect(states()).toEqual([])
+  })
+
+  it('holds a newer approval behind a pending ordinary push', async () => {
+    await start()
+    const device = await register(1)
+    const release = defer()
+    tell!({ kind: 'note', note: { ...note, tag: ask.tag } })
+    await post(path, { device, tag: ask.tag, knows: 2 })
+    tell!({ kind: 'ask', note: ask, key: 'q', ask: detail })
+    await settle()
+    expect(states()).toEqual([note.body])
+    release()
+    await settle()
+    expect(states()).toEqual([note.body, 'asking'])
+  })
+
+  it('leaves a device without knows: 2 on the original three words', async () => {
+    await start()
+    const device = await register(1)
+    await post(path, { device, tag: ask.tag })
+    retry('env', 'c2', 'waiting', Date.now() + 60000, { id: 'kept' })
+    retry('env', 'c2', 'gone')
+    tell!({ kind: 'ended', tag: ask.tag })
+    await settle()
+    expect(states()).toEqual(['done'])
+  })
+
+  it('sends only a final withdrawal after DELETE with a push in flight and another queued', async () => {
+    await start()
+    const device = await register(1)
+    const body = { device, tag: ask.tag, knows: 2 }
+    await post(path, body)
+    const release = defer()
+    retry('env', 'c2', 'waiting', Date.now() + 60000, { id: 'kept' })
+    await settle()
+    tell!({ kind: 'ask', note: ask, key: 'q', ask: detail })
+    await fetch(base + path, { method: 'DELETE', body: JSON.stringify(body) })
+    release()
+    await settle()
+    expect(states()).toEqual(['waiting', 'gone'])
+  })
+
+  it('does not retry a rejected seal for a replaced registration', async () => {
+    await start()
+    await track(1, ask.tag, { key, knows: 2 })
+    let finish!: (result: PushResult) => void
+    answer = () => new Promise<PushResult>((resolve) => { finish = resolve })
+    tell!({ kind: 'ask', key: 'q', note: ask, ask: detail })
+    tell!({ kind: 'answered', tag: ask.tag, decision: 'q', key: 'q', going: true })
+    await track(1)
+    answer = () => ok
+    finish({ status: 413, gone: false })
+    await settle()
+    expect(told()).toEqual(['01 asking'])
+    tell!({ kind: 'ended', tag: ask.tag })
+    await settle()
+    expect(told()).toEqual(['01 asking', '01 done'])
+  })
+
+  it('keeps the watcher end when an old forwarder refuses a wait cancelled in flight', async () => {
+    await start()
+    await track(1, ask.tag, { key, knows: 2 })
+    let finish!: (result: PushResult) => void
+    answer = () => new Promise<PushResult>((resolve) => { finish = resolve })
+    retry('env', 'c2', 'waiting', Date.now() + 60000, { id: 'kept' })
+    retry('env', 'c2', 'gone')
+    answer = () => ok
+    finish({ status: 400, gone: false })
+    await settle()
+    expect(told()).toEqual(['01 waiting'])
+    tell!({ kind: 'ended', tag: ask.tag })
+    await settle()
+    expect(told()).toEqual(['01 waiting', '01 done'])
+  })
+
+  it('keeps the waiting read and a stale press at the same deadline', async () => {
+    const selection = vi.fn<ReturnType<typeof createWatcher>['selection']>(async () => ({ state: 'asking', ask: detail, card: detail.key }))
+    await start({ approvals: () => async () => 'stale', selection })
+    await register(1)
+    const target = { hermes: 'env', tag: ask.tag }
+    const read = async () => (await (await post('/murmur/notifications/live', target)).json() as { live: LiveSelection }).live
+    const first = await read()
+    expect(first).toEqual({ state: 'asking', rev: expect.any(Number), q: questionTag(detail.key), detail: { v: 1, ask: detail } })
+    const answer = async () => (await (await post('/murmur/notifications/answers', { ...target, key: 'old', choice: 'deny' })).json()) as { result: string; live: LiveSelection }
+    const stale = await answer()
+    expect(stale.result).toBe('stale')
+    expect(stale.live).toEqual({ ...first, rev: expect.any(Number) })
+    expect(stale.live.rev).toBeGreaterThan(first.rev)
+    selection.mockResolvedValue({ state: 'gone' })
+    const at = Date.now() + 60000
+    const wait = { id: 'next', now: false as const }
+    retry('env', 'c2', 'waiting', at, wait)
+    const expected = { state: 'waiting', until: Math.floor(at / 1000), detail: { v: 1, wait } }
+    expect(await (await post('/murmur/notifications/live', target)).json()).toMatchObject({ ...target, live: expected })
+    expect((await answer()).live).toMatchObject(expected)
+    await retry('env', 'c2', 'gone')
+    selection.mockRejectedValueOnce(Error('offline'))
+    expect(await answer()).toEqual({ result: 'stale' })
+  })
+
+  it('only takes once or deny on one agent and does not cache an answer', async () => {
+    await start()
+    await register(1)
+    const answer = (more: object) => post('/murmur/notifications/answers', { tag: ask.tag, key: 'q', choice: 'once', ...more })
+    expect((await answer({ choice: 'always' })).status).toBe(422)
+    expect((await answer({ tag: 'murmur:group:r' })).status).toBe(422)
+    expect(await (await answer({ hermes: 'missing' })).json()).toEqual({ result: 'unreachable' })
+    const res = await answer({})
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(await res.json()).toEqual({ result: 'accepted' })
+  })
+
   it('watches Hermes while one wants telling, though no device does', async () => {
     await start()
     expect(watching).toBe(0)
@@ -585,14 +1601,14 @@ describe('Live Activities', () => {
     await settle()
     expect(told()).toEqual(['01 asking', '02 asking', '05 asking'])
     updates = []
-    tell!({ kind: 'answered', key: 'q1', going: true })
+    tell!({ kind: 'answered', tag: ask.tag, decision: 'q1', key: 'q1', going: true })
     await settle()
     expect(told()).toEqual(['01 working', '02 working', '05 working'])
     updates = []
     // Answered by the turn ending, or by another question: the next moment says which.
     tell!({ kind: 'ask', key: 'q2', note: ask })
-    tell!({ kind: 'answered', key: 'q2' })
-    tell!({ kind: 'answered', key: 'unknown', going: true })
+    tell!({ kind: 'answered', tag: ask.tag, decision: 'q2', key: 'q2' })
+    tell!({ kind: 'answered', tag: ask.tag, decision: 'unknown', key: 'unknown', going: true })
     await settle()
     expect(told()).toEqual(['01 asking', '02 asking', '05 asking'])
     updates = []
@@ -612,7 +1628,8 @@ describe('Live Activities', () => {
       file: () => join(dir, 'notifications.json'),
       watch: (_hermes, onMoment) => {
         watching++
-        tell = onMoment
+        from.set(_hermes.target.id, onMoment)
+      tell = onMoment
         return { stop: () => void watching-- }
       },
       update: async (_address, state) => {
@@ -635,7 +1652,7 @@ describe('Live Activities', () => {
     await track(1)
     tell!({ kind: 'ask', key: 'q1', note: ask })
     // While 'asking' is still in flight, 'working' and then 'done' arrive: 'working' is coalesced away.
-    tell!({ kind: 'answered', key: 'q1', going: true })
+    tell!({ kind: 'answered', tag: ask.tag, decision: 'q1', key: 'q1', going: true })
     tell!({ kind: 'note', note: { ...note, tag: ask.tag } })
     expect(order).toEqual(['start:asking'])
     // Activity was removed on 'done', so reconcile() stopped watching right away.
@@ -748,6 +1765,11 @@ describe('telling a Live Activity', () => {
     const keys = generateVapidKeys()
     const address = `${origin}/apns-live/${'ab'.repeat(32)}`
 
+    await sendState(address, 'waiting', keys)
+    await sendState(address, 'asking', keys, { sealed: '' })
+    await sendState(address, 'gone', keys, { until: 1 })
+    await sendState(address, 'gone', keys, { sealed: 'abc' })
+    expect(seen).toEqual([])
     expect(await sendState(address, 'asking', keys)).toEqual({ status: 201, gone: false })
     const [{ method, url, headers, body }] = seen
     expect([method, url, body]).toEqual(['POST', `/apns-live/${'ab'.repeat(32)}`, '{"state":"asking"}'])
@@ -780,6 +1802,8 @@ describe('who may tell Murmur of a Live Activity', () => {
         fetch(`${murmur.url}/murmur/notifications/activities`, { method, headers: { 'content-type': 'application/json', ...headers }, body })
       expect((await call('POST')).status).toBe(401)
       expect((await call('DELETE')).status).toBe(401)
+      for (const path of ['/murmur/notifications/live', '/murmur/notifications/answers', '/murmur/ask-again/now', '/murmur/ask-again/recover', '/murmur/ask-again/taken'])
+        expect((await fetch(murmur.url + path, { method: 'POST', body })).status).toBe(401)
       const login = await fetch(`${murmur.url}/murmur/login`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', origin: murmur.url },
@@ -788,6 +1812,8 @@ describe('who may tell Murmur of a Live Activity', () => {
       const cookie = login.headers.getSetCookie().find((c) => c.startsWith('murmur_session='))!.split(';')[0]
       expect((await call('POST', { cookie, origin: 'https://elsewhere.example' })).status).toBe(403)
       expect((await call('DELETE', { cookie, origin: 'https://elsewhere.example' })).status).toBe(403)
+      for (const path of ['/murmur/notifications/live', '/murmur/notifications/answers', '/murmur/ask-again/now', '/murmur/ask-again/cancel', '/murmur/ask-again/recover', '/murmur/ask-again/taken'])
+        expect((await fetch(murmur.url + path, { method: 'POST', headers: { cookie, origin: 'https://elsewhere.example' }, body })).status).toBe(403)
       // The app, through its relay, sends no Origin; the page sends its own.
       expect((await call('POST', { cookie })).status).toBe(200)
       expect((await call('DELETE', { cookie, origin: murmur.url })).status).toBe(200)
@@ -796,3 +1822,103 @@ describe('who may tell Murmur of a Live Activity', () => {
     }
   })
 })
+
+it('checks the source and the whole decision again through the answer route', async () => {
+  const other = addTarget({ url: 'https://di-wirefix.invalid' }).id
+  reload()
+  const actions: unknown[] = []
+  const source = { hermes: other, chat: 'c2' }
+  const choices = ['once', 'deny']
+  let params: Record<string, unknown> = {}
+  let outer = 'o'
+  const notes: string[] = []
+  const watchers = new Map<string, ReturnType<typeof createWatcher>>()
+  await start({ approvals: (hermes) => {
+    const watcher = createWatcher({
+      hermes, get: async <T,>(path: string) => path === '/api/status' ? { version: '0.22.7' } as T : null,
+      tell: (m) => { if (m.kind === 'ask') notes.push(m.note.body) },
+      call: async <T,>(method: string, data?: Record<string, unknown>) => {
+        if (method === 'profiles.list') return { profiles: [{ name: 'atlas' }] } as T
+        if (method === 'session.list') return { sessions: [{ id: 'c2' }] } as T
+        if (method === 'session.active_list') return { sessions: [{ id: 'r', session_key: 'c2', status: 'waiting', turn_started_at: 100 }] } as T
+        if (method === 'session.events.since') return { open_requests: [{ id: outer, method: 'approval', params }] } as T
+        if (method === 'approval.respond') {
+          actions.push({ hermes, ...data })
+          return { resolved: 1 } as T
+        }
+        throw Error(method)
+      },
+    })
+    watchers.set(hermes, watcher)
+    return watcher.answer
+  } })
+  await register(1)
+  const path = '/murmur/notifications/answers'
+  const send = async (hermes = other, tag = ask.tag) => {
+    const issued = await watchers.get(other)!.selection(source.chat)
+    return post(path, { hermes, tag, key: issued?.ask?.key, choice: 'once' })
+  }
+  for (const [i, example] of readOnlyApprovals.entries()) {
+    outer = 'o' + i
+    params = { choices, request_id: 'i', ...example }
+    expect(await (await send()).json(), JSON.stringify(example)).toEqual({ result: 'stale' })
+    await watchers.get(other)!.chats()
+    outer += '-gateway'
+    params = { ...params, gateway: true }
+    await watchers.get(other)!.chats()
+  }
+  // An ordinary note keeps exactly the inputs it had at d376beb, even
+  // where only the private card gets to see a gateway's pattern keys.
+  expect(notes).toEqual(islandsNotes)
+  params = { pattern_key: 'delete in root path', pattern_keys: ['delete in root path'], command: 'rm -rf /tmp/demo', choices, request_id: 'i' }
+  expect(await (await send('env')).json()).toEqual({ result: 'stale' })
+  expect(await (await send(other, note.tag)).json()).toEqual({ result: 'stale' })
+  const body = JSON.stringify({ tag: ask.tag, hermes: other, choice: 'deny', key: liveAsk(outer, 'approval', params, source)!.key })
+  expect((await fetch(base + path, { method: 'POST', body: body.padEnd(4097) })).status).toBe(422)
+  expect(actions).toEqual([])
+  expect(await (await send()).json()).toEqual({ result: 'accepted' })
+  expect(actions).toEqual([{ hermes: other, session_id: 'r', request_id: 'i', choice: 'once' }])
+})
+
+const islandsNotes = [
+  ["Needs your OK", "Wants to run “Do you want to continue?”"],
+  ["Needs your OK", "Needs your OK"],
+  ["Wants to run “Delete files...”", "Wants to run “Delete files...”"],
+  ["Wants to run “Send this email?”", "Wants to run “Send this email?”"],
+  ["Wants to run “Update the list?”", "Wants to run “Update the list?”"],
+  ["Wants to run “Update the list?”", "Wants to run “Update the list?”"],
+  ["Needs your OK", "Needs your OK"],
+  ["Needs your OK", "Wants to run “ls”"],
+  ["Needs your OK", "Wants to run “ls”"],
+  ["Wants to run “ls”", "Wants to run “ls”"],
+  ["Wants to run “ls”", "Wants to run “ls”"],
+  ["Wants to run “ls”", "Wants to run “ls”"],
+  ["Needs your OK", "Needs your OK"],
+  ["Needs your OK", "Needs your OK"],
+  ["Wants to run “OK?”", "Wants to run “OK?”"],
+  ["Needs your OK", "Needs your OK"],
+  ["Wants to run “Needs your OK”", "Wants to run “Needs your OK”"],
+  ["Wants to run “xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx”", "Wants to run “xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx”"],
+  ["Wants to run “echo hi…”", "Wants to run “echo hi…”"],
+  ["Wants to run “ls”", "Wants to run “ls”"],
+  ["Wants to run “ls‮”", "Wants to run “ls‮”"],
+  ["Wants to run “echo hello…”", "Wants to run “echo hello…”"],
+  ["Wants to run “ls”", "Wants to run “ls”"],
+  ["Needs your OK", "Wants to run “send”"],
+  ["Needs your OK", "Needs your OK"],
+  ["Wants to run “Fill payment card 'Visa' on https://shop.example”", "Wants to run “Fill payment card 'Visa' on https://shop.example”"],
+  ["Needs your OK", "Needs your OK"],
+  ["Wants to run “Deploys need your OK”", "Wants to run “Deploys need your OK”"],
+  ["Needs your OK", "Needs your OK"],
+  ["Needs your OK", "Needs your OK"],
+  ["Needs your OK", "Needs your OK"],
+  ["Wants to run “ls”", "Wants to run “ls”"],
+  ["Wants to run “ls”", "Wants to run “ls”"],
+  ["Wants to run “ls”", "Wants to run “ls”"],
+  ["Wants to run “ls”", "Wants to run “ls”"],
+  ["Wants to run “ls”", "Wants to run “ls”"],
+  ["Wants to run “ls”", "Wants to run “ls”"],
+  ["Wants to run “ls”", "Wants to run “ls”"],
+  ["Wants to run “ls”", "Wants to run “ls”"],
+  ["Wants to run “ls”", "Wants to run “ls”"],
+].flat()

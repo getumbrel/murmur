@@ -13,6 +13,7 @@ export type Subscription = { endpoint: string; keys: { p256dh: string; auth: str
 export type VapidKeys = { publicKey: string; privateKey: string }
 
 export type PushOptions = {
+  signal?: AbortSignal
   /** How long the push service keeps trying a device that's away, in seconds. */
   ttl: number
   /** `high` wakes a sleeping phone at once; `normal` may wait for a better moment. */
@@ -129,7 +130,7 @@ export async function sendPush(subscription: Subscription, payload: string, keys
         urgency: options.urgency,
       },
       body: encrypt(subscription, Buffer.from(payload)),
-      signal: AbortSignal.timeout(15_000),
+      signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
     })
     if (res.status >= 200 && res.status < 300) await res.arrayBuffer().catch(() => {})
     else await res.body?.cancel().catch(() => {})

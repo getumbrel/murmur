@@ -13,7 +13,7 @@ import { handleBrowserFrames } from './browser-frames.ts'
 import { handleMade, stopMade } from './made.ts'
 import { handleSaid, stopSaid } from './said.ts'
 import { handleNews, startNews } from './news.ts'
-import { handleAskAgain, startAskAgain, stopAskAgain } from './ask-again.ts'
+import { keepingWait, handleAskAgain, startAskAgain, stopAskAgain } from './ask-again.ts'
 import { handleConnection, hermesFor, onDrop, requestTarget, startFollowing, stopFollowing, syncHermesCookie } from './connection.ts'
 import { accepted, hostAllowed, originAllowed, requestUrl, sendJson } from './http.ts'
 import { APP_FLOOR } from '../shared/native-app.ts'
@@ -252,7 +252,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
   // Telegram setups a restart interrupted carry on once the Hermes is settled.
   void setupSettled().then(startTelegram)
   // Notifications, for the devices that asked, from every Hermes Murmur knows.
-  void setupSettled().then(() => startNotifications({ notify: options.notify }))
+  void setupSettled().then(() => startNotifications({ notify: options.notify, keepingWait }))
   // Questions kept for when a model is back, which a restart mustn't lose.
   void setupSettled().then(startAskAgain)
   const staticDir = resolve(env.STATIC_DIR ?? 'dist')

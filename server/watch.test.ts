@@ -1,12 +1,16 @@
-import { describe, expect, it } from 'vitest'
-import { createWatcher, type Moment } from './watch.ts'
+import { liveAsk } from '../shared/live.ts'
+import * as sockets from './socket.ts'
+import type { Hermes } from './hermes.ts'
+import { gatewayWire } from '../shared/chat-wire.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { answerOnce, createWatcher, type Moment } from './watch.ts'
 import { RpcError } from './socket.ts'
 
 // A Hermes as the watcher sees it: the socket's methods and the REST reads
 // it makes, with the shapes Hermes 0.22 answers (tui_gateway/methods_session.py,
 // server_requests.py, hosted rooms).
 
-type Row = { id: string; session_key: string; status: string; title?: string; message_count?: number }
+type Row = { id: string; session_key: string; status: string; title?: string; message_count?: number; turn_started_at?: number }
 type Kept = { name: string; ui_meta?: Record<string, unknown>; ui_meta_revisions?: Record<string, number> }
 
 /** What's noted on an agent's routines, as the agent keeps it. */
@@ -40,12 +44,17 @@ function fakeHermes() {
     pending: {} as Record<string, { kind: string; task_id: string; request_id?: string; member_id?: string }[]>,
     /** REST reads Hermes doesn't answer. */
     failing: new Set<string>(),
+    beforeHistory: undefined as (() => void) | undefined,
     calls: [] as string[],
+    answers: [] as Record<string, unknown>[],
   }
   const call = async <T,>(method: string, params: Record<string, unknown> = {}): Promise<T> => {
     state.calls.push(params.session_id ? `${method} ${params.session_id}` : method)
     const answer = (value: unknown) => value as T
     switch (method) {
+      case 'approval.respond':
+        state.answers.push(params)
+        return answer(params.prompt_id ? { status: 'resolved', prompt_id: params.prompt_id } : { resolved: 1 })
       case 'profiles.list':
         return answer({ profiles: state.profiles })
       case 'profiles.configure': {
@@ -64,6 +73,7 @@ function fakeHermes() {
       case 'session.active_list':
         return answer({ sessions: state.live })
       case 'session.events.since':
+        if (state.failing.has(String(params.session_id))) throw Error('offline')
         return answer({ events: [], open_requests: state.open[String(params.session_id)] ?? [] })
       case 'session.list':
         return answer({ sessions: state.sessions[String(params.profile)] ?? [] })
@@ -79,19 +89,29 @@ function fakeHermes() {
     throw new RpcError(-32601, `unknown method ${method}`)
   }
   const get = async <T,>(path: string): Promise<T | null> => {
+    if (path === '/api/status') return { version: '0.22.7' } as T
     const url = new URL(path, 'http://hermes')
     if (state.failing.has(url.pathname)) return null
     const profile = url.searchParams.get('profile') ?? ''
     const messages = /^\/api\/sessions\/([^/]+)\/messages$/.exec(url.pathname)
     // Newest first, as order=latest gives them, each with the id Hermes stores it under.
+    if (messages) state.beforeHistory?.()
     if (messages) return { messages: (state.messages[decodeURIComponent(messages[1])] ?? []).map((m, i) => ({ id: i + 1, ...m })).reverse() } as T
     if (url.pathname === '/api/sessions' && url.searchParams.get('source') === 'cron') return { sessions: state.runs[profile] ?? [] } as T
     if (url.pathname === '/api/cron/jobs') return (state.jobs[profile] ?? []) as T
     return null
   }
   const told: Moment[] = []
-  const watcher = createWatcher({ call, get, tell: (m) => told.push(m), pause: async () => {} })
-  return { state, told, watcher }
+  const misses: ('stale' | 'retry')[] = []
+  const watcher = createWatcher({
+    call, get, pause: async () => {},
+    tell: (m) => {
+      if (misses.length) return misses.shift()
+      told.push(m)
+      return 'sent'
+    },
+  })
+  return { state, told, watcher, misses }
 }
 
 describe('chats', () => {
@@ -162,6 +182,54 @@ describe('chats', () => {
     expect(told.slice(1)).toEqual([{ kind: 'ended', tag: 'murmur:chat:c3' }])
   })
 
+  it.each(['growth', 'replacement', 'outage'])('keeps the first inventory across %s during the history read', async (change) => {
+    const { state, watcher, told } = fakeHermes()
+    const timestamp = Date.now() / 1000
+    const row = { id: 'r', session_key: 'c', status: 'idle', message_count: 2 }
+    const old = [{ role: 'user', content: 'Hi', timestamp }, { role: 'assistant', content: 'First', timestamp }]
+    state.sessions.atlas = [{ id: 'c' }]
+    state.live = [row]
+    state.messages.c = old
+    const finish = () => {
+      const answer = { role: 'assistant', content: 'Second', timestamp: timestamp + 1 }
+      state.messages.c = change === 'growth' ? [...old, old[0], { ...answer, timestamp }] : [old[0], answer]
+      state.live = [{ ...row, message_count: state.messages.c.length }]
+      if (change !== 'growth') watcher.heard({ type: 'sessions.changed', payload: { changes: [{ session_ids: ['c'] }] } })
+    }
+    state.beforeHistory = () => {
+      if (change === 'outage') throw Error('offline')
+      state.beforeHistory = undefined
+      finish()
+    }
+    await watcher.chats()
+    state.beforeHistory = undefined
+    if (change === 'outage') finish()
+    await watcher.chats()
+    await watcher.chats()
+    expect(told).toMatchObject([{ kind: 'note', note: { body: 'Second' } }])
+  })
+
+  it('keeps a short reply across several missed looks, even with the same row and time', async () => {
+    const { state, watcher, told, misses } = fakeHermes()
+    const timestamp = Date.now() / 1000
+    const answer = { role: 'assistant', content: 'First', timestamp }
+    state.sessions.atlas = [{ id: 'c' }]
+    state.messages.c = [{ role: 'user', content: 'Hi', timestamp }, answer]
+    state.live = [{ id: 'r', session_key: 'c', status: 'idle', message_count: 2 }]
+    await watcher.chats()
+    answer.content = 'Second'
+    watcher.heard({ type: 'sessions.changed' })
+    misses.push('retry', 'retry')
+    await watcher.chats()
+    await watcher.chats()
+    expect(told).toEqual([])
+    expect(watcher.busy()).toBe(true)
+    await watcher.chats()
+    await watcher.chats()
+    expect(told).toMatchObject([{ kind: 'note', note: { body: 'Second' } }])
+    expect(watcher.busy()).toBe(false)
+  })
+
   it('never tells a chat that was idle all along', async () => {
     const { state, told, watcher } = fakeHermes()
     state.sessions.atlas = [{ id: 'c4' }]
@@ -193,18 +261,20 @@ describe('chats', () => {
     expect(told).toHaveLength(2)
   })
 
-  it('tells a question asked again in the place of a failed one, which Hermes says changed the chat, once', async () => {
+  it.each(['named', 'empty'])('tells a short turn replacing a failure once after a %s change', async (event) => {
     const { state, told, watcher } = fakeHermes()
     const now = Date.now() / 1000
     state.sessions.default = [{ id: 'c11' }]
     state.messages.c11 = [{ role: 'user', content: 'What should I cook?', timestamp: now - 120 }]
-    state.live = [{ id: 'c11', session_key: 'c11', status: 'idle', message_count: 2 }]
+    // The active list can keep the original start time after a rewind.
+    const idle = { id: 'c11', session_key: 'c11', status: 'idle', message_count: 2, last_active: now - 120 }
+    state.live = [idle]
     await watcher.chats()
     // Asked again between looks: the answer takes the failed turn's place, so the count stays.
     state.messages.c11 = [{ role: 'user', content: 'What should I cook?', timestamp: now - 120 }, { role: 'assistant', content: 'Risotto.', timestamp: now }]
     await watcher.chats()
     expect(told).toEqual([])
-    const changed = { type: 'sessions.changed', payload: { changes: [{ session_ids: ['c11'] }] } }
+    const changed = { type: 'sessions.changed', payload: event === 'empty' ? {} : { changes: [{ session_ids: ['c11'] }] } }
     watcher.heard(changed)
     await watcher.chats()
     expect(told.map((m) => m.kind === 'note' && m.note.body)).toEqual(['Risotto.'])
@@ -234,12 +304,12 @@ describe('chats', () => {
     await watcher.chats()
     await watcher.chats()
     expect(told).toEqual([
-      { kind: 'ask', key: 'srq-1', note: { title: 'Atlas', body: 'Which day works?', tag: 'murmur:chat:c5', href: '/chat/atlas/c5' } },
+      { kind: 'ask', key: 'srq-1', ask: { key: expect.any(String), words: 'Which day works?' }, note: { title: 'Atlas', body: 'Which day works?', tag: 'murmur:chat:c5', href: '/chat/atlas/c5' } },
     ])
     state.open.rt5 = []
     state.live = [{ id: 'rt5', session_key: 'c5', status: 'working' }]
     await watcher.chats()
-    expect(told.at(-1)).toEqual({ kind: 'answered', key: 'srq-1', going: true })
+    expect(told.at(-1)).toEqual({ kind: 'answered', tag: 'murmur:chat:c5', decision: expect.any(String), key: 'srq-1', going: true })
   })
 
   it('says a question was answered, but not that the agent went on, when the turn ended at once', async () => {
@@ -253,9 +323,28 @@ describe('chats', () => {
     state.live = [{ id: 'rt5', session_key: 'c5', status: 'idle' }]
     await watcher.chats()
     expect(told.slice(1)).toEqual([
-      { kind: 'answered', key: 'srq-1' },
+      { kind: 'answered', tag: 'murmur:chat:c5', decision: expect.any(String), key: 'srq-1' },
       { kind: 'note', note: { title: 'Atlas', body: 'Friday it is.', tag: 'murmur:chat:c5', href: '/chat/atlas/c5' } },
     ])
+  })
+
+  it('lets only the current runtime speak for the stored conversation', async () => {
+    const { state, told, watcher } = fakeHermes()
+    state.sessions.atlas = [{ id: 'c' }]
+    state.live = [{ id: 'old', session_key: 'c', turn_started_at: 100, status: 'working' }]
+    state.messages.c = [{ role: 'assistant', content: 'Old reply' }]
+    await watcher.chats()
+    state.live = [{ id: 'new', session_key: 'c', turn_started_at: 102, status: 'waiting' }]
+    state.open.new = [{ id: 'same', method: 'approval', params: { command: 'ls' } }]
+    await watcher.chats()
+    state.live.push({ id: 'old', session_key: 'c', turn_started_at: 100, status: 'idle' })
+    state.open.new[0].params = { command: 'pwd' }
+    await watcher.chats()
+    state.live[0].status = 'working'
+    await watcher.chats()
+    expect(told.map((m) => m.kind)).toEqual(['ask', 'ask', 'answered'])
+    const second = told[1]
+    expect(told[2]).toMatchObject({ tag: 'murmur:chat:c', decision: second.kind === 'ask' && second.ask?.key, going: true })
   })
 
   it('tells the next question when one follows another', async () => {
@@ -479,6 +568,25 @@ describe('groups', () => {
     created_at: at,
   })
 
+  it('settles a round only after the sender accepts the end of its question', async () => {
+    const { state, told, watcher, misses } = fakeHermes()
+    state.rooms = [{ room_id: 'r', members: [{ member_id: 'a', profile: 'atlas', handle: 'atlas' }], latest_seq: 1 }]
+    state.logs.r = [ev(1, 'message.user', { text: 'Hello' })]
+    state.pending.r = [{ kind: 'approval', task_id: 't', member_id: 'a' }]
+    misses.push('retry')
+    await watcher.groups()
+    await watcher.groups()
+    expect(told.map((m) => m.kind)).toEqual(['ask'])
+    state.rooms[0].latest_seq = 2
+    state.logs.r.push(ev(2, 'room.activity'))
+    misses.push('retry')
+    await watcher.groups()
+    expect(watcher.rounds()).toBe(true)
+    await watcher.groups()
+    expect(told.map((m) => m.kind)).toEqual(['ask', 'answered', 'ended'])
+    expect(watcher.rounds()).toBe(false)
+  })
+
   it('tells a round that ended with the last word from its agents', async () => {
     const { state, told, watcher } = fakeHermes()
     state.rooms = [{ room_id: 'room-1', name: 'Trip', members: [{ member_id: 'm1', profile: 'atlas', handle: 'atlas' }, { member_id: 'm2', profile: 'default', handle: 'hermes' }], latest_seq: 1 }]
@@ -495,7 +603,7 @@ describe('groups', () => {
     state.logs['room-1'] = [...state.logs['room-1'], ev(2, 'message.member', { member_id: 'm1', text: 'Lisbon, @hermes?' }), ev(3, 'room.activity')]
     await watcher.groups()
     expect(told.slice(1)).toEqual([
-      { kind: 'answered', key: 'group:room-1:apr-1' },
+      { kind: 'answered', tag: 'murmur:group:room-1', decision: 'group:room-1:apr-1', key: 'group:room-1:apr-1' },
       { kind: 'note', note: { title: 'Trip', body: 'Atlas: Lisbon, @Hermes?', tag: 'murmur:group:room-1', href: '/group/room-1' } },
     ])
     expect(watcher.rounds()).toBe(false)
@@ -511,7 +619,7 @@ describe('groups', () => {
     state.rooms[0].latest_seq = 2
     state.logs['room-3'].push(ev(2, 'message.member', { member_id: 'm1', text: 'On it' }))
     await watcher.groups()
-    expect(told.slice(1)).toEqual([{ kind: 'answered', key: 'group:room-3:apr-1', going: true }])
+    expect(told.slice(1)).toEqual([{ kind: 'answered', tag: 'murmur:group:room-3', decision: 'group:room-3:apr-1', key: 'group:room-3:apr-1', going: true }])
 
     state.rooms[0].latest_seq = 4
     state.logs['room-3'].push(ev(3, 'message.user', { text: 'Thanks' }), ev(4, 'room.activity'))
@@ -571,4 +679,111 @@ describe('groups', () => {
     state.rooms = undefined as never
     await expect(watcher.groups()).resolves.toBeUndefined()
   })
+})
+
+it('only answers the exact approval and uses the live id and inner id', async () => {
+  const { state, watcher } = fakeHermes()
+  state.sessions.atlas = [{ id: 'c' }]
+  state.live = [{ session_key: 'c', id: 'runtime', status: 'waiting', turn_started_at: 100 }]
+  const first = { method: 'approval', id: 'outer', params: { pattern_key: 'delete in root path', pattern_keys: ['delete in root path'], request_id: 'inner', command: 'rm -rf /tmp/demo', choices: ['once', 'deny'] } }
+  const next = { ...first, id: 'new', params: { ...first.params, request_id: 'second' } }
+  state.open.runtime = [first, next]
+  const key = (await watcher.selection('c'))!.ask!.key
+  expect(await watcher.answer('c', 'new', 'once')).toBe('stale')
+  expect(await watcher.answer('c', key, 'deny')).toBe('accepted')
+  state.open.runtime = [next]
+  expect(await watcher.answer('c', key, 'once')).toBe('stale')
+  state.open.runtime = [{ ...first, params: { ...first.params, choices: ['deny'] } }]
+  expect(await watcher.answer('c', key, 'once')).toBe('stale')
+  state.open.runtime = [{ ...first, params: { command: 'ls' } }]
+  expect(await watcher.answer('c', key, 'once')).toBe('stale')
+  expect(state.answers).toEqual([{ session_id: 'runtime', request_id: 'inner', choice: 'deny' }])
+})
+
+it('keeps looking past a failed pending read and refreshes corrected questions', async () => {
+  const { state, watcher, told } = fakeHermes()
+  state.sessions.atlas = [{ id: 'c' }, { id: 'd' }]
+  state.live = [{ id: 'c', session_key: 'c', status: 'waiting' }, { id: 'd', session_key: 'd', status: 'working' }]
+  const p = { command: 'ls', request_id: 'a', execution_generation: 1, choices: ['once', 'deny'] }
+  state.open.c = [{ id: 'a', method: 'approval', params: p }]
+  await watcher.chats()
+  p.execution_generation++
+  await watcher.chats()
+  p.command = 'ls /tmp'
+  await watcher.chats()
+  const asks = told.filter((m) => m.kind === 'ask')
+  expect(new Set(asks.map((a) => a.ask?.key)).size).toBe(3)
+  expect(asks.at(-1)?.ask?.words).toBe('ls /tmp')
+  state.failing.add('c')
+  state.live[1].status = 'idle'
+  state.messages.d = [{ role: 'assistant', content: 'Finished' }]
+  await watcher.chats()
+  expect(told.at(-1)).toMatchObject({ kind: 'note', note: { body: 'Finished' } })
+  await expect(watcher.answer('c', asks.at(-1)!.ask!.key, 'once')).rejects.toThrow()
+  expect(state.answers).toEqual([])
+})
+
+it.each(['new generation', 'queued', 'detach failed', 'resume lost'])('refuses gateway answers before attaching, even with %s', async (failure) => {
+  const source = { hermes: 'h', chat: 'c' }
+  const pending = { request_id: 'a', command: 'ls', execution_generation: 4, choices: ['once', 'deny'] }
+  const key = liveAsk('a', 'approval', pending, source)!.key
+  const calls: string[] = []
+  const wire = gatewayWire(async <T,>(method: string) => {
+    calls.push(method)
+    if (method === 'profiles.list') return { profiles: [{ name: 'atlas' }] } as T
+    if (method === 'session.list') return { sessions: [{ id: 'c' }] } as T
+    if (method === 'session.active_list') return { sessions: [{ id: 'c', session_key: 'c', status: 'waiting' }] } as T
+    if (method === 'approval.pending') return { approvals: [pending] } as T
+    if (method === 'session.resume') {
+      if (failure === 'resume lost') throw Error('timeout')
+      return { session_id: 'c', subscription_id: 'sub', prompts: [{ ...pending, kind: 'approval',
+        prompt_id: failure === 'queued' ? 'b' : 'a', execution_generation: failure === 'new generation' ? 5 : 4 }] } as T
+    }
+    if (method === 'session.detach' && failure === 'detach failed') throw Error('timeout')
+    if (method === 'approval.respond') return { status: 'resolved', prompt_id: 'a' } as T
+    return {} as T
+  })
+  const close = vi.fn()
+  const open = vi.spyOn(sockets, 'openSocket').mockImplementation((_, handlers) => {
+    queueMicrotask(() => handlers?.onOpen?.())
+    return { call: wire.call, close }
+  })
+  try {
+    const result = answerOnce({ target: { id: 'h' } } as Hermes, 'c', key, 'once')
+    await expect(result).resolves.toBe('stale')
+    expect(calls).not.toContain('approval.respond')
+    expect(calls).not.toContain('session.resume')
+    expect(close).toHaveBeenCalledOnce()
+  } finally {
+    open.mockRestore()
+  }
+})
+
+it('shares an owner refresh and publishes it only after every agent answers', async () => {
+  const lists: unknown[] = []
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const watcher = createWatcher({
+    get: async () => null, tell: () => {},
+    call: async <T,>(method: string, params = {} as Record<string, unknown>) => {
+      if (method === 'profiles.list') return { profiles: [{ name: 'atlas' }, { name: 'ada' }] } as T
+      if (method === 'session.list') {
+        lists.push(params.profile)
+        if (params.profile === 'ada') await gate
+        return { sessions: [{ id: params.profile + '-session' }] } as T
+      }
+      throw Error(method)
+    },
+  })
+  const first = watcher.identity('ada-session')
+  await vi.waitFor(() => expect(lists).toEqual(['atlas', 'ada']))
+  const settled = vi.fn()
+  const second = watcher.identity('atlas-session').then(settled)
+  await Promise.resolve()
+  expect(settled).not.toHaveBeenCalled()
+  release()
+  expect((await first)?.agent.id).toBe('ada')
+  await second
+  expect(settled.mock.calls[0][0].agent.id).toBe('atlas')
+  expect(lists).toEqual(['atlas', 'ada'])
 })
