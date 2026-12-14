@@ -109,6 +109,7 @@ import {
   recoverQuestion,
   react,
   regenerate,
+  retryItems,
   retryOnServer,
   renameChat,
   resend,
@@ -242,7 +243,8 @@ function ChatView({ agentId, chatId }: ChatProps) {
   const status = chat?.status ?? (starting ? 'thinking' : 'idle')
   // A routine's run reads as a report, under what the routine is.
   const runOfChat = useRunOf(agentId, id)
-  const run = useRunItems(runOfChat, useSolo(chat?.preview ?? chat?.items ?? (starting ? [starting, ...startingMore] : [])))
+  const shown = useMemo(() => chat && retryItems(chat), [chat])
+  const run = useRunItems(runOfChat, useSolo(chat?.preview ?? shown ?? (starting ? [starting, ...startingMore] : [])))
   // Asleep while nothing of the agent can be reached (state/reach.ts).
   const hermes = hermesOf(agentId)
   const valid = useMemo(() => stillOn(hermes), [hermes])
@@ -431,7 +433,8 @@ function ChatView({ agentId, chatId }: ChatProps) {
     const last = id ? s.chats[id]?.items.findLast((i) => i.kind !== 'next') : undefined
     return last?.kind === 'error' ? last.restingUntil : undefined
   })
-  const askRow = editable?.rowId
+  const checking = !!chat?.claim?.resting && shown !== chat.items
+  const askRow = editable?.rowId ?? (checking ? chat?.items.findLast((i) => i.kind === 'user')?.rowId : undefined)
   const kept = useAskAgain((s) => id && agentId ? s.held[waitKey(agentId, id)] : undefined)
   const isHeld = isKept(kept, askRow)
   useEffect(() => {
@@ -460,7 +463,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
       clearInterval(again)
     }
   }, [id, agentId, ready, chat?.runtimeId, busy, isHeld])
-  const canAskAgain = !!editable
+  const canAskAgain = !!editable || checking
   const whenBack = useMemo<AskAgain | undefined>(
     () =>
       id && agentId && canAskAgain
@@ -1207,9 +1210,9 @@ function ChatView({ agentId, chatId }: ChatProps) {
                     const dashboard = chatModel(hermes) === 'legacy' || kept?.wait?.now === false
                     if (agentId && pendingPress(agentId, id)) return
                     const retry = isHeld && agentId && kept
-                      ? retryOnServer(id, () => dashboard
-                        ? dontAskAgain(agentId, id, kept)
-                        : tryKept(agentId, id, true, kept), dashboard)
+                      ? retryOnServer(id, (checked) => dashboard
+                        ? dontAskAgain(agentId, id, kept, checked)
+                        : tryKept(agentId, id, true, kept, checked), dashboard)
                       : regenerate(id)
                     void retry.catch(() => {
                       if (isHeld && agentId) void recoverQuestion(id, agentId)

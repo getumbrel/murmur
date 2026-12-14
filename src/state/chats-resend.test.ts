@@ -478,6 +478,22 @@ describe('a claim in flight', () => {
     return id
   }
 
+  it('shows the resting note during a slow claim and keeps the stream clear for its answer', async () => {
+    const id = await stopped()
+    const { retryItems } = await import('./chats')
+    rpc.mockClear().mockResolvedValue({ session_id: 'rt', running: true })
+    await retryOnServer(id, async (checked) => {
+      expect(retryItems(getChat(id)!).map((item) => item.kind)).toEqual(['user'])
+      await sendNext(id, 'Next question')
+      checked()
+      const chat = getChat(id)!
+      expect(retryItems(chat).map((item) => item.kind)).toEqual(['user', 'error', 'next'])
+      expect(retryItems(chat)[1]).toMatchObject({ id: 'err' })
+      expect(chat.items.map((item) => item.kind)).toEqual(['user', 'next'])
+    })
+    expect(retryItems(getChat(id)!).map((item) => item.kind)).toEqual(['user', 'next'])
+  })
+
   it.each([true, false])('keeps words queued during a claim (accepted %s)', async (accepted) => {
     const id = await stopped()
     rpc.mockClear().mockResolvedValue({ session_id: 'rt', running: true })

@@ -69,6 +69,7 @@ async function murmur<T>(hermes: string | null, method: string, path: string, bo
  */
 const reads = new Map<string, number>()
 const changes = new Map<string, number>()
+const latest = new Map<string, string>()
 const unsettled = new Map<string, number>()
 async function settling<T>(chat: string, change: () => Promise<T>) {
   changes.set(chat, (changes.get(chat) ?? 0) + 1)
@@ -79,7 +80,10 @@ async function settling<T>(chat: string, change: () => Promise<T>) {
     changes.set(chat, (changes.get(chat) ?? 0) + 1)
     const left = unsettled.get(chat)! - 1
     if (left) unsettled.set(chat, left)
-    else unsettled.delete(chat)
+    else {
+      unsettled.delete(chat)
+      latest.delete(chat)
+    }
   }
 }
 
@@ -116,8 +120,26 @@ const pressing = new Map<string, { action: string; done: Promise<void> }>()
 type Outcome = { ok?: boolean; result?: string; id?: string; now?: false }
 type Check = { held: Held[]; outcome?: Outcome }
 
-function lookup(agent: string, operation: string) {
+function lookup(agent: string, operation?: string) {
   return murmur<Check>(owner(agent), 'GET', '/murmur/ask-again', undefined, operation)
+}
+
+// An operation lookup waits for the write itself. At eight seconds
+// read the list independently, leaving the write and its receipt alone.
+async function watching<T>(agent: string, chat: string, operation: string, show: (check: Check) => void, write: () => Promise<T>) {
+  const key = waitKey(agent, chat)
+  latest.set(key, operation)
+  let pending = true
+  const timer = setTimeout(async () => {
+    const check = await lookup(agent).catch(() => undefined)
+    if (pending && latest.get(key) === operation && key === waitKey(agent, chat) && check && Array.isArray(check.held)) show(check)
+  }, 8000)
+  try {
+    return await write()
+  } finally {
+    pending = false
+    clearTimeout(timer)
+  }
 }
 
 // A lost response and a lost request look alike. Ask for the receipt
@@ -139,11 +161,14 @@ async function control(agent: string, chat: string, path: string, body: unknown,
   }
 }
 
-function reconcile(key: string, was: Kept, agent: string, chat: string, check: Check) {
+function reconcile(key: string, was: Kept | undefined, agent: string, chat: string, check: Check) {
   const row = check.held.find((h) => h.chat === chat && h.profile === profileOf(agent))
   const current = useAskAgain.getState().held[key]
   if (current && current !== was) return
-  if (!row) return forget(key)
+  if (!row) {
+    forget(key)
+    return
+  }
   const kept = { at: row.at, row: row.row, wait: { id: row.id, now: row.now } }
   useAskAgain.setState((s) => ({ held: { ...s.held, [key]: kept } }))
   return kept
@@ -159,17 +184,23 @@ export function askAgainAt(agent: string, chat: string, at: number, row?: number
   const operation = requestId()
   useAskAgain.setState((s) => ({ held: { ...s.held, [key]: pending } }))
   const request = settling(key, async () => {
-    const { result: receipt, check } = await control(agent, chat, '/murmur/ask-again', { profile: profileOf(agent), chat, at, row }, operation, before)
+    let visible: Kept | undefined = pending
+    const body = { profile: profileOf(agent), chat, at, row }
+    const { result: receipt, check } = await watching(agent, chat, operation, (read) => {
+      if (useAskAgain.getState().held[key] === visible) visible = reconcile(key, visible, agent, chat, read)
+    }, () => control(agent, chat, '/murmur/ask-again', body, operation, before))
     if (check) {
       const actual = check.held.find((h) => h.chat === chat && h.profile === profileOf(agent))
       if (!actual || actual.id !== receipt?.id) {
-        reconcile(key, pending, agent, chat, check)
+        if (latest.get(key) === operation) reconcile(key, visible, agent, chat, check)
         throw Error('ask-again')
       }
     }
     if (!receipt?.id) throw Error('ask-again')
     const kept = { at, row, wait: { id: receipt.id, now: receipt.now } }
-    useAskAgain.setState((s) => s.held[key] === pending ? { held: { ...s.held, [key]: kept } } : s)
+    if (latest.get(key) === operation && pressing.get(key)?.action !== 'cancel') {
+      useAskAgain.setState((s) => s.held[key] === visible ? { held: { ...s.held, [key]: kept } } : s)
+    }
     return kept
   })
   confirming.set(pending, request)
@@ -187,7 +218,7 @@ export function askAgainAt(agent: string, chat: string, at: number, row?: number
 // needs the new history even if the operation could not be confirmed.
 export class MissingWait extends Error {}
 
-function press(agent: string, chat: string, action: 'now' | 'cancel', awaitHold: boolean, expected?: Kept) {
+function press(agent: string, chat: string, action: 'now' | 'cancel', awaitHold: boolean, expected?: Kept, checked?: () => void) {
   const key = waitKey(agent, chat)
   const prior = pressing.get(key)
   const current = () => useAskAgain.getState().held[key]
@@ -202,35 +233,40 @@ function press(agent: string, chat: string, action: 'now' | 'cancel', awaitHold:
     if (!was || (!cancel && (current() !== was || was.wait?.now === false)) || key !== waitKey(agent, chat)) throw Error('ask-again')
     const operation = requestId()
     const body = was.wait?.id ? { chat, id: was.wait.id } : { chat, at: was.at }
-    const response = await control(agent, chat, '/murmur/ask-again/' + action, body, operation, was).catch(() => undefined)
+    let visible: Kept | undefined = cancel ? undefined : was
+    const response = await watching(agent, chat, operation, (read) => {
+      if (current() !== visible) return
+      visible = reconcile(key, visible, agent, chat, read)
+      checked?.()
+    }, () => control(agent, chat, '/murmur/ask-again/' + action, body, operation, was)).catch(() => undefined)
     const result = response?.result
     let check = response?.check
     // A bare OK is enough only on the original Cancel response.
     // A lookup must explicitly confirm cancellation of this operation.
     const cancelled = result?.ok && (result.result === 'cancelled' || (!check && result.result == null))
     if (cancel ? cancelled : result?.result === 'accepted') {
-      if (current() === was) forget(key)
+      if (current() === visible && visible?.wait?.id === was.wait?.id) forget(key)
       return
     }
     if (!check && result && (cancel || result.result === 'unreachable')) check = await lookup(agent, operation).catch(() => undefined)
     if (check && Array.isArray(check.held)) {
-      reconcile(key, was, agent, chat, check)
+      reconcile(key, visible, agent, chat, check)
       if (!cancel && !current()) throw new MissingWait('ask-again')
     } else if (cancel && result?.result !== 'tooLate' && !current()) {
       useAskAgain.setState((s) => ({ held: { ...s.held, [key]: was } }))
-    } else if (!cancel && result?.result === 'stale' && current() === was) forget(key)
+    } else if (!cancel && result?.result === 'stale' && current() === visible && visible?.wait?.id === was.wait?.id) forget(key)
     throw Error('ask-again')
   }).finally(() => pressing.delete(key))
   pressing.set(key, { action, done })
   return done
 }
 
-export function dontAskAgain(agent: string, chat: string, expected?: Kept) {
-  return press(agent, chat, 'cancel', true, expected)
+export function dontAskAgain(agent: string, chat: string, expected?: Kept, checked?: () => void) {
+  return press(agent, chat, 'cancel', true, expected, checked)
 }
 
-export function tryKept(agent: string, chat: string, awaitHold = false, expected?: Kept) {
-  return press(agent, chat, 'now', awaitHold, expected)
+export function tryKept(agent: string, chat: string, awaitHold = false, expected?: Kept, checked?: () => void) {
+  return press(agent, chat, 'now', awaitHold, expected, checked)
 }
 
 export function pendingPress(agent: string, chat: string) {

@@ -80,7 +80,7 @@ type Draft = {
 
 export type Chat = {
   draft?: Draft
-  claim?: symbol
+  claim?: { id: symbol; resting?: Extract<ChatItem, { kind: 'error' }> }
   id: string
   profile: string
   runtimeId?: string
@@ -2518,11 +2518,18 @@ function askAgainIfCut(id: string) {
   return true
 }
 
-/**
- * Ask for a fresh reply to your last message: in its place if Hermes saved
- * it (files and pictures too), or by sending what didn't get there if not.
- */
-export async function retryOnServer(id: string, claim: () => Promise<void>, local = false) {
+// Show the old resting note while the claim is unresolved, without
+// putting an error in the stream the new answer is arriving on.
+export function retryItems(chat: Chat) {
+  const note = chat.claim?.resting
+  const items = chat.items
+  if (!note || chat.status !== 'thinking') return items
+  const at = items.findLastIndex((i) => i.kind !== 'next')
+  if (items[at]?.kind !== 'user') return items
+  return [...items.slice(0, at + 1), note, ...items.slice(at + 1)]
+}
+
+export async function retryOnServer(id: string, claim: (checked: () => void) => Promise<void>, local = false) {
   const chat = getChat(id)
   if (!chat || isBusy(chat) || chat.draft || !cardOwner(chat.profile)) return
   const count = chat.items.findLastIndex((i) => i.kind === 'user') + 1
@@ -2532,13 +2539,13 @@ export async function retryOnServer(id: string, claim: () => Promise<void>, loca
   const operation = Symbol()
   const owner = hermesOf(chat.profile)
   const items = [...chat.items.slice(0, count), ...chat.items.slice(count).filter((i) => i.kind === 'next')]
-  patch(id, () => ({ items, claim: operation, status: 'thinking' }))
+  patch(id, () => ({ items, claim: { id: operation }, status: 'thinking' }))
   // Reactions replace items in place. A new turn or another owner
   // ends this claim's right to put the old tail back.
   const current = () => {
     const now = getChat(id)
     return now?.profile === chat.profile && now.status === 'thinking' && ends.get(id) === end &&
-      now.claim === operation && now.turns === chat.turns && hermesOf(now.profile) === owner &&
+      now.claim?.id === operation && now.turns === chat.turns && hermesOf(now.profile) === owner &&
       now.items.findLast((i) => i.kind === 'user')?.id === mine.id
   }
   const restore = () => patch(id, (c) => ({
@@ -2547,7 +2554,12 @@ export async function retryOnServer(id: string, claim: () => Promise<void>, loca
     status: chat.status, claim: undefined,
   }))
   try {
-    await claim()
+    await claim(() => {
+      const resting = chat.items.findLast((i) => i.kind !== 'next')
+      if (current() && resting?.kind === 'error' && resting.restingUntil) {
+        patch(id, () => ({ claim: { id: operation, resting } }))
+      }
+    })
   } catch (error) {
     if (current()) {
       restore()
@@ -2561,12 +2573,13 @@ export async function retryOnServer(id: string, claim: () => Promise<void>, loca
     if (cardOwner(chat.profile) && savedMessage(getChat(id))?.id === mine.id) await regenerate(id)
     return
   }
+  if (getChat(id)?.claim?.resting) patch(id, () => ({ claim: { id: operation } }))
   // A very fast answer can finish before the claim returns. Once
   // accepted, retry only the read, never the submission.
   for (let attempt = 0; attempt < 2 && current(); attempt++) {
     try {
       await resume(id, false)
-      if (isBusy(getChat(id))) patch(id, (c) => c.claim === operation ? { claim: undefined } : {})
+      if (isBusy(getChat(id))) patch(id, (c) => c.claim?.id === operation ? { claim: undefined } : {})
       return
     } catch {
       // Try the read once more while the claim still belongs to this page.

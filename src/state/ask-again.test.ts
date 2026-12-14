@@ -246,3 +246,67 @@ describe('one missing request or response', () => {
     expect(kept()?.wait?.id).toBe('next')
   })
 })
+
+describe('a control still in flight after eight seconds', () => {
+  const row = { chat: 'c', profile: 'default', at: 6000, row: 7, id: 'w' }
+  const kept = () => useAskAgain.getState().held[waitKey('default', 'c')]
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  for (const present of [true, false]) {
+    it.each(['hold', 'now', 'cancel'])('shows the current wait (' + present + ') during a slow %s and applies its own receipt', async (action) => {
+      const hold = () => askAgainAt('default', 'c', 6000, 7)
+      if (action !== 'hold') await hold()
+      let finish!: (res: Response) => void
+      const requests: RequestInit[] = []
+      vi.stubGlobal('fetch', async (_path: string, init: RequestInit) => {
+        requests.push(init)
+        if (init.method === 'GET') return Response.json({ held: present ? [row] : [] })
+        return new Promise<Response>((resolve) => { finish = resolve })
+      })
+      const done = action === 'hold' ? hold() : action === 'now' ? tryKept('default', 'c') : dontAskAgain('default', 'c')
+      await vi.advanceTimersByTimeAsync(7999)
+      expect(requests).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect.soft(requests.map((r) => r.method)).toEqual(['POST', 'GET'])
+      expect.soft(new Headers(requests[1]?.headers).has('murmur-operation')).toBe(false)
+      expect.soft(kept()?.wait?.id).toBe(present ? row.id : undefined)
+      expect.soft(kept()?.pending).toBeUndefined()
+      expect.soft(requests[0].signal?.aborted).toBeFalsy()
+      finish(Response.json(action === 'hold' ? { ok: true, id: row.id }
+        : action === 'now' ? { result: 'accepted' } : { ok: true, result: 'cancelled' }))
+      await done
+      expect(kept()?.wait?.id).toBe(action === 'hold' ? row.id : undefined)
+    })
+  }
+
+  it('ignores the deadline read when it trails confirmation', async () => {
+    let answer!: (res: Response) => void
+    let read!: (res: Response) => void
+    vi.stubGlobal('fetch', vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { answer = resolve }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { read = resolve })))
+    const done = askAgainAt('default', 'c', 6000, 7)
+    await vi.advanceTimersByTimeAsync(8000)
+    answer(Response.json({ ok: true, id: row.id }))
+    await done
+    read(Response.json({ held: [] }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(kept()?.wait?.id).toBe(row.id)
+  })
+
+  it('does not bring back a hold cancelled after the independent read', async () => {
+    let finish!: (res: Response) => void
+    vi.stubGlobal('fetch', vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve }))
+      .mockResolvedValueOnce(Response.json({ held: [row] }))
+      .mockResolvedValueOnce(Response.json({ ok: true, result: 'cancelled' })))
+    const done = askAgainAt('default', 'c', 6000, 7)
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(kept()?.wait?.id).toBe(row.id)
+    await dontAskAgain('default', 'c')
+    finish(Response.json({ ok: true, id: row.id }))
+    await done
+    expect(kept()).toBeUndefined()
+  })
+})
