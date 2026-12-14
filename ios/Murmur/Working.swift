@@ -445,8 +445,9 @@ final class Working {
       title: String(title.prefix(200)), since: since, state: state)
   }
 
-  private func content(_ state: WorkState) -> ActivityContent<WorkState> {
-    ActivityContent(state: state, staleDate: state.staleDate ?? Date().addingTimeInterval(900))
+  private func content(_ state: WorkState, since: Date? = nil) -> ActivityContent<WorkState> {
+    ActivityContent(state: state, staleDate: state.staleDate ?? Date().addingTimeInterval(900),
+      relevanceScore: state.relevance(since: since))
   }
 
   private func begin(_ entry: Entry, _ owner: Owner) {
@@ -456,7 +457,7 @@ final class Working {
       ownership: owner.stamp, agent: entry.agent, created: Date())
     do {
       let first = LiveSelection(entry.state).state.withoutActions
-      let card = try Activity.request(attributes: a, content: content(first), pushType: .token)
+      let card = try Activity.request(attributes: a, content: content(first, since: entry.since), pushType: .token)
       watch(card, entry, owner: owner, away: false)
     } catch {
       log.info("Work start: \((error as NSError).code, privacy: .public)")
@@ -590,7 +591,7 @@ final class Working {
     each.revision += 1
     let version = each.revision
     let previous = each.tail
-    let payload = content(next)
+    let payload = content(next, since: each.entry.since)
     each.tail = Task {
       await previous?.value
       guard self.kept[each.entry.key] === each, self.current(each.owner), version == each.revision else { return }
@@ -623,7 +624,7 @@ final class Working {
     let policy: ActivityUIDismissalPolicy = done ? .after(Date().addingTimeInterval(900)) : .immediate
     Task {
       await each.tail?.value
-      await each.activity.end(ActivityContent(state: last, staleDate: nil), dismissalPolicy: policy)
+      await each.activity.end(ActivityContent(state: last, staleDate: nil, relevanceScore: last.relevance), dismissalPolicy: policy)
     }
   }
 
@@ -677,7 +678,7 @@ final class Working {
       var plain = card.content.state.withoutActions
       plain.delivery = .stale
       plain.feedbackUntil = nil
-      await card.update(content(plain))
+      await card.update(content(plain, since: a.since))
       return
     }
     guard pressing[card.id] == nil, let stamp = a.ownership,
@@ -693,7 +694,7 @@ final class Working {
       var plain = drawn.withoutActions
       plain.delivery = .stale
       plain.feedbackUntil = nil
-      await card.update(content(plain))
+      await card.update(content(plain, since: a.since))
       if let each = kept[key], each.activity.id == card.id { reconcile(each) }
       return
     }
@@ -714,7 +715,7 @@ final class Working {
         held.revision += 1
         held.restored = nil
       }
-      await card.update(content(pending.state))
+      await card.update(content(pending.state, since: a.since))
       await adopting[card.id]?.value
     }
     guard let each = kept[key], each.activity.id == card.id, current(each.owner),
@@ -736,7 +737,7 @@ final class Working {
         var plain = drawn.withoutActions
         plain.delivery = .stale
         plain.feedbackUntil = nil
-        await card.update(content(plain))
+        await card.update(content(plain, since: a.since))
         reconcile(each)
         return
       }
@@ -842,7 +843,7 @@ final class Working {
       }
       switch update.event {
       case .update:
-        await activity.update(ActivityContent(state: update.content, staleDate: update.staleDate))
+        await activity.update(ActivityContent(state: update.content, staleDate: update.staleDate, relevanceScore: update.content.relevance))
       case .end:
         await activity.end(ActivityContent(state: update.content, staleDate: nil), dismissalPolicy: update.dismissalDate.map { .after($0) } ?? .default)
       }

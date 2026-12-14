@@ -23,6 +23,20 @@ final class LiveWorkTests: XCTestCase {
   private let update = #"{ "aps": { "timestamp": 1796734295, "event": "update", "content-state": { "state": "asking" }, "stale-date": 1796735195 } }"#
   private let end = #"{ "aps": { "timestamp": 1796734295, "event": "end", "content-state": { "state": "done" }, "dismissal-date": 1796735195 } }"#
 
+  func testTheNewestQuestionComesFirstThenWaitingThenWorkingThenDone() {
+    func card(_ state: WorkState.State, _ seconds: Double) -> WorkState {
+      var next = WorkState(state)
+      next.since = Date(timeIntervalSince1970: seconds)
+      return next
+    }
+    let order = [card(.asking, 1_800_000_200), card(.asking, 1_800_000_100), card(.waiting, 1_800_000_300),
+      card(.waiting, 1_800_000_000), card(.working, 1_800_000_400), card(.done, 1_800_000_500), card(.gone, 1_800_000_600)]
+    XCTAssertEqual(order.map(\.relevance), order.map(\.relevance).sorted(by: >))
+    XCTAssertGreaterThan(WorkState(.asking).relevance, card(.waiting, 1_800_000_900).relevance)
+    let later = Date(timeIntervalSince1970: 1_800_000_700)
+    XCTAssertGreaterThan(WorkState(.asking).relevance(since: later), card(.asking, 1_800_000_200).relevance)
+  }
+
   func testDecodesTheForwardersTwoPayloadsAsIOSWould() throws {
     let asking = try XCTUnwrap(LiveUpdate(payload: Data(update.utf8)))
     XCTAssertEqual(asking.event, .update)

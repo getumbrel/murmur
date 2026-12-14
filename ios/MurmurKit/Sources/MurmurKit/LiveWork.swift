@@ -79,6 +79,23 @@ public struct WorkState: Codable, Hashable, Sendable {
     }
   }
 
+  /// Which card the island and the Lock Screen put first: asking outranks waiting, waiting outranks
+  /// working, working outranks done, and within a state the one that got there last wins.
+  public var relevance: Double { relevance(since: nil) }
+
+  /// The same, timed by `fallback` when the state carries no time of its own.
+  public func relevance(since fallback: Date?) -> Double {
+    let rank: Double
+    switch state {
+    case .asking: rank = 4
+    case .waiting: rank = 3
+    case .working: rank = 2
+    case .done: rank = 1
+    case .gone: rank = 0
+    }
+    return rank * 1e10 + max(0, min((since ?? fallback)?.timeIntervalSince1970 ?? 0, 1e10 - 1))
+  }
+
   public init(_ state: State) {
     self.state = state
   }

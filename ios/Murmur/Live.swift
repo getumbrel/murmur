@@ -185,7 +185,8 @@ final class Live {
 
   private func content(_ state: State) -> ActivityContent<State> {
     let expiry = [state.aliveUntil, state.feedbackUntil, state.answerUntil].compactMap { $0 }.min()
-    return ActivityContent(state: state, staleDate: expiry)
+    // A call in progress comes before any agent at work.
+    return ActivityContent(state: state, staleDate: expiry, relevanceScore: 1e11)
   }
 
   private func show(_ report: State, renew: Bool = false) {
