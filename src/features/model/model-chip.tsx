@@ -34,14 +34,20 @@ export function ModelChip({ agent, pick, effort, onPick, onThinking, open: shown
         className="pressable relative flex h-9 min-w-0 items-center gap-1 rounded-full pr-2.5 pl-2.5 text-footnote select-none font-medium text-ink-2 after:absolute after:-inset-y-1 after:inset-x-0 hover:bg-fill-2 hover:text-ink"
       >
         <Morph id={`${model}:${thinking}`}>
-          {/* On the narrowest phones the name keeps to a short line and thinking is left to the sheet, so the words still have room. */}
-          <span className="truncate @max-[22rem]:max-w-[5.5rem]">{model ? prettyModel(model) : 'Model'}</span>
-          {thinking !== 'auto' && (
-            <span className="flex-none text-ink-3 @max-[22rem]:hidden">
-              <span aria-hidden> · </span>
-              {thinkingLabel(thinking)}
-            </span>
-          )}
+          <Words>
+            {(model ? prettyModel(model) : 'Model').split(' ').map((word, i) => (
+              // A first word too long for the chip by itself is the one thing cut short. It fades out, as the box's own hint does beside it.
+              <span key={i} className={i ? 'flex-none' : FIRST}>
+                {word}
+              </span>
+            ))}
+            {thinking !== 'auto' && (
+              <span className="flex-none text-ink-3">
+                <span aria-hidden>· </span>
+                {thinkingLabel(thinking)}
+              </span>
+            )}
+          </Words>
         </Morph>
         <ChevronDown size={14} strokeWidth={2.25} aria-hidden className="flex-none text-ink-3" />
       </button>
@@ -55,6 +61,44 @@ export function ModelChip({ agent, pick, effort, onPick, onThinking, open: shown
         onThinking={onThinking}
       />
     </>
+  )
+}
+
+/**
+ * One line of whole words. Where they don't all fit the room the message box leaves the chip (`--chip-room`, a tight
+ * row or the largest text), the line ends after the last one that does: thinking is left to the sheet first, then
+ * the name's last words, and no word is left half said beside another. The layout decides which: words that don't
+ * fit wrap out of sight. All that's measured is the air they leave behind, so the chevron still follows the last word.
+ */
+const FIRST =
+  'min-w-0 overflow-hidden data-cut:[-webkit-mask-image:linear-gradient(to_right,#000_calc(100%-1.25em),transparent)] data-cut:[mask-image:linear-gradient(to_right,#000_calc(100%-1.25em),transparent)]'
+
+function Words({ children }: { children: ReactNode }) {
+  const line = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const el = line.current
+    if (!el) return
+    const trim = () => {
+      const words = [...el.children] as HTMLElement[]
+      const last = words.findLast((word) => word.offsetTop === words[0].offsetTop)
+      const air = last ? el.offsetWidth - (last.offsetLeft - el.offsetLeft + last.offsetWidth) : 0
+      el.style.marginRight = air > 0.5 ? `${-air}px` : ''
+      words[0]?.toggleAttribute('data-cut', words[0].scrollWidth > words[0].clientWidth + 0.5)
+    }
+    trim()
+    // (Wrapped, the line is as wide as its room, so it hears the room change.)
+    const ro = new ResizeObserver(trim)
+    ro.observe(el)
+    return () => ro.disconnect()
+    // (New words are a new line: the chip rolls one out as the next comes in.)
+  }, [])
+  return (
+    <span
+      ref={line}
+      className="flex h-[1lh] max-w-[calc(var(--chip-room,100vw)-2.375rem)] flex-wrap content-start gap-x-[0.25em] overflow-hidden"
+    >
+      {children}
+    </span>
   )
 }
 
@@ -83,7 +127,7 @@ function Morph({ id, children }: { id: string; children: ReactNode }) {
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.span
             key={id}
-            className="flex min-w-0 gap-1 whitespace-nowrap"
+            className="flex min-w-0 whitespace-nowrap"
             initial={reduce ? { opacity: 0 } : { opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={reduce ? { opacity: 0 } : { opacity: 0, y: -10 }}

@@ -466,7 +466,8 @@ export function Composer({
             <div className="@container flex items-end gap-1 p-2">
               {attach}
               {field}
-              {accessory && <div className="flex max-w-[min(45%,max(4rem,100%-12rem))] min-w-0 flex-none">{accessory}</div>}
+              {/* (How much of the row it may take, said so what's in it can end on a whole word: features/model/model-chip.tsx.) */}
+              {accessory && <div className="flex max-w-(--chip-room) min-w-0 flex-none [--chip-room:min(45cqw,max(4rem,100cqw-12rem))]">{accessory}</div>}
               {submit}
             </div>
 
