@@ -12,6 +12,7 @@ import type { ShellProps } from './shell'
 // device knows already, asked about first otherwise (connected, several, unreachable).
 // A code answers by what's in it: one with "used" in it is a code its Murmur won't take (and so is every code with
 // &codes=spent, a scanned one too), "busy" a Murmur that's had too many wrong codes, "fail" one that isn't answering,
+// "slow" one that lets it in after half a minute (as when the way to it has gone quiet for a while: …?r=slow),
 // anything that isn't murmur://anywhere/… isn't a code, and anything else is let in.
 // &state=error is a relay that can't say where things stand (a code then waits where one is typed, for Connect).
 // Straight to a screen, for screenshots:
@@ -82,8 +83,8 @@ export function mock(): ShellProps {
           removed: removed && { name: removed.name },
         } satisfies RelayState)
       case 'pair': {
-        await wait(900)
         const code = body.code ?? ''
+        await wait(code.includes('slow') ? 30_000 : 900)
         const id = codeId(code)
         if (!id) return no('invalid')
         if (code.includes('fail')) return no('unreachable')

@@ -190,6 +190,12 @@ describe('scanning a code', () => {
     expect(scanWords.connecting).toBe('Connecting to your Murmur…')
     expect(scanWords.joined).toBe('Connected')
   })
+  it('says, once its Murmur has been a while answering, that it’s still connecting and how long that can take', () => {
+    expect(scanWords.still).toBe('Still connecting to your Murmur. This can take up to a minute.')
+    // (Over the camera's window it already says it's connecting: under it, only how long.)
+    expect(scanWords.stillScan).toBe('This can take up to a minute.')
+    expect(scanWords.still).toContain(scanWords.stillScan)
+  })
   it('says quietly when a code isn’t Murmur’s', () => {
     expect(scanWords.notOurs).toBe('That isn’t a Murmur code.')
   })

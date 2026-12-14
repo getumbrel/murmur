@@ -131,6 +131,13 @@ export const scanWords = {
   type: 'Enter the code',
   /** Under the title once the code is caught, while its Murmur is asked to let this device in. */
   connecting: 'Connecting to your Murmur…',
+  /**
+   * Under a code being sent from where it's typed, once its Murmur has been a while answering: so it isn't given up on.
+   * Up to a minute is as long as the app waits (Relay.kt, Relay.swift).
+   */
+  still: 'Still connecting to your Murmur. This can take up to a minute.',
+  /** The same wait under the camera's window, where the line over it already says it's connecting. */
+  stillScan: 'This can take up to a minute.',
   /** For a screen reader, the check that says it worked. */
   joined: 'Connected',
 }

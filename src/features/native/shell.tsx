@@ -50,6 +50,8 @@ const SCAN_OUT_MS = 230
 const CAMERA_WAIT_MS = 350
 /** The lockup's hop, landed: then the app opens the Murmur. */
 const HOP_MS = 600
+/** How long a code's Murmur can take to answer before the screen says it's still connecting. A quick one never sees it. */
+const STILL_MS = 8_000
 
 export type ShellProps = {
   /** The app's bridge. The playground passes a stand-in. */
@@ -315,6 +317,19 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
 
   const screen = screenOf(under, camera)
 
+  // A code its Murmur hasn't answered yet, from where it's typed or over the held picture. After a while that's said, and
+  // that it can take up to a minute (as long as the app waits), so the wait isn't given up on. It goes with the wait: an
+  // answer, a problem, or leaving the screen.
+  const asking = opening && !opened && (screen === 'code' || !!caught)
+  const [asked, setAsked] = useState(false)
+  useEffect(() => {
+    setAsked(false)
+    if (!asking) return
+    const t = window.setTimeout(() => setAsked(true), STILL_MS)
+    return () => window.clearTimeout(t)
+  }, [asking])
+  const slow = asking && asked
+
   // ── The Murmurs this device knows ──
 
   /** Opens another of them: it's this device's Murmur from now on, and the rest are kept. */
@@ -543,6 +558,7 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
                 }}
                 busy={busy}
                 problem={problem}
+                slow={slow && !caught}
                 device={device}
                 onScan={canScan ? scan : undefined}
                 arriving={!!linked && !held && !sent.current}
@@ -587,6 +603,7 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
           onCode={onCode}
           onTypeInstead={typeInstead}
           connecting={!!caught}
+          slow={slow && !!caught}
           joined={!!caught && opened}
           leaving={!overlaid}
         />

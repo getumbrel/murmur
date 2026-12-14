@@ -165,13 +165,15 @@ export type ScannerProps = {
   bridge?: MurmurNative
   /** The code is being shown to its Murmur, here, over the held picture. */
   connecting?: boolean
+  /** And its Murmur has been a while answering: said in the line under the window, which keeps its place. */
+  slow?: boolean
   /** It let this device in: the window says so for a beat before Murmur takes over. */
   joined?: boolean
   /** On its way out: it fades, and takes no more taps or keys. */
   leaving?: boolean
 }
 
-export function Scanner({ stream, onBack, onCode, onTypeInstead, bridge, connecting, joined, leaving }: ScannerProps) {
+export function Scanner({ stream, onBack, onCode, onTypeInstead, bridge, connecting, slow, joined, leaving }: ScannerProps) {
   const reduced = usePrefersReducedMotion()
   const video = useRef<HTMLVideoElement>(null)
   const still = useRef<HTMLCanvasElement>(null)
@@ -545,11 +547,16 @@ export function Scanner({ stream, onBack, onCode, onTypeInstead, bridge, connect
                 </button>
               )}
             </>
+          ) : notOurs && !held ? (
+            <p key="not" className="animate-rise text-subhead font-medium text-white/85">
+              {scanWords.notOurs}
+            </p>
           ) : (
-            notOurs &&
-            !held && (
-              <p key="not" className="animate-rise text-subhead font-medium text-white/85">
-                {scanWords.notOurs}
+            connecting &&
+            slow &&
+            !joined && (
+              <p key="still" className="animate-rise text-subhead font-medium text-white/85">
+                {scanWords.stillScan}
               </p>
             )
           )}
