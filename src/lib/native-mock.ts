@@ -1,5 +1,3 @@
-import type { MurmurNative } from './native'
-
 // Dev only: Murmur's own app (an iPhone), made up, so what's only the app's can
 // be seen in a browser. Add to any address:
 //   ?native=ios                     the app, and nothing more: what it does differently from a browser (?native=android: the Android one)
@@ -12,6 +10,8 @@ import type { MurmurNative } from './native'
 // a reload after that is a browser again.
 // Imported by native.ts, so it's there before the bridge is read, in a bundle
 // too. In a production build none of it is.
+
+import type { MurmurNative } from './native'
 
 type Permission = 'default' | 'granted' | 'denied'
 
@@ -33,6 +33,10 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !window.murmurNative
     const bridge: MurmurNative = {
       platform,
       version: 'dev',
+      // Inspect the snapshots with a listener, without printing private words.
+      working: (detail) => void window.dispatchEvent(new CustomEvent('mock:working', { detail })),
+      callResult: (detail) => void window.dispatchEvent(new CustomEvent('mock:callResult', { detail })),
+      call: (detail) => void window.dispatchEvent(new CustomEvent('mock:call', { detail })),
       haptic: (kind) => console.debug(`haptic: ${kind}`),
       openSettings: () => console.debug('opens Settings › Murmur'),
       settled: () => console.debug('settled: Murmur is on screen'),

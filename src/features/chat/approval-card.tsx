@@ -50,9 +50,9 @@ export const ApprovalCard = memo(function ApprovalCard({
   item: Item
   hue: number
   seed?: string
-  onApprove: (requestId: string, choice: ApprovalChoice) => void
+  onApprove: (requestId: string, choice: ApprovalChoice, key?: string) => void
   /** Where the chat can stop asking altogether, the card's "…" offers it. */
-  onStopAsking?: (requestId: string) => void
+  onStopAsking?: (requestId: string, key?: string) => void
 }) {
   const pending = item.status === 'pending'
   // Settled while you watched (not loaded that way): the receipt marks the moment.
@@ -60,7 +60,7 @@ export const ApprovalCard = memo(function ApprovalCard({
   return (
     <Swap id={pending ? 'card' : 'receipt'}>
       {pending ? (
-        <Card item={item} hue={hue} seed={seed} onApprove={onApprove} onStopAsking={onStopAsking} />
+        <Card key={item.ask?.key} item={item} hue={hue} seed={seed} onApprove={onApprove} onStopAsking={onStopAsking} />
       ) : (
         <Receipt item={item} fresh={watched.current} />
       )}
@@ -78,8 +78,8 @@ function Card({
   item: Item
   hue: number
   seed?: string
-  onApprove: (id: string, c: ApprovalChoice) => void
-  onStopAsking?: (id: string) => void
+  onApprove: (id: string, c: ApprovalChoice, key?: string) => void
+  onStopAsking?: (id: string, key?: string) => void
 }) {
   const [sent, setSent] = useState<ApprovalChoice>()
   const has = (c: ApprovalChoice) => item.choices.includes(c)
@@ -87,12 +87,12 @@ function Card({
     // Allowed (or sent, or the card used): a tap you can feel, as sending is.
     if (c !== 'deny') haptic()
     setSent(c)
-    onApprove(item.requestId, c)
+    onApprove(item.requestId, c, item.ask?.key)
   }
   // What "…" holds: this kind of thing for the rest of the chat, and (for a command, never an
   // email or a card, which are each looked at) not being asked in this chat at all.
   const forChat = has('session') && !item.email
-  const stopAsking = onStopAsking && !item.email && !item.payment
+  const stopAsking = onStopAsking && has('once') && !item.email && !item.payment
   const option = 'flex h-10 w-full items-center rounded-md px-3 text-subhead whitespace-nowrap hover:bg-fill-1'
   const button = (c: ApprovalChoice, label: string, variant: 'primary' | 'secondary') =>
     has(c) && (c === 'once' || c === 'deny' || !item.email) && (
@@ -138,7 +138,7 @@ function Card({
                 )}
                 {stopAsking && (
                   <Popover.Close asChild>
-                    <button type="button" onClick={() => onStopAsking(item.requestId)} className={option}>
+                    <button type="button" onClick={() => onStopAsking(item.requestId, item.ask?.key)} className={option}>
                       Stop asking in this chat…
                     </button>
                   </Popover.Close>
@@ -157,7 +157,7 @@ function Card({
         item.command && <Command text={item.command} prose={item.prose} />
       )}
 
-      <div className="mt-4 flex flex-col gap-3 @min-[26rem]/card:flex-row @min-[26rem]/card:items-center">
+      {(item.payment || item.choices.length > 0) && <div className="mt-4 flex flex-col gap-3 @min-[26rem]/card:flex-row @min-[26rem]/card:items-center">
         {item.payment && (
           <p className="flex min-w-0 flex-1 items-center gap-1.5 text-caption text-ink-3">
             <LockKeyhole size={12} strokeWidth={2} aria-hidden className="flex-none" />
@@ -169,7 +169,7 @@ function Card({
           {button('always', 'Always allow', 'secondary')}
           {button('once', item.email ? EMAIL.once : item.payment ? PAY.once : 'Allow', 'primary')}
         </div>
-      </div>
+      </div>}
     </motion.section>
   )
 }

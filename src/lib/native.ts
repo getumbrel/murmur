@@ -10,6 +10,7 @@
 
 // Dev only: a made-up bridge with notifications, to see the app's states in a browser.
 import './native-mock'
+import type { LiveAgent, LiveAsk, LiveSelection, LiveWait } from '@shared/live.ts'
 
 export type MurmurNative = Readonly<{
   platform: 'ios' | 'android'
@@ -77,10 +78,13 @@ export type MurmurNative = Readonly<{
   }
   /**
    * The call that's on, as the page knows it (null when there's none): what the app shows in the Dynamic Island and on the
-   * Lock Screen. What the person presses there comes back as `murmur:call` on window, `{ action: 'end' | 'mute' | 'unmute' }`.
+   * Lock Screen. What the person presses there comes back as `murmur:call` on window, `{ action: 'end' | 'mute' | 'unmute' }`
+   * or `{ action: 'allow' | 'deny', key }`. Echo the call's `since` with each press.
    * Missing in older builds.
    */
   call?(now: NativeCall | null): void
+  /** The answer for this key, or confirmation that the call gave back the microphone. */
+  callResult?(reply: NativeCallResult): void
   /**
    * The chats where an agent is working for the person right now (none: an empty list): what the app may show in the
    * Dynamic Island once it's off the screen. Said whenever that changes, and again as the page comes back to the front.
@@ -91,12 +95,26 @@ export type MurmurNative = Readonly<{
 
 /** A call as the app shows it (`MurmurNative.call`). */
 export type NativeCall = {
-  agent: { id: string; name: string; hue: number; seed: string }
+  tag?: string
+  hermes?: string
+  agent: LiveAgent
+  rev?: number
+  q?: string
+  ask?: LiveAsk
+  doing?: string
+  /** Just the words on the call now. Only on this phone, never kept. */
+  saying?: { by: 'you' | 'agent'; text: string }
   state: 'connecting' | 'listening' | 'thinking' | 'speaking' | 'ended'
   /** When the call began, in milliseconds since 1970. */
   since: number
   muted: boolean
 }
+
+export type NativeCallResult = { attempt?: string } & (
+  | { action: 'allow' | 'deny'; since: number; key: string; live?: LiveSelection; result: 'accepted' | 'stale' | 'unreachable' }
+  | { action: 'end'; since: number; result: 'released' | 'stale' | 'unreachable' }
+  | { action: 'mute' | 'unmute'; since: number; result: 'accepted' | 'stale' }
+)
 
 /** One chat with an agent at work, as the app shows it (`MurmurNative.working`). */
 export type NativeWork = {
@@ -104,14 +122,23 @@ export type NativeWork = {
   tag: string
   /** Which Hermes, where Murmur has several, as presence says it. */
   hermes?: string
-  agent: { id: string; name: string; hue: number; seed: string }
+  agent: LiveAgent
+  rev?: number
+  q?: string
+  ask?: LiveAsk
+  doing?: string
   /** The chat's title, as the person sees it. */
   title: string
   /** Where a tap goes: the chat's own path. */
   href: string
   /** When this turn began, in milliseconds since 1970. */
   since: number
-  state: 'working' | 'asking'
+  /** A withdrawn wait is sent once as gone, without a time. */
+  state: 'working' | 'asking' | 'waiting' | 'gone'
+  /** When the limit lifts, in milliseconds since 1970. */
+  until?: number
+  /** Which wait, and whether it can only be cancelled. */
+  wait?: LiveWait
 }
 
 declare global {

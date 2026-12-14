@@ -415,9 +415,9 @@ const cameBack = (h: Of<'helper'>, wake: Of<'wake'>) =>
     : !!wake.delegationId && h.delegationId === wake.delegationId
 
 type Handlers = {
-  onApprove: (requestId: string, choice: ApprovalChoice) => void
+  onApprove: (requestId: string, choice: ApprovalChoice, key?: string) => void
   /** Offers, on a request's "…", to stop asking in this chat: opens the sheet that agrees to it. */
-  onStopAsking?: (requestId: string) => void
+  onStopAsking?: (requestId: string, key?: string) => void
   onAnswer: (requestId: string, answers: Record<string, string>) => void
   /** A masked answer (a login, a code, a key); empty for "not now". */
   onSecret?: (requestId: string, value: string) => void
@@ -591,8 +591,8 @@ export function Thread({
   latest.current = handlers
   const stable = useMemo<Handlers>(
     () => ({
-      onApprove: (id, choice) => latest.current.onApprove(id, choice),
-      onStopAsking: (id) => latest.current.onStopAsking?.(id),
+      onApprove: (id, choice, key) => latest.current.onApprove(id, choice, key),
+      onStopAsking: (id, key) => latest.current.onStopAsking?.(id, key),
       onAnswer: (id, answers) => latest.current.onAnswer(id, answers),
       onSecret: (id, value) => latest.current.onSecret?.(id, value),
       onRetry: () => latest.current.onRetry?.(),

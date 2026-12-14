@@ -424,7 +424,10 @@ describe('when something changed while the phone was away', () => {
     const words = JSON.stringify([{ id: 'pending', text: 'Coffee', next: true }])
     localStorage.setItem('murmur:outbox:same', words)
     localStorage.setItem('murmur@vps:outbox:same', words)
+    const slot = 'murmur@vps:recovery:' + JSON.stringify(['vps', owner, 'same'])
+    localStorage.setItem(slot, words)
     await forgetAgent(owner, qc, true)
+    expect(localStorage.getItem(slot)).toBeNull()
     expect(localStorage.getItem('murmur@vps:outbox:same')).toBeNull()
     expect(localStorage.getItem('murmur:outbox:same')).toBe(words)
   })
@@ -436,7 +439,7 @@ describe('when something changed while the phone was away', () => {
   })
 
   it.each(['env', 'vps'])('forgets even unopened drafts and questions on a replacement address for %s', async (server) => {
-    const fields = ['draft:', 'draft-quote:', 'draft-quotes:', 'chat-pick:', 'stand-in:', 'outbox:']
+    const fields = ['draft:', 'draft-quote:', 'draft-quotes:', 'chat-pick:', 'stand-in:', 'outbox:', 'recovery:']
     const keys = [...fields.map((field) => field + 'walk'), 'draft:default:new', 'draft-quotes:sky:new', 'draft:group:bike']
     expect(getChat('walk')).toBeUndefined()
     for (const prefix of ['murmur:', 'murmur@vps:', 'murmur@vps2:']) {

@@ -28,6 +28,8 @@ export type Held = {
   submission?: string
   /** For after the reply under way (Ask next): not sent at all yet. */
   next?: boolean
+  /** A scheduled question this page has received but may still have to acknowledge. */
+  recovery?: { profile: string; key: string; row: number; submission?: string }
 }
 
 export function held(chat: Owner): Held[] {

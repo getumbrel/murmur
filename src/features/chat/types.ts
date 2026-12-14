@@ -1,6 +1,8 @@
 // View model for a conversation. The Hermes event stream is folded into this
 // shape by the chat store; components render it and never see wire types.
 
+import type { ApprovalChoice, CardPayment } from '@shared/approval-text.ts'
+import type { LiveAsk } from '@shared/live.ts'
 import type { Found } from '@/features/umbrel/finds'
 import type { Shot } from '@/features/machine/shots'
 import type { SendApproval } from '@/state/mail-chat'
@@ -8,15 +10,7 @@ import type { RoomRef } from '@/features/media/files'
 
 export type Speaker = { id: string; name: string; hue: number }
 
-export type ApprovalChoice = 'once' | 'session' | 'always' | 'deny'
-
-/**
- * A saved card the agent wants to fill in: which card ("Visa •••• 4242"), the
- * page's host and the name it's registered under ("bestbuy.com"), both as the
- * browser reports them, and whether a card has gone there before. A Hermes
- * from before cards for any website says only the card and the host.
- */
-export type CardPayment = { card: string; host: string; site?: string; first?: boolean }
+export type { ApprovalChoice, CardPayment } from '@shared/approval-text.ts'
 
 export type SecretAsk = 'login' | 'code' | 'key'
 
@@ -65,6 +59,8 @@ export type ChatItem =
       stoppedAfter?: number
       /** Hermes's row id for this message once it's saved: lets you edit and resend it. */
       rowId?: number
+      /** The retry that supplied these words, when history identifies it. */
+      submission?: string
       /** The message this one rewrote (edit and resend): it takes that one's place. */
       was?: string
       /** Sent while the agent worked: it steered that reply, so it starts no turn of its own. */
@@ -131,6 +127,8 @@ export type ChatItem =
       requestId: string
       /** Hermes's own id for the approval (params.request_id), which approval.cancelled names. */
       approvalId?: string
+      /** The same decision in one line, for the phone. */
+      ask?: LiveAsk
       /** What the agent wants to do, in plain words. */
       title: string
       /** The exact command or action, shown on request. */
@@ -151,6 +149,7 @@ export type ChatItem =
     }
   | {
       kind: 'clarify'
+      question?: LiveAsk
       id: string
       requestId: string
       questions: ClarifyQuestion[]
@@ -161,6 +160,7 @@ export type ChatItem =
     }
   | {
       kind: 'secret'
+      question?: LiveAsk
       id: string
       requestId: string
       /** A login to keep in Hermes's vault, a one-time code, or a key a skill needs. */
@@ -289,3 +289,8 @@ export type Todo = {
 }
 
 export type ChatStatus = 'idle' | 'thinking' | 'working' | 'waiting' | 'error'
+
+export function pendingQuestion(item: ChatItem) {
+  if (item.kind === 'approval' && item.status === 'pending') return item.ask
+  if ((item.kind === 'clarify' || item.kind === 'secret') && item.status === 'pending') return item.question
+}

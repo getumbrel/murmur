@@ -473,7 +473,7 @@ export function onForgetKeptChat(forget: (agent: string, id: string) => void) {
 export function forgetKeptChat(id: string, agent: string) {
   const hermes = hermesOf(agent)
   rememberRemoved(agent, [id])
-  forgetChatStorage(hermes, id)
+  forgetChatStorage(hermes, id, agent)
   for (const forget of forgettingChat) forget(agent, id)
   const of = scopeOf(hermes)
   const saved = generation(of)
@@ -525,15 +525,20 @@ export function collectChats(ids: Set<string>, key: QueryKey, data: unknown) {
   for (const id of Object.keys(rows.said ?? rows.at ?? {})) ids.add(id)
 }
 
+// A send after a rewind has its own receipt, separate from the waiting messages.
+export const recoverySlot = (id: string, profile: string) =>
+  scoped('murmur:recovery:', hermesOf(profile)) + JSON.stringify([hermesOf(profile), profile, id])
+
 const draftKeys = ['draft:', 'draft-quote:', 'draft-quotes:']
-const chatKeys = [...draftKeys, 'outbox:', 'chat-pick:', 'stand-in:']
+const chatKeys = [...draftKeys, 'recovery:', 'outbox:', 'chat-pick:', 'stand-in:']
 
 // A chat may never have been opened on this visit. Its draft can even
 // predate its first message, so no list or transcript need name it.
-function forgetChatStorage(hermes: string | null, id?: string) {
+function forgetChatStorage(hermes: string | null, id?: string, agent?: string) {
   const prefixes = chatKeys.map((key) => scoped('murmur:' + key, hermes))
   try {
     if (id !== undefined) {
+      if (agent) localStorage.removeItem(recoverySlot(id, agent))
       for (const prefix of prefixes) localStorage.removeItem(prefix + id)
       return
     }
@@ -598,7 +603,7 @@ export async function forgetKeptAgent(agent: string, ids: Set<string>, here: boo
     }
     for (const id of ids) {
       if (seen) delete seen[id]
-      forgetChatStorage(hermes, id)
+      forgetChatStorage(hermes, id, agent)
     }
     if (seen) keepOn('murmur:seen', hermes, seen)
   } catch {

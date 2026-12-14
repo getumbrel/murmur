@@ -16,6 +16,9 @@ import { attachmentsDir, fitPhoto, isPhoto, upload } from '@/features/media/uplo
 import { restoreChatConnect } from '@/state/hosted-apps-chat'
 import type { ConnectionRequestPayload } from '@/hermes/vendor/gateway-contract.generated'
 import { foundSubjects, readingLabel, resultLabel, toolLabel, tookFor } from '@/features/chat/tool-labels'
+import { chatTag } from '@shared/notes.ts'
+import type { Selection } from './native-selection'
+import { liveAsk, pageAsk } from '@shared/live.ts'
 import { approvalText, detailOf, isCallTo, toolAsked, type ToolCall } from '@/features/chat/approval-text'
 import {
   LIMIT_WAIT,
@@ -35,8 +38,9 @@ import { toolMedia } from '@/features/media/tool-media'
 import { shotOf } from '@/features/machine/shots'
 import { foundIn, pendingIn } from '@/features/umbrel/finds'
 import { unaskedOf, type Unasked } from '@/features/chat/asking'
-import { firstHermes, hermesIds, hermesOf, homeOf, mainOn, noteHome, scoped } from '@/hermes/instance'
+import { cardOwner, firstHermes, hermesIds, hermesOf, hermesVersion, homeOf, mainOn, noteHome, scoped } from '@/hermes/instance'
 import { forgetFrames } from '@/state/browser-frames'
+import { MissingWait, recoveredQuestion, shownQuestion, tookQuestion } from '@/state/ask-again'
 import { claimNext, held, hold, outboxKey, release, waitingHere, type Held } from '@/state/outbox'
 import {
   isTodoTool,
@@ -57,13 +61,26 @@ import { errandsOf, isYours, sentItems, wakeItems, wakeReason, withSeenHelpers, 
 import { sameRunning, stillRunning, type Kept, type Running } from '@/features/chat/running'
 import { along, madeRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'
 import { reportHere } from '@/state/routines'
-import { agentRemoved, deletedChats, keepChat, keptChat, onForgetKeptFor, stillOn } from '@/state/kept'
+import { agentRemoved, deletedChats, keepChat, keptChat, onForgetKeptFor, recoverySlot, stillOn } from '@/state/kept'
 import { tellTabs } from './tabs'
 import { atAddress } from './connection'
 import { readingRow } from '@/lib/restore'
 import { forgetSaid } from '@/state/said'
 
+// These two items are displayed after history. Neither belongs to a turn
+// Hermes knows about, even if another device sends the very same words.
+type Draft = {
+  mine: Extract<ChatItem, { kind: 'user' }>
+  error: Extract<ChatItem, { kind: 'error' }>
+  slot: string
+  /** The last write we could verify, if any. */
+  stored?: string
+  saved: string
+}
+
 export type Chat = {
+  draft?: Draft
+  claim?: symbol
   id: string
   profile: string
   runtimeId?: string
@@ -138,6 +155,7 @@ const runtimeToStored = new Map<string, string>()
 /** The chat a live one's events belong to, if this page has it open. */
 export const chatOfLive = (runtime: string, hermes?: string | null) => runtimeToStored.get(runtimeKey(runtime, hermes ?? undefined))
 const requests = new Map<string, ServerRequest>()
+const requestKey = (id: string, request: string) => JSON.stringify([hermesOfChat(id), id, request])
 /** Requests for a runtime id we haven't bound yet: `session.resume` delivers
  *  its open_requests just before its own result, so they wait for the bind. */
 const parked = new Map<string, ServerRequest[]>()
@@ -156,8 +174,15 @@ function patch(id: string, fn: (c: Chat) => Partial<Chat> | void) {
   useChats.setState((s) => {
     const chat = s.chats[id]
     if (!chat) return s
-    const next = fn(chat)
-    return next ? { chats: { ...s.chats, [id]: { ...chat, ...next } } } : s
+    const draft = chat.draft
+    const history = draft ? { ...chat, items: chat.items.filter((i) => i !== draft.mine && i !== draft.error) } : chat
+    const next = fn(history)
+    if (!next) return s
+    const updated = { ...history, ...next }
+    if (updated.draft && !isBusy(updated) && !updated.starting) {
+      updated.items = [...updated.items, updated.draft.mine, updated.draft.error]
+    }
+    return { chats: { ...s.chats, [id]: updated } }
   })
 }
 
@@ -237,6 +262,7 @@ export type Row = {
   reasoning?: string | null
   display_kind?: string | null
   /** `submission_id`: what the request was sent as (a group's turn names its room task there). */
+  submission_id?: string
   display_metadata?: { reactions?: unknown; submission_id?: unknown; error_surface?: unknown } | null
   /** What Hermes shows for your message when that isn't its content: a request carried inside a chat's summary, say. */
   display_content?: string | null
@@ -336,6 +362,7 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
           ...(changedCourse(row) && previous != null && row.timestamp != null && {
             stoppedAfter: Math.max(1, Math.round(row.timestamp - previous)),
           }),
+          ...(typeof row.display_metadata?.submission_id === 'string' && { submission: row.display_metadata.submission_id }),
           ...(row.display_kind === 'steer' && { steered: true }),
           reactions: reactionsOf(row.display_metadata?.reactions),
         })
@@ -724,7 +751,7 @@ async function catchUp(
   // A message of yours stays the one on screen once it's saved, though its row isn't known here yet:
   // one that steered a reply (in that reply, or as the turn Hermes answered next), or one sent while
   // this read. It has only its words to be known by: each goes with the newest saved message in them.
-  const yours = current.items.filter((i): i is Extract<ChatItem, { kind: 'user' }> => i.kind === 'user' && i.rowId == null)
+  const yours = current.items.filter((i): i is Extract<ChatItem, { kind: 'user' }> => i.kind === 'user' && i.rowId == null && i !== current.draft?.mine)
   const checks = checkingWords(current) ? held(chat).filter((m) => m.checking) : []
   const { saved, joined } = matchSent(yours, [...said, ...asking], checks, shown)
   // One of yours answered before the turn began isn't its message, which isn't saved yet. (Known
@@ -757,9 +784,10 @@ async function catchUp(
   const settled = new Map(returned ? sends.flatMap((r) => sentItems(r, returned)).map((h) => [h.id, h] as const) : [])
   if (read) reach.set(id, { ...read, sends, backs: adding(read.backs, backs) })
   patch(id, (c) => {
-    // Pages read from further back stay ahead of the newest one.
+    // Only a full page can leave earlier rows off the front. Otherwise
+    // the first familiar item might be the reply to a rewound question.
     const ids = new Set(earlier.map((i) => i.id))
-    const from = c.items.findIndex((i) => ids.has(i.id))
+    const from = rows.length < PAGE ? 0 : c.items.findIndex((i) => ids.has(i.id))
     const back = c.items.slice(0, Math.max(0, from))
     const items = [
       ...(back.some((i) => (rowOf(i) ?? Infinity) < (rows[0].id ?? 0)) ? back.map((i) => settled.get(i.id) ?? i) : []),
@@ -1281,11 +1309,19 @@ async function missed(
   // Finished while we were away: give any replay a moment, then catch up on
   // turns it couldn't bring back. The turn this page was in counts as ended
   // only once its end arrives, which bumps `turns`. (Opened again, nothing is replayed.)
-  await new Promise((resolve) => window.setTimeout(resolve, first ? 0 : 1500))
+  // A retry accepted on the server can already have its answer on disk.
+  await new Promise((resolve) => window.setTimeout(resolve, first || getChat(id)?.claim ? 0 : 1500))
   const c = getChat(id)
   if (!valid() || !c || isBusy(c) || (asked.get(id) ?? 0) >= since) return
-  const caught = await catchUp(id, false, undefined, had)
+  let caught = await catchUp(id, false, undefined, had)
   if (!valid()) return
+  // Try now can finish before the page rejoins. The old row was cut,
+  // so a failed first read needs the new turn, not just rows after the old one.
+  if (c.claim && getChat(id)?.claim === c.claim) {
+    patch(id, () => ({ claim: undefined }))
+    if (!caught && !isBusy(getChat(id)) && (asked.get(id) ?? 0) < since) caught = await catchUp(id, false)
+    if (!valid()) return
+  }
   if (!caught && wasBusy && (getChat(id)?.turns ?? 0) === turns) return takeSavedTurn(id, since)
   if (wasBusy && askAgainIfCut(id)) return
   // What waited for the reply is asked now that it's over (a nudge it turned away, say).
@@ -1740,7 +1776,7 @@ export function heldBack(id: string): Held[] {
   const items = chat.items
   // (What a reply took with it comes back by takeBack; what was for after it, by bringBackNext.)
   const here = new Set([...items, ...(chat?.returned ?? [])].map((i) => i.id))
-  const gone = held(chat).filter((m) => !here.has(m.id) && !m.next && !m.checking)
+  const gone = held(chat).filter((m) => !here.has(m.id) && !m.next && !m.checking && !m.recovery)
   release(chat, gone.map((m) => m.id))
   const saved = (m: Held) => items.some((i) => i.kind === 'user' && (i.rowId ?? -1) > (m.after ?? -1) && i.text === m.text)
   return gone.filter((m) => !saved(m))
@@ -2146,6 +2182,198 @@ export async function resend(id: string, itemId: string, text: string) {
   return askAgain(id, target, text, text)
 }
 
+/** A rewind went through and the send didn't. Leave the words to try
+ * again, without a saved row (the next try mustn't cut anything). */
+// Leave another receipt alone. If storage fills up, the open page still
+// has both the words and the id they went under.
+function keepDraft(slot: string, saved: string, stored?: string) {
+  try {
+    if (localStorage.getItem(slot) === (stored ?? null)) localStorage.setItem(slot, saved)
+    if (localStorage.getItem(slot) === saved) return saved
+  } catch {
+    // Try the write again on the next send.
+  }
+  return stored
+}
+
+function clearDraft(slot: string, stored?: string) {
+  try {
+    if (stored && localStorage.getItem(slot) === stored) localStorage.removeItem(slot)
+  } catch {
+    // A later look can still recognise a saved turn by its id.
+  }
+}
+
+// Look for a lost receipt while the person decides. A tap can use
+// the answer only if it has already arrived.
+const receipts = new WeakMap<Draft, Row[] | 'conflict'>()
+
+function afterRewind(id: string, before: ChatItem[], mine: Draft['mine'], slot: string, saved: string, stored: string | undefined, error?: unknown) {
+  const draft: Draft = {
+    mine, slot, saved, stored,
+    error: { kind: 'error', id: uid('e'), message: errorText(error ?? ''), retryable: true },
+  }
+  patch(id, () => ({ items: before, draft, status: 'error' }))
+  const profile = getChat(id)?.profile
+  if (profile) {
+    void savedDraft(id, profile, JSON.parse(saved)).then((sent) => {
+      if (sent && getChat(id)?.draft === draft) receipts.set(draft, sent)
+    }).catch(() => {})
+  }
+}
+
+type Pending = Held & { local?: boolean; taken?: boolean; attempt?: string; attachments?: Draft['mine']['attachments'] }
+
+// The send can have reached Hermes even if its answer never came back.
+// Only that submission, with all its original words, can retire this copy.
+async function savedDraft(id: string, profile: string, entry: Pending) {
+  if (!entry.attempt) return
+  let before = Infinity
+  const later: Row[][] = []
+  for (let offset = 0; ; offset += PAGE) {
+    const rows = await readRows(id, profile, offset, { pictures: false })
+    const next = rows[0]?.id
+    if (next != null && next >= before) throw Error()
+    for (const [index, row] of rows.entries()) {
+      if (row.role !== 'user') continue
+      const ids = [row.submission_id, row.display_metadata?.submission_id].filter((v) => v != null)
+      if (!ids.includes(entry.attempt)) continue
+      if (ids.some((v) => v !== entry.attempt) || row.content !== entry.text) return 'conflict' as const
+      return [...rows.slice(index), ...later.reverse().flat()]
+    }
+    if (rows.length < PAGE || (next && next <= (entry.after ?? 0))) return
+    if (!next) throw Error()
+    before = next
+    later.push(rows)
+  }
+}
+
+function forgetDraft(id: string, profile: string, entry: Pending, slot: string, stored?: string) {
+  clearDraft(slot, stored)
+  if (entry.recovery) void shownQuestion(profile, id, entry.recovery.key, entry.id).catch(() => {})
+}
+
+// The very read that proved delivery supplies the missing turn. Replace
+// both draft items together, keeping later turns and anything queued here.
+function showSaved(id: string, rows: Row[]) {
+  patch(id, (c) => {
+    const items = rowsToItems(rows, c.speaker)
+    const known = new Map(c.items.flatMap((i) => rowOf(i) == null ? [] : [[rowOf(i), i] as const]))
+    const byId = new Map(c.items.map((i) => [i.id, i]))
+    const merged = [...c.items]
+    let at = merged.findIndex((i) => i.kind === 'next' || (rowOf(i) ?? 0) >= (rows[0].id ?? Infinity))
+    if (at < 0) at = merged.length
+    for (const item of items) {
+      const old = known.get(rowOf(item)) ?? byId.get(item.id)
+      if (old) at = merged.indexOf(old) + 1
+      else merged.splice(at++, 0, item)
+    }
+    return { items: merged, draft: undefined, status: 'idle' }
+  })
+  newest.set(id, Math.max(newest.get(id) ?? 0, newestOf(rows)))
+  const last = rows.at(-1)
+  if (last?.role === 'assistant') afterReply(id, last.display_kind !== 'failed_turn')
+}
+
+const receiving = new Set<string>()
+/** Pick up a failed scheduled send only while its own conversation is
+ * open. Keep its receipt in the outbox across a lost answer or a reload. */
+export async function recoverQuestion(id: string, profile: string) {
+  const valid = stillHere(id)
+  const here = () => {
+    const chat = getChat(id)
+    return valid() && !!cardOwner(profile) && viewing.has(id) && chat?.profile === profile && chat.ready && chat.runtimeId &&
+      !isBusy(chat) && document.visibilityState === 'visible'
+  }
+  const place = JSON.stringify([hermesOf(profile), profile, id])
+  if (!here() || receiving.has(place)) return
+  receiving.add(place)
+  const receive = async () => {
+    if (!here()) return
+    // A separate slot keeps writes to the regular outbox (including
+    // from another tab) from overwriting a winning receipt.
+    const slot = recoverySlot(id, profile)
+    const read = () => localStorage.getItem(slot)
+    const raw = read()
+    const old = held({ id, profile }).find((m) => m.recovery?.profile === profile)
+    const present = getChat(id)?.draft
+    const savedHere = present?.saved ?? raw
+    let pending: Pending | undefined = savedHere ? JSON.parse(savedHere) : old
+    if (savedHere && pending?.attempt) {
+      const sent = await savedDraft(id, profile, pending)
+      if (!here() || read() !== raw || getChat(id)?.draft !== present || sent === 'conflict') return
+      if (sent) {
+        showSaved(id, sent)
+        forgetDraft(id, profile, pending, slot, present ? present.stored : savedHere)
+        return
+      }
+    }
+    if (present) return
+    if (!pending) {
+      const question = await recoveredQuestion(profile, id)
+      // Without Web Locks another tab can have saved its receipt during
+      // that read. Leave it in place even if this offer is for the same words.
+      if (!question || !here() || read() !== null) return
+      const { text, key, row, submission } = question
+      pending = { id: requestId(), text, recovery: { profile, key, row, submission } }
+    }
+    const { text, id: receipt } = pending
+    const shown = parseUserMessage(text).text || text
+    if (pending.local) {
+      prompts.set(receipt, text)
+      return afterRewind(id, getChat(id)!.items, { kind: 'user', id: receipt, text: shown,
+        attachments: pending.attachments, at: Date.now() }, slot, raw!, raw!)
+    }
+    const { key, row, submission } = pending.recovery!
+    let saved = JSON.stringify(pending)
+    if (!raw) localStorage.setItem(slot, saved)
+    if (read() !== saved) return
+    if (old?.id === receipt) release({ id, profile }, [receipt])
+    const forget = () => {
+      if (read() === saved) localStorage.removeItem(slot)
+    }
+    if (!pending.taken && !(await tookQuestion(profile, id, key, receipt, row, text))) return forget()
+    if (read() !== saved || !here()) return
+    const items = getChat(id)!.items
+    if (!pending.taken) {
+      const later = items.find((i) => i.kind === 'user' && (i.rowId ?? 0) > row)
+      if (later?.kind === 'user' && later.text === shown && (!submission || later.submission === submission)) {
+        forget()
+        void shownQuestion(profile, id, key, receipt).catch(() => {})
+        return
+      }
+      saved = JSON.stringify({ ...pending, taken: true })
+      localStorage.setItem(slot, saved)
+      if (read() !== saved) return
+    }
+    const index = items.findIndex((i) => i.kind === 'user' && i.rowId === row && i.text === shown)
+    // Still showing the stopped turn: take its steps and resting note
+    // away too. Leave anything the person wrote since alone.
+    const before = [...items]
+    if (index >= 0) {
+      let end = index + 1
+      while (items[end]?.kind === 'thinking') end++
+      if (items[end]?.kind === 'error' || items[end]?.kind === 'notice') end++
+      before.splice(index, end - index)
+    }
+    const original = items[index]
+    const mine: ChatItem = { kind: 'user', id: receipt, text: shown, at: Date.now(), was: original?.id }
+    prompts.set(mine.id, text)
+    afterRewind(id, before, mine, slot, saved, saved)
+  }
+  try {
+    // Tabs share an outbox. Keep two of them from finishing the same
+    // receipt together, including after a reload with an answer missing.
+    const locks = globalThis.navigator?.locks
+    if (locks) await locks.request('murmur:recover:' + place, { ifAvailable: true }, (lock) => lock ? receive() : undefined)
+    else await receive()
+  } catch {
+    // Ask again on the next look, with the same receipt if the words arrived.
+  } finally {
+    receiving.delete(place)
+  }
+}
+
 /**
  * Send a saved message again in its own place: Hermes forgets it and what came
  * after, and takes `prompt` instead. Its pictures go again from where they
@@ -2167,8 +2395,12 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
     at: Date.now(),
     was: target.was ?? target.id,
   }
+  const slot = recoverySlot(id, chat.profile)
+  const attempt = requestId()
+  const saved = JSON.stringify({ id: next.id, text: prompt, local: true, attempt, after: target.rowId, attachments: next.attachments })
+  const stored = keepDraft(slot, saved)
   asked.set(id, Date.now())
-  patch(id, () => ({ items: [...before.slice(0, index), next], status: 'thinking' }))
+  patch(id, () => ({ items: [...before.slice(0, index), next, ...before.slice(index).filter((i) => i.kind === 'next')], status: 'thinking' }))
   prompts.set(next.id, prompt)
   const queued = (target.attachments ?? []).flatMap((a) => (a.kind === 'image' && a.path ? [a.path] : []))
   try {
@@ -2180,6 +2412,7 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
     const res = await onChat<SubmitResult>(id, 'prompt.submit', {
       text: prompt,
       profile: chat.profile,
+      submission_id: attempt,
       truncate_before_row_id: target.rowId,
       confirm_truncate: true,
       // Asking the very first message again empties the chat before it's answered.
@@ -2193,13 +2426,12 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
     // Hermes forgot it and what came after already (a gateway Hermes cuts the chat, then asks): the
     // chat stays as Hermes has it, the new words there to try again.
     if ((e as { rewound?: boolean } | null)?.rewound)
-      return patch(id, () => ({
-        items: [...before.slice(0, index), next, { kind: 'error', id: uid('e'), message: errorText(e), retryable: true }],
-        status: 'error',
-      }))
+      return afterRewind(id, [...before.slice(0, index), ...getChat(id)!.items.filter((i) => i.kind === 'next')], next, slot, saved, stored, e)
     patch(id, () => ({ items: before, status: chat.status }))
+    clearDraft(slot, stored)
     throw e
   }
+  clearDraft(slot, stored)
 }
 
 /** Messages (by the one first sent) already asked again after a restart cut them off: once only. */
@@ -2290,8 +2522,126 @@ function askAgainIfCut(id: string) {
  * Ask for a fresh reply to your last message: in its place if Hermes saved
  * it (files and pictures too), or by sending what didn't get there if not.
  */
+export async function retryOnServer(id: string, claim: () => Promise<void>, local = false) {
+  const chat = getChat(id)
+  if (!chat || isBusy(chat) || chat.draft || !cardOwner(chat.profile)) return
+  const count = chat.items.findLastIndex((i) => i.kind === 'user') + 1
+  if (!count) return
+  const mine = chat.items[count - 1]
+  const end = ends.get(id)
+  const operation = Symbol()
+  const owner = hermesOf(chat.profile)
+  const items = [...chat.items.slice(0, count), ...chat.items.slice(count).filter((i) => i.kind === 'next')]
+  patch(id, () => ({ items, claim: operation, status: 'thinking' }))
+  // Reactions replace items in place. A new turn or another owner
+  // ends this claim's right to put the old tail back.
+  const current = () => {
+    const now = getChat(id)
+    return now?.profile === chat.profile && now.status === 'thinking' && ends.get(id) === end &&
+      now.claim === operation && now.turns === chat.turns && hermesOf(now.profile) === owner &&
+      now.items.findLast((i) => i.kind === 'user')?.id === mine.id
+  }
+  const restore = () => patch(id, (c) => ({
+    items: [...c.items.filter((i) => i.kind !== 'next'), ...chat.items.slice(count).filter((i) => i.kind !== 'next'),
+      ...c.items.filter((i) => i.kind === 'next')],
+    status: chat.status, claim: undefined,
+  }))
+  try {
+    await claim()
+  } catch (error) {
+    if (current()) {
+      restore()
+      if (!local && error instanceof MissingWait && await catchUp(id, false) && getChat(id)?.items.at(-1)?.kind === 'assistant') return
+    }
+    throw error
+  }
+  if (!current()) return
+  if (local) {
+    restore()
+    if (cardOwner(chat.profile) && savedMessage(getChat(id))?.id === mine.id) await regenerate(id)
+    return
+  }
+  // A very fast answer can finish before the claim returns. Once
+  // accepted, retry only the read, never the submission.
+  for (let attempt = 0; attempt < 2 && current(); attempt++) {
+    try {
+      await resume(id, false)
+      if (isBusy(getChat(id))) patch(id, (c) => c.claim === operation ? { claim: undefined } : {})
+      return
+    } catch {
+      // Try the read once more while the claim still belongs to this page.
+    }
+  }
+  if (current()) {
+    patch(id, () => ({ status: 'idle', claim: undefined }))
+    void catchUp(id, false).catch(() => {})
+  }
+}
+
+// Take a draft out of the margin only for its own plain send. A failed
+// attempt leaves the same receipt on disk and the same words on screen.
+async function sendDraft(id: string, draft: Draft, profile: string) {
+  const valid = stillHere(id)
+  const { mine, slot, saved } = draft
+  const entry = JSON.parse(saved) as Pending
+  // Let a receipt already returned to the page settle. Never wait for I/O.
+  await Promise.resolve()
+  const chat = getChat(id)
+  if (!chat || chat.draft !== draft || isBusy(chat) || !cardOwner(profile) || slot !== recoverySlot(id, profile)) return
+  const sent = receipts.get(draft)
+  if (sent === 'conflict') return
+  if (sent) {
+    showSaved(id, sent)
+    forgetDraft(id, profile, entry, slot, draft.stored)
+    return
+  }
+  // Another tab can finish the same server receipt. Unavailable local
+  // storage alone says nothing about whether these words were sent.
+  if (!entry.local && draft.stored) {
+    try {
+      if (localStorage.getItem(slot) !== draft.stored) return
+    } catch {
+      // We still have this receipt in memory.
+    }
+  }
+  const attempt = entry.attempt ?? requestId()
+  const kept = entry.attempt ? saved : JSON.stringify({ ...entry, attempt, after: newestHere(id) })
+  const stored = draft.stored === kept ? kept : keepDraft(slot, kept, draft.stored)
+  const from = ends.get(id) ?? 0
+  asked.set(id, Date.now())
+  patch(id, () => ({ status: 'thinking' }))
+  const preceding = new Set(chat.items.map((i) => i.id))
+  const pictures = (mine.attachments ?? []).flatMap((a) => a.kind === 'image' && a.path ? [a.path] : [])
+  let result: SubmitResult
+  try {
+    for (const path of pictures) {
+      await onChat(id, 'image.attach', { path })
+      if (!valid()) return
+    }
+    result = await onChat(id, 'prompt.submit', { text: entry.text, profile, submission_id: attempt })
+  } catch (error) {
+    if (!valid()) return
+    for (const path of pictures) void onChat(id, 'image.detach', { path }).catch(() => {})
+    patch(id, (c) => c.draft === draft ? { status: 'error', draft: { ...draft, saved: kept, stored, error: { ...draft.error, message: errorText(error) } } } : {})
+    return
+  }
+  if (!valid()) return
+  patch(id, (c) => {
+    if (c.draft !== draft) return
+    if ((ends.get(id) ?? 0) !== from) return { draft: undefined }
+    const items = [...c.items]
+    items.splice(items.findLastIndex((i) => preceding.has(i.id)) + 1, 0, mine)
+    return { draft: undefined, items }
+  })
+  taking(id, mine.id, result, from)
+  forgetDraft(id, profile, entry, slot, stored)
+}
+
 export async function regenerate(id: string) {
-  const last = savedMessage(getChat(id))
+  const chat = getChat(id)
+  if (!chat || isBusy(chat)) return
+  if (chat.draft) return sendDraft(id, chat.draft, chat.profile)
+  const last = savedMessage(chat)
   if (!last) return retry(id)
   const refs = (last.attachments ?? []).flatMap((a) => (a.kind === 'file' && a.path ? [fileRef(a.path)] : []))
   return askAgain(id, last, prompts.get(last.id) ?? promptOf(refs, last.text), last.text)
@@ -3198,7 +3548,7 @@ function forget(id: string) {
   unread.get(id)?.()
   const mine = new Set<string>()
   for (const item of getChat(id)?.items ?? []) {
-    if (isAsking(item)) requests.delete(item.requestId)
+    if (isAsking(item)) requests.delete(requestKey(id, item.requestId))
     if (item.kind !== 'user' && item.kind !== 'next') continue
     spokenNext.delete(item.id)
     prompts.delete(item.id)
@@ -3236,27 +3586,88 @@ export function forgetChats(matches: (agent: string) => boolean) {
 
 // ── Approvals and questions ─────────────────────────────────────────────────
 
-export function answerApproval(id: string, requestId: string, choice: ApprovalChoice) {
-  requests.get(requestId)?.respond({ choice })
-  requests.delete(requestId)
-  patch(id, (c) => ({
-    items: c.items.map((i) =>
-      i.kind === 'approval' && i.requestId === requestId
-        ? { ...i, status: choice === 'deny' ? 'denied' : 'approved', choice }
-        : i,
-    ),
-    status: 'working',
-  }))
+// A local press can show the choice straight away. A phone needs to know
+// what Hermes accepted, even if the page's connection went away meanwhile.
+async function answerFromCall(tag: string, hermes: string, key: string, choice: 'once' | 'deny') {
+  try {
+    const response = await fetch('/murmur/notifications/answers', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ tag, hermes, key, choice }),
+    })
+    const { result, live } = await response.json()
+    const update = live ? { live } : {}
+    if (response.ok && result === 'accepted') return { result: 'accepted', ...update } as const
+    if ((response.ok || response.status === 422) && result === 'stale') return { result: 'stale', ...update } as const
+    return { result: 'unreachable', ...update } as const
+  } catch {
+    // Losing the response doesn't tell us whether Hermes heard. Never retry here.
+  }
+  return { result: 'unreachable' } as const
+}
+
+// A settlement can arrive before or after the answer's own response.
+// Other cards in the same turn still need the person, in either order.
+const stillWaiting = (chat: Chat, requestId: string) =>
+  chat.items.some((i) => isAsking(i) && i.requestId !== requestId)
+
+function approvalFor(id: string, requestId: string, choice: ApprovalChoice, key?: string) {
+  const chat = getChat(id)
+  const req = requests.get(requestKey(id, requestId))
+  const card = chat?.items.find((i) => i.kind === 'approval' && i.requestId === requestId && i.status === 'pending')
+  if (!chat || !cardOwner(chat.profile) || !req || req.method !== 'approval' || card?.kind !== 'approval' || !card.choices.includes(choice)) return
+  const params = req.params as Record<string, unknown>
+  const hermes = hermesOfChat(id)
+  if (params.session_id !== chat.runtimeId || (req.hermes && req.hermes !== hermes)) return
+  if (params.gateway && !Number.isSafeInteger(params.execution_generation)) return
+  if (Array.isArray(params.choices) && !params.choices.includes(choice)) return
+  const current = liveAsk(req.id, req.method, params, { hermes: hermes ?? '', chat: id })
+  if (current?.key !== card.ask?.key || (key !== undefined && key !== current?.key)) return
+  return { chat, req, hermes, current, card }
+}
+
+export function canStopAsking(id: string, requestId: string, key?: string) {
+  return !!key && !!approvalFor(id, requestId, 'once', key)
+}
+
+export function answerApproval(id: string, requestId: string, choice: ApprovalChoice, key?: string, phone?: Selection) {
+  const approval = approvalFor(id, requestId, choice, phone?.card ?? key)
+  if (!approval) return
+  const { chat, req, hermes, current } = approval
+  const record = () => {
+    if (requests.get(requestKey(id, requestId)) !== req) return
+    rememberApproval(id, requestId, req.params.execution_generation)
+    requests.delete(requestKey(id, requestId))
+    patch(id, (c) => ({
+      items: c.items.map((i) =>
+        i.kind === 'approval' && i.requestId === requestId && i.status === 'pending'
+          ? { ...i, status: choice === 'deny' ? 'denied' : 'approved', choice }
+          : i,
+      ),
+      status: stillWaiting(c, requestId) ? 'waiting' : 'working',
+    }))
+  }
+  if (phone) {
+    const ask = phone.live.detail?.ask
+    if (!hermes || !key || chat.status !== 'waiting' || (choice !== 'once' && choice !== 'deny') ||
+      phone.hermes !== hermes || phone.tag !== chatTag(id) || phone.live.state !== 'asking' || !(phone.live.rev > 0) ||
+      ask?.key !== key || (phone.card ?? key) !== current?.key || !ask.answers?.includes(choice)) return
+    return answerFromCall(chatTag(id), hermes, key, choice).then((result) => {
+      if (result.result === 'accepted') record()
+      return result
+    })
+  }
+  req.respond({ choice })
+  record()
 }
 
 export function answerQuestion(id: string, requestId: string, answers: Record<string, string>) {
-  requests.get(requestId)?.respond({ answers })
-  requests.delete(requestId)
+  requests.get(requestKey(id, requestId))?.respond({ answers })
+  requests.delete(requestKey(id, requestId))
   patch(id, (c) => ({
     items: c.items.map((i) =>
       i.kind === 'clarify' && i.requestId === requestId ? { ...i, status: 'answered', answers } : i,
     ),
-    status: 'working',
+    status: stillWaiting(c, requestId) ? 'waiting' : 'working',
   }))
 }
 
@@ -3275,7 +3686,7 @@ const replying = new Set<string>()
  */
 async function replyInstead(id: string, question: Question) {
   const valid = stillHere(id)
-  requests.delete(question.requestId)
+  requests.delete(requestKey(id, question.requestId))
   patch(id, (c) => ({ items: c.items.map((i) => (i === question ? { ...i, status: 'answered', answers: {} } : i)) }))
   replying.add(id)
   try {
@@ -3323,13 +3734,13 @@ async function whileSettling<T>(send: () => Promise<T>): Promise<T> {
  * the transcript, a notification or a reload. An empty value is "not now".
  */
 export function answerSecret(id: string, requestId: string, value: string) {
-  requests.get(requestId)?.respond({ value })
-  requests.delete(requestId)
+  requests.get(requestKey(id, requestId))?.respond({ value })
+  requests.delete(requestKey(id, requestId))
   patch(id, (c) => ({
     items: c.items.map((i) =>
       i.kind === 'secret' && i.requestId === requestId ? { ...i, status: value ? 'sent' : 'skipped' } : i,
     ),
-    status: 'working',
+    status: stillWaiting(c, requestId) ? 'waiting' : 'working',
   }))
 }
 
@@ -3337,6 +3748,18 @@ export function answerSecret(id: string, requestId: string, value: string) {
 const SECRET_ASKS: Record<string, SecretAsk> = { 'vault.save_login': 'login', 'vault.code': 'code', secret: 'key' }
 
 const trimmed = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+
+// A settlement can arrive before the replay it closes. Bind an
+// unnumbered settlement to the first generation we can identify.
+const settledApprovals = new Map<string, Set<unknown>>()
+const approvalScope = (id: string, request: string) => JSON.stringify([hermesOfChat(id), id, request])
+
+function rememberApproval(id: string, request: string, generation: unknown) {
+  const scope = approvalScope(id, request)
+  const closed = settledApprovals.get(scope) ?? new Set()
+  closed.add(generation)
+  settledApprovals.set(scope, closed)
+}
 
 function onServerRequest(req: ServerRequest) {
   const params = req.params as Record<string, unknown>
@@ -3352,17 +3775,24 @@ function onServerRequest(req: ServerRequest) {
     return true
   }
   if (!id) return false
-  // A re-delivery after reconnect (or a pending card from before a reload):
-  // answer through the newest copy, and don't add a second card.
-  const shown = getChat(id)?.items.some(
+  const hermes = hermesOfChat(id)
+  if (req.hermes && req.hermes !== hermes) return false
+  if (req.method === 'approval') {
+    const closed = settledApprovals.get(approvalScope(id, req.id))
+    if (closed?.delete(undefined)) closed.add(params.execution_generation)
+    if (closed?.has(params.execution_generation)) return true
+  }
+  // A replay may change the turn, the action or the choices. Replace an
+  // open approval together with its responder, in its original place.
+  const shown = getChat(id)?.items.find(
     (i) => (i.kind === 'approval' || i.kind === 'clarify' || i.kind === 'secret') && i.requestId === req.id,
   )
-  if (requests.has(req.id) || shown) {
-    requests.set(req.id, req)
-    return true
-  }
-  requests.set(req.id, req)
+  if (shown && !isAsking(shown)) return true
+  if (shown && shown.kind !== (secret ? 'secret' : req.method)) return false
+  requests.set(requestKey(id, req.id), req)
+  if (shown && secret) return true
   const speaker = getChat(id)?.speaker
+  const question = req.method !== 'approval' ? liveAsk(req.id, req.method, params, { hermes: hermes ?? '', chat: id }) : undefined
   if (secret) {
     const meta = (params.metadata ?? {}) as Record<string, unknown>
     patch(id, (c) => ({
@@ -3373,7 +3803,7 @@ function onServerRequest(req: ServerRequest) {
           kind: 'secret',
           id: uid('s'),
           requestId: req.id,
-          ask: secret,
+          ask: secret, question,
           site: trimmed(params.site),
           prompt: trimmed(secret === 'code' ? params.hint : params.prompt),
           skill: trimmed(meta.skill_name),
@@ -3391,29 +3821,32 @@ function onServerRequest(req: ServerRequest) {
       command,
       description: typeof params.description === 'string' ? params.description : '',
       choices: Array.isArray(params.choices) ? (params.choices as ApprovalChoice[]) : undefined,
-      patternKeys: Array.isArray(params.pattern_keys)
+      // The gateway's extra fields identify a decision privately. Keep
+      // the same page and spoken words as its original projection.
+      patternKeys: params.gateway ? [] : Array.isArray(params.pattern_keys)
         ? params.pattern_keys.map(String)
         : typeof params.pattern_key === 'string'
           ? [params.pattern_key]
           : [],
       // (It can arrive a moment before the call itself; then tool.start fills it in.)
       call: tool ? callFor(id, tool) : undefined,
-      payment: params.payment,
+      payment: params.gateway ? undefined : params.payment,
     })
+    const card: ChatItem = {
+      kind: 'approval',
+      id: shown?.id ?? uid('ap'),
+      requestId: req.id,
+      ...(typeof params.request_id === 'string' && params.request_id && { approvalId: params.request_id }),
+      ...text,
+      choices: params.gateway && !Number.isSafeInteger(params.execution_generation) ? [] :
+        text.choices.filter((choice) => !Array.isArray(params.choices) || params.choices.includes(choice)),
+      ask: pageAsk(req.id, params, { hermes: hermes ?? '', chat: id, version: hermes ? hermesVersion(hermes) : undefined }),
+      status: 'pending',
+      speaker,
+    }
     patch(id, (c) => ({
       status: 'waiting',
-      items: [
-        ...c.items,
-        {
-          kind: 'approval',
-          id: uid('ap'),
-          requestId: req.id,
-          ...(typeof params.request_id === 'string' && params.request_id && { approvalId: params.request_id }),
-          ...text,
-          status: 'pending',
-          speaker,
-        },
-      ],
+      items: shown ? c.items.map((i) => i === shown ? card : i) : [...c.items, card],
     }))
   } else {
     const raw = Array.isArray(params.questions)
@@ -3425,9 +3858,11 @@ function onServerRequest(req: ServerRequest) {
       choices: Array.isArray(q.choices) ? q.choices.map(String) : undefined,
       multi: Boolean(q.multi_select),
     }))
+    if (shown?.kind === 'clarify' && question && question.key === shown.question?.key) return true
+    const card: ChatItem = { kind: 'clarify', id: uid('q'), requestId: req.id, question, questions, status: 'pending', speaker }
     patch(id, (c) => ({
       status: 'waiting',
-      items: [...c.items, { kind: 'clarify', id: uid('q'), requestId: req.id, questions, status: 'pending', speaker }],
+      items: shown ? c.items.map((i) => i === shown ? card : i) : [...c.items, card],
     }))
   }
   return true
@@ -3731,7 +4166,7 @@ function onEvent(ev: GatewayEvent) {
             ]
           // Answered somewhere else (another window, Telegram): the step says how it went, so the card goes.
           if (i.kind === 'approval' && i.status === 'pending' && i.tool && name && isCallTo(name, i.tool)) {
-            requests.delete(i.requestId)
+            requests.delete(requestKey(id, i.requestId))
             return []
           }
           return [i]
@@ -3897,7 +4332,7 @@ function onEvent(ev: GatewayEvent) {
         // A message steering it that no step took in: Hermes answers it next, after this reply.
         // (Any other word: it didn't come to its end.)
         const ended = status === 'complete' || status === 'error' ? status : 'interrupted'
-        return { items: takeIn(items), status: status === 'error' ? 'error' : 'idle', turns: (c.turns ?? 0) + 1, ended }
+        return { items: takeIn(items), claim: undefined, status: status === 'error' ? 'error' : 'idle', turns: (c.turns ?? 0) + 1, ended }
       })
       if (again) void askWhenBack(id, again)
       // (Stopped only to take your answer to its question, it goes on with that: they wait for it.)
@@ -4007,9 +4442,17 @@ function onEvent(ev: GatewayEvent) {
       // so: it's settled): what the agent does next shows the answer.
       const missed = payload.reason === 'timeout'
       const elsewhere = payload.reason === 'settled'
-      requests.delete(reqId)
+      if (ev.hermes && ev.hermes !== hermesOfChat(id)) return
+      const open = requests.get(requestKey(id, reqId))
+      if (payload.method === 'approval' || open?.method === 'approval') {
+        const current = open?.params.execution_generation
+        const generation = payload.execution_generation ?? current
+        rememberApproval(id, reqId, generation)
+        if (open && current !== generation) return
+      }
+      requests.delete(requestKey(id, reqId))
       return patch(id, (c) => ({
-        status: c.status === 'waiting' ? 'working' : c.status,
+        status: c.status === 'waiting' && !stillWaiting(c, reqId) ? 'working' : c.status,
         items: c.items.flatMap((i) => {
           if ((i.kind === 'approval' || i.kind === 'secret') && i.requestId === reqId && i.status === 'pending')
             return elsewhere ? [] : [{ ...i, status: 'expired' as const }]
@@ -4165,7 +4608,7 @@ function cancelApprovals(payload: P, hermes = firstHermes()) {
     i.kind === 'approval' && i.status === 'pending' && (!named.length || (!!i.approvalId && named.includes(i.approvalId)))
   const items = getChat(id)!.items
   if (!items.some(hit)) return
-  for (const i of items) if (hit(i)) requests.delete(i.requestId)
+  for (const i of items) if (hit(i)) requests.delete(requestKey(id, i.requestId))
   patch(id, (c) => {
     const next = c.items.map((i): ChatItem => (hit(i) ? { ...i, status: 'expired' } : i))
     const stillAsking = next.some(isAsking)
@@ -4206,7 +4649,7 @@ function changedKind(hermes: string | null) {
   for (const chat of Object.values(useChats.getState().chats)) {
     if (hermesIds().length > 1 && hermesOf(chat.profile) !== hermes) continue
     const lapsed = chat.items.filter(isAsking)
-    for (const i of lapsed) requests.delete(i.requestId)
+    for (const i of lapsed) requests.delete(requestKey(chat.id, i.requestId))
     if (chat.runtimeId) {
       runtimeToStored.delete(runtimeKey(chat.runtimeId, hermes))
       parked.delete(runtimeKey(chat.runtimeId, hermes))
@@ -4251,7 +4694,7 @@ export function wireChats() {
   const saveOpen = () => {
     for (const id of viewing) {
       const chat = getChat(id)
-      if (chat?.ready && !chat.preview && chat.items.length) void keepChat(chat, readingRow(id))
+      if (chat?.ready && !chat.preview && !chat.draft && chat.items.length) void keepChat(chat, readingRow(id))
     }
   }
   document.addEventListener('visibilitychange', () => document.hidden && saveOpen())
@@ -4282,7 +4725,7 @@ export function wireChats() {
         setTimeout(() => {
           resting.delete(chat.id)
           const settled = getChat(chat.id)
-          if (settled?.ready && !settled.preview && settled.status === 'idle') void keepChat(settled, readingRow(settled.id))
+          if (settled?.ready && !settled.preview && !settled.draft && settled.status === 'idle') void keepChat(settled, readingRow(settled.id))
         }, 1500),
       )
     }

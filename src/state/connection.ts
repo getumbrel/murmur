@@ -22,6 +22,7 @@ import {
   scopeOf,
   scoped,
   setHermesIds,
+  setHermesVersions,
 } from '@/hermes/instance'
 import { forgetKept, forgetKeptFor, keptList, signedInAgain } from '@/state/kept'
 import { openedKept } from '@/lib/keep-app'
@@ -377,6 +378,7 @@ export function applyServers(list: HermesList | undefined, qc: QueryClient) {
   if (retired) {
     for (const kind of ['search', 'groups', 'group-summaries']) void qc.resetQueries({ queryKey: [kind] })
   }
+  setHermesVersions(list.connections)
   keepNames(list.connections)
   // With one Hermes its troubles are the app's (the gate says so); with several, the others carry on without it.
   setBenched(ids.length > 1 ? list.connections.filter(troubleOf).map((c) => c.id) : [])

@@ -1,6 +1,6 @@
 import { deletedChats, onForgetKeptFor, serverGeneration, stillOn } from '@/state/kept'
 import { useSheetState } from '@/lib/restore'
-import { hermesOf } from '@/hermes/instance'
+import { cardOwner, hermesOf } from '@/hermes/instance'
 import { chooseSettingsHermes } from '@/features/connection/scope'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { useLocation } from 'wouter'
@@ -71,9 +71,9 @@ import {
   type AutoVoice,
   type Voice,
 } from '@/features/talk/voice-setup'
-import { useConnection, useReplyControls } from '@/hermes/gateway'
+import { chatModel, useConnection, useReplyControls } from '@/hermes/gateway'
 import { useRestarting } from '@/hermes/restarts'
-import { askAgainAt, dontAskAgain, isKept, refreshAskAgain, useAskAgain } from '@/state/ask-again'
+import { askAgainAt, dontAskAgain, isKept, pendingPress, refreshAskAgain, tryKept, useAskAgain, waitKey } from '@/state/ask-again'
 import { useAwayOn } from '@/state/reach'
 import { useChatUsage } from '@/state/insights'
 import { useRunOf } from '@/state/routines'
@@ -84,6 +84,7 @@ import { useArrival, useUpFrom } from '@/lib/transitions'
 import {
   answerApproval,
   setChatUnasked,
+  canStopAsking,
   answerQuestion,
   answerSecret,
   askAside,
@@ -105,8 +106,10 @@ import {
   readUnread,
   changeCourse,
   changeNext,
+  recoverQuestion,
   react,
   regenerate,
+  retryOnServer,
   renameChat,
   resend,
   resetChatReasoning,
@@ -425,11 +428,12 @@ function ChatView({ agentId, chatId }: ChatProps) {
   // A reply that stopped at a limit: Murmur's server can keep the question and
   // ask it again when the model is back. (Words only: that's what it can send.)
   const restingUntil = useChats((s) => {
-    const last = id ? s.chats[id]?.items.at(-1) : undefined
+    const last = id ? s.chats[id]?.items.findLast((i) => i.kind !== 'next') : undefined
     return last?.kind === 'error' ? last.restingUntil : undefined
   })
   const askRow = editable?.rowId
-  const isHeld = useAskAgain((s) => !!id && isKept(s.held[id], askRow))
+  const kept = useAskAgain((s) => id && agentId ? s.held[waitKey(agentId, id)] : undefined)
+  const isHeld = isKept(kept, askRow)
   useEffect(() => {
     if (!id || !agentId || (!restingUntil && !isHeld)) return
     const look = () => document.visibilityState === 'visible' && void refreshAskAgain(agentId, [id])
@@ -443,6 +447,19 @@ function ChatView({ agentId, chatId }: ChatProps) {
     }
     // (Busy: the question being asked, by Murmur or by you, is when it stops being kept.)
   }, [id, agentId, restingUntil, isHeld, busy])
+  // A failed retry may have left no resting note at all. Look when
+  // opening or returning, and when the server lets go of the question.
+  useEffect(() => {
+    if (!id || !agentId || !ready || busy) return
+    const look = () => void recoverQuestion(id, agentId)
+    look()
+    document.addEventListener('visibilitychange', look)
+    const again = setInterval(look, 60_000)
+    return () => {
+      document.removeEventListener('visibilitychange', look)
+      clearInterval(again)
+    }
+  }, [id, agentId, ready, chat?.runtimeId, busy, isHeld])
   const canAskAgain = !!editable
   const whenBack = useMemo<AskAgain | undefined>(
     () =>
@@ -452,10 +469,10 @@ function ChatView({ agentId, chatId }: ChatProps) {
             onHold: (at) =>
               void askAgainAt(agentId, id, at, askRow).catch(() => toast.error('Couldn’t set that up. Try once more in a moment.')),
             onLetGo: () =>
-              void dontAskAgain(agentId, id).catch(() => toast.error('Couldn’t cancel that. Try once more in a moment.')),
+              void dontAskAgain(agentId, id, kept || undefined).catch(() => toast.error('Couldn’t cancel that. Try once more in a moment.')),
           }
         : undefined,
-    [id, agentId, canAskAgain, isHeld, askRow],
+    [id, agentId, canAskAgain, isHeld, askRow, kept],
   )
   const [rewrite, setRewrite] = useState<string | null>(null)
   if (rewrite && editable?.id !== rewrite) setRewrite(null)
@@ -535,6 +552,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
     if (rewrite && id && !files.length) {
       setRewrite(null)
       resend(id, rewrite, text).catch(() => {
+        setRewrite(rewrite)
         toast.error('Couldn’t send your edit. Try again.')
         refill(text)
       })
@@ -572,7 +590,10 @@ function ChatView({ agentId, chatId }: ChatProps) {
   const usage = useChatUsage(chat).data
   const [info, setInfo] = useSheetState<boolean>('info', false)
   // Agreeing to stop asking in this chat; from a request's own "…", that request is allowed with it.
-  const [stopAsking, setStopAsking] = useState<{ requestId?: string } | null>(null)
+  const [stopAsking, setStopAsking] = useState<{ requestId?: string; key?: string } | null>(null)
+  useEffect(() => {
+    if (stopAsking?.requestId && (!id || !canStopAsking(id, stopAsking.requestId, stopAsking.key))) setStopAsking(null)
+  }, [id, items, stopAsking])
   // From the chat itself: Hermes's own count (`compressions`) goes up for a summary it then refuses.
   const summarized = useMemo(
     () => !!chat?.summarized || items.some((i) => i.kind === 'compaction' && i.status === 'done'),
@@ -1174,17 +1195,26 @@ function ChatView({ agentId, chatId }: ChatProps) {
                 <ThreadSkeleton stalled={chat?.stalled} onRetry={readUnread} />
               ) : null
             }
-            onApprove={(requestId, choice) => id && answerApproval(id, requestId, choice)}
-            onStopAsking={unasked === false ? (requestId) => setStopAsking({ requestId }) : undefined}
+            onApprove={(requestId, choice, key) => id && answerApproval(id, requestId, choice, key)}
+            onStopAsking={unasked === false ? (requestId, key) => setStopAsking({ requestId, key }) : undefined}
             onAnswer={(requestId, answers) => id && answerQuestion(id, requestId, answers)}
             onSecret={(requestId, value) => id && answerSecret(id, requestId, value)}
             // A fresh reply to the message Hermes already saved, rather than a second copy of it.
             onRetry={
               id
                 ? () => {
-                    // Trying now is instead of Murmur asking later.
-                    if (agentId) void dontAskAgain(agentId, id).catch(() => {})
-                    void regenerate(id).catch(() => toast.error('Couldn’t try again. Try once more in a moment.'))
+                    if (agentId && !cardOwner(agentId)) return
+                    const dashboard = chatModel(hermes) === 'legacy' || kept?.wait?.now === false
+                    if (agentId && pendingPress(agentId, id)) return
+                    const retry = isHeld && agentId && kept
+                      ? retryOnServer(id, () => dashboard
+                        ? dontAskAgain(agentId, id, kept)
+                        : tryKept(agentId, id, true, kept), dashboard)
+                      : regenerate(id)
+                    void retry.catch(() => {
+                      if (isHeld && agentId) void recoverQuestion(id, agentId)
+                      toast.error('Couldn’t try again. Try once more in a moment.')
+                    })
                   }
                 : undefined
             }
@@ -1275,9 +1305,10 @@ function ChatView({ agentId, chatId }: ChatProps) {
           onClose={() => setStopAsking(null)}
           onConfirm={async () => {
             if (!id) return
+            if (stopAsking?.requestId && !canStopAsking(id, stopAsking.requestId, stopAsking.key)) return
             await setChatUnasked(id, true)
             // Asked from a request: that's the first thing it goes ahead with.
-            if (stopAsking?.requestId) answerApproval(id, stopAsking.requestId, 'once')
+            if (stopAsking?.requestId) answerApproval(id, stopAsking.requestId, 'once', stopAsking.key)
           }}
         />
         {agent && (

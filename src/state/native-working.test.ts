@@ -1,3 +1,4 @@
+import { questionTag } from '@shared/live.ts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/hermes/gateway', () => ({ gateway: { onEvent: vi.fn(), onState: vi.fn() }, rpc: vi.fn() }))
@@ -10,9 +11,11 @@ vi.mock('@/state/chats', async () => {
 // Two Hermes: an agent's id says which it's on ("k3f9~ada" is on k3f9).
 vi.mock('@/hermes/instance', async (original) => ({
   ...(await original<typeof import('@/hermes/instance')>()),
+  cardOwner: (id: string) => ({ hermes: id.includes('~') ? id.split('~')[0] : null, profile: id.split('~').at(-1)! }),
   hermesOf: (id: string) => (id.includes('~') ? id.split('~')[0] : null),
 }))
 
+const { waitKey } = await import('./ask-again')
 const { workingNow, watchWorking } = await import('./native-working')
 const { localActivities, useStatus } = await import('./status')
 const { useChats } = (await import('@/state/chats')) as unknown as { useChats: import('zustand').StoreApi<{ chats: Record<string, unknown> }> }
@@ -88,6 +91,19 @@ describe('the agents at work, for the island', () => {
     ])
   })
 
+  it('never chooses a question locally and recognizes a confirmed future wait', () => {
+    const ask = { key: 'k', words: 'Update the list?', answers: ['once', 'deny'] }
+    const items = [{ key: 'read', words: 'Open' }, ask, { ...ask, key: 'later' }]
+      .map((ask) => ({ kind: 'approval', status: 'pending', ask }))
+    const chats = { c: chat('c', 'scout', 'waiting', { items }) }
+    const now = (at: number, pending = false) => workingNow(chats as never, {}, agents, new Map(), 5000, { [waitKey('scout', 'c')]: { at, pending, wait: { id: 'w' } } })
+    expect(workingNow(chats as never, { c: 'waiting' }, agents, new Map())[0].ask).toBeUndefined()
+    expect(workingNow(chats as never, { c: 'working' }, agents, new Map())[0].ask).toBeUndefined()
+    expect(now(6000)[0]).toMatchObject({ state: 'waiting', until: 6000, wait: { id: 'w' } })
+    expect(now(6000, true)).toEqual([])
+    expect(now(4000)).toEqual([])
+  })
+
   it('counts a turn from when it began, through asking and answering, and a new turn afresh', () => {
     const seen = new Map()
     const now = (chats: Record<string, unknown>, at: number, s = seen) => workingNow(chats as never, localActivities(chats as never), agents, s, at)
@@ -111,7 +127,7 @@ describe('the agents at work, for the island', () => {
     const chats = { c1: chat('c1', 'scout', 'working', { items: [user(1_000)] }) }
     // Agents not loaded yet: c1 is skipped and NOT recorded in seen.
     expect(workingNow(chats as never, localActivities(chats as never), [], seen, 5_000)).toEqual([])
-    expect(seen.has('c1')).toBe(false)
+    expect(seen.has(waitKey('scout', 'c1'))).toBe(false)
     // Once agents load, c1 still picks up its real user message timestamp instead of `now`.
     expect(workingNow(chats as never, localActivities(chats as never), agents, seen, 8_000)[0].since).toBe(1_000)
   })
@@ -202,4 +218,135 @@ describe('the agents at work, for the island', () => {
     await Promise.resolve()
     expect(working).not.toHaveBeenCalled()
   })
+})
+
+it('starts the clock afresh after waiting and withdraws a cancelled wait once', () => {
+  const seen = new Map()
+  const held = { [waitKey('scout', 'c9')]: { wait: { id: 'w' }, at: 3_601_000, row: 9 } }
+  workingNow({}, {}, agents, seen, 1000, held)
+  expect(workingNow({}, { c9: 'working' }, agents, seen, 3_601_000)[0].since).toBe(3_601_000)
+  expect(workingNow({}, { c9: 'waiting' }, agents, seen, 3_602_000)[0].since).toBe(3_601_000)
+  workingNow({}, {}, agents, seen, 3_603_000, { [waitKey('scout', 'c9')]: { wait: { id: 'w' }, at: 7_201_000 } })
+  const gone = workingNow({}, {}, agents, seen, 3_604_000)
+  expect(gone).toEqual([expect.objectContaining({ tag: 'murmur:chat:c9', state: 'gone' })])
+  expect(gone[0]).not.toHaveProperty('until')
+  expect(workingNow({}, {}, agents, seen, 3_605_000)).toEqual([])
+})
+
+it('rechecks a cached wait off screen before speaking again, even if other stores update', async () => {
+  const { useAskAgain } = await import('./ask-again')
+  useChats.setState({ chats: {} })
+  useStatus.setState({ remote: {} })
+  useAskAgain.setState({ held: {} })
+  const working = vi.fn()
+  const page = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  let reply!: (response: Response) => void
+  vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => { reply = resolve }))
+  const watch = watchWorking({ working }, page as never, Promise.resolve(), () => 1000, async () => {})
+  try {
+    watch.with(agents)
+    await Promise.resolve()
+    useAskAgain.setState({ held: { [waitKey('scout', 'c9')]: { wait: { id: 'w' }, at: 9000, row: 7 } } })
+    expect(working).toHaveBeenLastCalledWith([expect.objectContaining({ state: 'waiting' })])
+    page.visibilityState = 'hidden'
+    page.dispatchEvent(new Event('visibilitychange'))
+    working.mockClear()
+    page.visibilityState = 'visible'
+    page.dispatchEvent(new Event('visibilitychange'))
+    useStatus.setState({ remote: {} })
+    watch.with(agents)
+    expect(working).not.toHaveBeenCalled()
+    reply(Response.json({ held: [] }))
+    await vi.waitFor(() => expect(working).toHaveBeenCalledTimes(1))
+    expect(working).toHaveBeenCalledWith([expect.objectContaining({ state: 'gone' })])
+  } finally {
+    watch.stop()
+    useAskAgain.setState({ held: {} })
+    vi.unstubAllGlobals()
+  }
+})
+
+it('leaves Try now off a dashboard wait and drops the restriction when it ends', () => {
+  const seen = new Map()
+  const held = { [waitKey('scout', 'c9')]: { at: 9000, wait: { id: 'w', now: false as const } } }
+  expect(workingNow({}, {}, agents, seen, 1000, held)[0]).toMatchObject({ state: 'waiting', wait: { id: 'w', now: false } })
+  expect(workingNow({}, {}, agents, seen, 2000)[0]).not.toHaveProperty('wait')
+})
+
+it('reports the numbered selection, drops a late read and matches a wait by id', async () => {
+  const { useAskAgain } = await import('./ask-again')
+  const working = vi.fn()
+  const page = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  const tag = 'murmur:chat:c'
+  const hermes = 'k3f9'
+  const ask = { key: 'later', words: 'Selected', answers: ['once', 'deny'] }
+  const waiting = (key: string) => chat('c', ada.id, 'waiting', { runtimeId: 'r', items:
+    ['first', key].map((k) => ({ kind: 'approval', status: 'pending', ask: { ...ask, key: k } })) })
+  const selected = { state: 'asking', rev: 12, q: questionTag(ask.key), detail: { v: 1, ask } }
+  const response = (live: unknown) => Response.json({ tag, hermes, live })
+  let finish!: (value: Response) => void
+  const read = vi.fn()
+    .mockResolvedValueOnce(response(selected))
+    .mockReturnValueOnce(new Promise<Response>((resolve) => { finish = resolve }))
+    .mockResolvedValueOnce(response({ state: 'working', rev: 14 }))
+    .mockResolvedValueOnce(response({ state: 'waiting', rev: 15, detail: { v: 1, wait: { id: 'wrong' } } }))
+    .mockResolvedValueOnce(response({ state: 'waiting', rev: 16, detail: { v: 1, wait: { id: 'next', now: false } } }))
+  vi.stubGlobal('fetch', read)
+  useStatus.setState({ remote: {} })
+  useChats.setState({ chats: { c: waiting('later') } })
+  useAskAgain.setState({ held: {} })
+  const watch = watchWorking({ working }, page as never, Promise.resolve(), () => 1000)
+  const last = () => working.mock.lastCall?.[0][0]
+  try {
+    watch.with([ada])
+    await vi.waitFor(() => expect(last()).toMatchObject({ tag, hermes, state: 'asking', ask, q: selected.q, rev: 12 }))
+    expect(working.mock.calls[0][0][0].ask).toBeUndefined()
+    expect(read).toHaveBeenCalledWith('/murmur/notifications/live', expect.objectContaining({ body: JSON.stringify({ tag, hermes }) }))
+    useChats.setState({ chats: { c: waiting('new') } })
+    expect(last().ask).toBeUndefined()
+    useChats.setState({ chats: { c: chat('c', ada.id, 'working', { runtimeId: 'r' }) } })
+    finish(response({ ...selected, rev: 13 }))
+    await vi.waitFor(() => expect(last()).toMatchObject({ state: 'working', rev: 14 }))
+    expect(working.mock.calls.some(([rows]) => rows[0]?.rev === 13)).toBe(false)
+    useChats.setState({ chats: {} })
+    const hold = (id: string) => useAskAgain.setState({ held: { [waitKey(ada.id, 'c')]: { wait: { id }, at: 9000, row: 7 } } })
+    hold('old')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(last()?.wait).toBeUndefined()
+    hold('next')
+    await vi.waitFor(() => expect(last()).toMatchObject({ tag, hermes, state: 'waiting', rev: 16, wait: { id: 'next', now: false } }))
+  } finally {
+    watch.stop()
+    useAskAgain.setState({ held: {} })
+    vi.unstubAllGlobals()
+  }
+})
+
+it('refreshes the numbered question when only the earlier clarification changes', async () => {
+  const working = vi.fn()
+  const page = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  const set = (key: string) => {
+    useChats.setState({ chats: { c: chat('c', ada.id, 'waiting', { runtimeId: 'r', items: [
+      { kind: 'clarify', status: 'pending', question: { key, words: 'Which colour?' } },
+      { kind: 'approval', status: 'pending', ask: { key: 'later', words: 'echo one' } },
+    ] }) } })
+  }
+  const read = vi.fn()
+  for (const key of ['first', 'second']) read.mockResolvedValueOnce(Response.json({
+    tag: 'murmur:chat:c', hermes: 'k3f9', live: { state: 'asking', rev: key === 'first' ? 10 : 11,
+      q: questionTag(key), detail: { v: 1, ask: { key, words: 'Which colour?' } } },
+  }))
+  vi.stubGlobal('fetch', read)
+  useStatus.setState({ remote: {} })
+  set('first')
+  const watch = watchWorking({ working }, page as never, Promise.resolve(), () => 1000)
+  try {
+    watch.with([ada])
+    await vi.waitFor(() => expect(working.mock.lastCall?.[0][0]?.ask?.key).toBe('first'))
+    set('second')
+    await vi.waitFor(() => expect(working.mock.lastCall?.[0][0]?.ask?.key).toBe('second'))
+  } finally {
+    watch.stop()
+    vi.unstubAllGlobals()
+  }
 })

@@ -547,7 +547,10 @@ export async function rpc<T = Record<string, unknown>>(
   // A removal waiting for a connection mustn't travel over its replacement.
   if (valid && !valid()) throw new Error(LOST)
   const wire = link.model === 'gateway' ? link.wire : undefined
-  const result = wire ? await wire.call<T>(method, to.params, timeoutMs, valid) : await link.client.request<T>(method, to.params, timeoutMs)
+  // Only a gateway accepts the submission id kept with a draft.
+  const { submission_id, ...rest } = to.params
+  const paramsForDashboard = method === 'prompt.submit' && submission_id ? rest : to.params
+  const result = wire ? await wire.call<T>(method, to.params, timeoutMs, valid) : await link.client.request<T>(method, paramsForDashboard, timeoutMs)
   noteAnswer(to.hermes, result)
   if (!wire) noteOpen(link, method, to.params, result)
   return result

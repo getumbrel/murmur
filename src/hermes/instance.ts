@@ -100,6 +100,12 @@ export function placeOf(agentId: string): { hermes: string | null; profile: stri
   return { hermes: servers[0] ?? null, profile: agentId }
 }
 
+/** A card may outlive its named server. Never redirect its controls. */
+export function cardOwner(agent: string) {
+  const at = agent.indexOf(SEP)
+  return at > 0 && !servers.includes(agent.slice(0, at)) ? undefined : placeOf(agent)
+}
+
 /** The Hermes an agent lives on. */
 export const hermesOf = (agentId: string) => placeOf(agentId).hermes
 
@@ -222,3 +228,12 @@ export function forgetHermesStorage(id: string) {
     // Private mode: nothing was kept.
   }
 }
+
+// The same release determines question order on the call and at the server.
+const versions = new Map<string, string | undefined>()
+export function setHermesVersions(list: { id: string; hermesVersion?: string }[]) {
+  versions.clear()
+  for (const entry of list) versions.set(entry.id, entry.hermesVersion)
+}
+
+export const hermesVersion = (id: string) => versions.get(id)

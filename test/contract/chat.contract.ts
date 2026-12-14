@@ -2,11 +2,11 @@
 // as events, read back over REST, and stopped, edited, reacted to, renamed,
 // pinned, archived and deleted.
 
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createAskAgain, liftsAt, MARGIN_MS } from '../../server/ask-again.ts'
+import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest'
+import { createAskAgain, liftsAt, MARGIN_MS, waitHermes } from '../../server/ask-again.ts'
 import { openSocket, type HermesSocket } from '../../server/socket.ts'
 import { createWatcher, type Moment } from '../../server/watch.ts'
 import { branchChat, canContinue, clearUnread, ContinueError, copyChat, nameCopy, titleTaken, updateChat } from '@/state/chats'
@@ -17,6 +17,8 @@ import { holdsSummary } from '@/features/chat/compaction'
 import { limitLiftsAt, limitWait } from '@/features/chat/errors'
 import { agentName, api, connect, GATEWAY, modelRequests, MURMUR, newChat, q, removeAgent, sleep, turn, UMBREL_IMAGE, whenIdle, type Socket } from './client'
 import type { GatewayEvent } from '@/hermes/gateway'
+import { recoveredQuestion, tookQuestion } from '@/state/ask-again'
+import { startMurmur } from './harness'
 import { toolsTag } from './fake-model'
 
 let socket: Socket
@@ -31,6 +33,13 @@ type Row = { id: number; role: string; content: string | null; timestamp: number
 async function history(stored: string, agent = 'default') {
   const res = await api.get<{ messages: Row[] }>(`/api/sessions/${stored}/messages?${q(agent)}&order=latest&limit=500`)
   return [...res.messages].sort((a, b) => a.timestamp - b.timestamp || a.id - b.id)
+}
+
+function waitingHermes() {
+  return waitHermes({
+    socketUrl: async () => new URL('/hermes/api/ws', MURMUR.replace(/^http/, 'ws')),
+    send: <T>(_method: string, path: string) => api.call<T>('GET', path),
+  })
 }
 
 describe('a turn', () => {
@@ -158,10 +167,7 @@ describe('a turn', () => {
   it('has a question that stopped at a limit asked again by Murmur once it lifts, with the app gone', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'murmur-ask-'))
     const asks = createAskAgain({
-      hermes: () => ({
-        read: <T>(path: string) => api.get<T>(path).catch(() => null),
-        open: (handlers) => openSocket({ socketUrl: async () => new URL('/hermes/api/ws', MURMUR.replace(/^http/, 'ws')) }, handlers),
-      }),
+      hermes: () => waitingHermes(),
       file: () => join(dir, 'ask-again.json'),
     })
     // What tells the person's devices (server/watch.ts), the way notifications.contract.ts runs it.
@@ -191,7 +197,11 @@ describe('a turn', () => {
       expect(before.map((r) => r.role)).toEqual(['user', 'assistant'])
 
       // The tap, then the person closes the app.
-      expect(await asks.hold('h', 'default', stored, at!)).toBe(true)
+      expect(await asks.hold('h', 'default', stored, at!, before[0].id)).toMatchObject({ id: expect.any(String) })
+      if (!GATEWAY) {
+        expect(asks.list('h')[0].now).toBe(false)
+        expect(await asks.tryNow('h', stored, at!)).toBe('stale')
+      }
       app.close()
 
       const after = await (async () => {
@@ -231,6 +241,219 @@ describe('a turn', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   }, 660_000)
+})
+
+describe('a question kept by Murmur', () => {
+  it('offers only the actions available on this Hermes through the page routes', async () => {
+    const { runtime, stored: chat } = await newChat(socket)
+    await turn(socket, runtime, 'Try later [[fail]]')
+    const before = await history(chat)
+    const at = Date.now() + 3600_000
+    const body = JSON.stringify({ profile: 'default', chat, at, row: before[0].id })
+    const receipt = async (operation: string) => (await (await fetch('/murmur/ask-again', {
+      headers: { 'murmur-operation': operation },
+    })).json()).outcome
+    const post = async (action: string, bodyForAction?: unknown, operation?: string, minimal = false) => {
+      const response = await fetch('/murmur/ask-again' + action, { method: 'POST', headers: {
+        'content-type': 'application/json', ...(operation && { 'murmur-operation': operation }),
+        ...(minimal && { prefer: 'return=minimal' }),
+      }, body: JSON.stringify(bodyForAction) ?? body })
+      expect(response.status).toBe(200)
+      return response.json()
+    }
+    const operation = crypto.randomUUID()
+    const first = await post('', undefined, operation)
+    expect(await receipt(operation)).toEqual(first)
+    expect(await receipt(crypto.randomUUID())).toBeUndefined()
+    expect(first).toEqual({ ok: true, id: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/), ...(!GATEWAY && { now: false }) })
+    const waiting = (id: string) => ({
+      state: 'waiting', rev: expect.any(Number), until: Math.floor(at / 1000),
+      detail: { v: 1, wait: { id, ...(!GATEWAY && { now: false }) } },
+    })
+    const target = { tag: 'murmur:chat:' + chat, hermes: 'env' }
+    const read = await fetch('/murmur/notifications/live', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(target),
+    })
+    expect(await read.json()).toEqual({ ...target, live: waiting(first.id) })
+    const gone = { state: 'gone', rev: expect.any(Number) }
+    if (!GATEWAY) expect(await post('/now')).toEqual({ result: 'stale', live: waiting(first.id) })
+    const cancel = crypto.randomUUID()
+    expect(await post('/cancel', undefined, cancel)).toEqual({ ok: true, result: 'cancelled', live: gone })
+    expect(await receipt(cancel)).toEqual({ ok: true, result: 'cancelled' })
+    // A page can skip the live read. Phones still get it by default.
+    expect(await post('/now', { chat, id: first.id }, crypto.randomUUID(), true)).toEqual({ result: 'stale' })
+    const second = await post('')
+    expect(await post('/cancel', { chat, id: second.id }, crypto.randomUUID(), true)).toEqual({ ok: true, result: 'cancelled' })
+    const { id } = await post('')
+    expect(id).not.toBe(first.id)
+    const { held } = await (await fetch('/murmur/ask-again')).json()
+    expect(held).toContainEqual(expect.objectContaining({ chat, at, id }))
+    for (const old of [first.id, null, '', at]) {
+      expect(await post('/now', { chat, id: old, at })).toEqual({ result: 'stale', live: waiting(id) })
+      expect(await post('/cancel', { chat, id: old, at })).toEqual({ ok: false, result: 'stale', live: waiting(id) })
+    }
+    expect(await history(chat)).toEqual(before)
+    const early = crypto.randomUUID()
+    const tried = await post('/now', { chat, id }, early)
+    expect(await receipt(early)).toEqual({ result: tried.result })
+    expect(tried.result).toBe(GATEWAY ? 'accepted' : 'stale')
+    if (GATEWAY) expect(['working', 'gone']).toContain(tried.live.state)
+    else expect(tried.live).toEqual(waiting(id))
+    if (!GATEWAY) expect(await post('/cancel', { chat, id })).toEqual({ ok: true, result: 'cancelled', live: gone })
+  })
+
+  it('recognises a wait saved with only the row before the update', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-ask-'))
+    const file = () => join(dir, 'ask-again.json')
+    const asks = createAskAgain({ file, hermes: () => waitingHermes() })
+    try {
+      const { runtime, stored } = await newChat(socket)
+      await turn(socket, runtime, 'Before the update [[fail]]')
+      const row = (await history(stored))[0].id
+      const at = Date.now() + 60_000
+      writeFileSync(file(), JSON.stringify({ held: [{ connection: 'h', profile: 'default', chat: stored, row, at, tries: 0 }] }))
+      await asks.resume()
+      expect(asks.list('h')[0]).toMatchObject({ chat: stored, row, at })
+      expect(JSON.parse(readFileSync(file(), 'utf8')).held[0].digest).toMatch(/^[a-f0-9]{64}$/)
+      expect(asks.cancel('h', stored, at)).toBe(true)
+    } finally {
+      asks.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.each([false, true])('checks the history before returning a cut question to one page (sent: %s)', async (sent) => {
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-ask-'))
+    const file = () => join(dir, 'ask-again.json')
+    const hermes = waitingHermes()
+    const open = hermes.open
+    hermes.open = (handlers) => {
+      const link = open(handlers)
+      const call = link.call
+      link.call = async <T>(method: string, params?: Record<string, unknown>) => {
+        if (method !== 'prompt.submit') return call<T>(method, params)
+        // The gateway really rewound. The dashboard normally cuts and
+        // submits together: force the same gap with its own Undo.
+        if (sent) await call(method, params)
+        else if (!GATEWAY) await call('session.undo', { session_id: params?.session_id })
+        link.close()
+        throw new Error('Lost connection')
+      }
+      return link
+    }
+    let now = Date.now()
+    const asks = createAskAgain({ file, hermes: () => hermes, now: () => now })
+    let restarted: Awaited<ReturnType<typeof startMurmur>> | undefined
+    try {
+      const { runtime, stored } = await newChat(socket)
+      await turn(socket, runtime, 'Earlier [[say: Kept]]')
+      const text = 'These exact words [[fail]]'
+      await turn(socket, runtime, text)
+      const at = now + 60_000
+      expect(await asks.hold('env', 'default', stored, at)).toMatchObject({ id: expect.any(String) })
+      now = at + MARGIN_MS
+      await asks.due('env\n' + stored)
+      asks.stop()
+      expect(JSON.parse(readFileSync(file(), 'utf8')).recovery).toMatchObject([{ text }])
+      await vi.waitFor(async () => {
+        const rows = await history(stored)
+        expect(rows.map((r) => r.role)).toEqual(sent ? ['user', 'assistant', 'user', 'assistant'] : ['user', 'assistant'])
+      }, { timeout: 20_000 })
+
+      // Restart on that file. The page uses the actual signed-in routes.
+      restarted = await startMurmur(inject('hermes').url, dir)
+      const fetchPage = fetch
+      vi.stubGlobal('fetch', (path: string, init: RequestInit) => fetchPage(restarted!.url + path, init))
+      expect(await recoveredQuestion('default', stored + '-other')).toBeUndefined()
+      const question = await recoveredQuestion('default', stored)
+      if (sent) expect(question).toBeUndefined()
+      else {
+        expect(question?.text).toBe(text)
+        const take = (receipt: string) => tookQuestion('default', stored, question!.key, receipt, question!.row, question!.text)
+        expect((await Promise.all([take('one'), take('two')])).sort()).toEqual([false, true])
+        expect(await recoveredQuestion('default', stored)).toBeUndefined()
+      }
+      expect(JSON.parse(readFileSync(file(), 'utf8')).recovery).toEqual([])
+    } finally {
+      vi.unstubAllGlobals()
+      asks.stop()
+      await restarted?.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.each([1, 2, 3])('tells a short turn entirely between polls, run %i', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-short-'))
+    let now = Date.now() - 600_000
+    const asks = createAskAgain({ hermes: () => waitingHermes(), file: () => join(dir, 'wait.json'), now: () => now })
+    const app = await connect()
+    const moments: Moment[] = []
+    const watch = createWatcher({
+      call: (method, params) => socket.request(method, params),
+      get: (path) => api.get(path).catch(() => null),
+      tell: (moment) => moments.push(moment),
+    })
+    try {
+      const { stored, runtime } = await newChat(app)
+      await turn(app, runtime, `First [[limit: 3 x3 ${stored}]]`)
+      const at = now + 60_000
+      expect(await asks.hold('h', 'default', stored, at)).toMatchObject({ id: expect.any(String) })
+      await watch.chats()
+      app.close()
+      // Advance only the timer. Miss the entire retry and hear only a change without names.
+      now = at + MARGIN_MS
+      await asks.due('h\n' + stored)
+      expect((await history(stored)).at(-1)?.content).toBe('The limit has lifted.')
+      watch.heard({ type: 'sessions.changed', payload: {} })
+      const told = () => moments.filter((m) => m.kind === 'note' && m.note.tag === `murmur:chat:${stored}`)
+      for (const deadline = Date.now() + 30_000; !told().length && Date.now() < deadline; await sleep(300)) await watch.chats()
+      expect(told().at(-1)).toMatchObject({ note: { body: 'The limit has lifted.' } })
+    } finally {
+      asks.stop()
+      app.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 120_000)
+
+  it.each([false, true])('leaves a changed tail alone (second wait: %s)', async (second) => {
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-ask-'))
+    // Move only Murmur's clock. Hermes really saves both stopped turns.
+    let now = Date.now() - 600_000
+    const told: string[] = []
+    const asks = createAskAgain({
+      hermes: () => waitingHermes(),
+      file: () => join(dir, 'ask-again.json'),
+      now: () => now,
+      tell: (_h, _c, state) => void told.push(state),
+    })
+    const app = await connect()
+    try {
+      const { runtime, stored } = await newChat(app)
+      const text = second ? 'First [[limit: 3]]' : 'First [[fail]]'
+      await turn(app, runtime, text)
+      const at = now + 60_000
+      expect(await asks.hold('h', 'default', stored, at)).toMatchObject({ id: expect.any(String) })
+      if (second) {
+        now = at + MARGIN_MS
+        await asks.due('h\n' + stored)
+        expect(told).toEqual(['waiting', 'working', 'waiting'])
+        expect(asks.list('h')[0].row).toBe((await history(stored))[0].id)
+      }
+      const next = asks.list('h')[0]
+      await turn(app, runtime, 'Different [[fail]]')
+      const before = await history(stored)
+      expect(before.at(-2)?.content).toBe('Different [[fail]]')
+      now = next.at + MARGIN_MS
+      await asks.due('h\n' + stored)
+      expect(asks.list('h')).toEqual([])
+      expect(told.at(-1)).toBe('gone')
+      expect(await history(stored)).toEqual(before)
+    } finally {
+      app.close()
+      asks.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('around a turn', () => {

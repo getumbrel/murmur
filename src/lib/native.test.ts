@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { home, type MurmurNative } from './native'
 
 const page = { protocol: 'http:', hostname: '127.0.0.1' }
@@ -24,4 +24,24 @@ describe('where Murmur is', () => {
     expect(home(page, app('blob:https://example.com/123'))).toEqual(page)
     expect(home(page, app('http://'))).toEqual(page)
   })
+})
+
+it('makes work and calls observable through the development bridge', async () => {
+  const events = Object.assign(new EventTarget(), { location: { search: '?native=android' }, murmurNative: undefined as MurmurNative | undefined })
+  vi.stubGlobal('window', events)
+  vi.stubGlobal('document', { documentElement: { dataset: {} } })
+  try {
+    vi.resetModules()
+    await import('./native-mock')
+    const snapshots: unknown[] = []
+    for (const event of ['mock:working', 'mock:call', 'mock:callResult']) events.addEventListener(event, (e) => snapshots.push((e as CustomEvent).detail))
+    events.murmurNative?.working?.([])
+    events.murmurNative?.call?.(null)
+    const released = { action: 'end', since: 1, result: 'released' } as const
+    events.murmurNative?.callResult?.(released)
+    expect(snapshots).toEqual([[], null, released])
+  } finally {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  }
 })
