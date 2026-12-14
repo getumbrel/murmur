@@ -16,7 +16,7 @@ export const APP_FLOOR = '0.1.0'
  * The newest app there is, as of this Murmur. An app older than it is offered
  * the update, quietly, in Settings. Raised with each app release.
  */
-export const APP_LATEST = '0.1.0'
+export const APP_LATEST = '0.2.0'
 
 /**
  * Where each app is got, one link per store, so a code or a button never goes
