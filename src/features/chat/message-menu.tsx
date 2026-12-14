@@ -76,8 +76,13 @@ export function MessageMenu({
   const [hue, setHue] = useState('')
   const menu = useRef<HTMLDivElement>(null)
   const [menuHeight, setMenuHeight] = useState(actions.length * 48 + 12)
+  // The scrim closes on a press of its own. The hold that opened the menu began on the bubble,
+  // and where its finger lifts is the scrim: Chromium calls that lift a click when the hold was
+  // shorter than its own long press.
+  const pressed = useRef(false)
 
   useLayoutEffect(() => {
+    pressed.current = false
     if (!anchor) return
     setRect(anchor.getBoundingClientRect())
     setHue(getComputedStyle(anchor).getPropertyValue('--hue').trim())
@@ -113,7 +118,12 @@ export function MessageMenu({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1, transition: { duration: 0.24 } }}
             exit={{ opacity: 0, transition: out }}
-            onClick={onClose}
+            onPointerDown={() => (pressed.current = true)}
+            onClick={() => {
+              if (!pressed.current) return
+              pressed.current = false
+              onClose()
+            }}
           />
           {/* The bubble, lifted. */}
           <motion.div
