@@ -40,6 +40,8 @@ export const useAskAgain = create<{ held: Record<string, Kept> }>(() => ({ held:
 /** Whether the question kept for a chat is this message: a later one that stopped the same way isn't. */
 export const isKept = (kept: Kept | undefined, row: number | undefined) => !!kept && (kept.row == null || kept.row === row)
 
+class Refused extends Error {}
+
 async function murmur<T>(hermes: string | null, method: string, path: string, body?: unknown, operation?: string): Promise<T> {
   const res = await fetch(path, {
     method,
@@ -55,7 +57,8 @@ async function murmur<T>(hermes: string | null, method: string, path: string, bo
   const data = (await res.json().catch(() => null)) as { error?: unknown } | null
   if (data?.error === 'hermes_gone') window.dispatchEvent(new Event(HERMES_GONE))
   if (res.status === 401 && data?.error === 'signed_out') window.dispatchEvent(new Event(SESSION_CHECK))
-  if (!res.ok) throw new Error('ask-again')
+  if (res.status >= 400 && res.status < 500) throw new Refused('ask-again')
+  if (!res.ok || !data) throw new Error('ask-again')
   return data as T
 }
 
@@ -117,6 +120,25 @@ function lookup(agent: string, operation: string) {
   return murmur<Check>(owner(agent), 'GET', '/murmur/ask-again', undefined, operation)
 }
 
+// A lost response and a lost request look alike. Ask for the receipt
+// first. Only an unchanged wait permits one more copy of the same POST.
+async function control(agent: string, chat: string, path: string, body: unknown, operation: string, was?: Kept) {
+  const hermes = owner(agent)
+  const profile = profileOf(agent)
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const result = await murmur<Outcome>(hermes, 'POST', path, body, operation)
+      return { result, check: undefined }
+    } catch (error) {
+      if (error instanceof Refused || (was && !was.wait?.id)) throw error
+      const check = await murmur<Check>(hermes, 'GET', '/murmur/ask-again', undefined, operation)
+      if (!Array.isArray(check.held)) throw error
+      const row = check.held.find((h) => h.chat === chat && h.profile === profile)
+      if (attempt || check.outcome || (was ? row?.id !== was.wait?.id : !!row)) return { result: check.outcome, check }
+    }
+  }
+}
+
 function reconcile(key: string, was: Kept, agent: string, chat: string, check: Check) {
   const row = check.held.find((h) => h.chat === chat && h.profile === profileOf(agent))
   const current = useAskAgain.getState().held[key]
@@ -132,22 +154,17 @@ function reconcile(key: string, was: Kept, agent: string, chat: string, check: C
 export function askAgainAt(agent: string, chat: string, at: number, row?: number) {
   const key = waitKey(agent, chat)
   if (!key || pressing.has(key)) return Promise.reject(new Error('ask-again'))
+  const before = useAskAgain.getState().held[key]
   const pending = { at, row, pending: true }
   const operation = requestId()
   useAskAgain.setState((s) => ({ held: { ...s.held, [key]: pending } }))
   const request = settling(key, async () => {
-    let receipt: Outcome | undefined
-    try {
-      receipt = await murmur<Outcome>(owner(agent), 'POST', '/murmur/ask-again', { profile: profileOf(agent), chat, at, row }, operation)
-    } catch {
-      const check = await lookup(agent, operation).catch(() => undefined)
-      if (check && Array.isArray(check.held)) {
-        receipt = check.outcome
-        const actual = check.held.find((h) => h.chat === chat && h.profile === profileOf(agent))
-        if (!actual || actual.id !== receipt?.id) {
-          reconcile(key, pending, agent, chat, check)
-          throw Error('ask-again')
-        }
+    const { result: receipt, check } = await control(agent, chat, '/murmur/ask-again', { profile: profileOf(agent), chat, at, row }, operation, before)
+    if (check) {
+      const actual = check.held.find((h) => h.chat === chat && h.profile === profileOf(agent))
+      if (!actual || actual.id !== receipt?.id) {
+        reconcile(key, pending, agent, chat, check)
+        throw Error('ask-again')
       }
     }
     if (!receipt?.id) throw Error('ask-again')
@@ -185,14 +202,9 @@ function press(agent: string, chat: string, action: 'now' | 'cancel', awaitHold:
     if (!was || (!cancel && (current() !== was || was.wait?.now === false)) || key !== waitKey(agent, chat)) throw Error('ask-again')
     const operation = requestId()
     const body = was.wait?.id ? { chat, id: was.wait.id } : { chat, at: was.at }
-    let result: Outcome | undefined
-    let check: Check | undefined
-    try {
-      result = await murmur<Outcome>(owner(agent), 'POST', '/murmur/ask-again/' + action, body, operation)
-    } catch {
-      if (was.wait?.id) check = await lookup(agent, operation).catch(() => undefined)
-      result = check?.outcome
-    }
+    const response = await control(agent, chat, '/murmur/ask-again/' + action, body, operation, was).catch(() => undefined)
+    const result = response?.result
+    let check = response?.check
     // A bare OK is enough only on the original Cancel response.
     // A lookup must explicitly confirm cancellation of this operation.
     const cancelled = result?.ok && (result.result === 'cancelled' || (!check && result.result == null))

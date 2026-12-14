@@ -170,7 +170,7 @@ describe('following one press', () => {
     const results = await Promise.allSettled([hold, cancel])
     expect(results[0].status).toBe('fulfilled')
     expect(results[1].status).toBe(stage === 'kept' ? 'fulfilled' : 'rejected')
-    expect(sent).toEqual(stage === 'replaced' ? [] : ['first'])
+    expect(sent).toEqual(stage === 'replaced' ? [] : stage === 'missed' ? ['first', 'first'] : ['first'])
     expect(held()?.wait?.id).toBe(stage === 'missed' ? 'first' : stage === 'replaced' ? 'new' : undefined)
   })
 
@@ -197,5 +197,52 @@ describe('following one press', () => {
     expect(operations).toEqual([expect.any(String), operations[0]])
     expect(prefer).toEqual(['return=minimal', null])
     expect(held()).toBeUndefined()
+  })
+})
+
+describe('one missing request or response', () => {
+  const row = { chat: 'c', profile: 'default', at: 6000, row: 7, id: 'w' }
+  const kept = () => useAskAgain.getState().held[waitKey('default', 'c')]
+  for (const when of ['before', 'after']) {
+    it.each(['hold', 'now', 'cancel'])('recovers %s lost ' + when + ' the server acts', async (action) => {
+      const hold = () => askAgainAt('default', 'c', 6000, 7)
+      if (action !== 'hold') await hold()
+      const requests: string[] = []
+      let processed = 0
+      let outcome: unknown
+      vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+        const operation = new Headers(init.headers).get('murmur-operation')
+        if (init.method === 'GET') {
+          expect(operation).toBe(requests[0])
+          return Response.json({ held: (action === 'hold') === !!processed ? [row] : [], outcome })
+        }
+        expect(operation).toBeTruthy()
+        requests.push(operation!)
+        if (when === 'before' && requests.length === 1) throw Error('missing request')
+        processed++
+        outcome = path.endsWith('/now') ? { result: 'accepted' }
+          : path.endsWith('/cancel') ? { ok: true, result: 'cancelled' } : { ok: true, id: row.id }
+        if (when === 'after') throw Error('missing response')
+        return Response.json(outcome)
+      })
+      await (action === 'hold' ? hold() : action === 'now' ? tryKept('default', 'c') : dontAskAgain('default', 'c'))
+      expect(requests).toEqual(when === 'before' ? [requests[0], requests[0]] : [requests[0]])
+      expect(processed).toBe(1)
+      expect(kept()?.wait?.id).toBe(action === 'hold' ? row.id : undefined)
+    })
+  }
+
+  it.each(['hold', 'now', 'cancel'])('leaves a successor alone after a missing %s', async (action) => {
+    const hold = () => askAgainAt('default', 'c', 6000, 7)
+    if (action !== 'hold') await hold()
+    let posts = 0
+    vi.stubGlobal('fetch', async (_path: string, init: RequestInit) => {
+      if (init.method === 'GET') return Response.json({ held: [{ ...row, id: 'next' }] })
+      posts++
+      throw Error('lost')
+    })
+    await expect(action === 'hold' ? hold() : action === 'now' ? tryKept('default', 'c') : dontAskAgain('default', 'c')).rejects.toThrow()
+    expect(posts).toBe(1)
+    expect(kept()?.wait?.id).toBe('next')
   })
 })
