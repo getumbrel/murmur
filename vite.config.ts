@@ -138,6 +138,42 @@ function keepApp(): Plugin {
   }
 }
 
+/**
+ * noVNC (the agent's screen, src/features/screen/live-view.tsx) checks at load whether the device can decode H.264 by
+ * decoding one frame, and waits for that at the top of its module. Where a phone's decoder takes the frame and never
+ * gives it back (a Galaxy S25, a Xiaomi), that wait never ends, and since every module that imports it waits too, so
+ * does the whole app: nothing draws, in a browser on a secure page or in Murmur's own app. Here the check runs beside
+ * the app instead of in front of it, gives up after a moment, and lets the decoder go: a device that never answers is
+ * one without H.264, and its screen comes in the usual way. noVNC reads the answer when a screen connects.
+ * The build stops if noVNC's code no longer reads as expected, so an upgrade is looked at here.
+ */
+function patientNoVNC(): Plugin {
+  const FILE = '/@novnc/novnc/core/util/browser.js'
+  const edits: [string, string][] = [
+    [
+      'await decoder.flush();',
+      "await Promise.race([decoder.flush(), new Promise((_, late) => setTimeout(() => late(new Error('No frame in time')), 2000))]);",
+    ],
+    ['    // Firefox fails to deliver the error on Windows', '    try { decoder.close(); } catch (e) { /* closed already */ }\n\n    // Firefox fails to deliver the error on Windows'],
+    [
+      'supportsWebCodecsH264Decode = await _checkWebCodecsH264DecodeSupport();',
+      '_checkWebCodecsH264DecodeSupport().then((supported) => { supportsWebCodecsH264Decode = supported; }, () => {});',
+    ],
+  ]
+  return {
+    name: 'murmur:patient-novnc',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.split('?')[0].replaceAll('\\', '/').endsWith(FILE)) return
+      for (const [from, to] of edits) {
+        if (code.split(from).length !== 2) throw new Error(`noVNC's H.264 check has changed (${from.trim()}): look at patientNoVNC in vite.config.ts`)
+        code = code.replace(from, to)
+      }
+      return { code, map: null }
+    },
+  }
+}
+
 /** Says which Murmur this build is, in a file beside the app: the server tells its own apps on a phone (server/app.ts, `pageHeaders`). */
 function sayVersion(): Plugin {
   return {
@@ -150,7 +186,9 @@ function sayVersion(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), sayVersion(), keepApp(), precompress()],
+  plugins: [react(), tailwindcss(), patientNoVNC(), sayVersion(), keepApp(), precompress()],
+  // Served as it is in development too, so patientNoVNC reaches it there as well.
+  optimizeDeps: { exclude: ['@novnc/novnc'] },
   define: { __MURMUR_VERSION__: JSON.stringify(version) },
   resolve: {
     alias: [
