@@ -14,6 +14,9 @@
 	<string>Murmur uses the microphone when you call an agent or dictate a message.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Murmur uses the camera to take a photo for an agent, and to scan the code your Murmur shows.</string>
+	<!-- Without this the share sheet leaves out Save Image and Save Video. Adding only: Murmur never reads the library. -->
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Murmur saves a photo or video to your library when you choose to save it.</string>
 	<!-- A call with an agent goes on when the app leaves the screen, as a phone call does. iOS keeps the app running only
 	     while it is listening or speaking, and without this a web view's microphone is cut the moment its page is hidden. -->
 	<key>UIBackgroundModes</key>
