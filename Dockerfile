@@ -109,9 +109,10 @@ FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5
 # Alpine fixes newer than the digest above: Docker rebuilds alpine:3.24 at
 # Alpine's point releases, and fixes land in between. Delete this when the
 # digest moves past them. It's the stage's one command: the rest only copies
-# files, and release.yml runs it under QEMU for arm64.
-RUN apk add --no-cache --upgrade \
-      'busybox>=1.37.0-r34' 'busybox-binsh>=1.37.0-r34' 'ssl_client>=1.37.0-r34' \
+# files, and release.yml runs it under QEMU for arm64. busybox has no floor
+# while Alpine's aarch64 builds lag its x86_64 ones, so each takes the newest
+# its repo has: put the floor back at 1.37.0-r35 once aarch64 has that.
+RUN apk add --no-cache --upgrade busybox busybox-binsh ssl_client \
       'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0'
 COPY --from=node /usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1 /usr/lib/
 COPY --from=node /usr/local/bin/node /usr/local/bin/node

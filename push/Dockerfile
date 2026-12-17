@@ -11,10 +11,9 @@
 FROM node:22-alpine3.24@sha256:c61d3350ca158f233d0089b94230c2225bbad04cf25d7c7b9f7dd1a113ff8a75 AS node
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
-# Alpine fixes newer than the digest above, as in Murmur's own: delete this
-# when the digest moves past them.
-RUN apk add --no-cache --upgrade \
-      'busybox>=1.37.0-r34' 'busybox-binsh>=1.37.0-r34' 'ssl_client>=1.37.0-r34' \
+# Alpine fixes newer than the digest above, busybox's without a floor for now,
+# as in Murmur's own: delete this when the digest moves past them.
+RUN apk add --no-cache --upgrade busybox busybox-binsh ssl_client \
       'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0'
 COPY --from=node /usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1 /usr/lib/
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
