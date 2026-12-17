@@ -22,6 +22,7 @@ import com.umbrel.murmur.relay.Carried
 import com.umbrel.murmur.relay.Carrier
 import com.umbrel.murmur.relay.Fallback
 import com.umbrel.murmur.relay.Gate
+import com.umbrel.murmur.relay.Relay
 import com.umbrel.murmur.relay.Remote
 import com.umbrel.murmur.relay.Seal
 import com.umbrel.murmur.relay.Storage
@@ -172,6 +173,26 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
     opened?.invoke()
   }
 
+  // Foreground and a new default network can arrive together. The main thread starts just one connection attempt.
+  private var preconnecting: Job? = null
+
+  fun preconnect(relay: Relay) {
+    val remote = relay.server?.remote ?: return
+    if (preconnecting?.isActive == true || relay.online() != true) return
+    preconnecting = tidy.launch {
+      try {
+        link.preconnect(remote, relay)
+      } catch (_: Exception) {
+        // The page still gets its own try.
+      }
+    }
+  }
+
+  fun stopPreconnecting() {
+    preconnecting?.cancel()
+    preconnecting = null
+  }
+
   /** Lets every connection go: the app has been off the screen a while, with no call going on. */
   fun rest() {
     tidy.launch { link.rest() }
@@ -211,6 +232,16 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
         ways.drop(remote.id, connection)
       }
       throw IllegalStateException("No stream")
+    }
+
+    suspend fun preconnect(remote: Remote, relay: Relay) {
+      val made = ways.preconnect(
+        remote.id,
+        current = { relay.online() == true && relay.server?.remote == remote },
+        closed = { it.closeReason() != null },
+        connect = { connect(remote) },
+      )
+      if (made) relay.answered(remote.id)
     }
 
     private suspend fun connect(remote: Remote): Connection {

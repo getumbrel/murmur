@@ -30,6 +30,10 @@ The app    ── a stream ──▶ Anywhere (server/anywhere.ts) ──▶ htt
 
 The server opens one endpoint, with a secret key it makes once and keeps. The phone connects to it by the server's id (the key's public half) and says it speaks `murmur/1`. After that, **each stream carries exactly one HTTP/1.1 exchange**: the request one way and the response the other, byte for byte what a browser on that machine would send to Murmur's port. A WebSocket upgrade keeps its stream open both ways until either side is done. Anywhere passes each stream to Murmur's own listener and back, so everything Murmur does (pages, the API, Hermes, the live connection) works with nothing written twice.
 
+When the app comes back on screen or the phone changes networks, the phone starts connecting to the open Murmur if it has no connection or iroh says the old one is closed. The first request shares that work. The phone leaves a live connection alone so iroh can move it between networks. Off screen, the phone only starts connecting this way during a call.
+
+After a missed connection the phone spares the rest of a page's requests the same wait for up to 1.5 seconds. A new network, a fresh handshake or an answer from that Murmur ends the wait at once, even if an earlier request is still on its way to failing. Only a live page starts keeping the app.
+
 Anywhere reads only the request's head, and changes only this:
 
 | | |

@@ -24,6 +24,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
@@ -34,6 +35,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.GZIPInputStream
 
 /** What a build of the web app is made of, from `/murmur/shell.json` (with per-file SHA-256) or `const SHELL = {…}` in sw.js. */
 internal data class Build(
@@ -87,7 +89,7 @@ internal data class Build(
       version.isNotEmpty() && version.length <= MAX_VERSION && version.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' }
 
     internal fun validPath(path: String): Boolean {
-      if (!PATH_REGEX.matches(path) || path.contains("..")) return false
+      if (!PATH_REGEX.matches(path) || path.startsWith("//") || path.startsWith("/./") || path.contains("..")) return false
       val lower = path.lowercase()
       for (prefix in listOf("/murmur", "/hermes", "/__app")) {
         if (lower == prefix || lower.startsWith("$prefix/")) return false
@@ -149,7 +151,7 @@ internal class KeptStore(private val root: File) {
   private var manifest: Manifest? = read(File(root, "current.json"))?.let { json ->
     val version = (json["version"] as? JsonPrimitive)?.takeIf { it.isString }?.content
     val types = (json["types"] as? JsonObject)?.let { strings(it) }
-    if (version != null && types != null) Manifest(version, types) else null
+    if (version != null && Build.validVersion(version) && types != null) Manifest(version, types) else null
   }
 
   /** The build kept whole, if there is one. */
@@ -165,8 +167,10 @@ internal class KeptStore(private val root: File) {
   fun file(path: String): Item? {
     val manifest = manifest ?: return null
     val type = manifest.types[path] ?: return null
+    val file = place(path, manifest.version)
+    if (file.length() > Ask.LIMIT) return null
     val data = try {
-      place(path, manifest.version).readBytes()
+      file.readBytes()
     } catch (_: IOException) {
       return null
     }
@@ -181,9 +185,9 @@ internal class KeptStore(private val root: File) {
   fun missing(build: Build): List<String> {
     val known = noted(build.version)
     return build.files.filter { path ->
-      if (known[path] == null) return@filter true
+      if (!validType(path, known[path] ?: return@filter true)) return@filter true
       val target = place(path, build.version)
-      if (!target.exists()) return@filter true
+      if (!target.isFile || target.length() > Ask.LIMIT) return@filter true
       val expected = build.hashes[path] ?: return@filter false
       runCatching { sha256(target.readBytes()) == expected }.getOrDefault(false).not()
     }
@@ -204,7 +208,8 @@ internal class KeptStore(private val root: File) {
   fun finish(build: Build, types: Map<String, String>): Boolean = synchronized(writeLock) {
     if (forgotten.get()) return false
     // Files stored on an earlier, interrupted try keep the type they came with then.
-    val known = noted(build.version) + types
+    val paths = build.files.toSet()
+    val known = noted(build.version).filterKeys { it in paths } + types
     val next = Manifest(build.version, known)
     Storage.write(File(root, "current.json"), json(buildJsonObject {
       put("version", build.version)
@@ -286,10 +291,34 @@ internal class Keeper(private val pool: ExecutorService) {
     }
   }
 
-  private fun ask(dial: Dialer, path: String, cookies: String?, timeoutMs: Long = 8_000): Answer? = try {
-    Ask.send(dial, "GET", path, cookies = cookies, timeoutMs = timeoutMs)
+  private fun ask(dial: Dialer, path: String, cookies: String?, timeoutMs: Long = 8_000, gzip: Boolean = false): Answer? = try {
+    Ask.send(dial, "GET", path, cookies = cookies, timeoutMs = timeoutMs, gzip = gzip)
   } catch (_: DialException) {
     null
+  }
+
+  private fun file(dial: Dialer, path: String, cookies: String?, store: KeptStore, build: Build): KeptStore.Item? {
+    if (store.isForgotten) return null
+    val expected = build.hashes[path]
+    // Check the bytes themselves. A name can stay the same across builds, and a file on disk can have changed.
+    if (expected != null) {
+      val previous = store.file(path)
+      if (previous != null && validType(path, previous.type) && KeptStore.sha256(previous.data) == expected) return previous
+    }
+    val gzip = path.substringAfterLast('.') in compressible
+    val answer = ask(dial, path, cookies, if (path == KeptStore.PAGE) 8_000 else 30_000, gzip) ?: return null
+    val type = answer.head["Content-Type"] ?: "application/octet-stream"
+    if (answer.status != 200 || !validType(path, type)) return null
+    val data = when (answer.head.all("Content-Encoding").map { it.lowercase() }) {
+      emptyList<String>(), listOf("identity") -> answer.body
+      listOf("gzip") -> {
+        if (!gzip) return null
+        unpack(answer.body) ?: return null
+      }
+      else -> return null
+    }
+    if (expected != null && KeptStore.sha256(data) != expected) return null
+    return KeptStore.Item(type, data)
   }
 
   private fun run(dial: Dialer, cookies: String?, store: KeptStore) {
@@ -311,10 +340,10 @@ internal class Keeper(private val pool: ExecutorService) {
     // A few at a time: a phone on a slow connection shouldn't be asked for 150 files at once.
     for (batch in missing.chunked(6)) {
       if (store.isForgotten) return
-      val asked = ArrayList<Pair<String, Future<Answer?>>>(batch.size)
+      val asked = ArrayList<Pair<String, Future<KeptStore.Item?>>>(batch.size)
       try {
         for (path in batch) {
-          asked.add(path to pool.submit<Answer?> { ask(dial, path, cookies, 30_000) })
+          asked.add(path to pool.submit<KeptStore.Item?> { file(dial, path, cookies, store, build) })
         }
       } catch (_: RejectedExecutionException) {
         asked.forEach { it.second.cancel(true) }
@@ -327,39 +356,31 @@ internal class Keeper(private val pool: ExecutorService) {
           future.cancel(true)
           continue
         }
-        val answer = runCatching { future.get() }.getOrNull()
-        val type = answer?.head?.get("Content-Type")
-        val expectedHash = build.hashes[path]
-        val hashOk = expectedHash == null || (answer != null && KeptStore.sha256(answer.body) == expectedHash)
-        val sizeOk = answer != null && totalBytes + answer.body.size <= Build.MAX_TOTAL_BYTES
-        // Whatever stops it (the connection dropping, a digest mismatch, a sign-in page answering in a file's place) leaves it for next time.
-        if (answer == null || !theApps(answer, path.endsWith(".html")) || (type ?: "").lowercase().contains("text/html") && !path.endsWith(".html") || !hashOk || !sizeOk) {
+        val item = runCatching { future.get() }.getOrNull()
+        if (item == null || totalBytes + item.data.size > Build.MAX_TOTAL_BYTES) {
           failed = true
           continue
         }
-        totalBytes += answer.body.size
-        types[path] = type ?: "application/octet-stream"
         try {
-          if (!store.store(path, answer.body, build.version)) {
+          if (!store.store(path, item.data, build.version)) {
             failed = true
             continue
           }
+          totalBytes += item.data.size
+          types[path] = item.type
         } catch (_: IOException) {
           failed = true
-          continue
         }
       }
       store.note(types, build.version)
       if (failed || store.isForgotten) return
     }
     if (store.isForgotten) return
-    val page = ask(dial, KeptStore.PAGE, cookies) ?: return
-    if (!theApps(page, true) || totalBytes + page.body.size > Build.MAX_TOTAL_BYTES) return
-    val pageHash = build.hashes[KeptStore.PAGE]
-    if (pageHash != null && KeptStore.sha256(page.body) != pageHash) return
-    types[KeptStore.PAGE] = page.head["Content-Type"] ?: "text/html; charset=utf-8"
+    val page = file(dial, KeptStore.PAGE, cookies, store, build) ?: return
+    if (totalBytes + page.data.size > Build.MAX_TOTAL_BYTES) return
+    types[KeptStore.PAGE] = page.type
     try {
-      if (store.store(KeptStore.PAGE, page.body, build.version)) {
+      if (store.store(KeptStore.PAGE, page.data, build.version)) {
         store.finish(build, types)
       }
     } catch (_: IOException) {
@@ -371,13 +392,29 @@ internal class Keeper(private val pool: ExecutorService) {
     @Volatile
     var pauseMs: Long = 30_000
 
-    /** Murmur's own answer, not a sign-in page it was sent to or an error (sw.js's `theApps`). */
-    private fun theApps(answer: Answer, html: Boolean): Boolean {
-      if (answer.status != 200) return false
-      return !html || (answer.head["Content-Type"] ?: "").lowercase().contains("text/html")
+    private val compressible = setOf("html", "js", "mjs", "css", "svg", "json", "webmanifest", "txt", "xml", "wasm")
+
+    /** Ask bounds what arrived. Bound what goes on disk separately, even without a digest. */
+    internal fun unpack(bytes: ByteArray, limit: Int = Ask.LIMIT): ByteArray? = try {
+      GZIPInputStream(bytes.inputStream()).use { input ->
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(READ_SIZE)
+        while (true) {
+          val n = input.read(buffer)
+          if (n < 0) break
+          if (n > limit - out.size()) return null
+          out.write(buffer, 0, n)
+        }
+        out.toByteArray()
+      }
+    } catch (_: IOException) {
+      null
     }
   }
 }
+
+private fun validType(path: String, type: String): Boolean =
+  type.substringBefore(';').trim().equals("text/html", ignoreCase = true) == path.endsWith(".html")
 
 /** Whether more than `ms` has gone by since `at` (a `System.nanoTime()`), or there was no `at` at all. */
 internal fun longerThan(at: Long?, ms: Long): Boolean = at == null || System.nanoTime() - at > ms * 1_000_000

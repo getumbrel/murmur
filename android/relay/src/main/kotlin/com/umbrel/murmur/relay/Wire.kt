@@ -159,7 +159,7 @@ internal inline fun quietly(block: () -> Unit) {
 }
 
 /** A stream to a Murmur, and the address its requests should name: the one it knows itself by. */
-internal class Dialed(val wire: Wire, val upstream: Upstream)
+internal class Dialed(val wire: Wire, val upstream: Upstream, val answered: (() -> Unit)? = null)
 
 /** A way to open a stream to a Murmur. Gives up after `timeoutMs`, with a `DialException`. */
 internal fun interface Dialer {
@@ -184,13 +184,13 @@ internal object Dial {
   const val PATIENCE_MS: Long = 10_000
 
   /** The way to a Murmur, by the app's carrier. */
-  fun to(remote: Remote, carrier: Carrier): Dialer = Dialer { timeout ->
+  fun to(remote: Remote, carrier: Carrier, answered: (() -> Unit)? = null): Dialer = Dialer { timeout ->
     val stream = try {
       carrier.open(remote, timeout)
     } catch (e: Exception) {
       throw DialException(DialError.UNREACHABLE, e)
     }
-    Dialed(CarriedWire(stream), remote.upstream)
+    Dialed(CarriedWire(stream), remote.upstream, answered)
   }
 
   /**
@@ -242,7 +242,7 @@ internal object Ask {
    * Asks a Murmur for one thing and reads the whole answer, all within `timeoutMs`. A `body` is sent as JSON. Redirects
    * aren't followed: where one points is the answer. Throws a `DialException` when there's no answer.
    */
-  fun send(dial: Dialer, method: String, target: String, body: ByteArray? = null, cookies: String? = null, timeoutMs: Long = 8_000, hermes: String? = null): Answer {
+  fun send(dial: Dialer, method: String, target: String, body: ByteArray? = null, cookies: String? = null, timeoutMs: Long = 8_000, hermes: String? = null, gzip: Boolean = false): Answer {
     if (method.isEmpty() || method.any { it.isUnicodeWhitespace() || it.code < 0x21 || it.code >= 0x7f }) {
       throw DialException(DialError.UNREACHABLE)
     }
@@ -262,8 +262,7 @@ internal object Ask {
       val request = HttpHead("$method $target HTTP/1.1")
       request.set("Host", upstream.authority)
       request.set("Accept", "*/*")
-      // As it is on disk: a kept file is stored once and served to whatever asks.
-      request.set("Accept-Encoding", "identity")
+      request.set("Accept-Encoding", if (gzip) "gzip" else "identity")
       request.set("User-Agent", "Murmur")
       if (hermes != null) {
         require(hermes.matches(Regex("[a-zA-Z0-9_-]{1,64}")))
@@ -298,6 +297,7 @@ internal object Ask {
                   if (parsed.rest.isNotEmpty()) buffer.write(parsed.rest)
                   continue
                 }
+                if (parsed.head[Relay.MARK] == null) dialed.answered?.invoke()
                 head = parsed.head
                 val f = BodyFraming.response(parsed.head, method)
                 framing = f

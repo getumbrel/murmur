@@ -352,9 +352,10 @@ final class Exchange: @unchecked Sendable {
       return (outgoing, cookieHeader)
     }
 
+    let since = relay.lastAnswer
     let away = { [self] (_: DialError) in
       guard !answered, !over else { return }
-      relay.noteFailed(for: server.id)
+      relay.noteFailed(for: server.id, since: since)
       // Why, for the app's own page to say when it stands in here.
       if page, keptPage == nil { relay.noteReach(.unreachable, for: server.id) }
       if let keptPage { return serve(keptPage, kept: true) }
@@ -455,6 +456,7 @@ final class Exchange: @unchecked Sendable {
           away(.unreachable)
           return
         }
+        if head.status == 101 || head.status >= 200 { relay.answered(server.id) }
         // Something in front of Murmur saying it's away isn't Murmur (sw.js).
         if let keptPage, [502, 503, 504].contains(head.status) {
           serve(keptPage, kept: true)

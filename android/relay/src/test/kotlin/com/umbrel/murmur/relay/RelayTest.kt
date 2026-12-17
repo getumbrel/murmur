@@ -22,6 +22,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.zip.GZIPOutputStream
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -49,6 +50,57 @@ open class Quick : Harness() {
 }
 
 class RelayTest : Quick() {
+  @Test
+  fun aNativeAnswerOrANewNetworkLetsThePageTryAgainAtOnce() {
+    val upstairs = Upstairs()
+    teardown { upstairs.stop() }
+    upstairs.answer { Reply(200, body = "ok") }
+    val relay = relay(to = upstairs)
+    val page = Page(relay)
+    val path = "/murmur/session"
+    val before = relay.lastAnswer
+    relay.direct.place(MURMUR_ID, null)
+    assertNull(page.get(path))
+    relay.direct.place(MURMUR_ID, upstairs.upstream)
+    assertNull(page.get(path))
+    assertEquals(0, upstairs.accepted.get())
+    val dial = relay.dial(relay.server!!)!!
+    assertEquals(200, Ask.send(dial, "GET", path).status)
+    assertEquals("identity", upstairs.requests.single()["Accept-Encoding"])
+    relay.noteFailed(MURMUR_ID, before)
+    assertEquals(200, page.get(path)?.status)
+    val next = relay.lastAnswer
+    relay.noteFailed(MURMUR_ID, next)
+    relay.answered("another")
+    assertTrue(relay.justFailed)
+    relay.networkBack()
+    relay.noteFailed(MURMUR_ID, next)
+    assertEquals(200, page.get(path)?.status)
+  }
+
+  @Test
+  fun anApiAnswerOvertakesAFailureWithoutKeepingAPage() {
+    val upstairs = Upstairs()
+    teardown { upstairs.stop() }
+    val relay = relay(to = upstairs)
+    val page = Page(relay)
+    val first = relay.lastAnswer
+    upstairs.answer {
+      relay.noteFailed(MURMUR_ID, first)
+      Reply(500)
+    }
+    assertEquals(500, page.get("/hermes/api/test")?.status)
+    assertFalse(relay.justFailed)
+    relay.noteFailed(MURMUR_ID, first)
+    assertFalse(relay.justFailed)
+    assertEquals(1, upstairs.accepted.get())
+    val beforeHandshake = relay.lastAnswer
+    relay.noteFailed(MURMUR_ID, beforeHandshake)
+    relay.answered(MURMUR_ID)
+    relay.noteFailed(MURMUR_ID, beforeHandshake)
+    assertFalse(relay.justFailed)
+  }
+
   @Test
   fun murmurSeesWhatABrowserAtItsOwnAddressWouldSend() {
     val upstairs = Upstairs()
@@ -760,6 +812,74 @@ class KeptTest : Quick() {
     val screen = page.open("/chat/1")
     assertEquals(302, screen?.status)
     assertEquals("/__app/", screen?.head?.get("Location"))
+  }
+
+  private fun gzip(bytes: ByteArray): ByteArray {
+    val out = ByteArrayOutputStream()
+    GZIPOutputStream(out).use { it.write(bytes) }
+    return out.toByteArray()
+  }
+
+  @Test
+  fun unpackingChecksTheEndAndBoundsWhatComesOut() {
+    val bytes = ByteArray(128 * 1024) { 42 }
+    val packed = gzip(bytes)
+    assertContentEquals(bytes, Keeper.unpack(packed, bytes.size))
+    assertNull(Keeper.unpack(packed, bytes.size - 1))
+    assertNull(Keeper.unpack(packed.copyOf(packed.size - 1)))
+    packed[packed.size - 8]++
+    assertNull(Keeper.unpack(packed))
+  }
+
+  @Test
+  fun theNewBuildUsesVerifiedBytesAndKeepsTheOldOneUntilItIsWhole() {
+    val upstairs = Upstairs()
+    teardown { upstairs.stop() }
+    val relay = relay(to = upstairs)
+    val store = relay.kept!!
+    val dial = relay.dial(relay.server!!)!!
+    val js = "/app.js"
+    val icon = "/icon.png"
+    val page = KeptStore.PAGE
+    fun keep(version: String, script: String, interrupt: Boolean = false): List<HttpHead> {
+      val from = upstairs.requests.size
+      val files = mapOf(js to script, icon to "picture", page to "<html>$version")
+      val entries = files.map { (path, data) -> """{"path":"$path","sha256":"${KeptStore.sha256(data.toByteArray())}"}""" }
+      val manifest = """{"version":"$version","files":[${entries.joinToString(",")}]}"""
+      upstairs.answerRaw { request, _, wire ->
+        val path = request.path
+        val type = when (path) {
+          page -> "text/html"
+          js -> "text/javascript"
+          icon -> "image/png"
+          else -> "application/json"
+        }
+        val data = (files[path] ?: manifest).toByteArray()
+        val headers = mutableListOf(header("Content-Type", type))
+        if (path == js) headers.add(header("Content-Encoding", "gzip"))
+        wire.write(Upstairs.response(if (path == page && interrupt) 503 else 200, headers, if (path == js) gzip(data) else data))
+        wire.finish()
+      }
+      Keeper(relay.pool).keep(dial, null, store)
+      return upstairs.requests.drop(from)
+    }
+    val first = keep("a", "one")
+    assertEquals("gzip", first.single { it.path == js }["Accept-Encoding"])
+    assertEquals("gzip", first.single { it.path == page }["Accept-Encoding"])
+    assertEquals("identity", first.single { it.path == icon }["Accept-Encoding"])
+    assertEquals("one", store.file(js)?.data?.decodeToString())
+    assertEquals(listOf("/murmur/shell.json", page), keep("b", "one").map { it.path })
+    assertEquals("b", store.version)
+    assertEquals("text/javascript", store.file(js)?.type)
+    assertEquals(listOf("/murmur/shell.json", js, page), keep("c", "two", true).map { it.path })
+    assertEquals("b", store.version)
+    assertEquals("<html>b", store.page?.data?.decodeToString())
+    store.store(js, "wrong".toByteArray(), "c")
+    assertEquals(listOf("/murmur/shell.json", js, page), keep("c", "two").map { it.path })
+    assertEquals("two", store.file(js)?.data?.decodeToString())
+    store.store(icon, "wrong".toByteArray(), "c")
+    assertEquals(listOf("/murmur/shell.json", icon, page), keep("b", "two").map { it.path })
+    assertEquals("picture", store.file(icon)?.data?.decodeToString())
   }
 
   @Test

@@ -193,7 +193,12 @@ class Model(private val app: Application) {
     // Assign `relay.carrier` before `carrier.ready` completes so the first page load never races against a null carrier.
     carrier = Away(app, storage) { relay.carrier = it }
     for (known in relay.servers) unforget(known.id)
-    Network.watch(app, relay)
+    Network.watch(app, relay) {
+      main.post {
+        if (relay.online() == false) carrier.stopPreconnecting()
+        else if (windows > 0 || listeningIn) carrier.preconnect(relay)
+      }
+    }
     files = Files(app, relay)
     relay.own = files::take
     // Only this app's own process is served, once its web view is seen to connect from here (relay's `Relay.admits`).
@@ -381,6 +386,7 @@ class Model(private val app: Application) {
   }
 
   private fun changed(server: Server?) {
+    carrier.stopPreconnecting()
     if (server == null) {
       // The last one forgotten: nothing to show but the app's own page, which is where it was forgotten.
       update { it.copy(murmur = null, elsewhere = null, own = it.own ?: next(Page.Kind.Shell, "/__app/"), ownUp = true) }
@@ -549,7 +555,10 @@ class Model(private val app: Application) {
         main.removeCallbacks(rest)
       } else {
         CallService.stop()
-        if (away) main.postDelayed(rest, REST_MS)
+        if (away) {
+          carrier.stopPreconnecting()
+          main.postDelayed(rest, REST_MS)
+        }
       }
       update { it.copy(asleep = away && !value) }
     }
@@ -567,6 +576,7 @@ class Model(private val app: Application) {
     away = false
     Notifier.inFront = true
     main.removeCallbacks(rest)
+    if (windows == 1) carrier.preconnect(relay)
     if (listeningIn && !CallService.isRunning) CallService.start(app, inForeground = true)
     // Every port it tries was taken at launch: tried again, and the pages opened afresh at the address it has now.
     if (relay.port == 0 && listen()) {
@@ -590,6 +600,7 @@ class Model(private val app: Application) {
     Working.away()
     Log.d(TAG, "Off the screen${if (listeningIn) ", with the microphone" else ""}")
     if (listeningIn) return
+    carrier.stopPreconnecting()
     main.postDelayed(rest, REST_MS)
     update { it.copy(asleep = true) }
   }

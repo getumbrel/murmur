@@ -27,7 +27,12 @@ function stream({ send, recv }: IrohStream): Stream {
       const bytes = await recv.read(READ_BYTES)
       return bytes.length ? Buffer.from(bytes) : null
     },
-    write: (bytes) => send.writeAll(Array.from(bytes)),
+    write(bytes) {
+      // We know the size. Filling the array in place saves walking a Buffer iterator for every byte.
+      const numbers = new Array<number>(bytes.length)
+      for (let i = 0; i < bytes.length; i++) numbers[i] = bytes[i]
+      return send.writeAll(numbers)
+    },
     finish: () => send.finish(),
     left: () =>
       send.stopped().then(

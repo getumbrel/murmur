@@ -10,6 +10,7 @@
 
 import CryptoKit
 import Foundation
+import zlib
 
 /// What a build of the web app is made of: either from `/murmur/shell.json` (with per-file SHA-256 digests)
 /// or, for older Murmur releases, from its service worker (`const SHELL = {…}` in `/sw.js`, written by vite.config.ts).
@@ -68,6 +69,7 @@ struct Build: Codable, Equatable, Sendable {
       candidates.append(decoded.lowercased())
     }
     for candidate in candidates {
+      guard !candidate.hasPrefix("/./") else { return false }
       for forbidden in ["/__app", "/murmur", "/hermes"] {
         if candidate == forbidden || candidate.hasPrefix(forbidden + "/") { return false }
       }
@@ -153,7 +155,10 @@ final class KeptStore: @unchecked Sendable {
   /// One Murmur's kept builds live in one folder.
   init(root: URL) {
     self.root = root
-    manifest = (try? Data(contentsOf: root.appendingPathComponent("current.json"))).flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
+    if let data = try? Data(contentsOf: root.appendingPathComponent("current.json")),
+      let kept = try? JSONDecoder().decode(Manifest.self, from: data), Build.isValidVersion(kept.version) {
+      manifest = kept
+    }
   }
 
   /// The build kept whole, if there is one.
@@ -172,8 +177,14 @@ final class KeptStore: @unchecked Sendable {
   }
 
   func file(_ path: String) -> File? {
-    guard let manifest, let type = manifest.types[path], let data = try? Data(contentsOf: place(path, in: manifest.version), options: .mappedIfSafe) else { return nil }
+    guard let manifest, let type = manifest.types[path], let data = contents(path, in: manifest.version) else { return nil }
     return File(type: type, data: data)
+  }
+
+  private func contents(_ path: String, in version: String) -> Data? {
+    let url = place(path, in: version)
+    guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= Ask.limit else { return nil }
+    return try? Data(contentsOf: url, options: .mappedIfSafe)
   }
 
   var page: File? { file(Self.page) }
@@ -184,15 +195,16 @@ final class KeptStore: @unchecked Sendable {
   func missing(_ build: Build) -> [String] {
     let types = noted(in: build.version)
     return build.files.filter { path in
-      types[path] == nil || !files.fileExists(atPath: place(path, in: build.version).path)
+      guard let type = types[path], validType(type, for: path), let data = contents(path, in: build.version) else { return true }
+      guard let expected = build.hashes[path] else { return false }
+      return Build.sha256Hex(data) != expected
     }
   }
 
   /// Total bytes already stored on disk for a partially downloaded build.
-  func storedBytes(for build: Build) -> Int {
-    let types = noted(in: build.version)
+  func storedBytes(for build: Build, missing: Set<String>) -> Int {
     var total = 0
-    for path in build.files where types[path] != nil {
+    for path in build.files where !missing.contains(path) {
       let url = place(path, in: build.version)
       if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
         total += size
@@ -211,7 +223,9 @@ final class KeptStore: @unchecked Sendable {
   func finish(_ build: Build, types: [String: String]) throws {
     guard !forgotten else { throw StoreError.forgotten }
     // Files stored on an earlier, interrupted try keep the type they came with then.
-    let next = Manifest(version: build.version, types: noted(in: build.version).merging(types) { _, new in new })
+    let paths = Set(build.files)
+    let known = noted(in: build.version).filter { paths.contains($0.key) }
+    let next = Manifest(version: build.version, types: known.merging(types) { _, new in new })
     try JSONEncoder().encode(next).write(to: root.appendingPathComponent("current.json"), options: .atomic)
     manifest = next
     for name in (try? files.contentsOfDirectory(atPath: root.path)) ?? [] where name != build.version && name != "current.json" {
@@ -254,11 +268,60 @@ final class Keeper: @unchecked Sendable {
     self.queue = queue
   }
 
-  /// Murmur's own answer, not a sign-in page it was sent to or an error (sw.js's `theApps`).
-  private static func theApps(_ answer: Answer, html: Bool) -> Bool {
-    guard answer.status == 200 else { return false }
-    let type = (answer.head["Content-Type"] ?? "").lowercased()
-    return html ? type.contains("text/html") : true
+  private static let compressible: Set<String> = ["html", "js", "mjs", "css", "svg", "json", "webmanifest", "txt", "xml", "wasm"]
+
+  /// Ask bounds what arrived. Bound what goes on disk separately, even without a digest.
+  static func unpack(_ bytes: Data, limit: Int = Ask.limit) -> Data? {
+    var stream = z_stream()
+    // The gzip wrapper also checks the length and checksum at the end.
+    guard inflateInit2_(&stream, MAX_WBITS + 16, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return nil }
+    defer { inflateEnd(&stream) }
+    return bytes.withUnsafeBytes { input in
+      stream.next_in = UnsafeMutablePointer(mutating: input.bindMemory(to: UInt8.self).baseAddress)
+      stream.avail_in = uInt(input.count)
+      var data = Data()
+      var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+      while true {
+        let status = buffer.withUnsafeMutableBufferPointer { out in
+          stream.next_out = out.baseAddress
+          stream.avail_out = uInt(out.count)
+          return inflate(&stream, Z_NO_FLUSH)
+        }
+        let count = buffer.count - Int(stream.avail_out)
+        guard count <= limit - data.count else { return nil }
+        data.append(contentsOf: buffer.prefix(count))
+        if status == Z_STREAM_END { return stream.avail_in == 0 ? data : nil }
+        guard status == Z_OK else { return nil }
+      }
+    }
+  }
+
+  private static func file(
+    _ path: String, build: Build, store: KeptStore, dial: @escaping Dialer, cookies: String?, queue: DispatchQueue
+  ) async -> KeptStore.File? {
+    let expected = build.hashes[path]
+    // A name can stay the same across builds. Check the bytes themselves, off the relay's queue.
+    if let expected, let previous = await on(queue, { store.file(path) }),
+      validType(previous.type, for: path), Build.sha256Hex(previous.data) == expected {
+      return previous
+    }
+    let gzip = compressible.contains((path as NSString).pathExtension)
+    let timeout: TimeInterval = path == KeptStore.page ? 8 : 30
+    guard !Task.isCancelled,
+      case .success(let answer) = await Ask.send(via: dial, "GET", path, cookies: cookies, queue: queue, timeout: timeout, gzip: gzip),
+      answer.status == 200 else { return nil }
+    let type = answer.head["Content-Type"] ?? "application/octet-stream"
+    guard validType(type, for: path) else { return nil }
+    let data: Data
+    switch answer.head.all("Content-Encoding").map({ $0.lowercased() }) {
+    case [], ["identity"]: data = answer.body
+    case ["gzip"]:
+      guard gzip, let decoded = unpack(answer.body) else { return nil }
+      data = decoded
+    default: return nil
+    }
+    if let expected, Build.sha256Hex(data) != expected { return nil }
+    return KeptStore.File(type: type, data: data)
   }
 
   /// Whether a keep run for `id` with `generation` is still active and its store hasn't been forgotten. On `queue`.
@@ -324,41 +387,35 @@ final class Keeper: @unchecked Sendable {
     id: String, generation: UInt64, keeper: Keeper, dial: @escaping Dialer, cookies: String?, store: KeptStore, queue: DispatchQueue
   ) async {
     guard !Task.isCancelled, let build = await fetchBuild(via: dial, cookies: cookies, queue: queue) else { return }
-    let initial: (alive: Bool, version: String?, missing: [String], storedBytes: Int) = await on(queue) {
-      let alive = keeper.isCurrent(id: id, generation: generation, store: store)
-      guard alive else { return (false, nil, [], 0) }
-      return (true, store.version, store.missing(build), store.storedBytes(for: build))
+    let needed = await on(queue) {
+      keeper.isCurrent(id: id, generation: generation, store: store) && store.version != build.version
     }
-    guard initial.alive, initial.version != build.version else { return }
-
-    var totalBytes = initial.storedBytes
+    guard needed else { return }
+    // Only immutable paths and files already on disk are read here. Hashing them mustn't hold up live requests.
+    let missing = store.missing(build)
+    var totalBytes = store.storedBytes(for: build, missing: Set(missing))
     guard totalBytes <= Build.maxBuildBytes else { return }
     var types: [String: String] = [:]
-    let missing = initial.missing
 
     // A few at a time: a phone on a slow connection shouldn't be asked for 150 files at once.
     for start in stride(from: 0, to: missing.count, by: 6) {
       guard !Task.isCancelled else { return }
       let batch = Array(missing[start..<min(start + 6, missing.count)])
-      let answers = await withTaskGroup(of: (String, Answer?).self) { group in
+      let answers = await withTaskGroup(of: (String, KeptStore.File?).self) { group in
         for path in batch {
           group.addTask {
             guard !Task.isCancelled else { return (path, nil) }
-            guard case .success(let answer) = await Ask.send(via: dial, "GET", path, cookies: cookies, queue: queue, timeout: 30) else { return (path, nil) }
-            return (path, answer)
+            return (path, await file(path, build: build, store: store, dial: dial, cookies: cookies, queue: queue))
           }
         }
-        var all: [(String, Answer?)] = []
+        var all: [(String, KeptStore.File?)] = []
         for await answer in group { all.append(answer) }
         return all
       }
       for (path, answer) in answers {
         guard !Task.isCancelled else { return }
         // Whatever stops it (the connection dropping, a sign-in page answering in a file's place, a digest mismatch) leaves it for next time.
-        guard let answer,
-          theApps(answer, html: path.hasSuffix(".html")),
-          !(answer.head["Content-Type"] ?? "").lowercased().contains("text/html") || path.hasSuffix(".html")
-        else {
+        guard let answer else {
           await on(queue) {
             if keeper.isCurrent(id: id, generation: generation, store: store) {
               store.note(types: types, in: build.version)
@@ -366,23 +423,14 @@ final class Keeper: @unchecked Sendable {
           }
           return
         }
-        if let expected = build.hashes[path], Build.sha256Hex(answer.body) != expected {
-          await on(queue) {
-            if keeper.isCurrent(id: id, generation: generation, store: store) {
-              store.note(types: types, in: build.version)
-            }
-          }
-          return
-        }
-        totalBytes += answer.body.count
+        totalBytes += answer.data.count
         guard totalBytes <= Build.maxBuildBytes else { return }
-        let contentType = answer.head["Content-Type"] ?? "application/octet-stream"
         let stored = await on(queue) { () -> Bool in
           guard !Task.isCancelled, keeper.isCurrent(id: id, generation: generation, store: store) else { return false }
-          return (try? store.store(path, answer.body, in: build.version)) != nil
+          return (try? store.store(path, answer.data, in: build.version)) != nil
         }
         guard stored else { return }
-        types[path] = contentType
+        types[path] = answer.type
       }
       let stillAlive = await on(queue) { () -> Bool in
         guard !Task.isCancelled, keeper.isCurrent(id: id, generation: generation, store: store) else { return false }
@@ -393,16 +441,12 @@ final class Keeper: @unchecked Sendable {
     }
 
     guard !Task.isCancelled,
-      case .success(let page) = await Ask.send(via: dial, "GET", KeptStore.page, cookies: cookies, queue: queue),
-      theApps(page, html: true)
-    else { return }
-    if let expected = build.hashes[KeptStore.page], Build.sha256Hex(page.body) != expected { return }
-    totalBytes += page.body.count
-    guard totalBytes <= Build.maxBuildBytes else { return }
-    types[KeptStore.page] = page.head["Content-Type"] ?? "text/html; charset=utf-8"
+      let page = await file(KeptStore.page, build: build, store: store, dial: dial, cookies: cookies, queue: queue),
+      totalBytes + page.data.count <= Build.maxBuildBytes else { return }
+    types[KeptStore.page] = page.type
     await on(queue) {
       guard !Task.isCancelled, keeper.isCurrent(id: id, generation: generation, store: store) else { return }
-      guard (try? store.store(KeptStore.page, page.body, in: build.version)) != nil else { return }
+      guard (try? store.store(KeptStore.page, page.data, in: build.version)) != nil else { return }
       try? store.finish(build, types: types)
     }
   }
@@ -410,4 +454,9 @@ final class Keeper: @unchecked Sendable {
   private static func on<T>(_ queue: DispatchQueue, _ work: @escaping () -> T) async -> T {
     await withCheckedContinuation { continuation in queue.async { continuation.resume(returning: work()) } }
   }
+}
+
+private func validType(_ type: String, for path: String) -> Bool {
+  let media = type.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces).lowercased()
+  return (media == "text/html") == path.hasSuffix(".html")
 }

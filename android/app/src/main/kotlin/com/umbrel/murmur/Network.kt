@@ -21,22 +21,47 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteOrder
-import java.util.concurrent.atomic.AtomicReference
 import android.net.Network as Link
+
+/** Android can replace the default without ever reporting the device offline. Only the callback changes it. */
+internal class DefaultNetwork<T : Any>(initial: Result<T?>) {
+  private var current = initial.getOrNull()
+  @Volatile
+  var online = initial.map { it != null }.getOrNull()
+    private set
+
+  fun available(network: T): Boolean {
+    if (network == current) return false
+    current = network
+    online = true
+    return true
+  }
+
+  fun lost(network: T): Boolean {
+    if (network != current) return false
+    current = null
+    online = false
+    return true
+  }
+}
 
 object Network {
   /** Tells the relay whether the device has any connection at all: with none, a Murmur isn't waited for. */
-  fun watch(context: Context, relay: Relay) {
+  fun watch(context: Context, relay: Relay, changed: () -> Unit) {
     val connectivity = context.getSystemService<ConnectivityManager>() ?: return
-    val online = AtomicReference<Boolean?>(runCatching { connectivity.activeNetwork != null }.getOrNull())
-    relay.online = { online.get() }
+    val path = DefaultNetwork(runCatching { connectivity.activeNetwork })
+    relay.online = { path.online }
     connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
       override fun onAvailable(network: Link) {
-        if (online.getAndSet(true) == false) Working.connected()
+        val back = path.online == false
+        if (!path.available(network)) return
+        relay.networkBack()
+        changed()
+        if (back) Working.connected()
       }
 
       override fun onLost(network: Link) {
-        online.set(false)
+        if (path.lost(network)) changed()
       }
     })
   }

@@ -27,6 +27,7 @@ final class Wire: @unchecked Sendable {
 
   private let connection: NWConnection?
   private let carried: (any Carried)?
+  var answered: (() -> Void)?
   private let queue: DispatchQueue?
   /// What's being written to a carried stream, in the order it was handed over.
   private var writing: Task<Bool, Never>?
@@ -146,12 +147,14 @@ enum Dial {
   static let patience: TimeInterval = 10
 
   /// The way to a Murmur, by the app's carrier.
-  static func to(_ remote: Remote, by carrier: any Carrier) -> Dialer {
+  static func to(_ remote: Remote, by carrier: any Carrier, answered: (() -> Void)? = nil) -> Dialer {
     { queue, timeout, done in
       Task {
         do {
           let stream = try await carrier.open(to: remote, timeout: timeout)
-          queue.async { done(.success((wire: Wire(stream, queue: queue), as: remote.upstream))) }
+          let wire = Wire(stream, queue: queue)
+          wire.answered = answered
+          queue.async { done(.success((wire: wire, as: remote.upstream))) }
         } catch {
           queue.async { done(.failure(.unreachable)) }
         }
@@ -206,7 +209,7 @@ enum Ask {
   /// Asks a Murmur for one thing and reads the whole answer. A `body` is sent as JSON. Redirects aren't followed: where one points is the answer.
   static func send(
     via dial: @escaping Dialer, _ method: String, _ target: String, body: Data? = nil, cookies: String? = nil, hermes: String? = nil,
-    queue: DispatchQueue, timeout: TimeInterval = 8, current: @escaping () -> Bool = { true },
+    queue: DispatchQueue, timeout: TimeInterval = 8, gzip: Bool = false, current: @escaping () -> Bool = { true },
     _ done: @escaping (Result<Answer, DialError>) -> Void
   ) {
     var settled = false
@@ -228,8 +231,7 @@ enum Ask {
       var request = HTTPHead(startLine: "\(method) \(target) HTTP/1.1")
       request.set("Host", upstream.authority)
       request.set("Accept", "*/*")
-      // As it is on disk: a kept file is stored once and served to whatever asks.
-      request.set("Accept-Encoding", "identity")
+      request.set("Accept-Encoding", gzip ? "gzip" : "identity")
       request.set("User-Agent", "Murmur")
       if let hermes { request.set("X-Murmur-Hermes", hermes) }
       if let cookies, !cookies.isEmpty { request.set("Cookie", cookies) }
@@ -269,6 +271,7 @@ enum Ask {
                   buffer = rest
                   continue
                 }
+                if parsed[Relay.mark] == nil { up.answered?() }
                 head = parsed
                 let detected = BodyFraming.response(parsed, to: method)
                 framing = detected
@@ -304,9 +307,9 @@ enum Ask {
     }
   }
 
-  static func send(via dial: @escaping Dialer, _ method: String, _ target: String, body: Data? = nil, cookies: String? = nil, hermes: String? = nil, queue: DispatchQueue, timeout: TimeInterval = 8, current: @escaping () -> Bool = { true }) async -> Result<Answer, DialError> {
+  static func send(via dial: @escaping Dialer, _ method: String, _ target: String, body: Data? = nil, cookies: String? = nil, hermes: String? = nil, queue: DispatchQueue, timeout: TimeInterval = 8, gzip: Bool = false, current: @escaping () -> Bool = { true }) async -> Result<Answer, DialError> {
     await withCheckedContinuation { continuation in
-      queue.async { send(via: dial, method, target, body: body, cookies: cookies, hermes: hermes, queue: queue, timeout: timeout, current: current) { continuation.resume(returning: $0) } }
+      queue.async { send(via: dial, method, target, body: body, cookies: cookies, hermes: hermes, queue: queue, timeout: timeout, gzip: gzip, current: current) { continuation.resume(returning: $0) } }
     }
   }
 }

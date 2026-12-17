@@ -47,6 +47,14 @@ final class Away: Carrier, @unchecked Sendable {
     return try await link.open(to: remote, key: secret.key, timeout: timeout)
   }
 
+  func preconnect(_ remote: Remote, relay: Relay) async {
+    do {
+      try await link.preconnect(remote, key: loadOrCreate().key, relay: relay)
+    } catch {
+      // The page still gets its own try.
+    }
+  }
+
   /// Lets every connection go: the app is leaving the screen, and iOS takes a sleeping app's sockets anyway.
   func rest() async {
     await link.rest()
@@ -177,6 +185,16 @@ final class Away: Carrier, @unchecked Sendable {
         throw CancellationError()
       }
       return Stream(stream)
+    }
+
+    /// Leave a live connection to iroh as it moves between networks.
+    func preconnect(_ remote: Remote, key: Data, relay: Relay) async throws {
+      guard !Task.isCancelled, relay.online, relay.server?.remote == remote else { return }
+      if let connection = connections[remote.id], connection.closeReason() == nil { return }
+      _ = try await within(10) {
+        try await self.connect(to: remote, key: key, timeout: 10)
+      }
+      if !Task.isCancelled { relay.connected(remote.id) }
     }
 
     /// The one connection to a Murmur: made once, however many ask for it while it's being made.

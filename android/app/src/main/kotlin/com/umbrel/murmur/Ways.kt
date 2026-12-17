@@ -82,11 +82,27 @@ class Ways<C : Any>(
     error("unreachable")
   }
 
+  /** Leave a live connection to iroh as it moves between networks. Only a fresh handshake counts as an answer. */
+  suspend fun preconnect(
+    id: String,
+    current: () -> Boolean,
+    closed: (C) -> Boolean,
+    connect: suspend () -> C,
+  ): Boolean {
+    if (!current()) return false
+    val existing = lock.withLock { made[id] }
+    if (existing != null && (!closed(existing) || !drop(id, existing))) return false
+    if (!current()) return false
+    get(id, 10_000, connect)
+    return current()
+  }
+
   /** A connection that turned out to be no good: it's let go, and the next request makes another. */
-  suspend fun drop(id: String, connection: C) {
+  suspend fun drop(id: String, connection: C): Boolean {
     // (Only by whoever finds it still kept: two requests may both have found it no good.)
     val mine = lock.withLock { made[id] === connection && made.remove(id) != null }
     if (mine) close(connection)
+    return mine
   }
 
   /** Lets every connection go, and any being made now once it's made. */

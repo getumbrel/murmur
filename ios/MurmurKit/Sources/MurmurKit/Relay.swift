@@ -230,6 +230,13 @@ public final class Relay: @unchecked Sendable {
   private let keeper: Keeper
   private let monitor = NWPathMonitor()
   private var path: NWPath?
+  private var networkChanged: (@Sendable () -> Void)?
+  public var onNetworkChange: (@Sendable () -> Void)? {
+    get { queue.sync { networkChanged } }
+    set { queue.sync { networkChanged = newValue } }
+  }
+
+  public var online: Bool { queue.sync { path?.status == .satisfied } }
 
   /// What's saved: every Murmur this device knows, oldest first, and which it opens.
   private struct Saved: Codable {
@@ -256,6 +263,7 @@ public final class Relay: @unchecked Sendable {
   /// page says so, once, until a Murmur is opened or added. Kept in memory only.
   private(set) var removed: Server?
   private var failedAt = Date.distantPast
+  private(set) var lastAnswer: UInt64 = 0
   /// The cookies the page's last screen went to Murmur with (its sign-in to Murmur among them), for what the app
   /// asks of Murmur on its own behalf (`activity`, `forget`).
   private var pageCookies: String?
@@ -349,7 +357,12 @@ public final class Relay: @unchecked Sendable {
     }
     if saved == nil { known.current = known.murmurs.first?.id }
     kept = saved.map { store(for: $0.id) }
-    monitor.pathUpdateHandler = { [weak self] path in self?.path = path }
+    monitor.pathUpdateHandler = { [weak self] path in
+      guard let self, self.path != path else { return }
+      self.path = path
+      if path.status == .satisfied { self.clearFailure() }
+      if let changed = self.networkChanged { DispatchQueue.main.async(execute: changed) }
+    }
     monitor.start(queue: queue)
   }
 
@@ -457,7 +470,7 @@ public final class Relay: @unchecked Sendable {
     known.current = id
     kept = store(for: id)
     reach = nil
-    failedAt = .distantPast
+    clearFailure()
     save()
     announce()
     return true
@@ -511,7 +524,7 @@ public final class Relay: @unchecked Sendable {
     known.current = known.murmurs.last?.id
     kept = known.current.map { store(for: $0) }
     reach = nil
-    failedAt = .distantPast
+    clearFailure()
     pageCookies = nil
     save()
     announce()
@@ -695,8 +708,22 @@ public final class Relay: @unchecked Sendable {
     reach = next
   }
 
-  func noteFailed(for id: String) {
-    guard id == known.current else { return }
+  /// An older request can still fail after the next one got through.
+  private func clearFailure() {
+    lastAnswer &+= 1
+    failedAt = .distantPast
+  }
+
+  public func connected(_ id: String) {
+    queue.async { self.answered(id) }
+  }
+
+  func answered(_ id: String) {
+    if id == known.current { clearFailure() }
+  }
+
+  func noteFailed(for id: String, since: UInt64? = nil) {
+    guard id == known.current, since == nil || since == lastAnswer else { return }
     failedAt = Date()
     note(away: true)
   }
@@ -712,7 +739,7 @@ public final class Relay: @unchecked Sendable {
   func noteReached(for id: String, cookies: String?) {
     guard id == known.current else { return }
     reach = nil
-    failedAt = .distantPast
+    clearFailure()
     note(away: nil)
     pageCookies = cookies
     guard let saved, saved.id == id, let kept, let dial = dial(saved) else { return }
@@ -736,7 +763,7 @@ public final class Relay: @unchecked Sendable {
 
   /// The way to a Murmur: by its key, whichever network either is on. Nil with no carrier to take it (the app always brings one). On `queue`.
   func dial(_ server: Server) -> Dialer? {
-    _carrier.map { Dial.to(server.remote, by: $0) }
+    _carrier.map { Dial.to(server.remote, by: $0) { [weak self] in self?.answered(server.id) } }
   }
 
   /// Why a code didn't lead to a Murmur.

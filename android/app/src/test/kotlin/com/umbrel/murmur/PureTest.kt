@@ -1,5 +1,6 @@
 package com.umbrel.murmur
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -165,6 +166,21 @@ class KindTest {
   }
 }
 
+class DefaultNetworkTest {
+  @Test
+  fun aHandoffNeedsNoOfflineMomentAndALateLossDoesNotUndoIt() {
+    val path = DefaultNetwork(Result.success("wifi"))
+    assertFalse(path.available("wifi"))
+    assertTrue(path.available("mobile"))
+    assertFalse(path.lost("wifi"))
+    assertEquals(true, path.online)
+    assertTrue(path.lost("mobile"))
+    assertEquals(false, path.online)
+    assertTrue(path.available("mobile"))
+    assertEquals(true, path.online)
+  }
+}
+
 /** The carrier's connections (Ways), with connections stood in for by numbered objects. */
 class WaysTest {
   private class Made(val number: Int) {
@@ -177,6 +193,43 @@ class WaysTest {
   private val ways = Ways<Made>(scope) { it.closed = true }
 
   private fun made() = Made(count.incrementAndGet())
+
+  @Test
+  fun preconnectingAndTheFirstRequestShareOneDial() = runBlocking {
+    val started = CompletableDeferred<Unit>()
+    val finish = CompletableDeferred<Unit>()
+    val connecting = async {
+      ways.preconnect("a", { true }, { it.closed }) {
+        started.complete(Unit)
+        finish.await()
+        made()
+      }
+    }
+    started.await()
+    val request = async { ways.get("a", 1_000) { made() } }
+    finish.complete(Unit)
+    assertTrue(connecting.await())
+    assertEquals(1, request.await().number)
+    assertEquals(1, count.get())
+  }
+
+  @Test
+  fun preconnectingLeavesALiveConnectionAlone() = runBlocking {
+    val existing = ways.get("a", 1_000) { made() }
+    assertFalse(ways.preconnect("a", { true }, { it.closed }) { error("already connected") })
+    assertTrue(ways.get("a", 1_000) { made() } === existing)
+    assertFalse(existing.closed)
+  }
+
+  @Test
+  fun aClosedConnectionIsReplacedOnlyWhileStillOnScreenAndOnline() = runBlocking {
+    val old = ways.get("a", 1_000) { made() }
+    assertFalse(ways.preconnect("a", { false }, { true }, ::made))
+    assertFalse(old.closed)
+    assertTrue(ways.preconnect("a", { true }, { true }, ::made))
+    assertTrue(old.closed)
+    assertEquals(2, ways.get("a", 1_000) { error("already replaced") }.number)
+  }
 
   @Test
   fun requestsForOneMurmurShareTheConnectionBeingMade() = runBlocking {

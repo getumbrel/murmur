@@ -384,9 +384,10 @@ internal class Exchange(
     val keptPage = if (page) relay.kept?.page else null
     val upgrade = request.lists("Connection", "upgrade")
 
+    val since = relay.lastAnswer
     val away = { _: DialError ->
       if (claim()) {
-        relay.noteFailed(server.id)
+        relay.noteFailed(server.id, since)
         // Why, for the app's own page to say when it stands in here.
         if (page && keptPage == null) relay.noteReach(server.id, Relay.Reach.UNREACHABLE)
         when {
@@ -487,6 +488,7 @@ internal class Exchange(
             // Anything else of its own (the door shut for a minute after wrong codes, say) is Murmur out of reach for now.
             return away(DialError.UNREACHABLE)
           }
+          if (head.status == 101 || head.status >= 200) relay.answered(server.id)
           if (request.method == "POST" && head.status in 200..299 &&
             (path == "/murmur/login" || path == "/murmur/logout")) {
             relay.onSessionChange?.invoke(server.id)

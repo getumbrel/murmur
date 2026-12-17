@@ -8,6 +8,49 @@ final class RelayTests: XCTestCase {
     Keeper.pause = 0
   }
 
+  func testGettingThroughOnceLetsThePageTryAgainAtOnce() async throws {
+    let upstairs = try Upstairs()
+    addTeardownBlock { upstairs.stop() }
+    let relay = try relay(to: upstairs)
+    let page = Page(relay: relay)
+    let path = "/murmur/session"
+    let id = XCTestCase.murmurID
+    upstairs.answer { _ in (200, [], "ok") }
+    let before = relay.queue.sync { relay.lastAnswer }
+    relay.direct.place(id, at: nil)
+    let failed = await page.get(path)
+    XCTAssertNil(failed)
+    relay.direct.place(id, at: upstairs.upstream)
+    let refused = await page.get(path)
+    XCTAssertNil(refused)
+    XCTAssertTrue(upstairs.requests.isEmpty)
+
+    _ = await relay.passwordless(id)
+    XCTAssertEqual(upstairs.requests.first?["Accept-Encoding"], "identity")
+    relay.queue.sync {
+      relay.noteFailed(for: id, since: before)
+      XCTAssertFalse(relay.justFailed)
+    }
+    upstairs.answer { _ in
+      relay.queue.sync { relay.noteFailed(for: id) }
+      return (500, [], "")
+    }
+    let answer = await page.get(path)
+    XCTAssertEqual(answer?.status, 500)
+    relay.queue.sync {
+      XCTAssertFalse(relay.justFailed)
+      relay.noteFailed(for: id)
+      relay.answered("another")
+      XCTAssertTrue(relay.justFailed)
+    }
+    let beforeHandshake = relay.queue.sync { relay.lastAnswer }
+    relay.connected(id)
+    relay.queue.sync {
+      relay.noteFailed(for: id, since: beforeHandshake)
+      XCTAssertFalse(relay.justFailed)
+    }
+  }
+
   func testMurmurSeesWhatABrowserAtItsOwnAddressWouldSend() async throws {
     let upstairs = try Upstairs()
     upstairs.answer { _ in (200, [], "ok") }
@@ -781,6 +824,81 @@ final class KeptTests: XCTestCase {
     await eventually("the file was asked for") { upstairs.requests.contains { $0.path == "/assets/app-1.js" } }
     try await Task.sleep(nanoseconds: 200_000_000)
     XCTAssertNil(relay.queue.sync { relay.kept?.version })
+  }
+
+  func testUnpackingChecksTheEndAndBoundsWhatComesOut() throws {
+    var packed = try XCTUnwrap(Data(base64Encoded: "H4sIAAAAAAAAA8vPSwUA8YZsegMAAAA="))
+    XCTAssertEqual(Keeper.unpack(packed, limit: 3), Data("one".utf8))
+    XCTAssertNil(Keeper.unpack(packed, limit: 2))
+    XCTAssertNil(Keeper.unpack(packed.dropLast()))
+    packed[packed.count - 8] ^= 1
+    XCTAssertNil(Keeper.unpack(packed))
+  }
+
+  func testKeepingAnUpdateRechecksOldAndInterruptedFiles() async throws {
+    let upstairs = try Upstairs()
+    addTeardownBlock { upstairs.stop() }
+    let relay = try relay(to: upstairs)
+    let page = Page(relay: relay)
+    let js = "/app.js", icon = "/icon.png"
+    func serve(_ version: String, _ script: String, interrupt: Bool = false) {
+      let files = [js: script, icon: "picture", KeptStore.page: "<html>\(version)"]
+      let entries = files.map { path, body in
+        #"{"path":"\#(path)","sha256":"\#(Build.sha256Hex(Data(body.utf8)))"}"#
+      }
+      let manifest = #"{"version":"\#(version)","files":[\#(entries.joined(separator: ","))]}"#
+      upstairs.answer { request, _, wire in
+        let path = request.path
+        let data: Data
+        let headers: [HTTPHead.Header]
+        switch path {
+        case js:
+          data = Data(base64Encoded: script == "one" ? "H4sIAAAAAAAAA8vPSwUA8YZsegMAAAA=" : "H4sIAAAAAAAAAyspzwcAZorKEQMAAAA=")!
+          headers = [.init("Content-Type", "text/javascript"), .init("Content-Encoding", "gzip")]
+        case icon:
+          data = Data("picture".utf8)
+          headers = [.init("Content-Type", "image/png")]
+        case "/murmur/shell.json":
+          data = Data(manifest.utf8)
+          headers = [.init("Content-Type", "application/json")]
+        default:
+          data = Data("<html>\(version)".utf8)
+          headers = [.init("Content-Type", "text/html")]
+        }
+        let status = interrupt && path == KeptStore.page ? 503 : 200
+        wire.write(Upstairs.response(status, headers, data)) { _ in wire.finish() }
+      }
+    }
+    func open(_ version: String) async {
+      _ = await page.open("/")
+      await eventually("kept \(version)") { relay.queue.sync { relay.kept?.version == version } }
+    }
+    serve("a", "one")
+    await open("a")
+    XCTAssertEqual(upstairs.requests.first { $0.path == js }?["Accept-Encoding"], "gzip")
+    XCTAssertEqual(upstairs.requests.first { $0.path == KeptStore.page }?["Accept-Encoding"], "gzip")
+    XCTAssertEqual(upstairs.requests.first { $0.path == icon }?["Accept-Encoding"], "identity")
+    serve("b", "one")
+    await open("b")
+    XCTAssertEqual(upstairs.requests.filter { $0.path == js || $0.path == icon }.count, 2)
+    XCTAssertEqual(relay.queue.sync { relay.kept?.file(js)?.type }, "text/javascript")
+    serve("c", "two", interrupt: true)
+    _ = await page.open("/")
+    await eventually("page was requested last") { upstairs.requests.filter { $0.path == KeptStore.page }.count == 3 }
+    try relay.queue.sync {
+      XCTAssertEqual(relay.kept?.version, "b")
+      XCTAssertEqual(relay.kept?.page?.data, Data("<html>b".utf8))
+      try relay.kept?.store(js, Data("wrong".utf8), in: "c")
+    }
+    serve("c", "two")
+    await open("c")
+    XCTAssertEqual(relay.queue.sync { relay.kept?.file(js)?.data }, Data("two".utf8))
+    XCTAssertEqual(upstairs.requests.filter { $0.path == js }.count, 3)
+    try relay.queue.sync { try relay.kept?.store(icon, Data("wrong".utf8), in: "c") }
+    serve("b", "two")
+    await open("b")
+    XCTAssertEqual(upstairs.requests.filter { $0.path == icon }.count, 2)
+    XCTAssertEqual(relay.queue.sync { relay.kept?.file(icon)?.data }, Data("picture".utf8))
   }
 
   func testShellManifestVerifiesSHA256AndRejectsMismatch() async throws {

@@ -332,6 +332,8 @@ public class Relay(
    */
   private var removedNow: Server? = null
   private var failedAt: Long? = null
+  private var answers = 0L
+  internal val lastAnswer: Long get() = synchronized(lock) { answers }
   /**
    * The cookies the page's last screen went to Murmur with (its sign-in to Murmur among them), for what the app asks of
    * Murmur on its own behalf (`forget`).
@@ -440,7 +442,7 @@ public class Relay(
       current = id
       keptStore = store(id)
       reachNow = null
-      failedAt = null
+      clearFailure()
     }
     save()
     announce()
@@ -483,7 +485,7 @@ public class Relay(
         current = known.lastOrNull()?.id
         keptStore = current?.let { store(it) }
         reachNow = null
-        failedAt = null
+        clearFailure()
         pageCookies = null
       }
     }
@@ -672,9 +674,24 @@ public class Relay(
     if (changed) save()
   }
 
-  internal fun noteFailed(serverId: String) {
+  /** An older request can still fail after the next one got through. */
+  private fun clearFailure() {
+    answers++
+    failedAt = null
+  }
+
+  public fun networkBack(): Unit = synchronized(lock) { clearFailure() }
+
+  /** A fresh handshake or an answer from this Murmur ends the wait for the rest of the page. */
+  public fun answered(serverId: String) {
     synchronized(lock) {
-      if (current != serverId) return
+      if (serverId == current) clearFailure()
+    }
+  }
+
+  internal fun noteFailed(serverId: String, since: Long) {
+    synchronized(lock) {
+      if (current != serverId || answers != since) return
       failedAt = System.nanoTime()
     }
     note(serverId, away = true)
@@ -705,7 +722,7 @@ public class Relay(
     val (server, kept) = synchronized(lock) {
       if (current != serverId) return
       reachNow = null
-      failedAt = null
+      clearFailure()
       if (cookies != null) pageCookies = cookies
       saved to keptStore
     }
@@ -729,7 +746,7 @@ public class Relay(
   // ── The way to a Murmur ───────────────────────────────────────────────────
 
   /** The way to a Murmur: by its key, whichever network either is on. Null with no carrier to take it (the app always brings one). */
-  internal fun dial(server: Server): Dialer? = carrier?.let { Dial.to(server.remote, it) }
+  internal fun dial(server: Server): Dialer? = carrier?.let { Dial.to(server.remote, it) { answered(server.id) } }
 
   /** The phone can answer a card while another Murmur is on screen. Dial the one that sent
    * it, with just that page's cookies, without changing which one the window is showing. */

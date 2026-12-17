@@ -313,6 +313,9 @@ final class AppModel: ObservableObject {
     relay.onForgotten = { [weak self] id in
       MainActor.assumeIsolated { self?.forgot(id) }
     }
+    relay.onNetworkChange = { [weak self] in
+      MainActor.assumeIsolated { self?.preconnect() }
+    }
     unstick()
     foreground()
   }
@@ -488,6 +491,7 @@ final class AppModel: ObservableObject {
   }
 
   private func changed(to server: Server?) {
+    stopPreconnecting()
     known = server
     guard let server else {
       // The last one forgotten: nothing to show but the app's own page, which is where it was forgotten.
@@ -543,10 +547,28 @@ final class AppModel: ObservableObject {
 
   // ── Coming and going ──────────────────────────────────────────────────────
 
+  private var preconnecting: Task<Void, Never>?
+
+  private func stopPreconnecting() {
+    preconnecting?.cancel()
+    preconnecting = nil
+  }
+
+  private func preconnect() {
+    guard (!away && UIApplication.shared.applicationState != .background) || listeningIn,
+      relay.online, let remote = relay.server?.remote else { return stopPreconnecting() }
+    guard preconnecting == nil else { return }
+    preconnecting = Task { [weak self, carrier, relay] in
+      await carrier.preconnect(remote, relay: relay)
+      if !Task.isCancelled { self?.preconnecting = nil }
+    }
+  }
+
   /// iOS takes a suspended app's listening socket back without saying so, so the relay is never left up while the app sleeps.
   /// It stops when the app has been away a moment, and starts again here without blocking the main thread.
   func foreground() {
     away = false
+    preconnect()
     bg.end()
     startError = nil
     // Notifications may have been turned on or off in Settings meanwhile.
@@ -627,6 +649,7 @@ final class AppModel: ObservableObject {
 
   func background() {
     away = true
+    if !listeningIn { stopPreconnecting() }
     if listeningIn || Self.held {
       log.info("On a call with the app away: the relay stays up")
       bg.end()
