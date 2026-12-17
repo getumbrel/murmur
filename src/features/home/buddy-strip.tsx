@@ -1,6 +1,6 @@
 import * as Popover from '@radix-ui/react-popover'
 import { Pencil, Trash2 } from 'lucide-react'
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'wouter'
 import { useServerTags } from '@/features/connection/tag'
 import { cn } from '@/lib/cn'
@@ -12,6 +12,7 @@ import { Buddy } from '@/ui/buddy'
 import { Skeleton } from '@/ui/skeleton'
 import type { useAgentActions } from './actions'
 import type { Home } from './selection'
+import { useNearbyFace } from './nearby'
 import { NewMenu } from './new-menu'
 import { useAgentPositions, recentAgents } from './newest'
 import { DRAG_TYPE, moveItem } from './roster'
@@ -28,6 +29,9 @@ export function BuddyStrip({ home, actions, compact }: Props) {
   const busy = useBusyAgents()
   const [more, setMore] = useState(false)
   const { agents, picked, solo, view } = home
+  const pick = useRef(home.pick)
+  useLayoutEffect(() => { pick.current = home.pick })
+  const choose = useCallback((id: string) => pick.current(id), [])
   useAgentPositions(agents, busy)
   const order = useMemo(() => recentAgents(agents ?? [], busy), [agents, busy])
   const drag = useRef<{ x: number; y: number; left: number; moved?: boolean }>(undefined)
@@ -117,7 +121,9 @@ export function BuddyStrip({ home, actions, compact }: Props) {
         ))}
         {order.map(agent => (
           <li key={agent.id} className="relative flex-none">
-            <Tile agent={agent} tag={tag(agent.id)} home={home} actions={actions} compact={compact}
+            <Tile agent={agent} tag={tag(agent.id)} compact={compact}
+              picked={agent.id === picked?.id} dim={!!picked && picked.id !== agent.id} solo={!!solo}
+              choose={choose} edit={actions.edit} remove={actions.remove} sections={actions.sections}
               draggable={compact && view === 'agents' && !picked && !!actions.sections.sections.length} />
           </li>
         ))}
@@ -129,13 +135,24 @@ export function BuddyStrip({ home, actions, compact }: Props) {
   )
 }
 
-function Tile({ agent, tag, home, actions, compact, draggable }: Props & { agent: Agent; tag?: string; draggable: boolean }) {
+type TileProps = Pick<Props['actions'], 'edit' | 'remove' | 'sections'> & {
+  agent: Agent
+  tag?: string
+  compact: boolean
+  draggable: boolean
+  picked: boolean
+  dim: boolean
+  solo: boolean
+  choose: (id: string) => void
+}
+
+const Tile = memo(function Tile({ agent, tag, compact, draggable, picked, dim, solo, choose, edit, remove, sections }: TileProps) {
+  const { still, watch } = useNearbyFace()
   const [menu, setMenu] = useState(false)
   const press = useLongPress(() => setMenu(true))
   const status = useAgentStatus(agent.id)
   const waiting = status.state === 'waiting'
   const unread = useChatUnread(agent.lastChat?.id, agent.lastChat?.at, agent.id) && !waiting
-  const picked = agent.id === home.picked?.id
   const name = tag ? `${agent.name} · ${tag}` : agent.name
   const size = compact ? 40 : 52
   return (
@@ -143,8 +160,9 @@ function Tile({ agent, tag, home, actions, compact, draggable }: Props & { agent
       <Popover.Anchor asChild>
         <button
           {...press}
+          {...watch}
           data-pick={agent.id}
-          aria-pressed={home.solo ? undefined : picked}
+          aria-pressed={solo ? undefined : picked}
           title={name}
           draggable={draggable}
           onDragStart={e => {
@@ -153,16 +171,16 @@ function Tile({ agent, tag, home, actions, compact, draggable }: Props & { agent
           }}
           onClick={e => {
             press.onClick(e)
-            if (!e.defaultPrevented) home.pick(agent.id)
+            if (!e.defaultPrevented) choose(agent.id)
           }}
           style={{ width: compact ? 46 : 64 }}
           className={cn('pressable flex flex-col items-center rounded-lg transition-opacity duration-150 [-webkit-touch-callout:none]',
-            home.picked && !picked && 'opacity-40')}
+            dim && 'opacity-40')}
         >
           <span className="relative grid place-items-center" style={{ width: size, height: size }}>
             {picked && <span className="absolute -inset-4 rounded-full bg-[radial-gradient(closest-side,oklch(from_var(--accent)_l_c_h/0.34),oklch(from_var(--accent)_l_c_h/0.12)_60%,transparent)]" />}
             {waiting && <span className="absolute -inset-2.5 rounded-full bg-[radial-gradient(closest-side,oklch(from_var(--warning)_l_c_h/0.38),transparent)]" />}
-            <Face size={size} hue={agent.hue} state={status.state} seed={agent.id} className="relative" />
+            <Face still={still} size={size} hue={agent.hue} state={status.state} seed={agent.id} className="relative" />
             {unread && <span className="absolute top-0 end-0 size-3 rounded-full bg-accent ring-[2.5px] ring-bg" />}
           </span>
           <span className={cn('mt-1.5 w-full truncate text-center text-caption leading-4', unread || waiting || picked ? 'font-semibold text-ink' : 'text-ink-2')}>
@@ -173,10 +191,10 @@ function Tile({ agent, tag, home, actions, compact, draggable }: Props & { agent
         </button>
       </Popover.Anchor>
       {menu && <RowMenu open name={name} roomy={!compact} close={() => setMenu(false)} items={[
-        { label: 'Edit', icon: <Pencil size={18} />, onSelect: () => actions.edit(agent) },
-        moveItem(actions.sections, agent.id, sectionOf(agent) ?? 'loose'),
-        ...(!agent.isDefault ? [{ label: 'Delete', icon: <Trash2 size={18} />, danger: true, onSelect: () => actions.remove(agent) }] : []),
+        { label: 'Edit', icon: <Pencil size={18} />, onSelect: () => edit(agent) },
+        moveItem(sections, agent.id, sectionOf(agent) ?? 'loose'),
+        ...(!agent.isDefault ? [{ label: 'Delete', icon: <Trash2 size={18} />, danger: true, onSelect: () => remove(agent) }] : []),
       ]} />}
     </Popover.Root>
   )
-}
+})

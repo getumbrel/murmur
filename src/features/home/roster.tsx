@@ -9,7 +9,6 @@ import {
   useState,
   useEffectEvent,
   type ReactNode,
-  type RefObject,
 } from 'react'
 import { Link, useLocation } from 'wouter'
 import { toast } from 'sonner'
@@ -60,6 +59,7 @@ import { agentLine, untilReply } from './agent-line'
 import { useGroupRows, type GroupRow } from './groups'
 import { shortTime, useTimeLabel } from './time'
 import { Bone } from './bone'
+import { useNearbyFace } from './nearby'
 import { RowMenu, useLongPress, type MenuItem } from './row-menu'
 import type { SectionActions } from './actions'
 import { setExpanded, useExpanded } from './expanded'
@@ -602,8 +602,7 @@ const AgentRow = memo(function AgentRow({
   // The row names its newest chat. When that chat has something new, it says what was last said there
   // instead (that's the news), and only then is the line asked for: by a row that's unread, on screen, and
   // saying nothing else. A routine's result is its own line (what it found).
-  const row = useRef<HTMLDivElement>(null)
-  const onScreen = useOnScreen(row)
+  const { near: onScreen, still, watch } = useNearbyFace()
   const talk = newest && !newest.routine && !newest.reported ? newest : undefined
   // Hermes moves a waiting chat's time on every minute, so until it has said who's mid-turn, a chat that's
   // waiting on you reads as one with something new: the row would say its last words and then "Needs you".
@@ -641,9 +640,9 @@ const AgentRow = memo(function AgentRow({
   return (
     <Popover.Root open={menu} onOpenChange={setMenu} modal>
       <Popover.Anchor asChild>
-        <div ref={row} data-nav-agent="">
+        <div {...watch} data-nav-agent="">
           {roomy ? (
-            <AgentBlock agent={agent} tag={tag} press={press} />
+            <AgentBlock agent={agent} tag={tag} press={press} visible={onScreen} still={still} />
           ) : <RowLink
             nav="agent"
             href={href}
@@ -666,7 +665,7 @@ const AgentRow = memo(function AgentRow({
             face={
               <span className={cn('relative flex-none', roomy && 'my-2.5')}>
                 {halo && <Halo id={agent.id} />}
-                <Orb hue={agent.hue} size={roomy ? 52 : 40} state={unreachable ? 'offline' : status.state} seed={agent.id} />
+                <Orb still={still} hue={agent.hue} size={roomy ? 52 : 40} state={unreachable ? 'offline' : status.state} seed={agent.id} />
               </span>
             }
             name={agent.name}
@@ -729,6 +728,7 @@ const GroupRowView = memo(function GroupRowView({
   const [halo] = useState(fresh)
   const roomy = density === 'roomy'
   const size = roomy ? 52 : 40
+  const { still, watch } = useNearbyFace()
   const server = homeOf(group.lead) ?? hermesOf(group.memberIds[0] ?? 'default')
   const away = useAwayOn(server)
   const problem = useUnreachable(server)
@@ -760,7 +760,7 @@ const GroupRowView = memo(function GroupRowView({
   return (
     <Popover.Root open={menu} onOpenChange={setMenu} modal>
       <Popover.Anchor asChild>
-        <div>
+        <div {...watch}>
           <RowLink
             nav="group"
             href={`/group/${group.lead}`}
@@ -785,7 +785,7 @@ const GroupRowView = memo(function GroupRowView({
             face={
               <span className={cn('relative flex-none [&_.buddy]:block', roomy && 'my-2.5')}>
                 {halo && <Halo id={`group:${group.id}`} />}
-                <OrbStack hues={group.memberHues} seeds={group.memberIds} size={size}
+                <OrbStack still={still} hues={group.memberHues} seeds={group.memberIds} size={size}
                   states={away || problem ? group.memberHues.map(() => 'offline') : undefined} />
               </span>
             }
@@ -820,16 +820,9 @@ const GroupRowView = memo(function GroupRowView({
   )
 })
 
-// ── Sections ────────────────────────────────────────────────────────────────
-
-/**
- * A section's name over its rows. Tap it to fold the section away; folded, the
- * name keeps its members' faces beside it, still alive (one at work still hops),
- * and a dot if any of them has something new.
- */
-function AgentBlock({ agent, tag, press }: { agent: Agent; tag?: string; press: Press }) {
-  const block = useRef<HTMLDivElement>(null)
-  const visible = useOnScreen(block)
+function AgentBlock({ agent, tag, press, visible, still }: {
+  agent: Agent; tag?: string; press: Press; visible: boolean; still: boolean
+}) {
   const [listed, setListed] = useState(false)
   useEffect(() => {
     if (visible) setListed(true)
@@ -839,11 +832,11 @@ function AgentBlock({ agent, tag, press }: { agent: Agent; tag?: string; press: 
   const problem = useUnreachable(hermesOf(agent.id))
   const name = tag ? `${agent.name} · ${tag}` : agent.name
   return (
-    <div ref={block} className="px-5 pb-2">
+    <div className="px-5 pb-2">
       <div className="flex items-center py-0.5">
         <Link href={`/agent/${agent.id}`} {...press}
           className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 select-none [-webkit-touch-callout:none]">
-          <Buddy hue={agent.hue} size={36} state={problem ? 'offline' : status.state} seed={agent.id} className="flex-none" />
+          <Buddy still={still} hue={agent.hue} size={36} state={problem ? 'offline' : status.state} seed={agent.id} className="flex-none" />
           <span className="flex min-w-0 flex-1 items-center gap-0.5 text-body font-semibold tracking-[-0.011em]">
             <span className="truncate">{agent.name}</span>
             {tag && <span className="truncate text-footnote font-normal text-ink-2">{tag}</span>}
@@ -857,7 +850,7 @@ function AgentBlock({ agent, tag, press }: { agent: Agent; tag?: string; press: 
       </div>
       <div className="ms-12">
         {problem && <p className="text-footnote text-ink-2">{problem}</p>}
-        {isPending && <ShortSkeleton />}
+        {isPending && <ShortSkeleton still={!visible} />}
         {data && agentOrder(data).slice(0, 3).map(chat => <ShortChat key={chat.id} agent={agent.id} chat={chat} />)}
         {((data?.length ?? 0) > 3 || paging?.more) && (
           <Link href={`/chats/${agent.id}`} className="flex items-center py-[5px] text-subhead text-accent [@media(pointer:coarse)]:min-h-[44px]">
@@ -885,6 +878,13 @@ const ShortChat = memo(function ShortChat({ agent, chat }: { agent: string; chat
   )
 })
 
+// ── Sections ────────────────────────────────────────────────────────────────
+
+/**
+ * A section's name over its rows. Tap it to fold the section away; folded, the
+ * name keeps its members' faces beside it, still alive (one at work still hops),
+ * and a dot if any of them has something new.
+ */
 function SectionHead({
   section,
   members,
@@ -1396,9 +1396,9 @@ export function AccessRequests({ density }: { density: Density }) {
   )
 }
 
-function ShortSkeleton() {
+function ShortSkeleton({ still }: { still?: boolean }) {
   return (
-    <div aria-hidden>
+    <div aria-hidden className={still ? '[&_.skeleton]:after:content-none!' : undefined}>
       {[65, 51, 73, 26].map(w => (
         <div key={w} className="flex h-8 items-center [@media(pointer:coarse)]:h-[44px]">
           <Bone className="h-3 rounded-full" style={{ width: w + '%' }} />
@@ -1454,16 +1454,4 @@ function useFinishing(work: string | undefined, said: Said | undefined) {
     if (!work && last && !changed) return untilReply(() => setLast(undefined))
   }, [work, changed, last])
   return !work && !changed ? last?.work : undefined
-}
-
-function useOnScreen(ref: RefObject<HTMLElement | null>) {
-  const [on, setOn] = useState(false)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const observer = new IntersectionObserver(([entry]) => setOn(entry.isIntersecting), { rootMargin: '160px 0px' })
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [ref])
-  return on
 }

@@ -37,3 +37,45 @@ export function useNearby(first: boolean) {
   }, [])
   return { near, watch, wake: () => setNear(true) }
 }
+
+// The strip and By agent show the agent's state in the face itself. Wake
+// it just before it comes into sight, including inside a sideways scroller.
+const faces = new Map<Element, (near: boolean) => void>()
+let faceObserver: IntersectionObserver | undefined
+
+export function watchFace(el: Element, changed: (near: boolean) => void) {
+  faceObserver ??= new IntersectionObserver((entries) => {
+    for (const e of entries) faces.get(e.target)?.(e.isIntersecting)
+  }, { rootMargin: '160px 0px', scrollMargin: '160px 96px' })
+  faces.set(el, changed)
+  faceObserver.observe(el)
+  return () => {
+    faces.delete(el)
+    faceObserver?.unobserve(el)
+    if (!faces.size) {
+      faceObserver?.disconnect()
+      faceObserver = undefined
+    }
+  }
+}
+
+export function useNearbyFace() {
+  const [near, setNear] = useState(typeof IntersectionObserver === 'undefined')
+  const [focused, setFocused] = useState(false)
+  const [pressed, setPressed] = useState(false)
+  const ref = useCallback((el: HTMLElement | null) => {
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    return watchFace(el, setNear)
+  }, [])
+  const watch = {
+    ref,
+    onFocusCapture: () => setFocused(true),
+    onBlurCapture: () => setFocused(false),
+    onPointerDownCapture: () => setPressed(true),
+    onPointerUpCapture: () => setPressed(false),
+    onPointerCancelCapture: () => setPressed(false),
+    onLostPointerCapture: () => setPressed(false),
+    onPointerLeave: () => setPressed(false),
+  }
+  return { near, still: !near && !focused && !pressed, watch }
+}
