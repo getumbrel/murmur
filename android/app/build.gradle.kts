@@ -27,7 +27,7 @@ android {
     minSdk = 29
     testInstrumentationRunner = "com.umbrel.murmur.CardChecks"
     targetSdk = 37
-    versionCode = 3
+    versionCode = 4
     versionName = "0.2.0"
     // Phones and tablets as they are sold, and the emulators people develop on. (32-bit x86 is neither.)
     ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
