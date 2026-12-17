@@ -43,6 +43,7 @@ export function mediaKind(path: string): MediaKind {
 }
 
 export { extOf, isTextFile } from '@/lib/text-file'
+export const isImage = (path: string) => IMAGE.has(extOf(path))
 export const baseName = (path: string) =>
   path
     .replace(/[\\/]+$/, '')
@@ -70,7 +71,8 @@ function query(ref: FileRef) {
 /** A URL the browser can stream from (img/video/audio src, or a download link). */
 export const fileUrl = (ref: FileRef) => `/hermes/api/fs/download?${query(ref)}`
 
-const key = (ref: Source) =>
+/** What a file is called here: whose disk, which chat, where. */
+export const sourceKey = (ref: Source) =>
   inRoom(ref) ? `room|${ref.room}|${ref.attachment}` : `${ref.profile ?? ''}|${ref.sessionId ?? ''}|${ref.path}`
 
 // ── Bytes ───────────────────────────────────────────────────────────────────
@@ -101,20 +103,27 @@ async function fetchOk(url: string, init?: RequestInit) {
 
 type Loaded = { blob: Blob; url: string }
 const blobs = new Map<string, Promise<Loaded>>()
+/** The ones that are here, so a chat opened again has them from the start. */
+const here = new Map<string, Loaded>()
 
 /**
  * The file's bytes as a blob URL, fetched once per page. Images open in the
  * lightbox, share and save from this same blob, so nothing loads twice.
  */
 export function loadBlob(ref: Source): Promise<Loaded> {
-  const k = key(ref)
+  const k = sourceKey(ref)
   let task = blobs.get(k)
   if (!task) {
     task = (inRoom(ref) ? fromRoom(ref) : fetchOk(fileUrl(ref)).then((r) => r.blob())).then((blob) => ({
       blob,
       url: URL.createObjectURL(blob),
     }))
-    task.catch(() => blobs.delete(k))
+    const mine = task
+    task.then(
+      // (Unless it was forgotten while it loaded.)
+      (loaded) => blobs.get(k) === mine && here.set(k, loaded),
+      () => blobs.get(k) === mine && blobs.delete(k),
+    )
     blobs.set(k, task)
   }
   return task
@@ -138,9 +147,10 @@ async function fromRoom(ref: RoomRef) {
 
 /** Forget a cached file (the agent rewrote it). */
 export function forgetBlob(ref: FileRef) {
-  const k = key(ref)
+  const k = sourceKey(ref)
   const task = blobs.get(k)
   blobs.delete(k)
+  here.delete(k)
   task?.then(
     (l) => URL.revokeObjectURL(l.url),
     () => {},
@@ -148,13 +158,13 @@ export function forgetBlob(ref: FileRef) {
 }
 
 export function useBlob(ref: Source | null) {
-  const k = ref ? key(ref) : ''
-  const [state, setState] = useState<{ key: string; data?: Loaded; error?: FileError }>({ key: k })
+  const k = ref ? sourceKey(ref) : ''
+  const [state, setState] = useState<{ key: string; data?: Loaded; error?: FileError }>(() => ({ key: k, data: here.get(k) }))
   useEffect(() => {
     if (!ref) return
     let live = true
     loadBlob(ref).then(
-      (data) => live && setState({ key: k, data }),
+      (data) => live && setState((was) => (was.key === k && was.data === data ? was : { key: k, data })),
       (error) =>
         live &&
         setState({ key: k, error: error instanceof FileError ? error : new FileError(0, 'Couldn’t load this file.') }),
@@ -163,7 +173,7 @@ export function useBlob(ref: Source | null) {
       live = false
     }
   }, [k])
-  return state.key === k ? state : { key: k }
+  return state.key === k ? state : { key: k, data: here.get(k) }
 }
 
 // ── Size ────────────────────────────────────────────────────────────────────
@@ -172,7 +182,7 @@ const sizes = new Map<string, Promise<number | null>>()
 
 /** The file's size, from a one-byte ranged read (Hermes has no stat route). */
 export function fileSize(ref: FileRef): Promise<number | null> {
-  const k = key(ref)
+  const k = sourceKey(ref)
   let task = sizes.get(k)
   if (!task) {
     task = fetchOk(fileUrl(ref), { headers: { range: 'bytes=0-0' } })
@@ -189,7 +199,7 @@ export function fileSize(ref: FileRef): Promise<number | null> {
 
 export function useFileSize(ref: FileRef | null) {
   const [size, setSize] = useState<number | null>(null)
-  const k = ref ? key(ref) : ''
+  const k = ref ? sourceKey(ref) : ''
   useEffect(() => {
     if (!ref) return
     let live = true

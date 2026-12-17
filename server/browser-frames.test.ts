@@ -11,6 +11,7 @@ import {
   framesOf,
   handleBrowserFrames,
   isJpeg,
+  jpegSize,
   keepFrame,
   makeRoom,
   readFrame,
@@ -45,6 +46,14 @@ describe('what counts as a picture, and as a name for one', () => {
     expect(isJpeg(Buffer.from('<svg onload="alert(1)"/>'))).toBe(false)
     expect(isJpeg(jpeg().subarray(0, 40))).toBe(false)
     expect(isJpeg(Buffer.alloc(0))).toBe(false)
+  })
+
+  it('says how big it is, from its header, whatever comes before that', () => {
+    const size = Buffer.from([0xff, 0xc0, 0x00, 0x11, 0x08, 0x02, 0x6c, 0x04, 0x60, 0x03])
+    const app = Buffer.from([0xff, 0xe0, 0x00, 0x04, 0xff, 0xc0])
+    expect(jpegSize(Buffer.concat([Buffer.from([0xff, 0xd8]), app, size]))).toEqual([1120, 620])
+    expect(jpegSize(jpeg())).toBeNull()
+    expect(jpegSize(Buffer.alloc(0))).toBeNull()
   })
 
   it('takes ids Hermes makes, and nothing that could leave its folder', () => {
@@ -144,7 +153,7 @@ describe('/murmur/browser-frames', () => {
     await put('chat1/call_1', jpeg())
     await put('chat1/call_2', jpeg())
     expect(((await (await fetch(`${base}/chat1`)).json()) as { frames: string[] }).frames.sort()).toEqual(['call_1', 'call_2'])
-    expect(await (await fetch(`${base}/chat2`)).json()).toEqual({ frames: [] })
+    expect(await (await fetch(`${base}/chat2`)).json()).toEqual({ frames: [], sizes: {} })
     expect((await fetch(`${base}/chat1/call_3`)).status).toBe(404)
   })
 
@@ -152,7 +161,7 @@ describe('/murmur/browser-frames', () => {
     await put('chat1/call_1', jpeg())
     hermes = 'vps'
     expect((await fetch(`${base}/chat1/call_1`)).status).toBe(404)
-    expect(await (await fetch(`${base}/chat1`)).json()).toEqual({ frames: [] })
+    expect(await (await fetch(`${base}/chat1`)).json()).toEqual({ frames: [], sizes: {} })
     hermes = null
     expect((await fetch(`${base}/chat1/call_1`)).status).toBe(409)
   })

@@ -20,6 +20,6 @@ it('lets each message choose its direction independently of the page and the wai
     busy: false, onWaiting: vi.fn(), onAnswer: vi.fn(), onApprove: vi.fn(),
   })))
   expect(html).toMatch(/<div[^>]*dir="auto"[^>]*><span[^>]*>Can we walk\?/)
-  expect(html).toMatch(/<div[^>]*dir="auto"[^>]*>From there\./)
+  expect(html).toMatch(/<div[^>]*dir="auto"[^>]*><div class="[^"]*">From there\./)
   expect(html).toMatch(/<button[^>]*dir="auto"[^>]*>.*<span dir="auto"[^>]*>From there\.<\/span><\/span>متى؟<\/button>/)
 })

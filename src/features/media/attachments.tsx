@@ -19,6 +19,7 @@ import {
 } from './files'
 import { Lightbox } from './lightbox'
 import { useChatAlbum, type Opened } from './album'
+import { Hold, pictureName, usePictureRoom } from './held'
 
 /** What the person attached, above their bubble: photos as thumbnails, files as chips. */
 export function UserAttachments({
@@ -75,7 +76,11 @@ function Thumb({ item, single }: { item: Extract<UserAttachment, { kind: 'image'
   const src = held ?? loaded.data?.url
   const img = useRef<HTMLImageElement>(null)
   const [open, setOpen] = useState(false)
-  const [ready, setReady] = useState(false)
+  // (Kept by its file where it has one: that's the same when the message is read back.)
+  const { room, loaded: ready, onLoad } = usePictureRoom(
+    item.path ?? item.room?.attachment ?? (item.url && pictureName(item.url)),
+    src,
+  )
   const onDownload =
     !src || savesByShare()
       ? undefined
@@ -93,7 +98,7 @@ function Thumb({ item, single }: { item: Extract<UserAttachment, { kind: 'image'
   const gather = useChatAlbum(img, src && ready ? { src, name: item.name, onDownload, onShare } : undefined)
   const [album, setAlbum] = useState<Opened>()
   // One photo keeps its shape; several sit as a grid of squares.
-  const size = single ? (ready ? '' : 'size-40') : 'size-24 sm:size-28'
+  const size = single ? (room ? '' : 'size-40') : 'size-24 sm:size-28'
 
   if (loaded.error || (broken && !ref)) {
     return (
@@ -122,17 +127,17 @@ function Thumb({ item, single }: { item: Extract<UserAttachment, { kind: 'image'
           !ready && 'media-skeleton',
         )}
       >
+        {single && room && <Hold room={room} className="block h-auto max-h-64 w-auto max-w-[min(15rem,70vw)]" />}
         {src && (
           <img
             ref={img}
             src={src}
             alt={item.name}
             draggable={false}
-            onLoad={() => setReady(true)}
+            onLoad={(e) => onLoad(e.currentTarget)}
             onError={() => held && setBroken(true)}
             className={cn(
-              'transition-opacity duration-300',
-              single && ready ? 'block h-auto max-h-64 w-auto max-w-[min(15rem,70vw)]' : 'size-full object-cover',
+              'absolute inset-0 block size-full object-cover transition-opacity duration-300',
               ready ? 'opacity-100' : 'opacity-0',
             )}
           />

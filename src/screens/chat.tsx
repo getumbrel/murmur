@@ -22,6 +22,7 @@ import { HeaderFade, useHangs } from '@/features/chat-screen/header-parts'
 import { EmptyState } from '@/features/chat-screen/empty-state'
 import { ContinuedFrom } from '@/features/chat-screen/continued'
 import { splitQuotes } from '@/features/media/parse'
+import { useDrawable } from '@/features/chat/drawable'
 import { takeOpeningLine } from '@/features/chat-screen/opening-line'
 import { CantOpen, LastSeen, NotFound } from '@/features/chat-screen/not-found'
 import { ThreadSkeleton } from '@/features/chat-screen/thread-skeleton'
@@ -416,6 +417,9 @@ function ChatView({ agentId, chatId }: ChatProps) {
     })
   }, [id, ready, wanted])
   const reading = !!id && seeking === id
+  const drawable = useDrawable(id, items, agentId)
+  // (One just started here is on screen already.)
+  const unshown = reading || (!drawable && id !== born.current)
 
   const fill = (text: string) => {
     composer.current?.setText(text)
@@ -1131,8 +1135,8 @@ function ChatView({ agentId, chatId }: ChatProps) {
             preview={!!chat?.asOf || !!chat?.preview}
             // A fresh thread per chat, except the one just started here: it carries on in place.
             key={id && id !== born.current ? id : 'new'}
-            items={reading ? NONE : items}
-            busy={busy && !reading}
+            items={unshown ? NONE : items}
+            busy={busy && !unshown}
             focus={focus?.chat === id ? focus : undefined}
             agent={speaker}
             onOlder={id && chat?.older ? () => loadOlder(id) : undefined}
@@ -1167,7 +1171,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
                   : 'flex-1 [&_[role=log]]:pt-[calc(4.5rem+env(safe-area-inset-top))]'
             }
             emptyState={
-              reading ? (
+              unshown ? (
                 <ThreadSkeleton />
               ) : openError ? (
                 <NotFound

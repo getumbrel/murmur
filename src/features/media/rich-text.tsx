@@ -16,8 +16,7 @@ export const RichText = memo(function RichText({ text, streaming }: { text: stri
   const { sessionId, profile } = useMediaContext()
   const segments = useMemo(() => splitMessage(streaming ? text : replyWords(text, sessionId, profile), streaming),
     [text, streaming, sessionId, profile])
-  if (segments.length === 1 && segments[0].kind === 'md')
-    return <Markdown text={segments[0].text} streaming={streaming} />
+  // (In the same box however many parts there are, so the first file in a reply being written leaves its words as they are.)
   return (
     <div className="flex flex-col gap-3">
       {segments.map((s, i) => {

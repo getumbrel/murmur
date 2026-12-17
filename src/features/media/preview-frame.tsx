@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { cn } from '@/lib/cn'
 import { useMediaContext } from './context'
 import { baseName, readText } from './files'
+import { keepRoom, roomOf } from '@/lib/room'
 
 // A live HTML widget the agent wrote (::preview{file="…"}), inside the chat.
 //
@@ -20,6 +21,9 @@ import { baseName, readText } from './files'
 //   - `data-hermes-send="prompt"` on anything clickable, or
 //     `window.hermes.send("prompt")`, sends a hidden turn; the agent answers by
 //     rewriting the file, which we re-read when the reply finishes.
+
+/** Each widget's page as last read, so one shown again is there from the start. */
+const pages = new Map<string, string>()
 
 const MIN_HEIGHT = 40
 const MAX_HEIGHT = 1600
@@ -103,10 +107,22 @@ export function PreviewFrame({ file, className }: { file: string; className?: st
   const { revision, onWidgetSend, profile } = useMediaContext()
   const host = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
-  const [html, setHtml] = useState<string | null>(null)
+  // As it was when last shown here, until it's read again: its page, and the size that came to.
+  const what = `${profile ?? ''}|${file}`
+  const sized = `${what}|${Math.round(Math.min(window.innerWidth, 736) / 16)}`
+  const [was] = useState(() => roomOf(sized))
+  const [html, setHtml] = useState<string | null>(() => pages.get(what) ?? null)
   const [error, setError] = useState<string | null>(null)
   const [height, setHeight] = useState<number | null>(null)
   const [width, setWidth] = useState<number | null>(null)
+  // It eases when the page changes size from then on, not on finding out how big it is.
+  const [eases, setEases] = useState(false)
+  useEffect(() => {
+    if (!height) return
+    if (width) keepRoom(sized, width, height)
+    const settled = setTimeout(() => setEases(true), 300)
+    return () => clearTimeout(settled)
+  }, [sized, height, width])
   const [theme, setTheme] = useState<Theme | null>(null)
 
   // (Re-)read the file now, and whenever a reply finishes: the agent may have
@@ -118,6 +134,7 @@ export function PreviewFrame({ file, className }: { file: string; className?: st
         if (!live) return
         if (f.binary || !f.text.trim()) return setError('This widget is empty.')
         setError(null)
+        pages.set(what, f.text)
         setHtml((prev) => (prev === f.text ? prev : f.text))
       },
       (e) =>
@@ -216,10 +233,14 @@ export function PreviewFrame({ file, className }: { file: string; className?: st
         <div
           data-box
           className={cn(
-            'relative max-w-full overflow-hidden rounded-md transition-[height] duration-200 ease-(--ease-out)',
+            'relative max-w-full overflow-hidden rounded-md',
             height == null && 'media-skeleton',
+            eases && 'transition-[height] duration-200 ease-(--ease-out)',
           )}
-          style={{ height: height ?? 180, width: width ? `min(${width}px, 100%)` : '100%' }}
+          style={{
+            height: height ?? was?.h ?? 180,
+            width: (width ?? was?.w) ? `min(${width ?? was?.w}px, 100%)` : '100%',
+          }}
         >
           {doc && theme && (
             <iframe

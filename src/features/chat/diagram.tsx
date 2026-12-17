@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Lightbox } from '@/features/media/lightbox'
 import { canShareFiles, downloadBlob, savesByShare, shareBlob } from '@/features/media/files'
+import { keepRoom, roomOf } from '@/lib/room'
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import type { Fonts, Model, Picture } from './diagram-draw'
 
@@ -376,8 +377,11 @@ export function Diagram({ code, incomplete, fallback }: { code: string; incomple
   const [failed, setFailed] = useState<string | null>(null)
   /** Drawn as far as it's been written, while it still is. */
   const [sketched, setSketched] = useState(false)
+  // How big it came out when last shown here: the empty frame is that big already.
+  const what = `diagram|${Math.round(Math.min(window.innerWidth, 736) / 16)}|${code}`
+  const [room] = useState(() => (incomplete ? undefined : roomOf(what)))
   const state = failed === code ? 'failed' : drawn !== null ? 'drawn' : sketched ? 'writing' : 'drawing'
-  /** Seen being written, or drawn after a wait: either way the frame was on screen empty, and grows into the drawing. */
+  /** Seen being written: the frame grows with it. One that was only waited for is simply the size it is. */
   const grows = useRef(false)
   const from = useRef<DOMRect | null>(null)
   /** The frame's size while it was written, which it eases from to fit the finished drawing. */
@@ -496,7 +500,6 @@ export function Diagram({ code, incomplete, fallback }: { code: string; incomple
         // The labels are measured in the reply's own font, so that has to be here first.
         await e.fontsSettled()
         if (!live) return
-        grows.current = true
         settle(known && paint(code, false, started.current))
       })
       .catch(() => live && settle(false))
@@ -512,18 +515,19 @@ export function Diagram({ code, incomplete, fallback }: { code: string; incomple
     const then = from.current ?? was.current
     const empty = !!from.current
     from.current = was.current = null
-    if ((state !== 'drawn' && state !== 'writing') || !box || !then || !grows.current || reduced) return
+    if ((state !== 'drawn' && state !== 'writing') || !box || !then || reduced) return
     // (Measured as it is now it's finished, not as the last line's easing still holds it.)
     for (const a of box.getAnimations()) a.cancel()
     const now = box.getBoundingClientRect()
     if (!empty && then.width === now.width && then.height === now.height) return
-    box.animate(
-      [
-        { width: `${then.width}px`, height: `${then.height}px` },
-        { width: `${now.width}px`, height: `${now.height}px` },
-      ],
-      { duration: 420, easing: EASE },
-    )
+    if (grows.current)
+      box.animate(
+        [
+          { width: `${then.width}px`, height: `${then.height}px` },
+          { width: `${now.width}px`, height: `${now.height}px` },
+        ],
+        { duration: 420, easing: EASE },
+      )
     if (!empty) return
     art.current?.animate(
       [
@@ -538,6 +542,10 @@ export function Diagram({ code, incomplete, fallback }: { code: string; incomple
       },
     )
   }, [state, reduced])
+
+  useLayoutEffect(() => {
+    if (state === 'drawn' && !incomplete && frame.current) keepRoom(what, frame.current.offsetWidth, frame.current.offsetHeight)
+  }, [state, incomplete, what])
 
   // A phone turned, a window resized: laid out again for the new room (a flow may turn to run down, or back across).
   // And one that had no room to be drawn in (a hidden part of the page) is drawn once it has.
@@ -602,6 +610,7 @@ export function Diagram({ code, incomplete, fallback }: { code: string; incomple
         className="md-diagram-frame"
         aria-label={state === 'drawn' ? 'Open diagram' : 'Drawing a diagram'}
         aria-busy={state !== 'drawn'}
+        style={room && state === 'drawing' ? { width: room.w, height: room.h } : undefined}
         disabled={state !== 'drawn'}
         onClick={show}
       >

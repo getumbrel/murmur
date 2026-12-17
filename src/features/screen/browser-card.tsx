@@ -5,7 +5,7 @@ import { ArrowUpRight } from 'lucide-react'
 import type { Speaker } from '@/features/chat/types'
 import { useMediaContext } from '@/features/media/context'
 import { Lightbox } from '@/features/media/lightbox'
-import { useKeptFrame, type Kept } from '@/state/browser-frames'
+import { useFrameSize, useKeptFrame, type Kept } from '@/state/browser-frames'
 import { sizeOf, useScreen, useScreens, useShowable } from '@/state/screen'
 import { keepLast } from './keeping'
 import { Peek, SiteMark } from './peek'
@@ -45,6 +45,9 @@ export function BrowserCard({
   // Once the setup's begun here, it stays to the end.
   const [settingUp, setSettingUp] = useState(false)
   const left = useKeptFrame(chat, frame)
+  // On its way: its window is here already, at its size.
+  const size = useFrameSize(chat, frame)
+  const coming = left === undefined ? size : undefined
 
   // The reply ending is when its page is kept: until that's done, the window waits as it is.
   const [wasLive, setWasLive] = useState(live)
@@ -53,11 +56,11 @@ export function BrowserCard({
     setWasLive(live)
     if (!live && chat && frame) setSettling(true)
   }
-  const size = sizeOf(screen)
+  const shape = sizeOf(screen)
   useEffect(() => {
     if (!settling || !chat || !frame) return
     let here = true
-    void keepLast(chat, frame, profile, size).finally(() => here && setSettling(false))
+    void keepLast(chat, frame, profile, shape).finally(() => here && setSettling(false))
     return () => {
       here = false
     }
@@ -73,12 +76,12 @@ export function BrowserCard({
   const form = setup
     ? 'setup'
     : folded
-      ? left
+      ? left || coming
         ? 'folded'
         : left === null
           ? link
           : null
-      : (live && showable) || left || settling
+      : (live && showable) || left || coming || settling
         ? 'peek'
         : (live ? none : left === null)
           ? link
@@ -98,7 +101,7 @@ export function BrowserCard({
           {form === 'setup' ? (
             <ScreenSetup agent={agent} onStart={() => setSettingUp(true)} onNotNow={notNow} />
           ) : form === 'folded' ? (
-            <Folded left={left!} site={site} agent={agent} />
+            <Folded left={left ?? coming!} site={site} agent={agent} />
           ) : form === 'link' ? (
             <PageLink page={page!} site={site} />
           ) : (
@@ -109,6 +112,7 @@ export function BrowserCard({
               step={step}
               live={live}
               left={left}
+              coming={coming}
               open={!folded}
               keep={chat && frame ? { chat, frame } : undefined}
             />
@@ -122,31 +126,31 @@ export function BrowserCard({
 const ROW = 'pressable flex w-fit max-w-full items-center rounded-[18px] bg-fill-1 py-2 text-left hover:bg-fill-2'
 
 /** An earlier reply's browser, once a later one shows it: the page it left, small, and its site. Opens the picture. */
-function Folded({ left, site, agent }: { left: Kept; site?: string; agent: Speaker }) {
+function Folded({ left, site, agent }: { left: Kept | Omit<Kept, 'src'>; site?: string; agent: Speaker }) {
   const [open, setOpen] = useState(false)
   const origin = useRef<HTMLButtonElement>(null)
   const where = site ?? 'the page'
+  const src = 'src' in left ? left.src : undefined
   return (
     <>
       <button
         ref={origin}
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => src && setOpen(true)}
         aria-label={`See ${where} as ${agent.name} left it`}
         className={`${ROW} gap-3 pr-5 pl-2`}
       >
-        <img
-          src={left.src}
-          alt=""
-          draggable={false}
-          className="block w-16 flex-none rounded-[8px] object-cover object-top ring-[0.5px] ring-line select-none"
+        <span
+          className="block w-16 flex-none overflow-hidden rounded-[8px] bg-sunken ring-[0.5px] ring-line"
           style={{ aspectRatio: `${left.w} / ${left.h}` }}
-        />
+        >
+          {src && <img src={src} alt="" draggable={false} className="block size-full animate-fade object-cover object-top select-none" />}
+        </span>
         <span className="truncate text-footnote font-medium text-ink">{site ?? 'Browser'}</span>
       </button>
-      {open && origin.current && (
+      {open && src && origin.current && (
         <Lightbox
-          src={left.src}
+          src={src}
           alt={`${where} as ${agent.name} left it`}
           name={site}
           origin={origin.current}

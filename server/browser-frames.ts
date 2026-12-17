@@ -4,7 +4,8 @@
 // there to see, so the app keeps the picture it was showing (src/state/browser-frames.ts)
 // and hands it to Murmur's server, which keeps it here.
 //
-//   GET    /murmur/browser-frames/<chat>         → {frames: [<step>, …]}, the pictures kept for a chat
+//   GET    /murmur/browser-frames/<chat>         → {frames: [<step>, …], sizes: {<step>: [w, h]}}, the pictures
+//                                                  kept for a chat, and how big each is, so it has its room first
 //   GET    /murmur/browser-frames/<chat>/<step>  → the picture (JPEG); 404 when there's none
 //   PUT    /murmur/browser-frames/<chat>/<step>  → keeps it, in place of the one before
 //   DELETE /murmur/browser-frames/<chat>         → forgets a chat's pictures, with the chat
@@ -22,7 +23,19 @@
 // When they'd take more room than KEEP_BYTES, the oldest go first.
 
 import type http from 'node:http'
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  rmSync,
+  rmdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { dataDir } from './config.ts'
 import { sendJson } from './http.ts'
@@ -43,6 +56,18 @@ export const safeId = (raw: unknown): string | null => (typeof raw === 'string' 
 export function isJpeg(body: Buffer) {
   const n = body.length
   return n > 4 && body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff && body[n - 2] === 0xff && body[n - 1] === 0xd9
+}
+
+/** How big a JPEG is, from the header that says so; null when none does. */
+export function jpegSize(body: Buffer): [w: number, h: number] | null {
+  for (let at = 2; at + 9 <= body.length && body[at] === 0xff; ) {
+    const marker = body[at + 1]
+    // A frame header, of any kind (C4, C8 and CC are other things).
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc)
+      return [body.readUInt16BE(at + 7), body.readUInt16BE(at + 5)]
+    at += 2 + body.readUInt16BE(at + 2)
+  }
+  return null
 }
 
 const root = () => join(dataDir(), 'browser-frames')
@@ -152,6 +177,30 @@ export function readFrame(hermes: string, chat: string, step: string) {
 export const framesOf = (hermes: string, chat: string) =>
   list(chatDir(hermes, chat)).flatMap((f) => (f.isFile() && f.name.endsWith('.jpg') ? [f.name.slice(0, -4)] : []))
 
+/** How big each of a chat's pictures is. */
+const sizesOf = (hermes: string, chat: string, steps: string[]) =>
+  Object.fromEntries(
+    steps.flatMap((step) => {
+      const size = jpegSize(headOf(frameFile(hermes, chat, step)))
+      return size ? [[step, size]] : []
+    }),
+  )
+
+/** A picture's first bytes, which is where it says how big it is. */
+function headOf(file: string) {
+  const head = Buffer.alloc(2048)
+  try {
+    const fd = openSync(file, 'r')
+    try {
+      return head.subarray(0, readSync(fd, head, 0, head.length, 0))
+    } finally {
+      closeSync(fd)
+    }
+  } catch {
+    return head.subarray(0, 0)
+  }
+}
+
 /** Forgets a chat's pictures: the chat was deleted. */
 export function forgetChat(hermes: string, chat: string) {
   rmSync(chatDir(hermes, chat), { recursive: true, force: true })
@@ -195,7 +244,10 @@ export async function handleBrowserFrames(
   if (parts.length > 2 || !safeId(hermes) || !chat || (parts.length === 2 && !step)) return reply(res, 400, { error: 'bad_request' })
 
   if (!step) {
-    if (req.method === 'GET') return reply(res, 200, { frames: framesOf(hermes, chat) })
+    if (req.method === 'GET') {
+      const frames = framesOf(hermes, chat)
+      return reply(res, 200, { frames, sizes: sizesOf(hermes, chat, frames) })
+    }
     if (req.method !== 'DELETE') return reply(res, 405, { error: 'method_not_allowed' })
     forgetChat(hermes, chat)
     return reply(res, 200, { ok: true })

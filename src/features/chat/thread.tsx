@@ -50,6 +50,7 @@ import { AsideCard, CommandCard } from './side-cards'
 import { ERROR_ACTION_LABEL, errorActionOf, type ErrorAction } from './errors'
 import { Plan } from './plan'
 import { backText } from '@/state/limits'
+import { keepLength, useHold } from './hold'
 import { HelperPill, Helpers, HelpersBack, useCardInSight } from './helpers'
 import { WakeLine } from './wake-line'
 import { clock, dayName, timeHeaders, useToday } from './times'
@@ -62,6 +63,7 @@ import { useMedia } from '@/lib/use-media'
 import { BrowserCard, browserKey, foldedIn, HandCard, placeBrowsers } from '@/features/screen'
 import { OPENS_PAGES } from '@/state/screen'
 import { toolDisplay } from './work-line'
+import { expectFrames } from '@/state/browser-frames'
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
 
@@ -103,8 +105,10 @@ const FLOAT = { type: 'spring', stiffness: 420, damping: 32 } as const
 const PILL_ROOM = 36 + 12
 /** How the thread follows a growing reply. */
 const SPRING = { damping: 0.75, stiffness: 0.08, mass: 1 }
-/** How long a chat that just opened keeps jumping to its end, while late layout (markdown, code, images) settles. */
+/** How long a chat that just opened, or a window that changed shape, takes nothing it does for something happening. */
 const SETTLE_MS = 1200
+/** How long after something happened (a reply ending, a message coming in, a press) what it changes is still followed softly. */
+const GLIDE_MS = 1000
 /** Rows a long chat paints at first, and how many more join each time you scroll up to the oldest shown. */
 const WINDOW = 60
 /** Rows kept above a message the thread was opened at, for what led up to it. */
@@ -308,6 +312,10 @@ function TimeHeader({ at, fresh }: { at: number; fresh: boolean }) {
 /** The row a message is in: its own, or the reply it's part of. */
 const holds = (row: Row, itemId: string) =>
   row.id === itemId || (row.kind === 'turn' && row.sections.some((s) => s.blocks.some((b) => b.id === itemId)))
+
+/** Everything a row holds, by id. */
+const itemsIn = (row: Row) =>
+  row.kind === 'turn' ? row.sections.flatMap((s) => s.blocks.flatMap((b) => ('items' in b ? b.items.map((i) => i.id) : [b.id]))) : [row.id]
 
 /** How long a word found by search stays marked: the length of its animation in styles.css. */
 const FIND_MS = 2800
@@ -573,12 +581,20 @@ export function Thread({
   cut,
   ...handlers
 }: Props) {
-  // The thread follows a reply as it grows with a soft spring, but a chat
-  // opens already at the bottom: while its history is still arriving (and
-  // laying out) it jumps, and under reduced motion it always does.
+  // The thread follows what happens in front of you with a soft spring: a
+  // reply as it grows, a message as it comes, steps you open. Anything else
+  // that changes size (a chat's history laying out, a picture arriving) moves
+  // nothing: the thread is at its end again before it's painted.
   const reduced = useReducedMotion()
   const settleUntil = useRef(0)
-  const still = () => reduced || performance.now() < settleUntil.current
+  const glideUntil = useRef(0)
+  if (busy) glideUntil.current = performance.now() + GLIDE_MS
+  const still = () => {
+    const now = performance.now()
+    return reduced || now < settleUntil.current || !(busyNow.current || now < glideUntil.current)
+  }
+  const busyNow = useRef(busy)
+  busyNow.current = busy
   const { scrollRef, contentRef, isAtBottom, scrollToBottom, stopScroll, state: stick } = useStickToBottom({
     initial: 'instant',
     // (Read when the content resizes, so the window above is current.)
@@ -586,6 +602,10 @@ export function Thread({
       return still() ? 'instant' : SPRING
     },
   })
+  useHold(scrollRef, contentRef, stick, () => !still())
+  // What its agents' browsers left is known by the time the replies are drawn.
+  const browsed = media.frames ?? media.sessionId
+  useEffect(() => void (browsed && expectFrames(browsed)), [browsed])
   // Steady callbacks, so settled turns don't re-render while a reply streams.
   const latest = useRef(handlers)
   latest.current = handlers
@@ -690,6 +710,7 @@ export function Thread({
   const known = useRef<Set<string> | null>(null)
   seen.current ??= new Set()
   known.current ??= new Set()
+  const isNew = (id: string) => !seen.current!.has(id)
   const fresh = new Set([...items, ...rows].map((x) => x.id).filter((id) => !known.current!.has(id)))
   // (Except the first message of a new chat: that one you just sent.)
   const justSent = items.length === 1 && items[0].kind === 'user'
@@ -699,10 +720,16 @@ export function Thread({
   if (fresh.size && (showingCopy.current || (!known.current.size && !justSent) || fresh.size > 4)) {
     landed.current = true
     fresh.forEach((id) => seen.current!.add(id))
+  } else if (fresh.size && !busy) {
+    // What happens now happens at the end. Something that turns up further back
+    // (what a routine found, read after the chat was) was there all along.
+    const end = rows.findLastIndex((r) => !fresh.has(r.id))
+    for (const row of rows.slice(0, Math.max(0, end)))
+      if (fresh.has(row.id)) for (const id of [row.id, ...itemsIn(row)]) seen.current!.add(id)
   }
   showingCopy.current = preview
+  if (!landed.current && [...fresh].some(isNew)) glideUntil.current = performance.now() + GLIDE_MS
   fresh.forEach((id) => known.current!.add(id))
-  const isNew = (id: string) => !seen.current!.has(id)
 
   // Sending always brings you back to the bottom (one for after the reply too); a
   // message that arrived with the history is already there.
@@ -934,11 +961,9 @@ export function Thread({
   }, [scrollRef, scrollToBottom])
 
   // Older rows join a screen before you reach them, and you stay on the lines
-  // you were reading. Watched afresh after each, so one that still leaves you
+  // you were reading (useHold). Watched afresh after each, so one that still leaves you
   // near the top brings the next.
   const olderRef = useRef<HTMLDivElement>(null)
-  // The row that was oldest, and where it sat: it moves down by just what joined above it.
-  const kept = useRef<{ row: HTMLElement; top: number } | null>(null)
   const above = from ? rows[Math.max(0, from - WINDOW)].id : undefined
   useEffect(() => {
     const el = scrollRef.current
@@ -946,29 +971,13 @@ export function Thread({
     if (!el || !sentinel || !above) return
     const io = new IntersectionObserver(
       ([entry]) => {
-        if (!entry.isIntersecting) return
-        const row = sentinel.nextElementSibling
-        if (row instanceof HTMLElement) {
-          kept.current = { row, top: row.offsetTop }
-          // Just this once the move is ours alone: the browser's own scroll anchoring, where it has one, would add it again.
-          el.style.overflowAnchor = 'none'
-        }
-        setOldest(above)
+        if (entry.isIntersecting) setOldest(above)
       },
       { root: el, rootMargin: '100% 0px 0px 0px' },
     )
     io.observe(sentinel)
     return () => io.disconnect()
   }, [above, scrollRef])
-  useLayoutEffect(() => {
-    const el = scrollRef.current
-    const was = kept.current
-    if (!el || !was) return
-    kept.current = null
-    // Added to wherever you've scrolled since, so a flick in between isn't undone.
-    el.scrollTop += was.row.offsetTop - was.top
-    el.style.overflowAnchor = ''
-  }, [from, scrollRef])
 
   // Further back, newer rows join a screen before you reach the last one
   // shown. They're not the end of the chat, so the thread doesn't follow
@@ -1082,13 +1091,21 @@ export function Thread({
             {/* (A layer of its own: what's stacked inside a message stays under whatever floats over the thread.) */}
             <div
               ref={scrollRef}
-              className="isolate h-full overflow-y-auto overscroll-contain"
+              className="isolate h-full overflow-y-auto overscroll-contain [overflow-anchor:none]"
               role="log"
               aria-label="Messages"
               onPointerDownCapture={replyTap.onPointerDownCapture}
               onClick={replyTap.onClick}
             >
-              <div ref={contentRef} className="flex min-h-full flex-col">
+              <div
+                ref={contentRef}
+                className="relative flex min-h-full flex-col"
+                // Something pressed (steps opened, a card answered) changes size in front of you.
+                onClickCapture={(e) => {
+                  glideUntil.current = performance.now() + GLIDE_MS
+                  keepLength(e.currentTarget)
+                }}
+              >
                 {/* One reading column (~688px of text), shared with the composer below. */}
                 <div className="relative mx-auto flex w-full max-w-[736px] flex-1 flex-col px-4 pt-6 pb-12 sm:px-6">
                   {/* The chat's opening (a routine run's header) waits above its first message. */}
@@ -1674,12 +1691,14 @@ const Turn = memo(function Turn({
         const who = section.speaker ?? agent
         return (
           <div
-            key={section.id}
+            // (By its place: thoughts that come in late open the reply they're part of, which carries on as it is.)
+            key={si}
             className={cn('flex flex-col gap-3', si > 0 && 'mt-6', section.speaker && 'hue-scope')}
             style={section.speaker ? ({ '--hue': section.speaker.hue } as CSSProperties) : undefined}
           >
             {section.speaker && <SpeakerName speaker={section.speaker} />}
             {section.blocks.map((block, bi) => {
+              const nth = section.blocks.slice(0, bi).filter((b) => b.kind === 'work').length
               const liveBlock = live && lastSection && bi === section.blocks.length - 1
               switch (block.kind) {
                 case 'work': {
@@ -1690,7 +1709,7 @@ const Turn = memo(function Turn({
                   // Routines it set up, each under the step that did.
                   const routines = block.items.flatMap((i) => (i.kind === 'tool' && i.routineId ? [i.routineId] : []))
                   return (
-                    <Fragment key={block.id}>
+                    <Fragment key={`work-${nth}`}>
                       <Work items={block.items} live={liveBlock} hue={hue} seed={seed} stoppedAfter={si === 0 && bi === 0 ? stoppedAfter : undefined} />
                       {who &&
                         browsers.get(block.id)?.map((browsing) => (

@@ -32,6 +32,7 @@ import {
   readText,
   savesByShare,
   shareFile,
+  sourceKey,
   useBlob,
   useFileSize,
   useSave,
@@ -40,6 +41,8 @@ import {
 } from './files'
 import { Lightbox } from './lightbox'
 import { useChatAlbum, type Opened } from './album'
+import { Hold, pictureName, usePictureRoom } from './held'
+import { keepRoom, roomOf } from '@/lib/room'
 
 import { Markdown } from '@/features/chat/lazy-markdown'
 const PreviewFrame = lazy(() => import('./preview-frame').then((m) => ({ default: m.PreviewFrame })))
@@ -69,6 +72,8 @@ export function HostImage({ fileRef, alt }: { fileRef: FileRef; alt?: string }) 
   if (error) return <Broken name={name} message={error.message} />
   return (
     <Photo
+      key={sourceKey(fileRef)}
+      what={sourceKey(fileRef)}
       src={data?.url}
       alt={alt ?? name}
       name={name}
@@ -84,6 +89,8 @@ export function RemoteImage({ src, alt }: { src: string; alt?: string }) {
   if (failed) return <Broken name={alt || hostOf(src)} message="Couldn’t load this image." />
   return (
     <Photo
+      key={pictureName(src)}
+      what={pictureName(src)}
       src={src}
       alt={alt ?? ''}
       name={alt || hostOf(src)}
@@ -103,6 +110,8 @@ const hostOf = (src: string) => {
 }
 
 type PhotoProps = {
+  /** What its size is remembered by. */
+  what: string
   src?: string
   alt: string
   name: string
@@ -113,14 +122,14 @@ type PhotoProps = {
 }
 
 /**
- * The thumbnail in the thread: a calm placeholder while it loads, a soft
- * reveal when it lands, and a tap opens it full screen.
+ * The thumbnail in the thread: a calm placeholder while it loads, the size it
+ * was last time (a guess, the first), a soft reveal when it lands, and a tap
+ * opens it full screen.
  */
-function Photo({ src, alt, name, remote, onError, onDownload, onShare }: PhotoProps) {
+function Photo({ what, src, alt, name, remote, onError, onDownload, onShare }: PhotoProps) {
   const img = useRef<HTMLImageElement>(null)
-  const [loaded, setLoaded] = useState(false)
+  const { room, loaded, onLoad } = usePictureRoom(what, src)
   const [open, setOpen] = useState(false)
-  const [ratio, setRatio] = useState<number>()
   // With the chat's other photos and videos either side of it, as they stood when it was opened.
   const gather = useChatAlbum(img, src && loaded ? { src, name, onDownload, onShare } : undefined)
   const [album, setAlbum] = useState<Opened>()
@@ -140,26 +149,23 @@ function Photo({ src, alt, name, remote, onError, onDownload, onShare }: PhotoPr
           'media-photo relative block max-w-full overflow-hidden rounded-lg bg-fill-1 ring-[0.5px] ring-line',
           loaded ? 'cursor-zoom-in' : 'media-skeleton',
         )}
-        style={loaded ? undefined : { width: 'min(100%, 360px)', aspectRatio: ratio ? String(ratio) : '4 / 3' }}
+        style={room ? undefined : { width: 'min(100%, 360px)', aspectRatio: '4 / 3' }}
       >
+        {room && <Hold room={room} className="block h-auto max-h-[min(62vh,520px)] w-auto max-w-full" />}
         {src && (
           <img
             ref={img}
             src={src}
             alt={alt}
             loading={remote ? 'lazy' : undefined}
-            decoding="async"
+            decoding={loaded ? 'sync' : 'async'}
             draggable={false}
             referrerPolicy={remote ? 'no-referrer' : undefined}
-            onLoad={(e) => {
-              const el = e.currentTarget
-              if (el.naturalWidth) setRatio(el.naturalWidth / el.naturalHeight)
-              setLoaded(true)
-            }}
+            onLoad={(e) => onLoad(e.currentTarget)}
             onError={onError}
             className={cn(
-              'block h-auto max-h-[min(62vh,520px)] w-auto max-w-full object-contain transition-[opacity,scale] duration-[420ms] ease-(--ease-out)',
-              loaded ? 'scale-100 opacity-100' : 'absolute inset-0 size-full scale-[1.015] object-cover opacity-0',
+              'absolute inset-0 block size-full object-contain transition-[opacity,scale] duration-[420ms] ease-(--ease-out)',
+              loaded ? 'scale-100 opacity-100' : 'scale-[1.015] opacity-0',
             )}
           />
         )}
@@ -200,7 +206,9 @@ function Broken({ name, message }: { name: string; message: string }) {
  * opens it full screen, playing, with the chat's other photos and videos either side.
  */
 function VideoBlock({ fileRef }: { fileRef: FileRef }) {
+  const what = sourceKey(fileRef)
   const [ready, setReady] = useState(false)
+  const [room, setRoom] = useState(() => roomOf(what))
   const [open, setOpen] = useState(false)
   const video = useRef<HTMLVideoElement>(null)
   const src = fileUrl(fileRef)
@@ -222,9 +230,11 @@ function VideoBlock({ fileRef }: { fileRef: FileRef }) {
         data-box
         className={cn(
           'media-photo relative block max-w-full overflow-hidden rounded-lg bg-black ring-[0.5px] ring-line',
-          !ready && 'media-skeleton aspect-video w-[min(100%,420px)]',
+          !ready && 'media-skeleton',
+          !room && 'aspect-video w-[min(100%,420px)]',
         )}
       >
+        {room && <Hold room={room} className="block h-auto max-h-[min(62vh,520px)] w-auto max-w-full" />}
         {/* (A hair past the start: an iPhone draws no frame of a video that hasn't played otherwise.) */}
         <video
           ref={video}
@@ -233,8 +243,14 @@ function VideoBlock({ fileRef }: { fileRef: FileRef }) {
           playsInline
           preload="metadata"
           tabIndex={-1}
-          onLoadedMetadata={() => setReady(true)}
-          className={cn('block max-h-[min(62vh,520px)] max-w-full', !ready && 'opacity-0')}
+          onLoadedMetadata={(e) => {
+            const { videoWidth: w, videoHeight: h } = e.currentTarget
+            setReady(true)
+            if (!w || !h) return
+            keepRoom(what, w, h)
+            setRoom({ w, h })
+          }}
+          className={cn('absolute inset-0 block size-full', !ready && 'opacity-0')}
         />
         {ready && (
           <span

@@ -9,6 +9,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { firstHermes, homeOf } from '@/hermes/instance'
 import { hermesHeaders } from '@/hermes/rest'
 import { atAddress } from './connection'
+import { keepRoom, roomOf } from '@/lib/room'
 import { pageCut } from '@/features/screen/frame'
 import { PAGE } from '@/state/screen'
 
@@ -70,6 +71,7 @@ async function show(key: string, blob: Blob) {
   await img.decode()
   const before = kept.get(key)
   put(key, { src, w: img.naturalWidth, h: img.naturalHeight })
+  keepRoom(key, img.naturalWidth, img.naturalHeight)
   // The one before, once nothing's still fading out of it.
   if (before) setTimeout(() => URL.revokeObjectURL(before.src), 5000)
 }
@@ -88,16 +90,28 @@ export async function keepFrame(chat: string, frame: string, picture: Blob) {
   }).catch(() => {})
 }
 
+/** How big each picture is, by chat and step, known before it's here: it's shown in a window that's already its size. */
+const sizes = new Map<string, Size>()
+
 // The pictures Murmur's server has for a chat, asked once for all its replies.
+type Listed = { frames?: string[]; sizes?: Record<string, [w: number, h: number]> }
+/** The last list heard for each chat: a reply drawn after it knows at once whether it has one. */
+const listed = new Map<string, Set<string>>()
 const lists = new Map<string, { at: number; frames: Promise<Set<string>> }>()
 
 function listOf(chat: string) {
   const had = lists.get(chat)
   if (had && Date.now() - had.at < FRESH) return had.frames
   const frames = fetch(route(chat), { headers: headersFor(chat), cache: 'no-store' })
-    .then((res): Promise<{ frames?: string[] }> | { frames?: string[] } => (res.ok ? res.json() : {}))
+    .then((res): Promise<Listed> | Listed => (res.ok ? res.json() : {}))
     .then(
-      (body) => new Set<string>(body.frames ?? []),
+      (body) => {
+        for (const [frame, [w, h]] of Object.entries(body.sizes ?? {})) sizes.set(`${chat}/${frame}`, { w, h })
+        const frames = new Set<string>(body.frames ?? [])
+        listed.set(chat, frames)
+        for (const listener of listeners) listener()
+        return frames
+      },
       () => new Set<string>(),
     )
   lists.set(chat, { at: Date.now(), frames })
@@ -131,16 +145,29 @@ export function useKeptFrame(chat: string | undefined, frame: string | undefined
   useEffect(() => {
     if (chat && frame) void load(chat, frame)
   }, [chat, frame])
-  return useSyncExternalStore(subscribe, () => (key ? kept.get(key) : null))
+  return useSyncExternalStore(subscribe, () => {
+    if (!chat || !frame || !key) return null
+    return kept.has(key) ? kept.get(key) : listed.get(chat)?.has(frame) === false ? null : undefined
+  })
 }
+
+/** How big a reply's picture is going to be, while it's on its way. */
+export function useFrameSize(chat: string | undefined, frame: string | undefined): Size | undefined {
+  return useSyncExternalStore(subscribe, () => (chat && frame ? (sizes.get(`${chat}/${frame}`) ?? roomOf(`${chat}/${frame}`)) : undefined))
+}
+
+/** Asks for a chat's list of pictures as the chat opens, so its replies are drawn knowing what's to come. */
+export const expectFrames = (chat: string) => void listOf(chat)
 
 /** Forgets a chat's pictures, here and on Murmur's server: the chat was deleted. */
 export async function forgetFrames(chat: string, hermes = homeOf(chat) ?? firstHermes()) {
   lists.delete(chat)
+  listed.delete(chat)
   for (const [key, picture] of kept) {
     if (!key.startsWith(`${chat}/`)) continue
     if (picture) URL.revokeObjectURL(picture.src)
     kept.delete(key)
   }
+  for (const key of sizes.keys()) if (key.startsWith(`${chat}/`)) sizes.delete(key)
   await fetch(route(chat), { method: 'DELETE', headers: hermesHeaders(atAddress(hermes).headers, hermes) }).catch(() => {})
 }

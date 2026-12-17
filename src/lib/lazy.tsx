@@ -31,7 +31,7 @@ export function lazyComponent<C extends JSXElementConstructor<any>>(
       </Suspense>
     )
   }
-  return Object.assign(Component, { preload })
+  return Object.assign(Component, { preload, ready: () => !!loaded })
 }
 
 /** Preloads components once the page has settled after starting. */

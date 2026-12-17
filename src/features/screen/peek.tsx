@@ -103,6 +103,7 @@ export function Peek({
   step,
   live = true,
   left,
+  coming,
   open = true,
   keep,
 }: {
@@ -113,6 +114,8 @@ export function Peek({
   step?: BrowserStep
   live?: boolean
   left?: Kept | null
+  /** How big that picture is, while it's on its way. */
+  coming?: { w: number; h: number }
   open?: boolean
   /** Where the page it shows is kept as the reply goes: the chat, and the reply's picture there. */
   keep?: { chat: string; frame: string }
@@ -136,6 +139,9 @@ export function Peek({
   const page = live ? null : left
   const [settled, setSettled] = useState<string>()
   const under = drawn && (live || !page || settled !== page.src) ? still : null
+  // (One that was waited for fades in where its room was.)
+  const waited = useRef(false)
+  if (coming) waited.current = true
   const origin = useRef<HTMLButtonElement>(null)
   const [big, setBig] = useState(false)
   const browser = live || (open && !!screen?.running)
@@ -151,7 +157,7 @@ export function Peek({
         }
         className="group pressable relative block w-full overflow-hidden rounded-[14px] text-left"
       >
-        <Still src={under} size={size} shape={page && !under ? page : undefined} dim={live && control !== 'agent'} page />
+        <Still src={under} size={size} shape={under ? undefined : (page ?? (live ? undefined : coming))} dim={live && control !== 'agent'} page />
         {page && (
           <img
             key={page.src}
@@ -159,7 +165,7 @@ export function Peek({
             alt=""
             draggable={false}
             onAnimationEnd={() => setSettled(page.src)}
-            className={cn('absolute inset-0 block size-full object-cover object-top select-none', under && 'page-left-in')}
+            className={cn('absolute inset-0 block size-full object-cover object-top select-none', (under && 'page-left-in') || (waited.current && 'animate-fade'))}
           />
         )}
         <AnimatePresence>{opening && <Opening key="opening" site={site} />}</AnimatePresence>
