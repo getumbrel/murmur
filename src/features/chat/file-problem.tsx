@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { hermesOf } from '@/hermes/instance'
 import { stillOn } from '@/state/kept'
 import { useMediaContext } from '@/features/media/context'
-import { getChat, readRows } from '@/state/chats'
+import { readRows, useChats } from '@/state/chats'
 import { editsFile } from './work-line'
 import type { ToolItem } from './work'
 import type { ChatItem } from './types'
@@ -25,7 +25,7 @@ export function verification(text: string, items: ChatItem[]) {
 
 export function replyWords(text: string, id?: string, profile?: string) {
   if (!id || !text.includes('File-mutation verifier:')) return text
-  const chat = getChat(id)
+  const chat = useChats.getState().chats[id]
   return chat && chat.profile === profile ? verification(text, chat.items)?.words ?? text : text
 }
 
@@ -50,7 +50,7 @@ async function savedReasons(id: string, profile: string) {
 
 export function FileProblem({ step }: { step: ToolItem }) {
   const { sessionId, profile, revision } = useMediaContext()
-  const chat = sessionId && getChat(sessionId)
+  const chat = sessionId && useChats.getState().chats[sessionId]
   const items = chat && chat.profile === profile ? chat.items : []
   const at = items.findIndex(i => i.id === step.id && i.kind === 'tool')
   const report = at < 0 ? undefined : items.slice(at + 1).find(i => i.kind === 'user' || i.kind === 'assistant')

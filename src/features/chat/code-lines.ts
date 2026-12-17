@@ -29,6 +29,7 @@ export function hang(line: string) {
 }
 
 export type Token = { content: string; htmlStyle?: Record<string, string> }
+const plain: Token[] = []
 
 /**
  * Pair every line of the code with whatever highlighting has caught up to it.
@@ -37,9 +38,9 @@ export type Token = { content: string; htmlStyle?: Record<string, string> }
  */
 export function lines(code: string, highlighted?: Token[][]) {
   return code.split('\n').map((text, i) => {
-    const tokens = highlighted?.[i] ?? []
+    const tokens = highlighted?.[i] ?? plain
     const done = tokens.reduce((n, t) => n + t.content.length, 0)
     const ok = done <= text.length && text.startsWith(tokens.map((t) => t.content).join(''))
-    return { tokens: ok ? tokens : [], rest: ok ? text.slice(done) : text, hang: hang(text) }
+    return { tokens: ok ? tokens : plain, rest: ok ? text.slice(done) : text, hang: hang(text) }
   })
 }

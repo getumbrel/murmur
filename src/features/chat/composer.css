@@ -1,12 +1,6 @@
 /* The composer: a floating glass capsule. While the agent works, a slow
    comet of light travels around its rim in the agent's hue. */
 
-@property --rim-angle {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
-}
-
 .composer {
   background: color-mix(in oklch, var(--bg-elevated) 82%, transparent);
   box-shadow:
@@ -37,14 +31,8 @@
   border-radius: inherit;
   padding: 1px;
   pointer-events: none;
-  background: conic-gradient(
-    from var(--rim-angle),
-    transparent 0deg,
-    color-mix(in oklch, var(--accent) 30%, transparent) 40deg,
-    var(--accent) 80deg,
-    transparent 120deg,
-    transparent 360deg
-  );
+  overflow: hidden;
+  container-type: size;
   -webkit-mask:
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
@@ -57,19 +45,45 @@
 }
 .composer[data-busy] .composer-rim {
   opacity: 0.75;
+}
+/* Keep the mask still and turn the light behind it. A square as wide as
+   the diagonal covers the box at every angle, even as the box grows. */
+.composer-rim::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 150%;
+  width: hypot(100cqw + 2px, 100cqh + 2px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  background: conic-gradient(
+    transparent 0deg,
+    color-mix(in oklch, var(--accent) 30%, transparent) 40deg,
+    var(--accent) 80deg,
+    transparent 120deg,
+    transparent 360deg
+  );
+}
+.composer[data-busy] .composer-rim::before {
   animation: composer-rim 3.6s linear infinite;
 }
 
 @keyframes composer-rim {
+  from {
+    transform: translate(-50%, -50%) rotate(0);
+  }
   to {
-    --rim-angle: 360deg;
+    transform: translate(-50%, -50%) rotate(1turn);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .composer[data-busy] .composer-rim {
-    animation: none;
     opacity: 0.35;
+  }
+  .composer[data-busy] .composer-rim::before {
+    animation: none;
   }
 }
 

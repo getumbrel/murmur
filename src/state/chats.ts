@@ -171,6 +171,7 @@ const uid = (p: string) => `${p}-${Date.now().toString(36)}-${(n++).toString(36)
 // ── Store helpers ───────────────────────────────────────────────────────────
 
 function patch(id: string, fn: (c: Chat) => Partial<Chat> | void) {
+  flushWords(id)
   useChats.setState((s) => {
     const chat = s.chats[id]
     if (!chat) return s
@@ -244,7 +245,12 @@ export async function resumeHolding<T extends { session_id: string }>(call: () =
   }
 }
 
-export const getChat = (id: string) => useChats.getState().chats[id]
+// A direct read (copy, save, send, leave) needs everything heard so far.
+// Rendering reads the published snapshot through useChats.
+export function getChat(id: string) {
+  flushWords(id)
+  return useChats.getState().chats[id]
+}
 
 // ── History ─────────────────────────────────────────────────────────────────
 
@@ -3902,6 +3908,52 @@ const ENDS_LIMIT_WAIT = new Set<string>(['message.delta', 'message.complete', 'r
 /** The agent's first words, by which Hermes has saved the message it's answering. */
 const ANSWERING = new Set<string>(['message.delta', 'reasoning.delta', 'tool.generating', 'tool.start'])
 
+// Only the words of an existing block are changing. The screen can keep its
+// rows, folds and controls while the turn itself follows the growing item.
+type Words = Extract<ChatItem, { kind: 'assistant' | 'thinking' }>
+const growing = new WeakMap<Chat, { layout: Chat; item: Words }>()
+export const chatLayout = (chat: Chat) => growing.get(chat)?.layout ?? chat
+export const liveWords = (chat: Chat) => {
+  const current = useChats.getState().chats[chat.id]
+  const change = growing.get(current)
+  return change?.layout === chat ? change.item : undefined
+}
+
+// Let the first words through at once. Gather the rest for a couple of
+// frames, even in a background tab where animation frames can stop entirely.
+const WORDS_MS = 32
+const writing = new Map<string, { item: Words; at: number; text: string; timer: ReturnType<typeof setTimeout> }>()
+
+function appendWords(id: string, kind: Words['kind'], text: string) {
+  const pending = writing.get(id)
+  if (pending) {
+    if (pending.item.kind !== kind) return false
+    pending.text += text
+    return true
+  }
+  const chat = useChats.getState().chats[id]
+  if (chat?.status !== (kind === 'assistant' ? 'working' : 'thinking')) return false
+  const { item, at } = flowTail(chat.items)
+  if (item?.kind !== kind || !item.streaming || !item.text) return false
+  writing.set(id, { item, at, text, timer: setTimeout(() => flushWords(id), WORDS_MS) })
+  return true
+}
+
+function flushWords(id: string) {
+  const pending = writing.get(id)
+  if (!pending) return
+  writing.delete(id)
+  clearTimeout(pending.timer)
+  useChats.setState((s) => {
+    const chat = s.chats[id]
+    if (chat?.items[pending.at] !== pending.item) return s
+    const item = { ...pending.item, text: pending.item.text + pending.text }
+    const updated = { ...chat, items: replaceAt(chat.items, pending.at, item) }
+    growing.set(updated, { layout: chatLayout(chat), item })
+    return { chats: { ...s.chats, [id]: updated } }
+  })
+}
+
 function onEvent(ev: GatewayEvent) {
   const runtimeId = (ev as { session_id?: string }).session_id ?? ''
   // Most events name the live session; the agent's own tapback names the stored chat.
@@ -3911,6 +3963,9 @@ function onEvent(ev: GatewayEvent) {
   if (!id) return
   const payload = ((ev as { payload?: P }).payload ?? {}) as P
   const text = typeof payload.text === 'string' ? payload.text : ''
+  if (!ev.replayed && ev.type === 'message.delta' && appendWords(id, 'assistant', text)) return
+  if (!ev.replayed && ev.type === 'reasoning.delta' && appendWords(id, 'thinking', text)) return
+  flushWords(id)
 
   // Hermes holding the reply while a limit lifts, before it tries again by itself: said as a
   // step, so the wait isn't minutes of "Thinking". Over when the reply moves on, or gives up.
@@ -4558,7 +4613,11 @@ function flowTail(items: ChatItem[]) {
   return { item: at < 0 ? undefined : items[at], at }
 }
 
-const replaceAt = (items: ChatItem[], at: number, item: ChatItem) => items.map((i, n) => (n === at ? item : i))
+const replaceAt = (items: ChatItem[], at: number, item: ChatItem) => {
+  const next = items.slice()
+  next[at] = item
+  return next
+}
 
 /** The agent carries on: its thinking is over, and so is any summarizing Hermes didn't finish. */
 function closeThinking(items: ChatItem[]) {
@@ -4758,6 +4817,10 @@ export function wireChats() {
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && readUnread())
   window.addEventListener('online', readUnread)
   gateway.onState((state, hermes) => {
+    for (const id of writing.keys()) {
+      const chat = useChats.getState().chats[id]
+      if (!chat || hermesIds().length <= 1 || hermesOf(chat.profile) === hermes) flushWords(id)
+    }
     if (state !== 'open') return
     readUnread()
     for (const chat of Object.values(useChats.getState().chats)) {

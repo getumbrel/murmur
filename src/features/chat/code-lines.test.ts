@@ -29,6 +29,14 @@ describe('hang', () => {
 
 describe('lines', () => {
   const t = (content: string) => ({ content })
+  it('keeps the same tokens on finished lines while the last line grows', () => {
+    const highlighted = [[t('one')]]
+    const first = lines('one\ntwo\nt', highlighted)
+    const next = lines('one\ntwo\nthree', highlighted)
+    expect(next[0].tokens).toBe(first[0].tokens)
+    expect(next[1].tokens).toBe(first[1].tokens)
+    expect(next[2].rest).toBe('three')
+  })
   it('is plain before any highlighting arrives', () => {
     expect(lines('a\n\nb')).toEqual([
       { tokens: [], rest: 'a', hang: 2 },

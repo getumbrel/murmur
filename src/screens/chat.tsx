@@ -2,14 +2,14 @@ import { deletedChats, onForgetKeptFor, serverGeneration, stillOn } from '@/stat
 import { useSheetState } from '@/lib/restore'
 import { cardOwner, hermesOf } from '@/hermes/instance'
 import { chooseSettingsHermes } from '@/features/connection/scope'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { useLocation } from 'wouter'
 import { MotionConfig } from 'motion/react'
 import { Info } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { changeChatName } from '@/state/search'
 import { toast } from 'sonner'
-import { AskAgainContext, Thread, type AskAgain } from '@/features/chat/thread'
+import { AskAgainContext, Thread, type AskAgain, type WordStream } from '@/features/chat/thread'
 import { RunHeader, useRunItems } from '@/features/routines/run-view'
 import { useChatName } from '@/features/chat-screen/chat-name'
 import { Composer, type ComposerHandle } from '@/features/chat/composer'
@@ -96,6 +96,8 @@ import {
   continueHere,
   replyInRun,
   createChat,
+  chatLayout,
+  liveWords,
   dismissItem,
   getChat,
   editableMessage,
@@ -198,7 +200,11 @@ function ChatView({ agentId, chatId }: ChatProps) {
 
   const isDraft = chatId === 'new'
   const id = chatId && !isDraft ? chatId : undefined
-  const chat = useChats((s) => (id && s.chats[id]?.profile === agentId ? s.chats[id] : undefined))
+  const chat = useChats((s) => (id && s.chats[id]?.profile === agentId ? chatLayout(s.chats[id]) : undefined))
+  const stream = useMemo<WordStream | undefined>(
+    () => chat && !chat.preview ? { subscribe: useChats.subscribe, read: () => liveWords(chat) } : undefined,
+    [chat],
+  )
   const [failed, setOpenError] = useState(false)
   const openError = failed || !!(id && deletedChats(agentId)?.has(id))
 
@@ -980,21 +986,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
   const whole = useMemo(() => (id && chat?.older ? () => loadWhole(id) : undefined), [id, chat?.older])
   // Find in chat: each place comes into sight in the thread, which marks nothing itself.
   const asked = useRef(0)
-  const find = useFind({
-    chat: `${agentId}/${id && id !== born.current ? id : 'new'}`,
-    items,
-    root,
-    whole,
-    show: (itemId, spot) => {
-      // (Asked again, even within the same millisecond, it's asked anew.)
-      asked.current = Math.max(Date.now(), asked.current + 1)
-      setFocus({ chat: id, id: itemId, at: asked.current, spot })
-    },
-  })
-  const doneFinding = () => {
-    find.done()
-    if (fine) composer.current?.focus()
-  }
+  const startFind = useRef<() => void>(null)
   // Going ahead without asking, for this chat: offered once Hermes has said where it stands
   // (one that doesn't say can't do it), and not where asking is off for all of Hermes.
   const unasked = chat?.unasked
@@ -1019,7 +1011,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
       return { title, text: transcript(all, { title, agent: agent.name }) }
     },
     whole,
-    find: find.start,
+    find: () => startFind.current?.(),
     more: id
       ? [
           { label: 'Chat info', icon: Info, onSelect: () => setInfo(true) },
@@ -1034,40 +1026,6 @@ function ChatView({ agentId, chatId }: ChatProps) {
         ]
       : [],
   })
-
-  // ⌘F finds in the chat, since the browser's own Find only reads the messages drawn near where
-  // you are. Pressed again from the field it's the browser's after all. ⌘G and ⇧⌘G step, as Enter
-  // does, and Esc puts it away (before it would stop a reply).
-  const finding = useRef({ find, hasMessages, doneFinding })
-  finding.current = { find, hasMessages, doneFinding }
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing) return
-      const { find, hasMessages, doneFinding } = finding.current
-      // (A sheet or a menu that's up has the keys.)
-      const over = () =>
-        !!document.querySelector(
-          '[data-sheet][data-state="open"], [role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]',
-        )
-      const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
-      const key = e.key.toLowerCase()
-      if (key === 'escape' && find.open && !mod && !over()) {
-        e.preventDefault()
-        doneFinding()
-      } else if (mod && !e.altKey && !e.shiftKey && key === 'f') {
-        if (!hasMessages || (find.open && document.activeElement === find.input.current) || over()) return
-        e.preventDefault()
-        find.start()
-      } else if (mod && !e.altKey && key === 'g' && find.open && !over()) {
-        e.preventDefault()
-        if (e.shiftKey) find.newer()
-        else find.older()
-      }
-    }
-    // (Ahead of the page's own keys: Esc here isn't Stop.)
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [])
 
   // What hangs under the header: a goal, "Not asking first", or both.
   const hangs = goal && unasked ? 2 : goal || unasked ? 1 : 0
@@ -1098,36 +1056,53 @@ function ChatView({ agentId, chatId }: ChatProps) {
       >
         {/* The agent's colour, barely there, behind the header. */}
         <Light />
-        {/* The thread dissolves into the top of the page before it reaches the bar. (Find's bar is frost, as it was.) */}
-        <HeaderFade hidden={find.open} hangs={hangs}>
-          <Light />
-        </HeaderFade>
+        <ChatFind
+          start={startFind}
+          chat={`${agentId}/${id && id !== born.current ? id : 'new'}`}
+          items={items}
+          stream={stream}
+          root={root}
+          whole={whole}
+          hasMessages={hasMessages}
+          onDone={() => { if (fine) composer.current?.focus() }}
+          show={(itemId, spot) => {
+            asked.current = Math.max(Date.now(), asked.current + 1)
+            setFocus({ chat: id, id: itemId, at: asked.current, spot })
+          }}
+        >
+          {(bar) => <>
+            {/* The thread dissolves into the top of the page before it reaches the bar. (Find's bar is frost, as it was.) */}
+            <HeaderFade hidden={!!bar} hangs={hangs}>
+              <Light />
+            </HeaderFade>
 
-        {/* The screen's heading, for finding your way by headings; the header shows the name.
-            (A chat that's gone has its own.) */}
-        {!openError && <h1 className="sr-only">{agent ? `Chat with ${agent.name}` : 'Chat'}</h1>}
+            {/* The screen's heading, for finding your way by headings; the header shows the name.
+                (A chat that's gone has its own.) */}
+            {!openError && <h1 className="sr-only">{agent ? `Chat with ${agent.name}` : 'Chat'}</h1>}
 
-        <ChatHeader
-          agent={agent}
-          orb={orb}
-          subtitle={subtitle}
-          showBack={!wide}
-          onNewChat={newChat}
-          onOpenAgent={openAgent}
-          vibes={chat?.vibes}
-          below={
-            <div className="flex flex-col gap-1.5">
-              <GoalChip goal={goal} onAction={onGoal} />
-              <AskingChip unasked={unasked} agent={agent} onAskAgain={askAgain} />
-            </div>
-          }
-          backBadge={<BackBadge unread={elsewhere.unread} waiting={elsewhere.waiting} />}
-          backHint={backHint(elsewhere.unread, elsewhere.waiting)}
-          menu={wide && hasMessages && <ChatMenuButton menu={menu} />}
-          call={agent && callAction && <CallButton name={agent.name} live={inCall} disabled={openError} plain={!wide} onCall={onCall} />}
-          titleProps={hasMessages ? menu.hold : undefined}
-          find={find.open && <FindBar find={find} onDone={doneFinding} />}
-        />
+            <ChatHeader
+              agent={agent}
+              orb={orb}
+              subtitle={subtitle}
+              showBack={!wide}
+              onNewChat={newChat}
+              onOpenAgent={openAgent}
+              vibes={chat?.vibes}
+              below={
+                <div className="flex flex-col gap-1.5">
+                  <GoalChip goal={goal} onAction={onGoal} />
+                  <AskingChip unasked={unasked} agent={agent} onAskAgain={askAgain} />
+                </div>
+              }
+              backBadge={<BackBadge unread={elsewhere.unread} waiting={elsewhere.waiting} />}
+              backHint={backHint(elsewhere.unread, elsewhere.waiting)}
+              menu={wide && hasMessages && <ChatMenuButton menu={menu} />}
+              call={agent && callAction && <CallButton name={agent.name} live={inCall} disabled={openError} plain={!wide} onCall={onCall} />}
+              titleProps={hasMessages ? menu.hold : undefined}
+              find={bar}
+            />
+          </>}
+        </ChatFind>
 
         <AskAgainContext.Provider value={whenBack}>
           <Thread
@@ -1136,6 +1111,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
             // A fresh thread per chat, except the one just started here: it carries on in place.
             key={id && id !== born.current ? id : 'new'}
             items={unshown ? NONE : items}
+            stream={stream}
             busy={busy && !unshown}
             focus={focus?.chat === id ? focus : undefined}
             agent={speaker}
@@ -1457,6 +1433,73 @@ function Light() {
     />
   )
 }
+
+// Find reads the reply as it grows, even if it's outside the rows on screen.
+// Only the bar needs to follow those changes, and only while it's open.
+function ChatFind({ start, items, stream, hasMessages, onDone, children, ...options }: Parameters<typeof useFind>[0] & {
+  start: RefObject<(() => void) | null>
+  stream?: WordStream
+  hasMessages: boolean
+  onDone: () => void
+  children: (bar: ReactNode) => ReactNode
+}) {
+  const [reading, setReading] = useState(false)
+  const active = reading ? stream : undefined
+  const words = useSyncExternalStore(active?.subscribe ?? idle, active?.read ?? noWords, noWords)
+  const current = useMemo(() => {
+    if (words?.kind !== 'assistant') return items
+    const at = items.findLastIndex((i) => i.id === words.id)
+    if (at < 0) return items
+    const copy = items.slice()
+    copy[at] = words
+    return copy
+  }, [items, words])
+  const find = useFind({ ...options, items: current })
+  if (reading !== find.open) setReading(find.open)
+  useImperativeHandle(start, () => find.start, [find.start])
+  const doneFinding = () => {
+    find.done()
+    onDone()
+  }
+
+  // ⌘F finds in the chat, since the browser's own Find only reads the messages drawn near where
+  // you are. Pressed again from the field it's the browser's after all. ⌘G and ⇧⌘G step, as Enter
+  // does, and Esc puts it away (before it would stop a reply).
+  const finding = useRef({ find, hasMessages, doneFinding })
+  finding.current = { find, hasMessages, doneFinding }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return
+      const { find, hasMessages, doneFinding } = finding.current
+      // (A sheet or a menu that's up has the keys.)
+      const over = () =>
+        !!document.querySelector(
+          '[data-sheet][data-state="open"], [role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]',
+        )
+      const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+      const key = e.key.toLowerCase()
+      if (key === 'escape' && find.open && !mod && !over()) {
+        e.preventDefault()
+        doneFinding()
+      } else if (mod && !e.altKey && !e.shiftKey && key === 'f') {
+        if (!hasMessages || (find.open && document.activeElement === find.input.current) || over()) return
+        e.preventDefault()
+        find.start()
+      } else if (mod && !e.altKey && key === 'g' && find.open && !over()) {
+        e.preventDefault()
+        if (e.shiftKey) find.newer()
+        else find.older()
+      }
+    }
+    // (Ahead of the page's own keys: Esc here isn't Stop.)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+
+  return children(find.open && <FindBar find={find} onDone={doneFinding} />)
+}
+const idle = () => () => {}
+const noWords = () => undefined
 
 /**
  * The store tags items with who said them (for groups); one-to-one, the name

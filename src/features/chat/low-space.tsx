@@ -4,7 +4,7 @@ import { create } from 'zustand'
 import { Button } from '@/ui/button'
 import { Sheet } from '@/ui/sheet'
 import { useAgent } from '@/state/agents'
-import { chatOfLive, getChat, runSlash } from '@/state/chats'
+import { chatOfLive, runSlash, useChats } from '@/state/chats'
 
 // Running out of room where an agent lives. Hermes says so in its own words,
 // a command to type among them, as a notice that stays. Here it's a line that
@@ -87,7 +87,7 @@ export function showLowSpace(n: { text?: unknown; detail?: unknown }, id: string
 export function LowSpaceHost() {
   const { asked, open } = useLowSpace()
   const chat = asked?.chat
-  const agent = useAgent(chat ? getChat(chat)?.profile : undefined)
+  const agent = useAgent(chat ? useChats.getState().chats[chat]?.profile : undefined)
   const [saving, setSaving] = useState<Answer>()
   const [failed, setFailed] = useState(false)
   const facts = asked?.facts ?? { helps: false }

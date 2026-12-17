@@ -10,6 +10,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
   type RefObject,
@@ -66,6 +67,12 @@ import { toolDisplay } from './work-line'
 import { expectFrames } from '@/state/browser-frames'
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
+
+export type WordStream = {
+  subscribe: (changed: () => void) => () => void
+  read: () => Of<'assistant' | 'thinking'> | undefined
+}
+const noStream: WordStream = { subscribe: () => () => {}, read: () => undefined }
 
 type Block =
   /** `alone`: a step that stands on its own line, which the steps after it don't join. */
@@ -465,6 +472,7 @@ type Props = Handlers &
     remember?: string
     /** As it was on this device, while the saved messages are being read. */
     preview?: boolean
+    stream?: WordStream
     items: ChatItem[]
     busy: boolean
     /** The agent this chat is with; colours the working orb in one-to-one chats. */
@@ -558,6 +566,7 @@ function Earlier({ load, root }: { load: () => Promise<void>; root: RefObject<HT
 
 export function Thread({
   remember,
+  stream,
   preview = false,
   items,
   busy,
@@ -1159,6 +1168,7 @@ export function Thread({
                           const last = row.id === lastTurn
                           content = (
                             <Turn
+                              stream={last ? stream : undefined}
                               speakKey={`${media.sessionId ?? ''}:${row.id}`}
                               sections={row.sections}
                               stoppedAfter={row.stoppedAfter}
@@ -1527,6 +1537,7 @@ const UserMessage = memo(function UserMessage({
 })
 
 type TurnProps = Handlers & {
+  stream?: WordStream
   stoppedAfter?: number
   /** Identifies this reply while it's read aloud. */
   speakKey: string
@@ -1569,6 +1580,7 @@ const sameTurn = (a: TurnProps, b: TurnProps) =>
   })
 
 const Turn = memo(function Turn({
+  stream = noStream,
   stoppedAfter,
   speakKey,
   sections,
@@ -1590,9 +1602,11 @@ const Turn = memo(function Turn({
   onStopHelper,
   onContinue,
 }: TurnProps) {
+  const words = useSyncExternalStore(stream.subscribe, stream.read, stream.read)
+  const said = (item: Of<'assistant'>) => words?.id === item.id ? words.text : item.text
   const texts = sections
     .flatMap((s) => s.blocks)
-    .flatMap((b) => (b.kind === 'text' && b.item.text ? [b.item.text] : []))
+    .flatMap((b) => (b.kind === 'text' && b.item.text ? [said(b.item)] : []))
   const text = texts.map(proseOf).filter(Boolean).join('\n\n')
   // Files the reply itself delivers aren't shown twice under the tool that made them.
   const delivered = new Set(texts.flatMap(mediaPathsOf))
@@ -1702,6 +1716,9 @@ const Turn = memo(function Turn({
               const liveBlock = live && lastSection && bi === section.blocks.length - 1
               switch (block.kind) {
                 case 'work': {
+                  const steps = words?.kind === 'thinking'
+                    ? block.items.map((i) => i.id === words.id ? words : i)
+                    : block.items
                   const made = block.items
                     .flatMap((i) => (i.kind === 'tool' && i.media ? i.media : []))
                     .filter((m) => !delivered.has(m))
@@ -1710,7 +1727,7 @@ const Turn = memo(function Turn({
                   const routines = block.items.flatMap((i) => (i.kind === 'tool' && i.routineId ? [i.routineId] : []))
                   return (
                     <Fragment key={`work-${nth}`}>
-                      <Work items={block.items} live={liveBlock} hue={hue} seed={seed} stoppedAfter={si === 0 && bi === 0 ? stoppedAfter : undefined} />
+                      <Work items={steps} live={liveBlock} hue={hue} seed={seed} stoppedAfter={si === 0 && bi === 0 ? stoppedAfter : undefined} />
                       {who &&
                         browsers.get(block.id)?.map((browsing) => (
                           <BrowserCard
@@ -1738,7 +1755,7 @@ const Turn = memo(function Turn({
                     // they're all there.
                     <div key={block.id} dir="auto" data-message={block.id} data-quotable={block.item.streaming ? undefined : ''}
                       className={stoppedAfter != null ? 'text-ink-3 [&_.md]:text-ink-3!' : undefined}>
-                      <RichText text={block.item.text} streaming={block.item.streaming} />
+                      <RichText text={said(block.item)} streaming={block.item.streaming} />
                     </div>
                   )
                 case 'plan':

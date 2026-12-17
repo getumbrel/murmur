@@ -374,6 +374,9 @@
    moves only the word itself, never the text around it. */
 .md-streaming [data-sd-animate] {
   position: relative;
+  --sd-animation: sd-murmur;
+  --sd-duration: 140ms;
+  --sd-easing: var(--ease-out);
 }
 
 @keyframes sd-murmur {

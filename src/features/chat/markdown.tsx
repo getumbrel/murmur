@@ -1,5 +1,7 @@
 import { isValidElement, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
+  Block,
+  type BlockProps,
   Streamdown,
   defaultRehypePlugins,
   defaultRemarkPlugins,
@@ -7,6 +9,7 @@ import {
   type Components,
 } from 'streamdown'
 import { Check, Copy } from 'lucide-react'
+import { animation, gatherWords, wordRun } from './streaming-words'
 import { useCopy } from './use-copy'
 import { isDrawn, lines, type Token } from './code-lines'
 import { HostImage, RemoteImage } from '@/features/media/blocks'
@@ -80,23 +83,28 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
       </div>
       <pre>
         <code>
-          {rows.map((row, i) => (
-            <span key={i} className="md-line" style={{ '--hang': row.hang } as CSSProperties}>
-              {row.tokens.map((t, j) => (
-                <span key={j} style={t.htmlStyle as CSSProperties}>
-                  {t.content}
-                </span>
-              ))}
-              {row.rest}
-              {/* The line break stays in the text, so selecting by hand copies every line, empty ones too. */}
-              {i < rows.length - 1 && '\n'}
-            </span>
-          ))}
+          {rows.map((row, i) => <CodeLine key={i} {...row} newline={i < rows.length - 1} />)}
         </code>
       </pre>
     </div>
   )
 }
+
+// The highlighter carries finished lines forward with the very same tokens.
+const CodeLine = memo(function CodeLine({ tokens, rest, hang, newline }: ReturnType<typeof lines>[number] & { newline: boolean }) {
+  return (
+    <span className="md-line" style={{ '--hang': hang } as CSSProperties}>
+      {tokens.map((t, j) => (
+        <span key={j} style={t.htmlStyle as CSSProperties}>
+          {t.content}
+        </span>
+      ))}
+      {rest}
+      {/* Keep the line break in the text so selecting by hand copies empty lines too. */}
+      {newline && '\n'}
+    </span>
+  )
+})
 
 /** A fenced block: a ```mermaid one is drawn as the diagram it describes, anything else is code. */
 function Fence({ className, children }: { className?: string; children?: ReactNode }) {
@@ -135,6 +143,7 @@ function Table({ children }: { children: ReactNode }) {
 }
 
 const components: Components = {
+  words: ({ node }) => wordRun(node),
   a: ({ href, children }) => <DocumentLink href={href}>{children}</DocumentLink>,
   code: (props) => <Fence className={props.className} children={props.children} />,
   inlineCode: ({ children }) => <code className="md-inline">{children}</code>,
@@ -178,15 +187,6 @@ function MarkdownImage({ src, alt }: { src: string; alt: string }) {
   return null
 }
 
-// New words rise in: ~140ms of opacity and a 2px lift (`sd-murmur` in markdown.css), gently staggered.
-const animation = {
-  animation: 'murmur',
-  duration: 140,
-  easing: 'cubic-bezier(.16,1,.3,1)',
-  sep: 'word',
-  stagger: 16,
-  maxBacklogMs: 160,
-} as const
 const off = { enabled: false }
 
 type MdNode = { type: string; value?: string; children?: MdNode[] }
@@ -210,6 +210,15 @@ function breaks() {
 const remarkPlugins = [...Object.values(defaultRemarkPlugins), breaks]
 const rehypeDefaults = Object.values(defaultRehypePlugins)
 
+function StreamingBlock(props: BlockProps) {
+  const { rehypePlugins, animatePlugin } = props
+  const plugins = useMemo(
+    () => animatePlugin ? [...(rehypePlugins ?? []), gatherWords] : rehypePlugins,
+    [animatePlugin, rehypePlugins],
+  )
+  return <Block {...props} rehypePlugins={plugins} />
+}
+
 /** Assistant prose. Streams smoothly: blocks are memoised and new words fade in. */
 export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
   // @mentions become chips once we know who can be mentioned. (Streamdown
@@ -231,6 +240,7 @@ export const Markdown = memo(function Markdown({ text, streaming }: { text: stri
       mode={mode}
       isAnimating={streaming}
       animated={animation}
+      BlockComponent={StreamingBlock}
       components={components}
       remarkPlugins={remarkPlugins}
       rehypePlugins={rehypePlugins}
