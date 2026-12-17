@@ -18,9 +18,12 @@ import { useMemo, useRef } from 'react'
 import { create } from 'zustand'
 import { api, HermesError } from '@/hermes/rest'
 import { listProfiles } from '@/hermes/compat'
+import { background } from '@/hermes/background'
+import type { RosterDetails } from '@/hermes/roster'
 import { rpc } from '@/hermes/gateway'
-import { hermesOf } from '@/hermes/instance'
+import { hermesOf, profileOf } from '@/hermes/instance'
 import { readsFor } from '@/state/seen'
+import { serverGeneration } from '@/state/kept'
 import { agentZone, ensureAgentTimezone } from '@/state/timezone'
 import {
   dayPreset,
@@ -337,15 +340,17 @@ export function useRoutineRuns(agentId: string | undefined) {
 }
 
 /** An agent's runs as `useRoutineRuns` reads them, with each one's own title for the name. */
-export async function fetchRoutineRuns(agentId: string) {
+export async function fetchRoutineRuns(agentId: string, signal?: AbortSignal) {
+  // Home looks ahead for every agent. On an agent's own page someone is waiting for these.
+  const read = <T>(ask: () => Promise<T>) => signal ? background(agentId, ask, signal) : ask()
   const reads = readsFor(agentId)
   // Only Hermes's scheduler makes chats from "cron", so these are all runs.
-  const res = await api.get<{ sessions?: SessionRow[] }>(
-    `/api/sessions?${p(agentId)}&source=cron&order=recent&limit=100`,
-  )
+  const res = await read(() => api.get<{ sessions?: SessionRow[] }>(
+    `/api/sessions?${p(agentId)}&source=cron&order=recent&limit=100`, { signal },
+  ))
   const rows = res.sessions ?? []
   reads(rows)
-  await placeRuns(agentId, rows)
+  await placeRuns(agentId, rows, read)
   return rows.map((s) => {
     const at = (s.started_at ?? 0) * 1000
     return {
@@ -372,7 +377,7 @@ export async function fetchRoutineRuns(agentId: string) {
 export type RunOf = { routineId?: string } | null
 
 const placed = new Map<string, RunOf>()
-const placedKey = (agentId: string, chatId: string) => `${agentId}\n${chatId}`
+const placedKey = (agentId: string, chatId: string) => `${serverGeneration(hermesOf(agentId))}\n${agentId}\n${chatId}`
 
 /** What's known of a chat without asking: its id, or an earlier answer. */
 function knownRun(agentId: string, chatId: string): RunOf | undefined {
@@ -386,11 +391,14 @@ export function knowRun(agentId: string, chatId: string, run: RunOf) {
 }
 
 /** Whether a chat is one of a routine's runs, and whose. */
-export async function runOf(agentId: string, chatId: string): Promise<RunOf> {
+export async function runOf(agentId: string, chatId: string, details?: RosterDetails): Promise<RunOf> {
   const known = knownRun(agentId, chatId)
   if (known !== undefined) return known
   try {
-    const row = await api.get<SessionRow>(`/api/sessions/${encodeURIComponent(chatId)}?${p(agentId)}`)
+    const row = details
+      ? (await details(profileOf(agentId), chatId, 'source')).row
+      : await api.get<SessionRow>(`/api/sessions/${encodeURIComponent(chatId)}?${p(agentId)}`)
+    if (!row.source) return null
     const run = row.source === 'cron' ? { routineId: row.cron_job_id || undefined } : null
     knowRun(agentId, chatId, run)
     return run
@@ -429,22 +437,22 @@ export function useRunOf(agentId: string | undefined, chatId: string | undefined
 const FEW = 3
 
 /** Learns whose each of these runs is, asking Hermes only about the ones that don't say. */
-async function placeRuns(agentId: string, rows: SessionRow[]) {
+async function placeRuns(agentId: string, rows: SessionRow[], read: <T>(ask: () => Promise<T>) => Promise<T>) {
   for (const s of rows) if (s.cron_job_id) knowRun(agentId, s.id, { routineId: s.cron_job_id })
   let unplaced = rows.filter((s) => knownRun(agentId, s.id) === undefined)
   if (unplaced.length > FEW) {
     // A first look: each routine says which runs are its own.
-    const jobs = await api.get<RawJob[]>(`/api/cron/jobs?${p(agentId)}`).catch(() => [])
+    const jobs = await read(() => api.get<RawJob[]>(`/api/cron/jobs?${p(agentId)}`)).catch(() => [])
     await Promise.all(
       (Array.isArray(jobs) ? jobs : []).map(async (j) => {
-        const res = await api.get<{ runs?: SessionRow[] }>(`${job(j.id, agentId, 'runs')}&limit=100`).catch(() => null)
+        const res = await read(() => api.get<{ runs?: SessionRow[] }>(`${job(j.id, agentId, 'runs')}&limit=100`)).catch(() => null)
         for (const r of res?.runs ?? []) if (r.source === 'cron') knowRun(agentId, r.id, { routineId: j.id })
       }),
     )
     unplaced = unplaced.filter((s) => knownRun(agentId, s.id) === undefined)
   }
   // A new run, or one of a routine that's gone: it says itself. One that can't goes by its title.
-  await Promise.all(unplaced.map((s) => runOf(agentId, s.id).catch(() => null)))
+  await Promise.all(unplaced.map((s) => read(() => runOf(agentId, s.id)).catch(() => null)))
 }
 
 /** One routine's runs, newest first, as `useJobRuns` reads them (for `useQueries`). */

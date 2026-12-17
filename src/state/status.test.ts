@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/hermes/gateway', () => ({ gateway: { stateOf: () => 'open', onEvent: vi.fn(), onState: vi.fn() }, rpc: vi.fn() }))
+vi.mock('@/hermes/gateway', () => ({ chatModel: vi.fn(() => 'gateway'), gateway: { stateOf: () => 'open', onEvent: vi.fn(), onState: vi.fn() }, rpc: vi.fn() }))
 vi.mock('@/hermes/compat', () => ({ listEveryProfile: async () => [{ name: 'ada' }] }))
 const chats: Record<string, { id?: string; status: string; items: unknown[]; runtimeId?: string }> = {}
 vi.mock('@/state/chats', () => ({
@@ -259,4 +259,118 @@ it('shares a completed activity check with later listeners to the same change', 
   await refreshActivity({ ...change })
   await refreshActivity()
   expect(rpc).toHaveBeenCalledTimes(3)
+})
+
+it('keeps unanswered agents busy, and waits for one check covering all changes during a poll', async () => {
+  const { rpc } = await import('@/hermes/gateway')
+  const { refreshActivity } = await import('./status')
+  const ask = vi.mocked(rpc).mockReset()
+  const row = (profile: string) => ({ profile, session_key: profile + '-chat', status: 'waiting', title: profile })
+  useStatus.setState({ remote: {}, owners: {}, finished: {} })
+  ask.mockResolvedValueOnce({ sessions: [row('atlas'), row('ada')] })
+  await refreshActivity()
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(useStatus.getState().owners['atlas-chat']).toBe('atlas')
+  let first!: (value: unknown) => void
+  let second!: (value: unknown) => void
+  ask.mockReturnValueOnce(new Promise(done => { first = done })).mockReturnValueOnce(new Promise(done => { second = done }))
+  const poll = refreshActivity()
+  await Promise.resolve()
+  const change = (profile: string) => ({ type: 'sessions.changed' as const, payload: { profiles: [profile] } })
+  const event = change('atlas')
+  const after = vi.fn()
+  const lists = refreshActivity(event).then(after)
+  const more = refreshActivity(change('sky'))
+  first({ sessions: [], partial: true, missing: ['atlas'] })
+  await poll
+  expect(useStatus.getState().remote).toEqual({ 'atlas-chat': { status: 'waiting', title: 'atlas' } })
+  expect(useStatus.getState().finished).toEqual({ ada: true })
+  expect(after).not.toHaveBeenCalled()
+  second({ sessions: [row('sky')] })
+  await Promise.all([lists, more, refreshActivity(event)])
+  expect(after).toHaveBeenCalledOnce()
+  expect(ask).toHaveBeenCalledTimes(3)
+  expect(ask.mock.calls[2][1]).toEqual({ profiles: ['atlas', 'sky'] })
+  expect(Object.keys(useStatus.getState().remote)).toEqual(['sky-chat'])
+  ask.mockResolvedValue({ sessions: [], partial: true })
+  await refreshActivity({ type: 'sessions.changed', payload: { profiles: ['sky'], full_refresh: true } })
+  expect(ask.mock.calls.at(-1)?.[1]).toEqual({})
+  expect(useStatus.getState().remote['sky-chat'].status).toBe('waiting')
+})
+
+it('ends a chat reported idle in a partial list and keeps the one it omitted', async () => {
+  const { rpc } = await import('@/hermes/gateway')
+  const { refreshActivity } = await import('./status')
+  const first = { profile: 'ada', session_key: 'a', status: 'working', title: 'First' }
+  const other = { ...first, session_key: 'b', title: 'Other' }
+  useStatus.setState({ remote: {}, owners: {}, finished: {} })
+  vi.mocked(rpc).mockReset()
+    .mockResolvedValueOnce({ sessions: [first, other] })
+    .mockResolvedValueOnce({ sessions: [{ ...first, status: 'idle' }], partial: true, missing: ['ada'] })
+  await refreshActivity()
+  await refreshActivity({ type: 'sessions.changed', payload: { profiles: ['ada'] } })
+  expect(useStatus.getState().remote).toEqual({ b: { status: 'working', title: 'Other' } })
+  expect(useStatus.getState().finished).toEqual({ ada: true })
+})
+
+it.each(['agent', 'server'])('quietly drops stale activity after two consecutive misses from the %s', async source => {
+  vi.useFakeTimers()
+  vi.stubGlobal('document', { visibilityState: 'visible' })
+  const { rpc, chatModel } = await import('@/hermes/gateway')
+  const { refreshActivity } = await import('./status')
+  const ask = vi.mocked(rpc).mockReset()
+  if (source === 'server') vi.mocked(chatModel).mockReturnValue('legacy')
+  const live = { sessions: [
+    { profile: 'ada', session_key: 'a', status: 'working', title: 'First' },
+    { profile: 'ada', session_key: 'b', status: 'waiting', title: 'Other' },
+  ] }
+  const miss = () => source === 'server'
+    ? ask.mockRejectedValueOnce(Error('unreachable'))
+    : ask.mockResolvedValueOnce({ sessions: [], partial: true, missing: ['ada'] })
+  useStatus.setState({ remote: {}, owners: {}, finished: {} })
+  try {
+    ask.mockResolvedValueOnce(live)
+    await refreshActivity()
+    miss()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(Object.keys(useStatus.getState().remote)).toEqual(['a', 'b'])
+    // An unchanged answer still starts the count over.
+    ask.mockResolvedValueOnce(live)
+    await vi.advanceTimersByTimeAsync(3000)
+    miss()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(Object.keys(useStatus.getState().remote)).toEqual(['a', 'b'])
+    miss()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(useStatus.getState().remote).toEqual({})
+    expect(useStatus.getState().finished).toEqual({})
+    await vi.advanceTimersByTimeAsync(7000)
+    expect(ask).toHaveBeenCalledTimes(5)
+  } finally {
+    vi.mocked(chatModel).mockReturnValue('gateway')
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('asks just the busy agents between whole checks, and the dashboard only once', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('document', { visibilityState: 'visible' })
+  const { rpc, chatModel } = await import('@/hermes/gateway')
+  const { refreshActivity } = await import('./status')
+  const ask = vi.mocked(rpc).mockReset().mockResolvedValue({
+    sessions: [{ profile: 'sky', session_key: 'c', status: 'working', title: 'Sky' }],
+  })
+  try {
+    await refreshActivity()
+    await vi.advanceTimersByTimeAsync(20_001)
+    expect(ask.mock.calls.map(c => c[1])).toEqual([{}, ...Array(6).fill({ profiles: ['sky'] }), {}])
+    vi.mocked(chatModel).mockReturnValueOnce('legacy')
+    await refreshActivity({ type: 'sessions.changed', payload: { profiles: ['ada', 'sky'] } })
+    expect(ask.mock.calls.at(-1)?.[1]).toEqual({})
+    expect(ask).toHaveBeenCalledTimes(9)
+  } finally {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
 })

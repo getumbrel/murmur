@@ -332,3 +332,28 @@ describe('what an agent made', () => {
     }
   })
 })
+
+it('shares three readers among all the agents on each Hermes', async () => {
+  const peak = [0, 0]
+  const active = [0, 0]
+  const order: string[] = []
+  const servers = peak.map((_, i) => ({
+    ...fakeHermes().hermes,
+    read: async <T,>(path: string) => {
+      peak[i] = Math.max(peak[i], ++active[i])
+      await Promise.resolve()
+      active[i]--
+      if (path.includes('/messages')) {
+        if (!i) order.push(new URL(path, 'http://test').searchParams.get('profile')!)
+        return { messages: [] } as T
+      }
+      return { sessions: Array.from({ length: 9 }, (_, n) => ({ id: 'c' + n, last_active: 1 })) } as T
+    },
+  }))
+  const made = createMade({ hermes: id => servers[Number(id)], file: id => join(dir, id) })
+  await Promise.all(['0', '1'].flatMap(id => ['atlas', 'ada', 'sky', 'maple'].map(name => made.refresh(id, name))))
+  expect(peak).toEqual([3, 3])
+  expect(order).toHaveLength(36)
+  expect(order.indexOf('ada')).toBeLessThan(order.lastIndexOf('atlas'))
+  made.flush()
+})

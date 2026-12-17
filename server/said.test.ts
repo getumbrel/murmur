@@ -1729,3 +1729,21 @@ it('a malformed array entry is not a confirmed removal', async () => {
   const result = await again('h1', WHOLE_MS + 1)
   expect(result.said.c?.text).toBe('known answer')
 })
+
+it('asks again soon when another look took the last place in the queue', async () => {
+  vi.useFakeTimers()
+  try {
+    const { state, said } = setup()
+    state.slow = 10
+    const asks = Array.from({ length: 35 }, (_, i) => said.answer('h1', 'agent' + i))
+    await vi.advanceTimersByTimeAsync(2000)
+    const answers = await Promise.all(asks)
+    expect(answers.map((answer, i) => answer.reading ? i : -1).filter(i => i >= 0)).toEqual([2])
+    const poll = said.answer('h1', 'agent2', true)
+    await vi.advanceTimersByTimeAsync(100)
+    expect((await poll).reading).toBe(false)
+    expect(state.peeks).toBe(35)
+  } finally {
+    vi.useRealTimers()
+  }
+})

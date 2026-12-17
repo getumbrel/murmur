@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import { useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { background } from '@/hermes/background'
 import { api, within } from '@/hermes/rest'
 import { gateway } from '@/hermes/gateway'
 import { scoped } from '@/hermes/instance'
@@ -68,20 +69,28 @@ async function readAccess(agentId: string) {
 
 let wired = false
 /** Hermes says when anyone's list moves; every agent's is looked at again. */
-function wire(qc: QueryClient) {
+export function wireAccess(qc: QueryClient) {
   if (wired) return
   wired = true
   let timer: ReturnType<typeof setTimeout> | undefined
   gateway.onEvent((ev) => {
     if (ev.type !== 'pairing.changed') return
     clearTimeout(timer)
-    timer = setTimeout(() => qc.invalidateQueries({ queryKey: ['access'] }), 300)
+    timer = setTimeout(async () => {
+      // Even a first look may still be waiting its turn. Let the event go straight through.
+      const access = { queryKey: ['access'] }
+      await qc.cancelQueries(access)
+      await qc.invalidateQueries(access)
+    }, 300)
   })
 }
 
-const query = (agentId: string) => ({
+export const accessQuery = (agentId: string, ahead = false) => ({
   queryKey: accessKey(agentId),
-  queryFn: () => readAccess(agentId),
+  queryFn: ({ signal, client }: { signal: AbortSignal; client: QueryClient }) =>
+    ahead && !client.getQueryState(accessKey(agentId))?.isInvalidated
+      ? background(agentId, () => readAccess(agentId), signal)
+      : readAccess(agentId),
   staleTime: 30_000,
   // A request appears without a word from Hermes when its event is missed; look now and then.
   refetchInterval: 60_000,
@@ -90,9 +99,9 @@ const query = (agentId: string) => ({
 /** One agent's requests and who's allowed. */
 export function useAccess(agentId: string, { enabled = true } = {}) {
   const qc = useQueryClient()
-  wire(qc)
+  wireAccess(qc)
   const ignored = useIgnored()
-  const res = useQuery({ ...query(agentId), enabled })
+  const res = useQuery({ ...accessQuery(agentId), enabled })
   const data = useMemo(
     () => res.data && { ...res.data, pending: res.data.pending.filter((r) => !ignored.has(r.requestId)) },
     [res.data, ignored],
@@ -103,10 +112,10 @@ export function useAccess(agentId: string, { enabled = true } = {}) {
 /** Everyone waiting to talk to any agent, newest first. */
 export function useAccessRequests(): AccessRequest[] {
   const qc = useQueryClient()
-  wire(qc)
+  wireAccess(qc)
   const ignored = useIgnored()
   const agents = useAgents().data
-  const results = useQueries({ queries: (agents ?? []).map((a) => query(a.id)) })
+  const results = useQueries({ queries: (agents ?? []).map((a) => accessQuery(a.id, true)) })
   const just = useJustAllowed((s) => s.byId)
   const all = results.flatMap((r) => r.data?.pending ?? [])
   const key = all.map((r) => r.requestId).join()

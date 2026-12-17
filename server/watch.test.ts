@@ -804,3 +804,132 @@ it.each([false, true])('withholds a question replaced while reading its version 
   expect(await watcher.selection('c')).toBeUndefined()
   expect((await watcher.selection('c'))?.ask?.words).toBe('second')
 })
+
+it('asks only who changed, retains missing turns and retries just the missing and busy agents', async () => {
+  let now = 100_000
+  const asked: string[] = []
+  const told: Moment[] = []
+  let failing = false
+  const states = new Map([['ada', 'working'], ['atlas', 'waiting']])
+  const wire = gatewayWire(async <T,>(method: string, params: Record<string, unknown>) => {
+    if (method === 'profiles.list') return { profiles: ['ada', 'atlas', 'sky'].map(name => ({ name })) } as T
+    if (method === 'approval.pending') return { approvals: [] } as T
+    if (method === 'session.events.since') return { open_requests: [{ id: 'ask', method: 'approval', params: { command: 'ls' } }] } as T
+    if (method !== 'session.active_list') throw Error(method)
+    const profile = String(params.profile)
+    asked.push(profile)
+    if (failing && profile === 'atlas') return { sessions: [], partial: true } as T
+    const status = states.get(profile)
+    return { sessions: status ? [{ id: profile, session_key: profile, source: 'gui', status, message_count: 2 }] : [] } as T
+  })
+  const watcher = createWatcher({
+    call: wire.call, byProfile: () => true, now: () => now, tell: m => void told.push(m),
+    get: async <T,>(path: string) => path.endsWith('/status') ? null : {
+      messages: [{ role: 'assistant', content: 'Done', timestamp: 101 }],
+    } as T,
+  })
+  await watcher.chats()
+  expect(asked.splice(0)).toEqual(['ada', 'atlas', 'sky'])
+  expect(told.map(m => m.kind)).toEqual(['ask'])
+  now += 300
+  failing = true
+  watcher.heard({ type: 'sessions.changed', payload: { profiles: ['atlas'] } })
+  await watcher.chats()
+  expect(asked.splice(0)).toEqual(['atlas'])
+  expect(told.map(m => m.kind)).toEqual(['ask'])
+  now += 1700
+  states.set('ada', 'idle')
+  await watcher.chats()
+  expect(asked.splice(0).sort()).toEqual(['ada', 'atlas'])
+  expect(told.map(m => m.kind)).toEqual(['ask', 'note'])
+  expect(watcher.busy()).toBe(true)
+  expect(watcher.nextLook()).toBe(8000)
+  failing = false
+  now += 2000
+  watcher.heard({ type: 'sessions.changed', payload: { profiles: ['atlas'] } })
+  await watcher.chats()
+  expect(asked.splice(0)).toEqual(['atlas'])
+  expect(watcher.nextLook()).toBe(2000)
+  expect(told.map(m => m.kind)).toEqual(['ask', 'note'])
+  now += 6000
+  states.set('sky', 'idle')
+  await watcher.chats()
+  expect(asked.splice(0)).toEqual(['ada', 'atlas', 'sky'])
+  // Sky's short reply was before the last look at Atlas, but after the last one at Sky.
+  expect(told.at(-1)).toMatchObject({ kind: 'note', note: { href: '/chat/sky/sky' } })
+  watcher.reconnect()
+  await watcher.chats()
+  expect(asked.splice(0)).toEqual(['ada', 'atlas', 'sky'])
+  watcher.heard({ type: 'sessions.changed', payload: { changes: [{ profile: 'ada', full_refresh: true }] } })
+  await watcher.chats()
+  expect(asked).toEqual(['ada', 'atlas', 'sky'])
+})
+
+it('announces a question returned in a partial list right away and leaves an omitted turn alone', async () => {
+  const told: Moment[] = []
+  const observed = vi.fn()
+  const first = { id: 'one', session_key: 'a', source: 'gui', status: 'working' }
+  const other = { ...first, id: 'two', session_key: 'b' }
+  let partial = false
+  const wire = gatewayWire(async <T,>(method: string) => {
+    if (method === 'profiles.list') return { profiles: [{ name: 'atlas' }] } as T
+    if (method === 'approval.pending') return { approvals: [] } as T
+    if (method === 'session.events.since') return { open_requests: [{ id: 'ask', method: 'approval', params: { command: 'ls' } }] } as T
+    if (method === 'session.active_list') return { partial, sessions: partial ? [{ ...first, status: 'waiting' }] : [first, other] } as T
+    throw Error(method)
+  })
+  const watcher = createWatcher({
+    call: wire.call, byProfile: () => true, get: async () => null, tell: m => void told.push(m), observed,
+  })
+  await watcher.chats()
+  partial = true
+  watcher.heard({ type: 'sessions.changed', payload: { profiles: ['atlas'] } })
+  await watcher.chats()
+  expect(told.map(m => m.kind)).toEqual(['ask'])
+  const current = observed.mock.calls.at(-1)![0]
+  expect(current.get('a')).toMatchObject({ status: 'waiting' })
+  expect(current.has('b')).toBe(true)
+  expect(current.get('b')).toBeUndefined()
+  expect((await watcher.selection('a'))?.state).toBe('asking')
+  await expect(watcher.selection('b')).rejects.toThrow('Incomplete active list')
+})
+
+it('waits before polling again when a change throws after the active list arrived', async () => {
+  const watcher = createWatcher({
+    call: async <T,>() => ({ sessions: [] }) as T, get: async () => null, tell: () => {},
+    changedChat: () => { throw Error('could not deliver') },
+  })
+  watcher.heard({ type: 'sessions.changed', payload: { changes: [{ profile: 'ada', session_ids: ['c'] }] } })
+  await expect(watcher.chats()).rejects.toThrow('could not deliver')
+  expect(watcher.nextLook()).toBeGreaterThan(0)
+})
+
+it('retries a missing agent once, then waits for whole checks even while another agent is busy', async () => {
+  let now = 100_000
+  const asked: string[] = []
+  let working = true
+  const wire = gatewayWire(async <T,>(method: string, params: Record<string, unknown>) => {
+    if (method === 'profiles.list') return { profiles: [{ name: 'ada' }, { name: 'atlas' }] } as T
+    if (method !== 'session.active_list') throw Error(method)
+    asked.push(String(params.profile))
+    if (params.profile === 'atlas') throw Error('away')
+    return { sessions: [{ id: 'c', session_key: 'c', source: 'gui', status: working ? 'working' : 'idle' }] } as T
+  })
+  const watcher = createWatcher({
+    call: wire.call, byProfile: () => true, now: () => now, tell: () => {},
+    get: async <T,>() => ({ messages: [{ role: 'assistant', content: 'Done' }] }) as T,
+  })
+  const poll = async () => {
+    now += watcher.nextLook()
+    await watcher.chats()
+    return asked.splice(0).sort()
+  }
+  expect(await poll()).toEqual(['ada', 'atlas'])
+  expect(watcher.nextLook()).toBe(2000)
+  expect(await poll()).toEqual(['ada', 'atlas'])
+  working = false
+  expect(await poll()).toEqual(['ada'])
+  expect(watcher.nextLook()).toBe(6000)
+  expect(await poll()).toEqual(['ada', 'atlas'])
+  expect(watcher.nextLook()).toBe(10_000)
+})

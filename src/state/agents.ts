@@ -29,10 +29,11 @@ import { chatOfRoutine, fetchRunResult, knowRun, runOf } from '@/state/routines'
 import { withReply } from '@/features/home/newest'
 import type { Part } from '@/features/home/windows'
 import { onChatMoment, refreshActivity } from '@/state/status'
-import { askRead, readsFor } from '@/state/seen'
+import { rosterDetails, type RosterDetails } from '@/hermes/roster'
+import { askRead, readOrder, readsFor } from '@/state/seen'
 import { tellTabs } from './tabs'
 import { forgetSaid } from '@/state/said'
-import { agentListed, agentRemoved, collectChats, deletedChats, forgetKeptAgent, onForgetKeptFor, rosterRevision, stillOn } from '@/state/kept'
+import { agentListed, agentRemoved, collectChats, deletedChats, forgetKeptAgent, onForgetKeptFor, rosterRevision, serverGeneration, stillOn } from '@/state/kept'
 import { forgetChats } from '@/state/chats'
 import { forgetAgentPlaces } from '@/lib/restore'
 import { atAddress } from './connection'
@@ -258,13 +259,13 @@ const quietRun = (s: LastSession) =>
  * page starts one each time it's opened, and one Murmur just started is still
  * on its way (it's in its own chat screen till then).
  */
-export async function placeLastChats<P extends Profile>(profiles: P[]): Promise<P[]> {
+export async function placeLastChats<P extends Profile>(profiles: P[], details?: RosterDetails): Promise<P[]> {
   return Promise.all(
     profiles.map(async (p) => {
       if (!p.last_session?.id) return p
       const blank = p.last_session.message_count === 0
-      const last = blank ? p.last_session : { ...p.last_session, run: Boolean(await runOf(p.name, p.last_session.id).catch(() => null)) }
-      if (!blank && !quietRun(last)) return { ...p, last_session: await reported(p.name, last) }
+      const last = blank ? p.last_session : { ...p.last_session, run: Boolean(await runOf(p.name, p.last_session.id, details).catch(() => null)) }
+      if (!blank && !quietRun(last)) return { ...p, last_session: await reported(p.name, last, details) }
       try {
         const res = await api.get<{ sessions?: LastSession[] }>(
           `/api/sessions?profile=${encodeURIComponent(p.name)}&limit=8&order=recent&min_messages=1`,
@@ -273,7 +274,7 @@ export async function placeLastChats<P extends Profile>(profiles: P[]): Promise<
           // Only Hermes's scheduler makes chats from "cron".
           if (row.source !== 'cron') return { ...p, last_session: row }
           const said = await runSaid(p.name, row)
-          if (said) return { ...p, last_session: await reported(p.name, { ...row, run: true, preview: said }) }
+          if (said) return { ...p, last_session: await reported(p.name, { ...row, run: true, preview: said }, details) }
         }
         return { ...p, last_session: null }
       } catch {
@@ -284,9 +285,9 @@ export async function placeLastChats<P extends Profile>(profiles: P[]): Promise<
 }
 
 /** A run whose routine reports to a chat stands for that chat. */
-async function reported(profile: string, s: LastSession): Promise<LastSession> {
+async function reported(profile: string, s: LastSession, details?: RosterDetails): Promise<LastSession> {
   if (!s.run) return s
-  const run = await runOf(profile, s.id).catch(() => null)
+  const run = await runOf(profile, s.id, details).catch(() => null)
   const chat = await chatOfRoutine(profile, run?.routineId).catch(() => undefined)
   return chat ? { ...s, reportsTo: chat } : s
 }
@@ -295,7 +296,7 @@ const runWords = new Map<string, Promise<string>>()
 
 /** What a run had to say: '' when nothing to report, or nothing yet. A run that moves is read again. */
 function runSaid(profile: string, run: LastSession) {
-  const key = `${profile}:${run.id}@${run.last_active ?? 0}`
+  const key = `${serverGeneration(hermesOf(profile))}:${profile}:${run.id}@${run.last_active ?? 0}`
   let out = runWords.get(key)
   if (!out) {
     out = fetchRunResult(profile, run.id).then((r) => (r.quiet ? '' : r.text))
@@ -404,7 +405,9 @@ const AWAY_MS = 3500
 async function readRoster(hermes: string | null): Promise<Agent[]> {
   const valid = stillOn(hermes)
   const revision = rosterRevision(hermes)
-  const profiles = await placeLastChats(await listProfiles<Profile & { [key: string]: unknown }>({ include_sessions: true }, hermes))
+  const details = rosterDetails(hermes, valid, readOrder)
+  const listed = await listProfiles<Profile & { [key: string]: unknown }>({ include_sessions: true }, hermes, details)
+  const profiles = await placeLastChats(listed, details)
   const hues = storedHues()
   const pending = pendingLooks()
   const prefix = devPrefix()
@@ -422,6 +425,7 @@ async function readRoster(hermes: string | null): Promise<Agent[]> {
         ...(main?.id && a.mainChatAt ? [{ id: main.resolved_id || main.id, at: a.mainChatAt, agent: a.id }] : []),
       ]
     }),
+    details,
   )
   if (!valid() || rosterRevision(hermes) !== revision) throw new Error('Roster changed')
   for (const agent of agents) {
@@ -896,14 +900,18 @@ const NOT_CHATS = 'cron,kanban,tool,oneshot'
  * Hermes adds any pinned chat the page missed, archived ones too; those stay
  * in Archived.
  */
-export async function fetchChatRows(profile: string, limit: number, offset = 0): Promise<SessionRow[]> {
+export async function fetchChatPage(profile: string, limit: number, offset: number) {
   const reads = readsFor(profile)
   const res = await api.get<{ sessions?: (SessionRow & { archived?: boolean })[] }>(
     `/api/sessions?profile=${encodeURIComponent(profile)}&limit=${limit}&offset=${offset}&order=recent&min_messages=1&exclude_sources=${NOT_CHATS}`,
   )
   const rows = res.sessions ?? []
   reads(rows)
-  return rows.filter((s) => s.archived !== true)
+  return { rows: rows.filter(s => s.archived !== true), full: rows.length >= limit }
+}
+
+export async function fetchChatRows(profile: string, limit: number, offset = 0): Promise<SessionRow[]> {
+  return (await fetchChatPage(profile, limit, offset)).rows
 }
 
 /**

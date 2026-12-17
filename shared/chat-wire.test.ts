@@ -195,15 +195,16 @@ describe('a chat of another agent', () => {
 describe('what’s going on right now', () => {
   const live: Record<string, Params[]> = { default: [{ id: 'd1', status: 'idle' }], atlas: [{ id: 'a1', status: 'waiting' }] }
   const agents = { profiles: [{ name: 'default', is_default: true }, { name: 'atlas', is_default: false }] }
+  const owned = (profile: string) => live[profile].map(row => ({ ...row, profile }))
 
   it('is every agent’s, each of which a gateway Hermes lists on its own, and a chat in it is then asked of its agent', async () => {
     const h = hermes({ 'profiles.list': agents, 'session.active_list': (p: Params) => ({ sessions: live[String(p.profile)] ?? [] }) })
     const wire = gatewayWire(h.send)
-    expect(await wire.call('session.active_list')).toEqual({ sessions: [...live.default, ...live.atlas] })
+    expect(await wire.call('session.active_list')).toEqual({ sessions: [...owned('default'), ...owned('atlas')] })
     await wire.call('session.events.since', { session_id: 'a1', last_seen: 0 })
     expect(h.asked('session.events.since')).toEqual([{ session_id: 'a1', last_seen: 0, profile: 'atlas' }])
     // One agent's own, as asked.
-    expect(await wire.call('session.active_list', { profile: 'atlas' })).toEqual({ sessions: live.atlas })
+    expect(await wire.call('session.active_list', { profile: 'atlas' })).toEqual({ sessions: owned('atlas') })
   })
 
   it('asks for the agents again only after a while, and still lists what it can when an agent doesn’t answer', async () => {
@@ -214,7 +215,7 @@ describe('what’s going on right now', () => {
         'session.active_list': (p: Params) => (p.profile === 'atlas' ? new Error('gone') : { sessions: live.default }),
       })
       const wire = gatewayWire(h.send)
-      expect(await wire.call('session.active_list')).toEqual({ partial: true, sessions: live.default })
+      expect(await wire.call('session.active_list')).toEqual({ partial: true, missing: ['atlas'], sessions: owned('default') })
       await wire.call('session.active_list')
       expect(h.asked('profiles.list')).toHaveLength(1)
       vi.advanceTimersByTime(11_000)
@@ -225,9 +226,20 @@ describe('what’s going on right now', () => {
     }
   })
 
+  it('keeps an incomplete answer even with rows, and sends only the named agents to their gateways', async () => {
+    const h = hermes({
+      'session.active_list': (p: Params) => p.profile === 'atlas' ? { partial: true, sessions: live.atlas } : {},
+    })
+    const wire = gatewayWire(h.send)
+    expect(await wire.call('session.active_list', { profiles: ['atlas', 'ada'] })).toEqual({
+      partial: true, missing: ['atlas', 'ada'], sessions: owned('atlas'),
+    })
+    expect(h.calls).toEqual([['session.active_list', { profile: 'atlas' }], ['session.active_list', { profile: 'ada' }]])
+  })
+
   it('is the agent it’s asked of when the agents can’t be had', async () => {
     const h = hermes({ 'profiles.list': new Error('busy'), 'session.active_list': { sessions: live.default } })
-    expect(await gatewayWire(h.send).call('session.active_list')).toEqual({ sessions: live.default })
+    expect(await gatewayWire(h.send).call('session.active_list')).toEqual({ sessions: live.default, partial: true })
     expect(h.asked('session.active_list')).toEqual([{}])
   })
 })

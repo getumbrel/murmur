@@ -62,6 +62,7 @@ export function wireSessionLists(qc: QueryClient) {
   })
   let timer: ReturnType<typeof setTimeout> | undefined
   const later = new Map<string, ReturnType<typeof setTimeout>>()
+  let events: GatewayEvent[] = []
   let servers = new Set<string | null>()
   let coarse = new Set<string | null>()
   let owners = new Set<string>()
@@ -75,6 +76,7 @@ export function wireSessionLists(qc: QueryClient) {
     // A take-back needn't move the chat into the newest dozen. Ask once more after
     // the server's full-list interval, even if this was the last event of the day.
     const server = ev.hermes ?? firstHermes()
+    events.push(ev)
     servers.add(server)
     const { profiles, changes, full_refresh } = (ev as GatewayEvent<'sessions.changed'>).payload ?? {}
     const affected = new Set([...(profiles ?? []), ...(changes ?? []).map((c) => c.profile)])
@@ -116,7 +118,9 @@ export function wireSessionLists(qc: QueryClient) {
       const affected = (agent: unknown) => typeof agent === 'string' && (all.has(hermesOf(agent)) || named.has(agent))
       const batch = changed
       changed = new Map()
-      await refreshActivity(ev)
+      const changes = events
+      events = []
+      await refreshActivity(changes)
       qc.removeQueries({ queryKey: ['search'], type: 'inactive' })
       void qc.invalidateQueries({ queryKey: ['search'] })
       const home = { queryKey: ['home-pages'], predicate: ({ queryKey: [, server, owner] }: Query) =>

@@ -11,7 +11,8 @@
 
 import { create } from 'zustand'
 import { api, within } from '@/hermes/rest'
-import { agentIdOn, firstHermes, hermesOf, homeOf, onHermesIds, scoped } from '@/hermes/instance'
+import type { RosterDetails } from '@/hermes/roster'
+import { agentIdOn, firstHermes, hermesOf, homeOf, onHermesIds, profileOf, scoped } from '@/hermes/instance'
 import { everyHermes } from '@/hermes/kept'
 import { onForgetKeptFor, stillOn } from './kept'
 
@@ -85,7 +86,9 @@ function raise(marks: Record<string, number>, server?: string | null, fromHermes
   const byKey = new Map<string, [string, number][]>()
   for (const [id, at] of Object.entries(marks)) {
     const key = scoped(SEEN_KEY, server ?? homeOf(id) ?? firstHermes())
-    byKey.set(key, [...(byKey.get(key) ?? []), [id, at]])
+    const list = byKey.get(key) ?? []
+    list.push([id, at])
+    byKey.set(key, list)
   }
   for (const [key, list] of byKey) {
     try {
@@ -107,6 +110,7 @@ function raise(marks: Record<string, number>, server?: string | null, fromHermes
 // A list or a single-chat read started before a look can't acknowledge it.
 // Use request order here. The two clocks may be minutes apart.
 let look = 0
+export const readOrder = () => look
 const looked = new Map<string, number>()
 
 /** You've just looked at this chat. */
@@ -188,32 +192,45 @@ const ASK_MS = 3_000
  * Of these chats (each with when it last moved, and its agent), any that look
  * new here may have been read on another device since: Hermes says how far.
  */
-export async function askRead(chats: readonly { id: string; at: number; agent: string }[]) {
+export async function askRead(chats: readonly { id: string; at: number; agent: string }[], details?: RosterDetails) {
   const state = useSeen.getState()
-  const ask = chats.filter((c, i) => {
-    if (chats.findIndex((d) => d.id === c.id && d.agent === c.agent) !== i || keepsReads.get(hermesOf(c.agent)) === false) return false
+  const asked = new Set<string>()
+  const ask = chats.filter((c) => {
+    const key = `${c.agent}\n${c.id}`
+    if (asked.has(key) || keepsReads.get(hermesOf(c.agent)) === false) return false
+    asked.add(key)
     // A fast phone can make even a later reply look read while we wait for Hermes's mark.
     const mark = state.shared[readKey(c.id, hermesOf(c.agent))]
     return mark?.pending ? c.at > mark.at + SLACK : isUnread(state, c.id, c.at, c.agent)
   })
-  await Promise.all(
-    ask.map(async (c) => {
-      const server = hermesOf(c.agent)
-      const valid = stillOn(server)
-      const started = look
-      try {
-        const row = await api.get<Omit<ReadRow, 'id'>>(
-          `/api/sessions/${encodeURIComponent(c.id)}?profile=${encodeURIComponent(c.agent)}`,
-          within(ASK_MS),
-        )
-        if (!valid()) return
-        keepsReads.set(server, 'last_read_at' in row)
-        heardReads([{ id: c.id, last_read_at: row.last_read_at }], server, started)
-      } catch {
-        // Gone, or Hermes is slow to say: it stays as it looks here.
+  const answers = await Promise.all(ask.map(async ({ agent, id }) => {
+    const server = hermesOf(agent)
+    const valid = stillOn(server)
+    try {
+      const read = details ? await details(profileOf(agent), id, 'last_read_at') : {
+        started: look,
+        row: await api.get<Omit<ReadRow, 'id'>>(
+          `/api/sessions/${encodeURIComponent(id)}?profile=${encodeURIComponent(agent)}`, within(ASK_MS),
+        ),
       }
-    }),
-  )
+      return { ...read, server, valid, id }
+    } catch {
+      // Gone, or Hermes is slow to say: it stays as it looks here.
+    }
+  }))
+  const batches = new Map<string | null, ReadRow[]>()
+  for (const answer of answers) {
+    if (!answer?.valid()) continue
+    const { server, id, row, started } = answer
+    if ((looked.get(readKey(id, server)) ?? 0) > started) continue
+    const batch = batches.get(server) ?? []
+    batch.push({ id, last_read_at: row.last_read_at })
+    batches.set(server, batch)
+  }
+  for (const [server, rows] of batches) {
+    keepsReads.set(server, rows.some(row => row.last_read_at !== undefined))
+    heardReads(rows, server)
+  }
 }
 
 /** The chat on screen while the tab is visible, if any. */

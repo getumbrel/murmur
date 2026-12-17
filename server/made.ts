@@ -215,12 +215,31 @@ export function createMade(deps: MadeDeps) {
     }
   }
 
-  /** Runs `work` over `list`, a few at a time. */
-  async function each<T>(list: T[], work: (item: T) => Promise<void>, side = READERS) {
+  // All the agents on a Hermes share its readers. Take another turn for
+  // each chat so one long history can't hold up every other agent.
+  const readers = new WeakMap<Saved, { busy: number; waiting: (() => void)[] }>()
+  async function inTurn<T>(saved: Saved, work: () => Promise<T>) {
+    const queue = readers.get(saved) ?? { busy: 0, waiting: [] }
+    readers.set(saved, queue)
+    if (queue.busy < READERS) queue.busy++
+    else await new Promise<void>(go => queue.waiting.push(go))
+    try {
+      return await work()
+    } finally {
+      const next = queue.waiting.shift()
+      if (next) next()
+      else queue.busy--
+    }
+  }
+
+  async function each<T>(saved: Saved, list: T[], work: (item: T) => Promise<void>) {
     let next = 0
     await Promise.all(
-      Array.from({ length: Math.min(side, list.length) }, async () => {
-        while (next < list.length) await work(list[next++])
+      Array.from({ length: Math.min(READERS, list.length) }, async () => {
+        while (next < list.length) {
+          const item = list[next++]
+          await inTurn(saved, () => work(item))
+        }
       }),
     )
   }
@@ -233,8 +252,8 @@ export function createMade(deps: MadeDeps) {
     // Kept only while its Hermes is: one removed while this looks isn't written back.
     const saved = of(connection)
     const keep = () => kept.get(connection) === saved && saveSoon(connection)
-    const listed = await chatsOf(hermes, profile)
-    if (!listed) return
+    const listed = await inTurn(saved, () => kept.get(connection) === saved ? chatsOf(hermes, profile) : Promise.resolve(null))
+    if (!listed || kept.get(connection) !== saved) return
     const agent = agentIn(saved, profile)
     const rows = listed.rows.filter((r) => r.id && !plumbing(r))
     // A chat that's gone takes its things with it (only known for sure when the list was whole).
@@ -243,7 +262,8 @@ export function createMade(deps: MadeDeps) {
       for (const id of Object.keys(agent.chats)) if (!live.has(id)) delete agent.chats[id]
     }
     const changed = rows.filter((r) => agent.chats[r.id]?.seen !== activeAt(r))
-    await each(changed, async (row) => {
+    await each(saved, changed, async (row) => {
+      if (kept.get(connection) !== saved) return
       const read = await rowsOf(hermes, profile, row.id)
       if (!read) return
       const had = new Set(agent.chats[row.id]?.items.map((i) => i.path))
@@ -258,7 +278,9 @@ export function createMade(deps: MadeDeps) {
       agent.files = now()
       const all = Object.values(agent.chats).flatMap((c) => c.items)
       const gone = new Set<Made>()
-      await each(all, async (item) => void (!(await there(hermes, profile, item)) && gone.add(item)), 4)
+      await each(saved, all, async (item) => {
+        if (kept.get(connection) === saved && !(await there(hermes, profile, item))) gone.add(item)
+      })
       if (gone.size) for (const chat of Object.values(agent.chats)) chat.items = chat.items.filter((i) => !gone.has(i))
       keep()
     }

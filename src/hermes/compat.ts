@@ -3,7 +3,8 @@
 // REST API, and features that need newer methods simply stay hidden.
 
 import { chatModel, isOpen, rpc, wireOf, type GatewayEvent } from './gateway'
-import { api, on, within } from './rest'
+import { api, on } from './rest'
+import { rosterDetails, type RosterDetails } from './roster'
 import { agentIdOn, firstHermes, hermesIds, hermesOf } from './instance'
 
 /** JSON-RPC "method not found": this Hermes predates the feature. */
@@ -31,12 +32,13 @@ const restOnly = new Set<string | null>()
 export async function listProfiles<P extends ListedProfile = ListedProfile>(
   params: { include_sessions?: boolean } = {},
   hermes: string | null = firstHermes(),
+  details?: RosterDetails,
 ) {
   const named = (profiles: P[]) => profiles.map((p) => ({ ...p, name: agentIdOn(hermes, p.name) }))
   if (!restOnly.has(hermes)) {
     try {
       const listed = (await rpc<{ profiles: P[] }>('profiles.list', params, undefined, hermes)).profiles
-      return named(await withLastMoves(await withModels(listed, hermes), hermes))
+      return named(await withLastMoves(await withModels(listed, hermes), hermes, details ?? rosterDetails(hermes)))
     } catch (error) {
       if (!isMissingMethod(error)) throw error
       restOnly.add(hermes)
@@ -79,8 +81,6 @@ type ListedChat = { id?: string; resolved_id?: string; last_active?: number; mes
 type Move = { at?: number; pinned?: boolean }
 type CachedMove = { hermes: string | null; profile: string; id: string; said: string; read: Promise<Move> }
 const moves = new Map<string, CachedMove>()
-const MOVES_KEPT = 200
-const MOVES_MS = 3_000
 
 /** Filing can change without a new word or a new time. */
 export function forgetMoves(hermes: string | null, payload?: GatewayEvent<'sessions.changed'>['payload']) {
@@ -98,36 +98,40 @@ export function forgetMoves(hermes: string | null, payload?: GatewayEvent<'sessi
 
 /** The hidden main chat's own row can be the only place Hermes says it's pinned.
  * Keep that answer with its time until Hermes says the chat changed. */
-function lastMove(hermes: string | null, profile: string, chat: ListedChat): Promise<Move> | undefined {
+function lastMove(hermes: string | null, profile: string, chat: ListedChat, details: RosterDetails): Promise<Move> | undefined {
   const id = chat.resolved_id || chat.id
   if (!id) return
   const key = JSON.stringify([hermes, profile, id])
   const said = `${chat.message_count}|${chat.last_active}|${chat.preview}|${chat.pinned}`
   const kept = moves.get(key)
   if (kept?.said === said) return kept.read
-  const read: Promise<Move> = api
-    .get<ListedChat>(
-      `/api/sessions/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile)}`,
-      within(MOVES_MS, hermes),
-    )
-    .then(
-      row => ({
-        at: typeof row.last_active === 'number' ? row.last_active : undefined,
-        pinned: row.pinned == null ? undefined : !!row.pinned,
-      }),
-      () => {
-        if (moves.get(key)?.read === read) moves.delete(key)
-        return {}
-      },
-    )
-  moves.delete(key)
+  const read: Promise<Move> = details(profile, id, 'move').then(
+    ({ row }) => ({
+      at: typeof row.last_active === 'number' ? row.last_active : undefined,
+      pinned: row.pinned == null ? undefined : !!row.pinned,
+    }),
+    () => {
+      if (moves.get(key)?.read === read) moves.delete(key)
+      return {}
+    },
+  )
   moves.set(key, { hermes, profile, id, said, read })
-  if (moves.size > MOVES_KEPT) moves.delete(moves.keys().next().value!)
   return read
 }
 
 /** On newer releases the roster can give the start of a turn instead of the reply's time. */
-async function withLastMoves<P extends ListedProfile>(profiles: P[], hermes: string | null) {
+async function withLastMoves<P extends ListedProfile>(profiles: P[], hermes: string | null, details: RosterDetails) {
+  // Keep only the chats this roster can ask for again. A fixed queue evicts
+  // the next chat we'll need on every pass through a long list.
+  if (profiles.some(p => p.last_session || p.canonical_session)) {
+    const listed = new Set<string>()
+    for (const p of profiles) {
+      for (const chat of [p.last_session, p.canonical_session] as ListedChat[]) {
+        if (chat) listed.add(JSON.stringify([hermes, p.name, chat.resolved_id || chat.id]))
+      }
+    }
+    for (const [key, row] of moves) if (row.hermes === hermes && !listed.has(key)) moves.delete(key)
+  }
   const gateway = chatModel(hermes) === 'gateway'
   const later = (chat: ListedChat, move?: Move) =>
     gateway && move?.at !== undefined && move.at > (chat.last_active ?? 0) ? { ...chat, last_active: move.at } : chat
@@ -137,8 +141,8 @@ async function withLastMoves<P extends ListedProfile>(profiles: P[], hermes: str
       const main = p.canonical_session as ListedChat | null | undefined
       if (!last && !main) return p
       const [lastRow, mainRow] = await Promise.all([
-        gateway && last ? lastMove(hermes, p.name, last) : undefined,
-        main && (gateway || (main.pinned == null && main.message_count !== 0)) ? lastMove(hermes, p.name, main) : undefined,
+        gateway && last ? lastMove(hermes, p.name, last, details) : undefined,
+        main && (gateway || (main.pinned == null && main.message_count !== 0)) ? lastMove(hermes, p.name, main, details) : undefined,
       ])
       const pin = main?.pinned ?? mainRow?.pinned
       return {

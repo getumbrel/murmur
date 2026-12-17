@@ -141,7 +141,7 @@ export function useFeed() {
   // Run results need more than a list row. Only agents with runs need
   // to read the routines and their findings.
   const runs = useQueries({ queries: allowed.map(a => ({
-    queryKey: routineRunsKey(a.id), queryFn: () => fetchRoutineRuns(a.id), staleTime: 15_000,
+    queryKey: routineRunsKey(a.id), queryFn: ({ signal }: { signal: AbortSignal }) => fetchRoutineRuns(a.id, signal), staleTime: 15_000,
   })) })
   const withRuns = allowed.filter((_, i) => runs[i].data?.length)
   const [findings, setFindings] = useState(new Map<string, Findings>())

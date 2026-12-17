@@ -6,6 +6,7 @@
 import { useMemo } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { create } from 'zustand'
+import { background } from '@/hermes/background'
 import { HERMES_GONE, hermesOf, profileOf } from '@/hermes/instance'
 import { SESSION_CHECK, hermesHeaders } from '@/hermes/rest'
 import { readable, type Agent } from '@/state/agents'
@@ -83,11 +84,12 @@ async function fetchMade(agentId: string, signal?: AbortSignal): Promise<Answer>
 /** While the server's still reading chats, asked again this often. */
 const READING_MS = 1500
 
-const madeQuery = (agentId: string | undefined, enabled = true, select?: (known: Known) => Known) => ({
+const madeQuery = (agentId: string | undefined, scope: 'one' | 'all', enabled: boolean, select?: (known: Known) => Known) => ({
   queryKey: ['made', agentId] as const,
   enabled: enabled && !!agentId,
   queryFn: async ({ signal }: { signal?: AbortSignal }): Promise<Known> => {
-    const answer = await fetchMade(agentId!, signal)
+    const read = () => fetchMade(agentId!, signal)
+    const answer = await (scope === 'all' ? background(agentId!, read, signal) : read())
     return { things: answer.made.map((m) => toThing(m, agentId!)), reading: answer.reading }
   },
   select,
@@ -123,14 +125,14 @@ function useWithoutDeleted() {
 
 /** What an agent made, newest first. */
 export function useMade(agentId: string | undefined) {
-  return useQuery(madeQuery(agentId, true, useWithoutDeleted()))
+  return useQuery(madeQuery(agentId, 'one', true, useWithoutDeleted()))
 }
 
 /** What every agent made, for search: only asked for once there's something to look for. */
 export function useEveryMade(agents: readonly Agent[], enabled: boolean) {
   const select = useWithoutDeleted()
   return useQueries({
-    queries: agents.map((a) => madeQuery(a.id, enabled, select)),
+    queries: agents.map((a) => madeQuery(a.id, 'all', enabled, select)),
     combine: (all) => ({
       things: all.flatMap((q) => q.data?.things ?? []).sort((a, b) => b.at - a.at),
       pending: all.some((q) => q.isPending && q.fetchStatus !== 'idle'),

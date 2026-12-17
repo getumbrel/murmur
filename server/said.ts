@@ -225,7 +225,8 @@ function sound(raw: unknown): Saved {
 export function createSaid(deps: SaidDeps) {
   const now = deps.now ?? Date.now
   const kept = new Map<string, Saved>()
-  const flights = new Map<string, Promise<void>>()
+  type Look = Promise<'expired' | void>
+  const flights = new Map<string, Look>()
   const looked = new Map<string, number>()
   /** When each agent's last look began. */
   const began = new Map<string, number>()
@@ -703,7 +704,7 @@ export function createSaid(deps: SaidDeps) {
     due.set(key, timer)
   }
 
-  function start(connection: string, profile: string): Promise<void> {
+  function start(connection: string, profile: string): Look {
     if (stopped) return Promise.resolve()
     const key = keyOf(connection, profile)
     tidy()
@@ -716,7 +717,7 @@ export function createSaid(deps: SaidDeps) {
     const looks = () => current() ? inTurn(connection, key, async () => current() ? look(connection, profile) : undefined) : undefined
     // An agent nothing is kept for may be no agent at all: Hermes is asked before a look is spent on it.
     const found = saved.agents[profile] ? Promise.resolve(looks()) : isAgent(connection, profile).then((is) => (is === false ? 'gone' : looks()))
-    const next: Promise<void> = found
+    const next: Look = found
       .catch((error) =>
         console.error('Couldn’t read what was last said:', error instanceof Error ? error.message : error),
       )
@@ -725,7 +726,11 @@ export function createSaid(deps: SaidDeps) {
         flights.delete(key)
         dropped.delete(key)
         const follow = again.delete(key)
-        if (found === 'expired') return letGo(key)
+        if (found === 'expired') {
+          letGo(key)
+          if (!stopped) return 'expired' as const
+          return
+        }
         // An agent Hermes doesn't have, with nothing kept for it: nothing is held for it either.
         if (found === 'gone' && !kept.get(connection)?.agents[profile]) return letGo(key)
         // A few seconds from when this one ended, so a slow Hermes isn't asked again and again.
@@ -742,7 +747,7 @@ export function createSaid(deps: SaidDeps) {
    * whoever asked had a reason to (a reply just landed, say), and a look that
    * began before that reason may have missed it.
    */
-  function refresh(connection: string, profile: string, follow = false): Promise<void> {
+  function refresh(connection: string, profile: string, follow = false): Look {
     if (stopped) return Promise.resolve()
     const key = keyOf(connection, profile)
     // Asked in the same breath as the look that's just begun: nothing for another to find.
@@ -790,8 +795,10 @@ export function createSaid(deps: SaidDeps) {
     const flight = refresh(connection, profile, !poll)
     if (flights.has(key)) {
       let timer: ReturnType<typeof setTimeout> | undefined
-      await Promise.race([flight, new Promise((done) => (timer = setTimeout(done, first ? FIRST_MS : SETTLE_MS)))])
+      const result = await Promise.race([flight, new Promise<void>((done) => (timer = setTimeout(done, first ? FIRST_MS : SETTLE_MS)))])
       clearTimeout(timer)
+      // Pushed out before its turn. Let the next poll ask again while the row is still in view.
+      if (result === 'expired') return { ...list(connection, profile), reading: true }
     }
     return list(connection, profile)
   }

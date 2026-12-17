@@ -20,7 +20,7 @@
 
 import { createHash } from 'node:crypto'
 import { sameApproval, terminalTurn, type Turn } from './terminal.ts'
-import type { WireEvent } from '../shared/chat-wire.ts'
+import { changedProfiles, covered, type ActiveList, type WireEvent } from '../shared/chat-wire.ts'
 import { liveAsk, oldestAsk, type LiveAsk, type LiveAgent } from '../shared/live.ts'
 import { hexHue, hueFor } from '../shared/hues.ts'
 import { agentName, titleCase, type NamedProfile } from '../shared/agents.ts'
@@ -72,6 +72,7 @@ export type Tell = (moment: Moment, turn?: string) => Delivery | Promise<Deliver
 
 export type WatchDeps = {
   hermes?: string
+  byProfile?: () => boolean
   call: <T>(method: string, params?: Record<string, unknown>) => Promise<T>
   /** A signed-in REST read; null when it didn't answer. */
   get: <T>(path: string) => Promise<T | null>
@@ -85,7 +86,7 @@ export type WatchDeps = {
   pause?: (ms: number) => Promise<void>
 }
 
-type LiveRow = { id: string; session_key: string; status: string; title?: string; turn_started_at?: number; message_count?: number }
+type LiveRow = { profile?: string; source?: string | null; id: string; session_key: string; status: string; title?: string; turn_started_at?: number; message_count?: number }
 type OpenRequest = { id: string; method: string; params?: Record<string, unknown> }
 type Owner = { profile: string; source: string; title?: string }
 type SessionRow = {
@@ -145,7 +146,7 @@ function currentTurns(rows: LiveRow[]) {
   return current
 }
 
-export function createWatcher({ hermes = 'env', call, get, tell, observed, changedChat, now = Date.now, pause = (ms) => new Promise((done) => setTimeout(done, ms)) }: WatchDeps) {
+export function createWatcher({ hermes = 'env', byProfile = () => false, call, get, tell, observed, changedChat, now = Date.now, pause = (ms) => new Promise((done) => setTimeout(done, ms)) }: WatchDeps) {
   // A short turn can be over by the next poll. Give a failed read
   // one more try here. Never repeat a write or an answer.
   function read<T>(method: 'profiles.list' | 'session.list' | 'session.events.since' | 'session.active_list', params?: Record<string, unknown>, started?: number) {
@@ -219,12 +220,34 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
     }
   }
 
-  // Live sessions know their stored id but not their agent: each agent's newest chats say.
+  // Older lists don't say whose chat this is. A gateway names the agent,
+  // but we still need the source to tell routines and groups apart.
   let owners = new Map<string, Owner>()
   let refreshing: Promise<void> | undefined
   let ownersAt = 0
 
-  async function ownerOf(key: string, fresh = false): Promise<Owner | undefined> {
+  async function ownerOf(key: string, fresh = false, row?: LiveRow): Promise<Owner | undefined> {
+    const profile = row?.profile ?? [...live.values()].find(chat => chat.key === key)?.profile
+    if (profile) {
+      const known = owners.get(key)
+      if (row?.source) {
+        const owner = { profile, source: row.source, title: row.title }
+        owners.set(key, owner)
+        return owner
+      }
+      if (!fresh && known?.profile === profile) return known
+      const list = await read<{ sessions: SessionRow[]; partial?: boolean }>('session.list', { profile, limit: 40, include_hidden: true })
+      if (!Array.isArray(list.sessions) || list.partial) throw Error('Incomplete sessions')
+      let found = list.sessions.find(s => s.id === key)
+      if (!found) {
+        const detail = await get<SessionRow>(`/api/sessions/${q(key)}?profile=${q(profile)}`).catch(() => null)
+        if (detail?.id === key) found = detail
+      }
+      if (!found) return
+      const owner = { profile, source: found.source ?? '', title: found.title ?? undefined }
+      owners.set(key, owner)
+      return owner
+    }
     if (refreshing || fresh || (!owners.has(key) && now() - ownersAt > 5000)) {
       refreshing ??= refreshOwners().finally(() => { refreshing = undefined })
       await refreshing
@@ -254,7 +277,7 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
 
   // ── Chats ─────────────────────────────────────────────────────────────────
 
-  type Live = { key: string; turn?: string; since?: number; title?: string; count: number; busy: boolean; ask?: string; decision?: string; detail?: string; told?: string; owed?: { note: Note; turn?: string; identity?: string }; baseline?: string | number; absent?: number; pending?: number }
+  type Live = { profile?: string; key: string; turn?: string; since?: number; title?: string; count: number; busy: boolean; ask?: string; decision?: string; detail?: string; told?: string; owed?: { note: Note; turn?: string; identity?: string }; baseline?: string | number; absent?: number; pending?: number }
 
   /** Live chats by their live id, as last seen: how many messages each held, whether it was busy, the ask it waits on, the reply last told. */
   const live = new Map<string, Live>()
@@ -265,10 +288,32 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
   /** Chats Hermes said changed since the last look. */
   const changed = new Set<string>()
   let unnamed = false
+  let named = new Set<string>()
+  let whole = true
+  let allDue = 0
+  let busyDue = Infinity
+  // Each agent's last good look is the cutoff for a reply between polls.
+  const checked = new Map<string, number>()
+  const missed = new Map<string, 'retry' | 'wait'>()
+
+  // Give a missing agent one quick retry. After that even a chat last
+  // seen working can wait for a change or the next look at everyone.
+  function frequent() {
+    const names = new Set<string | undefined>()
+    for (const [name, when] of missed) if (when === 'retry') names.add(name)
+    for (const chat of live.values()) {
+      if (chat.profile && missed.has(chat.profile)) continue
+      if (chat.busy || chat.pending !== undefined) names.add(chat.profile)
+    }
+    return names
+  }
 
   /** What Hermes says as it goes: which chats changed, for a look at them even where nothing else shows it. */
   function heard(event: { type: string; payload?: unknown }) {
     if (event.type !== 'sessions.changed') return
+    const names = changedProfiles(event.payload)
+    if (!names) whole = true
+    else for (const name of names) named.add(name)
     const changes = (event.payload as { changes?: { session_ids?: unknown }[] } | undefined)?.changes
     const ids = Array.isArray(changes) ? changes.flatMap((c) => Array.isArray(c?.session_ids) ? c.session_ids : []) : []
     if (!ids.length) unnamed = true
@@ -282,15 +327,55 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
     const touched = new Set(changed)
     changed.clear()
     const started = now()
-    const current = await readTurns(started).catch((error) => {
+    const requested = named
+    named = new Set()
+    const poll = !requested.size || started >= busyDue
+    if (poll) {
+      for (const name of frequent()) {
+        if (name) requested.add(name)
+        else whole = true
+      }
+    }
+    const scope = byProfile() && !whole && started < allDue && requested.size ? requested : undefined
+    whole = false
+    let list: ActiveList<LiveRow>
+    try {
+      list = await read('session.active_list', scope ? { profiles: [...scope] } : undefined, started)
+      if (!Array.isArray(list.sessions)) throw Error('Incomplete active list')
+    } catch (error) {
+      if (!scope) whole = true
+      else for (const name of scope) named.add(name)
       if (!looked) missedStart ||= started
       unnamed ||= unnamedChange
       for (const id of touched) changed.add(id)
+      if (!scope) allDue = now() + 10_000
+      if (poll) busyDue = frequent().size ? now() + 2000 : Infinity
       throw error
-    })
+    }
+    const current = currentTurns(scope ? list.sessions.filter(row => row.profile && scope.has(row.profile)) : list.sessions)
     for (const id of touched) changedChat?.(live.get(id)?.key ?? id)
-    const since = looked
-    looked = started
+    // A partial list can tell us what a chat is doing, but not that it's gone.
+    for (const chat of live.values()) {
+      if (!current.has(chat.key) && !covered(list, scope, chat.profile)) current.set(chat.key, undefined)
+    }
+    const previous = new Map(checked)
+    const retrying = new Set(missed.keys())
+    const before = looked
+    if (scope) {
+      for (const name of scope) {
+        checked.set(name, started)
+        missed.delete(name)
+      }
+    } else if (!list.partial || list.missing?.length) {
+      checked.clear()
+      missed.clear()
+      looked = started
+    }
+    if (list.partial && !before) missedStart ||= started
+    for (const name of list.missing ?? (list.partial && scope ? scope : [])) {
+      checked.set(name, previous.get(name) ?? before)
+      missed.set(name, retrying.has(name) ? 'wait' : 'retry')
+    }
     for (const [id, chat] of live) {
       const row = current.get(chat.key)
       if (!row || row.id === id) continue
@@ -306,6 +391,8 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
     for (const row of current.values()) {
       if (!row) continue
       present.add(row.id)
+      const since = row.profile ? previous.get(row.profile) ?? before : before
+      const retry = row.profile && retrying.has(row.profile)
       const count = row.message_count ?? 0
       const was = live.get(row.id)
       if (was?.owed) continue
@@ -317,6 +404,8 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
       chat.absent = undefined
       // Compacting a long chat saves it afresh, under a new id.
       chat.key = row.session_key
+      chat.profile = row.profile
+      if (row.profile && row.source) owners.set(chat.key, { profile: row.profile, source: row.source, title: row.title })
       if (BUSY.has(row.status)) {
         if (!chat.busy || !chat.since || row.turn_started_at) chat.since = row.turn_started_at ? Math.round(row.turn_started_at * 1000) : now()
         chat.turn = JSON.stringify([row.id, chat.since])
@@ -330,12 +419,12 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
           if (result === 'retry') current.set(chat.key, undefined)
           if (result === 'sent') announced.add(chat.key)
         } else await answered(chat, true)
-      } else if (!since && count) {
+      } else if (!was && !since && count) {
         // Only this first look can tell us what was already here. A
         // failed history read mustn't make the next poll another first.
         chat.baseline = missedStart || started
         await finished(chat, row.id).catch(() => {})
-      } else if (chat.busy || chat.pending !== undefined || (since && (grew || ((!was || returned || unnamedChange) && count) ||
+      } else if (chat.busy || chat.pending !== undefined || (since && (grew || ((!was || returned || unnamedChange || retry) && count) ||
         touched.has(row.id) || touched.has(row.session_key)))) {
         if (!was && missedStart && started - missedStart <= SLACK_MS) chat.baseline = missedStart
         if (!chat.busy) chat.pending ??= since
@@ -353,17 +442,28 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
         if (started - chat.absent >= SLACK_MS) live.delete(id)
       }
     }
+    if (!scope) allDue = now() + 10_000
+    if (!frequent().size) busyDue = Infinity
+    else if (!scope || poll || busyDue === Infinity) busyDue = now() + 2000
     observed?.(current, announced)
   }
 
-  async function readTurns(startedAt?: number) {
-    const { sessions, partial } = await read<{ sessions: LiveRow[]; partial?: boolean }>('session.active_list', undefined, startedAt)
-    if (!Array.isArray(sessions) || partial) throw Error('Incomplete active list')
-    return currentTurns(sessions)
+  // A press or a notification must check the current turn for itself.
+  async function readTurns(key: string, profile?: string) {
+    const owner = profile ?? [...live.values()].find(chat => chat.key === key)?.profile
+    const params = owner && byProfile() ? { profile: owner } : undefined
+    const { sessions, partial } = await read<ActiveList<LiveRow>>('session.active_list', params)
+    if (!Array.isArray(sessions)) throw Error('Incomplete active list')
+    const current = currentTurns(sessions)
+    if (partial && !current.has(key)) throw Error('Incomplete active list')
+    return current
   }
 
   /** Whether a chat is busy, so it's looked at often. */
   const busy = () => [...live.values()].some((chat) => chat.busy || chat.pending !== undefined)
+  // A failed delivery can leave a deadline in the past. Changes still schedule their own look.
+  const nextLook = () => Math.max(300, Math.min(allDue, busyDue) - now())
+  const reconnect = () => { whole = true }
 
   /** A question settled; `going` when the chat's working again, so the person answered it. */
   async function answered(chat: Live, going = false) {
@@ -461,17 +561,17 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
   /** Read without announcing anything. A press and the page both need
    * the present selection, even before the next poll. */
   async function selection(key: string, includeMissing = false) {
-    const owner = await ownerOf(key, true)
-    if ((!owner && !includeMissing) || owner?.source === GROUP_CHAT) return
-    const current = await readTurns()
+    const current = await readTurns(key)
     const row = current.get(key)
+    const owner = await ownerOf(key, true, row)
+    if ((!owner && !includeMissing) || owner?.source === GROUP_CHAT) return
     if (!row && current.has(key)) return
     if (!row || row.status === 'idle') return { state: 'gone' as const }
     if (!owner || !BUSY.has(row.status)) return
     if (row.status !== 'waiting') return { state: 'working' as const }
     const request = await firstRequest(row, key)
     // The pending list and status read can take longer than the question.
-    const latest = (await readTurns()).get(key)
+    const latest = (await readTurns(key, row.profile)).get(key)
     if (latest?.status !== 'waiting' || latest.id !== row.id || latest.turn_started_at !== row.turn_started_at) return
     if (!request) return { state: 'working' as const }
     if (!await request.stillOpen()) return
@@ -483,9 +583,9 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
   async function answer(key: string, wanted: string, choice: 'once' | 'deny'): Promise<'accepted' | 'stale' | 'unreachable'> {
     const source = { hermes, chat: key }
     if (!/^[A-Za-z0-9_-]{43}$/.test(wanted)) return 'stale'
-    const owner = await ownerOf(key, true)
+    const row = (await readTurns(key)).get(key)
+    const owner = await ownerOf(key, true, row)
     if (!owner || owner.source === GROUP_CHAT) return 'stale'
-    const row = (await readTurns()).get(key)
     if (row?.status !== 'waiting') return 'stale'
     const session_id = row.id
     const request = await firstRequest(row, key)
@@ -494,7 +594,7 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
     const ask = request.detail
     if (!ask?.answers?.includes(choice) || ask.key !== wanted || typeof p.request_id !== 'string' || !p.request_id.trim()) return 'stale'
     async function stillWaiting() {
-      const winner = (await readTurns()).get(key)
+      const winner = (await readTurns(key, row?.profile)).get(key)
       return winner?.status === 'waiting' && winner.id === session_id && winner.turn_started_at === row?.turn_started_at
     }
     if (p.gateway) {
@@ -603,7 +703,7 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
       if (!note && since) return
 
       if (!note) {
-        const current = await readTurns()
+        const current = await readTurns(chat.key)
         const row = current.get(chat.key)
         if (current.has(chat.key) && (!row || row.status !== 'idle')) return 'retry'
         if (await answered(chat)) return 'retry'
@@ -783,7 +883,7 @@ export function createWatcher({ hermes = 'env', call, get, tell, observed, chang
   /** Whether a round is running somewhere, so groups are looked at often. */
   const rounds = () => [...rooms.values()].some((r) => r.live)
 
-  return { chats, busy, runs, groups, rounds, heard, identity, answer, selection }
+  return { chats, busy, nextLook, reconnect, runs, groups, rounds, heard, identity, answer, selection }
 }
 
 /** Oldest first, in the order Hermes saved them (its ids count up; two can share a timestamp). */
@@ -837,7 +937,10 @@ function loop(pass: () => Promise<void>, every: () => number) {
 export function watchHermes(hermes: Hermes, tell: Tell, changedChat?: (id: string) => void, observed?: WatchDeps['observed']) {
   const loops: ReturnType<typeof loop>[] = []
   const socket = openSocket(hermes, {
-    onOpen: () => loops.forEach((l) => l.soon(0)),
+    onOpen: () => {
+      watcher.reconnect()
+      loops.forEach((l) => l.soon(0))
+    },
     onEvent: (event: HermesEvent) => {
       watcher.heard(event)
       if (event.type === 'sessions.changed') {
@@ -852,11 +955,12 @@ export function watchHermes(hermes: Hermes, tell: Tell, changedChat?: (id: strin
   const watcher = createWatcher({
     hermes: hermes.target.id,
     call: socket.call,
+    byProfile: () => socket.model === 'gateway',
     changedChat, observed,
     get: (path) => hermes.read(path, 10_000),
     tell,
   })
-  const chats = loop(watcher.chats, () => (watcher.busy() ? 2000 : 10_000))
+  const chats = loop(watcher.chats, watcher.nextLook)
   const groups = loop(watcher.groups, () => (watcher.rounds() ? 3000 : 20_000))
   const runs = loop(watcher.runs, () => 60_000)
   loops.push(chats, groups, runs)
@@ -894,7 +998,10 @@ async function withWatcher<T>(hermes: Hermes, read: (watcher: ReturnType<typeof 
       timer = setTimeout(reject, 10_000)
       socket = openSocket(hermes, { onOpen: resolve })
     })
-    return await read(createWatcher({ hermes: hermes.target.id, call: socket.call, get: (path) => hermes.read(path, 10_000), tell: () => {} }))
+    return await read(createWatcher({
+      hermes: hermes.target.id, call: socket.call, byProfile: () => socket.model === 'gateway',
+      get: (path) => hermes.read(path, 10_000), tell: () => {},
+    }))
   } finally {
     clearTimeout(timer)
     socket?.close()

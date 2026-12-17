@@ -2,13 +2,13 @@
 //
 // Chats open in Murmur report through the chat store. Chats running elsewhere
 // (Hermes Desktop, the CLI, another tab) are picked up from Hermes's list of
-// live sessions, which knows their stored id but not their agent, so owners
-// are looked up from each agent's chat list once.
+// live sessions. Older lists don't say whose chat it is, so we look it up.
 
 import { useLayoutEffect, useMemo } from 'react'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
-import { gateway, rpc, type GatewayEvent } from '@/hermes/gateway'
+import { changedProfiles, covered, type ActiveList } from '@shared/chat-wire.ts'
+import { chatModel, gateway, rpc, type GatewayEvent } from '@/hermes/gateway'
 import { besideReply, clearUnread, useChats, type Chat } from '@/state/chats'
 import { secretAskText } from '@shared/notes.ts'
 import type { OrbState } from '@/ui/orb'
@@ -53,11 +53,11 @@ function markFinished(agentId: string) {
 
 // ── Chats in other apps ─────────────────────────────────────────────────────
 
-type LiveRow = { session_key: string; status: string; title: string }
+type LiveRow = { profile?: string; session_key: string; status: string; title: string }
 
 let lookedUpAt = 0
 
-async function lookUpOwners() {
+async function lookUpOwners(servers: Set<Server>) {
   if (Date.now() - lookedUpAt < 15_000) return
   lookedUpAt = Date.now()
   // Every Hermes's agents, by id: each chat's owner is the agent it's listed under.
@@ -66,7 +66,7 @@ async function lookUpOwners() {
   const lists = await Promise.all(
     profiles.map(async (p) => {
       const server = hermesOf(p.name)
-      if (!current.get(server)?.()) return
+      if (!servers.has(server) || !current.get(server)?.()) return
       const res = await rpc<{ sessions: { id: string }[] }>('session.list', { profile: p.name, limit: 40, include_hidden: true }).catch(
         () => ({ sessions: [] }),
       )
@@ -92,77 +92,134 @@ export const sameRemote = (a: Record<string, Remote>, b: Record<string, Remote>)
   )
 }
 
-async function refreshRemote() {
-  // Each Hermes that's connected says what's mid-turn on it; one that's away has nothing to say.
-  const asked = everyHermes().filter((hermes) => gateway.stateOf(hermes) === 'open')
+type Server = string | null
+type Scope = Map<Server, Set<string> | undefined>
+
+// Give an unanswered chat one more look. Losing track of it isn't a finish.
+const missed = new WeakSet<Remote>()
+
+function include(scope: Scope, server: Server, names?: Set<string>) {
+  if (!scope.has(server) || !names) scope.set(server, names)
+  else for (const name of names) scope.get(server)?.add(name)
+}
+
+async function refreshRemote(scope: Scope) {
+  const open = everyHermes().filter(server => gateway.stateOf(server) === 'open')
+  const asked = open.filter(server => scope.has(server))
   try {
-    const current = asked.map(server => stillOn(server))
-    const lists = await Promise.all(
-      asked.map((hermes) =>
-        rpc<{ sessions: LiveRow[] }>('session.active_list', {}, undefined, hermes).then(
-          (r) => r.sessions,
-          (error) => {
-            // One Hermes: its failure is the answer, as it always was.
-            if (asked.length === 1) throw error
-            return [] as LiveRow[]
-          },
-        ),
-      ),
-    )
-    const remote: Record<string, Remote> = {}
-    lists.forEach((rows, i) => {
-      if (!current[i]()) return
-      for (const row of rows) {
-        if (row.status === 'working' || row.status === 'waiting' || row.status === 'starting') {
-          const key = agentIdOn(asked[i], row.session_key)
-          remote[key] = { status: row.status === 'waiting' ? 'waiting' : 'working', title: row.title }
+    const lists = await Promise.all(asked.map(async server => {
+      const valid = stillOn(server)
+      const names = scope.get(server)
+      const profiles = names && chatModel(server) === 'gateway' ? names : undefined
+      const params = profiles ? { profiles: [...profiles] } : {}
+      const list = await rpc<ActiveList<LiveRow>>('session.active_list', params, undefined, server)
+        .catch(() => null)
+      return { server, profiles, list: list && Array.isArray(list.sessions) ? list : { sessions: [], partial: true }, valid }
+    }))
+    const { remote: before, owners } = useStatus.getState()
+    const remote = { ...before }
+    const known = { ...owners }
+    for (const key of Object.keys(before)) if (!open.includes(hermesOf(key))) delete remote[key]
+    for (const { server, profiles, list, valid } of lists) {
+      if (!valid()) continue
+      const rows = profiles ? list.sessions.filter(row => row.profile && profiles.has(row.profile)) : list.sessions
+      // Even a partial list can say a particular chat is idle.
+      const reported = list.partial ? new Set(rows.map(row => agentIdOn(server, row.session_key))) : undefined
+      for (const key of Object.keys(before)) {
+        if (hermesOf(key) !== server) continue
+        const profile = owners[key] && profileOf(owners[key])
+        if (reported?.has(key) || covered(list, profiles, profile)) {
+          missed.delete(before[key])
+          delete remote[key]
+        } else if (!profiles || profiles.has(profile)) {
+          if (missed.has(before[key])) delete remote[key]
+          else missed.add(before[key])
         }
       }
-    })
-    const { remote: before, owners } = useStatus.getState()
-    for (const id of Object.keys(before)) if (!remote[id] && owners[id]) markFinished(owners[id])
-    // While something's mid-turn this is asked every three seconds, and nearly every answer is the last one
-    // again. It's kept as it was then: a new one, however alike, would have every row that reads it render.
-    if (!sameRemote(before, remote)) useStatus.setState({ remote })
-    if (Object.keys(remote).some((id) => !owners[id])) await lookUpOwners()
-    schedulePoll(Object.keys(remote).length > 0)
+      for (const row of rows) {
+        if (row.status !== 'working' && row.status !== 'waiting' && row.status !== 'starting') continue
+        const key = agentIdOn(server, row.session_key)
+        if (row.profile) known[key] = agentIdOn(server, row.profile)
+        remote[key] = { status: row.status === 'waiting' ? 'waiting' : 'working', title: row.title }
+      }
+    }
+    for (const id of Object.keys(before)) if (!remote[id] && owners[id] && !missed.has(before[id])) markFinished(owners[id])
+    const moved = !sameRemote(before, remote)
+    const named = Object.keys(remote).some(id => known[id] !== owners[id])
+    if (moved || named) useStatus.setState({ ...(moved && { remote }), ...(named && { owners: known }) })
+    const unknown = new Set(Object.keys(remote).filter(id => !known[id]).map(hermesOf))
+    if (unknown.size) await lookUpOwners(unknown)
   } finally {
-    // Whatever it said: nothing more will be known by waiting. (Not when there was nobody to ask yet.)
     if (asked.length && !useStatus.getState().heard) useStatus.setState({ heard: true })
+    schedulePoll()
   }
 }
 
 let pollTimer: ReturnType<typeof setTimeout> | undefined
+let busyTimer: ReturnType<typeof setTimeout> | undefined
 
-/** Poll briefly while something elsewhere is busy; otherwise rarely. */
-function schedulePoll(busy: boolean) {
-  clearTimeout(pollTimer)
-  pollTimer = setTimeout(refresh, busy ? 3_000 : 20_000)
+// A stream of changes mustn't keep pushing the next whole check into the future.
+function schedulePoll() {
+  pollTimer ??= setTimeout(() => {
+    pollTimer = undefined
+    refresh()
+  }, 20_000)
+  if (busyTimer || !Object.keys(useStatus.getState().remote).length) return
+  busyTimer = setTimeout(() => {
+    busyTimer = undefined
+    if (document.visibilityState !== 'visible') return
+    const { remote, owners } = useStatus.getState()
+    const scope: Scope = new Map()
+    for (const id of Object.keys(remote)) {
+      const owner = owners[id]
+      include(scope, hermesOf(id), owner ? new Set([profileOf(owner)]) : undefined)
+    }
+    if (scope.size) void check(scope)
+  }, 3_000)
 }
 
 function refresh() {
-  if (document.visibilityState !== 'visible') return schedulePoll(false)
+  if (document.visibilityState !== 'visible') return schedulePoll()
   void refreshActivity()
 }
 
-let asking: Promise<void> | undefined
-// The lists, the roster and the status lights hear the same event, but their
-// timers can fire after one another's request has already finished.
+// Changes that come while we're asking share one *next* check. The list
+// waiting for a change must never take the answer that went out before it.
+let tail = Promise.resolve()
+let queued: { scope: Scope; done: Promise<void> } | undefined
+function check(scope: Scope) {
+  if (queued) {
+    for (const [server, names] of scope) include(queued.scope, server, names)
+    return queued.done
+  }
+  tail = tail.then(() => {
+    queued = undefined
+    return refreshRemote(scope)
+  }).catch(schedulePoll)
+  queued = { scope, done: tail }
+  return tail
+}
+
 const checks = new WeakMap<GatewayEvent, Promise<void>>()
 
-/**
- * Asks Hermes which chats are mid-turn in other apps; calls while one is out
- * share its answer. Chat lists wait for this before they take in a change
- * (state/sync.ts), so a chat that has just started working never moves first.
- */
-export function refreshActivity(change?: GatewayEvent): Promise<void> {
-  const checked = change && checks.get(change)
-  if (checked) return checked
-  asking ??= refreshRemote()
-    .catch(() => schedulePoll(false))
-    .finally(() => (asking = undefined))
-  if (change) checks.set(change, asking)
-  return asking
+/** The lists, roster and status lights hear the same changes at different times. */
+export function refreshActivity(change?: GatewayEvent | GatewayEvent[]): Promise<void> {
+  if (!change) {
+    clearTimeout(pollTimer)
+    clearTimeout(busyTimer)
+    pollTimer = busyTimer = undefined
+    return check(new Map(everyHermes().map(server => [server, undefined])))
+  }
+  const changes = Array.isArray(change) ? change : [change]
+  const scope: Scope = new Map()
+  for (const ev of changes) {
+    if (!checks.has(ev)) include(scope, ev.hermes ?? firstHermes(), changedProfiles(ev.payload))
+  }
+  if (scope.size) {
+    const done = check(scope)
+    for (const ev of changes) if (!checks.has(ev)) checks.set(ev, done)
+  }
+  return Promise.all(changes.map(ev => checks.get(ev))).then(() => {})
 }
 
 // ── Wiring ──────────────────────────────────────────────────────────────────
@@ -174,11 +231,14 @@ export function wireStatus() {
   if (wired) return
   wired = true
   let debounce: ReturnType<typeof setTimeout> | undefined
+  let changes: GatewayEvent[] = []
   gateway.onEvent((ev) => {
     if (ev.type !== 'sessions.changed') return
+    changes.push(ev)
     clearTimeout(debounce)
     debounce = setTimeout(() => {
-      if (document.visibilityState === 'visible') void refreshActivity(ev)
+      if (document.visibilityState === 'visible') void refreshActivity(changes)
+      changes = []
     }, 400)
   })
   gateway.onState((state) => state === 'open' && refresh())

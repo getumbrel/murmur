@@ -40,6 +40,30 @@ export function chatModelOf(payload: unknown): ChatModel {
   return (payload as { session_authority?: unknown } | null)?.session_authority === true ? 'gateway' : 'legacy'
 }
 
+/** Who a change names. Without names, or on a full refresh, ask everyone. */
+export function changedProfiles(payload: unknown): Set<string> | undefined {
+  const p = payload as { profiles?: unknown; changes?: unknown; full_refresh?: boolean } | undefined
+  if (!p || p.full_refresh) return
+  const names = new Set<string>()
+  if (Array.isArray(p.profiles)) for (const name of p.profiles) {
+    if (!str(name)) return
+    names.add(name)
+  }
+  if (Array.isArray(p.changes)) for (const change of p.changes) {
+    if (change?.full_refresh || !str(change?.profile)) return
+    names.add(change.profile)
+  }
+  return names.size ? names : undefined
+}
+
+export type ActiveList<Row> = { sessions: Row[]; partial?: boolean; missing?: string[] }
+
+/** An agent that didn't answer can't tell us a turn ended. */
+export function covered(list: ActiveList<unknown>, scope: Set<string> | undefined, profile?: string) {
+  if (scope && (!profile || !scope.has(profile))) return false
+  return !list.partial || !!(profile && list.missing && !list.missing.includes(profile))
+}
+
 /** One of the agent's questions, as Murmur answers it: `respond` takes what it always has ({choice}, {answers}). */
 export type Prompt = {
   sessionId: string
@@ -581,32 +605,34 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
       case 'session.active_list': {
         // A gateway Hermes lists the chats live in one agent's gateway: unnamed, that's every agent's.
         const one = str(params.profile)
-        const names = one ? [one] : await agentNames().catch(() => null)
-        if (!names) return raw(method, params, timeoutMs)
-        let partial = false
+        const { profiles, ...rest } = params
+        const names = one ? [one] : Array.isArray(profiles) ? profiles as string[] : await agentNames().catch(() => null)
+        if (!names) {
+          const answer = await raw<Params>(method, rest, timeoutMs)
+          return { ...answer, partial: true } as T
+        }
+        const missing: string[] = []
         const lists = await Promise.all(
           names.map((profile) =>
-            raw<{ sessions?: Params[] }>(method, { ...params, profile }, timeoutMs).then(
+            raw<ActiveList<Params>>(method, { ...rest, profile }, timeoutMs).then(
               (res) => {
-                if (!Array.isArray(res.sessions)) {
-                  partial = true
-                  return []
-                }
+                if (!Array.isArray(res?.sessions) || res.partial) missing.push(profile)
+                if (!Array.isArray(res?.sessions)) return []
                 return res.sessions.map((row) => {
                   // Whose it is goes with every later call about it, as for a chat opened here.
                   if (str(row.id)) chat(String(row.id)).profile ??= profile
-                  return row
+                  return { ...row, profile }
                 })
               },
               (error) => {
                 if (one) throw error
-                partial = true
+                missing.push(profile)
                 return []
               },
             ),
           ),
         )
-        return { sessions: lists.flat(), ...(partial ? { partial: true } : {}) } as T
+        return { sessions: lists.flat(), ...(missing.length ? { partial: true, missing } : {}) } as T
       }
 
       case 'reload.mcp': {
@@ -970,6 +996,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
       mutate<{ branched_session_id?: string }>(id, 'branch', { ...(title && { title }), ...(through && { through_message_id: through }) }),
     /** The socket dropped: what it was watching it watches no more. What each page has of a reply stays, for the replay. */
     dropped: () => {
+      agents = undefined
       for (const c of chats.values()) {
         finishReply(c)
         c.subscription = undefined
