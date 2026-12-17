@@ -11,7 +11,7 @@ import { SearchResults, resultHref, useFound, useResultKeys } from '@/features/s
 import { searchActions, useChatSearch, useSearchStore } from '@/state/search'
 import { useFocusShortcut } from './focus-shortcut'
 import { WindowControlsGap } from '@/ui/titlebar'
-import { PocketCard } from '@/features/get-app/offers'
+import { SidebarOffer } from '@/features/get-app/offers'
 import { useAgentActions } from './actions'
 import { NewChatButton } from './new-chat'
 import { HomeList } from './home-list'
@@ -124,8 +124,8 @@ export function Sidebar() {
             </HomeList>
           )}
         </motion.div>
-        {/* Murmur's own app, offered until a device has been added (features/get-app). */}
-        <PocketCard />
+        {/* A newer Murmur in the Umbrel's App Store, else Murmur's own app until a device has been added (features/get-app). */}
+        <SidebarOffer />
         {/* Signed, quietly, at the foot of the list, with the version across from it. */}
         <footer className="flex flex-none items-baseline justify-between gap-3 px-6 pt-2 pb-4">
           <ByUmbrel />

@@ -17,6 +17,8 @@ services:
     volumes:
       - ${APP_DATA_DIR}/data/murmur:/data
     environment:
+      # The version the App Store installed, including updates to the package alone.
+      MURMUR_UMBREL_VERSION: ${APP_VERSION}
       # The Hermes that comes with Murmur (below), and how Murmur signs in to it.
       MURMUR_BUILTIN_HERMES_URL: "http://murmur_hermes_1:9119"
       MURMUR_BUILTIN_HERMES_USERNAME: "murmur"

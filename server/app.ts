@@ -3,16 +3,17 @@
 
 import http from 'node:http'
 import type net from 'node:net'
-import { createReadStream, readFileSync, statSync } from 'node:fs'
+import { createReadStream, statSync } from 'node:fs'
 import { timingSafeEqual } from 'node:crypto'
-import { extname, join, normalize, resolve, sep } from 'node:path'
+import { extname, join, normalize, sep } from 'node:path'
 import { cookieValue, handleAccess, isSignedIn, onSignOut } from './access.ts'
 import { handleAnywhere, startAnywhere, stopAnywhere } from './anywhere.ts'
-import { memo, setting, useEnv, type Env } from './config.ts'
+import { builtVersion, memo, setting, staticDir, useEnv, type Env } from './config.ts'
 import { handleBrowserFrames } from './browser-frames.ts'
 import { handleMade, stopMade } from './made.ts'
 import { handleSaid, stopSaid } from './said.ts'
 import { handleNews, startNews } from './news.ts'
+import { handleUpdate } from './update.ts'
 import { keepingWait, handleAskAgain, startAskAgain, stopAskAgain } from './ask-again.ts'
 import { handleConnection, hermesFor, onDrop, requestTarget, startFollowing, stopFollowing, syncHermesCookie } from './connection.ts'
 import { accepted, hostAllowed, originAllowed, requestUrl, sendJson } from './http.ts'
@@ -111,18 +112,8 @@ const ENCODINGS = [
  * app says, in version.json) and the oldest app it works with. An app that's fallen too far behind, or got too far
  * ahead, says so in Murmur's place instead of failing in ways nobody could explain.
  */
-const versions = new Map<string, string | null>()
-function pageHeaders(staticDir: string) {
-  if (!versions.has(staticDir)) {
-    let version: unknown = null
-    try {
-      version = (JSON.parse(readFileSync(join(staticDir, 'version.json'), 'utf8')) as { version?: unknown }).version
-    } catch {
-      // Not built with one (a development build): it says only which apps it takes.
-    }
-    versions.set(staticDir, typeof version === 'string' && /^[\w.+-]{1,32}$/.test(version) ? version : null)
-  }
-  const version = versions.get(staticDir)
+function pageHeaders() {
+  const version = builtVersion()
   return { 'murmur-app-floor': APP_FLOOR, ...(version && { 'murmur-version': version }) }
 }
 
@@ -162,7 +153,7 @@ function serveStatic(staticDir: string, req: http.IncomingMessage, res: http.Ser
     // This navigation already checked the cookie. The page can draw before its own check comes back.
     ...(extname(file) === '.html' && isSignedIn(req) && { 'server-timing': 'murmur-in' }),
     ...(body.encoding && { 'content-encoding': body.encoding }),
-    ...(extname(file) === '.html' && pageHeaders(staticDir)),
+    ...(extname(file) === '.html' && pageHeaders()),
     // Caches keep one copy per encoding, even of a file that went uncompressed.
     ...(compressible && { vary: 'Accept-Encoding' }),
   })
@@ -255,7 +246,6 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
   void setupSettled().then(() => startNotifications({ notify: options.notify, keepingWait }))
   // Questions kept for when a model is back, which a restart mustn't lose.
   void setupSettled().then(startAskAgain)
-  const staticDir = resolve(env.STATIC_DIR ?? 'dist')
   const carriesHeader = headerCheck(options.requireHeader)
 
   const proxy = createProxy(hermesFor)
@@ -282,9 +272,9 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       const page = !isHermes(path) && !path.startsWith('/murmur/')
       // A notification's link opens on the Hermes it's from (?hermes=<id>).
       syncHermesCookie(req, res, page ? url : undefined)
-      if (page) return serveStatic(staticDir, req, res, url)
+      if (page) return serveStatic(staticDir(), req, res, url)
       if (path === '/murmur/shell.json' && (req.method === 'GET' || req.method === 'HEAD')) {
-        const manifest = join(staticDir, 'murmur-shell.json')
+        const manifest = join(staticDir(), 'murmur-shell.json')
         const stat = statSafe(manifest)
         if (!stat?.isFile()) return sendJson(res, 404, { error: 'not_found' })
         res.writeHead(200, {
@@ -316,6 +306,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       if (await handleAskAgain(req, res, path)) return
       if (await handleAnywhere(req, res, path)) return
       if (await handleNews(req, res, path)) return
+      if (await handleUpdate(req, res, path)) return
       if (await handleUmbrel(req, res, url)) return
       if (await handleVoiceKey(req, res, url)) return
       if (await handleSiteIcon(req, res, url)) return

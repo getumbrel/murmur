@@ -27,7 +27,7 @@ import { searchActions, useChatSearch, useSearchStore } from '@/state/search'
 import { InstallTip, useInstallTip } from '@/features/home/install-tip'
 import { Rail } from '@/ui/rail'
 import { WindowControlsGap } from '@/ui/titlebar'
-import { AppBanner } from '@/features/get-app/offers'
+import { HomeBanner } from '@/features/get-app/offers'
 
 export function HomeScreen() {
   const wide = useIsWide()
@@ -212,8 +212,8 @@ function PhoneHome() {
         </>
       ) : (
         <>
-          {/* In a phone's browser: Murmur's own app, one tap from its store (features/get-app). */}
-          <AppBanner />
+          {/* A newer Murmur in the Umbrel's App Store, else in a phone's browser Murmur's own app (features/get-app). */}
+          <HomeBanner />
 
           <div
             className={cn('isolate', returning && 'animate-fade')}

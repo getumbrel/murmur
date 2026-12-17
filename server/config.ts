@@ -49,6 +49,19 @@ export function memo<T>(compute: () => T): () => T {
 export const dataDir = memo(() => resolve(env.DATA_DIR ?? 'data'))
 const dataFile = () => join(dataDir(), 'murmur.json')
 
+export const staticDir = memo(() => resolve(env.STATIC_DIR ?? 'dist'))
+
+/** What Murmur tells its phone apps, and the version to go by when the Umbrel hasn't given one. */
+export const builtVersion = memo(() => {
+  try {
+    const { version } = JSON.parse(readFileSync(join(staticDir(), 'version.json'), 'utf8')) as { version?: unknown }
+    return typeof version === 'string' && /^[\w.+-]{1,32}$/.test(version) ? version : null
+  } catch {
+    // A development server has no version.json.
+    return null
+  }
+})
+
 /** The managed entry's id, and the id a pre-list saved connection is given. */
 export const ENV_ID = 'env'
 export const MAIN_ID = 'main'

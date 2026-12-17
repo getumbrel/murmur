@@ -183,6 +183,7 @@ Keep the data volume private. If you'd rather not keep the Hermes password on di
 | `MURMUR_ALLOWED_ORIGINS` | unset | Extra browser origins allowed to use Murmur, comma-separated (`https://murmur.example.com`). Their hosts are allowed too. `*` turns the origin check off. |
 | `MURMUR_ALLOWED_HOSTS` | unset | Extra host names Murmur answers to, comma-separated. A leading dot (`.example.com`) allows subdomains, and `*` turns the check off (only safe behind a proxy that signs people in, as on umbrelOS). |
 | `MURMUR_LOCAL_MODEL_URLS` | Ollama and LocalAI on umbrelOS | `Name=url` pairs to look for local model servers. |
+| `MURMUR_UMBREL_VERSION` | unset | Set by the umbrelOS package from `APP_VERSION` so Murmur can tell when the App Store has a newer package. |
 | `MURMUR_ANYWHERE_RELAYS` | the library's own public relays | Relay servers for Anywhere to use instead, as URLs, comma-separated ([`ANYWHERE.md`](ANYWHERE.md)). |
 | `STATIC_DIR` | `dist` | The built web app. |
 
