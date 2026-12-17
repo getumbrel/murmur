@@ -9,6 +9,7 @@
 // interruption, so the agent's own voice (mostly removed by echo
 // cancellation) doesn't cut it off.
 
+import { native } from '@/lib/native'
 import { callMic } from './call-mic'
 
 const RATE = 16_000
@@ -248,10 +249,16 @@ function wav(frames: Float32Array[]) {
   return new Blob([buf], { type: 'audio/wav' })
 }
 
+const BLOCKED = 'Allow Murmur to use the microphone in Settings, then try again.'
+
+export function micSettings(error?: string) {
+  return error === BLOCKED ? native?.openSettings : undefined
+}
+
 export function micError(e: unknown) {
   const name = e instanceof DOMException ? e.name : ''
   if (name === 'NotAllowedError' || name === 'SecurityError')
-    return 'Murmur can’t use the microphone. Allow it for this site in your browser’s settings, then try again.'
+    return native ? BLOCKED : 'Murmur can’t use the microphone. Allow it for this site in your browser’s settings, then try again.'
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No microphone found. Plug one in, then try again.'
   if (name === 'NotReadableError') return 'Another app is using the microphone. Close it, then try again.'
   return 'Couldn’t start the microphone. Try again.'

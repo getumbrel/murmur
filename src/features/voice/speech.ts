@@ -6,6 +6,7 @@
 import { create } from 'zustand'
 import { toast } from 'sonner'
 import { api } from '@/hermes/rest'
+import { isNative } from '@/lib/native'
 
 type Speech = {
   /** What's being read: a message key, and the agent reading it. */
@@ -88,7 +89,9 @@ async function speak(key: string, text: string, profile: string) {
     stopSpeaking()
     toast.error(
       (e as Error).name === 'NotAllowedError'
-        ? 'Your browser blocked the sound. Tap Read aloud again.'
+        ? isNative
+          ? 'Couldn’t play the sound. Tap Read aloud again.'
+          : 'Your browser blocked the sound. Tap Read aloud again.'
         : 'Couldn’t read this aloud. Check the voice settings in Hermes, then try again.',
     )
   }

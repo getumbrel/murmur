@@ -17,7 +17,8 @@ import type { DesktopPlatform } from '@/lib/desktop'
  * what stops Murmur), and elsewhere closing the window quits it, so "open" is
  * true of both (desktop/main.ts).
  */
-export function whatItIs(desktop?: DesktopPlatform) {
+export function whatItIs(desktop?: DesktopPlatform, native = false) {
+  if (native) return 'Connect another phone or tablet to this Murmur. Nothing in between can read what’s said.'
   const computer = desktop === 'darwin' ? 'this Mac' : 'this computer'
   const when = desktop ? `, while ${computer} is awake and Murmur is open` : ''
   return `Murmur’s app for iPhone and Android connects to this Murmur and works from anywhere, on any network${when}. Nothing in between can read what’s said.`

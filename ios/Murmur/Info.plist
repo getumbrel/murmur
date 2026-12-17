@@ -7,13 +7,13 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>At home, Murmur talks to your Murmur straight over your Wi-Fi, which is faster.</string>
+	<string>Murmur connects directly to your Murmur server on this network to pair, send messages and make calls.</string>
 	<key>MurmurAppStoreID</key>
 	<string>$(MURMUR_APP_STORE_ID)</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Murmur uses the microphone when you call an agent or dictate a message.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Murmur uses the camera to take a photo for an agent, and to scan the code your Murmur shows.</string>
+	<string>Murmur uses the camera to scan the pairing QR code from your Murmur server and to take photos for your chats.</string>
 	<!-- Without this the share sheet leaves out Save Image and Save Video. Adding only: Murmur never reads the library. -->
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Murmur saves a photo or video to your library when you choose to save it.</string>

@@ -5,6 +5,7 @@ import { api } from '@/hermes/rest'
 import { cn } from '@/lib/cn'
 import { Spinner } from '@/ui/spinner'
 import { haptic } from '@/lib/haptics'
+import { micError, micSettings } from '@/features/talk/mic'
 
 // Talk instead of type. Tap the mic, speak, tap ✓: Hermes turns the recording
 // into text (with the agent's own speech-to-text settings) and it lands in the
@@ -205,16 +206,6 @@ export function useDictation({ profile, onText }: { profile?: string; onText: (t
 
 const EMPTY = 'Didn’t catch anything. Try again, a little closer to the mic.'
 
-function micError(e: unknown) {
-  const name = e instanceof DOMException ? e.name : ''
-  if (name === 'NotAllowedError' || name === 'SecurityError')
-    return 'Murmur can’t use the microphone. Allow it for this site in your browser’s settings, then try again.'
-  if (name === 'NotFoundError' || name === 'OverconstrainedError')
-    return 'No microphone found. Plug one in, then try again.'
-  if (name === 'NotReadableError') return 'Another app is using the microphone. Close it, then try again.'
-  return 'Couldn’t start the microphone. Try again.'
-}
-
 function transcribeError(raw: string) {
   if (/disabled|not installed|no installed|no .*(stt|speech)|not configured|no provider|api key/i.test(raw))
     return 'Voice typing isn’t set up on this Hermes yet. You can still type.'
@@ -404,6 +395,7 @@ function Meter({ dictation, className }: { dictation: Dictation; className?: str
 /** A gentle line inside the composer when dictation couldn't happen. */
 export function DictationNote({ dictation }: { dictation: Dictation }) {
   const { error, clearError } = dictation
+  const openSettings = micSettings(error)
   // It steps aside by itself after a while.
   useEffect(() => {
     if (!error) return
@@ -423,7 +415,14 @@ export function DictationNote({ dictation }: { dictation: Dictation }) {
         >
           <div role="status" className="flex items-start gap-2 px-4 pt-3 text-footnote text-ink-2">
             <MicOff size={15} strokeWidth={2} aria-hidden className="mt-[2px] flex-none text-ink-3" />
-            <p className="min-w-0 flex-1 text-pretty">{error}</p>
+            <div className="min-w-0 flex-1 text-pretty">
+              <p>{error}</p>
+              {openSettings && (
+                <button type="button" className="pressable relative mt-1 block font-semibold text-accent before:absolute before:inset-x-0 before:-top-5 before:bottom-0" onClick={openSettings}>
+                  Open Settings
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={clearError}

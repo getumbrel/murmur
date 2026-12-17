@@ -90,6 +90,10 @@ describe('what it is', () => {
     expect(whatItIs(undefined)).toBe(WHAT_IT_IS)
   })
 
+  it('offers another device without naming other platforms inside the app', () => {
+    expect(whatItIs(undefined, true)).toBe('Connect another phone or tablet to this Murmur. Nothing in between can read what’s said.')
+  })
+
   it('says when, in the desktop app: only while the computer is awake and Murmur is open', () => {
     expect(whatItIs('darwin')).toBe(
       'Murmur’s app for iPhone and Android connects to this Murmur and works from anywhere, on any network, while this Mac is awake and Murmur is open. Nothing in between can read what’s said.',

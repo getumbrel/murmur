@@ -81,7 +81,7 @@ export function AnywhereSection() {
 
   return (
     <>
-      <ListGroup footer={whatItIs(desktop?.platform)}>
+      <ListGroup footer={whatItIs(desktop?.platform, isNative)}>
         {data.phones.map((phone) => {
           const words = phoneWords(phone, { mine: phone.id === mine.id ? mine.name : undefined })
           return (

@@ -7,6 +7,7 @@ import { Segmented } from '@/ui/segmented'
 import { Orb } from '@/ui/orb'
 import { ByUmbrel, MurmurMark, SOURCE_URL, UmbrelIcon } from '@/ui/brand'
 import { useIsWide } from '@/lib/use-media'
+import { isNative } from '@/lib/native'
 import { api } from '@/hermes/rest'
 import { useConnection } from '@/hermes/gateway'
 import { useAgents, useAgentsAsTheyAre, type Agent } from '@/state/agents'
@@ -486,7 +487,7 @@ function LinkRow({ href, title, detail }: { href: string; title: string; detail?
     >
       <span className="min-w-0 flex-1 truncate text-body">{title}</span>
       {detail && <span className="flex-none text-subhead text-ink-2">{detail}</span>}
-      <ArrowUpRight size={18} strokeWidth={2} className="-mr-1 flex-none text-ink-3" aria-label="Opens in a new tab" />
+      <ArrowUpRight size={18} strokeWidth={2} className="-mr-1 flex-none text-ink-3" aria-label={isNative ? 'Opens a link' : 'Opens in a new tab'} />
     </a>
   )
 }

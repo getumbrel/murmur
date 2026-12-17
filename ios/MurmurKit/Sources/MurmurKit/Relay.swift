@@ -781,10 +781,30 @@ public final class Relay: @unchecked Sendable {
   /// Shows a code to the Murmur it names. If the Murmur takes it, this device is one it lets in from then on, and the
   /// Murmur is the one this device opens. Called on `queue`.
   func pair(_ code: Code, _ done: @escaping (Result<Server, CodeError>) -> Void) {
+    // Give the monitor a moment to report its first path or catch up after a network change.
+    if path == nil || noNetwork {
+      queue.asyncAfter(deadline: .now() + 0.25) { self.tryPair(code, done) }
+    } else {
+      tryPair(code, done)
+    }
+  }
+
+  // A local Wi-Fi network can reach Murmur even without a route to the internet.
+  private var noNetwork: Bool {
+    guard let path else { return false }
+    return Self.noNetwork(path.status, reason: path.unsatisfiedReason, interfaces: path.availableInterfaces.map(\.type))
+  }
+
+  static func noNetwork(_ status: NWPath.Status, reason: NWPath.UnsatisfiedReason, interfaces: [NWInterface.InterfaceType]) -> Bool {
+    status == .unsatisfied && reason == .notAvailable && interfaces.allSatisfy { $0 == .loopback }
+  }
+
+  private func tryPair(_ code: Code, _ done: @escaping (Result<Server, CodeError>) -> Void) {
     guard let carrier = _carrier else { return done(.failure(.unreachable)) }
     let body = try? JSONSerialization.data(withJSONObject: ["code": code.text, "name": app.name])
     let id = carrier.id
     guard !id.isEmpty else { return done(.failure(.device)) }
+    guard !noNetwork else { return done(.failure(.unreachable)) }
     claim(code, as: id) { [weak self] in
       guard let self else { return }
       Ask.send(via: Dial.to(code.remote, by: carrier), "POST", "/murmur/anywhere/pair", body: body, queue: self.queue, timeout: Relay.pairPatience) { [weak self] result in

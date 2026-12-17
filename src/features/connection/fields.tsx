@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { Eye, EyeOff } from 'lucide-react'
 import { TextField } from '@/ui/field'
 import { cn } from '@/lib/cn'
+import { isNative } from '@/lib/native'
 
 type FieldProps = InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }
 
@@ -11,6 +12,10 @@ const invalidRing = 'ring-danger/50! focus:ring-danger/70!'
 export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field({ invalid, className, ...props }, ref) {
   return <TextField ref={ref} aria-invalid={invalid || undefined} className={cn(invalid && invalidRing, className)} {...props} />
 })
+
+export const passwordNote = isNative
+  ? 'Your Murmur server keeps this password.'
+  : 'Murmur keeps this password on its server, never in your browser.'
 
 export const PasswordField = forwardRef<HTMLInputElement, FieldProps>(function PasswordField({ invalid, className, ...props }, ref) {
   const [reveal, setReveal] = useState(false)

@@ -178,7 +178,7 @@ export function ConnectModel({
           )
         }
         title="Continue with ChatGPT"
-        subtitle="Use your ChatGPT Plus or Pro plan"
+        subtitle="Sign in with your ChatGPT account"
         open={open === 'chatgpt'}
         onToggle={() => toggle('chatgpt')}
       >

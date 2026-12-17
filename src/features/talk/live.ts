@@ -14,6 +14,8 @@
 // Either way no key or token ever reaches the browser.
 
 import { callMic } from './call-mic'
+import { micError } from './mic'
+import { isNative } from '@/lib/native'
 import type { LiveMessage } from './live-history'
 import { api, HermesError, hermesSocket } from '@/hermes/rest'
 import { hermesOf } from '@/hermes/instance'
@@ -456,7 +458,8 @@ function liveError(code: string | undefined, way: LiveWay) {
 
 /** Why a live call couldn't start, in words. */
 export function liveStartError(e: unknown, way: LiveWay = 'chatgpt') {
-  if (e instanceof DOMException && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) return 'Murmur needs the microphone to talk.'
+  if (e instanceof DOMException && (e.name === 'NotAllowedError' || e.name === 'SecurityError'))
+    return isNative ? micError(e) : 'Murmur needs the microphone to talk.'
   if (way === 'openai') {
     if (e instanceof HermesError && e.status === 503) return 'This agent has no OpenAI key yet. Add one in Voice, then call again.'
     if (e instanceof HermesError && /\((401|403)\)/.test(`${e.message} ${JSON.stringify(e.detail ?? '')}`))

@@ -23,6 +23,7 @@ import { FindPhotos, StagePhotos, type StagePhoto } from './stage-photos'
 import { endCall, finishTurn, setMinimized, setMuted, useTalk, voicePosition, type Phase, type StageItem, type Step } from './talk'
 import { voiceChip, type VoiceChoice } from './voice-setup'
 import { useNativeCall } from './native-call'
+import { micSettings } from './mic'
 import { haptic } from '@/lib/haptics'
 import './talk.css'
 
@@ -93,6 +94,7 @@ function Surface({ name, hue, seed, local, voice, onType, onSetup, style }: Prop
   const switching = useTalk((s) => s.switching)
   const stage = useStage()
   const error = useTalk((s) => s.error)
+  const openSettings = micSettings(error)
   const origin = useTalk((s) => s.origin)
   const engine = useTalk((s) => s.engine)
   const onItsOwn = useTalk((s) => s.local)
@@ -279,6 +281,11 @@ function Surface({ name, hue, seed, local, voice, onType, onSetup, style }: Prop
               exit={{ opacity: 0 }}
             >
               <span>{error}</span>
+              {openSettings && (
+                <button type="button" className="talk-error-action pressable relative before:absolute before:-inset-y-2 before:inset-x-0" onClick={openSettings}>
+                  Open Settings
+                </button>
+              )}
               {/set up|isn’t set up/i.test(error) && (
                 <button type="button" className="talk-error-action pressable" onClick={onSetup}>
                   Set up voice

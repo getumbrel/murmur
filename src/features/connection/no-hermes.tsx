@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { ArrowUpRight, Container, Server, Terminal } from 'lucide-react'
 import { Sheet } from '@/ui/sheet'
 import { Tile } from '@/features/settings/page'
+import { isNative } from '@/lib/native'
 
 // "Don't have Hermes yet?": for a Murmur without one built in (the desktop
 // app, or Docker without the bundle). Three ways to get one, each a link out;
@@ -11,7 +12,7 @@ const WAYS = [
   {
     icon: <Server size={16} strokeWidth={2} />,
     title: 'On an Umbrel',
-    detail: 'Install Murmur from the App Store. Hermes comes with it.',
+    detail: isNative ? 'Install Murmur on umbrelOS. Hermes comes with it.' : 'Install Murmur from the App Store. Hermes comes with it.',
     href: 'https://apps.umbrel.com/app/murmur',
   },
   {
@@ -68,7 +69,7 @@ function WayRow({ icon, title, detail, href }: { icon: ReactNode; title: string;
         <span className="block text-body">{title}</span>
         <span className="block text-footnote text-pretty text-ink-2">{detail}</span>
       </span>
-      <ArrowUpRight size={16} strokeWidth={2} className="-mr-1 flex-none text-ink-3" aria-label="Opens in a new tab" />
+      <ArrowUpRight size={16} strokeWidth={2} className="-mr-1 flex-none text-ink-3" aria-label={isNative ? 'Opens a link' : 'Opens in a new tab'} />
     </a>
   )
 }

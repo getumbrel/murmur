@@ -11,7 +11,7 @@ import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import { Tile } from '@/features/settings/page'
-import { Field, Note, PasswordField, StatusDot } from '@/features/connection/fields'
+import { Field, Note, PasswordField, passwordNote, StatusDot } from '@/features/connection/fields'
 import {
   agentNames,
   countLine,
@@ -667,7 +667,7 @@ function SignIn({
         />
       </div>
       <Note tone={error ? 'danger' : 'quiet'}>
-        {error ?? 'Murmur keeps this password on its server, never in your browser.'}
+        {error ?? passwordNote}
       </Note>
       <SuccessButton
         type="submit"

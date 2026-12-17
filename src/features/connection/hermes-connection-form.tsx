@@ -17,7 +17,7 @@ import { isBuiltinHermes, isUmbrelHermes, tokenError, toneOf, updateInstructions
 import { BackPill, STEP_COLUMN, StepHeader } from '@/features/onboarding/step'
 import { useKeyboardInset } from '@/features/chat/use-keyboard-inset'
 import { BrandHeader } from './brand-header'
-import { Field, Note, PasswordField, StatusDot } from './fields'
+import { Field, Note, PasswordField, passwordNote, StatusDot } from './fields'
 import { NearbyList, placeOf, useNearbyHermes, type NearbyHermes } from './nearby'
 import { SsoSteps } from './sso-steps'
 import { haptic } from '@/lib/haptics'
@@ -418,7 +418,7 @@ export function HermesConnectionFormView({
                     invalid={!!authError}
                   />
                 </div>
-                <Note tone={authError || unsupported ? 'danger' : 'quiet'}>{authError ?? unsupported ?? 'Murmur keeps this password on its server, never in your browser.'}</Note>
+                <Note tone={authError || unsupported ? 'danger' : 'quiet'}>{authError ?? unsupported ?? passwordNote}</Note>
               </motion.div>
             )}
           </AnimatePresence>

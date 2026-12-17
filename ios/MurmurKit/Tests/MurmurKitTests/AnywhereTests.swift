@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import MurmurKit
 
@@ -254,6 +255,17 @@ final class AnywhereTests: XCTestCase {
     other.direct.place(id(0xc3), at: far.upstream)
     _ = await Page(relay: other).post("/__app/api/pair", json: ["code": "murmur://anywhere/\(code())?r=https%3A%2F%2Frelay.example"])
     XCTAssertEqual(gate.requests.count, 1)
+  }
+
+  func testOnlyAnAbsentNetworkRulesOutPairing() {
+    XCTAssertTrue(Relay.noNetwork(.unsatisfied, reason: .notAvailable, interfaces: []))
+    XCTAssertTrue(Relay.noNetwork(.unsatisfied, reason: .notAvailable, interfaces: [.loopback]))
+    for interface in [NWInterface.InterfaceType.wifi, .wiredEthernet, .cellular, .other] {
+      XCTAssertFalse(Relay.noNetwork(.unsatisfied, reason: .notAvailable, interfaces: [interface]))
+    }
+    XCTAssertFalse(Relay.noNetwork(.unsatisfied, reason: .localNetworkDenied, interfaces: []))
+    XCTAssertFalse(Relay.noNetwork(.requiresConnection, reason: .notAvailable, interfaces: []))
+    XCTAssertFalse(Relay.noNetwork(.satisfied, reason: .notAvailable, interfaces: []))
   }
 
   func testAGateThatCantBeReachedHoldsNothingUp() async throws {

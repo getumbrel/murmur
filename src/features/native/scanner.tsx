@@ -484,7 +484,7 @@ export function Scanner({ stream, onBack, onCode, onTypeInstead, bridge, connect
         {/* Once the code's taken, the line under the title says what's happening now, with the light that sweeps across
             what's going on everywhere in Murmur (in white here, over a picture that's always dark). */}
         {/* (A soft shadow under them, so they read over a bright code held up close as well as over the dim.) */}
-        <div ref={wordsBox} data-scan-words className="relative z-10 -mt-[6vh] max-w-[22rem] text-center [filter:drop-shadow(0_1px_6px_rgb(0_0_0/0.55))]">
+        <div ref={wordsBox} data-scan-words className="relative z-10 max-w-[22rem] text-center portrait:-mt-[6vh] [filter:drop-shadow(0_1px_6px_rgb(0_0_0/0.55))]">
           <h1 className="text-large font-semibold tracking-[-0.02em] text-balance">{scanWords.title}</h1>
           <p aria-live="polite" className="mx-auto mt-2 max-w-[19rem] text-body text-balance text-white/75">
             <span key={connecting ? 'now' : 'how'} className="block animate-rise">
@@ -500,7 +500,7 @@ export function Scanner({ stream, onBack, onCode, onTypeInstead, bridge, connect
         </div>
 
         {/* The window: everything round it is dimmed by its own shadow, so it's the one clear place. */}
-        <div ref={window_} data-scan-window className="scan-window-in relative mt-9 size-[min(70vw,17.5rem)]">
+        <div ref={window_} data-scan-window className="scan-window-in relative mt-[min(2.25rem,5dvh)] size-[min(70vw,17.5rem,max(6rem,100dvh-12rem))] shrink-0">
           <div ref={clear} className="absolute inset-0 rounded-[28px] shadow-[0_0_0_200vmax_rgb(0_0_0/0.52)]" />
           {CORNERS.map((d, i) => (
             <svg
@@ -579,7 +579,7 @@ export function Scanner({ stream, onBack, onCode, onTypeInstead, bridge, connect
       <div
         data-scan-back
         className={cn(
-          'absolute inset-x-0 top-[max(8px,env(safe-area-inset-top))] z-20 mx-auto flex w-full max-w-[30rem] px-0.5 transition-opacity duration-200 md:top-6',
+          'absolute inset-x-0 top-[max(8px,env(safe-area-inset-top))] z-20 mx-auto flex w-full max-w-[30rem] px-0.5 transition-opacity duration-200 md:top-[max(1.5rem,env(safe-area-inset-top))]',
           held && 'pointer-events-none opacity-0',
         )}
       >

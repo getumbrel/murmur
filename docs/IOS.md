@@ -110,7 +110,7 @@ window.murmurNative = {
   platform: 'ios',
   version: '0.1.0',                           // the app's
   haptic(kind: 'tick' | 'select' | 'soft' | 'medium' | 'success' | 'warning'): void,  // a tap you can feel: see below
-  openSettings(): void,                       // iOS Settings on Murmur's page (to allow the camera)
+  openSettings?(): void,                      // iOS Settings on Murmur's page (camera, microphone, notifications)
   update(): void,                             // the App Store's page for this app: only in a build that knows it (Staying in sync)
   address: 'http://umbrel.local:18793',       // where the person's Murmur is, as a browser would open it
   coveredSince: 1796700000000,                // when the wait for this page began: the clock its splash keeps (Never a blank moment)
@@ -276,7 +276,7 @@ Murmur's server ── the note, encrypted for this phone ──▶ the forwarde
 ```
 
 - **The app makes what a browser's subscription has** for each Murmur: a key pair and a secret (`Push.swift` in MurmurKit), stored in the App Group shared with the notification extension (group.com.umbrel.murmur). Its push address is the forwarder's, naming this device's Apple token and which keys to use. The page hands that to Murmur's server as it would a browser's (`subscribe` on the bridge, `src/features/notifications/notifications.ts`), so the server needed no change, and who is told what, and when, is still the server's.
-- **The forwarder reads nothing.** It passes the ciphertext to Apple under a notification that says only "Something new from your agents", keeps nothing and logs nothing of anyone's (`push/README.md`).
+- **The forwarder can't read the note.** It passes the ciphertext to Apple under a notification that says only "Something new from your agents". It keeps rate limits, Apple delivery routes and Live Activity timestamps in memory. The gate also keeps hashes of device ids for relay access (see [Anywhere](ANYWHERE.md)). The app declares Device ID for app functionality in its privacy manifest.
 - **On the phone, the extension opens the note** (`ios/MurmurNotifications`, RFC 8291 in `Push.swift`) and puts its own title and words in place of the general ones. If it can't, the general ones stand. A tap opens the app at the chat the note is about.
 - **With the app in front, a note is quiet**: Murmur's server holds back the one about the chat on screen, so what arrives is another chat's. It slides down as a banner with no sound and no buzz, there to be tapped across.
 - **The question is asked once, when Murmur itself is first on screen**: not on the app's own page, not over the loading mark, not during a first run or while the agents gather. The page says when (`settled` on the bridge, `src/features/onboarding/first-open.ts`), and the app holds the question while the page is anywhere under `/welcome`. A Murmur from before it could say is asked a few seconds after its page has drawn. Allowed, the page signs the device up by itself and Settings › Notifications shows it on; refused, that row says so and leads to iOS's Settings. The app never asks again.
