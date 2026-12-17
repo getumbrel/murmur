@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import {
   animate,
   motion,
@@ -33,6 +33,28 @@ export type SwipeOption = {
   tone: 'accent' | 'warning' | 'danger'
   /** It takes the row out of the list. */
   removes: boolean
+}
+
+/**
+ * A list's one swiped-open row. It closes when the list scrolls, or on a tap
+ * anywhere else in it, which does nothing more: spread `onClickCapture` on the list.
+ */
+export function useReveal() {
+  const [revealed, setRevealed] = useState<{ id: string; side: Side }>()
+  const reveal = useCallback((id: string, side: Side | null) => setRevealed(side ? { id, side } : undefined), [])
+  useEffect(() => {
+    if (!revealed) return
+    const close = () => setRevealed(undefined)
+    document.addEventListener('scroll', close, { capture: true, passive: true, once: true })
+    return () => document.removeEventListener('scroll', close, { capture: true })
+  }, [revealed])
+  const onClickCapture = (e: MouseEvent) => {
+    if (!revealed || (e.target as Element).closest('[data-swipe-action]')) return
+    e.preventDefault()
+    e.stopPropagation()
+    setRevealed(undefined)
+  }
+  return { revealed, reveal, onClickCapture }
 }
 
 /**
@@ -148,6 +170,7 @@ export function SwipeAction({
   x,
   armed,
   shown,
+  short,
   onPress,
 }: {
   side: Side
@@ -155,6 +178,8 @@ export function SwipeAction({
   x: MotionValue<number>
   armed: boolean
   shown: boolean
+  /** On a row one line tall. */
+  short?: boolean
   onPress: () => void
 }) {
   const width = useTransform(x, (v) => Math.max(0, side === 'trailing' ? -v : v))
@@ -178,12 +203,12 @@ export function SwipeAction({
       style={{ width }}
     >
       <motion.span
-        className="flex flex-none flex-col items-center justify-center gap-1 text-caption font-medium"
+        className={cn('flex flex-none flex-col items-center justify-center text-caption font-medium', short ? 'leading-4' : 'gap-1')}
         style={{ width: REVEAL }}
         animate={{ scale: armed ? 1.1 : 1 }}
         transition={{ type: 'spring', duration: 0.3, bounce: 0.4 }}
       >
-        <face.icon size={20} strokeWidth={1.85} aria-hidden />
+        <face.icon size={short ? 18 : 20} strokeWidth={1.85} aria-hidden />
         {face.label}
       </motion.span>
     </motion.button>

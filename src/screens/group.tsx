@@ -20,7 +20,6 @@ import { useFinePointer, useIsWide } from '@/lib/use-media'
 import { cn } from '@/lib/cn'
 import {
   approveInGroup,
-  deleteGroup,
   newGroupChat,
   NewChatProblem,
   renameGroup,
@@ -30,7 +29,7 @@ import {
   useGroup,
   useGroupChats,
 } from '@/state/groups'
-import { passGroupPlace } from '@/state/sections'
+import { deleteGroupChat } from '@/features/home/groups'
 import { GROUP_LIMITS, useGroupTakesFiles } from '@/state/group-files'
 import { useGroupArrivals } from '@/features/chat/arrivals'
 
@@ -184,13 +183,8 @@ export function GroupScreen({ groupId }: { groupId: string }) {
             }}
             onDelete={async () => {
               const rest = chats.filter((c) => c.id !== groupId)
-              await deleteGroup(groupId)
-              // The group lives on in its other chats: keep its place in the list, and go to the latest.
-              const first = rest.reduce<(typeof rest)[number] | undefined>(
-                (a, b) => (a && a.createdAt < b.createdAt ? a : b),
-                undefined,
-              )
-              if (first) void passGroupPlace(qc, groupId, first.id).catch(() => {})
+              await deleteGroupChat(qc, groupId, chats)
+              // The group lives on in its other chats: go to the latest.
               setSheet(false)
               navigate(rest[0] ? `/group/${rest[0].id}` : '/', { replace: true })
             }}

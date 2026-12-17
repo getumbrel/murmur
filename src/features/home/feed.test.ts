@@ -38,7 +38,7 @@ it('waits for the busier server before showing older chats, even with a pin outs
 it('orders chats and rooms together, newest first, with a separate owner for the same name on another server', () => {
   const direct = directChats([part(null, [row(5), row(1)]), part('other', [row(3)])], agents)
   const room = { id: 'group', name: 'Weekend', at: 4000, memberIds: [], memberHues: [], memberNames: [],
-    live: false, unread: false, lead: 'room', chats: [{ id: 'room', title: '', at: 4000, unread: false, live: false }] }
+    live: false, unread: false, lead: 'room', chats: [{ id: 'room', title: '', at: 4000, createdAt: 0, unread: false, live: false }] }
   const list = mergeFeed(direct, [room], 0, new Set(), {})
   expect(list.map(c => c.id)).toEqual(['5', 'room', '3', '1'])
   expect(list[1].title).toBe('Weekend')

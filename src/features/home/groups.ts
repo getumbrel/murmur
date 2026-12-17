@@ -2,15 +2,20 @@
 
 import { useAgentsAsTheyAre, type Agent } from '@/state/agents'
 import { byHermes, hermesOf } from '@/hermes/instance'
-import { useMemo } from 'react'
+import { useCallback, useMemo } from 'react'
+import type { QueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import { useLocation } from 'wouter'
 import { useSameRows } from './keep-same'
-import { createGroup as create, foldGroups, useGroupHosts, useGroupSummaries } from '@/state/groups'
+import { createGroup as create, deleteGroup, foldGroups, newGroupChat, NewChatProblem, useGroupHosts, useGroupSummaries } from '@/state/groups'
+import { passGroupPlace } from '@/state/sections'
 
 export type GroupChatRow = {
   id: string
   /** How it opened; empty for a chat nothing's been said in. */
   title: string
   at: number
+  createdAt: number
   line?: string
   live: boolean
   unread: boolean
@@ -65,6 +70,7 @@ export function useGroupRows(): GroupRow[] {
           id: c.id,
           title: c.title,
           at: c.lastActivityAt,
+          createdAt: c.createdAt,
           line: c.lastLine,
           live: c.live,
           unread: c.unread,
@@ -72,6 +78,26 @@ export function useGroupRows(): GroupRow[] {
       }
     }), [data])
   return useSameRows(rows)!
+}
+
+/** Starts a new chat with the group `id` is a chat with, and goes to it. */
+export function useNewGroupChat() {
+  const [, navigate] = useLocation()
+  return useCallback((id: string) =>
+    newGroupChat(id).then(
+      (next) => navigate(`/group/${next}`),
+      (error) =>
+        error instanceof NewChatProblem ? toast(error.message) : toast.error('Couldn’t start a new chat. Try again.'),
+    ), [navigate])
+}
+
+/** Deletes one of a group's chats. The group lives on in the others, and keeps its place in the list. */
+export async function deleteGroupChat(qc: QueryClient, id: string, chats: { id: string; createdAt: number }[]) {
+  await deleteGroup(id)
+  const rest = chats.filter((c) => c.id !== id)
+  if (!rest.length) return
+  const first = rest.reduce((a, b) => (b.createdAt < a.createdAt ? b : a))
+  void passGroupPlace(qc, id, first.id).catch(() => {})
 }
 
 /**

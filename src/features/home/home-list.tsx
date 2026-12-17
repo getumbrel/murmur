@@ -51,7 +51,7 @@ export function HomeList({
             <div key="everyone">
               <ListTitle view={view} choose={home.choose} compact={compact} />
               {view === 'all' ? (
-                <AllChats compact={compact} selectedId={selectedId} openChatId={openChatId}>
+                <AllChats actions={actions} compact={compact} selectedId={selectedId} openChatId={openChatId}>
                   {children}
                 </AllChats>
               ) : (

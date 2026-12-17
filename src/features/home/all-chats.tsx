@@ -1,5 +1,7 @@
 import { useContinuedRuns, useRoutineNews } from '@/state/routines'
-import { memo, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import * as Popover from '@radix-ui/react-popover'
+import { PencilLine, SquarePen, Trash2 } from 'lucide-react'
+import { memo, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'wouter'
 import { useToday } from '@/features/chat/times'
 import { ChatRow, PinMark, RoutineMark, RowPosition } from '@/features/agent-page/chat-list'
@@ -15,7 +17,10 @@ import { useAgentStatus, useNeedsYou } from '@/state/status'
 import { useChatSaid, useOlderLines, type Said } from '@/state/said'
 import { Buddy, BuddyStack } from '@/ui/buddy'
 import { Skeleton } from '@/ui/skeleton'
-import type { Side } from '@/ui/swipe'
+import { useReveal, type Side } from '@/ui/swipe'
+import type { useAgentActions } from './actions'
+import { useGroupRows, useNewGroupChat, type GroupRow } from './groups'
+import { RowMenu, RowMore, useRowMenu } from './row-menu'
 import { Nearby } from './nearby'
 import { rowKey } from './keep-same'
 import { chatLine } from './chat-line'
@@ -26,6 +31,7 @@ import { clockTime, useTimeLabel } from './time'
 type Direct = Extract<Entry, { agent: string }>
 type Room = Extract<Entry, { group: string }>
 type Look = { compact: boolean; first: boolean; selected: boolean }
+type GroupActions = Pick<ReturnType<typeof useAgentActions>, 'renameGroup' | 'removeGroupChat'>
 type Swipe = { revealed: Side | null; reveal: (id: string, side: Side | null) => void }
 
 function RoutineLines({ id, report }: { id: string; report: ReturnType<typeof useFeed>['report'] }) {
@@ -36,8 +42,8 @@ function RoutineLines({ id, report }: { id: string; report: ReturnType<typeof us
   return null
 }
 
-export function AllChats({ compact, openChatId, selectedId, children }: {
-  compact: boolean; openChatId?: string; selectedId?: string; children: ReactNode
+export function AllChats({ actions, compact, openChatId, selectedId, children }: {
+  actions: GroupActions; compact: boolean; openChatId?: string; selectedId?: string; children: ReactNode
 }) {
   const { data, agents, pending, failed, paging, withRuns, report } = useFeed()
   const counts = new Map<string, number>()
@@ -46,14 +52,8 @@ export function AllChats({ compact, openChatId, selectedId, children }: {
   const older = useOlderLines(counts)
   const tag = useServerTags()
   const today = useToday()
-  const [revealed, setRevealed] = useState<{ id: string; side: Side }>()
-  const reveal = useCallback((id: string, side: Side | null) => setRevealed(side ? { id, side } : undefined), [])
-  useEffect(() => {
-    if (!revealed) return
-    const close = () => setRevealed(undefined)
-    document.addEventListener('scroll', close, { capture: true, passive: true, once: true })
-    return () => document.removeEventListener('scroll', close, { capture: true })
-  }, [revealed])
+  const groups = new Map(useGroupRows().map(g => [g.id, g]))
+  const { revealed, reveal, onClickCapture } = useReveal()
   if (pending) return <FeedSkeleton compact={compact} />
   const owners = new Map(agents.map(a => [a.id, a]))
   let position = 0
@@ -61,13 +61,7 @@ export function AllChats({ compact, openChatId, selectedId, children }: {
     <>
       {withRuns.map(a => <RoutineLines key={a.id} id={a.id} report={report} />)}
       <ul className={cn('isolate', compact ? 'px-2 pt-2' : 'pt-3')}
-        onClickCapture={e => {
-          if (!revealed || (e.target as Element).closest('[data-swipe-action]')) return
-          e.preventDefault()
-          e.stopPropagation()
-          setRevealed(undefined)
-        }}
-      >
+        onClickCapture={onClickCapture}>
         {shelves(data, today).flatMap(({ label, items }, shelf) => [
           <li key={label} role="presentation" className="pt-3 first:pt-0">
             <h3 className={cn('pb-0.5 font-semibold text-ink-3', compact ? 'px-2 text-caption' : 'px-5 text-footnote')}>{label}</h3>
@@ -77,7 +71,8 @@ export function AllChats({ compact, openChatId, selectedId, children }: {
             return (
               <RowPosition windowed key={rowKey(chat)} position={position++ + shelf}>
                 {'group' in chat ? (
-                  <GroupChat chat={chat} compact={compact} first={!i} selected={selectedId === `group:${chat.id}`} />
+                  <GroupChat chat={chat} group={groups.get(chat.group)} onRename={actions.renameGroup} onDelete={actions.removeGroupChat}
+                    compact={compact} first={!i} selected={selectedId === `group:${chat.id}`} />
                 ) : agent && (
                   <DirectChat chat={chat} older={older.get(chat.agent)?.[chat.id]} name={agent.name} hue={agent.hue} tag={tag(agent.id)}
                     compact={compact} first={!i} selected={openChatId === chat.id && selectedId === chat.agent}
@@ -130,7 +125,9 @@ function Activity({ chat }: { chat: Direct }) {
   return chatLine(chat, { asking, doing: status.chatId === chat.id ? status.activity : undefined })?.text
 }
 
-const GroupChat = memo(function GroupChat({ chat, compact, first, selected }: Look & { chat: Room }) {
+const GroupChat = memo(function GroupChat({ chat, group, compact, first, selected, onRename, onDelete }: Look & {
+  chat: Room; group?: GroupRow; onRename: GroupActions['renameGroup']; onDelete: GroupActions['removeGroupChat']
+}) {
   const server = homeOf(chat.id) ?? hermesOf(chat.members[0] ?? 'default')
   const near = useContext(Nearby)
   const away = useAwayOn(server)
@@ -139,20 +136,39 @@ const GroupChat = memo(function GroupChat({ chat, compact, first, selected }: Lo
   const split = chat.line?.indexOf(': ') ?? -1
   const name = split < 0 ? chat.name : chat.line!.slice(0, split)
   const line = split < 0 ? chat.line : chat.line!.slice(split + 2)
-  return (
-    <Link href={`/group/${chat.id}`} data-place={chat.id} data-nav={compact ? 'chat' : undefined}
+  const row = useRef<HTMLAnchorElement>(null)
+  const { open, setOpen, place, anchor, openMenu, press } = useRowMenu(row)
+  const newChat = useNewGroupChat()
+  const item = (
+    <Link ref={row} href={`/group/${chat.id}`} draggable={false} {...(group && press)} data-open={open || undefined} data-place={chat.id} data-nav={compact ? 'chat' : undefined}
       aria-current={selected ? 'page' : undefined}
-      className={cn('relative flex items-center focus-visible:-outline-offset-2 active:bg-fill-2',
+      className={cn('relative flex items-center select-none [-webkit-touch-callout:none] focus-visible:-outline-offset-2 active:bg-fill-2 data-open:bg-fill-2',
         selected ? 'bg-accent-soft' : 'hover:bg-fill-1',
         compact ? 'gap-2.5 rounded-[14px] px-2 py-[7px]' : 'gap-3 px-5 py-2.5',
         !compact && !first && 'before:absolute before:end-0 before:start-[76px] before:top-0 before:h-[0.5px] before:bg-line')}>
       <BuddyStack still={!near} hues={chat.hues} seeds={chat.members}
         states={away || problem ? chat.hues.map(() => 'offline') : undefined} size={compact ? 34 : 44} />
       <Words compact={compact} title={chat.title} at={chat.at} unread={chat.unread && !live}
-        busy={live ? 'working' : undefined} name={live ? chat.name : name}>
+        busy={live ? 'working' : undefined} name={live ? chat.name : name} more={!!group}>
         {problem ?? (live ? 'Working' : line)}
       </Words>
     </Link>
+  )
+  if (!group) return item
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen} modal>
+      <Popover.Anchor virtualRef={anchor} />
+      {item}
+      <RowMore name={chat.title} open={open} onOpen={openMenu}
+        className={cn('absolute size-8 -translate-y-1/2', compact ? 'end-0 top-[17px]' : 'end-3 top-[21px]')} />
+      <RowMenu open={open} name={chat.title} roomy place={place} close={() => setOpen(false)} items={[
+        { label: 'New chat', icon: <SquarePen size={18} strokeWidth={1.85} />, onSelect: () => void newChat(chat.id) },
+        { label: 'Rename group', icon: <PencilLine size={18} strokeWidth={1.85} />, onSelect: () => onRename(group) },
+        // As in Group info: one chat of several goes by itself, and the last takes the group with it.
+        { label: group.chats.length > 1 ? 'Delete chat' : 'Delete group', icon: <Trash2 size={18} strokeWidth={1.85} />,
+          danger: true, onSelect: () => onDelete(group, chat.id) },
+      ]} />
+    </Popover.Root>
   )
 })
 
@@ -167,7 +183,7 @@ function Words({ compact, title, name, at, unread, busy, pinned, routine, more, 
         <span className={cn('min-w-0 flex-1 truncate tracking-[-0.011em]', compact ? 'text-subhead leading-5' : 'text-body leading-[22px]',
           unread || waiting ? 'font-semibold' : 'font-medium')}>{title}</span>
         <span className={cn('flex flex-none items-baseline gap-1 tabular-nums text-ink-3', compact ? 'text-caption' : 'text-footnote',
-          more && '[@media(hover:hover)]:group-hover:opacity-0 group-has-[[data-open]]:opacity-0 group-has-[button:focus-visible]:opacity-0')}>
+          more && '[@media(hover:hover)]:group-hover:opacity-0 [@media(hover:hover)]:group-has-[[data-open]]:opacity-0 group-has-[button:focus-visible]:opacity-0')}>
           {pinned && <PinMark className="self-center" />}
           {routine && <RoutineMark />}
           <span className={cn(unread && 'text-accent')}>{time}</span>

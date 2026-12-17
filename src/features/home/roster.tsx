@@ -1,17 +1,19 @@
 import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, motion } from 'motion/react'
 import {
+  createContext,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   useEffectEvent,
   type ReactNode,
 } from 'react'
-import { Link, useLocation } from 'wouter'
-import { toast } from 'sonner'
+import { Link } from 'wouter'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   ArrowDown,
@@ -43,7 +45,7 @@ import {
   useUnreadCount,
 } from '@/state/status'
 import { sectionOf, setFolded, useFoldedMap, type Section } from '@/state/sections'
-import { newGroupChat, NewChatProblem, prefetchGroup, useGroupSummaries } from '@/state/groups'
+import { prefetchGroup, useGroupSummaries } from '@/state/groups'
 import { useAccessRequests } from '@/state/access'
 import { memberCount } from './owner'
 import { useServerTags } from '@/features/connection/tag'
@@ -51,15 +53,18 @@ import { useAwayOn } from '@/state/reach'
 import { hermesOf, homeOf } from '@/hermes/instance'
 import { useUnreachable } from '@/features/connection/unreachable'
 import { RequestCard } from '@/features/access/request-card'
-import { PinMark } from '@/features/agent-page/chat-list'
-import { agentOrder, useAgentChatList, useUnread, type AgentChat } from '@/features/agent-page/chats'
+import { ChatRow, PinMark, RowPosition } from '@/features/agent-page/chat-list'
+import { RenameChatSheet } from '@/features/agent-page/rename-chat'
+import { agentOrder, useAgentChatList, useChatActions, useUnread, type AgentChat } from '@/features/agent-page/chats'
 import { cn } from '@/lib/cn'
 import { useAgentPositions, agentAt } from './newest'
 import { agentLine, untilReply } from './agent-line'
-import { useGroupRows, type GroupRow } from './groups'
+import { useReveal, type Side } from '@/ui/swipe'
+import { useGroupRows, useNewGroupChat, type GroupRow } from './groups'
+import { rowKey } from './keep-same'
 import { shortTime, useTimeLabel } from './time'
 import { Bone } from './bone'
-import { useNearbyFace } from './nearby'
+import { Nearby, useNearbyFace } from './nearby'
 import { RowMenu, useLongPress, type MenuItem } from './row-menu'
 import type { SectionActions } from './actions'
 import { setExpanded, useExpanded } from './expanded'
@@ -96,6 +101,9 @@ type RosterProps = {
   sections?: SectionActions
 }
 
+/** The one chat swiped open, whichever agent it's under. */
+const Revealed = createContext<Pick<ReturnType<typeof useReveal>, 'revealed' | 'reveal'>>({ revealed: undefined, reveal: () => {} })
+
 type Entry = { key: string; at: number } & ({ kind: 'agent'; agent: Agent } | { kind: 'group'; group: GroupRow })
 
 export function Roster({
@@ -123,6 +131,8 @@ export function Roster({
   // Folded sections a drag sprang open on its way: they fold again unless it lands in one.
   const sprung = useRef<string[]>([])
   const calm = usePrefersReducedMotion()
+  const { revealed, reveal, onClickCapture } = useReveal()
+  const swiped = useMemo(() => ({ revealed, reveal }), [revealed, reveal])
   const moveFor = useCallback((key: string, place: string) => moveItem(shelves!, key, place), [shelves])
   useEffect(() => {
     if (!agents || !groupsLoaded) return
@@ -225,8 +235,10 @@ export function Roster({
   const order = `${items.map((it) => it.key).join('\n')}\n${selectedId}\n${openChatId}`
 
   return (
+    <Revealed value={swiped}>
     <ul
       className={cn('isolate', density === 'compact' && 'space-y-px px-2')}
+      onClickCapture={onClickCapture}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null)
       }}
@@ -374,6 +386,7 @@ export function Roster({
         })}
       </AnimatePresence>
     </ul>
+    </Revealed>
   )
 }
 
@@ -740,13 +753,7 @@ const GroupRowView = memo(function GroupRowView({
   const several = group.chats.length > 1 && !roomy
   const expanded = useExpanded(`group:${group.id}`, !!selected) && several
   const chatsId = useId()
-  const [, navigate] = useLocation()
-  const newChat = () =>
-    newGroupChat(group.lead).then(
-      (id) => navigate(`/group/${id}`),
-      (error) =>
-        error instanceof NewChatProblem ? toast(error.message) : toast.error('Couldn’t start a new chat. Try again.'),
-    )
+  const newChat = useNewGroupChat()
 
   const subtitle = problem ?? (live ? (
     <span className="text-shimmer">Talking it over</span>
@@ -805,7 +812,7 @@ const GroupRowView = memo(function GroupRowView({
         roomy={roomy}
         close={() => setMenu(false)}
         items={[
-          { label: 'New chat', icon: <SquarePen size={18} strokeWidth={1.85} />, onSelect: newChat },
+          { label: 'New chat', icon: <SquarePen size={18} strokeWidth={1.85} />, onSelect: () => void newChat(group.lead) },
           { label: 'Rename', icon: <PencilLine size={18} strokeWidth={1.85} />, onSelect: () => onRename(group) },
           ...(moveFor ? [moveFor(`group:${group.id}`, place)] : []),
           {
@@ -827,13 +834,17 @@ function AgentBlock({ agent, tag, press, visible, still }: {
   useEffect(() => {
     if (visible) setListed(true)
   }, [visible])
-  const { data, isPending, paging } = useAgentChatList(visible || listed ? agent : undefined, { browsing: false })
+  const { data, isPending, paging, filing } = useAgentChatList(visible || listed ? agent : undefined, { browsing: false })
   const status = useAgentStatus(agent.id)
   const problem = useUnreachable(hermesOf(agent.id))
   const name = tag ? `${agent.name} · ${tag}` : agent.name
+  const act = useChatActions(agent.id)
+  const [rename, setRename] = useState<AgentChat | null>(null)
+  const { revealed, reveal } = useContext(Revealed)
+  const onReveal = useCallback((id: string, side: Side | null) => reveal(rowKey({ agent: agent.id, id }), side), [reveal, agent.id])
   return (
-    <div className="px-5 pb-2">
-      <div className="flex items-center py-0.5">
+    <div className="pb-2">
+      <div className="flex items-center px-5 py-0.5">
         <Link href={`/agent/${agent.id}`} {...press}
           className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 select-none [-webkit-touch-callout:none]">
           <Buddy still={still} hue={agent.hue} size={36} state={problem ? 'offline' : status.state} seed={agent.id} className="flex-none" />
@@ -848,33 +859,63 @@ function AgentBlock({ agent, tag, press, visible, still }: {
           <SquarePen size={18} strokeWidth={1.9} aria-hidden />
         </Link>
       </div>
-      <div className="ms-12">
+      <div className="ps-[68px] pe-5">
         {problem && <p className="text-footnote text-ink-2">{problem}</p>}
         {isPending && <ShortSkeleton still={!visible} />}
-        {data && agentOrder(data).slice(0, 3).map(chat => <ShortChat key={chat.id} agent={agent.id} chat={chat} />)}
+      </div>
+      {/* Edge to edge, so a swipe has the whole row to move in. */}
+      {data && (
+        <Nearby value={visible}>
+        <ul aria-label={`Chats with ${name}`}>
+          <AnimatePresence initial={false} presenceAffectsLayout={false}>
+            {agentOrder(data).slice(0, 3).map((chat, i) => {
+              const key = rowKey({ agent: agent.id, id: chat.id })
+              return (
+                <RowPosition key={chat.id} position={i}>
+                  <ShortChat agent={agent.id} chat={chat} act={act} filing={filing} onRename={setRename}
+                    revealed={revealed?.id === key ? revealed.side : null} onReveal={onReveal} />
+                </RowPosition>
+              )
+            })}
+          </AnimatePresence>
+        </ul>
+        </Nearby>
+      )}
+      <div className="ps-[68px] pe-5">
         {((data?.length ?? 0) > 3 || paging?.more) && (
           <Link href={`/chats/${agent.id}`} className="flex items-center py-[5px] text-subhead text-accent [@media(pointer:coarse)]:min-h-[44px]">
             All chats<span className="sr-only"> with {name}</span>
           </Link>
         )}
       </div>
+      {rename && <RenameChatSheet agent={agent} chat={rename} onClose={() => setRename(null)}
+        onRename={title => act.rename(rename, title)} />}
     </div>
   )
 }
 
-const ShortChat = memo(function ShortChat({ agent, chat }: { agent: string; chat: AgentChat }) {
+const ShortChat = memo(function ShortChat({ agent, chat, act, filing, onRename, revealed, onReveal }: {
+  agent: string
+  chat: AgentChat
+} & Pick<React.ComponentProps<typeof ChatRow>, 'act' | 'filing' | 'onRename' | 'revealed' | 'onReveal'>) {
   const unread = useUnread(chat, agent)
   const away = useAwayOn(hermesOf(agent))
   const waiting = !away && chat.busy === 'waiting'
   return (
-    <Link href={`/chat/${agent}/${chat.id}`} data-place={chat.id}
-      className="flex items-baseline gap-2 py-[5px] text-subhead [@media(pointer:coarse)]:py-[11px] [@media(pointer:coarse)]:min-h-[44px]">
+    <ChatRow chat={chat} agentId={agent} plain short coming={false} eased={false} filing={filing} act={act}
+      onRename={onRename} revealed={revealed} onReveal={onReveal}>
+      <span className="flex min-w-0 flex-1 items-baseline gap-2 text-subhead">
       <span className={cn('min-w-0 flex-1 truncate', unread || waiting ? 'font-semibold' : 'text-ink-2', !away && chat.busy === 'working' && 'text-shimmer')}>{chat.title}</span>
-      {chat.pinned && <PinMark className="self-center text-ink-3" />}
-      {(waiting || unread) && <span role="img" aria-label={waiting ? 'Needs you' : 'New messages'}
-        className="size-2 flex-none self-center rounded-full bg-accent" />}
-      <span className="flex-none text-footnote text-ink-3 tabular-nums"><Since at={chat.at} /></span>
-    </Link>
+      {/* The "…" comes out over these, where there's one. */}
+      <span className={cn('flex flex-none items-baseline gap-2', !chat.main && !chat.result &&
+        '[@media(hover:hover)]:group-hover:opacity-0 [@media(hover:hover)]:group-has-[[data-open]]:opacity-0 group-has-[button:focus-visible]:opacity-0')}>
+        {chat.pinned && <PinMark className="self-center text-ink-3" />}
+        {(waiting || unread) && <span role="img" aria-label={waiting ? 'Needs you' : 'New messages'}
+          className="size-2 flex-none self-center rounded-full bg-accent" />}
+        <span className="flex-none text-footnote text-ink-3 tabular-nums"><Since at={chat.at} /></span>
+      </span>
+      </span>
+    </ChatRow>
   )
 })
 

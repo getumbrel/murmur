@@ -1,8 +1,8 @@
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, motion, type HTMLMotionProps } from 'motion/react'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronLeft } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { ChevronLeft, MoreHorizontal } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { menuItem, menuKeys } from './new-menu'
 import { haptic } from '@/lib/haptics'
@@ -221,6 +221,53 @@ function Panel(props: HTMLMotionProps<'div'>) {
     if (!placing) setPlaced(true)
   }, [placing])
   return <motion.div {...props} layout layoutDependency={placed ? undefined : 'placing'} />
+}
+
+/**
+ * A wide row's menu: hung under the row from a hold, under the "…" from it, at
+ * the pointer from a right-click. Give `anchor` to the Popover.Anchor.
+ */
+export function useRowMenu(row: RefObject<HTMLElement | null>) {
+  const [open, setOpen] = useState(false)
+  const [place, setPlace] = useState<MenuPlace>('row')
+  const anchor = useRef<{ getBoundingClientRect: () => DOMRect }>(null!)
+  const openMenu = (at: 'row' | HTMLElement | { x: number; y: number }) => {
+    const rect =
+      at === 'row'
+        ? () => row.current!.getBoundingClientRect()
+        : at instanceof HTMLElement
+          ? () => at.getBoundingClientRect()
+          : () => new DOMRect(at.x, at.y, 0, 0)
+    anchor.current = { getBoundingClientRect: rect }
+    setPlace(at === 'row' ? 'row' : at instanceof HTMLElement ? 'button' : 'point')
+    setOpen(true)
+  }
+  const press = useLongPress((at) => openMenu(at ?? 'row'))
+  return { open, setOpen, place, anchor, openMenu, press }
+}
+
+/** The "…" a pointer brings out at a row's end. */
+export function RowMore({ name, open, onOpen, className }: {
+  name: string
+  open: boolean
+  onOpen: (button: HTMLElement) => void
+  className?: string
+}) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => onOpen(e.currentTarget)}
+      aria-label={`More for “${name}”`}
+      aria-haspopup="menu"
+      data-open={open || undefined}
+      className={cn(
+        'pressable hidden flex-none items-center justify-center rounded-full text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-fill-2 hover:text-ink focus-visible:opacity-100 data-open:opacity-100 [@media(hover:hover)]:flex',
+        className,
+      )}
+    >
+      <MoreHorizontal size={18} strokeWidth={2} aria-hidden />
+    </button>
+  )
 }
 
 /**

@@ -29,7 +29,7 @@ import { deleteGroup, renameGroup } from '@/state/groups'
 import { haptic } from '@/lib/haptics'
 import { HUES } from '@/lib/hues'
 import { useSectionWrites, useSections, sectionOf, type Section } from '@/state/sections'
-import { createGroup, useGroupCandidates, useGroupRows, type GroupRow } from './groups'
+import { createGroup, deleteGroupChat, useGroupCandidates, useGroupRows, type GroupRow } from './groups'
 import { useSameRows } from './keep-same'
 import { belongsTo } from './owner'
 import { SectionSheet, type SectionDraft } from './section-sheet'
@@ -52,7 +52,7 @@ export function useAgentActions() {
   const [deleting, setDeleting] = useState<(Agent & { valid: () => boolean }) | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [grouping, setGrouping] = useState(false)
-  const [group, setGroup] = useState<{ row: GroupRow; mode: 'rename' | 'delete' } | null>(null)
+  const [group, setGroup] = useState<{ row: GroupRow; mode: 'rename' | 'delete'; chat?: string } | null>(null)
   const [groupOpen, setGroupOpen] = useState(false)
   const [groupName, setGroupName] = useState('')
   const [busy, setBusy] = useState(false)
@@ -196,11 +196,14 @@ export function useAgentActions() {
     }
   }
 
-  const askGroup = useCallback((row: GroupRow, mode: 'rename' | 'delete') => {
-    setGroup({ row, mode })
+  const askGroup = useCallback((row: GroupRow, mode: 'rename' | 'delete', chat?: string) => {
+    // Its only chat is the group.
+    setGroup({ row, mode, chat: row.chats.length > 1 ? chat : undefined })
     setGroupName(row.name)
     setGroupOpen(true)
   }, [])
+
+  const deletingGroup = group?.chat ? 'Delete this chat?' : `Delete ${group?.row.name ?? 'group'}?`
 
   const saveGroupName = async () => {
     if (!group) return
@@ -221,11 +224,16 @@ export function useAgentActions() {
     if (!group) return
     setBusy(true)
     try {
-      await Promise.all(group.row.chats.map((c) => deleteGroup(c.id)))
-      if (group.row.chats.some((c) => location.startsWith(`/group/${c.id}`))) navigate('/', { replace: true })
+      const { row, chat } = group
+      if (chat) await deleteGroupChat(qc, chat, row.chats)
+      else await Promise.all(row.chats.map((c) => deleteGroup(c.id)))
+      if (row.chats.some((c) => (!chat || c.id === chat) && location.startsWith(`/group/${c.id}`))) {
+        const next = chat && row.chats.find((c) => c.id !== chat)
+        navigate(next ? `/group/${next.id}` : '/', { replace: true })
+      }
       setGroupOpen(false)
     } catch {
-      toast.error('Couldn’t delete the group. Try again.')
+      toast.error(`Couldn’t delete the ${group.chat ? 'chat' : 'group'}. Try again.`)
     } finally {
       setBusy(false)
     }
@@ -377,7 +385,7 @@ export function useAgentActions() {
       <Sheet
         open={groupOpen}
         onOpenChange={setGroupOpen}
-        title={group?.mode === 'rename' ? 'Rename group' : `Delete ${group?.row.name ?? 'group'}?`}
+        title={group?.mode === 'rename' ? 'Rename group' : deletingGroup}
         hideTitle={group?.mode === 'delete'}
         width={380}
       >
@@ -417,11 +425,12 @@ export function useAgentActions() {
               aria-hidden
               className="mt-4 w-full text-title font-semibold tracking-[-0.02em] text-balance [overflow-wrap:anywhere]"
             >
-              Delete {group.row.name}?
+              {deletingGroup}
             </p>
             <p className="mt-1 text-subhead text-pretty text-ink-2">
-              {group.row.chats.length > 1 ? `All ${group.row.chats.length} chats` : 'The conversation'} will be gone for
-              good. Your agents stay.
+              {group.chat
+                ? `This conversation will be gone for good. Your other chats with ${group.row.name} stay.`
+                : `${group.row.chats.length > 1 ? `All ${group.row.chats.length} chats` : 'The conversation'} will be gone for good. Your agents stay.`}
             </p>
             <div className="mt-7 w-full space-y-2">
               <Button variant="danger" size="lg" loading={busy} onClick={confirmDeleteGroup}>
@@ -443,6 +452,8 @@ export function useAgentActions() {
     newGroup: canGroup ? () => setGrouping(true) : undefined,
     renameGroup: useCallback((row: GroupRow) => askGroup(row, 'rename'), [askGroup]),
     removeGroup: useCallback((row: GroupRow) => askGroup(row, 'delete'), [askGroup]),
+    /** One of its chats, or the group itself when it's the only one. */
+    removeGroupChat: useCallback((row: GroupRow, chat: string) => askGroup(row, 'delete', chat), [askGroup]),
     edit,
     remove: askDelete,
     sections: sectionActions,

@@ -32,6 +32,8 @@ vi.mock('@/state/said', async original => ({
   useChatSaid: () => undefined,
 }))
 
+const actions = { renameGroup: () => {}, removeGroupChat: () => {} }
+
 it.each([false, true])('keeps the marks on the rows and moves a main reply ahead of a routine (compact %s)', compact => {
   const client = new QueryClient()
   const agent = 'scout'
@@ -46,7 +48,7 @@ it.each([false, true])('keeps the marks on the rows and moves a main reply ahead
   ])
   client.setQueryData(routineRunsKey(agent), [])
   const render = () => renderToStaticMarkup(<QueryClientProvider client={client}>
-    <AllChats compact={compact}>{null}</AllChats>
+    <AllChats actions={actions} compact={compact}>{null}</AllChats>
   </QueryClientProvider>)
   const before = render()
   expect(before).toContain('Main chat')
@@ -76,7 +78,7 @@ it('refreshes the individual pages after a short aggregate instead of starting o
     page: { sessions: [{ id: 'older', profile: 'scout', title: 'Older chat', message_count: 2 }] },
   }] })
   const html = renderToStaticMarkup(<QueryClientProvider client={client}>
-    <AllChats compact>{null}</AllChats>
+    <AllChats actions={actions} compact>{null}</AllChats>
   </QueryClientProvider>)
   expect(html).toContain('Older chat')
   const active = (queryKey: unknown[]) => client.getQueryCache().find({ queryKey })?.options
@@ -102,7 +104,7 @@ it.each([false, true])('shows the latest finding once with its clock, pinned or 
       const rows = directChats([], [agent], new Map([[agent.id, { runs: [], news }]]))
       client.setQueryData(['chats', agent.id, 'home'], rows)
       const html = renderToStaticMarkup(<QueryClientProvider client={client}>
-        <AllChats compact={compact}>{null}</AllChats>
+        <AllChats actions={actions} compact={compact}>{null}</AllChats>
       </QueryClientProvider>)
       expect(html.match(/aria-label="Routine"/g)).toHaveLength(1)
       expect(html.match(/href="\/chat\/scout\//g)).toHaveLength(1)
@@ -124,7 +126,7 @@ it('keeps the saved main pin until a page or the roster explicitly removes it', 
   client.setQueryData(['chats', agent.id, 'home'], directChats([part], [agent]))
   client.setQueryData(routineRunsKey(agent.id), [])
   const render = () => renderToStaticMarkup(<QueryClientProvider client={client}>
-    <AllChats compact>{null}</AllChats>
+    <AllChats actions={actions} compact>{null}</AllChats>
   </QueryClientProvider>)
   expect(render()).toContain('aria-label="Pinned"')
   client.setQueryData(['home-pages', null, null], { parts: [] })
@@ -147,7 +149,7 @@ it('checks an extra pin against its own list when the roster has no newest chat'
   client.setQueryData(agentsKey, [agent])
   client.setQueryData(['home-pages', null, null], { parts: [{ server: null, offset: 0, page }] })
   const render = () => renderToStaticMarkup(<QueryClientProvider client={client}>
-    <AllChats compact>{null}</AllChats>
+    <AllChats actions={actions} compact>{null}</AllChats>
   </QueryClientProvider>)
   const mark = 'aria-label="New messages"'
   const individual = (first: typeof pin) => client.setQueryData(['home-pages', null, 'scout'], {
@@ -172,7 +174,7 @@ it('keeps the whole list of links without mounting every face and pair of swipe 
       ({ ...toSummary({ id: 'book' + i, title: 'Book ' + i }), at: Date.now() - i, agent: 'scout', filing: true }))
     client.setQueryData(['chats', 'scout', 'home'], rows)
     const html = renderToStaticMarkup(<QueryClientProvider client={client}>
-      <AllChats compact={false}>{null}</AllChats>
+      <AllChats actions={actions} compact={false}>{null}</AllChats>
     </QueryClientProvider>)
     expect(html.match(/data-place=/g)).toHaveLength(100)
     expect(html.match(/data-still=/g)?.length).toBeGreaterThan(75)

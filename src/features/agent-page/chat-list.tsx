@@ -9,7 +9,6 @@ import {
   ArchiveRestore,
   ChevronRight,
   Clock,
-  MoreHorizontal,
   PencilLine,
   Pin,
   PinOff,
@@ -30,7 +29,7 @@ import { useTimeLabel } from '@/features/home/time'
 import { DAY_NAMES, byDay, rowTime } from '@/features/home/days'
 import { chatLine, lineState, type ChatLine, type LineState } from '@/features/home/chat-line'
 import { Nearby, useNearby } from '@/features/home/nearby'
-import { RowMenu, useLongPress, type MenuPlace } from '@/features/home/row-menu'
+import { RowMenu, RowMore, useRowMenu } from '@/features/home/row-menu'
 import { agentOrder, useArchivedChats, useChatActions, useUnread, type AgentChat, type ChatActions } from './chats'
 import { RenameChatSheet } from './rename-chat'
 
@@ -387,6 +386,7 @@ export const ChatRow = memo(function ChatRow({
   onRename,
   revealed,
   compact,
+  short,
   selected,
   children,
   onReveal: reveal,
@@ -410,6 +410,8 @@ export const ChatRow = memo(function ChatRow({
   onRename: (chat: AgentChat) => void
   revealed: Side | null
   compact?: boolean
+  /** One line, under its agent's name in By agent. */
+  short?: boolean
   selected?: boolean
   children?: React.ReactNode
   onReveal: (id: string, side: Side | null) => void
@@ -422,27 +424,12 @@ export const ChatRow = memo(function ChatRow({
     [chat, act, filing, onRename, selected],
   )
   const onReveal = useCallback((side: Side | null) => reveal(chat.id, side), [reveal, chat.id])
-  const [open, setOpen] = useState(false)
-  // Hung under the row from a hold, under the "…" from it, at the pointer from a right-click.
-  const [place, setPlace] = useState<MenuPlace>('row')
-  const anchor = useRef<{ getBoundingClientRect: () => DOMRect }>(undefined)
-  const openMenu = (at: 'row' | HTMLElement | { x: number; y: number }) => {
-    const rect =
-      at === 'row'
-        ? () => row.current!.getBoundingClientRect()
-        : at instanceof HTMLElement
-          ? () => at.getBoundingClientRect()
-          : () => new DOMRect(at.x, at.y, 0, 0)
-    anchor.current = { getBoundingClientRect: rect }
-    setPlace(at === 'row' ? 'row' : at instanceof HTMLElement ? 'button' : 'point')
-    setOpen(true)
-  }
-  const press = useLongPress((at) => openMenu(at ?? 'row'))
   const via = !chat.routine && sourceLabel(chat.source)
   const unread = useUnread(chat, agentId)
   const line = lines ? chatLine(chat, { said }) : undefined
   const stands = lineState(line, coming)
   const { row, x, armed, dragged, run, drag } = useSwipe<HTMLDivElement>({ leading, trailing, revealed, onReveal })
+  const { open, setOpen, place, anchor, openMenu, press } = useRowMenu(row)
 
   const items = menu.map((o) => ({
     label: o.label,
@@ -453,7 +440,7 @@ export const ChatRow = memo(function ChatRow({
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen} modal>
-      <Popover.Anchor virtualRef={anchor as React.RefObject<{ getBoundingClientRect: () => DOMRect }>} />
+      <Popover.Anchor virtualRef={anchor} />
       <div ref={row}>
         {/* Above the sliding row, inset to the text like every grouped list; none above the first under a label. */}
         <span
@@ -461,7 +448,7 @@ export const ChatRow = memo(function ChatRow({
           className={cn(
             'pointer-events-none absolute top-0 z-10 h-[0.5px]',
             lines ? first && 'hidden' : 'group-first:hidden',
-            compact ? 'hidden' : children ? 'start-[76px] end-0 bg-line' : plain ? 'start-5 end-0 bg-line' : 'end-0 start-4 bg-line-strong',
+            compact || short ? 'hidden' : children ? 'start-[76px] end-0 bg-line' : plain ? 'start-5 end-0 bg-line' : 'end-0 start-4 bg-line-strong',
           )}
         />
         {(near || revealed) && leading && (
@@ -471,6 +458,7 @@ export const ChatRow = memo(function ChatRow({
             x={x}
             armed={armed === 'leading'}
             shown={revealed === 'leading'}
+            short={short}
             onPress={() => run('leading')}
           />
         )}
@@ -481,6 +469,7 @@ export const ChatRow = memo(function ChatRow({
             x={x}
             armed={armed === 'trailing'}
             shown={revealed === 'trailing'}
+            short={short}
             onPress={() => run('trailing')}
           />
         )}
@@ -520,7 +509,9 @@ export const ChatRow = memo(function ChatRow({
             }}
             className={cn(
               'relative flex min-w-0 flex-1 items-center text-start select-none [-webkit-touch-callout:none] focus-visible:-outline-offset-2',
-              compact ? 'gap-2.5 px-2 py-[7px]' : plain ? 'gap-3 px-5 py-2.5' : lines ? 'gap-3 px-4 py-2.5' : 'min-h-15 gap-3 px-4 py-2.5',
+              short
+                ? 'ps-[68px] pe-5 py-[5px] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:py-[11px]'
+                : compact ? 'gap-2.5 px-2 py-[7px]' : plain ? 'gap-3 px-5 py-2.5' : lines ? 'gap-3 px-4 py-2.5' : 'min-h-15 gap-3 px-4 py-2.5',
               !plain && menu.length > 0 && '[@media(hover:hover)]:pe-2',
             )}
           >
@@ -568,23 +559,20 @@ export const ChatRow = memo(function ChatRow({
             ))}
           </Link>
           {menu.length > 0 && (
-            <button
-              type="button"
-              onClick={(e) => openMenu(e.currentTarget)}
-              aria-label={`More for “${chat.title}”`}
-              aria-haspopup="menu"
-              data-open={open || undefined}
+            <RowMore
+              name={chat.title}
+              open={open}
+              onOpen={openMenu}
               className={cn(
-                'pressable hidden flex-none items-center justify-center rounded-full text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-fill-2 hover:text-ink focus-visible:opacity-100 data-open:opacity-100 [@media(hover:hover)]:flex',
                 // Over the time, which is on the first line (or the only one, in the middle of the row).
-                plain
-                  ? cn('absolute size-8 -translate-y-1/2', compact ? 'end-0 top-[17px]' : 'end-3 top-[21px]', !children && stands === 'none' && 'top-1/2')
-                  : 'relative me-2 size-9',
+                short
+                  ? 'absolute end-3.5 top-1/2 size-7 -translate-y-1/2'
+                  : plain
+                    ? cn('absolute size-8 -translate-y-1/2', compact ? 'end-0 top-[17px]' : 'end-3 top-[21px]', !children && stands === 'none' && 'top-1/2')
+                    : 'relative me-2 size-9',
                 revealed && 'invisible',
               )}
-            >
-              <MoreHorizontal size={18} strokeWidth={2} aria-hidden />
-            </button>
+            />
           )}
         </motion.div>
       </div>
