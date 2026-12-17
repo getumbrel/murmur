@@ -137,6 +137,10 @@ final class PageView: WKWebView {
   var searching = false
   private var hadSidebar: Bool?
 
+  // The keyboard comes up without WebKit's bar of arrows and a checkmark: on a phone that's room the chat needs, and a
+  // tap outside the field puts the keyboard away. (WebKit asks the web view for it; an iPad never shows one.)
+  override var inputAccessoryView: UIView? { nil }
+
   /// A page starts in the shape the window is in, whatever it was when the web view was made.
   private func start() {
     let scripts = configuration.userContentController

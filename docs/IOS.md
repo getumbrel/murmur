@@ -100,6 +100,7 @@ A web view takes a moment to start and a page a moment to draw, and neither is e
 - A window the page opens (`window.open`, `target="_blank"`) has nowhere to be. The page is handed a web view nobody sees, so the window it holds is real (a sign-in is often opened empty at the tap, sent on a moment later, and asked after), and wherever that window is sent opens in Safari's view. Closing the view closes the windows.
 - A file to save goes to the share sheet. Murmur's own Save and Download already use `navigator.share` there, which a secure page has. A photo or a video has Save Image or Save Video on that sheet, which iOS offers only to an app that says why it adds to the library (`NSPhotoLibraryAddUsageDescription`); Murmur never reads the library.
 - An alert or a confirm from the page is the system's.
+- The keyboard comes up without WebKit's bar of arrows and a checkmark above it, which on a phone is room the chat needs. A tap outside the field puts the keyboard away (`PageView` in `Shape.swift`).
 
 ## The bridge
 
