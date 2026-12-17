@@ -37,8 +37,11 @@ const same = (a: Passage | null, b: Passage | null) =>
 /** The words selected, when all of them are in one reply's own words (an element marked `data-quotable`). */
 function selected(root: HTMLElement | null): Passage | null {
   const selection = document.getSelection()
-  if (!root || !selection || selection.isCollapsed || !selection.rangeCount) return null
+  if (!root || !selection?.rangeCount) return null
   const range = selection.getRangeAt(0)
+  // (The range's own `collapsed`, not the selection's `isCollapsed`: Chrome lays the page out again to answer
+  // that, and this runs for every key typed in the message box.)
+  if (range.collapsed) return null
   const within = (node: Node) =>
     (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-quotable]') ?? null
   const reply = within(range.startContainer) ?? within(range.endContainer)

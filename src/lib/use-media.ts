@@ -1,15 +1,23 @@
 import { useSyncExternalStore } from 'react'
 import { useShape } from './shape'
 
-// One stable subscribe function per query: a fresh one each render would make
-// React drop and re-add the listener on every render (every streamed token).
+// One list and one stable subscribe function per query. A fresh subscribe each render would make React
+// drop and re-add the listener on every render (every streamed token, every key typed), and a fresh list
+// to read `matches` from costs more than the read: a list's `matches` stays current by itself.
+const lists = new Map<string, MediaQueryList>()
 const subscribers = new Map<string, (onChange: () => void) => () => void>()
+
+function listFor(query: string) {
+  let list = lists.get(query)
+  if (!list) lists.set(query, (list = window.matchMedia(query)))
+  return list
+}
 
 function subscribeTo(query: string) {
   let subscribe = subscribers.get(query)
   if (!subscribe) {
     subscribe = (onChange) => {
-      const list = window.matchMedia(query)
+      const list = listFor(query)
       list.addEventListener('change', onChange)
       return () => list.removeEventListener('change', onChange)
     }
@@ -21,7 +29,7 @@ function subscribeTo(query: string) {
 export function useMedia(query: string) {
   return useSyncExternalStore(
     subscribeTo(query),
-    () => window.matchMedia(query).matches,
+    () => listFor(query).matches,
     () => false,
   )
 }

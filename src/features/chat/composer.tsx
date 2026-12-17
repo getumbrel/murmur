@@ -1,4 +1,5 @@
 import {
+  startTransition,
   useEffect,
   useId,
   useImperativeHandle,
@@ -165,7 +166,8 @@ export function Composer({
   const typing = text.trim().length > 0
   const reportTyping = useRef(onTypingChange)
   reportTyping.current = onTypingChange
-  useEffect(() => reportTyping.current?.(typing), [typing])
+  // (Once the key that started it is on screen: the whole chat answers, and that can wait a frame.)
+  useEffect(() => startTransition(() => reportTyping.current?.(typing)), [typing])
   useEffect(() => () => reportTyping.current?.(false), [])
 
   const palette = useCommandPalette({

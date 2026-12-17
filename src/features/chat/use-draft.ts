@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { deletedChats, stillOn } from '@/state/kept'
 import { hermesOf, scoped } from '@/hermes/instance'
 import { keyForAgent, keyForChat } from '@/hermes/kept'
@@ -161,14 +161,32 @@ export function useDraftQuotes(draft?: DraftKey) {
 
 const MAX_LINES = 8
 
+/**
+ * Whether the browser grows a field with its words by itself (`field-sizing`). Then nothing is measured as you
+ * type: measuring laid the page out again for every key, felt most on a slower computer, and most of all while an
+ * input method builds each syllable a key at a time.
+ */
+const grows = typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content')
+
 /** Grow a textarea with its text, 1 → 8 lines, then scroll. */
 export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, text: string) {
+  const measure = useRef<() => void>(undefined)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
     let frame = 0
     let tries = 0
     let width = el.clientWidth
+    // Folding shut can wrap the last line below the field. Keep a caret at
+    // the end in view without pulling someone editing earlier words away.
+    const keepCaret = () => {
+      if (document.activeElement === el && el.selectionStart === el.value.length) el.scrollTop = el.scrollHeight
+    }
+    // The browser grows it: only how far is ours, in lines of whatever size the text is now.
+    const cap = () => {
+      const style = getComputedStyle(el)
+      el.style.maxHeight = `calc(${MAX_LINES}lh + ${style.paddingTop} + ${style.paddingBottom})`
+    }
     const fit = () => {
       // Not laid out yet (a screen still arriving): keep its natural one line,
       // and measure once it's there, rather than collapse it and grow a beat later.
@@ -177,6 +195,7 @@ export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, text: st
         if (tries++ < 30) frame = requestAnimationFrame(fit)
         return
       }
+      tries = 0
       // (Measured at no height: no transition may catch that, not even reduced
       // motion's 1ms one, or the field shows collapsed for a frame.)
       el.style.setProperty('transition', 'none', 'important')
@@ -188,27 +207,32 @@ export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, text: st
       const next = el.clientWidth
       el.style.height = `${pad + Math.min(content, max)}px`
       el.style.overflowY = content > max ? 'auto' : 'hidden'
-      // Folding shut can wrap the last line below the field. Keep a caret at
-      // the end in view without pulling someone editing earlier words away.
-      if (next < width && content > max && document.activeElement === el && el.selectionStart === el.value.length) {
-        el.scrollTop = pad + content
-      }
+      if (next < width && content > max) keepCaret()
       width = next
     }
-    fit()
+    if (grows) {
+      el.style.setProperty('field-sizing', 'content')
+      cap()
+    }
+    measure.current = grows ? undefined : fit
     // The same words take other lines when the window changes width, or the device's text a size
     // (which the iPhone app says the same way: docs/IOS.md).
-    window.addEventListener('resize', fit)
-    // A change of model can wrap a draft without changing the window. Ignore our own height changes.
+    const resized = grows ? cap : fit
+    window.addEventListener('resize', resized)
+    // A change of model can wrap a draft without changing the window. Ignore height changes: those are the words'.
     const observer = new ResizeObserver(() => {
-      if (width === el.clientWidth) return
-      fit()
+      const next = el.clientWidth
+      if (next === width) return
+      if (!grows) return fit()
+      if (next < width && el.scrollHeight > el.clientHeight) keepCaret()
+      width = next
     })
     observer.observe(el)
     return () => {
       observer.disconnect()
       cancelAnimationFrame(frame)
-      window.removeEventListener('resize', fit)
+      window.removeEventListener('resize', resized)
     }
-  }, [ref, text])
+  }, [ref])
+  useLayoutEffect(() => measure.current?.(), [text])
 }
