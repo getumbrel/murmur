@@ -168,15 +168,34 @@ const MAX_LINES = 8
  */
 const grows = typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content')
 
-/** Grow a textarea with its text, 1 → 8 lines, then scroll. */
+/**
+ * Grow a textarea with its text, 1 → 8 lines, then scroll. Says whether the words have run past one line since the
+ * field was last empty: the message boxes then give them a line of their own, the whole width, above the buttons.
+ */
 export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, text: string) {
-  const measure = useRef<() => void>(undefined)
+  const [long, setLong] = useState(false)
+  if (long && !text) setLong(false)
+  const wasLong = useRef(long)
+  wasLong.current = long
+  // Fits the field to its words where the browser doesn't, and says how many lines they take.
+  const measure = useRef<() => number>(undefined)
+  // How many lines the words take, asked only while they're on one: layout is due before the frame anyway.
+  const lines = useRef<() => number>(() => 1)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
     let frame = 0
     let tries = 0
     let width = el.clientWidth
+    // One line's height and the room above and below the words, at the size the text is now.
+    let line = 0
+    let pad = 0
+    const sizes = () => {
+      const style = getComputedStyle(el)
+      line = parseFloat(style.lineHeight)
+      pad = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+      return style
+    }
     // Folding shut can wrap the last line below the field. Keep a caret at
     // the end in view without pulling someone editing earlier words away.
     const keepCaret = () => {
@@ -184,7 +203,7 @@ export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, text: st
     }
     // The browser grows it: only how far is ours, in lines of whatever size the text is now.
     const cap = () => {
-      const style = getComputedStyle(el)
+      const style = sizes()
       el.style.maxHeight = `calc(${MAX_LINES}lh + ${style.paddingTop} + ${style.paddingBottom})`
     }
     const fit = () => {
@@ -193,28 +212,29 @@ export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, text: st
       if (!el.getClientRects().length) {
         el.style.height = ''
         if (tries++ < 30) frame = requestAnimationFrame(fit)
-        return
+        return 0
       }
       tries = 0
       // (Measured at no height: no transition may catch that, not even reduced
       // motion's 1ms one, or the field shows collapsed for a frame.)
       el.style.setProperty('transition', 'none', 'important')
       el.style.height = '0px'
-      const style = getComputedStyle(el)
-      const pad = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+      sizes()
       const content = el.scrollHeight - pad
-      const max = MAX_LINES * parseFloat(style.lineHeight)
+      const max = MAX_LINES * line
       const next = el.clientWidth
       el.style.height = `${pad + Math.min(content, max)}px`
       el.style.overflowY = content > max ? 'auto' : 'hidden'
       if (next < width && content > max) keepCaret()
       width = next
+      return content / line
     }
     if (grows) {
       el.style.setProperty('field-sizing', 'content')
       cap()
     }
     measure.current = grows ? undefined : fit
+    lines.current = () => (el.offsetHeight - pad) / line
     // The same words take other lines when the window changes width, or the device's text a size
     // (which the iPhone app says the same way: docs/IOS.md).
     const resized = grows ? cap : fit
@@ -223,9 +243,10 @@ export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, text: st
     const observer = new ResizeObserver(() => {
       const next = el.clientWidth
       if (next === width) return
-      if (!grows) return fit()
-      if (next < width && el.scrollHeight > el.clientHeight) keepCaret()
+      if (grows && next < width && el.scrollHeight > el.clientHeight) keepCaret()
+      const count = grows ? lines.current() : fit()
       width = next
+      if (!wasLong.current && el.value && count > 1.5) setLong(true)
     })
     observer.observe(el)
     return () => {
@@ -234,5 +255,10 @@ export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, text: st
       window.removeEventListener('resize', resized)
     }
   }, [ref])
-  useLayoutEffect(() => measure.current?.(), [text])
+  useLayoutEffect(() => {
+    const count = measure.current?.()
+    if (long || !text) return
+    if (text.includes('\n') || (count ?? lines.current()) > 1.5) setLong(true)
+  }, [text, long])
+  return long
 }

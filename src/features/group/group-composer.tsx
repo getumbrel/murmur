@@ -134,7 +134,7 @@ export function GroupComposer({
     addFiles,
   }))
 
-  useAutoGrow(area, text)
+  const long = useAutoGrow(area, text)
   // The tinted copy scrolls with the field.
   useLayoutEffect(() => {
     if (mirror.current && area.current) mirror.current.scrollTop = area.current.scrollTop
@@ -305,8 +305,8 @@ export function GroupComposer({
             />
             <ComposerFiles picked={picked} onRemove={remove} />
             {/* The same row as a one-to-one chat's (features/chat/composer.tsx): +, what you write, then
-                @ where its model sits, and Send. They keep to the bottom line as it grows. */}
-            <div className="flex items-end gap-1 p-2">
+                @ where its model sits, and Send. Words past a line take the whole width above them. */}
+            <div className="composer-row p-2" data-long={long || undefined}>
               {takesFiles && (
                 <button
                   type="button"
@@ -319,7 +319,7 @@ export function GroupComposer({
                   <Plus size={20} strokeWidth={1.75} />
                 </button>
               )}
-              <div className="relative min-w-0 flex-1">
+              <div className="composer-words relative min-w-0 flex-1">
                 {/* What you typed, with mentions tinted. Sits exactly under the (then clear) text. */}
                 {tinted && (
                   <div

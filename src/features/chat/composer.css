@@ -73,6 +73,35 @@
   }
 }
 
+/* The row the words share with the buttons. At rest it's one line: +, the words, then the model and Send. Once the
+   words run past a line they get one of their own, the capsule's whole width, and the row below keeps only the
+   buttons: + on the left, the rest on the right. (The same field throughout, so nothing typed or being composed
+   is lost as it moves.) */
+.composer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  column-gap: 0.25rem;
+  /* How much of the row the model may take, so what it says can end on a whole word: features/model/model-chip.tsx. */
+  --chip-room: min(45cqw, max(4rem, 100cqw - 12rem));
+}
+.composer-row[data-long] {
+  --chip-room: calc(100cqw - 6rem);
+}
+.composer-row[data-long] > .composer-words {
+  order: -1;
+  flex-basis: 100%;
+  /* (In line with the + below.) */
+  margin-inline: 0.5rem;
+}
+/* (A group whose server takes no files has no +: its words already keep their own room from the edge.) */
+.composer-row[data-long] > .composer-words:first-child {
+  margin-inline-start: 0.125rem;
+}
+.composer-row[data-long] > .composer-words + * {
+  margin-inline-start: auto;
+}
+
 /* Dictation: the panel takes over the capsule while the mic is open. */
 /* What it covers steps out of sight (the capsule keeps its size and glass). */
 .composer[data-dictating] > :not(.dictation, .composer-rim) {

@@ -132,7 +132,7 @@ export function Composer({
   // With the keyboard up, the home indicator is under it: no room to keep for it.
   const keyboard = useKeyboardInset() > 0
 
-  useAutoGrow(area, text)
+  const long = useAutoGrow(area, text)
 
   const addImages = (incoming: File[]) => {
     if (add(incoming)) area.current?.focus({ preventScroll: true })
@@ -313,7 +313,7 @@ export function Composer({
         // A long agent name stays on one line rather than growing the field, and dissolves at the field's
         // edge where it doesn't fit (while there's nothing typed: the fade is the empty field's alone).
         // Not an ellipsis: browsers disagree about drawing one in a message box, most of all a focused one.
-        'block min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-body text-ink outline-none placeholder:overflow-hidden placeholder:whitespace-nowrap placeholder:text-ink-3 disabled:opacity-50',
+        'composer-words block min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-body text-ink outline-none placeholder:overflow-hidden placeholder:whitespace-nowrap placeholder:text-ink-3 disabled:opacity-50',
         'placeholder-shown:[-webkit-mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)] placeholder-shown:[mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)]',
       )}
     />
@@ -463,13 +463,12 @@ export function Composer({
 
             <ComposerFiles picked={images} onRemove={removeImage} />
 
-            {/* One row everywhere: +, the words, the model, then the mic (or Send, or Stop). As the words wrap, the
-                buttons stay on the bottom line. */}
-            <div className="@container flex items-end gap-1 p-2">
+            {/* +, the words, the model, then the mic (or Send, or Stop): one row, until the words run past a line
+                and take the whole width above the buttons (composer.css). */}
+            <div className="composer-row @container p-2" data-long={long || undefined}>
               {attach}
               {field}
-              {/* (How much of the row it may take, said so what's in it can end on a whole word: features/model/model-chip.tsx.) */}
-              {accessory && <div className="flex max-w-(--chip-room) min-w-0 flex-none [--chip-room:min(45cqw,max(4rem,100cqw-12rem))]">{accessory}</div>}
+              {accessory && <div className="flex max-w-(--chip-room) min-w-0 flex-none">{accessory}</div>}
               {submit}
             </div>
 
