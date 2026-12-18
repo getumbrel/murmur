@@ -152,7 +152,7 @@ Scan a code and an agent is on WhatsApp or Telegram, so you can text it from the
   <img src="docs/readme/phones-light.png" alt="On iPhones: a call where Hermes shows the Lisbon photos it found as it speaks, a photo opened full screen, and Scout’s page" width="100%">
 </picture>
 
-Get Murmur for [iPhone](https://link.umbrel.com/murmur-ios-app) and [Android](https://link.umbrel.com/murmur-android-app), now in beta. Add your phone in **Settings → Devices** with a one-time code, and it reaches your Murmur at home and away, encrypted end to end.
+Get Murmur for [iPhone](https://link.umbrel.com/murmur-ios-app) and [Android](https://link.umbrel.com/murmur-android-app). Add your phone in **Settings → Devices** with a one-time code, and it reaches your Murmur at home and away, encrypted end to end.
 
 - **Answer from anywhere.** Approvals, questions and replies follow you to your phone, with a notification when an agent needs you.
 - **Pictures, files and live widgets.** Send photos and files, swipe through every photo and video in a chat, and get images, downloads and little interactive tools back right in the chat.
@@ -188,7 +188,7 @@ Download Murmur for macOS, Windows or Linux from [Releases](https://github.com/g
 </table>
 
 #### On your phone
-Murmur for [iPhone](https://link.umbrel.com/murmur-ios-app) and [Android](https://link.umbrel.com/murmur-android-app) is in beta. Open the link on your phone to join, then add the phone in your Murmur's **Settings → Devices**.
+Get Murmur on [iPhone](https://link.umbrel.com/murmur-ios-app) and [Android](https://link.umbrel.com/murmur-android-app), then add the phone in your Murmur's **Settings → Devices**.
 
 #### With Docker
 Run Murmur with its own Hermes:
