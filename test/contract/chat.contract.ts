@@ -19,6 +19,7 @@ import { agentName, api, connect, GATEWAY, modelRequests, MURMUR, newChat, q, re
 import type { GatewayEvent } from '@/hermes/gateway'
 import { recoveredQuestion, tookQuestion } from '@/state/ask-again'
 import { startMurmur } from './harness'
+import { olderThan } from '../../server/hermes.ts'
 import { toolsTag } from './fake-model'
 
 let socket: Socket
@@ -1501,14 +1502,17 @@ describe('changing a chat', () => {
       expect((await history(stored)).length).toBe(rows.length)
     })
 
-    it.runIf(GATEWAY)('is left to a copy while a turn runs in the chat, and not cut at a row it doesn’t have', async () => {
-      const { runtime } = await threeTurns()
+    it.runIf(GATEWAY)('is cut at a whole reply while a turn runs in the chat (left to a copy before 1.0.7), and not at a row it doesn’t have', async () => {
+      const { runtime, rows } = await threeTurns()
       await expect(branchChat(socket.wire()!, runtime, 987_654_321, '')).rejects.toBeInstanceOf(ContinueError)
       const before = socket.events.length
       await socket.request('prompt.submit', { session_id: runtime, profile: 'default', text: 'Slowly [[slow: 300]] [[say: one two three four five six]]' })
       await socket.until('the reply under way', () => socket.events.slice(before).find((e) => e.type === 'message.delta' && e.session_id === runtime), 60_000)
       const last = (await history(runtime)).findLast((r) => r.role === 'assistant')!
-      expect(await branchChat(socket.wire()!, runtime, last.id, '')).toBeUndefined()
+      const made = await branchChat(socket.wire()!, runtime, last.id, '')
+      if (olderThan(inject('hermes').version, '1.0.7')) expect(made).toBeUndefined()
+      // From 1.0.7 Hermes branches a chat whose turn is still running, up to a reply that's whole: none of the running turn comes along.
+      else expect((await history(made!.id)).map((r) => r.timestamp)).toEqual(rows.filter((r) => r.id <= last.id).map((r) => r.timestamp))
       await socket.until('the reply', () => socket.events.slice(before).find((e) => e.type === 'message.complete' && e.session_id === runtime), 60_000)
     })
 

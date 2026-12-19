@@ -262,7 +262,8 @@ describe('voice settings', () => {
     // From 1.0.3 the top of the answer is whichever voice the agent talks with (Hermes's own "chained" here, no
     // model), and GPT-Live answers for itself among the engines. Murmur only calls it, as gpt-live, by default.
     const gptLive = olderThan(inject('hermes').version, '1.0.3') ? live : live.engines?.['gpt-live']
-    expect(gptLive).toMatchObject({ available: false, model: 'gpt-live-1' })
+    // OpenAI's current GPT-Live from 1.0.4.
+    expect(gptLive).toMatchObject({ available: false, model: olderThan(inject('hermes').version, '1.0.4') ? 'gpt-live-1' : 'gpt-live-1.1' })
     // Hermes adds the agent's own GPT-Live instructions to its persona.
     await api.put(`/api/config?${p}`, { config: { voice: { gpt_live: { instructions: 'Your name is Contract.' } } } })
     expect((await api.get(`/api/config?${p}`)).voice.gpt_live.instructions).toBe('Your name is Contract.')
