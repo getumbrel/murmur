@@ -146,6 +146,10 @@ final class LiveSelectionTests: XCTestCase {
   // ActivityKit targets aren't built by SwiftPM. Check the declarations shared by the two iOS targets.
   func testIntentPolicies() throws {
     let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../Shared")
+    let shortcut = try String(contentsOf: folder.appendingPathComponent("../Murmur/CallShortcut.swift"), encoding: .utf8)
+    XCTAssertTrue(shortcut.contains("static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication"))
+    XCTAssertTrue(shortcut.contains("static let openAppWhenRun = true"))
+    XCTAssertTrue(shortcut.contains("static var supportedModes: IntentModes { .foreground }"))
     for (name, policy) in [("MuteCallIntent", "alwaysAllowed"), ("EndCallIntent", "alwaysAllowed"),
       ("UnmuteCallIntent", "requiresLocalDeviceAuthentication"), ("AnswerIntent", "requiresLocalDeviceAuthentication")] {
       let source = try String(contentsOf: folder.appendingPathComponent(name == "AnswerIntent" ? "AnswerIntent.swift" : "CallActivity.swift"), encoding: .utf8)

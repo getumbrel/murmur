@@ -2,6 +2,8 @@
 
 A small Kotlin app that shows a person's own Murmur in a web view, on phones, folding phones and tablets.
 
+Hold Murmur’s icon and tap **Call my agent**. To keep it on your Home screen, tap **+** beside the shortcut or drag it into place, depending on your phone.
+
 - [`docs/ANDROID.md`](../docs/ANDROID.md): where it differs from the iPhone app, and how to build and run it.
 - [`docs/IOS.md`](../docs/IOS.md): how the arrangement works. Android follows it.
 - [`docs/APPS.md`](../docs/APPS.md): why it's built this way, what's been tried, and what's left before it ships.

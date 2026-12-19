@@ -92,6 +92,14 @@
         android:resource="@xml/shortcuts" />
     </activity>
 
+    <!-- Android clears the task of a static shortcut. Give it its own so a call in progress survives. -->
+    <activity
+      android:name=".CallShortcut"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.NoDisplay" />
+
     <receiver android:name=".CardPress" android:exported="false" />
 
     <!-- Notifications with the app closed: Google hands each note, still encrypted, to this (Notifications.kt). Only in a

@@ -209,6 +209,14 @@ The scanner is a screen of the app's own page, not a native one, so it is Murmur
 
 The app's part is to let that page, and only that page, have the camera: its own page at the relay's own address, in the main frame. Murmur's page gets the microphone and never the camera; the app's own page gets the camera and never the microphone (`WebScreen.swift`). The bridge says `camera: true` there, which is how the page knows to offer scanning; iOS puts its own question the first time. While the scanner is up the page marks itself dark whatever the theme (`<html data-chrome="dark">`), and the app shows the clock and battery light over it.
 
+## Call my agent
+
+**Call my agent** is in Shortcuts as soon as Murmur is installed. On an iPhone with an Action button, open **Settings → Action Button**, swipe to **Shortcut**, tap **Choose a Shortcut** and pick **Call my agent** under Murmur. You can also search for Murmur in Spotlight, hold its icon or say “Siri, call my agent in Murmur.”
+
+`CallShortcut.swift` offers one App Shortcut. It opens Murmur in front and asks for an unlock if needed. The Home Screen action goes to the same place. A phone without a Murmur opens the usual welcome or connection screen. Connecting later won’t start a call.
+
+The request belongs to the open Murmur and lasts only until its page is ready in front. After `settled()`, the app sends `murmur:call-agent` to that page. A page that knows the shortcut takes the event with `preventDefault()`. One that settles but doesn’t take it gets a reminder to update. The page brings back a call already on, even a muted one with someone else. Otherwise it opens a blank chat with the main agent and presses its Call button, with the usual choice of voice and first request for the microphone. The press stays out of links and history, so going back or reopening a chat never calls again.
+
 ## A call goes on when the app leaves the screen
 
 A call with an agent is a phone call: it carries on from the Home Screen, from another app and with the phone locked, and iOS shows its own mark that the microphone is in use. Three things make that so.
@@ -353,6 +361,6 @@ The simulator can't show these, so they are checked on a phone before a release:
 
 - **Notifications, verified on a real device.** Everything is built (above) and `MurmurPushURL` in `Info.plist` already points at `https://murmur-push.umbrel.com`; it waits on developer signing/entitlements and end-to-end confirmation on a physical iPhone. A device that was off when several notes came is told the latest only (Apple keeps one), and the app doesn't yet ask Murmur for the ones it missed, as a browser does.
 - **An agent at work in the Dynamic Island, verified on a real device.** Built (above) and wired to the same forwarder; waiting on signing and physical-device confirmation.
-- **Sharing into Murmur** from other apps (a share extension), Siri and Shortcuts.
+- **Sharing into Murmur** from other apps (a share extension).
 - **A Hermes with no Murmur.** The app opens a Murmur. Someone with only a bare Hermes is shown how to get Murmur, under where the code is.
 - **Signing and the App Store.** The project builds unsigned for the simulator. A release needs a development team, the bundle identifier registered, the app's App Store id in the build (`MURMUR_APP_STORE_ID`, for the way to an update), and a Murmur that App Review can reach.

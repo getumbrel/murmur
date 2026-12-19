@@ -370,6 +370,12 @@ object Bridge {
   /** Something the page listens for on window (`murmur:notifications`: what the device says may have changed). */
   fun event(name: String): String = "dispatchEvent(new Event(${quoted(name)}))"
 
+  /** Only a page that understands the shortcut takes the event. */
+  const val CALL_AGENT = """
+    if (dispatchEvent(new Event('murmur:call-agent', { cancelable: true })))
+      alert('Update your Murmur to call from this shortcut.')
+  """
+
   /** An answer to a page's question (a share), for a web view that can't reply through androidx.webkit's listener. */
   fun answer(id: String, ok: Boolean): String =
     "dispatchEvent(new CustomEvent('murmur:answer', { detail: { id: ${quoted(id)}, ok: $ok } }))"

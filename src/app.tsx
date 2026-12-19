@@ -17,7 +17,8 @@ import { wireChatConnects } from '@/state/hosted-apps-chat'
 import { markWelcomed, useReadiness, useWelcomed } from '@/state/readiness'
 import { firstOpen, settle } from '@/features/onboarding/first-open'
 import { markArrived } from '@/features/onboarding/arrival'
-import { useAgents, useAgentsAsTheyAre, useFreshAgents } from '@/state/agents'
+import { mainAgent, useAgents, useAgentsAsTheyAre, useFreshAgents } from '@/state/agents'
+import { useCallShortcut } from '@/features/talk/native-call'
 import { usePicturesSync } from '@/state/pictures'
 import { useUmbrelContextSync } from '@/state/umbrel-context'
 import { useDesktopToolsSync } from '@/state/toolsets'
@@ -200,6 +201,7 @@ function Gate({ children }: { children: ReactNode }) {
   // Hold for the roster too, so the app arrives whole and the splash mark has somewhere to land.
   // Groups are part of it (or they'd push rows down a beat later), but never worth a long wait.
   const agents = useAgents()
+  useCallShortcut(mainAgent(agents.data)?.id, navigate)
   // The welcome is for someone new to Murmur. A Hermes already in use (set up
   // on another device, or in Hermes's own apps) goes straight in here too. In
   // Murmur's own app, opened at Home, its agents gather on screen first, once

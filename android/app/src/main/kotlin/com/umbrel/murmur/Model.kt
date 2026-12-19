@@ -143,6 +143,9 @@ class Model(private val app: Application) {
   private val state: MutableStateFlow<Shown>
   val shown: StateFlow<Shown>
 
+  /** Only while the shortcut's window comes forward and its page loads. */
+  var callRequested: Page? = null
+
   /** Storage of Murmurs this device has forgotten, removed once nothing is showing them (Profiles). */
   val forgotten: MutableSet<String> = prefs.getStringSet("forgotten", null).orEmpty().toMutableSet()
 
@@ -285,6 +288,7 @@ class Model(private val app: Application) {
     val before = state.value.murmur
     state.update(change)
     if (state.value.murmur != before) {
+      callRequested = null
       drawn = false
       painted = false
       began = System.currentTimeMillis()

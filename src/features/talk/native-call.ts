@@ -2,17 +2,39 @@
 // with the page out of sight. A press comes back to the call's own buttons.
 // In a browser, and in an app without `call`, none of this runs.
 
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect } from 'react'
+import { toast } from 'sonner'
+import type { navigate } from '@/lib/transitions'
 import { pendingQuestion } from '@/features/chat/types'
 import { cardOwner, onHermesIds } from '@/hermes/instance'
 import { readSelection, type Selection } from '@/state/native-selection'
 import { chatTag } from '@shared/notes.ts'
 import { native, type MurmurNative, type NativeCall } from '@/lib/native'
 import { answerApproval, useChats } from '@/state/chats'
-import { endCall, setMuted, useTalk, voicePosition, type Phase, type StageItem } from './talk'
+import { endCall, setMinimized, setMuted, useTalk, voicePosition, type Phase, type StageItem } from './talk'
 import { heardCaption, spokenCaption } from './call-caption'
 
 export type CallAgent = NativeCall['agent']
+
+/** Reopening the call, even one with another agent, must leave the chat and microphone alone. */
+export function callMyAgent(main: string | undefined, go: typeof navigate) {
+  if (useTalk.getState().open) return setMinimized(false)
+  if (!main) return toast.error('Can’t reach your agent. Try again in a moment.')
+  go(`/chat/${main}/new`, { replace: true, call: true })
+}
+
+/** Listen before telling the phone the page has settled. Older apps never send this event. */
+export function useCallShortcut(main: string | undefined, go: typeof navigate) {
+  useLayoutEffect(() => {
+    if (!native) return
+    const call = (event: Event) => {
+      event.preventDefault()
+      if (!document.hidden) callMyAgent(main, go)
+    }
+    window.addEventListener('murmur:call-agent', call)
+    return () => window.removeEventListener('murmur:call-agent', call)
+  }, [main, go])
+}
 
 /** The five words the island has for the call's phases. */
 export function callState(phase: Phase): NativeCall['state'] {

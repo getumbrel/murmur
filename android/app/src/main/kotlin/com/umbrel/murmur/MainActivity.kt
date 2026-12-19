@@ -16,6 +16,7 @@ package com.umbrel.murmur
 import android.Manifest
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -286,6 +287,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onStop() {
     super.onStop()
+    model.callRequested = null
     // (Not a newer window's: Back, then straight back in, starts the new one before this one stops.)
     if (Notifier.onTokenRefreshed === tokenRefreshed) Notifier.onTokenRefreshed = null
     model.background()
@@ -621,12 +623,30 @@ class MainActivity : ComponentActivity() {
     screen()
   }
 
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) callIfReady()
+  }
+
+  private fun callIfReady() {
+    val page = model.callRequested ?: return
+    if (page != shown?.murmur || !hasWindowFocus()) return
+    if (welcome || shown?.elsewhere != null || getSystemService(KeyguardManager::class.java).isDeviceLocked) {
+      model.callRequested = null
+      return
+    }
+    if (!settled || !murmurOnScreen() || page.profile != model.relay.server?.id) return
+    model.callRequested = null
+    murmurView?.callAgent()
+  }
+
   /**
    * Whenever Murmur's page comes on screen (drawn, nothing over it, past its welcome): settled, the notifications
    * question comes a moment later; not yet, a Murmur from before this app (one that hasn't said `whole()`) is asked
    * anyway a while later, since it never will say. Gone from the screen again before then, it waits for the next time. It's asked once, ever (askNotifications).
    */
   private fun screen() {
+    callIfReady()
     val now = murmurOnScreen()
     if (now == onScreen) return
     onScreen = now

@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Holding the app's icon: New chat, with the main agent (as the web app's manifest offers it). -->
+<!-- Holding the app's icon. Both shortcuts are with the main agent. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut
+    android:icon="@mipmap/ic_call_agent"
+    android:shortcutId="call-agent"
+    android:shortcutShortLabel="@string/call_agent">
+    <intent
+      android:action="com.umbrel.murmur.CALL_AGENT"
+      android:targetClass="com.umbrel.murmur.CallShortcut"
+      android:targetPackage="com.umbrel.murmur" />
+  </shortcut>
   <shortcut
     android:icon="@mipmap/ic_new_chat"
     android:shortcutId="new-chat"

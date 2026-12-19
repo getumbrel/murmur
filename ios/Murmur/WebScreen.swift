@@ -74,6 +74,9 @@ struct WebScreen: UIViewRepresentable {
 
   func updateUIView(_ web: WKWebView, context: Context) {
     context.coordinator.resumeIfNeeded()
+    if model.callRequested == page {
+      Task { @MainActor [coordinator = context.coordinator] in coordinator.callIfReady() }
+    }
     // Under a dark screen the window goes dark, for the status bar's sake (AppModel.scheme). The pages keep the look
     // they had: one that follows the device would otherwise turn dark underneath and back again.
     let pinned: UIUserInterfaceStyle =
@@ -114,6 +117,7 @@ struct WebScreen: UIViewRepresentable {
     private var whole = false
     /// Murmur's page is at a path under /welcome (moved(to:)).
     private var welcoming = false
+    private var settled = false
     private var safari: SFSafariViewController?
     private weak var web: WKWebView?
 
@@ -227,6 +231,7 @@ struct WebScreen: UIViewRepresentable {
 
     @objc private func returned() {
       resumeIfNeeded()
+      callIfReady()
       // A termination that happened during suspension can be delivered just after activation.
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
         guard UIApplication.shared.applicationState == .active, self?.lastFrame?.superview == nil else { return }
@@ -240,6 +245,7 @@ struct WebScreen: UIViewRepresentable {
     }
 
     private func leave() {
+      settled = false
       reports?.cancel()
       reports = nil
       Live.shared.leave(document)
@@ -258,6 +264,23 @@ struct WebScreen: UIViewRepresentable {
       web?.evaluateJavaScript(Bridge.only("""
         if (window.murmurNative?.documentID === '\(document)')
           dispatchEvent(new CustomEvent('murmur:call', { detail: \(json) }))
+        """))
+    }
+
+    // Cold launch and coming back to a running app can reach these two points in either order.
+    func callIfReady() {
+      guard model.callRequested == page, page == model.murmur, model.own == nil,
+        UIApplication.shared.applicationState == .active, model.listening, !model.covered else { return }
+      if welcoming || model.elsewhere != nil {
+        model.callRequested = nil
+        return
+      }
+      guard settled, let web, isLocal(web.url), let id = relay.server?.id, page.kind == .murmur(id) else { return }
+      model.callRequested = nil
+      web.evaluateJavaScript(Bridge.only("""
+        if (window.murmurNative?.documentID === '\(document)' &&
+            dispatchEvent(new Event('murmur:call-agent', { cancelable: true })))
+          alert('Update your Murmur to call from Shortcuts.')
         """))
     }
 
@@ -281,6 +304,7 @@ struct WebScreen: UIViewRepresentable {
       }
       // Murmur's greeting and first-run steps (under /welcome) are no moment for the system's question about notifications.
       let welcome = isLocal(url) && (url.path == "/welcome" || url.path.hasPrefix("/welcome/"))
+      if (welcome || host != nil), model.callRequested == page { model.callRequested = nil }
       if welcome != welcoming {
         welcoming = welcome
         Notifier.shared.hold(welcome, for: self)
@@ -356,7 +380,9 @@ struct WebScreen: UIViewRepresentable {
         model.chrome(dark: body["value"] as? String == "dark", on: page)
       case "settled":
         // Murmur itself is on the screen, past its loading mark and its welcome: the moment for the device's questions.
-        guard case .murmur = page.kind else { break }
+        guard case .murmur = page.kind, body["document"] as? String == document else { break }
+        settled = true
+        callIfReady()
         Notifier.shared.settled()
       case "settings":
         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
@@ -509,6 +535,12 @@ struct WebScreen: UIViewRepresentable {
 
     func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
       log.debug("Page loaded at \(sinceLaunch(), privacy: .public) ms")
+      // Entry always redirects. If a slow launch outlived the way in, try once with a fresh one.
+      if retries == 0, isLocal(web.url), web.url?.path == "/__app/enter" {
+        retries += 1
+        web.load(URLRequest(url: relay.entry(to: page.lastPath)))
+        return
+      }
       retries = 0
       // A page that isn't Murmur's app at all (it has no #root: something else answered, or an error did) never says it
       // has drawn: a moment after loading is the next best thing. Murmur's own says so itself, when it has painted, and
@@ -535,9 +567,9 @@ struct WebScreen: UIViewRepresentable {
     func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
       // The relay may be a beat behind the window on the way back from the background.
       guard (error as NSError).code != NSURLErrorCancelled else { return }
-      guard isLocal(web.url ?? relay.entry(to: page.lastPath)), retries < 5 else { return clearFrame() }
+      guard web.url == nil || isLocal(web.url), retries < 5 else { return clearFrame() }
       retries += 1
-      let address = web.url ?? relay.entry(to: page.lastPath)
+      let address = web.url.flatMap { $0.path == "/__app/enter" ? nil : $0 } ?? relay.entry(to: page.lastPath)
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.3 * Double(retries)) { [weak web] in
         web?.load(URLRequest(url: address))
       }
@@ -724,7 +756,7 @@ enum Bridge {
         callResult: (now) => post({ type: 'callResult', document: documentID, now: JSON.parse(JSON.stringify(now)) }),
         """
       // Murmur itself is on the screen (Notifications.swift asks then).
-      settled = "settled: () => post({ type: 'settled' }),"
+      settled = "settled: () => post({ type: 'settled', document: documentID }),"
       // An agent at work there too (Working.swift): only in a build with a forwarder, since off the screen only a push moves it.
       if Working.shared.available {
         working = "working: (now) => post({ type: 'working', document: documentID, now: Array.isArray(now) ? JSON.parse(JSON.stringify(now)) : null }),"

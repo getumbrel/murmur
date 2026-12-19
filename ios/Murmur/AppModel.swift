@@ -70,6 +70,7 @@ final class AppModel: ObservableObject {
   @Published private(set) var murmur: Page? {
     didSet {
       guard murmur != oldValue else { return }
+      callRequested = nil
       drawn = false
       painted = false
       answered = false
@@ -329,6 +330,7 @@ final class AppModel: ObservableObject {
 
   /// Brings up the app's own page: the Murmurs this device knows, and connecting to another. Murmur stays as it is underneath.
   func showOwn(at path: String = "/__app/") {
+    callRequested = nil
     leaving = false
     chosen = false
     if own == nil { ownUp = murmur == nil }
@@ -469,6 +471,15 @@ final class AppModel: ObservableObject {
     page.path = "/__app/"
     page.queryItems = [URLQueryItem(name: "code", value: url.absoluteString)]
     showOwn(at: page.string ?? "/__app/")
+  }
+
+  // Keep the page alive. It may already be on a call, even before the phone has its first report.
+  @Published var callRequested: Page?
+
+  func callAgent() {
+    guard let murmur, let server = relay.server, murmur.kind == .murmur(server.id), elsewhere == nil else { return }
+    leaveOwn(to: "/")
+    callRequested = murmur
   }
 
   /// Opens a place in Murmur from outside it: the Home Screen's New chat, a notification, a Live Activity.
@@ -648,6 +659,7 @@ final class AppModel: ObservableObject {
   }
 
   func background() {
+    callRequested = nil
     away = true
     if !listeningIn { stopPreconnecting() }
     if listeningIn || Self.held {
@@ -729,11 +741,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
   }
 }
 
-/// The Home Screen's quick action: New chat, with the main agent (as the web app's manifest offers it).
+/// The Home Screen's quick actions, both with the main agent.
 final class SceneDelegate: NSObject, UIWindowSceneDelegate {
   private static func perform(_ item: UIApplicationShortcutItem) -> Bool {
-    guard item.type == "new-chat" else { return false }
-    Task { @MainActor in AppModel.shared.open("/new") }
+    switch item.type {
+    case "call-agent": Task { @MainActor in AppModel.shared.callAgent() }
+    case "new-chat": Task { @MainActor in AppModel.shared.open("/new") }
+    default: return false
+    }
     return true
   }
 

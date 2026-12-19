@@ -2,6 +2,8 @@
 
 A small Swift app that shows a person's own Murmur in a web view, at home and away from it.
 
+**Call my agent** is ready in Shortcuts. On an iPhone with an Action button, go to **Settings → Action Button → Shortcut → Choose a Shortcut** and pick **Call my agent** under Murmur. Or say “Siri, call my agent in Murmur.”
+
 - [`docs/IOS.md`](../docs/IOS.md): how it works, and how to build and run it.
 - [`docs/APPS.md`](../docs/APPS.md): why it's built this way, what's been tried, and what's left before it ships.
 - [`docs/ANYWHERE.md`](../docs/ANYWHERE.md): how the app reaches Murmur, at home and away, by a code shown once.

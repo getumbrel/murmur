@@ -3,6 +3,7 @@
 <resources>
   <string name="app_name">Murmur</string>
   <string name="new_chat">New chat</string>
+  <string name="call_agent">Call my agent</string>
   <!-- The bar over someone else's page (a sign-in in front of Murmur). -->
   <string name="cancel">Cancel</string>
   <string name="signing_in_at">Signing in at %1$s</string>

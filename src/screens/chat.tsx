@@ -81,7 +81,7 @@ import { useRunOf } from '@/state/routines'
 import { placeFindings, useChatFindings } from '@/state/findings'
 import type { VaultKind } from '@/state/vault'
 import { useFinePointer, useIsWide } from '@/lib/use-media'
-import { useArrival, useUpFrom } from '@/lib/transitions'
+import { takeCallShortcut, useArrival, useUpFrom } from '@/lib/transitions'
 import {
   answerApproval,
   setChatUnasked,
@@ -930,20 +930,25 @@ function ChatView({ agentId, chatId }: ChatProps) {
   // here, growing from where that button sits, once the screen has landed. The address loses the mark
   // first, so coming back to it or reloading never calls again. An agent that can't be called (it's
   // gone, or the chat couldn't be opened: the button is missing or off) just gets its chat.
-  const toCall = useRef<number | undefined>(undefined)
+  const toCall = useRef<{ arrival: number; shortcut: boolean } | undefined>(undefined)
   const [offered, setOffered] = useState(false)
   // (The offer was this chat's: going somewhere else puts it away.)
   useEffect(() => setOffered(false), [agentId, chatId])
   useEffect(() => {
+    if (takeCallShortcut(arrival)) {
+      toCall.current = { arrival, shortcut: true }
+      return
+    }
     const params = new URLSearchParams(window.location.search)
     if (params.get('call') !== '1') return
     params.delete('call')
     const rest = params.toString()
     history.replaceState(history.state, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash)
-    toCall.current = arrival
+    toCall.current = { arrival, shortcut: false }
   }, [arrival])
   useEffect(() => {
-    if (toCall.current !== arrival) return
+    if (toCall.current?.arrival !== arrival) return
+    const { shortcut } = toCall.current
     // (Who the agents are may still be on its way.)
     if (!agent && !agents.isFetched) return
     if (!agent || openError) {
@@ -953,11 +958,11 @@ function ChatView({ agentId, chatId }: ChatProps) {
     return landed(() => {
       toCall.current = undefined
       const button = root.current?.querySelector<HTMLButtonElement>('[data-call]')
-      if (!button || button.disabled) return
-      // A phone only lets a call make sound from a tap. Arriving from one (Home's Call) is that tap;
-      // arriving cold (a link, a shortcut) isn't, so the call is offered, one tap away. (Not the sheet for
-      // coming back over HTTPS: nobody here changed how they're connected.)
-      if (navigator.userActivation && !navigator.userActivation.isActive && micSupported()) return setOffered(true)
+      if (!button || button.disabled || (shortcut && document.hidden)) return
+      // The phone's shortcut already asked for this call and both apps allow playback.
+      // A link opened without a tap still offers the call first.
+      if (!shortcut && navigator.userActivation && !navigator.userActivation.isActive && micSupported()) return setOffered(true)
+      setOffered(false)
       button.click()
     })
   }, [arrival, agent, agents.isFetched, openError])

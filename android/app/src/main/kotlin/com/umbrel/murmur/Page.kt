@@ -173,6 +173,10 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
     evaluate(Bridge.event(event))
   }
 
+  fun callAgent() {
+    if (isMurmur && currentDocument()) evaluate(Bridge.CALL_AGENT)
+  }
+
   /** The page, loaded again where it is: its sign-in ran out, and loading is what leads back through signing in. */
   fun loadAgain() {
     if (!isLocal(url)) return

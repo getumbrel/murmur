@@ -209,6 +209,7 @@ final class AnywhereTests: XCTestCase {
     for (said, name) in [("https://murmur.example.com", "murmur.example.com"), ("javascript:alert(1)", nil), ("my umbrel", nil)] as [(String, String?)] {
       let far = try murmur("far", address: said)
       let relay = try relay()
+      defer { relay.stop() }
       relay.direct.place(id(0xc3), at: far.upstream)
       let page = Page(relay: relay)
       let paired = await page.post("/__app/api/pair", json: ["code": code()])

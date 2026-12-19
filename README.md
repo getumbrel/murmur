@@ -154,6 +154,7 @@ Scan a code and an agent is on WhatsApp or Telegram, so you can text it from the
 
 Get Murmur for [iPhone](https://link.umbrel.com/murmur-ios-app) and [Android](https://link.umbrel.com/murmur-android-app). Add your phone in **Settings → Devices** with a one-time code, and it reaches your Murmur at home and away, encrypted end to end.
 
+- **Call my agent.** Hold the Murmur icon to call your main agent. On iPhone you can also use the Action button or say “Siri, call my agent in Murmur.” On Android you can pin the call to your Home screen.
 - **Answer from anywhere.** Approvals, questions and replies follow you to your phone, with a notification when an agent needs you.
 - **Pictures, files and live widgets.** Send photos and files, swipe through every photo and video in a chat, and get images, downloads and little interactive tools back right in the chat.
 - **Routines and memory.** Ask for a briefing every morning at 8. See what an agent remembers, and change or forget any of it.

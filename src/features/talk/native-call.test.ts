@@ -9,17 +9,18 @@ vi.mock('@/state/chats', () => ({
   useChats: { getState: () => ({ chats: { c: { profile: 'basil', status: 'waiting', items: cards.items } } }) },
 }))
 
-const talk = vi.hoisted(() => ({ endCall: vi.fn(), setMuted: vi.fn() }))
+const talk = vi.hoisted(() => ({ endCall: vi.fn(), setMuted: vi.fn(), setMinimized: vi.fn() }))
 vi.mock('./talk', async () => {
   const { create } = await import('zustand')
   return {
     useTalk: create(() => ({ open: false, profile: undefined as string | undefined, phase: 'connecting', startedAt: 0, muted: false, level: 0 })),
     endCall: talk.endCall,
     setMuted: talk.setMuted,
+    setMinimized: talk.setMinimized,
   }
 })
 
-const { callState, nowFor, watchCall } = await import('./native-call')
+const { callMyAgent, callState, nowFor, watchCall } = await import('./native-call')
 const { useTalk } = await import('./talk')
 
 const basil = { id: 'basil', name: 'Basil', hue: 28, seed: 'basil' }
@@ -29,6 +30,32 @@ const chosen = {
   live: { state: 'asking', rev: 17, q: questionTag('k'), detail: { v: 1, ask: { key: 'k', words: 'Server words', answers: ['once', 'deny'] } } },
 }
 afterEach(() => vi.unstubAllGlobals())
+
+describe('Call my agent', () => {
+  it('opens a blank chat with the main agent, without a callable link', () => {
+    useTalk.setState({ open: false })
+    const go = vi.fn()
+    callMyAgent('home~default', go)
+    expect(go).toHaveBeenCalledWith('/chat/home~default/new', { replace: true, call: true })
+  })
+
+  it('never guesses another agent when the main one is missing', () => {
+    useTalk.setState({ open: false })
+    const go = vi.fn()
+    callMyAgent(undefined, go)
+    expect(go).not.toHaveBeenCalled()
+  })
+
+  it('brings back an existing call with any agent, keeping it muted', () => {
+    useTalk.setState({ open: true, profile: 'basil', minimized: true, muted: true })
+    const go = vi.fn()
+    callMyAgent('default', go)
+    expect(go).not.toHaveBeenCalled()
+    expect(talk.setMinimized).toHaveBeenCalledWith(false)
+    expect(talk.setMuted).not.toHaveBeenCalled()
+    expect(talk.endCall).not.toHaveBeenCalled()
+  })
+})
 
 describe('the call in the island', () => {
   beforeEach(() => {

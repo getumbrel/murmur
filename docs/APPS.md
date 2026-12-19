@@ -135,7 +135,9 @@ Built, with gaps:
 - [ ] An Android phone's own camera app opening a `murmur://` code was never confirmed. The scanner inside the app works.
 - [ ] Android: the page reloading itself isn't seen by the app (the page guards against the stale clock itself).
 
-Not started: sharing into Murmur from other apps, Siri and Shortcuts, widgets.
+Both apps offer **Call my agent** when you hold the icon. On iPhone the same call is in [Shortcuts](IOS.md#call-my-agent). On Android you can [pin it to the Home screen](ANDROID.md#call-my-agent).
+
+Sharing into Murmur from other apps and widgets are still to come.
 
 ## Working on them
 

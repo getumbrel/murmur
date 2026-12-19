@@ -16,7 +16,7 @@ import './transitions.css'
 // - Reduced motion: a 150ms crossfade. No View Transitions: an instant change.
 
 type Kind = 'push' | 'pop' | 'fade' | 'pane' | 'handoff'
-type Options = { replace?: boolean; state?: unknown }
+type Options = { replace?: boolean; state?: unknown; call?: boolean }
 
 const media = (q: string) => typeof matchMedia !== 'undefined' && matchMedia(q).matches
 const reduced = () => media('(prefers-reduced-motion: reduce)')
@@ -29,12 +29,14 @@ restorePlace()
 let shown = location.pathname
 // Every arrival counts, even at the page already showing: New chat from a blank chat.
 let arrivals = 0
+let callArrival: number | undefined
 const subscribers = new Set<() => void>()
 const subscribe = (fn: () => void) => (subscribers.add(fn), () => void subscribers.delete(fn))
-function show(path: string) {
+function show(path: string, call: boolean) {
   leavePlace(path, arrival !== 'pop')
   shown = path
   arrivals++
+  callArrival = call ? arrivals : undefined
   subscribers.forEach((fn) => fn())
 }
 
@@ -45,6 +47,13 @@ export const useTransitionLocation = (): [string, typeof navigate] => [
 
 /** Changes each time a page is arrived at, the one already showing included. */
 export const useArrival = () => useSyncExternalStore(subscribe, () => arrivals)
+
+/** A press on the phone's shortcut belongs to this arrival alone. Never put it in a link or in history. */
+export function takeCallShortcut(arrival: number) {
+  if (arrival !== callArrival) return false
+  callArrival = undefined
+  return true
+}
 
 // ── Pages that are gone ───────────────────────────────────────────────────────
 // A chat deleted while it's still in history (you opened its agent's page from
@@ -96,7 +105,7 @@ let arrival: 'push' | 'pop' | 'replace' = 'push'
 /** How the page on screen was reached: pages coming back into view can restore where they were. */
 export const arrivedBy = () => arrival
 
-export function navigate(to: string, { replace = false, state = null }: Options = {}) {
+export function navigate(to: string, { replace = false, state = null, call = false }: Options = {}) {
   const path = to.split(/[?#]/)[0]
   const filter = path === shown && !!state && typeof state === 'object' && 'homePick' in state
   // "Back" to the page we came from is a real back, so history stays a stack.
@@ -112,7 +121,7 @@ export function navigate(to: string, { replace = false, state = null }: Options 
   picked = filter && !!state.homePick
   // Changing the sidebar shouldn't make the composer take focus.
   if (filter) return
-  go(path, replace ? 'replace' : 'push')
+  go(path, replace ? 'replace' : 'push', 0, call)
 }
 
 /** Back without animation: an edge swipe has already done the moving. */
@@ -184,7 +193,7 @@ function plan(from: string, to: string, how: 'push' | 'pop' | 'replace'): Kind |
   return reduced() ? 'fade' : kind
 }
 
-function go(to: string, how: 'push' | 'pop' | 'replace', scroll = 0) {
+function go(to: string, how: 'push' | 'pop' | 'replace', scroll = 0, call = false) {
   const from = shown
   arrival = how
   const kind = plan(from, to, how)
@@ -196,8 +205,8 @@ function go(to: string, how: 'push' | 'pop' | 'replace', scroll = 0) {
     // to scroll it to. (Scrolled first, the page still showing was asked instead, and being shorter, said
     // no: the page came back at its top.) Only a real Back or Forward has somewhere to return to, and
     // those arrive as events of their own, never from inside a render, so drawing it at once is allowed.
-    if (transition || (moved && scroll)) flushSync(() => show(to))
-    else show(to)
+    if (transition || (moved && scroll)) flushSync(() => show(to, call))
+    else show(to, call)
     if (moved) scrollTo(0, scroll)
   }
   if (!kind || instant || updating || !supported()) return update(false)

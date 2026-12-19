@@ -7,6 +7,26 @@ import kotlin.test.assertEquals
 
 class BridgeTest {
   @Test
+  fun onlyAnOlderPageNeedsTheUpdateReminder() {
+    val script = """
+      const assert = require('node:assert/strict')
+      const page = new EventTarget()
+      const dispatchEvent = e => page.dispatchEvent(e)
+      let reminders = 0, calls = 0
+      const alert = () => reminders++
+      ${Bridge.CALL_AGENT}
+      assert.equal(reminders, 1)
+      page.addEventListener('murmur:call-agent', e => { e.preventDefault(); calls++ })
+      ${Bridge.CALL_AGENT}
+      assert.equal(calls, 1)
+      assert.equal(reminders, 1)
+    """.trimIndent()
+    val node = ProcessBuilder("node", "-e", script).redirectErrorStream(true).start()
+    val output = node.inputStream.bufferedReader().readText()
+    assertEquals(0, node.waitFor(), output)
+  }
+
+  @Test
   fun theCallIsIndependentAndVisibilityOnlyUpdatesTheDevice() {
     val script = """
       const assert = require('node:assert/strict')
