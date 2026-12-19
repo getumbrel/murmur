@@ -175,6 +175,12 @@ it('checks the 144 keys in 0.23.2 by name', () => {
   ])
 })
 
+it('checks the 145 keys in 1.0.5 by name: 0.23.2’s and a remote power-off over ssh', () => {
+  const keys = terminalRules('1.0.5')!
+  expect(keys.size).toBe(145)
+  expect([...keys].filter((key) => !terminalRules('0.23.2')!.has(key))).toEqual(['shut down or reboot a remote host (ssh)'])
+})
+
 it('keeps every point release with the right list and leaves other checks out', () => {
   for (const [version, first] of [
     ['0.21.4', '0.21.4'],
@@ -200,6 +206,10 @@ it('keeps every point release with the right list and leaves other checks out', 
     ['1.0.1', '0.23.2'],
     ['1.0.2', '0.23.2'],
     ['1.0.3', '0.23.2'],
+    ['1.0.4', '0.23.2'],
+    ['1.0.5', '1.0.5'],
+    ['1.0.6', '1.0.5'],
+    ['1.0.7', '1.0.5'],
   ]) {
     const rules = terminalRules(version)!
     expect(rules).toBe(terminalRules(first))
@@ -208,5 +218,5 @@ it('keeps every point release with the right list and leaves other checks out', 
       'cua:click:local', 'execute_code', 'card_fill', 'fill_payment_card', 'plugin_rule:custom',
       'plugin_rule:murmur-mail-send:1', 'untrusted_tool', 'new_rule', 'unknown']) expect(rules.has(other)).toBe(false)
   }
-  for (const v of [undefined, '', '0.21.3', '0.22.8', '1.0.4', '1.0.3+canary']) expect(terminalRules(v)).toBeUndefined()
+  for (const v of [undefined, '', '0.21.3', '0.22.8', '1.0.8', '1.0.7+canary']) expect(terminalRules(v)).toBeUndefined()
 })

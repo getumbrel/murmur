@@ -46,7 +46,7 @@ it('also needs the exact rule, choices, version and generation', () => {
   expect(read()?.answers).toEqual(['once', 'deny'])
   for (const delta of [{ choices: ['once', 'deny'] }, { choices: [...prompt.choices, 'other'] }, { description: prompt.description + ' ' },
     { execution_generation: undefined }, { tool: 'mcp' }, { pattern_key: 'ssh_config_write' }]) expect(read(delta)?.answers).toBeUndefined()
-  expect(read({}, { version: '1.0.4' })?.answers).toBeUndefined()
+  expect(read({}, { version: '1.0.8' })?.answers).toBeUndefined()
   expect(read({}, { terminal: false })?.answers).toBeUndefined()
 })
 

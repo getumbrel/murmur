@@ -4,7 +4,7 @@
 //
 // 0.21.4 and 0.21.5 are tagged v2026.9.21 and v2026.9.24. From v0.21.6
 // through v0.23.5 see tools/approval_detection.py, then approval/detection/
-// patterns.py through v1.0.3. Include the execution flags, parser limits,
+// patterns.py through v1.0.7. Include the execution flags, parser limits,
 // gateway lifecycle and AppleScript findings alongside DANGEROUS_PATTERNS.
 
 const since0214 = new Set([
@@ -166,6 +166,12 @@ const since0232 = new Set([
   'reverse shell via socat EXEC:/SYSTEM:',
 ])
 
+// Asking before an ssh command powers off or restarts the host at its other end.
+const since105 = new Set([
+  ...since0232,
+  'shut down or reboot a remote host (ssh)',
+])
+
 const releases = new Map<string, ReadonlySet<string>>([
   ['0.21.4', since0214],
   ['0.21.5', since0214],
@@ -190,6 +196,10 @@ const releases = new Map<string, ReadonlySet<string>>([
   ['1.0.1', since0232],
   ['1.0.2', since0232],
   ['1.0.3', since0232],
+  ['1.0.4', since0232],
+  ['1.0.5', since105],
+  ['1.0.6', since105],
+  ['1.0.7', since105],
 ])
 
 export function terminalRules(version?: string) {
