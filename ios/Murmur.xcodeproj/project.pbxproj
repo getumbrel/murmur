@@ -14,6 +14,13 @@
 		4D55000000000000000000A5 /* MurmurNotifications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000007 /* MurmurNotifications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		4D55000000000000000000A7 /* MurmurKit in Frameworks */ = {isa = PBXBuildFile; productRef = 4D55000000000000000000B6 /* MurmurKit */; };
 		4D55000000000000000000A6 /* MurmurLive.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000009 /* MurmurLive.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		4D5500000000000000000150 /* Wrist.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000140 /* Wrist.swift */; };
+		4D5500000000000000000151 /* Buddy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000141 /* Buddy.swift */; };
+		4D5500000000000000000152 /* BuddyPose.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000142 /* BuddyPose.swift */; };
+		4D5500000000000000000153 /* BuddyShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000143 /* BuddyShape.swift */; };
+		4D5500000000000000000154 /* Oklch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000144 /* Oklch.swift */; };
+		4D5500000000000000000109 /* MurmurWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000102 /* MurmurWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		4D5500000000000000000129 /* MurmurComplication.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000122 /* MurmurComplication.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -31,6 +38,20 @@
 			remoteGlobalIDString = 4D5500000000000000000060;
 			remoteInfo = MurmurLive;
 		};
+		4D5500000000000000000107 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4D5500000000000000000020 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4D5500000000000000000100;
+			remoteInfo = MurmurWatch;
+		};
+		4D5500000000000000000127 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4D5500000000000000000020 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4D5500000000000000000120;
+			remoteInfo = MurmurComplication;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -46,6 +67,28 @@
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4D5500000000000000000015 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			name = "Embed Watch Content";
+			files = (
+				4D5500000000000000000109 /* MurmurWatch.app in Embed Watch Content */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D5500000000000000000106 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			name = "Embed Foundation Extensions";
+			files = (
+				4D5500000000000000000129 /* MurmurComplication.appex in Embed Foundation Extensions */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -54,6 +97,13 @@
 		4D5500000000000000000004 /* MurmurKit */ = {isa = PBXFileReference; lastKnownFileType = wrapper; path = MurmurKit; sourceTree = "<group>"; };
 		4D5500000000000000000007 /* MurmurNotifications.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MurmurNotifications.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4D5500000000000000000009 /* MurmurLive.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MurmurLive.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		4D5500000000000000000140 /* Wrist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Wrist.swift; path = MurmurKit/Sources/MurmurKit/Wrist.swift; sourceTree = "<group>"; };
+		4D5500000000000000000141 /* Buddy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Buddy.swift; path = MurmurLive/Buddy.swift; sourceTree = "<group>"; };
+		4D5500000000000000000142 /* BuddyPose.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BuddyPose.swift; path = MurmurLive/BuddyPose.swift; sourceTree = "<group>"; };
+		4D5500000000000000000143 /* BuddyShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BuddyShape.swift; path = MurmurLive/BuddyShape.swift; sourceTree = "<group>"; };
+		4D5500000000000000000144 /* Oklch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Oklch.swift; path = MurmurLive/Oklch.swift; sourceTree = "<group>"; };
+		4D5500000000000000000102 /* MurmurWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MurmurWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4D5500000000000000000122 /* MurmurComplication.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = MurmurComplication.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -81,6 +131,13 @@
 				MurmurLive.entitlements,
 			);
 			target = 4D5500000000000000000060 /* MurmurLive */;
+		};
+		4D550000000000000000012D /* Exceptions for "MurmurComplication" folder in "MurmurComplication" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 4D5500000000000000000120 /* MurmurComplication */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -114,6 +171,19 @@
 			path = Shared;
 			sourceTree = "<group>";
 		};
+		4D5500000000000000000101 /* MurmurWatch */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = MurmurWatch;
+			sourceTree = "<group>";
+		};
+		4D5500000000000000000121 /* MurmurComplication */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				4D550000000000000000012D /* Exceptions for "MurmurComplication" folder in "MurmurComplication" target */,
+			);
+			path = MurmurComplication;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -142,6 +212,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4D5500000000000000000104 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D5500000000000000000124 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -152,6 +236,8 @@
 				4D5500000000000000000008 /* MurmurNotifications */,
 				4D550000000000000000000A /* MurmurLive */,
 				4D550000000000000000000B /* Shared */,
+				4D5500000000000000000101 /* MurmurWatch */,
+				4D5500000000000000000121 /* MurmurComplication */,
 				4D5500000000000000000004 /* MurmurKit */,
 				4D5500000000000000000003 /* Shell */,
 				4D5500000000000000000006 /* Products */,
@@ -163,6 +249,8 @@
 			children = (
 				4D5500000000000000000001 /* Murmur.app */,
 				4D5500000000000000000007 /* MurmurNotifications.appex */,
+				4D5500000000000000000102 /* MurmurWatch.app */,
+				4D5500000000000000000122 /* MurmurComplication.appex */,
 				4D5500000000000000000009 /* MurmurLive.appex */,
 			);
 			name = Products;
@@ -179,10 +267,12 @@
 				4D5500000000000000000011 /* Frameworks */,
 				4D5500000000000000000013 /* Resources */,
 				4D5500000000000000000014 /* Embed Foundation Extensions */,
+				4D5500000000000000000015 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				4D5500000000000000000108 /* PBXTargetDependency */,
 				4D55000000000000000000D2 /* PBXTargetDependency */,
 				4D55000000000000000000D4 /* PBXTargetDependency */,
 			);
@@ -246,6 +336,48 @@
 			productReference = 4D5500000000000000000009 /* MurmurLive.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		4D5500000000000000000100 /* MurmurWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4D550000000000000000010A /* Build configuration list for PBXNativeTarget "MurmurWatch" */;
+			buildPhases = (
+				4D5500000000000000000103 /* Sources */,
+				4D5500000000000000000104 /* Frameworks */,
+				4D5500000000000000000105 /* Resources */,
+				4D5500000000000000000106 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4D5500000000000000000128 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				4D5500000000000000000101 /* MurmurWatch */,
+			);
+			name = MurmurWatch;
+			productName = MurmurWatch;
+			productReference = 4D5500000000000000000102 /* MurmurWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4D5500000000000000000120 /* MurmurComplication */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4D550000000000000000012A /* Build configuration list for PBXNativeTarget "MurmurComplication" */;
+			buildPhases = (
+				4D5500000000000000000123 /* Sources */,
+				4D5500000000000000000124 /* Frameworks */,
+				4D5500000000000000000125 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				4D5500000000000000000121 /* MurmurComplication */,
+			);
+			name = MurmurComplication;
+			productName = MurmurComplication;
+			productReference = 4D5500000000000000000122 /* MurmurComplication.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -260,6 +392,12 @@
 						CreatedOnToolsVersion = 27.2;
 					};
 					4D5500000000000000000040 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+					4D5500000000000000000100 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+					4D5500000000000000000120 = {
 						CreatedOnToolsVersion = 27.2;
 					};
 					4D5500000000000000000060 = {
@@ -287,6 +425,8 @@
 			targets = (
 				4D5500000000000000000010 /* Murmur */,
 				4D5500000000000000000040 /* MurmurNotifications */,
+				4D5500000000000000000100 /* MurmurWatch */,
+				4D5500000000000000000120 /* MurmurComplication */,
 				4D5500000000000000000060 /* MurmurLive */,
 			);
 		};
@@ -309,6 +449,20 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		4D5500000000000000000063 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D5500000000000000000105 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D5500000000000000000125 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -339,6 +493,25 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4D5500000000000000000103 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4D5500000000000000000150 /* Wrist.swift in Sources */,
+				4D5500000000000000000151 /* Buddy.swift in Sources */,
+				4D5500000000000000000152 /* BuddyPose.swift in Sources */,
+				4D5500000000000000000153 /* BuddyShape.swift in Sources */,
+				4D5500000000000000000154 /* Oklch.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D5500000000000000000123 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -351,6 +524,16 @@
 			isa = PBXTargetDependency;
 			target = 4D5500000000000000000060 /* MurmurLive */;
 			targetProxy = 4D55000000000000000000D3 /* PBXContainerItemProxy */;
+		};
+		4D5500000000000000000108 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4D5500000000000000000100 /* MurmurWatch */;
+			targetProxy = 4D5500000000000000000107 /* PBXContainerItemProxy */;
+		};
+		4D5500000000000000000128 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4D5500000000000000000120 /* MurmurComplication */;
+			targetProxy = 4D5500000000000000000127 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -549,6 +732,96 @@
 			};
 			name = Release;
 		};
+		4D550000000000000000010B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_KEY_CFBundleDisplayName = Murmur;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.umbrel.murmur;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = JABS8D63XG;
+				CURRENT_PROJECT_VERSION = 4;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.umbrel.murmur.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.5;
+			};
+			name = Debug;
+		};
+		4D550000000000000000010C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_KEY_CFBundleDisplayName = Murmur;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.umbrel.murmur;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = JABS8D63XG;
+				CURRENT_PROJECT_VERSION = 4;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.umbrel.murmur.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.5;
+			};
+			name = Release;
+		};
+		4D550000000000000000012B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				INFOPLIST_FILE = MurmurComplication/Info.plist;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = JABS8D63XG;
+				CURRENT_PROJECT_VERSION = 4;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.umbrel.murmur.watchkitapp.complication;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.5;
+			};
+			name = Debug;
+		};
+		4D550000000000000000012C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				INFOPLIST_FILE = MurmurComplication/Info.plist;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = JABS8D63XG;
+				CURRENT_PROJECT_VERSION = 4;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.umbrel.murmur.watchkitapp.complication;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.5;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -584,6 +857,24 @@
 			buildConfigurations = (
 				4D5500000000000000000071 /* Debug */,
 				4D5500000000000000000072 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4D550000000000000000010A /* Build configuration list for PBXNativeTarget "MurmurWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D550000000000000000010B /* Debug */,
+				4D550000000000000000010C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4D550000000000000000012A /* Build configuration list for PBXNativeTarget "MurmurComplication" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D550000000000000000012B /* Debug */,
+				4D550000000000000000012C /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

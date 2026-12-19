@@ -1,4 +1,4 @@
-# Murmur for iPhone and iPad
+# Murmur for iPhone, iPad and Apple Watch
 
 Murmur's iOS app is a small native app that shows the person's own Murmur: the same web app their server serves in a browser, in a web view, with the few things only a native app can do around it. Nothing of Murmur's interface is written twice, and the app always shows exactly the version its server runs.
 
@@ -17,6 +17,7 @@ The code lives in `ios/` and `src/`:
 | `ios/Murmur.xcodeproj` | The Xcode project. Its folders are synchronized, so adding a file to `ios/Murmur/` adds it to the app |
 | `ios/MurmurNotifications/` | The extension that opens a notification on the phone (Notifications) |
 | `ios/MurmurLive/`, `ios/Shared/` | The Dynamic Island and the Lock Screen: a call, and an agent at work |
+| `ios/MurmurWatch/`, `ios/MurmurComplication/` | The Apple Watch app and its circular shortcut |
 | `ios/Shell/` | The app's own page, built by `npm run ios:shell` (generated, gitignored) |
 | `src/features/native/`, `native.html` | That page's source |
 | `src/lib/native.ts` | The web app's side of the bridge |
@@ -237,7 +238,7 @@ Two things of Murmur's go on while the phone is doing something else, and each i
 
 Held open and on the Lock Screen, a long name can take all the room beside Open. When the headline won't fit, `Headline` shortens just the name so "is asking first" stays whole.
 
-**On a wrist and in the car.** From iOS 18 both offer WidgetKit a small card (`SmallActivity.swift`, `supplementalActivityFamilies`). When the system asks for `activityFamily.small` the Buddy stands beside the name and one line, with the time while working or on a call. Asking first has the amber light. Lost touch has no time, and a call that ended has its final length. A wait counts down. Done keeps the elapsed time when the app saw the finish. A final push carries no finish time. No title or buttons there. StandBy uses the phone's Lock Screen layout, which belongs to the medium family. There is no separate watch app. `SmallPreview.swift` puts the two side by side in Xcode, including the dimmed wrist. Tap the last pair to change their state.
+**On a wrist and in the car.** From iOS 18 both offer WidgetKit a small card (`SmallActivity.swift`, `supplementalActivityFamilies`). When the system asks for `activityFamily.small` the Buddy stands beside the name and one line, with the time while working or on a call. Asking first has the amber light. Lost touch has no time, and a call that ended has its final length. A wait counts down. Done keeps the elapsed time when the app saw the finish. A final push carries no finish time. No title or buttons there. StandBy uses the phone's Lock Screen layout, which belongs to the medium family. The Apple Watch companion below is separate from this card. `SmallPreview.swift` puts the two side by side in Xcode, including the dimmed wrist. Tap the last pair to change their state.
 
 **A call.** The page sends the current phase, mute state, exact start in milliseconds, agent and any step or request through `murmurNative.call`. The fixed top row has the Buddy, name, time, Mute and End. Unmute requires local device authentication, as do both answers. The other controls work while locked. A press names the activity, Murmur, page lifetime and start. The app sends `{action, since, attempt, key?}` to that page as `murmur:call`. The page changes the mic and reports its observed state. A matching `callResult` echoes those fields with `result` and, when available, `live`. End waits up to two seconds for `released`. If it doesn't arrive, stop capture on that same page if it still owns this call. The app renews a live call every minute, even in silence. A question has its own deadline. Losing the decision leaves Mute and End in place. Loss of contact alone never says the call ended.
 
@@ -275,6 +276,21 @@ the app ── where this activity is ──▶ Murmur's server ── state and
 - Like notifications, this needs a forwarder: a build without one has no `working` on the bridge and starts nothing. A call needs none.
 
 The Simulator can't be sent a Live Activity push. In a debug build, `notifyutil -p com.umbrel.murmur.debug.live` applies the update in `tmp/live.json` in the app's folder to an activity, decoded exactly as iOS decodes a push (`DebugLive` in `Working.swift`), including sealed detail, Unix seconds and immediate dismissal. Use a JSON object with the activity's href and the complete Apple body under payload. The matching key must already be in the App Group. Simulator samples from `ios/tools/live-shots` use a separate fixed key only for their own cards. The result in tmp/live.out contains state and dates only.
+
+## Apple Watch
+
+Open Murmur on a paired Apple Watch (watchOS 10.5 or later), or tap its circular complication. The face shows just the Murmur mark. Connect on the iPhone as usual. There’s no code, account or destination to choose on the watch.
+
+- The main agent is the default agent of the first connection in the Murmur open on the phone. The Buddy uses the same drawing, colour and seed as the phone’s Live Activities. Open a recent chat to read the latest reply. A question that needs your attention sends you to the iPhone.
+- Tap **New message** to type or dictate with the watch keyboard. Check the words and tap **Send**. Each message starts a new chat with that agent. The watch shows the reply when it reaches the recent chats. Continue the conversation, open files and read the full text on the phone.
+- The watch checks while it’s in front. Only a send receipt counts as sent. If the phone can’t be reached there’s no queue. If a receipt goes missing, check recent chats before sending again. The watch keeps its reading and draft in memory only.
+- The ordinary iPhone notifications still apply. Delivery to the watch follows the person’s mirroring and preview settings. There’s no second subscription or local notification.
+
+**How it works.** `MurmurWatch/Phone.swift` sends a live read or message with WatchConnectivity. `Murmur/Wrist.swift` answers through the same signed-in carrier as a Lock Screen press, even when the web view’s listener is stopped. `MurmurKit` checks the current Murmur, sign-in and destination before writing. A read after a switch replaces the old agent and clears the draft. Credentials stay on the phone.
+
+The signed-in `/murmur/wrist` route in `server/wrist.ts` is required. An older Murmur gets an update hint on the watch. GET reads the agent’s activity and up to four recent chats including the main chat when recent. It looks through the newest twelve rows of each for a visible reply, with the same plain words as Home and room for about 900 characters. It can miss a reply beneath a long run of steps. POST checks the destination again, creates a chat and returns the saved chat id once the message is accepted. The connection stays open for completion, at most 45 minutes. The watch matches the reply by that id. A chat that falls outside the recent four is still on the phone.
+
+**App Review.** Connect the iPhone to the review Murmur first. With the paired iPhone reachable, open Murmur on Apple Watch. Send a short question, read the answer and find the same new chat on the iPhone. The watch uses system text input, including dictation where available. It makes no calls and asks for no separate permissions. Add Murmur to a circular slot on a watch face to try the shortcut.
 
 ## Notifications
 
@@ -318,6 +334,8 @@ xcrun simctl openurl booted 'murmur://anywhere/…'
 
 The Simulator has no camera to scan with.
 
+For the companion, install the matching watchOS simulator runtime and pair an iPhone simulator with an Apple Watch simulator. Build the Murmur scheme for the phone and run MurmurWatch on its watch. The phone build embeds both the watch app and its complication. The Xcode project shares the Buddy drawing and the message types by file so the watch doesn’t link the phone’s networking library.
+
 ### Pictures of the island and the Lock Screen
 
 [`ios/tools/live-shots`](../ios/tools/live-shots/README.md) makes a phone of its own, installs the debug build and takes each picture in light and dark. It can also record a change and lay out the frames side by side. On the Duo it folds and unfolds the same phone and takes each picture from the display that's on. No connection is needed. Only on a Simulator launched with `MURMUR_SHOTS=1` does `DebugLive` also take `sample` in the file above to start a call or work locally.
@@ -340,6 +358,7 @@ The app's own page also runs under `npm run dev:web` at `/native.html`, against 
 
 The simulator can't show these, so they are checked on a phone before a release:
 
+- **Apple Watch.** Check dictation, turning the wrist away mid-reply, a sleeping iPhone, a switch of Murmur, a lost connection, the complication, and a single mirrored alert with previews hidden.
 - **A call with the app off the screen** (below): that the agent still hears you and is heard from the Home Screen, another app and the Lock Screen. The Simulator ends a web view's microphone the moment the app leaves the screen.
 
 - Scanning a code with the real camera: iOS's question with its reason, a code read from a screen at arm's length and at an angle, in a dim room, and what the app says after Don't Allow.

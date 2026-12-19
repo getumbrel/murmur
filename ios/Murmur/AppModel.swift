@@ -722,6 +722,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
       Notifier.shared.start()
       Live.shared.start()
       Working.shared.start()
+      Wrist.shared.start()
     }
     return true
   }

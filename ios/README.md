@@ -1,6 +1,6 @@
-# Murmur for iPhone and iPad
+# Murmur for iPhone, iPad and Apple Watch
 
-A small Swift app that shows a person's own Murmur in a web view, at home and away from it.
+The iPhone and iPad app shows a person's own Murmur in a web view, at home and away from it. On Apple Watch, see the main agent, read recent replies and start a chat by typing or dictating. The paired iPhone needs to be reachable and connected to a Murmur with [Watch support](../docs/IOS.md#apple-watch). There’s nothing to connect on the watch.
 
 **Call my agent** is ready in Shortcuts. On an iPhone with an Action button, go to **Settings → Action Button → Shortcut → Choose a Shortcut** and pick **Call my agent** under Murmur. Or say “Siri, call my agent in Murmur.”
 
@@ -17,5 +17,7 @@ Pairing needs Keychain access, including in the simulator. An unsigned build wit
 | `MurmurKit/` | The relay and everything under it (the Murmurs this device knows, the kept copy, the app's own page's API), as a Swift package with no dependencies. `swift test` runs it on a Mac |
 | `MurmurNotifications/` | The extension that reads a notification and shows its words |
 | `MurmurLive/` | A call, and an agent at work, in the Dynamic Island and on the Lock Screen |
+| `MurmurWatch/` | The watchOS companion. It shares the Buddy with MurmurLive and its messages with MurmurKit |
+| `MurmurComplication/` | The circular shortcut on the watch face |
 | `Shared/` | What the app and its extensions both use |
 | `Shell/` | The app's own page, built by `npm run ios:shell` (not kept in git) |

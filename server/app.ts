@@ -11,6 +11,7 @@ import { handleAnywhere, startAnywhere, stopAnywhere } from './anywhere.ts'
 import { builtVersion, memo, setting, staticDir, useEnv, type Env } from './config.ts'
 import { handleBrowserFrames } from './browser-frames.ts'
 import { handleMade, stopMade } from './made.ts'
+import { handleWrist, stopWrist } from './wrist.ts'
 import { handleSaid, stopSaid } from './said.ts'
 import { handleNews, startNews } from './news.ts'
 import { handleUpdate } from './update.ts'
@@ -312,6 +313,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       if (await handleSiteIcon(req, res, url)) return
       if (await handleBrowserFrames(req, res, url, requestTarget(req)?.id ?? null)) return
       if (await handleMade(req, res, url)) return
+      if (path === '/murmur/wrist') return await handleWrist(req, res)
       if (await handleSaid(req, res, url)) return
       if (await handleServices(req, res, url)) return
       if (path === '/murmur/local') return sendJson(res, 200, { servers: await discoverLocal() })
@@ -357,6 +359,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       stopNotifications()
       stopAskAgain()
       stopMade()
+      stopWrist()
       stopSaid()
       proxy.closeWhere(() => true)
       server.close(() => done())

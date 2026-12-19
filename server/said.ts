@@ -178,7 +178,7 @@ const bare = <T>(from?: Record<string, T>) => Object.assign(Object.create(null) 
  * whichever end it counted from. An older one says nothing and gave its
  * latest pages newest first, so there it's told from the rows themselves.
  */
-function inOrder(rows: SaidRow[], stated?: unknown) {
+export function inOrder(rows: SaidRow[], stated?: unknown) {
   if (stated === 'latest' || stated === 'oldest') return rows
   const [first, end] = [rows[0], rows.at(-1)]
   const backwards = first && end && (first.id ?? 0) > (end.id ?? 0) && (first.timestamp ?? 0) > (end.timestamp ?? 0)

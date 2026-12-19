@@ -1,6 +1,6 @@
 # Murmur's apps: where they stand
 
-Murmur has an app for iPhone and iPad (`ios/`) and one for Android (`android/`). This page is the map: the one idea behind both, why each big decision went the way it did, what has and hasn't been tried, and what's left before either reaches a store. How each piece works is in [`IOS.md`](IOS.md), [`ANDROID.md`](ANDROID.md), [`ANYWHERE.md`](ANYWHERE.md) and [`../push/README.md`](../push/README.md); this page doesn't repeat them.
+Murmur has an app for iPhone and iPad with an [Apple Watch companion](IOS.md#apple-watch) (`ios/`) and one for Android (`android/`). This page is the map: the one idea behind both, why each big decision went the way it did, what has and hasn't been tried, and what's left before either reaches a store. How each piece works is in [`IOS.md`](IOS.md), [`ANDROID.md`](ANDROID.md), [`ANYWHERE.md`](ANYWHERE.md) and [`../push/README.md`](../push/README.md); this page doesn't repeat them.
 
 **Neither app has been released, and neither has run on a physical device.** Everything below was built and checked in simulators and emulators.
 
@@ -16,6 +16,7 @@ A small relay inside the app puts that Murmur on an address of the device's own,
 |---|---|
 | A web view on a relay inside the app | Measured, three ways. A plain-http address on the home network isn't a secure context: no microphone, clipboard, share or crypto, so no calls or dictation. A custom URL scheme is secure, but uploads arrive empty, `document.cookie` is missing and WebSockets carry no cookies. An address on the device itself is secure and everything works as it does in a browser |
 | The relay has no dependencies and builds for the Mac (`ios/MurmurKit`) | The hardest code is unit-tested with `swift test`, no simulator. The library Anywhere uses stays in the app, behind a `Carrier` protocol |
+| A native watchOS companion over WatchConnectivity | The watch asks the paired iPhone for the main agent and recent replies, or to start one chat. The phone already knows how to reach the right Murmur while its page sleeps. Only the phone signs in and receives notifications. A circular complication opens the app |
 | Android's relay is a plain Kotlin twin (`android/relay`) | Tested the same way, with `./gradlew -p relay test`. Writing it twice found three real faults in the first one |
 | Android uses Views: no Compose, AppCompat or Material | The app is one web view and a cover. Fewer things to keep current |
 | The first-run screens and the code scanner are web pages (`src/features/native/`) | One design on both platforms, in Murmur's own language, and they can be worked on in a browser at `/native.html` |
@@ -107,12 +108,15 @@ By hand, in iOS 27 simulators (iPhone, iPad, a folding iPhone) and Android 17 em
 - Notifications on the iPhone simulator through the forwarder's simulator mode, both Live Activities, and Android notifications via debug adb delivery (`DebugNotes`).
 - Opening with no blank frame, on slow servers too.
 
+In paired iPhone and Apple Watch simulators, the watch showed the main agent, opened recent replies and sent a question through the phone. The answer came back in the new chat. The unsigned test build used a local sample agent and the direct carrier in MurmurKit. The watch also showed what to do without a connection or an agent.
+
 ## What hasn't
 
 Each list of what only a device shows is in [`IOS.md`](IOS.md#what-only-a-device-shows) and [`ANDROID.md`](ANDROID.md#what-only-a-device-shows). The ones that matter most:
 
 - Anything at all on a physical phone or tablet.
 - iOS's Local Network prompt and Android 17's `ACCESS_LOCAL_NETWORK` prompt for direct Wi-Fi connections on a real LAN.
+- Apple Watch dictation, waking a sleeping iPhone, opening from the watch face and notification mirroring on a real pair.
 - A call with the iPhone app off the screen. The mechanism is in place; the Simulator can't show it.
 - Real Apple APNs and Google FCM notifications: decryption on the device, a tap opening the right chat, and an iOS Live Activity updated by a push.
 - Anywhere over mobile data and through relays, from a real phone.
@@ -122,7 +126,7 @@ Each list of what only a device shows is in [`IOS.md`](IOS.md#what-only-a-device
 ## Before either ships
 
 - [ ] Run both on real devices and work through the lists above.
-- [ ] Signing: an Apple developer team, the identifiers `com.umbrel.murmur`, `.notifications` and `.live`, the app group `group.com.umbrel.murmur`, and the push and Live Activity capabilities. An Android signing key, and a last look at the application id.
+- [ ] Signing: an Apple developer team, the identifiers `com.umbrel.murmur`, `.notifications`, `.live`, `.watchkitapp` and `.watchkitapp.complication`, the app group `group.com.umbrel.murmur`, and the push and Live Activity capabilities. An Android signing key, and a last look at the application id.
 - [x] The forwarder runs at `https://murmur-push.umbrel.com` with an Apple push key, and `ios/Murmur/Info.plist` (`MurmurPushURL`) points at it. Still to do: configure the Firebase project values for Android builds (`MURMUR_PUSH_URL`, `MURMUR_FCM_*`) and the forwarder's FCM service account (`FCM_KEY`), and confirm delivery on real iPhone and Android devices.
 - [x] Relay servers: Umbrel's own three, which carry only for Murmur (gate/README.md). Before release, pair a real phone away from home through each.
 - [ ] Store listings, review notes (background audio is for voice calls with an agent) and a last check of `ios/Murmur/PrivacyInfo.xcprivacy` against what shipped.
@@ -137,7 +141,7 @@ Built, with gaps:
 
 Both apps offer **Call my agent** when you hold the icon. On iPhone the same call is in [Shortcuts](IOS.md#call-my-agent). On Android you can [pin it to the Home screen](ANDROID.md#call-my-agent).
 
-Sharing into Murmur from other apps and widgets are still to come.
+Sharing into Murmur from other apps and Home Screen widgets are still to come.
 
 ## Working on them
 

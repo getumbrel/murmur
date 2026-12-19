@@ -128,7 +128,7 @@ const TRIES = 3
 
 // Compare every runtime before asking what the newest one is doing.
 // A tie or a missing start among competing turns is not a choice.
-function currentTurns(rows: LiveRow[]) {
+export function currentTurns(rows: LiveRow[]) {
   const candidates = new Map<string, LiveRow[]>()
   for (const row of rows) {
     if (row.title?.startsWith('Group: ')) continue

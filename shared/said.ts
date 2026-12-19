@@ -178,7 +178,7 @@ function handingOver(words: string) {
  * or characters nobody can see), or the agent's own silence ("[SILENT]",
  * shared/routines.ts).
  */
-export function agentLine(reply: string) {
+export function agentLine(reply: string, most = SAID_LENGTH) {
   if (!reply.trim() || isQuiet(reply)) return ''
   const segments = splitMessage(reply.slice(0, LOOK))
   let diagrams = 0
@@ -195,7 +195,7 @@ export function agentLine(reply: string) {
   const lead = beforeTable(prose)
   const words =
     (lead && handingOver(plainLine(unopened(lead)))) || plainLine(unopened(prose)).replace(/([:;,.!?…])\s+·\s+/g, '$1 ')
-  const line = oneLine(words)
+  const line = oneLine(words, most)
   if (line) return line
   // Nothing but code: the code is what it said. (A rule across the page is neither words nor code.)
   const code = oneLine(
@@ -203,6 +203,7 @@ export function agentLine(reply: string) {
       .split('\n')
       .filter((written) => !FENCE.test(written) && !isRule(written))
       .join('\n'),
+    most,
   )
   if (code) return code
   const paths = segments.flatMap((s) => (s.kind === 'media' ? [s.path] : s.kind === 'preview' ? [s.file] : []))
@@ -320,7 +321,7 @@ export function yourWords(stored: string, pictures = 0): { text: string; files: 
 }
 
 /** What this message said, if it's one a person would call said. */
-export function saidBy(row: SaidRow): Said | null {
+export function saidBy(row: SaidRow, most = SAID_LENGTH): Said | null {
   if (row.role !== 'user' && row.role !== 'assistant') return null
   const shown = typeof row.display_content === 'string' ? row.display_content : undefined
   const stored = textOf(row.content)
@@ -343,7 +344,7 @@ export function saidBy(row: SaidRow): Said | null {
   const reply = shown ?? stored
   const calls = Array.isArray(row.tool_calls) && row.tool_calls.length > 0
   if (INTERRUPTED.test(reply) && !calls) return null
-  const line = agentLine(reply)
+  const line = agentLine(reply, most)
   return line ? { text: line, at, by: 'agent' } : null
 }
 
