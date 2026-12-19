@@ -1,11 +1,12 @@
 name: Security
 
 # Is anything Murmur ships missing a published fix? scripts/security.ts checks
-# Node in the image on every platform it's published for, the npm packages that
-# ship (Electron included), and that Electron's major still gets fixes; Trivy
-# checks the image's own Alpine packages. This runs on every push to master, so
-# master turns red as soon as a fix comes out, and release.yml and desktop.yml
-# run it before they publish anything, so a release can't go out without one.
+# Node in the image on every platform it's published for, Node in the built-in
+# Hermes, the npm packages that ship (Electron included), and that Electron's
+# major still gets fixes; Trivy checks the image's own Alpine packages. This
+# runs on every push to master, so master turns red as soon as a fix comes out,
+# and release.yml and desktop.yml run it before they publish anything, so a
+# release can't go out without one.
 # It never changes a version itself.
 on:
   push:
@@ -13,6 +14,8 @@ on:
   pull_request:
     paths:
       - Dockerfile
+      - docker-compose.yml
+      - umbrel/murmur/docker-compose.yml
       - package.json
       - package-lock.json
       - scripts/security.ts

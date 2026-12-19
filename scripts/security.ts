@@ -6,6 +6,8 @@
 //   security release on its line, and the line not past its end of life (a
 //   warning from 90 days before). Docker can publish a tag's architectures
 //   hours apart, so one digest can hold different Nodes: each is checked.
+// - Node in the built-in Hermes, the Hermes image the umbrelOS package and
+//   docker-compose.yml run, the same way.
 // - The npm packages that ship: the web app's dependencies, and Electron and
 //   electron-updater, which the desktop apps run and bundle (Murmur's server
 //   runs on Electron's own Node there). A high or critical advisory with a fix
@@ -80,6 +82,54 @@ async function nodeVersions(digest: string, platforms: string[]) {
   return versions
 }
 
+type Release = { version: string; date: string; security: boolean }
+
+// Node's releases and release schedule, fetched once for every check of a Node.
+// The index marks Node's scheduled security releases; a fix shipped in a
+// regular release is only named in a vulnerability post's title, so a release
+// a title names counts as one too.
+let nodeData: Promise<[Release[], Record<string, { end: string }>]>
+const releaseData = () =>
+  (nodeData ??= (async () => {
+    const [releases, schedule, feed] = await Promise.all([
+      json<Release[]>('https://nodejs.org/dist/index.json'),
+      json<Record<string, { end: string }>>('https://raw.githubusercontent.com/nodejs/Release/main/schedule.json'),
+      fetch('https://nodejs.org/en/feed/vulnerability.xml').then((response) => {
+        if (!response.ok) throw new Error(`Node's vulnerability feed: ${response.status} ${response.statusText}`)
+        return response.text()
+      }),
+    ])
+    const named = new Set<string>()
+    for (const [, title] of feed.matchAll(/<title>([\s\S]*?)<\/title>/g)) {
+      for (const [, version] of title.matchAll(/Node\.js v?(\d+\.\d+\.\d+)/g)) named.add(`v${version}`)
+    }
+    return [releases.map((r) => ({ ...r, security: r.security || named.has(r.version) })), schedule]
+  })())
+
+// Says whether `version` has every security release on its line, and how long the line has.
+async function judgeNode(label: string, version: string, update: string) {
+  const [releases, schedule] = await releaseData()
+  const line = `v${parse(version)[0]}`
+  const fixes = releases.filter((r) => r.security && r.version.startsWith(`${line}.`) && newer(r.version, version))
+  const end = schedule[line]?.end
+  if (fixes.length) {
+    const latest = fixes[0]
+    fail(`${label} is missing security fixes: Node ${latest.version.slice(1)} (${latest.date}) has them. ${update}`)
+  } else if (!end) {
+    warn(`${label}: Node's release schedule doesn't list ${line}.`)
+  } else if (days(end) <= 0) {
+    fail(
+      `${label}: Node ${line.slice(1)} reached its end of life on ${end} and gets no more fixes. Move to the current LTS.`,
+    )
+  } else if (days(end) <= 90) {
+    warn(
+      `${label}: Node ${line.slice(1)} reaches its end of life on ${end}, in ${days(end)} days. Move to the current LTS before then.`,
+    )
+  } else {
+    ok(`${label} has every security release for Node ${line.slice(1)}, which gets fixes until ${end}.`)
+  }
+}
+
 async function checkNode() {
   const dockerfiles = ['Dockerfile', 'push/Dockerfile']
   const pinned: { file: string; digests: string[] }[] = []
@@ -93,11 +143,6 @@ async function checkNode() {
     .match(/^\s*platforms:\s*(linux\/\S+)/m)?.[1]
     .split(',')
   if (!platforms) throw new Error("release.yml doesn't say which platforms it publishes")
-
-  const [releases, schedule] = await Promise.all([
-    json<{ version: string; date: string; security: boolean }[]>('https://nodejs.org/dist/index.json'),
-    json<Record<string, { end: string }>>('https://raw.githubusercontent.com/nodejs/Release/main/schedule.json'),
-  ])
 
   const cached = new Map<string, Map<string, string>>()
   const versionsFor = async (digest: string) => {
@@ -117,29 +162,59 @@ async function checkNode() {
       }
     }
     for (const [version, where] of found) {
-      const line = `v${parse(version)[0]}`
-      const label = `Node ${version} in ${file} (${where.join(', ')})`
-      const fixes = releases.filter((r) => r.security && r.version.startsWith(`${line}.`) && newer(r.version, version))
-      const end = schedule[line]?.end
-      if (fixes.length) {
-        const latest = fixes[0]
-        fail(
-          `${label} is missing security fixes: Node ${latest.version.slice(1)} (${latest.date}) has them. Pin the node lines in ${file} to it.`,
-        )
-      } else if (!end) {
-        warn(`${label}: Node's release schedule doesn't list ${line}.`)
-      } else if (days(end) <= 0) {
-        fail(
-          `${label}: Node ${line.slice(1)} reached its end of life on ${end} and gets no more fixes. Move to the current LTS.`,
-        )
-      } else if (days(end) <= 90) {
-        warn(
-          `${label}: Node ${line.slice(1)} reaches its end of life on ${end}, in ${days(end)} days. Move to the current LTS before then.`,
-        )
-      } else {
-        ok(`${label} has every security release for Node ${line.slice(1)}, which gets fixes until ${end}.`)
-      }
+      await judgeNode(
+        `Node ${version} in ${file} (${where.join(', ')})`,
+        version,
+        `Pin the node lines in ${file} to it.`,
+      )
     }
+  }
+}
+
+// ── Node in the built-in Hermes ─────────────────────────────────────────────
+
+// The Hermes image's Node, from the source it was built from: Hermes's own pin
+// (pm/lock.json at the Hermes tag the Umbrel image builds FROM), unless the
+// Umbrel image moves Node itself (patch-umbrel-node.py). Read from source
+// because the image doesn't say, and pulling it takes gigabytes.
+async function hermesNode(tag: string) {
+  const text = async (url: string) => {
+    const response = await fetch(url)
+    if (!response.ok) throw new Error(`${url}: ${response.status} ${response.statusText}`)
+    return response.text()
+  }
+  const umbrel = `https://raw.githubusercontent.com/getumbrel/hermes-agent-umbrel/${tag}`
+  const dockerfile = await text(`${umbrel}/Dockerfile`)
+  if (/^RUN .*patch-umbrel-node\.py/m.test(dockerfile)) {
+    const version = (await text(`${umbrel}/patch-umbrel-node.py`)).match(/^\s*"version": "(\d+\.\d+\.\d+)"/m)?.[1]
+    if (!version) throw new Error(`hermes-agent-umbrel ${tag}'s patch-umbrel-node.py doesn't say which Node it runs`)
+    return version
+  }
+  const base = dockerfile.match(/^FROM\s+nousresearch\/hermes-agent:(\S+?)@/m)?.[1]
+  if (!base) throw new Error(`hermes-agent-umbrel ${tag} doesn't build FROM a tagged nousresearch/hermes-agent`)
+  const lock = await json<{ packages: { node?: { version: string } } }>(
+    `https://raw.githubusercontent.com/NousResearch/hermes-agent/${base}/pm/lock.json`,
+  )
+  const version = lock.packages.node?.version
+  if (!version) throw new Error(`Hermes ${base}'s pm/lock.json pins no Node`)
+  return version
+}
+
+async function checkHermesNode() {
+  const files = ['umbrel/murmur/docker-compose.yml', 'docker-compose.yml']
+  const tags = new Map<string, string[]>()
+  for (const file of files) {
+    const tag = read(file).match(/image:\s*ghcr\.io\/getumbrel\/hermes-agent-umbrel:(\S+?)@sha256:/)?.[1]
+    if (!tag) throw new Error(`${file} runs no hermes-agent-umbrel image pinned by tag and digest`)
+    tags.set(tag, [...(tags.get(tag) ?? []), file])
+  }
+  for (const [tag, where] of tags) {
+    const version = await hermesNode(tag)
+    await judgeNode(
+      `Node ${version} in the built-in Hermes (hermes-agent-umbrel ${tag}, ${where.join(', ')})`,
+      version,
+      'Move the built-in Hermes to an image with it (docs/DEVELOPMENT.md, "Updating the vendored Hermes client").',
+    )
   }
 }
 
@@ -280,7 +355,7 @@ async function checkElectron() {
   }
 }
 
-for (const check of [checkNode, checkPackages, checkElectron]) {
+for (const check of [checkNode, checkHermesNode, checkPackages, checkElectron]) {
   try {
     await check()
   } catch (error) {
