@@ -85,16 +85,16 @@ export function SettingsScreen({ section }: { section?: string }) {
     <>
       <Stack
         top={top}
-        onBack={() => navigate('/settings')}
+        onBack={() => navigate('/settings', { state: 'back' })}
         root={
-          <Page title="Settings" back={wide ? undefined : { label: 'Murmur', onClick: () => navigate('/') }}>
+          <Page title="Settings" back={wide ? undefined : { label: 'Murmur', onClick: () => navigate('/', { state: 'back' }) }}>
             <Root onVoice={() => setVoiceOpen(true)} />
           </Page>
         }
         render={(key) => {
           const { title, body: Body } = SECTIONS[key as Section]
           return (
-            <Page title={title} back={{ label: 'Settings', onClick: () => navigate('/settings') }}>
+            <Page title={title} back={{ label: 'Settings', onClick: () => navigate('/settings', { state: 'back' }) }}>
               <Body />
             </Page>
           )

@@ -8,8 +8,8 @@ import './transitions.css'
 // it shows lags the URL by one view transition: the old page is snapshotted,
 // the new one rendered, and then they move.
 //
-// - Phones: the new page pushes in from the right while the old one drifts
-//   left and dims; back reverses it. Buddies move with their page: a face
+// - Phones: the new page pushes in from the trailing edge while the old one
+//   drifts away and dims. Back reverses it. Buddies move with their page: a face
 //   flying from one screen to the next read as a glitch more than a link.
 // - Wide: the sidebar stays put and the main pane crossfades.
 // - Splash and welcome into the app: a soft dissolve.
@@ -107,27 +107,33 @@ export const arrivedBy = () => arrival
 
 export function navigate(to: string, { replace = false, state = null, call = false }: Options = {}) {
   const path = to.split(/[?#]/)[0]
+  // Only Back should walk history. A row on an agent's page can open the
+  // very chat we came from, and Back from there should return to that list.
+  const back = state === 'back'
+  if (back && to === previous()) return history.back()
+  // A notification can open a chat with no list underneath. Put Home in
+  // its place so Back from Home won't reopen the chat we just left.
+  const push = !back && !replace
   const filter = path === shown && !!state && typeof state === 'object' && 'homePick' in state
-  // "Back" to the page we came from is a real back, so history stays a stack.
-  if (!filter && !replace && path === to && path === previous()) return history.back()
   scrolls[pos] = scrollY
   if (scrollY) markPlace(shown, { top: scrollY })
-  if (!replace) pos++
+  if (push) pos++
   paths.length = pos + 1
   paths[pos] = path
   scrolls[pos] = filter ? scrollY : 0
   const homeLeft = filter ? history.state?.homeLeft : undefined
-  history[replace ? 'replaceState' : 'pushState']({ murmur: pos, state, previous: paths[pos - 1], homeLeft }, '', to)
+  const entry = { murmur: pos, state: back ? null : state, previous: paths[pos - 1], homeLeft }
+  history[push ? 'pushState' : 'replaceState'](entry, '', to)
   picked = filter && !!state.homePick
   // Changing the sidebar shouldn't make the composer take focus.
   if (filter) return
-  go(path, replace ? 'replace' : 'push', 0, call)
+  go(path, back ? 'pop' : replace ? 'replace' : 'push', 0, call)
 }
 
 /** Back without animation: an edge swipe has already done the moving. */
 export function backInstantly() {
   instantNext = true
-  navigate(upFrom(shown))
+  navigate(upFrom(shown), { state: 'back' })
 }
 
 /**

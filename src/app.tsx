@@ -282,7 +282,7 @@ function NewChat() {
   return null
 }
 
-/** Phones: a pushed page can be dragged back from the left edge to the page beneath. */
+/** Phones: a pushed page can be dragged back from the leading edge to the page beneath. */
 function Pushed({ children }: { children: ReactNode }) {
   const wide = useIsWide()
   const [location] = useLocation()

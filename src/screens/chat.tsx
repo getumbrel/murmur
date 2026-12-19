@@ -984,7 +984,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
     ? chatOptions(stored, act, {
         filing: listed.filing,
         rename: setRenaming,
-        leave: () => navigate(wide ? act.away(stored) : up),
+        leave: () => wide ? navigate(act.away(stored)) : navigate(up, { state: 'back' }),
       }).menu
     : []
   // A long chat is read a page at a time: finding in it, or taking it with you, reads the rest.

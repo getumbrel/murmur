@@ -3,8 +3,13 @@
 
 :root {
   --vt-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --vt-direction: 1;
+  --vt-shadow: calc(-12px * var(--vt-direction)) 0 32px -16px hsl(var(--shadow-color) / 0.3);
   /* How far the page underneath dims, like the settings stack's scrim. */
   --vt-dim: 0.88;
+}
+:root[dir='rtl'] {
+  --vt-direction: -1;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -43,7 +48,7 @@ html[data-nav='push']::view-transition-old(root) {
 }
 html[data-nav='push']::view-transition-new(root) {
   animation-name: vt-slide-in;
-  box-shadow: -12px 0 32px -16px hsl(var(--shadow-color) / 0.3);
+  box-shadow: var(--vt-shadow);
 }
 
 /* Back is a touch quicker, and the leaving page stays on top. */
@@ -55,7 +60,7 @@ html[data-nav='pop']::view-transition-new(*) {
 html[data-nav='pop']::view-transition-old(root) {
   z-index: 1;
   animation-name: vt-slide-out;
-  box-shadow: -12px 0 32px -16px hsl(var(--shadow-color) / 0.3);
+  box-shadow: var(--vt-shadow);
 }
 html[data-nav='pop']::view-transition-new(root) {
   animation-name: vt-drift-in;
@@ -63,23 +68,23 @@ html[data-nav='pop']::view-transition-new(root) {
 
 @keyframes vt-slide-in {
   from {
-    transform: translateX(100%);
+    transform: translateX(calc(100% * var(--vt-direction)));
   }
 }
 @keyframes vt-slide-out {
   to {
-    transform: translateX(100%);
+    transform: translateX(calc(100% * var(--vt-direction)));
   }
 }
 @keyframes vt-drift-out {
   to {
-    transform: translateX(-25%);
+    transform: translateX(calc(-25% * var(--vt-direction)));
     opacity: var(--vt-dim);
   }
 }
 @keyframes vt-drift-in {
   from {
-    transform: translateX(-25%);
+    transform: translateX(calc(-25% * var(--vt-direction)));
     opacity: var(--vt-dim);
   }
 }

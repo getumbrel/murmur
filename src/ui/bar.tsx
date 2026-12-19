@@ -33,13 +33,13 @@ export function Back({ href, onClick, to, hint = '', children }: BackProps) {
   const label = `${to ? `Back to ${to}` : 'Back'}${hint}`
   const mark = (
     <>
-      {/* (Nudged left: a chevron's weight sits to its right.) */}
-      <ChevronLeft size={24} strokeWidth={2} aria-hidden className="-ml-0.5 flex-none" />
+      {/* Nudge the chevron toward its point to centre its weight. */}
+      <ChevronLeft size={24} strokeWidth={2} aria-hidden className="-ms-0.5 flex-none rtl:rotate-180" />
       {children}
     </>
   )
   return href !== undefined ? (
-    <Link href={href} aria-label={label} className={className}>
+    <Link href={href} state="back" aria-label={label} className={className}>
       {mark}
     </Link>
   ) : (
