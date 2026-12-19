@@ -46,9 +46,11 @@ What the build produces:
 
 | | Installers | Updater files |
 |---|---|---|
-| macOS | `Murmur-<version>-<arch>.dmg` | `Murmur-<version>-<arch>.zip`, `latest-mac.yml` |
-| Windows | `Murmur-<version>.exe` (x64 and arm64 in one), `Murmur-<version>-<arch>.exe` | `latest.yml` |
-| Linux | `Murmur-<version>-x86_64.AppImage`, `Murmur-<version>-amd64.deb` | `latest-linux.yml` |
+| macOS | `Murmur-mac-<arch>.dmg` | `Murmur-mac-<arch>.zip`, `latest-mac.yml` |
+| Windows | `Murmur-windows.exe` (x64 and arm64 in one), `Murmur-windows-<arch>.exe` | `latest.yml` |
+| Linux | `Murmur-linux-x86_64.AppImage`, `Murmur-linux-amd64.deb` | `latest-linux.yml` |
+
+The names carry no version, so `https://github.com/getumbrel/murmur/releases/latest/download/<name>` always gets the newest one. The version is in the release's tag and in `latest*.yml`.
 
 The `.blockmap` files next to them let updates download only what changed.
 

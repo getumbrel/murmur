@@ -97,6 +97,7 @@
     "mac": {
       "category": "public.app-category.productivity",
       "icon": "icon.icns",
+      "artifactName": "Murmur-mac-${arch}.${ext}",
       "target": [
         "dmg",
         "zip"
@@ -118,6 +119,7 @@
     },
     "win": {
       "icon": "icon.ico",
+      "artifactName": "Murmur-windows-${arch}.${ext}",
       "signExts": [
         ".node"
       ],
@@ -134,6 +136,7 @@
     },
     "linux": {
       "icon": "icons",
+      "artifactName": "Murmur-linux-${arch}.${ext}",
       "executableName": "murmur",
       "category": "Network;InstantMessaging;Chat",
       "synopsis": "A beautiful way to use Hermes",
