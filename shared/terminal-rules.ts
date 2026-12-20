@@ -4,7 +4,7 @@
 //
 // 0.21.4 and 0.21.5 are tagged v2026.9.21 and v2026.9.24. From v0.21.6
 // through v0.23.5 see tools/approval_detection.py, then approval/detection/
-// patterns.py through v1.0.7. Include the execution flags, parser limits,
+// patterns.py through v1.0.8. Include the execution flags, parser limits,
 // gateway lifecycle and AppleScript findings alongside DANGEROUS_PATTERNS.
 
 const since0214 = new Set([
@@ -200,6 +200,7 @@ const releases = new Map<string, ReadonlySet<string>>([
   ['1.0.5', since105],
   ['1.0.6', since105],
   ['1.0.7', since105],
+  ['1.0.8', since105],
 ])
 
 export function terminalRules(version?: string) {

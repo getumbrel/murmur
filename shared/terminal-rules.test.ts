@@ -210,6 +210,7 @@ it('keeps every point release with the right list and leaves other checks out', 
     ['1.0.5', '1.0.5'],
     ['1.0.6', '1.0.5'],
     ['1.0.7', '1.0.5'],
+    ['1.0.8', '1.0.5'],
   ]) {
     const rules = terminalRules(version)!
     expect(rules).toBe(terminalRules(first))
@@ -218,5 +219,5 @@ it('keeps every point release with the right list and leaves other checks out', 
       'cua:click:local', 'execute_code', 'card_fill', 'fill_payment_card', 'plugin_rule:custom',
       'plugin_rule:murmur-mail-send:1', 'untrusted_tool', 'new_rule', 'unknown']) expect(rules.has(other)).toBe(false)
   }
-  for (const v of [undefined, '', '0.21.3', '0.22.8', '1.0.8', '1.0.7+canary']) expect(terminalRules(v)).toBeUndefined()
+  for (const v of [undefined, '', '0.21.3', '0.22.8', '1.0.9', '1.0.8+canary']) expect(terminalRules(v)).toBeUndefined()
 })
