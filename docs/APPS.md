@@ -130,7 +130,7 @@ Each list of what only a device shows is in [`IOS.md`](IOS.md#what-only-a-device
 ## Before either ships
 
 - [ ] Run both on real devices and work through the lists above.
-- [ ] Signing: an Apple developer team, the identifiers `com.umbrel.murmur`, `.notifications`, `.live`, `.watchkitapp` and `.watchkitapp.complication`, the app group `group.com.umbrel.murmur`, and the push and Live Activity capabilities. An Android signing key, and a last look at the application id.
+- [ ] Signing: an Apple developer team, the identifiers `com.umbrel.murmur`, `.notifications`, `.live`, `.watch` and `.watch.widgets`, the app group `group.com.umbrel.murmur`, and the push and Live Activity capabilities. An Android signing key, and a last look at the application id.
 - [x] The forwarder runs at `https://murmur-push.umbrel.com` with an Apple push key, and `ios/Murmur/Info.plist` (`MurmurPushURL`) points at it. Still to do: configure the Firebase project values for Android builds (`MURMUR_PUSH_URL`, `MURMUR_FCM_*`) and the forwarder's FCM service account (`FCM_KEY`), and confirm delivery on real iPhone and Android devices.
 - [x] Relay servers: Umbrel's own three, which carry only for Murmur (gate/README.md). Before release, pair a real phone away from home through each.
 - [ ] Store listings, review notes (background audio is for voice calls with an agent on both the phone and [the watch](IOS.md#a-call-on-the-watch)) and a last check of `ios/Murmur/PrivacyInfo.xcprivacy` against what shipped.
