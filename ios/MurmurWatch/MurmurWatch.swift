@@ -2,19 +2,24 @@ import SwiftUI
 
 @main
 struct MurmurWatch: App {
-  @StateObject private var phone = Phone()
-  @Environment(\.scenePhase) private var phase
+  @WKApplicationDelegateAdaptor(Phone.self) private var phone
 
   var body: some Scene {
-    WindowGroup {
-      NavigationStack(path: $phone.path) {
-        screen(chat: nil)
-          .navigationDestination(for: String.self) { id in screen(chat: id) }
-      }
-      .environmentObject(phone)
-      .privacySensitive()
-      .onChange(of: phase, initial: true) { _, phase in phone.visible(phase == .active) }
+    WindowGroup { WatchScreen().environmentObject(phone) }
+  }
+}
+
+private struct WatchScreen: View {
+  @EnvironmentObject var phone: Phone
+  @Environment(\.scenePhase) private var phase
+
+  var body: some View {
+    NavigationStack(path: Binding(get: { phone.path }, set: phone.move)) {
+      screen(chat: nil)
+        .navigationDestination(for: String.self) { id in screen(chat: id) }
     }
+    .privacySensitive()
+    .onChange(of: phase, initial: true) { _, phase in phone.visible(phase == .active) }
   }
 
   @ViewBuilder private func screen(chat: String?) -> some View {

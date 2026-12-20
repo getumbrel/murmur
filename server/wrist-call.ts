@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type http from 'node:http'
 import { stepRule } from '../shared/steps.ts'
 import { hangsUp } from '../shared/message.ts'
+import { chatHref, chatTag, type Note } from '../shared/notes.ts'
 import { activeVoice, chainedVoice, HANGUP_NOTE, speakable, type ToolsetConfig } from '../shared/voice.ts'
 import { cookieValue, onSignOut } from './access.ts'
 import { onDrop } from './connection.ts'
@@ -30,13 +31,21 @@ export async function canCall(hermes: Hermes, profile: string) {
 }
 
 const calls = new Map<string, Call>()
+export function onCall(hermes: Hermes, note: Note) {
+  for (const { target, chat } of calls.values()) {
+    if (target.hermes === hermes && target.current() && chat && chatTag(chat) === note.tag
+      && chatHref({ id: chat, profile: target.profile }) === note.href) return true
+  }
+  return false
+}
+
 export function stopCalls() {
   for (const call of calls.values()) call.end()
 }
 
 const partSize = 60_000
 const limit = 60 * 16_000
-type Request = { action: string; destination: string; id?: string; turn?: number; part?: number; audio?: string; last?: boolean }
+type Request = { action: string; destination: string; start?: string; id?: string; turn?: number; part?: number; audio?: string; last?: boolean }
 type Target = { hermes: Hermes; profile: string; destination: string; current: () => boolean; sameAgent: () => Promise<boolean> }
 type State = 'listening' | 'thinking' | 'speaking' | 'phone' | 'failed' | 'ended'
 
@@ -44,6 +53,8 @@ class Call {
   id = randomUUID()
   target: Target
   owner: string | null
+  start?: string
+  chat?: string
   turn = 0
   state: State = 'listening'
   private idle = setTimeout(() => this.end(), 55_000).unref()
@@ -64,7 +75,8 @@ class Call {
   private more = false
   private question = false
 
-  constructor(target: Target, owner: string | null) {
+  constructor(target: Target, owner: string | null, start?: string) {
+    this.start = start
     this.target = target
     this.owner = owner
     this.off = onDrop(old => { if (old === target.hermes) this.end() })
@@ -137,12 +149,12 @@ class Call {
 
   read(part?: number) {
     if (this.state !== 'ended') this.idle.refresh()
-    if (part === undefined) return { state: this.state, id: this.id }
+    if (part === undefined) return { state: this.state, id: this.id, chat: this.chat }
     if (!Number.isInteger(part) || part < 0 || part >= 32) return
     const offset = part * partSize
     const audio = this.reply?.subarray(offset, offset + partSize)
     if (audio && !audio.length) return
-    return { state: this.state, step: this.doing, bye: this.bye, more: this.more, question: this.question,
+    return { state: this.state, chat: this.chat, step: this.doing, bye: this.bye, more: this.more, question: this.question,
       audio: audio?.toString('base64'), last: !this.reply || offset + partSize >= this.reply.length }
   }
 
@@ -202,6 +214,7 @@ class Call {
       const chat = await socket.call<{ session_id: string; stored_session_id: string }>('session.create', { profile, source: 'desktop' })
       if (!chat.session_id || !chat.stored_session_id) return this.fail()
       this.runtime = chat.session_id
+      this.chat = chat.stored_session_id
     }
     if (!await sameAgent()) return this.end()
     if (!this.current || this.state !== 'thinking') return
@@ -285,8 +298,14 @@ export async function handleCall(req: http.IncomingMessage, res: http.ServerResp
     if (!target || body.destination !== target.destination || !target.current()) return changed()
     if (!await canCall(target.hermes, target.profile)) return sendJson(res, 409, { problem: 'noVoice' })
     if (res.destroyed || !target.current()) return changed()
+    // The first receipt can get lost too. Only the server chooses the call id.
+    const start = typeof body.start === 'string' && body.start.length <= 64 ? body.start : undefined
+    if (start) for (const call of calls.values()) {
+      if (call.start === start && call.owner === owner && call.target.destination === target.destination)
+        return sendJson(res, 200, call.read())
+    }
     if (calls.size >= 8) return sendJson(res, 429, {})
-    return sendJson(res, 200, new Call(target, owner).read())
+    return sendJson(res, 200, new Call(target, owner, start).read())
   }
   const call = body.id && calls.get(body.id)
   if (!call || call.owner !== owner || call.target.destination !== body.destination || call.target.hermes !== hermes || !call.target.current()) return changed()

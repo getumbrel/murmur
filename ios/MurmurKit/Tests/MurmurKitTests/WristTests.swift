@@ -86,7 +86,7 @@ final class WristTests: XCTestCase {
     XCTAssertEqual(server.requests.map(\.method), ["GET", "POST"])
     XCTAssertEqual(server.requests.last?["Cookie"], "a=b")
     let body = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(server.bodies.last))
-    XCTAssertEqual(body, ["text": "Hello", "destination": "first"])
+    XCTAssertEqual(body, ["text": "Hello", "destination": "first", "wrist": generation.uuidString])
   }
 
   func testReplyCannotBecomeANewChatOrBeRetriedByThePhone() async throws {
@@ -110,7 +110,7 @@ final class WristTests: XCTestCase {
     XCTAssertEqual(server.requests.first?.startLine, "POST /murmur/wrist HTTP/1.1")
     XCTAssertEqual(server.requests.first?["Cookie"], "a=b")
     let body = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(server.bodies.first))
-    XCTAssertEqual(body, ["destination": "first", "chat": "walk", "after": "2", "reply": "When?"])
+    XCTAssertEqual(body, ["destination": "first", "chat": "walk", "after": "2", "reply": "When?", "wrist": relay.generation(id).uuidString])
     server.answer { _ in (200, [], #"{"sent":"other"}"#) }
     let wrong = await send()
     XCTAssertEqual(wrong, .problem(.uncertain))
@@ -262,5 +262,135 @@ extension WristTests {
     let revoked = await send("mine")
     XCTAssertEqual(revoked, .problem(.changed))
     XCTAssertEqual(server.requests.count, 2)
+  }
+}
+
+extension WristTests {
+  func testLosingThePhoneWhileListeningKeepsTheFinishedTurn() {
+    let now = ContinuousClock.now
+    var link = WristCallLink()
+    let check = WristCall(action: .read, destination: "one", id: "a")
+    link.queue(check, during: .listening, after: .seconds(12), now: now)
+    XCTAssertEqual(link.step(reachable: false, now: now), .wait(.seconds(2)))
+    XCTAssertFalse(link.reconnecting)
+    XCTAssertEqual(link.phase, .listening)
+    var speech = WristSpeech()
+    let samples = [Float](repeating: 0.2, count: 4800) + [Float](repeating: 0, count: 12800)
+    guard let bytes = speech.append(samples) else { return XCTFail("Lost speech") }
+    let audio = WristCall(action: .audio, destination: "one", id: "a", turn: 1, part: 0, audio: bytes, last: true)
+    link.queue(audio, during: .thinking, now: now + .seconds(1))
+    _ = link.step(reachable: false, now: now + .seconds(2))
+    XCTAssertTrue(link.reconnecting)
+    guard case let .send(request, key) = link.step(reachable: true, now: now + .seconds(3)) else { return XCTFail() }
+    XCTAssertEqual(request, audio)
+    XCTAssertEqual(link.answered(key, now: now + .seconds(4)), audio)
+    XCTAssertFalse(link.reconnecting)
+  }
+
+  func testLosingThePhoneWhileThinkingRepeatsOnlyTheMissingPart() {
+    let now = ContinuousClock.now
+    var link = WristCallLink()
+    let read = WristCall(action: .read, destination: "one", id: "a", turn: 2, part: 3)
+    link.queue(read, during: .thinking, now: now)
+    guard case .send(_, let old) = link.step(reachable: true, now: now) else { return XCTFail() }
+    _ = link.step(reachable: false, now: now + .seconds(1))
+    guard case let .send(request, key) = link.step(reachable: true, now: now + .seconds(2)) else { return XCTFail() }
+    XCTAssertEqual(request, read)
+    XCTAssertNil(link.answered(old, now: now + .seconds(3)))
+    link.failed(key, now: now + .seconds(3))
+    XCTAssertEqual(link.step(reachable: true, now: now + .seconds(3)), .wait(.milliseconds(500)))
+    guard case .send(_, let retry) = link.step(reachable: true, now: now + .seconds(4)) else { return XCTFail() }
+    link.failed(retry, now: now + .seconds(4))
+    XCTAssertEqual(link.step(reachable: true, now: now + .seconds(4)), .wait(.seconds(1)))
+    XCTAssertEqual(link.phase, .thinking)
+    guard case .send(_, let last) = link.step(reachable: true, now: now + .seconds(5)) else { return XCTFail() }
+    XCTAssertEqual(link.answered(last, now: now + .seconds(5)), read)
+  }
+
+  func testLosingThePhoneWhileSpeakingDoesNotInterruptPlayback() {
+    let now = ContinuousClock.now
+    var link = WristCallLink()
+    let check = WristCall(action: .read, destination: "one", id: "a")
+    link.queue(check, during: .speaking, after: .seconds(12), now: now)
+    _ = link.step(reachable: false, now: now + .seconds(1))
+    guard case .send(let request, let key) = link.step(reachable: true, now: now + .seconds(2)) else { return XCTFail() }
+    XCTAssertEqual(request, check)
+    XCTAssertFalse(link.reconnecting)
+    XCTAssertEqual(link.phase, .speaking)
+    link.queue(check, during: .listening, after: .seconds(12), now: now + .seconds(3))
+    XCTAssertEqual(link.answered(key, now: now + .seconds(4)), check)
+    XCTAssertEqual(link.phase, .listening)
+  }
+
+  func testNoAnswerEndsTheCallEvenWhenTheLinkKeepsComingBack() {
+    let now = ContinuousClock.now
+    var link = WristCallLink()
+    link.queue(.init(action: .read, destination: "one", id: "a"), during: .listening, now: now)
+    guard case .send = link.step(reachable: true, now: now) else { return XCTFail() }
+    XCTAssertEqual(link.step(reachable: true, now: now + .seconds(14)), .wait(.milliseconds(500)))
+    _ = link.step(reachable: false, now: now + .seconds(20))
+    guard case .send = link.step(reachable: true, now: now + .seconds(44)) else { return XCTFail() }
+    XCTAssertEqual(link.step(reachable: false, now: now + .seconds(45)), .end)
+    XCTAssertEqual(link.step(reachable: true, now: now + .seconds(46)), .end)
+  }
+
+  func testLateReplyCannotRestartAnEndedCall() {
+    var link = WristCallLink()
+    let read = WristCall(action: .read, destination: "one", id: "a", turn: 1, part: 0)
+    link.queue(read, during: .thinking)
+    guard case .send(_, let key) = link.step(reachable: true) else { return XCTFail() }
+    link.end()
+    XCTAssertNil(link.answered(key))
+    link.failed(key)
+    link.queue(read, during: .speaking)
+    XCTAssertEqual(link.step(reachable: true), .idle)
+    XCTAssertEqual(link.phase, .ended)
+  }
+
+  func testTapChecksTheChatLinkAndItsThread() throws {
+    let place = WristPlace(murmur: "home", hermes: "one", profile: "Mê", chat: "a+b")
+    func tap(_ href: String, _ thread: String? = nil) -> WristPlace? {
+      WristPlace(murmur: "home", hermes: "one", href: href, thread: thread)
+    }
+    XCTAssertEqual(tap("/chat/M%C3%AA/a%2Bb?hermes=one", "murmur:chat:a+b"), place)
+    XCTAssertEqual(tap("/chat/M%C3%AA/a%2Bb", ""), place)
+    XCTAssertNil(tap("/chat/M%C3%AA/a%2Bb", "murmur:chat:b"))
+    for bad in ["/group/a", "/chat/p/a?hermes=other", "/chat/p/%2E%2E", "/chat/p/%2F", "/chat//a", "/chat/p/a/b", "/chat/p/%"] {
+      XCTAssertNil(tap(bad))
+    }
+    let data = try JSONEncoder().encode(WristRequest.view(place))
+    XCTAssertEqual(try JSONDecoder().decode(WristRequest.self, from: data), .view(place))
+  }
+
+  func testNamedReadNeedsTheRightMurmurConnectionAgentAndChat() async throws {
+    let server = try Upstairs()
+    defer { server.stop() }
+    let relay = try relay(to: server)
+    let id = Self.murmurID
+    let generation = relay.generation(id)
+    let place = WristPlace(murmur: id, hermes: "one", profile: "default", chat: "old")
+    func ask(_ place: WristPlace) async -> WristReply {
+      await relay.wrist(.view(place), for: id, owner: "mine", cookies: "a=b", generation: generation)
+    }
+    let other = await ask(.init(murmur: "other", hermes: "one", profile: "default", chat: "old"))
+    XCTAssertEqual(other, .problem(.chatChanged))
+    XCTAssertTrue(server.requests.isEmpty)
+    func answer(_ connection: String, _ profile: String, _ chat: String) {
+      server.answer { _ in (200, [], """
+        {"home":{"destination":"first","hermes":"\(connection)","name":"Scout","seed":"\(profile)","hue":278,"state":"idle",
+        "chats":[{"id":"\(chat)","title":"A walk","reply":"Here.","replyTo":"42","state":"idle"}]}}
+        """) }
+    }
+    answer("one", "default", "old")
+    guard case .home(_, let agent) = await ask(place) else { return XCTFail() }
+    XCTAssertEqual(agent.place("old"), place)
+    XCTAssertTrue(agent.chats[0].canReply)
+    let body = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(server.bodies.first))
+    XCTAssertEqual(body, ["only": "old", "profile": "default", "hermes": "one", "wrist": generation.uuidString])
+    for (connection, profile, chat) in [("other", "default", "old"), ("one", "other", "old"), ("one", "default", "another")] {
+      answer(connection, profile, chat)
+      let wrong = await ask(place)
+      XCTAssertEqual(wrong, .problem(.chatChanged))
+    }
   }
 }

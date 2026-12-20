@@ -13,7 +13,8 @@ import { createWatcher } from './watch.ts'
 import { readOnlyApprovals } from '../shared/live-fixtures.ts'
 import { questionTag, liveAsk, type LiveSelection } from '../shared/live.ts'
 import { addTarget, removeTarget, useEnv } from './config.ts'
-import { reload } from './connection.ts'
+import { firstTarget, instance, reload } from './connection.ts'
+import { handleWrist, stopWrist } from './wrist.ts'
 import { createNotifications, pushAddress, sendState, TAB_TTL_MS, type ActivityState, type NativeNote } from './notifications.ts'
 import type { Moment } from './watch.ts'
 import { generateVapidKeys, type PushResult, type Subscription } from './web-push.ts'
@@ -84,6 +85,7 @@ async function start({ native = false, approvals, identity, selection, connect }
   })
   retry = notifications.retry
   server = http.createServer(async (req, res) => {
+    if (req.url === '/murmur/wrist') return handleWrist(req, res)
     if (!(await notifications.handle(req, res, new URL(req.url!, 'http://x').pathname))) res.writeHead(404).end()
   })
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
@@ -232,6 +234,52 @@ describe('devices', () => {
 })
 
 describe('who hears a note', () => {
+  it('counts only the chat on the wrist, until seven seconds after its last read', async () => {
+    const other = addTarget({ url: 'https://other.invalid' }).id
+    reload()
+    await start()
+    await register(1)
+    await register(2)
+    const target = instance(firstTarget())
+    const clock = vi.spyOn(Date, 'now')
+    const peek = vi.spyOn(target, 'peek').mockImplementation(async ([[method]]) =>
+      [method === 'profiles.list' ? { profiles: [{ name: 'atlas', is_default: true }] } : { sessions: [] }])
+    const read = vi.spyOn(target, 'read').mockImplementation(async <T>(path: string) =>
+      (path.includes('/messages?') ? { messages: [{ role: 'assistant', content: 'Here.' }] }
+        : { sessions: [{ id: 'c1' }, { id: 'c2' }] }) as T)
+    const view = (only: string) => post('/murmur/wrist', { wrist: 'one', hermes: 'env', profile: 'atlas', only })
+    const speak = (message = note, on = 'env') => from.get(on)!({ kind: 'note', note: message })
+    try {
+      const now = Date.now()
+      clock.mockReturnValue(now)
+      expect((await view('c1')).status).toBe(200)
+      speak()
+      expect(to()).toEqual([])
+      speak(ask)
+      speak({ ...note, href: '/chat/other/c1' })
+      speak(note, other)
+      expect(to()).toEqual(['device-1', 'device-2', 'device-1', 'device-2', 'device-1', 'device-2'])
+      pushes.length = 0
+      clock.mockReturnValue(now + 4000)
+      await view('c1')
+      clock.mockReturnValue(now + 8000)
+      speak()
+      expect(to()).toEqual([])
+      await view('c2')
+      speak()
+      speak(ask)
+      expect(to()).toEqual(['device-1', 'device-2'])
+      clock.mockReturnValue(now + 15_000)
+      speak(ask)
+      expect(to()).toHaveLength(4)
+    } finally {
+      stopWrist()
+      read.mockRestore()
+      peek.mockRestore()
+      clock.mockRestore()
+    }
+  })
+
   it('every device, when the person isn’t in Murmur anywhere', async () => {
     await start()
     await register(1)

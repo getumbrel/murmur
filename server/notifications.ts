@@ -58,6 +58,7 @@ import { hermesById, knownTargets, onDrop, requestTarget } from './connection.ts
 import type { Hermes } from './hermes.ts'
 import { readJson, secure, sendJson } from './http.ts'
 import { answerOnce, selectionOnce, watchHermes, type Delivery, type Tell, type WatchDeps, type Moment } from './watch.ts'
+import { onWrist } from './wrist.ts'
 import { generateVapidKeys, sendPush, validPushKey, validVapidKeys, vapidAuthorization, type PushOptions, type PushResult, type Subscription, type VapidKeys } from './web-push.ts'
 
 /** A note as the desktop app shows it, with the Hermes it's from (for where clicking goes). */
@@ -472,6 +473,8 @@ export function createNotifications(options: NotifyOptions = {}) {
   }
 
   function send(note: Note, hermes: string, to: Target[], ask: boolean, fallback = false) {
+    // A delayed reply may have reached the wrist while it was held.
+    if (!ask && onWrist(hermes, note)) return
     for (const target of to) {
       if (target.kind === 'native') {
         try {
@@ -620,6 +623,9 @@ export function createNotifications(options: NotifyOptions = {}) {
   function tell(note: Note, hermes: string, heard = audience(note, hermes)) {
     const key = `${hermes}\n${note.tag}`
     held.delete(key)
+    // The person sees or hears this reply. A watch has no subscription
+    // of its own and mustn't change the audience for any other chat.
+    if (onWrist(hermes, note)) return
     for (const a of activities.values()) {
       if (a.device && a.hermes === hermes && a.tag === note.tag && (a.waiting || a.asking)) suppress(note, a.device)
     }

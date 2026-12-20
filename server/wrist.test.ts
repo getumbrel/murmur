@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { startServer } from './app.ts'
 import { firstTarget, instance } from './connection.ts'
 import * as sockets from './socket.ts'
-import { recent, sendFromWrist, stopWrist } from './wrist.ts'
+import { onWrist, recent, sendFromWrist, stopWrist } from './wrist.ts'
 
 afterEach(() => {
   stopWrist()
@@ -113,6 +113,7 @@ it('pins a new chat to the agent shown, accepts an early completion and rejects 
           calls.push(method)
           if (method === 'session.create') return { session_id: 'live', stored_session_id: 'saved' } as T
           expect(params).toEqual({ session_id: 'live', profile: 'default', text: 'Hello' })
+          expect(onWrist('env', { tag: 'murmur:chat:saved', href: '/chat/default/saved', title: 'Scout', body: 'Hello' })).toBe(true)
           handlers?.onEvent?.({ type: 'message.complete', session_id: 'live' })
           return { status: 'streaming' } as T
         },
@@ -122,7 +123,7 @@ it('pins a new chat to the agent shown, accepts an early completion and rejects 
     const { home } = await (await fetch(url)).json() as { home: { destination: string } }
     expect(home).toMatchObject({ name: 'Scout', hue: 192, seed: agent.name })
     const post = (destination: string, text = 'Hello', origin = server.url) => fetch(url, {
-      method: 'POST', body: JSON.stringify({ destination, text }), headers: { origin, 'content-type': 'application/json' },
+      method: 'POST', body: JSON.stringify({ destination, text, wrist: 'watch' }), headers: { origin, 'content-type': 'application/json' },
     })
     expect((await post('stale')).status).toBe(409)
     expect((await post(home.destination, '  ')).status).toBe(400)
@@ -203,8 +204,9 @@ it('checks the main agent’s reading again before replying, including its main 
     vi.spyOn(target, 'peek').mockImplementation(async ([[method]]) =>
       [method === 'profiles.list' ? { profiles: [profile] } : active])
     const messages = [{ id: 12, role: 'assistant', content: 'By the lake.' }]
+    let detail = { id: 'older', profile: 'default', hidden: false }
     vi.spyOn(target, 'read').mockImplementation(async <T>(path: string) =>
-      (path.includes('/messages?') ? { messages } : { sessions }) as T)
+      (path.includes('/messages?') ? { messages } : path === '/api/sessions/older?profile=default' ? detail : { sessions }) as T)
     const open = vi.spyOn(sockets, 'openSocket').mockImplementation((_, handlers) => {
       queueMicrotask(() => handlers?.onOpen?.())
       return { close: vi.fn(), model: 'gateway', call: async <T>(method: string, params?: Record<string, unknown>) =>
@@ -217,6 +219,21 @@ it('checks the main agent’s reading again before replying, including its main 
       method: 'POST', headers: { origin, 'content-type': 'application/json' },
       body: JSON.stringify({ destination: home.destination, chat: 'call', after: '12', reply: 'Again', ...body }),
     })
+    const view = (only: string, extra = {}) => fetch(url, {
+      method: 'POST', headers: { origin: server.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ only, hermes: 'env', profile: 'default', wrist: 'one', ...extra }),
+    })
+    expect(await (await view('older')).json()).toMatchObject({ home: { chats: [{ id: 'older', replyTo: '12' }] } })
+    for (const only of ['other', 'group', 'room', 'run', 'old', 'root', 'missing', '..', 'a/b'])
+      expect((await view(only)).status).toBe(409)
+    for (const extra of [{ profile: 'other' }, { hermes: 'other' }]) expect((await view('call', extra)).status).toBe(409)
+    const saved = detail
+    for (const change of [{ id: 'wrong' }, { profile: 'another' }, { profile: '' }, { hidden: true }, { archived: true }, { source: 'cron' }]) {
+      detail = { ...saved, ...change }
+      expect((await view('older')).status).toBe(409)
+      expect((await post({ chat: 'older' })).status).toBe(409)
+    }
+    detail = saved
     for (const chat of ['other', 'group', 'room', 'run', 'old', 'root', 'missing']) expect((await post({ chat })).status).toBe(409)
     for (const body of [{ chat: '' }, { chat: null }, { text: 'New' }, { reply: ' ' }, { reply: '🙂'.repeat(1025) }])
       expect((await post(body)).status).toBe(400)
@@ -231,7 +248,7 @@ it('checks the main agent’s reading again before replying, including its main 
     expect((await post({})).status).toBe(409)
     messages.pop()
     expect(open).not.toHaveBeenCalled()
-    for (const chat of ['call', 'main']) expect(await (await post({ chat })).json()).toEqual({ sent: chat })
+    for (const chat of ['call', 'main', 'older']) expect(await (await post({ chat })).json()).toEqual({ sent: chat })
     expect((await post({})).status).toBe(409)
   } finally {
     await server.close()

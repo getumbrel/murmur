@@ -3,6 +3,8 @@ import Foundation
 
 public enum WristRequest: Codable, Equatable, Sendable {
   case read
+  case view(WristPlace)
+  case sealed(key: String, message: String)
   case call(owner: String, request: WristCall)
   case send(owner: String, destination: String, text: String)
   // A phone that only knows how to start chats must reject a reply.
@@ -11,6 +13,36 @@ public enum WristRequest: Codable, Equatable, Sendable {
   public static func message(_ draft: String) -> String? {
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     return !text.isEmpty && text.utf8.count <= 4096 ? text : nil
+  }
+}
+
+// A thread groups notifications. Only the link also tells us whose chat
+// this is. Never open a same-named chat on another Murmur or connection.
+public struct WristPlace: Codable, Equatable, Sendable {
+  let murmur: String
+  let hermes: String
+  let profile: String
+  let chat: String
+
+  init(murmur: String, hermes: String, profile: String, chat: String) {
+    self.murmur = murmur
+    self.hermes = hermes
+    self.profile = profile
+    self.chat = chat
+  }
+
+  init?(murmur: String?, hermes: String?, href: String?, thread: String?) {
+    guard let murmur, !murmur.isEmpty, let hermes, !hermes.isEmpty,
+      let href, href.hasPrefix("/chat/"), href.utf8.count <= 2048,
+      let url = URLComponents(string: href, encodingInvalidCharacters: false),
+      url.queryItems?.allSatisfy({ $0.name != "hermes" || $0.value == hermes }) != false
+    else { return nil }
+    let parts = url.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
+    guard parts.count == 4, let profile = parts[2].removingPercentEncoding, let chat = parts[3].removingPercentEncoding,
+      [profile, chat].allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("/") && !$0.contains("\\")
+        && $0.rangeOfCharacter(from: .controlCharacters) == nil }),
+      thread?.isEmpty != false || thread == "murmur:chat:" + chat else { return nil }
+    self.init(murmur: murmur, hermes: hermes, profile: profile, chat: chat)
   }
 }
 
@@ -45,8 +77,15 @@ public struct WristAgent: Codable, Equatable, Sendable {
   public let seed: String
   public let hue: Double
   public let state: State
-  public let canCall: Bool?
-  public let chats: [Chat]
+  public internal(set) var canCall: Bool?
+  public internal(set) var chats: [Chat]
+  var hermes: String?
+  var murmur: String?
+
+  func place(_ chat: String?) -> WristPlace? {
+    guard let chat, let hermes, let murmur else { return nil }
+    return WristPlace(murmur: murmur, hermes: hermes, profile: seed, chat: chat)
+  }
 }
 
 struct WristSent {
@@ -100,6 +139,7 @@ public struct WristCall: Codable, Equatable, Sendable {
   var part: Int?
   var audio: Data?
   var last: Bool?
+  var start: String?
 
   public static func message<T: Encodable>(_ value: T) -> Data? {
     let encoder = PropertyListEncoder()
@@ -127,6 +167,94 @@ public struct WristCallReply: Codable, Equatable, Sendable {
   let bye: Bool?
   let question: Bool?
   let more: Bool?
+  let chat: String?
+}
+
+// One outstanding part, read or check-in. Losing the link never changes
+// whose turn it is. Only an answer buys another 45 seconds (Murmur allows 55).
+struct WristCallLink {
+  enum Phase { case connecting, listening, thinking, speaking, ended }
+  enum Step: Equatable {
+    case idle, wait(Duration), send(WristCall, UUID), end
+  }
+
+  private(set) var phase = Phase.connecting
+  private(set) var reconnecting = false
+  private(set) var unavailable = false
+  private var pending: WristCall?
+  private var attempt: UUID?
+  private var due = ContinuousClock.now
+  private var expires: ContinuousClock.Instant?
+  private var missing: ContinuousClock.Instant?
+  private var offline = false
+  private var delay: Duration = .milliseconds(500)
+
+  mutating func queue(_ request: WristCall, during phase: Phase, after delay: Duration = .zero, now: ContinuousClock.Instant = .now) {
+    guard self.phase != .ended else { return }
+    self.phase = phase
+    // Playback can finish while a check-in is still on its way.
+    if pending == request { return }
+    pending = request
+    attempt = nil
+    due = now + delay
+    if expires == nil { expires = now + .seconds(45) }
+  }
+
+  mutating func step(reachable: Bool, now: ContinuousClock.Instant = .now) -> Step {
+    guard let pending, let expires else { return .idle }
+    guard now < expires else { return .end }
+    if !reachable {
+      offline = true
+      unavailable = false
+      if missing == nil { missing = now }
+    } else if offline {
+      // Retry immediately, including a check-in that wasn't due yet.
+      offline = false
+      attempt = nil
+      due = now
+    } else if let attempt, now >= due {
+      failed(attempt, now: now)
+    }
+    var wake = expires
+    if let missing {
+      reconnecting = now - missing >= .seconds(2)
+      if !reconnecting { wake = min(wake, missing + .seconds(2)) }
+    }
+    if offline { return .wait(min(wake - now, .seconds(2))) }
+    if now < due { return .wait(min(wake, due) - now) }
+    let key = UUID()
+    attempt = key
+    due = now + .seconds(14)  // The phone allows its own request 12 seconds.
+    return .send(pending, key)
+  }
+
+  mutating func failed(_ key: UUID, unavailable: Bool = false, now: ContinuousClock.Instant = .now) {
+    guard key == attempt else { return }
+    attempt = nil
+    self.unavailable = unavailable
+    if missing == nil { missing = now }
+    due = now + delay
+    delay = min(delay * 2, .seconds(4))
+  }
+
+  mutating func answered(_ key: UUID, now: ContinuousClock.Instant = .now) -> WristCall? {
+    guard key == attempt, let expires, now < expires else { return nil }
+    defer { pending = nil }
+    attempt = nil
+    missing = nil
+    reconnecting = false
+    unavailable = false
+    delay = .milliseconds(500)
+    self.expires = now + .seconds(45)
+    return pending
+  }
+
+  mutating func end() {
+    phase = .ended
+    pending = nil
+    attempt = nil
+    reconnecting = false
+  }
 }
 
 /// One watch microphone, already downmixed to 16 kHz. Like the phone,

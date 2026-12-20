@@ -36,7 +36,7 @@ struct CallScreen: View {
         .accessibilityLabel("Send what you said")
         .animation(still ? nil : .easeOut(duration: 0.2), value: status.1)
         Spacer(minLength: 2)
-        Text(status.0)
+        Text(call.reconnecting ? "Reconnecting…" : status.0)
           .font(call.detail == nil ? .body.weight(.medium) : .footnote.weight(.medium))
           .foregroundStyle(canSend ? accent : .primary)
           .multilineTextAlignment(.center)

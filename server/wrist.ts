@@ -3,13 +3,14 @@ import { randomUUID } from 'node:crypto'
 import type http from 'node:http'
 import { agentName, type NamedProfile } from '../shared/agents.ts'
 import { hexHue } from '../shared/hues.ts'
+import { chatHref, chatTag, type Note } from '../shared/notes.ts'
 import { oneLine, saidBy, type SaidRow } from '../shared/said.ts'
 import { instance, knownTargets, onDrop } from './connection.ts'
 import type { Hermes } from './hermes.ts'
 import { readJson, sendJson } from './http.ts'
 import { inOrder } from './said.ts'
 import { openSocket } from './socket.ts'
-import { canCall, handleCall, stopCalls } from './wrist-call.ts'
+import { canCall, handleCall, onCall, stopCalls } from './wrist-call.ts'
 import { currentTurns } from './watch.ts'
 
 type Chat = {
@@ -20,6 +21,8 @@ type Chat = {
   last_active?: number
   started_at?: number
   archived?: boolean
+  hidden?: boolean
+  profile_name?: string
   source?: string
   profile?: string
   cron_job_id?: string
@@ -27,7 +30,7 @@ type Chat = {
 }
 type Agent = NamedProfile & { canonical_session?: Chat }
 type Reply = { chat: string; after: string }
-type Message = Partial<Reply> & { destination?: string; text?: string; reply?: string }
+type Message = Partial<Reply> & { destination?: string; text?: string; reply?: string; wrist?: string; only?: string; hermes?: string; profile?: string }
 type Active = { sessions: Parameters<typeof currentTurns>[0]; partial?: boolean }
 const q = encodeURIComponent
 const time = (chat: Chat) => chat.last_active || chat.started_at || 0
@@ -35,6 +38,26 @@ const time = (chat: Chat) => chat.last_active || chat.started_at || 0
 // Changing even the address under a saved entry retires the destination.
 const destinations = new WeakMap<Pick<Hermes, 'read' | 'peek'>, string>()
 const answered = new Set<string>()
+// A watch reads every three seconds while the chat is in front. It can
+// disappear without a last message, and isn't a device to send pushes to.
+const screens = new Map<string, { hermes: Hermes; href: string; tag: string; until: number }>()
+function viewing(wrist: string | undefined, hermes: Hermes, profile: string, id: string) {
+  if (typeof wrist !== 'string' || !wrist || wrist.length > 64) return
+  screens.delete(wrist)
+  screens.set(wrist, { hermes, href: chatHref({ profile, id }), tag: chatTag(id), until: Date.now() + 7000 })
+  if (screens.size > 24) screens.delete(screens.keys().next().value!)
+}
+
+export function onWrist(from: string, note: Note) {
+  const hermes = main()
+  if (!hermes || from !== hermes.target.id) return false
+  for (const [key, screen] of screens) {
+    if (screen.until <= Date.now()) screens.delete(key)
+    else if (screen.hermes === hermes && screen.href === note.href && screen.tag === note.tag) return true
+  }
+  return onCall(hermes, note)
+}
+
 function main() {
   const first = knownTargets()[0]
   return first && instance(first)
@@ -57,6 +80,7 @@ export async function recent(hermes: Pick<Hermes, 'read' | 'peek'>, agent: Agent
   ])
   if (!Array.isArray(listed?.sessions)) throw Error('No chats list')
   const ordinary = (s: Chat) => s.id && !s.archived && s.message_count !== 0 && (!s.profile || s.profile === agent.name)
+    && (!s.profile_name || s.profile_name === agent.name)
     && !s.cron_job_id && !['bot_room', 'cron', 'kanban', 'tool', 'oneshot'].includes(s.source ?? '') && !s.title?.startsWith('Group: ')
   const rows = listed.sessions.filter(ordinary)
   const byId = new Map(rows.map(row => [row.id, row]))
@@ -66,7 +90,15 @@ export async function recent(hermes: Pick<Hermes, 'read' | 'peek'>, agent: Agent
     const row = listed.sessions.find(s => s.id === id)
     if (!row || ordinary(row)) byId.set(id, { ...canonical, ...row, id, title: 'Main chat' })
   }
-  const latest = [...byId.values()].sort((a, b) => time(b) - time(a)).slice(0, 4)
+  // A mirrored note can outlive the recent list. Never resume by title or
+  // trust an arbitrary id. Require the saved row to name this agent too.
+  if (only && !byId.has(only) && !listed.sessions.some(s => s.id === only) && validChat(only)) {
+    const row = await hermes.read<Chat>(`/api/sessions/${q(only)}?profile=${profile}`)
+    if (row?.id === only && (row.profile ?? row.profile_name) === agent.name && !row.hidden && ordinary(row))
+      byId.set(only, row)
+  }
+  const latest = only ? [...byId.values()].filter(chat => chat.id === only)
+    : [...byId.values()].sort((a, b) => time(b) - time(a)).slice(0, 4)
   const turns = currentTurns(Array.isArray(active?.sessions) ? active.sessions : [])
   const state = (id: string) => {
     const turn = turns.get(id)
@@ -76,7 +108,7 @@ export async function recent(hermes: Pick<Hermes, 'read' | 'peek'>, agent: Agent
     return 'idle'
   }
 
-  const chats = await Promise.all(latest.filter(chat => !only || chat.id === only).map(async (chat) => {
+  const chats = await Promise.all(latest.map(async (chat) => {
     const page = await hermes.read<{ messages: SaidRow[]; profile?: string; session_id?: string; pagination?: { order?: string } }>(
       `/api/sessions/${q(chat.id)}/messages?profile=${profile}&order=latest&limit=12&include_compacted=true&inline_images=false&tool_preview_chars=1`,
     )
@@ -120,6 +152,7 @@ export async function recent(hermes: Pick<Hermes, 'read' | 'peek'>, agent: Agent
 const pending = new Set<() => void>()
 export function stopWrist() {
   stopCalls()
+  screens.clear()
   for (const stop of pending) stop()
   answered.clear()
 }
@@ -137,7 +170,7 @@ type Resumed = {
   prompts?: unknown[]
 }
 
-export function sendFromWrist(hermes: Hermes, profile: string, text: string, current: () => boolean, reply?: Reply) {
+export function sendFromWrist(hermes: Hermes, profile: string, text: string, current: () => boolean, reply?: Reply, wrist?: string) {
   return new Promise<string | undefined>((resolve) => {
     if (pending.size >= 8) return resolve(undefined)
     let started = false
@@ -202,6 +235,8 @@ export function sendFromWrist(hermes: Hermes, profile: string, text: string, cur
         answered.add(key)
         if (answered.size > 128) answered.delete(answered.values().next().value!)
       }
+      // An answer can beat even the receipt for a new chat.
+      viewing(wrist, hermes, profile, stored)
       const receipt = await socket.call<{ status?: string }>('prompt.submit', { profile, session_id: runtime, text }, 3500)
       if (closed || !['streaming', 'queued', 'started', 'terminal'].includes(receipt?.status ?? '')) return stop()
       accepted = true
@@ -219,6 +254,9 @@ async function primary(hermes: Hermes) {
   if (!Array.isArray(list?.profiles)) return null
   return list.profiles.find(p => p.is_default)
 }
+
+const validChat = (id: unknown): id is string =>
+  typeof id === 'string' && !!id && id.length <= 512 && id !== '.' && id !== '..' && !/[\\/\x00-\x1f\x7f]/.test(id)
 
 export async function handleWrist(req: http.IncomingMessage, res: http.ServerResponse, call = false) {
   const send = req.method === 'POST'
@@ -241,8 +279,11 @@ export async function handleWrist(req: http.IncomingMessage, res: http.ServerRes
   if (!agent?.name) return sendJson(res, 409, { problem: 'noAgent' })
   const destination = destinationOf(hermes, agent.name)
   const current = () => main() === hermes && !res.destroyed
-  if (send) {
-    const body = await readJson(req, 16_384).catch(() => null) as Message | null
+  const body = send ? await readJson(req, 16_384).catch(() => null) as Message | null : null
+  if (body && typeof body === 'object' && 'only' in body) {
+    if (!validChat(body.only) || body.profile !== agent.name || body.hermes !== hermes.target.id)
+      return sendJson(res, 409, { problem: 'chatChanged' })
+  } else if (send) {
     if (!current() || body?.destination !== destination) return sendJson(res, 409, { problem: 'changed' })
     // An older server ignores extra fields. Never give it a new chat's
     // "text" in a request meant to continue a conversation.
@@ -253,25 +294,28 @@ export async function handleWrist(req: http.IncomingMessage, res: http.ServerRes
     let reply: Reply | undefined
     if (continuing) {
       const { chat, after } = body
-      if ('text' in body || typeof chat !== 'string' || !chat || typeof after !== 'string' || !after) return sendJson(res, 400, {})
-      // Resolve from the main agent's own list, never by a supplied id or title.
+      if ('text' in body || !validChat(chat) || typeof after !== 'string' || !after) return sendJson(res, 400, {})
       const home = await recent(hermes, agent, chat).catch(() => null)
       if (!home || !current()) return sendJson(res, 503, {})
       if (home.state !== 'idle' || home.chats[0]?.replyTo !== after) return sendJson(res, 409, { problem: 'chatChanged' })
       reply = { chat, after }
     }
-    const sent = await sendFromWrist(hermes, agent.name, text, current, reply)
+    const sent = await sendFromWrist(hermes, agent.name, text, current, reply, body.wrist)
     return sent ? sendJson(res, 200, { sent }) : sendJson(res, 503, {})
   }
   const [home, voice] = await Promise.all([
-    recent(hermes, agent).catch(() => null),
-    canCall(hermes, agent.name).catch(() => false),
+    recent(hermes, agent, body?.only).catch(() => null),
+    body ? false : canCall(hermes, agent.name).catch(() => false),
   ])
   if (!home || !current()) return sendJson(res, 503, {})
+  if (body?.only) {
+    if (!home.chats.length) return sendJson(res, 409, { problem: 'chatChanged' })
+    viewing(body.wrist, hermes, agent.name, body.only)
+  }
   const hue = (agent.ui_meta?.murmur as { hue?: unknown })?.hue
   const color = (agent.ui_meta?.['hermes-bots'] as { color?: unknown })?.color
   sendJson(res, 200, { home: {
-    ...home, ...(voice && { canCall: true }), destination, seed: agent.name, name: oneLine(agentName(agent), 60),
+    ...home, ...(voice && { canCall: true }), hermes: hermes.target.id, destination, seed: agent.name, name: oneLine(agentName(agent), 60),
     hue: typeof hue === 'number' ? hue : hexHue(color) ?? 278,
   } })
 }

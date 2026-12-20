@@ -6,6 +6,7 @@ import { startServer, type RunningServer } from './app.ts'
 import { instance, firstTarget } from './connection.ts'
 import * as sockets from './socket.ts'
 import { compact, recording } from './wrist-audio.ts'
+import { onWrist } from './wrist.ts'
 
 let server: RunningServer
 let dir: string
@@ -79,6 +80,38 @@ async function setup(gated = false) {
 }
 
 const audio = { action: 'audio', turn: 1, part: 0, audio: '////', last: true }
+
+it('resumes a lost start and part receipts without a second turn, silencing only the live saved chat', async () => {
+  const { ask, input, submitted } = await setup()
+  const note = { tag: 'murmur:chat:saved', href: '/chat/scout/saved', title: 'Scout', body: 'Yes' }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const start = { action: 'start', start: 'one' }
+    const { id } = await ask(start)
+    expect((await ask(start)).id).toBe(id)
+    expect(onWrist('env', note)).toBe(false)
+    const first = { ...audio, id, last: false, audio: Buffer.alloc(60_000).toString('base64') }
+    await ask(first)
+    vi.advanceTimersByTime(43_000)
+    await ask(first)
+    const last = { ...audio, id, part: 1 }
+    expect(await ask(last)).toMatchObject({ state: 'speaking', chat: 'saved' })
+    vi.advanceTimersByTime(41_000)
+    expect(await ask(last)).toMatchObject({ state: 'speaking' })
+    const read = { action: 'read', id, turn: 1, part: 1 }
+    expect(await ask(read)).toEqual(await ask(read))
+    expect(submitted).toHaveLength(1)
+    expect(input).toHaveLength(1)
+    expect(onWrist('env', note)).toBe(true)
+    expect(onWrist('other', note)).toBe(false)
+    expect(onWrist('env', { ...note, href: '/chat/other/saved' })).toBe(false)
+    expect(onWrist('env', { ...note, tag: 'murmur:chat:live', href: '/chat/scout/live' })).toBe(false)
+    await ask({ action: 'end', id })
+    expect(onWrist('env', note)).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
+})
 
 it('requires a signed-in Murmur', async () => {
   const { post } = await setup(true)
