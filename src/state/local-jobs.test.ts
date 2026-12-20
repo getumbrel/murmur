@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deviceModels, jobFor, overall, plainError, stageOf, type Job } from './local-jobs'
+import { deviceModels, jobFor, needsEngine, overall, plainError, stageOf, type Job } from './local-jobs'
 import { PICKS } from './local-tiers'
 
 const job = (over: Partial<Job>): Job => ({
@@ -12,6 +12,16 @@ const job = (over: Partial<Job>): Job => ({
   done_bytes: 50,
   error: null,
   ...over,
+})
+
+describe('the engine a setup installs first', () => {
+  it('is installed when there is none, or Hermes has a better one for this machine', () => {
+    expect(needsEngine({ runtime_installed: false })).toBe(true)
+    expect(needsEngine({ runtime_installed: true })).toBe(false)
+    expect(needsEngine({ runtime_installed: true, update_available: false })).toBe(false)
+    // A GTX 16 card on integrated graphics, once Hermes can run it on CUDA (getumbrel/hermes-agent-umbrel).
+    expect(needsEngine({ runtime_installed: true, update_available: true })).toBe(true)
+  })
 })
 
 describe('one setup, one bar', () => {

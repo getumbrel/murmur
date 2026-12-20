@@ -1,8 +1,9 @@
 // Running a model on the machine Hermes is on, with Hermes's own local runtime
 // (Hermes 0.22+, /api/local-models). Murmur picks what to offer
-// (local-tiers.ts) and drives one setup: get the runtime if it's missing,
-// download the model, switch the main agent to it. Each leg is a Hermes job,
-// so a reload or a dropped connection finds it again in /jobs and carries on.
+// (local-tiers.ts) and drives one setup: get the runtime if it's missing or a
+// better one runs here, download the model, switch the main agent to it. Each
+// leg is a Hermes job, so a reload or a dropped connection finds it again in
+// /jobs and carries on.
 // Any other model on Hugging Face can be asked for by name (local-hf.ts) and
 // set up the same way.
 //
@@ -19,6 +20,7 @@ import {
   deviceModels,
   hardwareOf,
   jobFor,
+  needsEngine,
   plainError,
   stageOf,
   UNSUPPORTED,
@@ -229,11 +231,16 @@ export function useDeviceSetup(hermes: string | null, onReady: () => Promise<voi
           const { repo, file, parts } = pick.source
           const model = stagedId(file)
           let status = await h.get<Status>(`${M}/status`)
-          if (!status.runtime_installed) {
+          if (needsEngine(status)) {
             const installing = jobs.find(
               (j) => j.kind === 'runtime-install' && (j.status === 'running' || j.status === 'paused'),
             )
-            await leg(installing, () => h.post<{ job_id: string }>(`${M}/runtime/install`, {}))
+            try {
+              await leg(installing, () => h.post<{ job_id: string }>(`${M}/runtime/install`, {}))
+            } catch (e) {
+              // A better engine that won't install leaves the one that runs.
+              if (!status.runtime_installed || e instanceof Stopped || e instanceof Paused) throw e
+            }
             status = await h.get<Status>(`${M}/status`)
           }
           if (!status.models.some((m) => m.id === model)) {

@@ -12,6 +12,8 @@ export type Status = {
   loaded_models?: Record<string, string>
   /** The engine it runs models with ("metal", "vulkan", "cpu"…), once installed. */
   runtime_backend?: string | null
+  /** A better engine than that one runs here: a newer one, or a graphics card's where it fell back to less. */
+  update_available?: boolean
 }
 
 export type HardwareRow = {
@@ -141,6 +143,10 @@ export type DeviceSetup = {
 }
 
 /** Which of the three looks a job's phase belongs to. */
+/** Whether a setup installs Hermes's engine first: there's none yet, or a better one runs here. */
+export const needsEngine = (status: Pick<Status, 'runtime_installed' | 'update_available'>) =>
+  !status.runtime_installed || Boolean(status.update_available)
+
 export function stageOf(job: Pick<Job, 'kind' | 'phase'>): 'preparing' | 'downloading' | 'starting' {
   if (job.kind === 'runtime-install') return 'preparing'
   if (job.kind === 'model-download') return 'downloading'
