@@ -104,6 +104,19 @@ type Session = { access: string; refresh: string | null; expiresAt: number }
 
 export type Hermes = ReturnType<typeof createHermes>
 
+// Bound a whole audio response as it arrives, including a chunked reply.
+async function limitedText(res: Response, limit: number) {
+  if (!res.body) return ''
+  const parts: Uint8Array[] = []
+  let bytes = 0
+  for await (const part of res.body) {
+    bytes += part.byteLength
+    if (bytes > limit) return ''
+    parts.push(part)
+  }
+  return Buffer.concat(parts).toString()
+}
+
 export function createHermes(target: Target) {
   const base = new URL(target.url)
   const prefix = base.pathname.replace(/\/+$/, '')
@@ -139,7 +152,9 @@ export function createHermes(target: Target) {
 
   async function call(path: string, init: RequestInit = {}, timeout = 8000) {
     try {
-      return await fetch(endpoint(path), { redirect: 'manual', ...init, signal: AbortSignal.timeout(timeout) })
+      const deadline = AbortSignal.timeout(timeout)
+      const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline
+      return await fetch(endpoint(path), { redirect: 'manual', ...init, signal })
     } catch {
       throw new ConnectError('unreachable', COPY.unreachable)
     }
@@ -452,7 +467,9 @@ export function createHermes(target: Target) {
    * (null when it wasn't JSON). A stale credential is swapped once. Throws a
    * ConnectError when Hermes couldn't be reached or signed in to (telegram.ts).
    */
-  async function send<T>(method: string, path: string, body?: unknown, timeout = 15_000): Promise<{ status: number; body: T | null }> {
+  async function send<T>(method: string, path: string, body?: unknown, timeout = 15_000,
+    options?: { signal: AbortSignal; limit: number },
+  ): Promise<{ status: number; body: T | null }> {
     noteIfRestart(target.id, method, path)
     for (let attempt = 0; ; attempt++) {
       const { headers, credential } = await restAuth()
@@ -460,13 +477,14 @@ export function createHermes(target: Target) {
         body === undefined
           ? { method, headers }
           : { method, headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) }
+      if (options) init.signal = options.signal
       const res = await call(path, init, timeout)
       if ((res.status === 401 || res.status === 403) && !attempt) {
         await res.body?.cancel().catch(() => {})
         reject(credential)
         continue
       }
-      const text = await res.text().catch(() => '')
+      const text = await (options ? limitedText(res, options.limit) : res.text()).catch(() => '')
       let data: T | null = null
       try {
         data = text ? (JSON.parse(text) as T) : null

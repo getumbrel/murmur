@@ -1,8 +1,9 @@
-// The two things the watch can ask for. Only the phone knows how to reach Murmur.
+// What the watch can ask for. Only the phone knows how to reach Murmur.
 import Foundation
 
 public enum WristRequest: Codable, Equatable, Sendable {
   case read
+  case call(owner: String, request: WristCall)
   case send(owner: String, destination: String, text: String)
 
   public static func message(_ draft: String) -> String? {
@@ -13,11 +14,12 @@ public enum WristRequest: Codable, Equatable, Sendable {
 
 public enum WristReply: Codable, Equatable, Sendable {
   case home(owner: String, agent: WristAgent)
+  case call(WristCallReply)
   case sent(String)
   case problem(Problem)
 
   public enum Problem: String, Codable, Sendable {
-    case connect, noAgent, changed, openPhone, update, unavailable, offline, slow, uncertain
+    case connect, noAgent, noVoice, changed, openPhone, update, unavailable, offline, slow, uncertain
   }
 }
 
@@ -38,5 +40,102 @@ public struct WristAgent: Codable, Equatable, Sendable {
   public let seed: String
   public let hue: Double
   public let state: State
+  public let canCall: Bool?
   public let chats: [Chat]
+}
+
+// Keep audio binary over the live link. Only the phone's HTTP request uses
+// base64. Leave room for the envelope below 64 KiB in both directions.
+public struct WristCall: Codable, Equatable, Sendable {
+  public static let partSize = 60_000
+  public static let limit = 63 * 1024
+  static let jsonLimit = 84 * 1024
+  public enum Action: String, Codable, Sendable { case start, audio, read, end }
+
+  let action: Action
+  let destination: String
+  var id: String?
+  var turn: Int?
+  var part: Int?
+  var audio: Data?
+  var last: Bool?
+
+  public static func message<T: Encodable>(_ value: T) -> Data? {
+    let encoder = PropertyListEncoder()
+    encoder.outputFormat = .binary
+    guard let data = try? encoder.encode(value), data.count <= limit else { return nil }
+    return data
+  }
+
+  var encoded: Data? {
+    guard (audio?.count ?? 0) <= Self.partSize else { return nil }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .withoutEscapingSlashes
+    guard let data = try? encoder.encode(self), data.count <= Self.jsonLimit else { return nil }
+    return data
+  }
+}
+
+public struct WristCallReply: Codable, Equatable, Sendable {
+  public enum State: String, Codable, Sendable { case listening, thinking, speaking, phone, failed, ended }
+  let state: State
+  let id: String?
+  let step: String?
+  let audio: Data?
+  let last: Bool?
+  let bye: Bool?
+  let question: Bool?
+  let more: Bool?
+}
+
+/// One watch microphone, already downmixed to 16 kHz. Like the phone,
+/// keep the first syllable, learn the room and ignore an isolated click.
+struct WristSpeech {
+  private var floor: Float = 0.004
+  private var lead = [Data]()
+  private var sound = Data()
+  private var spoken = 0
+  private var pause = 0
+  private var frame = [Float]()
+
+  mutating func append(_ samples: [Float]) -> Data? {
+    for sample in samples {
+      frame.append(sample)
+      guard frame.count == 320 else { continue }  // 20 ms
+      let rms = sqrt(frame.reduce(Float(0)) { $0 + $1 * $1 } / Float(frame.count))
+      let loud = rms > max(0.012, floor * 3)
+      let bytes = Data(frame.map(Self.encode))
+      frame.removeAll(keepingCapacity: true)
+      if spoken == 0 {
+        if !loud {
+          floor = floor * 0.97 + rms * 0.03
+          lead.append(bytes)
+          if lead.count > 20 { lead.removeFirst() }
+          continue
+        }
+        for part in lead { sound.append(part) }
+        lead.removeAll()
+      }
+      sound.append(bytes)
+      if loud { spoken += 1; pause = 0 } else { pause += 1 }
+      if pause >= 38 || sound.count >= 960_000 {
+        if let turn = finish() { return turn }
+      }
+    }
+    return nil
+  }
+
+  mutating func finish() -> Data? {
+    defer { self = WristSpeech() }
+    return spoken >= 14 ? sound : nil
+  }
+
+  // G.711 µ-law companding. Keep the speech bandwidth of the 16 kHz input.
+  private static func encode(_ sample: Float) -> UInt8 {
+    let level = min(32635, Int(min(abs(sample), 1) * 32768)) + 132
+    let exponent = Int.bitWidth - 8 - level.leadingZeroBitCount
+    let mantissa = (level >> (exponent + 3)) & 15
+    let sign = sample < 0 ? 128 : 0
+    return ~UInt8(sign | (exponent << 4) | mantissa)
+  }
 }

@@ -139,6 +139,11 @@
 			);
 			target = 4D5500000000000000000120 /* MurmurComplication */;
 		};
+		4D550000000000000000010D /* Exceptions for MurmurWatch */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (Info.plist, );
+			target = 4D5500000000000000000100 /* MurmurWatch */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -173,6 +178,7 @@
 		};
 		4D5500000000000000000101 /* MurmurWatch */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (4D550000000000000000010D /* Exceptions for MurmurWatch */, );
 			path = MurmurWatch;
 			sourceTree = "<group>";
 		};
@@ -738,6 +744,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				INFOPLIST_KEY_CFBundleDisplayName = Murmur;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.umbrel.murmur;
+				INFOPLIST_FILE = MurmurWatch/Info.plist;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = JABS8D63XG;
 				CURRENT_PROJECT_VERSION = 4;
@@ -761,6 +768,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				INFOPLIST_KEY_CFBundleDisplayName = Murmur;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.umbrel.murmur;
+				INFOPLIST_FILE = MurmurWatch/Info.plist;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = JABS8D63XG;
 				CURRENT_PROJECT_VERSION = 4;

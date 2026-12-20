@@ -17,6 +17,7 @@ import { oldestAsk } from '@shared/live.ts'
 import { create } from 'zustand'
 import { api, HermesError } from '@/hermes/rest'
 import { getChat, keepSpoken, send, stop as stopReply, useChats } from '@/state/chats'
+import { HANGUP_NOTE } from '@shared/voice.ts'
 import { hangsUp, splitMessage, withoutHangup } from '@shared/message.ts'
 import { gather, umbrelTool, type Find, type Found } from '@/features/umbrel/finds'
 import { isMachineTool, placeScreens, type Screen, type Shot } from '@/features/machine/shots'
@@ -752,11 +753,6 @@ const SCREEN =
   '(This call has a screen beside the voice. What your Umbrel tools turn up (photos, files, apps, how it is doing) shows on it by itself. ' +
   'Anything else worth seeing, add the way you would in the app (MEDIA: lines, ::preview widgets for charts, tables, maps or pages) and it appears while you speak. ' +
   'Show rather than describe.)'
-
-/** The agent decides when the call is over, in whatever language it's in: no phrases to match. */
-const HANGUP_NOTE =
-  '(When the person is ending the call (saying goodbye, or that is all for now), answer with a short goodbye in their language and ' +
-  'put ::hangup alone on the last line: the call ends once your goodbye is said. Use it only then, never to end a call they want to go on with.)'
 
 /** The last few spoken exchanges, so a short reply ("yes, Thursday") makes sense to the agent. */
 function recent(chatId: string) {

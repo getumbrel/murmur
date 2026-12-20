@@ -8,6 +8,7 @@
 // state here is Hermes's.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { activeVoice, chainedVoice, type ToolsetConfig } from '@shared/voice.ts'
 import { api } from '@/hermes/rest'
 import { liveStatus, type LiveStatus } from './live'
 import { installLocal, readLocal, type LocalVoice } from './local-voice'
@@ -19,14 +20,6 @@ type Pair = Exclude<VoiceChoice, 'chatgpt'>
 /** What each voice is called, wherever one is named. (The company behind it keeps its own name.) */
 export const VOICE_NAMES = { chatgpt: 'ChatGPT', openai: 'OpenAI API', elevenlabs: 'ElevenLabs API' }
 
-type Provider = {
-  name: string
-  status?: 'ready' | 'needs_keys' | 'needs_auth' | string
-  is_active?: boolean
-  tts_provider?: string
-  env_vars?: { key: string; is_set?: boolean }[]
-}
-type ToolsetConfig = { active_provider?: string; providers: Provider[] }
 type EnvRow = { is_set?: boolean }
 
 /** Hermes's names for each side of a choice (`PUT /api/tools/toolsets/{stt,tts}/provider`). */
@@ -98,8 +91,8 @@ export async function readVoice(profile: string): Promise<Voice> {
     liveStatus(profile).catch((): LiveStatus => 'unsupported'),
     readLocal(profile).catch(() => null),
   ])
-  const sttOn = stt.providers.find((p) => p.is_active) ?? stt.providers.find((p) => p.name === stt.active_provider)
-  const ttsOn = tts.providers.find((p) => p.is_active) ?? tts.providers.find((p) => p.name === tts.active_provider)
+  const sttOn = activeVoice(stt)
+  const ttsOn = activeVoice(tts)
   const has = (k: string) => !!env[k]?.is_set
   const saved = { openai: has('VOICE_TOOLS_OPENAI_KEY'), elevenlabs: has('ELEVENLABS_API_KEY') }
   const keys = { openai: saved.openai || has('OPENAI_API_KEY'), elevenlabs: saved.elevenlabs }
@@ -112,12 +105,11 @@ export async function readVoice(profile: string): Promise<Voice> {
   // The plugin's models (Whisper and Piper standing in until they're here): always able to talk.
   const murmur = !!plugin && config.stt?.provider === MURMUR && config.tts?.provider === MURMUR
   // OpenAI voices also work from the key used for models, which the matrix doesn't count.
-  const okay = (p?: Provider) => p?.status === 'ready' || (p?.status === 'needs_keys' && /OpenAI/.test(p.name) && keys.openai)
   const ready = live
     ? chatgpt === 'ready'
     : openai
       ? keys.openai
-      : murmur || (okay(sttOn) && okay(ttsOn) && ttsOn?.tts_provider !== 'edge')
+      : murmur || chainedVoice(sttOn, ttsOn, keys.openai)
   return {
     ready: !!ready,
     choice: live ? 'chatgpt' : openai ? 'openai' : murmur ? 'local' : pair,

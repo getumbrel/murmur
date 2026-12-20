@@ -17,19 +17,30 @@ final class Wrist: NSObject, WCSessionDelegate {
 
   func session(_ session: WCSession, didReceiveMessageData data: Data, replyHandler: @escaping (Data) -> Void) {
     Task { @MainActor in
-      let reply = await answer(data)
-      replyHandler((try? JSONEncoder().encode(reply)) ?? Data())
+      if data.starts(with: Data("bplist".utf8)) {
+        guard data.count <= WristCall.limit, let request = try? PropertyListDecoder().decode(WristRequest.self, from: data),
+          case .call = request else { return replyHandler(Data()) }
+        replyHandler(WristCall.message(await answer(request)) ?? Data())
+      } else {
+        guard let request = try? JSONDecoder().decode(WristRequest.self, from: data) else {
+          return replyHandler((try? JSONEncoder().encode(WristReply.problem(.update))) ?? Data())
+        }
+        replyHandler((try? JSONEncoder().encode(await answer(request))) ?? Data())
+      }
     }
   }
 
   @MainActor
-  private func answer(_ data: Data) async -> WristReply {
-    guard let request = try? JSONDecoder().decode(WristRequest.self, from: data) else { return .problem(.update) }
+  private func answer(_ request: WristRequest) async -> WristReply {
     let relay = AppModel.shared.relay
     guard let id = relay.server?.id else { return .problem(.connect) }
     guard let owner = await Working.shared.identity(id) else { return .problem(.openPhone) }
     let reply = await relay.wrist(request, for: id, owner: owner.stamp, cookies: owner.cookie, generation: owner.generation)
-    if case .home = reply, !Working.shared.current(owner) || relay.server?.id != id { return .problem(.changed) }
+    switch reply {
+    case .home, .call:
+      guard Working.shared.current(owner), relay.server?.id == id else { return .problem(.changed) }
+    case .sent, .problem: break
+    }
     return reply
   }
 }

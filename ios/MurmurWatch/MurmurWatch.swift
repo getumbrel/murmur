@@ -18,7 +18,9 @@ struct MurmurWatch: App {
   }
 
   @ViewBuilder private func screen(chat: String?) -> some View {
-    if let issue = phone.problem {
+    if let call = phone.call {
+      CallScreen(call: call)
+    } else if let issue = phone.problem {
       Notice(issue: issue)
     } else if let agent = phone.agent {
       if let chat {
@@ -72,12 +74,26 @@ private struct Home: View {
         .padding(.bottom, 2)
 
         if phone.draft.isEmpty {
-          TextFieldLink("New message", prompt: Text("Message \(agent.name)")) { words in
-            phone.draft = words.trimmingCharacters(in: .whitespacesAndNewlines)
+          HStack(spacing: 6) {
+            TextFieldLink("New message", prompt: Text("Message \(agent.name)")) { words in
+              phone.draft = words.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.72)
+            .buttonStyle(.borderedProminent)
+            .tint(accent)
+            .foregroundStyle(.black)
+            if agent.canCall == true {
+              Button(action: phone.dial) {
+                Image(systemName: "phone.fill")
+                  .foregroundStyle(accent)
+                  .frame(width: 44, height: 44)
+                  .background(accent.opacity(0.22), in: Circle())
+              }
+              .buttonStyle(.plain)
+              .accessibilityLabel("Call \(agent.name)")
+            }
           }
-          .buttonStyle(.borderedProminent)
-          .tint(accent)
-          .foregroundStyle(.black)
         } else {
           Text(phone.draft)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -171,6 +187,7 @@ private struct Notice: View {
   var message: String {
     switch issue {
     case .connect: "Connect Murmur on your iPhone."
+    case .noVoice: "Choose a voice in Murmur on your iPhone."
     case .noAgent: "Add an agent in Murmur on your iPhone."
     case .openPhone: "Open Murmur on your iPhone, then try again."
     case .offline: "Can’t reach your iPhone."

@@ -6,7 +6,8 @@
 
 import { isIOS } from './ios'
 import { api } from '@/hermes/rest'
-import { withoutHangup } from '@shared/message.ts'
+import { speakable } from '@shared/voice.ts'
+export { speakable } from '@shared/voice.ts'
 
 /** Ten milliseconds of silence to unlock audio in the tap. Shorter clips can fail to decode on iOS. */
 export const SILENCE = 'data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA=='
@@ -123,24 +124,6 @@ export function speakError(raw: string) {
 }
 
 // ── Turning a reply into things to say ──────────────────────────────────────
-
-/** What a reply sounds like: no files, widgets, code, tables, links or markdown marks. */
-export function speakable(text: string) {
-  return (
-    withoutHangup(text)
-      // Fenced code: said as nothing (it's on screen).
-      .replace(/```[\s\S]*?(```|$)/g, ' ')
-      .replace(/^\s*(MEDIA:\S+|::preview\{[^}]*\}).*$/gm, ' ')
-      .replace(/^\s*\|.*\|\s*$/gm, ' ')
-      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-      .replace(/https?:\/\/\S+/g, 'the link')
-      .replace(/`([^`]*)`/g, '$1')
-      .replace(/^\s{0,3}(#{1,6}|[-*+]|\d+[.)]|>)\s+/gm, '')
-      .replace(/(\*\*|__|~~|\*|_)(?=\S)([^*_~]+?)\1/g, '$2')
-      .replace(/[ \t]+/g, ' ')
-  )
-}
 
 /**
  * Cuts finished sentences off the front of a reply as it streams. `take(text)`

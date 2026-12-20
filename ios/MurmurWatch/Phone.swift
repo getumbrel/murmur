@@ -4,6 +4,7 @@ import SwiftUI
 
 @MainActor
 final class Phone: NSObject, ObservableObject, WCSessionDelegate {
+  @Published private(set) var call: Call?
   @Published private(set) var agent: WristAgent?
   @Published private(set) var problem: WristReply.Problem?
   @Published private(set) var sending = false
@@ -36,13 +37,17 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
   nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
     Task { @MainActor in
+      if let call {
+        if call.phase != .connecting && !session.isReachable { call.end("Can’t reach your iPhone.") }
+        return
+      }
       if session.isReachable { refresh() }
       else if !sending { problem = .offline }
     }
   }
 
   func refresh() {
-    guard active, deadline == nil else { return }
+    guard active, call == nil, deadline == nil else { return }
     let session = WCSession.default
     guard session.activationState == .activated else { return session.activate() }
     guard session.isReachable else {
@@ -51,6 +56,20 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     }
     if agent == nil { problem = nil }
     ask(.read)
+  }
+
+  func dial() {
+    guard let agent, agent.canCall == true, call == nil, !sending else { return }
+    next?.cancel()
+    deadline?.cancel()
+    deadline = nil
+    latest = nil
+    let call = Call(agent: agent, owner: owner) { [weak self] in
+      self?.call = nil
+      self?.refresh()
+    }
+    self.call = call
+    call.start()
   }
 
   func send() {
@@ -105,6 +124,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       if let sent, home.chats.contains(where: { $0.id == sent && $0.reply != nil }) || (sentAt?.timeIntervalSinceNow ?? 0) <= -60 {
         self.sent = nil
       }
+    case .call: return
     case .sent(let chat):
       draft = ""
       sent = chat

@@ -1,33 +1,14 @@
 // Hermes tool names → warm, present-tense words people understand. The raw
 // name never reaches the screen; unknown tools fall back to humanized text.
 
+import { stepRule, type ToolCategory } from '@shared/steps.ts'
 import { peopleOf } from '@shared/mail-approval.ts'
 import { connectorTool, hostedAppFrom } from '@/state/hosted-apps-names'
 import { readMailResult } from '@/state/mail-chat'
 import { skillTitle } from '@/state/skill-names'
 import { MARKS } from '@/features/apps/marks'
 
-export type ToolCategory =
-  | 'web'
-  | 'browser'
-  | 'terminal'
-  | 'file'
-  | 'code'
-  | 'helper'
-  | 'memory'
-  | 'skill'
-  | 'plan'
-  | 'vision'
-  | 'image'
-  | 'voice'
-  | 'message'
-  | 'schedule'
-  | 'question'
-  | 'history'
-  | 'mail'
-  | 'app'
-  | 'machine'
-  | 'other'
+export type { ToolCategory } from '@shared/steps.ts'
 
 /**
  * `app`: the mark (a MARKS key) of the app the step uses, drawn in place of the category's icon.
@@ -36,18 +17,6 @@ export type ToolCategory =
 export type ToolLabel = { label: string; category: ToolCategory; detail?: string; app?: string; page?: string }
 
 type Args = Record<string, unknown>
-type Rule = {
-  label: string
-  category: ToolCategory
-  detail?: (a: Args) => string | undefined
-  /** Hermes's own one-line summary is jargon here (a shell command): never show it. */
-  private?: boolean
-  /** Verb that reads naturally with the detail: "Reading" + "notes.md". */
-  verb?: string
-  /** The detail is the point of its own card, so it's never cut short. */
-  whole?: boolean
-}
-
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
 const pick = (a: Args, ...keys: string[]) => keys.map((k) => str(a[k])).find(Boolean)
 /** A skill by the name its page shows: "weekly-groceries" → "Weekly groceries". */
@@ -107,59 +76,17 @@ export const ASK_TOOL = 'ask_for_a_hand'
 /** Browser steps whose detail is the site they opened (browser_exec's, when it opened one). */
 export const OPENS_PAGES = new Set(['browser_navigate', 'browser_exec'])
 
-const RULES: Record<string, Rule> = {
-  web_search: { label: 'Searching the web', category: 'web', detail: query },
-  web_extract: { label: 'Reading a page', category: 'web', detail: url },
-  web_crawl: { label: 'Reading a website', category: 'web', detail: url },
-
-  browser_navigate: { label: 'Opening a page', category: 'browser', detail: url },
-  // Hermes Desktop's preview pane; in Murmur what it opens shows under the step.
-  desktop_preview: { label: 'Opening a page', category: 'browser', detail: url },
-  browser_click: { label: 'Clicking', category: 'browser', detail: (a) => pick(a, 'element', 'ref', 'text') },
-  browser_type: { label: 'Typing', category: 'browser', detail: (a) => pick(a, 'text') },
-  browser_snapshot: { label: 'Looking at the page', category: 'browser' },
-  browser_scroll: { label: 'Scrolling the page', category: 'browser' },
-  browser_back: { label: 'Going back', category: 'browser' },
-  browser_press: { label: 'Pressing a key', category: 'browser', detail: (a) => pick(a, 'key') },
-  browser_vision: { label: 'Looking at the page', category: 'vision' },
-  browser_get_images: { label: 'Collecting images', category: 'browser' },
-  browser_close: { label: 'Closing the browser', category: 'browser' },
-
-  terminal: { label: 'Running a command', category: 'terminal', detail: site, private: true },
-  process: { label: 'Checking on a task', category: 'terminal' },
-  // Hermes 0.21 renamed process, todo and cronjob; the old names still work.
-  process_manage: { label: 'Checking on a task', category: 'terminal' },
-
-  read_file: { label: 'Reading a file', verb: 'Reading', category: 'file', detail: path },
-  write_file: { label: 'Writing a file', verb: 'Writing', category: 'file', detail: path },
-  patch: { label: 'Editing a file', verb: 'Editing', category: 'file', detail: path },
-  search_files: { label: 'Searching files', category: 'file', detail: query },
-
-  execute_code: { label: 'Running code', category: 'code' },
-  delegate_task: { label: 'Asking a helper', category: 'helper', detail: (a) => pick(a, 'goal', 'task') },
-  memory: { label: 'Remembering', category: 'memory' },
-  skill_view: { label: 'Using a skill', category: 'skill', detail: skill },
-  skills_list: { label: 'Looking through its skills', category: 'skill' },
-  skill_manage: { label: 'Updating its skills', category: 'skill', detail: skill },
-  todo: { label: 'Planning', category: 'plan' },
-  todo_list: { label: 'Planning', category: 'plan' },
-  vision_analyze: { label: 'Looking at the image', category: 'vision' },
-  image_generate: { label: 'Making an image', category: 'image', detail: (a) => pick(a, 'prompt') },
-  text_to_speech: { label: 'Recording a voice note', category: 'voice' },
-  send_message: { label: 'Sending a message', category: 'message', detail: (a) => pick(a, 'target', 'to') },
-  cronjob: { label: 'Scheduling', category: 'schedule', detail: (a) => pick(a, 'name', 'schedule') },
-  cronjob_manage: { label: 'Scheduling', category: 'schedule', detail: (a) => pick(a, 'name', 'schedule') },
-  clarify: { label: 'Asking you', category: 'question' },
-  // The murmur-screen plugin: the agent asks the person to take over its browser.
-  ask_for_a_hand: { label: 'Asking you for a hand', category: 'question', detail: (a) => pick(a, 'reason'), whole: true },
-  session_search: { label: 'Looking through past chats', category: 'history', detail: query },
+const details = {
+  skill, query, path, url, site,
+  element: (a: Args) => pick(a, 'element', 'ref', 'text'),
+  text: (a: Args) => pick(a, 'text'),
+  key: (a: Args) => pick(a, 'key'),
+  goal: (a: Args) => pick(a, 'goal', 'task'),
+  prompt: (a: Args) => pick(a, 'prompt'),
+  target: (a: Args) => pick(a, 'target', 'to'),
+  name: (a: Args) => pick(a, 'name', 'schedule'),
+  reason: (a: Args) => pick(a, 'reason'),
 }
-
-const PREFIXES: [string, Rule][] = [
-  ['browser_', { label: 'Using the browser', category: 'browser', detail: url }],
-  ['skill', { label: 'Using a skill', category: 'skill', detail: skill }],
-  ['web_', { label: 'Searching the web', category: 'web', detail: query }],
-]
 
 // Tools from connected servers (umbrelOS and other MCP servers) arrive as
 // "mcp__umbrel__delete_files". Common verbs read naturally ("Deleting files",
@@ -543,7 +470,7 @@ function connectionsLabel(a: Args): ToolLabel {
  * summary, used when args don't yield a detail.
  */
 export function toolLabel(name: string, args?: unknown, preview?: string): ToolLabel {
-  const rule = RULES[name] ?? PREFIXES.find(([p]) => name.startsWith(p))?.[1]
+  const rule = stepRule(name)
   const a = parseArgs(args)
   const calls = callsOf(name, a)
   const viaNous = connectorLabel(calls)
@@ -560,7 +487,7 @@ export function toolLabel(name: string, args?: unknown, preview?: string): ToolL
     const detail = str(preview)
     return { label: humanize(name), category: 'other', detail: detail && clip(detail) }
   }
-  const detail = rule.detail?.(a) ?? (rule.detail && !rule.private ? str(preview) : undefined)
+  const detail = rule.detail && (details[rule.detail](a) ?? (rule.private ? undefined : str(preview)))
   if (detail && rule.verb) return { label: `${rule.verb} ${clip(detail, 40)}`, category: rule.category }
   const page = OPENS_PAGES.has(name) ? pageAddress(pick(a, 'url', 'href')) : undefined
   return { label: rule.label, category: rule.category, detail: detail && (rule.whole ? detail : clip(detail)), ...(page && { page }) }

@@ -1,0 +1,41 @@
+import { withoutHangup } from './message.ts'
+
+type Provider = {
+  name: string
+  status?: 'ready' | 'needs_keys' | 'needs_auth' | string
+  is_active?: boolean
+  tts_provider?: string
+  env_vars?: { key: string; is_set?: boolean }[]
+}
+export type ToolsetConfig = { active_provider?: string; providers: Provider[] }
+
+export const activeVoice = (config: ToolsetConfig) =>
+  config.providers.find(p => p.is_active) ?? config.providers.find(p => p.name === config.active_provider)
+
+export function chainedVoice(stt: Provider | undefined, tts: Provider | undefined, hasKey: boolean) {
+  const ready = (p?: Provider) => p?.status === 'ready' || (p?.status === 'needs_keys' && /OpenAI/.test(p.name) && hasKey)
+  return ready(stt) && ready(tts) && tts?.tts_provider !== 'edge'
+}
+
+/** The agent decides when the call is over, in whatever language it's in: no phrases to match. */
+export const HANGUP_NOTE =
+  '(When the person is ending the call (saying goodbye, or that is all for now), answer with a short goodbye in their language and ' +
+  'put ::hangup alone on the last line: the call ends once your goodbye is said. Use it only then, never to end a call they want to go on with.)'
+
+/** What a reply sounds like: no files, widgets, code, tables, links or markdown marks. */
+export function speakable(text: string) {
+  return (
+    withoutHangup(text)
+      // Fenced code: said as nothing (it's on screen).
+      .replace(/```[\s\S]*?(```|$)/g, ' ')
+      .replace(/^\s*(MEDIA:\S+|::preview\{[^}]*\}).*$/gm, ' ')
+      .replace(/^\s*\|.*\|\s*$/gm, ' ')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/https?:\/\/\S+/g, 'the link')
+      .replace(/`([^`]*)`/g, '$1')
+      .replace(/^\s{0,3}(#{1,6}|[-*+]|\d+[.)]|>)\s+/gm, '')
+      .replace(/(\*\*|__|~~|\*|_)(?=\S)([^*_~]+?)\1/g, '$2')
+      .replace(/[ \t]+/g, ' ')
+  )
+}

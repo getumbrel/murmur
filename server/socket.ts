@@ -1,8 +1,8 @@
 // A socket to one Hermes that stays open, for what Murmur's server keeps an
 // eye on by itself (watch.ts). It speaks the same JSON-RPC as the app, comes
 // back when Hermes restarts or the network drops, and pings to notice a
-// connection that died without saying so. It never says it answers Hermes's
-// questions (approvals, logins): those are for the person's own apps.
+// connection that died without saying so. Only a wrist call asks to hear
+// questions. The person's own apps still give every answer.
 //
 // Like the app's, it asks in Murmur's own words: to a Hermes whose gateway
 // keeps its chats (as each connection's first frame says), through the same
@@ -31,6 +31,8 @@ export type HermesSocket = {
 }
 
 type Handlers = {
+  /** Notice a question without taking it or sending an answer. */
+  onQuestion?: (runtime: string) => void
   /** Every event Hermes sends (`sessions.changed`, `cron.changed`, …). */
   onEvent?: (event: HermesEvent) => void
   /** Connected, or connected again: anything missed while down is worth a look. */
@@ -108,9 +110,14 @@ export function openSocket(hermes: Pick<Hermes, 'socketUrl'>, handlers: Handlers
         const ev = frame.params as HermesEvent | undefined
         if (typeof ev?.type !== 'string') return
         if (ev.type === 'gateway.ready') settle(chatModelOf(ev.payload))
+        if (ev.session_id && (ev.type === 'approval.request' || ev.type === 'clarify.request')) handlers.onQuestion?.(ev.session_id)
         const folded = wire ? (wire.event(ev) as HermesEvent | null) : ev
         if (folded) handlers.onEvent?.(folded)
         return
+      }
+      if (frame.method && frame.id != null && handlers.onQuestion) {
+        const id = (frame.params as { session_id?: unknown })?.session_id
+        if (typeof id === 'string') handlers.onQuestion(id)
       }
       // Answers carry our id and no method; Hermes's own requests aren't for this socket.
       if (typeof frame.id !== 'number' || frame.method !== undefined) return

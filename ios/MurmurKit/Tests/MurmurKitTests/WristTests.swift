@@ -82,3 +82,78 @@ final class WristTests: XCTestCase {
     XCTAssertNil(relay.server)
   }
 }
+
+extension WristTests {
+  func testPauseAndTap() throws {
+    let quiet = [Float](repeating: 0, count: 320)
+    let word = [Float](repeating: 0.25, count: 320)
+    var speech = WristSpeech()
+    for _ in 0..<100 { XCTAssertNil(speech.append(quiet)) }
+    for _ in 0..<16 { XCTAssertNil(speech.append(word)) }
+    for _ in 0..<37 { XCTAssertNil(speech.append(quiet)) }
+    let turn = try XCTUnwrap(speech.append(quiet))
+    XCTAssertEqual(turn.count, (20 + 16 + 38) * 320)
+    XCTAssertEqual(turn.first, 255)
+    XCTAssertEqual(turn[20 * 320], 159)
+    XCTAssertNil(speech.finish())
+    XCTAssertNil(speech.append(word))
+    XCTAssertNil(speech.finish())
+    for _ in 0..<15 { XCTAssertNil(speech.append(word)) }
+    XCTAssertEqual(speech.finish()?.count, 15 * 320)
+    XCTAssertNil(speech.finish())
+  }
+
+  func testLongTurnIsBounded() {
+    var speech = WristSpeech()
+    let second = [Float](repeating: -1, count: 16_000)
+    for _ in 1..<60 { XCTAssertNil(speech.append(second)) }
+    let bytes = speech.append(second)
+    XCTAssertEqual(bytes?.count, 960_000)
+    XCTAssertEqual(bytes?.first, 0)
+    XCTAssertNil(speech.finish())
+  }
+
+  func testCallWhilePageSleeps() async throws {
+    let server = try Upstairs()
+    defer { server.stop() }
+    let relay = try relay(to: server)
+    relay.stop()
+    let id = Self.murmurID
+    let generation = relay.generation(id)
+    let data = Data(repeating: 255, count: WristCall.partSize)
+    var part = WristCall(action: .audio, destination: "first", id: "abc", turn: 1, part: 0, audio: data, last: true)
+    func send(_ owner: String) async -> WristReply {
+      await relay.wrist(.call(owner: owner, request: part), for: id, owner: "mine", cookies: "a=b", generation: generation)
+    }
+    let request = WristRequest.call(owner: "mine", request: part)
+    let packet = try XCTUnwrap(WristCall.message(request))
+    XCTAssertLessThan(packet.count, WristCall.limit)
+    XCTAssertEqual(try PropertyListDecoder().decode(WristRequest.self, from: packet), request)
+    let stale = await send("other")
+    XCTAssertEqual(stale, .problem(.changed))
+    XCTAssertTrue(server.requests.isEmpty)
+    server.answer { _ in (200, [], """
+      {"state":"speaking","audio":"\(data.base64EncodedString())","bye":true,"last":true}
+      """) }
+    let reply = await send("mine")
+    guard case .call(let result) = reply else { return XCTFail("No voice") }
+    XCTAssertEqual(result.audio, data)
+    XCTAssertEqual(result.bye, true)
+    XCTAssertLessThan(try XCTUnwrap(WristCall.message(reply)).count, WristCall.limit)
+    XCTAssertEqual(server.requests.first?.startLine, "POST /murmur/wrist/call HTTP/1.1")
+    XCTAssertEqual(server.requests.first?["Cookie"], "a=b")
+    XCTAssertEqual(try JSONDecoder().decode(WristCall.self, from: XCTUnwrap(server.bodies.first)), part)
+    part.audio = data + Data([0])
+    let tooLarge = await send("mine")
+    XCTAssertEqual(tooLarge, .problem(.changed))
+    XCTAssertEqual(server.requests.count, 1)
+    part.audio = data
+    server.answer { _ in (404, [], "{}") }
+    let older = await send("mine")
+    XCTAssertEqual(older, .problem(.update))
+    relay.revoke(id)
+    let revoked = await send("mine")
+    XCTAssertEqual(revoked, .problem(.changed))
+    XCTAssertEqual(server.requests.count, 2)
+  }
+}

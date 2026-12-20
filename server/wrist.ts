@@ -10,6 +10,7 @@ import type { Hermes } from './hermes.ts'
 import { readJson, sendJson } from './http.ts'
 import { inOrder } from './said.ts'
 import { openSocket } from './socket.ts'
+import { canCall, handleCall, stopCalls } from './wrist-call.ts'
 import { currentTurns } from './watch.ts'
 
 type Chat = {
@@ -33,6 +34,11 @@ const destinations = new WeakMap<Hermes, string>()
 function main() {
   const first = knownTargets()[0]
   return first && instance(first)
+}
+
+function destinationOf(hermes: Hermes, profile: string) {
+  if (!destinations.has(hermes)) destinations.set(hermes, randomUUID())
+  return destinations.get(hermes) + '/' + profile
 }
 
 export async function recent(hermes: Pick<Hermes, 'read' | 'peek'>, agent: Agent) {
@@ -87,6 +93,7 @@ export async function recent(hermes: Pick<Hermes, 'read' | 'peek'>, agent: Agent
 // goes to sleep. A reconnect must never start another chat.
 const pending = new Set<() => void>()
 export function stopWrist() {
+  stopCalls()
   for (const stop of pending) stop()
 }
 
@@ -139,17 +146,32 @@ export function sendFromWrist(hermes: Hermes, profile: string, text: string, cur
   })
 }
 
-export async function handleWrist(req: http.IncomingMessage, res: http.ServerResponse) {
+async function primary(hermes: Hermes) {
+  const [list] = await hermes.peek([['profiles.list']]) as [{ profiles?: Agent[] } | null]
+  if (!Array.isArray(list?.profiles)) return null
+  return list.profiles.find(p => p.is_default)
+}
+
+export async function handleWrist(req: http.IncomingMessage, res: http.ServerResponse, call = false) {
   const send = req.method === 'POST'
-  if (!send && req.method !== 'GET') return sendJson(res, 405, {})
+  if (!send && (call || req.method !== 'GET')) return sendJson(res, 405, {})
   const hermes = main()
   if (!hermes) return sendJson(res, 409, { problem: 'noAgent' })
-  const [list] = await hermes.peek([['profiles.list']]) as [{ profiles?: Agent[] } | null]
-  if (!Array.isArray(list?.profiles)) return sendJson(res, 503, {})
-  const agent = list.profiles.find(p => p.is_default)
+  const resolve = async () => {
+    const agent = await primary(hermes)
+    if (!agent?.name) return
+    const profile = agent.name
+    return {
+      hermes, profile, destination: destinationOf(hermes, profile),
+      current: () => main() === hermes,
+      sameAgent: async () => (await primary(hermes))?.name === profile,
+    }
+  }
+  if (call) return handleCall(req, res, hermes, resolve)
+  const agent = await primary(hermes)
+  if (agent === null) return sendJson(res, 503, {})
   if (!agent?.name) return sendJson(res, 409, { problem: 'noAgent' })
-  if (!destinations.has(hermes)) destinations.set(hermes, randomUUID())
-  const destination = destinations.get(hermes) + '/' + agent.name
+  const destination = destinationOf(hermes, agent.name)
   const current = () => main() === hermes && !res.destroyed
   if (send) {
     const body = await readJson(req, 16_384).catch(() => null) as { destination?: string; text?: string } | null
@@ -159,12 +181,15 @@ export async function handleWrist(req: http.IncomingMessage, res: http.ServerRes
     const sent = await sendFromWrist(hermes, agent.name, text, current)
     return sent ? sendJson(res, 200, { sent }) : sendJson(res, 503, {})
   }
-  const home = await recent(hermes, agent).catch(() => null)
+  const [home, voice] = await Promise.all([
+    recent(hermes, agent).catch(() => null),
+    canCall(hermes, agent.name).catch(() => false),
+  ])
   if (!home || !current()) return sendJson(res, 503, {})
   const hue = (agent.ui_meta?.murmur as { hue?: unknown })?.hue
   const color = (agent.ui_meta?.['hermes-bots'] as { color?: unknown })?.color
   sendJson(res, 200, { home: {
-    ...home, destination, seed: agent.name, name: oneLine(agentName(agent), 60),
+    ...home, ...(voice && { canCall: true }), destination, seed: agent.name, name: oneLine(agentName(agent), 60),
     hue: typeof hue === 'number' ? hue : hexHue(color) ?? 278,
   } })
 }

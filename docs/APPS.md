@@ -16,7 +16,7 @@ A small relay inside the app puts that Murmur on an address of the device's own,
 |---|---|
 | A web view on a relay inside the app | Measured, three ways. A plain-http address on the home network isn't a secure context: no microphone, clipboard, share or crypto, so no calls or dictation. A custom URL scheme is secure, but uploads arrive empty, `document.cookie` is missing and WebSockets carry no cookies. An address on the device itself is secure and everything works as it does in a browser |
 | The relay has no dependencies and builds for the Mac (`ios/MurmurKit`) | The hardest code is unit-tested with `swift test`, no simulator. The library Anywhere uses stays in the app, behind a `Carrier` protocol |
-| A native watchOS companion over WatchConnectivity | The watch asks the paired iPhone for the main agent and recent replies, or to start one chat. The phone already knows how to reach the right Murmur while its page sleeps. Only the phone signs in and receives notifications. A circular complication opens the app |
+| A native watchOS companion over WatchConnectivity | The watch asks the paired iPhone for the main agent and recent replies, to start a chat or to carry a call a turn at a time. The watch listens and plays the reply. Murmur’s server asks the agent to hear, answer and speak. The phone already knows how to reach the right Murmur while its page sleeps. Only the phone signs in and receives notifications. A circular complication opens the app |
 | Android's relay is a plain Kotlin twin (`android/relay`) | Tested the same way, with `./gradlew -p relay test`. Writing it twice found three real faults in the first one |
 | Android uses Views: no Compose, AppCompat or Material | The app is one web view and a cover. Fewer things to keep current |
 | The first-run screens and the code scanner are web pages (`src/features/native/`) | One design on both platforms, in Murmur's own language, and they can be worked on in a browser at `/native.html` |
@@ -110,13 +110,17 @@ By hand, in iOS 27 simulators (iPhone, iPad, a folding iPhone) and Android 17 em
 
 In paired iPhone and Apple Watch simulators, the watch showed the main agent, opened recent replies and sent a question through the phone. The answer came back in the new chat. The unsigned test build used a local sample agent and the direct carrier in MurmurKit. The watch also showed what to do without a connection or an agent.
 
+For [watch calls](IOS.md#a-call-on-the-watch), a paired watchOS 27.2 and iOS 27.2 simulator ran the native audio session, live messages, phone relay, Murmur server and watch player. An unsigned test copy used the direct carrier. Two recorded samples stood in for a person at the microphone. A local sample agent matched the received sound to the two known questions and returned prerecorded speech. It kept both turns in one chat. From the end of capture to starting playback took 2.91 s and 1.81 s respectively, including a 100 ms sample answer. With another app in front on the iPhone, a second run took 4.63 s and 4.04 s. This measures the simulator path. Speech recognition, an actual agent and the radio will change it. Also tried the tap to finish, the current step, mute, a long answer, a question for the phone, the red button, the agent’s goodbye and shutting the phone down mid-call.
+
+Separately, a request through the watch route reached the packaged Hermes 1.0.2 with its local voice enabled. Hermes transcribed a spoken Spanish question, queued the turn, saved the chat and returned spoken audio. Only the answer itself was scripted in that check.
+
 ## What hasn't
 
 Each list of what only a device shows is in [`IOS.md`](IOS.md#what-only-a-device-shows) and [`ANDROID.md`](ANDROID.md#what-only-a-device-shows). The ones that matter most:
 
 - Anything at all on a physical phone or tablet.
 - iOS's Local Network prompt and Android 17's `ACCESS_LOCAL_NETWORK` prompt for direct Wi-Fi connections on a real LAN.
-- Apple Watch dictation, waking a sleeping iPhone, opening from the watch face and notification mirroring on a real pair.
+- Apple Watch dictation, calls with the wrist down, speaker and headphone routing, waking a sleeping iPhone, Bluetooth timing, opening from the watch face and notification mirroring on a real pair.
 - A call with the iPhone app off the screen. The mechanism is in place; the Simulator can't show it.
 - Real Apple APNs and Google FCM notifications: decryption on the device, a tap opening the right chat, and an iOS Live Activity updated by a push.
 - Anywhere over mobile data and through relays, from a real phone.
@@ -129,7 +133,7 @@ Each list of what only a device shows is in [`IOS.md`](IOS.md#what-only-a-device
 - [ ] Signing: an Apple developer team, the identifiers `com.umbrel.murmur`, `.notifications`, `.live`, `.watchkitapp` and `.watchkitapp.complication`, the app group `group.com.umbrel.murmur`, and the push and Live Activity capabilities. An Android signing key, and a last look at the application id.
 - [x] The forwarder runs at `https://murmur-push.umbrel.com` with an Apple push key, and `ios/Murmur/Info.plist` (`MurmurPushURL`) points at it. Still to do: configure the Firebase project values for Android builds (`MURMUR_PUSH_URL`, `MURMUR_FCM_*`) and the forwarder's FCM service account (`FCM_KEY`), and confirm delivery on real iPhone and Android devices.
 - [x] Relay servers: Umbrel's own three, which carry only for Murmur (gate/README.md). Before release, pair a real phone away from home through each.
-- [ ] Store listings, review notes (background audio is for voice calls with an agent) and a last check of `ios/Murmur/PrivacyInfo.xcprivacy` against what shipped.
+- [ ] Store listings, review notes (background audio is for voice calls with an agent on both the phone and [the watch](IOS.md#a-call-on-the-watch)) and a last check of `ios/Murmur/PrivacyInfo.xcprivacy` against what shipped.
 
 Built, with gaps:
 

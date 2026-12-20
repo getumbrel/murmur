@@ -2,6 +2,8 @@
 
 The iPhone and iPad app shows a person's own Murmur in a web view, at home and away from it. On Apple Watch, see the main agent, read recent replies and start a chat by typing or dictating. The paired iPhone needs to be reachable and connected to a Murmur with [Watch support](../docs/IOS.md#apple-watch). There’s nothing to connect on the watch.
 
+**Call on Apple Watch** appears beside New message when your agent has a voice for dictation and reading aloud. Tap the phone, allow the microphone and talk when you see Listening. Pause or tap the Buddy to send. Hear the reply on your watch or connected headphones, then speak again. The red phone hangs up. You’ll find the call in one chat on your iPhone. [How calls work, what to test on a real pair and App Review notes](../docs/IOS.md#a-call-on-the-watch).
+
 **Call my agent** is ready in Shortcuts. On an iPhone with an Action button, go to **Settings → Action Button → Shortcut → Choose a Shortcut** and pick **Call my agent** under Murmur. Or say “Siri, call my agent in Murmur.”
 
 - [`docs/IOS.md`](../docs/IOS.md): how it works, and how to build and run it.

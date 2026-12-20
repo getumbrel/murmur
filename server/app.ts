@@ -313,7 +313,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       if (await handleSiteIcon(req, res, url)) return
       if (await handleBrowserFrames(req, res, url, requestTarget(req)?.id ?? null)) return
       if (await handleMade(req, res, url)) return
-      if (path === '/murmur/wrist') return await handleWrist(req, res)
+      if (path === '/murmur/wrist' || path === '/murmur/wrist/call') return await handleWrist(req, res, path.endsWith('/call'))
       if (await handleSaid(req, res, url)) return
       if (await handleServices(req, res, url)) return
       if (path === '/murmur/local') return sendJson(res, 200, { servers: await discoverLocal() })

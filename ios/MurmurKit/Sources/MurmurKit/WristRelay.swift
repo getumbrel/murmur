@@ -10,7 +10,12 @@ extension Relay {
   /// Use the same carrier as a press from the Lock Screen, even while the page sleeps.
   public func wrist(_ request: WristRequest, for id: String, owner: String, cookies: String, generation: UUID) async -> WristReply {
     var body: Data?
-    if case let .send(stamp, destination, draft) = request {
+    var path = "/murmur/wrist"
+    if case let .call(stamp, call) = request {
+      guard stamp == owner, let data = call.encoded else { return .problem(.changed) }
+      path += "/call"
+      body = data
+    } else if case let .send(stamp, destination, draft) = request {
       guard owner == stamp, let text = WristRequest.message(draft),
         let data = try? JSONEncoder().encode(["destination": destination, "text": text])
       else { return .problem(.changed) }
@@ -20,8 +25,9 @@ extension Relay {
     guard let dial = queue.sync(execute: { current() ? self.saved.flatMap(self.dial) : nil }) else {
       return .problem(.changed)
     }
-    let missed = WristReply.problem(body == nil ? .unavailable : .uncertain)
-    let result = await Ask.send(via: dial, body == nil ? "GET" : "POST", "/murmur/wrist", body: body,
+    var missed = WristReply.problem(.unavailable)
+    if case .send = request { missed = .problem(.uncertain) }
+    let result = await Ask.send(via: dial, body == nil ? "GET" : "POST", path, body: body,
       cookies: cookies, queue: queue, timeout: 12, current: current)
     guard let answer = try? result.get() else { return missed }
     guard queue.sync(execute: current) else { return .problem(.changed) }
@@ -31,6 +37,12 @@ extension Relay {
     }
     if answer.status == 404 { return .problem(.update) }
     if answer.status == 401 || answer.status == 403 { return .problem(.openPhone) }
+    if case .call = request, answer.status == 200 {
+      guard answer.body.count <= WristCall.jsonLimit,
+        let reply = try? JSONDecoder().decode(WristCallReply.self, from: answer.body),
+        (reply.audio?.count ?? 0) <= WristCall.partSize else { return missed }
+      return .call(reply)
+    }
     guard let reading = try? JSONDecoder().decode(Reading.self, from: answer.body) else { return missed }
     if answer.status == 409, let problem = reading.problem { return .problem(problem) }
     guard answer.status == 200 else { return missed }
