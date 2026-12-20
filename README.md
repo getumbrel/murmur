@@ -204,7 +204,7 @@ docker compose up -d
 Or run Murmur alone and point it at your Hermes. [`docs/STANDALONE.md`](docs/STANDALONE.md) has every option.
 
 ```sh
-docker run -d -p 3000:3000 -v murmur:/data ghcr.io/getumbrel/murmur:0.22
+docker run -d -p 3000:3000 -v murmur:/data ghcr.io/getumbrel/murmur:0.23
 ```
 
 Murmur comes with **Hermes 1.0.8**, and works with any **Hermes Agent 0.22.7 or newer**. If yours is older, Murmur shows you how to update it.
