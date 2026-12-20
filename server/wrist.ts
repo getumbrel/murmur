@@ -53,11 +53,13 @@ export async function recent(hermes: Pick<Hermes, 'read' | 'peek'>, agent: Agent
   const rows = listed.sessions.filter((s) =>
     s.id && !s.archived && s.message_count !== 0 && s.source !== 'bot_room' && s.source !== 'cron' && !s.title?.startsWith('Group: '),
   )
+  const byId = new Map(rows.map(row => [row.id, row]))
   const canonical = agent.canonical_session
   if (canonical?.id && !canonical.archived && canonical.message_count !== 0) {
-    rows.unshift({ ...canonical, id: canonical.resolved_id || canonical.id, title: 'Main chat' })
+    const id = canonical.resolved_id || canonical.id
+    byId.set(id, { ...canonical, ...byId.get(id), id, title: 'Main chat' })
   }
-  const latest = [...new Map(rows.map(row => [row.id, row])).values()].sort((a, b) => time(b) - time(a)).slice(0, 4)
+  const latest = [...byId.values()].sort((a, b) => time(b) - time(a)).slice(0, 4)
   const turns = currentTurns(Array.isArray(active?.sessions) ? active.sessions : [])
   const state = (id: string) => {
     const turn = turns.get(id)
@@ -81,9 +83,15 @@ export async function recent(hermes: Pick<Hermes, 'read' | 'peek'>, agent: Agent
     const title = saidBy({ role: 'user', content: chat.title || chat.preview })?.text || 'Chat'
     return { id: chat.id, title: oneLine(title, 70), reply, state: state(chat.id) }
   }))
-  const states = [...turns].flatMap(([key, turn]) =>
-    turn?.profile === agent.name || latest.some(c => c.id === key) ? [state(key)] : [],
-  )
+  // Older Hermes lists every agent's live chats, even when asked for just one.
+  const states = await Promise.all([...turns].map(async ([key, turn]) => {
+    const status = state(key)
+    if (status === 'idle') return
+    if (turn?.profile) return turn.profile === agent.name ? status : undefined
+    if (byId.has(key)) return status
+    const chat = await hermes.read<Chat>(`/api/sessions/${q(key)}?profile=${profile}`)
+    if (chat?.id === key) return status
+  }))
   const status = states.includes('waiting') ? 'waiting' : states.includes('working') ? 'working'
     : !active || active.partial || !Array.isArray(active.sessions) || states.includes('unknown') ? 'unknown' : 'idle'
   return { chats, state: status }
@@ -99,6 +107,7 @@ export function stopWrist() {
 
 export function sendFromWrist(hermes: Hermes, profile: string, text: string, current: () => boolean) {
   return new Promise<string | undefined>((resolve) => {
+    if (pending.size >= 8) return resolve(undefined)
     let started = false
     let closed = false
     let complete = false
@@ -122,7 +131,7 @@ export function sendFromWrist(hermes: Hermes, profile: string, text: string, cur
         void submit().catch(stop)
       },
       onEvent(event) {
-        if (!runtime || event.session_id !== runtime || event.type !== 'message.complete') return
+        if (!runtime || event.session_id !== runtime || (event.type !== 'message.complete' && event.type !== 'error')) return
         complete = true
         if (accepted) stop()
       },

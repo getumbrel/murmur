@@ -9,8 +9,7 @@ class CallShortcut : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
-      model.callRequested = model.shown.value.murmur
-      model.leaveOwn()
+      model.callAgent()
       startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
     finish()

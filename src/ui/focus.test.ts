@@ -42,7 +42,8 @@ beforeAll(async () => {
     Object.defineProperty(navigator, 'share', { value: async () => {} })
     if (mode === 'installed') Object.defineProperty(navigator, 'standalone', { value: true })
     if (mode === 'ios' || mode === 'android') {
-      Object.defineProperty(window, 'murmurNative', { value: { platform: mode } })
+      const rating = location.search.includes('scene=news') ? { rate() {}, anywhere: { id: 'phone' }, haptic() {} } : {}
+      Object.defineProperty(window, 'murmurNative', { value: { platform: mode, ...rating } })
     }
   })
   await page.route('**/*', (route) => {
@@ -68,6 +69,29 @@ const button = (name: string) => page.getByRole('button', { name, exact: true })
 const key = (key: string) => page.keyboard.press(key)
 const focus = () => page.evaluate(() => document.activeElement?.textContent)
 const notice = () => page.locator('[data-sonner-toast]:focus-within[data-expanded=true][data-visible=true]')
+
+it('releases the arrow keys during a rating and ignores a late reply during replay', async ({ skip }) => {
+  if (!browser) return skip()
+  await open('news&mode=ios')
+  await page.getByRole('dialog').waitFor()
+  while (await button('Next').count()) await button('Next').click()
+  await button('Done').click()
+  await button('Rate Murmur').waitFor()
+  await page.evaluate(() => { document.documentElement.dir = 'rtl' })
+  const reviews = page.getByRole('list')
+  expect(await reviews.evaluate((el) => getComputedStyle(el).direction)).toBe('ltr')
+  expect(await reviews.getByRole('listitem').count()).toBeGreaterThan(0)
+  const free = await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', cancelable: true })))
+  expect(free).toBe(true)
+  await button('Rate Murmur').click()
+  await key('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'detached' })
+  await button('Replay').click()
+  await page.getByRole('dialog').waitFor()
+  await page.evaluate(() => window.dispatchEvent(new Event('murmur:rate')))
+  await key('ArrowRight')
+  await expect.poll(() => page.locator('[aria-current=step][aria-label^="2 of "]').count()).toBe(1)
+}, 15_000)
 
 it('opens a new chat at the face and can reach the last starter at the largest size', async ({ skip }) => {
   if (!browser) return skip()

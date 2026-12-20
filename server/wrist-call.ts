@@ -9,7 +9,7 @@ import { cookieValue, onSignOut } from './access.ts'
 import { onDrop } from './connection.ts'
 import type { Hermes } from './hermes.ts'
 import { readJson, sendJson } from './http.ts'
-import { openSocket, type HermesEvent, type HermesSocket } from './socket.ts'
+import { openSocket, RpcError, type HermesEvent, type HermesSocket } from './socket.ts'
 import { compact, recording } from './wrist-audio.ts'
 
 export async function canCall(hermes: Hermes, profile: string) {
@@ -191,13 +191,20 @@ class Call {
     if (!this.runtime) {
       // A dashboard withdraws questions immediately unless the caller can
       // receive them. The phone can then resume this chat and answer there.
-      if (socket.model === 'legacy') await socket.call('client.capabilities', { server_requests: true })
+      if (socket.model === 'legacy') {
+        try {
+          await socket.call('client.capabilities', { server_requests: true })
+        } catch (error) {
+          if (!(error instanceof RpcError && error.code === -32601)) throw error
+        }
+      }
       if (!this.current || this.state !== 'thinking') return
       const chat = await socket.call<{ session_id: string; stored_session_id: string }>('session.create', { profile, source: 'desktop' })
       if (!chat.session_id || !chat.stored_session_id) return this.fail()
       this.runtime = chat.session_id
     }
-    if (!await sameAgent() || !this.current || this.state !== 'thinking') return this.end()
+    if (!await sameAgent()) return this.end()
+    if (!this.current || this.state !== 'thinking') return
     this.answering = true
     const receipt = await socket.call<{ status: string }>('prompt.submit', {
       profile, session_id: this.runtime, text, title_preview: text, surface: 'voice-live', voice_turn: true,
@@ -217,6 +224,7 @@ class Call {
         break
       case 'tool.complete': this.doing = undefined; break
       case 'message.delta': this.words = (this.words + text).slice(0, 64_000); break
+      case 'message.interim': this.words = ''; break
       case 'message.complete':
         if (p?.continuing) return
         if (p?.status && p.status !== 'complete') return this.fail()

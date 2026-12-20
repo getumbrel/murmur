@@ -111,11 +111,17 @@ function Row({ reviews, far }: { reviews: Review[]; far?: boolean }) {
   return (
     <div className={cn('rate-row flex w-max', far && 'rate-row-far')} style={{ '--n': reviews.length } as CSSProperties}>
       {[0, 1].map((copy) => (
-        <div key={copy} className={cn('flex flex-none', far ? 'gap-2.5 pr-2.5' : 'gap-3 pr-3')} aria-hidden={copy === 1 || far || undefined}>
+        <ul
+          key={copy}
+          role="list"
+          aria-label={rateWords.reviews}
+          className={cn('flex flex-none', far ? 'gap-2.5 pr-2.5' : 'gap-3 pr-3')}
+          aria-hidden={copy === 1 || far || undefined}
+        >
           {reviews.map((review) => (
-            <Card key={review.by + review.words} review={review} far={far} />
+            <li key={review.by + review.words}><Card review={review} far={far} /></li>
           ))}
-        </div>
+        </ul>
       ))}
     </div>
   )
@@ -133,6 +139,7 @@ function Flowing({ reviews, rating, stars }: { reviews: Review[]; rating: boolea
   return (
     <div className="relative aspect-[4/3] w-full">
       <div
+        dir="ltr"
         className="rate-stage absolute top-0 -right-(--sheet-r) -bottom-5 -left-(--sheet-l) animate-fade [overflow-x:clip]"
         onTouchStart={(e) => e.currentTarget.setAttribute('data-held', '')}
         onTouchEnd={(e) => { if (!e.touches.length) e.currentTarget.removeAttribute('data-held') }}
@@ -146,7 +153,7 @@ function Flowing({ reviews, rating, stars }: { reviews: Review[]; rating: boolea
           <Icon size={72} rating={rating} />
           {stars && <Stars size={18} lit />}
         </div>
-        <div className="absolute inset-x-0 bottom-8" role="list" aria-label={rateWords.reviews}>
+        <div className="absolute inset-x-0 bottom-8">
           <Row reviews={reviews} />
         </div>
       </div>

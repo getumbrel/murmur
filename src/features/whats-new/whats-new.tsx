@@ -139,7 +139,10 @@ export function WhatsNewHost() {
     return () => clearTimeout(t)
   }, [showing.open, showing.news])
 
+  const waiting = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => () => waiting.current?.(), [])
   const close = () => {
+    waiting.current?.()
     const { news, asking } = useShowing.getState()
     useShowing.setState({ open: false })
     if (news && !asking) void seeNews(news.version)
@@ -163,8 +166,6 @@ export function WhatsNewHost() {
   }
   const answer = (answer: Answer) => keepAsked({ at: Date.now(), answer })
   // Rate Murmur: the device's own question is put (or its store opens), and the sheet steps out of its way.
-  const waiting = useRef<(() => void) | undefined>(undefined)
-  useEffect(() => () => waiting.current?.(), [])
   const star = () => {
     answer('rate')
     window.open(SOURCE_URL, '_blank', 'noopener')
@@ -175,15 +176,11 @@ export function WhatsNewHost() {
     answer('rate')
     haptic('success')
     useShowing.setState({ rating: true })
-    const leave = () => {
-      waiting.current?.()
-      close()
-    }
-    const t = setTimeout(leave, RATE_MS)
-    window.addEventListener('murmur:rate', leave)
+    const t = setTimeout(close, RATE_MS)
+    window.addEventListener('murmur:rate', close)
     waiting.current = () => {
       clearTimeout(t)
-      window.removeEventListener('murmur:rate', leave)
+      window.removeEventListener('murmur:rate', close)
       waiting.current = undefined
     }
     native.rate()
@@ -317,7 +314,7 @@ export function WhatsNewSheet({
 
   // Arrow keys, while it's open (Escape is the sheet's own).
   useEffect(() => {
-    if (!open) return
+    if (!open || ask) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'ArrowRight') go(safeIndex + 1)
       else if (e.key === 'ArrowLeft') go(safeIndex - 1)
@@ -326,7 +323,7 @@ export function WhatsNewSheet({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, safeIndex, count])
+  }, [open, ask, safeIndex, count])
 
   // A finger (or a pointer) drags the track, giving at the ends, and a flick or half a slide goes on.
   const panned = useRef(false)

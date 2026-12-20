@@ -41,10 +41,12 @@ class CardChecks : Instrumentation() {
 
   private var restart: String? = null
   private var locks = false
+  private var shortcuts = false
 
   override fun onCreate(arguments: Bundle?) {
     restart = arguments?.getString("restart")
     locks = arguments?.getString("locks") == "yes"
+    shortcuts = arguments?.getString("shortcuts") == "yes"
     super.onCreate(arguments)
     start()
   }
@@ -56,6 +58,12 @@ class CardChecks : Instrumentation() {
       if (!locks) until("phone unlocked", 30_000) { Press.Allow.allowed(app) }
       window = startActivitySync(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
       app.model.carrier.ready.get(20, TimeUnit.SECONDS)
+      if (shortcuts) {
+        ratingWhileAway()
+        shortcut()
+        finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "Passed") })
+        return
+      }
       restart?.let {
         registration(it)
         finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "Passed") })
@@ -82,6 +90,45 @@ class CardChecks : Instrumentation() {
     } catch (failure: Throwable) {
       finish(Activity.RESULT_CANCELED, Bundle().apply { putString("stream", failure.stackTraceToString()) })
     }
+  }
+
+  private fun ratingWhileAway() {
+    val store = addMonitor(android.content.IntentFilter(Intent.ACTION_VIEW).apply {
+      addDataScheme("market")
+      addDataScheme("https")
+    }, null, true)
+    val done = CountDownLatch(1)
+    ui {
+      window.rate { done.countDown() }
+      callActivityOnPause(window)
+    }
+    check(done.await(10, TimeUnit.SECONDS))
+    check(store.hits == 0)
+    removeMonitor(store)
+    ui { callActivityOnResume(window) }
+  }
+
+  private fun shortcut() = ui {
+    val model = app.model
+    model.callAgent()
+    check(model.callRequested == null)
+    @Suppress("UNCHECKED_CAST")
+    val known = Relay::class.java.getDeclaredField("known").apply { isAccessible = true }.get(relay) as MutableList<Server>
+    val first = "a".repeat(64)
+    val second = "b".repeat(64)
+    for (id in listOf(first, second)) known.add(Server(Remote(id, port = 12345)))
+    model.open("/", first)
+    model.showOwn()
+    check(relay.choose(second))
+    // The shortcut arrives before the window hears about the choice.
+    check(model.shown.value.murmur?.profile == first)
+    model.callAgent()
+    check(model.callRequested?.profile == second && model.callRequested == model.shown.value.murmur)
+    model.showOwn()
+    check(model.callRequested == null)
+    model.moved(Elsewhere("example.org", true))
+    model.callAgent()
+    check(model.callRequested == null)
   }
 
   // Run with -e restart before, kill this process when the wait is

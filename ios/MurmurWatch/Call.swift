@@ -12,7 +12,7 @@ final class Call: ObservableObject {
   let agent: WristAgent
   private let owner: String
   private let audio = CallAudio()
-  private let close: () -> Void
+  private let close: (Call) -> Void
   private var id: String?
   private var turn = 0
   private var speech = WristSpeech()
@@ -23,7 +23,7 @@ final class Call: ObservableObject {
   @Published private(set) var muted = false
   @Published private(set) var detail: String?
 
-  init(agent: WristAgent, owner: String, close: @escaping () -> Void) {
+  init(agent: WristAgent, owner: String, close: @escaping (Call) -> Void) {
     self.agent = agent
     self.owner = owner
     self.close = close
@@ -170,12 +170,15 @@ final class Call: ObservableObject {
     if message == nil {
       Task {
         try? await Task.sleep(for: .seconds(1))
-        close()
+        close(self)
       }
     }
   }
 
-  func done() { close() }
+  func done() {
+    guard phase == .ended, detail != nil else { return }
+    close(self)
+  }
 
   private func hangUp() {
     guard let id else { return }

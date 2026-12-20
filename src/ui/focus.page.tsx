@@ -12,6 +12,7 @@ import { Playground } from '@/features/chat/playground'
 import { MediaProvider } from '@/features/media/context'
 import { DocumentLink } from '@/features/media/document-link'
 import { Everyone } from '@/features/share/share-sheet'
+import { useReplay, WhatsNewHost } from '@/features/whats-new/whats-new'
 import type { ChatSearch } from '@/state/search'
 import { Toasts } from './toasts'
 import '../styles.css'
@@ -113,7 +114,18 @@ function Photo() {
   )
 }
 
+function News() {
+  const replay = useReplay()
+  return (
+    <>
+      <button onClick={replay ?? undefined}>Replay</button>
+      <WhatsNewHost />
+    </>
+  )
+}
+
 const scenes = {
+  news: <News />,
   greeting: (
     <div className="h-dvh">
       <Thread
@@ -142,6 +154,10 @@ const scenes = {
   long: <Playground />,
 }
 const scene = new URLSearchParams(location.search).get('scene') as keyof typeof scenes
+if (scene === 'news') {
+  client.setQueryData(['murmur', 'anywhere'], { available: true, phones: [{ id: 'phone', added: 1 }] })
+  client.setQueryData(['murmur', 'news'], { fresh: false, seen: null })
+}
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={client}>{scenes[scene]}</QueryClientProvider>,
 )

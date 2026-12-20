@@ -64,9 +64,10 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     deadline?.cancel()
     deadline = nil
     latest = nil
-    let call = Call(agent: agent, owner: owner) { [weak self] in
-      self?.call = nil
-      self?.refresh()
+    let call = Call(agent: agent, owner: owner) { [weak self] ended in
+      guard let self, self.call === ended else { return }
+      self.call = nil
+      self.refresh()
     }
     self.call = call
     call.start()
@@ -95,7 +96,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       // A late receipt still counts until the person requests a newer reading.
       deadline = nil
       // A slow refresh shouldn't take away the words someone's reading.
-      if !sendingMessage, agent != nil, problem == nil { return }
+      if !sendingMessage, agent != nil, problem == nil { return schedule() }
       sending = false
       problem = sendingMessage ? .uncertain : .slow
     }
@@ -112,6 +113,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     // A send can overtake an older read. Only its own receipt may clear the draft.
     guard latest == id else { return }
     latest = nil
+    next?.cancel()
     deadline?.cancel()
     deadline = nil
     sending = false
@@ -135,6 +137,10 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       if ![.uncertain, .unavailable, .offline, .slow].contains(issue) { clear() }
       return
     }
+    schedule()
+  }
+
+  private func schedule() {
     guard active else { return }
     let waiting = sent != nil
     let busy = agent?.state == .working || agent?.state == .waiting

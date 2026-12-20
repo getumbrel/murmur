@@ -92,6 +92,8 @@ public struct WristCallReply: Codable, Equatable, Sendable {
 /// keep the first syllable, learn the room and ignore an isolated click.
 struct WristSpeech {
   private var floor: Float = 0.004
+  private var level: Float = 0
+  private var steady = 0
   private var lead = [Data]()
   private var sound = Data()
   private var spoken = 0
@@ -100,7 +102,7 @@ struct WristSpeech {
 
   mutating func append(_ samples: [Float]) -> Data? {
     for sample in samples {
-      frame.append(sample)
+      frame.append(sample.isFinite ? sample : 0)
       guard frame.count == 320 else { continue }  // 20 ms
       let rms = sqrt(frame.reduce(Float(0)) { $0 + $1 * $1 } / Float(frame.count))
       let loud = rms > max(0.012, floor * 3)
@@ -117,7 +119,25 @@ struct WristSpeech {
         lead.removeAll()
       }
       sound.append(bytes)
-      if loud { spoken += 1; pause = 0 } else { pause += 1 }
+      if loud {
+        spoken += 1
+        pause = 0
+        // A low hum can be louder than the room we started in. Count it
+        // as quiet only once it has held steady for a whole pause.
+        if steady == 0 || abs(rms - level) > level * 0.15 {
+          level = rms
+          steady = 0
+        }
+        steady += 1
+        if steady == 38 && level < 0.05 {
+          floor = level
+          spoken -= steady
+          pause = steady
+        }
+      } else {
+        steady = 0
+        pause += 1
+      }
       if pause >= 38 || sound.count >= 960_000 {
         if let turn = finish() { return turn }
       }
@@ -126,7 +146,7 @@ struct WristSpeech {
   }
 
   mutating func finish() -> Data? {
-    defer { self = WristSpeech() }
+    defer { self = WristSpeech(floor: floor) }
     return spoken >= 14 ? sound : nil
   }
 

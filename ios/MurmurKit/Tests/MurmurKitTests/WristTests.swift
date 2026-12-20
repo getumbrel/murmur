@@ -103,6 +103,33 @@ extension WristTests {
     XCTAssertNil(speech.finish())
   }
 
+  func testBadSamplesAreSilent() throws {
+    var speech = WristSpeech()
+    let frame = [Float.nan, .infinity, -.infinity] + [Float](repeating: 0.25, count: 317)
+    for _ in 0..<14 { XCTAssertNil(speech.append(frame)) }
+    let turn = try XCTUnwrap(speech.finish())
+    XCTAssertEqual(Array(turn.prefix(4)), [255, 255, 255, 159])
+  }
+
+  func testClickKeepsTheRoomLevel() {
+    var speech = WristSpeech()
+    XCTAssertNil(speech.append([Float](repeating: 0.01, count: 100 * 320)))
+    XCTAssertNil(speech.append([Float](repeating: 0.25, count: 320)))
+    XCTAssertNil(speech.append([Float](repeating: 0.01, count: 38 * 320)))
+    XCTAssertNil(speech.append([Float](repeating: 0.02, count: 16 * 320)))
+    XCTAssertNil(speech.finish())
+  }
+
+  func testSteadyRoomNoiseDoesntKeepATurnOpen() throws {
+    var speech = WristSpeech()
+    let room = [Float](repeating: 0.02, count: 320)
+    for _ in 0..<100 { XCTAssertNil(speech.append(room)) }
+    XCTAssertNil(speech.finish())
+    XCTAssertNil(speech.append([Float](repeating: 0.25, count: 16 * 320)))
+    for _ in 0..<37 { XCTAssertNil(speech.append(room)) }
+    XCTAssertNotNil(speech.append(room))
+  }
+
   func testLongTurnIsBounded() {
     var speech = WristSpeech()
     let second = [Float](repeating: -1, count: 16_000)

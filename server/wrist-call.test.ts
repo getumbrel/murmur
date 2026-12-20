@@ -22,8 +22,8 @@ async function setup(gated = false) {
   const hermes = instance(firstTarget())
   const url = server.url + '/murmur/wrist'
   const agent = { name: 'scout', is_default: true }
-  const settings = { ready: true, text: 'Where?', answer: 'By the lake.', approval: false, receipt: 'streaming' }
-  vi.spyOn(hermes, 'peek').mockImplementation(async ([[method]]) =>
+  const settings = { ready: true, text: 'Where?', answer: 'By the lake.', approval: false, receipt: 'streaming', capabilityError: 0 }
+  const peek = vi.spyOn(hermes, 'peek').mockImplementation(async ([[method]]) =>
     [method === 'profiles.list' ? { profiles: [agent] } : { sessions: [] }])
   vi.spyOn(hermes, 'read').mockImplementation(async <T>(path: string) =>
     (path.includes('/toolsets/') ? { providers: [{ name: 'own', is_active: true, status: settings.ready ? 'ready' : 'needs_setup' }] }
@@ -51,6 +51,7 @@ async function setup(gated = false) {
     return { close, model: 'legacy', call: async <T>(method: string, params?: Record<string, unknown>) => {
       if (method === 'client.capabilities') {
         expect(params).toEqual({ server_requests: true })
+        if (settings.capabilityError) throw new sockets.RpcError(settings.capabilityError, 'Unavailable')
         return {} as T
       }
       if (method === 'session.create') return { session_id: 'live', stored_session_id: 'saved' } as T
@@ -74,7 +75,7 @@ async function setup(gated = false) {
     return await response.json() as { id: string; audio: string; state: string }
   }
   const start = async () => (await ask({ action: 'start' })).id
-  return { agent, settings, home, post, ask, start, submitted, close, open, spoken, send, input, clip, event: () => handlers }
+  return { agent, settings, home, post, ask, start, submitted, close, open, spoken, send, peek, input, clip, event: () => handlers }
 }
 
 const audio = { action: 'audio', turn: 1, part: 0, audio: '////', last: true }
@@ -156,6 +157,52 @@ it('waits for the gateway to start a queued turn and speaks its answer once', as
   expect(await ask({ action: 'read', id, turn: 1, part: 0 })).toMatchObject({ state: 'speaking' })
   expect(spoken).toEqual(['Right here.'])
   expect(submitted).toHaveLength(1)
+})
+
+it('only skips a capabilities probe when an older Hermes lacks the method', async () => {
+  const { settings, start, ask, submitted } = await setup()
+  settings.capabilityError = -32601
+  expect((await ask({ ...audio, id: await start() })).state).toBe('speaking')
+  settings.capabilityError = -32603
+  expect((await ask({ ...audio, id: await start() })).state).toBe('failed')
+  expect(submitted).toHaveLength(1)
+})
+
+it('keeps interim words out of a reply built from deltas', async () => {
+  const { settings, start, ask, event, spoken } = await setup()
+  settings.answer = ''
+  await ask({ ...audio, id: await start() })
+  const say = (type: string, text?: string) => event().onEvent?.({ type, session_id: 'live', payload: { text } })
+  say('message.delta', 'Looking. ')
+  say('message.interim', 'Looking.')
+  say('message.delta', 'Here.')
+  say('message.complete')
+  expect(spoken).toEqual(['Here.'])
+})
+
+it('keeps a failed turn readable if the agent check finishes after the deadline', async () => {
+  const { start, ask, peek, agent, submitted } = await setup()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const id = await start()
+    const same = [{ profiles: [agent] }]
+    let finish!: () => void
+    peek.mockResolvedValueOnce(same).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve(same)
+    }))
+    const pending = ask({ ...audio, id })
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    for (let i = 0; i < 4; i++) {
+      vi.advanceTimersByTime(45_000)
+      await ask({ action: 'read', id })
+    }
+    await pending
+    finish()
+    expect((await ask({ action: 'read', id })).state).toBe('failed')
+    expect(submitted).toHaveLength(0)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('keeps long replies in the chat and speaks a short lead-in', async () => {

@@ -297,8 +297,16 @@ class Model(private val app: Application) {
 
   /** Brings up the app's own page: the Murmurs this device knows, and connecting to another. Murmur stays as it is underneath. */
   fun showOwn(path: String = "/__app/") {
+    callRequested = null
     leaving = false
     update { it.copy(own = next(Page.Kind.Shell, path), ownUp = if (it.own == null) it.murmur == null else it.ownUp, chosen = false) }
+  }
+
+  fun callAgent() {
+    leaveOwn()
+    val shown = state.value
+    val server = relay.server
+    callRequested = shown.murmur?.takeIf { shown.elsewhere == null && server != null && it.kind == Page.Kind.Murmur(server.id) }
   }
 
   /** The app's own page is done with. Back to the Murmur that was there, as it was, or on to the one just chosen. */

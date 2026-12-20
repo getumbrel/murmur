@@ -19,6 +19,7 @@ it('reads just the newest four conversations, including the main chat, with plai
     { id: 'archive', last_active: 30, archived: true },
     { id: 'group', title: 'Group: Trip', last_active: 29 },
     { id: 'run', source: 'cron', last_active: 28 },
+    { id: 'main', title: 'Bot Chat', last_active: 5 },
     ...[1, 2, 3, 4].map(n => ({ id: String(n), title: 'Walk ' + n, last_active: n })),
   ]
   const messages = [
@@ -35,12 +36,53 @@ it('reads just the newest four conversations, including the main chat, with plai
   const result = await recent({
     read,
     peek: async () => [{ sessions: [{ id: 'r', session_key: '3', status: 'waiting' }] }],
-  }, { ...agent, canonical_session: { id: 'main', last_active: 5 } })
+  }, { ...agent, canonical_session: { id: 'root', resolved_id: 'main', last_active: 5 } })
   expect(paths).toHaveLength(5)
   expect(result.state).toBe('waiting')
   expect(result.chats.map(c => c.id)).toEqual(['main', '4', '3', '2'])
   expect(result.chats[0]).toMatchObject({ title: 'Main chat', reply: 'Meet at six.', state: 'idle' })
   expect(result.chats[2].state).toBe('waiting')
+})
+
+it('counts work beyond the four shown chats without counting another agent’s turns', async () => {
+  const sessions = [5, 4, 3, 2, 1].map(n => ({ id: String(n), last_active: n }))
+  const active = [
+    { id: 'r1', session_key: '1', status: 'working' },
+    { id: 'r2', session_key: 'other', status: 'waiting' },
+  ]
+  const hermes = {
+    read: async <T>(path: string) => (path.includes('/messages?') ? { messages: [] }
+      : path.includes('/sessions?') ? { sessions } : path === '/api/sessions/old?profile=default' ? { id: 'old' } : null) as T,
+    peek: async () => [{ sessions: active }],
+  }
+  const home = await recent(hermes, agent)
+  expect(home.chats.map(c => c.id)).toEqual(['5', '4', '3', '2'])
+  expect(home.state).toBe('working')
+  active.push({ id: 'r3', session_key: 'old', status: 'waiting' })
+  expect((await recent(hermes, agent)).state).toBe('waiting')
+})
+
+it('bounds open sends and releases a slot on an error from the same session', async () => {
+  const close = vi.fn()
+  const events: ((event: sockets.HermesEvent) => void)[] = []
+  const open = vi.spyOn(sockets, 'openSocket').mockImplementation((_, handlers) => {
+    events.push(handlers!.onEvent!)
+    queueMicrotask(() => handlers?.onOpen?.())
+    return {
+      close,
+      call: async <T>(method: string) => (method === 'session.create'
+        ? { session_id: 'live', stored_session_id: 'saved' } : { status: 'streaming' }) as T,
+    }
+  })
+  const send = () => sendFromWrist({} as ReturnType<typeof instance>, 'default', 'Hello', () => true)
+  for (let i = 0; i < 8; i++) expect(await send()).toBe('saved')
+  events[0]({ type: 'error', session_id: 'other' })
+  expect(close).not.toHaveBeenCalled()
+  expect(await send()).toBeUndefined()
+  expect(open).toHaveBeenCalledTimes(8)
+  events[0]({ type: 'error', session_id: 'live' })
+  expect(close).toHaveBeenCalledOnce()
+  expect(await send()).toBe('saved')
 })
 
 it('keeps a longer reading for the watch and never claims idle on a missing reading', async () => {

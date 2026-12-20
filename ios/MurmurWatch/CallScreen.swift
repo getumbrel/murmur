@@ -48,7 +48,9 @@ struct CallScreen: View {
         if call.phase == .ended {
           Button("Done", action: call.done)
             .frame(maxWidth: 110)
-            .opacity(call.detail == nil ? 0 : 1)
+            .opacity(notice ? 1 : 0)
+            .allowsHitTesting(notice)
+            .accessibilityHidden(!notice)
         } else {
           HStack(spacing: 20) {
             Button(action: call.mute) {

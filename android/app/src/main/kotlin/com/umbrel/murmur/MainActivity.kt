@@ -569,15 +569,16 @@ class MainActivity : ComponentActivity() {
     ratingShown = false
     var told = false
     val tell = { if (!told) { told = true; done() } }
+    fun canShow() = !isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
     val end = { shown: Boolean ->
       rating = false
       onRatingShown = null
-      if (!shown && !isFinishing && !isDestroyed) openStore()
+      if (!shown && canShow()) openStore()
       tell()
     }
     val reviews = ReviewManagerFactory.create(this)
     reviews.requestReviewFlow().addOnCompleteListener { request ->
-      if (!request.isSuccessful || isFinishing || isDestroyed) return@addOnCompleteListener end(false)
+      if (!request.isSuccessful || !canShow()) return@addOnCompleteListener end(false)
       onRatingShown = tell
       val began = SystemClock.elapsedRealtime()
       reviews.launchReviewFlow(this, request.result).addOnCompleteListener {
