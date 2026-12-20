@@ -108,9 +108,9 @@ Murmur depends on a lot of Hermes behaviour that no type can describe, such as h
 - **A Hermes without the plugin.** The stock image skips email unless you supply `murmur-mail`. An Umbrel build or a run with a plugin supplied fails if the plugin is missing. To test a build of [getumbrel/hermes-agent-umbrel](https://github.com/getumbrel/hermes-agent-umbrel) before it's released and pinned, build it and point the suite at it:
   ```sh
   # in a hermes-agent-umbrel checkout
-  docker build -t murmur-local/hermes-agent-umbrel:v1.0.2-mail .
+  docker build -t murmur-local/hermes-agent-umbrel:v1.0.8-mail .
   # here
-  HERMES_IMAGE=murmur-local/hermes-agent-umbrel:v1.0.2-mail npm run test:contract
+  HERMES_IMAGE=murmur-local/hermes-agent-umbrel:v1.0.8-mail npm run test:contract
   ```
   Or put the plugin into any image as it starts: `MURMUR_MAIL_PLUGIN=<hermes-agent-umbrel>/umbrel-context/plugins/murmur-mail` tests a working copy without building (into the pinned image, say), and `MURMUR_MAIL_PLUGIN=pinned` takes the one in the pinned Umbrel image. `MURMUR_MAIL_PLUGIN=add` puts nothing in: the email tests have Murmur add it from GitHub, the way it does for a Hermes of someone's own (`addMailPlugin`), so Hermes needs to reach github.com. The plugin's own unit tests live with it, in that repo's `tests/`.
 - **Another Hermes.** Set `HERMES_IMAGE` to test against a different image, for example `HERMES_IMAGE=nousresearch/hermes-agent:latest npm run test:contract`.
@@ -125,8 +125,8 @@ When the suite finds something new about Hermes, add a test for it here, rather 
 1. Find the new tag, and the digest of `ghcr.io/getumbrel/hermes-agent-umbrel` at that tag (the image the Hermes Agent app on umbrelOS uses, [`hermes-agent/docker-compose.yml`](https://github.com/getumbrel/umbrel-apps/blob/master/hermes-agent/docker-compose.yml) in umbrel-apps).
 2. Copy the files in, with Hermes's MIT license (its notice has to ship with the copy; the Docker image carries it as `licenses/hermes-agent.LICENSE`):
    ```sh
-   TAG=v1.0.2
-   for f in gateway-contract.generated.ts gateway-events.ts gateway-liveness-policy.ts json-rpc-channel.ts json-rpc-gateway.ts user-device.ts websocket-url.ts; do
+   TAG=v1.0.8
+   for f in gateway-contract.generated.ts gateway-events.ts gateway-failure.ts gateway-liveness-policy.ts json-rpc-channel.ts json-rpc-gateway.ts user-device.ts websocket-url.ts; do
      curl -fsSL "https://raw.githubusercontent.com/NousResearch/hermes-agent/$TAG/apps/shared/src/$f" -o "src/hermes/vendor/$f"
    done
    curl -fsSL "https://raw.githubusercontent.com/NousResearch/hermes-agent/$TAG/LICENSE" -o src/hermes/vendor/LICENSE

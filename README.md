@@ -207,7 +207,7 @@ Or run Murmur alone and point it at your Hermes. [`docs/STANDALONE.md`](docs/STA
 docker run -d -p 3000:3000 -v murmur:/data ghcr.io/getumbrel/murmur:0.22
 ```
 
-Murmur comes with **Hermes 1.0.2**, and works with any **Hermes Agent 0.22.7 or newer**. If yours is older, Murmur shows you how to update it.
+Murmur comes with **Hermes 1.0.8**, and works with any **Hermes Agent 0.22.7 or newer**. If yours is older, Murmur shows you how to update it.
 
 ## How it works
 

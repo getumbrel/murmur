@@ -74,7 +74,7 @@ beforeAll(async () => {
     throw new Error(
       `The Hermes image under test (${hermes.image}) has no murmur-mail plugin, so Murmur can't offer email. ` +
         'Pin a getumbrel/hermes-agent-umbrel release that bundles murmur-mail in umbrel/murmur/docker-compose.yml, ' +
-        'test a local build (HERMES_IMAGE=murmur-local/hermes-agent-umbrel:v1.0.2-mail npm run test:contract), ' +
+        'test a local build (HERMES_IMAGE=murmur-local/hermes-agent-umbrel:v1.0.8-mail npm run test:contract), ' +
         'or put the plugin into this image: MURMUR_MAIL_PLUGIN=pinned (the pinned image’s), MURMUR_MAIL_PLUGIN=<its folder>, ' +
         'or MURMUR_MAIL_PLUGIN=add (Murmur adds it from GitHub).',
     )
