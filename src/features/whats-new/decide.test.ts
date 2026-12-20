@@ -53,7 +53,11 @@ describe('the release with the stores, the one-press call and the Watch', () => 
   it('tells a browser all three, an iPhone the call and the Watch, an Android phone only the call', () => {
     expect(pictures({ native: false, devices: true })).toEqual(['stores', 'shortcut', 'watch'])
     expect(pictures({ native: true, devices: true, platform: 'ios' })).toEqual(['shortcut', 'watch'])
-    expect(pictures({ native: true, devices: true, platform: 'android' })).toEqual(['shortcut'])
+    expect(pictures({ native: true, devices: true, platform: 'android' })).toEqual(['shortcut-android'])
+  })
+  it('shows an Android phone its own way to call in one press', () => {
+    const [slide] = slidesFor(RELEASES['0.22.2'], { native: true, devices: true, platform: 'android' })
+    expect(slide).toMatchObject({ title: 'Call your agent in one press', body: 'Hold Murmur’s icon, then drag Call my agent onto your Home screen.' })
   })
 })
 

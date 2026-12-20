@@ -26,6 +26,8 @@ export type Slide = {
   devices?: true
   /** About something an iPhone brings (the Watch app): left out in the Android app. */
   iphone?: true
+  /** How the Android app shows and says it, where an Android phone does it another way. */
+  android?: Pick<Slide, 'picture' | 'alt' | 'body'>
 }
 
 // The first version after 0.20.0, whether the next build is a patch or a minor release.
@@ -46,6 +48,11 @@ export const RELEASES: Record<string, Slide[]> = {
       title: 'Call your agent in one press',
       body: 'Put Call my agent on your iPhone’s Action button, or on your Android Home screen.',
       devices: true,
+      android: {
+        picture: 'shortcut-android',
+        alt: 'Holding Murmur’s icon on Android shows Call my agent.',
+        body: 'Hold Murmur’s icon, then drag Call my agent onto your Home screen.',
+      },
     },
     {
       picture: 'watch',

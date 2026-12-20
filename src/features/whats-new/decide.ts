@@ -19,11 +19,13 @@ export type Where = {
 
 export type News = { version: string; slides: Slide[] }
 
-/** A release's slides as this page shows them: some aren't for an app, or for a Murmur without Devices. */
+/** A release's slides as this page shows them: some aren't for an app, or for a Murmur without Devices, and the Android app has its own way to show a few. */
 export function slidesFor(slides: Slide[], { native, devices, platform }: Pick<Where, 'native' | 'devices' | 'platform'>) {
-  return slides.filter(
-    (slide) => !(slide.browserOnly && native) && !(slide.devices && devices !== true) && !(slide.iphone && platform === 'android'),
-  )
+  return slides
+    .filter(
+      (slide) => !(slide.browserOnly && native) && !(slide.devices && devices !== true) && !(slide.iphone && platform === 'android'),
+    )
+    .map((slide) => (platform === 'android' && slide.android ? { ...slide, ...slide.android } : slide))
 }
 
 /** The releases up to this one, newest first. */
