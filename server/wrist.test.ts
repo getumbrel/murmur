@@ -140,3 +140,101 @@ it('pins a new chat to the agent shown, accepts an early completion and rejects 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+it.each(['legacy', 'gateway'] as const)('continues a saved chat once on the %s, even across a reconnect or a lost receipt', async model => {
+  const hermes = {} as ReturnType<typeof instance>
+  hermes.peek = async () => [{ profiles: [agent] }]
+  const reply = { chat: 'saved', after: '12' }
+  const live = model === 'gateway' ? 'saved' : 'runtime'
+  const calls: [string, unknown][] = []
+  const close = vi.fn()
+  let reopen: (() => void) | undefined
+  vi.spyOn(sockets, 'openSocket').mockImplementation((_, handlers) => {
+    reopen = handlers?.onOpen
+    queueMicrotask(() => handlers?.onOpen?.())
+    return { close, model, call: async <T>(method: string, params?: Record<string, unknown>) => {
+      calls.push([method, params])
+      if (method === 'session.resume') return (model === 'gateway'
+        ? { session_id: live, stored_session_id: 'saved', running: false }
+        : { session_id: live, session_key: 'saved', status: 'idle' }) as T
+      return { status: 'streaming' } as T
+    } }
+  })
+  const send = () => sendFromWrist(hermes, 'default', 'Again', () => true, reply)
+  expect(await send()).toBe('saved')
+  reopen?.()
+  expect(close).toHaveBeenCalledOnce()
+  expect(await send()).toBeUndefined()
+  expect(calls.slice(0, 2)).toEqual([
+    ['session.resume', { session_id: 'saved', profile: 'default', source: 'desktop', omit_messages: true, lazy: true }],
+    ['prompt.submit', { session_id: live, profile: 'default', text: 'Again' }],
+  ])
+  expect(calls.filter(([method]) => method === 'prompt.submit')).toHaveLength(1)
+})
+
+it('never submits when resume finds work, a question, a different chat or a different agent', async () => {
+  const call = vi.fn()
+  vi.spyOn(sockets, 'openSocket').mockImplementation((_, handlers) => {
+    queueMicrotask(() => handlers?.onOpen?.())
+    return { model: 'gateway', close: vi.fn(), call }
+  })
+  for (const change of [
+    { session_id: 'other' }, { stored_session_id: 'other' }, { info: { profile_name: 'other' } },
+    { running: true }, { status: 'starting' }, { prompts: [{}] }, { pending_approval: {} },
+  ]) {
+    call.mockResolvedValue({ session_id: 'saved', ...change })
+    expect(await sendFromWrist({} as ReturnType<typeof instance>, 'default', 'Hello', () => true,
+      { chat: 'saved', after: '12' })).toBeUndefined()
+  }
+  expect(call.mock.calls.every(([method]) => method === 'session.resume')).toBe(true)
+})
+
+it('checks the main agent’s reading again before replying, including its main chat', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wrist-'))
+  const server = await startServer({ port: 0, host: '127.0.0.1', dataDir: dir, env: { HERMES_URL: 'http://localhost:1' } })
+  try {
+    const target = instance(firstTarget())
+    const sessions = [
+      { id: 'other', profile: 'other' }, { id: 'group', title: 'Group: Walk' }, { id: 'room', source: 'bot_room' },
+      { id: 'run', source: 'cron' }, { id: 'old', archived: true }, { id: 'call', source: 'desktop' },
+    ]
+    let active: object | null = { sessions: [] }
+    const profile = { ...agent, canonical_session: { id: 'root', resolved_id: 'main' } }
+    vi.spyOn(target, 'peek').mockImplementation(async ([[method]]) =>
+      [method === 'profiles.list' ? { profiles: [profile] } : active])
+    const messages = [{ id: 12, role: 'assistant', content: 'By the lake.' }]
+    vi.spyOn(target, 'read').mockImplementation(async <T>(path: string) =>
+      (path.includes('/messages?') ? { messages } : { sessions }) as T)
+    const open = vi.spyOn(sockets, 'openSocket').mockImplementation((_, handlers) => {
+      queueMicrotask(() => handlers?.onOpen?.())
+      return { close: vi.fn(), model: 'gateway', call: async <T>(method: string, params?: Record<string, unknown>) =>
+        (method === 'session.resume' ? { session_id: params?.session_id } : { status: 'started' }) as T }
+    })
+    const url = server.url + '/murmur/wrist'
+    const { home } = await (await fetch(url)).json() as { home: { destination: string; chats: object[] } }
+    expect(home.chats).toEqual(['call', 'main'].map(id => expect.objectContaining({ id, replyTo: '12' })))
+    const post = (body: object, origin = server.url) => fetch(url, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ destination: home.destination, chat: 'call', after: '12', reply: 'Again', ...body }),
+    })
+    for (const chat of ['other', 'group', 'room', 'run', 'old', 'root', 'missing']) expect((await post({ chat })).status).toBe(409)
+    for (const body of [{ chat: '' }, { chat: null }, { text: 'New' }, { reply: ' ' }, { reply: '🙂'.repeat(1025) }])
+      expect((await post(body)).status).toBe(400)
+    expect((await post({ destination: 'other' })).status).toBe(409)
+    expect((await post({}, 'https://elsewhere.example')).status).toBe(403)
+    expect((await post({ after: '11' })).status).toBe(409)
+    for (active of [null, { partial: true, sessions: [] }, ...['working', 'waiting'].map(status =>
+      ({ sessions: [{ id: 'live', session_key: 'call', status }] }))])
+      expect(await (await post({})).json()).toEqual({ problem: 'chatChanged' })
+    active = { sessions: [] }
+    messages.push({ id: 13, role: 'user', content: 'Before you go' })
+    expect((await post({})).status).toBe(409)
+    messages.pop()
+    expect(open).not.toHaveBeenCalled()
+    for (const chat of ['call', 'main']) expect(await (await post({ chat })).json()).toEqual({ sent: chat })
+    expect((await post({})).status).toBe(409)
+  } finally {
+    await server.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

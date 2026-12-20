@@ -2,6 +2,54 @@ import XCTest
 @testable import MurmurKit
 
 final class WristTests: XCTestCase {
+  func testOpeningAndRaisingTheWristWaitForTheLink() {
+    var reading = WristReading()
+    let start = ContinuousClock.now
+    reading.visible(true)
+    XCTAssertEqual(reading.check(reachable: false, now: start), .wait)
+    XCTAssertEqual(reading.check(reachable: true, now: start + .milliseconds(150)), .read)
+    reading.answered()
+    XCTAssertEqual(reading.check(reachable: false, now: start + .seconds(30)), .wait)
+    reading.visible(false)
+    XCTAssertEqual(reading.check(reachable: false, now: start + .seconds(90)), .ignore)
+    XCTAssertEqual(reading.check(reachable: true, now: start + .seconds(90)), .ignore)
+    reading.visible(true)
+    XCTAssertEqual(reading.check(reachable: false, now: start + .seconds(91)), .wait)
+    XCTAssertEqual(reading.check(reachable: true, now: start + .seconds(92)), .read)
+  }
+
+  func testFlappingAndFailedReadsCannotHideARealDisconnect() {
+    var reading = WristReading()
+    let start = ContinuousClock.now
+    reading.visible(true)
+    XCTAssertEqual(reading.check(reachable: false, now: start), .wait)
+    XCTAssertEqual(reading.check(reachable: true, now: start + .seconds(2)), .read)
+    XCTAssertEqual(reading.check(reachable: false, now: start + .seconds(4)), .wait)
+    XCTAssertEqual(reading.check(reachable: false, now: start + .seconds(5)), .offline)
+    XCTAssertEqual(reading.check(reachable: true, now: start + .seconds(6)), .read)
+    reading.answered()
+    XCTAssertEqual(reading.check(reachable: false, now: start + .seconds(7)), .wait)
+  }
+
+  func testOnlyAFinishedAnswerOffersReplyAndOnlyANewOneEndsTheWait() {
+    func home(_ state: WristAgent.State, _ row: String?, id: String = "walk") -> WristAgent {
+      let chat = WristAgent.Chat(id: id, title: "Walk", reply: "At noon.", replyTo: row, state: state)
+      return WristAgent(destination: "first", name: "Scout", seed: "default", hue: 278, state: .working, canCall: nil, chats: [chat])
+    }
+    let sent = WristSent(chat: "walk", after: "2")
+    for state in [WristAgent.State.working, .waiting, .unknown] {
+      XCTAssertFalse(home(state, "2").chats[0].canReply)
+      XCTAssertFalse(sent.answered(in: home(state, "2")))
+    }
+    XCTAssertFalse(home(.idle, nil).chats[0].canReply)
+    XCTAssertTrue(home(.idle, "2").chats[0].canReply)
+    XCTAssertFalse(sent.answered(in: home(.idle, nil)))
+    XCTAssertFalse(sent.answered(in: home(.idle, "2")))
+    XCTAssertFalse(sent.answered(in: home(.idle, "4", id: "other")))
+    XCTAssertTrue(sent.answered(in: home(.idle, "4")))
+    XCTAssertTrue(WristSent(chat: "walk", after: nil).answered(in: home(.idle, nil)))
+  }
+
   func testWords() {
     XCTAssertNil(WristRequest.message("  \n"))
     XCTAssertEqual(WristRequest.message(" Café ☕️ \n"), "Café ☕️")
@@ -29,6 +77,7 @@ final class WristTests: XCTestCase {
     XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("a=b"))
     guard case let .home(owner, agent) = reply else { return XCTFail("Missing home") }
     XCTAssertEqual(agent.chats.first?.reply, words)
+    XCTAssertFalse(agent.chats[0].canReply)
     XCTAssertEqual(agent.state, .working)
     server.answer { _ in (200, [], #"{"sent":"new"}"#) }
     let request = WristRequest.send(owner: owner, destination: agent.destination, text: " Hello ")
@@ -38,6 +87,37 @@ final class WristTests: XCTestCase {
     XCTAssertEqual(server.requests.last?["Cookie"], "a=b")
     let body = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(server.bodies.last))
     XCTAssertEqual(body, ["text": "Hello", "destination": "first"])
+  }
+
+  func testReplyCannotBecomeANewChatOrBeRetriedByThePhone() async throws {
+    let server = try Upstairs()
+    defer { server.stop() }
+    let relay = try relay(to: server)
+    relay.stop()
+    let id = Self.murmurID
+    let request = WristRequest.reply(owner: "mine", destination: "first", chat: "walk", after: "2", text: " When? ")
+    let bytes = try JSONEncoder().encode(request)
+    XCTAssertEqual(try JSONDecoder().decode(WristRequest.self, from: bytes), request)
+    func send(owner: String = "mine") async -> WristReply {
+      await relay.wrist(request, for: id, owner: owner, cookies: "a=b", generation: relay.generation(id))
+    }
+    let changed = await send(owner: "another")
+    XCTAssertEqual(changed, .problem(.changed))
+    XCTAssertTrue(server.requests.isEmpty)
+    server.answer { _ in (200, [], #"{"sent":"walk"}"#) }
+    let sent = await send()
+    XCTAssertEqual(sent, .sent("walk"))
+    XCTAssertEqual(server.requests.first?.startLine, "POST /murmur/wrist HTTP/1.1")
+    XCTAssertEqual(server.requests.first?["Cookie"], "a=b")
+    let body = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(server.bodies.first))
+    XCTAssertEqual(body, ["destination": "first", "chat": "walk", "after": "2", "reply": "When?"])
+    server.answer { _ in (200, [], #"{"sent":"other"}"#) }
+    let wrong = await send()
+    XCTAssertEqual(wrong, .problem(.uncertain))
+    server.answer { _, _, wire in wire.finish() }
+    let lost = await send()
+    XCTAssertEqual(lost, .problem(.uncertain))
+    XCTAssertEqual(server.requests.count, 3)
   }
 
   func testNothingFollowsAChangeOfOwnerOrMurmur() async throws {

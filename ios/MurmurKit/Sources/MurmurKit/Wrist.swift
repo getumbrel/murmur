@@ -5,6 +5,8 @@ public enum WristRequest: Codable, Equatable, Sendable {
   case read
   case call(owner: String, request: WristCall)
   case send(owner: String, destination: String, text: String)
+  // A phone that only knows how to start chats must reject a reply.
+  case reply(owner: String, destination: String, chat: String, after: String, text: String)
 
   public static func message(_ draft: String) -> String? {
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -19,7 +21,7 @@ public enum WristReply: Codable, Equatable, Sendable {
   case problem(Problem)
 
   public enum Problem: String, Codable, Sendable {
-    case connect, noAgent, noVoice, changed, openPhone, update, unavailable, offline, slow, uncertain
+    case connect, noAgent, noVoice, changed, chatChanged, openPhone, update, unavailable, offline, slow, uncertain
   }
 }
 
@@ -32,7 +34,10 @@ public struct WristAgent: Codable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let reply: String?
+    public let replyTo: String?
     public let state: State
+
+    var canReply: Bool { state == .idle && reply != nil && replyTo?.isEmpty == false }
   }
 
   public let destination: String
@@ -42,6 +47,42 @@ public struct WristAgent: Codable, Equatable, Sendable {
   public let state: State
   public let canCall: Bool?
   public let chats: [Chat]
+}
+
+struct WristSent {
+  let chat: String
+  let after: String?
+  private let at = ContinuousClock.now
+  var recent: Bool { ContinuousClock.now - at < .seconds(60) }
+
+  func answered(in agent: WristAgent) -> Bool {
+    guard let latest = agent.chats.first(where: { $0.id == chat }), latest.reply != nil else { return false }
+    guard let after else { return true }
+    return latest.replyTo != nil && latest.replyTo != after
+  }
+}
+
+// The link can still be waking when activation finishes. A reachability
+// change can prompt a read, but only an answer starts the clock afresh.
+struct WristReading {
+  enum Step { case ignore, read, wait, offline }
+  private(set) var active = false
+  private var missing: ContinuousClock.Instant?
+
+  mutating func visible(_ visible: Bool) {
+    active = visible
+    missing = nil
+  }
+
+  mutating func answered() { missing = nil }
+
+  mutating func check(reachable: Bool, now: ContinuousClock.Instant = .now) -> Step {
+    guard active else { return .ignore }
+    if reachable { return .read }
+    if let missing, now - missing >= .seconds(5) { return .offline }
+    if missing == nil { missing = now }
+    return .wait
+  }
 }
 
 // Keep audio binary over the live link. Only the phone's HTTP request uses

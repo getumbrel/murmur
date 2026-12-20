@@ -8,31 +8,39 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   @Published private(set) var agent: WristAgent?
   @Published private(set) var problem: WristReply.Problem?
   @Published private(set) var sending = false
-  @Published private(set) var sent: String?
+  @Published private(set) var sent: WristSent?
   @Published var draft = ""
-  @Published var path: [String] = []
+  @Published var path: [String] = [] {
+    didSet { if path != oldValue { draft = "" } }
+  }
   private var owner = ""
-  private var active = false
+  private var reading = WristReading()
   private var latest: UUID?
   private var next: Task<Void, Never>?
   private var deadline: Task<Void, Never>?
-  private var sentAt: Date?
 
   func visible(_ visible: Bool) {
-    active = visible
+    reading.visible(visible)
     next?.cancel()
-    guard active else { return }
+    guard call == nil, !sending else { return }
+    // A read begun before wrist-down can't report a failure on waking.
+    deadline?.cancel()
+    deadline = nil
+    latest = nil
+    if problem == .offline || problem == .slow { problem = nil }
+    guard visible else { return }
+    WCSession.default.delegate = self
+    retry()
+  }
+
+  func retry() {
     let session = WCSession.default
-    session.delegate = self
-    if session.activationState == .activated { refresh() }
-    else { session.activate() }
+    if session.activationState != .activated { session.activate() }
+    refresh()
   }
 
   nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
-    Task { @MainActor in
-      if activationState == .activated { refresh() }
-      else { problem = .openPhone }
-    }
+    Task { @MainActor in refresh() }
   }
 
   nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
@@ -41,21 +49,30 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
         if call.phase != .connecting && !session.isReachable { call.end("Can’t reach your iPhone.") }
         return
       }
-      if session.isReachable { refresh() }
-      else if !sending { problem = .offline }
+      refresh()
     }
   }
 
-  func refresh() {
-    guard active, call == nil, deadline == nil else { return }
+  private func refresh() {
+    guard call == nil, deadline == nil, !sending else { return }
     let session = WCSession.default
-    guard session.activationState == .activated else { return session.activate() }
-    guard session.isReachable else {
+    check(reachable: session.activationState == .activated && session.isReachable)
+  }
+
+  private func check(reachable: Bool) {
+    next?.cancel()
+    switch reading.check(reachable: reachable) {
+    case .ignore: return
+    case .read:
+      ask(.read)
+    case .wait:
+      next = Task {
+        try? await Task.sleep(for: .seconds(1))
+        if !Task.isCancelled { refresh() }
+      }
+    case .offline:
       problem = .offline
-      return
     }
-    if agent == nil { problem = nil }
-    ask(.read)
   }
 
   func dial() {
@@ -73,14 +90,22 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     call.start()
   }
 
-  func send() {
+  func send(in chat: WristAgent.Chat?) {
     guard !sending, let agent, let text = WristRequest.message(draft) else { return }
+    guard path.last == chat?.id else { return }
+    let request: WristRequest
+    if let chat {
+      guard chat.canReply, let after = chat.replyTo, agent.chats.contains(chat), sent?.chat != chat.id else { return }
+      request = .reply(owner: owner, destination: agent.destination, chat: chat.id, after: after, text: text)
+    } else {
+      request = .send(owner: owner, destination: agent.destination, text: text)
+    }
     guard WCSession.default.isReachable else {
       problem = .offline
       return
     }
     sending = true
-    ask(.send(owner: owner, destination: agent.destination, text: text))
+    ask(request)
   }
 
   private func ask(_ request: WristRequest) {
@@ -95,8 +120,6 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       guard !Task.isCancelled, latest == id else { return }
       // A late receipt still counts until the person requests a newer reading.
       deadline = nil
-      // A slow refresh shouldn't take away the words someone's reading.
-      if !sendingMessage, agent != nil, problem == nil { return schedule() }
       sending = false
       problem = sendingMessage ? .uncertain : .slow
     }
@@ -116,6 +139,8 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     next?.cancel()
     deadline?.cancel()
     deadline = nil
+    if !sending, reply == .problem(.offline) { return check(reachable: false) }
+    reading.answered()
     sending = false
     problem = nil
     switch reply {
@@ -123,14 +148,11 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       if stamp != owner || home.destination != agent?.destination { clear() }
       owner = stamp
       agent = home
-      if let sent, home.chats.contains(where: { $0.id == sent && $0.reply != nil }) || (sentAt?.timeIntervalSinceNow ?? 0) <= -60 {
-        self.sent = nil
-      }
+      if sent?.answered(in: home) == true { sent = nil }
     case .call: return
     case .sent(let chat):
       draft = ""
-      sent = chat
-      sentAt = Date()
+      sent = WristSent(chat: chat, after: agent?.chats.first { $0.id == chat }?.replyTo)
       path = [chat]
     case .problem(let issue):
       problem = issue
@@ -141,8 +163,8 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   private func schedule() {
-    guard active else { return }
-    let waiting = sent != nil
+    guard reading.active else { return }
+    let waiting = sent?.recent == true
     let busy = agent?.state == .working || agent?.state == .waiting
     next = Task {
       try? await Task.sleep(for: .seconds(waiting ? 3 : busy ? 6 : 30))

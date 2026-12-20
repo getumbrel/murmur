@@ -73,44 +73,7 @@ private struct Home: View {
         .accessibilityElement(children: .combine)
         .padding(.bottom, 2)
 
-        if phone.draft.isEmpty {
-          HStack(spacing: 6) {
-            TextFieldLink("New message", prompt: Text("Message \(agent.name)")) { words in
-              phone.draft = words.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.72)
-            .buttonStyle(.borderedProminent)
-            .tint(accent)
-            .foregroundStyle(.black)
-            if agent.canCall == true {
-              Button(action: phone.dial) {
-                Image(systemName: "phone.fill")
-                  .foregroundStyle(accent)
-                  .frame(width: 44, height: 44)
-                  .background(accent.opacity(0.22), in: Circle())
-              }
-              .buttonStyle(.plain)
-              .accessibilityLabel("Call \(agent.name)")
-            }
-          }
-        } else {
-          Text(phone.draft)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-          if phone.draft.utf8.count > 4096 {
-            Text("Shorten your message to send it.").font(.footnote)
-          }
-          Button(action: phone.send) {
-            if phone.sending { ProgressView().accessibilityLabel("Sending") }
-            else { Label("Send", systemImage: "arrow.up").foregroundStyle(.black) }
-          }
-          .buttonStyle(.borderedProminent)
-          .tint(accent)
-          .disabled(phone.sending || WristRequest.message(phone.draft) == nil)
-          Button("Cancel", role: .cancel) { phone.draft = "" }
-            .disabled(phone.sending)
-        }
+        Composer(agent: agent, chat: nil)
         if phone.draft.isEmpty && !agent.chats.isEmpty {
           Text("Recent chats")
             .font(.footnote.weight(.medium))
@@ -141,6 +104,55 @@ private struct Home: View {
   }
 }
 
+private struct Composer: View {
+  @EnvironmentObject var phone: Phone
+  let agent: WristAgent
+  let chat: WristAgent.Chat?
+
+  var body: some View {
+    let accent = Oklch(0.72, 0.19, agent.hue).color
+    if phone.draft.isEmpty {
+      HStack(spacing: 6) {
+        TextFieldLink(chat == nil ? "New message" : "Reply", prompt: Text("Message \(agent.name)")) { words in
+          guard phone.agent?.destination == agent.destination, phone.path.last == chat?.id else { return }
+          phone.draft = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.72)
+        .buttonStyle(.borderedProminent)
+        .tint(accent)
+        .foregroundStyle(.black)
+        if chat == nil && agent.canCall == true {
+          Button(action: phone.dial) {
+            Image(systemName: "phone.fill")
+              .foregroundStyle(accent)
+              .frame(width: 44, height: 44)
+              .background(accent.opacity(0.22), in: Circle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Call \(agent.name)")
+        }
+      }
+    } else {
+      Text(phone.draft)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+      if phone.draft.utf8.count > 4096 {
+        Text("Shorten your message to send it.").font(.footnote)
+      }
+      Button { phone.send(in: chat) } label: {
+        if phone.sending { ProgressView().accessibilityLabel("Sending") }
+        else { Label("Send", systemImage: "arrow.up").foregroundStyle(.black) }
+      }
+      .buttonStyle(.borderedProminent)
+      .tint(accent)
+      .disabled(phone.sending || WristRequest.message(phone.draft) == nil)
+      Button("Cancel", role: .cancel) { phone.draft = "" }
+        .disabled(phone.sending)
+    }
+  }
+}
+
 private struct Answer: View {
   @EnvironmentObject var phone: Phone
   let agent: WristAgent
@@ -160,16 +172,19 @@ private struct Answer: View {
         }
         if state == .waiting {
           Text("Open Murmur on your iPhone to answer.")
-        } else if state == .working {
-          Text("Working…")
-        } else if let reply = chat?.reply {
-          Text(reply)
-          if reply.hasSuffix("…") {
-            Text("Read more on your iPhone.").font(.footnote).foregroundStyle(.secondary)
-          }
-        } else if phone.sent == id {
+        } else if let sent = phone.sent, sent.chat == id, sent.recent {
           Text("Sent")
           Text("Waiting for a reply…").font(.footnote).foregroundStyle(.secondary)
+        } else if state == .working {
+          Text("Working…")
+        } else if phone.sent?.chat != id, let chat, let reply = chat.reply {
+          if phone.draft.isEmpty || !chat.canReply {
+            Text(reply)
+            if reply.hasSuffix("…") {
+              Text("Read more on your iPhone.").font(.footnote).foregroundStyle(.secondary)
+            }
+          }
+          if chat.canReply { Composer(agent: agent, chat: chat) }
         } else {
           Text("Open this chat on your iPhone.")
         }
@@ -177,6 +192,7 @@ private struct Answer: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 8)
     }
+    .navigationBarBackButtonHidden(phone.sending)
   }
 }
 
@@ -195,6 +211,7 @@ private struct Notice: View {
     case .unavailable: "Can’t reach your Murmur."
     case .update: "Update Murmur to use it on your watch."
     case .changed: "Your agent changed. Check who’s here before sending."
+    case .chatChanged: "This chat changed. Check it before sending."
     case .uncertain: "Didn’t hear back. Check your chats before sending again."
     }
   }
@@ -204,7 +221,7 @@ private struct Notice: View {
       VStack(spacing: 12) {
         BuddyView(hue: 278, seed: "default", state: issue == .offline || issue == .unavailable ? .offline : .waiting, size: 56)
         Text(message).multilineTextAlignment(.center).padding(.horizontal, 8)
-        Button(issue == .uncertain ? "Check chats" : "Try again") { phone.refresh() }
+        Button(issue == .uncertain ? "Check chats" : "Try again") { phone.retry() }
       }
     }
   }

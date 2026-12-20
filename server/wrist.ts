@@ -1,5 +1,4 @@
-// One small reading for the wrist. A message starts its own ordinary chat so
-// there's no guess about which of the person's conversations to continue.
+// One small reading for the wrist. Reply only to a chat in that reading.
 import { randomUUID } from 'node:crypto'
 import type http from 'node:http'
 import { agentName, type NamedProfile } from '../shared/agents.ts'
@@ -22,26 +21,33 @@ type Chat = {
   started_at?: number
   archived?: boolean
   source?: string
+  profile?: string
+  cron_job_id?: string
   message_count?: number
 }
 type Agent = NamedProfile & { canonical_session?: Chat }
+type Reply = { chat: string; after: string }
+type Message = Partial<Reply> & { destination?: string; text?: string; reply?: string }
 type Active = { sessions: Parameters<typeof currentTurns>[0]; partial?: boolean }
 const q = encodeURIComponent
 const time = (chat: Chat) => chat.last_active || chat.started_at || 0
 
 // Changing even the address under a saved entry retires the destination.
-const destinations = new WeakMap<Hermes, string>()
+const destinations = new WeakMap<Pick<Hermes, 'read' | 'peek'>, string>()
+const answered = new Set<string>()
 function main() {
   const first = knownTargets()[0]
   return first && instance(first)
 }
 
-function destinationOf(hermes: Hermes, profile: string) {
+function destinationOf(hermes: Pick<Hermes, 'read' | 'peek'>, profile: string) {
   if (!destinations.has(hermes)) destinations.set(hermes, randomUUID())
   return destinations.get(hermes) + '/' + profile
 }
 
-export async function recent(hermes: Pick<Hermes, 'read' | 'peek'>, agent: Agent) {
+const replyKey = (destination: string, chat: string, after: string) => JSON.stringify([destination, chat, after])
+
+export async function recent(hermes: Pick<Hermes, 'read' | 'peek'>, agent: Agent, only?: string) {
   const profile = q(agent.name)
   const [listed, [active]] = await Promise.all([
     hermes.read<{ sessions: Chat[] }>(
@@ -50,39 +56,51 @@ export async function recent(hermes: Pick<Hermes, 'read' | 'peek'>, agent: Agent
     hermes.peek([['session.active_list', { profile: agent.name }]]) as Promise<[Active | null]>,
   ])
   if (!Array.isArray(listed?.sessions)) throw Error('No chats list')
-  const rows = listed.sessions.filter((s) =>
-    s.id && !s.archived && s.message_count !== 0 && s.source !== 'bot_room' && s.source !== 'cron' && !s.title?.startsWith('Group: '),
-  )
+  const ordinary = (s: Chat) => s.id && !s.archived && s.message_count !== 0 && (!s.profile || s.profile === agent.name)
+    && !s.cron_job_id && !['bot_room', 'cron', 'kanban', 'tool', 'oneshot'].includes(s.source ?? '') && !s.title?.startsWith('Group: ')
+  const rows = listed.sessions.filter(ordinary)
   const byId = new Map(rows.map(row => [row.id, row]))
   const canonical = agent.canonical_session
-  if (canonical?.id && !canonical.archived && canonical.message_count !== 0) {
+  if (canonical && ordinary(canonical)) {
     const id = canonical.resolved_id || canonical.id
-    byId.set(id, { ...canonical, ...byId.get(id), id, title: 'Main chat' })
+    const row = listed.sessions.find(s => s.id === id)
+    if (!row || ordinary(row)) byId.set(id, { ...canonical, ...row, id, title: 'Main chat' })
   }
   const latest = [...byId.values()].sort((a, b) => time(b) - time(a)).slice(0, 4)
   const turns = currentTurns(Array.isArray(active?.sessions) ? active.sessions : [])
   const state = (id: string) => {
     const turn = turns.get(id)
     if (turn?.status === 'waiting') return 'waiting'
-    if (turn?.status === 'working' || turn?.status === 'starting') return 'working'
-    if (!active || active.partial || !Array.isArray(active.sessions) || (turns.has(id) && !turn)) return 'unknown'
+    if (turn && ['working', 'starting', 'streaming'].includes(turn.status)) return 'working'
+    if (!active || active.partial || !Array.isArray(active.sessions) || (turns.has(id) && turn?.status !== 'idle')) return 'unknown'
     return 'idle'
   }
 
-  const chats = await Promise.all(latest.map(async (chat) => {
-    const page = await hermes.read<{ messages: SaidRow[]; pagination?: { order?: string } }>(
+  const chats = await Promise.all(latest.filter(chat => !only || chat.id === only).map(async (chat) => {
+    const page = await hermes.read<{ messages: SaidRow[]; profile?: string; session_id?: string; pagination?: { order?: string } }>(
       `/api/sessions/${q(chat.id)}/messages?profile=${profile}&order=latest&limit=12&include_compacted=true&inline_images=false&tool_preview_chars=1`,
     )
-    const messages = Array.isArray(page?.messages) ? inOrder(page.messages, page.pagination?.order) : []
+    const messages = Array.isArray(page?.messages) && (!page.profile || page.profile === agent.name)
+      && (!page.session_id || page.session_id === chat.id) ? inOrder(page.messages, page.pagination?.order) : []
     let reply: string | undefined
-    for (const row of messages.reverse()) {
+    let replyTo: string | undefined
+    let newer = false
+    for (const row of messages.toReversed()) {
+      if (row.role === 'user' && saidBy(row)) newer = true
       if (row.role !== 'assistant' || (Array.isArray(row.tool_calls) && row.tool_calls.length)) continue
       reply = saidBy(row, 900)?.text
-      if (reply) break
+      if (reply) {
+        // The saved row distinguishes even two identical answers. Older
+        // phones and servers leave it out, so the watch only offers a read.
+        if (!newer && Number.isSafeInteger(row.id) &&
+          !answered.has(replyKey(destinationOf(hermes, agent.name), chat.id, String(row.id)))) replyTo = String(row.id)
+        break
+      }
     }
     const title = saidBy({ role: 'user', content: chat.title || chat.preview })?.text || 'Chat'
-    return { id: chat.id, title: oneLine(title, 70), reply, state: state(chat.id) }
+    return { id: chat.id, title: oneLine(title, 70), reply, replyTo, state: state(chat.id) }
   }))
+  if (only) return { chats, state: state(only) }
   // Older Hermes lists every agent's live chats, even when asked for just one.
   const states = await Promise.all([...turns].map(async ([key, turn]) => {
     const status = state(key)
@@ -98,14 +116,28 @@ export async function recent(hermes: Pick<Hermes, 'read' | 'peek'>, agent: Agent
 }
 
 // Keep the originating connection until the turn ends, even if the wrist
-// goes to sleep. A reconnect must never start another chat.
+// goes to sleep. A reconnect must never submit again.
 const pending = new Set<() => void>()
 export function stopWrist() {
   stopCalls()
   for (const stop of pending) stop()
+  answered.clear()
 }
 
-export function sendFromWrist(hermes: Hermes, profile: string, text: string, current: () => boolean) {
+type Resumed = {
+  session_id: string
+  stored_session_id?: string
+  session_key?: string
+  info?: { profile_name?: string }
+  running?: boolean
+  status?: string
+  pending_approval?: unknown
+  queued?: unknown
+  open_requests?: unknown[]
+  prompts?: unknown[]
+}
+
+export function sendFromWrist(hermes: Hermes, profile: string, text: string, current: () => boolean, reply?: Reply) {
   return new Promise<string | undefined>((resolve) => {
     if (pending.size >= 8) return resolve(undefined)
     let started = false
@@ -132,21 +164,48 @@ export function sendFromWrist(hermes: Hermes, profile: string, text: string, cur
       },
       onEvent(event) {
         if (!runtime || event.session_id !== runtime || (event.type !== 'message.complete' && event.type !== 'error')) return
+        if (event.type === 'message.complete' && (event.payload as { continuing?: boolean })?.continuing) return
         complete = true
         if (accepted) stop()
       },
     })
     let accepted = false
     async function submit() {
-      const chat = await socket.call<{ session_id: string; stored_session_id: string }>(
-        'session.create', { profile, source: 'desktop' }, 3000,
-      )
-      runtime = chat.session_id
-      if (closed || !current() || !runtime || !chat.stored_session_id) return stop()
+      let stored: string
+      if (reply) {
+        const chat = await socket.call<Resumed>('session.resume', {
+          session_id: reply.chat, profile, source: 'desktop', omit_messages: true, lazy: true,
+        }, 3000)
+        // The dashboard gives this connection a live id of its own.
+        if ((socket.model === 'gateway' && chat.session_id !== reply.chat)
+          || (chat.stored_session_id && chat.stored_session_id !== reply.chat)
+          || (chat.session_key && chat.session_key !== reply.chat)
+          || (chat.info?.profile_name && chat.info.profile_name !== profile)
+          || chat.running || (chat.status && chat.status !== 'idle')
+          || chat.queued || chat.pending_approval || chat.open_requests?.length || chat.prompts?.length) return stop()
+        if (closed || !current() || (await primary(hermes))?.name !== profile) return stop()
+        stored = reply.chat
+        runtime = chat.session_id
+      } else {
+        const chat = await socket.call<{ session_id: string; stored_session_id: string }>(
+          'session.create', { profile, source: 'desktop' }, 3000,
+        )
+        stored = chat.stored_session_id
+        runtime = chat.session_id
+      }
+      if (closed || !current() || !runtime || !stored) return stop()
+      if (reply) {
+        // Two reads may both see the same last reply before Hermes saves
+        // the next turn. Claim it before submitting, even if the receipt is lost.
+        const key = replyKey(destinationOf(hermes, profile), stored, reply.after)
+        if (answered.has(key)) return stop()
+        answered.add(key)
+        if (answered.size > 128) answered.delete(answered.values().next().value!)
+      }
       const receipt = await socket.call<{ status?: string }>('prompt.submit', { profile, session_id: runtime, text }, 3500)
       if (closed || !['streaming', 'queued', 'started', 'terminal'].includes(receipt?.status ?? '')) return stop()
       accepted = true
-      resolve(chat.stored_session_id)
+      resolve(stored)
       clearTimeout(timer)
       timer = setTimeout(stop, 45 * 60_000)
       timer.unref()
@@ -183,11 +242,25 @@ export async function handleWrist(req: http.IncomingMessage, res: http.ServerRes
   const destination = destinationOf(hermes, agent.name)
   const current = () => main() === hermes && !res.destroyed
   if (send) {
-    const body = await readJson(req, 16_384).catch(() => null) as { destination?: string; text?: string } | null
+    const body = await readJson(req, 16_384).catch(() => null) as Message | null
     if (!current() || body?.destination !== destination) return sendJson(res, 409, { problem: 'changed' })
-    const text = typeof body.text === 'string' ? body.text.trim() : ''
+    // An older server ignores extra fields. Never give it a new chat's
+    // "text" in a request meant to continue a conversation.
+    const continuing = 'chat' in body || 'after' in body || 'reply' in body
+    const words = continuing ? body.reply : body.text
+    const text = typeof words === 'string' ? words.trim() : ''
     if (!text || Buffer.byteLength(text) > 4096) return sendJson(res, 400, {})
-    const sent = await sendFromWrist(hermes, agent.name, text, current)
+    let reply: Reply | undefined
+    if (continuing) {
+      const { chat, after } = body
+      if ('text' in body || typeof chat !== 'string' || !chat || typeof after !== 'string' || !after) return sendJson(res, 400, {})
+      // Resolve from the main agent's own list, never by a supplied id or title.
+      const home = await recent(hermes, agent, chat).catch(() => null)
+      if (!home || !current()) return sendJson(res, 503, {})
+      if (home.state !== 'idle' || home.chats[0]?.replyTo !== after) return sendJson(res, 409, { problem: 'chatChanged' })
+      reply = { chat, after }
+    }
+    const sent = await sendFromWrist(hermes, agent.name, text, current, reply)
     return sent ? sendJson(res, 200, { sent }) : sendJson(res, 503, {})
   }
   const [home, voice] = await Promise.all([
