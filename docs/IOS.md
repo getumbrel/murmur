@@ -114,6 +114,7 @@ window.murmurNative = {
   haptic(kind: 'tick' | 'select' | 'soft' | 'medium' | 'success' | 'warning'): void,  // a tap you can feel: see below
   openSettings?(): void,                      // iOS Settings on Murmur's page (camera, microphone, notifications)
   update(): void,                             // the App Store's page for this app: only in a build that knows it (Staying in sync)
+  rate?(): void,                              // asks for a rating, the App Store's way: see Asking for a rating
   address: 'http://umbrel.local:18793',       // where the person's Murmur is, as a browser would open it
   coveredSince: 1796700000000,                // when the wait for this page began: the clock its splash keeps (Never a blank moment)
   whole(): void,                              // "I lay myself out by the shape of the window": see below
@@ -134,6 +135,15 @@ window.murmurNative = {
 `haptic` plays the phone's own, by what the page means (docs/MOTION.md, "Haptics"; `Haptics.swift`): light, soft and medium impacts, selection, and the success and warning notifications. The generators live as long as the app and are prepared again after each tap, so the next isn't late; a tap asked for while the app is in the background plays nothing; and the app lets haptics play while the microphone records, so a call's moments are felt mid-call. A kind the app doesn't know plays a light tap, which is what every build before `select`, `soft` and `medium` does with them. A debug build logs each one (`Haptic: soft`), since a simulator can't play them.
 
 `address` is for whatever the page works out from where Murmur lives, since its own address is the phone's: which Umbrel a card's arrow opens, whether a Hermes is "on this computer" (`home()` in `src/lib/native.ts`). It's what Murmur said of itself when it let this device in (`address` in its answer to a code, `docs/ANYWHERE.md`), and the relay never calls it there. It's missing when Murmur couldn't say, and the app's own page doesn't have it.
+
+### Asking for a rating
+
+`rate()` puts the App Store's own question, the stars that come up over the app (`Review.swift`, `AppStore.requestReview`). Murmur never draws stars of its own to press and never asks how many: Apple's rules leave the question to the system.
+
+- **Murmur's page decides when** (`src/features/whats-new/rate.ts`): only as the last step of What's new, when its slides were read to the end, on a phone that has had this Murmur a week. Someone who chose Rate Murmur is never asked again; anyone else not for four months.
+- **The App Store decides whether.** It shows its question three times a year at most, and not to someone who has rated already. It doesn't say which it chose. So the app watches for what a question does (the app steps back as it comes up), and when nothing has happened after two seconds it opens Murmur's page in the App Store on its review (`?action=write-review`), since the person pressed a button and something has to come of it.
+- **The page is told either way**, with `murmur:rate` on window, and its sheet steps out of the way.
+- Only a build that knows its App Store page (`MurmurAppStoreID`) has `rate()`. A debug build always gets the question, and nothing it's given is sent; TestFlight never shows it, so there the App Store opens.
 
 The app and a person's Murmur update on their own schedules, so:
 

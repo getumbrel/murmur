@@ -89,6 +89,7 @@ dependencies {
   implementation(libs.jna) { artifact { type = "aar" } }
   // Started by hand from the build values above (no google-services plugin, no config file), and only when they're there.
   implementation(libs.firebase.messaging)
+  implementation(libs.play.review)
   implementation(libs.androidx.fragment)
   testImplementation(libs.kotlin.test.junit)
 }

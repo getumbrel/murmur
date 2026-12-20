@@ -23,6 +23,8 @@ jna = "5.19.1"
 firebaseMessaging = "26.0.2"
 # Google Play services bring androidx.fragment 1.1.0, from before the ActivityResult APIs the app's questions use: a current one.
 fragment = "1.9.1"
+# Asking for a rating with Google Play's own card (MainActivity.rate): the review library alone.
+playReview = "2.0.2"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
@@ -39,6 +41,7 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 iroh-android = { module = "computer.iroh:iroh-android", version.ref = "iroh" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
+play-review = { module = "com.google.android.play:review", version.ref = "playReview" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebaseMessaging" }
 
 [plugins]

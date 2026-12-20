@@ -48,6 +48,15 @@ describe('what an update shows', () => {
   })
 })
 
+describe('the release with the stores, the one-press call and the Watch', () => {
+  const pictures = (where: Parameters<typeof slidesFor>[1]) => slidesFor(RELEASES['0.22.2'], where).map((s) => s.picture)
+  it('tells a browser all three, an iPhone the call and the Watch, an Android phone only the call', () => {
+    expect(pictures({ native: false, devices: true })).toEqual(['stores', 'shortcut', 'watch'])
+    expect(pictures({ native: true, devices: true, platform: 'ios' })).toEqual(['shortcut', 'watch'])
+    expect(pictures({ native: true, devices: true, platform: 'android' })).toEqual(['shortcut'])
+  })
+})
+
 describe('the mobile apps release', () => {
   const next = { ...browser, current: '0.20.1' }
   const previous = { seen: '0.20.0', fresh: false }

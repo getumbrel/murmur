@@ -431,3 +431,13 @@ class CameraOfferTest {
     assertFalse(Bridge.offersCamera(murmurPage = false, feature = true, cameras = 0))
   }
 }
+
+class RatingTest {
+  @Test
+  fun aCardCameUpOnlyIfItCoveredTheWindowAndStayed() {
+    assertTrue(ratingCameUp(covered = true, ms = RATING_GLANCE_MS))
+    // Play covers the window for a moment even when it shows nothing.
+    assertFalse(ratingCameUp(covered = true, ms = 300))
+    assertFalse(ratingCameUp(covered = false, ms = 9000))
+  }
+}

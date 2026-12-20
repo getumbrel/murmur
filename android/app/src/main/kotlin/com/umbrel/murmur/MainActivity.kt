@@ -68,6 +68,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.WindowLayoutInfo
+import com.google.android.play.core.review.ReviewManagerFactory
 import com.umbrel.murmur.relay.Push
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -262,6 +263,10 @@ class MainActivity : ComponentActivity() {
   // can keep showing its last frame until the new page has drawn.
   override fun onPause() {
     super.onPause()
+    onRatingShown?.let { tell ->
+      ratingShown = true
+      tell()
+    }
     lastFrame = null
     val view = murmurView ?: return
     if (!settled || !murmurOnScreen() || !root.isLaidOut || isFinishing) return
@@ -545,6 +550,43 @@ class MainActivity : ComponentActivity() {
       openOutside("https://play.google.com/store/apps/details?id=$packageName".toUri())
     }
   }
+
+  /** A rating is being asked for, and whether this window has stepped back since: Google Play's card is a window over it. */
+  private var rating = false
+  private var ratingShown = false
+
+  /**
+   * Asks for a rating (the bridge's `rate`): Google Play's own card, over the app. Murmur's page decides when
+   * (src/features/whats-new/rate.ts: after the news, read to the end, and never twice once the person chose to rate).
+   * Play decides whether the card comes up at all (it keeps count), and doesn't say which it chose. So the window
+   * watches for what a card does, which is to pause it and stay a while (`ratingCameUp`): when Play is done and
+   * nothing like that happened, it opens Murmur's page in Play instead, since the person pressed Rate Murmur and
+   * something has to come of it. `done` is called once, as the window is covered or as Play is opened.
+   */
+  fun rate(done: () -> Unit) {
+    if (rating) return
+    rating = true
+    ratingShown = false
+    var told = false
+    val tell = { if (!told) { told = true; done() } }
+    val end = { shown: Boolean ->
+      rating = false
+      onRatingShown = null
+      if (!shown && !isFinishing && !isDestroyed) openStore()
+      tell()
+    }
+    val reviews = ReviewManagerFactory.create(this)
+    reviews.requestReviewFlow().addOnCompleteListener { request ->
+      if (!request.isSuccessful || isFinishing || isDestroyed) return@addOnCompleteListener end(false)
+      onRatingShown = tell
+      val began = SystemClock.elapsedRealtime()
+      reviews.launchReviewFlow(this, request.result).addOnCompleteListener {
+        end(ratingCameUp(ratingShown, SystemClock.elapsedRealtime() - began))
+      }
+    }
+  }
+
+  private var onRatingShown: (() -> Unit)? = null
 
   fun openTab(uri: Uri) {
     if (CustomTabsClient.getPackageName(this, null) == null) return openOutside(uri)
@@ -1011,3 +1053,12 @@ private class Fade(private val view: View) {
     val EASE_OUT = PathInterpolator(0f, 0f, 0.58f, 1f)
   }
 }
+
+/** The least a rating card stays up: nobody reads and answers one faster. */
+const val RATING_GLANCE_MS = 1500L
+
+/**
+ * Whether Google Play's rating card really came up. Play covers the window for a moment even when it has decided to
+ * show nothing, so being covered isn't enough: a card stays until the person answers it.
+ */
+fun ratingCameUp(covered: Boolean, ms: Long) = covered && ms >= RATING_GLANCE_MS

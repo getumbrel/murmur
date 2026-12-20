@@ -39,6 +39,25 @@ export const APP_POLICY_LINKS = {
   privacy: 'https://umbrel.com/legal/murmur/privacy',
 } as const
 
+/** Where the apps' "Send feedback" writes to: the people who make Murmur. */
+export const APP_FEEDBACK = 'support@umbrel.com'
+
+/** A letter to them, begun: which Murmur and which app it's about are under where the person writes, so nobody has to ask. */
+export function feedbackLink({
+  murmur,
+  app,
+  platform,
+}: {
+  murmur: string
+  app: string | undefined
+  /** None: a computer, in a browser or (with `app`) in Murmur's desktop app. */
+  platform: 'ios' | 'android' | undefined
+}) {
+  const which = platform === 'ios' ? 'iPhone app' : platform === 'android' ? 'Android app' : app ? 'desktop app' : ''
+  const about = `Murmur ${murmur}${which ? `, ${which}${app ? ` ${app}` : ''}` : ''}`
+  return `mailto:${APP_FEEDBACK}?subject=${encodeURIComponent('Murmur feedback')}&body=${encodeURIComponent(`\n\n\n${about}`)}`
+}
+
 /** "1.2.0" against "1.10.0": whether a version came before another, part by part. One that isn't numbers ("dev") is never older. */
 export function olderThan(version: string | undefined, than: string) {
   const parts = (text: string) => {

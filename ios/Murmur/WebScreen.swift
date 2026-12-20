@@ -389,6 +389,12 @@ struct WebScreen: UIViewRepresentable {
       case "update":
         // The App Store's page for this app, where it's updated.
         if let url = Bridge.store { UIApplication.shared.open(url) }
+      case "rate":
+        // The App Store's own question, or its page when the question doesn't come (Review.swift). The page is told either way.
+        guard case .murmur = page.kind, Bridge.store != nil, let web = message.webView, let scene = web.window?.windowScene else { break }
+        Review.ask(in: scene) { [weak web] in
+          web?.evaluateJavaScript(Bridge.only("dispatchEvent(new Event('murmur:rate'))"))
+        }
       default:
         break
       }
@@ -746,8 +752,11 @@ enum Bridge {
     var working = ""
     var camera = ""
     var settled = ""
+    var rate = ""
     switch page.kind {
     case .murmur:
+      // A rating can be asked for (Review.swift) once the app has a page in the App Store to fall back on.
+      if Bridge.store != nil { rate = "rate: () => post({ type: 'rate' })," }
       // The clock the launch colour's mark rises by, which the page's own splash keeps (src/ui/splash.tsx).
       covered = "coveredSince: \(Int(since.timeIntervalSince1970 * 1000)),"
       // The call in the Dynamic Island and on the Lock Screen (Live.swift).
@@ -792,6 +801,7 @@ enum Bridge {
           haptic: (kind) => post({ type: 'haptic', kind: String(kind) }),
           openSettings: () => post({ type: 'settings' }),
           \(Bridge.store == nil ? "" : "update: () => post({ type: 'update' }),")
+          \(rate)
           whole: () => post({ type: 'whole' }),
           address: \(quoted(address)),
           \(covered)

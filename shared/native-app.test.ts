@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { APP_FLOOR, APP_LATEST, olderThan } from './native-app.ts'
+import { APP_FEEDBACK, APP_FLOOR, APP_LATEST, feedbackLink, olderThan } from './native-app.ts'
 
 describe('which of two versions came first', () => {
   it('goes part by part, as numbers', () => {
@@ -26,5 +26,23 @@ describe('which of two versions came first', () => {
   })
   it('never asks for an app newer than the newest there is', () => {
     expect(olderThan(APP_LATEST, APP_FLOOR)).toBe(false)
+  })
+})
+
+describe('a letter to the people who make Murmur', () => {
+  it('begins with which Murmur and which app it is about, under where the person writes', () => {
+    const link = new URL(feedbackLink({ murmur: '0.23.0', app: '0.3.0', platform: 'ios' }))
+    expect(link.protocol).toBe('mailto:')
+    expect(link.pathname).toBe(APP_FEEDBACK)
+    expect(link.searchParams.get('subject')).toBe('Murmur feedback')
+    expect(link.searchParams.get('body')).toBe('\n\n\nMurmur 0.23.0, iPhone app 0.3.0')
+  })
+  it('names the Android app, and leaves out a version it does not know', () => {
+    expect(new URL(feedbackLink({ murmur: 'dev', app: undefined, platform: 'android' })).searchParams.get('body')).toBe('\n\n\nMurmur dev, Android app')
+  })
+  it('on a computer names the desktop app, or only Murmur in a browser', () => {
+    const body = (app: string | undefined) => new URL(feedbackLink({ murmur: '0.23.0', app, platform: undefined })).searchParams.get('body')
+    expect(body('0.5.0')).toBe('\n\n\nMurmur 0.23.0, desktop app 0.5.0')
+    expect(body(undefined)).toBe('\n\n\nMurmur 0.23.0')
   })
 })

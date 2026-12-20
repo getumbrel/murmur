@@ -603,6 +603,51 @@ html[data-fold='horizontal'] .splash {
   }
 }
 
+/* The rating ask's picture (features/whats-new/rate-ask.tsx): a light passes along the five stars once, in the mark's
+   own colours, and leaves them unlit. */
+.rate-glow {
+  background: radial-gradient(62% 72% at 50% 44%, color-mix(in oklch, #9d75f1 22%, transparent), color-mix(in oklch, #fd8d8c 10%, transparent) 55%, transparent 82%);
+}
+.rate-star {
+  color: color-mix(in oklch, var(--tint) 34%, var(--fill-3));
+  animation: rate-star 900ms var(--ease-out) calc(520ms + var(--i) * 110ms) both;
+}
+@keyframes rate-star {
+  35% {
+    color: var(--tint);
+    transform: scale(1.16);
+  }
+}
+
+/* With reviews to show, they drift past the icon: a near row to read, and a far one the other way. A press holds them
+   still to read. Their ends fade into the sheet. */
+.rate-stage {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 9%, #000 91%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 9%, #000 91%, transparent);
+}
+.rate-card {
+  background: linear-gradient(var(--fill-1), var(--fill-1)), var(--elevated);
+  box-shadow:
+    0 0 0 0.5px var(--line-strong),
+    0 10px 24px -14px color-mix(in oklch, #9d75f1 55%, transparent);
+}
+.rate-row {
+  animation: rate-flow calc(var(--n) * 11s) linear infinite;
+}
+.rate-row-far {
+  animation-duration: calc(var(--n) * 17s);
+  animation-direction: reverse;
+}
+.rate-stage:active .rate-row,
+.rate-stage[data-held] .rate-row {
+  animation-play-state: paused;
+}
+@keyframes rate-flow {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
 /* Reduced motion is designed, not deleted: movement becomes a short fade,
    loops stop on a legible frame, and progress spinners keep turning (they
    carry meaning and don't travel). */
@@ -619,6 +664,10 @@ html[data-fold='horizontal'] .splash {
   .animate-pop,
   .animate-fade {
     animation: fade 150ms ease-out both !important;
+  }
+  /* The reviews stand still, the first of them in view. */
+  .rate-row {
+    animation: none !important;
   }
   /* (No rise, just a quick fade, when it would have begun.) */
   .splash-mark {

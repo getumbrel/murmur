@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { animate, motion, useMotionValue, useReducedMotion, type PanInfo } from 'motion/react'
 import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useLocation } from 'wouter'
@@ -6,7 +6,10 @@ import { create } from 'zustand'
 import { Button, IconButton } from '@/ui/button'
 import { Sheet, useAnySheet } from '@/ui/sheet'
 import { cn } from '@/lib/cn'
-import { isNative } from '@/lib/native'
+import { isNative, native } from '@/lib/native'
+import { desktop, isDesktop } from '@/lib/desktop'
+import { SOURCE_URL } from '@/ui/brand'
+import { haptic } from '@/lib/haptics'
 import { useFinePointer, useIsWide } from '@/lib/use-media'
 import { useAnywhere } from '@/state/anywhere'
 import { useChats } from '@/state/chats'
@@ -17,10 +20,12 @@ import { useOffering } from '@/features/notifications/notify'
 import { useDark } from '@/features/settings/theme'
 import { openGetApp } from '@/features/get-app/get-app-sheet'
 import { paired as isPaired } from '@/features/get-app/where'
-import { APP_STORE_LINKS } from '@shared/native-app'
+import { APP_STORE_LINKS, feedbackLink, type AppStore } from '@shared/native-app'
 import { lastButton, newsToShow, quiet, replayable, type News, type Where } from './decide'
+import { addedAt, keepAsked, onComputer, rateDue, readAsked, starDue, type Answer } from './rate'
+import { RateAsk } from './rate-ask'
 import { pictureOf, RELEASES } from './releases'
-import { whatsNewWords } from './words'
+import { rateWords, whatsNewWords } from './words'
 
 // What's new in Murmur: after an update to a release with something to say,
 // the first time Murmur is opened and left quiet on Home, a sheet rises with
@@ -29,14 +34,21 @@ import { whatsNewWords } from './words'
 // server (server/news.ts). It never interrupts: not over the first run, a
 // reply on its way, a call, or another sheet; and not at all when the server
 // can't be asked. Settings › About › What's new shows it again.
+//
+// In Murmur's own app, news read to the end can turn into one quiet question:
+// whether to rate Murmur (rate.ts says when, rate-ask.tsx is the screen).
 
 /** Home has to have been quiet this long before anything rises over it. */
 const QUIET_MS = 1200
 /** How long the pictures may take to arrive before the sheet rises without them. */
 const PICTURES_MS = 4000
+/** How long the device's rating question may take to come up before the sheet closes anyway. */
+const RATE_MS = 3500
 const VERSION = __MURMUR_VERSION__
 
-const useShowing = create<{ news: News | null; open: boolean }>(() => ({ news: null, open: false }))
+/** `replay`: shown again from Settings, so it's only the news. `asking`: the news has given way to the rating ask. `rating`: Rate Murmur was pressed. */
+type Showing = { news: News | null; open: boolean; replay: boolean; asking: boolean; rating: boolean }
+const useShowing = create<Showing>(() => ({ news: null, open: false, replay: false, asking: false, rating: false }))
 
 /** The pictures, fetched and decoded, so the sheet rises whole. A picture that doesn't come leaves its box empty, never a jump. */
 function decodePictures(news: News, dark: boolean) {
@@ -54,6 +66,7 @@ function useWhere(): Where & { paired: boolean | undefined } {
   return {
     current: VERSION,
     native: isNative,
+    platform: native?.platform,
     devices: anywhere?.available,
     paired: isPaired(anywhere),
   }
@@ -72,7 +85,7 @@ export function useReplay() {
       if (replaying || useShowing.getState().open) return
       replaying = true
       void decodePictures(news, dark)
-        .then(() => useShowing.setState({ news, open: true }))
+        .then(() => useShowing.setState({ news, open: true, replay: true, asking: false, rating: false }))
         .finally(() => {
           replaying = false
         })
@@ -83,6 +96,7 @@ export function useReplay() {
 /** Mounted once Murmur is in (not over the splash or the first run): rises when there's news and Home is quiet. */
 export function WhatsNewHost() {
   const where = useWhere()
+  const anywhere = useAnywhere().data
   const dark = useDark()
   const showing = useShowing()
   // (Asked once Devices has said, which the slides depend on.)
@@ -107,7 +121,7 @@ export function WhatsNewHost() {
       void decodePictures(due, dark).then(() => {
         if (!live || useShowing.getState().open) return
         asked.current.add(version)
-        useShowing.setState({ news: due, open: true })
+        useShowing.setState({ news: due, open: true, replay: false, asking: false, rating: false })
       })
     }, QUIET_MS)
     return () => {
@@ -126,9 +140,53 @@ export function WhatsNewHost() {
   }, [showing.open, showing.news])
 
   const close = () => {
-    const news = useShowing.getState().news
+    const { news, asking } = useShowing.getState()
     useShowing.setState({ open: false })
-    if (news) void seeNews(news.version)
+    if (news && !asking) void seeNews(news.version)
+  }
+
+  // The news, read to the end in Murmur's own app: it may turn into the rating ask. Asked is asked, however it's
+  // answered: closing it any way is "not now".
+  const store: AppStore | undefined = native?.rate ? native.platform : undefined
+  const added = addedAt(anywhere, native?.anywhere?.id)
+  // On a computer there's no store: the ask is for a star on GitHub. In a phone's browser, nothing.
+  const github = !isNative && onComputer(isDesktop)
+  const done = () => {
+    const { news, replay } = useShowing.getState()
+    const now = Date.now()
+    const asked = readAsked()
+    const due = store ? rateDue({ can: true, added, asked, now }) : starDue({ can: github, asked, now })
+    if (!news || replay || !due) return close()
+    void seeNews(news.version)
+    keepAsked({ at: now, answer: 'later' })
+    useShowing.setState({ asking: true })
+  }
+  const answer = (answer: Answer) => keepAsked({ at: Date.now(), answer })
+  // Rate Murmur: the device's own question is put (or its store opens), and the sheet steps out of its way.
+  const waiting = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => () => waiting.current?.(), [])
+  const star = () => {
+    answer('rate')
+    window.open(SOURCE_URL, '_blank', 'noopener')
+    close()
+  }
+  const rate = () => {
+    if (useShowing.getState().rating || !native?.rate) return
+    answer('rate')
+    haptic('success')
+    useShowing.setState({ rating: true })
+    const leave = () => {
+      waiting.current?.()
+      close()
+    }
+    const t = setTimeout(leave, RATE_MS)
+    window.addEventListener('murmur:rate', leave)
+    waiting.current = () => {
+      clearTimeout(t)
+      window.removeEventListener('murmur:rate', leave)
+      waiting.current = undefined
+    }
+    native.rate()
   }
 
   if (!showing.news) return null
@@ -138,6 +196,23 @@ export function WhatsNewHost() {
       open={showing.open}
       paired={where.paired !== false}
       onClose={close}
+      onDone={done}
+      askTitle={store ? undefined : rateWords.starTitle}
+      ask={
+        showing.asking && (store || github) ? (
+          <RateAsk
+            store={store}
+            feedback={feedbackLink({ murmur: VERSION, app: store ? native?.version : desktop?.version, platform: store })}
+            rating={showing.rating}
+            onRate={store ? rate : star}
+            onLater={close}
+            onFeedback={() => {
+              answer('feedback')
+              close()
+            }}
+          />
+        ) : undefined
+      }
       onGetApp={() => {
         close()
         openGetApp()
@@ -169,14 +244,23 @@ export function WhatsNewSheet({
   open,
   paired,
   onClose,
+  onDone = onClose,
   onGetApp,
+  ask,
+  askTitle,
 }: {
   news: News
   open: boolean
   /** A device has been added (or it isn't known): then there's no app to offer. */
   paired: boolean
   onClose: () => void
+  /** The last slide's Done: the news was read to the end. Closes it, unless something follows. */
+  onDone?: () => void
   onGetApp: () => void
+  /** What the news gives way to once it's done (the rating ask), in the same sheet. */
+  ask?: ReactNode
+  /** The sheet's name while it asks, for a screen reader, when it isn't for a rating. */
+  askTitle?: string
 }) {
   const reduce = useReducedMotion()
   const fine = useFinePointer()
@@ -222,7 +306,14 @@ export function WhatsNewSheet({
   }, [safeIndex, width, reduce])
 
   const go = (i: number) => setIndex(Math.max(0, Math.min(count - 1, i)))
-  const next = () => (safeIndex < count - 1 ? go(safeIndex + 1) : onClose())
+  /** The news as it stood when it was done: what follows keeps its height, so the sheet doesn't move. */
+  const body = useRef<HTMLDivElement>(null)
+  const held = useRef(0)
+  const next = () => {
+    if (safeIndex < count - 1) return go(safeIndex + 1)
+    held.current = body.current ? parseFloat(getComputedStyle(body.current).height) : 0
+    onDone()
+  }
 
   // Arrow keys, while it's open (Escape is the sheet's own).
   useEffect(() => {
@@ -265,105 +356,116 @@ export function WhatsNewSheet({
   if (!slide) return null
   const button = lastButton(slide, { last: safeIndex === count - 1, paired, native: isNative })
 
+  if (ask)
+    return (
+      <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={askTitle ?? rateWords.title} hideTitle width={440}>
+        <div className="flex flex-col" style={{ minHeight: held.current || undefined }}>
+          {ask}
+        </div>
+      </Sheet>
+    )
+
   return (
     <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={whatsNewWords.title} width={440}>
-      {/* To the sheet's edges, so a slide passes out of sight there, not short of them. */}
-      <div className="-mr-(--sheet-r) -ml-(--sheet-l) overflow-hidden" aria-roledescription="carousel">
-        <motion.div
-          ref={track}
-          className="flex touch-pan-y select-none"
-          style={{ x }}
-          onPan={onPan}
-          onPanEnd={onPanEnd}
-        >
-          {news.slides.map((s, i) => (
-            <section
-              key={s.picture}
-              className={cn('w-full flex-none pr-(--sheet-r) pl-(--sheet-l) text-center', reduce && i === safeIndex && 'animate-fade')}
-              aria-roledescription="slide"
-              aria-label={whatsNewWords.position(i, count)}
-              aria-hidden={i !== safeIndex}
-              inert={i !== safeIndex}
-            >
-              <div
-                className="relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-fill-1 ring-[0.5px] ring-line ring-inset"
-                onClick={onTap}
-              >
-                <img
-                  src={pictureOf(news.version, s, dark)}
-                  alt={s.alt}
-                  draggable={false}
-                  decoding="async"
-                  className="pointer-events-none absolute inset-0 size-full object-cover"
-                />
-              </div>
-              <h2 className="mt-6 text-title font-semibold tracking-[-0.02em] text-balance">{s.title}</h2>
-              <p className="mx-auto mt-1.5 max-w-80 text-subhead text-balance text-ink-2">{s.body}</p>
-              {s.action === 'get-app' && (
-                <div className="mt-2 flex justify-center gap-5 text-subhead font-medium text-accent">
-                  {(['ios', 'android'] as const).map((store) => (
-                    <a
-                      key={store}
-                      href={APP_STORE_LINKS[store]}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="touch-target relative inline-flex items-center gap-0.5 hover:underline"
-                    >
-                      {store === 'ios' ? 'App Store' : 'Google Play'}
-                      <ArrowUpRight size={14} aria-hidden />
-                    </a>
-                  ))}
-                </div>
-              )}
-            </section>
-          ))}
-        </motion.div>
-      </div>
-
-      {/* Where you are, and (with a pointer) the way back and on. */}
-      <div className="mt-5 flex items-center justify-center gap-1">
-        {fine && count > 1 && (
-          <IconButton size="sm" label={whatsNewWords.showPrevious} onClick={() => go(safeIndex - 1)} disabled={safeIndex === 0} className="text-ink-2 disabled:opacity-0">
-            <ChevronLeft size={17} strokeWidth={2.25} />
-          </IconButton>
-        )}
-        {count > 1 && (
-          <div className="flex items-center gap-1.5 px-1.5">
+      <div ref={body}>
+        {/* To the sheet's edges, so a slide passes out of sight there, not short of them. */}
+        <div className="-mr-(--sheet-r) -ml-(--sheet-l) overflow-hidden" aria-roledescription="carousel">
+          <motion.div
+            ref={track}
+            className="flex touch-pan-y select-none"
+            style={{ x }}
+            onPan={onPan}
+            onPanEnd={onPanEnd}
+          >
             {news.slides.map((s, i) => (
-              <button
+              <section
                 key={s.picture}
-                type="button"
+                className={cn('w-full flex-none pr-(--sheet-r) pl-(--sheet-l) text-center', reduce && i === safeIndex && 'animate-fade')}
+                aria-roledescription="slide"
                 aria-label={whatsNewWords.position(i, count)}
-                aria-current={i === safeIndex ? 'step' : undefined}
-                onClick={() => go(i)}
-                className="touch-target relative grid h-4 place-items-center"
+                aria-hidden={i !== safeIndex}
+                inert={i !== safeIndex}
               >
-                <span
-                  className={cn(
-                    'block h-[7px] rounded-full transition-[width,background-color] duration-300 ease-[var(--ease-out)]',
-                    i === safeIndex ? 'w-[18px] bg-accent' : 'w-[7px] bg-fill-3',
-                  )}
-                />
-              </button>
+                <div
+                  className="relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-fill-1 ring-[0.5px] ring-line ring-inset"
+                  onClick={onTap}
+                >
+                  <img
+                    src={pictureOf(news.version, s, dark)}
+                    alt={s.alt}
+                    draggable={false}
+                    decoding="async"
+                    className="pointer-events-none absolute inset-0 size-full object-cover"
+                  />
+                </div>
+                <h2 className="mt-6 text-title font-semibold tracking-[-0.02em] text-balance">{s.title}</h2>
+                <p className="mx-auto mt-1.5 max-w-80 text-subhead text-balance text-ink-2">{s.body}</p>
+                {s.action === 'get-app' && (
+                  <div className="mt-2 flex justify-center gap-5 text-subhead font-medium text-accent">
+                    {(['ios', 'android'] as const).map((store) => (
+                      <a
+                        key={store}
+                        href={APP_STORE_LINKS[store]}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="touch-target relative inline-flex items-center gap-0.5 hover:underline"
+                      >
+                        {store === 'ios' ? 'App Store' : 'Google Play'}
+                        <ArrowUpRight size={14} aria-hidden />
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </section>
             ))}
-          </div>
-        )}
-        {fine && count > 1 && (
-          <IconButton size="sm" label={whatsNewWords.showNext} onClick={() => go(safeIndex + 1)} disabled={safeIndex === count - 1} className="text-ink-2 disabled:opacity-0">
-            <ChevronRight size={17} strokeWidth={2.25} />
-          </IconButton>
-        )}
-      </div>
+          </motion.div>
+        </div>
 
-      <div className="mt-5 flex gap-2">
-        {button === 'get-app' && (
-          <Button variant="secondary" size="lg" className="flex-1" onClick={next}>
-            {safeIndex === count - 1 ? whatsNewWords.done : whatsNewWords.next}
+        {/* Where you are, and (with a pointer) the way back and on. */}
+        <div className="mt-5 flex min-h-4 items-center justify-center gap-1">
+          {fine && count > 1 && (
+            <IconButton size="sm" label={whatsNewWords.showPrevious} onClick={() => go(safeIndex - 1)} disabled={safeIndex === 0} className="text-ink-2 disabled:opacity-0">
+              <ChevronLeft size={17} strokeWidth={2.25} />
+            </IconButton>
+          )}
+          {count > 1 && (
+            <div className="flex items-center gap-1.5 px-1.5">
+              {news.slides.map((s, i) => (
+                <button
+                  key={s.picture}
+                  type="button"
+                  aria-label={whatsNewWords.position(i, count)}
+                  aria-current={i === safeIndex ? 'step' : undefined}
+                  onClick={() => go(i)}
+                  className="touch-target relative grid h-4 place-items-center"
+                >
+                  <span
+                    className={cn(
+                      'block h-[7px] rounded-full transition-[width,background-color] duration-300 ease-[var(--ease-out)]',
+                      i === safeIndex ? 'w-[18px] bg-accent' : 'w-[7px] bg-fill-3',
+                    )}
+                  />
+                </button>
+              ))}
+            </div>
+          )}
+          {fine && count > 1 && (
+            <IconButton size="sm" label={whatsNewWords.showNext} onClick={() => go(safeIndex + 1)} disabled={safeIndex === count - 1} className="text-ink-2 disabled:opacity-0">
+              <ChevronRight size={17} strokeWidth={2.25} />
+            </IconButton>
+          )}
+        </div>
+
+        <div className="mt-5 flex gap-2">
+          {button === 'get-app' && (
+            <Button variant="secondary" size="lg" className="flex-1" onClick={next}>
+              {safeIndex === count - 1 ? whatsNewWords.done : whatsNewWords.next}
+            </Button>
+          )}
+          <Button variant="accent" size="lg" className="flex-1" onClick={button === 'get-app' ? onGetApp : next}>
+            {button === 'get-app' ? whatsNewWords.getApp : button === 'done' ? whatsNewWords.done : whatsNewWords.next}
           </Button>
-        )}
-        <Button variant="accent" size="lg" className="flex-1" onClick={button === 'get-app' ? onGetApp : next}>
-          {button === 'get-app' ? whatsNewWords.getApp : button === 'done' ? whatsNewWords.done : whatsNewWords.next}
-        </Button>
+        </div>
       </div>
     </Sheet>
   )

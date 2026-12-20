@@ -11,6 +11,8 @@ export type Where = {
   current: string
   /** Inside Murmur's own app on a phone. */
   native: boolean
+  /** Which phone that app is on. */
+  platform?: 'ios' | 'android'
   /** Whether this Murmur can have Devices: known only once the server has said. */
   devices: boolean | undefined
 }
@@ -18,8 +20,10 @@ export type Where = {
 export type News = { version: string; slides: Slide[] }
 
 /** A release's slides as this page shows them: some aren't for an app, or for a Murmur without Devices. */
-export function slidesFor(slides: Slide[], { native, devices }: Pick<Where, 'native' | 'devices'>) {
-  return slides.filter((slide) => !(slide.browserOnly && native) && !(slide.devices && devices !== true))
+export function slidesFor(slides: Slide[], { native, devices, platform }: Pick<Where, 'native' | 'devices' | 'platform'>) {
+  return slides.filter(
+    (slide) => !(slide.browserOnly && native) && !(slide.devices && devices !== true) && !(slide.iphone && platform === 'android'),
+  )
 }
 
 /** The releases up to this one, newest first. */

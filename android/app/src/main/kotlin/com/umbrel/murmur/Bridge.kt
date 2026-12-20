@@ -63,7 +63,8 @@ object Bridge {
    * page matches. On Murmur's page, `coveredSince` is when the wait for it began (Model's), the clock the cover's mark
    * rises by and the page's own splash keeps, and `settled` is how it says its own screens are up (the moment for the
    * notifications question). On the app's own page, `camera` says it may use the camera (to scan a code), on a device
-   * that has one. `update` is there only when the app can be updated from where it came from (`updatable`), and
+   * that has one. `update` is there only when the app can be updated from where it came from (`updatable`), `rate`
+   * (a rating asked for, MainActivity.rate) only there too and on Murmur's page, and
    * `notifications` only on Murmur's page in a build that has them (Notifications.kt), answered as `share` is (`reply`).
    */
   fun core(token: String?, version: String, id: String, address: String?, look: Map<String, String>, size: Double, since: Long?, camera: Boolean, update: Boolean = false, notifications: Boolean = false): String = """
@@ -78,6 +79,7 @@ object Bridge {
           haptic: (kind) => post({ type: 'haptic', kind: String(kind) }),
           openSettings: () => post({ type: 'settings' }),
           update: ${if (update) "() => post({ type: 'update' })" else "undefined"},
+          rate: ${if (update && since != null) "() => post({ type: 'rate' })" else "undefined"},
           whole: () => post({ type: 'whole' }),
           address: ${quoted(address)},
           coveredSince: ${since ?: "undefined"},

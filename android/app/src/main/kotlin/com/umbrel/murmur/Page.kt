@@ -300,6 +300,8 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
       }
       // Google Play's page for this app, where it's updated (offered only when Play installed it, Bridge.updatable).
       "update" -> if (Bridge.updatable(context)) window.openStore()
+      // Google Play's own question, or its page when the question doesn't come (MainActivity.rate). The page is told either way.
+      "rate" -> if (isMurmur && Bridge.updatable(context)) window.rate { tell("murmur:rate") }
       "call" -> if (isMurmur && currentDocument()) {
         val now = message.optJSONObject("now")?.toString()?.json()
         val call = now?.let(Call::read)

@@ -24,10 +24,38 @@ export type Slide = {
   browserOnly?: true
   /** About Devices, so left out where this Murmur can't have them, or can't say. */
   devices?: true
+  /** About something an iPhone brings (the Watch app): left out in the Android app. */
+  iphone?: true
 }
 
 // The first version after 0.20.0, whether the next build is a patch or a minor release.
 export const RELEASES: Record<string, Slide[]> = {
+  '0.22.2': [
+    {
+      picture: 'stores',
+      alt: 'Murmur’s Home on an iPhone and an Android phone, with the Murmur app icon.',
+      title: 'Now in the App Store and Google Play',
+      body: 'Murmur for iPhone and Android is out of beta, with your agents in your pocket from anywhere.',
+      action: 'get-app',
+      browserOnly: true,
+      devices: true,
+    },
+    {
+      picture: 'shortcut',
+      alt: 'A thumb on the iPhone’s Action button, and a call with Hermes opening.',
+      title: 'Call your agent in one press',
+      body: 'Put Call my agent on your iPhone’s Action button, or on your Android Home screen.',
+      devices: true,
+    },
+    {
+      picture: 'watch',
+      alt: 'Murmur on Apple Watch: the main agent, New message and Call.',
+      title: 'Murmur on Apple Watch',
+      body: 'Message or call your main agent, right from your wrist.',
+      devices: true,
+      iphone: true,
+    },
+  ],
   '0.22.0': [
     {
       picture: 'home',

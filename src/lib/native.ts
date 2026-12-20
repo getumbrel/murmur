@@ -29,6 +29,14 @@ export type MurmurNative = Readonly<{
    */
   update?(): void
   /**
+   * Asks for a rating, where this app is rated: the device's own question (the App Store's stars, Google Play's card),
+   * put over Murmur. The device decides whether to put it (it keeps count, and stays quiet for someone who has rated), so
+   * when nothing comes up the app opens its page in the store instead, where a rating is left. Either way the app then
+   * dispatches `murmur:rate` on window: the question is up, or the store is on its way. Only in a build that came from a
+   * store and knows its page there; missing in older builds.
+   */
+  rate?(): void
+  /**
    * The app lets its own page use the camera (and has told the device why), to scan the code a Murmur shows in Settings ›
    * Devices › Add a device. The page asks with the ordinary getUserMedia, and the device puts its question then. Only on the
    * app's own page, and missing in older builds: without it the page offers no scanning.
