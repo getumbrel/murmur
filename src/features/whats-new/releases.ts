@@ -35,7 +35,7 @@ export const RELEASES: Record<string, Slide[]> = {
       picture: 'stores',
       alt: 'Murmur’s Home on an iPhone and an Android phone, with the Murmur app icon.',
       title: 'Now in the App Store and Google Play',
-      body: 'Murmur for iPhone and Android is out of beta, with your agents in your pocket from anywhere.',
+      body: 'Murmur for iPhone and Android is out of beta.',
       action: 'get-app',
       browserOnly: true,
       devices: true,
