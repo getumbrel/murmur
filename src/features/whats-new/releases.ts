@@ -32,7 +32,7 @@ export type Slide = {
 
 // The first version after 0.20.0, whether the next build is a patch or a minor release.
 export const RELEASES: Record<string, Slide[]> = {
-  '0.22.2': [
+  '0.23.0': [
     {
       picture: 'stores',
       alt: 'Murmur’s Home on an iPhone and an Android phone, with the Murmur app icon.',
