@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { GatewayEvent } from '@/hermes/gateway'
+import { errorActionOf } from '@/features/chat/errors'
 import { summary } from '@/features/chat/work'
 
 // A model on Hermes's own machine, before its first word: loading into memory,
@@ -7,9 +8,10 @@ import { summary } from '@/features/chat/work'
 // lines are Hermes 0.23's own (agent/chat_completion_local.py).
 
 const listeners: ((ev: GatewayEvent) => void)[] = []
+const history = vi.fn<() => unknown[]>(() => [])
 const rpc = vi.fn(async (method: string) => (method === 'session.resume' ? { session_id: 'rt', running: false } : {}))
 vi.mock('@/hermes/rest', () => ({
-  api: { get: async (path: string) => (path.includes('/messages') ? { messages: [] } : {}) },
+  api: { get: async (path: string) => (path.includes('/messages') ? { messages: history() } : {}) },
   HermesError: class extends Error {},
 }))
 vi.mock('@/hermes/gateway', () => ({
@@ -34,6 +36,8 @@ const work = (id: string) =>
 
 const LOADING = (n: number) =>
   `⏳ loading Qwen3.5-4B-Q4_K_M into memory — ${n}% (responses start once the model is loaded)`
+const MEMORY = { code: 'local_model_out_of_memory', retryable: false }
+const EXPLANATION = 'There wasn’t enough graphics memory to load this model. Try a smaller model.'
 const READING = (n: number) => `⚙ processing prompt — ${n}%`
 
 let n = 0
@@ -108,6 +112,48 @@ describe('a model on this machine getting ready to answer', () => {
     emit('reasoning.delta', { text: 'The user wants a greeting.' })
     expect(steps(id)).toEqual(['Getting ready [done]'])
     expect(summary(work(id))).toMatch(/^Got ready/)
+  })
+
+  it('explains a failed load even when Hermes sends only the reason, without claiming it got ready', async () => {
+    const id = await asking()
+    emit('thinking.delta', { text: LOADING(85) })
+    emit('message.complete', { status: 'error', error_surface: MEMORY })
+    expect(steps(id)).toEqual([])
+    expect(getChat(id)!.items.at(-1)).toMatchObject({ kind: 'error', message: EXPLANATION, retryable: false })
+    expect(errorActionOf(EXPLANATION)).toBe('models')
+  })
+
+  it('uses the same explanation when the error arrives on its own', async () => {
+    const id = await asking()
+    emit('thinking.delta', { text: LOADING(85) })
+    emit('error', { message: 'Load failed', error_surface: MEMORY })
+    expect(steps(id)).toEqual([])
+    expect(getChat(id)!.items.at(-1)).toMatchObject({ kind: 'error', message: EXPLANATION, retryable: false })
+  })
+
+  it('keeps the explanation on opening the chat again', async () => {
+    history.mockReturnValueOnce([
+      { id: 1, role: 'user', content: 'Hello' },
+      { id: 2, role: 'assistant', display_kind: 'failed_turn', display_metadata: { error_surface: MEMORY } },
+    ])
+    await openChat('reopened', 'default')
+    expect(getChat('reopened')!.items.at(-1)).toMatchObject({ kind: 'error', message: EXPLANATION, retryable: false })
+  })
+
+  it('updates a first error when the reason follows it', async () => {
+    const id = await asking()
+    emit('error', { message: 'Load failed' })
+    emit('message.complete', { status: 'error', error: 'Load failed', error_surface: MEMORY })
+    const errors = getChat(id)!.items.filter((i) => i.kind === 'error')
+    expect(errors).toMatchObject([{ message: EXPLANATION, retryable: false }])
+  })
+
+  it('never infers a memory problem from the percentage or a generic error', async () => {
+    const id = await asking()
+    emit('thinking.delta', { text: LOADING(85) })
+    emit('message.complete', { status: 'error', error_surface: { code: 'server_error' } })
+    expect(steps(id)).toEqual([])
+    expect(getChat(id)!.items.at(-1)).toMatchObject({ message: 'Something went wrong with that reply.', retryable: true })
   })
 
   it('leaves Hermes’s spinner and other notices alone', async () => {

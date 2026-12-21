@@ -23,12 +23,11 @@ import { approvalText, detailOf, isCallTo, toolAsked, type ToolCall } from '@/fe
 import {
   LIMIT_WAIT,
   LOCAL_WAIT,
-  RESTING,
   WAITING_ON_LIMIT,
   explainError,
-  limitLiftsAt,
   limitWait,
   localWait,
+  replyFailure,
 } from '@/features/chat/errors'
 import { untilText } from '@/state/limits'
 import { holdsSummary } from '@/features/chat/compaction'
@@ -378,11 +377,11 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
       if (summary) items.push({ kind: 'compaction', id: `${key}-sum`, status: 'done', speaker })
     } else if (row.role === 'assistant') {
       if (row.display_kind === 'failed_turn') {
-        // Hermes keeps why with the row: a limit still to lift says when, as it did live.
-        const restingUntil = limitLiftsAt(row.display_metadata?.error_surface)
+        // Hermes keeps why with the row. Say what happened just as we did live.
+        const failure = replyFailure(row.display_metadata?.error_surface)
         items.push(
-          restingUntil
-            ? { kind: 'error', id: key, message: RESTING, retryable: true, restingUntil }
+          failure
+            ? { kind: 'error', id: key, ...failure }
             : {
                 kind: 'notice',
                 id: key,
@@ -4025,12 +4024,14 @@ function onEvent(ev: GatewayEvent) {
   // Over at the first word, thought or tool. Not when Hermes clears its line: it does that between
   // loading and reading, and when llama.cpp goes quiet mid-read.
   if (ENDS_LIMIT_WAIT.has(ev.type) && getChat(id)?.items.some(gettingReady)) {
+    // A failed load never got ready. Leave its explanation in the thread on its own.
+    const failed = ev.type === 'error' || payload.status === 'error'
     patch(id, (c) => ({
-      items: c.items.map((i): ChatItem =>
-        gettingReady(i)
-          ? { ...i, status: 'done', detail: undefined, endedAt: Date.now() }
-          : i,
-      ),
+      items: failed
+        ? c.items.filter((i) => !gettingReady(i))
+        : c.items.map((i): ChatItem =>
+            gettingReady(i) ? { ...i, status: 'done', detail: undefined, endedAt: Date.now() } : i,
+          ),
     }))
   }
 
@@ -4352,18 +4353,19 @@ function onEvent(ev: GatewayEvent) {
           })
         }
         if (status === 'error') {
-          // A limit with a time on it isn't a fault: the note says when it's back.
-          const restingUntil = limitLiftsAt(payload.error_surface)
-          const message = restingUntil
-            ? RESTING
-            : typeof payload.error === 'string'
-              ? friendlyError(payload.error)
-              : 'Something went wrong with that reply.'
+          const retryable = payload.recoverable !== false
+          const failure = replyFailure(payload.error_surface, retryable)
           const { item: tail, at: tailAt } = flowTail(items)
-          if (tail?.kind !== 'error')
-            items = [...items, { kind: 'error', id: uid('e'), message, retryable: payload.recoverable !== false, restingUntil }]
-          // (Hermes can say it failed before it says why: the note it left learns when.)
-          else if (restingUntil) items = replaceAt(items, tailAt, { ...tail, message, restingUntil })
+          if (tail?.kind !== 'error') {
+            const note = failure ?? {
+              message: typeof payload.error === 'string' ? friendlyError(payload.error) : 'Something went wrong with that reply.',
+              retryable,
+            }
+            items = [...items, { kind: 'error', id: uid('e'), ...note }]
+          } else if (failure) {
+            // Hermes can say it failed before it says why. Update the note it left.
+            items = replaceAt(items, tailAt, { ...tail, ...failure })
+          }
         } else if (status === 'interrupted' && !replying.has(id) && !again) {
           items = [...items, { kind: 'notice', id: uid('n'), text: restarted ? CUT_BY_RESTART : 'Stopped' }]
         }
@@ -4551,21 +4553,18 @@ function onEvent(ev: GatewayEvent) {
       })
     }
 
-    case 'error':
+    case 'error': {
       // (A turn Hermes couldn't run or carry on ends with this alone.)
       turnOver(id)
+      const note = replyFailure(payload.error_surface) ?? {
+        message: friendlyError(text || String(payload.message ?? '')),
+        retryable: true,
+      }
       return patch(id, (c) => ({
         status: 'error',
-        items: [
-          ...endSummarizing(c.items),
-          {
-            kind: 'error',
-            id: uid('e'),
-            message: friendlyError(text || String(payload.message ?? '')),
-            retryable: true,
-          },
-        ],
+        items: [...endSummarizing(c.items), { kind: 'error', id: uid('e'), ...note }],
       }))
+    }
   }
 }
 

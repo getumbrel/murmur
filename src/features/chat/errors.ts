@@ -13,6 +13,8 @@ export const ERROR_ACTION_LABEL: Record<ErrorAction, string> = {
 
 type Rule = { test: RegExp; text: string; action?: ErrorAction }
 
+const GRAPHICS_MEMORY = 'There wasn’t enough graphics memory to load this model. Try a smaller model.'
+
 // Order matters: a service that's out of credit often says so with a 429 or a
 // "quota", so billing is checked before the rate limit.
 const RULES: Rule[] = [
@@ -79,8 +81,9 @@ export function explainError(raw: string): { text: string; action?: ErrorAction 
   return { text: firstLine.length > 160 ? `${firstLine.slice(0, 157)}…` : firstLine || 'Something went wrong.' }
 }
 
-/** The action for a message `explainError` wrote (chat items keep only the words). */
+/** The action for a message we wrote (chat items keep only the words). */
 export function errorActionOf(message: string): ErrorAction | undefined {
+  if (message === GRAPHICS_MEMORY) return 'models'
   return RULES.find((r) => r.text === message)?.action
 }
 
@@ -103,6 +106,14 @@ export function limitLiftsAt(surface: unknown, now = Date.now()): number | undef
         ? s.usage_limit.resets_at_ms
         : NaN
   return Number.isFinite(ms) && ms - now >= 60_000 ? ms : undefined
+}
+
+/** What Hermes can tell us about a failed reply, both live and when the chat is opened again. */
+export function replyFailure(surface: unknown, retryable = true) {
+  if ((surface as { code?: unknown } | null)?.code === 'local_model_out_of_memory')
+    return { message: GRAPHICS_MEMORY, retryable: false }
+  const restingUntil = limitLiftsAt(surface)
+  if (restingUntil) return { message: RESTING, retryable, restingUntil }
 }
 
 /** The step a reply shows while Hermes waits out a limit before trying again by itself, and the name it goes by. */

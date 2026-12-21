@@ -12,8 +12,8 @@
 // now; with a graphics card, its usable memory plus free RAM.
 //
 // Sizes are the exact files on Hugging Face (huggingface.co/api/models/<repo>/tree/main),
-// checked October 2026. Text only: the vision add-on isn't downloaded for the
-// small ones. The two catalog picks are Hermes's own entries, which it
+// checked October 2026. These sizes are for text alone. Hermes may also fetch
+// a vision add-on when it finds one. The catalog picks are Hermes's own entries, which it
 // downloads with their extras; its catalog's `fits` and size win when present.
 
 const GB = 1e9
