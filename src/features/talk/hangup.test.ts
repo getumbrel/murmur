@@ -90,6 +90,8 @@ vi.mock('./voice', async (real) => ({
 vi.mock('./stream-voice', () => ({ StreamVoice: FakeMouth }))
 vi.mock('./piece-voice', () => ({ PieceVoice: class {}, piecesSupported: () => false }))
 vi.mock('./ios', () => ({ isIOS: () => false }))
+const letGo = vi.fn()
+vi.mock('./hold', () => ({ holdAudio: () => letGo }))
 vi.mock('./sounds', () => ({ closeSounds() {}, loopSound: () => () => {}, playSound() {}, unlockSounds() {} }))
 vi.mock('@/features/voice/speech', () => ({ stopSpeaking() {} }))
 vi.stubGlobal('navigator', { userAgent: 'Macintosh', maxTouchPoints: 0 })
@@ -160,6 +162,29 @@ describe('the agent hanging up', () => {
       expect(await endCall()).toBe(false)
       expect(stuck.stop).toHaveBeenCalled()
       expect(live.readyState).toBe('ended')
+    } finally {
+      vi.stubGlobal('navigator', original)
+    }
+  })
+
+  it('keeps an iPhone’s silence until the microphone is back, even one that arrives after hanging up', async () => {
+    const { callMic } = await import('./call-mic')
+    const track = { readyState: 'live', stop() { this.readyState = 'ended' } }
+    let arrive!: (stream: unknown) => void
+    const original = navigator
+    vi.stubGlobal('navigator', { ...original, mediaDevices: { getUserMedia: () => new Promise((done) => (arrive = done)) } })
+    try {
+      letGo.mockClear()
+      startCall({ engine: 'chained', chatId: 'chat-1', profile: 'agent' })
+      void callMic({ audio: true })
+      const ended = endCall()
+      await wait(10)
+      expect(letGo).not.toHaveBeenCalled()
+      arrive({ getTracks: () => [track] })
+      await ended
+      await wait(0)
+      expect(track.readyState).toBe('ended')
+      expect(letGo).toHaveBeenCalledOnce()
     } finally {
       vi.stubGlobal('navigator', original)
     }

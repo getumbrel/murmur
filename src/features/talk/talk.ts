@@ -34,6 +34,7 @@ import { PieceVoice, piecesSupported } from './piece-voice'
 import { RecorderMic, recorderSupported } from './recorder-mic'
 import { Sentences, Voice, type Spoken } from './voice'
 import { StreamVoice } from './stream-voice'
+import { holdAudio } from './hold'
 import { isIOS } from './ios'
 import { spokenIds } from './spoken'
 import { closeSounds, loopSound, playSound, unlockSounds } from './sounds'
@@ -127,6 +128,8 @@ let dropped = false
 /** Keeps a phone's screen on through the call. */
 let awake: WakeLockSentinel | undefined
 let release: (() => void) | undefined
+/** Ends the silence an iPhone's call holds. */
+let letGo: (() => void) | undefined
 let voice: Voice | StreamVoice | PieceVoice | undefined
 /** Both ways of speaking, unlocked in the tap: a switch can need the other one. */
 let mouths: { plain: Voice; streamed: Voice | StreamVoice | PieceVoice } | undefined
@@ -212,6 +215,7 @@ export function startCall(opts: Partial<CallPlan> & {
 }) {
   if (get().open) return
   const { chatId, profile, origin } = opts
+  letGo = holdAudio()
   makeChat = opts.newChat
   making = undefined
   const mine = ++run
@@ -601,6 +605,8 @@ export function endCall() {
   keepExchange()
   if (get().open && !dropped) hungUp()
   stopConnecting()
+  // (Put down before it picked up: left running, it would keep the phone's audio.)
+  if (isIOS()) closeSounds()
   run++
   makeChat = undefined
   making = undefined
@@ -616,6 +622,8 @@ export function endCall() {
   mic?.close()
   mic = undefined
   const released = releasedMic()
+  if (letGo) void released.finally(letGo)
+  letGo = undefined
   for (const mouth of mouths ? [mouths.plain, mouths.streamed] : [voice]) {
     if (mouth instanceof PieceVoice) mouth.close()
     else mouth?.stop()

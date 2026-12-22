@@ -57,15 +57,17 @@ export function closeSounds() {
 }
 
 function start(sound: Sound, loop: boolean) {
-  if (!ctx) return undefined
-  const gain = ctx.createGain()
+  // (A call can end, and the next begin with a new one, before the sound has loaded.)
+  const at = ctx
+  if (!at) return undefined
+  const gain = at.createGain()
   gain.gain.value = SOUNDS[sound].volume
-  gain.connect(ctx.destination)
+  gain.connect(at.destination)
   let source: AudioBufferSourceNode | undefined
   let stopped = false
   void buffer(sound).then((b) => {
-    if (!b || stopped || !ctx) return
-    source = ctx.createBufferSource()
+    if (!b || stopped || ctx !== at) return
+    source = at.createBufferSource()
     source.buffer = b
     source.loop = loop
     source.connect(gain)
@@ -73,10 +75,10 @@ function start(sound: Sound, loop: boolean) {
   })
   return () => {
     stopped = true
-    if (!ctx || !source) return
+    if (ctx !== at || !source) return
     // A loop fades rather than cutting off mid-pulse.
-    gain.gain.setTargetAtTime(0, ctx.currentTime, 0.05)
-    source.stop(ctx.currentTime + 0.3)
+    gain.gain.setTargetAtTime(0, at.currentTime, 0.05)
+    source.stop(at.currentTime + 0.3)
   }
 }
 
