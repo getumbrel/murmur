@@ -89,12 +89,13 @@ try {
   mkdirSync(new URL('icons/', out), { recursive: true })
 
   const mac = new Map<number, Buffer>()
-  for (const size of [16, 32, 64, 128, 256, 512, 1024]) mac.set(size, await draw(page, size, MAC))
+  for (const size of [32, 64, 128, 256, 512, 1024]) mac.set(size, await draw(page, size, MAC))
+  // No 1x entries for 16 and 32 (icp4, icp5): macOS draws a PNG there as
+  // coloured noise, and in any other form shrinks the icon onto a grey plate.
+  // Without them it scales down the Retina pictures, which come out right.
   writeFileSync(
     new URL('icon.icns', out),
     icns([
-      ['icp4', mac.get(16)!],
-      ['icp5', mac.get(32)!],
       ['ic11', mac.get(32)!],
       ['ic12', mac.get(64)!],
       ['ic07', mac.get(128)!],
