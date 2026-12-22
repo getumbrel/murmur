@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs><radialGradient id="bg" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(512 430.08) rotate(0) scale(768 768)"><stop offset="0" stop-color="#FFFDF6" stop-opacity="1"/><stop offset="1" stop-color="#FAF2DE" stop-opacity="1"/></radialGradient></defs>
+<g id="background"><path d="M0 0H1024V1024H0Z" fill="url(#bg)"/></g>
+</svg>

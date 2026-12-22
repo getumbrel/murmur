@@ -91,6 +91,7 @@ See `docs/DESIGN.md` for the UI voice rules.
 | Agent avatar (Buddy, BuddyStack, BuddyRow) | `src/ui/buddy.tsx`, `src/ui/buddy.css` |
 | Master icon (1024 viewBox, full bleed, no corners, no text) | `design/icon/murmur-icon.svg` |
 | Dark icon | `design/icon/murmur-icon-dark.svg` |
+| iPhone, iPad and Apple Watch icon, in layers | `ios/Murmur.icon` |
 | Maskable icon (m inside the 80% safe zone) | `design/icon/murmur-icon-maskable.svg`, `-512.png` |
 | Icon PNGs | `design/icon/murmur-icon-{1024,512,192,180}.png` |
 | Favicon (32 design, with eyes) | `design/icon/favicon.svg`, `favicon-32.png` |
@@ -99,3 +100,9 @@ See `docs/DESIGN.md` for the UI voice rules.
 | Live review of everything | `/buddy.html`, Brand section |
 
 The SVGs are the components' own output with motion stripped. The PNGs are rendered from those SVG files, which proves the files stand alone. To re-export, change `brand.tsx` first and export again; don't edit the SVGs by hand.
+
+`ios/Murmur.icon` is the exception: it's drawn in Apple's Icon Composer, and iOS lights its layers and makes the dark, clear and tinted icons from them. Open it there to change it.
+
+- **The characters are in it twice.** `01-bodies` holds both, in color, for light, dark and the Watch: as one piece of glass they get one clean edge and no line where they overlap. The blend and highlights above them have Liquid Glass off; turned on, the line comes back. `02-left-body` and `03-right-body` take over for clear and tinted, where each needs its own gray. Change a shape in all three.
+- **The ground is `#15111B`** in dark and on the Watch, as a plain color. Icon Composer's automatic gradient turns it lighter at the top.
+- **In clear and tinted, the characters are nearly white** (gray 0.88 and 1). Anything darker sinks into the glass.

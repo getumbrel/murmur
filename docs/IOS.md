@@ -18,6 +18,7 @@ The code lives in `ios/` and `src/`:
 | `ios/MurmurNotifications/` | The extension that opens a notification on the phone (Notifications) |
 | `ios/MurmurLive/`, `ios/Shared/` | The Dynamic Island and the Lock Screen: a call, and an agent at work |
 | `ios/MurmurWatch/`, `ios/MurmurComplication/` | The Apple Watch app and its circular shortcut |
+| `ios/Murmur.icon` | The app icon in layers, one file for iPhone, iPad and Apple Watch. Edit it in Icon Composer (`docs/BRAND.md` says how its layers work); Xcode makes every appearance from it, and flat ones for iOS 17 and 18 |
 | `ios/Shell/` | The app's own page, built by `npm run ios:shell` (generated, gitignored) |
 | `src/features/native/`, `native.html` | That page's source |
 | `src/lib/native.ts` | The web app's side of the bridge |

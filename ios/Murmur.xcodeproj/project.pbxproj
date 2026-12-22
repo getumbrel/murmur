@@ -21,6 +21,8 @@
 		4D5500000000000000000154 /* Oklch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000144 /* Oklch.swift */; };
 		4D5500000000000000000109 /* MurmurWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000102 /* MurmurWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		4D5500000000000000000129 /* MurmurComplication.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000122 /* MurmurComplication.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		4D5500000000000000000161 /* Murmur.icon in Resources */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000160 /* Murmur.icon */; };
+		4D5500000000000000000162 /* Murmur.icon in Resources */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000160 /* Murmur.icon */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -104,6 +106,7 @@
 		4D5500000000000000000144 /* Oklch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Oklch.swift; path = MurmurLive/Oklch.swift; sourceTree = "<group>"; };
 		4D5500000000000000000102 /* MurmurWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MurmurWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4D5500000000000000000122 /* MurmurComplication.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = MurmurComplication.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		4D5500000000000000000160 /* Murmur.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = Murmur.icon; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -244,6 +247,7 @@
 				4D550000000000000000000B /* Shared */,
 				4D5500000000000000000101 /* MurmurWatch */,
 				4D5500000000000000000121 /* MurmurComplication */,
+				4D5500000000000000000160 /* Murmur.icon */,
 				4D5500000000000000000004 /* MurmurKit */,
 				4D5500000000000000000003 /* Shell */,
 				4D5500000000000000000006 /* Products */,
@@ -443,6 +447,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4D5500000000000000000161 /* Murmur.icon in Resources */,
 				4D55000000000000000000A2 /* Shell in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -465,6 +470,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4D5500000000000000000162 /* Murmur.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -589,7 +595,7 @@
 		4D5500000000000000000031 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Murmur;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Murmur/Murmur.entitlements;
 				CODE_SIGN_STYLE = Automatic;
@@ -615,7 +621,7 @@
 		4D5500000000000000000032 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Murmur;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Murmur/MurmurRelease.entitlements;
 				CODE_SIGN_STYLE = Automatic;
@@ -741,7 +747,7 @@
 		4D550000000000000000010B /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Murmur;
 				INFOPLIST_KEY_CFBundleDisplayName = Murmur;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.umbrel.murmur;
 				INFOPLIST_FILE = MurmurWatch/Info.plist;
@@ -765,7 +771,7 @@
 		4D550000000000000000010C /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Murmur;
 				INFOPLIST_KEY_CFBundleDisplayName = Murmur;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.umbrel.murmur;
 				INFOPLIST_FILE = MurmurWatch/Info.plist;
