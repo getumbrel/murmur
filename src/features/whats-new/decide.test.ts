@@ -9,7 +9,7 @@ const releases: Record<string, Slide[]> = {
   '0.19.0': [slide('one'), slide('two')],
   '0.20.0': [slide('three')],
 }
-const browser: Where = { current: '0.20.0', native: false, devices: true }
+const browser: Where = { current: '0.20.0', native: false, devices: true, projects: true }
 const updated = { seen: null, fresh: false }
 
 describe('what an update shows', () => {
@@ -44,19 +44,37 @@ describe('what an update shows', () => {
     expect(newsToShow(releases, updated, { ...at18, devices: false })).toBeNull()
   })
   it('says nothing about Devices until the server has', () => {
-    expect(slidesFor(releases['0.18.0'], { native: false, devices: undefined })).toEqual([])
+    expect(slidesFor(releases['0.18.0'], { native: false, devices: undefined, projects: true })).toEqual([])
+  })
+})
+
+describe('the release with projects', () => {
+  const updated = { seen: '0.23.0', fresh: false }
+  const now = { ...browser, current: '0.24.0' }
+  const five = ['project', 'offer', 'noted', 'knows', 'side-chats']
+  const pictures = (where: Where) => newsToShow(RELEASES, updated, where)?.slides.map((s) => s.picture)
+  it('tells everyone about projects, and a browser about the apps, last', () => {
+    expect(pictures(now)).toEqual([...five, 'stores'])
+    expect(pictures({ ...now, devices: false })).toEqual(five)
+    for (const platform of ['ios', 'android'] as const) expect(pictures({ ...now, native: true, platform })).toEqual(five)
+  })
+  it('waits for a Hermes that can keep them, and tells it then', () => {
+    expect(newsToShow(RELEASES, updated, { ...now, projects: false })).toBeNull()
+    expect(newsToShow(RELEASES, updated, now)?.version).toBe('0.24.0')
+    // Until then Settings still has the release before.
+    expect(replayable(RELEASES, { ...now, projects: false })?.version).toBe('0.23.0')
   })
 })
 
 describe('the release with the stores, the one-press call and the Watch', () => {
   const pictures = (where: Parameters<typeof slidesFor>[1]) => slidesFor(RELEASES['0.23.0'], where).map((s) => s.picture)
   it('tells a browser all three, an iPhone the call and the Watch, an Android phone only the call', () => {
-    expect(pictures({ native: false, devices: true })).toEqual(['stores', 'shortcut', 'watch'])
-    expect(pictures({ native: true, devices: true, platform: 'ios' })).toEqual(['shortcut', 'watch'])
-    expect(pictures({ native: true, devices: true, platform: 'android' })).toEqual(['shortcut-android'])
+    expect(pictures({ native: false, devices: true, projects: true })).toEqual(['stores', 'shortcut', 'watch'])
+    expect(pictures({ native: true, devices: true, projects: true, platform: 'ios' })).toEqual(['shortcut', 'watch'])
+    expect(pictures({ native: true, devices: true, projects: true, platform: 'android' })).toEqual(['shortcut-android'])
   })
   it('shows an Android phone its own way to call in one press', () => {
-    const [slide] = slidesFor(RELEASES['0.23.0'], { native: true, devices: true, platform: 'android' })
+    const [slide] = slidesFor(RELEASES['0.23.0'], { native: true, devices: true, projects: true, platform: 'android' })
     expect(slide).toMatchObject({ title: 'Call your agent in one press', body: 'Hold Murmur’s icon, then drag Call my agent onto your Home screen.' })
   })
 })
@@ -127,8 +145,8 @@ describe('the slides', () => {
       expect(s.alt).toBeTruthy()
     }
   })
-  it('are at most four a release', () => {
-    for (const slides of Object.values(RELEASES)) expect(slides.length).toBeLessThanOrEqual(4)
+  it('are at most six a release', () => {
+    for (const slides of Object.values(RELEASES)) expect(slides.length).toBeLessThanOrEqual(6)
   })
   it('never name the machinery, or notifications', () => {
     const said = [...all.flatMap((s) => [s.title, s.body, s.alt]), ...Object.values(whatsNewWords).filter((w): w is string => typeof w === 'string'), whatsNewWords.position(0, 3)]

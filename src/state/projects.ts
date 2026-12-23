@@ -14,7 +14,7 @@ import { agentIdOn, firstHermes, hermesOf, hermesVersion, profileOf } from '@/he
 import { api, HermesError, hermesHeaders, within as giveUpAfter } from '@/hermes/rest'
 import { agentsKey, BOT_CHAT, hueHex, rosterQuery, toSummary, type Agent, type SessionRow } from '@/state/agents'
 import { chatPlaced, createChat, getChat, keepCompany, readRows, sendHidden, type Chat } from '@/state/chats'
-import { useHermesIds } from '@/state/connection'
+import { useHermesIds, useHermesList } from '@/state/connection'
 import type { ChatItem } from '@/features/chat/types'
 import { useGone, type AgentChat } from '@/features/agent-page/chats'
 import { rowKey } from '@/features/home/keep-same'
@@ -48,6 +48,12 @@ export type ProjectChat = AgentChat & { agent: string; in?: string }
 
 /** Whether a Hermes keeps projects the way Murmur uses them. One that doesn't say how old it is gets the benefit of the doubt. */
 export const keepsProjects = (hermes: string | null) => !olderThan(hermesVersion(hermes ?? ''), PROJECTS_SINCE)
+
+/** Whether any Hermes Murmur can reach keeps them: undefined until the list of them is in. */
+export function useKeepsProjects(): boolean | undefined {
+  const list = useHermesList().data?.connections
+  return list?.some((c) => c.status === 'connected' && !olderThan(c.hermesVersion, PROJECTS_SINCE))
+}
 
 type Row = {
   id: string; name: string; description?: string | null; icon?: string | null; color?: string | null

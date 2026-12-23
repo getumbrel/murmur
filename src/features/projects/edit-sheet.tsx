@@ -115,7 +115,7 @@ export function ProjectSheet({ open, onOpenChange, project, agent, chat, onMade,
         <TextField
           value={draft.name}
           onChange={(e) => set({ name: e.target.value })}
-          placeholder="Kitchen"
+          placeholder="Spring launch"
           maxLength={NAME_MAX}
           autoComplete="off"
           enterKeyHint="done"
@@ -126,7 +126,7 @@ export function ProjectSheet({ open, onOpenChange, project, agent, chat, onMade,
           <TextField
             value={draft.about}
             onChange={(e) => set({ about: e.target.value })}
-            placeholder="Redoing it by May"
+            placeholder="On sale in March"
             maxLength={120}
             autoComplete="off"
             enterKeyHint="done"

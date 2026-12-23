@@ -14,6 +14,7 @@ import { useFinePointer, useIsWide } from '@/lib/use-media'
 import { useAnywhere } from '@/state/anywhere'
 import { useChats } from '@/state/chats'
 import { useNews, useSeeNews } from '@/state/news'
+import { useKeepsProjects } from '@/state/projects'
 import { useTalk } from '@/features/talk/talk'
 import { useSpeech } from '@/features/voice/speech'
 import { useOffering } from '@/features/notifications/notify'
@@ -68,9 +69,13 @@ function useWhere(): Where & { paired: boolean | undefined } {
     native: isNative,
     platform: native?.platform,
     devices: anywhere?.available,
+    projects: useKeepsProjects(),
     paired: isPaired(anywhere),
   }
 }
+
+/** Everything the slides depend on has answered: before that, one could be left out that belongs. */
+const settled = (where: Where) => where.devices !== undefined && where.projects !== undefined
 
 let replaying = false
 
@@ -78,7 +83,7 @@ let replaying = false
 export function useReplay() {
   const where = useWhere()
   const dark = useDark()
-  const news = where.devices === undefined ? null : replayable(RELEASES, where)
+  const news = settled(where) ? replayable(RELEASES, where) : null
   return (
     news &&
     (() => {
@@ -99,10 +104,10 @@ export function WhatsNewHost() {
   const anywhere = useAnywhere().data
   const dark = useDark()
   const showing = useShowing()
-  // (Asked once Devices has said, which the slides depend on.)
-  const record = useNews({ enabled: where.devices !== undefined })
+  const ready = settled(where)
+  const record = useNews({ enabled: ready })
   const seeNews = useSeeNews()
-  const due = record.data && where.devices !== undefined ? newsToShow(RELEASES, record.data, where) : null
+  const due = record.data && ready ? newsToShow(RELEASES, record.data, where) : null
 
   // A brand-new Murmur: it's all new, so the release it started on is marked seen, quietly.
   const fresh = record.data?.fresh

@@ -6,7 +6,7 @@
 //      each, WebP, 4:3 (they're drawn in a 4:3 box, so nothing moves as they
 //      load), about 800×600 and well under 200 KB. Real screens of Murmur, not
 //      drawings of things it doesn't do.
-//   2. Add `'<version>': [...]` below: at most four slides, each one picture,
+//   2. Add `'<version>': [...]` below: at most six slides, each one picture,
 //      one short headline and one sentence.
 // Only the newest release's slides are ever shown, so a release with nothing
 // to say needs no entry, and someone who skipped a few sees only the latest.
@@ -24,6 +24,8 @@ export type Slide = {
   browserOnly?: true
   /** About Devices, so left out where this Murmur can't have them, or can't say. */
   devices?: true
+  /** About projects, so left out where no Hermes here can keep them, or none has said. */
+  projects?: true
   /** About something an iPhone brings (the Watch app): left out in the Android app. */
   iphone?: true
   /** How the Android app shows and says it, where an Android phone does it another way. */
@@ -32,6 +34,54 @@ export type Slide = {
 
 // The first version after 0.20.0, whether the next build is a patch or a minor release.
 export const RELEASES: Record<string, Slide[]> = {
+  '0.24.0': [
+    {
+      picture: 'project',
+      alt: 'A project called Spring launch: two agents looking over its tile, New chat, and what they know about it.',
+      title: 'Projects for the big things',
+      body: 'Give a launch or a campaign a place of its own, with all its chats together.',
+      projects: true,
+    },
+    {
+      picture: 'offer',
+      alt: 'An agent offering to make a chat about a product launch a project, with the three things it would know.',
+      title: 'It starts with a chat',
+      body: 'When one turns into something bigger, your agent offers to make it a project.',
+      projects: true,
+    },
+    {
+      picture: 'noted',
+      alt: 'What Spring launch knows: five notes, with the two just added lit up.',
+      title: 'Your agent takes notes',
+      body: 'As you talk, it writes down what matters, and you can change any of it.',
+      projects: true,
+    },
+    {
+      picture: 'knows',
+      alt: 'A new chat in Spring launch, showing five things Hermes already knows.',
+      title: 'Never explain it twice',
+      body: 'Every new chat in a project starts out knowing what’s in the notes.',
+      projects: true,
+    },
+    {
+      picture: 'side-chats',
+      alt: 'A card saying Hermes started three chats, each with a line on how it’s going.',
+      title: 'Work on several things at once',
+      body: 'In a project, ask for a few things and your agent gives each a chat of its own.',
+      projects: true,
+    },
+    {
+      picture: 'stores',
+      alt: 'Murmur’s Home on an iPhone and an Android phone, with the Murmur app icon.',
+      title: 'Now in the App Store and Google Play',
+      body: 'Murmur for iPhone and Android is out of beta.',
+      action: 'get-app',
+      browserOnly: true,
+      devices: true,
+      // It ends the news about projects: alone, it would be 0.23's again, and count as this release's.
+      projects: true,
+    },
+  ],
   '0.23.0': [
     {
       picture: 'stores',
