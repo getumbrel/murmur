@@ -18,7 +18,7 @@ export const standalone = () =>
 // It has no Share button, so Murmur can't be put on the Home Screen from there.
 export const umbrelApp = ios && /\bUmbrelApp\//.test(navigator.userAgent)
 
-/** An address as a link iOS opens in Safari, the one way out of another app's browser. */
+/** An address as a link iOS opens in Safari, the one way out of another app's browser. Always over https: iOS has no such link for http. */
 export const safariLink = (url: string) => url.replace(/^https?:/, 'x-safari-https:')
 
 /**

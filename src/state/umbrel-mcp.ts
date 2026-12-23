@@ -21,6 +21,7 @@ import { api, HermesError } from '@/hermes/rest'
 import { byHermes, firstHermes, hermesOf, isMain, mainFor, mainOn, scoped } from '@/hermes/instance'
 import { safariLink, umbrelApp } from '@/lib/device'
 import { home } from '@/lib/native'
+import { isPrivateHost } from '@/features/onboarding/servers'
 import { rememberedSet, upkeep } from '@/lib/upkeep'
 import { useHermesIds, useServer } from '@/state/connection'
 import { umbrelContextOf } from './umbrel-context'
@@ -78,6 +79,16 @@ export type UmbrelPlace = {
 }
 
 /**
+ * How a browser gets to umbrelOS without a warning. It answers over plain http,
+ * and over https with a certificate of its own that browsers don't know, so one
+ * stops at "not private" on the way. Murmur itself may well be on https (a call
+ * needs it), which says nothing about how umbrelOS is best opened. Only at home,
+ * or on a tailnet: a public name is one someone set up with a real certificate,
+ * and signing in there over http would be in the open.
+ */
+const plain = (protocol: string, hostname: string) => (protocol === 'https:' && isPrivateHost(hostname) ? 'http:' : protocol)
+
+/**
  * The Umbrel a Hermes runs on, from Murmur's address for it. A container's
  * name (an underscore, which no real host name has) is Hermes beside Murmur,
  * on the Umbrel this page came from (`home`: in the iPhone app, the Umbrel
@@ -94,7 +105,7 @@ export function umbrelOf(hermesUrl: string | undefined, page: Pick<Location, 'pr
   }
   const beside = !url || url.hostname.includes('_')
   const { protocol, hostname } = beside ? page : url!
-  const origin = `${protocol}//${hostname}`
+  const origin = `${plain(protocol, hostname)}//${hostname}`
   return { name: beside ? 'this Umbrel' : 'your Umbrel', origin, settingsUrl: `${origin}/settings/mcp` }
 }
 

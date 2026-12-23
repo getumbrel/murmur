@@ -49,7 +49,8 @@ export function isPrivateHost(hostname: string) {
       (a === 169 && b === 254)
     )
   }
-  return /^(f[cd]|fe80)/.test(h)
+  // (An IPv6 address, not a name that starts like one: fdroid.org.)
+  return h.includes(':') && /^(f[cd]|fe80)/.test(h)
 }
 
 export const isPrivateUrl = (url: string) => {

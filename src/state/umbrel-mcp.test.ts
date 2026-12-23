@@ -40,8 +40,8 @@ describe('the Umbrel a Hermes runs on', () => {
     for (const url of ['http://murmur_hermes_1:9119', 'http://hermes-agent_web_1:18789'])
       expect(umbrelOf(url, page)).toEqual({
         name: 'this Umbrel',
-        origin: 'https://umbrel.tail1234.ts.net',
-        settingsUrl: 'https://umbrel.tail1234.ts.net/settings/mcp',
+        origin: 'http://umbrel.tail1234.ts.net',
+        settingsUrl: 'http://umbrel.tail1234.ts.net/settings/mcp',
       })
   })
 
@@ -67,7 +67,7 @@ describe('where a card’s links go', () => {
     for (const hermesUrl of ['', 'http://murmur_hermes_1:9119', 'http://hermes-agent_web_1:18789'])
       expect(linkOn(hermesUrl, onTheUmbrel)).toBe('http://umbrel.local')
     const tailnet = { protocol: 'https:', hostname: 'umbrel.tail1234.ts.net' }
-    expect(linkOn('http://murmur_hermes_1:9119', tailnet)).toBe('https://umbrel.tail1234.ts.net')
+    expect(linkOn('http://murmur_hermes_1:9119', tailnet)).toBe('http://umbrel.tail1234.ts.net')
   })
 
   it('is the Umbrel the agent’s Hermes runs on when Murmur runs somewhere else, never Murmur’s own address', () => {
