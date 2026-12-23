@@ -119,6 +119,10 @@ describe('an agent', () => {
       }
     }
 
+    // Both are over before the next test, whose chat has to be the newest. (A run Hermes turned away is listed too.)
+    const over = async () => (await api.get<{ runs: { end_reason: string | null }[] }>(`/api/cron/jobs/${job.id}/runs?profile=${id}&limit=50`)).runs.filter((r) => r.end_reason === 'cron_complete').length
+    await expect.poll(over, { timeout: 60_000, interval: 500 }).toBe(2)
+
     // Both runs are newer than the chat, and the list has room for one row.
     expect((await fetchAgentChats(id, 1)).map((c) => c.id)).toEqual([stored])
     await api.delete(`/api/cron/jobs/${job.id}?profile=${id}`)
