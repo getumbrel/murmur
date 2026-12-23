@@ -91,6 +91,9 @@ Every agent is a **Buddy**, a little character in its own colour that shows what
 ### Every chat a tap away
 Home shows your agents in a row at the top and every chat below, by day, with pinned chats first. Switch to **By agent** to see each agent's chats together, or tap an agent for just theirs. Come back later and Murmur opens right where you left off, at the line you were reading.
 
+### Projects for the big things
+When a chat turns into something bigger, like a product launch, your agent offers to make it a **project**. Every chat in it already knows the basics, like your budget and your dates, and your agent adds to them as you talk. Ask for a few things and it gives each a chat of its own, and you can bring in more agents to share the work. Projects need Hermes 1.0.8 or newer.
+
 ### Chats that show their work
 
 <picture>
@@ -204,7 +207,7 @@ docker compose up -d
 Or run Murmur alone and point it at your Hermes. [`docs/STANDALONE.md`](docs/STANDALONE.md) has every option.
 
 ```sh
-docker run -d -p 3000:3000 -v murmur:/data ghcr.io/getumbrel/murmur:0.23
+docker run -d -p 3000:3000 -v murmur:/data ghcr.io/getumbrel/murmur:0.24
 ```
 
 Murmur comes with **Hermes 1.0.8**, and works with any **Hermes Agent 0.22.7 or newer**. If yours is older, Murmur shows you how to update it.
