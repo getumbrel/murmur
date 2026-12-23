@@ -217,7 +217,7 @@ function lineOf(item: ChatItem): Said | null {
   if (item.kind === 'assistant') {
     const text = agentLine(item.text)
     if (text) said = { text, at: item.at, by: 'agent' }
-  } else if (item.kind === 'user') {
+  } else if (item.kind === 'user' && !item.started) {
     const text = yourLine(item.text, item.attachments ?? item.images?.map(() => ({ kind: 'image' })))
     if (text) said = { text, at: item.at, by: 'you' }
   }

@@ -12,6 +12,7 @@
 import { sentFiles } from './groups.ts'
 import { holdsSummary, yoursOf } from './wake.ts'
 import { DIAGRAM, isRule, isTableRule, plainLine, splitMessage, unquote, withoutCode } from './message.ts'
+import { startedFrom } from './projects.ts'
 import { ALONG, isQuiet, isRunBrief } from './routines.ts'
 
 export type Said = {
@@ -276,7 +277,7 @@ const partsOf = (content: unknown): Part[] =>
   Array.isArray(content) ? (content as Part[]) : content && typeof content === 'object' ? [content as Part] : []
 
 /** A message's words, whatever shape Hermes kept them in (text, or parts beside pictures). */
-const textOf = (content: unknown) =>
+export const textOf = (content: unknown) =>
   typeof content === 'string'
     ? content
     : partsOf(content)
@@ -333,7 +334,7 @@ export function saidBy(row: SaidRow, most = SAID_LENGTH): Said | null {
     const raw = yoursOf({ ...row, role: 'user', content: stored, display_content: shown })
     if (raw == null) return null
     const message = row.display_kind === 'steer' && shown == null ? (STEER.exec(raw)?.[1] ?? raw) : raw
-    if (isRunBrief(message) || message.startsWith(VOICE_NOTE)) return null
+    if (isRunBrief(message) || startedFrom(message) || message.startsWith(VOICE_NOTE)) return null
     const { text, files } = yourWords(message, picturesIn(row.content))
     const line = yourLine(text, files)
     return line ? { text: line, at, by: 'you' } : null

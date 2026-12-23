@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { deletedChats, stillOn } from '@/state/kept'
-import { hermesOf, scoped } from '@/hermes/instance'
+import { hermesOf, profileOf, scoped } from '@/hermes/instance'
 import { keyForAgent, keyForChat } from '@/hermes/kept'
 
 // What every message box shares: unsent text that survives a reload, and a
@@ -50,11 +50,13 @@ function writeDraft(key: string, text: string) {
 
 /** Where an agent's next blank chat keeps what's typed into it. */
 export const newChatDraft = (agentId: string) => `${agentId}${NEW}`
+/** Where a blank chat in a project does. */
+export const newInProjectDraft = (agentId: string, project: string): DraftKey => ({ id: `new-in-${project}/${profileOf(agentId)}`, profile: agentId })
 /** Where a group keeps what's typed into it. */
 export const groupDraft = (groupId: string) => `${GROUP}${groupId}`
 
 /** A blank chat that's become a stored one keeps what was typed in it meanwhile (and the passages it answers). */
-export function carryDraft(from: string, to: DraftKey) {
+export function carryDraft(from: DraftKey, to: DraftKey) {
   try {
     for (const prefix of [PREFIX, QUOTES, QUOTE]) {
       const kept = localStorage.getItem(stored(from, prefix))

@@ -13,6 +13,7 @@ import { handleBrowserFrames } from './browser-frames.ts'
 import { handleMade, stopMade } from './made.ts'
 import { handleWrist, stopWrist } from './wrist.ts'
 import { handleSaid, stopSaid } from './said.ts'
+import { handleSideChats, stopSideChats } from './side-chats.ts'
 import { handleNews, startNews } from './news.ts'
 import { handleUpdate } from './update.ts'
 import { keepingWait, handleAskAgain, startAskAgain, stopAskAgain } from './ask-again.ts'
@@ -315,6 +316,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       if (await handleMade(req, res, url)) return
       if (path === '/murmur/wrist' || path === '/murmur/wrist/call') return await handleWrist(req, res, path.endsWith('/call'))
       if (await handleSaid(req, res, url)) return
+      if (await handleSideChats(req, res, url)) return
       if (await handleServices(req, res, url)) return
       if (path === '/murmur/local') return sendJson(res, 200, { servers: await discoverLocal() })
       sendJson(res, 404, { error: 'not_found' })
@@ -361,6 +363,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       stopMade()
       stopWrist()
       stopSaid()
+      stopSideChats()
       proxy.closeWhere(() => true)
       server.close(() => done())
       server.closeAllConnections()

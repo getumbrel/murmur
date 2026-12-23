@@ -10,9 +10,10 @@
 export function backTo(path: string, agent?: string): string | undefined {
   if (path === '/') return 'Murmur'
   if (path === '/agents') return 'Agents'
-  const kind = /^\/(agent|chats|made|chat)\//.exec(path)?.[1]
-  // (An agent's page goes back to the chat it was opened from.)
-  if (kind === 'chat') return 'the chat'
+  const kind = /^\/(agent|chats|made|chat|group|project)\//.exec(path)?.[1]
+  // (An agent's page, or a project's, goes back to the chat it was opened from.)
+  if (kind === 'chat' || kind === 'group') return 'the chat'
+  if (kind === 'project') return 'the project'
   if (!kind || !agent) return undefined
   return kind === 'agent' ? agent : kind === 'chats' ? `${agent}’s chats` : `Made by ${agent}`
 }

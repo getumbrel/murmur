@@ -19,6 +19,7 @@ import {
   createAgent,
   deleteAgent,
   fetchSoul,
+  mainAgent,
   readSoul,
   revealAgent,
   updateAgent,
@@ -26,6 +27,7 @@ import {
   type Agent,
 } from '@/state/agents'
 import { deleteGroup, renameGroup } from '@/state/groups'
+import { newProject } from '@/features/projects/edit-sheet'
 import { haptic } from '@/lib/haptics'
 import { HUES } from '@/lib/hues'
 import { useSectionWrites, useSections, sectionOf, type Section } from '@/state/sections'
@@ -450,6 +452,8 @@ export function useAgentActions() {
     newAgent: () => setCreating(true),
     /** Only when groups are possible here. */
     newGroup: canGroup ? () => setGrouping(true) : undefined,
+    /** With the agent you're looking at, or your main one. */
+    newProject: (agent = mainAgent(agents)) => agent && newProject({ agent }),
     renameGroup: useCallback((row: GroupRow) => askGroup(row, 'rename'), [askGroup]),
     removeGroup: useCallback((row: GroupRow) => askGroup(row, 'delete'), [askGroup]),
     /** One of its chats, or the group itself when it's the only one. */

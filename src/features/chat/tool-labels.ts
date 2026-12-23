@@ -1,6 +1,7 @@
 // Hermes tool names → warm, present-tense words people understand. The raw
 // name never reaches the screen; unknown tools fall back to humanized text.
 
+import { notedBy, NOTES_FILE } from '@shared/projects.ts'
 import { stepRule, type ToolCategory } from '@shared/steps.ts'
 import { peopleOf } from '@shared/mail-approval.ts'
 import { connectorTool, hostedAppFrom } from '@/state/hosted-apps-names'
@@ -481,6 +482,8 @@ export function toolLabel(name: string, args?: unknown, preview?: string): ToolL
   if (mail) return mail
   if (name === 'manage_connections') return connectionsLabel(a)
   if (name === 'browser_exec') return browserCodeLabel(a, preview)
+  const file = str(a.path) ?? str(a.file_path)
+  if (rule && (file?.split('/').at(-1) === NOTES_FILE || notedBy(name, a))) return { label: name === 'read_file' ? 'Reading its notes' : 'Updating its notes', category: 'memory' }
   const tool = connected(name, a)
   if (tool) return tool
   if (!rule) {

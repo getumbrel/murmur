@@ -56,6 +56,7 @@ import { HelperPill, Helpers, HelpersBack, useCardInSight } from './helpers'
 import { WakeLine } from './wake-line'
 import { clock, dayName, timeHeaders, useToday } from './times'
 import { FailedLine, FindingLine } from '@/features/routines/finding-line'
+import { NotedLine } from '@/features/projects/cards'
 import { RoutineCard } from '@/features/routines/routine-card'
 import { ReactionBadge, ReactionPills, Tapback } from './reactions'
 import { BubbleQuote, REPLY_SURFACE, ReplyFace, ReplyPill, passageRange, sourceOf, usePassage, washPassage } from './quote'
@@ -1725,9 +1726,11 @@ const Turn = memo(function Turn({
                   const finds = found.get(block.id) ?? []
                   // Routines it set up, each under the step that did.
                   const routines = block.items.flatMap((i) => (i.kind === 'tool' && i.routineId ? [i.routineId] : []))
+                  // Steps that only wrote in a project's notes are said by what they noted.
+                  const onlyNoted = !liveBlock && stoppedAfter == null && block.items.every((i) => i.kind === 'tool' && i.noted)
                   return (
                     <Fragment key={`work-${nth}`}>
-                      <Work items={steps} live={liveBlock} hue={hue} seed={seed} stoppedAfter={si === 0 && bi === 0 ? stoppedAfter : undefined} />
+                      {!onlyNoted && <Work items={steps} live={liveBlock} hue={hue} seed={seed} stoppedAfter={si === 0 && bi === 0 ? stoppedAfter : undefined} />}
                       {who &&
                         browsers.get(block.id)?.map((browsing) => (
                           <BrowserCard
@@ -1745,6 +1748,8 @@ const Turn = memo(function Turn({
                       ))}
                       {finds.length > 0 && <Finds finds={finds} agent={seed} />}
                       {seed && routines.map((id) => <RoutineCard key={id} agentId={seed} routineId={id} />)}
+                      {/* What it wrote in a project's notes. */}
+                      {block.items.map((i) => i.kind === 'tool' && i.noted && <NotedLine key={i.id} {...i.noted} />)}
                     </Fragment>
                   )
                 }

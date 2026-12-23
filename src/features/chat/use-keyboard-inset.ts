@@ -67,6 +67,9 @@ export function keyboardInset(full: number, visible: number, scale: number, nati
   return covered > MIN_KEYBOARD && scale < 1.01 ? Math.round(covered) : 0
 }
 
+/** A sheet that does shrink to stand on the keys (styles.css), so it needs the page where it was. */
+const OVER_KEYS = '.over-keys'
+
 function watch() {
   const vv = window.visualViewport
   if (!vv) return () => {}
@@ -92,7 +95,7 @@ function watch() {
     const column = field?.closest('[data-keyboard-fields]')
     // On return iOS can pan the page a toolbar's height *after* reporting the final
     // keyboard size. These screens scroll inside their own bounds, never as a page.
-    if (inset && vv.pageTop > 0 && (column || field?.matches('[data-composer]'))) {
+    if (inset && vv.pageTop > 0 && (column || field?.matches('[data-composer]') || field?.closest(OVER_KEYS))) {
       window.scrollTo(0, 0)
       // Android can bring the field into view before the page has shrunk to fit, by moving
       // what's seen within a page that never scrolled: the header is off the top, with empty
@@ -155,7 +158,7 @@ function set(next: number) {
     root.dataset.keyboard = ''
     // The page gets no taller than what's left, so there's nothing to scroll away to. A sheet stays its height,
     // though: the browser has moved the page to show the field being typed in, and that's where it stays.
-    if (!document.activeElement?.closest('[data-sheet]')) window.scrollTo(0, 0)
+    if (!document.activeElement?.closest(`[data-sheet]:not(${OVER_KEYS})`)) window.scrollTo(0, 0)
   } else {
     root.style.removeProperty('--keyboard')
     delete root.dataset.keyboard

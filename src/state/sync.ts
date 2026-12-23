@@ -12,7 +12,7 @@ import { agentIdOn, firstHermes, hermesOf, profileOf } from '@/hermes/instance'
 import { changeChatName, changeHomePin, homePagesFor } from '@/state/search'
 import { agentsKey, forgetAgent } from './agents'
 import { hearTabs } from './tabs'
-import { chatGone, getChat, showChatTitle, useChats } from '@/state/chats'
+import { chatGone, chatPlaced, getChat, showChatTitle, useChats, type Chat } from '@/state/chats'
 import type { Listing } from '@/features/home/windows'
 import { SAID_WHOLE_MS } from '@shared/said.ts'
 
@@ -41,22 +41,27 @@ export function wireSessionLists(qc: QueryClient) {
   })
   // A list refreshed on return can have a newer name than the open chat.
   // Keep a name heard live while it was on the way. Ignore edits to the cache
-  // itself and names standing in for chats Hermes hasn't titled yet.
-  const titles = new WeakMap<Query, Map<string, string>>()
+  // itself and names standing in for chats Hermes hasn't titled yet. And one
+  // moved into a project, or out of it, on another device is there here too.
+  const asWas = new WeakMap<Query, Map<string, { title?: string; place?: Chat['place'] }>>()
   qc.getQueryCache().subscribe((event) => {
     if (event.type !== 'updated') return
     const { action, query } = event
     const [kind, agent, what] = query.queryKey
     if (kind !== 'chats' || typeof agent !== 'string' || (what !== undefined && what !== 'archived')) return
     if (action.type === 'fetch') {
-      const open = Object.values(useChats.getState().chats).filter((c) => c.profile === agent && c.title)
-      titles.set(query, new Map(open.map((c) => [c.id, c.title!])))
+      const open = Object.values(useChats.getState().chats).filter((c) => c.profile === agent)
+      asWas.set(query, new Map(open.map(({ id, title, place }) => [id, { title, place }])))
     } else if (action.type === 'success' && !action.manual && Array.isArray(action.data)) {
-      const before = titles.get(query)
-      titles.delete(query)
+      const before = asWas.get(query)
+      asWas.delete(query)
       if (!before?.size) return
-      for (const { id, title, fallback } of action.data) {
-        if (!fallback && title && before.has(id) && before.get(id) === getChat(id)?.title) showChatTitle(id, agent, title)
+      for (const { id, title, fallback, project, cwd } of action.data) {
+        const was = before.get(id)
+        const now = getChat(id)
+        if (!was || !now) continue
+        if (!fallback && title && was.title && was.title === now.title) showChatTitle(id, agent, title)
+        if (now.place && was.place === now.place && (now.place.project !== project || now.place.cwd !== cwd)) chatPlaced(id, { project, cwd })
       }
     }
   })

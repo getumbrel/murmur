@@ -11,6 +11,7 @@ import { HeaderFade } from '@/features/chat-screen/header-parts'
 import { BackBadge, backHint, useElsewhere } from '@/features/chat-screen/elsewhere'
 import { GroupComposer, type GroupComposerHandle } from '@/features/group/group-composer'
 import { GroupEmpty } from '@/features/group/group-empty'
+import { useRoomProject } from '@/features/projects/rooms'
 import { GroupSheet } from '@/features/group/group-sheet'
 import { DropZone } from '@/features/chat-screen/drop-zone'
 import { Button } from '@/ui/button'
@@ -53,6 +54,8 @@ export function GroupScreen({ groupId }: { groupId: string }) {
   const files = useGroupTakesFiles(groupId)
   // What's going on in the rest of Murmur while you're in here, on the way back, as in a one-to-one chat.
   const elsewhere = useElsewhere(groupId)
+  // One in a project knows its notes, and wears its colour.
+  const project = useRoomProject(groupId)
 
   const onDraftChange = useCallback((d: { mentioned: string[]; typing: boolean }) => setDraft(d), [])
   // Reply to a part of what someone said: the passage waits above the box for your words.
@@ -96,7 +99,7 @@ export function GroupScreen({ groupId }: { groupId: string }) {
       <div
         // The keyboard takes its share of the screen, as in a one-to-one chat.
         className="hue-scope relative h-dvh overflow-hidden bg-bg safe-x keyboard:h-[calc(100dvh-var(--keyboard))]"
-        style={{ '--hue': HUE } as CSSProperties}
+        style={{ '--hue': project?.hue ?? HUE } as CSSProperties}
       >
         <Wash hues={members.map((m) => m.hue)} />
         {/* The thread dissolves into the top of the page before it reaches the bar, as a one-to-one chat's does. */}

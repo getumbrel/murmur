@@ -1,4 +1,4 @@
-import { isValidElement, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { isValidElement, memo, type ComponentProps, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { MoreChats, type Paging } from './pages'
 import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, motion } from 'motion/react'
@@ -31,6 +31,7 @@ import { chatLine, lineState, type ChatLine, type LineState } from '@/features/h
 import { Nearby, useNearby } from '@/features/home/nearby'
 import { RowMenu, RowMore, useRowMenu } from '@/features/home/row-menu'
 import { agentOrder, useArchivedChats, useChatActions, useUnread, type AgentChat, type ChatActions } from './chats'
+import { useProjectOption } from '@/features/projects/menu'
 import { RenameChatSheet } from './rename-chat'
 
 // Every chat with this agent: the main chat first, then the ones you've
@@ -85,6 +86,8 @@ type Props = {
   plain?: boolean
   /** The Archived sheet's list: no pins, and each can go back. */
   archived?: boolean
+  /** There are chats, only not here (they're all in projects): the list needn't say there are none. */
+  elsewhere?: boolean
   /** Opening a chat from here (the Archived sheet closes). */
   onOpen?: () => void
 }
@@ -99,6 +102,7 @@ export const ChatList = memo(function ChatList({
   heading = true,
   plain = false,
   archived = false,
+  elsewhere = false,
   paging,
   compact,
   openChatId,
@@ -213,7 +217,7 @@ export const ChatList = memo(function ChatList({
             Try again
           </button>
         </div>
-      ) : !ordered?.length ? (
+      ) : !ordered?.length ? !elsewhere && (
         <p className={cn('text-center text-subhead text-ink-3', plain ? plainNote : cardNote)}>
           {archived ? 'No archived chats.' : 'No chats yet. Say hello to start one.'}
         </p>
@@ -431,12 +435,9 @@ export const ChatRow = memo(function ChatRow({
   const { row, x, armed, dragged, run, drag } = useSwipe<HTMLDivElement>({ leading, trailing, revealed, onReveal })
   const { open, setOpen, place, anchor, openMenu, press } = useRowMenu(row)
 
-  const items = menu.map((o) => ({
-    label: o.label,
-    icon: <o.icon size={18} strokeWidth={1.85} />,
-    onSelect: o.run,
-    danger: o.danger,
-  }))
+  // (Its projects are only asked about once its menu has been.)
+  const opened = useRef(false)
+  if (open) opened.current = true
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen} modal>
@@ -576,12 +577,28 @@ export const ChatRow = memo(function ChatRow({
           )}
         </motion.div>
       </div>
-      {menu.length > 0 && (
-        <RowMenu open={open} name={chat.title} roomy place={place} close={() => setOpen(false)} items={items} />
+      {menu.length > 0 && opened.current && (
+        <ChatRowMenu agentId={agentId} chat={chat} menu={menu} open={open} place={place} close={() => setOpen(false)} />
       )}
     </Popover.Root>
   )
 })
+
+function ChatRowMenu({ agentId, chat, menu, ...rest }: {
+  agentId: string; chat: AgentChat; menu: ChatOption[]
+} & Pick<ComponentProps<typeof RowMenu>, 'open' | 'place' | 'close'>) {
+  const project = useProjectOption(agentId, chat)
+  // What puts it away (Archive, Delete) stays at the end.
+  const at = menu.findIndex((o) => o.icon === PencilLine) + 1
+  const icon = (Icon: LucideIcon) => <Icon size={18} strokeWidth={1.85} />
+  return (
+    <RowMenu {...rest} name={chat.title} roomy items={[
+      ...menu.slice(0, at).map((o) => ({ label: o.label, icon: icon(o.icon), onSelect: o.run, danger: o.danger })),
+      ...(project ? [project] : []),
+      ...menu.slice(at).map((o) => ({ label: o.label, icon: icon(o.icon), onSelect: o.run, danger: o.danger })),
+    ]} />
+  )
+}
 
 /** When a chat last moved, kept true by itself: "38m" is "39m" a minute on, and only these words are drawn again. */
 function When({ at, shelved }: { at: number; shelved?: boolean }) {

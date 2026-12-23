@@ -4,6 +4,7 @@ import { useMediaContext } from './context'
 import { Markdown } from '@/features/chat/lazy-markdown'
 import { MediaBlock } from './blocks'
 import { splitMessage } from '@shared/message.ts'
+import { OfferCard, SideChats } from '@/features/projects/cards'
 import './media.css'
 
 const PreviewFrame = lazy(() => import('./preview-frame').then((m) => ({ default: m.PreviewFrame })))
@@ -39,6 +40,10 @@ export const RichText = memo(function RichText({ text, streaming }: { text: stri
                 </Suspense>
               </div>
             )
+          case 'chats':
+            return <SideChats key={i} asks={s.asks} streaming={streaming} />
+          case 'project':
+            return <OfferCard key={i} offer={s.offer} reply={text} />
         }
       })}
     </div>

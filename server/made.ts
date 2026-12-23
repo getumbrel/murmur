@@ -356,7 +356,7 @@ export function createMade(deps: MadeDeps) {
 
 const SAFE = /^[A-Za-z0-9_-]{1,96}$/
 /** A Hermes's id as a file's name: as it is when it can be, or else one of its own. */
-const fileName = (id: string) => (SAFE.test(id) ? id : createHash('sha256').update(id).digest('hex').slice(0, 32))
+export const fileName = (id: string) => (SAFE.test(id) ? id : createHash('sha256').update(id).digest('hex').slice(0, 32))
 let store: ReturnType<typeof createMade> | null = null
 
 function made() {

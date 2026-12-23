@@ -460,6 +460,12 @@ export function activityFor<T extends ChatActivity | 'idle'>(activity: Readonly<
   return activity[rowKey({ agent, id })] ?? activity[agentIdOn(hermesOf(agent), id)]
 }
 
+/** The same as `useChatActivities`, as it is this moment. */
+export function chatActivities() {
+  const { chats } = useChats.getState()
+  return mergeActivities(localActivities(chats), remoteActivities(useStatus.getState(), chats))
+}
+
 export function useChatActivities(): Readonly<Record<string, ChatActivity>> {
   wireStatus()
   const local = useChats(useShallow((s) => localActivities(s.chats)))

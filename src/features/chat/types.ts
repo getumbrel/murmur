@@ -3,6 +3,7 @@
 
 import type { ApprovalChoice, CardPayment } from '@shared/approval-text.ts'
 import type { LiveAsk } from '@shared/live.ts'
+import type { Told } from '@shared/projects.ts'
 import type { Found } from '@/features/umbrel/finds'
 import type { Shot } from '@/features/machine/shots'
 import type { SendApproval } from '@/state/mail-chat'
@@ -68,6 +69,10 @@ export type ChatItem =
       /** Steering, and not taken in yet: it stays at the end, with the reply carrying on above it, until the agent's next step reads it. */
       steering?: boolean
       reactions?: Reaction[]
+      /** The agent wrote this itself, to start the chat from another one: that chat, and whose it is (shared/projects.ts). */
+      started?: { agent: string; chat: string }
+      /** How much of its project the agent was told with this (shared/projects.ts). */
+      knows?: Told
     }
   | {
       kind: 'assistant'
@@ -118,6 +123,8 @@ export type ChatItem =
       took?: number
       /** The routine it set up (Hermes's scheduler), which reports in this chat. */
       routineId?: string
+      /** What it wrote down in its project's notes (shared/projects.ts), and which file those are. */
+      noted?: { path: string; added: string[] }
       /** The whole address a browser step opened, for the link where its browser left off. */
       page?: string
     }

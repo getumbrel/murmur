@@ -747,6 +747,8 @@ html:has([data-sheet][data-state='open']) [data-sonner-toaster][data-y-position=
 }
 
 html [data-sonner-toast].murmur-toast {
+  /* Over a sheet too, which turns off everything outside itself. */
+  pointer-events: auto;
   left: 0;
   right: 0;
   width: fit-content;
@@ -1218,13 +1220,17 @@ html[data-native] [data-sidebar] ~ [role='main'] [data-window-gap='start'] {
     left: calc(var(--pane-start) + var(--edge-left)) !important;
   }
 }
-/* Keep the whole note being edited, including Cancel and Save, above the keys.
-   The rest of the list scrolls inside the sheet as usual. */
-html[data-keyboard] .editing-memory[data-sheet-rises] {
+/* A sheet whose buttons are for what's being typed (a note's Cancel and Save, a project's)
+   keeps them above the keys. The rest of it scrolls inside as usual. */
+html[data-keyboard] .over-keys[data-sheet-rises] {
   bottom: var(--keyboard);
   max-height: calc(100dvh - var(--keyboard) - env(safe-area-inset-top) - 12px);
 }
-html[data-keyboard] .editing-memory:not([data-sheet-rises]) {
+/* (The room kept for the home indicator is under the keys.) */
+html[data-keyboard] .over-keys[data-sheet-rises] > .hairline-t:last-child {
+  padding-bottom: 12px;
+}
+html[data-keyboard] .over-keys:not([data-sheet-rises]) {
   top: calc((100dvh - var(--keyboard)) / 2);
   max-height: min(720px, 100dvh - var(--keyboard) - 24px);
 }

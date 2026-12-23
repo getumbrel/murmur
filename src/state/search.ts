@@ -13,6 +13,9 @@ import type { Page, Stored } from '@/features/agent-page/pages'
 import { agentIdOn, hermesIds, hermesOf, noteHome } from '@/hermes/instance'
 import { agentsKey, changeKeptName, fetchChatPage, readable, useAgents, type Agent, type ChatSummary } from '@/state/agents'
 import { plainLine } from '@shared/message.ts'
+import { textOf, type SaidRow } from '@shared/said.ts'
+import { toldNotSaid } from '@shared/projects.ts'
+import { MARK } from '@shared/routines.ts'
 import type { Found } from '@/state/seek'
 
 type Hit = {
@@ -27,6 +30,7 @@ type Hit = {
   session_started?: number | null
   started_at?: number | null
   message_count?: number
+  archived?: boolean
 }
 
 /** A piece of a snippet; `match` pieces are what the person typed. */
@@ -52,6 +56,8 @@ export const hidden = (source?: string | null, title?: string | null) =>
 // Attachment paths read as their file names: "MEDIA:/opt/data/fruits.csv" → "fruits.csv".
 const REFS = /(?:MEDIA:\s*|@(?:file|image):)(`[^`]+`|"[^"]+"|\S+)/g
 const fileName = (path: string) => path.replace(/^[`"']|[`"']$/g, '').split(/[\\/]/).pop() || path
+// A line in which the agent asks Murmur for something (shared/projects.ts) reads as its words.
+const ASKED = /::(?:project|chat)\{(.*?)(?:\}|$)/gm
 const PER_AGENT = 15
 export const MIN_QUERY = 2
 
@@ -61,6 +67,7 @@ export function parseSnippet(raw: string): SnippetPart[] {
   const flat = plainLine(
     raw
       .replace(REFS, (_, path: string) => fileName(path))
+      .replace(ASKED, (_, asked: string) => asked.replace(/\b(?:icon|agent)="[^"]*"/g, '').replace(/"\s*\w+="/g, ' · ').replace(/^\w+="|"\s*$/g, ''))
       // Escaped newlines from tool output read as "\n\n" otherwise.
       .replace(/\\[nrt]/g, ' '),
     { fragment: true },
@@ -97,12 +104,56 @@ function trimToMatch(parts: SnippetPart[]): SnippetPart[] {
   return [{ text: `…${kept}` }, ...parts.slice(1)]
 }
 
+/** Whether a chat is in a project (state/projects.ts). */
+let placed = (_agent: string, _chat: string) => false
+export const searchKnows = (known: typeof placed) => void (placed = known)
+
 // What the agent's tools said or were asked ("[{"id": "call_…", …}]", a file's
 // raw JSON) is stored beside the conversation and searched with it, but people
 // never read it there and shouldn't read it here.
-const JSON_LIKE = /[{[]\s*"[\w-]+"\s*:|"[\w-]+"\s*:\s*["{[\d]|\bcall_[A-Za-z0-9]{8,}/
+// (JSON within JSON has its quotes escaped.)
+const JSON_LIKE = /[{[]\s*\\*"[\w-]+\\*"\s*:|"[\w-]+\\*"\s*:\s*[\\"{[\d]|\bcall_[A-Za-z0-9]{8,}/
 const behindTheScenes = (h: Hit) =>
   (h.role != null && h.role !== 'user' && h.role !== 'assistant') || JSON_LIKE.test(h.snippet ?? '')
+
+/**
+ * Whether a hit may be what Murmur told the agent, not what someone said. In a
+ * project that's likely: its notes and what its other chats came to go along
+ * with your messages, and the agent writes in those notes as it works.
+ */
+const maybeTold = (h: Hit, inProject: boolean) =>
+  inProject ? h.role === 'user' || behindTheScenes(h) : h.role === 'user' && toldNotSaid(h.snippet ?? '')
+
+type Line = { role: 'user' | 'assistant'; text: string }
+
+/** What has been said in a chat, by you and the agent, without what Murmur told it. */
+const linesIn = (qc: QueryClient, agent: string, id: string, at: number) =>
+  qc.fetchQuery({
+    queryKey: ['chat-lines', agent, id, at],
+    staleTime: Infinity,
+    queryFn: async () => {
+      const params = new URLSearchParams({ profile: agent, order: 'latest', limit: '500', include_compacted: 'true', inline_images: 'false', tool_preview_chars: '1' })
+      const { messages = [] } = await api.get<{ messages?: SaidRow[] }>(`/api/sessions/${encodeURIComponent(id)}/messages?${params}`)
+      return messages.flatMap<Line>(({ role, content, display_content, display_kind }) =>
+        (role === 'user' || role === 'assistant') && display_kind !== 'hidden' ? [{ role, text: textOf(display_content ?? content).split(MARK)[0].trim() }] : [])
+    },
+  })
+
+/** The last of `lines` that has what was typed, quoted the way Hermes does: ">>>like this<<<". */
+export function quoteOf(lines: Line[], typed: string): Pick<Hit, 'role' | 'snippet'> | undefined {
+  const all = typed.toLowerCase()
+  const words = all.replaceAll('"', '').split(/\s+/).filter(Boolean)
+  const line = lines.findLast(({ text }) => words.every((word) => text.toLowerCase().includes(word)))
+  if (!line) return
+  const { role, text } = line
+  const whole = text.toLowerCase().indexOf(all)
+  const [at, length] = whole >= 0 ? [whole, all.length] : [text.toLowerCase().indexOf(words[0]), words[0].length]
+  const [from, to] = [Math.max(0, at - 80), at + length + 160]
+  return {
+    role,
+    snippet: `${from ? '...' : ''}${text.slice(from, at)}>>>${text.slice(at, at + length)}<<<${text.slice(at + length, to)}${to < text.length ? '...' : ''}`,
+  }
+}
 
 /** Words around the first place `q` appears in `text`, marked, for a hit whose own snippet was tool noise. */
 function markedIn(text: string, q: string): SnippetPart[] | undefined {
@@ -115,21 +166,31 @@ function markedIn(text: string, q: string): SnippetPart[] | undefined {
   ])
 }
 
-async function searchAgent(agent: Agent, q: string, signal?: AbortSignal): Promise<SearchResult[]> {
+async function searchAgent(qc: QueryClient, agent: Agent, q: string, signal?: AbortSignal): Promise<SearchResult[]> {
   const params = new URLSearchParams({ q, profile: agent.id, limit: String(PER_AGENT), exclude_sources: HIDDEN_SOURCES.join(',') })
   const res = await api.get<{ results?: Hit[] }>(`/api/sessions/search?${params}`, { signal })
-  return (res.results ?? []).flatMap<SearchResult>((h) => {
-    const chatId = h.session_id || h.id || ''
-    if (!chatId || hidden(h.source, h.title)) return []
+  // Hermes gives one hit per chat, its best. When that may not have been said, the chat itself is asked for one that was.
+  const hits = await Promise.all((res.results ?? []).map(async (h) => {
+    const id = h.session_id || h.id || ''
+    // (An archived chat's project isn't on hand.)
+    if (!maybeTold(h, h.archived || placed(agent.id, id))) return h
+    const said = quoteOf(await linesIn(qc, agent.id, id, h.last_active ?? 0).catch(() => []), q)
+    return said && { ...h, ...said }
+  }))
+  return hits.flatMap<SearchResult>((h) => {
+    const chatId = h?.session_id || h?.id || ''
+    if (!h || !chatId || hidden(h.source, h.title)) return []
     // Found on its agent's Hermes: where the chat's own calls go once it's opened.
     noteHome(chatId, hermesOf(agent.id))
     const title = readable(h.title, { files: false }) || readable(h.preview) || 'Chat'
     const base = { agent, chatId, title, at: (h.last_active || h.session_started || h.started_at || 0) * 1000 }
     if (!behindTheScenes(h)) {
+      // (Up to where Murmur's own words begin.)
+      const said = (h.snippet ?? '').split(MARK)[0].trimEnd()
       const from = h.role === 'user' ? 'you' : h.role === 'assistant' ? 'agent' : 'other'
       const found: Found | undefined =
-        (h.role === 'user' || h.role === 'assistant') && h.snippet ? { snippet: h.snippet, role: h.role } : undefined
-      return [{ ...base, from, snippet: parseSnippet(h.snippet ?? ''), found }]
+        (h.role === 'user' || h.role === 'assistant') && said ? { snippet: said, role: h.role } : undefined
+      return [{ ...base, from, snippet: parseSnippet(said), found }]
     }
     // Hermes gives one hit per chat, its best; when that's tool noise, the chat
     // still counts if its opening words hold what was typed (a name that does
@@ -285,7 +346,7 @@ export function useChatSearch(input: string, delay = 220): ChatSearch {
     queryFn: async ({ signal }) => {
       if (!asked.length) throw new Error('No server connected')
       const [settled, titled] = await Promise.all([
-        Promise.allSettled(asked.map((a) => searchAgent(a, query, signal))),
+        Promise.allSettled(asked.map((a) => searchAgent(qc, a, query, signal))),
         Promise.allSettled(asked.map((a) => searchTitles(qc, a, query))),
       ])
       const ok = settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : []))

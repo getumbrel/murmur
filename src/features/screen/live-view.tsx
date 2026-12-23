@@ -211,7 +211,7 @@ export const LiveView = forwardRef<
     x: 0,
     y: 0,
     screen: { w: 0, h: 0 },
-    side: { left: 0, right: 0, top: 0, lead: 0 },
+    side: { left: 0, right: 0, top: 0, lead: 0, bar: 0 },
   })
   const [rfb, setRfb] = useState<RFB | null>(null)
   const [fb, setFb] = useState<Size | null>(null)

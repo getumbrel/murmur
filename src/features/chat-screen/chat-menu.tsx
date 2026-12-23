@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { isValidElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowDownToLine, Copy, Ellipsis, Search, Share } from 'lucide-react'
+import { ArrowDownToLine, ChevronLeft, Copy, Ellipsis, Search, Share } from 'lucide-react'
 import { toast } from 'sonner'
 import { IconButton } from '@/ui/button'
 import { cn } from '@/lib/cn'
@@ -19,13 +19,15 @@ import { fileName } from './transcript'
 
 const canShare = () => typeof navigator !== 'undefined' && typeof navigator.share === 'function'
 
-type Action = {
+export type Action = {
   label: string
-  icon: typeof Copy
-  onSelect: () => unknown
+  icon: typeof Copy | ReactElement
+  onSelect?: () => unknown
   danger?: boolean
+  /** A step deeper, in the same menu. */
+  submenu?: { title: string; items: Action[] }
   /** Starts a group of its own, set off from the items above. */
-  section?: boolean
+  divider?: boolean
 }
 
 type Options = {
@@ -158,12 +160,16 @@ export function ChatMenu({ menu }: { menu: Menu }) {
   const { anchor, close, actions } = menu
   const [rect, setRect] = useState<DOMRect | null>(null)
   const box = useRef<HTMLDivElement>(null)
+  const [sub, setSub] = useState<Action['submenu']>()
+  const shown = sub?.items ?? actions
   useLayoutEffect(() => {
-    if (anchor) setRect(anchor.getBoundingClientRect())
+    if (!anchor) return
+    setRect(anchor.getBoundingClientRect())
+    setSub(undefined)
   }, [anchor])
   useLayoutEffect(() => {
     if (rect) box.current?.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true })
-  }, [rect])
+  }, [rect, sub])
   useEffect(() => {
     if (!anchor) return
     const onKey = (e: globalThis.KeyboardEvent) => {
@@ -190,7 +196,9 @@ export function ChatMenu({ menu }: { menu: Menu }) {
   const left = rect
     ? Math.min(Math.max(side.left + 12, fromRight ? rect.right - width : rect.left), vw - side.right - width - 12)
     : 0
-  const style = rect ? { top: beside ? rect.top : rect.bottom + 6, left, width } : undefined
+  const top = rect ? (beside ? rect.top : rect.bottom + 6) : 0
+  // (A long list of projects scrolls within the screen.)
+  const style = rect ? { top, left, width, maxHeight: window.innerHeight - top - 12 } : undefined
 
   return createPortal(
     <AnimatePresence onExitComplete={() => setRect(null)}>
@@ -200,9 +208,16 @@ export function ChatMenu({ menu }: { menu: Menu }) {
             ref={box}
             role="menu"
             aria-label="Chat"
-            onKeyDown={menuKeys}
+            onKeyDown={(e) => {
+              // Left steps back out, as in any menu.
+              if (sub && e.key === 'ArrowLeft') {
+                e.preventDefault()
+                return setSub(undefined)
+              }
+              menuKeys(e)
+            }}
             className={cn(
-              'absolute overflow-hidden rounded-[14px] bg-elevated shadow-float ring-1 ring-line',
+              'absolute overflow-x-hidden overflow-y-auto overscroll-contain rounded-[14px] bg-elevated shadow-float ring-1 ring-line',
               fromRight ? 'origin-top-right' : 'origin-top-left',
             )}
             style={style}
@@ -210,25 +225,39 @@ export function ChatMenu({ menu }: { menu: Menu }) {
             animate={{ opacity: 1, scale: 1, y: 0, transition: spring }}
             exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.14, ease: [0.16, 1, 0.3, 1] } }}
           >
-            {actions.map((a, i) => (
-              <div key={a.label} className="contents">
-                {a.section && i > 0 && <div role="separator" className="h-2 bg-fill-1" />}
+            {sub && (
+              <button
+                type="button"
+                role="menuitem"
+                aria-label={`Back, ${sub.title}`}
+                onClick={() => setSub(undefined)}
+                className="flex h-10 w-full items-center gap-1 pr-4 pl-2.5 text-left text-footnote font-medium text-ink-2 outline-none select-none hover:bg-fill-1 focus-visible:bg-fill-1"
+              >
+                <ChevronLeft size={18} strokeWidth={2} aria-hidden />
+                {sub.title}
+              </button>
+            )}
+            {shown.map((a, i) => (
+              <div key={i + a.label} className="contents">
+                {a.divider && i > 0 && <div role="separator" className="h-2 bg-fill-1" />}
                 <button
                   type="button"
                   role="menuitem"
+                  aria-haspopup={a.submenu ? 'menu' : undefined}
                   onClick={() => {
+                    if (a.submenu) return setSub(a.submenu)
                     close()
-                    void a.onSelect()
+                    void a.onSelect?.()
                   }}
                   className={cn(
                     'flex h-11 w-full items-center justify-between gap-6 px-4 text-left text-body outline-none select-none',
                     'transition-colors hover:bg-fill-1 focus-visible:bg-fill-1 active:bg-fill-2',
                     a.danger ? 'text-danger' : 'text-ink',
-                    i > 0 && !a.section && 'hairline-t',
+                    (i > 0 || sub) && !a.divider && 'hairline-t',
                   )}
                 >
-                  {a.label}
-                  <a.icon size={18} strokeWidth={1.85} className={cn(!a.danger && 'text-ink-2')} aria-hidden />
+                  <span className="min-w-0 truncate">{a.label}</span>
+                  {isValidElement(a.icon) ? <span aria-hidden className="flex-none">{a.icon}</span> : <Glyph icon={a.icon} danger={a.danger} />}
                 </button>
               </div>
             ))}
@@ -239,6 +268,10 @@ export function ChatMenu({ menu }: { menu: Menu }) {
     document.body,
   )
 }
+
+const Glyph = ({ icon: Icon, danger }: { icon: Exclude<Action['icon'], ReactElement>; danger?: boolean }) => (
+  <Icon size={18} strokeWidth={1.85} className={cn('flex-none', !danger && 'text-ink-2')} aria-hidden />
+)
 
 /** Arrow keys, Home and End move between the items. */
 function menuKeys(e: KeyboardEvent<HTMLElement>) {

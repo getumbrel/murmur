@@ -1,7 +1,7 @@
 import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, motion } from 'motion/react'
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Plus } from 'lucide-react'
+import { FolderPlus, Plus } from 'lucide-react'
 import { AgentAddIcon, AgentsIcon } from '@/ui/icons'
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import { cn } from '@/lib/cn'
@@ -10,11 +10,12 @@ import { onPage } from '@/lib/shape'
 type Props = {
   onNewAgent: () => void
   onNewGroup?: () => void
+  onNewProject: () => void
   compact: boolean
   dim: boolean
 }
 
-export function NewMenu({ onNewAgent, onNewGroup, compact, dim }: Props) {
+export function NewMenu({ onNewAgent, onNewGroup, onNewProject, compact, dim }: Props) {
   const calm = usePrefersReducedMotion()
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -30,9 +31,8 @@ export function NewMenu({ onNewAgent, onNewGroup, compact, dim }: Props) {
       ref={trigger}
       className={cn('pressable flex flex-col items-center transition-opacity duration-150', dim && 'opacity-40')}
       style={{ width: compact ? 46 : 64 }}
-      aria-label={onNewGroup ? 'New' : 'New agent'}
-      aria-haspopup={onNewGroup ? 'menu' : undefined}
-      onClick={onNewGroup ? undefined : onNewAgent}
+      aria-label="New"
+      aria-haspopup="menu"
     >
       <span className="grid place-items-center rounded-full bg-fill-1 text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]" style={{ width: size, height: size }}>
         <Plus size={size * 0.42} strokeWidth={1.9} aria-hidden />
@@ -40,7 +40,6 @@ export function NewMenu({ onNewAgent, onNewGroup, compact, dim }: Props) {
       <span className="mt-1.5 text-caption leading-4 text-ink-3">New</span>
     </button>
   )
-  if (!onNewGroup) return button
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>{button}</Popover.Trigger>
@@ -60,8 +59,13 @@ export function NewMenu({ onNewAgent, onNewGroup, compact, dim }: Props) {
                 <Item icon={<AgentAddIcon size={21} />} onClick={pick(onNewAgent)}>
                   New agent
                 </Item>
-                <Item icon={<AgentsIcon size={21} />} onClick={pick(onNewGroup)} divider>
-                  New group
+                {onNewGroup && (
+                  <Item icon={<AgentsIcon size={21} />} onClick={pick(onNewGroup)} divider>
+                    New group
+                  </Item>
+                )}
+                <Item icon={<FolderPlus size={19} strokeWidth={1.85} />} onClick={pick(onNewProject)} divider>
+                  New project
                 </Item>
               </motion.div>
             </Popover.Content>

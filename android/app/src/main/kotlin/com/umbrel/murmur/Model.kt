@@ -118,7 +118,7 @@ class Model(private val app: Application) {
   val version: String = BuildConfig.VERSION_NAME
 
   private val prefs = app.getSharedPreferences("murmur", Context.MODE_PRIVATE)
-  private val screen = Regex("/(?:agents|settings(?:/[^/]+)?|(?:agent|chats|made|group)/[^/]+|chat/[^/]+(?:/[^/]+)?)?")
+  private val screen = Regex("/(?:agents|settings(?:/[^/]+)?|(?:agent|chats|made|group|project)/[^/]+|chat/[^/]+(?:/[^/]+){0,2})?")
 
   // The screen, saved as it changes, also survives Android ending the whole process. No sign-ins or one-time actions.
   private fun lastPath(id: String, fallback: String = "/") = prefs.getString("place.$id", null) ?: fallback

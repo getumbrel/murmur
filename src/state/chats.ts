@@ -58,6 +58,7 @@ import {
 } from '@/features/chat/live'
 import { errandsOf, isYours, sentItems, wakeItems, wakeReason, withSeenHelpers, withUnheard, yoursOf, type Errand, type Roster } from '@/features/chat/wake'
 import { sameRunning, stillRunning, type Kept, type Running } from '@/features/chat/running'
+import { notedBy, offeredIn, startedFrom, toldBy, type Told } from '@shared/projects.ts'
 import { along, madeRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'
 import { reportHere } from '@/state/routines'
 import { agentRemoved, deletedChats, keepChat, keptChat, onForgetKeptFor, recoverySlot, stillOn } from '@/state/kept'
@@ -128,6 +129,10 @@ export type Chat = {
   starting?: boolean
   /** The agent has been told how routines report in this chat (shared/routines.ts). */
   told?: boolean
+  /** The agent has been told it can offer to make this chat a project (shared/projects.ts). */
+  offered?: boolean
+  /** Which project it's in, as Hermes names it, and the folder it works in, once its own row has said. */
+  place?: { project?: string; cwd?: string }
   /**
    * The chat this one was carried on from (Continue in a new chat, or a copy
    * Hermes made itself): which, what Hermes calls it, and when the copy was
@@ -370,6 +375,8 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
           ...(typeof row.display_metadata?.submission_id === 'string' && { submission: row.display_metadata.submission_id }),
           ...(row.display_kind === 'steer' && { steered: true }),
           reactions: reactionsOf(row.display_metadata?.reactions),
+          started: startedFrom(raw),
+          knows: toldBy(raw),
         })
       }
       previous = row.timestamp
@@ -471,6 +478,8 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
         if (found) tool.found = found
         const made = tool.status === 'done' ? madeRoutine(tool.name, row.content) : undefined
         if (made) tool.routineId = made
+        const noted = tool.status === 'done' ? notedBy(tool.name, argsOf.get(tool)) : undefined
+        if (noted) tool.noted = noted
       }
     }
   }
@@ -951,12 +960,14 @@ export function openChat(id: string, profile: string, speaker?: Speaker): Promis
   }
   const existing = opening.get(id)
   if (existing) return existing
-  if (!chat.named) void readTitle(id, profile)
+  const titled = chat.named ? undefined : readTitle(id, profile)
   if (!chat.ready && !chat.asOf) void findKept(id, profile)
   const valid = stillHere(id, hermesOf(profile))
   const task = (async () => {
     try {
       if (!chat.ready && !(await readHistory(id, profile, speaker))) return
+      // The connection was down for its row, and isn't now: what it's called and where it is still matter.
+      void titled?.then(() => (valid() && !getChat(id)?.place && !absent.has(id) ? readTitle(id, profile) : undefined))
       // Anything said since it was read (read before and let go since, say) is read once it's on.
       if (valid()) await open(id)
     } finally {
@@ -1038,6 +1049,7 @@ async function readHistory(id: string, profile: string, speaker?: Speaker) {
       stalled: undefined,
       older,
       told: c.told || rows.some((r) => r.role === 'user' && toldIn(r.content ?? '')),
+      offered: c.offered || rows.some((r) => r.role === 'user' && offeredIn(r.content ?? '')),
     }))
     return true
   }
@@ -1114,7 +1126,11 @@ async function readTitle(id: string, profile: string) {
   const before = getChat(id)?.title
   const row = await readSession(id, profile)
   if (!valid()) return
-  patch(id, (c) => ({ named: true, ...(c.title === before && row?.title ? { title: row.title } : {}) }))
+  patch(id, (c) => ({
+    named: true,
+    ...(c.title === before && row?.title ? { title: row.title } : {}),
+    ...(row && !c.place && { place: { project: row.project_id ?? undefined, cwd: row.cwd ?? undefined } }),
+  }))
   // Carried on from another chat: Hermes keeps which on the copy. One that's gone leaves nothing to go back to.
   const parent = configOf(row)._branched_from
   if (typeof parent !== 'string' || !parent || parent === id || getChat(id)?.from) return
@@ -1122,7 +1138,7 @@ async function readTitle(id: string, profile: string) {
   if (origin && valid()) patch(id, (c) => (c.from ? undefined : { from: { id: parent, title: origin.title ?? '', at: (row?.started_at ?? 0) * 1000 } }))
 }
 
-type SessionRow = { title?: string | null; model_config?: unknown; started_at?: number }
+type SessionRow = { title?: string | null; model_config?: unknown; started_at?: number; project_id?: string | null; cwd?: string | null }
 
 /** A chat's own row, or null when Hermes doesn't have it (or can't be asked). */
 const readSession = (id: string, profile: string) =>
@@ -1438,7 +1454,7 @@ type CreateResult = { session_id: string; stored_session_id: string; info?: { mo
 /** Start a fresh chat with an agent. Hermes only saves it once the first message is sent. */
 export async function createChat(
   profile: string,
-  opts: { speaker?: Speaker; model?: string; provider?: string; reasoning?: string; title?: string } = {},
+  opts: { speaker?: Speaker; model?: string; provider?: string; reasoning?: string; title?: string; project?: { id: string; folder: string } } = {},
 ) {
   const hermes = hermesOf(profile)
   const valid = stillOn(hermes)
@@ -1453,6 +1469,7 @@ export async function createChat(
     ...(opts.model && opts.provider ? { model: opts.model, provider: opts.provider } : {}),
     ...(opts.reasoning ? { reasoning_effort: opts.reasoning } : {}),
     ...(opts.title ? { title: opts.title } : {}),
+    ...(opts.project && { project_id: opts.project.id, cwd: opts.project.folder }),
   }, undefined, hermes, valid)
   if (!valid()) throw new Error('The server changed.')
   const id = res.stored_session_id
@@ -1471,6 +1488,7 @@ export async function createChat(
         // Brand new: any name it gets arrives live.
         named: true,
         ...(opts.title ? { title: opts.title } : {}),
+        place: { project: opts.project?.id, cwd: opts.project?.folder },
         speaker: opts.speaker,
         model: res.info?.model,
         provider: res.info?.provider,
@@ -1812,6 +1830,7 @@ async function deliver(
   const hermes = hermesOf(chat.profile)
   const valid = stillHere(id, hermes)
   const { text, files } = message
+  const stopsThen = stops.get(id)
   try {
     // Held while the connection's down, or about to go with a restart; it's thinking from when it goes.
     await whenRestarted(hermes)
@@ -1874,7 +1893,21 @@ async function deliver(
     const found = reports.get(id)?.(lastAsked(getChat(id)?.items ?? [], itemId)) ?? []
     const routines = found.length > 0 || chat.items.some((i) => i.kind === 'tool' && !!i.routineId)
     const note = !getChat(id)?.told && (routines || soundsScheduled(text))
-    const extra = along({ found, note })
+    const more = steer ? undefined : await company.along(getChat(id)!, itemId, { voice: !!voice }).catch(() => undefined)
+    if (!valid()) return
+    // Stopped before it went: Hermes had nothing to stop, and isn't to get it now. Its words are back in the box.
+    // (Not with files along: those can't be put back.)
+    if (!steer && !files.length && stops.get(id) !== stopsThen) {
+      unsent.delete(itemId)
+      release(chat, [itemId])
+      patch(id, (c) => ({
+        status: 'idle',
+        items: c.items.filter((i) => i.id !== itemId),
+        returned: [...(c.returned ?? []), { id: itemId, text }],
+      }))
+      return finishStop(id)
+    }
+    const extra = along({ found, note, more: more?.texts })
     const prompt = [promptOf(refs, text), extra].filter(Boolean).join('\n\n')
     prompts.set(itemId, prompt)
     // Written while the agent waits on a question, it's the reply: Hermes would hold it behind the
@@ -1965,6 +1998,10 @@ async function deliver(
     // asked once that ends here, as a message sent with Ask next is (afterReply).
     if (steering === 'rejected' && isBusy(getChat(id))) return forAfterReply(id, itemId, voice)
     if (note) patch(id, () => ({ told: true }))
+    if (more) patch(id, (c) => ({
+      ...(more.offered && { offered: true }),
+      items: c.items.map((i) => (i.id === itemId && i.kind === 'user' ? { ...i, knows: more.knows } : i)),
+    }))
     // Steering, it's part of the reply under way (Hermes saves it there, or answers it next by itself).
     // Otherwise it's a message like any other, after what's there.
     patch(id, (c) => {
@@ -2001,6 +2038,7 @@ async function deliver(
       // Taken only now (sent again, say, once Hermes was back): an answer asked for meanwhile can't know of it.
       asked.set(id, Date.now())
       taking(id, itemId, res, from)
+      company.taken(getChat(id)!)
     }
     unsent.delete(itemId)
     release(chat, [itemId])
@@ -2056,6 +2094,17 @@ async function spokenOnGateway(id: string, you: string, voice: string) {
 function taken(id: string, itemId: string) {
   patch(id, (c) => ({ items: c.items.map((i) => (i.id === itemId && i.kind === 'user' ? { ...i, pending: undefined } : i)) }))
 }
+
+/** What a chat's project adds to a message there, and does once it's taken (state/projects.ts). */
+type Company = {
+  along: (chat: Chat, itemId: string, how: { voice: boolean }) => Promise<{ texts: string[]; offered?: boolean; knows?: Told } | undefined>
+  taken: (chat: Chat) => void
+}
+let company: Company = { along: async () => undefined, taken: () => {} }
+export const keepCompany = (theirs: Company) => void (company = theirs)
+
+/** Which project a chat is in now, said by whoever moved it. */
+export const chatPlaced = (id: string, place: Chat['place']) => patch(id, () => ({ place }))
 
 /** Each open chat's routines' reports since a time, for a message there to take along (state/findings.ts). */
 const reports = new Map<string, (since: number) => Carried[]>()
@@ -2184,7 +2233,7 @@ export function editableMessage(c?: Chat) {
 export async function resend(id: string, itemId: string, text: string) {
   const target = editableMessage(getChat(id))
   if (!target || target.id !== itemId) throw new Error('That message can’t be edited now.')
-  return askAgain(id, target, text, text)
+  return askAgain(id, target, text, text, true)
 }
 
 /** A rewind went through and the send didn't. Leave the words to try
@@ -2382,10 +2431,11 @@ export async function recoverQuestion(id: string, profile: string) {
 /**
  * Send a saved message again in its own place: Hermes forgets it and what came
  * after, and takes `prompt` instead. Its pictures go again from where they
- * are on Hermes; its files ride in the prompt as refs. Throws (with the
- * thread restored) if it couldn't.
+ * are on Hermes; its files ride in the prompt as refs. Written anew (`fresh`),
+ * it takes along what the first one did. Throws (with the thread restored) if
+ * it couldn't.
  */
-async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>, prompt: string, shown: string) {
+async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>, words: string, shown: string, fresh = false) {
   const chat = getChat(id)
   if (!chat) return
   const valid = stillHere(id)
@@ -2399,13 +2449,27 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
     attachments: target.attachments,
     at: Date.now(),
     was: target.was ?? target.id,
+    knows: target.knows,
   }
+  asked.set(id, Date.now())
+  patch(id, () => ({ items: [...before.slice(0, index), next, ...before.slice(index).filter((i) => i.kind === 'next')], status: 'thinking' }))
+  const stopsThen = stops.get(id)
+  const more = fresh ? await company.along(chat, target.id, { voice: false }).catch(() => undefined) : undefined
+  if (!valid()) return
+  if (stops.get(id) !== stopsThen) {
+    patch(id, () => ({ items: before, status: chat.status }))
+    finishStop(id)
+    throw new Error('Stopped before it went.')
+  }
+  if (more) patch(id, (c) => ({
+    ...(more.offered && { offered: true }),
+    items: c.items.map((i) => (i.id === next.id && i.kind === 'user' ? { ...i, knows: more.knows } : i)),
+  }))
+  const prompt = [words, along({ found: [], more: more?.texts })].filter(Boolean).join('\n\n')
   const slot = recoverySlot(id, chat.profile)
   const attempt = requestId()
   const saved = JSON.stringify({ id: next.id, text: prompt, local: true, attempt, after: target.rowId, attachments: next.attachments })
   const stored = keepDraft(slot, saved)
-  asked.set(id, Date.now())
-  patch(id, () => ({ items: [...before.slice(0, index), next, ...before.slice(index).filter((i) => i.kind === 'next')], status: 'thinking' }))
   prompts.set(next.id, prompt)
   const queued = (target.attachments ?? []).flatMap((a) => (a.kind === 'image' && a.path ? [a.path] : []))
   try {
@@ -2423,7 +2487,10 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
       // Asking the very first message again empties the chat before it's answered.
       confirm_empty_truncate: true,
     })
-    if (valid()) taking(id, next.id, res, from)
+    if (valid()) {
+      taking(id, next.id, res, from)
+      company.taken(getChat(id)!)
+    }
   } catch (e) {
     if (!valid()) return
     // A picture queued for this try mustn't ride along with your next message.
@@ -2662,7 +2729,8 @@ export async function regenerate(id: string) {
   const last = savedMessage(chat)
   if (!last) return retry(id)
   const refs = (last.attachments ?? []).flatMap((a) => (a.kind === 'file' && a.path ? [fileRef(a.path)] : []))
-  return askAgain(id, last, prompts.get(last.id) ?? promptOf(refs, last.text), last.text)
+  const went = prompts.get(last.id)
+  return askAgain(id, last, went ?? promptOf(refs, last.text), last.text, went === undefined)
 }
 
 /**
@@ -3176,7 +3244,11 @@ function finishStop(id: string) {
   stoppingReply.delete(id)
 }
 
+/** How many times each chat has been stopped here: a message still on its way out goes by it. */
+const stops = new Map<string, number>()
+
 export async function stop(id: string) {
+  stops.set(id, (stops.get(id) ?? 0) + 1)
   if (isBusy(getChat(id)) && !stoppingReply.has(id)) stoppingReply.set(id, new Set())
   const stopping = stoppingReply.get(id)
   const res = await onChat<{ status?: string }>(id, 'session.interrupt').catch(() => null)
@@ -3327,7 +3399,7 @@ async function retry(id: string) {
     return deliver(id, lastUser.id)
   }
   const text = prompts.get(lastUser.id) ?? lastUser.text
-  await onChat(id, 'prompt.submit', { text, profile: chat.profile }).catch((e) =>
+  await onChat(id, 'prompt.submit', { text, profile: chat.profile }).then(() => company.taken(chat), (e) =>
     patch(id, (c) => ({
       status: 'error',
       items: [...c.items, { kind: 'error', id: uid('e'), message: errorText(e), retryable: true }],
@@ -4210,6 +4282,7 @@ function onEvent(ev: GatewayEvent) {
       const read = failed ? undefined : resultLabel(name, payload.result)
       const took = failed ? undefined : tookFor(name, payload.result)
       const made = failed ? undefined : madeRoutine(name, payload.result)
+      const noted = failed ? undefined : notedBy(name, payload.args)
       // A routine set up here reports here, from the moment it's made.
       const profile = getChat(id)?.profile
       if (made && profile) void reportHere(profile, made, id).catch(() => {})
@@ -4231,6 +4304,7 @@ function onEvent(ev: GatewayEvent) {
                 shot: shot ?? i.shot,
                 found: found ?? i.found,
                 routineId: made ?? i.routineId,
+                noted: noted ?? i.noted,
               },
             ]
           // Answered somewhere else (another window, Telegram): the step says how it went, so the card goes.

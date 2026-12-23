@@ -3,6 +3,8 @@ import { create } from 'zustand'
 import { Sheet } from '@/ui/sheet'
 import { cn } from '@/lib/cn'
 import { navigate, mainAgentId } from '@/lib/transitions'
+import { newChatIn } from '@/features/projects/new-chat'
+import { projectOn } from '@/state/projects'
 import { typesText } from './typing'
 
 // Keyboard shortcuts, for people with a keyboard. Every one is listed in the
@@ -93,11 +95,12 @@ const otherDialog = () =>
     (d) => !d.closest('[data-shortcuts]'),
   )
 
-/** New chat with the agent on screen, or the main one. */
+/** New chat with the agent on screen, or the main one; in the project on screen, if it's in one. */
 export function newChat() {
-  const m = /^\/(?:chat|agent)\/([^/]+)/.exec(location.pathname)
-  const agent = m?.[1] ?? encodeURIComponent(mainAgentId())
-  const to = `/chat/${agent}/new`
+  const [, kind, at, chat, inside] = location.pathname.split('/').map(decodeURIComponent)
+  const agent = (kind === 'chat' || kind === 'agent') && at ? at : mainAgentId()
+  const project = projectOn(kind === 'project' ? at : inside, agent, chat)
+  const to = project ? newChatIn(project, project.agents.includes(agent) ? agent : project.agents[0]) : `/chat/${encodeURIComponent(agent)}/new`
   if (location.pathname !== to) navigate(to)
   // Ready to type.
   requestAnimationFrame(() => requestAnimationFrame(() => focusComposer()))

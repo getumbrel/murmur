@@ -7,6 +7,7 @@
 // behind their words are read (state/group-steps.ts). The log stays the source
 // of truth.
 
+import { samePlace } from '@shared/projects.ts'
 import { create } from 'zustand'
 import { useEffect, useMemo, useRef } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
@@ -353,10 +354,10 @@ const NO_HOSTS: (string | null)[] = []
 
 // ── Create, rename, delete ──────────────────────────────────────────────────
 
-const roomId = () => `murmur-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+const roomId = (prefix = 'murmur-') => `${prefix}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
 
-/** Start a group with 2–6 agents. Resolves to the new group's id. */
-export async function createGroup({ name, memberIds }: { name?: string; memberIds: string[] }) {
+/** Start a group with 2–6 agents (`prefix`: what its id says about where it belongs). Resolves to the new group's id. */
+export async function createGroup({ name, memberIds, prefix }: { name?: string; memberIds: string[]; prefix?: string }) {
   const ids = [...new Set(memberIds)]
   if (ids.length < MIN_MEMBERS || ids.length > MAX_MEMBERS) {
     throw new Error(`Pick ${MIN_MEMBERS} to ${MAX_MEMBERS} agents.`)
@@ -371,7 +372,7 @@ export async function createGroup({ name, memberIds }: { name?: string; memberId
     // Hermes knows each by its own name for it; `profile` is put back to that on the way out (hermes/route.ts).
     return { member_id: profileOf(id), profile: id, handle: handleFor(id), display_name: agent.name }
   })
-  const id = roomId()
+  const id = roomId(prefix)
   noteHome(id, hermes)
   await rpc(
     'groups.create',
@@ -422,7 +423,7 @@ export async function newGroupChat(id: string) {
   const present = new Set(await listProfileNames(hermes))
   const missing = from.members.find((m) => !present.has(m.profile))
   if (missing) throw new NewChatProblem(`${displayName(missing)} isn’t here anymore. Start a new group to choose who’s in it.`)
-  const next = roomId()
+  const next = roomId(samePlace(id))
   noteHome(next, hermes)
   await rpc(
     'groups.create',

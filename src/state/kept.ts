@@ -164,7 +164,8 @@ type KeptList = {
 /**
  * The queries worth having without Hermes: an agent's chats and when each
  * last moved, the week's totals above them, routines and what they found,
- * and groups. Never keep memory, passwords, email or apps.
+ * projects and the chats an agent started in them, and groups. Never keep
+ * memory, passwords, email or apps.
  */
 const LISTED = new Set([
   'chats',
@@ -177,6 +178,7 @@ const LISTED = new Set([
   'routine-run-result',
   'groups',
   'group-summaries',
+  'projects',
 ])
 
 export const keptList = (query: Query) => LISTED.has(String(query.queryKey[0]))

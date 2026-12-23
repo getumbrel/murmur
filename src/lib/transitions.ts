@@ -139,16 +139,22 @@ export function backInstantly() {
 /**
  * Where "back" goes from a page: the page beneath it when that's where you
  * came from (an agent's page under its chat, the chat you opened its page
- * from, All agents under an agent), otherwise Home. What an agent made goes
- * back to the agent's page, however it was reached. History stays a stack.
+ * from, All agents under an agent, a project's page under its chats and the
+ * chat it was opened from), otherwise Home. What an agent made goes
+ * back to the agent's page, however it was reached, and a chat opened from
+ * inside another (navigate's state 'within') back to that one. History stays
+ * a stack.
  */
 export function upFrom(path: string) {
   const prev = previous()
-  const m = /^\/(chat|agent|made)\/([^/]+)/.exec(path)
+  if (prev && path === location.pathname && history.state?.state === 'within') return prev
+  const m = /^\/(chat|agent|made|group|project)\/([^/]+)/.exec(path)
   if (m?.[1] === 'made') return `/agent/${m[2]}`
   if (!prev || !m) return '/'
   const [, kind, id] = m
   if (kind === 'chat' && (prev === `/agent/${id}` || prev === `/chats/${id}` || prev === `/made/${id}`)) return prev
+  if ((kind === 'chat' || kind === 'group' || kind === 'agent') && prev.startsWith('/project/')) return prev
+  if (kind === 'project' && (prev.startsWith('/chat/') || prev.startsWith('/group/'))) return prev
   if (kind === 'agent' && (prev === '/agents' || prev === `/chats/${id}` || prev === `/chat/${id}` || prev.startsWith(`/chat/${id}/`)))
     return prev
   return '/'

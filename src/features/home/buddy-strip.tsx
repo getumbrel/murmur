@@ -127,7 +127,7 @@ export function BuddyStrip({ home, actions, compact }: Props) {
               draggable={compact && view === 'agents' && !picked && !!actions.sections.sections.length} />
           </li>
         ))}
-        {agents && <li className="flex-none"><NewMenu compact={compact} dim={!!picked && !solo} onNewAgent={actions.newAgent} onNewGroup={actions.newGroup} /></li>}
+        {agents && <li className="flex-none"><NewMenu compact={compact} dim={!!picked && !solo} onNewAgent={actions.newAgent} onNewGroup={actions.newGroup} onNewProject={() => actions.newProject(picked)} /></li>}
       </ul>
       {more && <span aria-hidden className={cn('pointer-events-none absolute inset-y-0 end-0 z-10 rtl:rotate-180', compact ? 'w-10' : 'w-[56px]')}
         style={{ backgroundImage: 'linear-gradient(to right, transparent, color-mix(in srgb, var(--bg) 60%, transparent) 35%, var(--bg) 44px)' }} />}

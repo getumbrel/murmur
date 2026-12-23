@@ -10,20 +10,26 @@ import { useAgentStatus } from '@/state/status'
 import { useAwayOn } from '@/state/reach'
 import { hermesOf } from '@/hermes/instance'
 import { ChatList } from '@/features/agent-page/chat-list'
-import { useAgentChatList } from '@/features/agent-page/chats'
+import { useAgentChatList, type AgentChat } from '@/features/agent-page/chats'
+import { ProjectShelf } from '@/features/projects/shelf'
+import { useLoose } from '@/state/projects'
 import { useServerTags } from '@/features/connection/tag'
+
+const NONE: AgentChat[] = []
 
 export const SoloChats = memo(function SoloChats({
   agent, compact, openChatId, children,
 }: { agent: Agent; compact: boolean; openChatId?: string; children: ReactNode }) {
   const chats = useAgentChatList(agent)
+  const loose = useLoose(chats.data ?? NONE)
   return (
     <>
       <AgentCard agent={agent} compact={compact} />
+      <ProjectShelf agent={agent} compact={compact} openChatId={openChatId} />
       <div className={compact ? 'px-4 pt-4' : 'px-5 pt-5'}>
         <ChatList
           agent={agent}
-          chats={chats.data}
+          chats={chats.data && loose}
           paging={chats.paging}
           pending={chats.isPending}
           failed={chats.isError}
@@ -31,6 +37,7 @@ export const SoloChats = memo(function SoloChats({
           filing={chats.filing}
           heading={false}
           plain
+          elsewhere={!!chats.data?.length}
           compact={compact}
           openChatId={openChatId}
         />

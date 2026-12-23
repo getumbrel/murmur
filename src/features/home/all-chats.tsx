@@ -25,6 +25,7 @@ import { Nearby } from './nearby'
 import { rowKey } from './keep-same'
 import { chatLine } from './chat-line'
 import { rowTime } from './days'
+import { useLoose } from '@/state/projects'
 import { shelves, useFeed, type Entry } from './feed'
 import { clockTime, useTimeLabel } from './time'
 
@@ -45,7 +46,8 @@ function RoutineLines({ id, report }: { id: string; report: ReturnType<typeof us
 export function AllChats({ actions, compact, openChatId, selectedId, children }: {
   actions: GroupActions; compact: boolean; openChatId?: string; selectedId?: string; children: ReactNode
 }) {
-  const { data, agents, pending, failed, paging, withRuns, report } = useFeed()
+  const { data: all, agents, pending, failed, paging, withRuns, report } = useFeed()
+  const data = useLoose(all)
   const counts = new Map<string, number>()
   for (const chat of data) if ('agent' in chat && !chat.routine && !chat.main)
     counts.set(chat.agent, 1 + (counts.get(chat.agent) ?? 0))
@@ -83,7 +85,8 @@ export function AllChats({ actions, compact, openChatId, selectedId, children }:
           }),
         ])}
       </ul>
-      {!data.length && !paging.more && <p className="px-4 py-8 text-center text-subhead text-ink-3">No chats yet. Say hello to start one.</p>}
+      {!all.length && !paging.more && <p className="px-4 py-8 text-center text-subhead text-ink-3">No chats yet. Say hello to start one.</p>}
+      {!data.length && !!all.length && <p className={cn('text-ink-3', compact ? 'px-4 text-footnote' : 'px-5 text-subhead')}>They’re all in your projects.</p>}
       {failed && <p className="px-4 pt-4 text-center text-subhead text-ink-2">Can’t reach all your chats right now.</p>}
       <MoreChats paging={paging} />
       {children}
@@ -125,6 +128,12 @@ function Activity({ chat }: { chat: Direct }) {
   return chatLine(chat, { asking, doing: status.chatId === chat.id ? status.activity : undefined })?.text
 }
 
+/** "Nova: On it" as who said it, and what; the group's own name where nobody has. */
+export function lastSaid(line: string | undefined, group: string) {
+  const split = line?.indexOf(': ') ?? -1
+  return split < 0 ? { name: group, line } : { name: line!.slice(0, split), line: line!.slice(split + 2) }
+}
+
 const GroupChat = memo(function GroupChat({ chat, group, compact, first, selected, onRename, onDelete }: Look & {
   chat: Room; group?: GroupRow; onRename: GroupActions['renameGroup']; onDelete: GroupActions['removeGroupChat']
 }) {
@@ -133,9 +142,7 @@ const GroupChat = memo(function GroupChat({ chat, group, compact, first, selecte
   const away = useAwayOn(server)
   const problem = useUnreachable(server)
   const live = chat.live && !away && !problem
-  const split = chat.line?.indexOf(': ') ?? -1
-  const name = split < 0 ? chat.name : chat.line!.slice(0, split)
-  const line = split < 0 ? chat.line : chat.line!.slice(split + 2)
+  const { name, line } = lastSaid(chat.line, chat.name)
   const row = useRef<HTMLAnchorElement>(null)
   const { open, setOpen, place, anchor, openMenu, press } = useRowMenu(row)
   const newChat = useNewGroupChat()
@@ -172,7 +179,7 @@ const GroupChat = memo(function GroupChat({ chat, group, compact, first, selecte
   )
 })
 
-function Words({ compact, title, name, at, unread, busy, pinned, routine, more, children }: {
+export function Words({ compact, title, name, at, unread, busy, pinned, routine, more, children }: {
   compact: boolean; name: string; unread: boolean; more?: boolean; children: ReactNode
 } & Pick<AgentChat, 'title' | 'at' | 'busy' | 'pinned' | 'routine'>) {
   const waiting = busy === 'waiting'

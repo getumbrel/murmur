@@ -141,7 +141,7 @@ const pendingLooks = () => looks.all()
 const setPendingLook = (id: string, meta?: Record<string, unknown>) => looks.set(id, meta)
 
 /** The orb's own colour (oklch 0.66 0.17 h) as hex, for Bot Mode's `color`. */
-function hueHex(hue: number): string {
+export function hueHex(hue: number): string {
   const h = (hue * Math.PI) / 180
   const L = 0.66, A = 0.17 * Math.cos(h), B = 0.17 * Math.sin(h)
   const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3
@@ -852,6 +852,9 @@ export type ChatSummary = {
   source: string
   /** The agent's main chat (Hermes Desktop's "Bot Chat"). */
   main?: boolean
+  /** The project it's in, as Hermes names it, and the folder it works in (state/projects.ts). */
+  project?: string
+  cwd?: string
 }
 
 /** Hermes Desktop keeps each agent's main conversation in a hidden chat with this exact title. */
@@ -869,6 +872,8 @@ export type SessionRow = {
   source?: string
   /** How far it's been read, on any device (state/seen.ts). REST rows only. */
   last_read_at?: number | null
+  project_id?: string | null
+  cwd?: string | null
 }
 
 export function toSummary(s: SessionRow): ChatSummary {
@@ -884,6 +889,8 @@ export function toSummary(s: SessionRow): ChatSummary {
     ...(s.last_active != null && { lastActive: s.last_active * 1000 }),
     messageCount: s.message_count ?? 0,
     source: s.source ?? '',
+    ...(s.project_id && { project: s.project_id }),
+    ...(s.cwd && { cwd: s.cwd }),
   }
 }
 

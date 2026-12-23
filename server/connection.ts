@@ -29,6 +29,7 @@
 import type http from 'node:http'
 import { forgetHermes } from './browser-frames.ts'
 import { forgetMade } from './made.ts'
+import { forgetSideChats } from './side-chats.ts'
 import { forgetSaid } from './said.ts'
 import {
   addBuiltin,
@@ -368,7 +369,10 @@ async function update(res: http.ServerResponse, target: Target, body: Body) {
   const tried = await trial(res, body, target)
   if (!tried) return null
   // Another address can be a different Hermes with the very same chat names and counts.
-  if (tried.url !== find(target.id)?.url) forgetSaid(target.id)
+  if (tried.url !== find(target.id)?.url) {
+    forgetSaid(target.id)
+    forgetSideChats(target.id)
+  }
   updateTarget(target.id, {
     url: tried.url,
     credentials: tried.credentials ?? null,
@@ -385,6 +389,7 @@ function remove(req: http.IncomingMessage, res: http.ServerResponse, target: Tar
   // What its agents' browsers were showing goes with it, the list of what they made, and what their chats last said.
   forgetHermes(target.id)
   forgetMade(target.id)
+  forgetSideChats(target.id)
   forgetSaid(target.id)
   reload()
   appendCookie(res, serversCookie(req))

@@ -11,6 +11,7 @@ import { findKept, wireChats } from '@/state/chats'
 import { wireSessionLists } from '@/state/sync'
 import { keepLists } from '@/state/kept'
 import { markPlace } from '@/lib/restore'
+import { wireProjects } from '@/state/projects'
 import { watchSaid } from '@/state/said'
 import { wireReach } from '@/state/reach'
 import { wireChatConnects } from '@/state/hosted-apps-chat'
@@ -51,6 +52,7 @@ import { setDesktopBadge } from '@/lib/desktop'
 import { NotificationOffer, useNotifier } from '@/features/notifications/notify'
 import { useNativeWorking } from '@/state/native-working'
 import { ShareSheet } from '@/features/share/share-sheet'
+import { NewProjectHost } from '@/features/projects/edit-sheet'
 import { WhatsNewHost } from '@/features/whats-new/whats-new'
 import { GetAppHost } from '@/features/get-app/get-app-sheet'
 
@@ -61,6 +63,7 @@ const OnboardingScreen = lazyComponent(() => import('@/screens/onboarding').then
 const AgentScreen = lazyComponent(() => import('@/screens/agent').then((m) => m.AgentScreen))
 const ChatsScreen = lazyComponent(() => import('@/screens/chats').then((m) => m.ChatsScreen))
 const AgentsScreen = lazyComponent(() => import('@/screens/agents').then((m) => m.AgentsScreen))
+const ProjectScreen = lazyComponent(() => import('@/screens/project').then((m) => m.ProjectScreen))
 const MadeScreen = lazyComponent(() => import('@/screens/made').then((m) => m.MadeScreen))
 
 export const queryClient = new QueryClient({
@@ -72,6 +75,7 @@ wireSessionLists(queryClient)
 const lists = keepLists(queryClient)
 // And what's seen to be said in a chat is seen from the start, whichever screen the app opens on (state/said.ts).
 watchSaid(queryClient)
+wireProjects(queryClient)
 
 /** Only the device's own reads. A blocked database must never hold up opening Murmur. */
 export async function firstScreen() {
@@ -80,6 +84,7 @@ export async function firstScreen() {
   const reading = chat && chat[2] !== 'new' && findKept(decodeURIComponent(chat[2]), decodeURIComponent(chat[1]), true)
   if (chat || path.startsWith('/group/')) void Markdown.preload().catch(() => {})
   if (path.startsWith('/agent/')) void AgentScreen.preload().catch(() => {})
+  if (path.startsWith('/project/')) void ProjectScreen.preload().catch(() => {})
   await Promise.race([Promise.all([lists, reading]), new Promise((done) => setTimeout(done, 180))])
 }
 
@@ -93,7 +98,7 @@ export function App() {
     // they don't compete with it: markdown first (chats are what people open),
     // then the other screens. Markdown comes at once only when the app opens
     // straight into a chat, where the first messages need it.
-    preloadWhenIdle(Markdown, AgentScreen, ChatsScreen, AgentsScreen, GroupScreen, SettingsScreen, OnboardingScreen)
+    preloadWhenIdle(Markdown, AgentScreen, ProjectScreen, ChatsScreen, AgentsScreen, GroupScreen, SettingsScreen, OnboardingScreen)
   }, [])
 
   return (
@@ -114,13 +119,22 @@ export function App() {
               <WhatsNewHost />
               {/* Hermes running out of room, and what to do about it (features/chat/low-space.tsx). */}
               <LowSpaceHost />
+              <NewProjectHost />
               <Shell>
                 <Suspense>
                   <Switch>
-                    <Route path="/chat/:agent/:chat?">
+                    {/* (A blank chat's third part is the project it'll be in.) */}
+                    <Route<{ agent: string; chat?: string; project?: string }> path="/chat/:agent/:chat?/:project?">
                       {(p) => (
                         <Pushed>
-                          <ChatScreen agentId={p.agent} chatId={p.chat} />
+                          <ChatScreen agentId={p.agent} chatId={p.chat} projectId={p.project} />
+                        </Pushed>
+                      )}
+                    </Route>
+                    <Route path="/project/:project">
+                      {(p) => (
+                        <Pushed>
+                          <ProjectScreen projectId={p.project} />
                         </Pushed>
                       )}
                     </Route>
@@ -299,11 +313,13 @@ function Pushed({ children }: { children: ReactNode }) {
 
 /** The page "back" would land on, as it looks (see upFrom in src/lib/transitions.ts). */
 function Beneath({ path }: { path: string }) {
-  const [, kind, id, sub] = /^\/(chat|chats|agent|made)\/([^/]+)(?:\/([^/]+))?/.exec(path) ?? []
+  const [, kind, id, sub, project] = /^\/(chat|chats|agent|made|project)\/([^/]+)(?:\/([^/]+))?(?:\/([^/]+))?/.exec(path) ?? []
   if (kind === 'agent') return <AgentScreen agentId={decodeURIComponent(id)} />
   if (kind === 'made') return <MadeScreen agentId={decodeURIComponent(id)} />
   if (kind === 'chats') return <ChatsScreen agentId={decodeURIComponent(id)} />
-  if (kind === 'chat') return <ChatScreen agentId={decodeURIComponent(id)} chatId={sub && decodeURIComponent(sub)} />
+  if (kind === 'project') return <ProjectScreen projectId={decodeURIComponent(id)} />
+  if (kind === 'chat')
+    return <ChatScreen agentId={decodeURIComponent(id)} chatId={sub && decodeURIComponent(sub)} projectId={project && decodeURIComponent(project)} />
   if (path === '/agents') return <AgentsScreen />
   return <HomeScreen />
 }

@@ -9,7 +9,8 @@ const ease = [0.16, 1, 0.3, 1] as const
  * A line to tell an agent something in passing, at the top of a sheet
  * ("Tell Nova something to remember", "Teach Nova a new skill"). What's typed
  * goes to the agent in a chat of its own; the field says it's gone, then
- * clears for the next one.
+ * clears for the next one. Where it takes a moment to get there (a promise),
+ * the words wait for it, and stay to be sent again should it fail.
  */
 export function TellField({
   placeholder,
@@ -19,23 +20,28 @@ export function TellField({
   placeholder: string
   /** What it says once sent ("Sent. Nova will save it in a moment."). */
   sent: string
-  onSubmit: (text: string) => void
+  onSubmit: (text: string) => void | Promise<unknown>
 }) {
   const [text, setText] = useState('')
   const [sent, setSent] = useState(false)
+  const [sending, setSending] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const ready = text.trim().length > 0
+  const ready = text.trim().length > 0 && !sending
 
   useEffect(() => () => clearTimeout(timer.current), [])
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!ready) return
-    onSubmit(text.trim())
-    setText('')
-    setSent(true)
-    clearTimeout(timer.current)
-    timer.current = setTimeout(() => setSent(false), 3200)
+    setSending(true)
+    try {
+      await onSubmit(text.trim())
+      setText((now) => (now === text ? '' : now))
+      setSent(true)
+      clearTimeout(timer.current)
+      timer.current = setTimeout(() => setSent(false), 3200)
+    } catch { /* Whoever sent it says why. */ }
+    setSending(false)
   }
 
   return (
@@ -50,8 +56,9 @@ export function TellField({
         aria-label={placeholder}
         placeholder={sent ? '' : placeholder}
         className={cn(
-          'h-12 w-full rounded-full bg-fill-1 pr-13 pl-5 text-body text-ink outline-none placeholder:text-ink-3',
-          'ring-1 ring-transparent ring-inset transition-[background-color,box-shadow] duration-200 focus:bg-fill-2 focus:ring-line-strong',
+          'h-12 w-full rounded-full bg-fill-1 pr-13 pl-5 text-body outline-none placeholder:text-ink-3',
+          sending ? 'text-ink-3' : 'text-ink',
+          'ring-1 ring-transparent ring-inset transition-[background-color,box-shadow,color] duration-200 focus:bg-fill-2 focus:ring-line-strong',
         )}
       />
       <AnimatePresence>

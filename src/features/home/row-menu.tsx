@@ -1,7 +1,7 @@
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, motion, type HTMLMotionProps } from 'motion/react'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type RefObject } from 'react'
 import { ChevronLeft, MoreHorizontal } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { menuItem, menuKeys } from './new-menu'
@@ -18,7 +18,7 @@ export type MenuItem = {
   /** Its own key, where labels can repeat (two sections can share a name). */
   key?: string
   label: string
-  icon: ReactNode
+  icon: ReactElement
   onSelect?: () => void
   danger?: boolean
   /**

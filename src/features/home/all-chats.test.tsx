@@ -9,7 +9,7 @@ import { directChats } from './feed'
 import { fetchRoutineRuns, routineRunsKey, type RoutineNews } from '@/state/routines'
 
 vi.mock('@/lib/transitions', () => ({}))
-vi.mock('@/state/connection', () => ({ useServers: () => [] }))
+vi.mock('@/state/connection', () => ({ useServers: () => [], useHermesIds: () => [] }))
 vi.mock('wouter', () => ({ Link: 'a' }))
 vi.mock('./groups', () => ({ useGroupRows: () => [] }))
 vi.mock('./time', () => ({ useTimeLabel: () => '4:00', shortTime: () => '4:00' }))

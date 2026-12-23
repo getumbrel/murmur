@@ -125,7 +125,7 @@ export function MemorySheet({ agent, open, onOpenChange, onRemember }: Props) {
       title={`What ${agent.name} remembers`}
       description={`Things ${agent.name} has picked up from your chats.`}
       width={480}
-      className={editing ? 'editing-memory' : undefined}
+      className={editing ? 'over-keys' : undefined}
     >
       <Grow className="hue-scope" style={{ '--hue': agent.hue } as CSSProperties}>
         {onRemember && (
@@ -216,6 +216,8 @@ type CardProps = {
   memory: Memory
   editing: boolean
   revealed: boolean
+  /** Just noted: it's lit as the sheet opens on it. */
+  lit?: boolean
   exitDelay: number
   onEdit: () => void
   onCancel: () => void
@@ -224,12 +226,13 @@ type CardProps = {
   onForget: () => void
 }
 
-function MemoryCard({
+export function MemoryCard({
   ref,
   agentId,
   memory,
   editing,
   revealed,
+  lit,
   exitDelay,
   onEdit,
   onCancel,
@@ -276,6 +279,7 @@ function MemoryCard({
   return (
     <motion.li
       ref={ref}
+      data-lit={lit || undefined}
       layout="position"
       initial={{ opacity: 0, y: 10, scale: 0.98 }}
       animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
@@ -309,7 +313,7 @@ function MemoryCard({
         className={cn(
           'relative rounded-xl bg-elevated transition-[box-shadow] duration-200',
           // An opaque card (so the red can't show through) tinted like the rest.
-          '[background-image:linear-gradient(var(--fill-1),var(--fill-1))]',
+          lit ? '[background-image:linear-gradient(var(--accent-soft),var(--accent-soft))]' : '[background-image:linear-gradient(var(--fill-1),var(--fill-1))]',
           editing && 'shadow-[inset_0_0_0_1.5px_var(--accent)]',
         )}
       >
@@ -476,6 +480,8 @@ function Editor({
     setSaving(true)
     try {
       await onSave(text)
+    } catch {
+      // Still open, with what was written. Whoever saves it says why.
     } finally {
       setSaving(false)
     }

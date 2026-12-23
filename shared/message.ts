@@ -3,12 +3,21 @@
 //   MEDIA:/opt/data/cache/picture.jpg        a file (own line or inline)
 //   ::preview{file="/opt/data/chart.html"}   a live HTML widget, alone on its line
 //   ::hangup                                 on a call, put the phone down once the goodbye is said
+//   ::project{…}, ::chat{…}                  Murmur's own, about projects (shared/projects.ts)
 //
 // We cut the reply into prose and blocks so each renders in place. The
 // patterns mirror Hermes Desktop's (apps/desktop/src/lib/chat-messages/parts.ts
 // and transcript-directives.ts), so agents behave the same in both apps.
 
-export type Segment = { kind: 'md'; text: string } | { kind: 'media'; path: string } | { kind: 'preview'; file: string }
+import { askOf, offerOf, MOST_ASKS, type Ask, type Offer } from './projects.ts'
+
+export type Segment =
+  | { kind: 'md'; text: string }
+  | { kind: 'media'; path: string }
+  | { kind: 'preview'; file: string }
+  /** The chats it asks for, side by side. */
+  | { kind: 'chats'; asks: Ask[] }
+  | { kind: 'project'; offer: Offer }
 
 // Extensions that can end an unquoted path, which lets a path contain spaces.
 const EXTS = [
@@ -83,8 +92,9 @@ const VALUE = `\`[^\`\\n]+\`|"[^"\\n]+"|'[^'\\n]+'|${PATH}|\\S+`
 const MEDIA_TAG = new RegExp(`[\`"']?MEDIA:\\s*(${VALUE})[\`"']?`, 'g')
 /** Where a delivered file can be: an absolute path, a home path, a drive, or a web link. */
 const LOCATION = /^(?:\/[^/\s]|~\/|[A-Za-z]:[/\\]|https?:\/\/)/
-const DIRECTIVE = /^::([a-z][a-z0-9-]{0,63})(?:\{([^{}]{0,1024})\})?$/
-const ATTR = /([a-z][\w-]{0,63})=(?:"([^"]*)"|'([^']*)')/gi
+const DIRECTIVE = /^::([a-z][a-z0-9-]{0,63})(?:\{([^{}]{0,5000})\})?$/
+// (A value ends at the quote before the next name or the end: one inside it, for inches say, is part of it.)
+const ATTR = /([a-z][\w-]{0,63})=(?:"(.*?)"|'(.*?)')(?=[\s,]+[a-z][\w-]{0,63}=|[\s,]*$)/gi
 // A diagram is a picture in a reply. Find and the line on Home leave its source out.
 export const DIAGRAM = /^[^\S\n]*(`{3,}|~{3,})[^\S\n]*mermaid\b[^\n]*\n[\s\S]*?(?:^[^\S\n]*\1[^\S\n]*$|(?![\s\S]))/gim
 
@@ -150,6 +160,7 @@ export function splitMessage(text: string, streaming = false): Segment[] {
   }
   const lines = text.split('\n')
   let fence: string | null = null
+  let asked = 0
 
   lines.forEach((line, i) => {
     const inside = !!fence
@@ -169,6 +180,25 @@ export function splitMessage(text: string, streaming = false): Segment[] {
         if (file) {
           flush()
           out.push(/\.(?:html?|xhtml)$/i.test(file) ? { kind: 'preview', file } : { kind: 'media', path: file })
+          return
+        }
+      }
+      if (d?.[1] === 'chat') {
+        const ask = askOf(attrs(d[2]))
+        if (ask) {
+          flush()
+          const together = out.at(-1)
+          if (++asked > MOST_ASKS) return
+          if (together?.kind === 'chats') together.asks.push(ask)
+          else out.push({ kind: 'chats', asks: [ask] })
+          return
+        }
+      }
+      if (d?.[1] === 'project') {
+        const offer = offerOf(attrs(d[2]))
+        if (offer) {
+          flush()
+          out.push({ kind: 'project', offer })
           return
         }
       }
@@ -214,6 +244,9 @@ export function proseOf(text: string) {
     .flatMap((s) => (s.kind === 'md' ? [s.text.trim()] : []))
     .join('\n\n')
 }
+
+/** The chats a reply asks for. */
+export const asksIn = (text: string) => splitMessage(text).flatMap((s) => (s.kind === 'chats' ? s.asks : []))
 
 /** Every file a reply delivers. */
 export function mediaPathsOf(text: string) {

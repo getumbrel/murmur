@@ -39,21 +39,21 @@ let probe: HTMLElement | undefined
  * --edge-left and --edge-right, as a stylesheet has them, `top`, how far down
  * them the device's own things come (--rail-top), and `lead`, the room the way
  * back takes under them there (--rail-lead). Anything placed by its own sums
- * keeps within `innerWidth` less these.
+ * keeps within `innerWidth` less these. `bar` is how tall the status bar is.
  */
-export function edges(): { left: number; right: number; top: number; lead: number } {
-  if (typeof document === 'undefined') return { left: 0, right: 0, top: 0, lead: 0 }
+export function edges(): { left: number; right: number; top: number; lead: number; bar: number } {
+  if (typeof document === 'undefined') return { left: 0, right: 0, top: 0, lead: 0, bar: 0 }
   // (A custom property reads back as written, env() and all, so a box is padded by them and measured. Never eased, as
   // reduced motion would have it, or it reads as it was for a moment after a change.)
   if (!probe?.isConnected) {
     probe = document.createElement('div')
     probe.setAttribute('aria-hidden', 'true')
-    probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;top:0;left:0;width:0;height:0;transition:none!important;padding:var(--rail-top,0px) var(--edge-right,0px) var(--rail-lead,0px) var(--edge-left,0px)'
+    probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;top:0;left:0;width:0;height:0;transition:none!important;padding:var(--rail-top,0px) var(--edge-right,0px) var(--rail-lead,0px) var(--edge-left,0px);margin-top:env(safe-area-inset-top,0px)'
     document.documentElement.appendChild(probe)
   }
   const style = getComputedStyle(probe)
   const px = (v: string) => parseFloat(v) || 0
-  return { left: px(style.paddingLeft), right: px(style.paddingRight), top: px(style.paddingTop), lead: px(style.paddingBottom) }
+  return { left: px(style.paddingLeft), right: px(style.paddingRight), top: px(style.paddingTop), lead: px(style.paddingBottom), bar: px(style.marginTop) }
 }
 
 type Box = { x: number; y: number; w: number; h: number }
@@ -117,8 +117,8 @@ export function sideOf(rect: { left: number; right: number }, side: { left: numb
   return null
 }
 
-/** A popover's `collisionPadding`: `gap` in from the screen's edges, and off the sides that aren't the page's. */
+/** A popover's `collisionPadding`: `gap` in from the screen's edges, under the status bar, and off the sides that aren't the page's. */
 export function onPage(gap = 12) {
   const side = edges()
-  return { top: gap, bottom: gap, left: side.left + gap, right: side.right + gap }
+  return { top: side.bar + gap, bottom: gap, left: side.left + gap, right: side.right + gap }
 }

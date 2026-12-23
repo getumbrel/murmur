@@ -54,8 +54,8 @@ export function useOlder(agent: string | undefined, first: ChatSummary[] | undef
         void qc.invalidateQueries({ queryKey: ['chats', agent], exact: true })
       }
       // Keep just what a row needs on disk, like the first page.
-      const sessions = page.sessions.map(({ id, title, preview, source, started_at, last_active, message_count, hidden, archived, pinned }) =>
-        ({ id, title, preview, source, started_at, last_active, message_count, hidden, archived, pinned }))
+      const sessions = page.sessions.map(({ id, title, preview, source, started_at, last_active, message_count, hidden, archived, pinned, project_id, cwd }) =>
+        ({ id, title, preview, source, started_at, last_active, message_count, hidden, archived, pinned, project_id, cwd }))
       return { sessions, total: page.total, overlap }
     },
     getNextPageParam: (last, _, offset) => nextOffset({ ...last, sessions: last.sessions.slice(last.overlap) }, offset),
@@ -93,7 +93,7 @@ export function MoreChats({ paging, searching = false }: { paging?: Paging; sear
   if (!paging?.more) return null
   return (
     <div ref={end} className="grid min-h-[44px] place-items-center text-footnote text-ink-2">
-      {paging.busy ? <span role="status">Loading chats…</span> :
+      {paging.busy ? <span role="status" className="animate-fade [animation-delay:600ms]">Loading chats…</span> :
         <button className="min-h-[44px] text-accent" onClick={() => void paging.load()}>
           {paging.failed ? 'Try again' : 'More chats'}
         </button>}

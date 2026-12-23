@@ -16,6 +16,7 @@ import { Label, TextArea, TextField } from '@/ui/field'
 import { Orb, type OrbState } from '@/ui/orb'
 import { Sheet } from '@/ui/sheet'
 import { HUES } from '@/lib/hues'
+import { HuePicker } from '@/ui/hue-picker'
 import { cn } from '@/lib/cn'
 import { useMedia } from '@/lib/use-media'
 import { slugFor } from '@/state/agents'
@@ -88,22 +89,6 @@ const PERSONALITIES: { id: Personality; label: string; sample: string; prompt: s
 export function personalityPrompt(personality: Personality, custom = ''): string {
   if (personality === 'custom') return custom.trim()
   return PERSONALITIES.find((p) => p.id === personality)!.prompt
-}
-
-/** What each hue is called, for screen readers. */
-const COLOUR_NAMES: Record<number, string> = {
-  278: 'Violet',
-  250: 'Blue',
-  222: 'Sky',
-  192: 'Teal',
-  160: 'Green',
-  128: 'Lime',
-  82: 'Yellow',
-  52: 'Orange',
-  28: 'Red',
-  4: 'Rose',
-  338: 'Pink',
-  308: 'Purple',
 }
 
 const NAMES = ['Juniper', 'Atlas', 'Pip', 'Nova', 'Ollie', 'Sage', 'Wren', 'Milo', 'Iris', 'Kit']
@@ -416,36 +401,7 @@ export function AgentFields({
         {/* Colour */}
         <div {...rise(100)}>
           <Label>Colour</Label>
-          <div
-            role="radiogroup"
-            aria-label="Colour"
-            className="grid grid-cols-6 justify-items-center gap-y-1 rounded-xl bg-fill-1 px-2 py-2"
-          >
-            {HUES.map((hue) => {
-              const selected = hue === draft.hue
-              return (
-                <button
-                  key={hue}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  aria-label={COLOUR_NAMES[hue] ?? 'Colour'}
-                  onClick={() => pickHue(hue)}
-                  className="pressable relative grid size-11 place-items-center rounded-full [&_.buddy]:animate-none"
-                >
-                  <span
-                    className={cn(
-                      // (`scale`, which is what scale-75 sets: it isn't `transform`.)
-                      'absolute inset-[5px] rounded-full border-2 transition-[opacity,scale] duration-300 ease-[var(--ease-out)]',
-                      selected ? 'scale-100 opacity-100' : 'scale-75 opacity-0',
-                    )}
-                    style={{ borderColor: `oklch(0.66 0.17 ${hue})` }}
-                  />
-                  <Orb hue={hue} size={22} />
-                </button>
-              )
-            })}
-          </div>
+          <HuePicker hue={draft.hue} onPick={pickHue}>{(hue) => <Orb hue={hue} size={22} />}</HuePicker>
         </div>
 
         {/* Role */}

@@ -7,6 +7,7 @@ import type { useAgentActions } from './actions'
 import type { Home } from './selection'
 import { BuddyStrip } from './buddy-strip'
 import { ListTitle } from './list-title'
+import { ProjectShelf } from '@/features/projects/shelf'
 import { SoloChats } from './solo'
 import { AllChats, FeedSkeleton } from './all-chats'
 import { AccessRequests, OutOfReach, Roster, RosterSkeleton } from './roster'
@@ -25,7 +26,8 @@ export function HomeList({
   const { picked, view } = home
   if (home.failed && !home.agents) return <OutOfReach density={density} />
   return (
-    <div className={cn('isolate', picked && 'hue-scope')} style={picked ? { '--hue': picked.hue } as CSSProperties : undefined}>
+    // (Nothing here is words to copy: holding a row is for its menu, and Android would select the nearest that can be.)
+    <div className={cn('isolate select-none', picked && 'hue-scope')} style={picked ? { '--hue': picked.hue } as CSSProperties : undefined}>
       <BuddyStrip home={home} actions={actions} compact={compact} />
       <AccessRequests density={density} />
       {home.pending ? (
@@ -49,6 +51,7 @@ export function HomeList({
             </SoloChats>
           ) : (
             <div key="everyone">
+              <ProjectShelf compact={compact} openChatId={openChatId} />
               <ListTitle view={view} choose={home.choose} compact={compact} />
               {view === 'all' ? (
                 <AllChats actions={actions} compact={compact} selectedId={selectedId} openChatId={openChatId}>

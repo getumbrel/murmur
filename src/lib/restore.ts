@@ -6,8 +6,8 @@ import { agentRemoved, deletedChats, onForgetKeptChat, onForgetKeptFor } from '@
 // so keep theirs with the drafts. Only screen names and positions go here.
 // A sign-in, a share, a shortcut and a notification always take their own way in.
 const KEY = 'murmur:place'
-const agentPage = /^\/(?:chat|chats|agent|made)\/([^/]+)(?:\/([^/]+))?$/
-const screen = /^\/(?:agents|settings(?:\/[^/?#\\]+)?|(?:agent|chats|made|group)\/[^/?#\\]+|chat\/[^/?#\\]+(?:\/[^/?#\\]+)?)?$/
+const agentPage = /^\/(?:chat|chats|agent|made)\/([^/]+)(?:\/([^/]+)(?:\/[^/]+)?)?$/
+const screen = /^\/(?:agents|settings(?:\/[^/?#\\]+)?|(?:agent|chats|made|group|project)\/[^/?#\\]+|chat\/[^/?#\\]+(?:\/[^/?#\\]+){0,2})?$/
 export type Reading = { row: string; offset: number; top: number; first?: string; last?: string }
 type Anchor = { row: string; offset: number }
 type Place = {
@@ -114,6 +114,7 @@ export function forgetAgentPlaces(agent: string, chats: Set<string>) {
 function belongsTo(path: string, server: string) {
   const page = owner(path)
   if (page) return hermesOf(page.agent) === server || page.agent.startsWith(server + '~')
+  if (path.startsWith('/project/')) return hermesOf(decodeURIComponent(path.slice('/project/'.length))) === server
   if (!path.startsWith('/group/')) return false
   const host = homeOf(path.slice('/group/'.length))
   return !host || host === server

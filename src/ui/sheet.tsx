@@ -147,6 +147,10 @@ export function Sheet({
                 const taken = document.activeElement && document.activeElement !== document.body
                 if (!taken && opener.current?.isConnected) opener.current.focus({ preventScroll: true })
               }}
+              // A toast over the sheet is no way out of it: its button (Undo, say) is for what's on the sheet.
+              onInteractOutside={(e) => {
+                if (e.target instanceof Element && e.target.closest('[data-sonner-toaster]')) e.preventDefault()
+              }}
               tabIndex={-1}
               // styles.css keys toast placement off an open sheet.
               data-sheet=""

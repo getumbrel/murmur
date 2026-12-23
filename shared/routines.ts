@@ -466,7 +466,7 @@ export function couldntRun(why: string, times = 1) {
 // along, after your words, under a mark Murmur leaves out when it shows that
 // message again. Once in a chat, it also says how routines report here.
 
-const MARK = '--- From Murmur ---'
+export const MARK = '--- From Murmur ---'
 
 /** What Murmur added to a message, up to whatever Hermes added after it. */
 export const ALONG = new RegExp(
@@ -486,10 +486,11 @@ export type Carried = { routine: string; when: string; text: string; failed?: bo
 
 /**
  * What goes along with a message: what routines reported in the chat since
- * the last one (oldest first), and, when `note`, how they report here.
+ * the last one (oldest first), and, when `note`, how they report here. `more`
+ * is anything else the agent should know with it (a project's: shared/projects.ts).
  */
-export function along({ found, note = false }: { found: Carried[]; note?: boolean }) {
-  if (!found.length && !note) return ''
+export function along({ found, note = false, more = [] }: { found: Carried[]; note?: boolean; more?: string[] }) {
+  if (!found.length && !note && !more.length) return ''
   const lines = [MARK]
   if (note) lines.push(NOTE)
   const shown = found.slice(-ALONG_LIMIT.findings)
@@ -499,6 +500,7 @@ export function along({ found, note = false }: { found: Carried[]; note?: boolea
     const said = f.failed ? `couldn’t run ${f.when}` : `reported in this chat ${f.when}`
     lines.push('', `Your routine “${f.routine}” ${said}:`, text)
   }
+  for (const text of more) lines.push('', text)
   return lines.join('\n')
 }
 

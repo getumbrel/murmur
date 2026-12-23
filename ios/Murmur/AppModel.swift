@@ -35,7 +35,7 @@ struct Page: Hashable {
 
   func remember(_ path: String) {
     guard case .murmur = kind,
-          path.range(of: #"^/(?:agents|settings(?:/[^/]+)?|(?:agent|chats|made|group)/[^/]+|chat/[^/]+(?:/[^/]+)?)?$"#, options: .regularExpression) != nil
+          path.range(of: #"^/(?:agents|settings(?:/[^/]+)?|(?:agent|chats|made|group|project)/[^/]+|chat/[^/]+(?:/[^/]+){0,2})?$"#, options: .regularExpression) != nil
     else { return }
     UserDefaults.standard.set(path, forKey: placeKey)
   }

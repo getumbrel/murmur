@@ -38,6 +38,8 @@ type Props = {
   vibes?: number
   /** Find in chat: while it's open, its bar is the whole header, on a strip of frost. */
   find?: ReactNode
+  /** A project's chat goes by the project: its name and its tile stand where the agent's would, and lead to it. */
+  project?: { name: string; face: ReactNode }
 }
 
 export function ChatHeader({
@@ -55,11 +57,13 @@ export function ChatHeader({
   titleProps,
   vibes,
   find,
+  project,
 }: Props) {
   // Back to wherever this chat was opened from: its agent's page, or Home.
   const [location] = useLocation()
   const up = upFrom(location)
   const reduce = useReducedMotion()
+  const name = project?.name ?? agent?.name
   const newChat = (
     <IconButton size="lg" label="New chat" onClick={onNewChat} disabled={!agent} className={showBack ? 'text-ink!' : undefined}>
       <SquarePen size={20} strokeWidth={1.85} aria-hidden />
@@ -118,7 +122,7 @@ export function ChatHeader({
             {...titleProps}
             onClick={onOpenAgent}
             disabled={!agent}
-            aria-label={agent ? `${agent.name}: chats and settings` : undefined}
+            aria-label={name && `${name}: chats and ${project ? 'notes' : 'settings'}`}
             className={cn(
               // In the desktop app it hugs the name, so the rest of the bar drags the window.
               'group/agent pressable flex min-w-0 flex-1 items-center gap-2.5 rounded-full py-1 pr-3 text-left select-none desktop:flex-initial',
@@ -128,9 +132,11 @@ export function ChatHeader({
               '@max-[22rem]:pr-1 @max-[20rem]:gap-1.5 @max-[20rem]:pr-0',
               showBack ? 'rail:pl-2.5' : 'pl-2.5',
             )}
-            title={agent ? `${agent.name}’s chats and settings` : undefined}
+            title={project ? `${name}: its chats and what it knows` : name && `${name}’s chats and settings`}
           >
-            {agent ? (
+            {project ? (
+              <span className="relative flex-none @max-[20rem]:hidden">{project.face}</span>
+            ) : agent ? (
               <span className="relative flex-none @max-[20rem]:hidden">
                 <Orb hue={agent.hue} size={34} state={orb} seed={agent.id} />
                 <Hearts count={vibes} />
@@ -142,7 +148,7 @@ export function ChatHeader({
               {/* A small chevron after the name says it opens, as a contact's name does in Messages. */}
               <span className="flex min-w-0 items-center gap-0.5">
                 <span className="truncate text-subhead leading-5 font-semibold tracking-[-0.01em]">
-                  {agent?.name ?? '\u00a0'}
+                  {name ?? '\u00a0'}
                 </span>
                 {agent && (
                   <ChevronRight

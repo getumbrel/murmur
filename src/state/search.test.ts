@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseSnippet, searchActions, useSearchStore } from './search'
+import { parseSnippet, quoteOf, searchActions, useSearchStore } from './search'
 
 it('keeps a search begun in the sidebar open when Home takes over', () => {
   searchActions.set('river')
@@ -38,4 +38,15 @@ describe('a search’s snippet', () => {
   it('leaves the dashes and underscores that belong to words', () => {
     expect(text('From 2019---2021 the >>>__init__<<< file grew')).toBe('From 2019---2021 the [__init__] file grew')
   })
+})
+
+it('quotes the last thing said with what was typed', () => {
+  const lines = [
+    { role: 'user' as const, text: 'We’re keeping the gas hob' },
+    { role: 'assistant' as const, text: 'Good: the hob can stay on gas.' },
+    { role: 'user' as const, text: 'And the sink?' },
+  ]
+  expect(quoteOf(lines, 'gas hob')).toEqual({ role: 'assistant', snippet: 'Good: the hob can stay on >>>gas<<<.' })
+  expect(quoteOf(lines.slice(0, 1), 'gas hob')).toEqual({ role: 'user', snippet: 'We’re keeping the >>>gas hob<<<' })
+  expect(quoteOf(lines, 'oven')).toBeUndefined()
 })

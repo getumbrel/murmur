@@ -566,8 +566,11 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         const profile = str(params.profile)
         const out: Params = {
           ...(profile && { profile }),
-          request_id: requestId(),
+          // Asked again under the same name, Hermes gives the chat it made the first time.
+          request_id: str(params.request_id) ?? requestId(),
           source: 'gui',
+          ...(str(params.project_id) && { project_id: params.project_id }),
+          ...(str(params.cwd) && { cwd: params.cwd }),
           ...(str(params.model) && str(params.provider) && { model: params.model, provider: params.provider }),
           ...(str(params.reasoning_effort) && { reasoning: params.reasoning_effort }),
           ...(str(params.title) && { title: params.title }),
@@ -991,6 +994,12 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
     event,
     /** Undo, and edit-and-resend: the chat goes back to before one of your messages. */
     rewind: (id: string, row: number) => mutate(id, 'rewind', { target_message_id: row }),
+    /** Into a project, or out of the one it's in: which it's listed under, and the folder it works in. */
+    place: async (id: string, project: string | null, cwd: string) => {
+      // (The folder first: mid-reply Hermes won't change it, and the chat then stays where it was.)
+      await mutate(id, 'workspace', { cwd })
+      await mutate(id, 'sidebar', { project_membership: project ? { state: 'assigned', project_id: project } : { state: 'detached' } })
+    },
     /** A copy of the chat, up to and including one row. */
     branch: (id: string, title: string | undefined, through?: number) =>
       mutate<{ branched_session_id?: string }>(id, 'branch', { ...(title && { title }), ...(through && { through_message_id: through }) }),

@@ -1,11 +1,11 @@
 import { deletedChats, onForgetKeptFor, serverGeneration, stillOn } from '@/state/kept'
 import { useSheetState } from '@/lib/restore'
-import { cardOwner, hermesOf } from '@/hermes/instance'
+import { agentIdOn, cardOwner, hermesOf } from '@/hermes/instance'
 import { chooseSettingsHermes } from '@/features/connection/scope'
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { useLocation } from 'wouter'
 import { MotionConfig } from 'motion/react'
-import { Info } from 'lucide-react'
+import { Info, PencilLine } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { changeChatName } from '@/state/search'
 import { toast } from 'sonner'
@@ -13,7 +13,7 @@ import { AskAgainContext, Thread, type AskAgain, type WordStream } from '@/featu
 import { RunHeader, useRunItems } from '@/features/routines/run-view'
 import { useChatName } from '@/features/chat-screen/chat-name'
 import { Composer, type ComposerHandle } from '@/features/chat/composer'
-import { carryDraft, newChatDraft } from '@/features/chat/use-draft'
+import { carryDraft, newChatDraft, newInProjectDraft } from '@/features/chat/use-draft'
 import { DropZone } from '@/features/chat-screen/drop-zone'
 import type { MediaContext } from '@/features/media/context'
 import type { ChatItem } from '@/features/chat/types'
@@ -38,6 +38,12 @@ import { FindBar, useFind, type Spot } from '@/features/chat-screen/find-bar'
 import { useAgentChatList, useArchivedChats, useChatActions, type AgentChat } from '@/features/agent-page/chats'
 import { chatOptions } from '@/features/agent-page/chat-list'
 import { RenameChatSheet } from '@/features/agent-page/rename-chat'
+import { NewHere, Started } from '@/features/projects/chat'
+import { useProjectOption } from '@/features/projects/menu'
+import { newChatIn } from '@/features/projects/new-chat'
+import { Together } from '@/features/projects/rooms'
+import { ProjectTile } from '@/features/projects/tile'
+import { createIn, useDesk, useProject, useProjectOf } from '@/state/projects'
 import { transcript } from '@/features/chat-screen/transcript'
 import { ModelChip } from '@/features/model/model-chip'
 import { EFFORT, thinkingOf, type Thinking } from '@/features/model/names'
@@ -167,14 +173,15 @@ let startCount = 0
 
 // One agent, one conversation. /chat/:agent opens the latest chat (or a new
 // one), /chat/:agent/new is a blank chat that Hermes only creates on the first
-// message, and /chat/:agent/:id is a stored chat.
+// message, and /chat/:agent/:id is a stored chat. /chat/:agent/new/:project is
+// a blank chat in a project.
 
 
 type Making = { made: Promise<string>; more: Set<string>; stop?: boolean }
 
 const callOn = () => useTalk.getState().open
 
-type ChatProps = { agentId: string; chatId?: string }
+type ChatProps = { agentId: string; chatId?: string; projectId?: string }
 
 export function ChatScreen(props: ChatProps) {
   // Retire the box too, even on a blank chat with no conversation to forget.
@@ -182,7 +189,7 @@ export function ChatScreen(props: ChatProps) {
   return <ChatView key={props.agentId + ':' + generation} {...props} />
 }
 
-function ChatView({ agentId, chatId }: ChatProps) {
+function ChatView({ agentId, chatId, projectId }: ChatProps) {
   const agents = useAgents()
   const agent = agents.data?.find((a) => a.id === agentId)
   const gone = useAgentGone(agentId)
@@ -239,19 +246,23 @@ function ChatView({ agentId, chatId }: ChatProps) {
     making.current = undefined
     setStarting(null)
     setStartingMore([])
-  }, [agentId, id])
+  }, [agentId, id, projectId])
   useEffect(() => () => void visit.current++, [])
   useEffect(() => {
     if (!isDraft) return
     setDraftPick(undefined)
     setDraftEffort(undefined)
-  }, [isDraft, agentId])
+  }, [isDraft, agentId, projectId])
 
   const status = chat?.status ?? (starting ? 'thinking' : 'idle')
   // A routine's run reads as a report, under what the routine is.
   const runOfChat = useRunOf(agentId, id)
   const shown = useMemo(() => chat && retryItems(chat), [chat])
-  const run = useRunItems(runOfChat, useSolo(chat?.preview ?? shown ?? (starting ? [starting, ...startingMore] : [])))
+  const solo = useSolo(chat?.preview ?? shown ?? (starting ? [starting, ...startingMore] : []))
+  // What the agent asked of itself, starting this chat from another, stands at its head instead (features/projects/chat.tsx).
+  const brief = solo[0]?.kind === 'user' && solo[0].started && !chat?.older ? solo[0] : undefined
+  const starter = brief && agents.data?.find((a) => a.id === agentIdOn(hermesOf(agentId), brief.started!.agent))
+  const run = useRunItems(runOfChat, useMemo(() => (brief ? solo.slice(1) : solo), [brief, solo]))
   // Asleep while nothing of the agent can be reached (state/reach.ts).
   const hermes = hermesOf(agentId)
   const valid = useMemo(() => stillOn(hermes), [hermes])
@@ -284,16 +295,21 @@ function ChatView({ agentId, chatId }: ChatProps) {
   // What this chat's about rests under the name, busy or not: the reply's own line says what
   // the agent's doing, and its face here shows it. The model has a chip of its own by the composer.
   const name = useChatName(agentId, id, chat, { fresh: !!id && id === born.current })
-  const subtitle = isDraft ? 'New chat' : name
 
   // The blank chat is a stored one now. Same component, new URL: the thread carries on
   // without a flash, and what's been typed meanwhile stays in the box.
-  const bornAs = (newId: string, from: string, at: number) => {
+  const bornAs = (newId: string, from: string, at: number, draft = blankDraft) => {
     if (!valid()) return
-    carryDraft(newChatDraft(from), { id: newId, profile: from })
+    carryDraft(draft, { id: newId, profile: from })
     if (visit.current !== at) return
     born.current = newId
     navigate(`/chat/${from}/${newId}`, { replace: true })
+  }
+  /** The chat itself, in the project it was opened in. */
+  const create = async () => {
+    if (isDraft && projectId && !project) throw new Error('Its project isn’t known yet.')
+    const opts = { speaker: agent && speakerOf(agent), ...draftPick, reasoning: draftEffort }
+    return project ? createIn(project, agentId, opts) : createChat(agentId, opts)
   }
   const start = async (text: string, files: File[]) => {
     if (!agent) return
@@ -316,11 +332,8 @@ function ChatView({ agentId, chatId }: ChatProps) {
     setStarting(local)
     const from = agentId
     const at = visit.current
-    const made = createChat(from, {
-      speaker: speakerOf(agent),
-      ...draftPick,
-      reasoning: draftEffort,
-    })
+    const draft = blankDraft
+    const made = create()
     const more = new Set<string>()
     const entry: Making = { made, more }
     making.current = entry
@@ -334,7 +347,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
     let newId: string | undefined
     try {
       newId = await made
-      bornAs(newId, from, at)
+      bornAs(newId, from, at, draft)
       const sent = send(newId, text, files, { itemId: local.id, attachments })
       settle()
       await sent
@@ -355,6 +368,11 @@ function ChatView({ agentId, chatId }: ChatProps) {
   const stopMaking = () => void (making.current && (making.current.stop = true))
 
   const composer = useRef<ComposerHandle>(null)
+  const takeText = () => {
+    const text = composer.current?.text() ?? ''
+    composer.current?.setText('')
+    return text
+  }
 
   // Ready to type whenever you arrive, at any window size; on a phone, the keyboard waits
   // for a tap. Arriving is the cue, not a fresh composer: New chat from a blank chat, or
@@ -520,6 +538,23 @@ function ChatView({ agentId, chatId }: ChatProps) {
   const stored = id ? (listed.data?.find((c) => c.id === id) ?? shelved?.find((c) => c.id === id)) : undefined
   const act = useChatActions(agentId)
   const [renaming, setRenaming] = useState<AgentChat | null>(null)
+
+  // The project it's in, if any: the chat wears its name and colour, and leads to its page.
+  const { project: entering, gone: noProject } = useProject(isDraft ? projectId : undefined)
+  const holding = useProjectOf(agentId, id ? (chat?.place ?? stored) : undefined)
+  const project = entering ?? holding
+  const { data: desk, isLoading: unread } = useDesk(project)
+  const main = desk?.main?.chat === id
+  const face = agent ? [{ id: agent.id, hue: agent.hue, state: orb }] : []
+  const subtitle = isDraft ? 'New chat' : project && main && agent ? `with ${agent.name}` : project && unread ? '' : name
+  const blankDraft = isDraft && projectId ? newInProjectDraft(agentId, projectId) : newChatDraft(agentId)
+  // Deleted meanwhile: it's a chat like any other, with what was typed.
+  useEffect(() => {
+    if (!noProject || !projectId) return
+    carryDraft(newInProjectDraft(agentId, projectId), newChatDraft(agentId))
+    navigate(`/chat/${agentId}/new`, { replace: true })
+  }, [noProject, projectId, agentId, navigate])
+  const projectOption = useProjectOption(agentId, stored)
 
   const post = (text: string, files: File[] = []) => {
     // Talking in an archived chat again brings it back among the rest.
@@ -767,7 +802,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const newChat = () => navigate(`/chat/${agentId}/new`)
+  const newChat = () => navigate(project ? newChatIn(project, agentId) : `/chat/${agentId}/new`)
 
   // Continue in a new chat, under a reply: the chat up to there becomes one of its own, and
   // you're in it. While it's made, what came after the reply falls away; if it can't be, it
@@ -897,7 +932,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
         ? undefined
         : async () => {
             const at = visit.current
-            const newId = await createChat(agentId, { speaker: speakerOf(agent), ...draftPick, reasoning: draftEffort })
+            const newId = await create()
             bornAs(newId, agentId, at)
             return newId
           },
@@ -967,7 +1002,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
     })
   }, [arrival, agent, agents.isFetched, openError])
   // The agent's own page holds its other chats, routines, memory and settings.
-  const openAgent = () => navigate(`/agent/${agentId}`)
+  const openAgent = () => navigate(project ? `/project/${encodeURIComponent(project.id)}` : `/agent/${agentId}`)
   const goal = chat?.goal
   // What's going on in the rest of Murmur while you're in here, as far as
   // Back leads: Home, or this agent's page when the chat was opened from it.
@@ -1021,13 +1056,10 @@ function ChatView({ agentId, chatId }: ChatProps) {
       ? [
           { label: 'Chat info', icon: Info, onSelect: () => setInfo(true) },
           ...asking,
-          ...options.map((o, i) => ({
-            label: o.label,
-            icon: o.icon,
-            onSelect: o.run,
-            danger: o.danger,
-            section: i === 0,
-          })),
+          ...options.flatMap((o, i) => [
+            { label: o.label, icon: o.icon, onSelect: o.run, danger: o.danger, divider: i === 0 },
+            ...(o.icon === PencilLine && projectOption ? [projectOption] : []),
+          ]),
         ]
       : [],
   })
@@ -1057,7 +1089,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
         className="hue-scope relative flex h-dvh flex-col overflow-hidden bg-bg safe-x talk-under keyboard:h-[calc(100dvh-var(--keyboard))]"
         data-talk={talkOpen || undefined}
         inert={!!agent && talkOpen}
-        style={{ '--hue': agent?.hue ?? 278 } as CSSProperties}
+        style={{ '--hue': project?.hue ?? agent?.hue ?? 278 } as CSSProperties}
       >
         {/* The agent's colour, barely there, behind the header. */}
         <Light />
@@ -1088,6 +1120,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
             <ChatHeader
               agent={agent}
               orb={orb}
+              project={project && { name: project.name, face: <ProjectTile look={project} size={38} peeks={face} /> }}
               subtitle={subtitle}
               showBack={!wide}
               onNewChat={newChat}
@@ -1133,6 +1166,14 @@ function ChatView({ agentId, chatId }: ChatProps) {
                   title={chat?.title}
                   ranAt={run.ranAt}
                 />
+              ) : agent && brief ? (
+                <Started
+                  project={project}
+                  by={starter ?? agent}
+                  from={brief.started!.chat}
+                  brief={brief.text}
+                  onOpen={() => navigate(`/chat/${(starter ?? agent).id}/${brief.started!.chat}`)}
+                />
               ) : id && from && runOfChat === null ? (
                 <ContinuedFrom
                   name={from.title === BOT_CHAT ? MAIN_CHAT : readable(from.title, { files: false })}
@@ -1171,6 +1212,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
                   onAction={readUnread}
                 />
               ) : agent && (isDraft || (chat?.ready && !busy)) ? (
+                project ? <NewHere project={project} agent={agent} face={[{ ...face[0], state: typing ? 'listening' : 'idle' }]} /> :
                 <EmptyState agent={agent} orb={!online ? 'offline' : typing ? 'listening' : 'idle'} onStart={(prompt) => post(prompt)} />
               ) : id && away && chat?.unkept && !chat.ready ? (
                 // Out of reach, and not one this device kept: nothing to try, it comes by itself.
@@ -1242,7 +1284,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
                 busy={busy}
                 disabled={!typable}
                 placeholder={agent ? `Message ${clip(agent.name)}` : 'Message'}
-                draftKey={openError ? undefined : id ? { id, profile: agentId } : newChatDraft(agentId)}
+                draftKey={openError ? undefined : id ? { id, profile: agentId } : blankDraft}
                 commands={commands}
                 extraCommands={id ? catalog.data?.commands : undefined}
                 onCommand={onCommand}
@@ -1263,6 +1305,7 @@ function ChatView({ agentId, chatId }: ChatProps) {
                     {!!chat?.asOf && (away || chat.stalled) && <LastSeen at={chat.asOf} />}
                     {agent && <ChatConnectCard runtimeId={chat?.runtimeId} agent={agent} />}
                     {umbrelKey.above(text)}
+                    {project && agent && <Together key={id} project={project} agent={agent} text={text} take={takeText} />}
                   </>
                 )}
                 onBeforeSend={(text) => !valid() || (!!id && getChat(id)?.profile !== agentId) || umbrelKey.beforeSend(text)}

@@ -1,11 +1,14 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ChevronRight, Ellipsis, SquarePen } from 'lucide-react'
+import { useLocation } from 'wouter'
+import { backTo } from '@/features/chat-screen/back-to'
 import { IconButton } from '@/ui/button'
 import { Back } from '@/ui/bar'
 import { GlassGroup } from '@/ui/glass'
 import type { BuddyState } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
+import { upFrom } from '@/lib/transitions'
 import { joinNames } from '@shared/groups.ts'
 import type { Group, GroupActivity } from '@/state/groups'
 import { Rail } from '@/ui/rail'
@@ -82,6 +85,8 @@ export function GroupHeader({
   backBadge,
   backHint = '',
 }: Props) {
+  const [location] = useLocation()
+  const up = upFrom(location)
   const subtitle = subtitleFor(group, active, working, mentioned, stopping)
   const live = Boolean(active) || (working && !stopping)
   // The line takes the colour of whoever it's about.
@@ -125,7 +130,7 @@ export function GroupHeader({
         <WindowControlsGap side="start" column={showBack ? undefined : 736} flexGap={showBack ? 10 : 4} />
         {showBack && (
           <Rail lead>
-            <Back href="/" to="Murmur" hint={backHint}>
+            <Back href={up} to={backTo(up)} hint={backHint}>
               {backBadge}
             </Back>
           </Rail>

@@ -25,7 +25,7 @@ import { Suggestion } from './suggestion'
 /** The list of agents beside the conversation on wide screens. */
 export function Sidebar() {
   const [path, navigate] = useLocation()
-  const [, chat] = useRoute('/chat/:agent/:chat?')
+  const [, chat] = useRoute<{ agent: string; chat?: string }>('/chat/:agent/:chat?/:project?')
   const [, agentPage] = useRoute('/agent/:agent')
   const [, chatsPage] = useRoute('/chats/:agent')
   const [, group] = useRoute('/group/:group')
