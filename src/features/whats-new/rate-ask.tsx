@@ -55,9 +55,9 @@ function Stars({ size, lit }: { size: number; lit?: boolean }) {
 }
 
 /** The picture with nothing said of Murmur yet: its icon over the stars the store keeps for it, unlit, since how many is the person's to say. */
-function Plain({ rating, stars }: { rating: boolean; stars: boolean }) {
+function Plain({ rating, stars, shape }: { rating: boolean; stars: boolean; shape: string }) {
   return (
-    <div className="relative grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-xl bg-fill-1 ring-[0.5px] ring-line ring-inset" aria-hidden>
+    <div className={cn('relative grid w-full place-items-center overflow-hidden rounded-xl bg-fill-1 ring-[0.5px] ring-line ring-inset', shape)} aria-hidden>
       <div className="rate-glow absolute inset-0" />
       <div className="relative flex animate-fade flex-col items-center gap-6">
         <Icon size={96} rating={rating} />
@@ -132,12 +132,12 @@ function Row({ reviews, far }: { reviews: Review[]; far?: boolean }) {
  * far one going the other way, out of focus. As tall as a slide's picture, and to the sheet's edges, so the cards pass
  * out of sight there.
  */
-function Flowing({ reviews, rating, stars }: { reviews: Review[]; rating: boolean; stars: boolean }) {
+function Flowing({ reviews, rating, stars, shape }: { reviews: Review[]; rating: boolean; stars: boolean; shape: string }) {
   // The far row starts half way round, so the two never show the same words at once.
   const half = Math.ceil(reviews.length / 2)
   const far = [...reviews.slice(half), ...reviews.slice(0, half)]
   return (
-    <div className="relative aspect-[4/3] w-full">
+    <div className={cn('relative w-full', shape)}>
       <div
         dir="ltr"
         className="rate-stage absolute top-0 -right-(--sheet-r) -bottom-5 -left-(--sheet-l) animate-fade [overflow-x:clip]"
@@ -162,8 +162,8 @@ function Flowing({ reviews, rating, stars }: { reviews: Review[]; rating: boolea
 }
 
 /** The picture: in the room a slide's picture has, so nothing moves as the news gives way to it. */
-export function RateArt({ rating, reviews, stars = true }: { rating: boolean; reviews: Review[]; stars?: boolean }) {
-  return reviews.length ? <Flowing reviews={reviews} rating={rating} stars={stars} /> : <Plain rating={rating} stars={stars} />
+export function RateArt({ rating, reviews, stars = true, shape = 'aspect-[4/3]' }: { rating: boolean; reviews: Review[]; stars?: boolean; shape?: string }) {
+  return reviews.length ? <Flowing reviews={reviews} rating={rating} stars={stars} shape={shape} /> : <Plain rating={rating} stars={stars} shape={shape} />
 }
 
 export function RateAsk({
@@ -171,6 +171,7 @@ export function RateAsk({
   feedback,
   rating,
   reviews = reviewsToShow(),
+  shape,
   onRate,
   onLater,
   onFeedback,
@@ -179,6 +180,8 @@ export function RateAsk({
   store: AppStore | undefined
   /** What people have said of Murmur, to drift past its icon. None: the icon over its stars. */
   reviews?: Review[]
+  /** The shape of the slides' pictures before it, so the sheet keeps its height. */
+  shape?: string
   /** Where a letter to Murmur's makers begins (a mailto: link). */
   feedback: string
   /** Rate Murmur has been pressed: the device's question is on its way. */
@@ -191,7 +194,7 @@ export function RateAsk({
   return (
     <>
       <div className="text-center">
-        <RateArt rating={rating} reviews={reviews} stars={!github} />
+        <RateArt rating={rating} reviews={reviews} stars={!github} shape={shape} />
         <h2 className="mt-6 animate-fade text-title font-semibold tracking-[-0.02em] text-balance">
           {github ? rateWords.starHeadline : rateWords.headline}
         </h2>

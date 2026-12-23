@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { lastButton, newsToShow, quiet, replayable, slidesFor, type Where } from './decide'
-import { RELEASES, type Slide } from './releases'
+import { pictureOf, RELEASES, type Slide } from './releases'
 import { whatsNewWords } from './words'
 
 const slide = (picture: string, more: Partial<Slide> = {}): Slide => ({ picture, alt: picture, title: picture, body: picture, ...more })
@@ -149,7 +149,7 @@ describe('the slides', () => {
     for (const slides of Object.values(RELEASES)) expect(slides.length).toBeLessThanOrEqual(6)
   })
   it('never name the machinery, or notifications', () => {
-    const said = [...all.flatMap((s) => [s.title, s.body, s.alt]), ...Object.values(whatsNewWords).filter((w): w is string => typeof w === 'string'), whatsNewWords.position(0, 3)]
+    const said = [...all.flatMap((s) => [s.title, s.body, s.alt, s.wide ?? '']), ...Object.values(whatsNewWords).filter((w): w is string => typeof w === 'string'), whatsNewWords.position(0, 3)]
     for (const words of said) {
       expect(words).not.toMatch(/\b(session|profile|token|toolset|cron|server|host|QR|pair|pairing|relay|iroh|peer|tunnel|endpoint|key|notification|notifications|notify|alert)\b/i)
       expect(words).not.toMatch(/umbrel|!/i)
@@ -158,7 +158,14 @@ describe('the slides', () => {
   it('have a picture for each, light and dark', () => {
     const files = Object.keys(import.meta.glob('/public/whats-new/*/*.webp'))
     for (const [version, slides] of Object.entries(RELEASES)) {
-      for (const s of slides) for (const scheme of ['light', 'dark']) expect(files).toContain(`/public/whats-new/${version}/${s.picture}-${scheme}.webp`)
+      for (const s of slides) for (const dark of [false, true]) for (const wide of [false, true]) expect(files).toContain(`/public${pictureOf(version, s, dark, wide)}`)
     }
+  })
+  it('show projects as they are on a computer where there’s room, and on a phone elsewhere', () => {
+    const [project] = RELEASES['0.24.0']
+    expect(pictureOf('0.24.0', project, false, true)).toMatch(/project-wide-light\.webp$/)
+    expect(pictureOf('0.24.0', project, true, false)).toMatch(/project-dark\.webp$/)
+    // A slide with no wide picture (the phone apps) keeps the one it has.
+    expect(pictureOf('0.24.0', slide('stores'), true, true)).toMatch(/stores-dark\.webp$/)
   })
 })

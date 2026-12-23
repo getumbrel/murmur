@@ -5,7 +5,8 @@
 //   1. Its pictures go in public/whats-new/<version>/, a light and a dark one
 //      each, WebP, 4:3 (they're drawn in a 4:3 box, so nothing moves as they
 //      load), about 800×600 and well under 200 KB. Real screens of Murmur, not
-//      drawings of things it doesn't do.
+//      drawings of things it doesn't do. A slide about a screen that looks
+//      different on a computer can have a `wide` pair too, 16:10, 1280×800.
 //   2. Add `'<version>': [...]` below: at most six slides, each one picture,
 //      one short headline and one sentence.
 // Only the newest release's slides are ever shown, so a release with nothing
@@ -16,6 +17,8 @@ export type Slide = {
   picture: string
   /** What the picture shows, for a screen reader. */
   alt: string
+  /** What its picture for a wide screen shows, Murmur as it is on a computer: `<picture>-wide-light.webp` and `<picture>-wide-dark.webp`. */
+  wide?: string
   title: string
   body: string
   /** Its own last button, in place of Next while it holds: Get the app opens the way to Murmur's app (features/get-app). */
@@ -38,6 +41,7 @@ export const RELEASES: Record<string, Slide[]> = {
     {
       picture: 'project',
       alt: 'A project called Spring launch: two agents looking over its tile, New chat, and what they know about it.',
+      wide: 'Murmur on a computer, open on a project called Spring launch: its chats on the left, and what they know about it.',
       title: 'Projects for the big things',
       body: 'Give a launch or a campaign a place of its own, with all its chats together.',
       projects: true,
@@ -45,6 +49,7 @@ export const RELEASES: Record<string, Slide[]> = {
     {
       picture: 'offer',
       alt: 'An agent offering to make a chat about a product launch a project, with the three things it would know.',
+      wide: 'Murmur on a computer: an agent offering to make a chat about a product launch a project, with the three things it would know.',
       title: 'It starts with a chat',
       body: 'When one turns into something bigger, your agent offers to make it a project.',
       projects: true,
@@ -52,6 +57,7 @@ export const RELEASES: Record<string, Slide[]> = {
     {
       picture: 'noted',
       alt: 'What Spring launch knows: five notes, with the two just added lit up.',
+      wide: 'Murmur on a computer, showing what Spring launch knows: five notes, with the two just added lit up.',
       title: 'Your agent takes notes',
       body: 'As you talk, it writes down what matters, and you can change any of it.',
       projects: true,
@@ -59,6 +65,7 @@ export const RELEASES: Record<string, Slide[]> = {
     {
       picture: 'knows',
       alt: 'A new chat in Spring launch, showing five things Hermes already knows.',
+      wide: 'Murmur on a computer: a new chat in Spring launch, showing five things Hermes already knows.',
       title: 'Never explain it twice',
       body: 'Every new chat in a project starts out knowing what’s in the notes.',
       projects: true,
@@ -66,6 +73,7 @@ export const RELEASES: Record<string, Slide[]> = {
     {
       picture: 'side-chats',
       alt: 'A card saying Hermes started three chats, each with a line on how it’s going.',
+      wide: 'Murmur on a computer: three chats Hermes started, listed on the left and on a card saying how each is going.',
       title: 'Work on several things at once',
       body: 'In a project, ask for a few things and your agent gives each a chat of its own.',
       projects: true,
@@ -171,6 +179,9 @@ export const RELEASES: Record<string, Slide[]> = {
   ],
 }
 
+/** The picture a slide has for this screen: its wide one where there's room for a dialog, if it has one. */
+const nameOf = (slide: Pick<Slide, 'picture' | 'wide'>, wide: boolean) => (wide && slide.wide ? `${slide.picture}-wide` : slide.picture)
+
 /** A slide's picture, light or dark, from wherever the page's files are served. */
-export const pictureOf = (version: string, slide: Pick<Slide, 'picture'>, dark: boolean) =>
-  `${import.meta.env.BASE_URL}whats-new/${version}/${slide.picture}-${dark ? 'dark' : 'light'}.webp`
+export const pictureOf = (version: string, slide: Pick<Slide, 'picture' | 'wide'>, dark: boolean, wide: boolean) =>
+  `${import.meta.env.BASE_URL}whats-new/${version}/${nameOf(slide, wide)}-${dark ? 'dark' : 'light'}.webp`

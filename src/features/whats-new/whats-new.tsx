@@ -10,7 +10,7 @@ import { isNative, native } from '@/lib/native'
 import { desktop, isDesktop } from '@/lib/desktop'
 import { SOURCE_URL } from '@/ui/brand'
 import { haptic } from '@/lib/haptics'
-import { useFinePointer, useIsWide } from '@/lib/use-media'
+import { useFinePointer, useIsRoomy, useIsWide } from '@/lib/use-media'
 import { useAnywhere } from '@/state/anywhere'
 import { useChats } from '@/state/chats'
 import { useNews, useSeeNews } from '@/state/news'
@@ -52,10 +52,10 @@ type Showing = { news: News | null; open: boolean; replay: boolean; asking: bool
 const useShowing = create<Showing>(() => ({ news: null, open: false, replay: false, asking: false, rating: false }))
 
 /** The pictures, fetched and decoded, so the sheet rises whole. A picture that doesn't come leaves its box empty, never a jump. */
-function decodePictures(news: News, dark: boolean) {
+function decodePictures(news: News, dark: boolean, wide: boolean) {
   const all = news.slides.map((slide) => {
     const img = new Image()
-    img.src = pictureOf(news.version, slide, dark)
+    img.src = pictureOf(news.version, slide, dark, wide)
     return img.decode().catch(() => {})
   })
   return Promise.race([Promise.all(all), new Promise((r) => setTimeout(r, PICTURES_MS))])
@@ -83,13 +83,14 @@ let replaying = false
 export function useReplay() {
   const where = useWhere()
   const dark = useDark()
+  const wide = useIsRoomy()
   const news = settled(where) ? replayable(RELEASES, where) : null
   return (
     news &&
     (() => {
       if (replaying || useShowing.getState().open) return
       replaying = true
-      void decodePictures(news, dark)
+      void decodePictures(news, dark, wide)
         .then(() => useShowing.setState({ news, open: true, replay: true, asking: false, rating: false }))
         .finally(() => {
           replaying = false
@@ -103,7 +104,9 @@ export function WhatsNewHost() {
   const where = useWhere()
   const anywhere = useAnywhere().data
   const dark = useDark()
+  const wide = useIsRoomy()
   const showing = useShowing()
+  const { shape } = useLayout(showing.news)
   const ready = settled(where)
   const record = useNews({ enabled: ready })
   const seeNews = useSeeNews()
@@ -123,7 +126,7 @@ export function WhatsNewHost() {
     if (!due || !calm || !version || asked.current.has(version) || showing.open) return
     let live = true
     const t = setTimeout(() => {
-      void decodePictures(due, dark).then(() => {
+      void decodePictures(due, dark, wide).then(() => {
         if (!live || useShowing.getState().open) return
         asked.current.add(version)
         useShowing.setState({ news: due, open: true, replay: false, asking: false, rating: false })
@@ -133,7 +136,7 @@ export function WhatsNewHost() {
       live = false
       clearTimeout(t)
     }
-  }, [version, calm, dark, showing.open])
+  }, [version, calm, dark, wide, showing.open])
 
   // Clear `showing.news` once the closing animation finishes so a later opening with fewer slides starts clean.
   useEffect(() => {
@@ -206,6 +209,7 @@ export function WhatsNewHost() {
             store={store}
             feedback={feedbackLink({ murmur: VERSION, app: store ? native?.version : desktop?.version, platform: store })}
             rating={showing.rating}
+            shape={shape}
             onRate={store ? rate : star}
             onLater={close}
             onFeedback={() => {
@@ -241,6 +245,15 @@ function useQuietHome() {
 
 const settle = { type: 'spring', stiffness: 380, damping: 40, mass: 0.9 } as const
 
+/**
+ * How the news is laid out. Murmur as it is on a computer is a wide picture, so where there's room the sheet that
+ * shows one is wider, and no taller for it.
+ */
+function useLayout(news: News | null) {
+  const wide = useIsRoomy() && !!news?.slides.some((s) => s.wide)
+  return wide ? { wide, card: 520, shape: 'aspect-[16/10]' } : { wide, card: 440, shape: 'aspect-[4/3]' }
+}
+
 export function WhatsNewSheet({
   news,
   open,
@@ -267,6 +280,7 @@ export function WhatsNewSheet({
   const reduce = useReducedMotion()
   const fine = useFinePointer()
   const dark = useDark()
+  const { wide, card, shape } = useLayout(news)
   const count = news.slides.length
   const [index, setIndex] = useState(0)
   const safeIndex = Math.min(index, Math.max(0, count - 1))
@@ -360,7 +374,7 @@ export function WhatsNewSheet({
 
   if (ask)
     return (
-      <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={askTitle ?? rateWords.title} hideTitle width={440}>
+      <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={askTitle ?? rateWords.title} hideTitle width={card}>
         <div className="flex flex-col" style={{ minHeight: held.current || undefined }}>
           {ask}
         </div>
@@ -368,7 +382,7 @@ export function WhatsNewSheet({
     )
 
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={whatsNewWords.title} width={440}>
+    <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={whatsNewWords.title} width={card}>
       <div ref={body}>
         {/* To the sheet's edges, so a slide passes out of sight there, not short of them. */}
         <div className="-mr-(--sheet-r) -ml-(--sheet-l) overflow-hidden" aria-roledescription="carousel">
@@ -389,19 +403,19 @@ export function WhatsNewSheet({
                 inert={i !== safeIndex}
               >
                 <div
-                  className="relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-fill-1 ring-[0.5px] ring-line ring-inset"
+                  className={cn('relative w-full overflow-hidden rounded-xl bg-fill-1 ring-[0.5px] ring-line ring-inset', shape)}
                   onClick={onTap}
                 >
                   <img
-                    src={pictureOf(news.version, s, dark)}
-                    alt={s.alt}
+                    src={pictureOf(news.version, s, dark, wide)}
+                    alt={(wide && s.wide) || s.alt}
                     draggable={false}
                     decoding="async"
                     className="pointer-events-none absolute inset-0 size-full object-cover"
                   />
                 </div>
                 <h2 className="mt-6 text-title font-semibold tracking-[-0.02em] text-balance">{s.title}</h2>
-                <p className="mx-auto mt-1.5 max-w-80 text-subhead text-balance text-ink-2">{s.body}</p>
+                <p className={cn('mx-auto mt-1.5 text-subhead text-balance text-ink-2', !wide && 'max-w-80')}>{s.body}</p>
                 {s.action === 'get-app' && (
                   <div className="mt-2 flex justify-center gap-5 text-subhead font-medium text-accent">
                     {(['ios', 'android'] as const).map((store) => (
