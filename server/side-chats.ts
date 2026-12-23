@@ -254,8 +254,9 @@ async function follow(hermes: Hermes, place: Place) {
           setTimeout(() => done(false), LONGEST_MS).unref()
         })
         look = async () => {
-          const chat = await socket.call<{ running?: boolean }>('session.resume', { session_id: place.chat, profile: place.agent, omit_messages: true })
-          if (!chat.running) ended(true)
+          const chat = await socket.call<{ running?: boolean; pending?: unknown[] }>('session.resume', { session_id: place.chat, profile: place.agent, omit_messages: true })
+          // (A message just sent waits there for a moment before its reply is under way.)
+          if (!chat.running && !chat.pending?.length) ended(true)
         }
         await look()
         if (await over) await startAll(hermes, socket, me.place, asksIn(await lastReply(hermes, place)))

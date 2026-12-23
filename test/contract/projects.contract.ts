@@ -229,6 +229,18 @@ describe.skipIf(olderThan(inject('hermes').version, PROJECTS_SINCE))('projects',
       expect(found).toBeDefined()
     })
 
+    it('waits for a message just sent, which Hermes says is there until its reply is over', async () => {
+      const chat = await chatIn()
+      for (const said of ['one', 'two', 'three']) {
+        await socket.request('prompt.submit', { session_id: chat.session_id, profile: 'default', text: `[[slow: 50]] [[say: ${said}]]` })
+        for (;;) {
+          const now = await socket.request<{ running: boolean; pending: unknown[] }>('session.resume', { session_id: chat.stored_session_id, profile: 'default', omit_messages: true })
+          if (!now.running && !now.pending.length) break
+        }
+        expect((await messages(chat.stored_session_id)).at(-1)).toMatchObject({ role: 'assistant', content: said })
+      }
+    })
+
     it('is not started by a reply that was stopped', async () => {
       const chat = await chatIn()
       const title = `Lights ${stamp}`
