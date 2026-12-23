@@ -21,6 +21,8 @@ services:
       HERMES_GID: "1000"
       HERMES_UMBREL_WEBAPP_PORT: "9120"
       HERMES_UMBREL_SIGNIN: "1"
+      # Newer images sign in only while umbrelOS's login is on, asking at this address. There's no such login here.
+      HERMES_UMBREL_LOGIN_URL: "none"
       # The key Murmur reaches the Webapp's API with (docs/DEVELOPMENT.md).
       HERMES_DASHBOARD_SESSION_TOKEN: "murmur-dev-webapp-key"
       HERMES_GATEWAY_BOOTSTRAP_STATE: "running"
