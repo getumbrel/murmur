@@ -44,7 +44,7 @@ description: >-
 
   Call your agents to talk out loud, with voices on your Umbrel, on your ChatGPT plan, or from OpenAI or ElevenLabs. Calls need a secure connection, so Murmur reopens itself over https when you start. Reading replies aloud works everywhere.
 releaseNotes: >-
-  Murmur 0.24 brings projects. Give a product launch, a marketing campaign or your next trip its own place, where every chat already knows the basics.
+  Murmur 0.24 brings projects. Give a product launch, a coding project, a marketing campaign or your next trip its own place, where every chat already knows the basics.
 
 
   When a chat turns into something bigger, your agent offers to make it a project. Ask for a few things there, and it gives each a chat of its own. You can bring in more agents too, and they all know the same notes.
