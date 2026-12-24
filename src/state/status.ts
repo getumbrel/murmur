@@ -149,6 +149,9 @@ async function refreshRemote(scope: Scope) {
     if (moved || named) useStatus.setState({ ...(moved && { remote }), ...(named && { owners: known }) })
     const unknown = new Set(Object.keys(remote).filter(id => !known[id]).map(hermesOf))
     if (unknown.size) await lookUpOwners(unknown)
+    for (const { server, profiles, list, valid } of lists) if (!profiles && !list.partial && valid()) sure.add(server)
+    const busy = chatActivities()
+    for (const [key, place] of settled) if (!busy[key] && sure.has(place.server)) place.rested = true
   } finally {
     if (asked.length && !useStatus.getState().heard) useStatus.setState({ heard: true })
     schedulePoll()
@@ -241,8 +244,15 @@ export function wireStatus() {
       changes = []
     }, 400)
   })
-  gateway.onState((state) => state === 'open' && refresh())
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refresh())
+  gateway.onState((state, hermes) => {
+    if (state === 'open') refresh()
+    else sure.delete(hermes)
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return
+    sure.clear()
+    refresh()
+  })
 
   // A Murmur chat that goes from busy to idle has just finished; one that
   // starts waiting has just asked something.
@@ -520,11 +530,18 @@ export function mergeActivities(local: Record<string, ChatActivity | 'idle'>, re
 
 /**
  * Where each chat, or agent, stands in its list: when it last came to rest,
- * or (`rested: false`) when first seen, if that was mid-turn. One that has
- * waited on the person keeps when that began (`since`), and where it rested
- * before (`before`).
+ * or (`rested: false`) when first seen, if that was mid-turn, or may have
+ * been (`sure`). It keeps where it rested before (`before`), and one that has
+ * waited on the person, when that began (`since`).
  */
 const settled = new Map<string, { server: string | null; at: number; rested: boolean; since?: number; waiting?: boolean; before?: number }>()
+
+/**
+ * The servers that have said who's mid-turn, and whose every change since is heard before a list shows it
+ * (state/sync.ts). On a page just opened, back in sight or back on the line, a list can show that a chat
+ * moved before anyone has said it's still at work, so it hasn't come to rest there until they have.
+ */
+const sure = new Set<Server>()
 
 function forgetActivity(server: string) {
   lookedUpAt = 0
@@ -558,12 +575,13 @@ onHermesIds(() => {
  */
 export function settledAt(key: string, at: number, busy: ChatActivity | undefined, now = Date.now(), server = firstHermes()) {
   const was = settled.get(key)
+  const before = restedAt(key)
   if (busy === 'waiting') {
     const since = was?.waiting ? was.since! : now
-    settled.set(key, { server, at: now, rested: false, since, waiting: true, before: was?.rested ? was.at : was?.before })
+    settled.set(key, { server, at: now, rested: false, since, waiting: true, before })
     return now
   }
-  if (!busy || !was) settled.set(key, { server, at, rested: !busy })
+  if (!busy || !was) settled.set(key, { server, at, rested: !busy && sure.has(server), before })
   else if (was.waiting) settled.set(key, { ...was, waiting: false })
   return busy && was ? was.at : at
 }
@@ -595,8 +613,8 @@ export function compareSettled(a: Place, b: Place) {
 }
 
 /** When a chat last came to rest, as far as this page saw. */
-const restedAt = (chatId: string | undefined) => {
-  const was = chatId ? settled.get(chatId) : undefined
+export const restedAt = (key: string) => {
+  const was = settled.get(key)
   return was?.rested ? was.at : was?.before
 }
 
