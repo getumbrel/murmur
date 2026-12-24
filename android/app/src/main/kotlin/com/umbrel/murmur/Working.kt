@@ -243,8 +243,13 @@ internal object Working {
     if (complete) targets = reports.filterNot { it.ended }.associate { it.target to ('~' !in it.agent.id) }
     for (card in cards.values.filter { it.murmur == murmur }) {
       val sub = card.subscription
-      if (sub != null && (sub.device != device || complete && sub.target !in targets && !card.waking))
-        withdraw(card)
+      val over = complete && !card.waking && (sub?.target ?: card.work?.target)?.let { it !in targets } == true
+      if (sub != null && (sub.device != device || over)) withdraw(card)
+      // With Murmur open only the page hears that a turn is over. Ask, so the next one there has a clock of its own.
+      else if (over && card.call == null) {
+        card.plain()
+        inquire(card)
+      }
       if (!cached && !complete) doubt(card)
     }
     for (work in reports) {
