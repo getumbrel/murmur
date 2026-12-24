@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { groupsMoved } from './moved'
+import { chatsElsewhere, groupsMoved } from './moved'
 
 const group = (id: string, unread: boolean, live = false) => ({ id, unread, live })
+
+describe('chats the way back can count', () => {
+  const chats = [{ id: 'tomatoes', agent: 'atlas', at: 1 }, { id: 'lisbon', agent: 'atlas', at: 2 }, { id: 'lisbon', agent: 'wren', at: 3 }]
+
+  it('are all but the one on screen, whose twin on another agent still counts', () => {
+    expect(chatsElsewhere(chats, { id: 'lisbon', agent: 'atlas' })).toEqual([chats[0], chats[2]])
+  })
+
+  it('are one agent’s when that’s whose page it leads to', () => {
+    expect(chatsElsewhere(chats, { id: 'tomatoes', agent: 'atlas' }, 'atlas')).toEqual([chats[1]])
+    expect(chatsElsewhere(chats, {}, 'wren')).toEqual([chats[2]])
+  })
+})
 
 describe('groups that moved elsewhere', () => {
   it('counts the unread ones', () => {

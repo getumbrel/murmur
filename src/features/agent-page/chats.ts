@@ -15,6 +15,7 @@ import { changeChatName, changeHomePin, homePagesFor } from '@/state/search'
 import { tellTabs } from '@/state/tabs'
 import { activityFor, compareSettled, placeAt, useRestPositions, useChatActivities, useChatUnread, type ChatActivity } from '@/state/status'
 import { readsFor } from '@/state/seen'
+import { canBeNew, useRowsShown } from '@/state/whats-new'
 import { resultLine, standingResults } from '@shared/routines.ts'
 import { rowKey, useSameRows } from '@/features/home/keep-same'
 
@@ -32,6 +33,7 @@ import { rowKey, useSameRows } from '@/features/home/keep-same'
 export type AgentChat = ChatSummary & {
   /** A routine's run: its newest result, or one you've replied in. */
   routine?: boolean
+  routineId?: string
   /** A routine's newest result (its line among the chats), with what it found as the preview. */
   result?: boolean
   /** A routine reporting to this chat found something since anything else was said: that's the preview. */
@@ -44,7 +46,7 @@ export type AgentChat = ChatSummary & {
   archived?: boolean
   /** Mid-turn: held where it was, its title aglow, until the reply lands. */
   busy?: ChatActivity
-  /** The newest to have had its say: the one conversation that can be new to you. */
+  /** The newest to have had its say: the one conversation that can be new to you before you've ever been in it. */
   latest?: boolean
 }
 
@@ -120,6 +122,7 @@ export function withRoutines(chats: AgentChat[], continued: RoutineRun[], news: 
     messageCount: run.messageCount,
     source: 'routine',
     routine: true,
+    routineId: run.routineId,
     pinned: run.pinned,
     result: found !== undefined,
   })
@@ -186,6 +189,9 @@ export function useAgentChatList(of: Agent | string | undefined, { results = tru
   useRestPositions(data)
   // The first time, wait for the routines too, so their lines don't push the chats down a beat later.
   const waiting = results && !news.data && news.isPending
+  // It says no more than the older of its two answers does.
+  const at = Math.min(conversations.dataUpdatedAt, activity.data ? activity.dataUpdatedAt : Infinity)
+  useRowsShown(useMemo(() => (agentId && data && results && !waiting ? [[agentId, data, at] as const] : []), [agentId, data, at, results, waiting]))
   return {
     data: waiting ? undefined : data,
     paging,
@@ -222,13 +228,12 @@ export function useArchivedChats(agentId: string | undefined) {
 }
 
 /**
- * Is this chat in the list new to you? Only the newest one to have had its say
- * can be, as on the agent's row, and a routine's result, which knows its own
- * time. A chat the agent is working in is held where it was meanwhile, so a
- * reply that came in elsewhere keeps its dot until this one's lands.
+ * Is this chat in the list new to you? An agent works in several at once, so
+ * any of them can be, however many have moved since (state/whats-new.ts).
  */
 export function useUnread(chat: AgentChat, agent?: string) {
-  return useChatUnread(chat.result || chat.latest || chat.reported ? chat.id : undefined, chat.at, agent)
+  const can = canBeNew(chat)
+  return useChatUnread(can && chat.id, chat.at, agent, can === 'looked')
 }
 
 // ── What you can do to a chat ────────────────────────────────────────────────

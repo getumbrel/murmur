@@ -18,7 +18,7 @@ import { wireChatConnects } from '@/state/hosted-apps-chat'
 import { markWelcomed, useReadiness, useWelcomed } from '@/state/readiness'
 import { firstOpen, settle } from '@/features/onboarding/first-open'
 import { markArrived } from '@/features/onboarding/arrival'
-import { mainAgent, useAgents, useAgentsAsTheyAre, useFreshAgents } from '@/state/agents'
+import { mainAgent, useAgents, useAgentsAsTheyAre, useFreshAgents, type Agent } from '@/state/agents'
 import { useCallShortcut } from '@/features/talk/native-call'
 import { usePicturesSync } from '@/state/pictures'
 import { useUmbrelContextSync } from '@/state/umbrel-context'
@@ -34,6 +34,7 @@ import { ensureTimezone } from '@/state/timezone'
 import { useGroupSummaries } from '@/state/groups'
 import { useChats } from '@/state/chats'
 import { shareSeen, useUnreadCount } from '@/state/status'
+import { useMaybeNew, useNewestKept } from '@/state/whats-new'
 import { markChatSeen, setViewingChat } from '@/state/seen'
 import { SIDEBAR_WIDTH, useIsWide } from '@/lib/use-media'
 import { handoff, setMainAgent, useTransitionLocation, useUpFrom } from '@/lib/transitions'
@@ -379,6 +380,7 @@ function Background() {
   // Not the roster kept from last time: these write to each agent, and it may name one that's gone.
   const agents = useAgentsAsTheyAre()
   useFreshAgents()
+  useNewestKept()
   // New agents (here or from other apps) get "Let agents make pictures" too.
   usePicturesSync(agents?.map((a) => a.id))
   // On an Umbrel, every agent knows it runs there, not just the main one.
@@ -452,6 +454,8 @@ function useSeenTracking() {
   }, [chatId, profile, stored, pulse])
 }
 
+const NO_AGENTS: Agent[] = []
+
 /**
  * "Atlas · Murmur" for the tab and history, with "(2) " in front in a background
  * tab when something new came in. The desktop app shows the count on its dock
@@ -461,8 +465,7 @@ function useDocumentTitle() {
   const [location] = useLocation()
   const agents = useAgents().data
   const groups = useGroupSummaries().data
-  const chats = (agents ?? []).flatMap((a) => (a.lastChat ? [{ id: a.lastChat.id, at: a.lastChat.at, agent: a.id }] : []))
-  const count = useUnreadCount(chats) + (groups?.filter((g) => g.unread).length ?? 0)
+  const count = useUnreadCount(useMaybeNew(agents ?? NO_AGENTS)) + (groups?.filter((g) => g.unread).length ?? 0)
   const [, kind, id] = /^\/(chats|chat|agents|agent|group|settings)(?:\/([^/]+))?/.exec(location) ?? []
   const key = id && decodeURIComponent(id)
   const place =

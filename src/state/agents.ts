@@ -48,8 +48,9 @@ type LastSession = {
   last_active?: number
   message_count?: number
   source?: string
-  /** One of a routine's runs (Murmur's note, from `runOf`). */
+  /** One of a routine's runs (Murmur's note, from `runOf`), and that routine. */
   run?: boolean
+  routineId?: string
   /** The chat that run's routine reports to, where what it found is. */
   reportsTo?: string
 }
@@ -101,6 +102,7 @@ export type Agent = {
     main?: boolean
     /** What a routine found, on a line of its own. */
     routine?: boolean
+    routineId?: string
     /** What a routine found, in the chat it reports to (`id`). */
     reported?: boolean
   }
@@ -239,7 +241,7 @@ function newestChat(p: Profile): Agent['lastChat'] {
     const name = runTitle(last.title ?? '') || 'Routine'
     const title = [name, resultLine(last.preview ?? '', name)].filter(Boolean).join(' · ')
     if (last.reportsTo) return { id: last.reportsTo, title, at: activeAt(last), reported: true }
-    return { id: last.id, title, at: activeAt(last), routine: true }
+    return { id: last.id, title, at: activeAt(last), routine: true, routineId: last.routineId }
   }
   return { id: last.id, title: readable(last.title, { files: false }) || readable(last.preview) || 'New chat', at: activeAt(last) }
 }
@@ -289,7 +291,7 @@ async function reported(profile: string, s: LastSession, details?: RosterDetails
   if (!s.run) return s
   const run = await runOf(profile, s.id, details).catch(() => null)
   const chat = await chatOfRoutine(profile, run?.routineId).catch(() => undefined)
-  return chat ? { ...s, reportsTo: chat } : s
+  return { ...s, routineId: run?.routineId, ...(chat && { reportsTo: chat }) }
 }
 
 const runWords = new Map<string, Promise<string>>()

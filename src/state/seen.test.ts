@@ -91,6 +91,34 @@ describe('a chat read on another device', () => {
   })
 })
 
+describe('a chat that isn’t its agent’s newest', () => {
+  const again = (id: string, at: number) => isUnread(useSeen.getState(), id, at, undefined, true)
+
+  beforeEach(() => useSeen.setState({ every: { '': Date.now() - 12 * HOUR } }))
+
+  it('is new when it moved after you’d been in it, here or on another device', () => {
+    useSeen.setState({ seen: { here: Date.now() - 6 * HOUR } })
+    heardReads([{ id: 'elsewhere', last_read_at: (Date.now() - 6 * HOUR) / 1000 }])
+    for (const id of ['here', 'elsewhere']) {
+      expect(again(id, Date.now() - 7 * HOUR)).toBe(false)
+      expect(again(id, Date.now() - HOUR)).toBe(true)
+    }
+    markChatSeen('here')
+    expect(again('here', Date.now() - HOUR)).toBe(false)
+  })
+
+  it('isn’t if you’ve never opened it', () => {
+    expect(looksNew('never', Date.now() - HOUR)).toBe(true)
+    expect(again('never', Date.now() - HOUR)).toBe(false)
+  })
+
+  it('stays quiet about what came in before Murmur kept track of them all', () => {
+    useSeen.setState({ seen: { old: Date.now() - 20 * HOUR } })
+    expect(again('old', Date.now() - 13 * HOUR)).toBe(false)
+    expect(again('old', Date.now() - 11 * HOUR)).toBe(true)
+  })
+})
+
 describe('asking Hermes', () => {
   it('checks a first shared look even when the phone clock hides the next reply', async () => {
     markChatSeen('river')

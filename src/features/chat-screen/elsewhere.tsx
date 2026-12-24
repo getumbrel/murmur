@@ -5,11 +5,14 @@ import { useShallow } from 'zustand/react/shallow'
 import { useLocation } from 'wouter'
 import { Buddy, BuddyStack } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
-import { useAgents } from '@/state/agents'
+import { useAgents, type Agent } from '@/state/agents'
 import { useChats } from '@/state/chats'
 import { useGroupLive, useGroupSummaries } from '@/state/groups'
-import { useNeedsYou, useUnreadCount } from '@/state/status'
-import { groupsMoved } from './moved'
+import { useAway } from '@/state/reach'
+import { useActivityHeard, useNeedsYou, useStatus, useUnreadAgents, useUnreadCount } from '@/state/status'
+import { useMaybeNew } from '@/state/whats-new'
+import { useAgentChatList } from '@/features/agent-page/chats'
+import { chatsElsewhere, groupsMoved } from './moved'
 
 // Inside a chat, the rest of Murmur is out of sight. Two quiet signals keep it
 // in mind, the way Messages does: the way back counts the chats that moved
@@ -27,6 +30,8 @@ type Waiting = {
   group?: { hues: number[]; seeds: string[] }
   ask: 'approval' | 'question' | 'unknown'
 }
+
+const NONE: Agent[] = []
 
 /** Agents and groups waiting on you, other than the chat (or the group) on screen. */
 function useWaitingElsewhere(chatId: string | undefined, owner?: string): Waiting[] {
@@ -87,24 +92,36 @@ function useWaitingElsewhere(chatId: string | undefined, owner?: string): Waitin
  * A group's screen asks the same way, with its own id for the chat's.
  */
 export function useElsewhere(chatId: string | undefined, agentId?: string, owner?: string) {
-  const agents = useAgents().data
+  const chats = useMaybeNew(useAgents().data ?? NONE)
   const groups = useGroupSummaries().data
-  // (Hermes only says when each agent's newest chat moved, as the roster shows it.)
-  const latest = useMemo(
-    () =>
-      (agents ?? []).flatMap((a) =>
-        a.lastChat && (a.lastChat.id !== chatId || a.id !== owner) && (!agentId || a.id === agentId)
-          ? [{ id: a.lastChat.id, at: a.lastChat.at, agent: a.id }]
-          : [],
-      ),
-    [agents, chatId, agentId, owner],
-  )
+  const others = useMemo(() => chatsElsewhere(chats, { id: chatId, agent: owner }, agentId), [chats, chatId, owner, agentId])
   const groupsUnread = agentId ? 0 : groupsMoved(groups, chatId)
-  const unread = useUnreadCount(latest) + groupsUnread
+  // On a page just opened, a chat that's still being answered would count for a moment, as it has moved
+  // since you left it. So the count waits to hear which are, unless there's nobody to say.
+  const heard = useActivityHeard()
+  const away = useAway()
+  const unread = useUnreadCount(others) + groupsUnread
   const waiting = useWaitingElsewhere(chatId, owner)
   useAnnounce(waiting)
   const there = agentId ? waiting.filter((w) => w.href.startsWith(`/chat/${agentId}/`)) : waiting
-  return { unread, waiting: there.length > 0 }
+  return { unread: heard || away ? unread : 0, waiting: there.length > 0 }
+}
+
+/**
+ * While a chat fills a phone, no list is on screen to say what else is new, and the roster names only
+ * each agent's newest chat. So an agent that has just finished something has its list read, and one with
+ * something new has it kept fresh until you've seen it all: otherwise nothing is asked. (`here` is the
+ * one whose list the chat reads already.)
+ */
+export function WhatElse({ here }: { here?: string }) {
+  const done = useStatus(useShallow((s) => Object.keys(s.finished)))
+  const who = useUnreadAgents(useMaybeNew(useAgents().data ?? NONE))
+  return [...new Set([...done, ...who])].map((id) => id !== here && <Rest key={id} agent={id} />)
+}
+
+function Rest({ agent }: { agent: string }) {
+  useAgentChatList(agent, { browsing: false })
+  return null
 }
 
 // Announced requests, across chats: moving from one chat to another never repeats one.

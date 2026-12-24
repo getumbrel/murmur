@@ -183,7 +183,7 @@ function useSources(sources: Source[], versions: Map<string, string | undefined>
     const denied = result.error instanceof HermesError && [401, 403].includes(result.error.status)
     return {
       source, denied, data: denied ? undefined : result.data, failed: result.isError || result.isPaused || !!result.data?.parts.at(-1)?.stalled,
-      busy: result.isFetching, retry: result.refetch,
+      at: denied ? result.errorUpdatedAt : result.dataUpdatedAt, busy: result.isFetching, retry: result.refetch,
       load: () => {
         advance.current.add(JSON.stringify(key(source)))
         return result.refetch({ cancelRefetch: false })
@@ -223,11 +223,12 @@ export function useWindows(agents: Agent[]) {
     return individual.has(server) ? [{ server, owner }] : []
   }), versions)
   const readings = [...combined.filter(r => !individual.has(r.source.server)), ...separate]
-  const answered = new Set<string>()
+  /** Whose lists have answered, and when. */
+  const answered = new Map<string, number>()
   const denied = new Set<string>()
-  for (const { source, data, denied: forbidden } of readings) {
+  for (const { source, data, denied: forbidden, at } of readings) {
     const owners = source.owner ? [source.owner] : servers.get(source.server) ?? []
-    if (data || forbidden) for (const id of owners) answered.add(id)
+    if (data || forbidden) for (const id of owners) answered.set(id, at)
     if (forbidden) for (const id of owners) denied.add(id)
   }
   const parts = readings.flatMap(r => r.data?.parts ?? [])

@@ -31,7 +31,7 @@ import { GoalChip } from '@/features/chat-screen/goal-chip'
 import { ASK_AGAIN, AskAgainIcon, AskingChip, StopAskingIcon, StopAskingSheet } from '@/features/chat-screen/asking'
 import { StillRunning } from '@/features/chat-screen/still-running'
 import { useLoved } from '@/features/chat-screen/hearts'
-import { BackBadge, backHint, useElsewhere } from '@/features/chat-screen/elsewhere'
+import { BackBadge, backHint, useElsewhere, WhatElse } from '@/features/chat-screen/elsewhere'
 import { ChatMenu, ChatMenuButton, useChatMenu } from '@/features/chat-screen/chat-menu'
 import { ChatInfoSheet } from '@/features/chat-screen/chat-info'
 import { FindBar, useFind, type Spot } from '@/features/chat-screen/find-bar'
@@ -1117,6 +1117,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
                 (A chat that's gone has its own.) */}
             {!openError && <h1 className="sr-only">{agent ? `Chat with ${agent.name}` : 'Chat'}</h1>}
 
+            {!wide && <WhatElse here={id && agentId} />}
             <ChatHeader
               agent={agent}
               orb={orb}

@@ -6,6 +6,7 @@ import { deletedChats } from '@/state/kept'
 import { saidQuery, type Known } from '@/state/said'
 import { activityFor, compareSettled, placeAt, useRestPositions, useChatActivities, type ChatActivity } from '@/state/status'
 import { fetchRoutineRuns, routineRunsKey, type RoutineRun, type RoutineNews } from '@/state/routines'
+import { useRowsShown } from '@/state/whats-new'
 import { withRoutines, useGone, type AgentChat } from '@/features/agent-page/chats'
 import { type Stored } from '@/features/agent-page/pages'
 import { useGroupRows, type GroupChatRow, type GroupRow } from './groups'
@@ -173,7 +174,7 @@ export function useFeed() {
   // own last good copy intact without holding up another server.
   useEffect(() => {
     const byAgent = new Map<string, Direct[]>()
-    for (const id of answered) byAgent.set(id, [])
+    for (const id of answered.keys()) byAgent.set(id, [])
     for (const row of direct) byAgent.get(row.agent)?.push(row)
     for (const [id, rows] of byAgent) {
       const previous = qc.getQueryData<Direct[]>(kept(id))
@@ -185,6 +186,9 @@ export function useFeed() {
   const activity = useChatActivities()
   const data = useSameRows(mergeFeed([...direct, ...missing], groups, cutoff, gone, activity, current, heads))!
   useRestPositions(data)
+  const shown = new Map([...answered.keys()].map((id): [string, Direct[]] => [id, []]))
+  for (const row of data) if ('agent' in row) shown.get(row.agent)?.push(row)
+  useRowsShown([...shown].map(([id, rows]) => [id, rows, answered.get(id)!]))
   const pending = !data.length && !parts.length && paging.busy
   return { agents, data, pending, failed, paging, withRuns, report }
 }

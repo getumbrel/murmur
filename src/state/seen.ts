@@ -6,8 +6,10 @@
 // asked about when it looks new here (askRead). This device keeps its own
 // marks as well, so a look counts at once, offline, and on a Hermes too old
 // to keep them. Chats nobody has looked at count from the first time Murmur
-// ran here, so a fresh install doesn't light everything up. Groups keep their
-// own mark (the room's log position) in state/groups.
+// ran here, so a fresh install doesn't light everything up: of those only an
+// agent's newest can be new, or what a routine found. One you've looked at can
+// be new again however many have moved since. Groups keep their own mark (the
+// room's log position) in state/groups.
 
 import { create } from 'zustand'
 import { api, within } from '@/hermes/rest'
@@ -18,6 +20,7 @@ import { onForgetKeptFor, stillOn } from './kept'
 
 const SEEN_KEY = 'murmur:seen'
 const SINCE_KEY = 'murmur:seen-since'
+const EVERY_KEY = 'murmur:seen-every'
 /** A little slack, so a reply's own timestamp never reads as newer than the look that saw it. */
 const SLACK = 2_000
 
@@ -27,24 +30,28 @@ const SLACK = 2_000
 // chat it already had.
 const readKey = (id: string, server = homeOf(id) ?? firstHermes()) => agentIdOn(server, id)
 
-function loadSeen(): { seen: Record<string, number>; since: Record<string, number> } {
+function loadSeen(): Pick<SeenStore, 'seen' | 'since' | 'every'> {
   const seen: Record<string, number> = {}
   const since: Record<string, number> = {}
+  const every: Record<string, number> = {}
   for (const hermes of everyHermes()) {
+    const now = Date.now()
+    const first = (key: string) => {
+      const kept = Number(localStorage.getItem(scoped(key, hermes)))
+      if (!kept) localStorage.setItem(scoped(key, hermes), String(now))
+      return kept || now
+    }
     try {
       const kept = JSON.parse(localStorage.getItem(scoped(SEEN_KEY, hermes)) ?? '{}') as Record<string, number>
       for (const [id, at] of Object.entries(kept)) seen[readKey(id, hermes)] = at
-      let first = Number(localStorage.getItem(scoped(SINCE_KEY, hermes)))
-      if (!first) {
-        first = Date.now()
-        localStorage.setItem(scoped(SINCE_KEY, hermes), String(first))
-      }
-      since[hermes ?? ''] = first
+      since[hermes ?? ''] = first(SINCE_KEY)
+      every[hermes ?? ''] = first(EVERY_KEY)
     } catch {
-      since[hermes ?? ''] = Date.now()
+      since[hermes ?? ''] ??= now
+      every[hermes ?? ''] = now
     }
   }
-  return { seen, since }
+  return { seen, since, every }
 }
 
 export type SeenStore = {
@@ -53,6 +60,11 @@ export type SeenStore = {
   shared: Record<string, { at: number; pending: boolean }>
   /** When Murmur first ran here against each Hermes ('' where none is named yet). */
   since: Record<string, number>
+  /**
+   * From when any chat you've looked at can be new again, on each Hermes, and not only an agent's
+   * newest: the first run that knew to. What was passed over before then stays quiet.
+   */
+  every: Record<string, number>
   /** The chat on screen right now (and the tab is visible). */
   viewing?: string
   profile?: string
@@ -63,8 +75,8 @@ export const useSeen = create<SeenStore>(() => ({ ...loadSeen(), shared: {} }))
 // A Hermes just added: what it already has isn't new to you; what comes from
 // here on is. (One this browser has used before keeps the marks it had.)
 onHermesIds(() => {
-  const { seen, since } = loadSeen()
-  useSeen.setState((s) => ({ seen: { ...seen, ...s.seen }, since: { ...since, ...s.since } }))
+  const { seen, since, every } = loadSeen()
+  useSeen.setState((s) => ({ seen: { ...seen, ...s.seen }, since: { ...since, ...s.since }, every: { ...every, ...s.every } }))
 })
 
 const MAX_SEEN = 400
@@ -176,12 +188,13 @@ onForgetKeptFor((server, clearStorage) => {
       delete seen[key]
       delete shared[key]
     }
-    return { seen, shared, since: { ...state.since, [server]: since } }
+    return { seen, shared, since: { ...state.since, [server]: since }, every: { ...state.every, [server]: since } }
   })
   if (!clearStorage) return
   try {
     localStorage.removeItem(scoped(SEEN_KEY, server))
     localStorage.setItem(scoped(SINCE_KEY, server), String(since))
+    localStorage.setItem(scoped(EVERY_KEY, server), String(since))
   } catch { /* Private mode. */ }
 })
 
@@ -240,13 +253,17 @@ export function setViewingChat(chatId: string | undefined, profile?: string) {
   if (useSeen.getState().viewing !== chatId || useSeen.getState().profile !== profile) useSeen.setState({ viewing: chatId, profile })
 }
 
-/** Did this chat move after you last looked (`at` is its last move, ms)? */
-export function isUnread(s: SeenStore, chatId: string | undefined, at: number | undefined, profile?: string) {
+/**
+ * Did this chat move after you last looked (`at` is its last move, ms)? One nobody has looked at counts
+ * from the first run here, unless `looked` asks for more: then it's only new if somebody had looked.
+ */
+export function isUnread(s: SeenStore, chatId: string | undefined, at: number | undefined, profile?: string, looked = false) {
   if (!chatId || !at || (s.viewing === chatId && (!profile || !s.profile || s.profile === profile))) return false
   const server = profile ? hermesOf(profile) : homeOf(chatId) ?? firstHermes()
   const key = readKey(chatId, server)
+  const from = (first: Record<string, number>) => first[server ?? ''] ?? first[firstHermes() ?? ''] ?? 0
   const mark = s.shared[key]
-  if (mark && !mark.pending) return at > mark.at + SLACK
-  const since = s.since[server ?? ''] ?? s.since[firstHermes() ?? ''] ?? 0
-  return at > (s.seen[key] ?? since) + SLACK
+  const read = mark && !mark.pending ? mark.at : s.seen[key]
+  if (looked && (read === undefined || at <= from(s.every))) return false
+  return at > (read ?? from(s.since)) + SLACK
 }

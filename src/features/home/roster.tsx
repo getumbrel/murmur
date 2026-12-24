@@ -44,6 +44,7 @@ import {
   useChatUnread,
   useUnreadCount,
 } from '@/state/status'
+import { useHasNew, useMaybeNew } from '@/state/whats-new'
 import { sectionOf, setFolded, useFoldedMap, type Section } from '@/state/sections'
 import { prefetchGroup, useGroupSummaries } from '@/state/groups'
 import { useAccessRequests } from '@/state/access'
@@ -608,7 +609,9 @@ const AgentRow = memo(function AgentRow({
   const href = one ? `/chat/${agent.id}/${one}` : `/chat/${agent.id}`
   const active = Boolean(status.activity && status.state !== 'idle' && status.state !== 'done')
   const waiting = active && status.state === 'waiting'
-  const unread = useChatUnread(newest?.id, newest?.at, agent.id) && !active
+  // The dot is for anything new in any of its chats; the line speaks for the newest.
+  const unread = useHasNew(agent) && !active
+  const newestUnread = useChatUnread(newest?.id, newest?.at, agent.id) && !active
 
   // Its server can't be reached: it dozes off where it is, and says which one. The rest of the list carries on.
   const unreachable = useUnreachable(hermesOf(agent.id))
@@ -621,7 +624,7 @@ const AgentRow = memo(function AgentRow({
   // waiting on you reads as one with something new: the row would say its last words and then "Needs you".
   // (Asleep, nobody can be asked: what's kept is all there is.)
   const heard = useActivityHeard() || status.state === 'offline'
-  const news = unread && heard && !!talk
+  const news = newestUnread && heard && !!talk
   const said = useSaidIn(agent.id, talk, !roomy && onScreen && !expanded && !unreachable && news)
   const finishing = useFinishing(!roomy && active && !waiting ? status.activity : undefined, said)
   // The first of these that's true now (agent-line.ts): out of reach, waiting on you, at work, what it's
@@ -953,7 +956,7 @@ function SectionHead({
   const press = useLongPress(() => setMenu(true))
   const agents = members.flatMap((e) => (e.kind === 'agent' ? [e.agent] : []))
   const unread =
-    useUnreadCount(agents.flatMap((a) => (a.lastChat ? [{ id: a.lastChat.id, at: a.lastChat.at, agent: a.id }] : []))) +
+    useUnreadCount(useMaybeNew(agents)) +
     members.filter((e) => e.kind === 'group' && e.group.unread && !e.group.live).length
   const at = shelves.sections.findIndex((s) => s.id === section.id)
   const count = shelves.sections.length

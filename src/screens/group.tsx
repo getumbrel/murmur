@@ -8,7 +8,7 @@ import { Thread } from '@/features/chat/thread'
 import { groupDraft } from '@/features/chat/use-draft'
 import { GroupHeader } from '@/features/group/group-header'
 import { HeaderFade } from '@/features/chat-screen/header-parts'
-import { BackBadge, backHint, useElsewhere } from '@/features/chat-screen/elsewhere'
+import { BackBadge, backHint, useElsewhere, WhatElse } from '@/features/chat-screen/elsewhere'
 import { GroupComposer, type GroupComposerHandle } from '@/features/group/group-composer'
 import { GroupEmpty } from '@/features/group/group-empty'
 import { useRoomProject } from '@/features/projects/rooms'
@@ -108,6 +108,7 @@ export function GroupScreen({ groupId }: { groupId: string }) {
         </HeaderFade>
         {/* The screen's heading, for finding your way by headings; the header shows the name. */}
         <h1 className="sr-only">{group?.name ?? 'Group chat'}</h1>
+        {!wide && <WhatElse />}
 
         <GroupHeader
           group={group}

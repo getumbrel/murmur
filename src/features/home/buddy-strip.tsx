@@ -5,7 +5,8 @@ import { useLocation } from 'wouter'
 import { useServerTags } from '@/features/connection/tag'
 import { cn } from '@/lib/cn'
 import { markPlace, savedHome, watchPosition } from '@/lib/restore'
-import { useAgentStatus, useBusyAgents, useChatUnread } from '@/state/status'
+import { useAgentStatus, useBusyAgents } from '@/state/status'
+import { useHasNew } from '@/state/whats-new'
 import { sectionOf } from '@/state/sections'
 import type { Agent } from '@/state/agents'
 import { Buddy } from '@/ui/buddy'
@@ -152,7 +153,7 @@ const Tile = memo(function Tile({ agent, tag, compact, draggable, picked, dim, s
   const press = useLongPress(() => setMenu(true))
   const status = useAgentStatus(agent.id)
   const waiting = status.state === 'waiting'
-  const unread = useChatUnread(agent.lastChat?.id, agent.lastChat?.at, agent.id) && !waiting
+  const unread = useHasNew(agent) && !waiting
   const name = tag ? `${agent.name} · ${tag}` : agent.name
   const size = compact ? 40 : 52
   return (

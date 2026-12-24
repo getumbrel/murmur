@@ -25,7 +25,8 @@ vi.mock('@/state/status', async original => ({
     { agentId: 'other~scout', chatId: 'question', text: 'Which flight?' },
     { agentId: 'scout', chatId: 'question', text: 'Which day?' },
   ],
-  useChatUnread: (id: string) => id === 'answer',
+  // Something came in, in a chat that was never opened here.
+  useChatUnread: (id: string, _at: number, _agent: string, looked: boolean) => id === 'answer' && !looked,
 }))
 vi.mock('@/state/said', async original => ({
   ...await original<typeof import('@/state/said')>(),

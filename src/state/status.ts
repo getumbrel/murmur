@@ -19,7 +19,7 @@ import { listEveryProfile } from '@/hermes/compat'
 import { useAwayOn } from '@/state/reach'
 import { useConnection } from '@/hermes/gateway'
 import { useRestarting } from '@/hermes/restarts'
-import { isUnread, sharedLook, useSeen } from '@/state/seen'
+import { isUnread, sharedLook, useSeen, type SeenStore } from '@/state/seen'
 import { agentRemoved, deletedChats, onForgetKeptFor, serverGeneration, stillOn } from '@/state/kept'
 
 type Remote = { status: 'working' | 'waiting'; title: string }
@@ -659,15 +659,27 @@ export function shareSeen(chatId: string, profile: string) {
 /**
  * Did this chat move since you last looked? `at` is its last activity (ms).
  * Mid-turn, only what came before the turn counts: the rest isn't said yet.
+ * `looked`: only if you had looked at it before.
  */
-export function useChatUnread(chatId: string | undefined, at: number | undefined, profile?: string) {
+export function useChatUnread(chatId: string | undefined, at: number | undefined, profile?: string, looked?: boolean) {
   const busy = !!useChatActivity(chatId, profile)
-  return useSeen((s) => isUnread(s, chatId, busy && chatId ? restedAt(rowKey({ agent: profile, id: chatId })) : at, profile))
+  return useSeen((s) => isUnread(s, chatId, busy && chatId ? restedAt(rowKey({ agent: profile, id: chatId })) : at, profile, looked))
 }
 
+type Moved = { id: string; at: number; agent: string; looked?: boolean }
+
+const unreadOf = (s: SeenStore, busy: Readonly<Record<string, ChatActivity>>, chats: readonly Moved[]) =>
+  chats.filter(({ id, at, agent, looked }) =>
+    isUnread(s, id, activityFor(busy, agent, id) ? restedAt(rowKey({ agent, id })) : at, agent, looked))
+
 /** How many of these chats moved since you last looked (mid-turn, before the turn began). */
-export function useUnreadCount(chats: { id: string; at: number; agent: string }[]) {
+export function useUnreadCount(chats: readonly Moved[]) {
   const busy = useChatActivities()
-  return useSeen((s) => chats.filter(({ id, at, agent }) =>
-    isUnread(s, id, activityFor(busy, agent, id) ? restedAt(rowKey({ agent, id })) : at, agent)).length)
+  return useSeen((s) => unreadOf(s, busy, chats).length)
+}
+
+/** Whose they are. */
+export function useUnreadAgents(chats: readonly Moved[]) {
+  const busy = useChatActivities()
+  return useSeen(useShallow((s) => [...new Set(unreadOf(s, busy, chats).map((c) => c.agent))]))
 }
