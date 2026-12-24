@@ -1,7 +1,7 @@
 import { createDecipheriv, createECDH } from 'node:crypto'
 import http from 'node:http'
 import type net from 'node:net'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -48,6 +48,7 @@ let pushes: { endpoint: string; payload: Record<string, any>; urgency: string; t
 let shown: NativeNote[]
 let updates: { address: string; state: ActivityState; rev?: number; q?: string; sealed?: string; until?: number }[]
 let retry: ReturnType<typeof createNotifications>['retry']
+let forgetPhone: ReturnType<typeof createNotifications>['forgetPhone']
 let answer: (endpoint: string) => PushResult | Promise<PushResult>
 
 async function start({ native = false, approvals, identity, selection, connect }: {
@@ -83,7 +84,7 @@ async function start({ native = false, approvals, identity, selection, connect }
       return answer(address)
     },
   })
-  retry = notifications.retry
+  ;({ retry, forgetPhone } = notifications)
   server = http.createServer(async (req, res) => {
     if (req.url === '/murmur/wrist') return handleWrist(req, res)
     if (!(await notifications.handle(req, res, new URL(req.url!, 'http://x').pathname))) res.writeHead(404).end()
@@ -183,6 +184,81 @@ describe('devices', () => {
     expect(await (await fetch(`${base}/murmur/notifications?device=${old}`)).json()).toMatchObject({ known: false })
     tell!({ kind: 'note', note })
     expect(to()).toEqual(['device-2'])
+  })
+
+  describe('a phone, whose address says which of its keys a note is for', () => {
+    const TOKEN = 'a1'.repeat(32)
+    const PHONE = 'c3'.repeat(32)
+    const known = async (device: string, phone = '') =>
+      ((await (await fetch(`${base}/murmur/notifications?device=${device}${phone && `&phone=${phone}`}`)).json()) as { known: boolean }).known
+    const signUp = async (path: string, more?: { phone?: string; previous?: string }) =>
+      ((await (await post('/murmur/notifications/devices', {
+        subscription: { ...subscription(1), endpoint: `https://push.example${path}` },
+        ...more,
+      })).json()) as { device: string }).device
+    const told = () => pushes.map((p) => new URL(p.endpoint).pathname)
+
+    it('is told once when it left Murmur and came back, with new keys and nothing to say of the old', async () => {
+      await start()
+      const old = await signUp(`/apns/${TOKEN}/before`)
+      await signUp(`/apns/${TOKEN.toUpperCase()}/after`)
+      tell!({ kind: 'note', note })
+      tell!({ kind: 'note', note: { ...note, title: 'Morning news', body: 'Three stories today.' } })
+      expect(told()).toEqual(Array(2).fill(`/apns/${TOKEN.toUpperCase()}/after`))
+      expect(await known(old)).toBe(false)
+
+      pushes = []
+      await signUp(`/fcm/${'Aa:-'.repeat(40)}/before`)
+      await signUp(`/fcm/${'Aa:-'.repeat(40)}/after`)
+      tell!({ kind: 'note', note })
+      expect(told()).toEqual([`/apns/${TOKEN.toUpperCase()}/after`, `/fcm/${'Aa:-'.repeat(40)}/after`])
+    })
+
+    it('is told once from the next start on, where it had signed up twice', async () => {
+      await start()
+      await signUp(`/apns/${TOKEN}/after`)
+      stop()
+      const file = join(dir, 'notifications.json')
+      const kept = JSON.parse(readFileSync(file, 'utf8')) as { devices: { id: string; endpoint: string; since: number }[] }
+      const [after] = kept.devices
+      kept.devices = [after, { ...after, id: 'before', endpoint: after.endpoint.replace('after', 'before'), since: after.since - 1000 }]
+      writeFileSync(file, JSON.stringify(kept))
+      await start()
+      tell!({ kind: 'note', note })
+      expect(told()).toEqual([`/apns/${TOKEN}/after`])
+    })
+
+    it('is another phone with another token, another forwarder, or a browser’s own address', async () => {
+      await start()
+      const paths = [`/apns/${TOKEN}/k`, `/apns/${'b2'.repeat(32)}/k`, `/fcm/send/${'x'.repeat(80)}/1`, `/fcm/send/${'x'.repeat(80)}/2`]
+      for (const path of paths) await signUp(path)
+      await post('/murmur/notifications/devices', { subscription: { ...subscription(1), endpoint: `https://other.example/apns/${TOKEN}/k2` } })
+      tell!({ kind: 'note', note })
+      expect(told()).toEqual([...paths, `/apns/${TOKEN}/k2`])
+    })
+
+    it('says once which of Murmur’s phones it is, and is told nothing more when Murmur forgets it', async () => {
+      await start()
+      const device = await signUp(`/apns/${TOKEN}/k`)
+      await register(2)
+      // From before it said so: asked about the two together, it isn't known, and signs up once more.
+      expect(await known(device)).toBe(true)
+      expect(await known(device, PHONE)).toBe(false)
+      expect(await signUp(`/apns/${TOKEN}/k`, { phone: PHONE.toUpperCase() })).toBe(device)
+      expect(await known(device, PHONE)).toBe(true)
+      // A new address, for the same phone: a page from before all this wouldn't say, and it's still the one.
+      const moved = await signUp(`/apns/${'b2'.repeat(32)}/k`, { phone: PHONE })
+      expect(await known(device)).toBe(false)
+      await signUp(`/apns/${'b2'.repeat(32)}/k`)
+      expect(await known(moved, PHONE)).toBe(true)
+
+      forgetPhone('d4'.repeat(32))
+      expect(await known(moved)).toBe(true)
+      forgetPhone(PHONE)
+      expect(await known(moved)).toBe(false)
+      tell!({ kind: 'note', note })
+      expect(to()).toEqual(['device-2'])
+    })
   })
 
   it('makes room by letting go of the device signed up longest ago', async () => {

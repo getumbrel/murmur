@@ -19,10 +19,17 @@ final class NotificationService: UNNotificationServiceExtension {
       deliver = contentHandler
       generic = request.content
     }
-    guard let subscriptions = Subscriptions.shared,
-      let opened = Push.open(request.content.userInfo, in: subscriptions),
-      let content = request.content.mutableCopy() as? UNMutableNotificationContent
+    guard let subscriptions = Subscriptions.shared, let content = request.content.mutableCopy() as? UNMutableNotificationContent
     else { return finish(request.content) }
+    guard let opened = Push.open(request.content.userInfo, in: subscriptions) else {
+      // Sent to keys this phone no longer has: no news of anything here. iOS lets no extension keep it back, so it comes
+      // without a sound or the screen lighting up, and the app sees to it that it's the last (Notifications.swift).
+      if let known = subscriptions.all, case .stranger = Push.sender(of: Push.Shown(id: request.identifier, payload: request.content.userInfo), among: known) {
+        content.sound = nil
+        content.interruptionLevel = .passive
+      }
+      return finish(content)
+    }
     let note = opened.note
     content.title = note.title
     content.body = note.body

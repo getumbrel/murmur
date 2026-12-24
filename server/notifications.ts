@@ -7,9 +7,10 @@
 // notes share that queue and yield to a newer question or countdown.
 // Replacing or dropping a registration cancels its work except a final end.
 //
-//   GET    /murmur/notifications              ?device=<id> → {key, known, native}
-//   POST   /murmur/notifications/devices      {subscription, previous?} → {device}: this browser, by Web Push
-//                                             (previous: the endpoint a renewed subscription replaces)
+//   GET    /murmur/notifications              ?device=<id>&phone=<id> → {key, known, native}
+//   POST   /murmur/notifications/devices      {subscription, previous?, phone?} → {device}: this browser, by Web Push
+//                                             (previous: the endpoint a renewed subscription replaces;
+//                                             phone: the id Anywhere knows Murmur's own app by, there)
 //                                             {native: true} → {device}: the desktop app, which shows them itself
 //   DELETE /murmur/notifications/devices/:id  → {ok}
 //   POST   /murmur/notifications/shown        {endpoint, id?} → {missed}: this browser showed note `id`;
@@ -39,6 +40,11 @@
 // rest with the key the phone gave us for this activity. Android gets it all
 // together by the same sealed route as its notes, only where it signed up.
 // An answer is checked against Hermes afresh, even if we just sent the ask.
+//
+// A phone is one device, however often it signed up: one that left Murmur and
+// came back has new keys at the same address, and whatever was sent for the
+// old ones it could only show as something it can't read, beside the note
+// itself. One forgotten in Settings › Devices isn't told anything more.
 //
 // Devices and Murmur's push keys are kept in DATA_DIR/notifications.json; the
 // notes a device hasn't shown yet, and Live Activities, only in memory.
@@ -96,7 +102,15 @@ export type NotifyOptions = {
   update?: (address: string, state: ActivityState, keys: VapidKeys, extra?: Omit<LiveContent, 'state'>, signal?: AbortSignal) => Promise<PushResult>
 }
 
-type Device = Subscription & { id: string; knows?: 2; /** Where its links open. */ origin: string; since: number }
+type Device = Subscription & {
+  id: string
+  knows?: 2
+  /** Where its links open. */
+  origin: string
+  since: number
+  /** Murmur's own app on a phone: the id Anywhere knows it by (anywhere.ts). */
+  phone?: string
+}
 /** A question told, as kept across restarts: by Hermes and its key, whom it was told to, and when. */
 type ToldAsk = { key: string; decision: string; confirmed?: string[]; told: string[]; everyone: boolean; at: number }
 type Route = { device: string; tag: string; hermes: string; closing?: boolean }
@@ -155,6 +169,25 @@ const MAX_ACTIVITIES = { tag: 8, all: 64 }
 const ACTIVITY_MS = 8 * 60 * 60 * 1000
 
 const deviceId = (endpoint: string) => createHash('sha256').update(endpoint).digest('base64url').slice(0, 22)
+
+/** An address of Murmur's own apps (push/forwarder.ts): the phone's token at Apple or Google, then which of its keys. */
+const APP_ADDRESS = /^(\/apns\/[0-9a-fA-F]{64,200}|\/fcm\/[\w:-]{64,1024})\/[\w-]{1,32}$/
+
+/** Where a phone is, whichever of its keys the address is for. A browser's address says nothing of the kind. */
+function phoneAt(endpoint: string) {
+  const { origin, pathname } = new URL(endpoint)
+  const phone = APP_ADDRESS.exec(pathname)?.[1]
+  // Apple's token is hex, in either case; Google's means what it says.
+  return phone && origin + (phone.startsWith('/apns/') ? phone.toLowerCase() : phone)
+}
+
+const samePhone = (a: Device, b: Device) => {
+  const at = phoneAt(a.endpoint)
+  return (!!at && at === phoneAt(b.endpoint)) || (!!a.phone && a.phone === b.phone)
+}
+
+/** The devices with this one signed up: in place of itself, and of an earlier address of the same phone's. */
+const signedUp = (devices: Device[], device: Device) => [...devices.filter((d) => d.id !== device.id && !samePhone(d, device)), device]
 const base64url = (value: unknown, bytes: number) => typeof value === 'string' && /^[A-Za-z0-9_-]+={0,2}$/.test(value) && Buffer.from(value, 'base64url').length === bytes
 
 function isBlockedIpv4(ip: string) {
@@ -254,6 +287,9 @@ function subscriptionOf(raw: unknown): Subscription | null {
 
 const text = (value: unknown, max: number) => (typeof value === 'string' && value && value.length <= max ? value : undefined)
 
+/** A phone's id, as Anywhere writes it: 64 hex characters. */
+const phoneId = (value: unknown) => (typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value) ? value.toLowerCase() : undefined)
+
 /** A chat's or group's tag, as notes carry it. */
 function tagOf(value: unknown) {
   const tag = text(value, 512)
@@ -279,7 +315,10 @@ export function createNotifications(options: NotifyOptions = {}) {
   } catch {
     // None yet.
   }
-  stored.devices = (stored.devices ?? []).filter((d) => d && typeof d.id === 'string' && subscriptionOf(d) && validOrigin(d.origin))
+  stored.devices = (stored.devices ?? [])
+    .filter((d) => d && typeof d.id === 'string' && subscriptionOf(d) && validOrigin(d.origin))
+    .sort((a, b) => a.since - b.since)
+    .reduce(signedUp, [])
   stored.asked = (Array.isArray(stored.asked) ? stored.asked : []).filter(
     (a) => a && typeof a.key === 'string' && Array.isArray(a.told) && typeof a.at === 'number',
   )
@@ -1344,17 +1383,14 @@ export function createNotifications(options: NotifyOptions = {}) {
 
   // ── Devices ───────────────────────────────────────────────────────────────
 
-  /** A browser's subscription, in place of the one it renewed (`previous`, its endpoint) if it says. */
-  function remember(subscription: Subscription, origin: string, previous?: string) {
+  /** A device's subscription, in place of the one it renewed (`previous`, its endpoint) if it says. `phone`: the id Anywhere knows it by. */
+  function remember(subscription: Subscription, origin: string, previous?: string, phone?: string) {
     const id = deviceId(subscription.endpoint)
     const replaced = previous ? deviceId(previous) : undefined
     const prior = devices()
-    const others = prior
-      .filter((d) => d.id !== id && d.id !== replaced)
-      .sort((a, b) => a.since - b.since)
-      .slice(-(MAX_DEVICES - 1))
-    const knows = prior.find((d) => d.id === id)?.knows
-    stored.devices = [...others, { id, ...subscription, origin, since: Date.now(), knows }]
+    const known = prior.find((d) => d.id === id)
+    const others = prior.filter((d) => d.id !== replaced).sort((a, b) => a.since - b.since)
+    stored.devices = signedUp(others, { id, ...subscription, origin, since: Date.now(), knows: known?.knows, phone: phone ?? known?.phone }).slice(-MAX_DEVICES)
     const keptIds = new Set(stored.devices.map((d) => d.id))
     for (const old of prior) {
       if (!keptIds.has(old.id)) {
@@ -1378,6 +1414,11 @@ export function createNotifications(options: NotifyOptions = {}) {
     unshown.delete(id)
     save()
     reconcile()
+  }
+
+  /** A phone forgotten in Settings › Devices, or that forgot this Murmur: what agents do is no longer for it. */
+  function forgetPhone(phone: string) {
+    for (const device of devices().filter((d) => d.phone === phone)) forget(device.id)
   }
 
   function current(hermes: string, tag: string, match?: { card?: string }): Promise<LiveSelection | undefined> {
@@ -1441,13 +1482,16 @@ export function createNotifications(options: NotifyOptions = {}) {
     }
 
     if (path === '/murmur/notifications' && req.method === 'GET') {
-      const asked = new URL(req.url ?? '/', 'http://x').searchParams.get('device')
-      const known = asked === NATIVE ? native() : devices().some((d) => d.id === asked)
+      const { searchParams } = new URL(req.url ?? '/', 'http://x')
+      const asked = searchParams.get('device')
+      const phone = phoneId(searchParams.get('phone'))
+      // One that signed up before it said which phone it is signs up once more, saying so.
+      const known = asked === NATIVE ? native() : devices().some((d) => d.id === asked && (!phone || d.phone === phone))
       return reply(res, 200, { key: vapid().publicKey, known, native: Boolean(options.notify) })
     }
 
     if (path === '/murmur/notifications/devices' && req.method === 'POST') {
-      const body = (await readJson(req, 8192).catch(() => ({}))) as { subscription?: unknown; previous?: unknown; native?: unknown }
+      const body = (await readJson(req, 8192).catch(() => ({}))) as { subscription?: unknown; previous?: unknown; phone?: unknown; native?: unknown }
       if (body.native === true) {
         if (!options.notify) return reply(res, 404, { error: 'not_found' })
         stored.native = true
@@ -1459,7 +1503,7 @@ export function createNotifications(options: NotifyOptions = {}) {
       if (!subscription) return reply(res, 422, { error: 'That isn’t a push subscription.' })
       const origin = validOrigin(req.headers.origin) ?? validOrigin(`${secure(req) ? 'https' : 'http'}://${req.headers.host ?? ''}`)
       if (!origin) return reply(res, 422, { error: 'Say where this page is.' })
-      return reply(res, 200, { device: remember(subscription, origin, text(body.previous, 2048)) })
+      return reply(res, 200, { device: remember(subscription, origin, text(body.previous, 2048), phoneId(body.phone)) })
     }
 
     if (path === '/murmur/notifications/shown' && req.method === 'POST') {
@@ -1582,6 +1626,7 @@ export function createNotifications(options: NotifyOptions = {}) {
   return {
     handle,
     current,
+    forgetPhone,
     retry: Object.assign(retry, { keep: keepWait }),
     stop() {
       stopped = true
@@ -1676,6 +1721,12 @@ export async function handleNotifications(req: http.IncomingMessage, res: http.S
   if (path !== '/murmur/presence' && path !== '/murmur/notifications' && !path.startsWith('/murmur/notifications/')) return false
   if (!notifications) startNotifications()
   return notifications!.handle(req, res, path)
+}
+
+/** A phone Murmur no longer knows (anywhere.ts) isn't told anything more. */
+export function forgetPhone(phone: string) {
+  if (!notifications) startNotifications()
+  notifications!.forgetPhone(phone)
 }
 
 /** A change to a question kept for later (ask-again.ts). */

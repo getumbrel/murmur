@@ -308,19 +308,72 @@ final class Notifier: NSObject {
     }
   }
 
-  /// A Murmur forgotten: what it sends from now on can't be opened here.
+  // ── Notes that are done with ──────────────────────────────────────────────
+  //
+  // A note is for someone who isn't in Murmur. Once they are, what it says is there to be read, so it goes from the Lock
+  // Screen and Notification Center by itself, as a messenger's do. One that comes while they're in Murmur slides down and
+  // is gone (willPresent, below): its chat is marked as new there, and so is the way back to it.
+
+  /// Murmur is open, in front of the person: the notes it sent go (`Push.opening` has which).
+  func caughtUp() {
+    guard let subscriptions else { return }
+    Task {
+      let shown = await center.deliveredNotifications().map { Push.Shown(id: $0.request.identifier, payload: $0.request.content.userInfo) }
+      // (With no way out at all, the words on a note may be the only ones this phone has: they stay until it's back.)
+      let relay = AppModel.shared.relay
+      guard !shown.isEmpty, UIApplication.shared.applicationState == .active, relay.online, let known = subscriptions.all else { return }
+      let (done, strangers) = Push.opening(relay.server?.id, shown: shown, known: known)
+      log.debug("Notifications: Murmur is open, so \(done.count, privacy: .public) of \(shown.count, privacy: .public) go")
+      center.removeDeliveredNotifications(withIdentifiers: done)
+      leave(strangers)
+    }
+  }
+
+  /// A Murmur forgotten: what it sends from now on can't be opened here, so the address it sends to is left too.
   func forget(_ murmur: String) {
-    subscriptions?.forget(murmur: murmur)
+    leave(subscriptions?.forget(murmur: murmur) ?? [])
+  }
+
+  /// Tells the forwarder this phone no longer has these keys (`DELETE /apns/<device token>/<key id>`, push/README.md). It
+  /// turns away what's still sent to them, and the Murmur sending it forgets the phone. Not waited on: if it isn't heard,
+  /// the next note that gets through has it said again.
+  private func leave(_ keys: [String]) {
+    guard let forwarder, !keys.isEmpty else { return }
+    Task {
+      guard let token = await deviceToken() else { return }
+      let session = URLSession(configuration: .ephemeral)
+      defer { session.finishTasksAndInvalidate() }
+      for key in keys {
+        guard let address = URL(string: "\(forwarder)/apns/\(token)/\(key)") else { continue }
+        var request = URLRequest(url: address)
+        request.httpMethod = "DELETE"
+        let status = ((try? await session.data(for: request))?.1 as? HTTPURLResponse)?.statusCode
+        log.info("Notifications: left an address this phone has no keys for (\(status ?? 0, privacy: .public))")
+      }
+    }
+  }
+
+  /// What a note that comes with the app in front does. It still shows, quietly: Murmur's server already holds back the
+  /// ones about what the person is looking at, so this is another chat's, and they're here to see it slide down. No sound,
+  /// and so no buzz. Notification Center keeps only another Murmur's, which isn't the one they're in.
+  private func arriving(_ note: Push.Shown) -> UNNotificationPresentationOptions {
+    guard let known = subscriptions?.all else { return .banner }
+    switch Push.sender(of: note, among: known) {
+    case .murmur(let id): return id == AppModel.shared.relay.server?.id ? .banner : [.banner, .list]
+    case .stranger(let key):
+      leave([key])
+      return []
+    case .unknown: return .banner
+    }
   }
 }
 
 extension Notifier: UNUserNotificationCenterDelegate {
-  /// With the app in front, a note still shows, quietly: Murmur's server already holds back the ones about what the person is
-  /// looking at, so this is another chat's, and they're here to see it slide down. No sound, and so no buzz.
+  /// A note with the app in front (`arriving`).
   nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    let content = notification.request.content
     #if DEBUG
       // Whether the extension had it: its title is the note's, not the forwarder's.
-      let content = notification.request.content
       log.debug("Notifications: showing \"\(content.title, privacy: .public)\" (thread \(content.threadIdentifier, privacy: .public))")
       // Not opened (a push from `simctl push` never reaches the extension): the extension's own way of opening it, here.
       if content.userInfo["m"] != nil, let subscriptions = Subscriptions.shared {
@@ -329,7 +382,7 @@ extension Notifier: UNUserNotificationCenterDelegate {
         log.debug("Notifications: the extension would show \"\(note?.title ?? "(couldn't open it)", privacy: .public)\": \"\(note?.body ?? "", privacy: .public)\", thread \(note?.tag ?? "", privacy: .public), opening \(place, privacy: .public)")
       }
     #endif
-    return [.banner, .list]
+    return await arriving(Push.Shown(id: notification.request.identifier, payload: content.userInfo))
   }
 
   /// A tap: the app opens where the note says, or at Murmur's home, in the Murmur that sent it (the note says which of

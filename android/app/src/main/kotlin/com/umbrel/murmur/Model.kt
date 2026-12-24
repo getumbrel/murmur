@@ -399,6 +399,7 @@ class Model(private val app: Application) {
 
   private fun changed(server: Server?) {
     carrier.stopPreconnecting()
+    Working.caughtUp()
     if (server == null) {
       // The last one forgotten: nothing to show but the app's own page, which is where it was forgotten.
       update { it.copy(murmur = null, elsewhere = null, own = it.own ?: next(Page.Kind.Shell, "/__app/"), ownUp = true) }

@@ -13,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -170,12 +171,13 @@ class PushTest {
     assertNotEquals(id, renewed)
     assertNull(other.subscription(id))
 
-    // Another Murmur's are its own; forgetting one leaves the other.
+    // Another Murmur's are its own; forgetting one leaves the other, and says which keys went.
     val (elsewhere, _) = store.subscription("http://studio.local:3000", "k")
-    store.forget("http://umbrel.local:18793")
+    assertEquals(setOf(renewed), store.forget("http://umbrel.local:18793"))
+    assertEquals(emptySet(), store.forget("http://umbrel.local:18793"))
     assertNull(other.subscription(renewed))
     assertNotNull(other.subscription(elsewhere))
-    assertEquals(setOf(elsewhere), other.all.keys)
+    assertEquals(setOf(elsewhere), other.all?.keys)
 
     // What the forwarder hands Google is opened with the subscription its key id names; anything else is nothing.
     val mine = assertNotNull(other.subscription(elsewhere))
@@ -211,7 +213,29 @@ class PushTest {
     // The Keystore's key gone (the app's data cleared from under it, say): as if there were none, and a new one is made.
     opens = false
     assertNull(store.subscription(id))
+    // Though which it had can't be said, so none sent to them is taken for a stranger's.
+    assertNull(store.all)
     assertNotEquals(id, store.subscription("murmur-1", "k").first)
+  }
+
+  @Test
+  fun anAddressWithNoKeysLeftIsLeft() {
+    assertEquals(emptyMap(), Subscriptions(File(folder(), "none")).all)
+    val forwarder = Upstairs()
+    var says = 204
+    forwarder.answer { Reply(says, emptyList(), "") }
+    try {
+      val address = "${forwarder.upstream.origin}/fcm/token:of-this-device/key"
+      assertTrue(Push.leave(address))
+      assertEquals("DELETE /fcm/token:of-this-device/key HTTP/1.1", forwarder.requests.single().startLine)
+      // One from before this, which doesn't know how.
+      says = 404
+      assertFalse(Push.leave(address))
+    } finally {
+      forwarder.stop()
+    }
+    assertFalse(Push.leave("${forwarder.upstream.origin}/fcm/token/key"))
+    assertFalse(Push.leave("null/fcm/token/key"))
   }
 
   @Test

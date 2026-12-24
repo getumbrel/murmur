@@ -268,8 +268,21 @@ internal object Working {
   }
 
   fun connected() = write {
+    caughtUp()
     for (card in cards.values.toList()) if (card.needsRead && verified(card)) inquire(card)
   }
+
+  /**
+   * Murmur is open, in front of the person: what its notes say is there to be read, so they go, as a messenger's do. A
+   * card for work still going, or waiting on them, stays, and so does another Murmur's note, which isn't what's open.
+   */
+  fun caughtUp() = write {
+    // (With no way out at all, the words on a note may be the only ones here: they stay until it's back.)
+    if (!Notifier.inFront || app.model.relay.online() == false) return@write
+    for (card in cards.values) if (card.work == null && open(card.murmur)) manager.cancel(card.slot, Notifier.NOTE)
+  }
+
+  private fun open(murmur: String) = murmur == app.model.relay.server?.id
 
   fun away() = write {
     callSlot?.let { cards[it] }?.let { card ->
@@ -505,7 +518,7 @@ internal object Working {
     // A group asks in its own words. It has no live selection.
     val privateNote = note?.takeIf { !asking || Target.group(it) }
     if (save(card) && current(card)) Notifier.showNote(app, slot, privateNote,
-      agent?.takeIf { kind == "reply" || kind == "ask" }, asking, alert)
+      agent?.takeIf { kind == "reply" || kind == "ask" }, asking, alert, passing = Notifier.inFront && open(murmur))
   }
 
   private fun syncCall(card: Card) {

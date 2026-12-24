@@ -20,7 +20,7 @@ import { keepingWait, handleAskAgain, startAskAgain, stopAskAgain } from './ask-
 import { handleConnection, hermesFor, onDrop, requestTarget, startFollowing, stopFollowing, syncHermesCookie } from './connection.ts'
 import { accepted, hostAllowed, originAllowed, requestUrl, sendJson } from './http.ts'
 import { APP_FLOOR } from '../shared/native-app.ts'
-import { handleNotifications, startNotifications, stopNotifications, type NativeNote } from './notifications.ts'
+import { forgetPhone, handleNotifications, startNotifications, stopNotifications, type NativeNote } from './notifications.ts'
 import { isOAuthReturn, OAUTH_RETURN } from './oauth-return.ts'
 import { handleSignIn, isSignInReturn, signInReturn } from './sso.ts'
 import { createProxy, refuse } from './proxy.ts'
@@ -382,7 +382,8 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       const port = (server.address() as net.AddressInfo).port
       // Murmur's own app on a phone, let in through this same listener (anywhere.ts). In an app that keeps the server
       // to itself, a phone's requests carry the app's header, which Anywhere adds and the phone never sees.
-      startAnywhere({ port, host: options.host, access: options.requireHeader, irohDir: options.irohDir })
+      // One it no longer knows isn't notified any more, either.
+      startAnywhere({ port, host: options.host, access: options.requireHeader, irohDir: options.irohDir, forgot: forgetPhone })
       const host = !options.host || options.host === '0.0.0.0' || options.host === '::' ? 'localhost' : options.host
       ready({ url: `http://${host.includes(':') ? `[${host}]` : host}:${port}`, port, server, close })
     })

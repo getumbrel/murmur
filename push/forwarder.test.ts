@@ -233,6 +233,40 @@ describe('the route', () => {
   })
 })
 
+describe('an address its app has left', () => {
+  const leave = (to: string) => fetch(base + to, { method: 'DELETE' })
+
+  it('is gone for the Murmur that still sends there, and only that one', async () => {
+    await start()
+    const google = `/fcm/${'Aa:-'.repeat(40)}`
+    for (const door of [`/apns/${token}`, google]) {
+      expect((await push(`${door}/old`)).status).toBe(201)
+      expect((await leave(`${door}/old`)).status).toBe(204)
+      expect((await push(`${door}/old`)).status).toBe(410)
+      expect((await push(`${door}/new`)).status).toBe(201)
+      // Said twice, it's as gone as it was.
+      expect((await leave(`${door}/old`)).status).toBe(204)
+      expect((await push(`${door}/old`)).status).toBe(410)
+    }
+    // Apple's token means the same in either case, and Google's doesn't.
+    expect((await push(`/apns/${token.toUpperCase()}/old`)).status).toBe(410)
+    expect((await push(`${google.replaceAll('Aa', 'aA')}/old`)).status).toBe(201)
+    expect(delivered.map((d) => d.kid)).toEqual(['old', 'new'])
+    expect(googled.map((d) => d.kid)).toEqual(['old', 'new', 'old'])
+  })
+
+  it('is only a note’s, and counts toward the limit', async () => {
+    await start(ORIGIN, 2)
+    expect((await leave(`/apns-live/${token}`)).status).toBe(404)
+    expect((await leave('/')).status).toBe(404)
+    expect((await leave(`/apns/${token}/k.1`)).status).toBe(404)
+    expect((await leave(path)).status).toBe(204)
+    expect((await leave(path)).status).toBe(204)
+    const busy = await leave(path)
+    expect([busy.status, busy.headers.get('retry-after')]).toEqual([429, '60'])
+  })
+})
+
 describe('an Android phone’s door', () => {
   const fcmToken = 'dQw4w9WgXcQ:APA91b' + 'Ab9_-'.repeat(28)
   const at = `/fcm/${fcmToken}/k1`
@@ -529,7 +563,7 @@ describe('from Murmur’s server to Apple and Google', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('carries a note the device alone can read, and the device is forgotten once Apple says it’s gone', async () => {
+  it('carries a note the device alone can read, and the device is forgotten once it has left, or Apple says it’s gone', async () => {
     dir = mkdtempSync(join(tmpdir(), 'murmur-push-'))
     useEnv({ DATA_DIR: dir, HERMES_URL: 'http://hermes.test:9119' })
     reload()
@@ -583,12 +617,17 @@ describe('from Murmur’s server to Apple and Google', () => {
     const at = `http://127.0.0.1:${(murmur.address() as net.AddressInfo).port}`
 
     // The app signs up as a browser would, with the forwarder's address for this device.
-    const signUp = await realFetch(`${at}/murmur/notifications/devices`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin: 'https://umbrel.local' },
-      body: JSON.stringify({ subscription: phone.subscription(ORIGIN + path) }),
-    })
-    const { device: id } = (await signUp.json()) as { device: string }
+    const signUp = async (to: string) => {
+      const res = await realFetch(`${at}/murmur/notifications/devices`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://umbrel.local' },
+        body: JSON.stringify({ subscription: phone.subscription(ORIGIN + to) }),
+      })
+      return ((await res.json()) as { device: string }).device
+    }
+    const forgotten = (device: string) =>
+      vi.waitFor(async () => expect(await (await realFetch(`${at}/murmur/notifications?device=${device}`)).json()).toMatchObject({ known: false }))
+    const id = await signUp(path)
     expect(tell).toBeDefined()
 
     const note: Note = { title: 'Atlas', body: 'Booked the 9:40 to Lisbon ✓', tag: 'murmur:chat:c1', href: '/chat/atlas/c1' }
@@ -611,12 +650,16 @@ describe('from Murmur’s server to Apple and Google', () => {
       data: { id: expect.any(String), href: '/chat/atlas/c1', hermes: expect.any(String) },
     })
 
-    // Apple says the device is gone: so does the forwarder, and Murmur forgets it.
+    // The app has forgotten this Murmur, which hears of it by its next note: that goes no further than the forwarder.
+    await fetch(ORIGIN + path, { method: 'DELETE' })
     tell!({ kind: 'note', note: { ...note, body: 'And the hotel.' } })
-    await vi.waitFor(async () => {
-      const known = await (await realFetch(`${at}/murmur/notifications?device=${id}`)).json()
-      expect(known).toMatchObject({ known: false })
-    })
+    await forgotten(id)
+    expect(sent).toHaveLength(1)
+
+    // It comes back, with new keys, and Apple says the device is gone: so does the forwarder, and Murmur forgets it.
+    const back = await signUp(`/apns/${token}/k2`)
+    tell!({ kind: 'note', note: { ...note, body: 'And a table for two.' } })
+    await forgotten(back)
     expect(sent).toHaveLength(2)
   })
 

@@ -287,6 +287,8 @@ export type Deps = {
   tell?: typeof fetch
   /** This machine's name on its network, in place of what it calls itself (the tests). */
   machine?: () => string
+  /** Told of each phone Murmur no longer knows (its notifications stop: notifications.ts). */
+  forgot?: (phone: string) => void
 }
 
 /** Turned off by hand: only turning it on in Settings changes that. */
@@ -695,12 +697,16 @@ export function createAnywhere(deps: Deps) {
       const drop = current.length >= MAX_PHONES ? current.length - (MAX_PHONES - 1) : 0
       const evicted = drop ? current.slice(0, drop) : []
       next = [...current.slice(drop), phone]
-      for (const gone of evicted) {
-        for (const call of calls) if (call.remoteId === gone.id) call.close('forgotten')
-      }
+      for (const gone of evicted) letGo(gone.id)
     }
     kept = { ...kept, phones: next }
     save()
+  }
+
+  /** A phone Murmur no longer knows is hung up on at once, and told nothing more. */
+  function letGo(id: string) {
+    for (const call of calls) if (call.remoteId === id) call.close('forgotten')
+    deps.forgot?.(id)
   }
 
   function seen(id: string) {
@@ -1091,7 +1097,7 @@ export function createAnywhere(deps: Deps) {
     if (!known(id)) return
     kept = { ...kept, phones: phones().filter((p) => p.id !== id) }
     save()
-    for (const call of calls) if (call.remoteId === id) call.close('forgotten')
+    letGo(id)
     void vouch()
   }
 
@@ -1190,9 +1196,10 @@ export const fallsBack = (relays: string[] | null) => sameRelays(relays, RELAYS)
  * If Anywhere was on, it's on again. `access`: the header that listener asks
  * of every request, in an app that keeps the server to itself (app.ts,
  * `requireHeader`), which Anywhere adds to a known phone's. `irohDir`: where
- * that app carries the library, when it isn't in node_modules.
+ * that app carries the library, when it isn't in node_modules. `forgot`: told
+ * of each phone Murmur no longer knows.
  */
-export function startAnywhere(listener: { port: number; host?: string; access?: Access; irohDir?: string }) {
+export function startAnywhere(listener: { port: number; host?: string; access?: Access; irohDir?: string; forgot?: Deps['forgot'] }) {
   void anywhere?.stop()
   anywhere = createAnywhere({
     library: () => loadIroh(listener.irohDir),
@@ -1203,6 +1210,7 @@ export function startAnywhere(listener: { port: number; host?: string; access?: 
     relays,
     gate,
     fallback: () => fallsBack(relays()),
+    forgot: listener.forgot,
   })
   void anywhere.resume()
 }

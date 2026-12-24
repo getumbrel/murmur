@@ -119,6 +119,55 @@ public enum Push {
     open(payload, in: subscriptions)?.note
   }
 
+  // ── Notes still on the phone ──────────────────────────────────────────────
+
+  /// Who a note is from, as far as this phone can tell.
+  public enum Sender: Equatable, Sendable {
+    /// A Murmur this phone knows.
+    case murmur(String)
+    /// Keys this phone no longer has: a Murmur it has forgotten, or one added again since. Nothing sent to them can be opened.
+    case stranger(key: String)
+    /// It doesn't say.
+    case unknown
+  }
+
+  /// A note still on the Lock Screen or in Notification Center: iOS's own id for it, and the id of the keys it was sent to
+  /// (`k`, which the forwarder puts there and the extension leaves).
+  public struct Shown: Equatable, Sendable {
+    public let id: String
+    public let key: String?
+
+    public init(id: String, payload: [AnyHashable: Any]) {
+      self.id = id
+      key = payload["k"] as? String
+    }
+  }
+
+  public static func sender(of note: Shown, among known: [String: Subscription]) -> Sender {
+    // (Sixteen bytes, as Subscriptions makes them: anything else was never one of this phone's.)
+    guard let key = note.key, Data(base64url: key)?.count == 16 else { return .unknown }
+    return known[key].map { .murmur($0.murmur) } ?? .stranger(key: key)
+  }
+
+  /// What goes once a Murmur is open. Its own notes are done with, as a messenger's are: what they say is there to be read.
+  /// Another Murmur's stay, since it isn't what's open. A stranger's go too, and so should the addresses they came to
+  /// (`strangers`, by key id), or its next one would only take their place.
+  public static func opening(_ murmur: String?, shown: [Shown], known: [String: Subscription]) -> (done: [String], strangers: [String]) {
+    var done: [String] = []
+    var strangers: [String] = []
+    for note in shown {
+      switch sender(of: note, among: known) {
+      case .murmur(let id): if id != murmur { continue }
+      case .stranger(let key): if !strangers.contains(key) { strangers.append(key) }
+      case .unknown: break
+      }
+      done.append(note.id)
+    }
+    return (done, strangers)
+  }
+
+  // ── Where a tap goes ──────────────────────────────────────────────────────
+
   /// Where a tap may open: a safe path of Murmur's own UI (never `//`, `\`, control chars, or `/__app`, `/murmur/`, `/hermes/`),
   /// with `?hermes=<id>` / `&hermes=<id>` appended when a valid `hermes` id is given. Nil when invalid or rejected.
   public static func place(_ href: String?, hermes: String? = nil) -> String? {
@@ -271,22 +320,20 @@ public final class Subscriptions: @unchecked Sendable {
     }
   }
 
-  private func coordinatedRead() -> [String: Subscription] {
-    var result: [String: Subscription] = [:]
-    coordinateRead { url in
-      if case .success(let decoded) = readRaw(at: url) {
-        result = decoded
-      }
-    }
+  /// Nil when the file can't be read (before the phone's first unlock, say), which isn't the same as there being none.
+  private func coordinatedRead() -> [String: Subscription]? {
+    var result: [String: Subscription]?
+    coordinateRead { url in result = try? readRaw(at: url).get() }
     return result
   }
 
-  public var all: [String: Subscription] {
+  /// Every one this phone has, or nil when they can't be read just now: whoever a note is from, it's no stranger's for that.
+  public var all: [String: Subscription]? {
     lock.withLock { coordinatedRead() }
   }
 
   public func subscription(_ id: String) -> Subscription? {
-    lock.withLock { coordinatedRead()[id] }
+    lock.withLock { coordinatedRead()?[id] }
   }
 
   /// This Murmur's subscription for that push key, made the first time it's asked for. One made for an older key goes:
@@ -322,16 +369,19 @@ public final class Subscriptions: @unchecked Sendable {
     }
   }
 
-  /// A Murmur forgotten takes its subscriptions along: what it sends from then on can't be opened.
-  public func forget(murmur: String) {
+  /// A Murmur forgotten takes its subscriptions along: what it sends from then on can't be opened. Returns the ids of the
+  /// keys that went, for the addresses they were in.
+  @discardableResult
+  public func forget(murmur: String) -> [String] {
     lock.withLock {
+      var gone: [String] = []
       coordinateWrite { url in
         guard case .success(let all) = readRaw(at: url) else { return }
         let kept = all.filter { $0.value.murmur != murmur }
-        if kept.count != all.count, let data = try? JSONEncoder().encode(kept) {
-          try? SecureFile.write(data, to: url)
-        }
+        guard kept.count != all.count, let data = try? JSONEncoder().encode(kept), (try? SecureFile.write(data, to: url)) != nil else { return }
+        gone = all.keys.filter { kept[$0] == nil }
       }
+      return gone
     }
   }
 }

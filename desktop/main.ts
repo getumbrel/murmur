@@ -251,9 +251,23 @@ nativeTheme.on('updated', () => {
 // ── Notifications ───────────────────────────────────────────────────────────
 // Murmur's server notices what agents do and hands each note here
 // (server/notifications.ts), so they come from the app, whatever the window
-// is doing: one per chat or group, the newest replacing the one before.
+// is doing: one per chat or group, the newest replacing the one before. Coming
+// to a window takes them all away, and one that lands while you're in one is
+// only a banner: what's new is on the chats themselves.
 
 const notes = new Map<string, Notification>()
+/** As long as a banner is up, on most systems. */
+const BANNER_MS = 6_000
+
+// (Windows and macOS keep one in their own list once its banner has gone, and take it out when it's closed.)
+function clearNote(tag: string, notice: Notification) {
+  if (notes.get(tag) !== notice) return
+  notes.delete(tag)
+  notice.close()
+}
+
+// After a beat: a click on one brings the window forward too, and is heard first.
+app.on('browser-window-focus', () => setTimeout(() => notes.forEach((notice, tag) => clearNote(tag, notice)), 500))
 
 function notify(note: NativeNote) {
   if (!Notification.isSupported()) return
@@ -269,9 +283,9 @@ function notify(note: NativeNote) {
     if (main.webContents.isLoading()) void main.loadURL(new URL(link, origin).href)
     else main.webContents.send('murmur:open', { href: note.href, hermes: note.hermes })
   })
-  notice.on('close', () => notes.get(note.tag) === notice && notes.delete(note.tag))
   notes.set(note.tag, notice)
   notice.show()
+  if (BrowserWindow.getFocusedWindow()) setTimeout(() => BrowserWindow.getFocusedWindow() && clearNote(note.tag, notice), BANNER_MS)
 }
 
 // ── What the page may do ─────────────────────────────────────────────────────

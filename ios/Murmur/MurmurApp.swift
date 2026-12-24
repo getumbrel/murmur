@@ -37,6 +37,7 @@ struct MurmurApp: App {
           case .active:
             model.foreground()
             Working.shared.foreground()
+            model.caughtUp()
           case .background:
             model.background()
             Working.shared.background()

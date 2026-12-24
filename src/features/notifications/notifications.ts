@@ -149,6 +149,9 @@ async function askApp(ask = false): Promise<Permission> {
 
 type NativeSubscription = { endpoint: string; keys: { p256dh: string; auth: string } }
 
+/** Which of the phones in Settings › Devices this is, in the app: one forgotten there isn't told anything more. */
+const phone = native?.anywhere?.id?.toLowerCase()
+
 /** Subscribe this browser and tell Murmur's server about it. Throws Unreachable, or a push error. */
 async function signUp(given?: { key?: string; subscription?: NativeSubscription | null }) {
   if (support === 'desktop') return saveDevice((await server<{ device: string }>('POST', '/murmur/notifications/devices', { native: true })).device)
@@ -161,6 +164,7 @@ async function signUp(given?: { key?: string; subscription?: NativeSubscription 
     const { device } = await server<{ device: string }>('POST', '/murmur/notifications/devices', {
       subscription,
       ...(previous && previous !== subscription.endpoint && { previous }),
+      ...(phone && { phone }),
     })
     write(ENDPOINT_KEY, subscription.endpoint)
     return saveDevice(device)
@@ -244,7 +248,8 @@ async function runSync() {
   if (!isOn()) return
   const { device } = useNotifications.getState()
   try {
-    const status = await server<{ key: string; known: boolean }>('GET', `/murmur/notifications?device=${encodeURIComponent(device ?? '')}`)
+    const which = `device=${encodeURIComponent(device ?? '')}${support === 'app' && phone ? `&phone=${phone}` : ''}`
+    const status = await server<{ key: string; known: boolean }>('GET', `/murmur/notifications?${which}`)
     if (support === 'app') {
       const subscription = await native!.notifications!.subscribe(status.key).catch(() => null)
       const current = !!subscription && subscription.endpoint === read(ENDPOINT_KEY)

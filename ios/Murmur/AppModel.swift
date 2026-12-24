@@ -315,7 +315,10 @@ final class AppModel: ObservableObject {
       MainActor.assumeIsolated { self?.forgot(id) }
     }
     relay.onNetworkChange = { [weak self] in
-      MainActor.assumeIsolated { self?.preconnect() }
+      MainActor.assumeIsolated {
+        self?.preconnect()
+        self?.caughtUp()
+      }
     }
     unstick()
     foreground()
@@ -504,6 +507,7 @@ final class AppModel: ObservableObject {
   private func changed(to server: Server?) {
     stopPreconnecting()
     known = server
+    caughtUp()
     guard let server else {
       // The last one forgotten: nothing to show but the app's own page, which is where it was forgotten.
       murmur = nil
@@ -525,6 +529,7 @@ final class AppModel: ObservableObject {
   private func forgot(_ id: String) {
     Notifier.shared.forget(id)
     Working.shared.forget(id)
+    caughtUp()
     let page = Page(kind: .murmur(id), path: "/")
     page.forgetPlace()
     whole.remove(page.store)
@@ -573,6 +578,13 @@ final class AppModel: ObservableObject {
       await carrier.preconnect(remote, relay: relay)
       if !Task.isCancelled { self?.preconnecting = nil }
     }
+  }
+
+  /// Murmur is in front of the person, or another of theirs now is: whatever this phone has been telling them about it has
+  /// been told, and goes from the Lock Screen by itself.
+  func caughtUp() {
+    Notifier.shared.caughtUp()
+    Working.shared.caughtUp()
   }
 
   /// iOS takes a suspended app's listening socket back without saying so, so the relay is never left up while the app sleeps.

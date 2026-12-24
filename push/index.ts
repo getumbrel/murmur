@@ -4,7 +4,7 @@
 // piece Umbrel runs for everyone: Murmur's server sends it each note as to any
 // push service, already encrypted for one device, and it hands that on to Apple
 // or Google (forwarder.ts, apns.ts, fcm.ts). It sees a device's token and
-// ciphertext, keeps nothing, and can read nothing: only a Live Activity's one
+// ciphertext, writes nothing down, and can read nothing: only a Live Activity's one
 // word (working, asking, done), which iOS reads itself. See push/README.md.
 //
 // Settings, from the environment only:

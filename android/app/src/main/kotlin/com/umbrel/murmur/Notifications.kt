@@ -31,6 +31,7 @@ import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Log
+import android.view.accessibility.AccessibilityManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -63,6 +64,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlin.concurrent.thread
 
 object Notifier {
   /** The forwarder this build signs up at, from the build value MURMUR_PUSH_URL (empty in the repository): https only. */
@@ -277,7 +279,7 @@ object Notifier {
   private fun retire(murmur: String, session: Long, persist: (Long) -> Boolean) {
     work.execute {
       if (generation(murmur) != session) return@execute
-      val removed = runCatching { subscriptions.forget(murmur) }.isSuccess
+      val removed = runCatching { subscriptions.forget(murmur) }.onSuccess(::leave).isSuccess
       val saved = runCatching { persist(session) }.getOrDefault(false)
       synchronized(this) {
         if (generation(murmur) != session) return@synchronized
@@ -286,6 +288,18 @@ object Notifier {
           retired.remove(murmur)
         } else main.postDelayed({ retire(murmur, session, persist) }, 3000)
       }
+    }
+  }
+
+  /**
+   * Leaves the addresses these keys were in, which this device no longer has: the Murmur still sending to them then
+   * forgets it, rather than waking it for nothing. Not waited on: if it isn't heard, the next one to come has it said again.
+   */
+  private fun leave(keys: Set<String>) {
+    if (keys.isEmpty()) return
+    thread(name = "Murmur leaving") {
+      val token = token() ?: return@thread
+      for (key in keys) if (Push.leave("$forwarder/fcm/$token/$key")) Log.i(TAG, "Notifications: left an address this device has no keys for")
     }
   }
 
@@ -299,9 +313,12 @@ object Notifier {
    */
   @SuppressLint("MissingPermission")
   fun show(context: Context, data: Map<String, String>) {
-    val keys = data["k"]?.let { subscriptions.subscription(it) }
+    val id = data["k"]?.takeIf { Push.unb64(it)?.size == 16 } ?: return
+    val all = subscriptions.all
+    val keys = all?.get(id)
     if (keys == null) {
       Log.i(TAG, "Notifications: one for keys this device no longer has, let go")
+      if (all != null) leave(setOf(id))
       return
     }
     if (keys.murmur in retired) return
@@ -324,7 +341,7 @@ object Notifier {
       null
     }
     val envelope = plain?.decodeToString()?.json()
-    if (generation(keys.murmur) != session || keys.murmur in retired || subscriptions.subscription(data.getValue("k")) != keys) return
+    if (generation(keys.murmur) != session || keys.murmur in retired || subscriptions.subscription(id) != keys) return
     val live = envelope?.get("live")
     if (live != null) {
       Working.push(keys.murmur, live.toString(), session, owner)
@@ -349,8 +366,9 @@ object Notifier {
     return PendingIntent.getActivity(context, tag.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   }
 
+  /** `passing`: it's about the Murmur the person is in, whose chats say by themselves that they're new, so it doesn't stay. */
   @SuppressLint("MissingPermission")
-  internal fun showNote(context: Context, tag: String, note: Push.Note?, agent: Agent?, asking: Boolean, alert: Boolean) {
+  internal fun showNote(context: Context, tag: String, note: Push.Note?, agent: Agent?, asking: Boolean, alert: Boolean, passing: Boolean = false) {
     channels(context)
     // Murmur's server holds back the one about what the person is looking at, so with the app in front this is another
     // chat's: it slides down to be tapped across to, without a sound.
@@ -381,12 +399,20 @@ object Notifier {
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setPublicVersion(public)
       .setAutoCancel(true)
+      .setTimeoutAfter(if (passing) banner(context) else 0)
       .build()
     try {
       NotificationManagerCompat.from(context).notify(tag, NOTE, notification)
     } catch (_: SecurityException) {
       // Not allowed any longer: Murmur hears so the next time the page looks.
     }
+  }
+
+  /** As long as Android has a note slid down, a moment over: longer for someone who has asked for more time to read one. */
+  private fun banner(context: Context): Long {
+    val usual = 6_000
+    val parts = AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_ICONS or AccessibilityManager.FLAG_CONTENT_CONTROLS
+    return (context.getSystemService<AccessibilityManager>()?.getRecommendedTimeoutMillis(usual, parts) ?: usual).toLong()
   }
 
   /**

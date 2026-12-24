@@ -18,7 +18,7 @@ It also moves the app's Live Activity, "an agent at work", once the app is off t
 - **It sees** a device's Apple token (in the address), which of that device's keys a note is for, and the note encrypted for that device alone (RFC 8291). It can't read it: only the device has the key.
 - **Apple sees** the same, plus one line every notification carries ("Something new from your agents."), which the device replaces with the note itself once it has read it. If it can't, that line is what shows.
 - **Google sees** the same as Apple, without even that line: a phone's Google token, the key id and the ciphertext, as a data message that only the app's own code reads (it has no `notification` part for Android to show by itself). The app opens it with the device's keys and shows it; if it can't, it shows that same general line.
-- **It keeps nothing.** No database, nothing on disk. In memory it keeps a bounded count of hashed tokens for the last minute (at most 120 a minute per device, and 60 per key so one Murmur can't crowd out another).
+- **It keeps nothing.** No database, nothing on disk. In memory it keeps a bounded count of hashed tokens for the last minute (at most 120 a minute per device, and 60 per key so one Murmur can't crowd out another), and the last 10,000 addresses that apps have [left](#leaving), hashed too.
 - **It logs nothing of anyone's**: no token, key id or note. Only what happened, such as Apple turning one away and why.
 - **iOS reads a Live Activity’s state itself.** The public fields are the state, revision, question digest and any wait time. The widget can open the rest.
 
@@ -43,6 +43,14 @@ What Apple gets:
 ```
 
 with `apns-push-type: alert`, `apns-priority: 10`, `apns-expiration` from the request's `TTL`, and `apns-collapse-id` from its `Topic`, if it has one.
+
+### Leaving
+
+```
+DELETE https://<forwarder>/apns/<device token>/<key id>
+```
+
+A phone that forgets a Murmur drops the keys it made for it, and leaves the address, as a browser unsubscribes from its push service (`204`; an Android phone's `/fcm/` address is left the same way). That Murmur may never hear of it: it can be off, or out of reach. Whatever it still sends is answered `410`, so it forgets the device, and the phone never has to show "Something new from your agents." for a note it can't read. No signature is asked for: only that phone and that Murmur know the address. After a restart the forwarder has forgotten; a note that then reaches the phone has the app, once it's opened, leave again.
 
 ## For an Android phone
 

@@ -44,11 +44,18 @@ function browser({ shell = SHELL as typeof SHELL | null, patience = 3000 } = {})
     return res
   }
   const listeners: Record<string, (event: any) => void> = {}
+  const notices: { title: string; tag?: string }[] = []
+  /** What an open Murmur page was told. */
+  const told: unknown[] = []
   const self = {
     location: { origin: ORIGIN },
     addEventListener: (type: string, fn: (event: any) => void) => (listeners[type] = fn),
     skipWaiting: () => {},
-    clients: { claim: async () => {} },
+    clients: { claim: async () => {}, matchAll: async () => [{ postMessage: (message: unknown) => told.push(message) }] },
+    registration: {
+      showNotification: async (title: string, options: { tag?: string }) => void notices.push({ title, tag: options.tag }),
+      pushManager: { getSubscription: async () => null },
+    },
   }
   const source = SOURCE.replace('const SHELL = null', `const SHELL = ${JSON.stringify(shell)}`).replace(
     'const PATIENCE = 3000',
@@ -80,6 +87,9 @@ function browser({ shell = SHELL as typeof SHELL | null, patience = 3000 } = {})
     server,
     keep: () => send('message', { data: { type: 'murmur:keep' } }),
     get,
+    notices,
+    told,
+    push: (notification: object) => send('push', { data: { json: () => ({ notification }) } }),
   }
 }
 
@@ -194,5 +204,14 @@ describe('the service worker keeping the app', () => {
     await b.keep()
     expect(b.stores.size).toBe(0)
     expect(await b.get('/')).toBeUndefined()
+  })
+})
+
+describe('the service worker showing notifications', () => {
+  it('shows every push, and says so to an open Murmur, which knows whether you’re there to see it', async () => {
+    const b = browser()
+    await b.push({ title: 'Atlas', body: 'Your list is ready', tag: 'murmur:chat:c1', data: { id: 'n1' } })
+    expect(b.notices).toEqual([{ title: 'Atlas', tag: 'murmur:chat:c1' }])
+    expect(b.told).toEqual([{ type: 'murmur:noted' }])
   })
 })

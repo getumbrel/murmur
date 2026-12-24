@@ -16,6 +16,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import java.io.File
 import java.math.BigInteger
+import java.net.HttpURLConnection
+import java.net.URI
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.SecureRandom
@@ -196,6 +198,27 @@ public object Push {
     return before + (if ('?' in before) "&" else "?") + "hermes=" + hermes + after
   }
 
+  /**
+   * Leaves an address at the forwarder, whose keys this device no longer has (push/README.md, "Leaving"). It turns away
+   * what's still sent there, so the Murmur sending it forgets this device. True once the forwarder has said it will.
+   */
+  public fun leave(address: String): Boolean = try {
+    val connection = URI(address).toURL().openConnection() as HttpURLConnection
+    try {
+      connection.requestMethod = "DELETE"
+      connection.instanceFollowRedirects = false
+      connection.connectTimeout = PATIENCE_MS
+      connection.readTimeout = PATIENCE_MS
+      connection.responseCode == 204
+    } finally {
+      connection.disconnect()
+    }
+  } catch (_: Exception) {
+    false
+  }
+
+  private const val PATIENCE_MS = 10_000
+
   internal fun b64(data: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(data)
 
   /** Base64url, with or without its padding (as Murmur's server and a push payload write it). Null when it isn't. */
@@ -308,13 +331,14 @@ public class Subscriptions(private val file: File, private val seal: Seal = Seal
   private val lock = Any()
   private val random = SecureRandom()
 
-  private fun read(): Map<String, Subscription> {
+  /** Null when the file can't be read: as good as none for making new ones, but not the same as there being none. */
+  private fun read(): Map<String, Subscription>? {
     if (!file.exists()) return emptyMap()
     return try {
-      val plain = seal.open(file.readBytes()) ?: return emptyMap()
+      val plain = seal.open(file.readBytes()) ?: return null
       Json.parseToJsonElement(plain.decodeToString()).jsonObject.mapNotNull { (id, value) -> (value as? JsonObject)?.let(Subscription::of)?.let { id to it } }.toMap()
     } catch (_: Exception) {
-      emptyMap()
+      null
     }
   }
 
@@ -323,16 +347,17 @@ public class Subscriptions(private val file: File, private val seal: Seal = Seal
     Storage.write(file, seal.close(json))
   }
 
-  public val all: Map<String, Subscription> get() = synchronized(lock) { read() }
+  /** Every one this device has, or null when they can't be read just now: keys that aren't among them then may still be its own. */
+  public val all: Map<String, Subscription>? get() = synchronized(lock) { read() }
 
-  public fun subscription(id: String): Subscription? = synchronized(lock) { read()[id] }
+  public fun subscription(id: String): Subscription? = synchronized(lock) { read()?.get(id) }
 
   /**
    * This Murmur's subscription for that push key, made the first time it's asked for. One made for an older key goes:
    * Murmur no longer sends with it.
    */
   public fun subscription(murmur: String, key: String, owner: String? = null): Pair<String, Subscription> = synchronized(lock) {
-    val all = read()
+    val all = read().orEmpty()
     all.entries.firstOrNull { it.value.murmur == murmur && it.value.key == key && it.value.owner == owner }?.let { return it.key to it.value }
     val id = Push.b64(ByteArray(16).also(random::nextBytes))
     val made = Subscription.make(murmur, key, random).copy(owner = owner)
@@ -340,10 +365,14 @@ public class Subscriptions(private val file: File, private val seal: Seal = Seal
     id to made
   }
 
-  /** A Murmur forgotten takes its subscriptions along: what it sends from then on can't be opened. */
-  public fun forget(murmur: String): Unit = synchronized(lock) {
-    val all = read()
+  /**
+   * A Murmur forgotten takes its subscriptions along: what it sends from then on can't be opened. Returns the ids of the
+   * keys that went, for the addresses they were in.
+   */
+  public fun forget(murmur: String): Set<String> = synchronized(lock) {
+    val all = read().orEmpty()
     val kept = all.filterValues { it.murmur != murmur }
     if (kept.size != all.size) write(kept)
+    all.keys - kept.keys
   }
 }

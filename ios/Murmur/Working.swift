@@ -45,8 +45,9 @@ final class Working {
     let owner: Owner
     let activity: Activity<WorkAttributes>
     let entry: Entry
+    /// Found at launch, from an earlier one: Murmur has its address already.
+    let adopted: Bool
     var reader: LiveSelection
-    var away = false
     var tasks: [Task<Void, Never>] = []
     var tail: Task<Void, Never>?
     var revision = 0
@@ -62,13 +63,17 @@ final class Working {
     var restored: WorkState?
     var sending: LivePermit?
 
-    init(_ activity: Activity<WorkAttributes>, _ entry: Entry, owner: Owner) {
+    init(_ activity: Activity<WorkAttributes>, _ entry: Entry, owner: Owner, adopted: Bool) {
       self.owner = owner
       self.activity = activity
       self.entry = entry
+      self.adopted = adopted
       reader = LiveSelection(entry.state)
     }
   }
+
+  /// Murmur isn't in front of the person, so work that finishes is news to them: its card says "Done" for a while.
+  private var away: Bool { UIApplication.shared.applicationState != .active }
 
   private var kept: [Key: Kept] = [:]
   private var started: [Key: Date] = [:]
@@ -244,6 +249,8 @@ final class Working {
       #if DEBUG && targetEnvironment(simulator)
         if card.attributes.ownership == "sample" { continue }
       #endif
+      // (One that has ended has nothing left to follow. It says "Done" until its time is up, or Murmur is open.)
+      if card.activityState == .ended { continue }
       adopting[card.id] = Task {
         defer { self.adopting[card.id] = nil }
         let a = card.attributes
@@ -269,7 +276,7 @@ final class Working {
         let entry = Entry(key: Key(id: owner.id, href: a.href), tag: tag, hermes: hermes, agent: agent,
           name: a.name, hue: a.hue, seed: a.seed, title: a.title, since: a.since, state: state)
         guard self.kept[entry.key] == nil else { await card.end(nil, dismissalPolicy: .immediate); return }
-        self.watch(card, entry, owner: owner, away: true)
+        self.watch(card, entry, owner: owner, adopted: true)
       }
     }
   }
@@ -288,8 +295,18 @@ final class Working {
     }
   }
 
+  /// Murmur is open, so what finished while it wasn't is there to be read: a card that says "Done" has said it, and goes
+  /// now rather than when its time is up. Another Murmur's stays, and so does one for work still going, or waiting on them.
+  func caughtUp() {
+    guard !away else { return }
+    let open = relay.server?.id, known = relay.servers.map(\.id)
+    for card in Activity<WorkAttributes>.activities where card.activityState == .ended {
+      let id = card.attributes.murmurId
+      if id == open || !known.contains(id) { Task { await card.end(nil, dismissalPolicy: .immediate) } }
+    }
+  }
+
   func background() {
-    for each in kept.values { each.away = true }
     for task in waiting.values { task.cancel() }
     heard.removeAll()
   }
@@ -378,7 +395,7 @@ final class Working {
     for (key, each) in kept where key.id == id {
       guard let entry = now[key] else {
         if complete && rows.isEmpty && each.reader.state.rev == nil {
-          finish(each, done: each.away && looking != key.href && each.reader.state.state != .waiting)
+          finish(each, done: away && looking != key.href && each.reader.state.state != .waiting)
         } else { reconcile(each) }
         continue
       }
@@ -460,16 +477,15 @@ final class Working {
     do {
       let first = LiveSelection(entry.state).state.withoutActions
       let card = try Activity.request(attributes: a, content: content(first, since: entry.since), pushType: .token)
-      watch(card, entry, owner: owner, away: false)
+      watch(card, entry, owner: owner, adopted: false)
     } catch {
       log.info("Work start: \((error as NSError).code, privacy: .public)")
     }
   }
 
-  private func watch(_ card: Activity<WorkAttributes>, _ entry: Entry, owner: Owner, away: Bool) {
-    let each = Kept(card, entry, owner: owner)
-    each.away = away
-    if away && entry.state.delivery == nil { each.restored = entry.state }
+  private func watch(_ card: Activity<WorkAttributes>, _ entry: Entry, owner: Owner, adopted: Bool) {
+    let each = Kept(card, entry, owner: owner, adopted: adopted)
+    if adopted && entry.state.delivery == nil { each.restored = entry.state }
     started[entry.key] = entry.since
     kept[entry.key] = each
     each.tasks = [
@@ -488,7 +504,11 @@ final class Working {
       Task {
         for await state in card.activityStateUpdates {
           guard !Task.isCancelled, self.kept[entry.key] === each else { return }
-          if state == .ended || state == .dismissed { self.remove(each); return }
+          if state == .ended || state == .dismissed {
+            self.remove(each)
+            self.caughtUp()
+            return
+          }
           if state == .stale { self.checkExpiry(each) }
         }
       },
@@ -561,7 +581,7 @@ final class Working {
     remember(next.rev, for: route(each.entry))
     if next.state == .gone || next.state == .done {
       retired[each.entry.key, default: []].insert(each.entry.since)
-      finish(each, done: next.state == .done && each.away)
+      finish(each, done: next.state == .done && away)
       return
     }
     if next.state == .waiting, let deadline = next.deadline,
@@ -628,6 +648,8 @@ final class Working {
     Task {
       await each.tail?.value
       await each.activity.end(ActivityContent(state: last, staleDate: nil, relevanceScore: last.relevance), dismissalPolicy: policy)
+      // (Murmur may have come to the front while it was being told.)
+      if done { self.caughtUp() }
     }
   }
 
@@ -637,7 +659,7 @@ final class Working {
       let address = LiveWork.address(forwarder: forwarder, token: token)
       if each.desired != address, each.desired != nil { reconcile(each) }
       each.desired = address
-      if each.away { each.addresses.insert(address) }
+      if each.adopted { each.addresses.insert(address) }
     }
     if renew { each.registered = nil }
     guard !each.registering else { return }

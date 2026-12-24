@@ -152,6 +152,7 @@ async function show({ title = 'Murmur', navigate, data, ...options }, catchingUp
   if (again && catchingUp) return
   const quiet = (again || (catchingUp && !data?.ask)) && { renotify: false, silent: true }
   await self.registration.showNotification(title, { ...options, ...quiet, data: { ...data, navigate } })
+  for (const page of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) page.postMessage({ type: 'murmur:noted' })
   if (data?.id) await shown.add(data.id)
 }
 

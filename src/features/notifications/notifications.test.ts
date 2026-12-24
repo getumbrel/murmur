@@ -20,7 +20,7 @@ async function load({
   storage = {},
   known = true,
 }: {
-  app?: { permission: Permission; token?: string | null; answers?: Permission }
+  app?: { permission: Permission; token?: string | null; answers?: Permission; id?: string }
   storage?: Record<string, string>
   known?: boolean
 }) {
@@ -38,6 +38,7 @@ async function load({
     platform: 'ios',
     version: '1.0',
     haptic() {},
+    ...(app.id && { anywhere: { id: app.id } }),
     notifications: {
       permission: async () => device!.permission,
       request: async () => {
@@ -163,6 +164,20 @@ describe('in Murmur’s own app', () => {
     expect(signUps()).toEqual([{ method: 'POST', path: '/murmur/notifications/devices', body: { subscription: { endpoint: address('aa'), keys } } }])
     expect(sent.filter((s) => s.method === 'GET')).toHaveLength(1)
     expect(page.device!.subscribed).toEqual([KEY])
+  })
+
+  it('says which of Murmur’s phones it is, so one forgotten there hears nothing more', async () => {
+    const id = 'AB'.repeat(32)
+    const page = await load({ app: { permission: 'granted', id } })
+    await page.syncNotifications()
+    expect(signUps()[0].body).toMatchObject({ phone: 'ab'.repeat(32) })
+
+    // Signed up before it said so: Murmur, asked about the two together, doesn't know it, and is told once.
+    const storage = { 'murmur:notifications': 'on', 'murmur:notifications-device': 'phone-0', 'murmur:notifications-endpoint': address('aa') }
+    const again = await load({ app: { permission: 'granted', token: 'aa', id }, storage, known: false })
+    await again.syncNotifications()
+    expect(sent[0].path).toBe(`/murmur/notifications?device=phone-0&phone=${'ab'.repeat(32)}`)
+    expect(signUps()).toHaveLength(1)
   })
 
   it('self-heals cold-start failure, token rotation, and post-410 loss on foreground while granted', async () => {

@@ -10,12 +10,14 @@
 //   GET  /                     → one plain line saying what this is
 //   POST /apns/<token>/<kid>   a Web Push request → 201, or 400/404/410/413/429/501/502/503
 //   POST /fcm/<token>/<kid>    the same, for an Android phone, through Google → the same answers
+//   DELETE, at either          the app no longer has those keys → 204: what's still sent there is 410
 //   POST /apns-live/<token>    {state, sealed?, until?}, signed the same → the same answers
 //
 // A note goes on to Apple (apns.ts) or Google (fcm.ts) as it came; a Live
 // Activity's state, in a payload the forwarder makes itself. A door whose
 // service isn't set up answers 501. Nothing is kept but a count
-// of each device's last minute, in memory; nothing anyone sent is logged.
+// of each device's last minute, and the addresses its app has left, hashed and
+// in memory; nothing anyone sent is logged.
 
 import type http from 'node:http'
 import { createHash, createPublicKey, createVerify } from 'node:crypto'
@@ -47,6 +49,8 @@ const MAX_SIGNED_MS = 24 * 60 * 60 * 1000
 const MINUTE = 60_000
 /** Hard cap on in-memory rate-limit entries so random tokens can't exhaust RAM. */
 export const MAX_TRACKED = 100_000
+/** How many of the addresses apps have left it remembers: each is needed only until its Murmur next sends something. */
+const MAX_LEFT = 10_000
 
 /** Room for 1024 base64url characters beside the state and time. */
 export const MAX_LIVE_BODY = 1400
@@ -169,13 +173,22 @@ export function createForwarder(options: ForwarderOptions) {
     counts.set(key, { since: now, count: 1 })
   }
 
+  /** The addresses apps have left, hashed, the newest last. */
+  const left = new Set<string>()
+  const addressKey = (token: string, kid: string) => digest(`k\0${token}\0${kid}`)
+
+  function leave(token: string, kid: string) {
+    left.add(addressKey(token, kid))
+    if (left.size > MAX_LEFT) left.delete(left.values().next().value!)
+  }
+
   /** Seconds until a device (or device+key pair) may be sent another, or 0 now (and counted). */
   function wait(token: string, kid?: string) {
     const now = Date.now()
     const tokenKey = digest(`t\0${token}`)
     const tokenEntry = active(tokenKey, now)
     if (tokenEntry && tokenEntry.count >= limit) return Math.ceil((tokenEntry.since + MINUTE - now) / 1000)
-    const pairKey = kid ? digest(`k\0${token}\0${kid}`) : undefined
+    const pairKey = kid ? addressKey(token, kid) : undefined
     const pairEntry = pairKey ? active(pairKey, now) : undefined
     if (pairEntry && pairEntry.count >= keyLimit) return Math.ceil((pairEntry.since + MINUTE - now) / 1000)
     bump(tokenKey, tokenEntry, now)
@@ -236,14 +249,23 @@ export function createForwarder(options: ForwarderOptions) {
     const google = FCM.exec(path)
     const route = apple ?? google
     const live = LIVE.exec(path)
-    if ((!route && !live) || req.method !== 'POST') return reply(res, 404)
+    const leaving = !!route && req.method === 'DELETE'
+    if ((!route && !live) || (req.method !== 'POST' && !leaving)) return reply(res, 404)
+    const [, rawToken, kid] = (route ?? live)!
+    // Apple's hex tokens are case-insensitive; normalize early so mixed case can't bypass limits or split caches.
+    const token = google ? rawToken : rawToken.toLowerCase()
+    // As a browser unsubscribes: a phone that has forgotten a Murmur, which may still be sending. Only the two of them
+    // know the address.
+    if (leaving) {
+      const later = wait(token, kid)
+      if (later) return reply(res, 429, { 'retry-after': String(later) })
+      leave(token, kid)
+      return reply(res, 204)
+    }
     // A door this forwarder wasn't given the key for. (Not 404 or 410: Murmur's server would forget every phone that
     // signed up here, for a forwarder that's only set up wrong.)
     const to = live ? options.update : google ? options.fcm : options.deliver
     if (!to) return reply(res, 501)
-    const [, rawToken, kid] = (route ?? live)!
-    // Apple's hex tokens are case-insensitive; normalize early so mixed case can't bypass limits or split caches.
-    const token = google ? rawToken : rawToken.toLowerCase()
     const max = live ? MAX_LIVE_BODY : MAX_BODY
 
     const ttl = Number(req.headers.ttl)
@@ -268,6 +290,7 @@ export function createForwarder(options: ForwarderOptions) {
     }
     const content = live ? contentOf(body) : undefined
     if (live ? !content : !sealed(body)) return reply(res, 400)
+    if (route && left.has(addressKey(token, kid))) return reply(res, 410)
 
     // Count only after the request and body are valid so malformed traffic can't pollute rate-limit state.
     // (Apple's and Google's tokens never look alike, so they share the map.)

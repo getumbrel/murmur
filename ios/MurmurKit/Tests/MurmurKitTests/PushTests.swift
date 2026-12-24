@@ -169,12 +169,13 @@ final class PushTests: XCTestCase {
     XCTAssertNotEqual(renewed, id)
     XCTAssertNil(other.subscription(id))
 
-    // Another Murmur's are its own; forgetting one leaves the other.
+    // Another Murmur's are its own; forgetting one leaves the other, and says which keys went.
     let (elsewhere, _) = try XCTUnwrap(store.subscription(murmur: "http://studio.local:3000", key: "k"))
-    store.forget(murmur: "http://umbrel.local:18793")
+    XCTAssertEqual(store.forget(murmur: "http://umbrel.local:18793"), [renewed])
+    XCTAssertEqual(store.forget(murmur: "http://umbrel.local:18793"), [])
     XCTAssertNil(other.subscription(renewed))
     XCTAssertNotNil(other.subscription(elsewhere))
-    XCTAssertEqual(Set(other.all.keys), [elsewhere])
+    XCTAssertEqual(try XCTUnwrap(other.all).map(\.key), [elsewhere])
 
     // What the forwarder hands Apple is opened with the subscription its key id names; anything else is nothing.
     let mine = try XCTUnwrap(other.subscription(elsewhere))
@@ -194,6 +195,38 @@ final class PushTests: XCTestCase {
     XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
   }
 
+  func testOpeningAMurmurIsDoneWithItsOwnNotesAndAStrangers() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("murmur-push-shown-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = Subscriptions(file: folder.appendingPathComponent("subscriptions.json"))
+    let (forgotten, _) = try XCTUnwrap(store.subscription(murmur: "home", key: "k"))
+    store.forget(murmur: "home")
+    let (home, _) = try XCTUnwrap(store.subscription(murmur: "home", key: "k"))
+    let (studio, _) = try XCTUnwrap(store.subscription(murmur: "studio", key: "k"))
+    let known = try XCTUnwrap(store.all)
+
+    // As the extension leaves them once opened, and as the forwarder sends them, for one it couldn't.
+    let shown = [
+      Push.Shown(id: "reply", payload: ["k": home, "murmur": "home", "href": "/chat/basil/1", "hermes": "h1"]),
+      Push.Shown(id: "routine", payload: ["k": home, "m": "sealed"]),
+      Push.Shown(id: "other", payload: ["k": studio, "murmur": "studio", "href": "/chat/wren/2"]),
+      Push.Shown(id: "stray 1", payload: ["k": forgotten, "m": "sealed"]),
+      Push.Shown(id: "stray 2", payload: ["k": forgotten, "m": "sealed"]),
+      Push.Shown(id: "odd", payload: ["k": "not one of ours"]),
+      Push.Shown(id: "bare", payload: [:]),
+    ]
+    XCTAssertEqual(shown.map { Push.sender(of: $0, among: known) }, [
+      .murmur("home"), .murmur("home"), .murmur("studio"), .stranger(key: forgotten), .stranger(key: forgotten), .unknown, .unknown,
+    ])
+
+    let here = Push.opening("home", shown: shown, known: known)
+    XCTAssertEqual(here.done, ["reply", "routine", "stray 1", "stray 2", "odd", "bare"])
+    XCTAssertEqual(here.strangers, [forgotten])
+    XCTAssertEqual(Push.opening("studio", shown: shown, known: known).done, ["other", "stray 1", "stray 2", "odd", "bare"])
+    // With no Murmur left, there's nobody's news to keep.
+    XCTAssertEqual(Push.opening(nil, shown: Array(shown.suffix(4)), known: [:]).done, ["stray 1", "stray 2", "odd", "bare"])
+  }
+
   func testCorruptSubscriptionsFileIsNotWipedAndWriteFailureReturnsNil() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("murmur-push-corrupt-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -204,7 +237,10 @@ final class PushTests: XCTestCase {
 
     let store = Subscriptions(file: file)
     XCTAssertNil(store.subscription(murmur: "m1", key: "k1"))
-    store.forget(murmur: "m1")
+    XCTAssertEqual(store.forget(murmur: "m1"), [])
+    // Not being able to read them isn't having none: no note is a stranger's for that.
+    XCTAssertNil(store.all)
+    XCTAssertEqual(Subscriptions(file: folder.appendingPathComponent("none.json")).all?.count, 0)
     // Corrupt file must remain intact on disk (never silently wiped).
     XCTAssertEqual(try Data(contentsOf: file), corrupt)
 

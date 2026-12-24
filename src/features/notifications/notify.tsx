@@ -18,6 +18,7 @@ import { Tile } from '@/features/settings/page'
 import { HomeScreenSteps, OpenInSafari } from '@/features/home/install-tip'
 import { BellIcon } from '@/ui/icons'
 import { chatTag, groupTag } from '@shared/notes.ts'
+import { clearNotices } from './notices'
 import { isOn, setNotifications, shouldOffer, support, syncNotifications, useNotifications, type Problem } from './notifications'
 import { setCalling, setReplying, setViewing, startPresence, touch } from './presence'
 
@@ -112,6 +113,7 @@ export function useNotifier() {
   useEffect(() => {
     void syncNotifications()
     startPresence()
+    if (support === 'push') clearNotices()
   }, [])
 
   useEffect(() => setViewing(...onScreen(location)), [location])

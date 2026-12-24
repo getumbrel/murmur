@@ -215,6 +215,8 @@ let dir: string
 let server: http.Server
 let port: number
 let seen: Seen[] = []
+/** The phones Murmur said it no longer knows. */
+let forgotten: string[]
 let sockets: { said: string; ended: boolean }[] = []
 let anywhere: ReturnType<typeof createAnywhere>
 let transport: ReturnType<typeof standIn>
@@ -292,11 +294,20 @@ afterAll(async () => {
 
 let file: string
 const make = (deps: Partial<Deps> = {}) =>
-  createAnywhere({ library: async () => transport.library, file: () => file, port, host: '127.0.0.1', machine: () => 'Studio.local', ...deps })
+  createAnywhere({
+    library: async () => transport.library,
+    file: () => file,
+    port,
+    host: '127.0.0.1',
+    machine: () => 'Studio.local',
+    forgot: (phone) => void forgotten.push(phone),
+    ...deps,
+  })
 
 beforeEach(() => {
   file = join(dir, `anywhere-${++files}.json`)
   seen = []
+  forgotten = []
   sockets = []
   transport = standIn()
   anywhere = make()
@@ -1060,6 +1071,8 @@ describe('the API for Settings', () => {
     expect(phone.caller.closed).toBe('forgotten')
     // One that isn't there is as gone as it was asked to be.
     expect((await api('DELETE', `/murmur/anywhere/phones/${OTHER}`)).status).toBe(200)
+    // Nor is it notified any more.
+    expect(forgotten).toEqual([PHONE])
     expect((await api('DELETE', '/murmur/anywhere/phones/nope')).status).toBe(400)
   })
 
@@ -1554,6 +1567,7 @@ describe('production hardening regressions', () => {
     expect((await on()).phones).toHaveLength(MAX_PHONES)
     expect((await on()).phones.some((p) => p.id === PHONE)).toBe(false)
     expect(knownPhone.caller.closed).toBe('forgotten')
+    expect(forgotten).toContain(PHONE)
   })
 
   it('handles stop() racing with lib.bind() and newCode() without leaking endpoints or throwing TypeError', async () => {
