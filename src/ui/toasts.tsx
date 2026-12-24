@@ -1,5 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import { Toaster } from 'sonner'
+
+const icons = { close: <X size={15} strokeWidth={2} aria-hidden /> }
 
 export function Toasts({ inset = 0 }: { inset?: number }) {
   const host = useRef<HTMLDivElement>(null)
@@ -60,7 +63,8 @@ export function Toasts({ inset = 0 }: { inset?: number }) {
       <Toaster
         expand={expanded}
         position="top-center"
-        toastOptions={{ className: 'murmur-toast' }}
+        icons={icons}
+        toastOptions={{ className: 'murmur-toast', closeButtonAriaLabel: 'Dismiss' }}
         style={inset ? { left: `calc(${inset}px + var(--edge-left))` } : undefined}
       />
     </div>

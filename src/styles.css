@@ -857,6 +857,42 @@ html [data-sonner-toast].murmur-toast [data-button][data-cancel] {
   background: var(--fill-2);
   color: var(--ink);
 }
+/* One that stays is put away at its far end, in sight and as easy to press as any button. */
+html [data-sonner-toast].murmur-toast [data-close-button] {
+  position: relative;
+  inset: auto;
+  order: 1;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-right: -8px;
+  border: 0;
+  background: var(--fill-2);
+  color: var(--ink-2);
+  transform: none;
+  transition: transform 160ms var(--ease-out);
+}
+html [data-sonner-toast].murmur-toast [data-close-button]::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+html [data-sonner-toast].murmur-toast [data-close-button] svg {
+  pointer-events: none;
+}
+html [data-sonner-toast].murmur-toast:hover [data-close-button]:hover {
+  background: var(--fill-3);
+}
+html [data-sonner-toast].murmur-toast [data-close-button]:active {
+  transform: scale(0.92);
+}
+/* What Hermes found as it started can run long. The chat under it matters more. */
+html [data-sonner-toast].murmur-toast.startup-notice [data-title] {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
 html [data-sonner-toast].murmur-toast .sonner-loading-bar {
   background: var(--ink-2);
 }

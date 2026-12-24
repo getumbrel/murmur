@@ -1,11 +1,12 @@
 // Hermes's own notices (a provider running low on credit, an agent slow to
 // wake up) become a quiet toast. Every chat this tab holds hears the same
 // notice, so each one shows once, and a newer one with the same key replaces
-// it in place.
+// it in place. One that stays has a button to put it away.
 
 import { toast } from 'sonner'
 import { gateway } from '@/hermes/gateway'
 import { LOW_SPACE, showLowSpace } from './low-space'
+import { showStartupNotice, STARTUP } from './startup-notices'
 
 type Notice = { text?: unknown; detail?: unknown; level?: unknown; kind?: unknown; ttl_ms?: unknown; key?: unknown; id?: unknown }
 /** The live chat that heard it. */
@@ -28,8 +29,11 @@ export function showNotice(n: Notice, now = Date.now(), from: From = {}) {
     showLowSpace(n, idOf(key), from.session, from.hermes)
     return true
   }
-  // Sticky ones stay until Hermes clears them (or they're swiped away).
-  const duration = n.kind === 'sticky' ? Infinity : typeof n.ttl_ms === 'number' && n.ttl_ms > 0 ? n.ttl_ms : undefined
+  // What it did or found as an agent started is written for a terminal too.
+  if (key.startsWith(STARTUP)) return showStartupNotice(text, idOf(key))
+  // Sticky ones stay until Hermes clears them or they're put away.
+  const stays = n.kind === 'sticky'
+  const duration = stays ? Infinity : typeof n.ttl_ms === 'number' && n.ttl_ms > 0 ? n.ttl_ms : undefined
   const show =
     n.level === 'error'
       ? toast.error
@@ -38,7 +42,8 @@ export function showNotice(n: Notice, now = Date.now(), from: From = {}) {
         : n.level === 'success'
           ? toast.success
           : toast
-  show(text, { id: idOf(key), duration })
+  // The toast has a mark of its own.
+  show(text.replace(/^[⚠•✕✓]\s*/, ''), { id: idOf(key), duration, closeButton: stays })
   return true
 }
 

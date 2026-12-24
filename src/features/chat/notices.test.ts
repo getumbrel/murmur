@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-const toast = Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn(), success: vi.fn(), dismiss: vi.fn() })
+const toast = Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn(), dismiss: vi.fn() })
 vi.mock('sonner', () => ({ toast }))
 const handlers: ((ev: { type: string; payload?: unknown }) => void)[] = []
 vi.mock('@/hermes/gateway', () => ({ gateway: { onEvent: (fn: (typeof handlers)[number]) => handlers.push(fn) } }))
@@ -12,9 +12,17 @@ describe('Hermes notices', () => {
     expect(showNotice({ text: 'Credits running low', level: 'warn', kind: 'ttl', ttl_ms: 8000, key: 'credits' })).toBe(
       true,
     )
-    expect(toast.warning).toHaveBeenCalledWith('Credits running low', { id: 'hermes-notice:credits', duration: 8000 })
+    expect(toast.warning).toHaveBeenCalledWith('Credits running low', expect.objectContaining({ id: 'hermes-notice:credits', duration: 8000, closeButton: false }))
+  })
+
+  it('can be put away when they stay', () => {
     showNotice({ text: 'Still waking up', level: 'info', kind: 'sticky' })
-    expect(toast).toHaveBeenCalledWith('Still waking up', { id: 'hermes-notice:Still waking up', duration: Infinity })
+    expect(toast).toHaveBeenCalledWith('Still waking up', expect.objectContaining({ id: 'hermes-notice:Still waking up', duration: Infinity, closeButton: true }))
+  })
+
+  it('leave the mark to the toast, which has its own', () => {
+    showNotice({ text: '⚠ You’ve used $9.00 of your $10.00 cap', level: 'warn', kind: 'sticky', key: 'credits.usage' })
+    expect(toast.warning).toHaveBeenCalledWith('You’ve used $9.00 of your $10.00 cap', expect.objectContaining({ duration: Infinity }))
   })
 
   it('show once, however many chats hear them', () => {
@@ -38,7 +46,7 @@ describe('Hermes notices', () => {
     wireNotices()
     expect(handlers).toHaveLength(1)
     handlers[0]({ type: 'notification.show', payload: { text: 'Back up', level: 'success', key: 'up' } })
-    expect(toast.success).toHaveBeenCalledWith('Back up', { id: 'hermes-notice:up', duration: undefined })
+    expect(toast.success).toHaveBeenCalledWith('Back up', expect.objectContaining({ id: 'hermes-notice:up', duration: undefined }))
     handlers[0]({ type: 'notification.clear', payload: { key: 'up' } })
     expect(toast.dismiss).toHaveBeenCalledWith('hermes-notice:up')
     // Cleared, the same notice can show again straight away.
