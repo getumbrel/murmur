@@ -371,7 +371,7 @@ struct WebScreen: UIViewRepresentable {
             let self, self.document == lifetime, self.page == self.model.murmur,
             self.relay.server?.id == id, owner.generation == generation else { return }
           if type == "call" { Live.shared.page(now, from: self, owner: owner) }
-          else { Working.shared.page(now, owner: owner) }
+          else { Working.shared.page(now, owner: owner, lifetime: lifetime) }
         }
       case "searching":
         (web as? PageView)?.searching = body["value"] as? Bool == true

@@ -47,6 +47,8 @@ final class Working {
     let entry: Entry
     /// Found at launch, from an earlier one: Murmur has its address already.
     let adopted: Bool
+    /// The page that tells of it. Any other was opened since, and can't say when the work began.
+    var page: String?
     var reader: LiveSelection
     var tasks: [Task<Void, Never>] = []
     var tail: Task<Void, Never>?
@@ -79,6 +81,9 @@ final class Working {
   private var started: [Key: Date] = [:]
   private var latest: [String: [Key: Entry]] = [:]
   private var retired: [Key: Set<Date>] = [:]
+  // A page opened with work already under way can only say when it first saw it. That time, and when the work really began.
+  private var began: [Key: (seen: Date, at: Date)] = [:]
+  private var telling: String?
   // A link can change between turns. Order by the destination Murmur numbers.
   private struct Destination: Hashable {
     let id: String
@@ -206,6 +211,7 @@ final class Working {
     started = started.filter { $0.key.id != id }
     newest = newest.filter { $0.key.id != id }
     retired = retired.filter { $0.key.id != id }
+    began = began.filter { $0.key.id != id }
     Live.shared.forget(id)
   }
 
@@ -331,9 +337,16 @@ final class Working {
     heard.remove(id)
   }
 
-  func page(_ value: Any?, owner: Owner) {
+  func page(_ value: Any?, owner: Owner, lifetime: String) {
     guard available, current(owner), let rows = value as? [Any] else { return }
     let id = owner.id
+    telling = lifetime
+    // Its first word on a card that was up before it.
+    for entry in rows.compactMap({ entry($0, owner) }) {
+      guard let each = kept[entry.key], each.page != lifetime else { continue }
+      each.page = lifetime
+      if entry.since != each.entry.since { began[entry.key] = (entry.since, each.entry.since) }
+    }
     // A withdrawal can name just the route already verified when this card began.
     for row in rows {
       if let item = row as? [String: Any], let tag = item["tag"] as? String, LiveRoute.destination(tag) != nil,
@@ -457,9 +470,11 @@ final class Working {
       let href = item["href"] as? String, Push.place(href) == href, LiveRoute.matches(href, tag: tag, agent: id),
       let ms = item["since"] as? Int64, ms > 1, ms <= 9_007_199_254_740_991, var state = WorkState(page: item)
     else { return nil }
-    let since = Date(timeIntervalSince1970: Double(ms) / 1000)
+    let key = Key(id: owner.id, href: href)
+    var since = Date(timeIntervalSince1970: Double(ms) / 1000)
+    if let known = began[key], known.seen == since { since = known.at }
     if state.state != .waiting { state.since = since }
-    return Entry(key: Key(id: owner.id, href: href), tag: tag, hermes: hermes, agent: id,
+    return Entry(key: key, tag: tag, hermes: hermes, agent: id,
       name: String(name.prefix(100)), hue: hue.truncatingRemainder(dividingBy: 360), seed: String(seed.prefix(200)),
       title: String(title.prefix(200)), since: since, state: state)
   }
@@ -485,6 +500,7 @@ final class Working {
 
   private func watch(_ card: Activity<WorkAttributes>, _ entry: Entry, owner: Owner, adopted: Bool) {
     let each = Kept(card, entry, owner: owner, adopted: adopted)
+    each.page = adopted ? nil : telling
     if adopted && entry.state.delivery == nil { each.restored = entry.state }
     started[entry.key] = entry.since
     kept[entry.key] = each
