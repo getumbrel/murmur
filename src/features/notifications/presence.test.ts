@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { create } from 'zustand'
 
 // A window that's in front and focused unless a test says otherwise.
-const page = { visibilityState: 'visible', focused: true }
+const page = { visibilityState: 'visible', focused: true, app: false }
 const listeners = new Map<string, () => void>()
 const said: { active: boolean; here?: boolean; viewing?: string }[] = []
 
@@ -22,6 +22,11 @@ vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
 })
 vi.mock('@/hermes/instance', () => ({ tabHermes: () => 'env' }))
 vi.mock('./notifications', () => ({ useNotifications: create(() => ({ device: 'phone' })) }))
+vi.mock('@/lib/native', () => ({
+  get native() {
+    return page.app ? { platform: 'ios' } : undefined
+  },
+}))
 
 const { setCalling, setReplying, setViewing, startPresence, touch } = await import('./presence')
 const last = () => said.at(-1)
@@ -41,6 +46,7 @@ afterAll(() => vi.useRealTimers())
 
 describe('presence', () => {
   beforeEach(() => {
+    Object.assign(page, { visibilityState: 'visible', app: false })
     setCalling(false)
     setReplying(false)
     comeBack()
@@ -147,5 +153,28 @@ describe('presence', () => {
     expect(last()).toMatchObject({ here: true })
     vi.advanceTimersByTime(2_000)
     expect(last()).toMatchObject({ here: false })
+  })
+
+  it('takes Murmur’s own app for in front whenever it’s on screen, before it’s touched too', () => {
+    const show = (visibilityState: string) => {
+      page.visibilityState = visibilityState
+      listeners.get('visibilitychange')!()
+    }
+    page.app = true
+    goBehind()
+    show('hidden')
+    vi.advanceTimersByTime(60 * 60_000)
+    expect(last()).toMatchObject({ active: false, here: false })
+    // Opened, to watch a reply come in.
+    show('visible')
+    expect(last()).toMatchObject({ active: true, here: true, viewing: 'murmur:chat:c1' })
+    // Left lying there, still on screen: nobody's looking any more.
+    vi.advanceTimersByTime(121_000)
+    expect(last()).toMatchObject({ active: false })
+    show('hidden')
+    show('visible')
+    expect(last()).toMatchObject({ active: true })
+    show('hidden')
+    expect(last()).toMatchObject({ active: false, here: true })
   })
 })

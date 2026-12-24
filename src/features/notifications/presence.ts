@@ -2,13 +2,17 @@
 // Active: this tab is in front, in a focused window, and was touched in the
 // last two minutes (opening it from a notification is a touch: the tap was
 // outside the page), or has a call going (talking touches nothing, and the
-// window needn't be in front). Here: the person's at this device, if not in
-// this tab right now: it was touched in the last two minutes, in front or not,
-// or a reply came in on screen in front of them then (watching one touches
-// nothing), or a call's going. And which chat or group it shows. Said when any
-// of that changes, every 20 seconds while here, and as the tab goes. Every tab
-// says, notifications on or not: someone in Murmur needs no buzz elsewhere.
+// window needn't be in front). Murmur's own app on a phone is in front whenever
+// it's on screen: its page has no focus until it's first touched, and somebody
+// who opened it may only be watching. So opening it is a touch too. Here: the
+// person's at this device, if not in this tab right now: it was touched in the
+// last two minutes, in front or not, or a reply came in on screen in front of
+// them then (watching one touches nothing), or a call's going. And which chat
+// or group it shows. Said when any of that changes, every 20 seconds while
+// here, and as the tab goes. Every tab says, notifications on or not: someone
+// in Murmur needs no buzz elsewhere.
 
+import { native } from '@/lib/native'
 import { useNotifications } from './notifications'
 
 const IDLE_MS = 2 * 60_000
@@ -29,7 +33,7 @@ let started = false
 let every: ReturnType<typeof setInterval> | undefined
 let idle: ReturnType<typeof setTimeout> | undefined
 
-const inFront = () => document.visibilityState === 'visible' && document.hasFocus()
+const inFront = () => document.visibilityState === 'visible' && (!!native || document.hasFocus())
 const watching = () => replying && inFront()
 const active = () => calling || (inFront() && Date.now() - touched < IDLE_MS)
 const here = () => calling || Date.now() - Math.max(touched, watched) < IDLE_MS
@@ -115,7 +119,10 @@ export function startPresence() {
   }
   addEventListener('focus', () => tell())
   addEventListener('blur', () => tell())
-  document.addEventListener('visibilitychange', () => tell())
+  document.addEventListener('visibilitychange', () => {
+    if (native && inFront()) touched = Date.now()
+    tell()
+  })
   // Gone: closed, reloaded, or put away by a phone.
   addEventListener('pagehide', () => navigator.sendBeacon('/murmur/presence', new Blob([JSON.stringify({ tab, gone: true })], { type: 'application/json' })))
   addEventListener('pageshow', (event) => event.persisted && tell(true))
