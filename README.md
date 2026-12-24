@@ -5,16 +5,20 @@
 Murmur is a free, open-source app for talking with your own AI agents. They live on hardware you own, work with the apps you already use, and remember what matters. Underneath is [Hermes Agent](https://github.com/NousResearch/hermes-agent), and you never have to open a terminal to use it.
 
 <p>
-  <a href="https://apps.umbrel.com/app/murmur"><img src="https://apps.umbrel.com/app/murmur/badge.svg" height="48" alt="Install Murmur on Umbrel"></a>&nbsp;
-  <a href="https://link.umbrel.com/murmur-ios-app"><img src="docs/readme/app-store.svg" height="48" alt="Download on the App Store"></a>&nbsp;
-  <a href="https://link.umbrel.com/murmur-android-app"><img src="docs/readme/google-play.png" height="48" alt="Get it on Google Play"></a>
+  <a href="https://apps.umbrel.com/app/murmur"><img src="https://apps.umbrel.com/app/murmur/badge.svg" height="40" alt="Install Murmur on Umbrel"></a>&nbsp;
+  <a href="https://github.com/getumbrel/murmur/releases/latest/download/Murmur-mac-arm64.dmg"><img src="docs/readme/mac.svg" height="40" alt="Download Murmur for Mac"></a>&nbsp;
+  <a href="https://github.com/getumbrel/murmur/releases/latest/download/Murmur-windows.exe"><img src="docs/readme/windows.svg" height="40" alt="Download Murmur for Windows"></a>&nbsp;
+  <a href="https://github.com/getumbrel/murmur/releases/latest/download/Murmur-linux-x86_64.AppImage"><img src="docs/readme/linux.svg" height="40" alt="Download Murmur for Linux"></a>&nbsp;
+  <a href="https://link.umbrel.com/murmur-ios-app"><img src="docs/readme/app-store.svg" height="40" alt="Download on the App Store"></a>&nbsp;
+  <a href="https://link.umbrel.com/murmur-android-app"><img src="docs/readme/google-play.png" height="40" alt="Get it on Google Play"></a>
+  <br><sub>On an Intel Mac? <a href="https://github.com/getumbrel/murmur/releases/latest/download/Murmur-mac-x64.dmg">This one’s yours</a>.</sub>
 </p>
 
 <br>
 
-<p><a href="https://umbrel.com/murmur#gh-light-mode-only"><picture><source media="(max-width: 600px)" srcset="docs/readme/buddies-phone-light.webp" width="100%"><img src="docs/readme/buddies-light.webp" width="100%" align="top" alt="Show me."></picture></a><a href="https://umbrel.com/murmur#gh-dark-mode-only"><picture><source media="(max-width: 600px)" srcset="docs/readme/buddies-phone-dark.webp" width="100%"><img src="docs/readme/buddies-dark.webp" width="100%" align="top" alt="Show me."></picture></a><a href="https://umbrel.com/murmur#gh-light-mode-only"><picture><source media="(max-width: 600px)" srcset="docs/readme/app-phone-light.webp" width="100%"><img src="docs/readme/app-light.webp" width="100%" align="top" alt="The Buddies peek over Murmur, where three agents plan a weekend in Lisbon in one group chat: Wren finds the flights in Gmail, Basil saves the itinerary, and Scout books the room."></picture></a><a href="https://umbrel.com/murmur#gh-dark-mode-only"><picture><source media="(max-width: 600px)" srcset="docs/readme/app-phone-dark.webp" width="100%"><img src="docs/readme/app-dark.webp" width="100%" align="top" alt="The Buddies peek over Murmur, where three agents plan a weekend in Lisbon in one group chat: Wren finds the flights in Gmail, Basil saves the itinerary, and Scout books the room."></picture></a></p>
+<p><a href="https://umbrel.com/murmur#gh-light-mode-only"><picture><source media="(max-width: 600px)" srcset="docs/readme/buddies-phone-light.webp" width="100%"><img src="docs/readme/buddies-light.webp" width="100%" align="top" alt="Show me."></picture></a><a href="https://umbrel.com/murmur#gh-dark-mode-only"><picture><source media="(max-width: 600px)" srcset="docs/readme/buddies-phone-dark.webp" width="100%"><img src="docs/readme/buddies-dark.webp" width="100%" align="top" alt="Show me."></picture></a><a href="https://umbrel.com/murmur#gh-light-mode-only"><picture><source media="(max-width: 600px)" srcset="docs/readme/app-phone-light.webp" width="100%"><img src="docs/readme/app-light.webp" width="100%" align="top" alt="The Buddies peek over Murmur, where three agents get a spring sale ready in one group chat: Ada builds the sale page from a Figma design, Quill writes the launch emails, and Scout schedules the sale."></picture></a><a href="https://umbrel.com/murmur#gh-dark-mode-only"><picture><source media="(max-width: 600px)" srcset="docs/readme/app-phone-dark.webp" width="100%"><img src="docs/readme/app-dark.webp" width="100%" align="top" alt="The Buddies peek over Murmur, where three agents get a spring sale ready in one group chat: Ada builds the sale page from a Figma design, Quill writes the launch emails, and Scout schedules the sale."></picture></a></p>
 
-That’s the real app, with a made-up trip. Three agents share one chat: Wren found the flights in Gmail, Basil saved the itinerary, and Scout is booking the room.
+That’s the real app, with a made-up shop. Three agents share one chat: Ada built the sale page and tested it, Quill wrote the emails, and Scout is scheduling the sale.
 
 <br>
 
@@ -58,7 +62,11 @@ Install Murmur from the [Umbrel App Store](https://apps.umbrel.com/app/murmur). 
 
 ### On your Mac or PC
 
-Download Murmur for macOS, Windows or Linux from [Releases](https://github.com/getumbrel/murmur/releases), open it, and pick your Hermes from the list.
+Download Murmur, open it, and pick your Hermes from the list.
+
+- **Mac:** [Apple silicon](https://github.com/getumbrel/murmur/releases/latest/download/Murmur-mac-arm64.dmg) or [Intel](https://github.com/getumbrel/murmur/releases/latest/download/Murmur-mac-x64.dmg)
+- **Windows:** [Installer](https://github.com/getumbrel/murmur/releases/latest/download/Murmur-windows.exe)
+- **Linux:** [AppImage](https://github.com/getumbrel/murmur/releases/latest/download/Murmur-linux-x86_64.AppImage) or [.deb](https://github.com/getumbrel/murmur/releases/latest/download/Murmur-linux-amd64.deb)
 
 ### On your phone
 
