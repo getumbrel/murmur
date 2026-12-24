@@ -1,8 +1,6 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/icon-dark.png">
-    <img src="docs/readme/icon-light.png" width="128" height="128" alt="Murmur">
-  </picture>
+  <img src="docs/readme/icon-dark.png#gh-dark-mode-only" width="128" height="128" alt="Murmur">
+  <img src="docs/readme/icon-light.png#gh-light-mode-only" width="128" height="128" alt="Murmur">
 </p>
 
 <h1 align="center">Murmur</h1>
@@ -17,12 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://apps.umbrel.com/app/murmur">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/readme/app-store-badge-dark.svg">
-      <img src="docs/readme/app-store-badge-light.svg" alt="Available on the Umbrel App Store" width="220">
-    </picture>
-  </a>
+  <a href="https://apps.umbrel.com/app/murmur"><img src="https://apps.umbrel.com/app/murmur/badge.svg" height="60" alt="Install Murmur on Umbrel"></a>
 </p>
 
 <p align="center">
@@ -36,54 +29,42 @@
 Murmur is the app for [Hermes Agent](https://github.com/NousResearch/hermes-agent), the open-source agent that runs on your own hardware, remembers what matters, uses tools and gets things done. Murmur is the friendly face on top. There are no terminals, config files or jargon. Make a few agents, give each one a personality, and talk to them from anywhere.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/preview-dark.webp">
-    <img src="docs/readme/preview-light.webp" alt="Asking Basil to plan next week’s dinners: a plan ticks itself off, and the answer arrives with a table for the week and a shopping list by aisle" width="600">
-  </picture>
+  <img src="docs/readme/preview-dark.webp#gh-dark-mode-only" alt="Asking Basil to plan next week’s dinners: a plan ticks itself off, and the answer arrives with a table for the week and a shopping list by aisle" width="600">
+  <img src="docs/readme/preview-light.webp#gh-light-mode-only" alt="Asking Basil to plan next week’s dinners: a plan ticks itself off, and the answer arrives with a table for the week and a shopping list by aisle" width="600">
 </p>
 
 ## One Murmur, everywhere
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/everywhere-dark.png">
-  <img src="docs/readme/everywhere-light.png" alt="The same Murmur as a Mac app showing a chat with Hermes, with the same chats on an iPhone and an Android phone" width="100%">
-</picture>
+<img src="docs/readme/everywhere-dark.png#gh-dark-mode-only" alt="The same Murmur as a Mac app showing a chat with Hermes, with the same chats on an iPhone and an Android phone" width="100%">
+<img src="docs/readme/everywhere-light.png#gh-light-mode-only" alt="The same Murmur as a Mac app showing a chat with Hermes, with the same chats on an iPhone and an Android phone" width="100%">
 
 Open it in any browser on your network, install the app for **macOS**, **Windows** or **Linux**, or get Murmur for **iPhone** and **Android**. It's the same Murmur everywhere, with the same agents and chats, and every chat picks up where you left off on another device.
 
 ## Bring your Hermes, or start fresh
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/where-dark.png">
-  <img src="docs/readme/where-light.png" alt="First run asks where your agents should live, offering the Hermes Agent app found on this Umbrel or starting fresh, and on an iPhone, your agents arrive" width="100%">
-</picture>
+<img src="docs/readme/where-dark.png#gh-dark-mode-only" alt="First run asks where your agents should live, offering the Hermes Agent app found on this Umbrel or starting fresh, and on an iPhone, your agents arrive" width="100%">
+<img src="docs/readme/where-light.png#gh-light-mode-only" alt="First run asks where your agents should live, offering the Hermes Agent app found on this Umbrel or starting fresh, and on an iPhone, your agents arrive" width="100%">
 
 Murmur comes with Hermes built in, so you can start fresh with nothing else to install. Already have Hermes? It can live anywhere: on your Umbrel, a Mac in the closet, a Raspberry Pi or a server in the cloud. Murmur finds the ones on your network, or you can paste an address. Your agents, their memories and every past chat come along, including chats from the Hermes dashboard, Hermes Desktop, the terminal and Telegram. Nothing is imported or copied: it all stays in your Hermes.
 
 ### Make an agent in seconds
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/agents-edit-dark.png">
-  <img src="docs/readme/agents-edit-light.png" alt="Making a new agent from the Coach template: picking its name and colour before creating it" width="100%">
-</picture>
+<img src="docs/readme/agents-edit-dark.png#gh-dark-mode-only" alt="Making a new agent from the Coach template: picking its name and colour before creating it" width="100%">
+<img src="docs/readme/agents-edit-light.png#gh-light-mode-only" alt="Making a new agent from the Coach template: picking its name and colour before creating it" width="100%">
 
 Start from a template (Researcher, Writer, Planner, Coder, Coach or Chef) or from scratch. Pick a name and a colour, say what it's for, and it's ready to talk.
 
 ### No model yet? Connect one in a minute
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/onboarding-wide-dark.png">
-  <img src="docs/readme/onboarding-wide-light.png" alt="Add a service: continue with ChatGPT, or run a model on the Umbrel itself, picked to fit, and on an iPhone, the welcome screen" width="100%">
-</picture>
+<img src="docs/readme/onboarding-wide-dark.png#gh-dark-mode-only" alt="Add a service: continue with ChatGPT, or run a model on the Umbrel itself, picked to fit, and on an iPhone, the welcome screen" width="100%">
+<img src="docs/readme/onboarding-wide-light.png#gh-light-mode-only" alt="Add a service: continue with ChatGPT, or run a model on the Umbrel itself, picked to fit, and on an iPhone, the welcome screen" width="100%">
 
 Sign in with your ChatGPT plan, or run a model right on your Umbrel: Murmur picks one that fits its memory and sets it up in one tap, using its graphics when it has them. Or use Ollama or another model server, or an API key from OpenRouter, OpenAI, Anthropic and others. You can switch any time.
 
 ## What you can do
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/buddies-dark.png">
-  <img src="docs/readme/buddies-light.png" alt="Nine Buddies, each in its own colour: idle, listening, thinking, working, needs you, speaking, done, uh-oh and asleep" width="100%">
-</picture>
+<img src="docs/readme/buddies-dark.png#gh-dark-mode-only" alt="Nine Buddies, each in its own colour: idle, listening, thinking, working, needs you, speaking, done, uh-oh and asleep" width="100%">
+<img src="docs/readme/buddies-light.png#gh-light-mode-only" alt="Nine Buddies, each in its own colour: idle, listening, thinking, working, needs you, speaking, done, uh-oh and asleep" width="100%">
 
 ### Agents with a personality
 Every agent is a **Buddy**, a little character in its own colour that shows what it's doing at a glance: listening, thinking, working, waiting on you, or done. Anything that needs you rises to the top.
@@ -96,64 +77,50 @@ When a chat turns into something bigger, like a product launch, your agent offer
 
 ### Chats that show their work
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/work-dark.png">
-  <img src="docs/readme/work-light.png" alt="Basil planning next week’s dinners with a checklist that ticks itself off, and on an iPhone, Ask next and Change course for a message sent while Basil works" width="100%">
-</picture>
+<img src="docs/readme/work-dark.png#gh-dark-mode-only" alt="Basil planning next week’s dinners with a checklist that ticks itself off, and on an iPhone, Ask next and Change course for a message sent while Basil works" width="100%">
+<img src="docs/readme/work-light.png#gh-light-mode-only" alt="Basil planning next week’s dinners with a checklist that ticks itself off, and on an iPhone, Ask next and Change course for a message sent while Basil works" width="100%">
 
 Answers stream in as they're written. For bigger jobs, the agent writes a plan and ticks it off as it goes, and sends helpers off to work side by side, each with a line on what it's doing. When it's done, it all folds away. Searches, pages and commands show up in plain words, and you can open any step. Thought of something while it works? Hold Send to **ask next**, once the reply is done, or **change course** and have it start on your new message instead. Stop it any time, or have the answer read aloud. Or call your agent and have the whole conversation out loud: your agent answers in its own voice, each step it takes shows as it goes, and the photos and pages it finds show up as it speaks. Tap a heart on a reply, and your agents react to you, too.
 
 ### Connect your apps
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/apps-dark.png">
-  <img src="docs/readme/apps-light.png" alt="Wren’s apps: Umbrel and Email connected, and dozens more to add, like Gmail, Google Calendar, Notion and Slack" width="100%">
-</picture>
+<img src="docs/readme/apps-dark.png#gh-dark-mode-only" alt="Wren’s apps: Umbrel and Email connected, and dozens more to add, like Gmail, Google Calendar, Notion and Slack" width="100%">
+<img src="docs/readme/apps-light.png#gh-light-mode-only" alt="Wren’s apps: Umbrel and Email connected, and dozens more to add, like Gmail, Google Calendar, Notion and Slack" width="100%">
 
 Give each agent the apps it needs: Notion, Linear, Todoist, Figma, Canva and dozens more, with one sign-in each. Add an app to another agent in a tap. Most apps only sign in over https, on localhost or in the desktop app.
 
 ### You stay in charge
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/approval-wide-dark.png">
-  <img src="docs/readme/approval-wide-light.png" alt="Wren asks “Send this email to Sam Okafor?”, showing the whole draft with Don’t send and Send" width="100%">
-</picture>
+<img src="docs/readme/approval-wide-dark.png#gh-dark-mode-only" alt="Wren asks “Send this email to Sam Okafor?”, showing the whole draft with Don’t send and Send" width="100%">
+<img src="docs/readme/approval-wide-light.png#gh-light-mode-only" alt="Wren asks “Send this email to Sam Okafor?”, showing the whole draft with Don’t send and Send" width="100%">
 
 Before an agent does something that matters, like sending an email or deleting files, it asks in plain words, shows you what it's about to do, and waits for your answer.
 
 ### Works with your Umbrel
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/umbrel-dark.png">
-  <img src="docs/readme/umbrel-light.png" alt="Asked to find the photos from Lisbon, Hermes searches the photos on the Umbrel and answers with its Photos card of five Lisbon photos" width="100%">
-</picture>
+<img src="docs/readme/umbrel-dark.png#gh-dark-mode-only" alt="Asked to find the photos from Lisbon, Hermes searches the photos on the Umbrel and answers with its Photos card of five Lisbon photos" width="100%">
+<img src="docs/readme/umbrel-light.png#gh-light-mode-only" alt="Asked to find the photos from Lisbon, Hermes searches the photos on the Umbrel and answers with its Photos card of five Lisbon photos" width="100%">
 
 On umbrelOS, your agents can work with the Umbrel itself: find your photos and files, and look after its apps. Connect it in **Settings → Umbrel**, or just paste the message umbrelOS gives you into a chat, and every agent gets it.
 
 ### Group chats
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/group-wide-dark.png">
-  <img src="docs/readme/group-wide-light.png" alt="Scout, Wren and Basil planning a weekend in Lisbon together, each answering in turn" width="100%">
-</picture>
+<img src="docs/readme/group-wide-dark.png#gh-dark-mode-only" alt="Scout, Wren and Basil planning a weekend in Lisbon together, each answering in turn" width="100%">
+<img src="docs/readme/group-wide-light.png#gh-light-mode-only" alt="Scout, Wren and Basil planning a weekend in Lisbon together, each answering in turn" width="100%">
 
 Put a few agents in one room and let them work it out together. Mention one with **@** to ask just them. Each one speaks in its own colour.
 
 ### Text them on WhatsApp, Telegram and Matrix
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/messaging-dark.png">
-  <img src="docs/readme/messaging-light.png" alt="Linking Scout to WhatsApp with a QR code, and on an iPhone, choosing your own WhatsApp or a spare number" width="100%">
-</picture>
+<img src="docs/readme/messaging-dark.png#gh-dark-mode-only" alt="Linking Scout to WhatsApp with a QR code, and on an iPhone, choosing your own WhatsApp or a spare number" width="100%">
+<img src="docs/readme/messaging-light.png#gh-light-mode-only" alt="Linking Scout to WhatsApp with a QR code, and on an iPhone, choosing your own WhatsApp or a spare number" width="100%">
 
 Scan a code and an agent is on WhatsApp or Telegram, so you can text it from the apps already on your phone. Talk to it in your own WhatsApp, or give it a spare number of its own. When someone new writes in, they wait under *Needs you* until you tap *Allow*. Prefer Matrix? Sign an agent in to an account of its own on any server, and it invites you to a chat that's encrypted end to end.
 
 ### In your pocket, too
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/phones-dark.png">
-  <img src="docs/readme/phones-light.png" alt="On iPhones: a call where Hermes shows the Lisbon photos it found as it speaks, a photo opened full screen, and Scout’s page" width="100%">
-</picture>
+<img src="docs/readme/phones-dark.png#gh-dark-mode-only" alt="On iPhones: a call where Hermes shows the Lisbon photos it found as it speaks, a photo opened full screen, and Scout’s page" width="100%">
+<img src="docs/readme/phones-light.png#gh-light-mode-only" alt="On iPhones: a call where Hermes shows the Lisbon photos it found as it speaks, a photo opened full screen, and Scout’s page" width="100%">
 
 Get Murmur for [iPhone](https://link.umbrel.com/murmur-ios-app) and [Android](https://link.umbrel.com/murmur-android-app). Add your phone in **Settings → Devices** with a one-time code, and it reaches your Murmur at home and away, encrypted end to end.
 
@@ -214,10 +181,8 @@ Murmur comes with **Hermes 1.0.8**, and works with any **Hermes Agent 0.22.7 or 
 
 ## How it works
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/how-it-works-dark.png">
-  <img src="docs/readme/how-it-works-light.png" alt="Your browser, the desktop app and the phone apps talk to Murmur, which connects to Hermes on your Umbrel, a computer or Pi, or in the cloud" width="100%">
-</picture>
+<img src="docs/readme/how-it-works-dark.png#gh-dark-mode-only" alt="Your browser, the desktop app and the phone apps talk to Murmur, which connects to Hermes on your Umbrel, a computer or Pi, or in the cloud" width="100%">
+<img src="docs/readme/how-it-works-light.png#gh-light-mode-only" alt="Your browser, the desktop app and the phone apps talk to Murmur, which connects to Hermes on your Umbrel, a computer or Pi, or in the cloud" width="100%">
 
 - **Hermes does the work.** Agents are Hermes profiles and chats are Hermes sessions. Murmur reads and writes the same data, so it stays in sync with the Hermes dashboard, Hermes Desktop and Telegram.
 - **Hermes comes along.** On umbrelOS and with Docker Compose, Murmur runs its own Hermes right beside it, private to Murmur. Or it uses a Hermes you already have.
