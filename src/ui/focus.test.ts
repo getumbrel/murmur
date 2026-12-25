@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import config from '../../vite.config'
 import tailwindcss from '@tailwindcss/vite'
-import { chromium, type Browser, type Page } from 'playwright'
+import { chromium, type Browser, type Locator, type Page } from 'playwright'
 
 // Exercise actual layout and the browser's Tab order. Keep the page in memory,
 // with no server or network, and skip where Playwright's Chromium isn't installed.
@@ -349,6 +349,81 @@ it('cycles through the open photo and returns to its button on Escape', async ({
   await key('Escape')
   await expect.poll(focus).toBe('Open photo')
 })
+
+it('opens a sheet or a photo without styling the page behind again, and gives the one in front the keyboard', async ({ skip }) => {
+  if (!browser) return skip()
+  await open('layers')
+  await button('Sheet').waitFor()
+  const sheet = page.locator('[data-sheet]')
+  const photo = page.locator('[data-lightbox]')
+  const opener = sheet.getByText('Photo')
+  const close = photo.getByRole('button', { name: 'Close' })
+  const save = photo.getByRole('button', { name: 'Save' })
+  const click = (el: Locator) => el.evaluate((el: HTMLElement) => el.click())
+  const focused = (el: Locator) => expect.poll(() => el.evaluate((el) => el === document.activeElement)).toBe(true)
+  const gone = (el: Locator) => el.waitFor({ state: 'detached' })
+
+  // Counts elements, not milliseconds: the long list must stay out of the style update.
+  const trace = await page.context().newCDPSession(page)
+  let most = 0
+  trace.on('Tracing.dataCollected', ({ value }) => {
+    for (const e of value as { name?: string; args?: { elementCount?: number } }[])
+      if (e.name === 'UpdateLayoutTree') most = Math.max(most, e.args?.elementCount ?? 0)
+  })
+  const opens = async (name: string, front: Locator) => {
+    most = 0
+    await trace.send('Tracing.start', { categories: 'devtools.timeline,blink', transferMode: 'ReportEvents' })
+    await click(button(name))
+    await focused(front)
+    const done = new Promise((resolve) => trace.once('Tracing.tracingComplete', resolve))
+    await trace.send('Tracing.end')
+    await done
+    expect(most).toBeGreaterThan(0)
+    expect(most).toBeLessThan(100)
+  }
+
+  await opens('Sheet', sheet)
+  await opener.click()
+  await focused(close)
+  await key('Shift+Tab')
+  await focused(save)
+  await key('Tab')
+  await focused(close)
+  // A tap hides the photo's buttons, and Tab brings them back.
+  for (const [press, target] of [['Tab', close], ['Shift+Tab', save]] as const) {
+    await photo.locator('[data-photo]').click()
+    await gone(close)
+    await key(press)
+    await focused(target)
+  }
+  await key('Escape')
+  await gone(photo)
+  await focused(opener)
+  await key('Escape')
+  await gone(sheet)
+
+  // Now a sheet on top of a photo, then of a call: one Escape closes only the one in front.
+  for (const layer of [photo, page.locator('.talk')]) {
+    if (layer === photo) await opens('Album', close)
+    else await button('Call').click()
+    await layer.waitFor()
+    await click(page.getByText('Sheet', { exact: true }))
+    await focused(sheet)
+    await key('ArrowRight')
+    await opener.click({ trial: true })
+    await key('Escape')
+    await gone(sheet)
+    expect(await layer.isVisible()).toBe(true)
+    if (layer === photo) {
+      await focused(close)
+      expect(await photo.innerText()).toContain('First')
+      await key('ArrowRight')
+      await expect.poll(() => photo.innerText()).toContain('Second')
+    }
+    await key('Escape')
+    await gone(layer)
+  }
+}, 20_000)
 
 it('keeps the end of a focused draft in view when the window narrows', async ({ skip }) => {
   if (!browser) return skip()

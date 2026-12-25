@@ -6,6 +6,8 @@ import { setHermesIds } from '@/hermes/instance'
 import { SearchField } from '@/features/search/search-field'
 import { SearchResults, useFound, useResultKeys } from '@/features/search/search-results'
 import { Lightbox } from '@/features/media/lightbox'
+import { TalkCall } from '@/features/talk/call'
+import { useTalk } from '@/features/talk/talk'
 import { EmptyState } from '@/features/chat-screen/empty-state'
 import { Thread } from '@/features/chat/thread'
 import { Playground } from '@/features/chat/playground'
@@ -14,6 +16,7 @@ import { DocumentLink } from '@/features/media/document-link'
 import { Everyone } from '@/features/share/share-sheet'
 import { useReplay, WhatsNewHost } from '@/features/whats-new/whats-new'
 import type { ChatSearch } from '@/state/search'
+import { Sheet } from './sheet'
 import { Toasts } from './toasts'
 import '../styles.css'
 
@@ -31,8 +34,8 @@ client.setQueryData(['chats', 'b~default'], [{ id: 'saved', title: 'Sunday morni
 client.setQueryData(['murmur', 'connections'], {
   active: 'a',
   connections: [
-    { id: 'a', name: 'Home' },
-    { id: 'b', name: 'Work' },
+    { id: 'a', name: 'Home', status: 'connected' },
+    { id: 'b', name: 'Work', status: 'connected' },
   ],
 })
 
@@ -114,6 +117,47 @@ function Photo() {
   )
 }
 
+const dot = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+const album = [
+  { src: dot, name: 'First' },
+  { src: dot + '#2', name: 'Second' },
+]
+
+/** A sheet, a call and a photo over a long page, each able to open over another. */
+function Layers() {
+  const [open, show] = useState(false)
+  const [origin, view] = useState<HTMLButtonElement>()
+  return (
+    <>
+      <button onClick={() => show(true)}>Sheet</button>
+      <button onClick={() => useTalk.setState({ open: true, minimized: false, phase: 'connecting' })}>Call</button>
+      <button id="album" onClick={(e) => view(e.currentTarget)}>
+        Album
+      </button>
+      <div>
+        {Array.from({ length: 5000 }, (_, i) => (
+          <div key={i}>
+            <span>{i}</span>
+          </div>
+        ))}
+      </div>
+      <TalkCall name="River" hue={160} seed="river" media={{}} onType={() => {}} onSetup={() => show(true)} />
+      {origin && (
+        <Lightbox
+          src={dot}
+          origin={origin}
+          album={origin.id === 'album' ? album : undefined}
+          onDownload={() => {}}
+          onClose={() => view(undefined)}
+        />
+      )}
+      <Sheet open={open} onOpenChange={show} title="Choices">
+        <button onClick={(e) => view(e.currentTarget)}>Photo</button>
+      </Sheet>
+    </>
+  )
+}
+
 function News() {
   const replay = useReplay()
   return (
@@ -151,6 +195,7 @@ const scenes = {
   sidebar: <Search compact />,
   toast: <Notices />,
   photo: <Photo />,
+  layers: <Layers />,
   long: <Playground />,
 }
 const scene = new URLSearchParams(location.search).get('scene') as keyof typeof scenes
