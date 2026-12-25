@@ -60,7 +60,7 @@ export function SetupFlow({ again = false, onHandedOver }: { again?: boolean; on
   // A Hermes on Where that's out of date or away: keep looking, so it wakes up by itself once updated.
   const setup = useSetup({ polling: (s) => screen === 'where' && !!s?.found.some(waitingOn) })
   const lookAgain = useLookAgain()
-  // Built-in chosen (here, or before a reload) and now choosing something else: add-and-move, not a first choice.
+  // Built-in chosen (here, or before a reload) and now choosing something else: one more, not a first choice.
   const [builtinChosen, setBuiltinChosen] = useState(again)
   const [readying, setReadying] = useState(false)
   // Came back to the welcome from Where: it's already landed.
@@ -112,9 +112,8 @@ export function SetupFlow({ again = false, onHandedOver }: { again?: boolean; on
 
   const choose = async (choice: Choice): Promise<ChoiceResult> => {
     if (!builtinChosen) return chooseHermes(choice)
-    // The built-in was chosen and never came up: add the other one and move to it.
-    if (choice.use === 'found')
-      return addFoundHermes(choice.id, { username: choice.username, password: choice.password, activate: true })
+    // The built-in was chosen and never came up: add the other one beside it.
+    if (choice.use === 'found') return addFoundHermes(choice.id, { username: choice.username, password: choice.password })
     return chooseBuiltinAgain()
   }
 
@@ -179,7 +178,7 @@ export function SetupFlow({ again = false, onHandedOver }: { again?: boolean; on
       onTest={(req: ConnectionRequest) => connectionApi.test(req)}
       onSave={async (req) => {
         if (!builtinChosen) return connectionApi.save(req)
-        const added = await connectionsApi.add({ ...req, activate: true })
+        const added = await connectionsApi.add(req)
         return added.connection
       }}
       onChooseFound={async (id) => {
@@ -189,10 +188,7 @@ export function SetupFlow({ again = false, onHandedOver }: { again?: boolean; on
           return result.connection
         }
         if (result.reason === 'failed') return result.connection
-        if (result.reason === 'decided') {
-          const active = result.connections.find((c) => c.id === result.active)
-          if (active) handOver(active)
-        }
+        if (result.reason === 'decided') handOver(result.connections[0])
         throw new Error(result.reason === 'gone' ? result.error : 'Something went wrong. Try again.')
       }}
       onConnected={(connection) => {
@@ -230,11 +226,7 @@ export function SetupFlow({ again = false, onHandedOver }: { again?: boolean; on
           pushed.current = true
           navigate('/welcome/where/other')
         }}
-        onDecided={(result) => {
-          const active = result.connections.find((c) => c.id === result.active)
-          if (active) handOver(active)
-          else void qc.invalidateQueries({ queryKey: connectionKey })
-        }}
+        onDecided={(result) => handOver(result.connections[0])}
         onChosen={(result, { lead: chosen }) => {
           if (chosen) {
             arrive(chosen)

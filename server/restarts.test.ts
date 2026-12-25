@@ -80,7 +80,7 @@ describe('Hermes that Murmur is restarting', () => {
         })
         return (await res.json()) as Record<string, unknown>
       }
-      const added = await ask('POST', '/murmur/connections', { url, activate: true })
+      const added = await ask('POST', '/murmur/connections', { url })
       const id = (added.connection as { id?: string } | undefined)?.id
       expect(id).toMatch(/^(?!new$)./)
       await ask('POST', `/hermes/api/gateway/restart?hermes=${id}`)

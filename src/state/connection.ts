@@ -64,7 +64,7 @@ export type HermesConnection = {
 
 /** A Hermes in the list: always named. */
 export type KnownHermes = HermesConnection & { id: string; name: string }
-export type HermesList = { active: string; connections: KnownHermes[] }
+export type HermesList = { connections: KnownHermes[] }
 
 /** `signIn`: a finished single sign-on (state/sign-in.ts), in place of a username and password. */
 export type ConnectionRequest = { url: string; username?: string; password?: string; signIn?: string }
@@ -152,13 +152,12 @@ const one = (id: string) => `/murmur/connections/${encodeURIComponent(id)}`
 export const connectionsApi = {
   list: () => callList('GET', '/murmur/connections'),
   /** Tests, then saves. Answers `{connection}` alone (not connected) when it couldn't. */
-  add: (req: ConnectionRequest & { name?: string; activate?: boolean }) =>
+  add: (req: ConnectionRequest & { name?: string }) =>
     callList<Partial<Changed> & { connection: HermesConnection }>('POST', '/murmur/connections', req),
   rename: (id: string, name: string) => callList<Changed>('PATCH', one(id), { name }),
   update: (id: string, req: ConnectionRequest) =>
     callList<Partial<Changed> & { connection: HermesConnection }>('PATCH', one(id), req),
   remove: (id: string) => callList('DELETE', one(id)),
-  activate: (id: string) => callList('POST', `${one(id)}/activate`),
 }
 
 /**
@@ -257,7 +256,7 @@ export function troubleOf(c: Partial<HermesConnection> | undefined): Trouble | u
 export const serverChange = { id: 'murmur:connections' }
 export function publishServers(qc: QueryClient, next: HermesList) {
   void qc.cancelQueries({ queryKey: connectionsKey })
-  qc.setQueryData(connectionsKey, { active: next.active, connections: next.connections })
+  qc.setQueryData(connectionsKey, { connections: next.connections })
   channel?.postMessage('changed')
 }
 
@@ -266,7 +265,7 @@ export function useHermesManager() {
   const qc = useQueryClient()
   const list = useHermesList()
   const settle = (next: Partial<HermesList>) => {
-    if (next.connections) publishServers(qc, { active: next.active!, connections: next.connections })
+    if (next.connections) publishServers(qc, { connections: next.connections })
   }
   const add = useMutation({ scope: serverChange, mutationFn: connectionsApi.add, onSuccess: settle })
   const rename = useMutation({

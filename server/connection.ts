@@ -1,16 +1,15 @@
 // Murmur's Hermes instances, and the API that manages them. The app uses every
 // one at once: each request says which Hermes it's for.
 //
-//   GET    /murmur/connections               → State: every Hermes with its status, first one first
-//   POST   /murmur/connections               {name?, url, username?, password?, activate?} → tests, saves
-//                                             {url, signIn}: signed in with single sign-on instead (sso.ts)
-//                                             {found: id, username?, password?, activate?}: one Murmur found (setup.ts)
-//                                             {builtin: true, activate?}: the Hermes that comes with Murmur
-//   PATCH  /murmur/connections/:id           {name} renames; {url, username?, password?} tests, then saves
-//   DELETE /murmur/connections/:id           → forgets one (never the managed one or the built-in)
-//   POST   /murmur/connections/:id/activate  → (apps from before every Hermes was used at once) this browser's choice
+//   GET    /murmur/connections      → State: every Hermes with its status, first one first
+//   POST   /murmur/connections      {name?, url, username?, password?} → tests, saves
+//                                    {url, signIn}: signed in with single sign-on instead (sso.ts)
+//                                    {found: id, username?, password?}: one Murmur found (setup.ts)
+//                                    {builtin: true}: the Hermes that comes with Murmur
+//   PATCH  /murmur/connections/:id  {name} renames; {url, username?, password?} tests, then saves
+//   DELETE /murmur/connections/:id  → forgets one (never the managed one or the built-in)
 //
-// The older single-Hermes API still works, on the Hermes the request is for:
+// And for one Hermes, the one the request is for:
 //
 //   GET    /murmur/connection        → its Connection
 //   POST   /murmur/connection/test   {url, username?, password?} → Connection, nothing saved
@@ -18,10 +17,9 @@
 //   DELETE /murmur/connection        → forgets it
 //
 // Which Hermes a request is for: the `x-murmur-hermes` header (REST) or the
-// `?hermes=` parameter (a socket, a picture, a download); else the browser's
-// `murmur_hermes` cookie, which names the first; else the first. A named id
-// that no longer exists is refused (409 hermes_gone) rather than quietly sent
-// to another Hermes, so one Hermes's things never reach another.
+// `?hermes=` parameter (a socket, a picture, a download); else the first. A
+// named id that no longer exists is refused (409 hermes_gone) rather than
+// quietly sent to another Hermes, so one Hermes's things never reach another.
 //
 // The app learns which Hermes there are from the `murmur_servers` cookie, sent
 // with the page: their ids, first one first.
@@ -52,14 +50,13 @@ import { appendCookie, readCookie, readJson, secure, sendJson } from './http.ts'
 import { candidateById, publicStatus } from './discovery.ts'
 import { takeGrant, type Grant } from './sso.ts'
 
-const HERMES_COOKIE = 'murmur_hermes'
 const SERVERS_COOKIE = 'murmur_servers'
 const HERMES_HEADER = 'x-murmur-hermes'
 export const HERMES_PARAM = 'hermes'
 const COOKIE_MAX_AGE_S = 400 * 24 * 60 * 60
 
 export type Connection = ConnectionInfo & { id: string; name: string }
-type State = { active: string; connections: Connection[] }
+type State = { connections: Connection[] }
 
 // Loaded on first use, once the server's settings are known (config.ts).
 const known = memo(() => ({ targets: listTargets(), instances: new Map<string, Hermes>() }))
@@ -110,13 +107,10 @@ const pinnedId = (req: http.IncomingMessage, url?: URL) => {
   return (typeof header === 'string' && header) || url?.searchParams.get(HERMES_PARAM) || null
 }
 
-/** The browser's choice: its cookie, or the first. */
-const browserTarget = (req: http.IncomingMessage) => find(readCookie(req, HERMES_COOKIE)) ?? targets()[0]
-
 /** The Hermes a request is for, or null when it was pinned to one that's gone. */
 function targetFor(req: http.IncomingMessage, url?: URL) {
   const pinned = pinnedId(req, url)
-  const target = pinned ? (find(pinned) ?? null) : browserTarget(req)
+  const target = pinned ? (find(pinned) ?? null) : targets()[0]
   // Editing an address keeps the entry's id. A change sent for its former
   // occupant must stop here even before the browser has heard about the move.
   const expected = req.headers['x-murmur-address']
@@ -191,28 +185,19 @@ export function stopFollowing() {
 /** The first Hermes, for the startup line. */
 export const firstTarget = () => targets()[0]
 
-export const cookieFor = (req: http.IncomingMessage, id: string) =>
-  `${HERMES_COOKIE}=${id}; Path=/; Max-Age=${COOKIE_MAX_AGE_S}; SameSite=Lax${secure(req) ? '; Secure' : ''}`
-
 /** Every Hermes's id, first one first: what the app reads before it asks anything. */
 const serverIds = () => targets().map((t) => t.id).join('.')
 export const serversCookie = (req: http.IncomingMessage) =>
   `${SERVERS_COOKIE}=${serverIds()}; Path=/; Max-Age=${COOKIE_MAX_AGE_S}; SameSite=Lax${secure(req) ? '; Secure' : ''}`
 
 /**
- * Keep the browser's cookies saying which Hermes there are. Sent with the
- * page itself, so the app knows them (and whose things in local storage are
- * whose) before it asks anything. Not HttpOnly for that reason: they're ids,
- * not credentials. `murmur_servers` lists every one; `murmur_hermes` names
- * the first, which is where a request that names none goes (it was once the
- * browser's choice of one, and a page loading means the app that reads
- * `murmur_servers` is the one running).
+ * Keep the browser's cookie saying which Hermes there are. Sent with the page
+ * itself, so the app knows them (and whose things in local storage are whose)
+ * before it asks anything. Not HttpOnly for that reason: they're ids, not
+ * credentials.
  */
-export function syncHermesCookie(req: http.IncomingMessage, res: http.ServerResponse, page?: URL) {
+export function syncServersCookie(req: http.IncomingMessage, res: http.ServerResponse) {
   if (readCookie(req, SERVERS_COOKIE) !== serverIds()) appendCookie(res, serversCookie(req))
-  const chosen = readCookie(req, HERMES_COOKIE)
-  const first = targets()[0].id
-  if (page ? chosen !== first : !find(chosen)) appendCookie(res, cookieFor(req, first))
 }
 
 // ── Describing ────────────────────────────────────────────────────────────
@@ -223,8 +208,8 @@ export const describe = async (target: Target, fresh = false): Promise<Connectio
   return { id: target.id, name: target.name, ...info }
 }
 
-export async function state(req: http.IncomingMessage, active = browserTarget(req).id): Promise<State> {
-  return { active, connections: await Promise.all(targets().map((t) => describe(t))) }
+export async function state(): Promise<State> {
+  return { connections: await Promise.all(targets().map((t) => describe(t))) }
 }
 
 // ── Changing ──────────────────────────────────────────────────────────────
@@ -234,7 +219,6 @@ export type Body = {
   url?: unknown
   username?: unknown
   password?: unknown
-  activate?: unknown
   found?: unknown
   builtin?: unknown
   /** A finished single sign-on (sso.ts), in place of a username and password. */
@@ -393,8 +377,6 @@ function remove(req: http.IncomingMessage, res: http.ServerResponse, target: Tar
   forgetSaid(target.id)
   reload()
   appendCookie(res, serversCookie(req))
-  // This browser's requests that name no Hermes went to it: they go to the first now.
-  if (browserTarget(req).id !== readCookie(req, HERMES_COOKIE)) appendCookie(res, cookieFor(req, targets()[0].id))
 }
 
 const reply = (res: http.ServerResponse, status: number, body: unknown) => (sendJson(res, status, body), true)
@@ -405,31 +387,20 @@ const BUILTIN_FIXED = 'Murmur’s built-in Hermes comes with Murmur, so it can�
 export async function handleConnection(req: http.IncomingMessage, res: http.ServerResponse, path: string) {
   // ── The list ──
   if (path === '/murmur/connections') {
-    if (req.method === 'GET') return reply(res, 200, await state(req))
+    if (req.method === 'GET') return reply(res, 200, await state())
     if (req.method !== 'POST') return false
     const body = (await readJson(req).catch(() => ({}))) as Body
     const target = await addNamed(res, body)
     if (!target) return true
     appendCookie(res, serversCookie(req))
-    let active: string | undefined
-    if (body.activate === true) {
-      appendCookie(res, cookieFor(req, target.id))
-      active = target.id
-    }
-    sendJson(res, 200, { connection: await describe(target, true), ...(await state(req, active)) })
+    sendJson(res, 200, { connection: await describe(target, true), ...(await state()) })
     return true
   }
 
-  const one = /^\/murmur\/connections\/([A-Za-z0-9]{1,32})(\/activate)?$/.exec(path)
+  const one = /^\/murmur\/connections\/([A-Za-z0-9]{1,32})$/.exec(path)
   if (one) {
     const target = find(one[1])
     if (!target) return reply(res, 404, { error: 'Murmur doesn’t know that Hermes.' })
-    if (one[2]) {
-      if (req.method !== 'POST') return false
-      appendCookie(res, cookieFor(req, target.id))
-      sendJson(res, 200, await state(req, target.id))
-      return true
-    }
     if (req.method === 'PATCH') {
       const body = (await readJson(req).catch(() => ({}))) as Body
       const name = cleanName(body.name)
@@ -438,25 +409,25 @@ export async function handleConnection(req: http.IncomingMessage, res: http.Serv
         if (target.source === 'default') return reply(res, 409, { error: 'Connect to this Hermes before naming it.' })
         updateTarget(target.id, { name })
         known().targets = listTargets()
-        sendJson(res, 200, { connection: await describe(find(target.id)!), ...(await state(req)) })
+        sendJson(res, 200, { connection: await describe(find(target.id)!), ...(await state()) })
         return true
       }
       if (target.source !== 'saved') return reply(res, 409, { error: target.source === 'builtin' ? BUILTIN_FIXED : MANAGED })
       const updated = await update(res, target, body)
-      if (updated) sendJson(res, 200, { connection: await describe(updated, true), ...(await state(req)) })
+      if (updated) sendJson(res, 200, { connection: await describe(updated, true), ...(await state()) })
       return true
     }
     if (req.method === 'DELETE') {
       if (target.source === 'builtin') return reply(res, 409, { error: 'Murmur’s built-in Hermes comes with Murmur, so it can’t be removed.' })
       if (target.source !== 'saved') return reply(res, 409, { error: 'Murmur’s server configuration sets this Hermes, so it can’t be removed.' })
       remove(req, res, target)
-      sendJson(res, 200, await state(req))
+      sendJson(res, 200, await state())
       return true
     }
     return false
   }
 
-  // ── The single-Hermes API, on this request's Hermes ──
+  // ── One Hermes, the one the request is for ──
   if (!path.startsWith('/murmur/connection')) return false
   const target = targetFor(req)
   if (!target) return reply(res, 409, { error: 'hermes_gone' })
@@ -495,7 +466,6 @@ export async function handleConnection(req: http.IncomingMessage, res: http.Serv
   const saved = target.source === 'default' ? await add(res, body) : await update(res, target, body)
   if (!saved) return true
   appendCookie(res, serversCookie(req))
-  if (saved.id !== readCookie(req, HERMES_COOKIE)) appendCookie(res, cookieFor(req, saved.id))
   sendJson(res, 200, await describe(saved, true))
   return true
 }

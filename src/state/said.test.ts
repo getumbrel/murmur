@@ -809,7 +809,6 @@ describe('watching what happens in chats, from when the app starts', () => {
 
   it('clears local words and cached answers only for a replaced address', () => {
     const change = (name: string, url: string) => applyServers({
-      active: 'env',
       connections: [{ id: 'env', name, url }, { id: 'vps', name: 'Other', url: 'http://other' }] as KnownHermes[],
     }, client)
     change('Home', 'http://first')

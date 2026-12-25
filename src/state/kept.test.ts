@@ -356,7 +356,7 @@ describe('when something changed while the phone was away', () => {
   let stop: () => void
   let emit: Parameters<typeof gateway.onEvent>[0]
   const replace = (url: string, other = 'http://other') => applyServers({
-    active: 'env', connections: [{ id: 'env', url }, { id: 'vps', url: other }] as KnownHermes[],
+    connections: [{ id: 'env', url }, { id: 'vps', url: other }] as KnownHermes[],
   }, qc)
   beforeEach(async () => {
     vi.useFakeTimers()
@@ -934,7 +934,7 @@ describe('when something changed while the phone was away', () => {
     qc.setQueryData(['chats', profile, 'home'], [{ id: 'elsewhere', title: 'old title', agent: profile }])
     tab.dispatchEvent(new Event('pagehide'))
     await vi.advanceTimersByTimeAsync(0)
-    applyServers({ active: 'env', connections: [{ id: 'env', url: 'http://first' }] as KnownHermes[] }, qc)
+    applyServers({ connections: [{ id: 'env', url: 'http://first' }] as KnownHermes[] }, qc)
     await vi.advanceTimersByTimeAsync(0)
     const offline = new QueryClient()
     await keepLists(offline)

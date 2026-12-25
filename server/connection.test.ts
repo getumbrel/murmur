@@ -206,7 +206,7 @@ describe('a Hermes signed in to with single sign-on', () => {
   })
 
   it('is saved with what renews it, never its access token, and renewed across a restart', async () => {
-    const added = await call('POST', '/murmur/connections', { url: HERMES, signIn: await signIn(), activate: true })
+    const added = await call('POST', '/murmur/connections', { url: HERMES, signIn: await signIn() })
     expect(added.status).toBe(200)
     expect(added.body.connection).toMatchObject({ status: 'connected', mode: 'sso' })
     const [entry] = saved()
@@ -231,7 +231,7 @@ describe('a Hermes signed in to with single sign-on', () => {
   })
 
   it('asks to sign in again once it has ended, and takes the new sign-in', async () => {
-    const { body } = await call('POST', '/murmur/connections', { url: HERMES, signIn: await signIn(), activate: true })
+    const { body } = await call('POST', '/murmur/connections', { url: HERMES, signIn: await signIn() })
     const id = body.connection.id
 
     // Signed out at the provider: every refresh token is gone.
@@ -292,7 +292,7 @@ describe('a Hermes signed in to with single sign-on', () => {
   })
 
   it('is checked through the Hermes that renews it, never with a refresh token already spent', async () => {
-    await call('POST', '/murmur/connections', { url: HERMES, signIn: await signIn(), activate: true })
+    await call('POST', '/murmur/connections', { url: HERMES, signIn: await signIn() })
     for (let i = 0; i < 3; i++) {
       expect((await call('POST', '/murmur/connection/test', { url: HERMES })).body).toMatchObject({
         status: 'connected',

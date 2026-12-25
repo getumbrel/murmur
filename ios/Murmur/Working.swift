@@ -140,7 +140,7 @@ final class Working {
       passwordless[id] = generation
     }
     guard relay.generation(id) == generation, !Task.isCancelled else { return nil }
-    let servers = (cookies["murmur_servers"] ?? cookies["murmur_hermes"] ?? "").split(separator: ".").map(String.init)
+    let servers = (cookies["murmur_servers"] ?? "").split(separator: ".").map(String.init)
     let stamp = defaults.string(forKey: key) ?? UUID().uuidString
     defaults.set(stamp, forKey: key)
     LiveHistory.mark(id, stamp: stamp)

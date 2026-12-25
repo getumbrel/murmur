@@ -4,10 +4,10 @@
 //                          afresh rather than reusing what it found seconds ago
 //   POST /murmur/setup   {use: 'builtin'} | {use: 'found', id, username?, password?}
 //                        | {use: 'found', id, signIn} (a single sign-on, sso.ts)
-//                        → {connection, active, connections, builtin?}, and this
-//                          browser uses it; 422 {…connection} when it couldn't be
-//                          used; 404 when that id is unknown; 409 {error:
-//                          'decided', active, connections} once a choice exists.
+//                        → {connection, connections, builtin?}; 422
+//                          {…connection} when it couldn't be used; 404 when
+//                          that id is unknown; 409 {error: 'decided',
+//                          connections} once a choice exists.
 //
 // `decided`: a Hermes is pinned (HERMES_URL) or one was chosen or added, so
 // the app never asks. It keeps answering after that, for Settings → Server's
@@ -33,7 +33,7 @@ import {
   managedName,
   noteSetupSeen,
 } from './config.ts'
-import { addNamed, cookieFor, serversCookie, describe, instance, knownTargets, reload, state, type Body } from './connection.ts'
+import { addNamed, serversCookie, describe, instance, knownTargets, reload, state, type Body } from './connection.ts'
 import {
   builtinInstallId,
   builtinReport,
@@ -140,7 +140,7 @@ export async function handleSetup(req: http.IncomingMessage, res: http.ServerRes
 
   const body = (await readJson(req).catch(() => ({}))) as Body & { use?: unknown; id?: unknown }
   if (decided()) {
-    sendJson(res, 409, { error: 'decided', ...(await state(req)) })
+    sendJson(res, 409, { error: 'decided', ...(await state()) })
     return true
   }
   let target
@@ -153,9 +153,8 @@ export async function handleSetup(req: http.IncomingMessage, res: http.ServerRes
   }
   if (!target) return true
   appendCookie(res, serversCookie(req))
-  appendCookie(res, cookieFor(req, target.id))
   const connection = await describe(target, true)
   const builtin = target.id === BUILTIN_ID ? await builtinAnswer() : undefined
-  sendJson(res, 200, { connection, ...(await state(req, target.id)), ...(builtin !== undefined && { builtin }) })
+  sendJson(res, 200, { connection, ...(await state()), ...(builtin !== undefined && { builtin }) })
   return true
 }

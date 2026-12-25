@@ -20,13 +20,6 @@ export const HERMES_PARAM = 'hermes'
 /** Fired when the server says the first Hermes was removed (in another tab or browser), or the list no longer starts where it did. */
 export const HERMES_GONE = 'murmur:hermes-gone'
 
-/** The browser's last choice, as its `murmur_hermes` cookie says now (from before every Hermes was used at once). */
-function browserHermes(): string | null {
-  if (typeof document === 'undefined') return null
-  const match = /(?:^|;\s*)murmur_hermes=([A-Za-z0-9]+)/.exec(document.cookie)
-  return match?.[1] ?? null
-}
-
 /** Every Hermes, first one first, as the `murmur_servers` cookie says now. */
 export function browserServers(): string[] {
   if (typeof document === 'undefined') return []
@@ -34,14 +27,9 @@ export function browserServers(): string[] {
   return match ? match[1].split('.').filter(Boolean) : []
 }
 
-// Where the server didn't send the list with the page (development, where
-// Vite serves it): the one the browser was on, until the app has asked.
-let servers: string[] = (() => {
-  const listed = browserServers()
-  if (listed.length) return listed
-  const one = browserHermes()
-  return one ? [one] : []
-})()
+// Empty until the app has asked, where the server didn't send the list with
+// the page (a first visit in development, where Vite serves it).
+let servers: string[] = browserServers()
 
 /**
  * A notification's link names the Hermes it's from (?hermes=<id>) and the

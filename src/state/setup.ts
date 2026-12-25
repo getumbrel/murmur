@@ -8,9 +8,9 @@
 //        → Chosen (200); 422 {connection} it couldn't use (needs-login,
 //          bad-login, unreachable, outdated, with a friendly `error`);
 //          404 {error: 'not_found'} when that id isn't found anymore;
-//          409 {error: 'decided', active, connections} when another browser chose first.
-//   POST /murmur/connections {found: id, username?, password?, activate?}
-//   POST /murmur/connections {builtin: true, activate?}
+//          409 {error: 'decided', connections} when another browser chose first.
+//   POST /murmur/connections {found: id, username?, password?}
+//   POST /murmur/connections {builtin: true}
 //        → Settings → Server's "Add": the same as adding by address, by id.
 //
 // API for the screens:
@@ -21,7 +21,7 @@
 //   useLookAgain()             "Check again": the server looks around afresh (GET ?again=1).
 //   chooseHermes(choice)       POST /murmur/setup. Resolves to a ChoiceResult;
 //                              throws only when Murmur's server can't be reached.
-//   addFoundHermes(id, opts)   Settings: add a found Hermes or the built-in without switching.
+//   addFoundHermes(id, creds)  Settings: add a found Hermes or the built-in.
 //   pickLead(found)            The found Hermes to lead with, or undefined.
 //   holdsSomething(found)      Whether it has agents, chats or a model: worth recommending.
 //   recommended(found)         Usable and holds something: gets the Recommended badge.
@@ -214,18 +214,15 @@ function toResult(status: number, data: Record<string, unknown> | null): ChoiceR
   throw new Error((data?.error as string | undefined) ?? `Murmur returned ${status}`)
 }
 
-/** Make this the Hermes this Murmur uses (onboarding). This browser's cookie moves to it. */
+/** Make this the Hermes this Murmur uses (onboarding). */
 export async function chooseHermes(choice: Choice): Promise<ChoiceResult> {
   const { res, data } = await request('POST', '/murmur/setup', choice)
   return toResult(res.status, data)
 }
 
-/** Add a found Hermes (by its id) or the built-in to this Murmur's servers, without switching unless `activate`. */
-export async function addFoundHermes(
-  id: string,
-  { username, password, activate = false }: { username?: string; password?: string; activate?: boolean } = {},
-): Promise<ChoiceResult> {
-  const body = isBuiltinId(id) ? { builtin: true, activate } : { found: id, username, password, activate }
+/** Add a found Hermes (by its id) or the built-in to this Murmur's servers. */
+export async function addFoundHermes(id: string, creds: { username?: string; password?: string } = {}): Promise<ChoiceResult> {
+  const body = isBuiltinId(id) ? { builtin: true } : { found: id, ...creds }
   const { res, data } = await request('POST', '/murmur/connections', body)
   return toResult(res.status, data)
 }

@@ -124,7 +124,7 @@ function fakeServer(key: string) {
   window.fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url
     const method = init?.method ?? 'GET'
-    const list = () => ({ active: state.list[0].id, connections: state.list })
+    const list = () => ({ connections: state.list })
     if (url.startsWith('/murmur/setup')) return json(state.setup)
     if (url === '/murmur/connections' && method === 'GET') return json(list())
     if (url === '/murmur/connection' && method === 'GET') return json(state.list[0])

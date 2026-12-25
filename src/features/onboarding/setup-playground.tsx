@@ -167,14 +167,14 @@ export function SetupPlayground({ screen }: { screen: 'where' | 'ready' | 'here'
     await wait(900)
     if (choice.use === 'builtin') {
       const c = connection({ id: 'builtin', name: 'Built-in', source: 'builtin', managed: true, status: 'unreachable' })
-      return { ok: true, connection: c, active: c.id, connections: [c] }
+      return { ok: true, connection: c, connections: [c] }
     }
     const f = setup?.found.find((x) => x.id === choice.id)
     if (f?.needsSignIn && !choice.signIn && (choice.username !== 'murmur' || choice.password !== 'hunter2')) {
       return { ok: false, reason: 'failed', connection: { ...connection({}), status: 'bad-login' } }
     }
     const c = connection({ name: f?.name ?? 'Hermes Agent' })
-    return { ok: true, connection: c, active: c.id, connections: [c] }
+    return { ok: true, connection: c, connections: [c] }
   }
 
   // An outdated Hermes that gets updated while the card's up: "Check again" finds it usable the second time.

@@ -17,7 +17,7 @@ import { handleSideChats, stopSideChats } from './side-chats.ts'
 import { handleNews, startNews } from './news.ts'
 import { handleUpdate } from './update.ts'
 import { keepingWait, handleAskAgain, startAskAgain, stopAskAgain } from './ask-again.ts'
-import { handleConnection, hermesFor, onDrop, requestTarget, startFollowing, stopFollowing, syncHermesCookie } from './connection.ts'
+import { handleConnection, hermesFor, onDrop, requestTarget, startFollowing, stopFollowing, syncServersCookie } from './connection.ts'
 import { accepted, hostAllowed, originAllowed, requestUrl, sendJson } from './http.ts'
 import { APP_FLOOR } from '../shared/native-app.ts'
 import { forgetPhone, handleNotifications, startNotifications, stopNotifications, type NativeNote } from './notifications.ts'
@@ -271,10 +271,8 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
     try {
       // An update's first start may still be settling which Hermes this Murmur uses (setup.ts).
       await setupSettled()
-      const page = !isHermes(path) && !path.startsWith('/murmur/')
-      // A notification's link opens on the Hermes it's from (?hermes=<id>).
-      syncHermesCookie(req, res, page ? url : undefined)
-      if (page) return serveStatic(staticDir(), req, res, url)
+      syncServersCookie(req, res)
+      if (!isHermes(path) && !path.startsWith('/murmur/')) return serveStatic(staticDir(), req, res, url)
       if (path === '/murmur/shell.json' && (req.method === 'GET' || req.method === 'HEAD')) {
         const manifest = join(staticDir(), 'murmur-shell.json')
         const stat = statSafe(manifest)

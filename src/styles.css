@@ -1458,10 +1458,6 @@ html:has([data-connection-notice='showing'], [data-connection-notice]:not(:empty
   box-shadow: inset 0.5px 0 0 var(--line-strong);
 }
 
-@utility hairline-r {
-  box-shadow: inset -0.5px 0 0 var(--line-strong);
-}
-
 /* The link drawn between an Umbrel and its agents (Settings → Umbrel, the
    chat's connect card). Not yet joined: a dotted line drifting toward the
    agents. Joined: solid accent, with a glint that runs along it now and then. */

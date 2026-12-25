@@ -115,7 +115,7 @@ it('lets a chat use earlier rows without keeping the history reader active', () 
 it.each(['rename', 'archive'] as const)('leaves a replacement alone during %s and its Undo', async (action) => {
   const { applyServers } = await import('@/state/connection')
   const replace = (url: string) =>
-    applyServers({ active: 'env', connections: [{ id: 'env', url }] } as import('@/state/connection').HermesList, client)
+    applyServers({ connections: [{ id: 'env', url }] as import('@/state/connection').KnownHermes[] }, client)
   replace('http://first')
   const row = chat('same')
   client.setQueryData(list, [row])
