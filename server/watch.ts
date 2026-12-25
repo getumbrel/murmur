@@ -174,6 +174,20 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
     return found ? agentName(found) : given?.trim() || (profile === 'default' ? 'Hermes' : titleCase(profile))
   }
 
+  /** An agent as a phone shows it: the name and the colour the person gave it. */
+  async function agentOf(id: string): Promise<LiveAgent | undefined> {
+    const profile = (await agents()).find((p) => p.name === id)
+    if (!profile) return
+    const hue = (profile.ui_meta?.murmur as { hue?: unknown })?.hue
+    const color = (profile.ui_meta?.['hermes-bots'] as { color?: unknown })?.color
+    return {
+      id, name: agentName(profile), seed: id,
+      hue: typeof hue === 'number' ? hue : hexHue(color) ?? (profile.is_default ? 278 : hueFor(id)),
+    }
+  }
+
+  const from = async <N extends Note | null>(id: string, note: N) => note && { ...note, agent: await agentOf(id) }
+
   // ── Notes on routines ─────────────────────────────────────────────────────
   // Kept by the agent, where the app keeps them too (src/state/routines.ts).
 
@@ -536,15 +550,8 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
   async function identity(key: string) {
     const owner = await ownerOf(key)
     if (!owner || owner.source === GROUP_CHAT) return
-    const profile = (await agents()).find((p) => p.name === owner.profile)
-    if (!profile) return
-    const id = profile.name
-    const hue = (profile.ui_meta?.murmur as { hue?: unknown })?.hue
-    const color = (profile.ui_meta?.['hermes-bots'] as { color?: unknown })?.color
-    const agent: LiveAgent = {
-      id, name: agentName(profile), seed: id,
-      hue: typeof hue === 'number' ? hue : hexHue(color) ?? (profile.is_default ? 278 : hueFor(id)),
-    }
+    const agent = await agentOf(owner.profile)
+    if (!agent) return
     const turn = [...live.values()].find((s) => s.key === key)
     return { agent, title: turn?.title || owner.title || '', since: turn?.since }
   }
@@ -630,7 +637,7 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
     // Keep the original note's inputs. The extra fields on a gateway
     // approval belong to the private card alone.
     const ask = askText(request.method, p.gateway ? { command: p.command, description: p.description, choices: p.choices } : p)!
-    const result = await tell({ kind: 'ask', key: request.id, ask: detail, note: askNote(await nameOf(owner.profile), { id: chat.key, profile: owner.profile }, ask) }, chat.turn)
+    const result = await tell({ kind: 'ask', key: request.id, ask: detail, note: await from(owner.profile, askNote(await nameOf(owner.profile), { id: chat.key, profile: owner.profile }, ask)) }, chat.turn)
     if (result === 'retry' || result === 'stale') return result
     chat.ask = request.id
     chat.decision = detail?.key
@@ -689,7 +696,7 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
       if (typeof chat.baseline === 'number' && (answer?.timestamp ?? 0) * 1000 <= chat.baseline) return
       const seen = identity && (identity === chat.told || identity === chat.baseline)
       if (seen && since) return
-      const note = !seen && replyNote(await nameOf(owner.profile), { id: chat.key, profile: owner.profile }, messages)
+      const note = !seen && await from(owner.profile, replyNote(await nameOf(owner.profile), { id: chat.key, profile: owner.profile }, messages))
       if (!note && attempt < 2) continue
       if (!note && since) return
 
@@ -777,7 +784,7 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
           revisit(run.id)
           continue
         }
-        const note = failing?.times === 1 && counted && runNote({ agentId: agent, runId: run.id, routine, text: couldntRun(failing.why), chat: chat || undefined })
+        const note = failing?.times === 1 && counted && await from(agent, runNote({ agentId: agent, runId: run.id, routine, text: couldntRun(failing.why), chat: chat || undefined }))
         if (note && await tell({ kind: 'note', note }) === 'retry') revisit(run.id)
         continue
       }
@@ -785,7 +792,7 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
       // Nothing to report.
       if (!text || isQuiet(text)) continue
       if (job && chat) found.set(job, [...(found.get(job) ?? []), { run: run.id, at: (run.endedAt ?? run.startedAt) * 1000 }])
-      const note = runNote({ agentId: agent, runId: run.id, routine, text, chat: chat || undefined })
+      const note = await from(agent, runNote({ agentId: agent, runId: run.id, routine, text, chat: chat || undefined }))
       if (note && await tell({ kind: 'note', note }) === 'retry') revisit(run.id)
     }
     // Kept with the routine, so the chat it reports to still has them when Hermes lists only its newest runs.

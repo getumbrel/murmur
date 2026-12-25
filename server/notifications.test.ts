@@ -1347,14 +1347,16 @@ describe('Live Activities', () => {
     expect(told()).toEqual(['01 asking', '01 waiting', '01 done'])
   })
 
-  it('includes the ordinary agent name on encrypted deliveries', async () => {
+  it("says whose note it is: the agent, never the Hermes it's on", async () => {
     const other = addTarget({ url: 'https://other.invalid', name: 'The library' })
     reload()
     await start()
     await register(1)
-    from.get(other.id)!({ kind: 'ask', note: ask, key: 'q', ask: detail })
+    const vera = { id: 'vera', name: 'Vera', hue: 340, seed: 'vera' }
+    from.get('env')!({ kind: 'ask', note: { ...ask, agent: vera }, key: 'q', ask: detail })
+    from.get(other.id)!({ kind: 'ask', note: { ...ask, agent: vera }, key: 'q', ask: detail })
     await settle()
-    expect(pushes[0].payload.notification.data).toMatchObject({ hermes: other.id, agent: 'The library', kind: 'ask' })
+    expect(pushes.map((p) => p.payload.notification.data.agent)).toEqual([vera, { ...vera, id: `${other.id}~vera`, seed: `${other.id}~vera` }])
   })
 
   it('keeps one question quiet on replay and identifies it on both routes', async () => {

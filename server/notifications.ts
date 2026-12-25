@@ -54,7 +54,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { isIP } from 'node:net'
 import { join } from 'node:path'
 import { questionTag } from '../shared/live.ts'
-import type { LiveAsk, LiveContent, LiveDetail, LiveMessage, LiveSelection, LiveState, LiveWithdrawal } from '../shared/live.ts'
+import type { LiveAgent, LiveAsk, LiveContent, LiveDetail, LiveMessage, LiveSelection, LiveState, LiveWithdrawal } from '../shared/live.ts'
 import { sealLive } from './live-seal.ts'
 import { chatHref, chatTag, groupTag, type Note } from '../shared/notes.ts'
 import { readKept, writeAtomicSync } from './atomic-file.ts'
@@ -865,12 +865,10 @@ export function createNotifications(options: NotifyOptions = {}) {
     const to = devices().find((d) => d.id === device)
     if (stopped || signal?.aborted || !to) return
     if (info && watcher === watchers.get(hermes)) {
-      const profile = info.agent.id
-      const id = hermes === knownTargets()[0]?.id ? profile : `${hermes}~${profile}`
       activity.last = {
-        agent: { ...info.agent, id, seed: id },
+        agent: asOnThePage(info.agent, hermes),
         title: info.title.slice(0, 140),
-        profile,
+        profile: info.agent.id,
         since: info.since ?? since,
       }
     }
@@ -1609,6 +1607,12 @@ function payloadFor(note: Note, hermes: string, origin: string, sent: { id: stri
   return JSON.stringify({ notification: notificationFor(note, hermes, origin, sent) })
 }
 
+/** An agent by the name the page knows it by, which says whose it is with a second Hermes. Its Buddy is drawn from that. */
+function asOnThePage(agent: LiveAgent, hermes: string): LiveAgent {
+  const id = hermes === knownTargets()[0]?.id ? agent.id : `${hermes}~${agent.id}`
+  return { ...agent, id, seed: id }
+}
+
 /**
  * A note as a notification: what a push carries, and what a device catching
  * up is handed. A question says so: caught up, it still buzzes, as it needs the person.
@@ -1625,7 +1629,7 @@ function notificationFor(note: Note, hermes: string, origin: string, sent: { id:
     navigate: link.href,
     icon: new URL('/icon-192.png', origin).href,
     badge: new URL('/badge-96.png', origin).href,
-    data: { id: sent.id, agent: knownTargets().find((t) => t.id === hermes)?.name, href: sent.rev ? link.pathname + link.search : note.href, hermes, rev: sent.rev,
+    data: { id: sent.id, agent: note.agent && asOnThePage(note.agent, hermes), href: sent.rev ? link.pathname + link.search : note.href, hermes, rev: sent.rev,
       kind: sent.ask ? 'ask' : 'reply', q: sent.q, ...(sent.ask && { ask: true }) },
   }
 }

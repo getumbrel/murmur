@@ -70,7 +70,7 @@ describe('a chat', () => {
     app.close()
 
     const { note } = await until(watch.chats, () => told('note', `murmur:chat:${stored}`))
-    expect(note).toEqual({ title: 'Hermes', body: 'Booked a table for two at eight.', tag: `murmur:chat:${stored}`, href: `/chat/default/${stored}` })
+    expect(note).toEqual({ title: 'Hermes', body: 'Booked a table for two at eight.', tag: `murmur:chat:${stored}`, href: `/chat/default/${stored}`, agent: expect.objectContaining({ id: 'default', name: 'Hermes' }) })
     expect(watch.busy()).toBe(false)
   })
 
@@ -120,7 +120,7 @@ describe('a chat', () => {
       // The question's own id (a gateway's prompt id; the dashboard's server request id).
       key: GATEWAY ? expect.any(String) : expect.stringMatching(/^srq-/),
       ask: { key: expect.any(String), words: 'rm -rf /opt/data/contract-notify', answers: ['once', 'deny'] },
-      note: { title: 'Hermes', body: 'Wants to run “rm -rf /opt/data/contract-notify”', tag: `murmur:chat:${stored}`, href: `/chat/default/${stored}` },
+      note: { title: 'Hermes', body: 'Wants to run “rm -rf /opt/data/contract-notify”', tag: `murmur:chat:${stored}`, href: `/chat/default/${stored}`, agent: expect.objectContaining({ id: 'default', name: 'Hermes' }) },
     })
     // Looked at again, it's the same question: told once.
     await watch.chats()
@@ -165,7 +165,7 @@ describe('a routine', () => {
     await api.post(job(news.id, 'trigger'))
     const { note } = await until(watch.runs, () => told('note'))
     const [run] = (await api.get<{ runs: { id: string }[] }>(`${job(news.id, 'runs')}&limit=1`)).runs
-    expect(note).toEqual({ title: 'Flight watch', body: 'Your flight to Lisbon moved to 14:10', tag: `murmur:chat:${run.id}`, href: `/chat/${agent}/${run.id}` })
+    expect(note).toEqual({ title: 'Flight watch', body: 'Your flight to Lisbon moved to 14:10', tag: `murmur:chat:${run.id}`, href: `/chat/${agent}/${run.id}`, agent: expect.objectContaining({ id: agent }) })
     await watch.runs()
     expect(moments).toHaveLength(1)
   })

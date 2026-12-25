@@ -17,6 +17,9 @@ type Kept = { name: string; ui_meta?: Record<string, unknown>; ui_meta_revisions
 const notes = (state: { profiles: Record<string, unknown>[] }, agent: string) =>
   (state.profiles.find((p) => p.name === agent) as Kept | undefined)?.ui_meta?.['murmur-routines']
 
+/** The agent most of these chats are with, as a phone shows it. */
+const atlas = { id: 'atlas', name: 'Atlas', hue: 160, seed: 'atlas' }
+
 function fakeHermes() {
   const state = {
     profiles: [
@@ -131,7 +134,7 @@ describe('chats', () => {
     state.live = [{ id: 'rt1', session_key: 'c1', status: 'idle', title: 'Trip' }]
     await watcher.chats()
     expect(told).toEqual([
-      { kind: 'note', note: { title: 'Atlas', body: 'Booked. Lisbon, Friday to Sunday.', tag: 'murmur:chat:c1', href: '/chat/atlas/c1' } },
+      { kind: 'note', note: { title: 'Atlas', body: 'Booked. Lisbon, Friday to Sunday.', tag: 'murmur:chat:c1', href: '/chat/atlas/c1', agent: atlas } },
     ])
     expect(watcher.busy()).toBe(false)
   })
@@ -171,7 +174,7 @@ describe('chats', () => {
     state.live = [{ id: 'rt3', session_key: 'c3', status: 'idle' }]
     await watcher.chats()
     expect(told).toEqual([
-      { kind: 'note', note: { title: 'Atlas', body: 'First reply.', tag: 'murmur:chat:c3', href: '/chat/atlas/c3' } },
+      { kind: 'note', note: { title: 'Atlas', body: 'First reply.', tag: 'murmur:chat:c3', href: '/chat/atlas/c3', agent: atlas } },
     ])
 
     // Turn 2 starts working, then stops without writing a new assistant reply.
@@ -294,7 +297,7 @@ describe('chats', () => {
     state.messages.c11 = [{ role: 'user', content: 'Carry on' }, { role: 'assistant', content: 'All caught up.' }]
     state.live = [{ id: 'rt10', session_key: 'c11', status: 'idle' }]
     await watcher.chats()
-    expect(told).toEqual([{ kind: 'note', note: { title: 'Atlas', body: 'All caught up.', tag: 'murmur:chat:c11', href: '/chat/atlas/c11' } }])
+    expect(told).toEqual([{ kind: 'note', note: { title: 'Atlas', body: 'All caught up.', tag: 'murmur:chat:c11', href: '/chat/atlas/c11', agent: atlas } }])
   })
 
   it('tells a question once, and that it was answered', async () => {
@@ -305,7 +308,7 @@ describe('chats', () => {
     await watcher.chats()
     await watcher.chats()
     expect(told).toEqual([
-      { kind: 'ask', key: 'srq-1', ask: { key: expect.any(String), words: 'Which day works?' }, note: { title: 'Atlas', body: 'Which day works?', tag: 'murmur:chat:c5', href: '/chat/atlas/c5' } },
+      { kind: 'ask', key: 'srq-1', ask: { key: expect.any(String), words: 'Which day works?' }, note: { title: 'Atlas', body: 'Which day works?', tag: 'murmur:chat:c5', href: '/chat/atlas/c5', agent: atlas } },
     ])
     state.open.rt5 = []
     state.live = [{ id: 'rt5', session_key: 'c5', status: 'working' }]
@@ -325,7 +328,7 @@ describe('chats', () => {
     await watcher.chats()
     expect(told.slice(1)).toEqual([
       { kind: 'answered', tag: 'murmur:chat:c5', decision: expect.any(String), key: 'srq-1' },
-      { kind: 'note', note: { title: 'Atlas', body: 'Friday it is.', tag: 'murmur:chat:c5', href: '/chat/atlas/c5' } },
+      { kind: 'note', note: { title: 'Atlas', body: 'Friday it is.', tag: 'murmur:chat:c5', href: '/chat/atlas/c5', agent: atlas } },
     ])
   })
 
@@ -416,7 +419,7 @@ describe('routines', () => {
       { role: 'assistant', content: '## Rain at 4\nTake an umbrella.' },
     ]
     await watcher.runs()
-    expect(told).toEqual([{ kind: 'note', note: { title: 'Morning brief', body: 'Rain at 4', tag: 'murmur:chat:cron_new', href: '/chat/atlas/cron_new' } }])
+    expect(told).toEqual([{ kind: 'note', note: { title: 'Morning brief', body: 'Rain at 4', tag: 'murmur:chat:cron_new', href: '/chat/atlas/cron_new', agent: atlas } }])
   })
 
   it('stays quiet for nothing to report, and for results Telegram already has', async () => {
@@ -468,7 +471,7 @@ describe('routines', () => {
     expect(told).toEqual([
       {
         kind: 'note',
-        note: { title: 'Watch for AIS replies', body: 'AIS replied. Priya approved it.', tag: 'murmur:chat:c9', href: '/chat/atlas/c9' },
+        note: { title: 'Watch for AIS replies', body: 'AIS replied. Priya approved it.', tag: 'murmur:chat:c9', href: '/chat/atlas/c9', agent: atlas },
       },
     ])
     expect(notes(state, 'atlas')).toEqual({
@@ -508,7 +511,7 @@ describe('routines', () => {
     expect(told).toEqual([
       {
         kind: 'note',
-        note: { title: 'Watch for AIS replies', body: 'Couldn’t run: HTTP 401: Invalid API key', tag: 'murmur:chat:c9', href: '/chat/atlas/c9' },
+        note: { title: 'Watch for AIS replies', body: 'Couldn’t run: HTTP 401: Invalid API key', tag: 'murmur:chat:c9', href: '/chat/atlas/c9', agent: atlas },
       },
     ])
     // Still failing: already told.

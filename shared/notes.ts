@@ -2,6 +2,7 @@
 // the person's devices (server/watch.ts); the wording lives here, pure, so it
 // reads the same everywhere and is easy to test (notes.test.ts).
 
+import type { LiveAgent } from './live.ts'
 import { proseOf } from './message.ts'
 
 export type Note = {
@@ -11,6 +12,8 @@ export type Note = {
   tag: string
   /** Where clicking it goes. */
   href: string
+  /** Whose it is. A locked Android phone says that much, with its Buddy: a routine's title can be private. */
+  agent?: LiveAgent
 }
 
 /** Lines a phone shows whole, and a push carries easily (a routine's title can be its whole prompt). */
