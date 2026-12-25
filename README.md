@@ -86,7 +86,7 @@ docker compose up -d
 Or run Murmur alone and point it at a Hermes you already have, 1.0 or newer:
 
 ```sh
-docker run -d -p 3000:3000 -v murmur:/data ghcr.io/getumbrel/murmur:0.24
+docker run -d -p 3000:3000 -v murmur:/data ghcr.io/getumbrel/murmur:0.25
 ```
 
 [Running Murmur on its own](docs/STANDALONE.md) has every option.
