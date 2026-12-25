@@ -10,9 +10,9 @@ import { Grow } from '@/ui/grow'
 import { Skeleton } from '@/ui/skeleton'
 import { cn } from '@/lib/cn'
 import { agentOrder, useAgentChatList, useChatActions, useUnread, type AgentChat } from '@/features/agent-page/chats'
-import { chatOptions, PinMark } from '@/features/agent-page/chat-list'
+import { chatOptions, ChatRowMenu, PinMark } from '@/features/agent-page/chat-list'
 import { RenameChatSheet } from '@/features/agent-page/rename-chat'
-import { RowMenu, useLongPress } from './row-menu'
+import { useLongPress } from './row-menu'
 
 // An agent's pinned and latest chats, tucked under its row in the sidebar,
 // with a way through to all of them (screens/chats.tsx). Text only, on the row's name
@@ -277,18 +277,7 @@ function ChatItem({
           </button>
         </div>
       </Popover.Anchor>
-      <RowMenu
-        open={open}
-        name={chat.title}
-        roomy={false}
-        close={() => setOpen(false)}
-        items={menu.map((o) => ({
-          label: o.label,
-          icon: <o.icon size={18} strokeWidth={1.85} />,
-          onSelect: o.run,
-          danger: o.danger,
-        }))}
-      />
+      <ChatRowMenu agentId={agent.id} chat={chat} menu={menu} open={open} roomy={false} close={() => setOpen(false)} />
     </Popover.Root>
   )
 }

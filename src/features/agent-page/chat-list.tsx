@@ -29,9 +29,9 @@ import { useTimeLabel } from '@/features/home/time'
 import { DAY_NAMES, byDay, rowTime } from '@/features/home/days'
 import { chatLine, lineState, type ChatLine, type LineState } from '@/features/home/chat-line'
 import { Nearby, useNearby } from '@/features/home/nearby'
-import { RowMenu, RowMore, useRowMenu } from '@/features/home/row-menu'
+import { RowMenu, RowMore, useRowMenu, type MenuItem } from '@/features/home/row-menu'
 import { agentOrder, useArchivedChats, useChatActions, useUnread, type AgentChat, type ChatActions } from './chats'
-import { useProjectOption } from '@/features/projects/menu'
+import { useWithProject } from '@/features/projects/menu'
 import { RenameChatSheet } from './rename-chat'
 
 // Every chat with this agent: the main chat first, then the ones you've
@@ -282,7 +282,10 @@ export const ChatList = memo(function ChatList({
 
 type ChatOption = { label: string; icon: LucideIcon; run: () => void; danger?: boolean }
 type Swipe = ChatOption & Pick<SwipeOption, 'tone' | 'removes'>
-type Options = { menu: ChatOption[]; leading?: Swipe; trailing?: Swipe }
+type Options = { menu: MenuItem[]; leading?: Swipe; trailing?: Swipe }
+
+const inMenu = ({ label, icon: Icon, run, danger }: ChatOption): MenuItem =>
+  ({ label, icon: <Icon size={18} strokeWidth={1.85} />, onSelect: run, danger })
 
 /**
  * A chat's menu, in order, and its swipes: right to pin, left to archive (or
@@ -305,11 +308,11 @@ export function chatOptions(
     },
     danger: true,
   }
-  if (chat.routine) return { menu: [remove], trailing: { ...remove, tone: 'danger', removes: true } }
+  if (chat.routine) return { menu: [inMenu(remove)], trailing: { ...remove, tone: 'danger', removes: true } }
   const name: ChatOption = { label: 'Rename', icon: PencilLine, run: () => rename(chat) }
   if (chat.archived) {
     const back: ChatOption = { label: 'Unarchive', icon: ArchiveRestore, run: () => void act.unarchive(chat) }
-    return { menu: [back, name, remove], trailing: { ...back, tone: 'accent', removes: true } }
+    return { menu: [back, name, remove].map(inMenu), trailing: { ...back, tone: 'accent', removes: true } }
   }
   const pin: ChatOption = chat.pinned
     ? { label: 'Unpin', icon: PinOff, run: () => void act.pin(chat, false) }
@@ -323,7 +326,7 @@ export function chatOptions(
     },
   }
   return {
-    menu: [pin, name, archive, remove],
+    menu: [pin, name, archive, remove].map(inMenu),
     leading: { ...pin, tone: 'warning', removes: false },
     trailing: { ...archive, tone: 'accent', removes: true },
   }
@@ -562,26 +565,15 @@ export const ChatRow = memo(function ChatRow({
         </motion.div>
       </div>
       {menu.length > 0 && opened.current && (
-        <ChatRowMenu agentId={agentId} chat={chat} menu={menu} open={open} place={place} close={() => setOpen(false)} />
+        <ChatRowMenu agentId={agentId} chat={chat} menu={menu} open={open} place={place} roomy close={() => setOpen(false)} />
       )}
     </Popover.Root>
   )
 })
 
-function ChatRowMenu({ agentId, chat, menu, ...rest }: {
-  agentId: string; chat: AgentChat; menu: ChatOption[]
-} & Pick<ComponentProps<typeof RowMenu>, 'open' | 'place' | 'close'>) {
-  const project = useProjectOption(agentId, chat)
-  // What puts it away (Archive, Delete) stays at the end.
-  const at = menu.findIndex((o) => o.icon === PencilLine) + 1
-  const icon = (Icon: LucideIcon) => <Icon size={18} strokeWidth={1.85} />
-  return (
-    <RowMenu {...rest} name={chat.title} roomy items={[
-      ...menu.slice(0, at).map((o) => ({ label: o.label, icon: icon(o.icon), onSelect: o.run, danger: o.danger })),
-      ...(project ? [project] : []),
-      ...menu.slice(at).map((o) => ({ label: o.label, icon: icon(o.icon), onSelect: o.run, danger: o.danger })),
-    ]} />
-  )
+/** A chat's menu, hung from its row. */
+export function ChatRowMenu({ agentId, chat, menu, ...rest }: { agentId: string; chat: AgentChat; menu: MenuItem[] } & Omit<ComponentProps<typeof RowMenu>, 'name' | 'items'>) {
+  return <RowMenu {...rest} name={chat.title} items={useWithProject(agentId, chat, menu)} />
 }
 
 /** When a chat last moved, kept true by itself: "38m" is "39m" a minute on, and only these words are drawn again. */

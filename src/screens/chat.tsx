@@ -5,7 +5,7 @@ import { chooseSettingsHermes } from '@/features/connection/scope'
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { useLocation } from 'wouter'
 import { MotionConfig } from 'motion/react'
-import { Info, PencilLine } from 'lucide-react'
+import { Info } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { changeChatName } from '@/state/search'
 import { toast } from 'sonner'
@@ -39,7 +39,7 @@ import { useAgentChatList, useArchivedChats, useChatActions, type AgentChat } fr
 import { chatOptions } from '@/features/agent-page/chat-list'
 import { RenameChatSheet } from '@/features/agent-page/rename-chat'
 import { NewHere, Started } from '@/features/projects/chat'
-import { useProjectOption } from '@/features/projects/menu'
+import { useWithProject } from '@/features/projects/menu'
 import { newChatIn } from '@/features/projects/new-chat'
 import { Together } from '@/features/projects/rooms'
 import { ProjectTile } from '@/features/projects/tile'
@@ -553,7 +553,6 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
     carryDraft(newInProjectDraft(agentId, projectId), newChatDraft(agentId))
     navigate(`/chat/${agentId}/new`, { replace: true })
   }, [noProject, projectId, agentId, navigate])
-  const projectOption = useProjectOption(agentId, stored)
 
   const post = (text: string, files: File[] = []) => {
     // Talking in an archived chat again brings it back among the rest.
@@ -1006,12 +1005,12 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
   const hasMessages = items.some((i) => i.kind === 'user' || i.kind === 'assistant')
   // Then pin, rename, archive or delete it, as from its line in the lists. Archived or
   // deleted, it's left for the list it was in (on a wide screen, the agent's main chat).
-  const options = stored
+  const options = useWithProject(agentId, stored, stored
     ? chatOptions(stored, act, {
         rename: setRenaming,
         leave: () => wide ? navigate(act.away(stored)) : navigate(up, { state: 'back' }),
       }).menu
-    : []
+    : [])
   // A long chat is read a page at a time: finding in it, or taking it with you, reads the rest.
   const whole = useMemo(() => (id && chat?.older ? () => loadWhole(id) : undefined), [id, chat?.older])
   // Find in chat: each place comes into sight in the thread, which marks nothing itself.
@@ -1046,10 +1045,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
       ? [
           { label: 'Chat info', icon: Info, onSelect: () => setInfo(true) },
           ...asking,
-          ...options.flatMap((o, i) => [
-            { label: o.label, icon: o.icon, onSelect: o.run, danger: o.danger, divider: i === 0 },
-            ...(o.icon === PencilLine && projectOption ? [projectOption] : []),
-          ]),
+          ...options.map((o, i) => ({ ...o, divider: i === 0 })),
         ]
       : [],
   })

@@ -251,7 +251,7 @@ export function ChatMenu({ menu }: { menu: Menu }) {
                   )}
                 >
                   <span className="min-w-0 truncate">{a.label}</span>
-                  {isValidElement(a.icon) ? <span aria-hidden className="flex-none">{a.icon}</span> : <Glyph icon={a.icon} danger={a.danger} />}
+                  {isValidElement(a.icon) ? <span aria-hidden className={cn('flex-none', !a.danger && 'text-ink-2')}>{a.icon}</span> : <Glyph icon={a.icon} danger={a.danger} />}
                 </button>
               </div>
             ))}
