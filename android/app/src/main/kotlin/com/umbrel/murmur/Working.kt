@@ -581,11 +581,12 @@ internal object Working {
 
   // Android can silently shed a burst of replacements. The old receipt
   // already fails at the receiver, but its buttons may still be visible.
-  // Check the row once. Never resurrect one the person has dismissed.
+  // Check the row once. Never resurrect one the person has dismissed,
+  // nor clear the answer that has come in place of work that's over.
   private fun checkPosted(card: Card, sent: android.app.Notification) {
     val number = card.draw
     fun stale(): Boolean {
-      if (cards[card.slot] !== card || card.draw != number || !current(card)) return false
+      if (cards[card.slot] !== card || card.work == null || card.draw != number || !current(card)) return false
       val posted = manager.activeNotifications.firstOrNull { it.tag == card.slot && it.id == Notifier.NOTE }
         ?.notification ?: return false
       return posted.extras.getLong("murmur.draw") != number || posted.deleteIntent != sent.deleteIntent ||

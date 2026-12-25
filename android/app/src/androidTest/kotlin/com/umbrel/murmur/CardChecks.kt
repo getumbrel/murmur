@@ -512,6 +512,13 @@ class CardChecks : Instrumentation() {
       Working.push(end.id, report(where, "working", t), binding = binding)
     }
     until("two registered wakes") { targets.all { row(it) != null && saved(it)?.work?.state == State.Working } }
+    // The answer can come right after a redraw, before the end of its card. It stays.
+    val over = targets.last()
+    Working.push(end.id, report(over, "working", t), binding = binding)
+    Working.note(end.id, Push.Note("Hermes", "Done", over.tag, over.path, "home", t), t + 5, "reply", null, null, binding = binding)
+    until("the answer") { row(over)?.extras?.getString(Notification.EXTRA_TEXT) == "Done" }
+    Thread.sleep(800)
+    check(row(over) != null) { "The answer went with its card" }
     val where = targets.first()
     val mark = key.questionMark()
     val rev = t + 10
