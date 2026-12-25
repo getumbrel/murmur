@@ -4,6 +4,7 @@ import { Check, ChevronRight } from 'lucide-react'
 import { toast } from 'sonner'
 import { Sheet } from '@/ui/sheet'
 import { Button } from '@/ui/button'
+import { CantLoad } from '@/ui/cant-load'
 import { Buddy } from '@/ui/buddy'
 import { Skeleton } from '@/ui/skeleton'
 import { ConfirmCard } from '@/ui/confirm-card'
@@ -196,12 +197,7 @@ function List({
       {pending ? (
         <Loading />
       ) : failed ? (
-        <div className="flex flex-col items-center px-6 py-10 text-center">
-          <p className="text-subhead text-ink-2">Can’t load {agent.name}’s skills right now.</p>
-          <Button variant="secondary" size="sm" className="mt-4" onClick={onRetry}>
-            Try again
-          </Button>
-        </div>
+        <CantLoad onRetry={onRetry}>Can’t load {agent.name}’s skills right now.</CantLoad>
       ) : (
         <>
           {learned.length ? (
@@ -392,12 +388,7 @@ function SkillView({ agent, skill, onForgotten }: { agent: Agent; skill: Skill; 
           <Skeleton className="h-40 w-full rounded-xl" />
         </div>
       ) : text.isLoadingError ? (
-        <div className="flex flex-col items-center px-6 py-10 text-center">
-          <p className="text-subhead text-ink-2">Can’t open this skill right now.</p>
-          <Button variant="secondary" size="sm" className="mt-4" onClick={() => void text.refetch()}>
-            Try again
-          </Button>
-        </div>
+        <CantLoad onRetry={text.refetch}>Can’t open this skill right now.</CantLoad>
       ) : editing ? (
         <Editor
           agent={agent}

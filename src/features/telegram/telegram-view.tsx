@@ -18,6 +18,7 @@ import {
 } from '@/state/telegram'
 import { People } from '@/features/access/people'
 import {
+  Checking,
   CodeCard,
   CodeHeading,
   Connected,
@@ -27,7 +28,6 @@ import {
   FinishFace,
   Heading,
   Listening,
-  Loading,
   named,
   OpenApp,
   Points,
@@ -35,6 +35,7 @@ import {
   Steps,
   Views,
 } from '@/features/messaging/parts'
+import { atRest } from '@/features/messaging/standing'
 import { Button } from '@/ui/button'
 import { BotIcon, ChatIcon, LockIcon } from '@/ui/icons'
 import { QrCode } from './qr-code'
@@ -55,16 +56,12 @@ export function TelegramView({ agent, onClose }: Props) {
         : pairing.phase === 'applying'
           ? 'saving'
           : 'pairing'
-    : status.data && status.data.state !== 'off'
-      ? 'connected'
-      : status.isPending
-        ? 'loading'
-        : 'intro'
+    : atRest(status.data)
 
   return (
     // Saving and done are one view, so the Buddy carries straight on into its smile.
     <Views view={view === 'done' ? 'saving' : view}>
-      {view === 'loading' && <Loading agent={agent} />}
+      {view === 'checking' && <Checking agent={agent} on="telegram" status={status} />}
       {view === 'intro' && <Intro agent={agent} />}
       {view === 'pairing' && pairing && <Waiting agent={agent} pairing={pairing} />}
       {(view === 'saving' || view === 'done') && (
@@ -119,7 +116,7 @@ export function useTelegramTidy(agentId: string, showing: boolean) {
   }, [showing, phase, agentId])
 }
 
-type View = 'loading' | 'intro' | 'pairing' | 'saving' | 'done' | 'error' | 'connected'
+type View = 'checking' | 'intro' | 'pairing' | 'saving' | 'done' | 'error' | 'connected'
 
 // ── Not set up ──────────────────────────────────────────────────────────────
 

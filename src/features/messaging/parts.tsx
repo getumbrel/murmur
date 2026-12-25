@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { useQueryClient } from '@tanstack/react-query'
 import { Buddy, type BuddyState } from '@/ui/buddy'
 import { Button } from '@/ui/button'
+import { CantLoad } from '@/ui/cant-load'
 import { ConfirmCard } from '@/ui/confirm-card'
 import { Skeleton } from '@/ui/skeleton'
 import { cn } from '@/lib/cn'
@@ -65,15 +66,22 @@ export function Heading({ title, children }: { title: ReactNode; children?: Reac
   )
 }
 
-/** While we check: the face, and the shape of what's coming. */
-export function Loading({ agent }: { agent: Agent }) {
+/** Until Hermes has said how it stands: the face, and the shape of what's coming, or that it can't be checked. */
+export function Checking({ agent, on, status }: { agent: Agent; on: Messenger; status: { isLoadingError: boolean; refetch: () => unknown } }) {
+  const failed = status.isLoadingError
   return (
-    <div className="pt-4 pb-10" aria-busy aria-label="Loading">
-      <Face agent={agent} />
-      <div className="mt-6 flex flex-col items-center gap-2.5">
-        <Skeleton className="h-4 w-52 rounded-full" />
-        <Skeleton className="h-3 w-64 rounded-full" />
-      </div>
+    <div className="pt-4 pb-10">
+      <Face agent={agent} state={failed ? 'offline' : 'idle'} />
+      {failed ? (
+        <CantLoad className="pt-6 pb-0" onRetry={status.refetch}>
+          Can’t check {agent.name}’s {MESSENGER_NAMES[on]} right now.
+        </CantLoad>
+      ) : (
+        <div className="mt-6 flex flex-col items-center gap-2.5" aria-busy aria-label="Loading">
+          <Skeleton className="h-4 w-52 rounded-full" />
+          <Skeleton className="h-3 w-64 rounded-full" />
+        </div>
+      )}
     </div>
   )
 }

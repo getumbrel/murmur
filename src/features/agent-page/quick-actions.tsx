@@ -28,7 +28,7 @@ type Props = {
 }
 
 export function QuickActions({ agent, onRoutines, onMemory, onSkills, onApps, onPasswords, onMessaging }: Props) {
-  const routines = useRoutines(agent.id).data
+  const routines = useRoutines(agent.id)
   const gateway = useHermesGateway(agent.id)
   const memories = useMemories(agent.id)
   const skills = useSkills(agent.id)
@@ -36,37 +36,31 @@ export function QuickActions({ agent, onRoutines, onMemory, onSkills, onApps, on
   const vault = useVault(agent.id)
   const messaging = useMessaging(agent.id)
 
-  const on = routines?.filter((r) => r.enabled).length ?? 0
-  // Switched on is no use if nothing's there to run them.
-  const routineNote = !routines ? undefined : on ? (gateway.off ? 'Not running' : `${on} on`) : routines.length ? 'Paused' : 'None yet'
-  const memoryNote = memories.isPending
-    ? undefined
-    : memories.isLoadingError
-      ? 'Open'
-      : memories.data?.length
-        ? `${memories.data.length} saved`
-        : 'Empty'
-  const learned = skills.data?.filter(isLearned).length ?? 0
+  const routineNote = note(routines, (all) => {
+    const on = all.filter((r) => r.enabled).length
+    // Switched on is no use if nothing's there to run them.
+    return on ? (gateway.off ? 'Not running' : `${on} on`) : all.length ? 'Paused' : 'None yet'
+  })
+  const memoryNote = note(memories, (all) => (all.length ? `${all.length} saved` : 'Empty'))
   // What it learned with you; until then, what it came with.
-  const skillsNote = skills.isPending
-    ? undefined
-    : skills.isLoadingError
-      ? 'Open'
-      : learned
-        ? `${learned} learned`
-        : skills.data.length
-          ? `${skills.data.length} built in`
-          : 'None yet'
+  const skillsNote = note(skills, (all) => {
+    const learned = all.filter(isLearned).length
+    return learned ? `${learned} learned` : all.length ? `${all.length} built in` : 'None yet'
+  })
   // Its own apps and servers, its email and apps through Nous (which every agent shares), as icons in the folder.
   const appsOn = apps.on.map((a) => a.icon)
-  const appsNote = apps.busy ? 'Connecting' : !apps.loaded ? undefined : appsOn.length ? `${appsOn.length} on` : apps.any ? 'Off' : 'None yet'
-  const passwordsNote = vault.isPending
-    ? undefined
-    : vault.isLoadingError
+  const appsNote = apps.busy
+    ? 'Connecting'
+    : apps.unread
       ? 'Open'
-      : vault.data.length
-        ? `${vault.data.length} saved`
-        : 'None yet'
+      : !apps.loaded
+        ? undefined
+        : appsOn.length
+          ? `${appsOn.length} on`
+          : apps.any
+            ? 'Off'
+            : 'None yet'
+  const passwordsNote = note(vault, (all) => (all.length ? `${all.length} saved` : 'None yet'))
   // The apps you can text it from that are on right now, as marks in their folder.
   const texting = MESSENGERS.filter((m) => messaging[m].live)
 
@@ -86,6 +80,10 @@ export function QuickActions({ agent, onRoutines, onMemory, onSkills, onApps, on
     </div>
   )
 }
+
+/** What a tile says of its list once that's in. Until then nothing, or, when it couldn't be read, just "Open". */
+const note = <T,>({ data, isLoadingError }: { data: T[] | undefined; isLoadingError: boolean }, say: (all: T[]) => string) =>
+  data ? say(data) : isLoadingError ? 'Open' : undefined
 
 function Tile({
   label,

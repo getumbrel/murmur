@@ -4,6 +4,7 @@ import { Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Sheet } from '@/ui/sheet'
 import { Button } from '@/ui/button'
+import { CantLoad } from '@/ui/cant-load'
 import { Buddy } from '@/ui/buddy'
 import { Grow } from '@/ui/grow'
 import { Spinner } from '@/ui/spinner'
@@ -96,6 +97,8 @@ export function RoutinesSheet({ agent, open, onOpenChange, onOpenRun, initialVie
             <div className="flex justify-center py-12 text-ink-3">
               <Spinner size={20} />
             </div>
+          ) : routines.isLoadingError ? (
+            <CantLoad onRetry={routines.refetch}>Can’t load {agent.name}’s routines right now.</CantLoad>
           ) : !list.length ? (
             <Empty agent={agent} onAdd={(start) => setAdding(start ?? { page: 'pick' })} />
           ) : (

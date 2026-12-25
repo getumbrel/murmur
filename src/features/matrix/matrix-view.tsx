@@ -25,7 +25,8 @@ import {
   type MatrixField,
   type SignedIn,
 } from '@/state/matrix'
-import { Connected, Face, Failed, Finish, Heading, Loading, OpenApp, Points, Pulse, Views } from '@/features/messaging/parts'
+import { Checking, Connected, Face, Failed, Finish, Heading, OpenApp, Points, Pulse, Views } from '@/features/messaging/parts'
+import { atRest } from '@/features/messaging/standing'
 import { lift, OutLink, Pair } from '@/features/apps/parts'
 import { MatrixGlyph } from './matrix-glyph'
 
@@ -86,11 +87,7 @@ export function useMatrixFlow(agent: Agent, showing: boolean) {
       ? 'owner'
       : step === 'account'
         ? 'account'
-        : status.data && status.data.state !== 'off'
-          ? 'connected'
-          : status.isPending
-            ? 'loading'
-            : 'intro'
+        : atRest(status.data)
 
   /** The sign-in steps step back within Matrix; elsewhere, back is Messaging's. */
   const back =
@@ -144,7 +141,7 @@ export function MatrixView({ agent, flow, onClose }: { agent: Agent; flow: Matri
   return (
     // Saving and the invite are one moment: the line between them draws solid in place.
     <Views view={view === 'invited' ? 'saving' : view}>
-      {view === 'loading' && <Loading agent={agent} />}
+      {view === 'checking' && <Checking agent={agent} on="matrix" status={status} />}
       {view === 'intro' && <Intro agent={agent} onStart={flow.start} />}
       {view === 'account' && <Account agent={agent} draft={draft} onDraft={flow.setDraft} onSignedIn={flow.signIn} />}
       {view === 'owner' && signedIn && (
@@ -214,7 +211,7 @@ export function MatrixView({ agent, flow, onClose }: { agent: Agent; flow: Matri
   )
 }
 
-type View = 'loading' | 'intro' | 'account' | 'owner' | 'saving' | 'invited' | 'error' | 'connected'
+type View = 'checking' | 'intro' | 'account' | 'owner' | 'saving' | 'invited' | 'error' | 'connected'
 
 // ── Pieces ──────────────────────────────────────────────────────────────────
 

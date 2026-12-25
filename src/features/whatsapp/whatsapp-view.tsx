@@ -24,6 +24,7 @@ import {
 import { QrCode } from '@/features/telegram/qr-code'
 import { People } from '@/features/access/people'
 import {
+  Checking,
   CodeCard,
   CodeHeading,
   Connected,
@@ -33,13 +34,13 @@ import {
   FinishFace,
   Heading,
   Listening,
-  Loading,
   named,
   OpenApp,
   StartButton,
   Steps,
   Views,
 } from '@/features/messaging/parts'
+import { atRest } from '@/features/messaging/standing'
 import { PersonIcon, PhoneIcon } from '@/ui/icons'
 import { haptic } from '@/lib/haptics'
 
@@ -58,18 +59,14 @@ export function WhatsAppView({ agent, onClose }: Props) {
       : link.phase === 'failed'
         ? 'error'
         : 'linking'
-    : status.data && status.data.state !== 'off'
-      ? 'connected'
-      : status.isPending
-        ? 'loading'
-        : 'intro'
+    : atRest(status.data)
 
   const { account, mode } = status.data ?? {}
   const who = phoneLabel(account?.phone) ?? account?.name
 
   return (
     <Views view={view}>
-      {view === 'loading' && <Loading agent={agent} />}
+      {view === 'checking' && <Checking agent={agent} on="whatsapp" status={status} />}
       {view === 'intro' && <Intro agent={agent} />}
       {view === 'linking' && link && <Linking agent={agent} link={link} />}
       {view === 'finish' && link && <Finishing agent={agent} link={link} onClose={onClose} />}
@@ -123,7 +120,7 @@ export function useWhatsAppTidy(agentId: string, showing: boolean) {
   }, [showing, phase, agentId])
 }
 
-type View = 'loading' | 'intro' | 'linking' | 'finish' | 'error' | 'connected'
+type View = 'checking' | 'intro' | 'linking' | 'finish' | 'error' | 'connected'
 
 /** Your own number opens your "Message yourself" chat; the agent's opens a chat with it. */
 function OpenChat({ phone }: { phone: string }) {

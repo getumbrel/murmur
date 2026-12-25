@@ -1,7 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MotionGlobalConfig } from 'motion/react'
 import { createRoot } from 'react-dom/client'
 import { AllChats } from '@/features/home/all-chats'
 import { MemorySheet } from '@/features/memory/memory-sheet'
+import { MessagingSheet } from '@/features/messaging'
+import { RoutinesSheet } from '@/features/routines/routines-sheet'
 import { ModelsSection } from '@/features/settings/models-section'
 import { SkillsSheet } from '@/features/skills/skills-sheet'
 import { retryUnlessMissing } from '@/hermes/compat'
@@ -16,6 +19,8 @@ import '../styles.css'
 // The notice about the connection, and Home's chats under it, or the screen its address names, over one that comes and
 // goes (connection-banner.test.ts).
 
+// The test keeps the time, which an animation in the browser doesn't go by.
+MotionGlobalConfig.skipAnimations = true
 const client = new QueryClient({ defaultOptions: { queries: { retry: retryUnlessMissing } } })
 const agent = { id: 'default', name: 'Buddy', hue: 24, isDefault: true, role: '' }
 client.setQueryData(agentsKey, [agent])
@@ -24,6 +29,8 @@ const screen = {
   '#memory': <MemorySheet agent={agent} open onOpenChange={nothing} />,
   '#skills': <SkillsSheet agent={agent} open onOpenChange={nothing} />,
   '#models': <ModelsSection />,
+  '#routines': <RoutinesSheet agent={agent} open onOpenChange={nothing} />,
+  '#messaging': <MessagingSheet agent={agent} open onOpenChange={nothing} />,
 }[location.hash]
 
 setHermesIds(['main'])

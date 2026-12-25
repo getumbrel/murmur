@@ -13,6 +13,7 @@ import { toast } from 'sonner'
 import { useKeyboardInset } from '@/features/chat/use-keyboard-inset'
 import { Sheet } from '@/ui/sheet'
 import { Button } from '@/ui/button'
+import { CantLoad } from '@/ui/cant-load'
 import { Buddy } from '@/ui/buddy'
 import { Skeleton } from '@/ui/skeleton'
 import { ConfirmCard } from '@/ui/confirm-card'
@@ -144,12 +145,7 @@ export function MemorySheet({ agent, open, onOpenChange, onRemember }: Props) {
         {memories.isPending && open ? (
           <Loading />
         ) : memories.isLoadingError ? (
-          <div className="flex flex-col items-center px-6 py-10 text-center">
-            <p className="text-subhead text-ink-2">Can’t load what {agent.name} remembers right now.</p>
-            <Button variant="secondary" size="sm" className="mt-4" onClick={() => memories.refetch()}>
-              Try again
-            </Button>
-          </div>
+          <CantLoad onRetry={memories.refetch}>Can’t load what {agent.name} remembers right now.</CantLoad>
         ) : (
           <>
             <Group title="About you" count={you.length}>

@@ -25,14 +25,20 @@ let asked: string[]
 const known: Record<string, unknown> = {
   '/learning/graph': { memory: [{ source: 'profile', body: 'Lives in Lisbon' }] },
   '/skills': [{ name: 'weekly-groceries', provenance: 'agent', enabled: true }],
+  '/cron/jobs': [{ id: 'watering', name: 'Morning watering', prompt: 'Water the plants', enabled: true, created_at: '2026-01-01T00:00:00Z' }],
+  '/messaging/platforms': { platforms: [{ id: 'telegram', enabled: true, configured: true, state: 'connected' }] },
   '/model/options': { providers: [{ slug: 'openai', name: 'OpenAI', models: ['gpt-5'], authenticated: true, is_current: true }] },
 }
 
 beforeAll(async () => {
   page = await openBrowser(new URL('./connection-banner.page.tsx', import.meta.url), { reducedMotion: 'reduce' })
   await page.routeWebSocket('wss://murmur.test/hermes/api/ws*', (dialed) => {
-    if (murmur && hermes) socket = dialed
-    else void dialed.close()
+    if (!murmur || !hermes) return void dialed.close()
+    socket = dialed
+    dialed.onMessage((message) => {
+      const { id, method } = JSON.parse(String(message))
+      if (method === 'profiles.list') dialed.send(JSON.stringify({ jsonrpc: '2.0', id, result: { profiles: [] } }))
+    })
   })
   await page.route('**/murmur/**', (route) => (murmur ? route.fulfill({ json: {} }) : route.abort()))
   await page.route('**/hermes/api/**', (route) => {
@@ -97,6 +103,10 @@ async function drop() {
   socket = undefined
 }
 const said = () => page.evaluate(() => notices.splice(0).join(' | '))
+/** Lets time go by until the words are there. */
+async function reads(words: string) {
+  await expect.poll(async () => (await pass(0.25), page.getByText(words).count()), { interval: 5, timeout: 4000 }).toBeGreaterThan(0)
+}
 
 inBrowser('says nothing when the connection went while the phone slept and is soon back, with what’s new', async () => {
   await front(false)
@@ -216,6 +226,13 @@ async function open(screen: string, words: string) {
   await page.reload()
   await page.getByText(words).first().waitFor()
 }
+/** Opens another screen while Murmur is out of reach. */
+async function openAway(screen: string) {
+  murmur = false
+  await page.goto('https://murmur.test/#' + screen)
+  await page.reload()
+  await pass(3)
+}
 /** Put away for a minute, and asking in vain as it's picked up again. */
 async function returnInVain() {
   await front(false)
@@ -232,6 +249,25 @@ inBrowser.each([
   await open(screen, words)
   await returnInVain()
   expect(await page.getByText(words).count()).toBeGreaterThan(0)
+})
+
+inBrowser('never takes routines it can’t ask for yet for none', async () => {
+  await openAway('routines')
+  await reads('Can’t load Buddy’s routines right now.')
+  murmur = true
+  await reads('Morning watering')
+  await page.getByText('Morning watering').click()
+  // Nor its results, which this Hermes won't say.
+  await reads('Can’t load the results right now.')
+})
+
+inBrowser('never offers to connect an app it can’t check', async () => {
+  await openAway('messaging')
+  expect(await page.getByText('Can’t check right now').count()).toBe(3)
+  await page.getByRole('button', { name: 'Telegram' }).click()
+  await reads('Can’t check Buddy’s Telegram right now.')
+  murmur = true
+  await reads('Disconnect Telegram')
 })
 
 inBrowser('keeps what’s being written when asking again fails', async () => {

@@ -4,6 +4,7 @@ import { Check, LockKeyhole } from 'lucide-react'
 import { toast } from 'sonner'
 import { Sheet } from '@/ui/sheet'
 import { Button } from '@/ui/button'
+import { CantLoad } from '@/ui/cant-load'
 import { Buddy } from '@/ui/buddy'
 import { Pages } from '@/ui/pages'
 import { Skeleton } from '@/ui/skeleton'
@@ -166,7 +167,7 @@ export function VaultSheet({ agent, open, onOpenChange, adding }: Props) {
             agent={agent}
             entries={entries}
             pending={vault.isPending}
-            error={vault.error?.message}
+            error={vault.isLoadingError ? vault.error.message : undefined}
             fresh={fresh}
             onRetry={() => void vault.refetch()}
             onOpen={(e) => go({ name: 'item', id: e.id })}
@@ -214,15 +215,7 @@ function Home({
   onAdd: (kind: VaultKind) => void
 }) {
   if (pending) return <Loading />
-  if (error)
-    return (
-      <div className="flex flex-col items-center px-6 py-10 text-center">
-        <p className="max-w-80 text-subhead text-balance text-ink-2">{error}</p>
-        <Button variant="secondary" size="sm" className="mt-4" onClick={onRetry}>
-          Try again
-        </Button>
-      </div>
-    )
+  if (error) return <CantLoad onRetry={onRetry}>{error}</CantLoad>
 
   return (
     <div className="space-y-6 pt-1 pb-1">

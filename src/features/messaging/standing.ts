@@ -18,6 +18,8 @@ export const MESSENGER_NAMES: Record<Messenger, string> = {
 export type Standing = {
   /** Still asking Hermes. */
   pending: boolean
+  /** Hermes couldn’t be asked, which says nothing about whether it's on. */
+  unread: boolean
   /** Connected and answering. */
   live: boolean
   /** A setup on its way, or one that ended while nobody was looking: where Messaging opens. */
@@ -32,7 +34,7 @@ export type Standing = {
   waiting: number
 }
 
-type Own = Pick<Standing, 'pending' | 'live' | 'underway' | 'step' | 'line'>
+type Own = Pick<Standing, 'pending' | 'unread' | 'live' | 'underway' | 'step' | 'line'>
 
 const UNFINISHED = 'Didn’t finish'
 const SIGNED_OUT = 'Signed out'
@@ -42,7 +44,7 @@ const offLine = (status: { state: string; problem?: string } | undefined, blurb:
   !status || status.state === 'off' ? blurb : (status.problem ?? 'Not connected right now')
 
 function useTelegramOwn(agentId: string): Own {
-  const { data, isPending } = useTelegram(agentId)
+  const { data, isPending, isLoadingError } = useTelegram(agentId)
   const pairing = usePairing(agentId)?.phase
   const live = data?.state === 'connected'
   const [step, line]: [string | undefined, string] =
@@ -60,11 +62,11 @@ function useTelegramOwn(agentId: string): Own {
                   : 'Connected'
                 : offLine(data, 'Its own bot, made in a few taps'),
             ]
-  return { pending: isPending, live, underway: !!pairing, step, line }
+  return { pending: isPending, unread: isLoadingError, live, underway: !!pairing, step, line }
 }
 
 function useWhatsAppOwn(agentId: string): Own {
-  const { data, isPending } = useWhatsApp(agentId)
+  const { data, isPending, isLoadingError } = useWhatsApp(agentId)
   const linking = useLinks((s) => s.byAgent[agentId]?.phase)
   const live = data?.state === 'connected'
   const who = phoneLabel(data?.account?.phone) ?? data?.account?.name
@@ -78,11 +80,11 @@ function useWhatsAppOwn(agentId: string): Own {
             undefined,
             live ? (who ? `Connected · ${who}` : 'Connected') : offLine(data, 'Your WhatsApp, or a spare number'),
           ]
-  return { pending: isPending, live, underway: !!linking, step, line }
+  return { pending: isPending, unread: isLoadingError, live, underway: !!linking, step, line }
 }
 
 function useMatrixOwn(agentId: string): Own {
-  const { data, isPending } = useMatrix(agentId)
+  const { data, isPending, isLoadingError } = useMatrix(agentId)
   const setup = useMatrixSetups((s) => s.byAgent[agentId]?.phase)
   const live = data?.state === 'connected'
   const [step, line]: [string | undefined, string] =
@@ -102,7 +104,7 @@ function useMatrixOwn(agentId: string): Own {
                     : 'Connected'
                   : offLine(data, 'Encrypted, on any Matrix server'),
               ]
-  return { pending: isPending, live, underway: !!setup, step, line }
+  return { pending: isPending, unread: isLoadingError, live, underway: !!setup, step, line }
 }
 
 export function useMessaging(agentId: string): Record<Messenger, Standing> {
@@ -118,7 +120,7 @@ export function useMessaging(agentId: string): Record<Messenger, Standing> {
     const waiting = o.live ? (asking?.filter((r) => r.platform === m).length ?? 0) : 0
     return {
       ...o,
-      line: waiting ? `${waiting} waiting for you` : o.line,
+      line: waiting ? `${waiting} waiting for you` : o.unread && !o.step ? 'Can’t check right now' : o.line,
       attention: !!waiting || o.step === UNFINISHED || o.step === SIGNED_OUT,
       waiting,
     }
@@ -126,7 +128,7 @@ export function useMessaging(agentId: string): Record<Messenger, Standing> {
   return { telegram: standing('telegram'), whatsapp: standing('whatsapp'), matrix: standing('matrix') }
 }
 
-/** The tile's word: a setup on its way, then someone waiting, then how many are on. */
+/** The tile's word: a setup on its way, then someone waiting, then how many are on. "Open", like the other tiles, when nobody can say. */
 export function messagingNote(all: Record<Messenger, Standing>): string | undefined {
   const each = MESSENGERS.map((m) => all[m])
   const step = each.find((s) => s.step)?.step
@@ -135,8 +137,12 @@ export function messagingNote(all: Record<Messenger, Standing>): string | undefi
   const waiting = each.reduce((n, s) => n + s.waiting, 0)
   if (waiting) return `${waiting} waiting`
   const on = each.filter((s) => s.live).length
-  return on ? `${on} on` : 'Off'
+  return on ? `${on} on` : each.some((s) => s.unread) ? 'Open' : 'Off'
 }
+
+/** What an app's page shows while nothing is being set up there. Until Hermes has said how it stands, that's no offer to set it up. */
+export const atRest = (status: { state: string } | undefined) =>
+  !status ? 'checking' : status.state === 'off' ? 'intro' : 'connected'
 
 /** Where Messaging opens: a setup on its way (or one that ended while it was shut), else its list. */
 export function underway(all: Record<Messenger, Standing>): Messenger | undefined {

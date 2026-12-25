@@ -4,6 +4,7 @@ import { ChevronDown, MessageSquareText, Play, Send } from 'lucide-react'
 import { toast } from 'sonner'
 import { Sheet } from '@/ui/sheet'
 import { Button } from '@/ui/button'
+import { CantLoad } from '@/ui/cant-load'
 import { Toggle } from '@/ui/toggle'
 import { Spinner } from '@/ui/spinner'
 import { Grow } from '@/ui/grow'
@@ -298,6 +299,13 @@ function RoutineRunsList({
       <div className="flex justify-center rounded-xl bg-fill-1 py-8 text-ink-3">
         <Spinner size={18} />
       </div>
+    )
+  }
+  if (runs.isLoadingError && !live) {
+    return (
+      <CantLoad className="rounded-xl bg-fill-1 py-6!" onRetry={runs.refetch}>
+        Can’t load the results right now.
+      </CantLoad>
     )
   }
   if (!list.length && !live) {

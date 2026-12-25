@@ -15,7 +15,7 @@ import { inWords } from '@shared/words.ts'
 type AppOn = { icon: string; name: string }
 
 export function useAppsGlance(agentId: string, enabled = true) {
-  const apps = useAgentApps(agentId, enabled).data
+  const { data: apps, isLoadingError: unread } = useAgentApps(agentId, enabled)
   const mail = useMailStatus(agentId, enabled).data
   const hermes = hermesOf(agentId)
   const viaNous = useConnectedHostedApps(hermes, enabled).data
@@ -50,6 +50,8 @@ export function useAppsGlance(agentId: string, enabled = true) {
     any: (apps?.length ?? 0) + (account ? 1 : 0) + (viaNous?.length ?? 0),
     /** Its own apps are in (its email and Nous's join when they come). */
     loaded: !!apps,
+    /** They couldn't be read. */
+    unread,
     busy: directBusy || nousBusy,
   }
 }
