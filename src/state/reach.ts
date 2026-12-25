@@ -19,6 +19,7 @@ import { useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { gateway, stateOfAll, useAway as useHermesAway, useConnection } from '@/hermes/gateway'
 import { hermesIds, onHermesIds } from '@/hermes/instance'
+import { everyHermes } from '@/hermes/kept'
 import { isRestarting, noteRestarts, useRestarting } from '@/hermes/restarts'
 import { openedKept } from '@/lib/keep-app'
 import { isNative } from '@/lib/native'
@@ -58,9 +59,6 @@ export const awayFor = (all: Away | undefined, alone: boolean, many: boolean, re
 
 export const useAwayOn = (hermes: string | null | undefined) =>
   awayFor(useAway(), useHermesAway(hermes), useSyncExternalStore(onHermesIds, several), useRestarting(hermes))
-
-/** Every Hermes, or the one there will be before the server has named any. */
-const everyHermes = () => (hermesIds().length ? hermesIds() : [null])
 
 /** Whether any Hermes has ever been reached on this page. */
 const everOpened = () => everyHermes().some((hermes) => useConnection.getState(hermes).everOpened)

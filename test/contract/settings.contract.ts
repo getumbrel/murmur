@@ -11,7 +11,8 @@ import { CATALOG } from '@/state/apps-catalog'
 import { importAgent } from '@/state/backups'
 import { chatUsageOf, slicesOf, summarizeWeek } from '@/state/insights'
 import { ensureAgentTimezone, readTimezone } from '@/state/timezone'
-import { HIDDEN_TOOLSETS, hideDesktopToolsets } from '@/state/toolsets'
+import { hideDesktopToolsets } from '@/state/toolsets'
+import { HIDDEN_TOOLSETS } from '../../shared/toolsets.ts'
 import { agentName, api, connect, newChat, q, removeAgent, turn, type Socket } from './client'
 
 let socket: Socket

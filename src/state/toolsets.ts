@@ -40,10 +40,7 @@ import { murmurCompression } from './long-chats'
 import { readsSlowlyOn } from './local-runtime'
 import { LOCAL_SLUG } from './models'
 import { IMAGE_TOOL, LIGHT_TOOLS, PLAN_TOOL, nextDefer, readDefaultDefer, type ToolSearchConfig } from './tool-search'
-
-export const HIDDEN_TOOLSETS = ['catalog', 'project']
-/** Hermes's manage_connections: off until the person agrees to apps through Nous. */
-export const HOSTED_TOOLSET = 'connections'
+import { withHiddenToolsets } from '@shared/toolsets.ts'
 
 type Display = { in_app_tips?: unknown; in_app_tours?: unknown; message_reactions?: unknown; tool_progress?: unknown }
 
@@ -59,23 +56,6 @@ export function murmurDisplay(current: Display | undefined): Display | null {
   if (current?.message_reactions === undefined) next.message_reactions = true
   if (current?.tool_progress === 'off' || current?.tool_progress === false) next.tool_progress = 'all'
   return Object.keys(next).length ? next : null
-}
-
-/**
- * The agent's disabled toolsets the way Murmur wants them, or null when
- * they're in step already: Murmur's added, and `connections` off unless apps
- * through Nous are allowed (`hosted`). Leaves anything else it has switched off.
- */
-export function withHiddenToolsets(current: unknown, hosted = false): string[] | null {
-  const list = Array.isArray(current)
-    ? current.map(String)
-    : typeof current === 'string' && current.trim()
-      ? [current.trim()]
-      : []
-  const wanted = hosted ? HIDDEN_TOOLSETS : [...HIDDEN_TOOLSETS, HOSTED_TOOLSET]
-  const kept = hosted ? list.filter((t) => t !== HOSTED_TOOLSET) : list
-  const missing = wanted.filter((t) => !kept.includes(t))
-  return missing.length || kept.length !== list.length ? [...kept, ...missing] : null
 }
 
 /**

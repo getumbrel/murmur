@@ -17,6 +17,7 @@
 
 import { createHash } from 'node:crypto'
 import { titleCase } from '../shared/agents.ts'
+import { withHiddenToolsets } from '../shared/toolsets.ts'
 import { isThisComputer, keyFor, memo, normalizeUrl, setting, UMBREL_HOST } from './config.ts'
 import { ConnectError, createHermes, outdatedHermes, waysIn, type Hermes, type SignIn } from './hermes.ts'
 import { localDashboard } from './local-dashboard.ts'
@@ -437,26 +438,7 @@ async function report(hermes: Hermes): Promise<BuiltinReport> {
 // but only once it's opened; this covers an agent reached over Telegram or a
 // routine before then. The answer is read the way the app reads it
 // (src/state/hosted-apps-consent.ts); when Hermes doesn't say, it's left alone.
-const HIDDEN_TOOLSETS = ['catalog', 'project']
-const HOSTED_TOOLSET = 'connections'
 const CONSENT_KEY = 'murmur-nous'
-
-/**
- * The disabled toolsets the way Murmur wants them, or null when they're in step
- * already: Murmur's added, and `connections` off while apps through Nous aren't
- * allowed (`hosted` false), back on once they are (true), untouched when unknown.
- */
-export function withHiddenToolsets(current: unknown, hosted: boolean | null = null): string[] | null {
-  const list = Array.isArray(current)
-    ? current.map(String)
-    : typeof current === 'string' && current.trim()
-      ? [current.trim()]
-      : []
-  const kept = hosted === true ? list.filter((t) => t !== HOSTED_TOOLSET) : list
-  const wanted = hosted === false ? [...HIDDEN_TOOLSETS, HOSTED_TOOLSET] : HIDDEN_TOOLSETS
-  const missing = wanted.filter((t) => !kept.includes(t))
-  return missing.length || kept.length !== list.length ? [...kept, ...missing] : null
-}
 
 /**
  * Whether agents may reach apps through Nous: the person agreed (the main

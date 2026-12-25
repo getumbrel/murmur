@@ -30,7 +30,7 @@ import { listProfiles } from '@/hermes/compat'
 import { agentIdOn, byHermes, isMain, profileOf, scoped } from '@/hermes/instance'
 import { askMurmur } from '@/hermes/murmur'
 import { api, HermesError } from '@/hermes/rest'
-import { rememberedSet, upkeep } from '@/lib/upkeep'
+import { rememberedSet, useCatchUp } from '@/lib/upkeep'
 
 type Endpoint = { id: string; name: string; base_url: string; is_current?: boolean }
 /** An agent as profiles.list has it: `name` is its id here. */
@@ -168,9 +168,5 @@ export function useSharedServicesSync(agentIds: readonly string[] | undefined) {
   useEffect(() => {
     caughtUp = (ids) => ids.forEach((id) => void qc.invalidateQueries({ queryKey: ['model-options', id] }))
   }, [qc])
-  const key = agentIds?.join('\n') ?? ''
-  useEffect(() => {
-    const ids = key ? key.split('\n') : []
-    if (ids.some((id) => !isMain(id) && !synced.has(id))) void upkeep(() => catchUp(ids)).catch(() => {})
-  }, [key])
+  useCatchUp(agentIds, (id) => !isMain(id) && !synced.has(id), catchUp)
 }

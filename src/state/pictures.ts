@@ -20,10 +20,9 @@
 // agent's list so the agent knows it can draw (state/tool-search.ts).
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
 import { api } from '@/hermes/rest'
 import { rpc } from '@/hermes/gateway'
-import { rememberedSet, upkeep } from '@/lib/upkeep'
+import { rememberedSet, upkeep, useCatchUp } from '@/lib/upkeep'
 import { byHermes, hermesOf, mainOn, scoped } from '@/hermes/instance'
 import { listProfileNames } from '@/hermes/compat'
 import { IMAGE_TOOL, PLAN_TOOL, nextDefer, readDefaultDefer, type ToolSearchConfig } from './tool-search'
@@ -155,10 +154,4 @@ async function catchUp(ids: string[]) {
  * Quiet: nothing at all when every agent is already in step, and otherwise
  * idle-time requests one at a time, so the person's own never wait.
  */
-export function usePicturesSync(agentIds: readonly string[] | undefined) {
-  const key = agentIds?.join('\n') ?? ''
-  useEffect(() => {
-    const ids = key ? key.split('\n') : []
-    if (ids.some((id) => !synced.has(id))) void upkeep(() => catchUp(ids)).catch(() => {})
-  }, [key])
-}
+export const usePicturesSync = (agentIds: readonly string[] | undefined) => useCatchUp(agentIds, (id) => !synced.has(id), catchUp)

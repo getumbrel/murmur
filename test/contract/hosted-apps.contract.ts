@@ -20,7 +20,8 @@ import { composeSoul, createAgent } from '@/state/agents'
 import type { CatalogApp } from '@/state/apps'
 import { arrangeApps, readHostedAccounts, readHostedCatalog, reasonOf } from '@/state/hosted-apps'
 import { CONSENT_KEY, forgetHostedConsent, hostedConsent, recordHostedConsent } from '@/state/hosted-apps-consent'
-import { allowHostedApps, hideDesktopToolsets, HOSTED_TOOLSET } from '@/state/toolsets'
+import { allowHostedApps, hideDesktopToolsets } from '@/state/toolsets'
+import { HOSTED_TOOLSET } from '../../shared/toolsets.ts'
 import { GATEWAY, agentName, api, connect, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
 
 const run = promisify(execFile)

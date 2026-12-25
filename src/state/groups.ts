@@ -770,23 +770,15 @@ function apply(id: string, state: StateResult, fresh: RoomEvent[], cursor: numbe
     // both name, where the agent's copy said which, or else by who spoke next.
     const streams: Record<string, Stream> = {}
     for (const [k, s] of Object.entries(l.streams)) {
-      const ended = s.task ? events.find((e) => ENDS_TURN.has(e.kind) && e.payload.task_id === s.task) : undefined
+      const ended = s.task
+        ? events.find((e) => ENDS_TURN.has(e.kind) && e.payload.task_id === s.task)
+        : s.after !== null && added.find((e) => e.seq > s.after! && ENDS_TURN.has(e.kind) && memberOf(e) === s.member)
       if (ended) {
         if (ended.kind === 'message.member') {
           aliases[ended.event_id] = `${s.id}-a`
           if (s.tools.length) trail[ended.event_id] = s.tools.map(settle)
         }
         continue
-      }
-      if (s.after !== null && !s.task) {
-        const ended = added.find((e) => e.seq > s.after! && ENDS_TURN.has(e.kind) && memberOf(e) === s.member)
-        if (ended) {
-          if (ended.kind === 'message.member') {
-            aliases[ended.event_id] = `${s.id}-a`
-            if (s.tools.length) trail[ended.event_id] = s.tools.map(settle)
-          }
-          continue
-        }
       }
       // Nothing is running and this turn predates our look: it's over. (A finished
       // reply waits for the log to take over, so it never blinks out.)

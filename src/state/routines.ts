@@ -477,8 +477,12 @@ export function useJobRuns(agentId: string, routineId: string | undefined) {
 }
 
 /** What came of a run. A run that has moved since is asked again; one that hasn't never changes. */
-export const runResultKey = (agentId: string, run: { id: string; lastAt: number }) =>
-  ['routine-run-result', agentId, run.id, run.lastAt] as const
+export const runResultQuery = (agentId: string | undefined, run: { id: string; lastAt: number }) => ({
+  queryKey: ['routine-run-result', agentId, run.id, run.lastAt] as const,
+  queryFn: () => fetchRunResult(agentId!, run.id),
+  staleTime: Infinity,
+  enabled: !!agentId,
+})
 
 export async function fetchRunResult(agentId: string, runId: string): Promise<RunResult> {
   type Row = { id?: number; timestamp?: number; role?: string; content?: string | null; display_kind?: string | null; display_metadata?: unknown }
@@ -542,7 +546,7 @@ export function useRoutineNews(agentId: string | undefined) {
     let unread = false
     for (const [i, run] of list.entries()) {
       read.push(run)
-      const known = qc.getQueryState<RunResult>(runResultKey(agentId ?? '', run))
+      const known = qc.getQueryState<RunResult>(runResultQuery(agentId, run).queryKey)
       const r = known?.data
       if (r && !r.replied && !r.quiet && r.text) break
       // (One that couldn't be read is passed over, as before.)
@@ -551,12 +555,7 @@ export function useRoutineNews(agentId: string | undefined) {
     }
   }
   const results = useQueries({
-    queries: read.map((run) => ({
-      queryKey: runResultKey(agentId ?? '', run),
-      queryFn: () => fetchRunResult(agentId!, run.id),
-      staleTime: Infinity,
-      enabled: Boolean(agentId),
-    })),
+    queries: read.map((run) => runResultQuery(agentId, run)),
   })
   const resultOf = new Map(read.map((run, i) => [run.id, results[i]?.data]))
   const loaded = results.every((r) => !r.isPending)
@@ -594,12 +593,7 @@ export function useContinuedRuns(agentId: string | undefined) {
   const runs = useRoutineRuns(agentId)
   const open = (runs.data ?? []).filter((run) => !run.finished)
   const results = useQueries({
-    queries: open.map((run) => ({
-      queryKey: runResultKey(agentId ?? '', run),
-      queryFn: () => fetchRunResult(agentId!, run.id),
-      staleTime: Infinity,
-      enabled: Boolean(agentId),
-    })),
+    queries: open.map((run) => runResultQuery(agentId, run)),
   })
   const replied = open.filter((_, i) => results[i]?.data?.replied)
   const key = replied.map((run) => `${run.id}@${run.lastAt}:${run.pinned}:${run.routineName}`).join('|')

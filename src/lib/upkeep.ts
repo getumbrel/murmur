@@ -5,6 +5,7 @@
 // once the page is idle, and what's been done is remembered across reloads so
 // most page loads have nothing to do at all.
 
+import { useEffect } from 'react'
 import { hermesIds } from '@/hermes/instance'
 
 let queue: Promise<unknown> = Promise.resolve()
@@ -27,6 +28,19 @@ export function upkeep<T>(job: () => Promise<T>): Promise<T> {
   const held = hermesIds().length > 1 ? Promise.race([run, new Promise((next) => setTimeout(next, HOLD_MS))]) : run
   queue = held.catch(() => {})
   return run
+}
+
+/**
+ * Brings agents up to date with something, those made in other apps included,
+ * whenever there's another and one of them is `behind`. One whose turn fails
+ * is left for the next load. Mount once.
+ */
+export function useCatchUp(agentIds: readonly string[] | undefined, behind: (id: string) => boolean, catchUp: (ids: string[]) => Promise<unknown>) {
+  const key = agentIds?.join('\n') ?? ''
+  useEffect(() => {
+    const ids = key ? key.split('\n') : []
+    if (ids.some(behind)) void upkeep(() => catchUp(ids)).catch(() => {})
+  }, [key])
 }
 
 /**

@@ -9,9 +9,8 @@
 // Murmur only lifts Hermes's own default: an agent with its own wait (anything
 // but that default) keeps it.
 
-import { useEffect } from 'react'
 import { api, on } from '@/hermes/rest'
-import { rememberedSet, upkeep } from '@/lib/upkeep'
+import { rememberedSet, useCatchUp } from '@/lib/upkeep'
 import { hermesOf, scoped } from '@/hermes/instance'
 
 /** Seconds an agent waits for your answer. */
@@ -70,12 +69,8 @@ export async function keepQuestionWait(profile: string) {
  * one at a time, nothing once every agent is in step.
  */
 export function useQuestionWaitSync(agentIds: readonly string[] | undefined) {
-  const key = agentIds?.join('\n') ?? ''
-  useEffect(() => {
-    const ids = key ? key.split('\n') : []
-    if (ids.every((id) => synced.has(id))) return
-    void upkeep(async () => {
-      for (const id of ids.filter((id) => !synced.has(id))) await keepQuestionWait(id).catch(() => {})
-    }).catch(() => {})
-  }, [key])
+  const behind = (id: string) => !synced.has(id)
+  useCatchUp(agentIds, behind, async (ids) => {
+    for (const id of ids.filter(behind)) await keepQuestionWait(id).catch(() => {})
+  })
 }

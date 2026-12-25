@@ -6,7 +6,8 @@
 
 import { agentIdOn, firstHermes, hermesIds, homeOf, placeOf, scoped } from './instance'
 
-const every = (): (string | null)[] => (hermesIds().length ? [...hermesIds()] : [null])
+/** Every Hermes the app has (one null where the server hasn't named any yet). */
+export const everyHermes = (): (string | null)[] => (hermesIds().length ? [...hermesIds()] : [null])
 
 function read<T>(key: string): T | undefined {
   try {
@@ -32,19 +33,31 @@ export const keptOn = <T>(key: string, hermes: string | null = firstHermes()) =>
 /** Keep (or, with undefined, forget) one Hermes's value under `key`. */
 export const keepOn = (key: string, hermes: string | null, value: unknown) => write(scoped(key, hermes), value)
 
+/** A record under `key`: one Hermes's, and writing an entry of it (undefined forgets). */
+function record<T>(key: string) {
+  const of = (hermes: string | null) => {
+    const kept = keptOn<Record<string, T>>(key, hermes)
+    return kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {}
+  }
+  const put = (hermes: string | null, name: string, value: T | undefined) => {
+    const next = { ...of(hermes) }
+    if (value === undefined) delete next[name]
+    else next[name] = value
+    keepOn(key, hermes, next)
+  }
+  return { of, put }
+}
+
 /**
  * A record by agent id, kept per Hermes: `all()` is every Hermes's as one,
  * `set(agentId, value)` writes to the agent's own Hermes (undefined forgets).
  */
 export function keptByAgent<T>(key: string) {
-  const of = (hermes: string | null) => {
-    const kept = keptOn<Record<string, T>>(key, hermes)
-    return kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {}
-  }
+  const { of, put } = record<T>(key)
   return {
     all(): Record<string, T> {
       const out: Record<string, T> = {}
-      for (const hermes of every()) for (const [name, value] of Object.entries(of(hermes))) out[agentIdOn(hermes, name)] = value
+      for (const hermes of everyHermes()) for (const [name, value] of Object.entries(of(hermes))) out[agentIdOn(hermes, name)] = value
       return out
     },
     get: (agentId: string): T | undefined => {
@@ -53,10 +66,7 @@ export function keptByAgent<T>(key: string) {
     },
     set(agentId: string, value: T | undefined) {
       const { hermes, profile } = placeOf(agentId)
-      const next = { ...of(hermes) }
-      if (value === undefined) delete next[profile]
-      else next[profile] = value
-      keepOn(key, hermes, next)
+      put(hermes, profile, value)
     },
   }
 }
@@ -67,22 +77,13 @@ export function keptByAgent<T>(key: string) {
  * group came from (the first, while that isn't known).
  */
 export function keptByHome<T>(key: string) {
-  const of = (hermes: string | null) => {
-    const kept = keptOn<Record<string, T>>(key, hermes)
-    return kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {}
-  }
+  const { of, put } = record<T>(key)
   return {
     all(): Record<string, T> {
-      const all = every()
+      const all = everyHermes()
       return all.length === 1 ? of(all[0]) : Object.assign({}, ...all.map(of).reverse())
     },
-    set(id: string, value: T | undefined) {
-      const hermes = homeOf(id) ?? firstHermes()
-      const next = { ...of(hermes) }
-      if (value === undefined) delete next[id]
-      else next[id] = value
-      keepOn(key, hermes, next)
-    },
+    set: (id: string, value: T | undefined) => put(homeOf(id) ?? firstHermes(), id, value),
   }
 }
 
@@ -111,6 +112,3 @@ export function keyForAgent(prefix: string, agentId: string, rest = '') {
   const { hermes, profile } = placeOf(agentId)
   return scoped(prefix, hermes) + profile + rest
 }
-
-/** Every Hermes the app has (one null where the server hasn't named any yet). */
-export const everyHermes = every

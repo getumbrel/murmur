@@ -16,7 +16,7 @@ vi.mock('./tool-search', async (actual) => ({
   readDefaultDefer: async () => defaults,
 }))
 
-const { allowHostedApps, hideDesktopToolsets, murmurDefer, murmurDisplay, withHiddenToolsets } = await import('./toolsets')
+const { allowHostedApps, hideDesktopToolsets, murmurDefer, murmurDisplay } = await import('./toolsets')
 const { LIGHT } = await import('./long-chats')
 const { LIGHT_TOOLS } = await import('./tool-search')
 const { api } = (await import('@/hermes/rest')) as unknown as { api: Record<string, unknown> }
@@ -24,35 +24,6 @@ const { api } = (await import('@/hermes/rest')) as unknown as { api: Record<stri
 beforeEach(() => {
   hostedAppsAllowed.mockClear()
   defaults = undefined
-})
-
-describe('toolsets Murmur can’t show', () => {
-  it('are added to what the agent already switched off', () => {
-    expect(withHiddenToolsets(undefined)).toEqual(['catalog', 'project', 'connections'])
-    expect(withHiddenToolsets(['browser'])).toEqual(['browser', 'catalog', 'project', 'connections'])
-    expect(withHiddenToolsets('browser')).toEqual(['browser', 'catalog', 'project', 'connections'])
-    expect(withHiddenToolsets(['project'])).toEqual(['project', 'catalog', 'connections'])
-  })
-
-  it('leave a list that has them', () => {
-    expect(withHiddenToolsets(['project', 'catalog', 'connections', 'browser'])).toBeNull()
-  })
-})
-
-describe('apps through Nous', () => {
-  it('stay out of reach until the person agrees, since an agent could make a Nous account otherwise', () => {
-    expect(withHiddenToolsets(['catalog', 'project'], false)).toEqual(['catalog', 'project', 'connections'])
-  })
-
-  it('come within reach once they agree, keeping what else was switched off', () => {
-    expect(withHiddenToolsets(['browser', 'connections', 'catalog', 'project'], true)).toEqual([
-      'browser',
-      'catalog',
-      'project',
-    ])
-    expect(withHiddenToolsets(undefined, true)).toEqual(['catalog', 'project'])
-    expect(withHiddenToolsets(['catalog', 'project'], true)).toBeNull()
-  })
 })
 
 describe('desktop tips, tours and reactions', () => {

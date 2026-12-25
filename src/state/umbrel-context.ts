@@ -10,9 +10,8 @@
 // switched the plugin off itself keeps it off. With several Hermes, each
 // agent takes after the main agent of the Hermes it lives on.
 
-import { useEffect } from 'react'
 import { api } from '@/hermes/rest'
-import { rememberedSet, upkeep } from '@/lib/upkeep'
+import { rememberedSet, useCatchUp } from '@/lib/upkeep'
 import { isMain, mainFor, scoped } from '@/hermes/instance'
 
 export const UMBREL_PLUGIN = 'umbrel-runtime'
@@ -104,10 +103,5 @@ async function catchUp(ids: string[]) {
  * agents made since (here or in another app). Mount once. Quiet: idle-time
  * requests, one at a time, and nothing at all once every agent is in step.
  */
-export function useUmbrelContextSync(agentIds: readonly string[] | undefined) {
-  const key = agentIds?.join('\n') ?? ''
-  useEffect(() => {
-    const ids = key ? key.split('\n') : []
-    if (ids.some((id) => !isMain(id) && !synced.has(id))) void upkeep(() => catchUp(ids)).catch(() => {})
-  }, [key])
-}
+export const useUmbrelContextSync = (agentIds: readonly string[] | undefined) =>
+  useCatchUp(agentIds, (id) => !isMain(id) && !synced.has(id), catchUp)

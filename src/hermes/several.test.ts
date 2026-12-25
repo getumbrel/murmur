@@ -21,7 +21,7 @@ beforeEach(() => {
 const instance = await import('./instance')
 const { agentIdOn, byHermes, hermesIds, hermesOf, homeOf, hrefOn, isMain, mainFor, mainOn, noteHome, placeOf, profileOf, sameHermes, scoped } = instance
 const { noteAnswer, routeCall, routePath } = await import('./route')
-const { keptByAgent, keptByHome, keyForAgent, keyForChat } = await import('./kept')
+const { keepOn, keptByAgent, keptByHome, keptOn, keyForAgent, keyForChat } = await import('./kept')
 
 describe('an agent’s id', () => {
   it('is its profile’s name on the first Hermes, and carries the Hermes on any other', () => {
@@ -174,6 +174,17 @@ describe('what the browser keeps', () => {
     expect(JSON.parse(kept['murmur:seen'])).toEqual({ s_first: 1 })
     expect(seen.all()).toEqual({ s_kept: 3, s_first: 1 })
     expect(keyForChat('murmur:scroll:', 's_kept')).toBe('murmur@k3f9:scroll:s_kept')
+  })
+
+  it('takes anything that isn’t a record for an empty one, and forgets a thing altogether', () => {
+    for (const junk of ['{', 'null', '[1]', '"atlas"']) {
+      kept['murmur:hues'] = junk
+      expect(keptByAgent<number>('murmur:hues').all()).toEqual({})
+    }
+    keepOn('murmur:order', 'main', ['atlas'])
+    expect(keptOn('murmur:order')).toEqual(['atlas'])
+    keepOn('murmur:order', 'main', undefined)
+    expect(Object.keys(kept)).toEqual(['murmur:hues'])
   })
 
   it('finds a chat’s thing wherever it’s kept, before its Hermes is known', () => {

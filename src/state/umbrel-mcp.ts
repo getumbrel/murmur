@@ -15,14 +15,14 @@
 // way, at the address you give, each as a server of its own ("umbrel_office"),
 // so its tools, cards and links say which Umbrel they're from.
 
-import { useEffect, useMemo } from 'react'
+import { useMemo } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, HermesError } from '@/hermes/rest'
 import { byHermes, firstHermes, hermesOf, isMain, mainFor, mainOn, scoped } from '@/hermes/instance'
 import { safariLink, umbrelApp } from '@/lib/device'
 import { home } from '@/lib/native'
 import { isPrivateHost } from '@/features/onboarding/servers'
-import { rememberedSet, upkeep } from '@/lib/upkeep'
+import { rememberedSet, useCatchUp } from '@/lib/upkeep'
 import { useHermesIds, useServer } from '@/state/connection'
 import { umbrelContextOf } from './umbrel-context'
 import { reloadAgents } from './apps'
@@ -451,12 +451,9 @@ export function useUmbrelMcpSync(agentIds: readonly string[] | undefined) {
   const qc = useQueryClient()
   // Only agents on a Hermes that's on an Umbrel have anything to catch up with.
   const onUmbrel = useUmbrelHermeses()
-  const key = agentIds?.join('\n') ?? ''
-  useEffect(() => {
-    const ids = (key ? key.split('\n') : []).filter((id) => onUmbrel?.includes(hermesOf(id) ?? ''))
-    if (!ids.some((id) => (!isMain(id) && !synced.has(id)) || !unmarked.has(id))) return
-    void upkeep(() => catchUp(ids))
-      .then(() => qc.invalidateQueries({ queryKey: ['umbrel-mcp'] }))
-      .catch(() => {})
-  }, [key, onUmbrel, qc])
+  useCatchUp(
+    agentIds?.filter((id) => onUmbrel?.includes(hermesOf(id) ?? '')),
+    (id) => (!isMain(id) && !synced.has(id)) || !unmarked.has(id),
+    (ids) => catchUp(ids).then(() => qc.invalidateQueries({ queryKey: ['umbrel-mcp'] })),
+  )
 }

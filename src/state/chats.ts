@@ -811,7 +811,7 @@ async function catchUp(
     // Helpers this page watched keep what it saw of them (what each said, how long it took).
     return {
       items: withSeenHelpers(once, c.items),
-      ...(backToBox.length && { returned: [...(c.returned ?? []), ...backToBox.map(({ id, text }) => ({ id, text }))] }),
+      ...(backToBox.length && { returned: backInBox(c, backToBox) }),
     }
   })
   for (const mine of saved.values()) {
@@ -1699,7 +1699,7 @@ function bringBackNext(id: string) {
   }
   const kept = absent.filter((m) => m.next)
   if (!kept.length) return
-  if (!isBusy(chat)) return patch(id, (c) => ({ returned: [...(c.returned ?? []), ...kept.map(({ id, text }) => ({ id, text }))] }))
+  if (!isBusy(chat)) return patch(id, (c) => ({ returned: backInBox(c, kept) }))
   const at = Date.now()
   patch(id, (c) => ({ items: [...c.items, ...kept.map((m): ChatItem => ({ kind: 'next', id: m.id, text: m.text, at }))] }))
 }
@@ -1718,7 +1718,7 @@ function afterReply(id: string, finished: boolean) {
     next.forEach((i) => spokenNext.delete(i.id))
     return patch(id, (c) => ({
       items: c.items.filter((i) => i.kind !== 'next'),
-      returned: [...(c.returned ?? []), ...next.map(({ id, text }) => ({ id, text }))],
+      returned: backInBox(c, next),
     }))
   }
   const valid = stillHere(id)
@@ -1754,6 +1754,10 @@ function askNext(chat: Chat, first: Extract<ChatItem, { kind: 'next' }>) {
   spokenNext.delete(first.id)
   void deliver(id, first.id, { queued: true, voice })
 }
+
+/** Messages whose words go back in the box, after any there already (see `returned`). */
+const backInBox = (chat: Chat, messages: { id: string; text: string }[]) =>
+  [...(chat.returned ?? []), ...messages.map(({ id, text }) => ({ id, text }))]
 
 /** The words of what a reply took with it (see `returned`), once: for the message box. */
 export function takeBack(id: string) {
@@ -1881,7 +1885,7 @@ async function deliver(
       patch(id, (c) => ({
         status: 'idle',
         items: c.items.filter((i) => i.id !== itemId),
-        returned: [...(c.returned ?? []), { id: itemId, text }],
+        returned: backInBox(c, [{ id: itemId, text }]),
       }))
       return finishStop(id)
     }
@@ -1953,7 +1957,7 @@ async function deliver(
         prompts.delete(itemId)
         return patch(id, (c) => ({
           items: c.items.filter((i) => i.id !== itemId),
-          returned: [...(c.returned ?? []), { id: itemId, text }],
+          returned: backInBox(c, [{ id: itemId, text }]),
         }))
       }
       if (steering === 'unknown' || (now && steering === 'queued')) {
@@ -3816,26 +3820,21 @@ function onServerRequest(req: ServerRequest) {
   if (shown && secret) return true
   const speaker = getChat(id)?.speaker
   const question = req.method !== 'approval' ? liveAsk(req.id, req.method, params, { hermes: hermes ?? '', chat: id }) : undefined
+  let card: ChatItem
   if (secret) {
     const meta = (params.metadata ?? {}) as Record<string, unknown>
-    patch(id, (c) => ({
-      status: 'waiting',
-      items: [
-        ...c.items,
-        {
-          kind: 'secret',
-          id: uid('s'),
-          requestId: req.id,
-          ask: secret, question,
-          site: trimmed(params.site),
-          prompt: trimmed(secret === 'code' ? params.hint : params.prompt),
-          skill: trimmed(meta.skill_name),
-          help: trimmed(meta.help),
-          status: 'pending',
-          speaker,
-        },
-      ],
-    }))
+    card = {
+      kind: 'secret',
+      id: uid('s'),
+      requestId: req.id,
+      ask: secret, question,
+      site: trimmed(params.site),
+      prompt: trimmed(secret === 'code' ? params.hint : params.prompt),
+      skill: trimmed(meta.skill_name),
+      help: trimmed(meta.help),
+      status: 'pending',
+      speaker,
+    }
   } else if (req.method === 'approval') {
     const command = typeof params.command === 'string' ? params.command : undefined
     const tool = toolAsked(command)
@@ -3855,7 +3854,7 @@ function onServerRequest(req: ServerRequest) {
       call: tool ? callFor(id, tool) : undefined,
       payment: params.gateway ? undefined : params.payment,
     })
-    const card: ChatItem = {
+    card = {
       kind: 'approval',
       id: shown?.id ?? uid('ap'),
       requestId: req.id,
@@ -3867,10 +3866,6 @@ function onServerRequest(req: ServerRequest) {
       status: 'pending',
       speaker,
     }
-    patch(id, (c) => ({
-      status: 'waiting',
-      items: shown ? c.items.map((i) => i === shown ? card : i) : [...c.items, card],
-    }))
   } else {
     const raw = Array.isArray(params.questions)
       ? (params.questions as Record<string, unknown>[])
@@ -3882,12 +3877,12 @@ function onServerRequest(req: ServerRequest) {
       multi: Boolean(q.multi_select),
     }))
     if (shown?.kind === 'clarify' && question && question.key === shown.question?.key) return true
-    const card: ChatItem = { kind: 'clarify', id: uid('q'), requestId: req.id, question, questions, status: 'pending', speaker }
-    patch(id, (c) => ({
-      status: 'waiting',
-      items: shown ? c.items.map((i) => i === shown ? card : i) : [...c.items, card],
-    }))
+    card = { kind: 'clarify', id: uid('q'), requestId: req.id, question, questions, status: 'pending', speaker }
   }
+  patch(id, (c) => ({
+    status: 'waiting',
+    items: shown ? c.items.map((i) => i === shown ? card : i) : [...c.items, card],
+  }))
   return true
 }
 
@@ -3909,6 +3904,12 @@ const gettingReady = (i: ChatItem): i is Extract<ChatItem, { kind: 'tool' }> =>
   i.kind === 'tool' && i.name === LOCAL_WAIT && i.status === 'running'
 /** What says the reply is moving again, or has stopped. */
 const ENDS_LIMIT_WAIT = new Set<string>(['message.delta', 'message.complete', 'reasoning.delta', 'reasoning.available', 'tool.generating', 'tool.start', 'error'])
+
+/** The reply with a step for what Hermes waits on before it can answer. */
+const waitStep = (c: Chat, name: string, label: string, detail: string | undefined): ChatItem[] => [
+  ...closeThinking(sealAssistant(c.items)),
+  { kind: 'tool', id: uid('w'), name, label, detail, status: 'running', startedAt: Date.now(), speaker: c.speaker },
+]
 /** The agent's first words, by which Hermes has saved the message it's answering. */
 const ANSWERING = new Set<string>(['message.delta', 'reasoning.delta', 'tool.generating', 'tool.start'])
 
@@ -3980,17 +3981,7 @@ function onEvent(ev: GatewayEvent) {
       const detail = `until ${untilText(new Date(retryAt))}`
       const at = c.items.findLastIndex(waitingOnLimit)
       if (at >= 0) return { items: replaceAt(c.items, at, { ...(c.items[at] as Extract<ChatItem, { kind: 'tool' }>), detail }) }
-      const step: ChatItem = {
-        kind: 'tool',
-        id: uid('w'),
-        name: LIMIT_WAIT,
-        label: WAITING_ON_LIMIT,
-        detail,
-        status: 'running',
-        startedAt: Date.now(),
-        speaker: c.speaker,
-      }
-      return { items: [...closeThinking(sealAssistant(c.items)), step] }
+      return { items: waitStep(c, LIMIT_WAIT, WAITING_ON_LIMIT, detail) }
     })
   }
   if (ENDS_LIMIT_WAIT.has(ev.type) && getChat(id)?.items.some(waitingOnLimit)) {
@@ -4013,17 +4004,7 @@ function onEvent(ev: GatewayEvent) {
       const percent = local.percent === undefined ? undefined : Math.max(local.percent, before || 0)
       const detail = percent === undefined ? undefined : `${percent}%`
       if (was) return { items: replaceAt(c.items, at, { ...was, label: local.label, detail }) }
-      const step: ChatItem = {
-        kind: 'tool',
-        id: uid('w'),
-        name: LOCAL_WAIT,
-        label: local.label,
-        detail,
-        status: 'running',
-        startedAt: Date.now(),
-        speaker: c.speaker,
-      }
-      return { items: [...closeThinking(sealAssistant(c.items)), step] }
+      return { items: waitStep(c, LOCAL_WAIT, local.label, detail) }
     })
   }
   // Over at the first word, thought or tool. Not when Hermes clears its line: it does that between
