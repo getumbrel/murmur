@@ -235,6 +235,12 @@ const SIGN_IN = step(
 )
 const PASSWORD = step('Reading the password field', `print(js("document.getElementById('password').value"))`)
 
+/** The same page, opened and filled in at once; then it calls itself something else, as an inbox does. */
+const FILL_IN = step(
+  'Filling in the sign-in page',
+  `new_tab("${PAGE}sign-in.html")\nwait_for_load()\nfill_input("#password", "typed at once")\njs("document.title = '(1) Inbox'")\nprint(js("document.getElementById('password').value"))`,
+)
+
 /** The page that notes who's driving, open and with its frame in; and all it has noted since. */
 const DRIVE = step(
   'Opening the page',
@@ -403,6 +409,20 @@ async function signsInToGoogle() {
   } finally {
     screen.close()
   }
+}
+
+/**
+ * A browser throws away what's typed into a tab behind another, without a word, and the agent's open behind
+ * the one showing. So a tab of the agent's takes what's typed from the moment it's open, and the one it's in is
+ * the one in front, whatever its page calls itself.
+ */
+async function worksInTheTabInFront() {
+  const { runtime } = await newChat(socket)
+  await browse(runtime)
+  await turn(socket, runtime, toolsTag([FILL_IN]))
+  expect(printed(runtime)[0].trim().split('\n').at(-1)).toBe('typed at once') // after new_tab's own line
+  const window = () => onTheScreen('xwininfo -root -tree | grep Chromium-browser')
+  await expect.poll(window, { timeout: 10_000 }).toContain('"(1) Inbox')
 }
 
 /** The sign-in page, marked as this chat's: a browser opened again shows it with nothing on it. */
@@ -643,9 +663,12 @@ describe('a Hermes made for this (the screen and murmur-screen)', () => {
   it('waits while the person has the browser, and carries on once they hand it back', async (ctx) => {
     if (!ready()) return ctx.skip()
     const { runtime } = await newChat(socket)
-    await turn(socket, runtime, 'Hello')
+    await turn(socket, runtime, toolsTag([OPEN]))
     const { direct } = await lastAsk()
     const reason = 'Solve the check on 127.0.0.1'
+    // Hermes gives up on a step after seven minutes, but not on this one. Here that's a second.
+    const givesUpAfter = (seconds: number) =>
+      api.put(`/api/config?${q('default')}`, { config: { timeouts: { tools: { sequential_call: seconds } } } })
 
     const asked = next('the ask', (e) =>
       e.type === 'tool.start' && e.session_id === runtime && JSON.stringify(e.payload).includes(ASK_TOOL)
@@ -662,8 +685,10 @@ describe('a Hermes made for this (the screen and murmur-screen)', () => {
         ? e
         : undefined,
     )
-    const done = turn(socket, runtime, toolsTag([OPEN, reach(ASK_TOOL, { reason }, direct), LOOK]))
+    await givesUpAfter(1)
+    const done = turn(socket, runtime, toolsTag([reach(ASK_TOOL, { reason }, direct), LOOK]))
     await asked()
+    await givesUpAfter(420)
     await takeOver('default', reason)
     await leased()
     const { screens, held } = useScreens.getState()
@@ -694,6 +719,11 @@ describe('a Hermes made for this (the screen and murmur-screen)', () => {
     await saysWhosDriving()
   })
 
+  it('fills in a form in the step that opens it, and shows you the tab it’s in', async (ctx) => {
+    if (!ready()) return ctx.skip()
+    await worksInTheTabInFront()
+  })
+
   it('starts Google’s sign-in over as you take over: it goes by who was driving when its page loaded', async (ctx) => {
     if (!ready()) return ctx.skip()
     await signsInToGoogle()
@@ -721,17 +751,16 @@ describe('a Hermes made for this (the screen and murmur-screen)', () => {
       'tools.environments.base': ['touch_activity_if_due'],
       'tools.bot_desktop.runtime': ['touch_activity', 'published_env', 'is_supported_host', 'missing_binaries'],
       'tools.bot_desktop.lease': ['get', 'HUMAN'],
-      'tools.bot_desktop.browser': ['executable', 'profile_dir', 'dock_argv'],
+      'tools.bot_desktop.browser': ['profile_dir', 'dock_argv'],
       'tools.browser_session': ['_cleanup_lock', '_session_last_activity'],
       'tools.browser_session_lifecycle': ['update_session_activity'],
       'tools.browser_session_cloud': ['is_headed_mode'],
       'tools.interrupt': ['is_interrupted'],
-      'tools.registry': ['no_cache_check_fn'],
+      'tools.registry': ['no_cache_check_fn', 'registry'],
       'browser.launcher': ['build_chromium_argv', 'get_browser'],
+      'browser.supervisor': ['SUPERVISOR_REGISTRY', 'CDPSupervisor'],
       'gateway.session_context': ['get_session_env'],
-      'hermes_cli.config': ['read_raw_config'],
       'hermes_cli.browser_runtime': ['chromium_executable'],
-      'hermes_cli.plugins': ['VALID_HOOKS'],
       'websockets.sync.client': ['connect'],
       hermes_constants: ['get_hermes_home'],
     }
@@ -809,6 +838,11 @@ describe('a Hermes of someone’s own, with the screen (Nous’s desktop image)'
   it('tells a page it’s a program driving only while it is, so a site that turns programs away takes you', async (ctx) => {
     if (!own()) return ctx.skip()
     await saysWhosDriving()
+  })
+
+  it('fills in a form in the step that opens it, and shows you the tab it’s in', async (ctx) => {
+    if (!own()) return ctx.skip()
+    await worksInTheTabInFront()
   })
 
   it('starts Google’s sign-in over as you take over: it goes by who was driving when its page loaded', async (ctx) => {
