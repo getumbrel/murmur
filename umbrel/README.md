@@ -11,21 +11,6 @@
 | `gallery/murmur/icon.svg` | 256×256 square icon with no rounded corners. umbrelOS applies its own mask. |
 | `gallery/murmur/1.webp`–`8.webp` | The App Store gallery, 2160×1350 WebP as the store shows it (16:10): the hero, existing agents, new agents, models, apps, groups, phones and messengers, and approvals. |
 
-## Store screenshots
-
-The screenshots come from the real app, built for production, with invented demo data on a throwaway Hermes. Every agent, chat and group in them is made up; no real Hermes is ever used. To retake them after the UI changes:
-
-```sh
-sh umbrel/gallery/tools/retake.sh
-```
-
-It needs Docker and Playwright's Chromium, takes about two minutes and removes everything it started when it's done. It works in four steps:
-
-1. `tools/model.mjs` is a scripted, OpenAI-compatible model, so every reply, work step and approval comes out the same each time.
-2. A Hermes Agent container (the store app's image) starts with an empty data folder, and Murmur's server serves a fresh build against it.
-3. `tools/seed.mjs` adds the demo agents (Scout, Wren, Basil, Quill, Sunny and Ada), one chat each, and the "Lisbon weekend" group, then backdates the chats so the roster reads like a real week. It refuses to run against port 18789, where a real Hermes usually lives.
-4. `tools/capture.mjs` takes each shot at 1440×900 with a device scale factor of 2, then scales it down to a 1440×900 JPEG. The main agent's chat is sent live while it's captured, because only a live turn can ask for approval. Shots 3 and 5 are in dark mode.
-
 ## Releasing a version
 
 1. Bump `version` in `package.json` and in `murmur/umbrel-app.yml`, then write `releaseNotes` in plain words. The `release` workflow refuses a tag that doesn't match both.
@@ -50,7 +35,7 @@ Murmur was submitted in [getumbrel/umbrel-apps#6196](https://github.com/getumbre
    - "Add to Home Screen" picks up the icon and name (those files are on `PROXY_AUTH_WHITELIST`).
 4. Open the PR with the store's template.
 
-The store loads each name in `gallery:` and the icon from [getumbrel/umbrel-apps-gallery](https://github.com/getumbrel/umbrel-apps-gallery) under `murmur/` (`https://getumbrel.github.io/umbrel-apps-gallery/murmur/<file>`), so a change to the images goes there too. `gallery/murmur/` keeps this repo's copy. `gallery/tools/retake.sh` still takes plain screenshots on a throwaway Hermes, for raw material.
+The store loads each name in `gallery:` and the icon from [getumbrel/umbrel-apps-gallery](https://github.com/getumbrel/umbrel-apps-gallery) under `murmur/` (`https://getumbrel.github.io/umbrel-apps-gallery/murmur/<file>`), so a change to the images goes there too. `gallery/murmur/` keeps this repo's copy.
 
 ## How Murmur reaches Hermes
 

@@ -95,7 +95,7 @@ function fakeHermes() {
     if (state.failing.has(url.pathname)) return null
     const profile = url.searchParams.get('profile') ?? ''
     const messages = /^\/api\/sessions\/([^/]+)\/messages$/.exec(url.pathname)
-    // Newest first, as order=latest gives them, each with the id Hermes stores it under.
+    // The end of the chat, oldest first, each with the id Hermes stores it under.
     if (messages) state.beforeHistory?.()
     if (messages) return { messages: (state.messages[decodeURIComponent(messages[1])] ?? []).map((m, i) => ({ id: i + 1, ...m })) } as T
     if (url.pathname === '/api/sessions' && url.searchParams.get('source') === 'cron') return { sessions: state.runs[profile] ?? [] } as T

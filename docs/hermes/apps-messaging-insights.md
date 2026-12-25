@@ -1,13 +1,14 @@
 # Murmur ↔ Hermes: apps, email, WhatsApp, who can message, usage, moving agents, passwords, Umbrel finds and Matrix
 
-Target: Hermes Agent **0.22** (`ghcr.io/getumbrel/hermes-agent-umbrel:v0.22.5-1`, the first with `murmur-mail`). Routes are in
-`hermes_cli/web_routers/*.py`, RPCs in `tui_gateway/methods*.py`. Everything here is per agent (a Hermes
-profile, passed as `?profile=` or `profile` in the body) unless it says otherwise. Each part was checked
-against a throwaway Hermes; what couldn't be (a real app sign-in, a linked phone, a live model) is said.
+Routes are in Hermes's `hermes_cli/web_routers/*.py`, RPCs in `tui_gateway/methods*.py`; the `murmur-mail` plugin
+comes with Umbrel's image. Everything here is per agent (a Hermes profile, passed as `?profile=` or `profile` in
+the body) unless it says otherwise. Each part was checked against a throwaway Hermes, most before Hermes 1.0;
+what couldn't be (a real app sign-in, a linked phone, a live model) is said. The contract tests
+(`test/contract/`) say how Hermes behaves now.
 
 ---
 
-## 1. Apps (MCP servers from Hermes's catalog)
+## 1. Apps (MCP servers from Murmur's catalog)
 
 **Where:** the Apps tile on the agent page (`src/features/apps/`, state in `src/state/apps.ts`). Connected
 apps first, each with an on/off switch and a quiet status; below, an icon wall with search, everyday apps
@@ -18,9 +19,8 @@ kind of app (`home.tsx` the list and wall, `direct.tsx` these, `email.tsx`, `hos
 
 | Step | Hermes |
 |---|---|
-| Catalog (same for every agent) | `GET /api/mcp/catalog` |
 | The agent's apps | `GET /api/mcp/servers` (plugin-owned ones are hidden) |
-| Add | `POST /api/mcp/catalog/install {name, env, enable, profile}` |
+| Add | `POST /api/mcp/servers {name, url, auth, profile}` |
 | Point the sign-in back at Murmur | `PUT /api/config {config:{mcp_servers:{<app>:{oauth:{redirect_uri}}}}}` |
 | Sign in | `POST /api/mcp/servers/{name}/auth` → `{flow_id, authorization_url}`, then poll `GET /api/mcp/oauth/flows/{id}` until `approved`; cancel with `DELETE` |
 | Pick up the change in open chats | RPC `reload.mcp {confirm:true}` |
@@ -39,8 +39,8 @@ public and checks the one-time `state`; Murmur passes the query on with no crede
 - Most apps (Notion, Linear, Todoist, Gamma…) only accept an https or loopback return address. Over plain
   `http://umbrel.local` connecting fails at once with "Open Murmur over https to connect it". It works over
   https, on localhost, and in the desktop app. Hermes's own dashboard has the same limit.
-- Seven catalog apps are hidden because they can't start a sign-in through Hermes 0.22 (Algolia, Asana,
-  Dropbox, Hugging Face, Indeed, Semgrep, Strava). The list is hard-coded in `apps.ts` and will go stale.
+- Hermes has no catalog of apps from 1.0, so Murmur keeps its own (`apps-catalog.ts`), without those that can't
+  start a sign-in through Hermes (Algolia, Asana, Dropbox, Hugging Face, Indeed, Semgrep, Strava).
 - Sign-ins are per agent: "Also for" adds the app to another agent, which then signs in on its own.
 - Removing an app leaves its saved token on Hermes's disk (no API to delete it), so adding it back is quick.
 - An abandoned sign-in blocks that app for up to 5 minutes. Retrying from the same tab releases it.
@@ -68,7 +68,7 @@ Unlike Telegram (driven by Murmur's server), the setup runs in the tab. That's s
 link the moment the phone scans and a fresh start reports it as already linked: a tab that sleeps, or a
 Hermes that forgets the setup (`404`), just starts again and finishes. `410` means the code expired.
 
-From Hermes 0.22.4 one setup runs at a time. A start while an earlier one still holds on (put away while its
+One setup runs at a time. A start while an earlier one still holds on (put away while its
 bridge was downloading, or open in another tab) gets `409` "Another WhatsApp QR setup is still active…", so
 Murmur keeps showing "Getting a code" and asks again every 1.5 s, for as long as Hermes keeps a setup (10
 minutes).
@@ -77,11 +77,11 @@ minutes).
 - Hermes links WhatsApp the way WhatsApp Web does, through an **unofficial bridge** (Baileys, in
   `scripts/whatsapp-bridge/`). WhatsApp doesn't officially support this, so the sheet says a spare number is
   the safest bet. The first start installs the bridge, so it can take a minute.
-- Hermes 0.22 calls WhatsApp "not configured" for every agent but the main one. Murmur treats a saved
+- Hermes calls WhatsApp "not configured" for every agent but the main one. Murmur treats a saved
   `whatsapp_setup.mode` as set up and reads the agent's own messaging status for how it's doing.
 - Disconnect can't unlink the device (no API): it stays under Linked devices on the phone, and the confirm
   says so. Removing it there and then setting up again is untested: Hermes keeps the old link and reports it
-  as linked. From 0.22.4, `reset_session: true` on start puts the old link aside and pairs afresh (WhatsApp
+  as linked. `reset_session: true` on start puts the old link aside and pairs afresh (WhatsApp
   must be off first); Murmur doesn't use it yet.
 - A phone can't scan its own screen, so in "Your WhatsApp" mode on a phone the sheet suggests a computer.
 
@@ -109,8 +109,8 @@ state in `src/state/access.ts`).
   well before it fills (by 128K at the latest, below), so a gauge never reaches its end and only drops back
   afterwards, and there is nothing for the person to do about it. Summarized comes from
   `compacted` or a summary in the chat's history, not `session.usage`'s `compressions`, which also counts a
-  summary Hermes then refuses. Spend comes from `GET /api/sessions/{id}` (`actual_cost_usd`, else `estimated_cost_usd`),
-  because 0.22 doesn't send cost in `session.usage`. Hidden when a plan covers the chat (`cost_status:
+  summary Hermes then refuses. Spend comes from `GET /api/sessions/{id}` (`actual_cost_usd`, else `estimated_cost_usd`).
+  Hidden when a plan covers the chat (`cost_status:
   included`) or nothing was spent.
 - **Summarizing a chat** (`src/features/chat/compaction.ts`, `state/chats.ts`): while Hermes compacts mid-reply
   (`status.update` kind `compacting`, ended by `compacted`), the reply's live line says "Summarizing earlier
@@ -132,7 +132,7 @@ state in `src/state/access.ts`).
     over 8,000 characters outside the last 20 messages is sent as a one-line stub naming its original,
     archived under `cache/pruned/` for the agent to `read_file` again. The turn under way is never touched.
     A prune commits only when it frees 4,096 tokens or more, then waits for 48K of growth, so it breaks the
-    prompt cache rarely. It sends no event. (Without it, Hermes 0.23.3 on prunes only at the start of a turn
+    prompt cache rarely. It sends no event. (Without it, Hermes prunes only at the start of a turn
     whose provider cache has gone cold, so a busy chat never is.)
 
   A value someone set stays. An agent without one takes its main agent's, so a new agent starts out the way
@@ -161,8 +161,7 @@ settled in like any new agent (timezone, toolsets, Umbrel).
 - **An agent export leaves keys and sign-ins behind** (`.env`, `auth.json`, and its passwords in `vault/`); an
   imported agent thinks with the main agent's keys. Whether it includes chats is Hermes's call: named agents' do, the main agent's don't.
 - **No "back up everything".** Backing up is umbrelOS's job (its backups include Murmur and its Hermes) or
-  the Hermes host's; a second backup button would only make people wonder which one counts. (Hermes's own
-  `POST /api/ops/backup` also fails on a fresh `v0.22.0-4` image until `hermes pm repair`.)
+  the Hermes host's; a second backup button would only make people wonder which one counts.
 - Exported archives stay on Hermes's disk after download; nothing cleans them up yet.
 
 ## 6. Passwords (the vault)
@@ -254,7 +253,7 @@ hook records a person's yes for that exact message (a digest of from, to, cc, bc
   off, `/yolo`, a routine with nobody to answer, a smart-approvals yes), there's no person's yes to spend: the tool answers
   `kind: not_approved` and tells the agent to save a draft. A denied or invalid send never runs at all (no
   `tool.start`); the model only sees the refusal.
-- **Switching off is the agent's `email` toolset, not the plugin's switch.** Hermes 0.22.5 refuses a plugin's
+- **Switching off is the agent's `email` toolset, not the plugin's switch.** Hermes refuses a plugin's
   `/api/plugins/<name>/…` routes for an agent that has it in `plugins.disabled`, so status would answer `404` and
   Murmur would read it as "no email on this Hermes".
 - **Hermes keeps an agent's tool list until its config.yaml changes**, so `.env` writes alone don't add or remove
@@ -364,7 +363,7 @@ tools turn up is shown, not described: `src/features/umbrel/finds.ts` reads the 
 | `get_system_resources`, `get_system_info` | Storage, memory and processor rings |
 
 **How Hermes reports them**
-- **MCP tools are deferred.** On 0.22 the model calls them through tool search (`tool_call` with
+- **MCP tools are deferred.** The model calls them through tool search (`tool_call` with
   `{calls: [{name: "mcp__umbrel__search", arguments}]}`); `tool.start`/`tool.complete` name the real tool, with
   its own arguments.
 - **The result** is `{"result": "<the tool's text>"}`, where umbrelOS's text is its JSON. A picture a tool hands
@@ -403,7 +402,7 @@ speaks. Hermes's own live-voice note otherwise asks for plain spoken sentences o
 
 **Where:** Matrix's page in Messaging, on the agent page (`src/features/matrix/`, state in
 `src/state/matrix.ts`). Murmur's server does the Matrix side (`server/matrix.ts`, `/murmur/matrix/*`). Checked
-against Hermes **0.23.5** (the image Murmur ships, `nousresearch/hermes-agent:v0.23.5`, which bakes in
+against Hermes 0.23.5 (whose image, like the one Murmur ships, bakes in
 `mautrix[encryption]`), Synapse and Element Web, not on an Umbrel.
 
 The agent signs in to a Matrix account of its own, on any server, and only its owner can message it, end to end

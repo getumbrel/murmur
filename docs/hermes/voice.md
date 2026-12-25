@@ -1,6 +1,6 @@
 # Hermes voice: what calls rely on
 
-Target: **Hermes 0.22.5** (`ghcr.io/getumbrel/hermes-agent-umbrel:v0.22.5-2`, the first with local voice models; the speech engines and the `murmur-voice` plugin's ChatGPT routes came in `v0.22.0-5`). `test/contract/voice.contract.ts` and `test/contract/local-voice.contract.ts` check the parts below against that image. Calls (`src/features/talk/`) use Hermes's own voice API through the usual `/hermes` proxy (and, on a ChatGPT plan, the image's plugin), and keep nothing of their own except the call in progress.
+The speech engines and the `murmur-voice` plugin (local voices, and calls on a ChatGPT plan) come with Umbrel's image (`ghcr.io/getumbrel/hermes-agent-umbrel`). `test/contract/voice.contract.ts` and `test/contract/local-voice.contract.ts` check the parts below against the one Murmur ships. Calls (`src/features/talk/`) use Hermes's own voice API through the usual `/hermes` proxy (and, on a ChatGPT plan, the image's plugin), and keep nothing of their own except the call in progress.
 
 ## A spoken turn
 
@@ -136,11 +136,11 @@ On either way in, small talk never reaches Hermes: the voice answers it. Murmur 
 - **An exchange waits 1.5 s** after the voice finishes, in case it hands the same words to the agent after all ("let me check", then a request). Your next words, or hanging up, end the wait. What it says for the agent, its fillers and its greeting aren't kept.
 - **Titles.** Hermes's titler reads the note it adds for the model, so voice turns also send your words as `title_preview` on `prompt.submit` (it adds to what the titler sees, it doesn't replace it). When Hermes can't reach the model it names the chat after the note itself ("[Note: this message is a delegation…"), so `readable` treats that as no title. A chat with no title, such as one with only small talk, goes by what you first said.
 
-## Gotchas on 0.22.0
+## Gotchas
 
-- **Local models download on demand** (from `v0.22.5-2`): nothing big is in the image. The first time the Umbrel's voice is used, the plugin fetches the language's pair in the background, with progress in the voice sheet.
-- **Speech engines come with the image** (from `v0.22.0-5`): Hermes's own `voice` and `piper` extras, at the versions its `uv.lock` pins, about +150 MB to download. The models don't: the first time, the stt and tts leases download the Whisper model (`base.en` or `base`, 148 MB, in `/opt/data/.cache/huggingface`) and the Piper voice (63 MB, in each agent's `cache/piper-voices`), which took 5 to 9 s on a fast connection; after that a lease loads them in about a second. The voice sheet says the first time takes about a minute; through the plugin, the TTS lease fetches them while the call connects.
+- **Local models download on demand**: nothing big is in the image. The first time the Umbrel's voice is used, the plugin fetches the language's pair in the background, with progress in the voice sheet.
+- **Speech engines come with Umbrel's image**: Hermes's own `voice` and `piper` extras, at the versions its `uv.lock` pins, about +150 MB to download. The models don't: the first time, the stt and tts leases download the Whisper model (`base.en` or `base`, 148 MB, in `/opt/data/.cache/huggingface`) and the Piper voice (63 MB, in each agent's `cache/piper-voices`), which took 5 to 9 s on a fast connection; after that a lease loads them in about a second. The voice sheet says the first time takes about a minute; through the plugin, the TTS lease fetches them while the call connects.
 - **The stock voice is still Edge.** STT defaults to Local Whisper, TTS to Edge, which can't speak here. On your Umbrel switches TTS to Piper.
-- **Older images ship no speech engines.** The dashboard's installer (`POST /api/tools/toolsets/{tts,stt}/post-setup`) fails there with "no dependency environment is committed for this install", and On your Umbrel says "This Hermes doesn't have the speech engines yet".
+- **Hermes's own image ships no speech engines.** Its dashboard can install them (`POST /api/tools/toolsets/{tts,stt}/post-setup`), which Murmur doesn't do: the voice sheet offers the agent's own machine only where they're ready.
 - **`voice.record` / `voice.tts` RPCs** use the Hermes host's own microphone and speakers. They're no use to a browser. Murmur doesn't use them.
 - **Browsers only lend the microphone to secure pages.** umbrelOS serves every app over HTTPS on the same port, so Murmur offers to reopen over HTTPS (`#talk` resumes at a "Start talking" sheet, since sound and the microphone need a tap).

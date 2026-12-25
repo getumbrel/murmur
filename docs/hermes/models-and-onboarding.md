@@ -1,9 +1,10 @@
 # Hermes: models, providers and onboarding (Murmur integration spec)
 
-Target: Hermes Agent **v0.21.5** (tag `v2026.9.24`), dashboard at `http://localhost:18789`
-(container `hermes-agent_web_1`, `HERMES_HOME=/opt/data`). Live-verified 2026-10-13.
+Written against Hermes Agent **v0.21.5** (tag `v2026.9.24`) on 2026-10-13, with later findings marked by
+version. Murmur now needs Hermes 1.0, and the contract tests (`test/contract/`) say how that one behaves:
+where they and this file differ, the tests are right.
 
-**Legend:** **[LIVE]** means the request and response were captured against the running instance.
+**Legend:** **[LIVE]** means the request and response were captured against a running instance.
 **[CODE]** means the shape was read from source at the matching tag and not exercised live,
 usually because exercising it would disturb the user's real account.
 
@@ -13,9 +14,6 @@ JSON-RPC calls go over `ws://…/api/ws?token=<token>`, using newline-delimited 
 frame is `{"method":"event","params":{"type":"gateway.ready",…}}`. In gated (non-loopback) mode,
 `?token=` is rejected and a ticket is required instead (see the transport doc). This spec only uses
 the RPCs it needs.
-
-Scripts that reproduce every [LIVE] capture are in `docs/hermes/scripts/models-*.mjs`. They need
-Node 22 and have no dependencies; `models-lib.mjs` is the shared helper. Section 9 lists them.
 
 ---
 
@@ -476,7 +474,7 @@ Recommended flow: validate (`OPENAI_BASE_URL`) → user picks from `models` →
 * It can return `503 {"detail":"Restart required: …"}` after a code update.
 * Model search: Desktop uses `apps/shared/src/model-search-text.ts`. A plain substring match on
   id + provider name is fine for us.
-* **Plan limits (0.22, `hermes_cli/inventory.py`).** A signed-in row can carry `usage`: `{windows:[{label,
+* **Plan limits (`hermes_cli/inventory.py`).** A signed-in row can carry `usage`: `{windows:[{label,
   used_percent, resets_at, scope:'account'|'model'}]}`, or `{accounts:[{state, windows}]}` for a pool of
   several accounts. It comes from Hermes's cache, so the list never waits on it. Labels are Hermes's own
   ("Session", "Weekly", "Current week", "Subscription"…). A rate-limited row carries `limit`:
@@ -519,9 +517,9 @@ Either form works [LIVE]; both validate the pick:
   * Without `session_id`: `4001 "config.set model requires a live session; …"` [LIVE].
   * Before the agent is built, the pick is pinned on the chat and its build uses it. A pick that lands
     *while* the agent is being built (from just after `session.create` until its first `session.info`,
-    ~150 ms warm, seconds after Hermes starts) is dropped by Hermes 0.22.5, thinking level too: the
-    build read the chat before the pick, and `config.set` found no agent to switch, yet returns success
-    [LIVE + source]. Umbrel's image doesn't patch this yet, so the contract test picks after `session.info`.
+    ~150 ms warm, seconds after Hermes starts) is dropped where the dashboard runs the chats, thinking level
+    too: the build read the chat before the pick, and `config.set` found no agent to switch, yet returns
+    success [LIVE on 1.0.0]. So there the contract test picks after `session.info`.
 
 ### 5.5 Connected providers (Settings screen) and disconnect
 
@@ -655,24 +653,3 @@ Hide the control when `capabilities[model].reasoning === false`.
 * Profiles inherit the default's OAuth grants but not its API keys or other model servers: Murmur
   copies them into every agent (§0).
 
-## 9. Scripts (`docs/hermes/scripts/`)
-
-| Script | What it does | Writes? |
-|---|---|---|
-| `models-lib.mjs` | REST + `/api/ws` JSON-RPC helpers | none |
-| `models-readiness.mjs [profile]` | `setup.status`, `runtime_check`, `model/info`, options summary | read-only |
-| `models-options.mjs [profile]` | full options, recommended-defaults, oauth, endpoints, env | read-only |
-| `models-oauth-shapes.mjs` | OAuth error shapes without starting a real flow | read-only |
-| `models-profile-setup.mjs` | creates `murmur-test-models` and prints its readiness | creates profile |
-| `models-apikey-flow.mjs` | fake-key validate → env → set → remove → restore | test profile only |
-| `models-fake-openai-server.mjs` | fake OpenAI/Ollama server, logs wire bodies (`PORT=18990 REQUIRE_KEY=sk-murmur-test`) | — |
-| `models-custom-endpoint-flow.mjs [--keep]` | validate → create → activate → set → delete | test profile only |
-| `models-reasoning-flow.mjs` | global vs session effort, wire capture (`FAKE_LOG=…`) | test profile only |
-| `models-session-model-switch.mjs` | per-session model switch, clamp display | test profile only |
-
-Cleanup done:
-
-* `murmur-test-models` deleted.
-* Its sessions deleted.
-* The fake server stopped.
-* The `default` profile was never written; it is still `openai-codex / gpt-6.1-sol` as the lead set it.

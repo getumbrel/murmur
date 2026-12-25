@@ -1,10 +1,12 @@
 # Murmur ↔ Hermes: agents (profiles), canonical chats, group chats (hosted rooms), roster status
 
-Target: **Hermes Agent v0.21.5 (tag v2026.9.24)**, dashboard at `http://localhost:18789`, reached by the browser only through the same-origin proxy (`/hermes/*` → dashboard, token injected).
+Written against **Hermes Agent v0.21.5 (tag v2026.9.24)**, with later findings marked by version. Murmur now needs Hermes 1.0, and the contract tests (`test/contract/`) say how that one behaves: where they and this file differ, the tests are right. The browser reaches Hermes only through the same-origin proxy (`/hermes/*` → dashboard, credentials added).
 
-Legend: **[LIVE]** = verified against the running instance on 2026-10-13 with the scripts in `docs/hermes/scripts/ar-*.mjs`. **[SRC]** = read from source at the tag (file:line relative to the repo root), not exercised live. **[UNVERIFIED]** = inferred; treat with care.
+This is how a Hermes whose dashboard runs the chats speaks. Most now leave them with the messaging gateway, whose own words `shared/chat-wire.ts` translates into these.
 
-Live provider during verification: default profile `openai-codex` / `gpt-6.1-sol` (ChatGPT sign-in). All test profiles/rooms (`murmur-test-*`) were deleted afterwards (`ar-99-cleanup.mjs`); disbanded rooms stay as tombstones for 90 days (no purge API).
+Legend: **[LIVE]** = verified against a running instance on 2026-10-13. **[SRC]** = read from source at the tag (file:line relative to the repo root), not exercised live. **[UNVERIFIED]** = inferred; treat with care.
+
+Live provider during verification: default profile `openai-codex` / `gpt-6.1-sol` (ChatGPT sign-in). Disbanded rooms stay as tombstones for 90 days (no purge API).
 
 ---
 
@@ -20,8 +22,8 @@ Live provider during verification: default profile `openai-codex` / `gpt-6.1-sol
 | 1:1 chat with an agent | Find or create the hidden session titled exactly **`Bot Chat`** in that profile (Desktop convention) | `session.list {profile,title:'Bot Chat',include_hidden:true}` → `session.resume`, or `session.create {profile,title:'Bot Chat',hidden:true,follow_profile_config:true}` + `session.title`. |
 | Group chat | **Server-hosted rooms: `groups.*` RPC over `/api/ws`** | Works end to end [LIVE]. Rounds run server-side and survive a client disconnect. There are no push events: poll `groups.log`/`groups.state`. Live token streaming is possible by attaching to each member's hidden `Group: <room_id>` session. |
 | Roster status | `session.active_list` (all profiles, one call), refreshed on each global `sessions.changed` | Status values: `starting`/`working`/`waiting` (approval or clarify pending)/`idle`. Rows carry no profile name, so map them via `session_key` (stored id). |
-| Unread | A read mark Hermes keeps per chat (`last_read_at`), set with REST `PATCH /api/sessions/{id} {unread, profile}`; every device and Hermes Desktop share it | Hermes never sets it on its own. REST rows carry `last_read_at` and `unread`; `session.list` doesn't. From 0.22.3 the PATCH also carries the chat's revision (§5). [LIVE on 0.23.5, `test/contract/chat.contract.ts`] |
-| Pin / archive / rename a chat | REST `PATCH /api/sessions/{id} {pinned \| archived \| title, profile}`, the same call as unread | Every row of `GET /api/sessions` says `pinned` (a boolean), and pinned rows come along even past `limit`. Archived chats are out of `session.list` and the default REST list; `archived=only` lists them, and search still finds them. A title another of the profile's chats has is refused (400, "already in use"; on 0.22.5 a bare 409 `request_failed`, so Murmur looks for the chat that has it, as Hermes's CLI does). Hermes never unarchives a chat on its own; Murmur does when you talk in one. [LIVE on 0.22.0, `test/contract/chat.contract.ts`] |
+| Unread | A read mark Hermes keeps per chat (`last_read_at`), set with REST `PATCH /api/sessions/{id} {unread, profile}`; every device and Hermes Desktop share it | Hermes never sets it on its own. REST rows carry `last_read_at` and `unread`; `session.list` doesn't. The PATCH also carries the chat's revision (§5). [`test/contract/chat.contract.ts`] |
+| Pin / archive / rename a chat | REST `PATCH /api/sessions/{id} {pinned \| archived \| title, profile}`, the same call as unread | Every row of `GET /api/sessions` says `pinned` (a boolean), and pinned rows come along even past `limit`. Archived chats are out of `session.list` and the default REST list; `archived=only` lists them, and search still finds them. A title another of the profile's chats has is refused (400, "already in use", or with the gateway running a bare 409 `request_failed`, so Murmur looks for the chat that has it, as Hermes's CLI does). Hermes never unarchives a chat on its own; Murmur does when you talk in one. [`test/contract/chat.contract.ts`] |
 
 > **Important correction to the brief.** Hermes Desktop's Bot Mode does **not** use hosted rooms. Desktop group chats run entirely in the Desktop client. The client stores the room log in plugin storage and drives each bot with `prompt.submit`, one at a time (`apps/desktop/src/plugins/hermes-bots/group-*.ts`). **Nothing in `apps/` calls `groups.*`**. The only callers in the tree are tests. So:
 > - Murmur rooms (`groups.*`) will **not** appear in Desktop, and Desktop rooms will not appear in Murmur. Desktop rooms are mirrored only as a bounded copy in the default profile's `ui_meta['hermes-bots-groups']`.
@@ -42,7 +44,6 @@ Live provider during verification: default profile `openai-codex` / `gpt-6.1-sol
 - Server→client requests are `{"jsonrpc":"2.0","id":"srq-<hex>","method":"approval"|"clarify"|"sudo"|"secret"|…,"params":{…}}`. Answer them with `{"jsonrpc":"2.0","id":"srq-…","result":{…}}` (§4.3).
 - Every `/api/ws` method is reachable; there is no allowlist [SRC `rpc_dispatch.py:17-23`]. `groups.*` work because the dashboard process starts the hosted-room worker at boot (`groups.capabilities` → `driver:true`) [LIVE].
 - REST: header `X-Hermes-Session-Token: <token>`.
-- Helpers: `scripts/ar-lib.mjs` provides `connect()`, `call()`, `waitFor()`, `rest()`, and a server-request hook.
 
 ---
 
@@ -130,7 +131,7 @@ assets/avatar.png|jpg|webp      memories/ sessions/ skills/ skins/ logs/ plans/ 
 ```
 
 - It writes **no SOUL** (you get the stock Hermes `DEFAULT_SOUL_MD`) and **no `auth.json`** [LIVE].
-- A turn still worked on a REST-created profile on this instance [LIVE `ar-04`]. Whether that holds for every provider is **[UNVERIFIED]**.
+- A turn still worked on a REST-created profile on this instance [LIVE]. Whether that holds for every provider is **[UNVERIFIED]**.
 
 **Recommendation:** create through **RPC `profiles.create`**. It is one round-trip with SOUL included, it is the path Desktop uses, and it mirrors credentials (safer for per-profile `.env` keys). Use REST only for rename and delete, which have no RPC.
 
@@ -184,7 +185,7 @@ assets/avatar.png|jpg|webp      memories/ sessions/ skills/ skins/ logs/ plans/ 
 - `ui_meta` over 64 KB of JSON is refused (`ui_meta:false`) [SRC].
 - An "expensive" model pick without `confirm_expensive_model:true` returns `confirm_required:true, confirm_message` and writes nothing [SRC].
 - **Sections** [LIVE]. Hermes Desktop files a bot on one of its own sections with `ui_meta['hermes-bots'].sectionId` and `.sectionName` (both null for none; `apps/desktop/src/plugins/hermes-bots/user-sections.ts`), and keeps the list and its order in plugin storage, on that computer only. Murmur writes the same two fields, so membership and names are shared both ways, and keeps its own list (the order, and which group chats sit on each) on the default profile as `ui_meta['murmur-sections']`, `[{id, name, groups}]`. A section only bots carry (made in Desktop) joins the end of Murmur's list, saved there as `adopted: true` when Murmur needs to keep its place, and goes once no bot is on it and no group chat sits on it, since that's how a Desktop delete looks from outside. Every write Murmur makes to `hermes-bots`, `murmur` or `murmur-sections` (sections, and the agent editor's Save) sends `ui_meta_expected_revisions`; a conflict comes back as `ok: false` with `applied.ui_meta: false` and `applied.ui_meta_conflicts: {key: {expected, actual}}` (the description and SOUL.md are still written), and Murmur reads the profile again and makes its change on top, up to three times (`writeMeta` in `src/state/agents.ts`). Writes to one record from one tab go one at a time.
-- **Routines** [LIVE, 0.23.2]. From 0.23.2 `PUT /api/cron/jobs/{id}` takes only Hermes's own fields (`name`, `prompt`, `schedule`, `deliver`, `timezone`, `enabled`… `_DASHBOARD_UPDATABLE_FIELDS` in `hermes_cli/web_routers/cron.py`) and answers 400 `Cron job field(s) cannot be updated: …` for the whole change if it carries anything else, `next_run_at` included. Fields an older client stored on a job are still listed, and kept through later updates. So Murmur keeps what it notes on an agent's routines on the agent, as `ui_meta['murmur-routines']`, `{<job id>: {template, chat, findings: [{run, at}], read}}` (`shared/routines.ts`), written with the per-key CAS above by the app and by Murmur's server, and held under 24 KB by letting the oldest findings go. Notes that Murmur 0.15.0 and earlier left on a job (`murmur_template`, `murmur_chat`, `murmur_findings`, `murmur_read`) are read along with the record. A routine's next run is Hermes's to work out: Murmur gives the routine the agent's `timezone` (per job from 0.23.2; `next_run_at` itself on an older Hermes) when Hermes lands it on the wrong local time.
+- **Routines** [LIVE]. `PUT /api/cron/jobs/{id}` takes only Hermes's own fields (`name`, `prompt`, `schedule`, `deliver`, `timezone`, `enabled`… `_DASHBOARD_UPDATABLE_FIELDS` in `hermes_cli/web_routers/cron.py`) and answers 400 `Cron job field(s) cannot be updated: …` for the whole change if it carries anything else, `next_run_at` included. Fields an older client stored on a job are still listed, and kept through later updates. So Murmur keeps what it notes on an agent's routines on the agent, as `ui_meta['murmur-routines']`, `{<job id>: {template, chat, findings: [{run, at}], read}}` (`shared/routines.ts`), written with the per-key CAS above by the app and by Murmur's server, and held under 24 KB by letting the oldest findings go. Notes that Murmur 0.15.0 and earlier left on a job (`murmur_template`, `murmur_chat`, `murmur_findings`, `murmur_read`) are read along with the record. A routine's next run is Hermes's to work out: Murmur gives the routine the agent's `timezone` when Hermes lands it on the wrong local time.
 
 **REST equivalents** [LIVE]
 
@@ -315,7 +316,7 @@ You keep your own memory, skills, and conversation history across sessions.
 - No id is stored anywhere. `profiles.list` exposes it as `canonical_session` [LIVE].
 - Hidden sessions stay out of the normal session sidebar.
 
-**Flow** (all [LIVE], `ar-02-canonical-chat.mjs`):
+**Flow** (all [LIVE]):
 
 ```json
 // 1. lookup (exact title; follows compression lineage → resolved_id)
@@ -366,9 +367,8 @@ You keep your own memory, skills, and conversation history across sessions.
 ```
 
 - Gate the group-chat feature on `driver:true`. Without it, `create`/`send` fail with 4123 and `stop`/`approve` with 4115.
-- Gate photos and files on `methods` listing `groups.attachment.upload` (Hermes 0.23.0 on; §4.5).
 
-### 4.2 Lifecycle (all [LIVE], `ar-05`, `ar-06`, `ar-08`, `ar-10`)
+### 4.2 Lifecycle (all [LIVE])
 
 **Create.**
 - Rules:
@@ -444,7 +444,7 @@ You keep your own memory, skills, and conversation history across sessions.
   - Mention a teammate by handle to pull them into the next round; do not repeat points already made.
   - Never reveal content from private conversations. Your reply is published verbatim.
   ```
-- **Rounds keep running with no client connected** [LIVE `ar-10`]. The client sent a message, disconnected for 30 s, reconnected, and caught up with `groups.log since_seq`. That is ideal for mobile.
+- **Rounds keep running with no client connected** [LIVE]. The client sent a message, disconnected for 30 s, reconnected, and caught up with `groups.log since_seq`. That is ideal for mobile.
 
 **Room log = history and progress (the only durable "event stream").** `groups.log` is paged by `since_seq`, with a maximum `limit` of 500.
 
@@ -503,7 +503,7 @@ seq 9 room.activity    payload {status:"settled", reason_code:"silent_round", th
 - **There are no push events for rooms.** During a round both the caller and an unrelated watcher connection received **only** `sessions.changed {}` [LIVE].
 - **Polling recipe:** while `driver_status.working`, poll `groups.log since_seq=<cursor>` + `groups.state` every 1–1.5 s. When idle, poll on `sessions.changed`, or every 5–10 s for rooms on screen.
 
-**Live typing/streaming for a room member (optional, [LIVE `ar-07`]).** Once a member's `Group: <room_id>` session exists (after its first turn in that room), it is a normal live session:
+**Live typing/streaming for a room member (optional, [LIVE]).** Once a member's `Group: <room_id>` session exists (after its first turn in that room), it is a normal live session:
 
 ```json
 → {"method":"session.list","params":{"profile":"murmur-test-alpha","title":"Group: <room_id>","include_hidden":true}}
@@ -512,8 +512,8 @@ seq 9 room.activity    payload {status:"settled", reason_code:"silent_round", th
 
 - After that, the connection receives that member's `message.start`, `message.delta`, `tool.start`/`tool.complete` and `message.complete` frames for later room turns. They are keyed by the runtime `session_id` returned by resume.
 - Map runtime sid → member for "Alpha is typing…" and streaming bubbles. Still treat `groups.log` as the source of truth.
-- **Never `prompt.submit` into a `Group:` session.** The server is supposed to fence this (4120/4122), but in one live run (`ar-06`) a direct `prompt.submit` into a resumed `Group:` session was **accepted** (`status:"streaming"`). That would inject text into the agent's room context.
-- **[UNVERIFIED]** Whether attaching mid-first-turn reliably catches that first turn. It worked once in `ar-06` and missed in one `ar-07` attempt.
+- **Never `prompt.submit` into a `Group:` session.** The server is supposed to fence this (4120/4122), but in one live run a direct `prompt.submit` into a resumed `Group:` session was **accepted** (`status:"streaming"`). That would inject text into the agent's room context.
+- **[UNVERIFIED]** Whether attaching mid-first-turn reliably catches that first turn. It worked once and missed once.
 
 **Stop a round.**
 
@@ -524,7 +524,7 @@ seq 9 room.activity    payload {status:"settled", reason_code:"silent_round", th
 
 - Log entries: `room.stop_requested {cancel_id}`, then `turn.cancelled {reason:"member turn cancelled"}`. `driver_status.working` becomes `false` [LIVE].
 
-**Approvals inside rooms** [LIVE `ar-08`, with the member profile set to `approvals.mode: manual`].
+**Approvals inside rooms** [LIVE, with the member profile set to `approvals.mode: manual`].
 - The pending approval shows up only in `groups.state`:
   ```json
   "pending_actions":[{"kind":"approval","task_id":"dtask:…","execution_generation":1,"run_id":null,"session_id":"bdbe6342",
@@ -563,7 +563,7 @@ seq 9 room.activity    payload {status:"settled", reason_code:"silent_round", th
   - You may seed context by sending the new room a first user message that summarises the old one.
   - Present the two rooms as one conversation client-side, e.g. keep `ui_meta.murmur.rooms` on `default` linking old→new room ids. This chaining is a Murmur design choice, not a Hermes feature.
 
-### 4.3 Approvals and clarify in 1:1 chats (needed for the roster's "waiting" state) [LIVE `ar-08`]
+### 4.3 Approvals and clarify in 1:1 chats (needed for the roster's "waiting" state) [LIVE]
 
 1. Once per connection: `client.capabilities {"server_requests":true}`. It returns `{"server_requests":["approval","clarify","display.install.sudo","preview.act","preview.read","secret","sudo","terminal.read","tour","vault.code","vault.save_login","vault.unlock_prompt","window.read"]}`.
    - If **no** attached connection has advertised this, approvals are withdrawn immediately and the agent reports that approval was unavailable [LIVE].
@@ -590,7 +590,7 @@ seq 9 room.activity    payload {status:"settled", reason_code:"silent_round", th
 | Discussion | 3 rounds / 10 member messages per user message |
 | Concurrency | 4 rooms run concurrently; serial within a room |
 
-### 4.5 Photos and files [SRC v0.23.5, contract `groups.contract.ts`]
+### 4.5 Photos and files [SRC, `test/contract/groups.contract.ts`]
 
 A message can carry photos and files. Hermes keeps their bytes with the room, not on any agent's disk (`gateway/hosted_room_attachments.py`, `gateway/session_hosted_attachments.py`).
 
@@ -646,35 +646,16 @@ A message can carry photos and files. Hermes keeps their bytes with the room, no
    - otherwise **idle**.
    - Desktop also shows "work" when `worker_session.last_active` is less than 150 s old (cron/kanban runs live in other processes and are invisible to `active_list`).
 4. **Unread.** Hermes does not set it on its own; a client marks a chat read when the user views it, and Hermes keeps that mark for every device. Desktop also watches for new activity client-side (`rosterWatermarks` plus `markSessionUnreadFinished`).
-   - The mark is `sessions.last_read_at`, in seconds: `NULL` means no client ever marked the chat (read as read), `0` means marked unread, and a time means read up to then. A chat is `unread` when its `last_active` is later. Marking it read doesn't move `last_active`, and the write broadcasts `sessions.changed`, so other devices hear it at once [LIVE on 0.23.5].
+   - The mark is `sessions.last_read_at`, in seconds: `NULL` means no client ever marked the chat (read as read), `0` means marked unread, and a time means read up to then. A chat is `unread` when its `last_active` is later. Marking it read doesn't move `last_active`, and the write broadcasts `sessions.changed`, so other devices hear it at once [LIVE].
    - Set it with REST `PATCH /api/sessions/{stored_id} {"unread":true|false,"profile":"<name>"}`, which returns `{"ok":true,"title":"Bot Chat","unread":true}` [LIVE].
-   - From Hermes 0.22.3 the PATCH must also carry `request_id` (any id of the client's own, so a retry can't apply twice) and `expected_revision`, the `runtime_revision` from `GET /api/sessions/{stored_id}/mutation-snapshot?profile=<name>`. A PATCH without them gets 409 `client_upgrade_required`, and one with a stale revision gets 409 `revision_conflict`. Older Hermes has no mutation snapshot (404) and takes the PATCH bare.
-   - Read it back from any `GET /api/sessions` row (`last_read_at`, `unread`). REST listings leave hidden chats out (the main chat, `Bot Chat`), so for one of those use `GET /api/sessions/{id}?profile=<name>`, which carries `last_read_at` and `last_activity_at` [LIVE on 0.23.5]. `session.list` and `profiles.list` don't carry it.
+   - The PATCH must also carry `request_id` (any id of the client's own, so a retry can't apply twice) and `expected_revision`, the `runtime_revision` from `GET /api/sessions/{stored_id}/mutation-snapshot?profile=<name>`. A PATCH without them gets 409 `client_upgrade_required`, and one with a stale revision gets 409 `revision_conflict`.
+   - Read it back from any `GET /api/sessions` row (`last_read_at`, `unread`). REST listings leave hidden chats out (the main chat, `Bot Chat`), so for one of those use `GET /api/sessions/{id}?profile=<name>`, which carries `last_read_at` and `last_activity_at` [LIVE]. `session.list` and `profiles.list` don't carry it.
    - Murmur keeps its own mark per chat as well (`state/seen.ts`), so a look counts at once and offline, and takes Hermes's mark whenever it's later.
    - For rooms: unread = `latest_seq > lastSeenSeq[room]` (from `groups.list`).
 
 ---
 
-## 6. Scripts (Node 22, no deps; run from `docs/hermes/scripts/`)
-
-| Script | What it verifies |
-|---|---|
-| `ar-lib.mjs` | WS/REST helpers (token scrape, JSON-RPC, event wait, server-request hook) |
-| `ar-01-profile-create.mjs [name]` | `profiles.create` / `configure` (ui_meta) / `set_asset` / `get_asset` / `describe` / `list`, REST row + soul |
-| `ar-02-canonical-chat.mjs [profile]` | Bot Chat lookup / create / title / prompt, full event stream, observer sees only `sessions.changed`, `active_list` statuses, `canonical_session` |
-| `ar-03-rest-profile.mjs [name] [--keep]` | REST create / soul / description / model, name validation, rename, delete, default undeletable |
-| `ar-04-quick-turn.mjs <profile> [text]` | Profile is chat-able on the shared `/api/ws` |
-| `ar-05-hosted-room.mjs [A] [B] [--keep]` | Full `groups.*` lifecycle with log / state polling and push-event census |
-| `ar-06-room-routing-stop.mjs` | @mention routing, roster change → 4110, attach to `Group:` session, mid-round stop |
-| `ar-07-room-live-stream.mjs` | Live `message.delta` streaming of room members via attached `Group:` sessions |
-| `ar-08-approval-status.mjs` | 1:1 approval server request + `waiting` status; room approval via `pending_actions` + `groups.approve` (needs member profile `approvals.mode: manual`) |
-| `ar-09-interop-sessions.mjs` | `ui_meta['hermes-bots']` → REST `bot_title`, CAS, key delete, asset errors / clear, session lists, unread PATCH, close→delete |
-| `ar-10-room-offline.mjs` | Room validation errors, idempotent send, round completes while disconnected, post-disband 4112 |
-| `ar-99-cleanup.mjs` | Disband `murmur-test-*` rooms, delete `murmur-test-*` profiles |
-
-Scripts that create profiles expect `murmur-test-alpha`/`-beta` to exist; create them with `ar-01` (alpha) and `ar-01 murmur-test-beta`.
-
-## 7. Open items / not verified
+## 6. Open items / not verified
 
 - Room retry flow (`blocked`, `pending_actions kind:"retry"`, `groups.retry`) was not triggered live.
 - `turn.failed` / `turn.deferred` / `bounded` endings were not observed live (only `settled`).

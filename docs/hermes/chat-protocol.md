@@ -1,17 +1,18 @@
 # Hermes chat protocol (`/api/ws` JSON-RPC): integration spec for Murmur
 
-Target: **Hermes Agent v0.21.5, tag `v2026.9.24`**. Tested against the Umbrel image
-`ghcr.io/getumbrel/hermes-agent-umbrel:v2026.9.24` (container `hermes-agent_web_1`, dashboard on `:18789`).
-The image's `tui_gateway/` matches the tagged source exactly. Its `hermes_cli/` differs from the tag in two
-places only: an Umbrel auth patch in `web_server.py` and Docker update text in `config.py`.
+Written against **Hermes Agent v0.21.5** (`ghcr.io/getumbrel/hermes-agent-umbrel:v2026.9.24`, dashboard on
+`:18789`), with later findings marked by version. Murmur now needs Hermes 1.0, and the contract tests
+(`test/contract/`) say how that one behaves: where they and this file differ, the tests are right.
+
+This is how a Hermes whose dashboard runs the chats speaks. Most now leave them with the messaging gateway,
+whose own words `shared/chat-wire.ts` translates into these, so the rest of Murmur reads as this file does.
 
 Verification legend:
-- **[live]**: observed on the running instance on 2026‑10‑13, with provider `openai-codex` and models
+- **[live]**: observed on a running instance on 2026‑10‑13, with provider `openai-codex` and models
   `gpt-6.1-sol`, `gpt-6-luna`, `gpt-6-sol` and `gpt-5.6-sol`.
 - **[source]**: read from the tagged source only and not exercised live.
 
-Test scripts are in `docs/hermes/scripts/` (see [§10](#10-test-scripts)). Every JSON frame quoted below is a
-real frame from those scripts. Some are trimmed with `…`.
+Every JSON frame quoted below is a real one. Some are trimmed with `…`.
 
 ---
 
@@ -43,6 +44,9 @@ real frame from those scripts. Some are trimmed with `…`.
 
 ### 1.1 URL and auth  [live]
 
+This is how the Hermes Agent app on umbrelOS let clients in up to Hermes 1.0.0. From 1.0.1 no page carries the
+token, and Murmur signs in with a password or a key instead (`server/hermes.ts`, `umbrel/README.md`).
+
 ```
 ws(s)://<dashboard-host>/api/ws?token=<SESSION_TOKEN>
 ```
@@ -59,7 +63,7 @@ ws(s)://<dashboard-host>/api/ws?token=<SESSION_TOKEN>
 - Rejected upgrades are refused **before** the WebSocket is accepted, so the client sees a plain
   **HTTP 403**, not a 4401 or 4403 close code.
 
-Upgrade gate matrix, observed with `scripts/02-auth-origin.mjs`:
+Upgrade gate matrix, as observed:
 
 | Attempt | Result |
 |---|---|
@@ -115,8 +119,7 @@ The server sends this immediately after accept. You may send requests before it 
 ```
 
 **This is mandatory.** A socket that never advertises `server_requests:true` is treated as a legacy client:
-every approval is **withdrawn immediately** and the command is blocked. Observed with
-`NO_CAPS=1 scripts/04-approval.mjs`:
+every approval is **withdrawn immediately** and the command is blocked:
 
 ```json
 "result":{"output":"","exit_code":-1,"error":"BLOCKED: Command approval was withdrawn before the user answered (the attached client cannot answer approval requests (update the Hermes app)). …","status":"blocked","user_summary":"The approval prompt was withdrawn or never reached you — the command did not run."}
@@ -181,7 +184,7 @@ Reconnect procedure:
 ```
 
 5. Re‑deliver `open_requests` to your request handler and mark them `replayed`. Answer with the same `id`.
-   Verified with `scripts/15-approval-reconnect.mjs`: an approval opened on socket 1 was answered from socket 2
+   Verified live: an approval opened on socket 1 was answered from socket 2
    after `session.resume`, and the command ran.
 
 `session.events.since(sid, 0)` after a finished turn returned all 176 events of that session, with types
@@ -412,7 +415,7 @@ Result `status`:
 
 `user_row_id` is the DB row id of your message. It is absent when the message was queued, steered or redirected.
 
-### 3.2 Event sequence, one turn with a tool call  [live, `scripts/03-turn.mjs`, `gpt-6.1-sol`]
+### 3.2 Event sequence, one turn with a tool call  [live, `gpt-6.1-sol`]
 
 Time in ms since connect. `…` marks trimmed payloads. Session‑less broadcasts are interleaved.
 
@@ -471,7 +474,7 @@ cycle per model call.
 | `agent.terminal.output` | | Background process output. Seen after an interrupt. [live, payload not inspected] |
 | `subagent.*`, `moa.*`, `background.complete`, `btw.complete` | | [source] |
 
-**Error turn** [live, `scripts/13-errors.mjs`, a session on provider `openrouter` with no key]:
+**Error turn** [live, a session on provider `openrouter` with no key]:
 
 ```json
 {"type":"error","session_id":"9ecd8723","payload":{"message":"Hermes could not start the assistant for this session. Details: No LLM provider configured. …"},"seq":1}
@@ -496,12 +499,12 @@ A reply turned away at a limit carries when it lifts, if the service said: `erro
 | `-32601` | unknown method |
 | `5035` | backend retiring, reconnect [source] |
 
-### 3.4 Live extras Murmur draws  [Hermes 0.22, source + live; reducers in `src/features/chat/live.ts`]
+### 3.4 Live extras Murmur draws  [source + live; reducers in `src/features/chat/live.ts`]
 
 | event / call | Murmur | notes |
 |---|---|---|
-| `todo.updated` `{todos[], revision}` | **Plan** card in the turn (`chat/plan.tsx`): ring, "1 of 4", folds to "Plan · All 4 done" when the turn ends. | One card per turn, ticked off in place; an older `revision` never undoes a newer one, an empty list removes it. After a reload it comes back from the stored `todo_list` result, and `session.resume`'s `todo_state` while a turn is running. `todo` is the pre‑0.21 tool name. |
-| `subagent.start` / `progress` / `tool` / `thinking` / `complete` | **Helper** cards (`chat/helpers.tsx`) with a live status line; stop calls `subagent.interrupt {subagent_id}`. | Keyed by `subagent_id`, or `delegation_id`+`task_index` on older Hermes. A finished helper ignores stragglers; any still running when the turn ends are settled. **Not stored**: a reloaded chat shows the plain "Asked a helper" step. |
+| `todo.updated` `{todos[], revision}` | **Plan** card in the turn (`chat/plan.tsx`): ring, "1 of 4", folds to "Plan · All 4 done" when the turn ends. | One card per turn, ticked off in place; an older `revision` never undoes a newer one, an empty list removes it. After a reload it comes back from the stored `todo_list` result, and `session.resume`'s `todo_state` while a turn is running. `todo` is the tool’s name in older chats. |
+| `subagent.start` / `progress` / `tool` / `thinking` / `complete` | **Helper** cards (`chat/helpers.tsx`) with a live status line; stop calls `subagent.interrupt {subagent_id}`. | Keyed by `subagent_id`. A finished helper ignores stragglers; any still running when the turn ends are settled. **Not stored**: a reloaded chat shows the plain "Asked a helper" step. |
 | `message.react {row_id \| newest_role, emoji, author}` → `{row_id, reactions}` | **Tapbacks** (`chat/reactions.tsx`): ❤️ 👍 👎 😂 ‼️ ❓, one per author, the same again takes it back. | A message not saved yet is named by `newest_role`, so it's only offered on the newest one. Saved reactions come back in each history row's `display_metadata.reactions`. |
 | `message.reaction {row_id, role, reactions}` | The agent's reaction, on the corner of your bubble. | Needs the agent's `display.message_reactions: true`. |
 | `reaction {kind}` | Hearts float from the header buddy, which hops (`chat-screen/hearts.tsx`). | Hermes's affection detector ("thanks", "<3", "good bot"). |
@@ -514,7 +517,7 @@ Murmur's chats are desktop‑surface sessions, so Hermes gives them its `desktop
 
 ## 4. Interrupt, steer, queueing, and per‑session model or effort
 
-### 4.1 While a turn is running  [live, `scripts/07-busy.mjs`, `scripts/08-queue.mjs`]
+### 4.1 While a turn is running  [live]
 
 | Call while busy | Result | Effect |
 |---|---|---|
@@ -524,14 +527,14 @@ Murmur's chats are desktop‑surface sessions, so Hermes gives them its `desktop
 | `session.interrupt {session_id}` | `{"status":"interrupted"}` | The turn ends with `message.complete {"text":"","status":"interrupted","persisted_turn":{…,"complete":false}}`, and history gets a `failed_turn` assistant row. |
 
 Observed in one run: a prompt queued with `queued:true` was **dropped** when `session.interrupt` followed it,
-while a background‑process follow‑up still triggered a new turn. On 0.23.5 its message **stays saved** all the
-same, never answered, between the message the stopped reply answered and that reply. So Murmur keeps its own
+while a background‑process follow‑up still triggered a new turn. The dropped one **stays saved** all
+the same, never answered, between the message the stopped reply answered and that reply. So Murmur keeps its own
 "send next" queue client‑side, as Desktop does (Ask next, `sendNext` in `src/state/chats.ts`): each item goes
 with `prompt.submit {queued:true}` only after `message.complete`.
 
 `session.active_list[].preview` shows the queued text while it waits.
 
-### 4.2 Model, reasoning effort and fast mode per session  [live, `scripts/09-model-effort.mjs`]
+### 4.2 Model, reasoning effort and fast mode per session  [live]
 
 | Action | Request | Response |
 |---|---|---|
@@ -576,7 +579,7 @@ Every one of these arrives as `{"jsonrpc":"2.0","id":"srq-<12hex>","method":<m>,
 - Unanswered requests come back in `open_requests` from `session.resume`, `session.activate` and
   `session.events.since`.
 
-### 5.1 `approval`  [live, `scripts/04-approval.mjs`, `scripts/15-approval-reconnect.mjs`]
+### 5.1 `approval`  [live]
 
 ```json
 <- {"jsonrpc":"2.0","id":"srq-7a9a46c65ad9","method":"approval","params":{"session_id":"febb0330","command":"rm -rf /tmp/murmur-approval-test",
@@ -613,7 +616,7 @@ approvals:
 The test profile `murmur-test-a` was set up this way. Then prompt: *"Run exactly this shell command with your
 terminal tool, nothing else: rm -rf /tmp/murmur-approval-test"*.
 
-### 5.2 `clarify`  [live, `scripts/12-clarify.mjs`]
+### 5.2 `clarify`  [live]
 
 This version sends the **batch form** even for a single question:
 
@@ -647,7 +650,7 @@ The other server requests in the capability list (`vault.unlock_prompt`, `termin
 
 ---
 
-## 6. Attachments  [live, `scripts/11-attachments.mjs`]
+## 6. Attachments  [live]
 
 You stage attachments on the session **before** `prompt.submit`. Images are consumed by the next submit.
 
@@ -674,7 +677,7 @@ For history rendering of attachment turns, see [§2.6](#26-history-for-rendering
 
 ---
 
-## 7. Multiple concurrent sessions on one socket  [live, `scripts/10-parallel.mjs`]
+## 7. Multiple concurrent sessions on one socket  [live]
 
 **This works.** One socket can drive sessions in **different profiles at the same time**:
 
@@ -689,7 +692,7 @@ A:2:message.start A:3:session.title B:2:message.start A:5:status.update B:3:sess
 - The streamed text equalled the `message.complete` text in both sessions, with no cross‑talk.
 - `session.list {profile}` showed each session only in its own profile.
 - **Two sockets on one session** (two tabs): after `session.resume(stored_id)` on socket 2, both sockets
-  received every event of the next turn. Either socket can submit [live, `scripts/14-two-sockets.mjs`].
+  received every event of the next turn. Either socket can submit [live].
 - The replay ring keeps the 64 most recent sessions per process. The live‑session cap is enforced by
   `_schedule_session_cap_enforcement`, which trims detached idle sessions [source].
 
@@ -770,40 +773,6 @@ history:   GET /hermes/api/sessions/{storedId}/messages?profile=…&order=latest
 ```
 
 ---
-
-## 10. Test scripts
-
-They live in `docs/hermes/scripts/` and need Node 22+. They use the global `WebSocket`, except
-`02-auth-origin.mjs`, which needs the `ws` package: `WS_DIR=<dir containing node_modules/ws>`.
-
-Configuration:
-- `HERMES_URL` (default `http://localhost:18789`).
-- `HERMES_TOKEN` (default: scraped from the SPA).
-- `QUIET=1` silences the frame log.
-- `LOG_DELTAS=1` logs every delta instead of collapsing them.
-
-| script | covers |
-|---|---|
-| `lib.mjs` | Tiny JSON‑RPC client: `rpc`, events, server‑request hook, frame log. |
-| `01-connect.mjs` | `gateway.ready`, `client.capabilities`, `gateway.ping`, `gateway.capabilities`. |
-| `02-auth-origin.mjs` | Upgrade gate matrix: token, header, Host, Origin, subprotocol. |
-| `03-turn.mjs ["prompt"]` | Full turn plus history, usage, title, list. Env: `EFFORT`, `TITLE`, `FRAMES_OUT=file.json`. |
-| `04-approval.mjs` | Approval. Env: `CHOICE=once\|session\|always\|deny\|none\|interrupt`, `PROFILE`, `NO_CAPS=1`. |
-| `05-profiles-setup.mjs` | Create the `murmur-test-a` and `murmur-test-b` profiles. `DELETE=1` removes them. |
-| `06-reconnect.mjs` | Drop mid‑turn, `events.since`, `session.resume`, finish. |
-| `07-busy.mjs` | Steer, redirect, `queued:true`, interrupt. |
-| `08-queue.mjs` | Server queue drain without an interrupt; `session.active_list`. |
-| `09-model-effort.mjs` | `create` model/effort, `config.set` reasoning/model/fast, persistence across resume. |
-| `10-parallel.mjs` | Two profiles in parallel on one socket; `list`, `title`, `close`, `delete`. |
-| `11-attachments.mjs` | `image.attach_bytes`, `image.detach`, `file.attach`, `pdf.attach`. |
-| `12-clarify.mjs` | Clarify request and answer. |
-| `13-errors.mjs` | Unknown session, provider failure turn, bad `config.set`. |
-| `14-two-sockets.mjs` | Fan‑out to two sockets attached to one session. |
-| `15-approval-reconnect.mjs` | Pending approval re‑delivered via `open_requests` after a reconnect. |
-
-`04` (with `PROFILE`) and `15` need a profile with `approvals: {mode: manual, timeout: 25}` in its
-`config.yaml`. Create one with `05-profiles-setup.mjs`, then append that block to
-`/opt/data/profiles/murmur-test-a/config.yaml`.
 
 ## Copying a chat (checked on 0.23.1)
 
