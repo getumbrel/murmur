@@ -66,6 +66,18 @@ it('keeps thoughts, prose, an interim correction and a tool in order', () => {
   ])
 })
 
+it('keeps an answer’s words when Hermes ends it without repeating them, to answer another message next', () => {
+  emit('message.delta', 'Day one:')
+  emit('message.delta', ' Alfama. ')
+  emit('message.interim')
+  emit('message.delta', 'Tram 28 is cheapest.')
+  emit('message.complete', 'Tram 28 is cheapest.')
+  expect(stored().items).toMatchObject([
+    { kind: 'assistant', text: 'Day one: Alfama.', streaming: false },
+    { kind: 'assistant', text: 'Tram 28 is cheapest.', streaming: false },
+  ])
+})
+
 it('puts an approval after all the words before it and leaves it waiting', () => {
   emit('message.delta', 'Please')
   emit('message.delta', ' confirm')

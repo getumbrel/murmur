@@ -4085,7 +4085,8 @@ function onEvent(ev: GatewayEvent) {
       return patch(id, (c) => {
         const { item: last, at } = flowTail(c.items)
         if (last?.kind === 'assistant' && last.streaming) {
-          return { items: replaceAt(c.items, at, { ...last, text: text.trim(), streaming: false }) }
+          // (No words of its own: Hermes answers another message next, and these are already here.)
+          return { items: replaceAt(c.items, at, { ...last, text: text.trim() || last.text.trim(), streaming: false }) }
         }
         if (payload.already_streamed || !text.trim()) return
         return {
