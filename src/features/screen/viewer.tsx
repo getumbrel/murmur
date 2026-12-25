@@ -176,7 +176,7 @@ function Viewer({ viewing, open }: { viewing: Viewing; open: boolean }) {
             animate={{ opacity: 1, scale: 1, y: 0 }}
             transition={{ type: 'spring', duration: 0.45, bounce: 0.1 }}
           >
-            <header className={cn('safe-top flex flex-none items-center gap-3', wide ? 'h-[72px] px-6' : 'h-16 px-4')}>
+            <header className={cn('flex flex-none items-center gap-3', wide ? 'h-[72px] px-6' : 'box-content h-16 px-4 safe-top')}>
               <Buddy
                 hue={agent.hue}
                 size={wide ? 34 : 30}

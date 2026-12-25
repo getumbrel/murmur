@@ -111,3 +111,14 @@ inBrowser('is drawn where you tap, also on a page the phone’s keyboard has pus
     await expect.poll(() => phone.locator('body > canvas').boundingBox()).toMatchObject({ x: x - 5, y: y - 5 })
   }
 })
+
+inBrowser('says who has it in full, between a phone’s status bar and the picture', async () => {
+  const devtools = await phone.context().newCDPSession(phone)
+  await devtools.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59 } })
+  await phone.goto('https://murmur.test/')
+  const [title, line, picture] = await Promise.all(
+    ['h2', 'header p', 'header + *'].map(async (part) => (await phone.locator(`[data-screen-viewer] ${part}`).boundingBox())!),
+  )
+  expect(title.y).toBeGreaterThan(59)
+  expect(line.y + line.height).toBeLessThan(picture.y)
+})
