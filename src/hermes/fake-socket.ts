@@ -23,6 +23,9 @@ export class FakeSocket {
   answers: Record<string, unknown> = {}
   /** Open as far as this side can tell, and leading nowhere: whatever it's asked runs out of time. */
   lost = false
+  /** Its heartbeat, which this one hasn't (heartbeat.test.ts has the client's own), and how long it's heard nothing. */
+  channel = { startHeartbeat() {}, stopHeartbeat() {} }
+  silenceMs = 0
   private events: Listener<Event>[] = []
   private states: Listener<string>[] = []
 

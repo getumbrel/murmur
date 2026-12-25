@@ -334,7 +334,10 @@ const check = (link: Link) => (link.checking ??= ask(link).finally(() => (link.c
 
 async function ask(link: Link) {
   const { client } = link
-  if (link.pieces || client.connectionState !== 'open') return
+  if (client.connectionState !== 'open') return
+  // Any answer would wait behind a photo on its way up. For a minute, as long as Hermes itself bears with one, it's left to
+  // the heartbeat, which isn't as quick to give up. After more (the phone slept), it's asked like any other.
+  if (link.pieces && client.silenceMs < 60_000) return client['channel'].startHeartbeat()
   // (One that drops while it's being asked is redialed as ever, and what's asked here says nothing of the next.)
   let same = true
   const off = client.onState((state) => void (same &&= state === 'open'))
@@ -570,6 +573,9 @@ export async function rpc<T = Record<string, unknown>>(
   const paramsForDashboard = method === 'prompt.submit' && submission_id ? rest : to.params
   const piece = PIECES.has(method) ? 1 : 0
   link.pieces += piece
+  // Its heartbeat would wait behind it too, and take a slow connection for a dead one: it rests until that's through, or the
+  // page has been away and the connection may have gone meanwhile (ask).
+  if (piece) link.client['channel'].stopHeartbeat()
   try {
     const result = wire ? await wire.call<T>(method, to.params, timeoutMs, valid) : await link.client.request<T>(method, paramsForDashboard, timeoutMs)
     noteAnswer(to.hermes, result)
@@ -582,6 +588,7 @@ export async function rpc<T = Record<string, unknown>>(
     throw new GatewayTransportError('disconnected', LOST)
   } finally {
     link.pieces -= piece
+    if (piece && !link.pieces) link.client['channel'].startHeartbeat()
   }
 }
 
