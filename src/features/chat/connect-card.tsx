@@ -13,6 +13,7 @@ import {
   openChatSignIn,
   skipChatConnect,
   useChatConnect,
+  type ChatConnect,
   type ChatConnectTarget,
 } from '@/state/hosted-apps-chat'
 import { AppIcon, appName } from '@/features/apps/app-icon'
@@ -43,11 +44,13 @@ export function ChatConnectCard({ runtimeId, agent }: { runtimeId: string | unde
     return () => clearTimeout(t)
   }, [settled, runtimeId])
 
-  return <AnimatePresence>{card && runtimeId && <Card key={card.opId} runtimeId={runtimeId} agent={agent} />}</AnimatePresence>
+  // Turned down, or done with the directory, there's nothing to say: it goes at once.
+  const saying = card && (card.targets.length ? card.targets.some((t) => t.state !== 'skipped') : !card.settled)
+  return <AnimatePresence>{saying && <Card key={card.opId} card={card} agent={agent} />}</AnimatePresence>
 }
 
-function Card({ runtimeId, agent }: { runtimeId: string; agent: Agent }) {
-  const card = useChatConnect(runtimeId)!
+// Handed its card rather than reading it: while it leaves, the card is already gone from the chat.
+function Card({ card, agent }: { card: ChatConnect; agent: Agent }) {
   const targets = card.targets.filter((t) => t.state !== 'skipped')
   const waiting = targets.filter((t) => t.state !== 'connected')
   const done = targets.length > 0 && waiting.length === 0
@@ -79,7 +82,7 @@ function Card({ runtimeId, agent }: { runtimeId: string; agent: Agent }) {
     if (!next || next.kind !== 'connector') return
     // Opened now, in the tap: a tab opened once Hermes answers would be blocked.
     const tab = openSignInTab(nameOf(next))
-    void openChatSignIn(runtimeId, next.name, tab)
+    void openChatSignIn(card.sessionId, next.name, tab)
   }
 
   const icon = next ?? targets[0]
@@ -138,11 +141,11 @@ function Card({ runtimeId, agent }: { runtimeId: string; agent: Agent }) {
                   </Button>
                 )}
                 {directory ? (
-                  <Button variant="accent" size="sm" onClick={() => void finishChatConnect(runtimeId)}>
+                  <Button variant="accent" size="sm" onClick={() => void finishChatConnect(card.sessionId)}>
                     Done
                   </Button>
                 ) : (
-                  <Button variant="ghost" size="sm" className="text-ink-2" onClick={() => void skipChatConnect(runtimeId)}>
+                  <Button variant="ghost" size="sm" className="text-ink-2" onClick={() => void skipChatConnect(card.sessionId)}>
                     Not now
                   </Button>
                 )}
