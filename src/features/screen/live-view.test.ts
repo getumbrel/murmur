@@ -122,3 +122,33 @@ inBrowser('says who has it in full, between a phone’s status bar and the pictu
   expect(title.y).toBeGreaterThan(59)
   expect(line.y + line.height).toBeLessThan(picture.y)
 })
+
+inBrowser('has a key for the phone’s keyboard that also puts it away, and that knows when the phone has', async () => {
+  await phone.goto('https://murmur.test/')
+  const key = phone.getByRole('button', { name: /keyboard/i })
+  const says = () => key.getAttribute('aria-label')
+  // As an iPhone taps: a mouse press that moves the focus, unless it's told not to, and then the click.
+  const press = () =>
+    key.evaluate((el: HTMLElement) => {
+      if (el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))) el.focus()
+      el.click()
+    })
+  for (const next of ['Hide keyboard', 'Keyboard', 'Hide keyboard']) {
+    await press()
+    await expect.poll(says).toBe(next)
+  }
+  // On Android a keyboard gives its room back for a moment while the phone is turned, and for good when the phone's own
+  // key puts it away. The field has the focus all the while.
+  for (const [height, next] of [[570, 'Hide keyboard'], [844, 'Keyboard'], [570, 'Hide keyboard'], [844, 'Keyboard']] as const) {
+    await phone.evaluate((height) => {
+      Object.defineProperty(visualViewport, 'height', { configurable: true, value: height })
+      visualViewport!.dispatchEvent(new Event('resize'))
+      return new Promise(requestAnimationFrame)
+    }, height)
+    await expect.poll(says).toBe(next)
+  }
+  // Only a field that's given the focus anew brings it up again.
+  const anew = phone.evaluate(() => new Promise<void>((given) => addEventListener('focusin', () => given(), { once: true })))
+  await press()
+  await anew
+})

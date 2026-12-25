@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { cn } from '@/lib/cn'
 import { useFinePointer } from '@/lib/use-media'
 import { carried, edges, fitPicture } from '@/lib/shape'
+import { useKeyboardInset } from '@/features/chat/use-keyboard-inset'
 import { CHROME, PAGE, handBack, sizeOf, takeOver, useControl, useScreen, watch } from '@/state/screen'
 
 type Size = { w: number; h: number }
@@ -441,13 +442,19 @@ export const LiveView = forwardRef<
     }
   }, [rfb, yours])
 
-  // The phone's keyboard types into the page through a field nobody sees.
+  // The phone's keyboard types into the page through a field nobody sees. Android's own key puts the keyboard away and
+  // leaves the field its focus: it's up as long as the field has that, or until the room it took is free again.
+  const [focused, setFocused] = useState(false)
+  const covers = useKeyboardInset() > 0
+  const covered = useRef(false)
+  covered.current = focused && (covers || covered.current)
+  const up = focused && (covers || !covered.current)
+  useEffect(() => onTyping?.(up), [up, onTyping])
   useImperativeHandle(ref, () => ({
     keyboard: () => {
-      const el = typing.current
-      if (!el) return
-      if (document.activeElement === el) el.blur()
-      else el.focus({ preventScroll: true })
+      // A field that kept its focus brings no keyboard up.
+      typing.current?.blur()
+      if (!up) typing.current?.focus({ preventScroll: true })
     },
     paste,
   }))
@@ -479,22 +486,16 @@ export const LiveView = forwardRef<
       press(keysym)
       if (e.key === 'Enter') el.value = sent = ''
     }
-    const onFocus = () => onTyping?.(true)
-    const onBlur = () => {
-      el.value = sent = ''
-      onTyping?.(false)
-    }
+    const onBlur = () => void (el.value = sent = '')
     el.addEventListener('input', onInput)
     el.addEventListener('keydown', onKeyDown)
-    el.addEventListener('focus', onFocus)
     el.addEventListener('blur', onBlur)
     return () => {
       el.removeEventListener('input', onInput)
       el.removeEventListener('keydown', onKeyDown)
-      el.removeEventListener('focus', onFocus)
       el.removeEventListener('blur', onBlur)
     }
-  }, [rfb, onTyping])
+  }, [rfb])
   useEffect(() => {
     if (!yours) typing.current?.blur()
   }, [yours])
@@ -561,6 +562,8 @@ export const LiveView = forwardRef<
         autoComplete="one-time-code"
         spellCheck={false}
         tabIndex={-1}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         className="pointer-events-none absolute bottom-0 left-1/2 size-px opacity-0"
       />
     </div>

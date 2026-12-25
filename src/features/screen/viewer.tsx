@@ -261,7 +261,7 @@ function Viewer({ viewing, open }: { viewing: Viewing; open: boolean }) {
                         variant="filled"
                         size="lg"
                         className="size-13"
-                        onPointerDown={(e) => e.preventDefault()}
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() => setPasting(false)}
                       >
                         <X size={20} strokeWidth={1.75} />
@@ -286,8 +286,9 @@ function Viewer({ viewing, open }: { viewing: Viewing; open: boolean }) {
                             variant="filled"
                             size="lg"
                             className="size-13"
-                            // Before the tap's focus moves: the keyboard only opens from within the tap itself.
-                            onPointerDown={(e) => e.preventDefault()}
+                            // An iPhone moves the focus with a tap's mouse press: its keyboard would be gone before the click, which
+                            // brought it back. (It has to be the tap itself that opens it.)
+                            onMouseDown={(e) => e.preventDefault()}
                             onClick={() => live.current?.keyboard()}
                           >
                             <Keyboard size={20} strokeWidth={1.75} />
@@ -297,7 +298,7 @@ function Viewer({ viewing, open }: { viewing: Viewing; open: boolean }) {
                             variant="filled"
                             size="lg"
                             className="size-13"
-                            onPointerDown={(e) => e.preventDefault()}
+                            onMouseDown={(e) => e.preventDefault()}
                             onClick={paste}
                           >
                             <ClipboardPaste size={20} strokeWidth={1.75} />
