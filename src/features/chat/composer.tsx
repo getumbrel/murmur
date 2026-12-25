@@ -31,9 +31,6 @@ import { ReplyMenu, sendChoices, useSendMenu } from './reply-menu'
 import { ComposerFiles, usePicked, type FileLimits } from './composer-files'
 import './composer.css'
 
-export { useKeyboardInset } from './use-keyboard-inset'
-export type { PlusItem } from './plus-menu'
-
 /** Lets the screen hand files to the composer (e.g. dropped anywhere on the chat) or fill it in. */
 export type ComposerHandle = {
   addFiles: (files: File[]) => void

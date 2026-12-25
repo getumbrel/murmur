@@ -6,7 +6,7 @@ import { Spinner } from '@/ui/spinner'
 import { cn } from '@/lib/cn'
 import { HermesError } from '@/hermes/rest'
 import { useAgents, type Agent } from '@/state/agents'
-import { LOCAL_SLUG, modelName, useRefreshModels, type Service } from '@/state/models'
+import { LOCAL_SLUG, useRefreshModels, type Service } from '@/state/models'
 import { LOCAL_PROVIDER, localRuntimeKey, removeDownloaded, useDownloaded } from '@/state/local-runtime'
 import { formatSize } from '@/state/local-tiers'
 import { hermesOf } from '@/hermes/instance'
@@ -15,6 +15,7 @@ import { ask } from './ask'
 import { Tile } from './page'
 import { Swap } from './swap'
 import { ChipIcon } from '@/ui/icons'
+import { prettyModel } from '@/features/model/names'
 
 // The models Hermes runs itself, in Settings → Models → Services: the service,
 // then each model downloaded for it. Removing one deletes it from Hermes's
@@ -47,7 +48,7 @@ export function LocalService({ service, services }: { service: Service; services
 
   const remove = async (list: string[]) => {
     const all = list.length > 1
-    const name = all ? `${list.length} models` : modelName(list[0])
+    const name = all ? `${list.length} models` : prettyModel(list[0])
     const users = usersOf(agents, list)
     const bytes = bytesOf(list)
     const frees = bytes ? `This frees ${formatSize(bytes)}.` : ''
@@ -127,7 +128,7 @@ export function LocalService({ service, services }: { service: Service; services
             key={id}
             // An empty gutter: the models sit under their service.
             icon={<span />}
-            title={modelName(id)}
+            title={prettyModel(id)}
             subtitle={
               <Swap id={busy ? 'removing' : 'line'}>
                 <span className={cn(busy && 'text-shimmer')}>{busy ? 'Removing…' : line || '\u00a0'}</span>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { encode } from 'uqr'
-import { seeded } from '@/lib/flock'
+import { seeded } from '@shared/hash.ts'
 import { HOLE, landingOrder, layout, lettersOf, liftOrder } from './code-art'
 import { WATCH_FAST_MS, WATCH_MS, momentFor, typedForm, watchEvery } from './moment'
 

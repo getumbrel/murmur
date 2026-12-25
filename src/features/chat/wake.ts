@@ -13,8 +13,6 @@ import { ENDED, WHY } from './live'
 import { absorbedOf, isYours, joined, kindOf, record, unjoin, wordsOf, type Marked, type SavedRow } from '@shared/wake.ts'
 import { parseUserMessage } from '@/features/media/parse'
 
-export { absorbedOf, isYours, kindOf, yoursOf, type SavedRow } from '@shared/wake.ts'
-
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
 
 const REASONS: Record<string, WakeReason> = {

@@ -1,13 +1,12 @@
 // Every agent owns a hue. Accents are OKLCH, so any of these reads equally
 // well in light and dark mode. Agents without a chosen hue get a stable one.
 
+import { hash } from './hash.ts'
+
 export const HUES = [278, 250, 222, 192, 160, 128, 82, 52, 28, 4, 338, 308] as const
 
-export function hueFor(seed: string): number {
-  let h = 2166136261
-  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619)
-  return HUES[Math.abs(h) % HUES.length]
-}
+/** (Read as a number with a sign, as it was first: every agent keeps the colour it has.) */
+export const hueFor = (seed: string): number => HUES[Math.abs(hash(seed) | 0) % HUES.length]
 
 /** How far apart two hues are, round the wheel: 0 to 180. */
 const apart = (a: number, b: number) => 180 - Math.abs((Math.abs(a - b) % 360) - 180)

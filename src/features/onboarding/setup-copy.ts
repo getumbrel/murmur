@@ -1,4 +1,5 @@
-import { hexHue, hueFor } from '@/lib/hues'
+import { hexHue, hueFor } from '@shared/hues.ts'
+import { inWords } from '@shared/words.ts'
 import type { FoundAgent, FoundHermes } from '@/state/setup'
 
 // The words behind "Where should your agents live?" and "Your agents are
@@ -49,18 +50,10 @@ export function agentHue(a: FoundAgent) {
 }
 
 /** "Your agents are here": who came along, main agent first. */
-export function arrivedCopy(names: string[], total = names.length, chats = 0) {
-  const n = Math.max(total, names.length, 1)
-  const title = n === 1 ? 'Your agent is here' : 'Your agents are here'
-  const who =
-    n === 1
-      ? (names[0] ?? 'Your agent')
-      : n === 2
-        ? `${names[0]} and ${names[1]}`
-        : n === 3
-          ? `${names[0]}, ${names[1]} and ${names[2]}`
-          : `${names[0]}, ${names[1]} and ${n - 2}${NBSP}others`
-  const body =
-    chats > 0 ? `${who} came along, with all their chats.` : `${who} ${n === 1 ? 'is' : 'are'} ready to chat.`
+export function arrivedCopy(names: string[], chats = 0) {
+  const n = names.length
+  const title = n > 1 ? 'Your agents are here' : 'Your agent is here'
+  const who = n > 3 ? `${names[0]}, ${names[1]} and ${n - 2}${NBSP}others` : inWords(names) || 'Your agent'
+  const body = chats > 0 ? `${who} came along, with all their chats.` : `${who} ${n > 1 ? 'are' : 'is'} ready to chat.`
   return { title, body }
 }

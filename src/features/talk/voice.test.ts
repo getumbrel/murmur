@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('@/hermes/rest', () => ({ api: {}, HermesError: class extends Error {} }))
 vi.mock('./live', () => ({ liveStatus: () => Promise.resolve('sign-in') }))
 
-const { Sentences, clauses, speakable } = await import('./voice')
+const { Sentences, clauses } = await import('./voice')
+const { speakable } = await import('@shared/voice.ts')
 const { agentLanguage, localPlace, pickVoice, voiceChip, voiceName, voiceRows } = await import('./voice-setup')
 const { downloadLine } = await import('./local-voice')
 type Voice = import('./voice-setup').Voice

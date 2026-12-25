@@ -3,7 +3,7 @@ import { cn } from '@/lib/cn'
 import type { Agent } from '@/state/agents'
 import { money, useWeek, type Day, type Week } from '@/state/insights'
 import { ToolIcon } from '@/features/chat/tool-icon'
-import type { ToolCategory } from '@/features/chat/tool-labels'
+import type { ToolCategory } from '@shared/steps.ts'
 
 // Your week with an agent, at a glance: how many chats, which days, what it
 // cost this month and what it reached for most. Nothing at all until there's

@@ -1,5 +1,5 @@
 import { encode } from 'uqr'
-import { seedOf } from '@/lib/flock'
+import { hash } from '@shared/hash.ts'
 
 // The code Add a device shows, as one plan that everything draws from: which
 // modules are dark, where each one sits, the shapes they're drawn as, and the
@@ -95,7 +95,7 @@ export function layout(text: string, hole = HOLE): Layout {
     [0, n - 7],
   ]
   const finders = eyes.map(([x, y]) => `${roundRect(x, y, 7, 7, 2.2)}${roundRect(x + 1, y + 1, 5, 5, 1.5)}${roundRect(x + 2, y + 2, 3, 3, 1)}`).join('')
-  return { text, n, dark, hole: { x: hx, y: hy, w: hw, h: hh }, modules, ink, finders, eyes, seed: seedOf(lettersOf(text)) }
+  return { text, n, dark, hole: { x: hx, y: hy, w: hw, h: hh }, modules, ink, finders, eyes, seed: hash(lettersOf(text)) }
 }
 
 /** A code's own letters, lowercase: the choreography is seeded from these, so a code's case never changes it. */

@@ -6,7 +6,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/hermes/rest'
 import { rpc } from '@/hermes/gateway'
-import { toolCategory, type ToolCategory } from '@/features/chat/tool-labels'
+import { toolCategory } from '@/features/chat/tool-labels'
+import type { ToolCategory } from '@shared/steps.ts'
 
 // ── The week ────────────────────────────────────────────────────────────────
 

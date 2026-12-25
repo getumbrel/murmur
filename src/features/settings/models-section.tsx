@@ -8,7 +8,7 @@ import { Spinner } from '@/ui/spinner'
 import { cn } from '@/lib/cn'
 import { useAgent } from '@/state/agents'
 import { thinksWith } from '@/state/shared-services'
-import { disconnect, LOCAL_SLUG, modelName, setMainModel, useModels, useRefreshModels, type Service } from '@/state/models'
+import { disconnect, LOCAL_SLUG, setMainModel, useModels, useRefreshModels, type Service } from '@/state/models'
 import { planUsageLine, restingUntil } from '@/state/limits'
 import { PlanGauge, Resting, ServiceHeading } from '@/features/model/plan'
 import { SearchField } from '@/features/search/search-field'
@@ -24,6 +24,7 @@ import { Tile } from './page'
 import { PicturesRow } from './pictures-row'
 import { Swap } from './swap'
 import { KeyIcon, ModelServerIcon, ModelsIcon, SparkIcon } from '@/ui/icons'
+import { prettyModel } from '@/features/model/names'
 
 // Settings → Models: what the main agent thinks with, and the services that
 // make models available. Each server has its own: with several, the one being
@@ -121,7 +122,7 @@ function Models() {
       >
         <ListRow
           // Only a model a connected service still offers (one removed leaves its name behind).
-          title={current && data.model ? modelName(data.model) : 'None yet'}
+          title={current && data.model ? prettyModel(data.model) : 'None yet'}
           subtitle={current?.name}
           chevron={data.services.length > 0}
           onClick={data.services.length ? () => setPicking(true) : undefined}
@@ -257,7 +258,7 @@ function ModelPicker({
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
     return services
-      .map((s) => ({ ...s, models: q ? s.models.filter((m) => `${m} ${modelName(m)} ${s.name}`.toLowerCase().includes(q)) : s.models }))
+      .map((s) => ({ ...s, models: q ? s.models.filter((m) => `${m} ${prettyModel(m)} ${s.name}`.toLowerCase().includes(q)) : s.models }))
       .filter((s) => s.models.length)
   }, [services, query])
 
@@ -293,7 +294,7 @@ function ModelPicker({
                 return (
                   <ListRow
                     key={m}
-                    title={<span className={cn(selected && 'font-medium', resting && !selected && 'text-ink-2')}>{modelName(m)}</span>}
+                    title={<span className={cn(selected && 'font-medium', resting && !selected && 'text-ink-2')}>{prettyModel(m)}</span>}
                     onClick={selected || saving ? undefined : () => pick(s, m)}
                     trailing={
                       saving === `${s.slug}/${m}` ? (

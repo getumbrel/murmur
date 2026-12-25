@@ -19,7 +19,8 @@ import { chatTag, SECRET_ASKS } from '@shared/notes.ts'
 import { INTERRUPTED } from '@shared/said.ts'
 import type { Selection } from './native-selection'
 import { liveAsk, pageAsk } from '@shared/live.ts'
-import { approvalText, detailOf, isCallTo, toolAsked, type ToolCall } from '@/features/chat/approval-text'
+import { approvalText } from '@/features/chat/approval-text'
+import { detailOf, isCallTo, toolAsked, type ToolCall } from '@shared/approval-text.ts'
 import {
   LIMIT_WAIT,
   LOCAL_WAIT,
@@ -30,7 +31,6 @@ import {
   replyFailure,
 } from '@/features/chat/errors'
 import { untilText } from '@/state/limits'
-import { holdsSummary } from '@/features/chat/compaction'
 import type { ApprovalChoice, ChatItem, ChatStatus, ClarifyQuestion, Reaction, Speaker } from '@/features/chat/types'
 import { fileRef, parseUserMessage, picturesIn, rememberUpload, type UserAttachment } from '@/features/media/parse'
 import { toolMedia } from '@/features/media/tool-media'
@@ -56,7 +56,8 @@ import {
   withPreview,
   withReactions,
 } from '@/features/chat/live'
-import { errandsOf, isYours, sentItems, wakeItems, wakeReason, withSeenHelpers, withUnheard, yoursOf, type Errand, type Roster } from '@/features/chat/wake'
+import { errandsOf, sentItems, wakeItems, wakeReason, withSeenHelpers, withUnheard, type Errand, type Roster } from '@/features/chat/wake'
+import { holdsSummary, isYours, yoursOf } from '@shared/wake.ts'
 import { sameRunning, stillRunning, type Kept, type Running } from '@/features/chat/running'
 import { notedBy, offeredIn, startedFrom, toldBy, type Told } from '@shared/projects.ts'
 import { along, madeRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'

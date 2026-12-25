@@ -9,6 +9,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/hermes/rest'
 import { CATEGORIES, skillTitle } from './skill-names'
+import { inWords } from '@shared/words.ts'
 
 export { skillTitle }
 
@@ -246,10 +247,8 @@ export function coverLine(skills: Skill[]) {
   const titles = byCategory(skills)
     .map((g) => g.title)
     .filter((t) => t !== 'Other')
-  if (!titles.length) return ''
   const words = titles.slice(0, 3).map((t, i) => (i === 0 ? t : t.charAt(0).toLowerCase() + t.slice(1)))
-  if (titles.length <= 3) return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0]
-  return `${words.join(', ')} and more`
+  return inWords(titles.length > 3 ? [...words, 'more'] : words)
 }
 
 /** "Used 9 times", "Used once", "Not used yet". */

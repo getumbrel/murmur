@@ -149,9 +149,6 @@ function keyHint(redacted?: string | null) {
   return tail ? `Key ending in ${tail}` : 'API key'
 }
 
-/** How a model's id reads to people. (One formatter, so a model never has two names.) */
-export { prettyModel as modelName } from '@/features/model/names'
-
 // ── Changing the main model ─────────────────────────────────────────────────
 
 /** Asked when Hermes wants a yes before switching to a pricier model. */

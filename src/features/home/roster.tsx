@@ -63,13 +63,13 @@ import { useReveal, type Side } from '@/ui/swipe'
 import { useGroupRows, useNewGroupChat, type GroupRow } from './groups'
 import { rowKey } from './keep-same'
 import { shortTime, useTimeLabel } from './time'
-import { Bone } from './bone'
 import { Nearby, useNearbyFace } from './nearby'
 import { RowMenu, useLongPress, type MenuItem } from './row-menu'
 import type { SectionActions } from './actions'
 import { setExpanded, useExpanded } from './expanded'
 import { NestedChats, useShowsChat } from './nested-chats'
 import { NestedGroupChats } from './nested-group-chats'
+import { Skeleton } from '@/ui/skeleton'
 
 // The roster: one row per agent and per group, newest activity first.
 // Roomy rows for the phone home screen, compact ones for the sidebar.
@@ -665,20 +665,16 @@ const AgentRow = memo(function AgentRow({
             selected={selected && !showsChat}
             unread={unread && !unreachable}
             waiting={waiting && !unreachable}
-            disclosure={
-              roomy
-                ? undefined
-                : {
-                    open: expanded,
-                    controls: chatsId,
-                    onToggle: () => setExpanded(agent.id, !expanded),
-                    onWarm: warm,
-                  }
-            }
+            disclosure={{
+              open: expanded,
+              controls: chatsId,
+              onToggle: () => setExpanded(agent.id, !expanded),
+              onWarm: warm,
+            }}
             face={
-              <span className={cn('relative flex-none', roomy && 'my-2.5')}>
+              <span className="relative flex-none">
                 {halo && <Halo id={agent.id} />}
-                <Buddy still={still} hue={agent.hue} size={roomy ? 52 : 40} state={unreachable ? 'offline' : status.state} seed={agent.id} />
+                <Buddy still={still} hue={agent.hue} size={40} state={unreachable ? 'offline' : status.state} seed={agent.id} />
               </span>
             }
             name={agent.name}
@@ -1439,7 +1435,7 @@ function ShortSkeleton({ still }: { still?: boolean }) {
     <div aria-hidden className={still ? '[&_.skeleton]:after:content-none!' : undefined}>
       {[65, 51, 73, 26].map(w => (
         <div key={w} className="flex h-8 items-center [@media(pointer:coarse)]:h-[44px]">
-          <Bone className="h-3 rounded-full" style={{ width: w + '%' }} />
+          <Skeleton className="h-3 rounded-full" style={{ width: w + '%' }} />
         </div>
       ))}
     </div>
@@ -1457,17 +1453,17 @@ export function RosterSkeleton({ density }: { density: Density }) {
       {[0.62, 0.48, 0.55].map((w, i) => roomy ? (
         <li key={i} className="px-5 pb-2">
           <div className="flex h-12 items-center gap-3">
-            <Bone className="size-9 rounded-full" />
-            <Bone className="h-3 w-24 rounded-full" />
+            <Skeleton className="size-9 rounded-full" />
+            <Skeleton className="h-3 w-24 rounded-full" />
           </div>
           <div className="ms-12"><ShortSkeleton /></div>
         </li>
       ) : (
         <li key={i} className="flex items-center gap-3 px-2.5 py-2">
-          <Bone className="size-10 flex-none rounded-full" />
+          <Skeleton className="size-10 flex-none rounded-full" />
           <span className="flex-1 space-y-2">
-            <Bone className="h-3 rounded-full" style={{ width: `${w * 70}%` }} />
-            <Bone className="h-2.5 rounded-full opacity-60" style={{ width: `${w * 100}%` }} />
+            <Skeleton className="h-3 rounded-full" style={{ width: `${w * 70}%` }} />
+            <Skeleton className="h-2.5 rounded-full opacity-60" style={{ width: `${w * 100}%` }} />
           </span>
         </li>
       ))}

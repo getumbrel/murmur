@@ -42,7 +42,6 @@ export type Screen = DisplayStatus
 
 /** The plugin with the agent's tool for asking for a hand (getumbrel/hermes-agent-umbrel). */
 export const SCREEN_PLUGIN = 'murmur-screen'
-export { ASK_TOOL, OPENS_PAGES } from '@/features/chat/tool-labels'
 
 /** The desktop's own bars, top and bottom, in screen pixels: the agent's browser is what's between them. */
 export const CHROME = { top: 28, bottom: 44 }

@@ -6,6 +6,7 @@ import { ByUmbrel } from '@/ui/brand'
 import { haptic } from '@/lib/haptics'
 import { useMedia, usePrefersReducedMotion } from '@/lib/use-media'
 import { useShape } from '@/lib/shape'
+import { hash, seeded } from '@shared/hash.ts'
 import { Bloom } from './bloom'
 import { arrivedCopy } from './setup-copy'
 import { STEP_COLUMN } from './step'
@@ -59,7 +60,6 @@ export function Arrived({
   const main = shown[0]
   const { title, body } = arrivedCopy(
     ordered.map((a) => a.name),
-    ordered.length,
     chats,
   )
 
@@ -136,7 +136,7 @@ export function Arrived({
   // Where each starts: a point on a loose ring, the same for an agent every time. On a fold the ring is drawn in, along
   // each agent's own line, to the edge of its page.
   const ring = (id: string, i: number) => {
-    const r = rand(id)
+    const r = seeded(hash(id))
     const angle = r() * Math.PI * 2
     const radius = 150 + r() * 70
     const slotX = (slots[i] - (n - 1) / 2) * size * SLOT
@@ -259,19 +259,3 @@ export function Arrived({
     </main>
   )
 }
-
-/** A small seeded random, so each agent's starting point is its own and never changes. */
-function rand(seed: string) {
-  let h = 2166136261
-  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619)
-  let a = h >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-// Who came along (arrival.ts), where it's always been read from.
-export { clearArrived, markArrived, readArrived } from './arrival'

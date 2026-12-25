@@ -11,6 +11,7 @@ import { briefRoom, useDesk, useProjects, type Project } from '@/state/projects'
 import { BuddyStack } from '@/ui/buddy'
 import { Button } from '@/ui/button'
 import { inRoom, roomPrefix } from '@shared/projects.ts'
+import { inWords } from '@shared/words.ts'
 
 // Groups in a project: the same agents in one chat, who all know its notes.
 
@@ -68,7 +69,7 @@ export function Together({ project, agent, text, take }: { project: Project; age
       setMaking(false)
     }
   }
-  const them = called.length === 1 ? called[0].name : `${called.slice(0, -1).map((a) => a.name).join(', ')} and ${called.at(-1)?.name}`
+  const them = inWords(called.map((a) => a.name))
   return (
     <AnimatePresence>
       {called.length > 0 && (

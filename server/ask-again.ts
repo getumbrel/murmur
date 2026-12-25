@@ -24,6 +24,7 @@
 // it's let go, and the note in the chat says when the model is back, as before.
 
 import { createHash, randomBytes } from 'node:crypto'
+import { liftsAt } from '../shared/limits.ts'
 import type { LiveWait } from '../shared/live.ts'
 import { requestId, SubmissionMismatch } from '../shared/chat-wire.ts'
 import type http from 'node:http'
@@ -102,19 +103,6 @@ const REPLY_MS = 45 * 60_000
 
 const keyOf = (connection: string, chat: string) => `${connection}\n${chat}`
 const q = encodeURIComponent
-
-/** When a limit lifts (ms), as Hermes's error surface names it: `limitLiftsAt` in the app, without its minute's grace. */
-export function liftsAt(surface: unknown): number | undefined {
-  if (!surface || typeof surface !== 'object') return undefined
-  const s = surface as { resets_at?: unknown; usage_limit?: { resets_at_ms?: unknown } | null }
-  const ms =
-    typeof s.resets_at === 'number'
-      ? s.resets_at * 1000
-      : typeof s.usage_limit?.resets_at_ms === 'number'
-        ? s.usage_limit.resets_at_ms
-        : NaN
-  return Number.isFinite(ms) ? ms : undefined
-}
 
 /**
  * The question to ask again, from a chat's newest rows (oldest first): its

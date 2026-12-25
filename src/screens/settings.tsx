@@ -11,9 +11,8 @@ import { isNative } from '@/lib/native'
 import { api } from '@/hermes/rest'
 import { useConnection } from '@/hermes/gateway'
 import { useAgents, useAgentsAsTheyAre, type Agent } from '@/state/agents'
-import { modelName, useModels } from '@/state/models'
+import { useModels } from '@/state/models'
 import { Page, Tile } from '@/features/settings/page'
-import { Bone } from '@/features/home/bone'
 import { Stack } from '@/features/settings/stack'
 import { useAgentActions } from '@/features/home/actions'
 import { useImportAgent } from '@/features/agents/import-agent'
@@ -45,6 +44,8 @@ import { useVoice, voiceName } from '@/features/talk/voice-setup'
 import { useLocalPlace } from '@/features/talk/voice-place'
 import { useReplay } from '@/features/whats-new/whats-new'
 import { whatsNewWords } from '@/features/whats-new/words'
+import { prettyModel } from '@/features/model/names'
+import { Skeleton } from '@/ui/skeleton'
 
 // Settings, the Apple way: a short list of sections, each its own page.
 
@@ -147,7 +148,7 @@ function Root({ onVoice }: { onVoice: () => void }) {
           <span className="min-w-0 flex-1">
             <span className="block truncate text-title font-semibold tracking-[-0.02em]">{main.name}</span>
             <span className="block truncate text-subhead text-ink-2">
-              {models?.model ? `Thinking with ${modelName(models.model)}` : 'Your main agent'}
+              {models?.model ? `Thinking with ${prettyModel(models.model)}` : 'Your main agent'}
             </span>
           </span>
           <ChevronRight size={18} className="-mr-1.5 flex-none text-ink-3" />
@@ -162,7 +163,7 @@ function Root({ onVoice }: { onVoice: () => void }) {
             </Tile>
           }
           title="Models"
-          detail={shownModel ? [modelName(shownModel), several && shownServer].filter(Boolean).join(' · ') : undefined}
+          detail={shownModel ? [prettyModel(shownModel), several && shownServer].filter(Boolean).join(' · ') : undefined}
           chevron
           onClick={() => navigate('/settings/models')}
         />
@@ -336,7 +337,7 @@ function AgentsSection() {
 }
 
 const subtitleFor = (a: Agent) =>
-  [a.isDefault ? 'Main agent' : a.role, a.model && modelName(a.model)].filter(Boolean).join(' · ')
+  [a.isDefault ? 'Main agent' : a.role, a.model && prettyModel(a.model)].filter(Boolean).join(' · ')
 
 function AboutSection() {
   const [, navigate] = useLocation()
@@ -522,14 +523,14 @@ function MainCardSkeleton() {
     >
       {/* Same footprint as the card: a 52px buddy box holding a body-sized arch. */}
       <span className="-ml-2 grid size-13 flex-none place-items-center">
-        <Bone className="h-11 w-9 rounded-t-full rounded-b-lg" />
+        <Skeleton className="h-11 w-9 rounded-t-full rounded-b-lg" />
       </span>
       <span className="flex-1">
         <span className="flex h-[26px] items-center">
-          <Bone className="h-4 w-2/5 rounded-full" />
+          <Skeleton className="h-4 w-2/5 rounded-full" />
         </span>
         <span className="flex h-[22px] items-center">
-          <Bone className="h-3 w-3/5 rounded-full opacity-60" />
+          <Skeleton className="h-3 w-3/5 rounded-full opacity-60" />
         </span>
       </span>
     </div>
@@ -546,15 +547,15 @@ function Loading() {
       {[0.5, 0.36, 0.44].map((w, i) => (
         <div key={i} data-has-icon="" className="flex min-h-13 items-center gap-3 px-4 py-2.5">
           <span className="grid size-7 flex-none place-items-center">
-            <Bone className="h-6 w-5 rounded-t-full rounded-b-md" />
+            <Skeleton className="h-6 w-5 rounded-t-full rounded-b-md" />
           </span>
           {/* Line boxes as tall as a name and its subtitle, so nothing shifts when they land. */}
           <span className="flex-1">
             <span className="flex h-6 items-center">
-              <Bone className="h-3 rounded-full" style={{ width: `${w * 100}%` }} />
+              <Skeleton className="h-3 rounded-full" style={{ width: `${w * 100}%` }} />
             </span>
             <span className="flex h-[18px] items-center">
-              <Bone className="h-2.5 rounded-full opacity-60" style={{ width: `${w * 140}%` }} />
+              <Skeleton className="h-2.5 rounded-full opacity-60" style={{ width: `${w * 140}%` }} />
             </span>
           </span>
         </div>

@@ -7,7 +7,6 @@
 import { isIOS } from './ios'
 import { api } from '@/hermes/rest'
 import { speakable } from '@shared/voice.ts'
-export { speakable } from '@shared/voice.ts'
 
 /** Ten milliseconds of silence to unlock audio in the tap. Shorter clips can fail to decode on iOS. */
 export const SILENCE = 'data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA=='

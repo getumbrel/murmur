@@ -48,9 +48,6 @@ import { hostedConsent, recordHostedConsent } from './hosted-apps-consent'
 import { allowHostedApps } from './toolsets'
 import { hostedAppFrom, normal, SLUG, TWIN, type HostedApp } from './hosted-apps-names'
 
-export { NOUS_PRIVACY_URL } from './hosted-apps-consent'
-export { connectorTool, hostedAppFrom, type HostedApp } from './hosted-apps-names'
-
 const ACCOUNT = { type: 'account' } as const
 /** connectors.connect waits up to 31s for Nous's link before answering. */
 const CONNECT_MS = 60_000

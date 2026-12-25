@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { asked, chatModel, rpc } from './fake-hermes'
-import { hueFor } from '@/lib/hues'
+import { hueFor } from '@shared/hues.ts'
 import type { Agent } from './agents'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement } from 'react'

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { approvalText, detailOf, isCallTo, summarize, toolAsked } from './approval-text'
+import { approvalText } from './approval-text'
+import { detailOf, isCallTo, summarize, toolAsked } from '@shared/approval-text.ts'
 import type { ApprovalChoice } from './types'
 
 // As Hermes v2026.9.24 sends it for a tool on a `trust: untrusted` MCP server.

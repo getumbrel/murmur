@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { didSummary, foundSubjects, pageAddress, pastLabel, peopleOf, resultLabel, searchWords, toolLabel, tookFor } from './tool-labels'
+import { didSummary, foundSubjects, pageAddress, pastLabel, resultLabel, searchWords, toolLabel, tookFor } from './tool-labels'
+import { peopleOf } from '@shared/mail-approval.ts'
 
 describe('tools from connected servers', () => {
   it('read as plain steps', () => {

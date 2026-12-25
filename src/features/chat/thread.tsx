@@ -63,7 +63,7 @@ import { BubbleQuote, REPLY_SURFACE, ReplyFace, ReplyPill, passageRange, sourceO
 import { splitQuotes } from '@/features/media/parse'
 import { useMedia } from '@/lib/use-media'
 import { BrowserCard, browserKey, foldedIn, HandCard, placeBrowsers } from '@/features/screen'
-import { OPENS_PAGES } from '@/state/screen'
+import { OPENS_PAGES } from './tool-labels'
 import { toolDisplay } from './work-line'
 import { expectFrames } from '@/state/browser-frames'
 

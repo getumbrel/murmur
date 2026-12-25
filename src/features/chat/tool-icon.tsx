@@ -21,7 +21,7 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react'
-import type { ToolCategory } from './tool-labels'
+import type { ToolCategory } from '@shared/steps.ts'
 
 const ICONS: Record<ToolCategory, LucideIcon> = {
   web: Globe,

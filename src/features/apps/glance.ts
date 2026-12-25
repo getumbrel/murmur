@@ -5,6 +5,7 @@ import { hermesOf } from '@/hermes/instance'
 import { appName } from './marks'
 import { mailIcon } from './email-form'
 import { itemName, type Wall } from './wall'
+import { inWords } from '@shared/words.ts'
 
 // An agent's apps at a glance, where they show small: the Apps tile on its
 // page and the Apps line in the composer's +. What it can use right now (its
@@ -56,9 +57,7 @@ export function useAppsGlance(agentId: string, enabled = true) {
 /** "Gmail", "Gmail and Slack", "Gmail, Slack and GitHub", "Gmail, Slack and 2 more". */
 export function namesLine(names: readonly string[]) {
   const unique = [...new Set(names)]
-  if (unique.length > 3) return `${unique.slice(0, 2).join(', ')} and ${unique.length - 2} more`
-  if (unique.length === 3) return `${unique[0]}, ${unique[1]} and ${unique[2]}`
-  return unique.join(' and ')
+  return inWords(unique.length > 3 ? [...unique.slice(0, 2), `${unique.length - 2} more`] : unique)
 }
 
 /** What an agent with no apps could have: the wall's first two ("Email, Notion and more"). */
@@ -66,5 +65,5 @@ export function offerLine(wall: Wall) {
   const names = wall.everyday.map(itemName)
   // Email covers Gmail, so after it, Gmail would say the same thing twice.
   const shown = (names[0] === 'Email' ? names.filter((n) => n !== 'Gmail') : names).slice(0, 2)
-  return shown.length ? `${shown.join(', ')} and more` : undefined
+  return shown.length ? inWords([...shown, 'more']) : undefined
 }

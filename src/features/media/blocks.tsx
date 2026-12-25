@@ -18,16 +18,15 @@ import {
   Share,
 } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { extOf, isTextFile } from '@/lib/text-file'
 import { Spinner } from '@/ui/spinner'
 import { useMediaContext } from './context'
 import {
   baseName,
   canShareFiles,
   download,
-  extOf,
   fileUrl,
   formatSize,
-  isTextFile,
   mediaKind,
   readText,
   savesByShare,

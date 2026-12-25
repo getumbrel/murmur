@@ -1,6 +1,7 @@
 import { detectType, forgetTextWidths, parse, register, registered, render, supports } from 'pele/core'
 import type { Diagram, DiagramType, RenderOptions } from 'pele/core'
 import DOMPurify from 'dompurify'
+import { dataUrl } from '@/lib/data-url'
 import latin from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url'
 import latinExt from '@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2?url'
 import cyrillic from '@fontsource-variable/inter/files/inter-cyrillic-wght-normal.woff2?url'
@@ -221,15 +222,7 @@ const fontData = (url: string) => {
         if (!r.ok) throw new Error(`${r.status}`)
         return r.blob()
       })
-      .then(
-        (b) =>
-          new Promise<string>((resolve, reject) => {
-            const reader = new FileReader()
-            reader.onload = () => resolve(String(reader.result))
-            reader.onerror = () => reject(reader.error)
-            reader.readAsDataURL(b)
-          }),
-      )
+      .then(dataUrl)
       .catch(() => {
         fonts.delete(url)
         return ''

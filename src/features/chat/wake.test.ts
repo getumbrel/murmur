@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { absorbedOf, errandsOf, isYours, kindOf, sentItems, wakeItems, wakeReason, withSeenHelpers, withUnheard, yoursOf, type SavedRow } from './wake'
+import { errandsOf, sentItems, wakeItems, wakeReason, withSeenHelpers, withUnheard } from './wake'
+import { absorbedOf, isYours, kindOf, yoursOf, type SavedRow } from '@shared/wake.ts'
 import type { ChatItem } from './types'
 
 // As Hermes 0.22.5 saves them: delegate_task's answer to a background call

@@ -3,6 +3,8 @@
 // drawn asks here first, so from its second showing on it has its full size
 // before a byte of it arrives, and nothing around it moves when it does.
 
+import { longHash } from '@shared/hash.ts'
+
 export type Room = { w: number; h: number }
 
 const KEY = 'murmur:room'
@@ -13,18 +15,7 @@ let rooms: Map<string, Room> | undefined
 let saving: ReturnType<typeof setTimeout> | undefined
 
 /** What a thing is, as a short name: what's kept says nothing of files or sites. */
-function nameOf(what: string) {
-  let a = 0xdeadbeef
-  let b = 0x41c6ce57
-  for (let i = 0; i < what.length; i++) {
-    const c = what.charCodeAt(i)
-    a = Math.imul(a ^ c, 2654435761)
-    b = Math.imul(b ^ c, 1597334677)
-  }
-  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
-  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
-  return (b >>> 0).toString(36) + (a >>> 0).toString(36)
-}
+const nameOf = (what: string) => longHash(what).map((half) => half.toString(36)).join('')
 
 function all() {
   if (rooms) return rooms

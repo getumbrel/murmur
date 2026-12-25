@@ -35,8 +35,6 @@ import { hfModel, lookupError, parseModelRef, pickFile, type FileGroup, type HFM
 import { moveOff } from './models'
 import { UMBREL_PLUGIN } from './umbrel-context'
 
-export type { DeviceModels, DeviceSetup } from './local-jobs'
-
 export const localRuntimeKey = (hermes: string | null) => ['local-runtime', hermes] as const
 
 const M = '/api/local-models'

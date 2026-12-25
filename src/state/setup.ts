@@ -32,6 +32,7 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { HermesConnection, HermesList, KnownHermes, SignInWay } from '@/state/connection'
+import { inWords } from '@shared/words.ts'
 
 // ── The answer ──────────────────────────────────────────────────────────────
 
@@ -256,10 +257,9 @@ export function agentNames(f: Pick<FoundHermes, 'agents' | 'agentCount'>): strin
   if (!names.length) return ''
   if (total > names.length || total >= 5) {
     const shown = names.slice(0, 3)
-    return `${shown.join(', ')} and ${total - shown.length} more`
+    return inWords([...shown, `${total - shown.length} more`])
   }
-  if (names.length === 1) return names[0]
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  return inWords(names)
 }
 
 const NBSP = '\u00a0'

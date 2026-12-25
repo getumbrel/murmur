@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { HUES } from '@/lib/hues'
+import { HUES } from '@shared/hues.ts'
 import { cn } from '@/lib/cn'
 
 /** What each hue is called, for screen readers. */

@@ -17,7 +17,6 @@ import {
   canShareFiles,
   download,
   formatSize,
-  isTextFile,
   savesByShare,
   shareFile,
   useFileSize,
@@ -29,6 +28,7 @@ import { seekHanded } from '@/state/seek'
 import type { Thing } from '@/state/made'
 import { Face, thingUrl } from './face'
 import { TILE_RADIUS, keyOf } from './tile'
+import { isTextFile } from '@/lib/text-file'
 
 /** "Today, 16:05", "Yesterday, 9:12 AM", "Mon, 12 Oct, 09:12". */
 const madeWhen = (at: number) => `${dayName(at)}, ${clock(at)}`

@@ -92,21 +92,21 @@ describe('agentHue', () => {
 
 describe('arrivedCopy', () => {
   it('one agent', () => {
-    expect(arrivedCopy(['Juniper'], 1, 4)).toEqual({
+    expect(arrivedCopy(['Juniper'], 4)).toEqual({
       title: 'Your agent is here',
       body: 'Juniper came along, with all their chats.',
     })
-    expect(arrivedCopy(['Juniper'], 1, 0).body).toBe('Juniper is ready to chat.')
+    expect(arrivedCopy(['Juniper'], 0).body).toBe('Juniper is ready to chat.')
   })
   it('two and three', () => {
-    expect(arrivedCopy(['Juniper', 'Sage'], 2, 1).body).toBe('Juniper and Sage came along, with all their chats.')
-    expect(arrivedCopy(['Juniper', 'Sage', 'Otto'], 3, 0)).toEqual({
+    expect(arrivedCopy(['Juniper', 'Sage'], 1).body).toBe('Juniper and Sage came along, with all their chats.')
+    expect(arrivedCopy(['Juniper', 'Sage', 'Otto'], 0)).toEqual({
       title: 'Your agents are here',
       body: 'Juniper, Sage and Otto are ready to chat.',
     })
   })
   it('more', () => {
-    expect(arrivedCopy(['Juniper', 'Sage', 'Otto', 'Rowan', 'Wren', 'Pip'], 6, 240).body).toBe(
+    expect(arrivedCopy(['Juniper', 'Sage', 'Otto', 'Rowan', 'Wren', 'Pip'], 240).body).toBe(
       'Juniper, Sage and 4 others came along, with all their chats.',
     )
   })

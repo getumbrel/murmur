@@ -12,8 +12,6 @@ type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
 export const SUMMARIZING = 'Summarizing earlier messages'
 export const SUMMARIZED = 'Summarized earlier messages'
 
-export { holdsSummary } from '@shared/wake.ts'
-
 /** The step as a reply's other steps are drawn: one line, "Summarized earlier messages · 14s". */
 export function asStep(item: Of<'compaction'>): Of<'tool'> {
   const startedAt = item.startedAt ?? 0

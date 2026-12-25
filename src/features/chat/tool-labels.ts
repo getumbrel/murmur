@@ -9,8 +9,6 @@ import { readMailResult } from '@/state/mail-chat'
 import { skillTitle } from '@/state/skill-names'
 import { appName, MARKS } from '@/features/apps/marks'
 
-export type { ToolCategory } from '@shared/steps.ts'
-
 /**
  * `app`: the mark (a MARKS key) of the app the step uses, drawn in place of the category's icon.
  * `page`: the whole address a browser step opened, when it opened one a link can go to.
@@ -305,8 +303,6 @@ const clip = (s: string, max = 48) => {
 }
 
 // ── Email (the murmur-mail plugin) and apps through Nous ─────────────────────
-
-export { peopleOf } from '@shared/mail-approval.ts'
 
 /** "Reading ‘Your boarding pass’": an email, by its subject once Murmur knows it. */
 export const readingLabel = (subject?: string) => (subject?.trim() ? `Reading ‘${clip(subject, 40)}’` : 'Reading an email')

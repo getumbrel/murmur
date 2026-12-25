@@ -2,6 +2,8 @@
 // raw reply straight through). The common ones get a plain sentence and, where
 // there's something to do about it, a way to go and do it.
 
+import { liftsAt } from '@shared/limits.ts'
+
 /** What an error offers besides "Try again". */
 export type ErrorAction = 'models' | 'new-chat' | 'continue-here'
 
@@ -90,22 +92,10 @@ export function errorActionOf(message: string): ErrorAction | undefined {
 /** What a reply that stopped at a limit says; when it's back follows, from the time itself. */
 export const RESTING = 'This model has reached its limit for now.'
 
-/**
- * When the limit that stopped a reply lifts (ms), from Hermes's error surface
- * (`resets_at`, epoch seconds, set only when the service named the time;
- * `usage_limit.resets_at_ms` on a plan's own window). Undefined when there's
- * none, or it's under a minute away: "try again in a moment" is true then.
- */
+/** When the limit that stopped a reply lifts (ms). Not when that's under a minute away: "try again in a moment" is true then. */
 export function limitLiftsAt(surface: unknown, now = Date.now()): number | undefined {
-  if (!surface || typeof surface !== 'object') return undefined
-  const s = surface as { resets_at?: unknown; usage_limit?: { resets_at_ms?: unknown } | null }
-  const ms =
-    typeof s.resets_at === 'number'
-      ? s.resets_at * 1000
-      : typeof s.usage_limit?.resets_at_ms === 'number'
-        ? s.usage_limit.resets_at_ms
-        : NaN
-  return Number.isFinite(ms) && ms - now >= 60_000 ? ms : undefined
+  const at = liftsAt(surface)
+  return at !== undefined && at - now >= 60_000 ? at : undefined
 }
 
 /** What Hermes can tell us about a failed reply, both live and when the chat is opened again. */

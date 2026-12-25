@@ -20,15 +20,14 @@ import { MAIL_PROVIDERS, useMailHealth, useMailStatus, type MailProviderId } fro
 import { useUmbrel } from '@/state/umbrel-mcp'
 import {
   clearHostedConnection,
-  hostedAppFrom,
   useConnectedHostedApps,
   useHostedCatalog,
   useHostedConnections,
   useHostedConsent,
   hostedConnection,
   hostedConnectionsOn,
-  type HostedApp,
 } from '@/state/hosted-apps'
+import { hostedAppFrom, type HostedApp } from '@/state/hosted-apps-names'
 import { queueOpeningLine } from '@/features/chat-screen/opening-line'
 import { appName } from './marks'
 import { AppView } from './direct'

@@ -20,13 +20,13 @@ import {
   cancelHostedConnect,
   connectHostedApp,
   disconnectHostedApp,
-  NOUS_PRIVACY_URL,
   openHostedSignIn,
   hostedConnection,
   useHostedConnection,
   type HostedAccount,
-  type HostedApp,
 } from '@/state/hosted-apps'
+import { NOUS_PRIVACY_URL } from '@/state/hosted-apps-consent'
+import type { HostedApp } from '@/state/hosted-apps-names'
 import { AppIcon } from './app-icon'
 import { AppHeader, FINISH_THERE, Heading, Link, Pair, RowStatus, SIGN_IN_OPENS, ease, lift, OutLink } from './parts'
 

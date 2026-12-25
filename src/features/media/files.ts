@@ -42,7 +42,6 @@ export function mediaKind(path: string): MediaKind {
   return 'file'
 }
 
-export { extOf, isTextFile } from '@/lib/text-file'
 export const isImage = (path: string) => IMAGE.has(extOf(path))
 export const baseName = (path: string) =>
   path

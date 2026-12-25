@@ -18,6 +18,7 @@ import {
 } from '@/state/hosted-apps-chat'
 import { AppIcon } from '@/features/apps/app-icon'
 import { appName } from '@/features/apps/marks'
+import { inWords } from '@shared/words.ts'
 
 // An agent asking, mid-chat, to connect an app (Hermes's manage_connections,
 // state/hosted-apps-chat.ts). Hermes holds the agent's turn until each app is
@@ -32,7 +33,6 @@ const pop = { type: 'spring', duration: 0.45, bounce: 0.45 } as const
 const nameOf = (t: Pick<ChatConnectTarget, 'name' | 'kind'>) =>
   t.kind === 'connector' ? hostedAppFrom({ slug: t.name }).name : appName(t.name)
 const iconOf = (t: Pick<ChatConnectTarget, 'name' | 'kind'>) => (t.kind === 'connector' ? hostedAppFrom({ slug: t.name }).icon : t.name)
-const list = (names: string[]) => (names.length > 2 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join(' and '))
 
 /** The card for a chat's live id, when Hermes is waiting on one. */
 export function ChatConnectCard({ runtimeId, agent }: { runtimeId: string | undefined; agent: Agent }) {
@@ -63,13 +63,13 @@ function Card({ card, agent }: { card: ChatConnect; agent: Agent }) {
   const title = directory
     ? `Connect apps for ${agent.name}?`
     : done
-      ? `${agent.name} can use ${list(targets.map(nameOf))}`
+      ? `${agent.name} can use ${inWords(targets.map(nameOf))}`
       : broke
         ? `${nameOf(next)} didn’t finish connecting`
-        : `Connect ${list(waiting.map(nameOf))}?`
+        : `Connect ${inWords(waiting.map(nameOf))}?`
   const body = directory
     ? card.suggested?.length
-      ? `It suggests ${list(card.suggested.map((s) => hostedAppFrom({ slug: s }).name))}. Add them from ${agent.name}’s Apps.`
+      ? `It suggests ${inWords(card.suggested.map((s) => hostedAppFrom({ slug: s }).name))}. Add them from ${agent.name}’s Apps.`
       : `Add them from ${agent.name}’s Apps, then tap Done.`
     : done
       ? 'It’s carrying on.'
@@ -127,7 +127,7 @@ function Card({ card, agent }: { card: ChatConnect; agent: Agent }) {
       <div className="min-w-0 flex-1 py-0.5">
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.div
-            key={`${title}`}
+            key={title}
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0, transition: enter }}
             exit={{ opacity: 0, y: -4, transition: leave }}

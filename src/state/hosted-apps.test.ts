@@ -42,6 +42,7 @@ vi.mock('./toolsets', () => ({ allowHostedApps }))
 
 const hosted = await import('./hosted-apps')
 const consent = await import('./hosted-apps-consent')
+const { connectorTool, hostedAppFrom } = await import('./hosted-apps-names')
 const {
   agreeToHostedApps,
   arrangeApps,
@@ -50,7 +51,6 @@ const {
   connectedHostedApps,
   disconnectHostedApp,
   hostedAccountFrom,
-  hostedAppFrom,
   hostedErrorText,
   HostedConsentNeeded,
   mergeTarget,
@@ -361,17 +361,17 @@ describe('the Apps sheet’s apps', () => {
 describe('an app’s tools in a chat', () => {
   it('name the app and what they do', () => {
     // tools/connectors/gateway/names.py: format_connector_name strips the app's prefix.
-    expect(hosted.connectorTool('connectors__slack__SEND_MESSAGE')).toMatchObject({
+    expect(connectorTool('connectors__slack__SEND_MESSAGE')).toMatchObject({
       app: { name: 'Slack', icon: 'slack' },
       action: 'send message',
     })
-    expect(hosted.connectorTool('connectors__granola_mcp__list_meetings')).toMatchObject({
+    expect(connectorTool('connectors__granola_mcp__list_meetings')).toMatchObject({
       app: { name: 'Granola' },
       action: 'list meetings',
     })
-    expect(hosted.connectorTool('connectors__box__BOX_SEARCH_FOR_CONTENT')?.action).toBe('search for content')
-    expect(hosted.connectorTool('mcp__umbrel__list_apps')).toBeNull()
-    expect(hosted.connectorTool('connectors__execute')).toBeNull()
+    expect(connectorTool('connectors__box__BOX_SEARCH_FOR_CONTENT')?.action).toBe('search for content')
+    expect(connectorTool('mcp__umbrel__list_apps')).toBeNull()
+    expect(connectorTool('connectors__execute')).toBeNull()
   })
 })
 

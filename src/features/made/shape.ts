@@ -3,6 +3,7 @@
 
 import { parseCsv } from '@/features/media/blocks'
 import type { Thing } from '@/state/made'
+import { inWords } from '@shared/words.ts'
 
 type Month = { key: string; name: string; things: Thing[] }
 
@@ -42,7 +43,7 @@ export function tally(things: readonly Thing[]) {
       const n = counts.get(face)!
       return `${n} ${WORDS[face][n === 1 ? 0 : 1]}`
     })
-  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : (parts[0] ?? '')
+  return inWords(parts)
 }
 
 export type Line = { text: string; strong?: boolean }

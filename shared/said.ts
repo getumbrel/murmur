@@ -11,6 +11,7 @@
 
 import { sentFiles } from './groups.ts'
 import { holdsSummary, yoursOf } from './wake.ts'
+import { inWords } from './words.ts'
 import { DIAGRAM, isRule, isTableRule, plainLine, splitMessage, unquote, withoutCode } from './message.ts'
 import { startedFrom } from './projects.ts'
 import { ALONG, isQuiet, isRunBrief } from './routines.ts'
@@ -137,7 +138,7 @@ export function handedOver(paths: readonly string[], diagrams = 0) {
     const n = counts.get(kind)!
     return n === 1 ? `${i ? 'a' : 'A'} ${kind}` : `${n} ${kind}s`
   })
-  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : (parts[0] ?? '')
+  return inWords(parts)
 }
 
 /** The line that opens or closes a block of code. */

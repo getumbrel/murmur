@@ -8,11 +8,11 @@ import {
   hex,
   mix,
   readBodies,
-  seeded,
   smooth,
   type Body,
   type RGB,
 } from '@/lib/flock'
+import { seeded } from '@shared/hash.ts'
 import { INK, QUIET, landingOrder, liftOrder, type Layout } from './code-art'
 
 // The code as a flock: one canvas, one clock (docs/MOTION.md, "The code").

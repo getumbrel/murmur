@@ -44,6 +44,7 @@ import {
   type Update,
   type Vitals,
 } from './finds'
+import { hash } from '@shared/hash.ts'
 import { AppIcon, DevicePicture, FileIcon, Glyph, looksLikeFolder, type GlyphName } from './icons'
 import '@/features/media/media.css'
 import './cards.css'
@@ -583,7 +584,7 @@ function AlbumsCard({ albums, server, agent, pending }: { albums: Album[]; serve
 }
 
 /** A colour of their own for each person, the same every time. */
-const hueOf = (id: string) => ([...id].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261) >>> 0) % 360
+const hueOf = (id: string) => hash(id) % 360
 
 function PeopleCard({ people, server, pending }: { people: Person[]; server: string; pending?: boolean }) {
   const umbrelUrl = useUmbrelLink(server)

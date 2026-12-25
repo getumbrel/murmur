@@ -148,6 +148,7 @@ import {
   type Agent,
 } from '@/state/agents'
 import { doneSeeking, findOlder, findRead, handedOf, matchOf, seekSaid, useSeek } from '@/state/seek'
+import { inWords } from '@shared/words.ts'
 
 const NONE: ChatItem[] = []
 /** Hermes's commands that are messages here: by any of their names. */
@@ -394,10 +395,9 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
     const box = composer.current
     box?.setText([...back.map((m) => m.text), box.text()].filter((t) => t.trim()).join('\n\n'))
     const files = back.flatMap((m) => m.files ?? [])
-    const names = files.length > 1 ? `${files.slice(0, -1).join(', ')} and ${files.at(-1)}` : files[0]
     const said = back.length > 1 ? 'Your messages didn’t reach Hermes. They’re' : 'Your message didn’t reach Hermes. It’s'
     toast(`${said} ready to send again.`, {
-      description: names && `Attach ${names} again to send ${files.length > 1 ? 'them' : 'it'} too.`,
+      description: files.length ? `Attach ${inWords(files)} again to send ${files.length > 1 ? 'them' : 'it'} too.` : undefined,
     })
   }, [id, ready, agentId])
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { asStep, holdsSummary, SUMMARIZED, SUMMARIZING } from './compaction'
+import { asStep, SUMMARIZED, SUMMARIZING } from './compaction'
+import { holdsSummary } from '@shared/wake.ts'
 import { summary } from './work'
 
 // How Hermes 0.22.5 writes the summary it hands the model (agent/context_compressor.py).

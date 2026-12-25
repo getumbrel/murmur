@@ -3,6 +3,4 @@
 import { approvalText as card, type Request } from '@shared/approval-text.ts'
 import { toolLabel } from './tool-labels'
 
-export { detailOf, isCallTo, summarize, toolAsked, type ToolCall } from '@shared/approval-text.ts'
-
 export const approvalText = (request: Request) => card(request, (name) => toolLabel(name).label)

@@ -5,7 +5,7 @@ import { AgentFields, canSubmit, type AgentDraft } from '@/features/agents/agent
 import { Button } from '@/ui/button'
 import { Sheet } from '@/ui/sheet'
 import { Spinner } from '@/ui/spinner'
-import { HUES } from '@/lib/hues'
+import { HUES } from '@shared/hues.ts'
 import { useIsRoomy } from '@/lib/use-media'
 import { cn } from '@/lib/cn'
 import { TemplateGrid } from './template-grid'

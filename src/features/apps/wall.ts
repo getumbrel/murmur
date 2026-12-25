@@ -4,7 +4,8 @@
 // tools. Nothing already connected, and nothing that can't connect. Search
 // covers all of it, by name, what it does, and the names people know it by.
 
-import { arrangeApps, tileName, type AppTile, type HostedApp } from '@/state/hosted-apps'
+import { arrangeApps, tileName, type AppTile } from '@/state/hosted-apps'
+import type { HostedApp } from '@/state/hosted-apps-names'
 import type { CatalogApp } from '@/state/apps'
 import { originOf } from '@/state/vault'
 

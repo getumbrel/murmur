@@ -14,7 +14,6 @@ import { rowKey, useSameRows } from './keep-same'
 import { byDay, DAY_NAMES } from './days'
 
 import { useWindows, type Part } from './windows'
-export { frontier } from './windows'
 
 type Findings = { runs: RoutineRun[]; news: RoutineNews[] }
 type Direct = AgentChat & { agent: string }

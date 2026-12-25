@@ -24,7 +24,6 @@ import type { PluginsManageResult } from '@/hermes/vendor/gateway-contract.gener
 import type { GatewayEvent } from '@/hermes/vendor/json-rpc-gateway'
 import { createAgent } from '@/state/agents'
 import {
-  ASK_TOOL,
   SCREEN_PLUGIN,
   SCREEN_PLUGIN_SOURCE,
   addScreenPlugin,
@@ -39,7 +38,7 @@ import {
   watch,
   type Screen,
 } from '@/state/screen'
-import { tookFor } from '@/features/chat/tool-labels'
+import { ASK_TOOL, tookFor } from '@/features/chat/tool-labels'
 import { agentName, api, connect, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 

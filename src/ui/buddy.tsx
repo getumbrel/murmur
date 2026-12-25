@@ -1,5 +1,6 @@
 import { useId, useMemo, useState, type CSSProperties } from 'react'
 import { cn } from '@/lib/cn'
+import { hash, seeded } from '@shared/hash.ts'
 import './buddy.css'
 
 // The Buddy: every agent's face, drawn as one half of Murmur's "m". A plump
@@ -53,28 +54,12 @@ type Traits = {
   phase: number
 }
 
-export function hash(s: string) {
-  let h = 2166136261
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619)
-  return h >>> 0
-}
-
-function rng(seed: string) {
-  let a = hash(seed || 'buddy')
-  return () => {
-    a = (a + 0x6d2b79f5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
 const cache = new Map<string, Traits>()
 
 function traitsFor(seed: string): Traits {
   const hit = cache.get(seed)
   if (hit) return hit
-  const r = rng(seed)
+  const r = seeded(hash(seed || 'buddy'))
   const between = (a: number, b: number) => a + (b - a) * r()
   const pick = r()
   const acc: Accessory = pick < 0.5 ? 'none' : pick < 0.67 ? 'sprout' : pick < 0.84 ? 'tuft' : 'antenna'

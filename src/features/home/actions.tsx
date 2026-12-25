@@ -29,7 +29,7 @@ import {
 import { deleteGroup, renameGroup } from '@/state/groups'
 import { newProject } from '@/features/projects/edit-sheet'
 import { haptic } from '@/lib/haptics'
-import { HUES } from '@/lib/hues'
+import { HUES } from '@shared/hues.ts'
 import { useSectionWrites, useSections, sectionOf, type Section } from '@/state/sections'
 import { createGroup, deleteGroupChat, useGroupCandidates, useGroupRows, type GroupRow } from './groups'
 import { useSameRows } from './keep-same'

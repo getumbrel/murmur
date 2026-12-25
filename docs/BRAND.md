@@ -21,7 +21,7 @@ Every agent in the app is a buddy (`src/ui/buddy.tsx`). The mark is the first tw
 These are exported as `BRAND` from `src/ui/brand.tsx`.
 
 **Brand colours and agent hues.**
-- Each agent owns a hue from `src/lib/hues.ts`. Its buddy is lit with the same OKLCH recipe as the mark, so every agent looks like family.
+- Each agent owns a hue from `shared/hues.ts`. Its buddy is lit with the same OKLCH recipe as the mark, so every agent looks like family.
 - The brand pair sits next to two of those hues: violet is close to 278, the default agent, and coral is close to 28. The brand violet is pushed slightly redder (296) so it sits warmly beside coral.
 - The pair is reserved for the mark. Don't use the violet-to-coral blend as a UI gradient or a background. Inside the app, colour belongs to the agents.
 

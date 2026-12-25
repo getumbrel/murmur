@@ -5,7 +5,7 @@ import { AgentFields, canSubmit, type AgentDraft } from '@/features/agents/agent
 import { TemplateGrid } from '@/features/templates/template-grid'
 import { draftFromTemplate, type Template } from '@/features/templates/templates'
 import { Button } from '@/ui/button'
-import { HUES } from '@/lib/hues'
+import { HUES } from '@shared/hues.ts'
 import { cn } from '@/lib/cn'
 import { Rail } from '@/ui/rail'
 import { STEP_COLUMN, StepHeader } from './step'

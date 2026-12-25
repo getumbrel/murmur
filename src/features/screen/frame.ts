@@ -1,6 +1,8 @@
 // The picture kept of an agent's browser (state/browser-frames.ts): what it's
 // named, and how it's cut from a still of the screen.
 
+import { longHash } from '@shared/hash.ts'
+
 type Size = { w: number; h: number }
 
 /**
@@ -9,16 +11,7 @@ type Size = { w: number; h: number }
  */
 export function frameId(id: string) {
   if (/^[A-Za-z0-9_-]{1,64}$/.test(id)) return id
-  let a = 0xdeadbeef
-  let b = 0x41c6ce57
-  for (let i = 0; i < id.length; i++) {
-    const c = id.charCodeAt(i)
-    a = Math.imul(a ^ c, 2654435761)
-    b = Math.imul(b ^ c, 1597334677)
-  }
-  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
-  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
-  return `h_${(b >>> 0).toString(16).padStart(8, '0')}${(a >>> 0).toString(16).padStart(8, '0')}`
+  return `h_${longHash(id).map((half) => half.toString(16).padStart(8, '0')).join('')}`
 }
 
 /**
