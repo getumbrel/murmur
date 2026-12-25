@@ -163,6 +163,64 @@
   display: none;
 }
 
+/* What it wears at Christmas (christmas.ts), on layers of its own over the same
+   box: the middle of the top of the head is where each picture's (0, 0) is, and
+   it all turns the way this one leans. What swings is an accessory like any
+   other; under a side that's already turned, its own is always the right. */
+.buddy-hat,
+.buddy-scarf {
+  position: absolute;
+  left: 12%;
+  width: 76%;
+  display: block;
+  transition: transform 620ms var(--ease-spring);
+}
+.buddy-hat {
+  top: calc(var(--bd-top) - 26%);
+  height: 50%;
+  transform-origin: 50% 52%;
+  transform: scaleX(var(--bd-side)) rotate(5deg);
+}
+.buddy-scarf {
+  top: calc(var(--bd-top) + 40%);
+  height: 40%;
+  transform: scaleX(var(--bd-side));
+}
+.buddy-hat > img,
+.buddy-scarf > img {
+  --bd-side: 1;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+}
+.buddy-hat > .buddy-acc {
+  transform-origin: 55% 28.8%;
+}
+.buddy-scarf > .buddy-acc {
+  --bd-droop: 0;
+  transform-origin: 68% 32.5%;
+}
+.buddy-antlers {
+  --bd-droop: 0.3;
+  left: 18%;
+  top: calc(var(--bd-top) - 22%);
+  width: 64%;
+  max-width: none;
+  height: 32%;
+  transform-origin: 50% 90%;
+}
+.buddy-nose {
+  position: absolute;
+  left: calc(50% - max(4.3%, 1px));
+  width: max(8.6%, 2px);
+  aspect-ratio: 1;
+  display: block;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 30%, oklch(0.93 0.06 30) 8%, oklch(0.64 0.23 27) 26%, oklch(0.52 0.2 25));
+}
+
 /* An inner shimmer clipped to the body (thinking, working). */
 .buddy-sheen {
   position: absolute;
@@ -512,7 +570,7 @@
 }
 .buddy[data-state='error'] .buddy-acc {
   animation: none;
-  transform: rotate(calc(var(--bd-side) * 26deg));
+  transform: rotate(calc(var(--bd-side) * var(--bd-droop, 1) * 26deg));
 }
 
 /* Offline: grey and asleep. Eyes closed, slow deep breaths, a little slumped. */
@@ -550,10 +608,17 @@
   animation: none;
 }
 .buddy[data-state='offline'] .buddy-acc {
-  transform: rotate(calc(var(--bd-side) * 32deg));
+  transform: rotate(calc(var(--bd-side) * var(--bd-droop, 1) * 32deg));
 }
 .buddy[data-state='offline'] .buddy-cheek {
   opacity: 0;
+}
+/* Its hat slips down over its brow, and what it wears fades with it. */
+.buddy[data-state='offline'] .buddy-hat {
+  transform: scaleX(var(--bd-side)) translateY(8%) rotate(9deg);
+}
+.buddy[data-state='offline'] :is(.buddy-hat, .buddy-scarf, .buddy-antlers, .buddy-nose) {
+  filter: saturate(0.35);
 }
 
 /* Back to idle: a soft exhale and settle. From asleep: a wake-up stretch. */

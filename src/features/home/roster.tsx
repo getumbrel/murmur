@@ -33,6 +33,7 @@ import {
 import { Buddy, BuddyStack } from '@/ui/buddy'
 import { Button } from '@/ui/button'
 import { fetchAgentChats, useAgents, type Agent } from '@/state/agents'
+import { useClock } from '@/lib/use-clock'
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import { useSaidIn, type Said } from '@/state/said'
 import { useAway } from '@/state/reach'
@@ -62,7 +63,7 @@ import { agentLine, untilReply } from './agent-line'
 import { useReveal, type Side } from '@/ui/swipe'
 import { useGroupRows, useNewGroupChat, type GroupRow } from './groups'
 import { rowKey } from './keep-same'
-import { shortTime, useTimeLabel } from './time'
+import { shortTime } from './time'
 import { Nearby, useNearbyFace } from './nearby'
 import { RowMenu, useLongPress, type MenuItem } from './row-menu'
 import type { SectionActions } from './actions'
@@ -1408,7 +1409,7 @@ function RowLink({
 
 /** When a row last moved, kept true by itself: "38m" is "39m" a minute on, and only these words are drawn again. */
 function Since({ at }: { at: number }) {
-  return useTimeLabel(() => shortTime(at))
+  return useClock(() => shortTime(at))
 }
 
 // Access requests have no conversation to show them in yet.

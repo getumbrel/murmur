@@ -1,6 +1,7 @@
 import { useId, useMemo, useState, type CSSProperties } from 'react'
 import { cn } from '@/lib/cn'
 import { hash, seeded } from '@shared/hash.ts'
+import { outfitFor, picture, useChristmas } from './christmas'
 import './buddy.css'
 
 // The Buddy: every agent's face, drawn as one half of Murmur's "m". A plump
@@ -21,6 +22,8 @@ type Props = {
   seed?: string
   className?: string
   label?: string
+  /** In front of others, it keeps its hat off so they can be seen. */
+  hatless?: boolean
 }
 
 // ── Per-agent individuality ─────────────────────────────────────────────────
@@ -250,12 +253,29 @@ function BuddyBody({ id, d, t, top }: { id: string; d: string; t: Traits; top: n
   )
 }
 
+// ── Dressed up ───────────────────────────────────────────────────────────────
+
+/** What this one has on. A scarf waits for a size where it's more than a stripe, unless it's all there is. */
+function wornBy(t: Traits, size: number, hatless = false) {
+  const { hat, antlers, scarf, both } = outfitFor(t.phase)
+  if (hatless) return { head: false, scarf }
+  return { head: true, hat, antlers, scarf: both && size >= 40 ? scarf : undefined }
+}
+type Worn = Partial<ReturnType<typeof wornBy>>
+
+/** Where the pictures of what it wears lie (christmas.ts), round the middle of the top of its head; buddy.css puts them there. */
+const HEAD = '-38 -26 76 50'
+const NECK = '-38 40 76 40'
+
 // A list passing under a finger can show the same face hundreds of times.
 // Share one image per likeness, with no clocks, layers or SVG nodes per row.
 const stills = new Map<string, string>()
 
-function stillFor(seed: string, hue: number, asleep: boolean) {
-  const key = `${seed}|${hue}|${asleep}`
+/** Dressed up, it's drawn with room for a hat: this much higher than it's wide. */
+const HEADROOM = 0.14
+
+function stillFor(seed: string, hue: number, asleep: boolean, wears?: Worn) {
+  const key = `${seed}|${hue}|${asleep}|${!!wears}|${!!wears?.scarf}|${!!wears?.head}`
   const hit = stills.get(key)
   if (hit) return hit
   const t = traitsFor(seed)
@@ -275,16 +295,24 @@ function stillFor(seed: string, hue: number, asleep: boolean) {
     tuft: '<path d="M7 20Q5 12 16 6C17 15 12 12 13 20Z"/>',
     sprout: '<path d="M10 20Q7 16 11 10Q18 4 18 6Q17 11 11 11Q9 8 3 8Q4 12 10 12Z"/>',
   }[t.acc]
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" color="${color}">
+  // Asleep, its clothes fade with it.
+  const worn = (piece: string, turn = '') =>
+    `<g transform="translate(50 ${top}) scale(${t.side} 1) ${turn}" ${asleep ? 'filter="url(#faded)"' : ''}>${piece}</g>`
+  const hat = asleep ? 'translate(0 4) rotate(9)' : 'rotate(5)'
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${wears ? `0 ${-100 * HEADROOM} 100 ${100 * (1 + HEADROOM)}` : '0 0 100 100'}" color="${color}">
+    ${wears && asleep ? '<filter id="faded"><feColorMatrix type="saturate" values=".35"/></filter>' : ''}
     <radialGradient id="body" cx=".36" cy=".14" r="1.02">
       <stop stop-color="color-mix(in oklab, currentColor 42%, oklch(.97 .045 60))"/>
       <stop offset=".52" stop-color="currentColor"/>
       <stop offset="1" stop-color="color-mix(in oklab, currentColor 68%, #201040)"/>
     </radialGradient>
     <ellipse cx="50" cy="91" rx="26" ry="4" opacity=".1"/>
-    <g fill="currentColor" transform="translate(${40 + t.accX} ${top - 17})">${accent}</g>
+    ${wears?.head ? (wears.antlers ? worn(wears.antlers) : '') : `<g fill="currentColor" transform="translate(${40 + t.accX} ${top - 17})">${accent}</g>`}
     <path d="${bodyPath(t, false)}" fill="url(#body)"/>
+    ${wears?.scarf ? worn(wears.scarf.end + wears.scarf.round) : ''}
     <g color="oklch(.25 .07 ${Number(hue)})" fill="currentColor">${eyes}</g>
+    ${wears?.antlers ? `<circle cx="50" cy="${y + w * 2}" r="4.3" fill="oklch(.6 .23 27)" ${asleep ? 'filter="url(#faded)"' : ''}/>` : ''}
+    ${wears?.hat ? worn(wears.hat.hat, hat) + worn(wears.hat.tip, asleep ? `${hat} rotate(32 4 -11.6)` : hat) : ''}
   </svg>`
   const image = `data:image/svg+xml,${encodeURIComponent(svg)}`
   if (stills.size >= 128) stills.clear()
@@ -293,13 +321,15 @@ function stillFor(seed: string, hue: number, asleep: boolean) {
 }
 
 export function Buddy({ still, ...props }: Props & { still?: boolean }) {
-  if (!still) return <MovingBuddy {...props} />
-  const { hue, size = 44, state, seed = '', className, label } = props
-  return <img alt={label ?? ''} draggable={false} className={cn('flex-none', className)} width={size} height={size}
-    src={stillFor(seed, hue, state === 'offline')} />
+  const dressed = useChristmas()
+  if (!still) return <MovingBuddy {...props} dressed={dressed} />
+  const { hue, size = 44, state, seed = '', className, label, hatless } = props
+  return <img alt={label ?? ''} draggable={false} className={cn('max-w-none flex-none', className)} width={size} height={dressed ? size * (1 + HEADROOM) : size}
+    style={dressed ? { marginTop: -size * HEADROOM } : undefined}
+    src={stillFor(seed, hue, state === 'offline', dressed ? wornBy(traitsFor(seed), size, hatless) : undefined)} />
 }
 
-function MovingBuddy({ hue, size = 44, state = 'idle', seed = '', className, label }: Props) {
+function MovingBuddy({ hue, size = 44, state = 'idle', seed = '', className, label, hatless, dressed }: Props & { dressed: boolean }) {
   // Remember where we came from (not on mount), so CSS can play a one-off
   // transition moment: settling back to idle, waking up, perking up.
   const [track, setTrack] = useState<{ state: BuddyState; from?: BuddyState }>({ state })
@@ -309,6 +339,7 @@ function MovingBuddy({ hue, size = 44, state = 'idle', seed = '', className, lab
   const t = traitsFor(seed)
   const tiny = size < 24
   const d = useMemo(() => bodyPath(t, tiny), [t, tiny])
+  const wears = dressed ? wornBy(t, size, hatless) : undefined
 
   const top = FLOOR - t.h
   const ew = t.w * 0.102 * t.eyeScale
@@ -362,13 +393,20 @@ function MovingBuddy({ hue, size = 44, state = 'idle', seed = '', className, lab
       <span className="buddy-pose">
         <span className="buddy-act">
           <span className="buddy-breath">
-            {!tiny && <Accessory kind={t.acc} x={t.accX} top={top} />}
+            {wears?.antlers && <img className="buddy-acc buddy-antlers" src={picture(wears.antlers, '-32 -22 64 32')} alt="" />}
+            {!wears?.head && !tiny && <Accessory kind={t.acc} x={t.accX} top={top} />}
             <BuddyBody id={id} d={d} t={t} top={top} />
             <span className="buddy-sheen">
               <span />
             </span>
             <span className="buddy-cheek" style={cheek(50 - gap / 2 - eyeW * 0.6)} />
             <span className="buddy-cheek" style={cheek(50 + gap / 2 + eyeW * 0.6)} />
+            {wears?.scarf && (
+              <span className="buddy-scarf">
+                <img className="buddy-acc" src={picture(wears.scarf.end, NECK)} alt="" />
+                <img src={picture(wears.scarf.round, NECK)} alt="" />
+              </span>
+            )}
             <span className="buddy-face">
               <span className="buddy-look">
                 <span className="buddy-eye buddy-eye-l" style={eye(50 - gap / 2)}>
@@ -383,8 +421,15 @@ function MovingBuddy({ hue, size = 44, state = 'idle', seed = '', className, lab
                     <span className="buddy-arc" />
                   </span>
                 </span>
+                {wears?.antlers && <span className="buddy-nose" style={{ top: `${f(eyeCy + eyeH * 0.75)}%` }} />}
               </span>
             </span>
+            {wears?.hat && (
+              <span className="buddy-hat">
+                <img src={picture(wears.hat.hat, HEAD)} alt="" />
+                <img className="buddy-acc" src={picture(wears.hat.tip, HEAD)} alt="" />
+              </span>
+            )}
           </span>
         </span>
       </span>
@@ -456,7 +501,7 @@ export function BuddyStack({
         } as CSSProperties
         return (
           <span key={i} className="buddy-slot" style={style}>
-            <Buddy still={still} hue={hue} size={Math.round(s.size)} seed={seeds[i] ?? String(i)} state={states[i]} />
+            <Buddy still={still} hue={hue} size={Math.round(s.size)} seed={seeds[i] ?? String(i)} state={states[i]} hatless={i === 2} />
           </span>
         )
       })}
@@ -496,13 +541,7 @@ export function BuddyRow({
           '--bd-row-scale': me ? 1.12 : has ? 0.92 : 1,
         } as CSSProperties
         return (
-          <span
-            key={m.seed ?? i}
-            className="buddy-row-slot"
-            data-floor={me || undefined}
-            data-seed={m.seed}
-            style={style}
-          >
+          <span key={m.seed ?? i} className="buddy-row-slot" data-floor={me || undefined} style={style}>
             <Buddy
               hue={m.hue}
               size={size}

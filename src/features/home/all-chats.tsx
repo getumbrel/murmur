@@ -13,6 +13,7 @@ import { useAwayOn } from '@/state/reach'
 import { useUnreachable } from '@/features/connection/unreachable'
 import { useServerTags } from '@/features/connection/tag'
 import { cn } from '@/lib/cn'
+import { useClock } from '@/lib/use-clock'
 import { useAgentStatus, useNeedsYou } from '@/state/status'
 import { useChatSaid, useOlderLines, type Said } from '@/state/said'
 import { Buddy, BuddyStack } from '@/ui/buddy'
@@ -27,7 +28,7 @@ import { chatLine } from './chat-line'
 import { rowTime } from './days'
 import { useLoose } from '@/state/projects'
 import { shelves, useFeed, type Entry } from './feed'
-import { clockTime, useTimeLabel } from './time'
+import { clockTime } from './time'
 
 type Direct = Extract<Entry, { agent: string }>
 type Room = Extract<Entry, { group: string }>
@@ -183,7 +184,7 @@ export function Words({ compact, title, name, at, unread, busy, pinned, routine,
   compact: boolean; name: string; unread: boolean; more?: boolean; children: ReactNode
 } & Pick<AgentChat, 'title' | 'at' | 'busy' | 'pinned' | 'routine'>) {
   const waiting = busy === 'waiting'
-  const time = useTimeLabel(() => at && new Date(at).toDateString() === new Date().toDateString() ? clockTime(at) : rowTime(at, { shelved: !pinned }))
+  const time = useClock(() => at && new Date(at).toDateString() === new Date().toDateString() ? clockTime(at) : rowTime(at, { shelved: !pinned }))
   return (
     <span className="min-w-0 flex-1">
       <span className="flex items-baseline gap-2">

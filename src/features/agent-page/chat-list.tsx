@@ -19,13 +19,13 @@ import { Sheet } from '@/ui/sheet'
 import { SwipeAction, useSwipe, type Side, type SwipeOption } from '@/ui/swipe'
 import { Skeleton } from '@/ui/skeleton'
 import { cn } from '@/lib/cn'
+import { useClock } from '@/lib/use-clock'
 import { useMedia, usePrefersReducedMotion } from '@/lib/use-media'
 import { sourceLabel, type Agent } from '@/state/agents'
 import { useOlderLines, useSaidList, type Said } from '@/state/said'
 import { useAgentStatus, useNeedsYou } from '@/state/status'
 import { SearchField } from '@/features/search/search-field'
 import { useToday } from '@/features/chat/times'
-import { useTimeLabel } from '@/features/home/time'
 import { DAY_NAMES, byDay, rowTime } from '@/features/home/days'
 import { chatLine, lineState, type ChatLine, type LineState } from '@/features/home/chat-line'
 import { Nearby, useNearby } from '@/features/home/nearby'
@@ -578,7 +578,7 @@ export function ChatRowMenu({ agentId, chat, menu, ...rest }: { agentId: string;
 
 /** When a chat last moved, kept true by itself: "38m" is "39m" a minute on, and only these words are drawn again. */
 function When({ at, shelved }: { at: number; shelved?: boolean }) {
-  return useTimeLabel(() => rowTime(at, { shelved }))
+  return useClock(() => rowTime(at, { shelved }))
 }
 
 /** Pinned: a small tilted pin, as the chat's first word of detail. */

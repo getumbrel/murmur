@@ -1,8 +1,6 @@
 // Compact, Messages-style times for list rows: "now", "4m", "3h", "Yesterday",
-// "Tue", "12 Oct". A row's time keeps itself true (`useTimeLabel`): the list
+// "Tue", "12 Oct". A row's time keeps itself true (`useClock`): the list
 // around it doesn't render again for a minute to pass.
-
-import { useSyncExternalStore } from 'react'
 
 const day = (t: number) => new Date(t).setHours(0, 0, 0, 0)
 
@@ -58,35 +56,4 @@ export function sinceWords(at: number, now = Date.now()) {
   if (days === 1) return 'yesterday'
   if (days < 7) return `on ${weekday(at, true)}`
   return `on ${date(at, new Date(at).getFullYear() !== new Date(now).getFullYear())}`
-}
-
-// ── Staying true ────────────────────────────────────────────────────────────
-// "38m" becomes "39m" by itself. One clock for every time on screen, looked at twice a minute and when
-// the app comes back to the front; each label reads its own words off it, and only one whose words have
-// changed renders again. (The list used to render whole, every row of it, to move a few of them on.)
-
-const TICK_MS = 30_000
-const labels = new Set<() => void>()
-let clock: ReturnType<typeof setInterval> | undefined
-
-const tick = () => labels.forEach((label) => label())
-const front = () => document.visibilityState === 'visible' && tick()
-
-function watch(label: () => void) {
-  labels.add(label)
-  if (labels.size === 1) {
-    clock = setInterval(tick, TICK_MS)
-    document.addEventListener('visibilitychange', front)
-  }
-  return () => {
-    labels.delete(label)
-    if (labels.size) return
-    clearInterval(clock)
-    document.removeEventListener('visibilitychange', front)
-  }
-}
-
-/** Words that say when, kept true while they're on screen. `read` gives them as they'd be now. */
-export function useTimeLabel(read: () => string) {
-  return useSyncExternalStore(watch, read)
 }

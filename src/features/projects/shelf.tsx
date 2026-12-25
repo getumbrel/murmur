@@ -6,9 +6,9 @@ import { Link, useLocation } from 'wouter'
 import { RowMenu, RowMore, useRowMenu } from '@/features/home/row-menu'
 import type { ChatLine } from '@/features/home/chat-line'
 import { rowTime } from '@/features/home/days'
-import { useTimeLabel } from '@/features/home/time'
 import { profileOf } from '@/hermes/instance'
 import { cn } from '@/lib/cn'
+import { useClock } from '@/lib/use-clock'
 import type { Agent } from '@/state/agents'
 import { mainChat, useDesk, useProjectChats, useProjects, useProjectOf, type Project, type ProjectChat } from '@/state/projects'
 import { useChats } from '@/state/chats'
@@ -78,7 +78,7 @@ const ProjectRow = memo(function ProjectRow({ project, compact, first, here, ope
   const row = useRef<HTMLDivElement>(null)
   const { open, setOpen, place, anchor, openMenu, press } = useRowMenu(row)
   const at = Math.max(chats?.[0]?.at ?? 0, ...rooms.map((r) => r.chat.at))
-  const time = useTimeLabel(() => (at ? rowTime(at) : ''))
+  const time = useClock(() => (at ? rowTime(at) : ''))
   const page = `/project/${encodeURIComponent(project.id)}`
   const selected = compact && here && (location === page || !openChatId || openChatId === main?.id)
   const others = chats?.filter((c) => c.id !== main?.id) ?? []
