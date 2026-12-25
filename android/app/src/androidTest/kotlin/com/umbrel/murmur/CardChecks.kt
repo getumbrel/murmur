@@ -62,6 +62,7 @@ class CardChecks : Instrumentation() {
         ratingWhileAway()
         shortcut()
         opening()
+        replaced()
         finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "Passed") })
         return
       }
@@ -154,6 +155,25 @@ class CardChecks : Instrumentation() {
     // The wait for its answer runs out too: that's no second time.
     model.went(going, false)
     check(model.shown.value == anew)
+  }
+
+  // The page a call was asked of can be gone before it's there to call.
+  private fun replaced() = ui {
+    val model = app.model
+    val page = checkNotNull(model.shown.value.murmur)
+    fun calls() = model.callRequested != null && model.callRequested == model.shown.value.murmur
+    // Android ended its renderer with the app off the screen.
+    model.background()
+    model.reopen(page, "/chat/default/a")
+    model.callAgent()
+    model.foreground()
+    check(model.shown.value.murmur != page && calls())
+    // Its window was closed, and there's a new one.
+    model.windowMade()
+    check(calls())
+    // A notification tapped meanwhile is asked for last.
+    model.open("/chat/default/b")
+    check(model.callRequested == null)
   }
 
   // Run with -e restart before, kill this process when the wait is

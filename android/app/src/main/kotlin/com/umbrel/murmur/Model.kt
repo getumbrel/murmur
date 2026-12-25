@@ -147,7 +147,7 @@ class Model(private val app: Application) {
   private val state: MutableStateFlow<Shown>
   val shown: StateFlow<Shown>
 
-  /** Only while the shortcut's window comes forward and its page loads. */
+  /** Only while the shortcut's window comes forward and its page loads. A page built in its place meanwhile makes the call. */
   var callRequested: Page? = null
 
   /** Storage of Murmurs this device has forgotten, removed once nothing is showing them (Profiles). */
@@ -291,8 +291,9 @@ class Model(private val app: Application) {
   private fun update(change: (Shown) -> Shown) {
     val before = state.value.murmur
     state.update { was -> change(was).let { if (it.murmur == was.murmur) it else it.copy(going = null) } }
-    if (state.value.murmur != before) {
-      callRequested = null
+    val now = state.value.murmur
+    if (now != before) {
+      callRequested = if (callRequested != null && now?.kind == before?.kind) now else null
       drawn = false
       painted = false
       began = System.currentTimeMillis()
@@ -366,8 +367,8 @@ class Model(private val app: Application) {
     unforget(server.id)
     val now = state.value
     val there = drawn && !now.covered && now.elsewhere == null && now.murmur?.kind == Page.Kind.Murmur(server.id) && now.murmur !in lost
-    if (!there) return anew(Page.Kind.Murmur(server.id), going.path)
     callRequested = null
+    if (!there) return anew(Page.Kind.Murmur(server.id), going.path)
     leaveOwn()
     update { it.copy(going = going) }
   }
