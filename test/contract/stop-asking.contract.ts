@@ -119,6 +119,10 @@ describe('stop asking in this chat', () => {
     socket = await connect()
     const { runtime } = await newChat(socket)
     await hello(socket, runtime)
+    // Where the dashboard has the chats, Hermes 1.0.0 tells every open one of this switch, and fails on one whose agent
+    // is gone. The files before this one can have left some open, for the 20 seconds Hermes gives them.
+    const { sessions } = await socket.request<{ sessions: { id: string }[] }>('session.active_list')
+    for (const { id } of sessions) if (id !== runtime) await socket.request('session.close', { session_id: id })
     await socket.request('config.set', { session_id: runtime, key: 'yolo', value: 'on', scope: 'global' })
     try {
       await says(socket, runtime, 'everywhere')
