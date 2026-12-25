@@ -26,6 +26,7 @@ import { createAgent } from '@/state/agents'
 import {
   ASK_TOOL,
   SCREEN_PLUGIN,
+  SCREEN_PLUGIN_SOURCE,
   addScreenPlugin,
   controlOf,
   handBack,
@@ -39,6 +40,7 @@ import {
   type Screen,
 } from '@/state/screen'
 import { tookFor } from '@/features/chat/tool-labels'
+import { olderThan } from '../../server/hermes.ts'
 import { agentName, api, connect, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
@@ -50,6 +52,39 @@ const exec = (...argv: string[]) =>
 /** A page for the agent to browse, served inside Hermes's container (its browser runs there). */
 const PAGE = 'http://127.0.0.1:8765/'
 const TITLE = 'Murmur contract shop'
+
+/**
+ * A page that notes what the browser tells it about who's driving
+ * (navigator.webdriver: true for a program), from its first line of script on:
+ * in itself, in a frame from another site, and in the pop-up it opens at the
+ * press of a key, the way "Sign in with Google" does. And who was driving when
+ * its worker started: that doesn't wait for the person, or a site stands still.
+ */
+const DRIVER = `<!doctype html><title>Who’s driving</title><script>
+const me = location.hash.slice(1) || 'page'
+const heard = { page: [], frame: [], popup: [], worker: [] }
+onmessage = (e) => heard[e.data[0]].push(e.data[1])
+const top_ = me === 'page' ? window : opener || parent
+let last
+const listen = () => navigator.webdriver !== last && top_.postMessage([me, (last = navigator.webdriver)], '*')
+listen()
+setInterval(listen, 50)
+if (me === 'page') {
+  onkeydown = () => open('#popup', '', 'popup,width=480,height=560')
+  new Worker(URL.createObjectURL(new Blob(['postMessage(1)']))).onmessage = () => heard.worker.push(navigator.webdriver)
+  document.write('<iframe src="' + location.href.replace('127.0.0.1', 'localhost') + '#frame"></iframe>')
+}
+</script>`
+
+/**
+ * Google's sign-in, as far as this goes: like the real one, it goes by who was driving when its page loaded.
+ * On Next (any key, or the agent's `next()`) it asks a person for their password, and turns a program down.
+ */
+const GOOGLE = `<!doctype html><title>Sign in</title><script>
+const program = navigator.webdriver
+const next = () => history.replaceState(0, '', location.href.replace('identifier', program ? 'rejected' : 'challenge/pwd'))
+onkeydown = next
+</script>`
 
 let socket: Socket
 let host: Screen | null
@@ -65,7 +100,9 @@ beforeAll(async () => {
     'sh',
     '-c',
     `mkdir -p /tmp/site && printf '<title>${TITLE}</title><h1>${TITLE}</h1><p>Prove you are human.</p>' > /tmp/site/index.html` +
-      ` && printf '<title>Sign in</title><input id="password">' > /tmp/site/sign-in.html`,
+      ` && printf '<title>Sign in</title><input id="password">' > /tmp/site/sign-in.html` +
+      ` && printf '%s' "$0" > /tmp/site/driver.html`,
+    DRIVER,
   )
   // Detached, it lives as long as the container.
   await run('docker', [
@@ -83,6 +120,7 @@ beforeAll(async () => {
     '--bind',
     '127.0.0.1',
   ])
+  if (host?.installed && saysWho) await standInForGoogle()
   // Hermes keeps an agent's browser off this machine's own addresses unless told otherwise.
   await api.put(`/api/config?${q('default')}`, { config: { browser: { allow_private_urls: true } } })
 }, 180_000)
@@ -93,12 +131,42 @@ afterAll(async () => {
   stopGateway()
 })
 
-/** Whether murmur-screen is on for an agent (undefined: this Hermes has no such plugin). */
-const pluginOn = (profile: string) =>
-  rpc<PluginsManageResult>('plugins.manage', { action: 'list', profile }).then((r) => {
-    const row = (r.plugins ?? []).find((p) => p.name === SCREEN_PLUGIN || p.key === SCREEN_PLUGIN)
-    return row && row.status === 'enabled'
-  })
+/** Our GOOGLE at Google's own address, for Hermes's container alone, whose browser trusts it: nothing here reaches Google. */
+async function standInForGoogle() {
+  const root = (...argv: string[]) => run('docker', ['exec', '-u', 'root', ...argv])
+  await root(
+    hermes.container,
+    'sh',
+    '-c',
+    `cd /tmp && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=accounts.google.com -addext subjectAltName=DNS:accounts.google.com -keyout google.pem -out google.pem` +
+      ` && for browser in opt/chrome_for_testing chromium; do mkdir -p /etc/$browser/policies/managed` +
+      ` && printf '{"CACertificates":["%s"]}' "$(openssl x509 -in google.pem -outform der | base64 -w0)" > /etc/$browser/policies/managed/contract.json; done` +
+      ` && echo '127.0.0.1 accounts.google.com' >> /etc/hosts`,
+  )
+  const serve = [
+    'import http.server, ssl, sys',
+    'class Google(http.server.BaseHTTPRequestHandler):',
+    '    def do_GET(self):',
+    '        self.send_response(200)',
+    '        self.end_headers()',
+    '        self.wfile.write(sys.argv[1].encode())',
+    'server = http.server.ThreadingHTTPServer(("127.0.0.1", 443), Google)',
+    'context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)',
+    'context.load_cert_chain("/tmp/google.pem")',
+    'server.socket = context.wrap_socket(server.socket, server_side=True)',
+    'server.serve_forever()',
+  ].join('\n')
+  await root('-d', hermes.container, '/opt/hermes/.venv/bin/python3', '-c', serve, GOOGLE)
+}
+
+/** murmur-screen as Hermes has it for an agent (undefined: this Hermes has no such plugin). */
+const pluginOf = (profile: string) =>
+  rpc<PluginsManageResult>('plugins.manage', { action: 'list', profile }).then((r) =>
+    (r.plugins ?? []).find((p) => p.name === SCREEN_PLUGIN || p.key === SCREEN_PLUGIN),
+  )
+
+/** Whether it's on for an agent (undefined, again, without it). */
+const pluginOn = (profile: string) => pluginOf(profile).then((row) => row && row.status === 'enabled')
 
 /** What an agent's own config says about its browser and its screen. */
 async function shownFor(profile: string) {
@@ -169,8 +237,25 @@ const SIGN_IN = step(
 )
 const PASSWORD = step('Reading the password field', `print(js("document.getElementById('password').value"))`)
 
+/** The page that notes who's driving, open and with its frame in; and all it has noted since. */
+const DRIVE = step(
+  'Opening the page',
+  `new_tab("${PAGE}driver.html")\nwait_for_load()\nprint(js("JSON.stringify(heard)"))`,
+)
+const HEARD = step('Reading what it noted', 'print(js("JSON.stringify(heard)"))')
+
+/** Google's sign-in on the way to Gmail, open; the agent trying it itself; and where that has got to. */
+const TO_GMAIL = 'continue=https%3A%2F%2Fmail.google.com%2F'
+const SIGN_IN_TO_GOOGLE = step(
+  'Opening Google',
+  `new_tab("https://accounts.google.com/v3/signin/identifier?${TO_GMAIL}&dsh=S1%3A2")\nwait_for_load()`,
+)
+const NEXT = step('Pressing Next', 'js("next()")\nprint(js("location.pathname + location.search"))')
+const GOT_TO = step('Checking where I am', 'print(js("location.pathname + location.search"))')
+
 const CONTROL = 0xffe3
 const V = 0x76
+const SPACE = 0x20
 
 /**
  * A bare viewer on the agent's screen, the way noVNC connects through
@@ -222,6 +307,10 @@ async function viewer(url: string) {
       m.writeUInt32BE(t.length, 4)
       ws.send(Buffer.concat([m, t]))
     },
+    press(keysym: number) {
+      key(keysym, true)
+      key(keysym, false)
+    },
     paste() {
       key(CONTROL, true)
       key(V, true)
@@ -256,6 +345,66 @@ async function pastes() {
     await handBack('default')
     await turn(socket, runtime, toolsTag([PASSWORD]))
     expect(printed(runtime)[0].trim()).toBe(secret)
+  } finally {
+    screen.close()
+  }
+}
+
+/** Whether murmur-screen can tell the pages who's driving: from Hermes 1.0 on, which tells a plugin that a step begins. */
+const saysWho = !olderThan(hermes.version, '1.0.0')
+
+/**
+ * A browser tells its pages when a program drives it, and some sites turn
+ * programs away (Google won't sign you in). So the pages are told while the
+ * agent has the browser, and not once the person has taken over, without the
+ * page being loaded again; and again once it's handed back.
+ */
+async function saysWhosDriving() {
+  const { runtime } = await newChat(socket)
+  await turn(socket, runtime, toolsTag([DRIVE]))
+  const screen = await viewer(await watch('default'))
+  try {
+    await takeOver('default')
+    await sleep(1000)
+    // The person opens the pop-up.
+    screen.press(SPACE)
+    await sleep(3000)
+    await handBack('default')
+    await turn(socket, runtime, toolsTag([HEARD]))
+    expect(JSON.parse(printed(runtime)[0])).toEqual({
+      page: [true, false, true],
+      frame: [true, false, true],
+      popup: [false, true],
+      worker: [true],
+    })
+  } finally {
+    screen.close()
+  }
+}
+
+/**
+ * Google goes by who was driving when its sign-in loaded, so the one the agent
+ * opened would turn the person down too. It starts over as they take over, also
+ * once it has turned the agent down, and it's still on its way to the same place.
+ */
+async function signsInToGoogle() {
+  const { runtime } = await newChat(socket)
+  const screen = await viewer(await watch('default'))
+  try {
+    for (const tried of [false, true]) {
+      await turn(socket, runtime, toolsTag([SIGN_IN_TO_GOOGLE]))
+      if (tried) {
+        await turn(socket, runtime, toolsTag([NEXT]))
+        expect(printed(runtime)[0]).toContain('/v3/signin/rejected?')
+      }
+      await takeOver('default')
+      await sleep(2000)
+      screen.press(SPACE)
+      await sleep(500)
+      await handBack('default')
+      await turn(socket, runtime, toolsTag([GOT_TO]))
+      expect(printed(runtime)[0].trim()).toBe(`/v3/signin/challenge/pwd?${TO_GMAIL}`)
+    }
   } finally {
     screen.close()
   }
@@ -545,6 +694,16 @@ describe('a Hermes made for this (the screen and murmur-screen)', () => {
     await pastes()
   })
 
+  it('tells a page it’s a program driving only while it is, so a site that turns programs away takes you', async (ctx) => {
+    if (!ready() || !saysWho) return ctx.skip()
+    await saysWhosDriving()
+  })
+
+  it('starts Google’s sign-in over as you take over: it goes by who was driving when its page loaded', async (ctx) => {
+    if (!ready() || !saysWho) return ctx.skip()
+    await signsInToGoogle()
+  })
+
   it('keeps one chat’s browser open when another chat ends', async (ctx) => {
     if (!ready()) return ctx.skip()
     await sharesTheBrowser()
@@ -583,6 +742,8 @@ describe('a Hermes made for this (the screen and murmur-screen)', () => {
         'tools.browser_session_cloud': ['is_headed_mode'],
         'tools.bot_desktop.browser': ['dock_argv'],
         'hermes_cli.browser_runtime': ['chromium_executable'],
+        'hermes_cli.plugins': ['VALID_HOOKS'],
+        'websockets.sync.client': ['connect'],
         hermes_constants: ['get_hermes_home'],
       },
       agentBrowser: {
@@ -648,6 +809,17 @@ describe('a Hermes of someone’s own, with the screen (Nous’s desktop image)'
     expect((await lastAsk()).offered).toBe(true)
   })
 
+  it('updates the copy an older Murmur gave it, with no restart', async (ctx) => {
+    if (!own()) return ctx.skip()
+    const { repo, path, version } = SCREEN_PLUGIN_SOURCE
+    const older = { ref: 'b3e2e17dec91b6dd7f37c4112dac241295dd9da0', force: true, enable: true, profile: 'default' }
+    await rpc('plugins.manage', { action: 'install', identifier: `${repo}/${path}`, ...older }, 5 * 60_000)
+    expect(await pluginOf('default')).toMatchObject({ version: '1.0.1', status: 'enabled' })
+    await syncScreens([])
+    // The version Murmur goes by is the one that copy has: what the tests from here on run with.
+    expect(await pluginOf('default')).toMatchObject({ version, status: 'enabled' })
+  })
+
   it('opens its browser the way it does on Umbrel’s image: maximized on the screen, with no testing bar or window buttons', async (ctx) => {
     if (!own()) return ctx.skip()
     const { runtime } = await newChat(socket)
@@ -659,6 +831,16 @@ describe('a Hermes of someone’s own, with the screen (Nous’s desktop image)'
   it('takes a paste into the page from the person in control, and from nobody else', async (ctx) => {
     if (!own()) return ctx.skip()
     await pastes()
+  })
+
+  it('tells a page it’s a program driving only while it is, so a site that turns programs away takes you', async (ctx) => {
+    if (!own() || !saysWho) return ctx.skip()
+    await saysWhosDriving()
+  })
+
+  it('starts Google’s sign-in over as you take over: it goes by who was driving when its page loaded', async (ctx) => {
+    if (!own() || !saysWho) return ctx.skip()
+    await signsInToGoogle()
   })
 
   it('keeps one chat’s browser open when another chat ends', async (ctx) => {

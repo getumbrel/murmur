@@ -132,7 +132,7 @@ When the suite finds something new about Hermes, add a test for it here, rather 
    done
    curl -fsSL "https://raw.githubusercontent.com/NousResearch/hermes-agent/$TAG/LICENSE" -o src/hermes/vendor/LICENSE
    ```
-3. Update the tag in `src/hermes/vendor/README.md`, and the image in `umbrel/murmur/docker-compose.yml`, `docker-compose.yml` and `dev/docker-compose.yml` (which upgrades `dev/hermes-data` in place on its next start). If the new image's `murmur-mail` changed, move `MAIL_PLUGIN_SOURCE.ref` in `src/state/mail.ts` to the hermes-agent-umbrel commit it was built from, so a Hermes of someone's own gets the same plugin.
+3. Update the tag in `src/hermes/vendor/README.md`, and the image in `umbrel/murmur/docker-compose.yml`, `docker-compose.yml` and `dev/docker-compose.yml` (which upgrades `dev/hermes-data` in place on its next start). If the new image's `murmur-mail` changed, move `MAIL_PLUGIN_SOURCE.ref` in `src/state/mail.ts` to the hermes-agent-umbrel commit it was built from, so a Hermes of someone's own gets the same plugin. For `murmur-screen` it's `SCREEN_PLUGIN_SOURCE` in `src/state/screen.ts`, with the version in its `plugin.yaml` too: that's how Murmur knows to update the copies it added before.
 4. Run `npm run typecheck`. Contract drift shows up as type errors.
 5. Run `npm run test:contract`. It tests the image you just pinned, and any behaviour Murmur relies on that changed fails there, the `murmur-mail` plugin's included (the Umbrel image must bundle it; see above).
 

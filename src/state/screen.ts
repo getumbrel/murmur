@@ -13,7 +13,8 @@
 //  - A Hermes with the screen (Umbrel's image, which comes with murmur-screen;
 //    Nous's desktop image; any Linux Hermes with the packages): its agents'
 //    browsers show, and Murmur adds murmur-screen where it's missing, the way
-//    it adds murmur-mail (Hermes's own plugin installer).
+//    it adds murmur-mail (Hermes's own plugin installer), and updates the ones
+//    it added.
 //  - A Linux Hermes without the screen's packages: the first time an agent
 //    browses, the chat offers the one-time install (about 200 MB).
 //  - A Hermes on a Mac or Windows has no screen to show: nothing is offered.
@@ -25,6 +26,7 @@ import { gateway, rpc, type GatewayEvent } from '@/hermes/gateway'
 import { agentIdOn, byHermes, firstHermes, hermesOf, mainOn, scoped } from '@/hermes/instance'
 import { togglePlugin } from '@/hermes/plugins'
 import { rememberedSet, upkeep } from '@/lib/upkeep'
+import { olderThan } from '@shared/native-app'
 import type { GatewayEventMap } from '@/hermes/vendor/gateway-events'
 import type {
   DisplayInstallResult,
@@ -336,25 +338,33 @@ async function showBrowser(profile: string, plugin: Plugin) {
 export const SCREEN_PLUGIN_SOURCE = {
   repo: 'getumbrel/hermes-agent-umbrel',
   path: 'umbrel-context/plugins/murmur-screen',
-  // v1.0.0-1 (Hermes's installer takes only a full commit)
-  ref: 'b3e2e17dec91b6dd7f37c4112dac241295dd9da0',
+  // v1.0.8-2 (Hermes's installer takes only a full commit)
+  ref: '36dd1f6080115b24c73d68ea0b0b300d5b70b36b',
+  /** The version its plugin.yaml has there: what tells an older copy from this one. */
+  version: '1.1.0',
 } as const
+
+/**
+ * A copy Murmur added when it came with an older one. Those are pinned to a commit, and Hermes never
+ * updates a pinned plugin, so Murmur does. One that came with Hermes (Umbrel's image) isn't Murmur's to update.
+ */
+const behind = (plugin: Plugin) => !!plugin?.pinned_sha && olderThan(plugin.version, SCREEN_PLUGIN_SOURCE.version)
 
 const adding = new Map<string, Promise<void>>()
 
 /**
  * Gives an agent the tool to ask for a hand, with Hermes's own installer:
  * cloned at SCREEN_PLUGIN_SOURCE's release and switched on, live, no restart.
- * Quiet when it can't (no way to github.com): everything else works without it,
- * and the next sync tries again.
+ * `over`: in place of the older copy it has. Quiet when it can't (no way to
+ * github.com): everything else works without it, and the next sync tries again.
  */
-export function addScreenPlugin(profile: string) {
+export function addScreenPlugin(profile: string, over = false) {
   let job = adding.get(profile)
   if (!job) {
     const { repo, path, ref } = SCREEN_PLUGIN_SOURCE
     job = rpc(
       'plugins.manage',
-      { action: 'install', identifier: `${repo}/${path}`, ref, enable: true, profile },
+      { action: 'install', identifier: `${repo}/${path}`, ref, enable: true, ...(over && { force: true }), profile },
       5 * 60_000,
     )
       .then(
@@ -367,8 +377,8 @@ export function addScreenPlugin(profile: string) {
   return job
 }
 
-// Agents already in step, remembered across reloads (for a day).
-const synced = rememberedSet(scoped('murmur:screen:2'))
+// Agents already in step with this version of the plugin, remembered across reloads (for a day).
+const synced = rememberedSet(scoped(`murmur:screen:${SCREEN_PLUGIN_SOURCE.version}`))
 
 /** The agents the app knows of, for a sync once the screen is installed. */
 let known: readonly string[] = []
@@ -388,6 +398,7 @@ export async function syncScreens(agentIds: readonly string[]) {
       // two) is caught up next time.
       const { shown, plugin } = await agentState(id)
       if (!shown || plugin?.status !== 'enabled') await showBrowser(id, plugin)
+      if (behind(plugin)) await addScreenPlugin(id, true)
       synced.add(id)
     }
   }
