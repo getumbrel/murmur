@@ -378,6 +378,9 @@ object Bridge {
       alert('Update your Murmur to call from this shortcut.')
   """
 
+  /** A place for Murmur's page to go to by itself. True when it does: only a page that knows how takes the event. */
+  fun open(path: String): String = "!dispatchEvent(new CustomEvent('murmur:open', { detail: ${quoted(path)}, cancelable: true }))"
+
   /** An answer to a page's question (a share), for a web view that can't reply through androidx.webkit's listener. */
   fun answer(id: String, ok: Boolean): String =
     "dispatchEvent(new CustomEvent('murmur:answer', { detail: { id: ${quoted(id)}, ok: $ok } }))"

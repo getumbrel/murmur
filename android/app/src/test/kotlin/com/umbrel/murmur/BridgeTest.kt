@@ -27,6 +27,24 @@ class BridgeTest {
   }
 
   @Test
+  fun aPageThatKnowsHowGoesToAPlaceItself() {
+    val open = Bridge.open("/chat/default/it's?a=1")
+    val script = """
+      const assert = require('node:assert/strict')
+      const page = new EventTarget()
+      const dispatchEvent = e => page.dispatchEvent(e)
+      const went = []
+      assert.equal($open, false)
+      page.addEventListener('murmur:open', e => { e.preventDefault(); went.push(e.detail) })
+      assert.equal($open, true)
+      assert.deepEqual(went, ["/chat/default/it's?a=1"])
+    """.trimIndent()
+    val node = ProcessBuilder("node", "-e", script).redirectErrorStream(true).start()
+    val output = node.inputStream.bufferedReader().readText()
+    assertEquals(0, node.waitFor(), output)
+  }
+
+  @Test
   fun theCallIsIndependentAndVisibilityOnlyUpdatesTheDevice() {
     val script = """
       const assert = require('node:assert/strict')

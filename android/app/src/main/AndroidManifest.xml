@@ -92,9 +92,9 @@
         android:resource="@xml/shortcuts" />
     </activity>
 
-    <!-- Android clears the task of a static shortcut. Give it its own so a call in progress survives. -->
+    <!-- Android clears the task of a static shortcut. Give it its own so Murmur's window, and a call in progress, survives. -->
     <activity
-      android:name=".CallShortcut"
+      android:name=".Shortcut"
       android:exported="false"
       android:excludeFromRecents="true"
       android:taskAffinity=""

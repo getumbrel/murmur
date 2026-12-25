@@ -70,6 +70,7 @@ final class AppModel: ObservableObject {
     didSet {
       guard murmur != oldValue else { return }
       callRequested = nil
+      going = nil
       drawn = false
       painted = false
       answered = false
@@ -484,7 +485,16 @@ final class AppModel: ObservableObject {
     callRequested = murmur
   }
 
-  /// Opens a place in Murmur from outside it: the Home Screen's New chat, a notification, a Live Activity.
+  /// A place Murmur's page is asked to go to by itself. Each time it's asked is its own (`turn`), the same place again included.
+  struct Going: Equatable {
+    let path: String
+    let turn: Int
+  }
+  /// Where Murmur's page is asked to go, until it says whether it does (`went`).
+  @Published private(set) var going: Going?
+
+  /// Opens a place in Murmur from outside it: the Home Screen's New chat, a notification, a Live Activity. The page that's
+  /// there goes to it by itself, at once. Only when there's none, or it can't (`went`), is one loaded there, under the cover.
   /// - Parameter id: The Murmur it's in, when it's known: if this device no longer knows it, ignores the request instead
   ///   of opening that chat path inside a different Murmur.
   func open(_ path: String, in id: String? = nil) {
@@ -495,12 +505,29 @@ final class AppModel: ObservableObject {
       }
     }
     guard let server = relay.server else { return }
+    if drawn, !covered, elsewhere == nil, murmur?.kind == .murmur(server.id) {
+      callRequested = nil
+      leaveOwn(to: path)
+      turn += 1
+      going = Going(path: path, turn: turn)
+    } else {
+      anew(.murmur(server.id), path)
+    }
+    if !listening { start() }
+  }
+
+  /// Whether Murmur's page went where it was asked to. If it didn't, it's loaded anew there.
+  func went(_ going: Going, _ did: Bool) {
+    guard going == self.going, let murmur else { return }
+    if did { self.going = nil } else { anew(murmur.kind, going.path) }
+  }
+
+  private func anew(_ kind: Page.Kind, _ path: String) {
     cover()
     elsewhere = nil
-    murmur = next(.murmur(server.id), path)
+    murmur = next(kind, path)
     leaving = false
     own = nil
-    if !listening { start() }
   }
 
   private func changed(to server: Server?) {
@@ -618,7 +645,7 @@ final class AppModel: ObservableObject {
         // A different port is a different address: cover the reload and reopen the pages afresh.
         if let previousOrigin, previousOrigin != origin {
           self.cover()
-          self.murmur = self.murmur.map { self.next($0.kind, $0.lastPath) }
+          self.murmur = self.murmur.map { self.next($0.kind, self.going?.path ?? $0.lastPath) }
           self.own = self.own.map { self.next($0.kind, $0.path) }
         }
         self.lastOrigin = origin

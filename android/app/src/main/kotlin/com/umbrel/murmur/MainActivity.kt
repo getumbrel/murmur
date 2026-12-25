@@ -221,7 +221,7 @@ class MainActivity : ComponentActivity() {
     take(intent)
   }
 
-  /** A code to pair with, the launcher's New chat, a tapped notification, or (while developing) a fold to pretend. */
+  /** A code to pair with, a tapped notification, or (while developing) a fold to pretend. */
   private fun take(intent: Intent) {
     if (BuildConfig.DEBUG) {
       intent.getStringExtra("fold")?.let { axis ->
@@ -233,7 +233,6 @@ class MainActivity : ComponentActivity() {
     val data = intent.data
     when {
       intent.action == Intent.ACTION_VIEW && data?.scheme?.lowercase() == "murmur" -> model.take(data)
-      intent.action == NEW_CHAT -> model.open("/new")
       // A notification: the chat it's about, in the Murmur that sent it (Notifications.kt). Reject forged third-party intents.
       intent.action == Notifier.OPEN -> {
         if (!Notifier.isOwnOpen(this, intent)) return
@@ -351,6 +350,7 @@ class MainActivity : ComponentActivity() {
       // Resting, not stopped: their timers run on, so a reply on its way finishes arriving.
       pages().forEach { if (next.asleep) it.onPause() else it.onResume() }
     }
+    if (before != null && next.going != null && next.going != before.going) murmurView?.open(next.going)
     if (before == null || next.elsewhere != before.elsewhere || next.whole != before.whole || next.murmur != before.murmur || next.own != before.own) {
       ViewCompat.requestApplyInsets(root)
     }
@@ -788,7 +788,6 @@ class MainActivity : ComponentActivity() {
   }
 
   private companion object {
-    const val NEW_CHAT = "com.umbrel.murmur.NEW_CHAT"
     const val BAR_DP = 56
     const val SLIDE_MS = 400L
     /** The app's own page giving way to a Murmur just chosen on it. */

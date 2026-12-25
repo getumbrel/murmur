@@ -162,8 +162,8 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
   private fun isLocal(url: String?): Boolean = url != null && origin(url.toUri()) == relay.origin
 
   /** Runs on the page now, only if it's the relay's (not a sign-in the window is on for a while). */
-  private fun evaluate(script: String) {
-    if (isLocal(url)) evaluateJavascript("if (location.origin === ${Bridge.quoted(relay.origin)}) { $script }", null)
+  private fun evaluate(script: String, answer: ValueCallback<String>? = null) {
+    if (isLocal(url)) evaluateJavascript("if (location.origin === ${Bridge.quoted(relay.origin)}) { $script }", answer)
   }
 
   // ── What the window tells the page ────────────────────────────────────────
@@ -175,6 +175,13 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
 
   fun callAgent() {
     if (isMurmur && currentDocument()) evaluate(Bridge.CALL_AGENT)
+  }
+
+  /** Murmur's page goes to a place by itself, if it can: not while it's loading, nor one from before it knew how. */
+  fun open(going: Going) {
+    evaluate(Bridge.open(going.path)) { if (!gone) model.went(going, it == "true") }
+    // A renderer that's gone, or gone quiet, never answers.
+    postDelayed({ if (!gone) model.went(going, false) }, 2_000)
   }
 
   /** The page, loaded again where it is: its sign-in ran out, and loading is what leads back through signing in. */

@@ -39,6 +39,13 @@ export function seekHanded(chatId: string, handed: Handed) {
   useWanted.setState({ [chatId]: handed })
 }
 
+const latest = new Set<() => void>()
+
+/** On opening the chat that's on screen already, from a notification: it goes to its latest, as one opened afresh does. */
+export const seekLatest = () => latest.forEach((go) => go())
+
+export const onSeekLatest = (go: () => void) => (latest.add(go), () => void latest.delete(go))
+
 /**
  * That reply, among what's been read of the chat: the one said then, or else
  * the last that says the same or hands over the same file. (A file's time is

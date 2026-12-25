@@ -77,6 +77,9 @@ struct WebScreen: UIViewRepresentable {
     if model.callRequested == page {
       Task { @MainActor [coordinator = context.coordinator] in coordinator.callIfReady() }
     }
+    if let going = model.going {
+      Task { @MainActor [coordinator = context.coordinator] in coordinator.open(going) }
+    }
     // Under a dark screen the window goes dark, for the status bar's sake (AppModel.scheme). The pages keep the look
     // they had: one that follows the device would otherwise turn dark underneath and back again.
     let pinned: UIUserInterfaceStyle =
@@ -111,6 +114,7 @@ struct WebScreen: UIViewRepresentable {
     private var retries = 0
     private var terminations: [Date] = []
     private var needsReload = false
+    private var asked: AppModel.Going?
     private var lastFrame: UIView?
     private var tabs: [Tab] = []
     /// The page on screen has said it lays itself out by the window's shape.
@@ -282,6 +286,15 @@ struct WebScreen: UIViewRepresentable {
             dispatchEvent(new Event('murmur:call-agent', { cancelable: true })))
           alert('Update your Murmur to call from Shortcuts.')
         """))
+    }
+
+    /// Murmur's page goes to a place by itself (`murmur:open`), if it can: not while it's loading, nor one from before it knew how.
+    func open(_ going: AppModel.Going) {
+      guard going != asked, page == model.murmur, let web else { return }
+      asked = going
+      // (A page whose process has gone fails to answer, and one that has gone quiet never does.)
+      web.evaluateJavaScript(Bridge.open(going.path)) { [weak self] did, _ in self?.model.went(going, did as? Bool == true) }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.model.went(going, false) }
     }
 
     func releaseCapture() {
@@ -738,6 +751,12 @@ enum Bridge {
   @MainActor
   static func only(_ script: String) -> String {
     "if (location.origin === \(quoted(AppModel.shared.relay.origin))) { \(script) }"
+  }
+
+  /// A place for Murmur's page to go to by itself. True when it does: only a page that knows how takes the event.
+  @MainActor
+  static func open(_ path: String) -> String {
+    only("!dispatchEvent(new CustomEvent('murmur:open', { detail: \(quoted(path)), cancelable: true }))")
   }
 
   /// Runs before the page's own scripts, on Murmur's page (or the app's own) alone.

@@ -34,7 +34,7 @@ let servers: string[] = browserServers()
 /**
  * A notification's link names the Hermes it's from (?hermes=<id>) and the
  * agent as that Hermes knows it. The address becomes the agent's own here
- * (`hrefOn`), before anything reads it.
+ * (`hrefHere`), before anything reads it.
  */
 export const linkedHermes: string | null =
   typeof location !== 'undefined' ? new URLSearchParams(location.search).get(HERMES_PARAM) : null
@@ -117,6 +117,14 @@ export function hrefOn(href: string, hermes: string | null | undefined) {
   })
 }
 
+/** A link that names its Hermes itself (?hermes=<id>, a notification's), as it reads here. */
+export function hrefHere(href: string) {
+  const url = new URL(href, location.origin)
+  const hermes = url.searchParams.get(HERMES_PARAM)
+  url.searchParams.delete(HERMES_PARAM)
+  return hrefOn(url.pathname, hermes) + url.search + url.hash
+}
+
 /** What every Hermes calls its main agent's profile. */
 const MAIN = 'default'
 
@@ -155,11 +163,7 @@ export function noteHome(id: unknown, hermes: string | null | undefined) {
 export const homeOf = (id: unknown) => (typeof id === 'string' ? homes.get(id) : undefined)
 
 // Opened from a notification: the address named its Hermes; from here on it names the agent as it is here.
-if (linkedHermes !== null && typeof history !== 'undefined') {
-  const url = new URL(location.href)
-  url.searchParams.delete(HERMES_PARAM)
-  history.replaceState(history.state, '', hrefOn(url.pathname, linkedHermes) + url.search + url.hash)
-}
+if (linkedHermes !== null && typeof history !== 'undefined') history.replaceState(history.state, '', hrefHere(location.href))
 
 // ── What the browser keeps ──────────────────────────────────────────────────
 

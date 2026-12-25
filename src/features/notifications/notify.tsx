@@ -13,6 +13,7 @@ import { native } from '@/lib/native'
 import { firstHermes, hermesOf, homeOf, hrefOn } from '@/hermes/instance'
 import { useAgents } from '@/state/agents'
 import { useTalk } from '@/features/talk/talk'
+import { seekLatest } from '@/state/seek'
 import { onChatMoment, useChatActivity } from '@/state/status'
 import { Tile } from '@/features/settings/page'
 import { HomeScreenSteps, OpenInSafari } from '@/features/home/install-tip'
@@ -20,6 +21,7 @@ import { BellIcon } from '@/ui/icons'
 import { chatTag, groupTag } from '@shared/notes.ts'
 import { clearNotices } from './notices'
 import { isOn, setNotifications, shouldOffer, support, syncNotifications, useNotifications, type Problem } from './notifications'
+import { onOpened } from './opened'
 import { setCalling, setReplying, setViewing, startPresence, touch } from './presence'
 
 /**
@@ -126,7 +128,7 @@ export function useNotifier() {
   // On a call the person's here, though nothing's touched (a call is always in its own chat, so that's on screen too).
   useEffect(() => useTalk.subscribe((talk) => setCalling(talk.open)), [])
 
-  // A notification was clicked (public/sw.js, or the desktop app): open what it's about. Its link is as
+  // A notification was clicked (public/sw.js, the desktop app, or the phone's): open what it's about. Its link is as
   // its own Hermes would write it, so it's read as that Hermes's (an agent there has its own id here).
   useEffect(() => {
     const open = (note: unknown) => {
@@ -134,16 +136,22 @@ export function useNotifier() {
       if (typeof href !== 'string' || !href.startsWith('/')) return
       touch()
       focusWindow()
-      latest.current.navigate(typeof hermes === 'string' && hermes ? hrefOn(href, hermes) : href)
+      const to = typeof hermes === 'string' && hermes ? hrefOn(href, hermes) : href
+      const here = window.location.pathname
+      // Back has nothing to come back to: it's what's on screen already, or a new chat over one still empty.
+      latest.current.navigate(to, { replace: to === here || (to === '/new' && here.endsWith('/new')) })
+      if (to === here) seekLatest()
     }
     const fromWorker = (event: MessageEvent) => event.data?.type === 'murmur:open' && open(event.data)
     const worker = 'serviceWorker' in navigator ? navigator.serviceWorker : undefined
     worker?.addEventListener('message', fromWorker)
     worker?.startMessages()
     const stopDesktop = desktop?.onOpen?.(open)
+    const stopApp = onOpened((href) => open({ href }))
     return () => {
       worker?.removeEventListener('message', fromWorker)
       stopDesktop?.()
+      stopApp()
     }
   }, [])
 

@@ -61,6 +61,7 @@ class CardChecks : Instrumentation() {
       if (shortcuts) {
         ratingWhileAway()
         shortcut()
+        opening()
         finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "Passed") })
         return
       }
@@ -129,6 +130,30 @@ class CardChecks : Instrumentation() {
     model.moved(Elsewhere("example.org", true))
     model.callAgent()
     check(model.callRequested == null)
+  }
+
+  private fun opening() = ui {
+    val model = app.model
+    model.moved(null)
+    model.leaveOwn()
+    val page = checkNotNull(model.shown.value.murmur)
+    model.open("/new")
+    check(model.shown.value.murmur != page) { "a page still on its way is loaded anew" }
+    val there = checkNotNull(model.shown.value.murmur)
+    model.shown(there)
+    model.showOwn()
+    model.open("/chat/default/a")
+    check(model.shown.value.run { murmur == there && own == null && !covered && going?.path == "/chat/default/a" })
+    model.went(checkNotNull(model.shown.value.going), true)
+    check(model.shown.value.run { murmur == there && going == null })
+    model.open("/chat/default/b")
+    val going = checkNotNull(model.shown.value.going)
+    model.went(going, false)
+    val anew = model.shown.value
+    check(anew.murmur != there && anew.murmur?.path == "/chat/default/b" && anew.covered && anew.going == null)
+    // The wait for its answer runs out too: that's no second time.
+    model.went(going, false)
+    check(model.shown.value == anew)
   }
 
   // Run with -e restart before, kill this process when the wait is

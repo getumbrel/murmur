@@ -15,7 +15,7 @@ The app's files, each one thing: `MurmurApp.kt` (the process), `Model.kt` (which
 
 Hold Murmur’s icon and tap **Call my agent**. To keep it on the Home screen for a one-tap call, tap **+** beside the shortcut or drag it into place if your launcher supports it. Both open the same shortcut in `res/xml/shortcuts.xml`.
 
-Android clears the task it opens for a static shortcut. `CallShortcut.kt` gives that launch a task of its own and brings Murmur’s window forward intact. Only this private activity asks for a call. The window waits until the phone is unlocked, the page has settled and the app has focus. It sends [the same event as on iPhone](IOS.md#call-my-agent), so a second press brings the current call back. With no Murmur connected, the window opens as usual and keeps no request for later.
+Android clears the task it opens for a static shortcut. `Shortcut.kt` gives that launch, and New chat's, a task of its own and brings Murmur’s window forward intact. Only this private activity asks for a call. The window waits until the phone is unlocked, the page has settled and the app has focus. It sends [the same event as on iPhone](IOS.md#call-my-agent), so a second press brings the current call back. With no Murmur connected, the window opens as usual and keeps no request for later.
 
 ## Where Android differs
 

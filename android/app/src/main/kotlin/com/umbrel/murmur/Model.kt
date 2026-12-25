@@ -60,6 +60,9 @@ data class Page(
 /** Whose page the window is on, when it isn't Murmur's: a sign-in somewhere a page sent it, say. */
 data class Elsewhere(val host: String, val secure: Boolean)
 
+/** A place Murmur's page is asked to go to by itself. Each time it's asked is its own (`turn`), the same place again included. */
+data class Going(val path: String, val turn: Int)
+
 /** Everything the window draws from. */
 data class Shown(
   /** The person's Murmur, once this device has one. */
@@ -83,6 +86,8 @@ data class Shown(
   val elsewhere: Elsewhere? = null,
   /** Counts up when Murmur's page should be loaded again where it is. */
   val again: Int = 0,
+  /** Where Murmur's page is asked to go, until it says whether it does (`went`). */
+  val going: Going? = null,
   /** The page's own choice of light or dark (Settings › Appearance). Null follows the device. */
   val theme: String? = null,
   /** The pages (by their storage) that lay themselves out by the window's shape, so are given the whole window. */
@@ -285,7 +290,7 @@ class Model(private val app: Application) {
   /** Every change to what's shown comes through here: a different page of Murmur's is a new wait, and hasn't drawn. */
   private fun update(change: (Shown) -> Shown) {
     val before = state.value.murmur
-    state.update(change)
+    state.update { was -> change(was).let { if (it.murmur == was.murmur) it else it.copy(going = null) } }
     if (state.value.murmur != before) {
       callRequested = null
       drawn = false
@@ -341,17 +346,36 @@ class Model(private val app: Application) {
     showOwn("/__app/?code=" + Uri.encode(code.toString()))
   }
 
-  /** Opens a place in Murmur from outside it: the launcher's New chat or a tapped notification. */
+  /**
+   * Opens a place in Murmur from outside it: the launcher's New chat or a tapped notification. The page that's there goes
+   * to it by itself, at once. Only when there's none, or it can't (`went`), is one loaded there, under the cover.
+   */
   fun open(path: String, id: String? = null) {
     val normalized = path.substringBefore('?').substringBefore('#').lowercase()
     if (normalized == "/__app" || normalized.startsWith("/__app/")) return
     if (id != null && !relay.choose(id)) return
     val server = relay.server ?: return
-    val safe = Push.place(path)
+    val going = Going(Push.place(path), ++turn)
     unforget(server.id)
+    val now = state.value
+    val there = drawn && !now.covered && now.elsewhere == null && now.murmur?.kind == Page.Kind.Murmur(server.id) && now.murmur !in lost
+    if (!there) return anew(Page.Kind.Murmur(server.id), going.path)
+    callRequested = null
+    leaveOwn()
+    update { it.copy(going = going) }
+  }
+
+  /** Whether Murmur's page went where it was asked to. If it didn't, it's loaded anew there. */
+  fun went(going: Going, did: Boolean) {
+    val page = state.value.murmur
+    if (going != state.value.going || page == null) return
+    if (did) update { it.copy(going = null) } else anew(page.kind, going.path)
+  }
+
+  private fun anew(kind: Page.Kind, path: String) {
     cover()
     leaving = false
-    update { it.copy(elsewhere = null, murmur = next(Page.Kind.Murmur(server.id), safe), own = null) }
+    update { it.copy(elsewhere = null, murmur = next(kind, path), own = null) }
   }
 
   /**
@@ -362,7 +386,7 @@ class Model(private val app: Application) {
     cover()
     update {
       it.copy(
-        murmur = it.murmur?.let { page -> next(page.kind, lastPath(page.profile, page.path)) },
+        murmur = it.murmur?.let { page -> next(page.kind, it.going?.path ?: lastPath(page.profile, page.path)) },
         own = it.own?.let { page -> next(page.kind, page.path) },
         ownUp = it.own == null || it.murmur == null,
       )
@@ -402,7 +426,7 @@ class Model(private val app: Application) {
     if (page == state.value.murmur && again) cover()
     update {
       when {
-        page == it.murmur && again -> it.copy(murmur = next(page.kind, path))
+        page == it.murmur && again -> it.copy(murmur = next(page.kind, it.going?.path ?: path))
         page == it.murmur -> it.copy(covered = false, elsewhere = null, murmur = null, own = it.own ?: next(Page.Kind.Shell, "/__app/"))
         page == it.own && again -> it.copy(own = next(page.kind, path))
         page == it.own && it.murmur != null -> it.copy(own = null)

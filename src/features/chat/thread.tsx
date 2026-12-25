@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -52,6 +53,7 @@ import { AsideCard, CommandCard } from './side-cards'
 import { ERROR_ACTION_LABEL, errorActionOf, type ErrorAction } from './errors'
 import { Plan } from './plan'
 import { backText } from '@/state/limits'
+import { onSeekLatest } from '@/state/seek'
 import { keepLength, useHold } from './hold'
 import { HelperPill, Helpers, HelpersBack, useCardInSight } from './helpers'
 import { WakeLine } from './wake-line'
@@ -770,6 +772,8 @@ export function Thread({
     el.scrollTop = el.scrollHeight
     void scrollToBottom('instant')
   })
+  const openedAgain = useEffectEvent(toLatest)
+  useEffect(() => onSeekLatest(() => openedAgain()), [])
   useEffect(() => {
     if (prevUser.current === lastUser) return
     prevUser.current = lastUser

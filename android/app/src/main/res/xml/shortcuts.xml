@@ -7,7 +7,7 @@
     android:shortcutShortLabel="@string/call_agent">
     <intent
       android:action="com.umbrel.murmur.CALL_AGENT"
-      android:targetClass="com.umbrel.murmur.CallShortcut"
+      android:targetClass="com.umbrel.murmur.Shortcut"
       android:targetPackage="com.umbrel.murmur" />
   </shortcut>
   <shortcut
@@ -16,7 +16,7 @@
     android:shortcutShortLabel="@string/new_chat">
     <intent
       android:action="com.umbrel.murmur.NEW_CHAT"
-      android:targetClass="com.umbrel.murmur.MainActivity"
+      android:targetClass="com.umbrel.murmur.Shortcut"
       android:targetPackage="com.umbrel.murmur" />
   </shortcut>
 </shortcuts>
