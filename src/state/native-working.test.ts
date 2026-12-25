@@ -122,6 +122,18 @@ describe('the agents at work, for the island', () => {
     expect(now({ c3: chat('c3', 'scout', 'working', { items: [user(1)] }) }, 45 * 60_000, fresh)[0].since).toBe(45 * 60_000)
   })
 
+  it('counts a turn once Hermes has its message, and one already going right through the next', () => {
+    const seen = new Map()
+    const now = (status: string, items: unknown[], at: number) => {
+      const chats = { c1: chat('c1', 'scout', status, { runtimeId: 'r', items }) }
+      return workingNow(chats as never, localActivities(chats as never), agents, seen, at).map((w) => w.since)
+    }
+    expect(now('thinking', [{ ...user(1_000), pending: true }], 1_000)).toEqual([])
+    expect(now('thinking', [user(1_000)], 1_060)).toEqual([1_060])
+    // A photo sent meanwhile is on its way for a while. The turn before it goes on.
+    expect(now('working', [user(1_000), { ...user(5_000), pending: true }], 5_000)).toEqual([1_060])
+  })
+
   it('does not record unseen chats in seen before their agent is known', () => {
     const seen = new Map()
     const chats = { c1: chat('c1', 'scout', 'working', { items: [user(1_000)] }) }
@@ -217,6 +229,26 @@ describe('the agents at work, for the island', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(working).not.toHaveBeenCalled()
+  })
+
+  it('says a turn that begins after the page was left, when its message was on its way by then', async () => {
+    const working = vi.fn()
+    const page = Object.assign(new EventTarget(), { visibilityState: 'visible' as DocumentVisibilityState })
+    const watch = watchWorking({ working }, page as never, Promise.resolve(), () => 1_000, async () => {})
+    const photo = (status: string, extra = {}) =>
+      useChats.setState({ chats: { c1: chat('c1', 'scout', status, { runtimeId: 'r', items: [{ ...user(1_000), ...extra }] }) } })
+    watch.with(agents)
+    await vi.waitFor(() => expect(working).toHaveBeenLastCalledWith([]))
+    photo('thinking', { pending: true })
+    page.visibilityState = 'hidden'
+    page.dispatchEvent(new Event('visibilitychange'))
+    expect(working).toHaveBeenCalledTimes(1)
+    photo('thinking')
+    expect(working).toHaveBeenLastCalledWith([expect.objectContaining({ tag: 'murmur:chat:c1', state: 'working' })])
+    // From then on Murmur's server tells the app.
+    photo('idle')
+    expect(working).toHaveBeenCalledTimes(2)
+    watch.stop()
   })
 })
 

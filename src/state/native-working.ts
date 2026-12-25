@@ -4,8 +4,10 @@
 // the lists and the roster's Buddies read it (state/status.ts): the chats this page has open, each speaking for itself
 // the moment it changes (`localActivities`), over Hermes's own list of chats mid-turn, wherever they were asked from
 // (`useChatActivities`), so a chat that's busy but not open here (the page was opened afresh, say) still counts. A chat
-// open here says its own title and when its turn began; one that isn't is known by its agent's latest chat. In a
-// browser, and in an app without `working` (no forwarder in its build, or older), none of this runs.
+// open here says its own title and when its turn began; one that isn't is known by its agent's latest chat. A turn
+// counts once Hermes has its message: the app asks Murmur's server about each one it's told of, and any sooner would
+// hear that nothing's at work. In a browser, and in an app without `working` (no forwarder in its build, or older), none
+// of this runs.
 //
 // Here, beside status.ts, because that's where the page already knows what each chat is doing; the chats themselves
 // live in state/chats.ts.
@@ -31,13 +33,16 @@ export type WorkingAgent = Pick<Agent, 'id' | 'name' | 'hue'> & { lastChat?: Pic
 /** A turn's first message older than this is taken for an earlier turn's: the turn is counted from when it was seen. */
 const STALE_START_MS = 30 * 60_000
 
-type Seen = Map<string, { busy: boolean; since?: number; wait?: NativeWork }>
+type Seen = Map<string, { busy: boolean; sending?: boolean; since?: number; wait?: NativeWork }>
 type UserItem = Extract<Chat['items'][number], { kind: 'user' }>
 
+/** The message a chat's turn is about. */
+const asked = (chat: Chat | undefined) => chat?.items.findLast((i): i is UserItem => i.kind === 'user' && !i.steered)
+
 /** When the turn began: as it was seen to start, or, for one already going when this page first saw it, its message. */
-function startOf(items: Chat['items'], known: boolean, now: number) {
+function startOf(chat: Chat | undefined, known: boolean, now: number) {
   if (known) return now
-  const at = items.findLast((i): i is UserItem => i.kind === 'user' && !i.steered)?.at
+  const at = asked(chat)?.at
   return at && at <= now && now - at < STALE_START_MS ? at : now
 }
 
@@ -62,18 +67,21 @@ export function workingNow(
     if (id) known.set(rowKey({ agent: agent.id, id }), { id, owner: agent.id })
   }
   const active = new Map<string, { agent: string; chat: string; state?: ChatActivity }>()
-  const idle = new Set<string>()
+  // At rest, and whether a message there is still on its way to Hermes.
+  const idle = new Map<string, boolean>()
   for (const [key, { id, owner }] of known) {
     const state = activityFor(activity, owner, id)
     const slot = waitKey(owner, id)
-    if (state && state !== 'idle') active.set(slot, { agent: owner, chat: id, state })
-    else if (here.has(key)) idle.add(slot)
+    const was = seen.get(slot)
+    // (A turn already going goes on while the next message is sent.)
+    const sending = state === 'working' && !(was?.busy && !was.wait) && !!asked(here.get(key))?.pending
+    if (state && state !== 'idle' && !sending) active.set(slot, { agent: owner, chat: id, state })
+    else if (here.has(key)) idle.set(slot, sending)
   }
   for (const [key, kept] of Object.entries(held)) {
     const owner = waitOwner(key)
     if (!owner || active.has(key) || !(kept.at > now) || !kept.wait?.id || kept.pending) continue
-    const chat = here.get(rowKey({ agent: owner.agent, id: owner.chat }))
-    const user = chat?.items.findLast((i): i is UserItem => i.kind === 'user' && !i.steered)
+    const user = asked(here.get(rowKey({ agent: owner.agent, id: owner.chat })))
     if (!user || kept.row == null || kept.row === user.rowId) active.set(key, owner)
   }
   for (const [key, { agent: profile, chat: id, state }] of active) {
@@ -86,7 +94,7 @@ export function workingNow(
     const was = seen.get(key)
     const since = was?.busy && was.since && (!was.wait || waiting)
       ? was.since
-      : startOf(chat?.items ?? [], was !== undefined, now)
+      : startOf(chat, was !== undefined, now)
     const { hermes } = place
     const work: NativeWork = {
       tag: chatTag(id),
@@ -109,7 +117,7 @@ export function workingNow(
     }
     seen.delete(key)
   }
-  for (const key of idle) if (key && !active.has(key)) seen.set(key, { busy: false })
+  for (const [key, sending] of idle) if (key && !active.has(key)) seen.set(key, { busy: false, sending })
   return out.sort((a, b) => a.since - b.since || a.tag.localeCompare(b.tag))
 }
 
@@ -139,7 +147,9 @@ export function watchWorking(
   let epoch = 0
   const stale = new WeakSet<Kept>()
   const speak = (again = false) => {
-    if (stopped || !agents || !settled || refreshing || page.visibilityState !== 'visible') return
+    if (stopped || !agents || !settled || refreshing) return
+    // (Left while a message is on its way, a photo say, it still says that turn once it begins.)
+    if (page.visibilityState !== 'visible' && ![...seen.values()].some((s) => s.sending)) return
     const { chats } = useChats.getState()
     const remote = { ...remoteActivities(useStatus.getState(), chats), ...extra }
     const held = Object.fromEntries(Object.entries(useAskAgain.getState().held).filter(([, h]) => !stale.has(h)))
