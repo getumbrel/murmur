@@ -5,7 +5,8 @@ import { FakeSocket } from './fake-socket'
 // for a sign of life as it comes back, and dials again when there's none, rather than sit in front of a dead one.
 
 const { setHermesIds } = await import('./instance')
-const { countWorking, rpc, startGateway, whenOpen } = await import('./gateway')
+const { countWorking, rpc, startGateway, untilThere, whenOpen } = await import('./gateway')
+const { HermesError } = await import('./rest')
 
 setHermesIds(['env'])
 startGateway()
@@ -96,6 +97,44 @@ describe('a connection that still looks open as the page comes back', () => {
     expect(socket.connectionState).toBe('open')
     await vi.advanceTimersByTimeAsync(10_000)
     expect(went).toBe(1)
+  })
+})
+
+describe('a photo or a file cut off with its connection', () => {
+  const lost = () => new Error('Lost connection to Hermes')
+
+  it('goes again over the next', async () => {
+    let cut = (_: Error) => {}
+    socket.answers['image.attach_bytes'] = new Promise((_, reject) => void (cut = reject))
+    const sent = untilThere('env', () => rpc('image.attach_bytes', { session_id: 's1', content_base64: 'AAA' }, undefined, 'env'))
+    await vi.advanceTimersByTimeAsync(0)
+    socket.answers['image.attach_bytes'] = { path: '/a.jpg' }
+    socket.invalidate()
+    cut(lost())
+    await vi.advanceTimersByTimeAsync(700)
+    expect(await sent).toEqual({ path: '/a.jpg' })
+    expect(socket.calls.filter(([method]) => method === 'image.attach_bytes')).toHaveLength(2)
+    expect(went).toBe(1)
+  })
+
+  it('first asks a socket that still looks open, in case it leads nowhere too', async () => {
+    socket.lost = true
+    const file = vi.fn().mockRejectedValueOnce(new HermesError(0, 'Can’t reach Hermes.')).mockResolvedValue('/a.pdf')
+    const sent = untilThere('env', file)
+    await vi.advanceTimersByTimeAsync(4900)
+    expect(file).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(900)
+    expect(await sent).toBe('/a.pdf')
+    expect(went).toBe(1)
+  })
+
+  it('goes three times in all, and once when Hermes itself says no', async () => {
+    const file = vi.fn().mockRejectedValue(lost())
+    await expect(untilThere('env', file)).rejects.toThrow('Lost connection to Hermes')
+    expect(file).toHaveBeenCalledTimes(3)
+    const refused = vi.fn().mockRejectedValue(new HermesError(413, 'That file is too large to send.'))
+    await expect(untilThere('env', refused)).rejects.toThrow('That file is too large to send.')
+    expect(refused).toHaveBeenCalledTimes(1)
   })
 })
 

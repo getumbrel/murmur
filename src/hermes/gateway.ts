@@ -21,7 +21,7 @@ import {
 import type { ServerRequest as WireRequest } from './vendor/json-rpc-channel'
 import { decideLivenessForceClose, LIVENESS_REPROBE_DELAY_MS, probeGatewayLiveness } from './vendor/gateway-liveness-policy'
 import { chatModelOf, gatewayWire, READY_WAIT_MS, type ChatModel, type GatewayWire, type Prompt } from '@shared/chat-wire.ts'
-import { SESSION_CHECK } from './rest'
+import { HermesError, SESSION_CHECK } from './rest'
 import { browserServers, firstHermes, HERMES_GONE, HERMES_PARAM, hermesIds, noteHome, onHermesIds } from './instance'
 import { endRestart, isRestarting, noteOpened, onRestarts, readRestarts } from './restarts'
 import { noteAnswer, routeCall } from './route'
@@ -245,8 +245,7 @@ function settleModel(link: Link, model: ChatModel) {
         prompt: (prompt) => void offer(promptRequest(prompt, link.hermes)),
         event: (ev) => heard(link, ev as GatewayEvent),
         again: async (e) => {
-          const message = e instanceof Error ? e.message : ''
-          if (!message.startsWith(LOST) && message !== NOT_CONNECTED) return false
+          if (!cutOff(e)) return false
           await whenRestarted(link.hermes)
           await whenReady(link)
           return link.wire === wire
@@ -345,6 +344,26 @@ async function ask(link: Link) {
     else await new Promise((resolve) => setTimeout(resolve, LIVENESS_REPROBE_DELAY_MS))
   }
   off()
+}
+
+/** Whether something was cut off with its connection: Hermes may not have it. */
+const cutOff = (e: unknown) =>
+  e instanceof HermesError ? e.status === 0 : e instanceof Error && (e.message.startsWith(LOST) || e.message === NOT_CONNECTED)
+
+/**
+ * What isn't there until all of it is, such as a photo, a file or what was dictated: cut off with its connection (the
+ * phone slept, or went from one network to another), it goes again over the next. Three goes in all.
+ */
+export async function untilThere<T>(hermes: string | null, send: () => Promise<T>): Promise<T> {
+  for (let goes = 1; ; goes++) {
+    try {
+      return await send()
+    } catch (e) {
+      if (goes === 3 || !cutOff(e)) throw e
+      await check(linkTo(hermes))
+      await whenRestarted(hermes)
+    }
+  }
 }
 
 // Hermes the app has but can't use as they are (too old for Murmur, or their

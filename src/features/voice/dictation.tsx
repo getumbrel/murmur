@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Check, Mic, MicOff, X } from 'lucide-react'
+import { untilThere } from '@/hermes/gateway'
+import { firstHermes, hermesOf } from '@/hermes/instance'
 import { api } from '@/hermes/rest'
 import { cn } from '@/lib/cn'
 import { dataUrl } from '@/lib/data-url'
@@ -158,10 +160,9 @@ export function useDictation({ profile, onText }: { profile?: string; onText: (t
       return
     }
     try {
-      const mime = (blob.type || 'audio/webm').split(';')[0]
-      const res = await api.post<{ transcript?: string }>(
-        `/api/audio/transcribe${profile ? `?profile=${encodeURIComponent(profile)}` : ''}`,
-        { data_url: await dataUrl(blob), mime_type: mime },
+      const said = { data_url: await dataUrl(blob), mime_type: (blob.type || 'audio/webm').split(';')[0] }
+      const res = await untilThere(profile ? hermesOf(profile) : firstHermes(), () =>
+        api.post<{ transcript?: string }>(`/api/audio/transcribe${profile ? `?profile=${encodeURIComponent(profile)}` : ''}`, said),
       )
       if (run.current !== mine) return
       const text = res.transcript?.trim()

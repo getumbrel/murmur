@@ -7,7 +7,7 @@
 // runtime id is only used to talk to Hermes and to route its events.
 
 import { create } from 'zustand'
-import { chatModel, countWorking, gateway, rpc, useConnection, whenRestarted, wireOf, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
+import { chatModel, countWorking, gateway, rpc, untilThere, useConnection, whenRestarted, wireOf, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
 import { noteRestart, openedSince } from '@/hermes/restarts'
 import { requestId, type GatewayWire } from '@shared/chat-wire.ts'
 import { api, HermesError, on } from '@/hermes/rest'
@@ -1790,10 +1790,66 @@ export function heldBack(id: string): Held[] {
 }
 
 /**
+ * A message's files, up to Hermes: a picture waits with the chat for the message to go, any other file is named in it
+ * (what comes back). Run again, only what isn't there goes up. A picture that is gets queued once more by where it is:
+ * still queued if Hermes kept the chat, gone if it didn't, so it's there once either way.
+ */
+async function bring(id: string, itemId: string, files: File[], agent: string, valid: () => boolean) {
+  const hermes = hermesOf(agent)
+  const refs: string[] = []
+  let dir: string | undefined
+  for (const [i, file] of files.entries()) {
+    const up = attachmentOf(id, itemId, i)?.path
+    if (isPhoto(file)) {
+      if (up) {
+        await onChat(id, 'image.detach', { path: up })
+        if (!valid()) return
+        await onChat(id, 'image.attach', { path: up })
+        if (!valid()) return
+        continue
+      }
+      const photo = await fitPhoto(file)
+      const data = await dataUrl(photo)
+      if (!valid()) return
+      const res = await onChat<{ path?: string }>(id, 'image.attach_bytes', {
+        content_base64: data.split(',')[1] ?? '',
+        filename: photo.name || 'image.png',
+      })
+      if (!valid()) return
+      if (res.path) {
+        patchAttachment(id, itemId, i, { path: res.path })
+        if (file.name) rememberUpload(res.path, file.name)
+      }
+    } else {
+      if (up) {
+        refs.push(fileRef(up))
+        continue
+      }
+      // Onto Hermes's disk, then attached from there. (PDFs too: pdf.attach
+      // needs poppler, which Hermes may not have.)
+      dir ??= await attachmentsDir(agent)
+      if (!valid()) return
+      const path = await upload(file, dir, (progress) => patchAttachment(id, itemId, i, { progress }), hermes).finally(() =>
+        patchAttachment(id, itemId, i, { progress: undefined }),
+      )
+      if (!valid()) return
+      const res = await onChat<{ path?: string; ref_path?: string; uploaded?: boolean }>(id, 'file.attach', { path })
+      if (!valid()) return
+      // Outside the chat's folder, Hermes copies it to where it already is, under a second name: ours will do.
+      if (res.uploaded && res.path) void api.delete('/api/files', { path: res.path }, on(hermes)).catch(() => {})
+      const ref = res.uploaded ? path : res.ref_path
+      if (ref) {
+        refs.push(fileRef(ref))
+        patchAttachment(id, itemId, i, { path: ref })
+      }
+    }
+  }
+  return refs
+}
+
+/**
  * Get a message to Hermes: its files up, then its words. Run again by Try
- * again, it sends only what didn't get there; a picture already up is queued
- * once more by where it is (still queued if Hermes kept the chat, gone if it
- * didn't: once either way).
+ * again, it sends only what didn't get there.
  */
 async function deliver(
   id: string,
@@ -1825,54 +1881,8 @@ async function deliver(
       patch(id, (c) => (isBusy(c) ? undefined : { status: 'thinking' }))
     }
     if (!steer) asking()
-    const refs: string[] = []
-    let dir: string | undefined
-    for (const [i, file] of files.entries()) {
-      const up = attachmentOf(id, itemId, i)?.path
-      if (isPhoto(file)) {
-        if (up) {
-          await onChat(id, 'image.detach', { path: up })
-          if (!valid()) return
-          await onChat(id, 'image.attach', { path: up })
-          if (!valid()) return
-          continue
-        }
-        const photo = await fitPhoto(file)
-        const data = await dataUrl(photo)
-        if (!valid()) return
-        const res = await onChat<{ path?: string }>(id, 'image.attach_bytes', {
-          content_base64: data.split(',')[1] ?? '',
-          filename: photo.name || 'image.png',
-        })
-        if (!valid()) return
-        if (res.path) {
-          patchAttachment(id, itemId, i, { path: res.path })
-          if (file.name) rememberUpload(res.path, file.name)
-        }
-      } else {
-        if (up) {
-          refs.push(fileRef(up))
-          continue
-        }
-        // Onto Hermes's disk, then attached from there. (PDFs too: pdf.attach
-        // needs poppler, which Hermes may not have.)
-        dir ??= await attachmentsDir(chat.profile)
-        if (!valid()) return
-        const path = await upload(file, dir, (progress) => patchAttachment(id, itemId, i, { progress }), hermesOf(chat.profile)).finally(() =>
-          patchAttachment(id, itemId, i, { progress: undefined }),
-        )
-        if (!valid()) return
-        const res = await onChat<{ path?: string; ref_path?: string; uploaded?: boolean }>(id, 'file.attach', { path })
-        if (!valid()) return
-        // Outside the chat's folder, Hermes copies it to where it already is, under a second name: ours will do.
-        if (res.uploaded && res.path) void api.delete('/api/files', { path: res.path }, on(hermesOf(chat.profile))).catch(() => {})
-        const ref = res.uploaded ? path : res.ref_path
-        if (ref) {
-          refs.push(fileRef(ref))
-          patchAttachment(id, itemId, i, { path: ref })
-        }
-      }
-    }
+    const refs = await untilThere(hermes, () => bring(id, itemId, files, chat.profile, valid))
+    if (!refs || !valid()) return
     // What the chat's routines reported since your last message goes along, and once, how they report here.
     const found = reports.get(id)?.(lastAsked(getChat(id)?.items ?? [], itemId)) ?? []
     const routines = found.length > 0 || chat.items.some((i) => i.kind === 'tool' && !!i.routineId)

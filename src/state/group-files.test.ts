@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/hermes/gateway', () => ({ rpc: vi.fn() }))
+vi.mock('@/hermes/gateway', () => ({ rpc: vi.fn(), untilThere: (_hermes: string | null, send: () => Promise<unknown>) => send() }))
 
 const { fileName, isText, photoBudget, sniff, uploadError, uploadToGroup, wireType, GROUP_LIMITS } =
   await import('./group-files')

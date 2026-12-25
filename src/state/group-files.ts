@@ -4,7 +4,7 @@
 // is what it says it is, so what goes up is named by its first bytes, not by
 // what the browser guessed.
 
-import { rpc } from '@/hermes/gateway'
+import { rpc, untilThere } from '@/hermes/gateway'
 import { firstHermes, homeOf } from '@/hermes/instance'
 import { stillOn } from '@/state/kept'
 import { fitPhoto, isPhoto } from '@/features/media/upload'
@@ -55,20 +55,22 @@ export async function uploadToGroup(
   const sniffed = sniff(bytes.subarray(0, 16))
   const { kind, mime } = wireType(sendable.type, sniffed, !sniffed && /^text\//i.test(sendable.type) && isText(bytes))
   const data = base64(bytes)
-  const taken = await rpc<RoomFile>(
-    'groups.attachment.upload',
-    {
-      room_id: room,
-      upload_id: uploadId,
-      kind,
-      name: fileName(sendable.name, kind === 'image' ? `photo.${mime.split('/')[1]}` : 'file'),
-      mime,
-      data_base64: data,
-    },
-    // It goes in one piece: give a slow connection time, at 50 KB a second.
-    Math.max(120_000, sendable.size / 50),
-    hermes,
-    valid,
+  const taken = await untilThere(hermes, () =>
+    rpc<RoomFile>(
+      'groups.attachment.upload',
+      {
+        room_id: room,
+        upload_id: uploadId,
+        kind,
+        name: fileName(sendable.name, kind === 'image' ? `photo.${mime.split('/')[1]}` : 'file'),
+        mime,
+        data_base64: data,
+      },
+      // It goes in one piece: give a slow connection time, at 50 KB a second.
+      Math.max(120_000, sendable.size / 50),
+      hermes,
+      valid,
+    ),
   )
   const { attachment_id, name, size } = taken
   return { attachment_id, kind: taken.kind ?? kind, name, size, mime: taken.mime ?? mime }
