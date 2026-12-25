@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { AllChats } from './all-chats'
 import { agentsKey, toSummary } from '@/state/agents'
 import { saidKey } from '@/state/said'
-import { api } from '@/hermes/rest'
+import { api, HermesError } from '@/hermes/rest'
 import { directChats } from './feed'
 import { fetchRoutineRuns, routineRunsKey, type RoutineNews } from '@/state/routines'
 
@@ -13,7 +13,7 @@ vi.mock('@/state/connection', () => ({ useServers: () => [], useHermesIds: () =>
 vi.mock('wouter', () => ({ Link: 'a' }))
 vi.mock('./groups', () => ({ useGroupRows: () => [] }))
 vi.mock('./time', () => ({ useTimeLabel: () => '4:00', shortTime: () => '4:00' }))
-vi.mock('@/state/reach', () => ({ useAwayOn: () => false }))
+vi.mock('@/state/reach', () => ({ useAwayOn: () => false, usePastBlip: () => false }))
 vi.mock('@/features/connection/unreachable', () => ({ useUnreachable: () => undefined }))
 vi.mock('@/features/connection/tag', () => ({ useServerTags: () => () => undefined }))
 vi.mock('@/ui/buddy', () => ({ Buddy: ({ still }: { still?: boolean }) => <span data-still={still || undefined} /> }))
@@ -67,6 +67,19 @@ it.each([false, true])('keeps the marks on the rows and moves a main reply ahead
   const after = render()
   expect(after.indexOf('Main chat')).toBeLessThan(after.indexOf('Rain check'))
   client.clear()
+})
+
+it('says at once that Hermes won’t give a list, and gives one that got lost on its way a moment', () => {
+  const says = (status: number) => {
+    const client = new QueryClient()
+    client.setQueryData(agentsKey, [{ id: 'scout', name: 'Scout', hue: 24 }])
+    client.setQueryData(['home-pages', null, null], { parts: [] })
+    client.getQueryCache().find({ queryKey: ['home-pages', null, null] })!.setState({ status: 'error', error: new HermesError(status, '') })
+    return renderToStaticMarkup(<QueryClientProvider client={client}>
+      <AllChats actions={actions} compact>{null}</AllChats>
+    </QueryClientProvider>).includes('Can’t reach all your chats right now.')
+  }
+  expect([403, 500, 0, 502].filter(says)).toEqual([403, 500])
 })
 
 it('refreshes the individual pages after a short aggregate instead of starting over at page one', () => {

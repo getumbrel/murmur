@@ -3,7 +3,8 @@
 // fires several times per turn. They wait to hear which chats are mid-turn
 // first, so one that has just started working is held in place rather than
 // jumping ahead (state/status.ts). An agent saving a login mid-chat refreshes
-// its passwords the same way.
+// its passwords the same way. And what couldn't be read while Hermes was out
+// of reach is asked for again the moment it's back.
 
 import type { Query, QueryClient } from '@tanstack/react-query'
 import { gateway, type GatewayEvent } from '@/hermes/gateway'
@@ -62,6 +63,11 @@ export function wireSessionLists(qc: QueryClient) {
         if (now.place && was.place === now.place && (now.place.project !== project || now.place.cwd !== cwd)) chatPlaced(id, { project, cwd })
       }
     }
+  })
+  // (Not what's never asked twice by itself: a look at an email account is a real sign-in.)
+  const missed = ({ state, options }: Query) => state.fetchFailureCount > 0 && options.retry !== false
+  gateway.onState((state) => {
+    if (state === 'open') void qc.refetchQueries({ type: 'active', predicate: missed })
   })
   let timer: ReturnType<typeof setTimeout> | undefined
   const later = new Map<string, ReturnType<typeof setTimeout>>()

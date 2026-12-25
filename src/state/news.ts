@@ -7,7 +7,7 @@
 //
 // API for the screens:
 //
-//   useNews()          the record, react-query key ['murmur', 'news']. Asked once a visit; an error is no news.
+//   useNews()          the record, react-query key ['murmur', 'news']. Asked once a visit, and again if it got lost; an error is no news.
 //   useSeeNews()       (version) => that release's news has been seen (or, on a fresh Murmur, the release it started on).
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'

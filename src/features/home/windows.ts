@@ -1,9 +1,11 @@
 import { useRef } from 'react'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { agentIdOn, byHermes, hermesOf, profileOf } from '@/hermes/instance'
+import { isOpen } from '@/hermes/gateway'
 import { api, HermesError, on } from '@/hermes/rest'
 import type { Agent } from '@/state/agents'
 import { stillOn } from '@/state/kept'
+import { usePastBlip } from '@/state/reach'
 import { readsOn } from '@/state/seen'
 import { filters, nextOffset, PAGE, type Page, type Stored } from '@/features/agent-page/pages'
 
@@ -107,15 +109,24 @@ export async function readWindows(source: Source, before: Part[], more: boolean,
   return parts
 }
 
+const among = (error: unknown, ...statuses: number[]) => error instanceof HermesError && statuses.includes(error.status)
+const refused = (error: unknown) => among(error, 401, 403)
+/** Not a word from Hermes: Murmur couldn't be reached, or couldn't reach it. */
+const unanswered = (error: unknown) => among(error, 0, 502)
+
 export async function readListing(source: Source, before: Part[], more: boolean, signal: AbortSignal,
   prefix: Part[] = [], changed?: string[] | null): Promise<Listing> {
   const { server, owner } = source
   const valid = stillOn(server)
   const read: Read = async (offset, limit) => {
     const path = owner ? '/api/sessions?profile=' + encodeURIComponent(owner) + '&' : '/api/profiles/sessions?'
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(owner ? 10000 : 4000)])
+    const late = AbortSignal.timeout(owner ? 10000 : 4000)
     const complete = readsOn(server)
-    const page = await api.get<Page>(path + 'limit=' + limit + '&offset=' + offset + '&' + filters + ',bot_room', on(server, { signal: deadline }))
+    const page = await api.get<Page>(path + 'limit=' + limit + '&offset=' + offset + '&' + filters + ',bot_room',
+      on(server, { signal: AbortSignal.any([signal, late]) })).catch(error => {
+      // With the line up it's there, only too slow.
+      throw late.aborted && isOpen(server) ? new Error('Slow list') : error
+    })
     if (!valid() || signal.aborted || !usable(page, offset, limit, !owner)) throw new Error('Incomplete list')
     if (owner) page.sessions = page.sessions.map(row => ({ ...row, profile: profileOf(owner) }))
     complete(page.sessions)
@@ -132,7 +143,8 @@ export async function readListing(source: Source, before: Part[], more: boolean,
     }
     return { parts }
   } catch (error) {
-    if (signal.aborted || !valid() || owner) throw error
+    // Only Hermes itself can show it won't list its agents together, not a request that got lost.
+    if (signal.aborted || !valid() || owner || unanswered(error)) throw error
     return { individual: true, parts: before }
   }
 }
@@ -143,7 +155,8 @@ function useSources(sources: Source[]) {
   const pages = useQueries({ queries: sources.map(source => {
     const queryKey = key(source)
     return {
-      queryKey, staleTime: 15_000, retry: false,
+      queryKey, staleTime: 15_000,
+      retry: (failures: number, error: unknown) => failures < 1 && unanswered(error),
       // Once the combined answer falls short, refresh the individual
       // lists for the life of this listing. Starting again at page one
       // would lose the older pages on the next change to any chat.
@@ -158,9 +171,10 @@ function useSources(sources: Source[]) {
   }) })
   return sources.map((source, i) => {
     const result = pages[i]
-    const denied = result.error instanceof HermesError && [401, 403].includes(result.error.status)
+    const denied = refused(result.error)
     return {
       source, denied, data: denied ? undefined : result.data, failed: result.isError || result.isPaused,
+      lost: result.isPaused || unanswered(result.error),
       at: denied ? result.errorUpdatedAt : result.dataUpdatedAt, busy: result.isFetching, retry: result.refetch,
       load: () => {
         advance.current.add(JSON.stringify(key(source)))
@@ -225,8 +239,11 @@ export function useWindows(agents: Agent[]) {
       cutoff = Math.max(cutoff, frontier(data.parts).cutoff)
   }
   const ready = active.filter(r => !r.busy && next.some(n => n.server === r.source.server && n.owner === r.source.owner))
-  const busy = !ready.length && readings.some(r => r.busy)
+  // One that got lost is only a longer wait at first: a phone that wakes mostly has its answer a moment later.
+  const lasting = usePastBlip(failed.some(r => r.lost))
+  const short = failed.some(r => lasting || !r.lost)
+  const busy = !ready.length && (readings.some(r => r.busy) || (!!failed.length && !short))
   const load = () => Promise.all(ready.length ? ready.map(r => r.load()) : failed.map(r => r.retry()))
-  const paging = { busy, more: busy || !!next.length || !!failed.length, load, failed: !!failed.length && !next.length }
-  return { parts, heads, answered, denied, cutoff, paging, failed: !!failed.length }
+  const paging = { busy, more: busy || !!next.length || short, load, failed: short && !next.length }
+  return { parts, heads, answered, denied, cutoff, paging, failed: short }
 }

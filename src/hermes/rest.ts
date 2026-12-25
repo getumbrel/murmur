@@ -39,6 +39,8 @@ export type Init = RequestInit & { hermes?: string | null }
 /** For a call that names no agent: the Hermes to ask. */
 export const on = (hermes: string | null | undefined, init: RequestInit = {}): Init => ({ ...init, hermes })
 
+const unreachable = () => new HermesError(0, 'Can’t reach Hermes. Check that it’s running.')
+
 async function request<T>(method: string, path: string, body?: unknown, init?: Init): Promise<T> {
   const { hermes: said, ...rest } = init ?? {}
   // To the Hermes of the agent the path names (route.ts), or the one said.
@@ -63,9 +65,10 @@ async function request<T>(method: string, path: string, body?: unknown, init?: I
   } catch {
     // (Refused, the restart isn't happening.)
     if (restart) endRestart(to.hermes)
-    throw new HermesError(0, 'Can’t reach Hermes. Check that it’s running.')
+    throw unreachable()
   }
-  const text = await res.text()
+  // (An answer cut off halfway is as good as none.)
+  const text = await res.text().catch(() => Promise.reject(unreachable()))
   const data = text ? safeJson(text) : null
   if (!res.ok) {
     if (restart) endRestart(to.hermes)

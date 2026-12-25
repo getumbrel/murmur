@@ -23,6 +23,40 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+it('asks again for what couldn’t be read while Hermes was away, once it’s back', async () => {
+  let turn!: Parameters<typeof gateway.onState>[0]
+  vi.spyOn(gateway, 'onState').mockImplementation((fn) => {
+    turn = fn
+    return () => {}
+  })
+  listen()
+  let away = true
+  const read = vi.fn(async (name: string) => {
+    if (away && name !== 'fine') throw new Error('Away')
+    return name
+  })
+  const names = ['fine', 'given up', 'about to be asked', 'never twice', 'off screen']
+  const off = names.map((name) => {
+    client.setQueryData([name], 'as it was')
+    return new QueryObserver(client, {
+      queryKey: [name],
+      queryFn: () => read(name),
+      retry: name === 'never twice' ? false : 1,
+      retryDelay: name === 'about to be asked' ? 60_000 : 1000,
+    }).subscribe(() => {})
+  })
+  off[4]()
+  await vi.advanceTimersByTimeAsync(5000)
+  away = false
+  read.mockClear()
+  turn('closed', null)
+  expect(read).not.toHaveBeenCalled()
+  turn('open', null)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(read.mock.calls.flat()).toEqual(['given up', 'about to be asked'])
+  off.forEach((stop) => stop())
+})
+
 it('refreshes an inactive list that holds a renamed chat when another device changes it', async () => {
   const emit = listen()
   const key = ['chats', 'default']

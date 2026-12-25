@@ -5,6 +5,8 @@ import { frontier, readListing, readWindows, usable } from './windows'
 import { directChats, mergeFeed, shelves } from './feed'
 
 vi.mock('@/lib/transitions', () => ({}))
+let up = true
+vi.mock('@/hermes/gateway', async original => ({ ...await original<typeof import('@/hermes/gateway')>(), isOpen: () => up }))
 
 const owner = { id: 'sky', name: 'Sky', isDefault: true, hue: 25, role: '' }
 const rows = Array.from({ length: 530 }, (_, i) => ({ id: 'n'+i, last_active: 600-i, profile: 'sky', message_count: 1 }))
@@ -72,6 +74,33 @@ it('switches incomplete combined answers to ordinary reads and respects an indiv
     const {parts} = await readListing(source,[],false,signal)
     expect(parts[0].page.sessions[0].profile).toBe('sky')
   } finally { get.mockRestore() }
+})
+
+it('leaves the combined list only for a Hermes that can’t give it, not for one that couldn’t be asked', async () => {
+  const get = vi.spyOn(api, 'get')
+  const late = vi.spyOn(AbortSignal, 'timeout')
+  const ask = () => readListing({ server: null }, [], false, new AbortController().signal)
+  try {
+    for (const status of [404, 500]) {
+      get.mockRejectedValueOnce(new HermesError(status, ''))
+      expect(await ask()).toMatchObject({ individual: true })
+    }
+    // Murmur out of reach, and Hermes out of Murmur's.
+    for (const status of [0, 502]) {
+      get.mockRejectedValueOnce(new HermesError(status, ''))
+      await expect(ask()).rejects.toMatchObject({ status })
+    }
+    // Too long a wait: for a Hermes that's there, and for one that isn't.
+    late.mockReturnValue(AbortSignal.abort())
+    get.mockRejectedValue(new HermesError(0, ''))
+    expect(await ask()).toMatchObject({ individual: true })
+    up = false
+    await expect(ask()).rejects.toMatchObject({ status: 0 })
+  } finally {
+    up = true
+    get.mockRestore()
+    late.mockRestore()
+  }
 })
 
 it('keeps the combined prefix while a slower individual list catches up', async () => {

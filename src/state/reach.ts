@@ -15,7 +15,7 @@
 // A Hermes that Murmur is restarting isn't away: the island says it's
 // restarting, for as long as that takes (hermes/restarts.ts).
 
-import { useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { gateway, stateOfAll, useAway as useHermesAway, useConnection } from '@/hermes/gateway'
 import { hermesIds, onHermesIds } from '@/hermes/instance'
@@ -23,6 +23,7 @@ import { everyHermes } from '@/hermes/kept'
 import { isRestarting, noteRestarts, useRestarting } from '@/hermes/restarts'
 import { openedKept } from '@/lib/keep-app'
 import { isNative } from '@/lib/native'
+import { useVisible } from '@/lib/use-visible'
 
 export type Away = 'offline' | 'murmur' | 'hermes'
 
@@ -70,6 +71,20 @@ const everOpened = () => everyHermes().some((hermes) => useConnection.getState(h
 
 /** Blips shorter than this are never mentioned. A phone that slept is mostly back within two seconds. */
 export const BLIP_MS = 2500
+/** Whether something has been out of reach for longer than that, with someone looking all the while. */
+export function usePastBlip(lost: boolean) {
+  const seen = useVisible()
+  const [past, setPast] = useState(false)
+  useEffect(() => {
+    if (!lost || !seen) return
+    const timer = setTimeout(() => setPast(true), BLIP_MS)
+    return () => {
+      clearTimeout(timer)
+      setPast(false)
+    }
+  }, [lost, seen])
+  return past
+}
 /** How long Hermes alone may be away before it's said: longer once it has been reached, as a restart is likelier. */
 const hermesPatience = (everOpened: boolean) => (everOpened ? 12_000 : 6000)
 const LOOK_AGAIN_MS = 8000

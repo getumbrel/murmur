@@ -3,10 +3,11 @@ import { afterAll, beforeAll, beforeEach, expect } from 'vitest'
 import type { Page, WebSocketRoute } from 'playwright'
 import { inBrowser, openBrowser } from '@/ui/browser-page'
 
-// What the notice about the connection says, and when, as a phone sees it: put away, picked up again, out of reach.
+// What's said about the connection, and when, as a phone sees it: put away, picked up again, out of reach. The notice
+// says it, and Home's list where chats are missing.
 
 declare global {
-  /** Everything the notice has said since that was last read. */
+  /** Everything that has been said since that was last read. */
   var notices: string[]
   /** What the page has asked for and isn't answered yet. */
   var asking: number
@@ -17,6 +18,9 @@ let page: Page
 let murmur = true
 let hermes = true
 let socket: WebSocketRoute | undefined
+/** The chats Hermes has, and what it has been asked for them. */
+let chats: string[]
+let asked: string[]
 
 beforeAll(async () => {
   page = await openBrowser(new URL('./connection-banner.page.tsx', import.meta.url), { reducedMotion: 'reduce' })
@@ -25,13 +29,22 @@ beforeAll(async () => {
     else void dialed.close()
   })
   await page.route('**/murmur/**', (route) => (murmur ? route.fulfill({ json: {} }) : route.abort()))
+  await page.route('**/hermes/api/**', (route) => {
+    const { pathname, searchParams } = new URL(route.request().url())
+    if (!murmur) return route.abort()
+    if (!hermes) return route.fulfill({ status: 502, json: { error: 'hermes_unreachable' } })
+    if (!pathname.endsWith('/sessions') || searchParams.has('source')) return route.fulfill({ status: 404, json: {} })
+    asked.push(pathname)
+    const sessions = chats.map((title, i) => ({ id: title, title, profile: 'default', message_count: 2, last_active: 1_700_000_000 - i }))
+    return route.fulfill({ json: { sessions, total: sessions.length } })
+  })
   await page.addInitScript(() => {
     let front = true
     Object.defineProperty(document, 'visibilityState', { get: () => (front ? 'visible' : 'hidden') })
     Object.defineProperty(document, 'hidden', { get: () => !front })
     addEventListener('test:front', (event) => {
       front = (event as CustomEvent<boolean>).detail
-      document.dispatchEvent(new Event('visibilitychange'))
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
     })
     globalThis.asking = 0
     const { fetch, WebSocket } = globalThis
@@ -45,8 +58,8 @@ beforeAll(async () => {
     }
     globalThis.notices = []
     new MutationObserver(() => {
-      const words = document.querySelector('[data-connection-notice]')?.textContent ?? ''
-      if (words && notices.at(-1) !== words) notices.push(words)
+      for (const { textContent: words } of document.querySelectorAll('[data-connection-notice], ul ~ p'))
+        if (words && !notices.includes(words)) notices.push(words)
     }).observe(document, { subtree: true, childList: true, characterData: true })
   })
   await page.clock.install()
@@ -56,8 +69,11 @@ beforeEach(async () => {
   if (!page) return
   murmur = hermes = true
   socket = undefined
+  chats = ['Ferry to Naxos']
+  asked = []
   await page.goto('https://murmur.test/')
   await expect.poll(() => socket).toBeDefined()
+  await page.getByText('Ferry to Naxos').waitFor()
 })
 
 const front = (yes: boolean) => page.evaluate((yes) => void dispatchEvent(new CustomEvent('test:front', { detail: yes })), yes)
@@ -74,17 +90,87 @@ async function drop() {
 }
 const said = () => page.evaluate(() => notices.splice(0).join(' | '))
 
-inBrowser('says nothing when the connection went while the phone slept and is soon back', async () => {
+inBrowser('says nothing when the connection went while the phone slept and is soon back, with what’s new', async () => {
   await front(false)
   murmur = false
   await drop()
   await pass(20)
+  chats.unshift('Rooms in Naxos')
   await front(true)
   await pass(1)
   murmur = true
   await pass(4)
   expect(socket).toBeDefined()
   expect(await said()).toBe('')
+  expect(await page.getByText('Rooms in Naxos').count()).toBe(1)
+  // Lost on its way, the list is asked for again as it was, not agent by agent.
+  expect(new Set(asked)).toEqual(new Set(['/hermes/api/profiles/sessions']))
+})
+
+inBrowser('asks again for the chats that got lost on their way over a connection that’s still there', async () => {
+  await front(false)
+  await pass(20)
+  chats.unshift('Rooms in Naxos')
+  murmur = false
+  await front(true)
+  await pass(0.5)
+  murmur = true
+  await pass(1.5)
+  expect(await page.getByText('Rooms in Naxos').count()).toBe(1)
+  expect(await said()).toBe('')
+})
+
+inBrowser('says that chats are missing once it lasts, until they’re there', async () => {
+  await front(false)
+  murmur = false
+  await drop()
+  await pass(20)
+  chats.unshift('Rooms in Naxos')
+  await front(true)
+  await pass(6)
+  expect(await said()).toContain('Can’t reach all your chats right now.')
+  murmur = true
+  await pass(4)
+  expect(await page.getByText('Can’t reach all your chats').count()).toBe(0)
+  expect(await page.getByText('Rooms in Naxos').count()).toBe(1)
+  await said()
+  // The next time starts over, and only counts while someone's looking.
+  await front(false)
+  await pass(20)
+  murmur = false
+  await front(true)
+  await pass(2)
+  await front(false)
+  await pass(20)
+  await front(true)
+  await pass(0.5)
+  expect(await said()).not.toContain('Can’t reach all your chats')
+})
+
+inBrowser('never takes chats it can’t ask for yet for none', async () => {
+  murmur = false
+  await page.goto('https://murmur.test/')
+  await pass(2)
+  expect(await said()).toBe('')
+  await pass(4)
+  expect(await said()).toContain('Can’t reach all your chats right now.')
+  murmur = true
+  await pass(5)
+  expect(await said()).not.toContain('No chats yet')
+  expect(await page.getByText('Ferry to Naxos').count()).toBe(1)
+})
+
+inBrowser('says nothing while the phone finds its network', async () => {
+  await front(false)
+  await pass(20)
+  await page.context().setOffline(true)
+  chats.unshift('Rooms in Naxos')
+  await front(true)
+  await pass(2)
+  await page.context().setOffline(false)
+  await pass(2)
+  expect(await said()).toBe('')
+  expect(await page.getByText('Rooms in Naxos').count()).toBe(1)
 })
 
 inBrowser('says what’s out of reach once it stays so, and that it’s back, with nothing else between', async () => {
@@ -93,7 +179,7 @@ inBrowser('says what’s out of reach once it stays so, and that it’s back, wi
   await pass(2)
   expect(await said()).toBe('')
   await pass(2)
-  expect(await said()).toContain('Can’t reach Murmur')
+  expect(await said()).toContain('Can’t reach your agent')
   murmur = true
   await pass(5)
   const words = await said()
