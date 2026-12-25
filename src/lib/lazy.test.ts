@@ -88,17 +88,48 @@ inBrowser('leaves the chat standing around a message that can’t be drawn, and 
   await see('Mended', 'p')
 })
 
+/** Murmur's own page, its code where the build puts it. */
+const murmur = readFileSync(new URL('../../index.html', import.meta.url), 'utf8').replace('/src/main.tsx', '/assets/index.js')
+const code = `root.innerHTML = '<p>Murmur</p>'; dispatchEvent(new Event('murmur:here'))`
+
 inBrowser('asks for the page again when its own code was cut off', async () => {
-  const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8')
   let asked = 0
-  await page.route('https://murmur.test/index.html', (route) => route.fulfill({ contentType: 'text/html', body: html }))
-  await page.route('**/src/main.tsx', (route) =>
-    ++asked < 3
-      ? route.abort('connectionreset')
-      : route.fulfill({ contentType: 'text/javascript', body: `root.innerHTML = '<p>Murmur</p>'; dispatchEvent(new Event('murmur:here'))` }),
+  await page.route('https://murmur.test/index.html', (route) => route.fulfill({ contentType: 'text/html', body: murmur }))
+  await page.route('**/assets/index.js', (route) =>
+    ++asked < 3 ? route.abort('connectionreset') : route.fulfill({ contentType: 'text/javascript', body: code }),
   )
   await page.goto('https://murmur.test/index.html')
   await see('Murmur', 'p')
   expect(asked).toBe(3)
   expect(await page.evaluate(() => sessionStorage.length)).toBe(0)
+})
+
+inBrowser.each(['before', 'after'])('asks for the page six more times when its styles never come, said %s its code runs, and not once more for what something else put in it', async (when) => {
+  let asked = 0
+  let missing = 'added.js'
+  const html = murmur
+    // Its waits are over a hundred times sooner.
+    .replace('<head>', '<head><script>var later = setTimeout; setTimeout = (go, wait) => later(go, wait / 100)</script>')
+    .replace('</head>', '<link rel="stylesheet" href="/assets/list.css"><link rel="stylesheet" href="/assets/index.css"></head>')
+    // (On a busy phone it can come to that by itself: the code waits for the styles, but not for what's said of them.)
+    .replace('type="module"', when === 'after' ? 'async type="module"' : 'type="module"')
+    .replace('</body>', '<script src="https://elsewhere.test/added.js"></script></body>')
+  await page.route(/index\.html|assets|added/, async (route) => {
+    const url = route.request().url()
+    if (url.endsWith(missing)) return void setTimeout(() => route.abort().catch(() => {}), when === 'after' ? 50 : 0)
+    if (url.endsWith('.js')) return route.fulfill({ contentType: 'text/javascript', body: code })
+    if (url.endsWith('.css')) return route.fulfill({ contentType: 'text/css', body: 'p { color: teal }' })
+    asked++
+    return route.fulfill({ contentType: 'text/html', body: html })
+  })
+  await page.goto('https://murmur.test/index.html')
+  await see('Murmur', 'p')
+  await page.waitForTimeout(500)
+  expect(asked).toBe(1)
+
+  missing = '.css'
+  await page.goto('https://murmur.test/index.html')
+  await expect.poll(() => asked).toBe(8)
+  await page.waitForTimeout(500)
+  expect(asked).toBe(8)
 })

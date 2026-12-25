@@ -40,18 +40,26 @@
     <!-- Without its code or its styles (the connection dropped as it opened) the page would stay empty for good. It's
          loaded again instead, a little later each time: if the server is away by then, the Murmur this device keeps opens. -->
     <script>
+      var due
       function again(e) {
-        if (e.target.localName !== 'script' && e.target.rel !== 'stylesheet') return
+        // Murmur's own files only: it opens without what a proxy or an extension adds to the page, which may never come.
+        if (due || e.target === window || !e.target.matches('script[src^="/assets/"], [rel="stylesheet"][href^="/assets/"]')) return
         var tries = Number(sessionStorage.getItem('murmur:tries'))
         if (tries > 5) return
         sessionStorage.setItem('murmur:tries', tries + 1)
-        setTimeout(function () { location.reload() }, 500 * Math.pow(2, tries))
+        due = setTimeout(function () { location.reload() }, 500 * Math.pow(2, tries))
       }
       addEventListener('error', again, true)
-      // It's all here (src/main.tsx).
+      // Its code is here (src/main.tsx). With a style missing the count stays: the browser may yet have to say that it is.
       addEventListener('murmur:here', function () {
         removeEventListener('error', again, true)
-        try { sessionStorage.removeItem('murmur:tries') } catch (e) {}
+        var all = true
+        document.querySelectorAll('[rel="stylesheet"][href^="/assets/"]').forEach(function (link) {
+          try { if (link.sheet.cssRules.length) return } catch (e) {}
+          all = false
+          link.onerror = again
+        })
+        if (all) try { sessionStorage.removeItem('murmur:tries') } catch (e) {}
       })
     </script>
     <!-- The first frame is already the app's colour, so the splash fades in from nothing. -->
