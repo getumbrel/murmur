@@ -862,13 +862,6 @@ public final class Relay: @unchecked Sendable {
       generation: generation, address: address)
   }
 
-  /// Sends a pre-encoded Live Activity registration/removal JSON body to `serverId` (or the currently open Murmur when `nil`).
-  /// Returns the HTTP status code, or `0` if the method is invalid, the target server is no longer known, or it couldn't be reached.
-  public func activity(method: String, body: Data, for serverId: String? = nil) async -> Int {
-    guard ["POST", "DELETE"].contains(method) else { return 0 }
-    return await sendActivity(method: method, body: body, for: serverId) ?? 0
-  }
-
   func cookiesForActivity(_ id: String) -> String? {
     id == known.current ? pageCookies : nil
   }

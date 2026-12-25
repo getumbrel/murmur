@@ -102,18 +102,18 @@ final class LiveWorkTests: XCTestCase {
     // Current server is B; open a page on B with B's session cookie.
     _ = await Page(relay: relay).open("/", [.init("Cookie", "murmur_session=secret-b")])
 
-    let body = Data(#"{"address":"https://push.example/apns-live/aa"}"#.utf8)
+    let address = "https://push.example/apns-live/aa"
     // Targeting A explicitly sends ONLY to A and MUST NOT send B's cookies.
-    let statusA = await relay.activity(method: "DELETE", body: body, for: idA)
+    let statusA = await relay.activity("DELETE", address: address, for: idA)
     XCTAssertEqual(statusA, 200)
     XCTAssertEqual(a.requests.count, 1)
     XCTAssertEqual(a.requests.first?.method, "DELETE")
     XCTAssertNil(a.requests.first?["Cookie"])
     XCTAssertFalse(b.requests.contains { $0.method == "DELETE" })
 
-    // Targeting an unknown server returns 0 without dialing anything.
-    let unknown = await relay.activity(method: "DELETE", body: body, for: String(repeating: "ff", count: 32))
-    XCTAssertEqual(unknown, 0)
+    // Targeting an unknown server returns nothing, without dialing anything.
+    let unknown = await relay.activity("DELETE", address: address, for: String(repeating: "ff", count: 32))
+    XCTAssertNil(unknown)
   }
 
   func testTellsMurmurWhereAnActivityIsSignedInAsThePageIs() async throws {

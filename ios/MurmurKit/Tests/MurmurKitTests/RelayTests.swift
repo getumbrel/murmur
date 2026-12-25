@@ -92,8 +92,11 @@ final class RelayTests: XCTestCase {
 
     let noCookie = await page.get("/murmur/session", cookie: false)
     XCTAssertEqual(noCookie?.status, 403)
-    let wrongCookie = await page.get("/murmur/session", [.init("Cookie", "\(Relay.cookie)=guess")], cookie: false)
-    XCTAssertEqual(wrongCookie?.status, 403)
+    // A guess, and the real one with something added, cut short, or left out.
+    for key in ["guess", relay.secret + "x", String(relay.secret.dropLast()), ""] {
+      let wrongCookie = await page.get("/murmur/session", [.init("Cookie", "\(Relay.cookie)=\(key)")], cookie: false)
+      XCTAssertEqual(wrongCookie?.status, 403, key)
+    }
     // A name some other site pointed at this device.
     let rebound = await page.send(page.head("GET", "/murmur/session", host: "evil.example:\(relay.port)"))
     XCTAssertEqual(rebound?.status, 403)
@@ -132,6 +135,8 @@ final class RelayTests: XCTestCase {
     XCTAssertEqual(posted?.status, 403)
     let older = await page.send(page.head("POST", "/murmur/login", [.init("Origin", other)]), body: Data("{}".utf8))
     XCTAssertEqual(older?.status, 403)
+    let mixed = await page.send(page.head("POST", "/murmur/login", [.init("Origin", other), .init("Sec-Fetch-Site", "same-origin")]), body: Data("{}".utf8))
+    XCTAssertEqual(mixed?.status, 403)
     let call = await page.get("/__app/api/state", [.init("Sec-Fetch-Site", "same-site")])
     XCTAssertEqual(call?.status, 403)
     let forget = await page.send(page.head("POST", "/__app/api/forget", [.init("Origin", other)]))
@@ -146,6 +151,10 @@ final class RelayTests: XCTestCase {
     XCTAssertEqual(plain?.status, 200)
     let state = await page.get("/__app/api/state", [.init("Sec-Fetch-Site", "same-origin")])
     XCTAssertEqual(state?.status, 200)
+    // One that doesn't say how long it is isn't read.
+    let endless = await page.send(page.head("POST", "/__app/api/forget", [.init("Origin", "http://\(page.host)"), .init("Transfer-Encoding", "chunked")]))
+    XCTAssertEqual(endless?.status, 400)
+    XCTAssertNotNil(relay.server)
     // Looking is no harm from anywhere: a picture asked for by another page gets its answer.
     let looked = await page.get("/murmur/session", [.init("Sec-Fetch-Site", "same-site")])
     XCTAssertEqual(looked?.status, 200)
@@ -478,7 +487,7 @@ final class RelayTests: XCTestCase {
 
     // Upgrade on unauthenticated return is refused.
     let wsReturn = await page.send(page.head("GET", "/murmur/sign-in/return?code=1", [
-      .init("Upgrade", "websocket"), .init("Connection", "Upgrade"),
+      .init("Upgrade", "websocket"), .init("Connection", "Upgrade"), .init("Origin", "http://\(page.host)"),
     ], cookie: false))
     XCTAssertEqual(wsReturn?.status, 403)
     let connUpgrade = await page.send(page.head("GET", "/hermes/api/mcp/oauth/callback/notion?code=1", [
@@ -545,6 +554,7 @@ final class RelayTests: XCTestCase {
       "\\\\localhost:8080/x",
       "/\\127.0.0.1:9999/x",
       "http://%31%32%37.0.0.1:9999/",
+      "http://127.0.0.1%09:9999/",
       "http://\t127.0.0.1:9999/",
       "http://2130706433:9999/",
       "http://0x7f000001:9999/",
@@ -595,12 +605,28 @@ final class RelayTests: XCTestCase {
     let untilClose = await Ask.send(via: dial, "GET", "/c", queue: relay.queue)
     XCTAssertEqual(try? untilClose.get().text, "whole-until-close")
 
-    // 4. Coalesced 103 Early Hints + 200 OK in a single write completes without hanging (both Ask and Exchange).
+    // 4. The same answer MUST fail when the connection breaks instead of ending.
+    let brokenOff = await Ask.send(via: { queue, _, done in
+      done(.success((wire: Wire(BrokenOff(after: "HTTP/1.1 200 OK\r\n\r\npartial"), queue: queue), as: upstairs.upstream)))
+    }, "GET", "/c", queue: relay.queue)
+    XCTAssertEqual(try? brokenOff.get().status, nil)
+
+    // 5. More than eight 1xx responses in a row MUST fail.
     upstairs.answer { _, _, wire in
-      let coalesced = "HTTP/1.1 103 Early Hints\r\nLink: </a.js>; rel=preload\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndone"
-      wire.write(Data(coalesced.utf8)) { _ in wire.finish() }
+      let hints = String(repeating: "HTTP/1.1 103 Early Hints\r\n\r\n", count: 9)
+      wire.write(Data((hints + "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").utf8)) { _ in wire.finish() }
     }
-    let askCoalesced = await Ask.send(via: dial, "GET", "/d", queue: relay.queue)
+    let onlyHints = await Ask.send(via: dial, "GET", "/d", queue: relay.queue)
+    XCTAssertEqual(try? onlyHints.get().status, nil)
+
+    // 6. Coalesced 103 Early Hints + 200 OK in a single write completes without waiting for the connection to close,
+    //    and without what's past its Content-Length (both Ask and Exchange).
+    upstairs.answer { _, _, wire in
+      let coalesced = "HTTP/1.1 103 Early Hints\r\nLink: </a.js>; rel=preload\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndoneTRAILING"
+      wire.write(Data(coalesced.utf8)) { _ in upstairs.queue.asyncAfter(deadline: .now() + 10) { wire.finish() } }
+    }
+    let began = Date()
+    let askCoalesced = await Ask.send(via: dial, "GET", "/e", queue: relay.queue)
     XCTAssertEqual(try? askCoalesced.get().status, 200)
     XCTAssertEqual(try? askCoalesced.get().text, "done")
 
@@ -609,7 +635,7 @@ final class RelayTests: XCTestCase {
     let exchangeText: String? = await withCheckedContinuation { continuation in
       Dial.open(local, queue: Page.queue) { result in
         guard case .success(let wire) = result else { return continuation.resume(returning: nil) }
-        wire.write(page.head("GET", "/e").serialized)
+        wire.write(page.head("GET", "/f").serialized)
         var raw = Data()
         func more() {
           wire.read { data, end in
@@ -627,6 +653,7 @@ final class RelayTests: XCTestCase {
     XCTAssertTrue(exchangeText?.contains("HTTP/1.1 103 Early Hints") == true)
     XCTAssertTrue(exchangeText?.contains("HTTP/1.1 200 OK") == true)
     XCTAssertTrue(exchangeText?.hasSuffix("\r\n\r\ndone") == true)
+    XCTAssertLessThan(Date().timeIntervalSince(began), 10)
   }
 
   func testTCPHalfCloseAllowsInFlightResponseToComplete() async throws {
@@ -690,6 +717,7 @@ final class RelayTests: XCTestCase {
     relay.queue.sync {
       relay.noteReached(for: idA, cookies: "murmur_session=from-a")
       relay.noteFailed(for: idA)
+      XCTAssertFalse(relay.justFailed)
       relay.noteReach(.unreachable, for: idA)
       XCTAssertNil(relay.reach)
     }
@@ -715,6 +743,21 @@ final class RelayTests: XCTestCase {
     defer { r.stop() }
     XCTAssertGreaterThan(r.port, 0)
   }
+}
+
+/// An answer whose connection breaks partway, which a stand-in Murmur's own can't be made to do.
+private final class BrokenOff: Carried, @unchecked Sendable {
+  private var said: Data?
+  init(after said: String) { self.said = Data(said.utf8) }
+
+  func read() async throws -> Data {
+    guard let next = said else { throw DialError.unreachable }
+    said = nil
+    return next
+  }
+  func write(_ data: Data) async throws {}
+  func finish() async {}
+  func cancel() {}
 }
 
 final class KeptTests: XCTestCase {
@@ -987,6 +1030,41 @@ final class KeptTests: XCTestCase {
     let screen = await page.open("/chat/1")
     XCTAssertEqual(screen?.status, 302)
     XCTAssertEqual(screen?.head["Location"], "/__app/")
+  }
+
+  func testForgettingAMurmurWhileItsAppIsStillArrivingKeepsNoneOfIt() async throws {
+    let upstairs = try Upstairs()
+    addTeardownBlock { upstairs.stop() }
+    let asked = expectation(description: "the app's file is asked for")
+    var arrive = {}
+    upstairs.answer { request, _, wire in
+      let reply = { (type: String, body: String) in
+        wire.write(Upstairs.response(200, [.init("Content-Type", type)], Data(body.utf8))) { _ in wire.finish() }
+      }
+      switch request.path {
+      case "/murmur/shell.json":
+        let hash = Build.sha256Hex(Data("app()".utf8))
+        reply("application/json", #"{"version":"v1","files":[{"path":"/assets/app-1.js","sha256":"\#(hash)"}]}"#)
+      case "/assets/app-1.js":
+        arrive = { reply("text/javascript", "app()") }
+        asked.fulfill()
+      default:
+        reply("text/html", "<!doctype html>v1")
+      }
+    }
+    let storage = folder()
+    let relay = try relay(to: upstairs, storage: storage)
+    _ = await Page(relay: relay).open("/")
+    await fulfillment(of: [asked], timeout: 5)
+
+    // Another Murmur is open by the time this one is forgotten.
+    relay.queue.sync {
+      relay.open(Server(remote: Remote(id: String(repeating: "d4", count: 32), port: upstairs.port)))
+      relay.forget(Self.murmurID)
+    }
+    upstairs.queue.sync { arrive() }
+    try await Task.sleep(nanoseconds: 300_000_000)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: storage.appendingPathComponent("kept/\(Self.murmurID)").path))
   }
 }
 
