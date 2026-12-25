@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeSocket, tick } from './fake-socket'
+import { GatewayTransportError } from './vendor/gateway-failure'
 
 // Each connection's first frame says where that Hermes keeps its chats; calls
 // wait for it, and go in that kind's words. A Hermes restarted the other way
@@ -62,7 +63,7 @@ describe('restarted to keep them in its gateway', () => {
     let valid = true
     const request = vi.spyOn(socket, 'request').mockImplementationOnce(async () => {
       socket.set('closed')
-      throw new Error('Lost connection to Hermes')
+      throw new GatewayTransportError('disconnected', 'Lost connection to Hermes')
     })
     try {
       const pending = rpc('prompt.submit', { session_id: 's1', text: 'Tea' }, undefined, null, () => valid)

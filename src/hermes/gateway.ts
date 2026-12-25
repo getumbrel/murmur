@@ -19,6 +19,7 @@ import {
   type GatewayEventName,
 } from './vendor/json-rpc-gateway'
 import type { ServerRequest as WireRequest } from './vendor/json-rpc-channel'
+import { GatewayTransportError } from './vendor/gateway-failure'
 import { decideLivenessForceClose, LIVENESS_REPROBE_DELAY_MS, probeGatewayLiveness } from './vendor/gateway-liveness-policy'
 import { chatModelOf, gatewayWire, READY_WAIT_MS, type ChatModel, type GatewayWire, type Prompt } from '@shared/chat-wire.ts'
 import { HermesError, SESSION_CHECK } from './rest'
@@ -239,7 +240,7 @@ function settleModel(link: Link, model: ChatModel) {
   if (model === 'gateway' && (!link.wire || was !== 'gateway')) {
     const wire: GatewayWire = gatewayWire(
       (method, params, timeoutMs) => {
-        if (link.wire !== wire || links.get(key(link.hermes)) !== link) throw new Error(NOT_CONNECTED)
+        if (link.wire !== wire || links.get(key(link.hermes)) !== link) throw new GatewayTransportError('not_connected', NOT_CONNECTED)
         return link.client.request(method, params, timeoutMs)
       },
       {
@@ -349,7 +350,7 @@ async function ask(link: Link) {
 
 /** Whether something was cut off with its connection: Hermes may not have it. */
 const cutOff = (e: unknown) =>
-  e instanceof HermesError ? e.status === 0 : e instanceof Error && (e.message.startsWith(LOST) || e.message === NOT_CONNECTED)
+  e instanceof HermesError ? e.status === 0 : e instanceof GatewayTransportError && (e.kind === 'disconnected' || e.kind === 'not_connected')
 
 /**
  * What isn't there until all of it is, such as a photo, a file or what was dictated: cut off with its connection (the
@@ -574,6 +575,11 @@ export async function rpc<T = Record<string, unknown>>(
     noteAnswer(to.hermes, result)
     if (!wire) noteOpen(link, method, to.params, result)
     return result
+  } catch (e) {
+    if (!piece || !(e instanceof GatewayTransportError) || e.kind !== 'no_reply') throw e
+    // Out of time. Whether the connection leads nowhere or is only slow, what's left of it is in the way of everything after it.
+    link.client.invalidate()
+    throw new GatewayTransportError('disconnected', LOST)
   } finally {
     link.pieces -= piece
   }

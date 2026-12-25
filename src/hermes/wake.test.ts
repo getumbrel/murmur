@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeSocket } from './fake-socket'
+import { GatewayTransportError } from './vendor/gateway-failure'
 
 // A phone that slept, or left home, comes back with a socket that still looks open and leads nowhere. The page asks it
 // for a sign of life as it comes back, and dials again when there's none, rather than sit in front of a dead one.
@@ -101,7 +102,7 @@ describe('a connection that still looks open as the page comes back', () => {
 })
 
 describe('a photo or a file cut off with its connection', () => {
-  const lost = () => new Error('Lost connection to Hermes')
+  const lost = () => new GatewayTransportError('disconnected', 'Lost connection to Hermes')
 
   it('goes again over the next', async () => {
     let cut = (_: Error) => {}

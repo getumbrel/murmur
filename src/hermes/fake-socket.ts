@@ -1,4 +1,5 @@
 import { vi } from 'vitest'
+import { GatewayTransportError } from './vendor/gateway-failure'
 
 // The socket to Hermes, for the gateway's own tests: what it was asked, and a way to speak, drop and
 // come back as Hermes does. A test imports this first, and './gateway' after (`await import('./gateway')`).
@@ -55,7 +56,7 @@ export class FakeSocket {
   }
   async request(method: string, params: Record<string, unknown>, timeoutMs?: number) {
     this.calls.push([method, params])
-    if (this.lost) await new Promise((_, reject) => setTimeout(() => reject(new Error('request timed out')), timeoutMs))
+    if (this.lost) await new Promise((_, reject) => setTimeout(() => reject(new GatewayTransportError('no_reply', 'request timed out')), timeoutMs))
     return this.answers[method] ?? {}
   }
 
