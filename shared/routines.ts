@@ -470,7 +470,7 @@ export const MARK = '--- From Murmur ---'
 
 /** What Murmur added to a message, up to whatever Hermes added after it. */
 export const ALONG = new RegExp(
-  `\\n*${MARK}[\\s\\S]*?(?=\\n--- Attached Context ---|\\n--- Context Warnings ---|\\n*Umbrel Runtime Context:|\\n*\\[Image attached at:|$)`,
+  `\\n*${MARK}[\\s\\S]*?(?=\\n--- Attached Context ---|\\n--- Context Warnings ---|\\n*Umbrel Runtime Context:|\\n*\\[Image attached at:|\\n@image:|$)`,
 )
 
 /** The note on how routines report here, in a message as stored. */

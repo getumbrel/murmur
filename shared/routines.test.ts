@@ -400,6 +400,7 @@ describe('what goes along with a message', () => {
     const expanded = `${sent}\n--- Attached Context ---\n\nnotes.txt: hello`
     expect(expanded.replace(ALONG, '')).toBe('What did they say?\n--- Attached Context ---\n\nnotes.txt: hello')
     expect(`${sent}\n\nUmbrel Runtime Context: …`.replace(ALONG, '')).toBe('What did they say?\n\nUmbrel Runtime Context: …')
+    expect(`${sent}\n@image:/i/a.jpg\n@image:/i/b.png`.replace(ALONG, '')).toBe('What did they say?\n@image:/i/a.jpg\n@image:/i/b.png')
   })
 })
 
