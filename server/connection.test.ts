@@ -167,11 +167,10 @@ describe('a Hermes signed in to with single sign-on', () => {
     await murmur.close()
     await start({ MURMUR_FIND_HERMES: `Studio=${HERMES}`, MURMUR_BUILTIN_HERMES_URL: `${HERMES}/builtin` })
     const setup = () => call('GET', '/murmur/setup?again=1')
-    const old = { version, minVersion: '1.0.0' }
     const { body } = await setup()
     expect(body).toMatchObject({
-      builtin: { ...old, state: 'outdated' },
-      found: [{ ...old, name: 'Studio', outdated: true, fromImage: true }],
+      builtin: { version, state: 'outdated' },
+      found: [{ version, name: 'Studio', outdated: true, fromImage: true }],
     })
     version = '1.0.0'
     const [found] = (await setup()).body.found

@@ -1381,7 +1381,6 @@ const UserMessage = memo(function UserMessage({
   editing,
   waiting,
   onQuote,
-  className,
 }: {
   item: Of<'user'>
   isNew: boolean
@@ -1393,7 +1392,6 @@ const UserMessage = memo(function UserMessage({
   waiting?: Wait
   /** A tap on the passage it quotes goes back to where that was said. */
   onQuote?: (itemId: string, quote: string) => void
-  className?: string
 }) {
   const { copied, copy } = useCopy()
   const [held, setHeld] = useState<HTMLElement | null>(null)
@@ -1411,11 +1409,7 @@ const UserMessage = memo(function UserMessage({
   return (
     <div
       data-message={item.id}
-      className={cn(
-        'group/user flex flex-col items-end gap-1.5',
-        isNew && 'animate-pop origin-bottom-right',
-        className,
-      )}
+      className={cn('group/user flex flex-col items-end gap-1.5', isNew && 'animate-pop origin-bottom-right')}
     >
       {!!item.attachments?.length && (
         <UserAttachments
@@ -1553,7 +1547,6 @@ type TurnProps = Handlers & {
   isNew: boolean
   /** The screens a later reply shows too (machines, an agent's browser), one per line: here they fold to a line. */
   folded?: string
-  className?: string
 }
 
 /** A settled turn only re-renders when one of its own items changes. */
@@ -1592,7 +1585,6 @@ const Turn = memo(function Turn({
   voice,
   isNew,
   folded,
-  className,
   onApprove,
   onStopAsking,
   onAnswer,
@@ -1690,7 +1682,6 @@ const Turn = memo(function Turn({
         'group/turn relative',
         // A reply that's only just begun waits a beat behind the message it answers.
         isNew && (sections.length ? 'animate-rise' : 'animate-rise [animation-delay:140ms]'),
-        className,
       )}
       aria-busy={live || undefined}
       // (What a tap looks for: a reply with actions of its own to show. reply-tap.ts)

@@ -899,8 +899,8 @@ export async function fetchChatPage(profile: string, limit: number, offset: numb
   return { rows: rows.filter(s => s.archived !== true), full: rows.length >= limit }
 }
 
-export async function fetchChatRows(profile: string, limit: number, offset = 0): Promise<SessionRow[]> {
-  return (await fetchChatPage(profile, limit, offset)).rows
+export async function fetchChatRows(profile: string, limit: number): Promise<SessionRow[]> {
+  return (await fetchChatPage(profile, limit, 0)).rows
 }
 
 /**

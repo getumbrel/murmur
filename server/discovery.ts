@@ -18,7 +18,7 @@
 import { createHash } from 'node:crypto'
 import { titleCase } from '../shared/agents.ts'
 import { isThisComputer, keyFor, memo, normalizeUrl, setting, UMBREL_HOST } from './config.ts'
-import { ConnectError, createHermes, MIN_HERMES_VERSION, outdatedHermes, waysIn, type Hermes, type SignIn } from './hermes.ts'
+import { ConnectError, createHermes, outdatedHermes, waysIn, type Hermes, type SignIn } from './hermes.ts'
 import { localDashboard } from './local-dashboard.ts'
 
 // ── Where to look ───────────────────────────────────────────────────────────
@@ -240,7 +240,6 @@ export type Found = Contents & {
   host: string
   version?: string
   outdated?: boolean
-  minVersion?: string
   /** It runs from an image, updated by pulling a newer one. */
   fromImage?: boolean
   needsSignIn?: boolean
@@ -269,7 +268,7 @@ async function look(c: Candidate): Promise<Found | null> {
     installId: status.installId,
   }
   if (outdatedHermes(status.version))
-    Object.assign(found, { outdated: true, minVersion: MIN_HERMES_VERSION, ...(status.fromImage && { fromImage: true }) })
+    Object.assign(found, { outdated: true, ...(status.fromImage && { fromImage: true }) })
   // Behind a sign-in, without a key for it: nothing more is sent its way until someone signs in, beyond asking how.
   if (status.authRequired && !keyFor(c.url))
     return { ...found, needsSignIn: true, signIns: await signInsAt(c.url, !!status.nativeSignIn) }
@@ -378,10 +377,7 @@ export function quietState({
   return now - lastUpAt < RESTART_PATIENCE_MS ? 'starting' : 'unreachable'
 }
 
-export type BuiltinReport = { state: BuiltinState; version?: string; minVersion?: string } & Pick<
-  Contents,
-  'hasModel'
-> & { agents?: number }
+export type BuiltinReport = { state: BuiltinState; version?: string; agents?: number } & Pick<Contents, 'hasModel'>
 
 const startedAt = Date.now()
 /** When Murmur last got in: it answered and took the sign-in. */
@@ -402,10 +398,9 @@ async function report(hermes: Hermes): Promise<BuiltinReport> {
   if (!up) return { state: quietState({ now, startedAt, lastUpAt }) }
   if (!builtinInstall) builtinInstall = (await publicStatus(hermes.target.url))?.installId
   const version = up.version
-  if (version && outdatedHermes(version))
-    return { state: 'outdated', version, minVersion: MIN_HERMES_VERSION }
+  if (version && outdatedHermes(version)) return { state: 'outdated', version }
   const info = await hermes.status()
-  if (info.outdated) return { state: 'outdated', version: info.hermesVersion, minVersion: info.minVersion }
+  if (info.outdated) return { state: 'outdated', version: info.hermesVersion }
   if (info.status !== 'connected') {
     // Up, but Murmur can't sign in: a password that doesn't match is a setup mistake, not a slow start.
     if (info.status === 'bad-login' || info.status === 'needs-login') {

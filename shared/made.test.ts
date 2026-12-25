@@ -10,7 +10,7 @@ describe('what a chat’s agent made', () => {
     const made = madeIn(
       [
         you('Paint me a sunset over the river'),
-        agent('Here it is.\nMEDIA:/opt/data/cache/generated/images/sunset.png', 1796240000.123456, 12),
+        agent('Here it is.\nMEDIA:/opt/data/cache/generated/images/sunset.png', 1796240000.123456),
       ],
       chat,
     )
@@ -19,7 +19,6 @@ describe('what a chat’s agent made', () => {
         path: '/opt/data/cache/generated/images/sunset.png',
         chat: 'c1',
         at: 1796240000123,
-        row: 12,
         asked: 'Paint me a sunset over the river',
         title: 'Sunset painting',
       },
@@ -55,9 +54,9 @@ describe('what a chat’s agent made', () => {
       ],
       chat,
     )
-    expect(made.map((m) => [m.path, m.asked, m.row])).toEqual([
-      ['/opt/data/tides.html', 'Make it blue', 3],
-      ['/opt/data/logo.png', 'And a logo', 5],
+    expect(made.map((m) => [m.path, m.asked, m.at])).toEqual([
+      ['/opt/data/tides.html', 'Make it blue', 20_000],
+      ['/opt/data/logo.png', 'And a logo', 30_000],
     ])
   })
 

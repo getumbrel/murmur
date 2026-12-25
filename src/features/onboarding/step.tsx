@@ -89,7 +89,7 @@ export function StepHeader({
  * "Templates". On an iPhone that folds it stands at the side of the screen
  * (src/ui/rail.tsx), a chevron alone, as the system's own way back is there.
  */
-export function BackPill({ onClick, disabled, children = 'Back' }: { onClick: () => void; disabled?: boolean; children?: ReactNode }) {
+export function BackPill({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
     <Rail lead>
       <button
@@ -104,7 +104,7 @@ export function BackPill({ onClick, disabled, children = 'Back' }: { onClick: ()
         )}
       >
         <ChevronLeft size={16} strokeWidth={2.25} className="rail:size-6" />
-        <span className="rail:sr-only">{children}</span>
+        <span className="rail:sr-only">Back</span>
       </button>
     </Rail>
   )

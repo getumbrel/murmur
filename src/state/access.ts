@@ -28,13 +28,13 @@ export type AccessRequest = {
 }
 
 /** Someone let in. */
-export type Allowed = { platform: AccessPlatform; userId: string; userName: string; at?: number }
+export type Allowed = { platform: AccessPlatform; userId: string; userName: string }
 
 export type Access = { pending: AccessRequest[]; allowed: Allowed[] }
 
 type Raw = {
   pending?: { platform: string; request_id: string; user_id: string; user_name?: string; age_minutes?: number }[]
-  approved?: { platform: string; user_id: string; user_name?: string; approved_at?: number }[]
+  approved?: { platform: string; user_id: string; user_name?: string }[]
 }
 
 const accessKey = (agentId: string) => ['access', agentId] as const
@@ -58,7 +58,6 @@ export function accessFrom(agentId: string, raw: Raw, now = Date.now()): Access 
       platform: a.platform,
       userId: a.user_id,
       userName: a.user_name ?? '',
-      at: a.approved_at ? a.approved_at * 1000 : undefined,
     })),
   }
 }

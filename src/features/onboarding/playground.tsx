@@ -283,13 +283,11 @@ export function Playground() {
       )}
       {screen === 'agents' && (
         <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-3 px-5">
-          <Button size="lg" variant="secondary" onClick={() => setSheet('new')}>New agent</Button>
           <Button size="lg" variant="secondary" onClick={() => setSheet('edit')}>Edit agent</Button>
           <Button size="lg" variant="secondary" onClick={() => setSheet('group')}>New group</Button>
         </main>
       )}
 
-      <AgentEditorSheet open={sheet === 'new'} onOpenChange={() => setSheet(undefined)} onSubmit={fakeSubmit} submitting={busy} />
       <AgentEditorSheet
         open={sheet === 'edit'}
         onOpenChange={() => setSheet(undefined)}

@@ -175,9 +175,8 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
     if (view !== 'removed') setRemovedFailed(false)
   }, [view])
 
-  /** `given`: a code the camera saw, sent as if pasted. */
-  const connect = async (given?: string) => {
-    const typed = (given ?? code).trim()
+  const connect = async () => {
+    const typed = code.trim()
     if (!typed || busy) return
     setOpening(true)
     setProblem(undefined)

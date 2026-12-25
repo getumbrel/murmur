@@ -97,14 +97,14 @@ const CASES: Record<string, Setup | undefined> = {
     decided: false,
     umbrel: true,
     builtin: ready,
-    found: [agentApp({ outdated: true, version: '0.23.6', minVersion: '1.0.0' })],
+    found: [agentApp({ outdated: true, version: '0.23.6' })],
   },
   // Being updated: back, and usable, after a moment (unless frozen with &hold=1).
   updating: {
     decided: false,
     umbrel: true,
     builtin: ready,
-    found: [agentApp({ outdated: true, away: true, version: '0.23.6', minVersion: '1.0.0' })],
+    found: [agentApp({ outdated: true, away: true, version: '0.23.6' })],
   },
   away: { decided: false, umbrel: true, builtin: ready, found: [agentApp({ away: true })] },
   signin: { decided: false, umbrel: false, builtin: ready, found: [studio] },

@@ -53,7 +53,6 @@ describe('what an agent made', () => {
       expect.objectContaining({
         path: budget,
         chat: stored,
-        row: expect.any(Number),
         asked: expect.stringMatching(/^Split the trip costs into a spreadsheet/),
       }),
     ])

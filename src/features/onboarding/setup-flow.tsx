@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'wouter'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { HERMES_GONE, HERMES_HEADER } from '@/hermes/instance'
+import { isNative } from '@/lib/native'
 import {
   connectionApi,
   connectionKey,
@@ -32,7 +33,6 @@ import { HermesConnectionFormView } from '@/features/connection/hermes-connectio
 import { fromFound } from '@/features/connection/nearby'
 import { NoHermesSheet } from '@/features/connection/no-hermes'
 import { markArrived, readArrived } from './arrived'
-import { pastWelcome } from './first-open'
 import './fold.css'
 import { GettingReady } from './getting-ready'
 import { Welcome } from './welcome'
@@ -82,7 +82,7 @@ export function SetupFlow({ again = false, onHandedOver }: { again?: boolean; on
   // Anywhere else leads to the first step this browser hasn't seen. Someone welcomed before (a
   // reinstall at the same address) starts at Where; going back from there shows the welcome, settled.
   // So does Murmur's own app, whose own page has just played the welcome (first-open.ts).
-  const skipWelcome = welcomed || again || pastWelcome()
+  const skipWelcome = welcomed || again || isNative
   const arriving = useRef(true)
   useEffect(() => {
     if (!screen || (arriving.current && screen === 'welcome' && skipWelcome)) {

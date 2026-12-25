@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Readiness } from '@/state/readiness'
-import { atWelcome, firstOpen, pastWelcome, settler } from './first-open'
+import { atWelcome, firstOpen, settler } from './first-open'
 import { clearArrived, markArrived, readArrived } from './arrival'
 
 const readinesses: Readiness[] = ['loading', 'ready', 'needs-welcome', 'needs-setup', 'unknown']
@@ -19,10 +19,6 @@ describe('the first open, in a browser', () => {
 
   it('plays the welcome, whatever is known yet', () => {
     for (const readiness of readinesses) for (const fresh of freshness) expect(atWelcome(readiness, fresh, false)).toBe('play')
-  })
-
-  it('starts the setup steps at the welcome', () => {
-    expect(pastWelcome(false)).toBe(false)
   })
 })
 
@@ -54,10 +50,6 @@ describe('the first open, in Murmur’s own app', () => {
     expect(atWelcome('loading', true, true)).toBe('wait')
     // Hermes didn't answer: Home, where the banner says why.
     expect(atWelcome('unknown', undefined, true)).toBe('leave')
-  })
-
-  it('starts the setup steps past the welcome', () => {
-    expect(pastWelcome(true)).toBe(true)
   })
 })
 

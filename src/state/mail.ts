@@ -154,15 +154,14 @@ export function providerFor(address: string): MailProviderId {
 }
 
 /**
- * The account's mail on the web, for "Open in Gmail" after a draft: Gmail
- * opens the account's own Drafts (signed in to several Google accounts, it
- * picks this one); the others open their mail. Null for another account.
+ * The account's mail on the web ("Open in Gmail"). Signed in to several
+ * Google accounts, Gmail opens this one. Null for another account.
  */
-export function mailWebUrl(account: Pick<MailAccount, 'address' | 'provider'>, at: 'inbox' | 'drafts' = 'inbox') {
+export function mailWebUrl(account: Pick<MailAccount, 'address' | 'provider'>) {
   const web = MAIL_PROVIDERS[account.provider].webUrl
   if (!web) return null
   if (account.provider !== 'gmail') return web
-  return `${web}?authuser=${encodeURIComponent(account.address)}${at === 'drafts' ? '#drafts' : '#inbox'}`
+  return `${web}?authuser=${encodeURIComponent(account.address)}#inbox`
 }
 
 export const looksLikeAddress = (address: string) => /^[^@\s<>,;"]+@[^@\s<>,;"]+\.[^@\s<>,;"]+$/.test(address.trim())
@@ -644,8 +643,8 @@ async function deleteEnv(profile: string, key: string) {
  * image switches it on for every agent when Hermes starts; this covers agents
  * made since.
  */
-export async function ensureMailPlugin(profile: string, status?: MailStatus | null) {
-  const current = status === undefined ? await fetchMailStatus(profile) : status
+export async function ensureMailPlugin(profile: string) {
+  const current = await fetchMailStatus(profile)
   if (!current || current.enabled) return
   await togglePlugin(profile, MAIL_PLUGIN, true)
 }

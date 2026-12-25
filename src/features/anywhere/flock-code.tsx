@@ -22,11 +22,10 @@ export type CodeTileProps = {
   paperRef?: Ref<HTMLDivElement>
   markRef?: Ref<HTMLDivElement>
   className?: string
-  style?: CSSProperties
 }
 
 export const CodeTile = forwardRef<HTMLDivElement, CodeTileProps>(function CodeTile(
-  { art, size, expired, expression, inkRef, paperRef, markRef, className, style },
+  { art, size, expired, expression, inkRef, paperRef, markRef, className },
   ref,
 ) {
   const units = art ? art.n + QUIET * 2 : 53
@@ -40,7 +39,7 @@ export const CodeTile = forwardRef<HTMLDivElement, CodeTileProps>(function CodeT
       ref={ref}
       className={['flock-code', className].filter(Boolean).join(' ')}
       data-expired={expired || undefined}
-      style={{ width: size, height: size, '--code-radius': `${Math.round(size * 0.09)}px`, ...style } as CSSProperties}
+      style={{ width: size, height: size, '--code-radius': `${Math.round(size * 0.09)}px` } as CSSProperties}
     >
       <div className="flock-code-halo" aria-hidden />
       <div ref={paperRef} className="flock-code-paper" aria-hidden />

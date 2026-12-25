@@ -85,6 +85,6 @@ export const relay = {
   pair: (code: string) => call<{ ok: true; id: string }>('POST', 'pair', { code }),
   /** Opens another of the Murmurs this device knows. Once it has answered, `/` is that Murmur. */
   open: (id: string) => call<{ ok: true }>('POST', 'open', { id }),
-  /** Forgets one (the one this device opens, unless told which). Another it knows, if there is one, is opened in its place. */
-  forget: (id?: string) => call<{ ok: true }>('POST', 'forget', id ? { id } : {}),
+  /** Forgets the Murmur this device opens. Another it knows, if there is one, is opened in its place. */
+  forget: () => call<{ ok: true }>('POST', 'forget', {}),
 }

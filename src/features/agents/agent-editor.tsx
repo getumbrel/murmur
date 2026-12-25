@@ -104,40 +104,24 @@ const emptyDraft = (initial?: Partial<AgentDraft>): AgentDraft => ({
 
 export const canSubmit = (d: AgentDraft) => d.name.trim().length > 0
 
-/** Who's already here: their names (kept out of the suggestions) and ids (taken slugs). */
-type Taken = { names?: readonly string[]; ids?: readonly string[] }
-
-type EditorProps = Taken & {
-  initial?: Partial<AgentDraft>
-  /** Editing: the agent's id, which seeds its Buddy. */
-  seed?: string
-  onSubmit: (draft: AgentDraft) => void
-  onDelete?: () => void
-  /** Editing: download it as a file, to keep or to bring into another Hermes. */
-  onExport?: () => Promise<void>
-  submitting?: boolean
-  submitLabel?: string
-  className?: string
-}
-
-type SheetProps = Omit<EditorProps, 'submitLabel' | 'className'> & {
+type SheetProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** The agent as it is. */
+  initial?: Partial<AgentDraft>
+  /** Its id, which seeds its Buddy. */
+  seed?: string
+  /** Who's here: their names are kept out of the suggestions. */
+  names?: readonly string[]
+  onSubmit: (draft: AgentDraft) => void
+  onDelete?: () => void
+  /** Download it as a file, to keep or to bring into another Hermes. */
+  onExport?: () => Promise<void>
+  submitting?: boolean
 }
 
-export function AgentEditorSheet({
-  open,
-  onOpenChange,
-  initial,
-  onSubmit,
-  onDelete,
-  onExport,
-  submitting,
-  seed,
-  names,
-  ids,
-}: SheetProps) {
-  const editing = !!initial?.name
+/** Editing an agent. (Making one: templates/new-agent-sheet.tsx.) */
+export function AgentEditorSheet({ open, onOpenChange, initial, seed, names, onSubmit, onDelete, onExport, submitting }: SheetProps) {
   const [draft, setDraft] = useState(() => emptyDraft(initial))
   const id = useId()
 
@@ -152,11 +136,11 @@ export function AgentEditorSheet({
     <Sheet
       open={open}
       onOpenChange={onOpenChange}
-      title={editing ? 'Edit agent' : 'New agent'}
+      title="Edit agent"
       footer={
         <div className="hue-scope" style={{ '--hue': draft.hue } as CSSProperties}>
           <Button form={id} type="submit" size="lg" variant="accent" loading={submitting} disabled={!canSubmit(draft)}>
-            {editing ? 'Save' : 'Create agent'}
+            Save
           </Button>
         </div>
       }
@@ -172,14 +156,16 @@ export function AgentEditorSheet({
           busy={submitting}
           seed={seed}
           names={names}
-          ids={ids}
         />
       </div>
     </Sheet>
   )
 }
 
-export type AgentFieldsProps = Taken & {
+export type AgentFieldsProps = {
+  /** Who's already here: their names (kept out of the suggestions) and ids (taken slugs). */
+  names?: readonly string[]
+  ids?: readonly string[]
   /** Editing: the agent's id, which seeds its Buddy. Making one, leave it out. */
   seed?: string
   /** The form's id, for a submit button outside it. */

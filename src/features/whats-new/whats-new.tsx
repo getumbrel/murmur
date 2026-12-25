@@ -23,7 +23,7 @@ import { openGetApp } from '@/features/get-app/get-app-sheet'
 import { paired as isPaired } from '@/features/get-app/where'
 import { APP_STORE_LINKS, feedbackLink, type AppStore } from '@shared/native-app'
 import { lastButton, newsToShow, quiet, replayable, type News, type Where } from './decide'
-import { addedAt, keepAsked, onComputer, rateDue, readAsked, starDue, type Answer } from './rate'
+import { addedAt, askable, keepAsked, onComputer, readAsked, settledIn, type Answer } from './rate'
 import { RateAsk } from './rate-ask'
 import { pictureOf, RELEASES } from './releases'
 import { rateWords, whatsNewWords } from './words'
@@ -160,13 +160,13 @@ export function WhatsNewHost() {
   // answered: closing it any way is "not now".
   const store: AppStore | undefined = native?.rate ? native.platform : undefined
   const added = addedAt(anywhere, native?.anywhere?.id)
-  // On a computer there's no store: the ask is for a star on GitHub. In a phone's browser, nothing.
+  // On a computer there's no store: the ask is for a star on GitHub. The news only comes to a Murmur that was updated,
+  // so whoever reads it to the end there has had it a while. In a phone's browser, nothing.
   const github = !isNative && onComputer(isDesktop)
   const done = () => {
     const { news, replay } = useShowing.getState()
     const now = Date.now()
-    const asked = readAsked()
-    const due = store ? rateDue({ can: true, added, asked, now }) : starDue({ can: github, asked, now })
+    const due = askable(readAsked(), now) && (store ? settledIn(added, now) : github)
     if (!news || replay || !due) return close()
     void seeNews(news.version)
     keepAsked({ at: now, answer: 'later' })

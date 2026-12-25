@@ -13,8 +13,6 @@ export type Made = {
   chat: string
   /** When the reply that handed it over was said (ms). */
   at: number
-  /** That reply's row in Hermes. */
-  row?: number
   /** The message that asked for it, as Hermes keeps it (the app reads the words out of it). */
   asked: string
   /** The chat's name, as Hermes keeps it. */
@@ -75,7 +73,6 @@ export function madeIn(rows: readonly MadeRow[], chat: { id: string; title: stri
         path,
         chat: chat.id,
         at: Math.round((row.timestamp ?? 0) * 1000),
-        ...(row.id != null && { row: row.id }),
         asked,
         title: chat.title,
         ...(chat.routine && { routine: true as const }),

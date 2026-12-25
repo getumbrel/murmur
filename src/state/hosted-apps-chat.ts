@@ -194,13 +194,11 @@ async function signInFor(sessionId: string, name: string): Promise<string | null
   return next.targets.find((t) => t.name === name)?.url ?? null
 }
 
-/** Lets apps on a card go ("Not now"): all of its unfinished ones, or those named. */
-export async function skipChatConnect(sessionId: string, names?: readonly string[]) {
+/** Lets a card's unfinished apps go ("Not now"). */
+export async function skipChatConnect(sessionId: string) {
   const card = useChatConnects.getState()[sessionId]
   if (!card || card.settled) return
-  const skipped = card.targets.filter((t) =>
-    names ? names.includes(t.name) : t.state !== 'connected' && t.state !== 'skipped',
-  )
+  const skipped = card.targets.filter((t) => t.state !== 'connected' && t.state !== 'skipped')
   if (!skipped.length) return finishChatConnect(sessionId)
   await rpc(
     'connection.respond',

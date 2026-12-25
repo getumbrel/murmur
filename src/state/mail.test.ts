@@ -134,8 +134,8 @@ describe('providers', () => {
   })
 
   it('opens the account’s own Gmail, and the others’ mail', () => {
-    expect(mailWebUrl({ address: 'ada@gmail.com', provider: 'gmail' }, 'drafts')).toBe('https://mail.google.com/mail/?authuser=ada%40gmail.com#drafts')
-    expect(mailWebUrl({ address: 'ada@me.com', provider: 'icloud' }, 'drafts')).toBe('https://www.icloud.com/mail/')
+    expect(mailWebUrl({ address: 'ada@gmail.com', provider: 'gmail' })).toBe('https://mail.google.com/mail/?authuser=ada%40gmail.com#inbox')
+    expect(mailWebUrl({ address: 'ada@me.com', provider: 'icloud' })).toBe('https://www.icloud.com/mail/')
     expect(mailWebUrl({ address: 'ada@umbrel.com', provider: 'other' })).toBeNull()
   })
 })

@@ -93,9 +93,7 @@ export type Routine = {
   /** Hermes's own wording, for schedules Murmur can't put in words. */
   scheduleText: string
   nextAt?: number
-  lastAt?: number
   lastOk?: boolean
-  lastError?: string
   /** 'local' (saved here) or 'telegram'. */
   deliver: string
   /** The template it came from: a blueprint key, 'custom' or 'custom-once'. Unknown for routines made elsewhere. */
@@ -195,9 +193,7 @@ function toRoutine(j: RawJob, agentId: string): Routine {
     when: parseSchedule(j.schedule),
     scheduleText: j.schedule?.display || j.schedule_display || '',
     nextAt: j.enabled === false ? undefined : ms(j.next_run_at),
-    lastAt: ms(j.last_run_at),
     lastOk: j.last_status ? j.last_status === 'ok' : undefined,
-    lastError: j.last_error || j.last_delivery_error || undefined,
     deliver: j.deliver || 'local',
     template,
     ownWords: !template || template === 'custom' || template === 'custom-once',

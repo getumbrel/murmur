@@ -102,7 +102,7 @@ export function transcript(items: ChatItem[], { title, agent }: { title?: string
  * can't hold slashes, colons and the like, or start with a dot; a long one
  * is cut at a word.
  */
-export function fileName(title: string, extension = 'md') {
+export function fileName(title: string) {
   let name = title
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/[\\/:*?"<>|]/g, ' ')
@@ -110,5 +110,5 @@ export function fileName(title: string, extension = 'md') {
     .trim()
     .replace(/^\.+|[. ]+$/g, '')
   if (name.length > 80) name = name.slice(0, 81).replace(/\s+\S*$/, '').slice(0, 80).replace(/[. ]+$/, '')
-  return `${name || 'Chat'}.${extension}`
+  return `${name || 'Chat'}.md`
 }

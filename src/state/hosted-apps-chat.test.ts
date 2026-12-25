@@ -218,15 +218,9 @@ describe('answering a card', () => {
 
   it('lets apps go, and says when the person is done', async () => {
     routes['connection.respond'] = () => ({ status: 'ok', settled: false })
-    await skipChatConnect(SID, ['slack'])
     await skipChatConnect(SID)
     await finishChatConnect(SID)
     expect(sent('connection.respond')).toEqual([
-      {
-        owner: { type: 'session', session_id: SID },
-        op_id: 'op123',
-        result: { targets: [{ name: 'slack', status: 'skipped' }] },
-      },
       {
         owner: { type: 'session', session_id: SID },
         op_id: 'op123',

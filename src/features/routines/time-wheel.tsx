@@ -87,11 +87,11 @@ function Column({
     settle.current = setTimeout(commit, 140)
   }
 
-  const go = (row: number, smooth = true) => {
+  const go = (row: number) => {
     const el = ref.current
     if (!el) return
     const clamped = Math.min(n * reps - 1, Math.max(0, row))
-    el.scrollTo({ top: clamped * ITEM, behavior: smooth ? 'smooth' : 'auto' })
+    el.scrollTo({ top: clamped * ITEM, behavior: 'smooth' })
   }
 
   const onKeyDown = (e: KeyboardEvent) => {

@@ -207,9 +207,8 @@ const AWAY_MS = 3500
  * browser hasn't checked lately, one at a time when the page is idle. Returns
  * the agents it updated. Safe to call repeatedly: it runs once per load.
  */
-export function ensureTimezone(options: Options = {}) {
+export function ensureTimezone() {
   once ??= upkeep(async () => {
-    const { restart = true } = options
     const all = everyHermes()
     const updated: string[] = []
     let failure: unknown
@@ -232,7 +231,7 @@ export function ensureTimezone(options: Options = {}) {
           }
           checked.add(name)
         }
-        if (restart && isStale(hermes)) refreshRunner(hermes)
+        if (isStale(hermes)) refreshRunner(hermes)
       } catch (error) {
         failure = error
       }

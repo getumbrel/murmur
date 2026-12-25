@@ -321,10 +321,10 @@ export type ChatSearch = {
 }
 
 /** Results for `input` across all agents; debounced, keeps old results while typing. */
-export function useChatSearch(input: string, delay = 220): ChatSearch {
+export function useChatSearch(input: string): ChatSearch {
   const qc = useQueryClient()
   const { data: agents = [] } = useAgents()
-  const query = useDebounced(input.trim(), delay)
+  const query = useDebounced(input.trim(), 220)
   const ready = query.length >= MIN_QUERY && agents.length > 0
   // When another server comes back, the same words have more chats to search.
   const links = useConnections()

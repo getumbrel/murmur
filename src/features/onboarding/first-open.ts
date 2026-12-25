@@ -44,9 +44,6 @@ export function atWelcome(readiness: Readiness, fresh: boolean | undefined, app 
   return 'wait'
 }
 
-/** Whether the first-run steps start past the welcome: in the app, which has just played it. */
-export const pastWelcome = (app = isNative) => app
-
 /**
  * Says Murmur itself is on screen (MurmurNative.settled), once a page: the app's moment to ask what the device
  * has to ask (notifications). Never while the splash is up or anything under /welcome is (a first run, the

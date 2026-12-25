@@ -49,8 +49,6 @@ type BuiltinHermes = {
    */
   state: BuiltinState
   version?: string
-  /** With `outdated`: the version Murmur needs. */
-  minVersion?: string
   /** A model is set up. Left out when it couldn't be asked (e.g. still starting). */
   hasModel?: boolean
   /** How many agents it has, the main one included. */
@@ -85,7 +83,6 @@ export type FoundHermes = {
   version?: string
   /** Older than Murmur needs: show it, with how to update; it can't be chosen. */
   outdated?: boolean
-  minVersion?: string
   /** It runs from an image (Docker): updated by pulling a newer one, not with `hermes update`. */
   fromImage?: boolean
   /** Behind a sign-in: Murmur sent it nothing; choosing it takes a username and password, or single sign-on. */

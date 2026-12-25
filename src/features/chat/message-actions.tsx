@@ -128,7 +128,7 @@ export function MessageActions({
           aria-label="Continue in a new chat"
           title="Continue in a new chat"
         >
-          <ContinueIcon size={17} />
+          <ContinueIcon />
         </button>
       )}
       {!!at && (

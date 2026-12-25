@@ -56,23 +56,22 @@ export function lookOfChat(c: Pick<Chat, 'status' | 'turns' | 'ended' | 'items'>
   }
 }
 
-type Store = Pick<typeof useChats, 'getState' | 'subscribe'>
 /** How a watcher feels what it finds. */
 type Play = (kind: Arrival) => unknown
 
 /**
- * Feels chat `id`'s arrivals from `store` (the chats) through `play`, until stopped. Read once its changes have
- * settled (a microtask on), so a reply that hands straight on to a queued message reads as one turn still going.
+ * Feels chat `id`'s arrivals through `play`, until stopped. Read once its changes have settled (a microtask on), so a
+ * reply that hands straight on to a queued message reads as one turn still going.
  * `quiet` says when not to: a call is on, and speaks for itself.
  */
-export function watchChat(id: string, { store = useChats, play = arrival, quiet = () => false }: { store?: Store; play?: Play; quiet?: () => boolean } = {}) {
+export function watchChat(id: string, { play = arrival, quiet = () => false }: { play?: Play; quiet?: () => boolean } = {}) {
   let prev: Look | undefined
   let queued = false
   let stopped = false
   const look = () => {
     queued = false
     if (stopped) return
-    const chat = store.getState().chats[id]
+    const chat = useChats.getState().chats[id]
     // (Still reading its history: what it was doing when it opened is where it starts.)
     if (!chat?.ready) return void (prev = undefined)
     const next = lookOfChat(chat)
@@ -81,7 +80,7 @@ export function watchChat(id: string, { store = useChats, play = arrival, quiet 
     if (kind && !quiet()) play(kind)
   }
   look()
-  const unsubscribe = store.subscribe(() => {
+  const unsubscribe = useChats.subscribe(() => {
     if (queued || stopped) return
     queued = true
     queueMicrotask(look)

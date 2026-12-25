@@ -31,37 +31,15 @@ export function addedAt(anywhere: Anywhere | undefined, id: string | undefined) 
   return anywhere.phones.find((phone) => phone.id === id)?.added
 }
 
-export function rateDue({
-  can,
-  added,
-  asked,
-  now,
-}: {
-  can: boolean
-  added: number | undefined
-  asked: Asked | null
-  now: number
-}) {
-  // (An app that can't ask, or one that isn't from a store: there's nowhere to rate it.)
-  if (!can) return false
-  if (added === undefined || now - added < SETTLED) return false
-  if (asked?.answer === 'rate') return false
-  return !asked || now - asked.at >= AGAIN
-}
+/** Whether a phone has had this Murmur long enough to be asked. Not when that can't be said. */
+export const settledIn = (added: number | undefined, now: number) => added !== undefined && now - added >= SETTLED
+
+/** Whether to ask at all: never once they've rated, and only months after a "not now" or feedback. */
+export const askable = (asked: Asked | null, now: number) => !asked || (asked.answer !== 'rate' && now - asked.at >= AGAIN)
 
 /** A computer: Murmur's desktop app, or a browser driven by a mouse. A phone or tablet's browser is asked nothing. */
 export const onComputer = (desktopApp: boolean, media = (q: string) => typeof matchMedia !== 'undefined' && matchMedia(q).matches) =>
   desktopApp || media('(hover: hover) and (pointer: fine)')
-
-/**
- * On a computer there's no store, so the ask is for a star on GitHub. The news only comes to a Murmur that was
- * updated, so whoever reads it to the end has had Murmur a while already; the rest is as on a phone.
- */
-export function starDue({ can, asked, now }: { can: boolean; asked: Asked | null; now: number }) {
-  if (!can) return false
-  if (asked?.answer === 'rate') return false
-  return !asked || now - asked.at >= AGAIN
-}
 
 // ── Kept on the device ──────────────────────────────────────────────────────
 

@@ -20,7 +20,7 @@ describe('who can message an agent', () => {
           { platform: 'whatsapp', request_id: 'a1', user_id: '1555', user_name: 'Sam', age_minutes: 5 },
           { platform: 'telegram', request_id: '', user_id: '42', user_name: 'Old' },
         ],
-        approved: [{ platform: 'telegram', user_id: '42', user_name: 'Maya', approved_at: 1_700_000_000 }],
+        approved: [{ platform: 'telegram', user_id: '42', user_name: 'Maya' }],
       },
       NOW,
     )
@@ -34,7 +34,7 @@ describe('who can message an agent', () => {
         at: NOW - 5 * 60_000,
       },
     ])
-    expect(access.allowed).toEqual([{ platform: 'telegram', userId: '42', userName: 'Maya', at: 1_700_000_000_000 }])
+    expect(access.allowed).toEqual([{ platform: 'telegram', userId: '42', userName: 'Maya' }])
   })
 
   it('lists requests newest first, without the ones put aside, keeping a just-allowed one for its receipt', () => {

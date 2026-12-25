@@ -65,7 +65,6 @@ export type AppHit = {
   name?: string
   state?: string
   progress?: number
-  version?: string
   tagline?: string
   description?: string
   category?: string
@@ -100,7 +99,7 @@ export type Filter = { type?: string; label: string }
 /** How far umbrelOS has got reading the library, where a search says it isn't done. */
 export type Reading = { percent?: number; names?: boolean; off?: boolean }
 
-export type Album = { id: string; name: string; count?: number; from?: string; to?: string }
+export type Album = { id: string; name: string; count?: number }
 export type Person = { id: string; name?: string; count?: number }
 
 /** Something done to a file or folder: where it is now, and where it was. */
@@ -288,7 +287,6 @@ function appOf(v: unknown): AppHit | null {
     name: str(a.name),
     state: str(a.state),
     progress: num(a.progress),
-    version: str(a.version),
     tagline: str(a.tagline),
     description: str(a.description),
     category: str(a.category),
@@ -398,7 +396,7 @@ export function pieceOf(name: string, args: unknown, result: unknown): Piece | n
         const al = obj(x)
         const id = str(al?.albumId)
         const name = str(al?.name)
-        return al && id && name ? [{ id, name, count: num(al.photos), from: str(al.takenFrom), to: str(al.takenTo) }] : []
+        return al && id && name ? [{ id, name, count: num(al.photos) }] : []
       })
       return albums.length ? { kind: 'albums', albums } : null
     }
