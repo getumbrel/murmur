@@ -5,19 +5,21 @@ import { useConnections } from '@/hermes/gateway'
 import { useAllRestarting } from '@/hermes/restarts'
 import { firstHermes, hermesOf, homeOf } from '@/hermes/instance'
 import { troubleOf, useHermesIds, useServers, type HermesConnection, type Trouble } from '@/state/connection'
-import { useAway, type Away } from '@/state/reach'
+import { BLIP_MS, murmurAway, useAway, type Away } from '@/state/reach'
 import { Spinner } from '@/ui/spinner'
 import { Buddy } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
+import { useVisible } from '@/lib/use-visible'
 import { isBuiltinHermes, isUmbrelHermes, troubleLine } from '@/features/connection/describe'
 import { useAwayWords } from '@/features/connection/away-words'
 
 // A Dynamic Island for the connection. It only speaks up when Hermes has been
-// unreachable for a moment (blips under 1.5s never show): a small capsule drops
-// in and springs open to say what's happening. If Hermes stays away it says
-// what to check; if it's this device that's offline, or Murmur itself that
-// can't be reached (away from home, say), it says that instead, and that the
-// chats on screen are as they were last seen (state/reach.ts, state/kept.ts).
+// unreachable for a moment, with someone looking (blips never show, nor does
+// what went while the phone slept): a small capsule drops in and springs open to
+// say what's happening. If Hermes stays away it says what to check; if it's this
+// device that's offline, or Murmur itself that can't be reached (away from home,
+// say), it says that instead, and that the chats on screen are as they were last
+// seen (state/reach.ts, state/kept.ts).
 // When Murmur is restarting Hermes, it says just that until Hermes is back
 // (hermes/restarts.ts).
 // When Hermes is back it says "Connected" with a tick, folds
@@ -67,7 +69,7 @@ export function ConnectionBanner({ inset = 0, hold = false }: { inset?: number; 
     about.every(down) || restarting,
     about.some((id) => !!links[id ?? '']?.everOpened),
     hold,
-    !!away,
+    away,
     several,
     restarting,
   )
@@ -84,20 +86,28 @@ export function ConnectionBanner({ inset = 0, hold = false }: { inset?: number; 
 }
 
 /**
- * `away`: it's known what's out of reach for everything, and that it's worth
- * saying (state/reach.ts). `alone`: one of several Hermes may be away by itself,
- * which only time tells. `restarting`: Murmur is restarting it, which is all
- * there is to say until it's back.
+ * `away`: what's out of reach for everything, once it's known and worth saying
+ * (state/reach.ts). `alone`: one of several Hermes may be away by itself, which
+ * only time tells. `restarting`: Murmur is restarting it, which is all there is
+ * to say until it's back.
  */
-function usePhase(down: boolean, everOpened: boolean, hold: boolean, away: boolean, alone: boolean, restarting: boolean) {
+function usePhase(down: boolean, everOpened: boolean, hold: boolean, away: Away | undefined, alone: boolean, restarting: boolean) {
   const [phase, setPhase] = useState<Phase>('hidden')
-  const shown = useRef(false)
-  shown.current = phase !== 'hidden' && phase !== 'back'
+  const seen = useVisible()
   // Counted from when Hermes went away, not from when the splash let go, so a
   // cold start that already waited on the splash doesn't wait all over again.
+  // Not counted while there's no way to any Hermes, nor while no one's looking.
   const since = useRef(0)
-  if (!down) since.current = 0
+  if (!down || murmurAway(away) || (!seen && phase !== 'lost')) since.current = 0
   else if (!since.current) since.current = Date.now()
+  const waited = () => Date.now() - since.current
+  const trying = restarting ? 'restarting' : everOpened ? 'reconnecting' : 'connecting'
+  // One away by itself is given up on after a while. Sooner when it was never reached at all.
+  const patience = alone && !restarting ? (everOpened ? 12_000 : 6000) : Infinity
+
+  // What it says is over: known as it's drawn, not a moment later, or the pill would first find other words for it.
+  if (!down && phase !== 'hidden' && phase !== 'back') setPhase('back')
+  else if (down && phase === 'lost' && !away && waited() < patience) setPhase(trying)
 
   // Its own effect: the one below re-runs when `everOpened` or `hold` change,
   // which would clear this timer and leave "Connected" up for good.
@@ -108,25 +118,17 @@ function usePhase(down: boolean, everOpened: boolean, hold: boolean, away: boole
   }, [phase])
 
   useEffect(() => {
-    if (!down) {
-      if (shown.current) setPhase('back')
-      return
-    }
-    if (hold) return
+    if (!down || hold || !seen) return
     // Still away: say what's out of reach and what to check, not just "reconnecting".
-    if (away) return setPhase('lost')
-    const waited = Date.now() - since.current
-    const trying = restarting ? 'restarting' : everOpened ? 'reconnecting' : 'connecting'
+    if (away || waited() >= patience) return setPhase('lost')
     // (A restart is no blip: said at once, as a message waiting on it shows it's waiting.)
-    const show = setTimeout(() => setPhase((p) => (p === 'lost' ? p : trying)), restarting ? 0 : Math.max(0, 1500 - waited))
-    // Still away by itself: say what to check, not just "reconnecting". Sooner when it was never reached at all.
-    const give =
-      alone && !restarting ? setTimeout(() => setPhase('lost'), Math.max(0, (everOpened ? 12_000 : 6000) - waited)) : undefined
+    const show = setTimeout(() => setPhase(trying), restarting ? 0 : Math.max(0, BLIP_MS - waited()))
+    const give = patience < Infinity ? setTimeout(() => setPhase('lost'), patience - waited()) : undefined
     return () => {
       clearTimeout(show)
       clearTimeout(give)
     }
-  }, [down, everOpened, hold, away, alone, restarting])
+  }, [down, everOpened, hold, seen, away, alone, restarting])
 
   return phase
 }
@@ -183,7 +185,7 @@ export function Island({
   // check, and it may last a train ride, so once it's said the island goes,
   // out of the way of what's being read. The sleeping Buddies go on saying it,
   // and a chat says it's as it was last seen. It comes back to say "Connected".
-  const everything = away === 'offline' || away === 'murmur'
+  const everything = murmurAway(away)
   const resting = phase === 'lost' && everything
   const [said, setSaid] = useState(false)
   useEffect(() => {

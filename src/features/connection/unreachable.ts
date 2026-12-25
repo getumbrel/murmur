@@ -9,7 +9,7 @@ import { isBuiltinHermes, troubleLine } from '@/features/connection/describe'
 import { useAway } from '@/hermes/gateway'
 import { useRestarting } from '@/hermes/restarts'
 import { troubleOf, useServer, useSeveral } from '@/state/connection'
-import { useAway as useAwayAll } from '@/state/reach'
+import { murmurAway, useAway as useAwayAll } from '@/state/reach'
 
 /** "Can’t reach VPS", or what that Hermes needs; nothing while it's there, or where it's the only one. */
 export function useUnreachable(hermes: string | null | undefined): string | undefined {
@@ -18,7 +18,7 @@ export function useUnreachable(hermes: string | null | undefined): string | unde
   const restarting = useRestarting(hermes)
   const all = useAwayAll()
   const server = useServer(hermes)
-  if (!several || all === 'offline' || all === 'murmur') return undefined
+  if (!several || murmurAway(all)) return undefined
   const name = isBuiltinHermes(server) ? 'Built-in Hermes' : (server?.name ?? 'its server')
   // One the app can't use as it is isn't dialed: said for as long as it's so.
   const trouble = troubleOf(server)

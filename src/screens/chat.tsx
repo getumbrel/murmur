@@ -267,7 +267,6 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
   const hermes = hermesOf(agentId)
   const valid = useMemo(() => stillOn(hermes), [hermes])
   const away = useAwayOn(hermes)
-  const online = useConnection((s) => s.state === 'open' || !s.everOpened, hermes) && !away
   // Your message is waiting for the connection (or for Hermes to be back from a restart under way):
   // Hermes hasn't got it, so nothing's thinking about it yet.
   const restarting = useRestarting(hermes)
@@ -284,10 +283,10 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
   const items = useMemo(() => placeFindings(run.items, findings, busy), [run.items, findings, busy])
   const [typing, setTyping] = useState(false)
   const speaking = useSpeech((s) => s.profile === agentId && s.phase === 'playing')
-  const mood = useBuddyState(online ? status : 'offline', { typing, speaking })
+  const mood = useBuddyState(away ? 'offline' : status, { typing, speaking, held })
   // You said something sweet: a happy hop under the hearts.
   const loved = useLoved(chat?.vibes)
-  const buddy = loved && online ? 'done' : mood
+  const buddy = loved && !away ? 'done' : mood
   const pick =
     chat?.model && chat.provider ? { model: chat.model, provider: chat.provider } : (draftPick ?? agentPick(agent))
   const effort = chat ? chat.reasoning : draftEffort
@@ -1204,7 +1203,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
                 />
               ) : agent && (isDraft || (chat?.ready && !busy)) ? (
                 project ? <NewHere project={project} agent={agent} face={[{ ...face[0], state: typing ? 'listening' : 'idle' }]} /> :
-                <EmptyState agent={agent} buddy={!online ? 'offline' : typing ? 'listening' : 'idle'} onStart={(prompt) => post(prompt)} />
+                <EmptyState agent={agent} buddy={away ? 'offline' : typing ? 'listening' : 'idle'} onStart={(prompt) => post(prompt)} />
               ) : id && away && chat?.unkept && !chat.ready ? (
                 // Out of reach, and not one this device kept: nothing to try, it comes by itself.
                 <NotFound

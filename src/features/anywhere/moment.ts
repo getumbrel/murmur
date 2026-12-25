@@ -1,5 +1,3 @@
-import { useEffect, useState } from 'react'
-
 // When Add a device looks for the device, and how the moment it arrives is
 // played: pure, so they can be tested.
 
@@ -17,17 +15,6 @@ export const watchEvery = ({ live, visible }: { live: boolean; visible: boolean 
  */
 export type Moment = 'full' | 'short' | 'still'
 export const momentFor = ({ reduced, missed }: { reduced: boolean; missed: boolean }): Moment => (reduced ? 'still' : missed ? 'short' : 'full')
-
-/** Whether the page is in front, kept up to date. */
-export function useVisible() {
-  const [visible, setVisible] = useState(() => typeof document === 'undefined' || !document.hidden)
-  useEffect(() => {
-    const on = () => setVisible(!document.hidden)
-    document.addEventListener('visibilitychange', on)
-    return () => document.removeEventListener('visibilitychange', on)
-  }, [])
-  return visible
-}
 
 /** The code as it's copied and opened by a link: lowercase, the way people have seen it (the picture holds it in capitals). */
 export const typedForm = (code: string) => (/^MURMUR:/.test(code) ? code.toLowerCase() : code)

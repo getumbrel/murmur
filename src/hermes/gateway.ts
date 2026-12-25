@@ -115,8 +115,9 @@ export type LinkState = {
 }
 const IDLE: LinkState = { state: 'idle', everOpened: false, away: false }
 
-/** How long a socket may be down before its Hermes counts as away: longer than a slow first dial, or a phone's redial as it wakes. */
+/** How long a socket may be down, with someone looking, before its Hermes counts as away: longer than a slow first dial, or a phone's redial as it wakes. */
 const AWAY_AFTER_MS = 4000
+const seen = () => document.visibilityState === 'visible'
 
 const useLinks = create<Record<string, LinkState>>(() => ({}))
 
@@ -207,10 +208,10 @@ function linkTo(hermes: string | null): Link {
       if (useLinks.getState()[key(hermes)]?.state === 'open' && state !== 'idle' && link.live && !isRestarting(hermes))
         void readRestarts()
       set({ state })
-      if (state !== 'idle' && link.live) {
+      if (state !== 'idle' && link.live && seen()) {
         link.awayTimer ??= setTimeout(() => {
           link.awayTimer = undefined
-          if (client.connectionState !== 'open' && link.live) set({ away: true })
+          if (client.connectionState !== 'open' && link.live && seen()) set({ away: true })
         }, AWAY_AFTER_MS)
       }
     }
@@ -306,7 +307,7 @@ function scheduleRedial(link: Link) {
   if (link.timer || !link.live) return
   // 0.5s, 1s, 2s … with a little jitter so tabs don't stampede. Capped low
   // while someone's looking, so a Hermes that's back is noticed in seconds.
-  const cap = document.visibilityState === 'visible' ? 4000 : 15_000
+  const cap = seen() ? 4000 : 15_000
   const delay = Math.min(cap, 500 * 2 ** link.attempt++) * (0.85 + Math.random() * 0.3)
   link.timer = setTimeout(() => void dial(link), delay)
 }
@@ -419,7 +420,7 @@ export function startGateway(address?: typeof addressOf) {
   started = true
   // Phones suspend sockets in the background; come back fast when visible.
   const wake = () => {
-    if (document.visibilityState !== 'visible') return
+    if (!seen()) return
     redialNow()
     for (const link of links.values()) void check(link)
   }

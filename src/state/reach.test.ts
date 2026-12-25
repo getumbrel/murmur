@@ -23,8 +23,9 @@ vi.stubGlobal('navigator', {
     return onLine
   },
 })
-vi.stubGlobal('window', { addEventListener: vi.fn() })
-vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: vi.fn() })
+const page = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+vi.stubGlobal('window', page)
+vi.stubGlobal('document', page)
 vi.stubGlobal('fetch', () => answers())
 
 const { awayFor, useReach, wireReach } = await import('./reach')
@@ -73,7 +74,7 @@ describe('what’s out of reach, with several Hermes', () => {
   it('says Murmur can’t be reached once every socket is down and its server doesn’t answer', async () => {
     answers = () => Promise.reject(new TypeError('Failed to fetch'))
     change('down')
-    await settle(1000)
+    await settle(2000)
     // A blip isn't worth a word.
     expect(useReach.getState().away).toBeUndefined()
     await settle(1000)
@@ -100,6 +101,76 @@ describe('what’s out of reach, with several Hermes', () => {
     expect(useReach.getState().away).toBe('offline')
     onLine = true
     change('open')
+  })
+})
+
+describe('a phone that slept', () => {
+  const onScreen = (visible: boolean) => {
+    page.visibilityState = visible ? 'visible' : 'hidden'
+    page.dispatchEvent(new Event('visibilitychange'))
+  }
+
+  it('says nothing of a connection that went while no one was looking and is back a moment after they are', async () => {
+    answers = () => Promise.reject(new TypeError('Failed to fetch'))
+    onScreen(false)
+    change('down')
+    await settle(60_000)
+    expect(useReach.getState().away).toBeUndefined()
+    onScreen(true)
+    await settle(2400)
+    expect(useReach.getState().away).toBeUndefined()
+    change('open')
+    await settle(20_000)
+    expect(useReach.getState().away).toBeUndefined()
+  })
+
+  it('says it a moment after someone looks, when it stays away', async () => {
+    answers = () => Promise.reject(new TypeError('Failed to fetch'))
+    onScreen(false)
+    change('down')
+    await settle(60_000)
+    onScreen(true)
+    await settle(2600)
+    expect(useReach.getState().away).toBe('murmur')
+    change('open')
+  })
+
+  it('doesn’t hold the time no one was looking against Hermes', async () => {
+    onScreen(false)
+    change('down')
+    await settle(60_000)
+    onScreen(true)
+    await settle(11_000)
+    expect(useReach.getState().away).toBeUndefined()
+    await settle(2000)
+    expect(useReach.getState().away).toBe('hermes')
+    change('open')
+  })
+
+  it('gives Hermes as long as after any drop once Murmur answers again', async () => {
+    answers = () => Promise.reject(new TypeError('Failed to fetch'))
+    change('down')
+    await settle(30_000)
+    expect(useReach.getState().away).toBe('murmur')
+    answers = () => Promise.resolve(new Response('{}'))
+    await settle(8000)
+    expect(useReach.getState().away).toBeUndefined()
+    await settle(12_000)
+    expect(useReach.getState().away).toBe('hermes')
+    change('open')
+  })
+
+  it('goes from offline to connected without a word between, when the network is back first', async () => {
+    onLine = false
+    change('down')
+    await settle(0)
+    answers = () => Promise.reject(new TypeError('Failed to fetch'))
+    onLine = true
+    page.dispatchEvent(new Event('online'))
+    await settle(1000)
+    expect(useReach.getState().away).toBe('offline')
+    change('open')
+    expect(useReach.getState().away).toBeUndefined()
   })
 })
 

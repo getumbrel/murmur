@@ -5,7 +5,7 @@ import { FakeSocket } from './fake-socket'
 // for a sign of life as it comes back, and dials again when there's none, rather than sit in front of a dead one.
 
 const { setHermesIds } = await import('./instance')
-const { countWorking, rpc, startGateway, untilThere, whenOpen } = await import('./gateway')
+const { countWorking, rpc, startGateway, untilThere, useConnection, whenOpen } = await import('./gateway')
 const { HermesError } = await import('./rest')
 
 setHermesIds(['env'])
@@ -138,10 +138,48 @@ describe('a photo or a file cut off with its connection', () => {
   })
 })
 
-it('asks nothing while the page is out of sight', async () => {
-  Object.assign(document, { visibilityState: 'hidden' })
-  back()
-  await vi.advanceTimersByTimeAsync(1000)
-  expect(pings()).toBe(0)
-  Object.assign(document, { visibilityState: 'visible' })
+describe('while the page is out of sight', () => {
+  const onScreen = (visible: boolean) => {
+    Object.assign(document, { visibilityState: visible ? 'visible' : 'hidden' })
+    back()
+  }
+  const drop = () => {
+    FakeSocket.down = () => true
+    socket.invalidate()
+  }
+  /** Its agents get a moment to be back once someone looks. */
+  const awayAMomentLater = async () => {
+    const away = () => useConnection.getState('env').away
+    expect(away()).toBe(false)
+    onScreen(true)
+    await vi.advanceTimersByTimeAsync(3900)
+    expect(away()).toBe(false)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(away()).toBe(true)
+  }
+  afterEach(() => {
+    onScreen(true)
+    FakeSocket.down = () => false
+  })
+
+  it('asks nothing', async () => {
+    onScreen(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(pings()).toBe(0)
+  })
+
+  it.each([1000, 60_000])('doesn’t call a Hermes away that went %i ms before someone looks', async (ms) => {
+    onScreen(false)
+    drop()
+    await vi.advanceTimersByTimeAsync(ms)
+    await awayAMomentLater()
+  })
+
+  it('doesn’t call one away that went just before', async () => {
+    drop()
+    await vi.advanceTimersByTimeAsync(1000)
+    onScreen(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    await awayAMomentLater()
+  })
 })
