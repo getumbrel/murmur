@@ -1,17 +1,14 @@
-import { usePrefersReducedMotion } from '@/lib/use-media'
 import { useState } from 'react'
-import { AnimatePresence, motion, useIsPresent } from 'motion/react'
+import { useIsPresent } from 'motion/react'
 import { ChevronDown } from 'lucide-react'
 import { Grow } from '@/ui/grow'
 import { cn } from '@/lib/cn'
 import type { GroupChatRow, GroupRow } from './groups'
-import { Item } from './nested-chats'
+import { Fold, Item } from './nested-chats'
 
 // A group's chats, tucked under its row in the sidebar the way an agent's are:
 // text only, on the row's name column, newest first. One the group is talking
 // in has its title aglow; one with something new has a dot.
-
-const spring = { type: 'spring', duration: 0.34, bounce: 0 } as const
 
 export function NestedGroupChats({
   id,
@@ -24,24 +21,10 @@ export function NestedGroupChats({
   open: boolean
   openChatId?: string
 }) {
-  const calm = usePrefersReducedMotion()
   return (
-    <AnimatePresence initial={false}>
-      {open && (
-        <motion.div
-          key="chats"
-          id={id}
-          data-nested-chats=""
-          initial={{ height: 0, opacity: 0 }}
-          animate={{ height: 'auto', opacity: 1 }}
-          exit={{ height: 0, opacity: 0, transition: calm ? { duration: 0.12 } : { ...spring, duration: 0.26 } }}
-          transition={calm ? { duration: 0.12 } : spring}
-          className="overflow-hidden"
-        >
-          <List group={group} openChatId={openChatId} />
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <Fold id={id} open={open}>
+      <List group={group} openChatId={openChatId} />
+    </Fold>
   )
 }
 

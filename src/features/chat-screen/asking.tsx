@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react'
-import * as Popover from '@radix-ui/react-popover'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { useReducedMotion } from 'motion/react'
 import { ShieldCheck, ShieldOff } from 'lucide-react'
 import { Buddy } from '@/ui/buddy'
 import { Button } from '@/ui/button'
 import { Sheet } from '@/ui/sheet'
 import { cn } from '@/lib/cn'
-import { onPage } from '@/lib/shape'
 import type { Unasked } from '@/features/chat/asking'
+import { HeaderChip } from './header-chip'
 
 // An agent asks for your OK before anything risky. For a job you trust it
 // with, one chat can let it go ahead instead: asked for from the chat's menu
@@ -27,73 +26,22 @@ type Who = { id: string; name: string; hue: number }
  * Hermes, it says so, and offers nothing: this chat's switch can't undo that.
  */
 export function AskingChip({ unasked, agent, onAskAgain }: { unasked?: Unasked; agent?: Who; onAskAgain: () => void }) {
-  const [open, setOpen] = useState(false)
   const everywhere = unasked === 'everywhere'
   const name = agent?.name ?? 'Your agent'
-
   return (
-    <AnimatePresence initial={false}>
-      {unasked && (
-        <motion.div
-          key="asking"
-          className="pointer-events-none flex justify-center px-4"
-          initial={{ opacity: 0, y: -6, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -6, scale: 0.96, transition: { duration: 0.18 } }}
-          transition={{ type: 'spring', duration: 0.36, bounce: 0.15 }}
-        >
-          <Popover.Root open={open} onOpenChange={setOpen}>
-            <Popover.Trigger asChild>
-              <button
-                type="button"
-                aria-label={`${name} isn’t asking first${everywhere ? '' : ' in this chat'}`}
-                className="glass pressable pointer-events-auto relative flex h-8 items-center gap-1.5 rounded-full pr-3.5 pl-2.5 text-footnote shadow-float ring-[0.5px] ring-line-strong select-none after:absolute after:-inset-y-1.5 after:inset-x-0"
-              >
-                <ShieldOff size={14} strokeWidth={2.25} className="flex-none text-warning" aria-hidden />
-                <span className="flex-none font-medium text-ink">Not asking first</span>
-              </button>
-            </Popover.Trigger>
-            <AnimatePresence>
-              {open && (
-                <Popover.Portal forceMount>
-                  <Popover.Content forceMount asChild align="center" sideOffset={8} collisionPadding={onPage()}>
-                    <motion.div
-                      className="z-50 w-72 origin-(--radix-popover-content-transform-origin) overflow-hidden rounded-xl bg-elevated shadow-float ring-1 ring-line"
-                      initial={{ opacity: 0, scale: 0.94 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.14 } }}
-                      transition={{ type: 'spring', duration: 0.3, bounce: 0 }}
-                    >
-                      <p className="px-4 pt-3.5 text-caption font-medium text-ink-3">
-                        {everywhere ? 'In every chat' : 'In this chat'}
-                      </p>
-                      <p className="px-4 pt-0.5 pb-3 text-subhead text-ink">
-                        {everywhere
-                          ? `${name} goes ahead without asking for your OK. Asking is turned off in Hermes itself, for every chat.`
-                          : `${name} goes ahead without asking for your OK.`}
-                      </p>
-                      {!everywhere && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpen(false)
-                            onAskAgain()
-                          }}
-                          className="hairline-t flex h-11 w-full items-center justify-between gap-6 px-4 text-left text-body outline-none transition-colors hover:bg-fill-1 focus-visible:bg-fill-1 active:bg-fill-2"
-                        >
-                          {ASK_AGAIN}
-                          <ShieldCheck size={17} strokeWidth={1.9} className="text-ink-2" aria-hidden />
-                        </button>
-                      )}
-                    </motion.div>
-                  </Popover.Content>
-                </Popover.Portal>
-              )}
-            </AnimatePresence>
-          </Popover.Root>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <HeaderChip
+      show={!!unasked}
+      label={`${name} isn’t asking first${everywhere ? '' : ' in this chat'}`}
+      chip={
+        <>
+          <ShieldOff size={14} strokeWidth={2.25} className="flex-none text-warning" aria-hidden />
+          <span className="flex-none font-medium text-ink">Not asking first</span>
+        </>
+      }
+      heading={everywhere ? 'In every chat' : 'In this chat'}
+      text={`${name} goes ahead without asking for your OK.${everywhere ? ' Asking is turned off in Hermes itself, for every chat.' : ''}`}
+      actions={everywhere ? [] : [{ label: ASK_AGAIN, icon: ShieldCheck, run: onAskAgain }]}
+    />
   )
 }
 

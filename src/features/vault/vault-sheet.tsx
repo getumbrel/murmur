@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { Sheet } from '@/ui/sheet'
 import { Button } from '@/ui/button'
 import { Buddy } from '@/ui/buddy'
-import { Grow } from '@/ui/grow'
+import { Pages } from '@/ui/pages'
 import { Skeleton } from '@/ui/skeleton'
 import { ConfirmCard } from '@/ui/confirm-card'
 import { Label, SecretField, TextField } from '@/ui/field'
@@ -77,8 +77,7 @@ const ORDER: VaultKind[] = ['login', 'payment', 'address']
 export function VaultSheet({ agent, open, onOpenChange, adding }: Props) {
   const vault = useVault(agent.id, { enabled: open })
   const [view, setView] = useState<View>({ name: 'list' })
-  // Which way the views slide: deeper goes left, back comes from the left.
-  const [forward, setForward] = useState(true)
+  const [dir, setDir] = useState(1)
   const [fresh, setFresh] = useState<string>()
 
   // A new ask opens on its form from the first frame; Back is the list.
@@ -86,13 +85,13 @@ export function VaultSheet({ agent, open, onOpenChange, adding }: Props) {
   if (adding !== asked) {
     setAsked(adding)
     if (adding) {
-      setForward(true)
+      setDir(1)
       setView({ name: 'new', kind: adding.kind, site: adding.site })
     }
   }
 
   const go = (next: View) => {
-    setForward(depth(next) >= depth(view))
+    setDir(depth(next) >= depth(view) ? 1 : -1)
     setView(next)
   }
 
@@ -123,7 +122,7 @@ export function VaultSheet({ agent, open, onOpenChange, adding }: Props) {
   const lost = view.name === 'item' && vault.isSuccess && !found
   useEffect(() => {
     if (!lost) return
-    setForward(false)
+    setDir(-1)
     setView({ name: 'list' })
   }, [lost])
 
@@ -161,44 +160,34 @@ export function VaultSheet({ agent, open, onOpenChange, adding }: Props) {
       style={{ '--hue': agent.hue } as CSSProperties}
       width={480}
     >
-      <Grow>
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={view.name === 'list' ? 'list' : view.name === 'new' ? `new:${view.kind}` : `${view.name}:${view.id}`}
-            initial={{ opacity: 0, x: forward ? 16 : -16 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: forward ? -16 : 16, transition: { duration: 0.14 } }}
-            transition={{ duration: 0.3, ease }}
-          >
-            {view.name === 'list' ? (
-              <Home
-                agent={agent}
-                entries={entries}
-                pending={vault.isPending}
-                error={vault.error?.message}
-                fresh={fresh}
-                onRetry={() => void vault.refetch()}
-                onOpen={(e) => go({ name: 'item', id: e.id })}
-                onAdd={(kind) => go({ name: 'new', kind })}
-              />
-            ) : view.name === 'new' ? (
-              <ItemForm agent={agent} kind={view.kind} site={view.site} onSaved={saved} />
-            ) : entry && view.name === 'change' ? (
-              <ItemForm agent={agent} kind={entry.kind} entry={entry} onSaved={saved} />
-            ) : entry && view.name === 'site' ? (
-              <CardSite agent={agent} entry={entry} onDone={() => go({ name: 'item', id: entry.id })} />
-            ) : entry ? (
-              <ItemView
-                agent={agent}
-                entry={entry}
-                onChange={() => go({ name: 'change', id: entry.id })}
-                onPickSite={() => go({ name: 'site', id: entry.id })}
-                onDeleted={() => go({ name: 'list' })}
-              />
-            ) : null}
-          </motion.div>
-        </AnimatePresence>
-      </Grow>
+      <Pages page={view.name === 'list' ? 'list' : view.name === 'new' ? `new:${view.kind}` : `${view.name}:${view.id}`} dir={dir}>
+        {view.name === 'list' ? (
+          <Home
+            agent={agent}
+            entries={entries}
+            pending={vault.isPending}
+            error={vault.error?.message}
+            fresh={fresh}
+            onRetry={() => void vault.refetch()}
+            onOpen={(e) => go({ name: 'item', id: e.id })}
+            onAdd={(kind) => go({ name: 'new', kind })}
+          />
+        ) : view.name === 'new' ? (
+          <ItemForm agent={agent} kind={view.kind} site={view.site} onSaved={saved} />
+        ) : entry && view.name === 'change' ? (
+          <ItemForm agent={agent} kind={entry.kind} entry={entry} onSaved={saved} />
+        ) : entry && view.name === 'site' ? (
+          <CardSite agent={agent} entry={entry} onDone={() => go({ name: 'item', id: entry.id })} />
+        ) : entry ? (
+          <ItemView
+            agent={agent}
+            entry={entry}
+            onChange={() => go({ name: 'change', id: entry.id })}
+            onPickSite={() => go({ name: 'site', id: entry.id })}
+            onDeleted={() => go({ name: 'list' })}
+          />
+        ) : null}
+      </Pages>
     </Sheet>
   )
 }

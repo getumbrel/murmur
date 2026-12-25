@@ -46,6 +46,15 @@ export function NestedChats({
   /** Alone in the sidebar: list as many chats as fit. */
   fill?: boolean
 }) {
+  return (
+    <Fold id={id} open={open}>
+      <List agent={agent} openChatId={openChatId} fill={fill} />
+    </Fold>
+  )
+}
+
+/** Chats unfolding under a row in the sidebar: an agent's, or a group's (nested-group-chats.tsx). */
+export function Fold({ id, open, children }: { id: string; open: boolean; children: React.ReactNode }) {
   const calm = usePrefersReducedMotion()
   return (
     <AnimatePresence initial={false}>
@@ -60,7 +69,7 @@ export function NestedChats({
           transition={calm ? { duration: 0.12 } : spring}
           className="overflow-hidden"
         >
-          <List agent={agent} openChatId={openChatId} fill={fill} />
+          {children}
         </motion.div>
       )}
     </AnimatePresence>

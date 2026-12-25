@@ -1,10 +1,9 @@
 import { hermesOf } from '@/hermes/instance'
-import { useCallback, useEffect, useState, type CSSProperties } from 'react'
-import { AnimatePresence, motion, useReducedMotion, type Variants } from 'motion/react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation } from 'wouter'
 import { Sheet } from '@/ui/sheet'
-import { Grow } from '@/ui/grow'
+import { Pages } from '@/ui/pages'
 import type { Agent } from '@/state/agents'
 import {
   clearConnection,
@@ -46,7 +45,6 @@ import {
 import { Home } from './home'
 import { HostedView, startHosted } from './hosted'
 import { OtherApp } from './other'
-import { ease } from './parts'
 
 // An agent's apps: the ones it can use, each with how it's doing, then a wall
 // of apps to add. Three kinds, one wall:
@@ -85,7 +83,6 @@ const depth = (r: Route) => (r.to === 'list' ? 0 : r.to === 'email-form' || r.to
 export function AppsSheet({ agent, open, onOpenChange, onAddLogin, onAsk, onMcp }: Props) {
   const qc = useQueryClient()
   const [, navigate] = useLocation()
-  const reduce = useReducedMotion()
   const hermes = hermesOf(agent.id)
   const [route, setRoute] = useState<Route>({ to: 'list' })
   // Watched while Email is open on a Hermes without it, so a plugin added by hand shows by itself.
@@ -188,19 +185,6 @@ export function AppsSheet({ agent, open, onOpenChange, onAddLogin, onAsk, onMcp 
                 ? 'Other'
                 : hostedApp(route.slug).name
   const backLabel = route.to === 'email-form' || route.to === 'email-password' ? 'Email' : 'Apps'
-
-  // One step deeper slides in from the right, one back from the left (a crossfade under reduced motion).
-  const slide: Variants = {
-    enter: (d: number) => ({ opacity: 0, x: reduce ? 0 : 16 * d }),
-    center: { opacity: 1, x: 0, transition: { duration: reduce ? 0.15 : 0.3, ease } },
-    exit: (d: number) => ({ opacity: 0, x: reduce ? 0 : -16 * d, transition: { duration: 0.14 } }),
-  }
-  const key = `${JSON.stringify(route)}${connected ? ':connected' : ''}`
-  // Each view opens at its top, however far down the last one was (Other is the wall's last tile).
-  const toTop = useCallback((el: HTMLElement | null) => {
-    const body = el?.closest<HTMLElement>('[data-sheet-body]')
-    if (body) body.scrollTop = 0
-  }, [])
 
   const view = () => {
     switch (route.to) {
@@ -308,13 +292,9 @@ export function AppsSheet({ agent, open, onOpenChange, onAddLogin, onAsk, onMcp 
       back={route.to === 'list' ? undefined : { label: backLabel, onBack: back }}
       width={520}
     >
-      <Grow>
-        <AnimatePresence mode="wait" initial={false} custom={dir}>
-          <motion.div key={key} ref={toTop} custom={dir} variants={slide} initial="enter" animate="center" exit="exit">
-            {view()}
-          </motion.div>
-        </AnimatePresence>
-      </Grow>
+      <Pages page={`${JSON.stringify(route)}${connected ? ':connected' : ''}`} dir={dir}>
+        {view()}
+      </Pages>
     </Sheet>
   )
 }

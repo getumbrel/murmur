@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useRef, useState, type FormEvent } from 'react'
-import { Check, ChevronDown, ChevronRight } from 'lucide-react'
-import { Button } from '@/ui/button'
+import { ChevronDown, ChevronRight } from 'lucide-react'
+import { ConnectButton } from '@/ui/connect-button'
 import { Label, SecretField } from '@/ui/field'
 import { Grow } from '@/ui/grow'
 import { Spinner } from '@/ui/spinner'
@@ -347,33 +347,13 @@ export function ServerForm({
   ) : undefined
 
   const button = (
-    <Button
-      type="submit"
-      size="lg"
-      variant="accent"
-      loading={phase === 'busy'}
+    <ConnectButton
+      label={submitLabel}
+      doneLabel={doneLabel}
+      busy={phase === 'busy'}
+      done={phase === 'done'}
       disabled={!address.trim() || (unchanged && phase === 'idle')}
-      className={cn(phase === 'done' && 'bg-success! text-accent-ink! opacity-100!')}
-    >
-      <AnimatePresence mode="popLayout" initial={false}>
-        <motion.span
-          key={phase === 'done' ? 'done' : 'go'}
-          initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.9 }}
-          transition={{ duration: 0.2 }}
-          className="inline-flex items-center gap-2"
-        >
-          {phase === 'done' ? (
-            <>
-              <Check size={18} strokeWidth={2.5} /> {doneLabel}
-            </>
-          ) : (
-            submitLabel
-          )}
-        </motion.span>
-      </AnimatePresence>
-    </Button>
+    />
   )
 
   return (

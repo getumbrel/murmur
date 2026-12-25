@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { AnimatePresence, motion, useReducedMotion, type Variants } from 'motion/react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import { Check, ChevronRight } from 'lucide-react'
 import { toast } from 'sonner'
 import { Sheet } from '@/ui/sheet'
@@ -7,7 +7,7 @@ import { Button } from '@/ui/button'
 import { Buddy } from '@/ui/buddy'
 import { Skeleton } from '@/ui/skeleton'
 import { ConfirmCard } from '@/ui/confirm-card'
-import { Grow } from '@/ui/grow'
+import { Pages } from '@/ui/pages'
 import { Toggle } from '@/ui/toggle'
 import { ListGroup, ListRow } from '@/ui/list'
 import { Label } from '@/ui/field'
@@ -54,7 +54,6 @@ const ease = [0.16, 1, 0.3, 1] as const
 const WATCH_MS = 60_000
 
 export function SkillsSheet({ agent, open, onOpenChange, onTeach }: Props) {
-  const reduce = useReducedMotion()
   const [watchUntil, setWatchUntil] = useState(0)
   const skills = useSkills(agent.id, { enabled: open, watch: watchUntil > Date.now() })
   const [route, setRoute] = useState<Route>({ to: 'list' })
@@ -93,16 +92,6 @@ export function SkillsSheet({ agent, open, onOpenChange, onTeach }: Props) {
         : route.to === 'installed'
           ? 'Installed'
           : `${agent.name}’s skills`
-
-  const slide: Variants = {
-    enter: (d: number) => ({ opacity: 0, x: reduce ? 0 : 16 * d }),
-    center: { opacity: 1, x: 0, transition: { duration: reduce ? 0.15 : 0.3, ease } },
-    exit: (d: number) => ({ opacity: 0, x: reduce ? 0 : -16 * d, transition: { duration: 0.14 } }),
-  }
-  const toTop = useCallback((el: HTMLElement | null) => {
-    const body = el?.closest<HTMLElement>('[data-sheet-body]')
-    if (body) body.scrollTop = 0
-  }, [])
 
   const teach = (text: string) => {
     onTeach?.(text)
@@ -159,21 +148,9 @@ export function SkillsSheet({ agent, open, onOpenChange, onTeach }: Props) {
       className="hue-scope"
       style={{ '--hue': agent.hue } as CSSProperties}
     >
-      <Grow>
-        <AnimatePresence mode="wait" initial={false} custom={dir}>
-          <motion.div
-            key={route.to === 'skill' ? `skill:${route.name}` : route.to}
-            ref={toTop}
-            custom={dir}
-            variants={slide}
-            initial="enter"
-            animate="center"
-            exit="exit"
-          >
-            {view()}
-          </motion.div>
-        </AnimatePresence>
-      </Grow>
+      <Pages page={route.to === 'skill' ? `skill:${route.name}` : route.to} dir={dir}>
+        {view()}
+      </Pages>
     </Sheet>
   )
 }

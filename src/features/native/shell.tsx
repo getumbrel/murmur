@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/ui/button'
+import { ConnectButton } from '@/ui/connect-button'
 import type { BuddyState } from '@/ui/buddy'
 import { haptic, type Haptic } from '@/lib/haptics'
 import { native, type MurmurNative } from '@/lib/native'
@@ -12,7 +13,6 @@ import { CodeField } from './code'
 import { codeHeld, doneFrom, framed, fromScan, scanFrom, screenOf, sendCode, startOf, type Screen, type View } from './flow'
 import { Frame } from './frame'
 import { carryMark, markMet, metBefore } from './meet'
-import { OpenButton } from './open-button'
 import { problemOf, relay, type Murmur, type Problem, type RelayState } from './relay'
 import { HOLD_MS, Scanner, useCamera, useCanScan } from './scanner'
 import { ThisDevice } from './this-device'
@@ -509,7 +509,7 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
                   </Button>
                 </>
               ) : screen === 'code' ? (
-                <OpenButton busy={busy} done={opened} disabled={!code.trim()} />
+                <ConnectButton className="flex-none" busy={busy} done={opened} disabled={!code.trim()} />
               ) : screen === 'this-device' ? (
                 <Button size="lg" variant="accent" disabled={busy} onClick={done}>
                   Done

@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { AnimatePresence, motion, useReducedMotion, type Variants } from 'motion/react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation } from 'wouter'
 import { toast } from 'sonner'
 import { Check, LockKeyhole, Plus } from 'lucide-react'
 import { Sheet } from '@/ui/sheet'
-import { Grow } from '@/ui/grow'
+import { Pages } from '@/ui/pages'
 import { Button } from '@/ui/button'
 import { ConfirmCard } from '@/ui/confirm-card'
 import { Toggle } from '@/ui/toggle'
@@ -62,7 +62,6 @@ type Route = { to: 'list' } | { to: 'add' } | { to: 'server'; name: string }
 const ease = [0.16, 1, 0.3, 1] as const
 
 export function McpSheet({ agent, open, onOpenChange, onAddLogin, onAsk }: Props) {
-  const reduce = useReducedMotion()
   const servers = useOwnServers(agent.id, open)
   const [route, setRoute] = useState<Route>({ to: 'list' })
   const [dir, setDir] = useState(1)
@@ -84,16 +83,6 @@ export function McpSheet({ agent, open, onOpenChange, onAddLogin, onAsk }: Props
   const close = () => onOpenChange(false)
 
   const title = route.to === 'list' ? 'MCP servers' : route.to === 'add' ? 'MCP server' : appName(route.name)
-
-  const slide: Variants = {
-    enter: (d: number) => ({ opacity: 0, x: reduce ? 0 : 16 * d }),
-    center: { opacity: 1, x: 0, transition: { duration: reduce ? 0.15 : 0.3, ease } },
-    exit: (d: number) => ({ opacity: 0, x: reduce ? 0 : -16 * d, transition: { duration: 0.14 } }),
-  }
-  const toTop = useCallback((el: HTMLElement | null) => {
-    const body = el?.closest<HTMLElement>('[data-sheet-body]')
-    if (body) body.scrollTop = 0
-  }, [])
 
   const view = () => {
     switch (route.to) {
@@ -141,21 +130,9 @@ export function McpSheet({ agent, open, onOpenChange, onAddLogin, onAsk }: Props
       className="hue-scope"
       style={{ '--hue': agent.hue } as CSSProperties}
     >
-      <Grow>
-        <AnimatePresence mode="wait" initial={false} custom={dir}>
-          <motion.div
-            key={route.to === 'server' ? `server:${route.name}` : route.to}
-            ref={toTop}
-            custom={dir}
-            variants={slide}
-            initial="enter"
-            animate="center"
-            exit="exit"
-          >
-            {view()}
-          </motion.div>
-        </AnimatePresence>
-      </Grow>
+      <Pages page={route.to === 'server' ? `server:${route.name}` : route.to} dir={dir}>
+        {view()}
+      </Pages>
     </Sheet>
   )
 }

@@ -1,8 +1,9 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { Check, ChevronRight, RefreshCw } from 'lucide-react'
+import { ChevronRight, RefreshCw } from 'lucide-react'
 import { Button } from '@/ui/button'
+import { ConnectButton } from '@/ui/connect-button'
 import { Buddy, type BuddyState } from '@/ui/buddy'
 import { UPDATE_IMAGE } from '@/features/connection/describe'
 import { ByUmbrel } from '@/ui/brand'
@@ -537,7 +538,7 @@ function FoundCard({
         )
       ) : (
         <>
-          <SuccessButton
+          <ConnectButton
             className="mt-5"
             busy={busy === 'found'}
             done={done}
@@ -662,8 +663,7 @@ function SignIn({
       <Note tone={error ? 'danger' : 'quiet'}>
         {error ?? passwordNote}
       </Note>
-      <SuccessButton
-        type="submit"
+      <ConnectButton
         className="mt-5"
         busy={busy}
         done={done}
@@ -726,8 +726,7 @@ function SsoSignIn({
         )}
       </AnimatePresence>
       <Note tone="danger">{sso.phase.step === 'idle' ? (sso.phase.error ?? note) : undefined}</Note>
-      <SuccessButton
-        type="submit"
+      <ConnectButton
         className="mt-5"
         busy={busy || sso.phase.step === 'opening' || waiting?.returns === 'here' || !!waiting?.checking}
         done={done}
@@ -736,56 +735,6 @@ function SsoSignIn({
       />
       <span className="sr-only">{f.name}</span>
     </form>
-  )
-}
-
-/** The card's button: a spinner while it asks, then a green "Connected" before the step moves on. */
-function SuccessButton({
-  label,
-  busy,
-  done,
-  disabled,
-  onClick,
-  className,
-  type = 'button',
-}: {
-  label: string
-  busy: boolean
-  done: boolean
-  disabled?: boolean
-  onClick?: () => void
-  className?: string
-  type?: 'button' | 'submit'
-}) {
-  return (
-    <Button
-      type={type}
-      size="lg"
-      variant="accent"
-      loading={busy && !done}
-      disabled={disabled && !done}
-      onClick={done ? undefined : onClick}
-      className={cn(className, done && 'bg-success! text-accent-ink! opacity-100!')}
-    >
-      <AnimatePresence mode="popLayout" initial={false}>
-        <motion.span
-          key={done ? 'done' : 'use'}
-          initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.9 }}
-          transition={{ duration: 0.2 }}
-          className="inline-flex items-center gap-2"
-        >
-          {done ? (
-            <>
-              <Check size={18} strokeWidth={2.5} /> Connected
-            </>
-          ) : (
-            label
-          )}
-        </motion.span>
-      </AnimatePresence>
-    </Button>
   )
 }
 

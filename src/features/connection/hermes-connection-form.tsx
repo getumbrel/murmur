@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { toast } from 'sonner'
-import { Check, ChevronDown } from 'lucide-react'
-import { Button } from '@/ui/button'
+import { ChevronDown } from 'lucide-react'
+import { ConnectButton } from '@/ui/connect-button'
 import { Label } from '@/ui/field'
 import { ListGroup, ListRow } from '@/ui/list'
 import { ByUmbrel } from '@/ui/brand'
@@ -311,42 +311,13 @@ export function HermesConnectionFormView({
   ) : undefined
 
   const waiting = sso.phase.step === 'waiting' ? sso.phase : undefined
-  const label =
-    phase === 'connected'
-      ? 'Connected'
-      : waiting?.returns === 'paste'
-        ? 'Finish signing in'
-        : viaSso || signingIn
-          ? 'Continue with SSO'
-          : 'Connect'
   const button = (
-    <Button
-      type="submit"
-      size="lg"
-      variant="accent"
-      loading={phase === 'connecting' || sso.phase.step === 'opening' || waiting?.returns === 'here' || !!waiting?.checking}
+    <ConnectButton
+      label={waiting?.returns === 'paste' ? 'Finish signing in' : viaSso || signingIn ? 'Continue with SSO' : 'Connect'}
+      busy={phase === 'connecting' || sso.phase.step === 'opening' || waiting?.returns === 'here' || !!waiting?.checking}
+      done={phase === 'connected'}
       disabled={!url.trim() || (unchanged && phase === 'idle' && !signingIn) || (waiting?.returns === 'paste' && !pasted.trim())}
-      className={cn(phase === 'connected' && 'bg-success! text-accent-ink! opacity-100!')}
-    >
-      <AnimatePresence mode="popLayout" initial={false}>
-        <motion.span
-          key={label}
-          initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.9 }}
-          transition={{ duration: 0.2 }}
-          className="inline-flex items-center gap-2"
-        >
-          {phase === 'connected' ? (
-            <>
-              <Check size={18} strokeWidth={2.5} /> Connected
-            </>
-          ) : (
-            label
-          )}
-        </motion.span>
-      </AnimatePresence>
-    </Button>
+    />
   )
 
   const fields = (
