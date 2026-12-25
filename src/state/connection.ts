@@ -175,7 +175,7 @@ export function useHermesConnection() {
     if (!takeListed()) return startOver()
     qc.setQueryData(connectionKey, next)
     void qc.invalidateQueries({ queryKey: connectionsKey })
-    if (next.status === 'connected') void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'murmur' })
+    if (next.status === 'connected') makeAgain(qc)
   }
 
   const test = useMutation({ mutationFn: (req: ConnectionRequest) => connectionApi.test(req) })
@@ -284,7 +284,7 @@ export function useHermesManager() {
       // It got a new address or password: its socket was closed, so what came from it is read again.
       if (next.connections) {
         if (next.connection.id === firstHermes()) qc.setQueryData(connectionKey, next.connection)
-        void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'murmur' })
+        makeAgain(qc)
       }
     },
   })
@@ -384,6 +384,16 @@ export function applyServers(list: HermesList | undefined, qc: QueryClient) {
 }
 
 /**
+ * Make every list of each Hermes's things again. One still on its first load is stopped first: it may be
+ * waiting for the only Hermes there was, and react-query would leave it waiting.
+ */
+export function makeAgain(qc: QueryClient) {
+  const theirs = (q: Query) => q.queryKey[0] !== 'murmur'
+  void qc.cancelQueries({ predicate: (q) => theirs(q) && q.state.data === undefined })
+  void qc.invalidateQueries({ predicate: theirs })
+}
+
+/**
  * Keep up with the list wherever it changes: here (the list's own answers),
  * in another tab (at once), in another window or on another device (looked at
  * when a Hermes's socket hangs up, when this one comes back into view, and
@@ -400,7 +410,7 @@ export function useServersSync() {
       if (document.visibilityState !== 'visible') return
       look()
     }
-    const changed = onHermesIds(() => void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'murmur' }))
+    const changed = onHermesIds(() => makeAgain(qc))
     // The server hangs up a Hermes's sockets the moment it's told to forget it, or to find it somewhere
     // else, from any device. So a socket that was up and drops asks what the list is now: a Hermes removed
     // elsewhere goes from this screen then, not after its redials have failed or one of its chats is opened.

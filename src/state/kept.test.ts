@@ -10,7 +10,7 @@ import { gateway, type GatewayEvent } from '@/hermes/gateway'
 import { api } from '@/hermes/rest'
 import { agentsKey, deleteAgent, forgetAgent, rosterQuery, saysGone, toAgent, toSummary } from './agents'
 import { deleteChat, findKept, getChat, updateChat, useChats } from './chats'
-import { applyServers, connectionsApi, connectionsKey, useHermesManager, type KnownHermes } from './connection'
+import { applyServers, connectionsApi, connectionsKey, makeAgain, useHermesManager, type KnownHermes } from './connection'
 import { agentListed, clearDeletedChats, keepChat, keptChat, keepLists, rewriteKeptList, rosterRevision, serverGeneration } from './kept'
 import { tellTabs } from './tabs'
 import { noteAnswer } from '@/hermes/route'
@@ -887,8 +887,8 @@ describe('when something changed while the phone was away', () => {
   it('keeps a draft on a newly added server when an older list arrives late', async () => {
     const first = { id: 'env', url: 'http://first' }
     const added = { id: 'new', url: 'http://new' }
-    const before = { active: 'env', connections: [first] }
-    const after = { ...before, connections: [first, added], connection: added }
+    const before = { connections: [first] }
+    const after = { connections: [first, added], connection: added }
     qc.setQueryData(connectionsKey, before)
     const apply = () => applyServers(qc.getQueryData(connectionsKey), qc)
     apply()
@@ -912,6 +912,17 @@ describe('when something changed while the phone was away', () => {
     apply()
     expect(localStorage.getItem('murmur@new:draft:default:new')).toBe('Unfinished note')
     expect(qc.getQueryData(connectionsKey)).toMatchObject({ connections: after.connections })
+  })
+
+  it('stops waiting for the only server there was once another is added', async () => {
+    const queryKey = ['groups']
+    let list: Promise<string[]> = new Promise(() => {})
+    const stop = new QueryObserver(qc, { queryKey, queryFn: () => list }).subscribe(() => {})
+    list = Promise.resolve(['From the new server'])
+    makeAgain(qc)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(qc.getQueryData(queryKey)).toEqual(['From the new server'])
+    stop()
   })
 
   it('retires a secondary server removed on a different device', async () => {

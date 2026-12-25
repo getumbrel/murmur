@@ -8,6 +8,7 @@ import {
   connectionKey,
   connectionsApi,
   connectionsKey,
+  makeAgain,
   takeListed,
   type ConnectionRequest,
   type HermesConnection,
@@ -105,9 +106,10 @@ export function SetupFlow({ again = false, onHandedOver }: { again?: boolean; on
     navigate('/welcome', { replace: true })
     qc.setQueryData(connectionKey, connection)
     onHandedOver?.()
-    void qc.invalidateQueries({ queryKey: connectionsKey })
+    // The app would take the list from before this choice for the one it has now.
+    void qc.resetQueries({ queryKey: connectionsKey })
     void qc.invalidateQueries({ queryKey: setupKey })
-    void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'murmur' })
+    makeAgain(qc)
   }
 
   const choose = async (choice: Choice): Promise<ChoiceResult> => {
