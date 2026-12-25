@@ -5,7 +5,7 @@ import { chatTag, type Note, type StoredMessage } from '@shared/notes.ts'
 import { setHermesIds } from '@/hermes/instance'
 import type { NativeCall, NativeWork } from '@/lib/native'
 import type { KeptChat } from '@/state/kept'
-import type { Engine, StageItem } from './talk'
+import type { StageItem } from './talk'
 import { lighting } from './spoken'
 
 vi.mock('@/state/chats', () => ({ useChats: { getState: () => ({ chats: {} }) } }))
@@ -43,25 +43,26 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe.each<Engine>(['chained', 'chatgpt', 'openai'])('the line on %s', (engine) => {
-  const call = { ...open, engine, you: 'Where are we?' }
-  const speaking = { ...spoken, duration: engine === 'chained' ? spoken.duration : 0 }
+describe('the line', () => {
+  const call = { ...open, you: 'Where are we?' }
 
   it('leaves the line to an open question, even during speech or while the card is being checked', () => {
-    expect(nowFor({ ...call, phase: 'waiting', spoken: speaking }, agent)).not.toHaveProperty('saying')
-    expect(nowFor({ ...call, phase: 'speaking', spoken: speaking, stage }, agent)).not.toHaveProperty('saying')
+    expect(nowFor({ ...call, phase: 'waiting', spoken }, agent)).not.toHaveProperty('saying')
+    expect(nowFor({ ...call, phase: 'speaking', spoken, stage }, agent)).not.toHaveProperty('saying')
   })
 
   it('puts the agent’s voice ahead of yours and the step', () => {
-    expect(nowFor({ ...call, phase: 'hearing', hearing: 'Hello', spoken: speaking, activity }, agent)?.saying)
-      .toEqual({ by: 'agent', text: spoken.text })
-    expect(nowFor({ ...call, phase: 'thinking', spoken: speaking, activity }, agent)?.saying?.by).toBe('agent')
+    // (A live voice's words have no length yet.)
+    for (const said of [spoken, { ...spoken, duration: 0 }]) {
+      expect(nowFor({ ...call, phase: 'hearing', hearing: 'Hello', spoken: said, activity }, agent)?.saying)
+        .toEqual({ by: 'agent', text: spoken.text })
+      expect(nowFor({ ...call, phase: 'thinking', spoken: said, activity }, agent)?.saying?.by).toBe('agent')
+    }
   })
 
   it('takes what it hears now, with nothing yet on the ordinary voice', () => {
-    const hearing = engine === 'chained' ? undefined : 'The next train'
-    const now = nowFor({ ...call, phase: 'hearing', hearing, activity }, agent)
-    expect(now?.saying).toEqual(hearing ? { by: 'you', text: hearing } : undefined)
+    expect(nowFor({ ...call, phase: 'hearing', hearing: 'The next train', activity }, agent)?.saying).toEqual({ by: 'you', text: 'The next train' })
+    expect(nowFor({ ...call, phase: 'hearing', activity }, agent)?.saying).toBeUndefined()
   })
 
   it('makes way for the step when nobody speaks', () => {

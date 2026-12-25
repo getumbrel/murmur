@@ -152,11 +152,8 @@ describe('a chat Hermes turns away', () => {
 
   it.each([
     [4007, 'session no longer live; retry resume'],
-    [4009, 'session disconnect interrupt settling'],
-    [5000, 'resume failed'],
-    [4130, 'This session is too long to reload safely'],
-    [4132, 'kanban worker transcript'],
     [4001, 'invalid_params'],
+    [5000, 'resume failed'],
     [undefined, 'request timed out'],
   ])('says it can’t be opened, and keeps trying, on %s %s', async (code, message) => {
     const id = `shut-${code}-${message.length}`

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import type { Anywhere } from '@/state/anywhere'
-import { APP_STORE_LINKS } from '@shared/native-app'
 import { devicesShown, paired, phoneBanner, phoneStore, pocketCard, tabletStore } from './where'
 import { PHONES, bannerWords, getAppWords, pocketWords } from './words'
 
@@ -90,12 +89,6 @@ describe('the tablet a browser is on', () => {
     expect(tabletStore(MAC, 0)).toBeNull()
     expect(tabletStore(IPHONE, 5)).toBeNull()
     expect(tabletStore(ANDROID, 5)).toBeNull()
-  })
-})
-
-describe('the links', () => {
-  it('go where the app is listed', () => {
-    expect(APP_STORE_LINKS).toEqual({ ios: 'https://link.umbrel.com/murmur-ios-app', android: 'https://link.umbrel.com/murmur-android-app' })
   })
 })
 

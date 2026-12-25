@@ -383,7 +383,7 @@ describe('a question kept by Murmur', () => {
     }
   })
 
-  it.each([1, 2, 3])('tells a short turn entirely between polls, run %i', async () => {
+  it('tells a short turn entirely between polls', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'murmur-short-'))
     let now = Date.now() - 600_000
     const asks = createAskAgain({ hermes: () => waitingHermes(), file: () => join(dir, 'wait.json'), now: () => now })

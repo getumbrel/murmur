@@ -210,10 +210,3 @@ export function codeId(text: string) {
     .map((byte) => byte.toString(16).padStart(2, '0'))
     .join('')
 }
-
-/**
- * A code as it goes to the relay: what was typed or pasted, less the space or
- * line break a paste or a phone's keyboard leaves at either end. The relay
- * reads the rest, and says when it isn't one.
- */
-export const tidyCode = (typed: string) => typed.trim()

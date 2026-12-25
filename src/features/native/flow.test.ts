@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { asksFirst, codeHeld, codeId, codeLands, doneFrom, framed, fromScan, homeFor, isCode, scanFrom, screenOf, sendCode, startOf, tidyCode } from './flow'
+import { asksFirst, codeHeld, codeId, codeLands, doneFrom, framed, fromScan, homeFor, isCode, scanFrom, screenOf, sendCode, startOf } from './flow'
 import type { Murmur, RelayState } from './relay'
 
 const umbrel: Murmur = { id: 'a1'.repeat(32), name: 'umbrel.local', added: 1 }
@@ -122,21 +122,6 @@ describe('the screen showing', () => {
   })
   it('under Meet Murmur, for the moment it leaves, is the one it leaves for', () => {
     expect(screenOf('welcome')).toBe('connect')
-  })
-})
-
-describe('a code as it’s sent', () => {
-  it('goes as typed', () => {
-    expect(tidyCode(forUmbrel)).toBe(forUmbrel)
-  })
-  it('loses the space or line break a paste leaves at either end', () => {
-    expect(tidyCode(`  ${forUmbrel} \n`)).toBe(forUmbrel)
-  })
-  it('keeps what’s inside it for the relay to judge', () => {
-    expect(tidyCode('my murmur')).toBe('my murmur')
-  })
-  it('is nothing when nothing was typed', () => {
-    expect(tidyCode('   ')).toBe('')
   })
 })
 

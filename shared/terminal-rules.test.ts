@@ -1,183 +1,23 @@
-// Freeze the exact terminal vocabulary at each release boundary. A new
-// description or a new version needs a fresh look at Hermes's source.
+// The list is Hermes's own words, copied from its source release by release,
+// and decides what a phone can say yes to from its lock screen. So a change to
+// it is always on purpose: after a fresh look at that source, its new sum goes here.
+import { createHash } from 'node:crypto'
 import { expect, it } from 'vitest'
 import { terminalRules } from './terminal-rules.ts'
 
-it('checks the 144 keys in 1.0.0 by name', () => {
-  const keys = terminalRules('1.0.0')!
-  expect(keys.size).toBe(144)
-  expect([...keys]).toEqual([
-    'AppleScript can close or quit apps without saving, delete or move files, send keystrokes, or run shell commands (osascript)',
-    'PowerShell destructive delete (Remove-Item)',
-    'PowerShell destructive delete (alias after pipe)',
-    'PowerShell encoded command execution',
-    'SQL DELETE without WHERE',
-    'SQL DROP',
-    'SQL TRUNCATE',
-    'Windows PowerShell destructive delete',
-    'Windows PowerShell destructive delete (later in the script)',
-    'Windows cmd destructive delete',
-    'Windows destructive delete (recursive/quiet switch)',
-    'access to Hermes secrets (Windows path)',
-    'access to SSH keys (Windows path)',
-    'arbitrary program execution via ag --pager',
-    'arbitrary program execution via man --html',
-    'arbitrary program execution via man --pager',
-    'arbitrary program execution via man -H',
-    'arbitrary program execution via man -P',
-    'arbitrary program execution via rg --hostname-bin',
-    'arbitrary program execution via rg --pre',
-    'arbitrary program execution via sort --compress-program',
-    'chmod +x followed by immediate execution',
-    'cloud metadata endpoint access (instance credentials)',
-    'command parser limit exceeded',
-    'command parser limit or malformed executable payload',
-    'command too complex to scan fully; review before running',
-    'copy/move file into sensitive credential/SSH/shell-rc path',
-    'copy/move file into system config path',
-    'create a file in a sensitive credential/SSH/shell-rc path',
-    'delete backups (wbadmin)',
-    'delete in root path',
-    'delete volume shadow copies (vssadmin)',
-    'delete volume shadow copies (wmic)',
-    'delete/move/wipe Hermes home or session store',
-    'disk copy',
-    'disk partitioning (diskpart)',
-    'docker compose restart/stop/kill/down (container lifecycle)',
-    'docker compose rm (container destruction)',
-    'docker context use (switches default daemon for future commands)',
-    'docker restart/stop/kill (container lifecycle)',
-    'docker with daemon redirect (--context: alternate daemon)',
-    'docker with remote daemon redirect (-H/--host)',
-    'docker/podman container/system prune, podman system reset (deletes stopped containers and unused data)',
-    'docker/podman daemon redirect via environment (DOCKER_HOST/CONTAINER_HOST)',
-    'docker/podman rm (container destruction)',
-    'docker/podman volume rm/prune (volume data destruction)',
-    'dynamic shell word may expand to arbitrary program execution flag',
-    'execute a just-downloaded file',
-    'execute remote content via Invoke-Expression',
-    'execute remote content via command substitution',
-    'execute remote script via process substitution',
-    'find -delete',
-    'find -exec/-execdir rm',
-    'find dynamic shell word may expand to destructive flag',
-    'force kill processes',
-    'force kill processes (Stop-Process -Force)',
-    'force kill processes (killall -KILL)',
-    'force kill processes (killall -s KILL)',
-    'force kill processes (taskkill /F)',
-    'force stop service (Stop-Service -Force)',
-    'fork bomb',
-    'format drive (format.com)',
-    'format filesystem',
-    'format filesystem (Format-Volume)',
-    'git branch force delete',
-    'git branch force delete (long flags)',
-    'git branch force delete (long flags, force-first)',
-    'git clean with force (deletes untracked files)',
-    'git force push (rewrites remote history)',
-    'git force push short flag (rewrites remote history)',
-    'git reset --hard (destroys uncommitted changes)',
-    'grant Everyone access (icacls)',
-    'hermes config set approval settings',
-    'hermes update (restarts gateway, kills running agents)',
-    'in-place edit of Hermes config/env',
-    'in-place edit of Hermes config/env (long flag)',
-    'in-place edit of Hermes config/env (perl/ruby)',
-    'in-place edit of sensitive credential/SSH/shell-rc path',
-    'in-place edit of sensitive credential/SSH/shell-rc path (long flag)',
-    'in-place edit of sensitive credential/SSH/shell-rc path (perl/ruby)',
-    'in-place edit of system config',
-    'in-place edit of system config (long flag)',
-    'invisible or bidirectional Unicode control character (possible obfuscation)',
-    'kill all processes',
-    'kill hermes/gateway process (self-termination)',
-    'kill process via backtick pgrep/pidof expansion (self-termination)',
-    'kill process via pgrep/pidof expansion (self-termination)',
-    'kill processes by regex (killall -r)',
-    'link a file into a sensitive credential/SSH/shell-rc path',
-    'modify Hermes session store via sqlite3',
-    'modify boot configuration (bcdedit /set)',
-    'osascript program comes from a script file, pipe, carrier or expansion and cannot be reviewed',
-    'overwrite Hermes session/credential store',
-    'overwrite project env/config file',
-    'overwrite project env/config via redirection',
-    'overwrite project env/config via tee',
-    'overwrite system config',
-    'overwrite system file via redirection',
-    'overwrite system file via tee',
-    'package manager uninstall',
-    'pipe a credential file into a curl/wget upload (possible exfiltration)',
-    'pipe decoded content to shell (possible command obfuscation)',
-    'pipe openssl-decoded content to shell (possible command obfuscation)',
-    'pipe remote content to PowerShell (iwr | iex)',
-    'pipe remote content to shell',
-    'pipe tr-transformed output to shell (possible command obfuscation)',
-    'pipe xxd-decoded content to shell (possible command obfuscation)',
-    'podman remote mode (-r/--remote: remote daemon)',
-    'podman with remote daemon redirect (--url/--connection/--identity)',
-    'recursive chown to root',
-    'recursive chown to root (long flag)',
-    'recursive delete',
-    'recursive delete (flags after operands)',
-    'recursive delete (long flag)',
-    'recursive world/other-writable (long flag)',
-    'registry delete (reg delete)',
-    'registry value delete (Remove-ItemProperty -Force)',
-    'registry value write (Set-ItemProperty / New-ItemProperty)',
-    'registry write (reg add/import/copy/restore/load/unload)',
-    'registry write (regedit /s silent .reg import)',
-    'registry write (setx persistent environment variable)',
-    'registry write (sp/ni/Set-Item/New-Item on a registry path)',
-    'reset ACLs recursively (icacls /reset)',
-    'reverse shell via /dev/tcp or /dev/udp redirect',
-    'reverse shell via netcat -e/-c',
-    'reverse shell via socat EXEC:/SYSTEM:',
-    'script execution via -e/-c flag',
-    'script execution via heredoc',
-    'shell command via -c/-lc flag',
-    'shell execution via heredoc',
-    'start gateway outside systemd (use \'systemctl --user restart hermes-gateway\')',
-    'stop/delete service (sc)',
-    'stop/restart hermes gateway (kills running agents)',
-    'stop/restart hermes gateway via shell-spliced verb (kills running agents)',
-    'stop/restart hermes launchd service (kills running agents)',
-    'stop/restart system service',
-    'sudo with combined-flag privilege escalation',
-    'sudo with privilege flag (stdin/askpass/shell/list)',
-    'upload a secret or credential file via curl/wget (possible exfiltration)',
-    'wipe disk (Clear-Disk)',
-    'wipe free space (cipher /w)',
-    'world/other-writable permissions',
-    'write to block device',
-    'xargs with rm',
-  ])
-})
+const sum = (version: string) => createHash('sha256').update([...terminalRules(version)!].join('\n')).digest('hex')
 
-it('checks the 145 keys in 1.0.5 by name: 1.0.0’s and a remote power-off over ssh', () => {
-  const keys = terminalRules('1.0.5')!
-  expect(keys.size).toBe(145)
-  expect([...keys].filter((key) => !terminalRules('1.0.0')!.has(key))).toEqual(['shut down or reboot a remote host (ssh)'])
-})
-
-it('keeps every point release with the right list and leaves other checks out', () => {
-  for (const [version, first] of [
-    ['1.0.0', '1.0.0'],
-    ['1.0.1', '1.0.0'],
-    ['1.0.2', '1.0.0'],
-    ['1.0.3', '1.0.0'],
-    ['1.0.4', '1.0.0'],
-    ['1.0.5', '1.0.5'],
-    ['1.0.6', '1.0.5'],
-    ['1.0.7', '1.0.5'],
-    ['1.0.8', '1.0.5'],
-  ]) {
-    const rules = terminalRules(version)!
-    expect(rules).toBe(terminalRules(first))
-    for (const other of ['ssh_config_write', 'shell_rc_write', 'protected_instruction_file', 'plugin_rule:contract',
-      'plugin_rule:murmur-mail-send:fd72e84deeac182872add790c824fef3', 'mcp_elicitation', 'email_send', 'payment',
-      'cua:click:local', 'execute_code', 'card_fill', 'fill_payment_card', 'plugin_rule:custom',
-      'plugin_rule:murmur-mail-send:1', 'untrusted_tool', 'new_rule', 'unknown']) expect(rules.has(other)).toBe(false)
+it('is what each Hermes asks about, word for word', () => {
+  for (const version of ['1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4']) {
+    expect(terminalRules(version)!.size).toBe(144)
+    expect(sum(version)).toBe('a745ff0878cdfcf65d3efac7ad1fb27acabfeaa9a6b9a6726ad3606e29f94f62')
   }
-  for (const v of [undefined, '', '0.23.6', '1.0.9', '1.0.8+canary']) expect(terminalRules(v)).toBeUndefined()
+  for (const version of ['1.0.5', '1.0.6', '1.0.7', '1.0.8']) {
+    expect(terminalRules(version)!.size).toBe(145)
+    expect(sum(version)).toBe('a383f867662df4119ddf45fd156e53aab251140baf477adcd5808a95997bc7df')
+  }
+})
+
+it('says nothing of a Hermes it wasn’t read for', () => {
+  for (const version of [undefined, '', '0.23.6', '1.0.9', '1.0.8+canary']) expect(terminalRules(version)).toBeUndefined()
 })

@@ -9,7 +9,7 @@ import { QuietLink } from '@/features/onboarding/step'
 import { Welcome } from '@/features/onboarding/welcome'
 import { Agreement } from './agreement'
 import { CodeField } from './code'
-import { codeHeld, doneFrom, framed, fromScan, scanFrom, screenOf, sendCode, startOf, tidyCode, type Screen, type View } from './flow'
+import { codeHeld, doneFrom, framed, fromScan, scanFrom, screenOf, sendCode, startOf, type Screen, type View } from './flow'
 import { Frame } from './frame'
 import { carryMark, markMet, metBefore } from './meet'
 import { OpenButton } from './open-button'
@@ -177,7 +177,7 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
 
   /** `given`: a code the camera saw, sent as if pasted. */
   const connect = async (given?: string) => {
-    const typed = tidyCode(given ?? code)
+    const typed = (given ?? code).trim()
     if (!typed || busy) return
     setOpening(true)
     setProblem(undefined)
@@ -262,7 +262,7 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
     const beat = new Promise((r) => setTimeout(r, HOLD_MS))
     void (async () => {
       try {
-        await relay.pair(tidyCode(seen))
+        await relay.pair(seen.trim())
         await beat
         // Put away meanwhile: the window says it worked when the person's back to see it, then Murmur.
         await inFront()
@@ -510,7 +510,7 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
                   </Button>
                 </>
               ) : screen === 'code' ? (
-                <OpenButton busy={busy} done={opened} disabled={!tidyCode(code)} />
+                <OpenButton busy={busy} done={opened} disabled={!code.trim()} />
               ) : screen === 'this-device' ? (
                 <Button size="lg" variant="accent" disabled={busy} onClick={done}>
                   Done
