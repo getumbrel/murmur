@@ -194,19 +194,41 @@ describe('a message sent mid-reply', () => {
     expect(mine(id)).not.toHaveProperty('steered')
   })
 
-  it('gives back the words of one stopped before the agent had begun on it', async () => {
+  it('gives back the words of one stopped before the agent had begun on it, and of what followed it till then', async () => {
     resume.mockResolvedValue({ session_id: 'rt', running: false })
-    rpc.mockImplementation(async (method) => (method === 'prompt.submit' ? { status: 'queued', submission_id: 'mine' } : answer(method)))
+    rpc.mockImplementation(async (method) =>
+      method === 'prompt.submit' ? { status: 'queued', submission_id: 'mine' }
+      : method === 'session.redirect' ? { status: 'rejected' }
+      : method === 'session.steer' ? { status: 'queued' }
+      : answer(method))
     const id = `chat-${n++}`
     await openChat(id, 'default')
     await send(id, 'Keep it cheap')
     emit('message.start')
+    await send(id, 'And by the sea')
     await sendNext(id, 'Then find a hotel')
     await stop(id)
+    const since = send(id, 'Or somewhere else')
     emit('message.complete', { status: 'interrupted', text: 'Stopped before this turn started. Your message was not processed.' })
-    expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon'])
-    expect(takeBack(id)).toEqual(['Keep it cheap', 'Then find a hotel'])
+    expect(takeBack(id)).toEqual(['Keep it cheap', 'And by the sea', 'Then find a hotel'])
     expect(getChat(id)!.status).toBe('idle')
+    // What's written since Stop is asked by itself.
+    await since
+    expect(submits().map((p) => p.text)).toEqual(['Keep it cheap', 'Or somewhere else'])
+    expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'user: Or somewhere else'])
+  })
+
+  it('gives back the words no step took in when the reply is stopped, and leaves the others where they are', async () => {
+    const id = await replying()
+    await send(id, 'Keep it cheap')
+    emit('tool.start', { tool_id: 't1', name: 'web_search', args: { query: 'Lisbon' } })
+    emit('tool.complete', { tool_id: 't1', name: 'web_search', result: {} })
+    emit('tool.start', { tool_id: 't2', name: 'web_search', args: { query: 'Hotels' } })
+    await send(id, 'And by the sea')
+    await stop(id)
+    emit('message.complete', { status: 'interrupted', text: '', persisted_turn: { user_row_id: 1, user_row_ids: [1, 3] } })
+    expect(takeBack(id)).toEqual(['And by the sea'])
+    expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'assistant: Day one:', 'user: Keep it cheap', 'notice: Stopped'])
   })
 
   it('stays in the chat, stopped, when it was said on a call', async () => {

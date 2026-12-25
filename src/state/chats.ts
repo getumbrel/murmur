@@ -4290,6 +4290,7 @@ function onEvent(ev: GatewayEvent) {
       pendingReasoning.delete(id)
       const began = turnBegan.get(id)
       const held = behind.get(id)
+      const stopped = stoppingReply.has(id)
       turnOver(id, hiding.has(id) && !hidden && status === 'complete')
       // Its connection goes a second or two after it says so; it's restarting till it's back.
       // (Heard only now, after a reconnect, the restart is over already.)
@@ -4326,19 +4327,21 @@ function onEvent(ev: GatewayEvent) {
         const start =
           named >= 0 ? named : items.findLastIndex((i) => startsTurn(i) && !(i.kind === 'user' && i.rowId == null && began != null && i.at > began))
         const cut = items[start]
-        // Its words go back in the box, as those of one stopped before it went do (deliver).
-        // (Said on a call, it stays: the call follows it here, and listens again once it's stopped.)
-        if (status === 'interrupted' && !persisted && NOT_BEGUN.test(text) && !begunElsewhere.has(id) && cut?.kind === 'user' && cut.rowId == null && !cut.attachments && !spokenIds.has(cut.id)) {
-          prompts.delete(cut.id)
-          onceSaved(cut.id)
-          return {
-            items: takeIn(items.filter((i) => i !== cut)),
-            returned: backInBox(c, [cut]),
-            claim: undefined,
-            status: 'idle',
-            turns: (c.turns ?? 0) + 1,
-            ended: status,
-          }
+        // Its words go back in the box when it was stopped before the agent had begun on it, as those of one stopped
+        // before it went do (deliver). So do those of what was to steer the reply and no step took in: Hermes drops
+        // them as you stop it. (One that may have got there is looked for first: catchUp.)
+        // (What's said on a call stays: the call follows it here, and listens again once it's stopped.)
+        const unbegun = status === 'interrupted' && !persisted && NOT_BEGUN.test(text) && !begunElsewhere.has(id)
+        const dropped = unbegun || (status === 'interrupted' && stopped)
+        const back = items.filter((i): i is Sent => {
+          if (i.kind !== 'user' || spokenIds.has(i.id)) return false
+          if (i === cut) return unbegun && i.rowId == null && !i.attachments
+          return dropped && !!i.steering && !i.pending && i.checkingAfter == null
+        })
+        const gone = new Set(back.map((i) => i.id))
+        for (const mine of gone) {
+          prompts.delete(mine)
+          onceSaved(mine)
         }
         // Hermes says to send it again once it's back, and nothing's happened that asking again could
         // repeat (no step run, no question asked: words alone). So it waits for Hermes, as a message
@@ -4387,7 +4390,7 @@ function onEvent(ev: GatewayEvent) {
             // Hermes can say it failed before it says why. Update the note it left.
             items = replaceAt(items, tailAt, { ...tail, ...failure })
           }
-        } else if (status === 'interrupted' && !replying.has(id) && !again) {
+        } else if (status === 'interrupted' && !replying.has(id) && !again && !gone.has(cut?.id)) {
           items = [...items, { kind: 'notice', id: uid('n'), text: restarted ? CUT_BY_RESTART : 'Stopped' }]
         }
         items = settleHelpers(items, status === 'interrupted', Date.now())
@@ -4420,10 +4423,17 @@ function onEvent(ev: GatewayEvent) {
           items = items.map((i, n) => (n === start ? { ...asked, rowId } : i))
           if (asked.kind === 'user') onceSaved(asked.id)
         }
-        // A message steering it that no step took in: Hermes answers it next, after this reply.
+        // Any other message steering it that no step took in: Hermes answers it next, after this reply.
         // (Any other word: it didn't come to its end.)
         const ended = status === 'complete' || status === 'error' ? status : 'interrupted'
-        return { items: takeIn(items), claim: undefined, status: status === 'error' ? 'error' : 'idle', turns: (c.turns ?? 0) + 1, ended }
+        return {
+          items: takeIn(items.filter((i) => !gone.has(i.id))),
+          ...(back.length && { returned: backInBox(c, back) }),
+          claim: undefined,
+          status: status === 'error' ? 'error' : 'idle',
+          turns: (c.turns ?? 0) + 1,
+          ended,
+        }
       })
       if (again) void askWhenBack(id, again)
       // (Stopped only to take your answer to its question, it goes on with that: they wait for it.)
