@@ -1,11 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
 import { ArrowUpRight } from 'lucide-react'
-import { toast } from 'sonner'
-import { useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/ui/button'
-import { Buddy, type BuddyState } from '@/ui/buddy'
-import { ConfirmCard } from '@/ui/confirm-card'
 import { Label, SecretField, TextField } from '@/ui/field'
 import { ChatIcon, LockIcon, PersonIcon } from '@/ui/icons'
 import { cn } from '@/lib/cn'
@@ -27,11 +23,9 @@ import {
   useMatrix,
   type MatrixAccount,
   type MatrixField,
-  type MatrixStatus,
   type SignedIn,
 } from '@/state/matrix'
-import { GatewayOff } from '@/features/hermes-gateway/gateway-off'
-import { Heading, Loading, Points, Standing } from '@/features/messaging/parts'
+import { Connected, Face, Failed, Finish, Heading, Loading, OpenApp, Points, Pulse, Views } from '@/features/messaging/parts'
 import { lift, OutLink, Pair } from '@/features/apps/parts'
 import { MatrixGlyph } from './matrix-glyph'
 
@@ -146,70 +140,83 @@ export type MatrixFlow = ReturnType<typeof useMatrixFlow>
 /** Set up, check on, or turn off texting an agent from Matrix: its page in Messaging. */
 export function MatrixView({ agent, flow, onClose }: { agent: Agent; flow: MatrixFlow; onClose: () => void }) {
   const { view, status, setup, signedIn, draft } = flow
+  const { account, signedOut } = status.data ?? {}
   return (
-    <AnimatePresence mode="wait" initial={false}>
-      <motion.div
-        // Saving and the invite are one moment: the line between them draws solid in place.
-        key={view === 'invited' ? 'saving' : view}
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -6, transition: { duration: 0.16 } }}
-        transition={{ duration: 0.32, ease }}
-      >
-        {view === 'loading' && <Loading agent={agent} />}
-        {view === 'intro' && <Intro agent={agent} onStart={flow.start} />}
-        {view === 'account' && (
-          <Account agent={agent} draft={draft} onDraft={flow.setDraft} onSignedIn={flow.signIn} />
-        )}
-        {view === 'owner' && signedIn && (
-          <Owner
-            agent={agent}
-            signedIn={signedIn}
-            owner={draft.owner}
-            onOwner={(owner) => flow.setDraft((d) => ({ ...d, owner }))}
-            failure={flow.ownerFailure}
-            onFailure={flow.setOwnerFailure}
-            onSaved={flow.saved}
-          />
-        )}
-        {(view === 'saving' || view === 'invited') && (
-          <Finish
-            agent={agent}
-            phase={setup?.phase === 'joined' ? 'joined' : view === 'invited' ? 'invited' : 'saving'}
-            account={setup?.account}
-            onClose={onClose}
-          />
-        )}
-        {view === 'error' && <Failed agent={agent} message={setup?.message} onAgain={() => flow.again()} />}
-        {view === 'connected' && status.data && (
-          <Connected agent={agent} status={status.data} onSignInAgain={() => flow.again(status.data.account)} />
-        )}
-      </motion.div>
-    </AnimatePresence>
+    // Saving and the invite are one moment: the line between them draws solid in place.
+    <Views view={view === 'invited' ? 'saving' : view}>
+      {view === 'loading' && <Loading agent={agent} />}
+      {view === 'intro' && <Intro agent={agent} onStart={flow.start} />}
+      {view === 'account' && <Account agent={agent} draft={draft} onDraft={flow.setDraft} onSignedIn={flow.signIn} />}
+      {view === 'owner' && signedIn && (
+        <Owner
+          agent={agent}
+          signedIn={signedIn}
+          owner={draft.owner}
+          onOwner={(owner) => flow.setDraft((d) => ({ ...d, owner }))}
+          failure={flow.ownerFailure}
+          onFailure={flow.setOwnerFailure}
+          onSaved={flow.saved}
+        />
+      )}
+      {(view === 'saving' || view === 'invited') && (
+        <Finishing
+          agent={agent}
+          phase={setup?.phase === 'joined' ? 'joined' : view === 'invited' ? 'invited' : 'saving'}
+          account={setup?.account}
+          onClose={onClose}
+        />
+      )}
+      {view === 'error' && (
+        <Failed
+          agent={agent}
+          title="Matrix didn’t connect"
+          message={setup?.message}
+          onAgain={() => flow.again()}
+          onBack={() => clearMatrixSetup(agent.id)}
+        />
+      )}
+      {view === 'connected' && status.data && (
+        <Connected
+          agent={agent}
+          on="matrix"
+          status={status.data}
+          connected={account ? `Connected as ${account.userId}` : 'Connected'}
+          open={
+            signedOut ? (
+              <Button variant="accent" size="lg" onClick={() => flow.again(account)}>
+                Sign in again
+              </Button>
+            ) : (
+              account && <OpenApp href={matrixLink(account.room ?? account.userId, account.userId)}>Open in Matrix</OpenApp>
+            )
+          }
+          note={
+            signedOut ? (
+              `Matrix signed ${agent.name} out, maybe after its password changed. Sign in again to bring it back.`
+            ) : (
+              <>
+                Only you
+                {account?.owner && (
+                  <>
+                    , <span className="font-medium text-ink-2">{account.owner}</span>,
+                  </>
+                )}{' '}
+                can message {agent.name} there. Your Matrix chats show up here too.
+              </>
+            )
+          }
+          goodbye={`${agent.name} will stop answering there and sign out of its Matrix account. You can set it up again any time.`}
+          queryKey={matrixKey(agent.id)}
+          disconnect={() => disconnectMatrix(agent.id)}
+        />
+      )}
+    </Views>
   )
 }
 
 type View = 'loading' | 'intro' | 'account' | 'owner' | 'saving' | 'invited' | 'error' | 'connected'
 
 // ── Pieces ──────────────────────────────────────────────────────────────────
-
-function Hero({ agent, state = 'idle', badge = true }: { agent: Agent; state?: BuddyState; badge?: boolean }) {
-  return (
-    <div className="relative mx-auto w-fit">
-      <Buddy hue={agent.hue} size={84} seed={agent.id} state={state} />
-      {badge && (
-        <motion.span
-          className="absolute -right-1.5 -bottom-1"
-          initial={{ opacity: 0, scale: 0.6 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ type: 'spring', duration: 0.45, bounce: 0.3, delay: 0.12 }}
-        >
-          <MatrixGlyph size={32} ring />
-        </motion.span>
-      )}
-    </div>
-  )
-}
 
 const glyph = <MatrixGlyph size={68} className={lift} />
 
@@ -274,7 +281,7 @@ function Intro({ agent, onStart }: { agent: Agent; onStart: () => void }) {
   ]
   return (
     <div className="pt-4">
-      <Hero agent={agent} />
+      <Face agent={agent} on="matrix" />
       <Heading title={`Text ${agent.name} from Matrix`}>Message {agent.name} from Element, or any Matrix app.</Heading>
       <Points points={points} />
       <div className="mt-8">
@@ -579,7 +586,7 @@ function Owner({
  * One moment from saving to talking: the dotted line between Matrix and the
  * agent draws solid as the invite goes out, and the agent beams when you join.
  */
-function Finish({
+function Finishing({
   agent,
   phase,
   account,
@@ -590,169 +597,42 @@ function Finish({
   account?: MatrixAccount
   onClose: () => void
 }) {
-  const reduce = useReducedMotion()
-  useEffect(() => {
-    if (phase !== 'saving') haptic('success')
-  }, [phase])
-  const rise = (delay: number) => ({
-    initial: reduce ? { opacity: 0 } : { opacity: 0, y: 8 },
-    animate: { opacity: 1, y: 0 },
-    transition: reduce ? { duration: 0.15, delay } : { duration: 0.42, ease, delay },
-  })
-  const saving = phase === 'saving'
   return (
-    <div className="flex flex-col items-center pt-4 pb-2 text-center">
-      <Pair
-        agent={agent}
-        icon={glyph}
-        state={saving ? 'linking' : 'linked'}
-        buddy={saving ? 'working' : phase === 'joined' ? 'done' : 'waiting'}
-      />
-      <AnimatePresence mode="popLayout" initial={false}>
-        {saving ? (
-          <motion.div key="saving" exit={{ opacity: 0, transition: { duration: 0.12 } }}>
-            <Heading title={<span className="text-shimmer">Connecting {agent.name} to Matrix</span>}>
-              Signing in and setting up encryption. This takes a few seconds.
-            </Heading>
-          </motion.div>
+    <Finish
+      phase={phase}
+      className="pt-4"
+      top={
+        <Pair
+          agent={agent}
+          icon={glyph}
+          state={phase === 'saving' ? 'linking' : 'linked'}
+          buddy={phase === 'saving' ? 'working' : phase === 'joined' ? 'done' : 'waiting'}
+        />
+      }
+      heading={
+        phase === 'saving' ? (
+          <Heading title={<span className="text-shimmer">Connecting {agent.name} to Matrix</span>}>
+            Signing in and setting up encryption. This takes a few seconds.
+          </Heading>
         ) : phase === 'invited' ? (
-          <motion.div key="invited" className="w-full" {...rise(0.12)}>
-            <Heading title={`${agent.name} sent you an invite`}>Accept it in your Matrix app, then say hi.</Heading>
-          </motion.div>
+          <Heading title={`${agent.name} sent you an invite`}>Accept it in your Matrix app, then say hi.</Heading>
         ) : (
-          <motion.div key="joined" className="w-full" {...rise(0.05)}>
-            <Heading title={`${agent.name} is on Matrix`}>Say hi. Only you can message it there.</Heading>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      {/* Held in place (unseen) while saving, so nothing shifts when it's done. */}
-      <motion.div
-        className={cn('mt-8 w-full space-y-2', saving && 'invisible')}
-        aria-hidden={saving}
-        initial={false}
-        animate={saving ? rise(0).initial : rise(0.2).animate}
-        transition={rise(0.2).transition}
-      >
-        <OpenInMatrix href={matrixLink(account?.room ?? account?.userId ?? '', account?.userId)} />
-        {phase === 'joined' ? (
-          <Button variant="secondary" size="lg" onClick={onClose}>
-            Done
-          </Button>
-        ) : (
-          <Waiting />
-        )}
-      </motion.div>
-    </div>
-  )
-}
-
-function OpenInMatrix({ href }: { href: string }) {
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      className="pressable flex h-13 w-full items-center justify-center gap-2 rounded-full bg-accent text-body font-medium text-accent-ink hover:brightness-105"
+          <Heading title={`${agent.name} is on Matrix`}>Say hi. Only you can message it there.</Heading>
+        )
+      }
     >
-      Open in Matrix
-    </a>
-  )
-}
-
-/** Holds the Done button's place while the invite is out, listening for you to accept it. */
-function Waiting() {
-  return (
-    <div className="flex h-13 items-center justify-center gap-2.5 text-footnote text-ink-2" aria-live="polite">
-      <span className="relative flex size-2">
-        <span className="absolute inset-0 animate-ping rounded-full bg-accent opacity-60 [animation-duration:1.6s]" />
-        <span className="relative size-2 rounded-full bg-accent" />
-      </span>
-      Waiting for you to join
-    </div>
-  )
-}
-
-function Failed({ agent, message, onAgain }: { agent: Agent; message?: string; onAgain: () => void }) {
-  return (
-    <div className="flex flex-col items-center pt-6 text-center">
-      <Hero agent={agent} state="error" badge={false} />
-      <Heading title="Matrix didn’t connect">{message ?? 'Something went wrong.'}</Heading>
-      <div className="mt-8 w-full space-y-2">
-        <Button variant="accent" size="lg" onClick={onAgain}>
-          Try again
+      <OpenApp href={matrixLink(account?.room ?? account?.userId ?? '', account?.userId)}>Open in Matrix</OpenApp>
+      {phase === 'joined' ? (
+        <Button variant="secondary" size="lg" onClick={onClose}>
+          Done
         </Button>
-        <Button variant="ghost" size="lg" onClick={() => clearMatrixSetup(agent.id)}>
-          Back
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-// ── Already set up ──────────────────────────────────────────────────────────
-
-function Connected({
-  agent,
-  status,
-  onSignInAgain,
-}: {
-  agent: Agent
-  status: MatrixStatus
-  onSignInAgain: () => void
-}) {
-  const qc = useQueryClient()
-  const account = status.account
-  const disconnect = async () => {
-    try {
-      await disconnectMatrix(agent.id)
-      qc.setQueryData(matrixKey(agent.id), { state: 'off' } satisfies MatrixStatus)
-      void qc.invalidateQueries({ queryKey: matrixKey(agent.id) })
-      toast(`${agent.name} is off Matrix`)
-    } catch (e) {
-      toast.error('Couldn’t disconnect Matrix. Try again.')
-      throw e
-    }
-  }
-  const signedOut = status.state === 'problem' && status.signedOut
-
-  return (
-    <div className="flex flex-col items-center pt-4 text-center">
-      <Hero agent={agent} state={status.state === 'problem' ? 'offline' : 'idle'} />
-      <p className="mt-5 text-title font-semibold tracking-[-0.02em]">{agent.name} on Matrix</p>
-      <Standing status={status} connected={account ? `Connected as ${account.userId}` : 'Connected'} />
-
-      <GatewayOff agentId={agent.id} title={`${agent.name} can’t answer on Matrix`} className="mt-6 w-full" />
-
-      <div className="mt-8 w-full">
-        {signedOut ? (
-          <Button variant="accent" size="lg" onClick={onSignInAgain}>
-            Sign in again
-          </Button>
-        ) : (
-          account && <OpenInMatrix href={matrixLink(account.room ?? account.userId, account.userId)} />
-        )}
-        <p className="mt-3 px-4 text-footnote text-balance text-ink-3 first:mt-0">
-          {signedOut ? (
-            <>Matrix signed {agent.name} out, maybe after its password changed. Sign in again to bring it back.</>
-          ) : account?.owner ? (
-            <>
-              Only you, <span className="font-medium text-ink-2">{account.owner}</span>, can message {agent.name} there.
-            </>
-          ) : (
-            <>Only you can message {agent.name} there.</>
-          )}
-          {!signedOut && ' Your Matrix chats show up here too.'}
-        </p>
-      </div>
-
-      <ConfirmCard
-        className="mt-8 w-full"
-        label="Disconnect Matrix"
-        title="Disconnect Matrix?"
-        body={`${agent.name} will stop answering there and sign out of its Matrix account. You can set it up again any time.`}
-        confirm="Disconnect"
-        onConfirm={disconnect}
-      />
-    </div>
+      ) : (
+        // Holds Done's place while the invite is out, listening for you to accept it.
+        <div className="flex h-13 items-center justify-center gap-2.5 text-footnote text-ink-2" aria-live="polite">
+          <Pulse />
+          Waiting for you to join
+        </div>
+      )}
+    </Finish>
   )
 }

@@ -6,6 +6,7 @@ import { motion } from 'motion/react'
 import { ArrowUpRight, Check, KeyRound, X } from 'lucide-react'
 import { Button } from '@/ui/button'
 import { Buddy, BuddyStack } from '@/ui/buddy'
+import { DrawnLink } from '@/ui/drawn-link'
 import { TextArea, TextField, Label } from '@/ui/field'
 import { ListGroup, ListRow } from '@/ui/list'
 import { Spinner } from '@/ui/spinner'
@@ -335,15 +336,7 @@ function Hero({ agents, on, place }: { agents: Agent[]; on: boolean; place: stri
     <div className="flex flex-col items-center pt-2 text-center">
       <div className="flex items-center">
         <UmbrelIcon size={64} className="drop-shadow-[0_6px_14px_rgb(91_66_255/0.28)]" />
-        {/* The link between them: dotted and drifting while it's only a promise, drawn solid once it's real. */}
-        <span aria-hidden className="umbrel-link relative mx-3.5 h-[3px] w-12 overflow-hidden rounded-full">
-          <motion.span
-            className="umbrel-link-fill absolute inset-0 origin-left rounded-full"
-            initial={false}
-            animate={{ scaleX: on ? 1 : 0 }}
-            transition={{ type: 'spring', duration: 0.7, bounce: 0 }}
-          />
-        </span>
+        <DrawnLink drawn={on ? 1 : 0} className="mx-3.5 h-[3px] w-12" />
         <BuddyStack
           hues={agents.map((a) => a.hue)}
           seeds={agents.map((a) => a.id)}

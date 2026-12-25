@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -6,6 +6,7 @@ import { ArrowUpRight } from 'lucide-react'
 import { Button } from '@/ui/button'
 import { ConfirmCard } from '@/ui/confirm-card'
 import { Buddy } from '@/ui/buddy'
+import { DrawnLink } from '@/ui/drawn-link'
 import { Spinner } from '@/ui/spinner'
 import { ListGroup, ListRow } from '@/ui/list'
 import { cn } from '@/lib/cn'
@@ -28,7 +29,8 @@ import {
 import { NOUS_PRIVACY_URL } from '@/state/hosted-apps-consent'
 import type { HostedApp } from '@/state/hosted-apps-names'
 import { AppIcon } from './app-icon'
-import { AppHeader, FINISH_THERE, Heading, Link, Pair, RowStatus, SIGN_IN_OPENS, ease, lift, OutLink } from './parts'
+import { Connecting } from './connecting'
+import { AppHeader, Heading, RowStatus, SIGN_IN_OPENS, ease, lift, OutLink } from './parts'
 
 // Apps connected through Nous Research, the makers of Hermes (state/hosted-apps.ts):
 // Slack, Asana, Box and the rest that Hermes can't sign in to itself. Nous
@@ -126,11 +128,38 @@ export function HostedView({
   onBack: () => void
   onClose: () => void
 }) {
-  const connection = useHostedConnection(hermesOf(agent.id), app.slug)
+  const qc = useQueryClient()
+  const { hermes, others, where } = useNeighbours(agent)
+  const connection = useHostedConnection(hermes, app.slug)
   // Asked here: the question stays while the answer is kept and the path draws, until the sign-in takes over.
   const [asked, setAsked] = useState(agreed === false)
   if (agreed === false && !asked) setAsked(true)
-  if (connection) return <Connecting agent={agent} app={app} account={account} onBack={onBack} onClose={onClose} />
+  if (connection)
+    return (
+      <Connecting
+        agent={agent}
+        icon={app.icon}
+        name={app.name}
+        phase={connection.phase}
+        starting={{ title: `Connecting ${app.name}`, words: isDesktop ? 'Its sign-in opens in your browser.' : SIGN_IN_OPENS, long: true }}
+        done={
+          <Heading title={`${agent.name} can now use ${app.name}`}>
+            {[app.description, others && `So can your other ${others === 1 ? 'agent' : 'agents'}${where}.`].filter(Boolean).join(' ')}
+          </Heading>
+        }
+        message={connection.message}
+        onOpen={() =>
+          connection.phase === 'blocked' ? openHostedSignIn(hermes, app.slug) : connection.url && showSignIn(connection.url)
+        }
+        onCancel={() => {
+          void cancelHostedConnect(qc, hermes, app.slug)
+          onBack()
+        }}
+        onRetry={() => startHosted(qc, hermes, app, account?.state === 'signin' ? account : undefined)}
+        onBack={onBack}
+        onClose={onClose}
+      />
+    )
   if (account) return <Manage agent={agent} app={app} account={account} onBack={onBack} />
   if (asked) return <Consent agent={agent} app={app} onBack={onBack} />
   if (agreed === undefined)
@@ -150,7 +179,7 @@ function Path({ agent, app, agreeing }: { agent: Agent; app: HostedApp; agreeing
         <AppIcon name={app.icon} size={60} className={lift} />
       </Node>
       <span className="mx-2 mt-[29px]">
-        <Link state={agreeing ? 'linked' : 'linking'} width="w-6" />
+        <DrawnLink drawn={agreeing ? 1 : 0} className="h-[3px] w-6" />
       </span>
       <Node label="Nous Research">
         <span className="grid size-[60px] place-items-center">
@@ -158,7 +187,7 @@ function Path({ agent, app, agreeing }: { agent: Agent; app: HostedApp; agreeing
         </span>
       </Node>
       <span className="mx-2 mt-[29px]">
-        <Link state={agreeing ? 'linked' : 'linking'} width="w-6" delay={0.22} />
+        <DrawnLink drawn={agreeing ? 1 : 0} delay={0.22} className="h-[3px] w-6" />
       </span>
       <Node label={agent.name}>
         <Buddy hue={agent.hue} seed={agent.id} size={60} state={agreeing ? 'done' : 'waiting'} />
@@ -263,135 +292,6 @@ function Landing({ agent, app }: { agent: Agent; app: HostedApp }) {
         </Button>
       </div>
       {app.description && <p className="mt-3 text-center text-footnote text-ink-3">Connects through Nous Research.</p>}
-    </div>
-  )
-}
-
-/** A connection under way, or how it went. */
-function Connecting({
-  agent,
-  app,
-  account,
-  onBack,
-  onClose,
-}: {
-  agent: Agent
-  app: HostedApp
-  account: HostedAccount | undefined
-  onBack: () => void
-  onClose: () => void
-}) {
-  const qc = useQueryClient()
-  const { hermes, others, where } = useNeighbours(agent)
-  const connection = useHostedConnection(hermes, app.slug)!
-  const phase = connection.phase
-  const done = phase === 'done'
-
-  // The moment it lands.
-  const landed = useRef(false)
-  useEffect(() => {
-    if (done && !landed.current) haptic('success')
-    landed.current = done
-  }, [done])
-  // The moment it didn't.
-  const failed = phase === 'failed'
-  useEffect(() => {
-    if (failed) haptic('warning')
-  }, [failed])
-
-  return (
-    <div className="pb-1">
-      <Pair agent={agent} icon={app.icon} state={done ? 'linked' : phase === 'failed' ? 'broken' : 'linking'} />
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div
-          key={phase === 'blocked' ? 'signing-in' : phase}
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -4, transition: { duration: 0.14 } }}
-          transition={{ duration: 0.32, ease }}
-          aria-live="polite"
-        >
-          {phase === 'starting' && (
-            <>
-              <Heading title={`Connecting ${app.name}`}>
-                {isDesktop ? 'Its sign-in opens in your browser.' : SIGN_IN_OPENS}
-              </Heading>
-              <div className="mt-7 grid place-items-center">
-                <Spinner />
-              </div>
-              <div className="mt-5 grid">
-                <Button
-                  size="lg"
-                  variant="ghost"
-                  className="text-ink-2"
-                  onClick={() => {
-                    void cancelHostedConnect(qc, hermes, app.slug)
-                    onBack()
-                  }}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </>
-          )}
-          {(phase === 'signing-in' || phase === 'blocked') && (
-            <>
-              <Heading title={`Sign in to ${app.name}`}>
-                {phase === 'blocked' ? `Then ${agent.name} can use it.` : `${FINISH_THERE}, and ${agent.name} can use it.`}
-              </Heading>
-              <div className="mt-7 grid gap-2">
-                <Button
-                  variant={phase === 'blocked' ? 'accent' : 'secondary'}
-                  size="lg"
-                  onClick={() =>
-                    phase === 'blocked' ? openHostedSignIn(hermes, app.slug) : connection.url && showSignIn(connection.url)
-                  }
-                >
-                  {phase === 'blocked' ? `Continue to ${app.name}` : `Open ${app.name} again`}
-                </Button>
-                <Button
-                  size="lg"
-                  variant="ghost"
-                  className="text-ink-2"
-                  onClick={() => {
-                    void cancelHostedConnect(qc, hermes, app.slug)
-                    onBack()
-                  }}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </>
-          )}
-          {done && (
-            <>
-              <Heading title={`${agent.name} can now use ${app.name}`}>
-                {[app.description, others ? (others === 1 ? `So can your other agent${where}.` : `So can your other agents${where}.`) : '']
-                  .filter(Boolean)
-                  .join(' ')}
-              </Heading>
-              <div className="mt-7 grid">
-                <Button variant="accent" size="lg" onClick={onClose}>
-                  Done
-                </Button>
-              </div>
-            </>
-          )}
-          {phase === 'failed' && (
-            <>
-              <Heading title={`Couldn’t connect ${app.name}`}>{connection.message}</Heading>
-              <div className="mt-7 grid gap-2">
-                <Button variant="accent" size="lg" onClick={() => startHosted(qc, hermes, app, account?.state === 'signin' ? account : undefined)}>
-                  Try again
-                </Button>
-                <Button size="lg" variant="ghost" className="text-ink-2" onClick={onBack}>
-                  Back to apps
-                </Button>
-              </div>
-            </>
-          )}
-        </motion.div>
-      </AnimatePresence>
     </div>
   )
 }

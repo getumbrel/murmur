@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react'
 import { ChatIcon, IconChip } from '@/ui/icons'
 import { TelegramGlyph } from '@/features/telegram/telegram-glyph'
 import { WhatsAppGlyph } from '@/features/whatsapp/whatsapp-glyph'
@@ -6,14 +5,11 @@ import { MatrixGlyph } from '@/features/matrix/matrix-glyph'
 import type { Messenger } from './standing'
 
 /** Each app Messaging holds, as its own mark. */
-export function MessengerGlyph({ messenger, size }: { messenger: Messenger; size: number }) {
-  const glyphs: Record<Messenger, ReactNode> = {
-    telegram: <TelegramGlyph size={size} />,
-    whatsapp: <WhatsAppGlyph size={size} />,
-    matrix: <MatrixGlyph size={size} />,
-  }
-  return glyphs[messenger]
+export function MessengerGlyph({ messenger, ...look }: { messenger: Messenger; size: number; ring?: boolean }) {
+  const Glyph = GLYPHS[messenger]
+  return <Glyph {...look} />
 }
+const GLYPHS = { telegram: TelegramGlyph, whatsapp: WhatsAppGlyph, matrix: MatrixGlyph }
 
 /**
  * Messaging's tile icon, the way Apps draws its own: a little folder of the

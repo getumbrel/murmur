@@ -1,5 +1,5 @@
 import { hermesOf } from '@/hermes/instance'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -13,7 +13,6 @@ import { Segmented } from '@/ui/segmented'
 import { TextField, Label } from '@/ui/field'
 import { ListGroup, ListRow } from '@/ui/list'
 import { cn } from '@/lib/cn'
-import { haptic } from '@/lib/haptics'
 import { useAgents, type Agent } from '@/state/agents'
 import { useHermesOnUmbrel, useUmbrel } from '@/state/umbrel-mcp'
 import {
@@ -36,7 +35,8 @@ import {
 } from '@/state/apps'
 import { AppIcon } from './app-icon'
 import { appName } from './marks'
-import { AppHeader, FINISH_THERE, Heading, Pair, RowStatus, SIGN_IN_OPENS, ease, pop } from './parts'
+import { Connecting } from './connecting'
+import { AppHeader, Heading, RowStatus, SIGN_IN_OPENS, ease, pop } from './parts'
 
 // Apps Hermes connects itself, from Murmur's catalog (state/apps-catalog.ts): each is
 // per agent, signed into in a new tab, and can be shared to the other agents
@@ -128,7 +128,9 @@ export function AppView({
   onConnectHere: (app: CatalogApp, token: string) => void
   onClose: () => void
 }) {
+  const qc = useQueryClient()
   const connection = useConnection(agent.id, name)
+  const label = appName(name)
   // Kept while the app is open, so trying again comes back to what was typed.
   const [draft, setDraft] = useState<Draft>({ here: true, values: {}, token: '' })
   // One that asked for something goes back to its form to try again; the rest just go again.
@@ -138,11 +140,28 @@ export function AppView({
       {connection ? (
         <Connecting
           agent={agent}
-          name={name}
-          app={app}
+          icon={name}
+          name={label}
+          phase={connection.phase === 'adding' ? 'starting' : connection.phase}
+          starting={{
+            title: `Adding ${label}`,
+            words: app?.auth_type === 'oauth' && !connection.token ? SIGN_IN_OPENS : 'One moment.',
+          }}
+          done={
+            <>
+              <Heading title={`${agent.name} can now use ${label}`}>{nextStep(name) ?? app?.description}</Heading>
+              <AlsoFor agent={agent} app={app} />
+            </>
+          }
+          message={connection.message}
+          onOpen={() => connection.url && showSignIn(connection.url)}
+          onCancel={() => {
+            void cancelConnect(qc, agent.id, name)
+            onBack()
+          }}
+          onRetry={retry}
           onBack={onBack}
           onClose={onClose}
-          onRetry={retry || undefined}
         />
       ) : server ? (
         <Manage
@@ -162,122 +181,6 @@ export function AppView({
           onConnectHere={(token) => onConnectHere(app, token)}
         />
       ) : null}
-    </div>
-  )
-}
-
-/** A connection under way, or how it went. */
-function Connecting({
-  agent,
-  name,
-  app,
-  onBack,
-  onClose,
-  onRetry,
-}: {
-  agent: Agent
-  name: string
-  app: CatalogApp | undefined
-  onBack: () => void
-  onClose: () => void
-  onRetry?: () => void
-}) {
-  const qc = useQueryClient()
-  const connection = useConnection(agent.id, name)!
-  const label = appName(name)
-  const phase = connection.phase
-  const done = phase === 'done'
-
-  // The moment it lands.
-  const landed = useRef(false)
-  useEffect(() => {
-    if (done && !landed.current) haptic('success')
-    landed.current = done
-  }, [done])
-  // The moment it didn't.
-  const failed = phase === 'failed'
-  useEffect(() => {
-    if (failed) haptic('warning')
-  }, [failed])
-
-  return (
-    <div className="pb-1">
-      <Pair agent={agent} icon={name} state={done ? 'linked' : phase === 'failed' ? 'broken' : 'linking'} />
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div
-          key={phase === 'blocked' ? 'signing-in' : phase}
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -4, transition: { duration: 0.14 } }}
-          transition={{ duration: 0.32, ease }}
-        >
-          {phase === 'adding' && (
-            <>
-              <Heading title={`Adding ${label}`}>
-                {app?.auth_type === 'oauth' && !connection.token ? SIGN_IN_OPENS : 'One moment.'}
-              </Heading>
-              <div className="mt-7 grid place-items-center">
-                <Spinner />
-              </div>
-            </>
-          )}
-          {(phase === 'signing-in' || phase === 'blocked') && (
-            <>
-              <Heading title={`Sign in to ${label}`}>
-                {phase === 'blocked'
-                  ? `Then ${agent.name} can use it.`
-                  : `${FINISH_THERE}, and ${agent.name} can use it.`}
-              </Heading>
-              <div className="mt-7 grid gap-2">
-                <Button
-                  variant={phase === 'blocked' ? 'accent' : 'secondary'}
-                  size="lg"
-                  onClick={() => connection.url && showSignIn(connection.url)}
-                >
-                  {phase === 'blocked' ? `Continue to ${label}` : `Open ${label} again`}
-                </Button>
-                <Button
-                  size="lg"
-                  variant="ghost"
-                  className="text-ink-2"
-                  onClick={() => {
-                    void cancelConnect(qc, agent.id, name)
-                    onBack()
-                  }}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </>
-          )}
-          {done && (
-            <>
-              <Heading title={`${agent.name} can now use ${label}`}>{nextStep(name) ?? app?.description}</Heading>
-              <AlsoFor agent={agent} app={app} />
-              <div className="mt-7 grid">
-                <Button variant="accent" size="lg" onClick={onClose}>
-                  Done
-                </Button>
-              </div>
-            </>
-          )}
-          {phase === 'failed' && (
-            <>
-              <Heading title={`Couldn’t connect ${label}`}>{connection.message}</Heading>
-              <div className="mt-7 grid gap-2">
-                {onRetry && (
-                  <Button variant="accent" size="lg" onClick={onRetry}>
-                    Try again
-                  </Button>
-                )}
-                <Button size="lg" variant="ghost" className="text-ink-2" onClick={onBack}>
-                  Back to apps
-                </Button>
-              </div>
-            </>
-          )}
-        </motion.div>
-      </AnimatePresence>
     </div>
   )
 }

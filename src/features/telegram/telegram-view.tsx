@@ -1,11 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { RotateCw } from 'lucide-react'
-import { toast } from 'sonner'
-import { useQueryClient } from '@tanstack/react-query'
-import { Button } from '@/ui/button'
-import { Buddy, type BuddyState } from '@/ui/buddy'
-import { ConfirmCard } from '@/ui/confirm-card'
+import { AnimatePresence, motion } from 'motion/react'
 import { cn } from '@/lib/cn'
 import { useIsWide, useMedia } from '@/lib/use-media'
 import { useNow } from '@/lib/use-now'
@@ -21,20 +15,32 @@ import {
   useTelegram,
   type Pairing,
   type PairingPhase,
-  type TelegramStatus,
 } from '@/state/telegram'
 import { People } from '@/features/access/people'
-import { GatewayOff } from '@/features/hermes-gateway/gateway-off'
-import { clock, Heading, Loading, Points, Standing } from '@/features/messaging/parts'
+import {
+  CodeCard,
+  CodeHeading,
+  Connected,
+  Face,
+  Failed,
+  Finish,
+  FinishFace,
+  Heading,
+  Listening,
+  Loading,
+  named,
+  OpenApp,
+  Points,
+  StartButton,
+  Steps,
+  Views,
+} from '@/features/messaging/parts'
+import { Button } from '@/ui/button'
+import { BotIcon, ChatIcon, LockIcon } from '@/ui/icons'
 import { QrCode } from './qr-code'
 import { TelegramGlyph } from './telegram-glyph'
-import { BotIcon, ChatIcon, LockIcon } from '@/ui/icons'
-import { haptic } from '@/lib/haptics'
 
 type Props = { agent: Agent; onClose: () => void }
-
-const spring = { type: 'spring', duration: 0.35, bounce: 0 } as const
-const ease = [0.16, 1, 0.3, 1] as const
 
 /** Set up, check on, or turn off texting an agent from Telegram: its page in Messaging. */
 export function TelegramView({ agent, onClose }: Props) {
@@ -56,25 +62,39 @@ export function TelegramView({ agent, onClose }: Props) {
         : 'intro'
 
   return (
-    <AnimatePresence mode="wait" initial={false}>
-      <motion.div
-        // Saving and done are one view, so the Buddy carries straight on into its smile.
-        key={view === 'done' ? 'saving' : view}
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -6, transition: { duration: 0.16 } }}
-        transition={{ duration: 0.32, ease }}
-      >
-        {view === 'loading' && <Loading agent={agent} />}
-        {view === 'intro' && <Intro agent={agent} onStart={() => startPairing(agent.id, agent.name)} />}
-        {view === 'pairing' && pairing && <Waiting agent={agent} pairing={pairing} />}
-        {(view === 'saving' || view === 'done') && (
-          <Finish agent={agent} done={view === 'done'} username={pairing?.username} onClose={onClose} />
-        )}
-        {view === 'error' && pairing && <Failed agent={agent} message={pairing.message} />}
-        {view === 'connected' && status.data && <Connected agent={agent} status={status.data} />}
-      </motion.div>
-    </AnimatePresence>
+    // Saving and done are one view, so the Buddy carries straight on into its smile.
+    <Views view={view === 'done' ? 'saving' : view}>
+      {view === 'loading' && <Loading agent={agent} />}
+      {view === 'intro' && <Intro agent={agent} />}
+      {view === 'pairing' && pairing && <Waiting agent={agent} pairing={pairing} />}
+      {(view === 'saving' || view === 'done') && (
+        <Finishing agent={agent} done={view === 'done'} username={pairing?.username} onClose={onClose} />
+      )}
+      {view === 'error' && pairing && (
+        <Failed
+          agent={agent}
+          title="Telegram didn’t connect"
+          message={pairing.message}
+          again="Set up again"
+          onAgain={() => startPairing(agent.id, agent.name)}
+          onBack={() => cancelPairing(agent.id)}
+        />
+      )}
+      {view === 'connected' && status.data && (
+        <Connected
+          agent={agent}
+          on="telegram"
+          status={status.data}
+          connected={status.data.username ? `Connected as @${status.data.username}` : 'Connected'}
+          open={status.data.username && <OpenBot username={status.data.username} />}
+          note={`Only you can message ${agent.name} there. Your Telegram chats show up here too.`}
+          people={<People agent={agent} platform="telegram" className="mt-8" />}
+          goodbye={`${agent.name} will stop answering there. You can set it up again any time.`}
+          queryKey={telegramKey(agent.id)}
+          disconnect={() => disconnectTelegram(agent.id)}
+        />
+      )}
+    </Views>
   )
 }
 
@@ -101,39 +121,9 @@ export function useTelegramTidy(agentId: string, showing: boolean) {
 
 type View = 'loading' | 'intro' | 'pairing' | 'saving' | 'done' | 'error' | 'connected'
 
-// ── Pieces ──────────────────────────────────────────────────────────────────
-
-function Hero({
-  agent,
-  state = 'idle',
-  badge = true,
-  size = 84,
-}: {
-  agent: Agent
-  state?: BuddyState
-  badge?: boolean
-  size?: number
-}) {
-  return (
-    <div className="relative mx-auto w-fit">
-      <Buddy hue={agent.hue} size={size} seed={agent.id} state={state} />
-      {badge && (
-        <motion.span
-          className="absolute -right-1.5 -bottom-1"
-          initial={{ opacity: 0, scale: 0.6 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ type: 'spring', duration: 0.45, bounce: 0.3, delay: 0.12 }}
-        >
-          <TelegramGlyph size={Math.round(size * 0.38)} ring />
-        </motion.span>
-      )}
-    </div>
-  )
-}
-
 // ── Not set up ──────────────────────────────────────────────────────────────
 
-function Intro({ agent, onStart }: { agent: Agent; onStart: () => void }) {
+function Intro({ agent }: { agent: Agent }) {
   const points: [ReactNode, string, string][] = [
     [
       <BotIcon key="s" size={21} />,
@@ -149,34 +139,16 @@ function Intro({ agent, onStart }: { agent: Agent; onStart: () => void }) {
   ]
   return (
     <div className="pt-4">
-      <Hero agent={agent} />
+      <Face agent={agent} on="telegram" />
       <Heading title={`Text ${agent.name} from Telegram`}>
         Message {agent.name} from anywhere, right where you already chat.
       </Heading>
       <Points points={points} />
       <div className="mt-8">
-        <StartButton onStart={onStart} label="Set up Telegram" />
+        <StartButton label="Set up Telegram" onStart={() => startPairing(agent.id, agent.name)} />
         <p className="mt-3 text-center text-footnote text-ink-3">You’ll need Telegram on your phone.</p>
       </div>
     </div>
-  )
-}
-
-function StartButton({ onStart, label }: { onStart: () => void; label: string }) {
-  const [busy, setBusy] = useState(false)
-  return (
-    <Button
-      variant="accent"
-      size="lg"
-      loading={busy}
-      onClick={async () => {
-        setBusy(true)
-        await onStart()
-        setBusy(false)
-      }}
-    >
-      {label}
-    </Button>
   )
 }
 
@@ -187,36 +159,30 @@ function Waiting({ agent, pairing }: { agent: Agent; pairing: Pairing }) {
   const touch = useMedia('(pointer: coarse)')
   // On a phone you can't scan your own screen: lead with the button.
   const phone = touch && !wide
+  const size = phone ? 196 : 212
   const [showCode, setShowCode] = useState(!phone)
   const now = useNow(pairing.phase === 'waiting')
   const left = (pairing.expiresAt ?? 0) - now
   const expired = pairing.phase === 'expired' || (pairing.phase === 'waiting' && left <= 0)
   const starting = pairing.phase === 'starting'
 
-  // Buttons the person will look for are named in full ink, the rest stays quiet.
-  const ui = (label: string) => <span className="font-medium text-ink">{label}</span>
   const steps: [string, ReactNode][] = phone
     ? [
-        ['open', <>Tap {ui('Open Telegram')} below.</>],
-        ['start', <>Tap {ui('Start')}, then follow the steps.</>],
+        ['open', <>Tap {named('Open Telegram')} below.</>],
+        ['start', <>Tap {named('Start')}, then follow the steps.</>],
         ['back', 'Come back here. That’s it.'],
       ]
     : [
         ['scan', 'Scan the code with your phone’s camera.'],
-        ['start', <>In Telegram, tap {ui('Start')} and follow the steps.</>],
+        ['start', <>In Telegram, tap {named('Start')} and follow the steps.</>],
         ['back', `${agent.name} will appear here when it’s done.`],
       ]
 
   return (
     <div className="pt-2">
-      <div className="text-center">
-        <h2 className="text-title font-semibold tracking-[-0.02em] text-balance">
-          {expired ? 'That code expired' : phone ? 'Finish in Telegram' : 'Scan to connect'}
-        </h2>
-        <p className="mx-auto mt-1 max-w-80 text-subhead text-balance text-ink-2">
-          {expired ? 'For your safety, codes only last a while.' : `Telegram will make a bot just for ${agent.name}.`}
-        </p>
-      </div>
+      <CodeHeading title={phone ? 'Finish in Telegram' : 'Scan to connect'} expired={expired}>
+        Telegram will make a bot just for {agent.name}.
+      </CodeHeading>
 
       <AnimatePresence initial={false}>
         {showCode && (
@@ -225,47 +191,25 @@ function Waiting({ agent, pairing }: { agent: Agent; pairing: Pairing }) {
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
-            transition={spring}
+            transition={{ type: 'spring', duration: 0.35, bounce: 0 }}
             className="-mx-5 overflow-hidden px-5 pb-4"
           >
-            <div className="relative mx-auto mt-6 w-fit rounded-[26px] p-2 shadow-[0_0_0_0.5px_var(--line-strong),0_12px_32px_-12px_hsl(var(--shadow-color)/0.25)]">
+            <CodeCard expired={expired} onNew={() => startPairing(agent.id, agent.name)}>
               {pairing.qr ? (
-                <QrCode value={pairing.qr} size={phone ? 196 : 212} agent={agent} buddy={phone ? 30 : 34} expired={expired} />
+                <QrCode value={pairing.qr} size={size} agent={agent} buddy={phone ? 30 : 34} expired={expired} />
               ) : (
-                <div
-                  className="animate-pulse rounded-[18px] bg-fill-2"
-                  style={{ width: phone ? 196 : 212, height: phone ? 196 : 212 }}
-                />
+                <div className="animate-pulse rounded-[18px] bg-fill-2" style={{ width: size, height: size }} />
               )}
-              {expired && (
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <Button variant="primary" size="sm" onClick={() => startPairing(agent.id, agent.name)}>
-                    <RotateCw size={15} strokeWidth={2.25} aria-hidden />
-                    New code
-                  </Button>
-                </div>
-              )}
-            </div>
+            </CodeCard>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {!expired && (
-        <ol className={cn('mx-auto max-w-80 space-y-2.5', showCode ? 'mt-2' : 'mt-6')}>
-          {steps.map(([key, step], i) => (
-            <li key={key} className="flex items-baseline gap-3 text-subhead text-ink-2">
-              <span className="flex size-5.5 flex-none translate-y-[-1px] items-center justify-center rounded-full bg-fill-2 text-caption font-semibold text-ink tabular-nums">
-                {i + 1}
-              </span>
-              <span className="min-w-0 text-pretty">{step}</span>
-            </li>
-          ))}
-        </ol>
-      )}
+      {!expired && <Steps steps={steps} className={showCode ? 'mt-2' : 'mt-6'} />}
 
       <div className="mt-6 space-y-2">
         {expired ? (
-          !showCode && <StartButton onStart={() => startPairing(agent.id, agent.name)} label="Get a new code" />
+          !showCode && <StartButton label="Get a new code" onStart={() => startPairing(agent.id, agent.name)} />
         ) : (
           <a
             href={pairing.link}
@@ -284,7 +228,7 @@ function Waiting({ agent, pairing }: { agent: Agent; pairing: Pairing }) {
         )}
       </div>
 
-      {!expired && <Live expiresIn={starting ? undefined : left} />}
+      {!expired && <Listening to="telegram" expiresIn={starting ? undefined : left} />}
 
       <div className="mt-0.5 flex items-center justify-center gap-1 text-footnote">
         {phone && !expired && (
@@ -313,182 +257,34 @@ function Waiting({ agent, pairing }: { agent: Agent; pairing: Pairing }) {
   )
 }
 
-/** "Waiting for Telegram · 9:41", breathing so you know it's listening. */
-function Live({ expiresIn }: { expiresIn?: number }) {
-  const low = expiresIn !== undefined && expiresIn < 60_000
-  return (
-    <div className="mt-5 flex items-center justify-center gap-2.5 text-footnote" aria-live="polite">
-      <span className="relative flex size-2">
-        <span className="absolute inset-0 animate-ping rounded-full bg-accent opacity-60 [animation-duration:1.6s]" />
-        <span className="relative size-2 rounded-full bg-accent" />
-      </span>
-      <span className="text-shimmer font-medium">Waiting for Telegram</span>
-      {expiresIn !== undefined && (
-        <span
-          className={cn('tabular-nums transition-colors', low ? 'text-warning' : 'text-ink-3')}
-          aria-label="Code expires in"
-        >
-          {clock(expiresIn)}
-        </span>
-      )}
-    </div>
-  )
-}
+// ── Connected ───────────────────────────────────────────────────────────────
 
-// ── Finishing, failed ───────────────────────────────────────────────────────
-
-/**
- * Saving, then done, as one moment: the working Buddy stays where it is, then
- * smiles and bounces as two soft rings ripple out and the way to say hi rises in.
- */
-function Finish({
-  agent,
-  done,
-  username,
-  onClose,
-}: {
-  agent: Agent
-  done: boolean
-  username?: string
-  onClose: () => void
-}) {
-  const reduce = useReducedMotion()
-  useEffect(() => {
-    if (done) haptic('success')
-  }, [done])
-  const rise = (delay: number) => ({
-    initial: reduce ? { opacity: 0 } : { opacity: 0, y: 8 },
-    animate: { opacity: 1, y: 0 },
-    transition: reduce ? { duration: 0.15, delay } : { duration: 0.42, ease, delay },
-  })
+function Finishing({ agent, done, username, onClose }: { agent: Agent; done: boolean; username?: string; onClose: () => void }) {
   return (
-    <div className="flex flex-col items-center pt-8 pb-2 text-center">
-      <div className="relative">
-        {done &&
-          !reduce &&
-          [0, 0.14].map((delay, i) => (
-            <motion.span
-              key={i}
-              className={cn('absolute inset-0 rounded-full border-2', i ? 'border-[#2aabee]/60' : 'border-accent/70')}
-              initial={{ scale: 0.9, opacity: 0.9 }}
-              animate={{ scale: 2.1, opacity: 0 }}
-              transition={{ duration: 1.1, ease, delay: 0.05 + delay }}
-            />
-          ))}
-        {/* The Buddy's own "done" bounce is the celebration. */}
-        <Hero agent={agent} state={done ? 'done' : 'working'} size={96} />
-      </div>
-      <AnimatePresence mode="popLayout" initial={false}>
-        {done ? (
-          <motion.div key="done" className="w-full" {...rise(0.12)}>
-            <Heading title={`${agent.name} is on Telegram`}>
-              {username ? (
-                <>
-                  Find it at <span className="font-medium text-ink">@{username}</span>. Only you can message it.
-                </>
-              ) : (
-                'Say hi. Only you can message it.'
-              )}
-            </Heading>
-          </motion.div>
+    <Finish
+      phase={done ? 'done' : 'saving'}
+      className="pt-8"
+      top={<FinishFace agent={agent} on="telegram" done={done} ring="border-[#2aabee]/60" />}
+      heading={
+        done ? (
+          <Heading title={`${agent.name} is on Telegram`}>
+            {username ? <>Find it at {named(`@${username}`)}. Only you can message it.</> : 'Say hi. Only you can message it.'}
+          </Heading>
         ) : (
-          <motion.div key="saving" exit={{ opacity: 0, transition: { duration: 0.12 } }}>
-            <Heading title={<span className="text-shimmer">Connecting {agent.name} to Telegram</span>}>
-              This takes a few seconds.
-            </Heading>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      {/* Held in place (unseen) while saving, so nothing shifts when it's done. */}
-      <motion.div
-        className={cn('mt-8 w-full space-y-2', !done && 'invisible')}
-        aria-hidden={!done}
-        initial={false}
-        animate={done ? rise(0.2).animate : rise(0).initial}
-        transition={rise(0.2).transition}
-      >
-        {(username || !done) && <OpenBot username={username ?? ''} />}
-        <Button variant="secondary" size="lg" onClick={onClose}>
-          Done
-        </Button>
-      </motion.div>
-    </div>
+          <Heading title={<span className="text-shimmer">Connecting {agent.name} to Telegram</span>}>
+            This takes a few seconds.
+          </Heading>
+        )
+      }
+    >
+      {(username || !done) && <OpenBot username={username ?? ''} />}
+      <Button variant="secondary" size="lg" onClick={onClose}>
+        Done
+      </Button>
+    </Finish>
   )
 }
 
 function OpenBot({ username }: { username: string }) {
-  return (
-    <a
-      href={botLink(username)}
-      target="_blank"
-      rel="noreferrer"
-      className="pressable flex h-13 w-full items-center justify-center gap-2 rounded-full bg-accent text-body font-medium text-accent-ink hover:brightness-105"
-    >
-      Open in Telegram
-    </a>
-  )
-}
-
-function Failed({ agent, message }: { agent: Agent; message?: string }) {
-  return (
-    <div className="flex flex-col items-center pt-6 text-center">
-      <Hero agent={agent} state="error" badge={false} />
-      <Heading title="Telegram didn’t connect">{message ?? 'Something went wrong.'}</Heading>
-      <div className="mt-8 w-full space-y-2">
-        <StartButton onStart={() => startPairing(agent.id, agent.name)} label="Set up again" />
-        <Button variant="ghost" size="lg" onClick={() => cancelPairing(agent.id)}>
-          Back
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-// ── Already set up ──────────────────────────────────────────────────────────
-
-function Connected({ agent, status }: { agent: Agent; status: TelegramStatus }) {
-  const qc = useQueryClient()
-  const disconnect = async () => {
-    try {
-      await disconnectTelegram(agent.id)
-      qc.setQueryData(telegramKey(agent.id), { state: 'off' } satisfies TelegramStatus)
-      void qc.invalidateQueries({ queryKey: telegramKey(agent.id) })
-      toast(`${agent.name} is off Telegram`)
-    } catch (e) {
-      toast.error('Couldn’t disconnect Telegram. Try again.')
-      throw e
-    }
-  }
-
-  return (
-    <div className="flex flex-col items-center pt-4 text-center">
-      <Hero agent={agent} state={status.state === 'problem' ? 'offline' : 'idle'} />
-      <p className="mt-5 text-title font-semibold tracking-[-0.02em]">{agent.name} on Telegram</p>
-      <Standing status={status} connected={status.username ? `Connected as @${status.username}` : 'Connected'} />
-
-      <GatewayOff
-        agentId={agent.id}
-        title={`${agent.name} can’t answer on Telegram`}
-        className="mt-6 w-full"
-      />
-
-      <div className="mt-8 w-full">
-        {status.username && <OpenBot username={status.username} />}
-        <p className="mt-3 px-4 text-footnote text-balance text-ink-3 first:mt-0">
-          Only you can message {agent.name} there. Your Telegram chats show up here too.
-        </p>
-      </div>
-
-      <People agent={agent} platform="telegram" className="mt-8" />
-
-      <ConfirmCard
-        className="mt-8 w-full"
-        label="Disconnect Telegram"
-        title="Disconnect Telegram?"
-        body={`${agent.name} will stop answering there. You can set it up again any time.`}
-        confirm="Disconnect"
-        onConfirm={disconnect}
-      />
-    </div>
-  )
+  return <OpenApp href={botLink(username)}>Open in Telegram</OpenApp>
 }

@@ -2,6 +2,7 @@ import type { ReactElement, ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Check, Search } from 'lucide-react'
 import { Buddy, type BuddyState } from '@/ui/buddy'
+import { DrawnLink } from '@/ui/drawn-link'
 import { Skeleton } from '@/ui/skeleton'
 import { cn } from '@/lib/cn'
 import type { Agent } from '@/state/agents'
@@ -15,28 +16,6 @@ export const ease = [0.16, 1, 0.3, 1] as const
 export const pop = { type: 'spring', duration: 0.45, bounce: 0.45 } as const
 /** An app icon lifted off the sheet, for the one a view is about. */
 export const lift = 'shadow-[inset_0_0_0_0.5px_var(--line-strong),0_8px_20px_rgb(0_0_0/0.14)]'
-
-/** The line between two things: dotted and drifting while it's only a promise, drawn solid once it's real. */
-export function Link({ state, width = 'w-14', delay = 0 }: { state: 'linking' | 'linked' | 'broken'; width?: string; delay?: number }) {
-  const linked = state === 'linked'
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        'relative block h-[3px] flex-none overflow-hidden rounded-full',
-        width,
-        state === 'linking' ? 'umbrel-link' : 'bg-fill-3',
-      )}
-    >
-      <motion.span
-        className="umbrel-link-fill absolute inset-0 origin-left rounded-full"
-        initial={false}
-        animate={{ scaleX: linked ? 1 : 0 }}
-        transition={{ type: 'spring', duration: 0.7, bounce: 0, delay: linked ? delay : 0 }}
-      />
-    </span>
-  )
-}
 
 /** The app and the agent, side by side, and the link between them. The app is its icon's name, or art of its own. */
 export function Pair({
@@ -70,7 +49,7 @@ export function Pair({
         </AnimatePresence>
       </span>
       <span className="mx-4">
-        <Link state={state} />
+        <DrawnLink drawn={linked ? 1 : 0} broken={state === 'broken'} className="h-[3px] w-14" />
       </span>
       <Buddy hue={agent.hue} seed={agent.id} size={68} state={buddy ?? (linked ? 'done' : state === 'broken' ? 'idle' : 'waiting')} />
     </div>

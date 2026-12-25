@@ -1,11 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { Check, RotateCw } from 'lucide-react'
-import { toast } from 'sonner'
-import { useQueryClient } from '@tanstack/react-query'
+import { AnimatePresence, motion } from 'motion/react'
+import { Check } from 'lucide-react'
 import { Button } from '@/ui/button'
-import { Buddy, type BuddyState } from '@/ui/buddy'
-import { ConfirmCard } from '@/ui/confirm-card'
+import { Buddy } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
 import { useIsWide, useMedia } from '@/lib/use-media'
 import { useNow } from '@/lib/use-now'
@@ -22,15 +19,27 @@ import {
   whatsappKey,
   type Link,
   type LinkPhase,
-  type WhatsAppAccount,
   type WhatsAppMode,
-  type WhatsAppStatus,
 } from '@/state/whatsapp'
 import { QrCode } from '@/features/telegram/qr-code'
 import { People } from '@/features/access/people'
-import { GatewayOff } from '@/features/hermes-gateway/gateway-off'
-import { clock, Heading, Loading, Standing } from '@/features/messaging/parts'
-import { WhatsAppGlyph } from './whatsapp-glyph'
+import {
+  CodeCard,
+  CodeHeading,
+  Connected,
+  Face,
+  Failed,
+  Finish,
+  FinishFace,
+  Heading,
+  Listening,
+  Loading,
+  named,
+  OpenApp,
+  StartButton,
+  Steps,
+  Views,
+} from '@/features/messaging/parts'
 import { PersonIcon, PhoneIcon } from '@/ui/icons'
 import { haptic } from '@/lib/haptics'
 
@@ -55,23 +64,43 @@ export function WhatsAppView({ agent, onClose }: Props) {
         ? 'loading'
         : 'intro'
 
+  const { account, mode } = status.data ?? {}
+  const who = phoneLabel(account?.phone) ?? account?.name
+
   return (
-    <AnimatePresence mode="wait" initial={false}>
-      <motion.div
-        key={view}
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -6, transition: { duration: 0.16 } }}
-        transition={{ duration: 0.32, ease }}
-      >
-        {view === 'loading' && <Loading agent={agent} />}
-        {view === 'intro' && <Intro agent={agent} />}
-        {view === 'linking' && link && <Linking agent={agent} link={link} />}
-        {view === 'finish' && link && <Finish agent={agent} link={link} onClose={onClose} />}
-        {view === 'error' && link && <Failed agent={agent} link={link} />}
-        {view === 'connected' && status.data && <Connected agent={agent} status={status.data} />}
-      </motion.div>
-    </AnimatePresence>
+    <Views view={view}>
+      {view === 'loading' && <Loading agent={agent} />}
+      {view === 'intro' && <Intro agent={agent} />}
+      {view === 'linking' && link && <Linking agent={agent} link={link} />}
+      {view === 'finish' && link && <Finishing agent={agent} link={link} onClose={onClose} />}
+      {view === 'error' && link && (
+        <Failed
+          agent={agent}
+          title="WhatsApp didn’t link"
+          message={link.message}
+          onAgain={() => startLink(agent.id, link.mode)}
+          onBack={() => cancelLink(agent.id)}
+        />
+      )}
+      {view === 'connected' && status.data && (
+        <Connected
+          agent={agent}
+          on="whatsapp"
+          status={status.data}
+          connected={who ? `Connected · ${who}` : 'Connected'}
+          open={account?.phone && <OpenChat phone={account.phone} />}
+          note={
+            mode === 'bot'
+              ? `${agent.name} answers its own number. Your WhatsApp chats show up here too.`
+              : `${agent.name} answers in your Message yourself chat. Only you can reach it there.`
+          }
+          people={mode !== 'self-chat' && <People agent={agent} platform="whatsapp" className="mt-8" />}
+          goodbye={`${agent.name} will stop answering there. To unlink it fully, remove it under Linked devices in WhatsApp.`}
+          queryKey={whatsappKey(agent.id)}
+          disconnect={() => disconnectWhatsApp(agent.id)}
+        />
+      )}
+    </Views>
   )
 }
 
@@ -96,35 +125,12 @@ export function useWhatsAppTidy(agentId: string, showing: boolean) {
 
 type View = 'loading' | 'intro' | 'linking' | 'finish' | 'error' | 'connected'
 
-// ── Pieces ──────────────────────────────────────────────────────────────────
-
-function Hero({ agent, state = 'idle', size = 84 }: { agent: Agent; state?: BuddyState; size?: number }) {
-  return (
-    <div className="relative mx-auto w-fit">
-      <Buddy hue={agent.hue} size={size} seed={agent.id} state={state} />
-      <motion.span
-        className="absolute -right-1.5 -bottom-1"
-        initial={{ opacity: 0, scale: 0.6 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ type: 'spring', duration: 0.45, bounce: 0.3, delay: 0.12 }}
-      >
-        <WhatsAppGlyph size={Math.round(size * 0.38)} ring />
-      </motion.span>
-    </div>
-  )
-}
-
 /** Your own number opens your "Message yourself" chat; the agent's opens a chat with it. */
 function OpenChat({ phone }: { phone: string }) {
   return (
-    <a
-      href={chatLink(phone)}
-      target="_blank"
-      rel="noreferrer"
-      className="pressable flex h-13 w-full items-center justify-center gap-2 rounded-full bg-[#25c152] text-body font-medium text-white hover:brightness-105"
-    >
+    <OpenApp href={chatLink(phone)} className="bg-[#25c152] text-white">
       Open WhatsApp
-    </a>
+    </OpenApp>
   )
 }
 
@@ -147,10 +153,9 @@ const MODES: { mode: WhatsAppMode; icon: ReactNode; title: string; body: (name: 
 
 function Intro({ agent }: { agent: Agent }) {
   const [mode, setMode] = useState<WhatsAppMode>('self-chat')
-  const [busy, setBusy] = useState(false)
   return (
     <div className="pt-4">
-      <Hero agent={agent} />
+      <Face agent={agent} on="whatsapp" />
       <Heading title={`Text ${agent.name} on WhatsApp`}>Right where you already chat, with the same memory.</Heading>
       <div
         role="radiogroup"
@@ -208,18 +213,7 @@ function Intro({ agent }: { agent: Agent }) {
         })}
       </div>
       <div className="mt-7">
-        <Button
-          variant="accent"
-          size="lg"
-          loading={busy}
-          onClick={async () => {
-            setBusy(true)
-            await startLink(agent.id, mode)
-            setBusy(false)
-          }}
-        >
-          Show QR code
-        </Button>
+        <StartButton label="Show QR code" onStart={() => startLink(agent.id, mode)} />
         <p className="mx-auto mt-3 max-w-80 text-center text-footnote text-balance text-ink-3">
           WhatsApp doesn’t officially support assistants like this, so a spare number is the safest bet.
         </p>
@@ -247,13 +241,12 @@ function Linking({ agent, link }: { agent: Agent; link: Link }) {
     return () => clearTimeout(t)
   }, [ready, expired])
 
-  const ui = (label: string) => <span className="font-medium text-ink">{label}</span>
   const steps: [string, ReactNode][] = [
-    ['open', <>In WhatsApp, open {ui('Settings')}.</>],
+    ['open', <>In WhatsApp, open {named('Settings')}.</>],
     [
       'link',
       <>
-        Tap {ui('Linked devices')}, then {ui('Link a device')}.
+        Tap {named('Linked devices')}, then {named('Link a device')}.
       </>,
     ],
     ['scan', 'Point the camera at this code.'],
@@ -261,20 +254,11 @@ function Linking({ agent, link }: { agent: Agent; link: Link }) {
 
   return (
     <div className="pt-2">
-      <div className="text-center">
-        <h2 className="text-title font-semibold tracking-[-0.02em] text-balance">
-          {expired ? 'That code expired' : 'Scan with WhatsApp'}
-        </h2>
-        <p className="mx-auto mt-1 max-w-80 text-subhead text-balance text-ink-2">
-          {expired
-            ? 'For your safety, codes only last a while.'
-            : link.mode === 'bot'
-              ? `Use the phone with ${agent.name}’s number.`
-              : `It links ${agent.name} to your WhatsApp.`}
-        </p>
-      </div>
+      <CodeHeading title="Scan with WhatsApp" expired={expired}>
+        {link.mode === 'bot' ? `Use the phone with ${agent.name}’s number.` : `It links ${agent.name} to your WhatsApp.`}
+      </CodeHeading>
 
-      <div className="relative mx-auto mt-6 w-fit rounded-[26px] p-2 shadow-[0_0_0_0.5px_var(--line-strong),0_12px_32px_-12px_hsl(var(--shadow-color)/0.25)]">
+      <CodeCard expired={expired} onNew={() => startLink(agent.id, link.mode)}>
         <AnimatePresence mode="popLayout" initial={false}>
           {ready ? (
             <QrCode key="qr" value={link.qr!} size={size} agent={agent} buddy={phone ? 30 : 34} expired={expired} />
@@ -296,15 +280,7 @@ function Linking({ agent, link }: { agent: Agent; link: Link }) {
             </motion.div>
           )}
         </AnimatePresence>
-        {expired && (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <Button variant="primary" size="sm" onClick={() => startLink(agent.id, link.mode)}>
-              <RotateCw size={15} strokeWidth={2.25} aria-hidden />
-              New code
-            </Button>
-          </div>
-        )}
-      </div>
+      </CodeCard>
 
       <AnimatePresence initial={false}>
         {slow && !ready && !expired && (
@@ -320,18 +296,7 @@ function Linking({ agent, link }: { agent: Agent; link: Link }) {
         )}
       </AnimatePresence>
 
-      {!expired && (
-        <ol className="mx-auto mt-6 max-w-80 space-y-2.5">
-          {steps.map(([key, step], i) => (
-            <li key={key} className="flex items-baseline gap-3 text-subhead text-ink-2">
-              <span className="flex size-5.5 flex-none translate-y-[-1px] items-center justify-center rounded-full bg-fill-2 text-caption font-semibold text-ink tabular-nums">
-                {i + 1}
-              </span>
-              <span className="min-w-0 text-pretty">{step}</span>
-            </li>
-          ))}
-        </ol>
-      )}
+      {!expired && <Steps steps={steps} className="mt-6" />}
 
       {/* A phone can't scan its own screen: your own WhatsApp needs another one showing the code. */}
       {phone && link.mode === 'self-chat' && !expired && (
@@ -340,7 +305,7 @@ function Linking({ agent, link }: { agent: Agent; link: Link }) {
         </p>
       )}
 
-      {!expired && ready && <Live expiresIn={left} />}
+      {!expired && ready && <Listening to="whatsapp" expiresIn={left} late pulse="bg-[#25c152]" />}
 
       <div className={cn('flex justify-center text-footnote', ready ? 'mt-0.5' : 'mt-5')}>
         <button
@@ -362,183 +327,36 @@ const ghost: CSSProperties = {
   WebkitMaskImage: 'radial-gradient(circle at 50% 50%, transparent 28%, #000 75%)',
 }
 
-/** "Waiting for WhatsApp", breathing so you know it's listening; the time left in the last minute. */
-function Live({ expiresIn }: { expiresIn: number }) {
-  const low = expiresIn < 60_000
-  return (
-    <div className="mt-5 flex items-center justify-center gap-2.5 text-footnote" aria-live="polite">
-      <span className="relative flex size-2">
-        <span className="absolute inset-0 animate-ping rounded-full bg-[#25c152] opacity-60 [animation-duration:1.6s]" />
-        <span className="relative size-2 rounded-full bg-[#25c152]" />
-      </span>
-      <span className="text-shimmer font-medium">Waiting for WhatsApp</span>
-      {low && (
-        <span className="text-warning tabular-nums" aria-label="Code expires in">
-          {clock(expiresIn)}
-        </span>
-      )}
-    </div>
-  )
-}
-
 // ── Linked ──────────────────────────────────────────────────────────────────
 
-/**
- * Saving, then done, as one moment: the working buddy stays where it is,
- * then smiles and bounces as two soft rings ripple out (the agent's colour,
- * then WhatsApp's green) and the way to say hi rises in.
- */
-function Finish({ agent, link, onClose }: { agent: Agent; link: Link; onClose: () => void }) {
-  const reduce = useReducedMotion()
+function Finishing({ agent, link, onClose }: { agent: Agent; link: Link; onClose: () => void }) {
   const done = link.phase === 'done'
-  useEffect(() => {
-    if (done) haptic('success')
-  }, [done])
-  const rise = (delay: number) => ({
-    initial: reduce ? { opacity: 0 } : { opacity: 0, y: 8 },
-    animate: { opacity: 1, y: 0 },
-    transition: reduce ? { duration: 0.15, delay } : { duration: 0.42, ease, delay },
-  })
   const number = phoneLabel(link.account?.phone)
   return (
-    <div className="flex flex-col items-center pt-8 pb-2 text-center">
-      <div className="relative">
-        {done &&
-          !reduce &&
-          [0, 0.14].map((delay, i) => (
-            <motion.span
-              key={i}
-              className={cn('absolute inset-0 rounded-full border-2', i ? 'border-[#25c152]/60' : 'border-accent/70')}
-              initial={{ scale: 0.9, opacity: 0.9 }}
-              animate={{ scale: 2.1, opacity: 0 }}
-              transition={{ duration: 1.1, ease, delay: 0.05 + delay }}
-            />
-          ))}
-        <Hero agent={agent} state={done ? 'done' : 'working'} size={96} />
-      </div>
-      <AnimatePresence mode="popLayout" initial={false}>
-        {done ? (
-          <motion.div key="done" className="w-full" {...rise(0.12)}>
-            <Heading title={`${agent.name} is on WhatsApp`}>
-              {link.mode === 'bot' ? (
-                number ? (
-                  <>
-                    Text <span className="font-medium text-ink">{number}</span> to talk to it. You’ll approve new people
-                    here.
-                  </>
-                ) : (
-                  'Text its number to talk to it. You’ll approve new people here.'
-                )
-              ) : (
-                'Say hi in your Message yourself chat.'
-              )}
-            </Heading>
-          </motion.div>
+    <Finish
+      phase={done ? 'done' : 'saving'}
+      className="pt-8"
+      top={<FinishFace agent={agent} on="whatsapp" done={done} ring="border-[#25c152]/60" />}
+      heading={
+        done ? (
+          <Heading title={`${agent.name} is on WhatsApp`}>
+            {link.mode === 'bot' ? (
+              <>Text {number ? named(number) : 'its number'} to talk to it. You’ll approve new people here.</>
+            ) : (
+              'Say hi in your Message yourself chat.'
+            )}
+          </Heading>
         ) : (
-          <motion.div key="saving" exit={{ opacity: 0, transition: { duration: 0.12 } }}>
-            <Heading title={<span className="text-shimmer">Linking {agent.name}</span>}>
-              {link.account?.name ? `Linked to ${link.account.name}. Just a moment.` : 'This takes a few seconds.'}
-            </Heading>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      {/* Held in place (unseen) while saving, so nothing shifts when it's done. */}
-      <motion.div
-        className={cn('mt-8 w-full space-y-2', !done && 'invisible')}
-        aria-hidden={!done}
-        initial={false}
-        animate={done ? rise(0.2).animate : rise(0).initial}
-        transition={rise(0.2).transition}
-      >
-        {(link.account?.phone || !done) && <OpenChat phone={link.account?.phone ?? ''} />}
-        <Button variant="secondary" size="lg" onClick={onClose}>
-          Done
-        </Button>
-      </motion.div>
-    </div>
+          <Heading title={<span className="text-shimmer">Linking {agent.name}</span>}>
+            {link.account?.name ? `Linked to ${link.account.name}. Just a moment.` : 'This takes a few seconds.'}
+          </Heading>
+        )
+      }
+    >
+      {(link.account?.phone || !done) && <OpenChat phone={link.account?.phone ?? ''} />}
+      <Button variant="secondary" size="lg" onClick={onClose}>
+        Done
+      </Button>
+    </Finish>
   )
 }
-
-function Failed({ agent, link }: { agent: Agent; link: Link }) {
-  const [busy, setBusy] = useState(false)
-  return (
-    <div className="flex flex-col items-center pt-6 text-center">
-      <div className="mx-auto w-fit">
-        <Buddy hue={agent.hue} size={84} seed={agent.id} state="error" />
-      </div>
-      <Heading title="WhatsApp didn’t link">{link.message ?? 'Something went wrong.'}</Heading>
-      <div className="mt-8 w-full space-y-2">
-        <Button
-          variant="accent"
-          size="lg"
-          loading={busy}
-          onClick={async () => {
-            setBusy(true)
-            await startLink(agent.id, link.mode)
-            setBusy(false)
-          }}
-        >
-          Try again
-        </Button>
-        <Button variant="ghost" size="lg" onClick={() => cancelLink(agent.id)}>
-          Back
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-// ── Already set up ──────────────────────────────────────────────────────────
-
-function Connected({ agent, status }: { agent: Agent; status: WhatsAppStatus }) {
-  const qc = useQueryClient()
-  const disconnect = async () => {
-    try {
-      await disconnectWhatsApp(agent.id)
-      qc.setQueryData(whatsappKey(agent.id), { state: 'off' } satisfies WhatsAppStatus)
-      void qc.invalidateQueries({ queryKey: whatsappKey(agent.id) })
-      toast(`${agent.name} is off WhatsApp`)
-    } catch (e) {
-      toast.error('Couldn’t disconnect WhatsApp. Try again.')
-      throw e
-    }
-  }
-
-  const who = accountLabel(status.account)
-
-  return (
-    <div className="flex flex-col items-center pt-4 text-center">
-      <Hero agent={agent} state={status.state === 'problem' ? 'offline' : 'idle'} />
-      <p className="mt-5 text-title font-semibold tracking-[-0.02em]">{agent.name} on WhatsApp</p>
-      <Standing status={status} connected={who ? `Connected · ${who}` : 'Connected'} />
-
-      <GatewayOff
-        agentId={agent.id}
-        title={`${agent.name} can’t answer on WhatsApp`}
-        className="mt-6 w-full"
-      />
-
-      <div className="mt-8 w-full">
-        {status.account?.phone && <OpenChat phone={status.account.phone} />}
-        <p className="mt-3 px-4 text-footnote text-balance text-ink-3 first:mt-0">
-          {status.mode === 'bot'
-            ? `${agent.name} answers its own number. Your WhatsApp chats show up here too.`
-            : `${agent.name} answers in your Message yourself chat. Only you can reach it there.`}
-        </p>
-      </div>
-
-      {status.mode !== 'self-chat' && <People agent={agent} platform="whatsapp" className="mt-8" />}
-
-      <ConfirmCard
-        className="mt-8 w-full"
-        label="Disconnect WhatsApp"
-        title="Disconnect WhatsApp?"
-        body={`${agent.name} will stop answering there. To unlink it fully, remove it under Linked devices in WhatsApp.`}
-        confirm="Disconnect"
-        onConfirm={disconnect}
-      />
-    </div>
-  )
-}
-
-const accountLabel = (account?: WhatsAppAccount) => phoneLabel(account?.phone) ?? account?.name
