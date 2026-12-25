@@ -1,34 +1,18 @@
 import { useSyncExternalStore } from 'react'
+import { deviceChoice } from '@/lib/device-choice'
 
-// Light, dark, or whatever the device is set to. The choice is the browser's,
-// not any one Hermes's, so it's kept under a shared key. index.html applies it
-// before the first paint (keep the two in step); this module changes it live.
+// Light, dark, or whatever the device is set to.
 //
 // <html data-theme="light|dark"> forces one; no attribute follows the system.
 // The tokens in styles.css (and brand.css, buddy.css) read it that way.
 
 export type ThemePref = 'system' | 'light' | 'dark'
 
-const THEME_KEY = 'murmur:theme'
 /** Fired on window when the theme changes, for surfaces that copy the tokens (inline previews). */
 export const THEME_EVENT = 'murmur:theme'
 
 /** The browser chrome around the app: the same colours as --bg. */
 const CHROME = { light: '#fbfbfa', dark: '#0b0b0c' } as const
-
-const valid = (v: unknown): v is ThemePref => v === 'system' || v === 'light' || v === 'dark'
-
-function read(): ThemePref {
-  try {
-    const v = localStorage.getItem(THEME_KEY)
-    return valid(v) ? v : 'system'
-  } catch {
-    return 'system'
-  }
-}
-
-let current = read()
-const listeners = new Set<() => void>()
 
 function apply(pref: ThemePref) {
   const root = document.documentElement
@@ -53,39 +37,7 @@ function apply(pref: ThemePref) {
   window.dispatchEvent(new Event(THEME_EVENT))
 }
 
-function setTheme(pref: ThemePref) {
-  if (pref === current) return
-  current = pref
-  try {
-    if (pref === 'system') localStorage.removeItem(THEME_KEY)
-    else localStorage.setItem(THEME_KEY, pref)
-  } catch {
-    // Private mode: it holds for this visit.
-  }
-  apply(pref)
-  listeners.forEach((l) => l())
-}
-
-// Another tab changed it: follow along.
-if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (e) => {
-    if (e.key !== THEME_KEY && e.key !== null) return
-    const next = read()
-    if (next === current) return
-    current = next
-    apply(next)
-    listeners.forEach((l) => l())
-  })
-}
-
-const subscribe = (l: () => void) => {
-  listeners.add(l)
-  return () => listeners.delete(l)
-}
-
-export function useTheme(): [ThemePref, (pref: ThemePref) => void] {
-  return [useSyncExternalStore(subscribe, () => current), setTheme]
-}
+export const useTheme = deviceChoice<ThemePref>('murmur:theme', ['system', 'light', 'dark'], 'system', apply)
 
 /** Whether Murmur is drawn dark right now: the choice made here, else the device's. */
 export function useDark() {

@@ -8,7 +8,7 @@ import { PageBar } from '@/features/agent-page/page-bar'
 import { RenameChatSheet } from '@/features/agent-page/rename-chat'
 import { usePageScroll } from '@/features/agent-page/scroll'
 import { backTo } from '@/features/chat-screen/back-to'
-import { NotFound } from '@/features/chat-screen/not-found'
+import { GonePage } from '@/features/chat-screen/not-found'
 import { lastSaid, Words } from '@/features/home/all-chats'
 import { Tile, keyOf } from '@/features/made/tile'
 import { useThingViewer } from '@/features/made/viewer'
@@ -44,17 +44,14 @@ const MADE = 4
 
 export function ProjectScreen({ projectId }: { projectId: string }) {
   const { project, gone } = useProject(projectId)
-  const [, navigate] = useLocation()
   if (gone)
     return (
-      <div className="grid h-dvh place-items-center bg-bg safe-x">
-        <NotFound
-          title="This project isn’t here anymore"
-          body="It may have been deleted. Its chats are among your others."
-          action="Home"
-          onAction={() => navigate('/', { replace: true })}
-        />
-      </div>
+      <GonePage
+        title="This project isn’t here anymore"
+        body="It may have been deleted. Its chats are among your others."
+        action="Home"
+        to="/"
+      />
     )
   if (!project) return <div className="h-dvh bg-bg" />
   return <Page project={project} />

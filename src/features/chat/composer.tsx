@@ -12,7 +12,7 @@ import {
   type Ref,
 } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
-import { ArrowUp, PencilLine, Plus, Square, X } from 'lucide-react'
+import { PencilLine, Plus, X } from 'lucide-react'
 import { useMedia } from '@/lib/use-media'
 import { haptic } from '@/lib/haptics'
 import { cn } from '@/lib/cn'
@@ -29,6 +29,7 @@ import { IconChip, PicturesIcon } from '@/ui/icons'
 import { PlusMenu, usePlusMenu, type PlusItem } from './plus-menu'
 import { ReplyMenu, sendChoices, useSendMenu } from './reply-menu'
 import { ComposerFiles, usePicked, type FileLimits } from './composer-files'
+import { SendButton } from './send-button'
 import './composer.css'
 
 /** Lets the screen hand files to the composer (e.g. dropped anywhere on the chat) or fill it in. */
@@ -355,8 +356,8 @@ export function Composer({
     mode === 'mic' ? (
       <MicButton dictation={dictation} disabled={disabled} />
     ) : (
-      <button
-        type="button"
+      <SendButton
+        mode={mode}
         ref={sending.trigger}
         {...sending.props}
         onClick={(e) => {
@@ -365,33 +366,8 @@ export function Composer({
           else send()
         }}
         disabled={disabled || (mode === 'send' && !hasContent) || (mode === 'stop' && !onStop)}
-        aria-label={mode === 'stop' ? 'Stop' : 'Send'}
-        title={mode === 'stop' ? 'Stop' : 'Send'}
-        className={cn(
-          'pressable relative flex size-9 flex-none items-center justify-center rounded-full transition-colors duration-200 after:absolute after:-inset-1',
-          'disabled:bg-fill-3 disabled:text-ink-3',
-          mode === 'stop' ? 'bg-ink text-bg' : 'bg-accent text-accent-ink',
-          choices && '[-webkit-touch-callout:none] select-none',
-          sending.open && 'ring-4 ring-accent-soft',
-        )}
-      >
-        <AnimatePresence mode="popLayout" initial={false}>
-          <motion.span
-            key={mode}
-            initial={{ scale: 0.4, opacity: 0, rotate: mode === 'stop' ? -90 : 0 }}
-            animate={{ scale: 1, opacity: 1, rotate: 0 }}
-            exit={{ scale: 0.4, opacity: 0 }}
-            transition={{ type: 'spring', stiffness: 520, damping: 30 }}
-            className="flex"
-          >
-            {mode === 'stop' ? (
-              <Square size={12} fill="currentColor" strokeWidth={0} />
-            ) : (
-              <ArrowUp size={19} strokeWidth={2.25} />
-            )}
-          </motion.span>
-        </AnimatePresence>
-      </button>
+        className={cn(choices && '[-webkit-touch-callout:none] select-none', sending.open && 'ring-4 ring-accent-soft')}
+      />
     )
 
   return (

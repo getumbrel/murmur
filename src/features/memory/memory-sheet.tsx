@@ -20,6 +20,7 @@ import { Grow } from '@/ui/grow'
 import { TellField } from '@/ui/tell-field'
 import { cn } from '@/lib/cn'
 import { useMedia } from '@/lib/use-media'
+import { useEscape } from '@/lib/use-escape'
 import type { Agent } from '@/state/agents'
 import { fullMemoryText, useMemories, useMemoryActions, type Memory } from '@/state/memory'
 import { haptic } from '@/lib/haptics'
@@ -463,17 +464,7 @@ function Editor({
     el.scrollTop = el.scrollHeight
   }, [loading])
 
-  // Escape leaves the edit, not the sheet: catch it before the dialog does.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      e.preventDefault()
-      onCancel()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [onCancel])
+  useEscape(onCancel)
 
   const submit = async () => {
     if (!text.trim() || saving) return

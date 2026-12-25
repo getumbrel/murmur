@@ -1,3 +1,4 @@
+import { useLocation } from 'wouter'
 import { Buddy } from '@/ui/buddy'
 import { Button } from '@/ui/button'
 import { sinceWords } from '@/features/home/time'
@@ -30,6 +31,25 @@ export function NotFound({
     </div>
   )
 }
+
+/** A page of its own for one that's gone, with where to go instead. */
+export function GonePage({ title, body, action, to }: { title: string; body: string; action: string; to: string }) {
+  const [, navigate] = useLocation()
+  return (
+    <div className="grid h-dvh place-items-center bg-bg safe-x">
+      <NotFound title={title} body={body} action={action} onAction={() => navigate(to, { replace: true })} />
+    </div>
+  )
+}
+
+export const AgentGone = () => (
+  <GonePage
+    title="This agent isn’t here anymore"
+    body="It may have been deleted. Pick another agent to keep chatting."
+    action="All agents"
+    to="/agents"
+  />
+)
 
 /** A chat that won't open yet, said quietly over the message box when its messages are on screen. */
 export function CantOpen({ onRetry }: { onRetry: () => void }) {

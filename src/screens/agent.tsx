@@ -22,7 +22,7 @@ import { McpSheet } from '@/features/mcp'
 import { SkillsSheet } from '@/features/skills'
 import { VaultSheet } from '@/features/vault'
 import { RoutineDetailSheet, RoutineNewsList, RoutinesSheet } from '@/features/routines'
-import { NotFound } from '@/features/chat-screen/not-found'
+import { AgentGone } from '@/features/chat-screen/not-found'
 import { backTo } from '@/features/chat-screen/back-to'
 import { AgentHero, HeroLight } from '@/features/agent-page/hero'
 import { QuickActions } from '@/features/agent-page/quick-actions'
@@ -76,17 +76,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
   const [perk, setPerk] = useState(false)
   const up = useUpFrom(location)
 
-  if (gone)
-    return (
-      <div className="grid h-dvh place-items-center bg-bg safe-x">
-        <NotFound
-          title="This agent isn’t here anymore"
-          body="It may have been deleted. Pick another agent to keep chatting."
-          action="All agents"
-          onAction={() => navigate('/agents', { replace: true })}
-        />
-      </div>
-    )
+  if (gone) return <AgentGone />
   if (!agent) return <div className="h-dvh bg-bg" />
 
   const newChat = () => navigate(`/chat/${agentId}/new`)

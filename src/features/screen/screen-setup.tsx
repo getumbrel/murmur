@@ -1,5 +1,5 @@
-import { Fragment, useState, type FormEvent } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
+import { Check } from 'lucide-react'
 import { create } from 'zustand'
 import { Button } from '@/ui/button'
 import { SecretField } from '@/ui/field'
@@ -7,7 +7,7 @@ import { BrowserIcon } from '@/ui/icons'
 import { Sheet } from '@/ui/sheet'
 import { rememberedSet } from '@/lib/upkeep'
 import { firstHermes, hermesOf, mainFor, scoped } from '@/hermes/instance'
-import { useCopy } from '@/features/chat/use-copy'
+import { CopyLine } from '@/features/chat/copy-line'
 import { Swap } from '@/features/chat/collapse'
 import type { Speaker } from '@/features/chat/types'
 import { useServer } from '@/state/connection'
@@ -214,30 +214,5 @@ function HowSheet() {
         {failed?.line && !image && <p className="px-1 font-mono text-caption break-all text-ink-3">{failed.line}</p>}
       </div>
     </Sheet>
-  )
-}
-
-function CopyLine({ text }: { text: string }) {
-  const { copied, copy } = useCopy()
-  return (
-    <div className="flex items-center gap-1 rounded-lg bg-fill-2 py-1 pr-1 pl-3">
-      {/* Wraps after a space, a slash or a colon, never mid-word. */}
-      <code className="min-w-0 flex-1 font-mono text-footnote text-ink">
-        {text.split(/(?<=[ /:])/).map((part, i) => (
-          <Fragment key={i}>
-            {i > 0 && <wbr />}
-            <span className="whitespace-nowrap">{part}</span>
-          </Fragment>
-        ))}
-      </code>
-      <button
-        type="button"
-        onClick={() => void copy(text)}
-        aria-label={copied ? 'Copied' : 'Copy'}
-        className="pressable touch-target grid size-7 flex-none place-items-center rounded-md text-ink-3 hover:bg-fill-2 hover:text-ink"
-      >
-        {copied ? <Check size={15} strokeWidth={2.5} className="text-success" /> : <Copy size={15} strokeWidth={2} />}
-      </button>
-    </div>
   )
 }

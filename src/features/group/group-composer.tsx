@@ -14,7 +14,7 @@ import {
   type Ref,
 } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
-import { ArrowUp, AtSign, Plus, Square } from 'lucide-react'
+import { AtSign, Plus } from 'lucide-react'
 import { Buddy, BuddyStack } from '@/ui/buddy'
 import { useMedia } from '@/lib/use-media'
 import { cn } from '@/lib/cn'
@@ -25,6 +25,7 @@ import { ComposerQuotes, addQuote } from '@/features/chat/quote'
 import { withQuotes } from '@/features/media/parse'
 import { useKeyboardInset } from '@/features/chat/use-keyboard-inset'
 import { ComposerFiles, usePicked } from '@/features/chat/composer-files'
+import { SendButton } from '@/features/chat/send-button'
 import { GROUP_LIMITS } from '@/state/group-files'
 import { haptic } from '@/lib/haptics'
 import '@/features/chat/composer.css'
@@ -364,36 +365,11 @@ export function GroupComposer({
                 <AtSign size={20} strokeWidth={1.75} />
               </button>
 
-              <button
-                type="button"
+              <SendButton
+                mode={mode}
                 onClick={mode === 'stop' ? stopNow : send}
                 disabled={disabled || (mode === 'send' && !hasContent) || (mode === 'stop' && !onStop)}
-                aria-label={mode === 'stop' ? 'Stop' : 'Send'}
-                title={mode === 'stop' ? 'Stop' : 'Send'}
-                className={cn(
-                  // A 36px face with a 44px reach, like the @ button beside it.
-                  'pressable relative flex size-9 flex-none items-center justify-center rounded-full transition-colors duration-200 after:absolute after:-inset-1',
-                  'disabled:bg-fill-3 disabled:text-ink-3',
-                  mode === 'stop' ? 'bg-ink text-bg' : 'bg-accent text-accent-ink',
-                )}
-              >
-                <AnimatePresence mode="popLayout" initial={false}>
-                  <motion.span
-                    key={mode}
-                    initial={{ scale: 0.4, opacity: 0, rotate: mode === 'stop' ? -90 : 0 }}
-                    animate={{ scale: 1, opacity: 1, rotate: 0 }}
-                    exit={{ scale: 0.4, opacity: 0 }}
-                    transition={{ type: 'spring', stiffness: 520, damping: 30 }}
-                    className="flex"
-                  >
-                    {mode === 'stop' ? (
-                      <Square size={12} fill="currentColor" strokeWidth={0} />
-                    ) : (
-                      <ArrowUp size={19} strokeWidth={2.25} />
-                    )}
-                  </motion.span>
-                </AnimatePresence>
-              </button>
+              />
             </div>
 
             <input

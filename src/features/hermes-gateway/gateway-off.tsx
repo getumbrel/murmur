@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { Check, Copy, Power } from 'lucide-react'
+import { Power } from 'lucide-react'
 import { Button } from '@/ui/button'
 import { cn } from '@/lib/cn'
-import { useCopy } from '@/features/chat/use-copy'
+import { CopyLine } from '@/features/chat/copy-line'
 import { useConnectionOn } from '@/state/connection'
 import { hermesOf } from '@/hermes/instance'
 import { useHermesGateway } from '@/state/hermes-gateway'
@@ -67,27 +67,9 @@ export function GatewayOff({ agentId, title, className }: Props) {
             </Button>
           </div>
           {/* Under the words, the whole width: a command that's cut off is no use. */}
-          {failed && <Command text={COMMAND} />}
+          {failed && <CopyLine text={COMMAND} className="mt-2.5 ml-11" />}
         </motion.div>
       )}
     </AnimatePresence>
-  )
-}
-
-/** A command to type elsewhere, with a way to copy it. */
-function Command({ text }: { text: string }) {
-  const { copied, copy } = useCopy()
-  return (
-    <div className="mt-2.5 ml-11 flex items-center gap-1 rounded-lg bg-fill-2 py-1 pr-1 pl-3">
-      <code className="min-w-0 flex-1 truncate font-mono text-footnote text-ink">{text}</code>
-      <button
-        type="button"
-        onClick={() => void copy(text)}
-        aria-label={copied ? 'Copied' : 'Copy'}
-        className="pressable touch-target grid size-7 flex-none place-items-center rounded-md text-ink-3 hover:bg-fill-2 hover:text-ink"
-      >
-        {copied ? <Check size={15} strokeWidth={2.5} className="text-success" /> : <Copy size={15} strokeWidth={2} />}
-      </button>
-    </div>
   )
 }

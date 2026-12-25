@@ -8,7 +8,7 @@ import { useIsWide } from '@/lib/use-media'
 import { cn } from '@/lib/cn'
 import { useAgentGone, useAgents } from '@/state/agents'
 import { useAgentStatus } from '@/state/status'
-import { NotFound } from '@/features/chat-screen/not-found'
+import { AgentGone } from '@/features/chat-screen/not-found'
 import { ChatList } from '@/features/agent-page/chat-list'
 import { PageBar } from '@/features/agent-page/page-bar'
 import { usePageScroll } from '@/features/agent-page/scroll'
@@ -29,17 +29,7 @@ export function ChatsScreen({ agentId }: { agentId: string }) {
   const chats = useAgentChatList(agent)
   const { page, title, under, onScroll } = usePageScroll<HTMLHeadingElement>(`chats:${agentId}`)
 
-  if (gone)
-    return (
-      <div className="grid h-dvh place-items-center bg-bg safe-x">
-        <NotFound
-          title="This agent isn’t here anymore"
-          body="It may have been deleted. Pick another agent to keep chatting."
-          action="All agents"
-          onAction={() => navigate('/agents', { replace: true })}
-        />
-      </div>
-    )
+  if (gone) return <AgentGone />
   if (!agent) return <div className="h-dvh bg-bg" />
 
   const busy = Boolean(status.activity && status.state !== 'idle' && status.state !== 'done')

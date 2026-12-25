@@ -16,6 +16,7 @@ import { TellField } from '@/ui/tell-field'
 import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
 import { useMedia } from '@/lib/use-media'
+import { useEscape } from '@/lib/use-escape'
 import { lift } from '@/features/apps/parts'
 import { Markdown } from '@/features/chat/lazy-markdown'
 import type { Agent } from '@/state/agents'
@@ -543,17 +544,7 @@ function Editor({
     el.setSelectionRange(el.value.length, el.value.length)
   }, [])
 
-  // Escape leaves the edit, not the sheet: catch it before the dialog does.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      e.preventDefault()
-      onCancel()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [onCancel])
+  useEscape(onCancel)
 
   const save = async () => {
     if (!ready) return

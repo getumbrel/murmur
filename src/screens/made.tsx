@@ -6,7 +6,7 @@ import { Skeleton } from '@/ui/skeleton'
 import { useUpFrom } from '@/lib/transitions'
 import { useAgentGone, useAgents } from '@/state/agents'
 import { useMade } from '@/state/made'
-import { NotFound } from '@/features/chat-screen/not-found'
+import { AgentGone } from '@/features/chat-screen/not-found'
 import { PageBar } from '@/features/agent-page/page-bar'
 import { usePageScroll } from '@/features/agent-page/scroll'
 import { Tile, keyOf } from '@/features/made/tile'
@@ -20,7 +20,7 @@ export function MadeScreen({ agentId }: { agentId: string }) {
   const agents = useAgents()
   const agent = agents.data?.find((a) => a.id === agentId)
   const gone = useAgentGone(agentId)
-  const [location, navigate] = useLocation()
+  const [location] = useLocation()
   const up = useUpFrom(location)
   const made = useMade(agentId)
   const things = useMemo(() => made.data?.things ?? [], [made.data])
@@ -29,17 +29,7 @@ export function MadeScreen({ agentId }: { agentId: string }) {
   const viewer = useThingViewer(things, root)
   const { page, title, under, onScroll } = usePageScroll<HTMLHeadingElement>(`made:${agentId}`)
 
-  if (gone)
-    return (
-      <div className="grid h-dvh place-items-center bg-bg safe-x">
-        <NotFound
-          title="This agent isn’t here anymore"
-          body="It may have been deleted. Pick another agent to keep chatting."
-          action="All agents"
-          onAction={() => navigate('/agents', { replace: true })}
-        />
-      </div>
-    )
+  if (gone) return <AgentGone />
   if (!agent) return <div className="h-dvh bg-bg" />
 
   const heading = `Made by ${agent.name}`
