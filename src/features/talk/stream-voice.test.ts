@@ -6,11 +6,12 @@ class FakeContext {
   currentTime = 10
   destination = {}
   played: { at: number; frames: number; rate: number }[] = []
+  heard: number[] = []
   createGain() {
     return { connect: () => {}, gain: { cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime() {}, setTargetAtTime() {} } }
   }
   createBuffer(_: number, frames: number, rate: number) {
-    return { copyToChannel() {}, duration: frames / rate, frames, rate }
+    return { copyToChannel: (piece: Float32Array) => void this.heard.push(...piece), duration: frames / rate, frames, rate }
   }
   createBufferSource() {
     const played = this.played
@@ -90,6 +91,21 @@ describe('streaming a sentence', () => {
       const before = ctx.played[i - 1]
       expect(Math.round(ctx.played[i].at * 44100)).toBe(Math.round(before.at * 44100) + before.frames)
     }
+  })
+
+  it('sounds the same however the network cuts it up', () => {
+    const sound = Int16Array.from({ length: 12000 }, (_, i) => 8000 * Math.sin(i / 20)).buffer
+    const heard = (size: number) => {
+      ctx.heard = []
+      const { socket } = say()
+      for (let at = 0; at < sound.byteLength; at += size) socket.onmessage?.({ data: sound.slice(at, at + size) })
+      socket.event({ type: 'end' })
+      return ctx.heard
+    }
+    const whole = heard(sound.byteLength)
+    expect(whole.length).toBeGreaterThan(22000)
+    // An odd length ends halfway through a sample.
+    expect(heard(961)).toEqual(whole)
   })
 
   it('doesn’t wait for a cushion a short sentence will never fill', () => {

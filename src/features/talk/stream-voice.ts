@@ -128,12 +128,18 @@ export class StreamVoice {
     socket.binaryType = 'arraybuffer'
     item.socket = socket
     let heard = false
+    // A sample is two bytes, and a piece can end between them: that byte waits for the next piece.
+    let rest = new Uint8Array()
     socket.onopen = () => socket.send(JSON.stringify({ text: item.text, done: true }))
     socket.onmessage = (m) => {
       if (mine !== this.run) return
       if (typeof m.data !== 'string') {
         heard = true
-        const pcm = new Int16Array(m.data as ArrayBuffer)
+        const bytes = new Uint8Array(rest.length + m.data.byteLength)
+        bytes.set(rest)
+        bytes.set(new Uint8Array(m.data), rest.length)
+        const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1)
+        rest = bytes.slice(pcm.byteLength)
         const samples = new Float32Array(pcm.length)
         for (let i = 0; i < pcm.length; i++) samples[i] = pcm[i] / 32768
         item.chunks.push(samples)
