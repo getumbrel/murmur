@@ -331,8 +331,13 @@ final class AppModel: ObservableObject {
     return Page(kind: kind, path: path, turn: turn)
   }
 
-  /// Brings up the app's own page: the Murmurs this device knows, and connecting to another. Murmur stays as it is underneath.
+  /// Brings up the app's own page: the Murmurs this device knows, and connecting to another. Murmur stays as it is
+  /// underneath. A second tap finds it on its way. Asked for as it leaves, it comes back.
   func showOwn(at path: String = "/__app/") {
+    if own == nil || leaving { bringOwn(path) }
+  }
+
+  private func bringOwn(_ path: String) {
     callRequested = nil
     leaving = false
     chosen = false
@@ -473,7 +478,7 @@ final class AppModel: ObservableObject {
     var page = URLComponents()
     page.path = "/__app/"
     page.queryItems = [URLQueryItem(name: "code", value: url.absoluteString)]
-    showOwn(at: page.string ?? "/__app/")
+    bringOwn(page.string ?? "/__app/")
   }
 
   // Keep the page alive. It may already be on a call, even before the phone has its first report.

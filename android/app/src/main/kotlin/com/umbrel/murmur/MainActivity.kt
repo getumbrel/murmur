@@ -380,6 +380,7 @@ class MainActivity : ComponentActivity() {
     leaving?.let { gone(it) }
     leaving = null
     ownFrame.translationY = 0f
+    ownFrame.translationZ = 0f
     ownFrame.alpha = 1f
     val page = next.own
     val old = ownView
@@ -402,23 +403,22 @@ class MainActivity : ComponentActivity() {
     }
     ownView = PageView(this, page).also { ownFrame.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
     old?.let { gone(it) }
-    // Out of sight until it has drawn (rise): below the screen, or with animations off see-through. (No rise when there's
-    // no Murmur underneath: it's the only page there is.)
-    if (!next.ownUp && still) ownFrame.alpha = 0f
-    else if (!next.ownUp) ownFrame.translationY = maxOf(root.height, resources.displayMetrics.heightPixels).toFloat()
+    // It waits behind Murmur until it has drawn (rise). Not below the screen, or see-through: Android never draws what
+    // can't be seen there, so the page could never say that it had. (With no Murmur there, it's the only page there is.)
+    if (!next.ownUp) ownFrame.translationZ = -1f
   }
 
   /** The app's own page has drawn: up it comes over Murmur, or with animations off it fades in. */
   private fun rise() {
-    ownFrame.animate().cancel()
-    ownFade.cancel()
-    if (!root.isLaidOut) {
-      ownFrame.translationY = 0f
-      ownFrame.alpha = 1f
-      return
+    ownFrame.translationZ = 0f
+    if (!root.isLaidOut) return
+    if (ValueAnimator.areAnimatorsEnabled()) {
+      ownFrame.translationY = root.height.toFloat()
+      ownFrame.animate().translationY(0f).setDuration(SLIDE_MS).setInterpolator(EASE).start()
+    } else {
+      ownFrame.alpha = 0f
+      ownFade.to(1f, FADE_MS)
     }
-    if (ownFrame.alpha < 1f) return ownFade.to(1f, FADE_MS)
-    ownFrame.animate().translationY(0f).setDuration(SLIDE_MS).setInterpolator(EASE).start()
   }
 
   private fun gone(view: PageView) {

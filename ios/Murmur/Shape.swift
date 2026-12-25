@@ -211,6 +211,17 @@ final class PageView: WKWebView {
     evaluateJavaScript(Bridge.only(now.script))
   }
 
+  /// The app's own page keeps the safe area of its place on its way there and back (MurmurApp's Down). UIKit gives a
+  /// view only what it covers so far, and WebKit would lay the page out again on the way, a few frames late.
+  override var safeAreaInsets: UIEdgeInsets {
+    var insets = super.safeAreaInsets
+    if let window, bounds.height == window.bounds.height {
+      insets.top = window.safeAreaInsets.top
+      insets.bottom = window.safeAreaInsets.bottom
+    }
+    return insets
+  }
+
   override func safeAreaInsetsDidChange() {
     super.safeAreaInsetsDidChange()
     setNeedsLayout()

@@ -299,8 +299,15 @@ class Model(private val app: Application) {
     }
   }
 
-  /** Brings up the app's own page: the Murmurs this device knows, and connecting to another. Murmur stays as it is underneath. */
+  /**
+   * Brings up the app's own page: the Murmurs this device knows, and connecting to another. Murmur stays as it is
+   * underneath. A second tap finds it on its way. Asked for as it leaves, it comes back.
+   */
   fun showOwn(path: String = "/__app/") {
+    if (state.value.own == null || leaving) bringOwn(path)
+  }
+
+  private fun bringOwn(path: String) {
     callRequested = null
     leaving = false
     update { it.copy(own = next(Page.Kind.Shell, path), ownUp = if (it.own == null) it.murmur == null else it.ownUp, chosen = false) }
@@ -343,7 +350,7 @@ class Model(private val app: Application) {
    */
   fun take(code: Uri) {
     if (code.scheme?.lowercase() != "murmur" || code.host?.lowercase() != "anywhere") return
-    showOwn("/__app/?code=" + Uri.encode(code.toString()))
+    bringOwn("/__app/?code=" + Uri.encode(code.toString()))
   }
 
   /**

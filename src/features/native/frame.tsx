@@ -62,9 +62,11 @@ export type FrameProps = {
    * rises where the mark was, and the words come in once the mark has passed above where they'll be (meet.ts says when).
    */
   arriving?: boolean
+  /** The app is bringing the whole page up, over Murmur: this screen comes up with it, and nothing on it rises by itself (shell.css). */
+  brought?: boolean
 }
 
-export function Frame({ screen, title, body, shimmer, hero, children, actions, link, onBack, onSubmit, hop, step = 0, busy, centred, rings, arriving }: FrameProps) {
+export function Frame({ screen, title, body, shimmer, hero, children, actions, link, onBack, onSubmit, hop, step = 0, busy, centred, rings, arriving, brought }: FrameProps) {
   const heading = useRef<HTMLSpanElement>(null)
   // The Buddy stays a moment after it's gone from the screen's story, stepping back as it fades (shell.css, hero-leave),
   // so what comes up through its place has it to come up through.
@@ -126,7 +128,7 @@ export function Frame({ screen, title, body, shimmer, hero, children, actions, l
           // (As tall as the Buddy needs, which is the same at every text size.) What was found rises in the same cell
           // as the Buddy leaves it, so neither moves the other.
           <div data-frame-stage className="grid min-h-[168px] flex-1 place-items-center py-6 *:[grid-area:1/1]">
-            {shownHero && <Hero key="hero" state={shownHero} rings={rings && !!hero} arriving={arriving} leaving={!hero} />}
+            {shownHero && <Hero key="hero" state={shownHero} rings={rings && !!hero} arriving={arriving} brought={brought} leaving={!hero} />}
             {!hero && (
               <div key={screen} className="w-full self-center">
                 {children}
@@ -162,6 +164,7 @@ export function Frame({ screen, title, body, shimmer, hero, children, actions, l
   return (
     <main
       data-frame
+      data-brought={brought || undefined}
       className="flex min-h-dvh flex-col bg-bg safe-top safe-x-centred-5 md:justify-center md:py-12 keyboard:h-[calc(100dvh-var(--keyboard))] keyboard:min-h-0 keyboard:pb-0 keyboard:pt-[env(safe-area-inset-top)]"
       style={{ '--hue': HUE } as CSSProperties}
     >
@@ -194,7 +197,7 @@ export function Frame({ screen, title, body, shimmer, hero, children, actions, l
  * Glad (`done`), one Bloom goes out from it; when it makes way for what it
  * found, it steps back and fades as the card comes up through its place.
  */
-function Hero({ state, rings, arriving, leaving }: { state: BuddyState; rings?: boolean; arriving?: boolean; leaving?: boolean }) {
+function Hero({ state, rings, arriving, brought, leaving }: { state: BuddyState; rings?: boolean; arriving?: boolean; brought?: boolean; leaving?: boolean }) {
   const reduced = usePrefersReducedMotion()
   return (
     // Every opacity here belongs to one stylesheet animation each (shell.css), set before the first paint: coming in
@@ -221,7 +224,7 @@ function Hero({ state, rings, arriving, leaving }: { state: BuddyState; rings?: 
       <span className="hero-in relative block" style={{ animationDelay: arriving ? '280ms' : '0ms' }}>
         <motion.span
           className="block"
-          initial={reduced ? false : { scale: 0.9, y: arriving ? 28 : 12 }}
+          initial={reduced || brought ? false : { scale: 0.9, y: arriving ? 28 : 12 }}
           animate={{ scale: 1, y: 0 }}
           transition={{ type: 'spring', duration: arriving ? 0.75 : 0.6, bounce: 0.2, delay: arriving ? 0.28 : 0 }}
         >

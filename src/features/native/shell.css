@@ -118,6 +118,14 @@ html[data-fold='horizontal'] [data-scan-window] {
   }
 }
 
+/* Over Murmur the app brings the whole page up, and its first screen is all there as it comes: a part still rising by
+   itself could stay missing from it on Android. (Each rise is over at once, rather than taken away: what stays for the
+   next screen would only start it then.) */
+[data-frame][data-brought] :is(.animate-rise, .hero-in) {
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+}
+
 /* The scanner (scanner.tsx): its way in (the screen, then its window a beat later, from a touch small), its way out, and
    the check that settles when it's in. Each a keyframe filled both ways: its first painted frame is its first frame. */
 @keyframes scan-in {

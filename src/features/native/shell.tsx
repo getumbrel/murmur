@@ -3,7 +3,7 @@ import { Button } from '@/ui/button'
 import { ConnectButton } from '@/ui/connect-button'
 import type { BuddyState } from '@/ui/buddy'
 import { haptic, type Haptic } from '@/lib/haptics'
-import { native, type MurmurNative } from '@/lib/native'
+import { native, NATIVE_PAGE, type MurmurNative } from '@/lib/native'
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import { Note } from '@/features/connection/fields'
 import { QuietLink } from '@/features/onboarding/step'
@@ -428,6 +428,8 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
             hero={HEROES[screen]}
             centred={screen === 'connect'}
             arriving={leaving}
+            // (At any other address the page stands in for Murmur, with nothing under it. The iPhone app leaves out the last slash.)
+            brought={step === 0 && !!state?.murmur && (location.pathname + '/').startsWith(NATIVE_PAGE)}
             hop={opened}
             step={step}
             busy={busy || reloading}

@@ -48,6 +48,37 @@ struct MurmurApp: App {
   }
 }
 
+/// A page moved down by a part of its height, and in nobody's way there. Its layout doesn't know: it keeps the place,
+/// and the safe area, it has when it's up. (Laid out by where it is on the way, everything on it jumped as it came to rest.)
+private struct Down: ViewModifier {
+  var part: CGFloat
+
+  func body(content: Content) -> some View {
+    content.modifier(Shift(part: part).ignoredByLayout()).allowsHitTesting(part == 0)
+  }
+
+  private struct Shift: GeometryEffect {
+    var part: CGFloat
+    var animatableData: CGFloat {
+      get { part }
+      set { part = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+      ProjectionTransform(CGAffineTransform(translationX: 0, y: size.height * part))
+    }
+  }
+}
+
+/// A page fading away, and in nobody's way meanwhile.
+private struct Faded: ViewModifier {
+  var out: Bool
+
+  func body(content: Content) -> some View {
+    content.opacity(out ? 0 : 1).allowsHitTesting(!out)
+  }
+}
+
 private struct Window: View {
   @EnvironmentObject private var model: AppModel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -73,13 +104,13 @@ private struct Window: View {
         if let own = model.own {
           WebScreen(model: model, page: own)
             .id(own)
-            .ignoresSafeArea(.container, edges: model.whole.contains(own.store) ? .all : .vertical)
-            .ignoresSafeArea(.keyboard)
             // Over Murmur it rises once it has drawn, and goes back down. To a Murmur just chosen on it, it gives way
             // (and is simply gone if the launch colour is over it by then). With Reduce Motion it fades in and out instead.
-            .visualEffect { page, place in page.offset(y: up || still ? 0 : place.size.height) }
+            .modifier(Down(part: up || still ? 0 : 1))
+            .ignoresSafeArea(.container, edges: model.whole.contains(own.store) ? .all : .vertical)
+            .ignoresSafeArea(.keyboard)
             .opacity(up || !still ? 1 : 0)
-            .transition(.asymmetric(insertion: .identity, removal: model.murmur == nil || model.covered ? .identity : model.chosen || still ? .opacity : .move(edge: .bottom)))
+            .transition(.asymmetric(insertion: .identity, removal: model.murmur == nil || model.covered ? .identity : model.chosen || still ? .modifier(active: Faded(out: true), identity: Faded(out: false)) : .modifier(active: Down(part: 1), identity: Down(part: 0))))
             .zIndex(1)
         }
       } else if let title = model.startError {
