@@ -463,7 +463,8 @@ html[data-fold='horizontal'] .splash {
     display: block;
     overflow: hidden;
     border-radius: var(--radius-md);
-    background: var(--fill-2);
+    /* (On a dark screen the lighter fill can't be told from nothing at all.) */
+    background: light-dark(var(--fill-2), var(--fill-3));
     isolation: isolate;
   }
 }
