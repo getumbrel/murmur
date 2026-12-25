@@ -98,6 +98,23 @@ inBrowser('leaves the page as you take over, as your mouse leaves the picture, a
   expect(pointer()).toBe('away')
 })
 
+inBrowser('leaves the page with a finger that ends its swipe outside the picture', async () => {
+  const devtools = await phone.context().newCDPSession(phone)
+  const swipe = async (...ys: number[]) => {
+    for (const [i, y] of ys.entries())
+      await devtools.send('Input.dispatchTouchEvent', { type: i ? 'touchMove' : 'touchStart', touchPoints: [{ x: 200, y }] })
+    await devtools.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  }
+  await phone.goto('https://murmur.test/')
+  await expect.poll(pointer).toBe('away')
+  heard = []
+  await swipe(360, 420, 480)
+  await expect.poll(pointer).toBe('on the page')
+  await swipe(360, 420, 480, 700)
+  await expect.poll(pointer).toBe('away')
+  expect(heard.filter((what) => typeof what === 'object' && what.x === 0)).toHaveLength(1)
+})
+
 inBrowser('is drawn where you tap, also on a page the phone’s keyboard has pushed up', async () => {
   await phone.goto('https://murmur.test/')
   await expect.poll(pointer).toBe('away')

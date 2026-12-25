@@ -376,17 +376,24 @@ export const LiveView = forwardRef<
     }
   }, [rfb, yours, fine, profile, agentSize.w, agentSize.h])
 
-  // The pointer is on the page while your mouse is on the picture, and not as you take over. (A phone's stays where you
-  // tapped. While you drag something, noVNC follows your mouse outside the picture as well.)
+  // The pointer is on the page while your mouse is on the picture, and not as you take over. (While you drag something,
+  // noVNC follows your mouse outside the picture as well.) A finger leaves it where it last was, unless that's outside.
   useEffect(() => {
     if (!rfb || !yours) return
     putDown(rfb)
-    if (!fine) return
+    const canvas = rfb._canvas
     const left = (e: MouseEvent) => {
-      if (!e.buttons && e.relatedTarget !== rfb._canvas) putDown(rfb)
+      if (fine && !e.buttons && e.relatedTarget !== canvas) putDown(rfb)
+    }
+    const lifted = (e: CustomEventInit<{ clientX: number; clientY: number }>) => {
+      if (e.detail && document.elementFromPoint(e.detail.clientX, e.detail.clientY) !== canvas) putDown(rfb)
     }
     document.addEventListener('mouseout', left)
-    return () => document.removeEventListener('mouseout', left)
+    canvas.addEventListener('gestureend', lifted)
+    return () => {
+      document.removeEventListener('mouseout', left)
+      canvas.removeEventListener('gestureend', lifted)
+    }
   }, [rfb, yours, fine, fb?.w, fb?.h])
 
   // In control, the screen takes the shape it's seen in: a phone's, or the agent's own.
