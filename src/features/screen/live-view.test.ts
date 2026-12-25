@@ -1,0 +1,113 @@
+// @vitest-environment node
+import { afterAll, beforeAll, beforeEach, expect } from 'vitest'
+import type { Page, WebSocketRoute } from 'playwright'
+import { inBrowser, openBrowser } from '@/ui/browser-page'
+
+// The pointer on the agent's browser while you have it: where your mouse or finger is, and otherwise off the page, where
+// it holds no tooltip open. (It's moved and drawn through parts of noVNC that aren't meant for it: see novnc.d.ts.)
+
+const W = 1440
+const H = 900
+const screen = {
+  profile: 'default', profile_key: 'default', running: true, installed: true, geometry: `${W}x${H}`,
+  lease: { holder: 'human', viewer_hash: 'you' },
+}
+const answers: Record<string, unknown> = {
+  'display.status': screen,
+  'display.observe': { ...screen, ticket: 'ticket', path: '/api/display', viewer_id: 'viewer' },
+  'display.lease.acquire': { lease: screen.lease },
+  'display.lease.release': { lease: { holder: 'agent' } },
+}
+
+let mouse: Page
+let phone: Page
+/** What the agent's screen heard of its pointer, and what Hermes was asked, in order. */
+let heard: ({ x: number; y: number } | string)[]
+
+/** An agent's screen, as far as its viewer needs one: nothing on it, and an arrow for its pointer. */
+function serve(viewer: WebSocketRoute) {
+  const send = (...parts: (number | number[])[]) =>
+    viewer.send(Buffer.from(parts.flatMap((part) => (typeof part === 'number' ? [part >> 8, part & 255] : part))))
+  const hello = [
+    () => send([1, 1]),
+    () => send([0, 0, 0, 0]),
+    () => {
+      send(W, H, [32, 24, 0, 1], 255, 255, 255, [16, 8, 0, 0, 0, 0], [0, 0, 0, 0])
+      // The arrow: 16 by 16, its tip at (5, 5).
+      send([0, 0], 1, 5, 5, 16, 16, [255, 255, 255, 17], Array(16 * 16 * 4 + 16 * 2).fill(255))
+    },
+  ]
+  viewer.send(Buffer.from('RFB 003.008\n'))
+  viewer.onMessage((message) => {
+    const answer = hello.shift()
+    if (answer) return answer()
+    const said = Buffer.from(message as Buffer)
+    if (said[0] === 5) heard.push({ x: said.readUInt16BE(2), y: said.readUInt16BE(4) })
+  })
+}
+
+beforeAll(async () => {
+  const entry = new URL('./live-view.page.tsx', import.meta.url)
+  const pages = await Promise.all([
+    openBrowser(entry, { viewport: { width: W, height: H } }),
+    openBrowser(entry, { viewport: { width: 390, height: 844 }, hasTouch: true }),
+  ])
+  for (const page of pages) {
+    await page.routeWebSocket('wss://murmur.test/hermes/api/ws*', (gateway) => {
+      gateway.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload: {} } }))
+      gateway.onMessage((message) => {
+        const { id, method } = JSON.parse(String(message))
+        heard.push(method)
+        gateway.send(JSON.stringify({ jsonrpc: '2.0', id, result: answers[method] ?? {} }))
+      })
+    })
+    await page.routeWebSocket('wss://murmur.test/hermes/api/display*', serve)
+    // (noVNC looks for a socket's parts on its own class, where Playwright's stand-in doesn't have them.)
+    await page.addInitScript(() => {
+      const { constructor: _, ...parts } = Object.getOwnPropertyDescriptors(Object.getPrototypeOf(WebSocket.prototype))
+      Object.defineProperties(WebSocket.prototype, parts)
+    })
+  }
+  ;[mouse, phone] = pages
+}, 60_000)
+afterAll(() => Promise.all([mouse, phone].map((page) => page?.context().browser()?.close())))
+beforeEach(() => void (heard = []))
+
+/** Where the pointer is on the agent's screen: in the corner under its browser, or on the page. */
+function pointer() {
+  const at = heard.findLast((what) => typeof what === 'object')
+  return at && (at.x === 0 && at.y > H - 5 ? 'away' : 'on the page')
+}
+
+inBrowser('leaves the page as you take over, as your mouse leaves the picture, and before you hand it back', async () => {
+  await mouse.goto('https://murmur.test/')
+  await expect.poll(pointer).toBe('away')
+  await mouse.mouse.move(W / 2, H / 2)
+  await expect.poll(pointer).toBe('on the page')
+  await mouse.mouse.move(W / 2, 20, { steps: 5 })
+  await expect.poll(pointer).toBe('away')
+  // With a key, say, the mouse still on it.
+  await mouse.mouse.move(W / 2, H / 2)
+  await expect.poll(pointer).toBe('on the page')
+  await mouse.evaluate('giveBack()')
+  heard.length = heard.indexOf('display.lease.release')
+  expect(pointer()).toBe('away')
+})
+
+inBrowser('is drawn where you tap, also on a page the phone’s keyboard has pushed up', async () => {
+  await phone.goto('https://murmur.test/')
+  await expect.poll(pointer).toBe('away')
+  for (const { x, y, pushed, safari = false } of [
+    { x: 200, y: 420, pushed: 0 },
+    { x: 300, y: 440, pushed: 155 },
+    { x: 220, y: 260, pushed: 155, safari: true },
+  ]) {
+    await phone.evaluate(({ pushed, safari }) => {
+      Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, value: pushed })
+      // There a place counts from the top of what you see, and what's fixed to the page is that much further up.
+      document.body.style.transform = safari ? `translateY(-${pushed}px)` : ''
+    }, { pushed, safari })
+    await phone.touchscreen.tap(x, y)
+    await expect.poll(() => phone.locator('body > canvas').boundingBox()).toMatchObject({ x: x - 5, y: y - 5 })
+  }
+})

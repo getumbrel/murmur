@@ -1,7 +1,9 @@
 // noVNC 1.7 ships no types. What Murmur uses of it, including the private
 // pieces it needs to reshape the screen for a phone (setDesktopSize), to
-// follow the screen's size (_resize), to measure its own box (_screenSize)
-// and to let go of the keys it holds down on the screen (_keyboard).
+// follow the screen's size (_resize), to measure its own box (_screenSize),
+// to let go of the keys it holds down on the screen (_keyboard), and to put
+// the pointer somewhere (_mousePos, in the picture's own pixels) and draw it
+// on a touch screen (_cursor).
 declare module '@novnc/novnc' {
   export default class RFB extends EventTarget {
     constructor(target: HTMLElement, url: string, options?: { shared?: boolean })
@@ -25,7 +27,17 @@ declare module '@novnc/novnc' {
     _fbWidth: number
     _fbHeight: number
     _screen: HTMLElement
+    _canvas: HTMLCanvasElement
     _keyboard: { _allKeysUp(): void }
+    _cursor: {
+      _canvas: HTMLCanvasElement
+      _position: { x: number; y: number }
+      _updatePosition(): void
+      move(clientX: number, clientY: number): void
+      _handleMouseMove(at: { clientX: number; clientY: number; target: Element | null }): void
+    }
+    _mousePos: { x: number; y: number }
+    _handleDelayedMouseMove(): void
     _resize(width: number, height: number): void
     _screenSize(): { w: number; h: number }
   }

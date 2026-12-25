@@ -68,12 +68,24 @@ const reshape = (rfb: RFB, size: Size) =>
   RFB.messages.setDesktopSize(rfb._sock, size.w, size.h, rfb._screenID, rfb._screenFlags)
 
 /**
+ * Takes the pointer off the agent's browser, down to the corner of its desktop,
+ * where there's nothing: left where it last was, it keeps a tooltip or a tab's
+ * preview open over the page.
+ */
+const putDown = (rfb: RFB) => {
+  rfb._mousePos = { x: 0, y: rfb._canvas.offsetHeight - 1 }
+  // Right away: noVNC holds back a move that follows another closely, and handing back mustn't overtake this one.
+  rfb._handleDelayedMouseMove()
+}
+
+/**
  * Hands the agent its browser back, the way it had it: a phone in control
  * reshapes the screen to its own, and only the viewer in control may put it
  * back, so that comes first.
  */
 export async function giveBack(profile: string) {
   const held = holding.get(profile)
+  if (held) putDown(held.rfb)
   if (held && !shapedLike(held.rfb, held.size)) {
     reshape(held.rfb, held.size)
     for (let i = 0; i < 30 && !shapedLike(held.rfb, held.size); i++) await sleep(50)
@@ -306,6 +318,19 @@ export const LiveView = forwardRef<
       // shrinks for a moment, and keeps that size; the box as laid out is the real one.
       const laid = getComputedStyle(r._screen)
       r._screenSize = () => ({ w: parseFloat(laid.width), h: parseFloat(laid.height) })
+      // On a touch screen noVNC draws the pointer itself, in a box that's fixed to the page. Once a keyboard has pushed the
+      // page up, Safari counts a tap's place from the top of what you see, but Chromium from the top of the page, and noVNC
+      // takes both to do as Safari does: on Android the pointer stood too low. What the box is off by now fits either.
+      const cursor = r._cursor
+      cursor.move = (clientX, clientY) => {
+        cursor._updatePosition()
+        const { left, top } = cursor._canvas.getBoundingClientRect()
+        cursor._handleMouseMove({
+          clientX: clientX + cursor._position.x - left,
+          clientY: clientY + cursor._position.y - top,
+          target: document.elementFromPoint(clientX, clientY),
+        })
+      }
       const resize = r._resize.bind(r)
       r._resize = (w, h) => {
         resize(w, h)
@@ -349,6 +374,19 @@ export const LiveView = forwardRef<
       if (holding.get(profile)?.rfb === rfb) holding.delete(profile)
     }
   }, [rfb, yours, fine, profile, agentSize.w, agentSize.h])
+
+  // The pointer is on the page while your mouse is on the picture, and not as you take over. (A phone's stays where you
+  // tapped. While you drag something, noVNC follows your mouse outside the picture as well.)
+  useEffect(() => {
+    if (!rfb || !yours) return
+    putDown(rfb)
+    if (!fine) return
+    const left = (e: MouseEvent) => {
+      if (!e.buttons && e.relatedTarget !== rfb._canvas) putDown(rfb)
+    }
+    document.addEventListener('mouseout', left)
+    return () => document.removeEventListener('mouseout', left)
+  }, [rfb, yours, fine, fb?.w, fb?.h])
 
   // In control, the screen takes the shape it's seen in: a phone's, or the agent's own.
   const want = fit ? phoneShape(box) : agentSize
