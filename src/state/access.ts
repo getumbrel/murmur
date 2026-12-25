@@ -153,10 +153,7 @@ export async function allowRequest(qc: QueryClient, request: AccessRequest) {
     (old) =>
       old && {
         pending: old.pending.filter((r) => r.requestId !== request.requestId),
-        allowed: [
-          ...old.allowed,
-          { platform: request.platform, userId: request.userId, userName: request.userName, at: Date.now() },
-        ],
+        allowed: [...old.allowed, { platform: request.platform, userId: request.userId, userName: request.userName }],
       },
   )
   void qc.invalidateQueries({ queryKey: accessKey(request.agentId) })

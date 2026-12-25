@@ -1,10 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
-
-// The helpers are plain logic; what they sit beside needs a browser.
-vi.mock('@/state/connection', () => ({ connectionKey: [], connectionsKey: [], takeListed: () => true, startOver: () => {} }))
-
-const { agentNames, countLine, holdsSomething, pickLead, recommended, waitingOn } = await import('./setup')
-type FoundHermes = import('./setup').FoundHermes
+import { describe, expect, it } from 'vitest'
+import { agentNames, countLine, holdsSomething, pickLead, recommended, waitingOn, type FoundHermes } from './setup'
 
 const found = (over: Partial<FoundHermes>): FoundHermes => ({
   id: 'x',

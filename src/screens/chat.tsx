@@ -24,7 +24,7 @@ import { ContinuedFrom } from '@/features/chat-screen/continued'
 import { splitQuotes } from '@/features/media/parse'
 import { useDrawable } from '@/features/chat/drawable'
 import { takeOpeningLine } from '@/features/chat-screen/opening-line'
-import { CantOpen, LastSeen, NotFound } from '@/features/chat-screen/not-found'
+import { AgentGone, CantOpen, LastSeen, NotFound } from '@/features/chat-screen/not-found'
 import { ThreadSkeleton } from '@/features/chat-screen/thread-skeleton'
 import { useBuddyState } from '@/features/chat-screen/use-buddy-state'
 import { GoalChip } from '@/features/chat-screen/goal-chip'
@@ -1054,17 +1054,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
   const hangs = goal && unasked ? 2 : goal || unasked ? 1 : 0
   useHangs(hangs, root)
 
-  if (gone)
-    return (
-      <div className="grid h-dvh place-items-center bg-bg safe-x">
-        <NotFound
-          title="This agent isn’t here anymore"
-          body="It may have been deleted. Pick another agent to keep chatting."
-          action="All agents"
-          onAction={() => navigate('/', { replace: true })}
-        />
-      </div>
-    )
+  if (gone) return <AgentGone />
 
   return (
     // Under reduced motion, everything in the chat crossfades instead of moving.

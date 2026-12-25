@@ -103,7 +103,7 @@ describe('letting people in', () => {
       {},
     )
     expect(get().pending).toEqual([])
-    expect(get().allowed).toMatchObject([{ platform: 'whatsapp', userId: '1555', userName: 'Sam' }])
+    expect(get().allowed).toEqual([{ platform: 'whatsapp', userId: '1555', userName: 'Sam' }])
     expect(useJustAllowed.getState().byId.a1).toBe(request)
     vi.advanceTimersByTime(2000)
     expect(useJustAllowed.getState().byId.a1).toBeUndefined()

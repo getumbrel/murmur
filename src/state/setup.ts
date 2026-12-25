@@ -28,7 +28,7 @@
 //   waitingOn(found)           Out of date or away: worth looking again by itself.
 //   agentNames(found)          "Juniper, Sage, Otto and 3 more", or '' with no agents.
 //   countLine(found)           "On this Umbrel · 6 agents · 100+ chats".
-//   isBuiltinId(id)            The built-in's connection id is always 'builtin'.
+//   BUILTIN_ID                 The built-in's connection id.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { askMurmur } from '@/hermes/murmur'
@@ -38,7 +38,6 @@ import { inWords } from '@shared/words.ts'
 // ── The answer ──────────────────────────────────────────────────────────────
 
 export const BUILTIN_ID = 'builtin'
-const isBuiltinId = (id: string | null | undefined) => id === BUILTIN_ID
 
 export type BuiltinState = 'starting' | 'ready' | 'unreachable' | 'outdated'
 
@@ -205,7 +204,7 @@ export async function chooseHermes(choice: Choice): Promise<ChoiceResult> {
 
 /** Add a found Hermes (by its id) or the built-in to this Murmur's servers. */
 export async function addFoundHermes(id: string, creds: { username?: string; password?: string } = {}): Promise<ChoiceResult> {
-  const body = isBuiltinId(id) ? { builtin: true } : { found: id, ...creds }
+  const body = id === BUILTIN_ID ? { builtin: true } : { found: id, ...creds }
   const { status, data } = await askMurmur<Record<string, unknown>>('/murmur/connections', { method: 'POST', body })
   return toResult(status, data)
 }
