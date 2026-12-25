@@ -17,8 +17,8 @@ export function useVaultPlusItems(agent: Agent | undefined, onOpen: (start?: Vau
   const vault = useVault(agent?.id ?? '', { enabled: !!agent })
   if (!agent) return []
   // Unread, the lines wait. Unreadable, they say what each is for, and the sheet says what's wrong.
-  const { logins, cards } = vaultGlance(vault.isError ? [] : vault.data, agent.name)
-  const fresh = (kind: { none: boolean } | undefined) => vault.isSuccess && !!kind?.none
+  const { logins, cards } = vaultGlance(vault.isLoadingError ? [] : vault.data, agent.name)
+  const fresh = (kind: { none: boolean } | undefined) => !!vault.data && !!kind?.none
   return [
     {
       key: 'passwords',

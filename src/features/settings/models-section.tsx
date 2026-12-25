@@ -48,7 +48,7 @@ function Models() {
   const hermes = useScopeHermes()
   const server = useServer(hermes)
   const named = useSeveral() ? server?.name : undefined
-  const { data, isPending, isError } = useModels(hermes)
+  const { data, isPending } = useModels(hermes)
   const main = useAgent(mainOn(hermes))
   const agents = useAgentsOn(hermes)
   const refresh = useRefreshModels()
@@ -61,7 +61,7 @@ function Models() {
   const chatgpt = data?.services.find((s) => s.slug === 'openai-codex')
 
   if (isPending) return <Loading />
-  if (isError || !data)
+  if (!data)
     return (
       <p className="px-4 text-subhead text-pretty text-ink-2">
         Can’t reach {named ?? 'Hermes'} right now. Check that it’s running, then try again.

@@ -140,7 +140,7 @@ export function OnboardingScreen({ step: param }: { step?: string }) {
 function useIsFresh() {
   const agents = useAgents()
   const chats = useAgentChats('default')
-  if (agents.isError || chats.isError) return false
+  if (agents.isLoadingError || chats.isLoadingError) return false
   if (!agents.data || !chats.data) return undefined
   return agents.data.length === 1 && chats.data.length === 0
 }

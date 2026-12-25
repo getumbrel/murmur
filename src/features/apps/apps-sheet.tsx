@@ -91,7 +91,7 @@ export function AppsSheet({ agent, open, onOpenChange, onAddLogin, onAsk, onMcp 
   const servers = useAgentApps(agent.id, open)
   const connectedHosted = useConnectedHostedApps(hermes, open)
   const consent = useHostedConsent(hermes, open && hosted.data?.available === true)
-  const status = mail.isError ? null : mail.data
+  const status = mail.isLoadingError ? null : mail.data
   // Hermes said the agent has no email (no plugin), rather than not answering.
   const missing = mail.data === null
   const mailConfigured = !!status?.configured && !!status.account
@@ -199,7 +199,7 @@ export function AppsSheet({ agent, open, onOpenChange, onAddLogin, onAsk, onMcp 
             mail={mail.isPending ? undefined : status}
             mailMissing={missing}
             mailHealth={mailHealth}
-            hosted={hosted.isError ? { available: false, apps: [] } : hosted.data}
+            hosted={hosted.isLoadingError ? { available: false, apps: [] } : hosted.data}
             connectedHosted={connectedHosted.data}
             onOpenApp={(name) => go({ to: 'app', name })}
             onAddApp={(app) => (app.required_env.length ? go({ to: 'app', name: app.name }) : connect(app))}
@@ -273,7 +273,7 @@ export function AppsSheet({ agent, open, onOpenChange, onAddLogin, onAsk, onMcp 
             agent={agent}
             app={app}
             account={account}
-            agreed={consent.isError ? false : consent.data}
+            agreed={consent.isLoadingError ? false : consent.data}
             onBack={back}
             onClose={close}
           />

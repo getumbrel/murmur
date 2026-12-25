@@ -114,8 +114,8 @@ export function Roster({
   onDeleteGroup,
   sections: shelves,
 }: RosterProps) {
-  // (Only these three: reading `isRefetching` here too would have the whole list render at each asking.)
-  const { data: agents, isPending, isError } = useAgents()
+  // (Only these two: reading `isRefetching` here too would have the whole list render at each asking.)
+  const { data: agents, isPending } = useAgents()
   const groups = useGroupRows()
   const groupsLoaded = !useGroupSummaries().isPending
   const busy = useBusyAgents()
@@ -158,7 +158,7 @@ export function Roster({
   }, [density])
 
   if (isPending) return <RosterSkeleton density={density} />
-  if (isError || !agents) return <OutOfReach density={density} />
+  if (!agents) return <OutOfReach density={density} />
 
   // Most recent conversation first (an agent at work stays where it was until
   // it replies, and a brand-new one counts from its birth); the main agent wins ties.

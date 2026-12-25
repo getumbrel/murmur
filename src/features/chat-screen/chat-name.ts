@@ -29,7 +29,7 @@ export function useChatName(agentId: string, id: string | undefined, chat: Chat 
   const chats = useAgentChats(id && !run ? agentId : undefined)
   const listed = chats.data?.find((c) => c.id === id)
   // An archived chat isn't among them; it has its own list.
-  const archived = useArchivedChats(chats.isSuccess && !listed && !run ? agentId : undefined).data?.find(
+  const archived = useArchivedChats(chats.data && !listed && !run ? agentId : undefined).data?.find(
     (c) => c.id === id,
   )
   const routine = useRoutines(run ? agentId : undefined).data?.find((r) => r.id === run?.routineId)

@@ -41,7 +41,7 @@ export function Suggestion({ density, onNewAgent, onNewGroup, onNewSection }: Pr
   const groups = useGroupRows()
   // Until groups have loaded, "Start a group" would claim there are none.
   const summaries = useGroupSummaries()
-  const groupsLoaded = summaries.isSuccess && summaries.dataUpdatedAt > 0 && roster.isSuccess && roster.dataUpdatedAt > 0
+  const groupsLoaded = summaries.dataUpdatedAt > 0 && roster.dataUpdatedAt > 0
   const candidates = useGroupCandidates()
   const canGroup = candidates.length >= 2
   const sections = useSections()

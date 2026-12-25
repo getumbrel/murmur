@@ -64,7 +64,7 @@ export function MemorySheet({ agent, open, onOpenChange, onRemember }: Props) {
   const list = memories.data ?? []
   const you = list.filter((m) => m.kind === 'you')
   const notes = list.filter((m) => m.kind === 'note')
-  const empty = memories.isSuccess && list.length === 0
+  const empty = memories.data?.length === 0
 
   const forget = (memory: Memory) => {
     setRevealed(null)
@@ -143,7 +143,7 @@ export function MemorySheet({ agent, open, onOpenChange, onRemember }: Props) {
 
         {memories.isPending && open ? (
           <Loading />
-        ) : memories.isError ? (
+        ) : memories.isLoadingError ? (
           <div className="flex flex-col items-center px-6 py-10 text-center">
             <p className="text-subhead text-ink-2">Can’t load what {agent.name} remembers right now.</p>
             <Button variant="secondary" size="sm" className="mt-4" onClick={() => memories.refetch()}>

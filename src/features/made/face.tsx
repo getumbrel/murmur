@@ -61,7 +61,7 @@ function useWords(thing: Thing, enabled: boolean) {
     staleTime: 5 * 60_000,
     retry: false,
   })
-  return { file: q.data, failed: q.isError }
+  return { file: q.data, failed: q.isLoadingError }
 }
 
 // ── Pictures and videos ─────────────────────────────────────────────────────

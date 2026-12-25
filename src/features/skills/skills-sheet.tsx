@@ -107,7 +107,7 @@ export function SkillsSheet({ agent, open, onOpenChange, onTeach }: Props) {
           <List
             agent={agent}
             pending={skills.isPending && open}
-            failed={skills.isError}
+            failed={skills.isLoadingError}
             onRetry={() => void skills.refetch()}
             learned={learned}
             came={came}
@@ -391,7 +391,7 @@ function SkillView({ agent, skill, onForgotten }: { agent: Agent; skill: Skill; 
           <Skeleton className="h-12 w-full rounded-xl" />
           <Skeleton className="h-40 w-full rounded-xl" />
         </div>
-      ) : text.isError ? (
+      ) : text.isLoadingError ? (
         <div className="flex flex-col items-center px-6 py-10 text-center">
           <p className="text-subhead text-ink-2">Can’t open this skill right now.</p>
           <Button variant="secondary" size="sm" className="mt-4" onClick={() => void text.refetch()}>

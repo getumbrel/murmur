@@ -41,7 +41,7 @@ export function QuickActions({ agent, onRoutines, onMemory, onSkills, onApps, on
   const routineNote = !routines ? undefined : on ? (gateway.off ? 'Not running' : `${on} on`) : routines.length ? 'Paused' : 'None yet'
   const memoryNote = memories.isPending
     ? undefined
-    : memories.isError
+    : memories.isLoadingError
       ? 'Open'
       : memories.data?.length
         ? `${memories.data.length} saved`
@@ -50,7 +50,7 @@ export function QuickActions({ agent, onRoutines, onMemory, onSkills, onApps, on
   // What it learned with you; until then, what it came with.
   const skillsNote = skills.isPending
     ? undefined
-    : skills.isError
+    : skills.isLoadingError
       ? 'Open'
       : learned
         ? `${learned} learned`
@@ -62,7 +62,7 @@ export function QuickActions({ agent, onRoutines, onMemory, onSkills, onApps, on
   const appsNote = apps.busy ? 'Connecting' : !apps.loaded ? undefined : appsOn.length ? `${appsOn.length} on` : apps.any ? 'Off' : 'None yet'
   const passwordsNote = vault.isPending
     ? undefined
-    : vault.isError
+    : vault.isLoadingError
       ? 'Open'
       : vault.data.length
         ? `${vault.data.length} saved`

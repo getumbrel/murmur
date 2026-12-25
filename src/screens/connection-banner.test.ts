@@ -4,7 +4,7 @@ import type { Page, WebSocketRoute } from 'playwright'
 import { inBrowser, openBrowser } from '@/ui/browser-page'
 
 // What's said about the connection, and when, as a phone sees it: put away, picked up again, out of reach. The notice
-// says it, and Home's list where chats are missing.
+// says it, and Home's list where chats are missing. Other screens keep what they had.
 
 declare global {
   /** Everything that has been said since that was last read. */
@@ -21,6 +21,12 @@ let socket: WebSocketRoute | undefined
 /** The chats Hermes has, and what it has been asked for them. */
 let chats: string[]
 let asked: string[]
+/** What else it knows, by where that's asked for. */
+const known: Record<string, unknown> = {
+  '/learning/graph': { memory: [{ source: 'profile', body: 'Lives in Lisbon' }] },
+  '/skills': [{ name: 'weekly-groceries', provenance: 'agent', enabled: true }],
+  '/model/options': { providers: [{ slug: 'openai', name: 'OpenAI', models: ['gpt-5'], authenticated: true, is_current: true }] },
+}
 
 beforeAll(async () => {
   page = await openBrowser(new URL('./connection-banner.page.tsx', import.meta.url), { reducedMotion: 'reduce' })
@@ -33,6 +39,8 @@ beforeAll(async () => {
     const { pathname, searchParams } = new URL(route.request().url())
     if (!murmur) return route.abort()
     if (!hermes) return route.fulfill({ status: 502, json: { error: 'hermes_unreachable' } })
+    const answer = known[pathname.slice('/hermes/api'.length)]
+    if (answer) return route.fulfill({ json: answer })
     if (!pathname.endsWith('/sessions') || searchParams.has('source')) return route.fulfill({ status: 404, json: {} })
     asked.push(pathname)
     const sessions = chats.map((title, i) => ({ id: title, title, profile: 'default', message_count: 2, last_active: 1_700_000_000 - i }))
@@ -200,4 +208,36 @@ inBrowser('blames Hermes only once it has had its time since Murmur is back', as
   expect(words).not.toContain('Can’t reach Hermes')
   await pass(12)
   expect(await said()).toContain('Can’t reach Hermes')
+})
+
+/** Opens another screen in place of Home. */
+async function open(screen: string, words: string) {
+  await page.goto('https://murmur.test/#' + screen)
+  await page.reload()
+  await page.getByText(words).first().waitFor()
+}
+/** Put away for a minute, and asking in vain as it's picked up again. */
+async function returnInVain() {
+  await front(false)
+  await page.clock.fastForward(60_000)
+  murmur = false
+  await front(true)
+  await pass(3)
+}
+
+inBrowser.each([
+  ['skills', 'Weekly groceries'],
+  ['models', 'OpenAI'],
+])('keeps the %s it had when asking again fails', async (screen, words) => {
+  await open(screen, words)
+  await returnInVain()
+  expect(await page.getByText(words).count()).toBeGreaterThan(0)
+})
+
+inBrowser('keeps what’s being written when asking again fails', async () => {
+  await open('memory', 'Lives in Lisbon')
+  await page.getByText('Lives in Lisbon').click()
+  await page.getByRole('textbox').fill('Lives in Porto')
+  await returnInVain()
+  expect(await page.getByRole('textbox').inputValue({ timeout: 1000 })).toBe('Lives in Porto')
 })

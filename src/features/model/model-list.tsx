@@ -94,7 +94,7 @@ export function ModelList({ agent, options, query, selected, usual, busy, onPick
       </section>
     )
   }
-  if (options.isError) {
+  if (options.isLoadingError) {
     return (
       <p className="py-8 text-center text-subhead text-ink-2">
         Can’t load models right now. Check that Hermes is running.

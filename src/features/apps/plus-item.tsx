@@ -24,7 +24,7 @@ export function useAppsPlusItem(agent: Agent | undefined, onOpen: () => void): P
   const hosted = useHostedCatalog(hermes, on).data
   const offer = useMemo(() => {
     if (mail.isPending) return undefined
-    const status = mail.isError ? null : mail.data
+    const status = mail.isLoadingError ? null : mail.data
     const wall = arrangeWall({
       direct: CATALOG,
       hosted: hosted?.available ? hosted.apps : [],
@@ -33,7 +33,7 @@ export function useAppsPlusItem(agent: Agent | undefined, onOpen: () => void): P
       connectedSlugs: new Set(),
     })
     return offerLine(wall) ?? null
-  }, [mail.isPending, mail.isError, mail.data, hosted])
+  }, [mail.isPending, mail.isLoadingError, mail.data, hosted])
 
   if (!agent) return undefined
   const none = `Give ${agent.name} an app`
