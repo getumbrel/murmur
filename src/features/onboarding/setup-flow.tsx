@@ -115,7 +115,8 @@ export function SetupFlow({ again = false, onHandedOver }: { again?: boolean; on
   const choose = async (choice: Choice): Promise<ChoiceResult> => {
     if (!builtinChosen) return chooseHermes(choice)
     // The built-in was chosen and never came up: add the other one beside it.
-    if (choice.use === 'found') return addFoundHermes(choice.id, { username: choice.username, password: choice.password })
+    if (choice.use === 'found')
+      return addFoundHermes(choice.id, { username: choice.username, password: choice.password })
     return chooseBuiltinAgain()
   }
 
@@ -179,9 +180,12 @@ export function SetupFlow({ again = false, onHandedOver }: { again?: boolean; on
       }
       onTest={(req: ConnectionRequest) => connectionApi.test(req)}
       onSave={async (req) => {
-        if (!builtinChosen) return connectionApi.save(req)
-        const added = await connectionsApi.add(req)
-        return added.connection
+        if (builtinChosen) return (await connectionsApi.add(req)).connection
+        return connectionApi.save(req).catch(async (e: Error) => {
+          // Another browser chose first: carry on with that one.
+          if (e.message === 'hermes_gone') handOver((await connectionsApi.list()).connections[0])
+          throw e
+        })
       }}
       onChooseFound={async (id) => {
         const result = await choose({ use: 'found', id })
