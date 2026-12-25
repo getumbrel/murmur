@@ -26,6 +26,8 @@ const open = (scene: string) => page.goto('https://murmur.test/?scene=' + scene)
 const button = (name: string) => page.getByRole('button', { name, exact: true })
 const key = (key: string) => page.keyboard.press(key)
 const focus = () => page.evaluate(() => document.activeElement?.textContent)
+/** Two frames on, the page has laid itself out and heard of a scroll. */
+const frames = () => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
 const notice = () => page.locator('[data-sonner-toast]:focus-within[data-expanded=true][data-visible=true]')
 
 inBrowser('releases the arrow keys during a rating and ignores a late reply during replay', async () => {
@@ -59,7 +61,7 @@ inBrowser('opens a new chat at the face and can reach the last starter at the la
       await page.evaluate(() => { document.documentElement.dataset.textSize = 'largest' })
       const log = page.getByRole('log')
       await log.locator('.buddy').waitFor()
-      await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      await frames()
       expect(await log.evaluate(el => el.scrollTop)).toBe(0)
       expect((await log.locator('.buddy').boundingBox())!.y).toBeGreaterThan(90)
       const last = log.getByRole('button').last()
@@ -397,9 +399,8 @@ inBrowser('keeps the scroll made between two window resizes', async () => {
   await page.mouse.move(420, 300)
   await page.mouse.wheel(0, -900)
   await expect.poll(gap).toBeGreaterThan(700)
+  await frames()
   await resize(840)
-  await page.evaluate(
-    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
-  )
+  await frames()
   expect(await gap()).toBeGreaterThan(700)
 }, 15000)

@@ -1023,6 +1023,7 @@ describe('a reply under way', () => {
       expect(rows[asked]?.content).toContain('Look')
       // The step so far is saved, with what it found.
       expect(rows.slice(asked + 1).some((r) => r.role === 'tool' && String(r.content).includes('step-one-found'))).toBe(true)
+      const at = other.events.length
       const resumed = await other.request('session.resume', { session_id: stored, profile: 'default', source: 'desktop', omit_messages: true, lazy: true })
       expect(resumed.running || ['working', 'streaming', 'starting'].includes(resumed.status)).toBe(true)
       // The text so far, from its start (not just what streams from now on).
@@ -1031,7 +1032,6 @@ describe('a reply under way', () => {
       expect(reply.startsWith(sofar)).toBe(true)
 
       // Then the rest, live: together, the whole reply once.
-      const at = other.events.length
       const done = await other.until('the reply', () =>
         other.events.slice(at).find((e) => e.type === 'message.complete' && e.session_id === resumed.session_id),
       )
