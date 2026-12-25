@@ -308,13 +308,11 @@ const placeOf = ({ name, about, folder, agents }: Project) => ({
   mates: (client.getQueryData<Agent[]>(agentsKey) ?? []).filter((a) => agents.includes(a.id)).map((a): Mate => ({ id: profileOf(a.id), name: a.name, role: a.role })),
 })
 
-/** Its notes, changed, from how they are this moment. */
+/** Its notes, changed, from how they are this moment. (Being newer is enough for each of its chats to be told of the project again, what it's about included.) */
 const rewrite = (project: Project, change: (file: string) => string) => inTurn(project, async () => {
-  const file = (await readDesk(project)).file || newNotes(project.name)
-  const next = change(file)
-  if (next === file) return
-  await write(hermesOf(project.id), `${project.folder}/${NOTES_FILE}`, next)
-  showDesk(project, { file: next, notes: readNotes(next) })
+  const file = change((await readDesk(project)).file || newNotes(project.name))
+  await write(hermesOf(project.id), `${project.folder}/${NOTES_FILE}`, file)
+  showDesk(project, { file, notes: readNotes(file) })
 })
 
 /** A chat into a project, or out of the one it's in. */
@@ -372,7 +370,7 @@ export async function editProject(project: Project, { name, about, hue, icon }: 
   const hermes = hermesOf(project.id)
   await rpc('projects.update', { ...forOne(project), name, description: about, icon, color: hueHex(hue) }, undefined, hermes)
   client.setQueryData<Project[]>(projectsKey(hermes), (all) => all?.map((p) => (p.id === project.id ? { ...p, name, about, hue, icon } : p)))
-  if (name !== project.name) await rewrite(project, (file) => renamed(file, project.name, name))
+  if (name !== project.name || about !== project.about) await rewrite(project, (file) => renamed(file, project.name, name))
   void refresh(project)
 }
 
@@ -399,7 +397,7 @@ export const note = (project: Project, kind: NoteKind, change: { was?: string; n
 export async function briefRoom(project: Project, room: string) {
   const { at, notes } = await client.fetchQuery(deskQuery(project))
   await rpc('groups.context', {
-    room_id: room, event_id: `notes-${Math.round(at)}`, ...roomContext(project.name, project.folder, notes),
+    room_id: room, event_id: `notes-${Math.round(at)}`, ...roomContext(project, notes),
   }, undefined, hermesOf(project.id))
 }
 

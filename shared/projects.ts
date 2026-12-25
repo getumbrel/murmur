@@ -267,12 +267,12 @@ export const inRoom = (room: string, project: string) => room.startsWith(roomPre
 /** Another chat with a project's group stays the project's. */
 export const samePlace = (room: string) => /^.+--/.exec(room)?.[0]
 
-/** What a group in a project is told: whose notes these are, and where they're kept. */
-export function roomContext(name: string, folder: string, notes: Notes) {
+/** What a group in a project is told: which it is, its notes, and where they're kept. */
+export function roomContext({ name, about, folder }: Pick<Place, 'name' | 'about' | 'folder'>, notes: Notes) {
   const lines = [...notes.know, ...notes.how].map((n) => `- ${n}`)
   while (new TextEncoder().encode(lines.join('\n')).length > 3500) lines.shift()
   return {
-    purpose: `The project “${name}”. Its notes are ${folder}/${NOTES_FILE}: add lasting facts at the end of what we know there, as short bullets, and save files for it in ${folder}.`.slice(0, 500),
+    purpose: `The project “${name}”${about ? ` (${about})` : ''}. Its notes are ${folder}/${NOTES_FILE}: add lasting facts at the end of what we know there, as short bullets, and save files for it in ${folder}.`.slice(0, 500),
     notes: lines.join('\n'),
   }
 }

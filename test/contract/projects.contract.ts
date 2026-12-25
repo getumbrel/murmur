@@ -74,20 +74,23 @@ describe.skipIf(olderThan(inject('hermes').version, PROJECTS_SINCE))('projects',
     expect((await list(member)).some((p) => p.id === theirs.id)).toBe(false)
   })
 
-  it('keeps its notes in the folder, says when they changed, and that a file isn’t there', async () => {
+  it('keeps its notes in the folder, says when they were written, and that a file isn’t there', async () => {
     const path = `${folder}/${NOTES_FILE}`
     const read = () => api.get<{ text: string }>(`/api/fs/read-text?path=${encodeURIComponent(path)}`).then((r) => r.text)
-    const changed = async () => {
+    const written = async () => {
       const { entries } = await api.get<{ entries: { name: string; mtime: number }[] }>(`/api/files?path=${encodeURIComponent(folder)}`)
       return entries.find((e) => e.name === NOTES_FILE)!.mtime * 1000
     }
-    const before = await changed()
     expect(await read()).toBe(NOTES)
-    await sleep(50)
     const next = changeNote(NOTES, 'how', { now: 'Keep it short' })
-    await api.post('/api/fs/write-text', { path, content: next })
-    expect(await changed()).toBeGreaterThan(before)
-    expect(await read()).toBe(next)
+    // (The second time with nothing new in them: so its chats hear that what the project's about has changed.)
+    for (const content of [next, next]) {
+      const before = await written()
+      await sleep(50)
+      await api.post('/api/fs/write-text', { path, content })
+      expect(await written()).toBeGreaterThan(before)
+      expect(await read()).toBe(content)
+    }
     // (Told from a read that failed by this alone: src/state/projects.ts.)
     await expect(api.get(`/api/fs/read-text?path=${encodeURIComponent(`${folder}/none.md`)}`)).rejects.toThrow('→ 404')
     await expect(api.get(`/api/files?path=${encodeURIComponent(`${folder}/none`)}`)).rejects.toThrow('→ 404')
@@ -273,7 +276,7 @@ describe.skipIf(olderThan(inject('hermes').version, PROJECTS_SINCE))('projects',
       ],
     })
     try {
-      const context = { room_id: room, event_id: 'notes-1', ...roomContext('Kitchen', folder, { know: [FACT], how: [] }) }
+      const context = { room_id: room, event_id: 'notes-1', ...roomContext({ name: 'Kitchen', folder }, { know: [FACT], how: [] }) }
       await socket.request('groups.context', context)
       await socket.request('groups.context', context)
       const ask = `@${member} [[say: read them ${stamp}]]`

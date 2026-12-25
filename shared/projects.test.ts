@@ -60,8 +60,9 @@ it('says what the agent has just noted', () => {
 })
 
 it('gives a group as many of the notes as it has room for, the newest of them', () => {
-  const { notes, purpose } = roomContext('Kitchen', place.folder, { know: Array.from({ length: 200 }, (_, i) => `Fact ${i} é`.repeat(3)), how: [] })
+  const { notes, purpose } = roomContext({ ...place, about: 'Done by May' }, { know: Array.from({ length: 200 }, (_, i) => `Fact ${i} é`.repeat(3)), how: [] })
   expect(new TextEncoder().encode(notes).length).toBeLessThanOrEqual(3500)
   expect(notes).toContain('Fact 199')
+  expect(purpose).toContain('“Kitchen” (Done by May)')
   expect(purpose.length).toBeLessThanOrEqual(500)
 })
