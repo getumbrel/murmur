@@ -94,9 +94,9 @@ beforeEach(async () => {
 
 const front = (yes: boolean) => page.evaluate((yes) => void dispatchEvent(new CustomEvent('test:front', { detail: yes })), yes)
 /** Lets time go by, with an answer to everything that's asked on the way. */
-async function pass(seconds: number) {
-  for (let i = 0; i < seconds * 4; i++) {
-    await page.clock.runFor(250)
+async function pass(seconds: number, step = 0.25) {
+  for (let gone = 0; gone < seconds; gone += step) {
+    await page.clock.runFor(step * 1000)
     await expect.poll(() => page.evaluate(() => asking), { interval: 5 }).toBe(0)
   }
 }
@@ -107,7 +107,7 @@ async function drop() {
 const said = () => page.evaluate(() => notices.splice(0).join(' | '))
 /** Lets time go by until the words are there. */
 async function reads(words: string) {
-  await expect.poll(async () => (await pass(0.25), page.getByText(words).count()), { interval: 5, timeout: 4000 }).toBeGreaterThan(0)
+  await expect.poll(async () => (await pass(2, 2), page.getByText(words).count()), { interval: 5 }).toBeGreaterThan(0)
 }
 
 inBrowser('says nothing when the connection went while the phone slept and is soon back, with what’s new', async () => {

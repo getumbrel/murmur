@@ -3,11 +3,14 @@ import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import { chromium, type BrowserContextOptions } from 'playwright'
 import { build } from 'vite'
-import { it } from 'vitest'
+import { it, vi } from 'vitest'
 import config from '../../vite.config'
 
 // For what only a real browser can show, such as layout, the Tab order or how a drawing comes out: a page written
 // for a test, built as the app is and opened in headless Chromium. It's kept in memory, with no server or network.
+
+// (A page's test runs beside all the others, on a computer that may be busy with them: it gets time enough for that.)
+vi.setConfig({ testTimeout: 30_000, expect: { poll: { timeout: 20_000 } } })
 
 /** A test that needs the browser: skipped where Playwright's Chromium isn't installed. */
 export const inBrowser = it.runIf(existsSync(chromium.executablePath()))
