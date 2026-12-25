@@ -1,5 +1,5 @@
-import { beforeEach, expect, it, vi } from 'vitest'
-import { answer, rpc, submits, untilThere } from './fake-hermes'
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { answer, asked, reconnect, resume, rpc, submits, untilThere } from './fake-hermes'
 
 // A message's photos and files go up before its words do. Cut off half-way, they go again by themselves: only what
 // isn't there yet, and a photo that is gets queued once more, should Hermes have let the chat go meanwhile.
@@ -15,7 +15,7 @@ vi.mock('@/features/media/upload', async (real) => ({
 }))
 vi.mock('@/lib/data-url', () => ({ dataUrl: async (file: File) => `data:${file.type};base64,${btoa(file.name)}` }))
 
-const { getChat, openChat, send } = await import('./chats')
+const { getChat, openChat, send, wireChats } = await import('./chats')
 
 const photo = (name: string) => new File(['x'], name, { type: 'image/jpeg' })
 const notes = new File(['x'], 'notes.txt', { type: 'text/plain' })
@@ -26,6 +26,7 @@ const went = () =>
     /^(image|file)\./.test(method) ? [`${method} ${params.path ?? params.filename}`] : method === 'prompt.submit' ? ['the message'] : [],
   )
 
+beforeAll(() => wireChats())
 beforeEach(() => {
   rpc.mockImplementation(async (method, params = {}) =>
     method === 'image.attach_bytes' ? { path: `/tmp/${params.filename}` }
@@ -75,4 +76,43 @@ it('go again from where they were cut off', async () => {
   // Nothing was said of it in the chat, and there's nothing to try again.
   expect(getChat('two')!.items.map((i) => i.kind)).toEqual(['user'])
   expect(getChat('two')!.status).toBe('thinking')
+})
+
+it('keep the chat thinking as they go again, and what you write meanwhile for after', async () => {
+  // Away for a while: Hermes let the chat go, and has it under another id now.
+  let runtime = 'rt'
+  resume.mockImplementation(async () => ({ session_id: runtime, running: false }))
+  const aMoment = () => new Promise((resolve) => setTimeout(resolve, 5))
+  untilThere.mockImplementation(async (_hermes, send) => {
+    try {
+      return await send()
+    } catch {
+      runtime = 'rt2'
+      await aMoment()
+      reconnect()
+      return send()
+    }
+  })
+  const answers = rpc.getMockImplementation()!
+  let up = () => {}
+  rpc.mockImplementation(async (method, params = {}) => {
+    if (method === 'image.attach_bytes') {
+      if (runtime === 'rt') throw new Error('Lost connection to Hermes')
+      if (params.session_id === 'rt') {
+        await aMoment()
+        throw Object.assign(new Error('session not found'), { code: 4001 })
+      }
+      await new Promise<void>((resolve) => (up = resolve))
+    }
+    return /^session\.(redirect|steer)$/.test(method) ? { status: 'rejected' } : answers(method, params)
+  })
+  await openChat('three', 'default')
+  const sent = send('three', 'Look', [photo('sea.jpg')])
+  await vi.waitFor(() => expect(asked('image.attach_bytes').at(-1)?.session_id).toBe('rt2'))
+  expect(getChat('three')!.status).toBe('thinking')
+  await send('three', 'Where is it?')
+  up()
+  await sent
+  expect(submits().map((p) => p.text)).toEqual(['Look'])
+  expect(getChat('three')!.items.map((i) => i.kind)).toEqual(['user', 'next'])
 })

@@ -1505,8 +1505,9 @@ async function live(id: string) {
 async function onChat<T>(id: string, method: string, params: Record<string, unknown> = {}) {
   const hermes = hermesOfChat(id)
   const valid = stillHere(id, hermes)
+  let runtime: string
   const call = async () => {
-    const runtime = await live(id)
+    runtime = await live(id)
     if (!valid()) throw new Error('The chat changed.')
     return rpc<T>(method, { session_id: runtime, ...params }, undefined, hermes, valid)
   }
@@ -1514,7 +1515,8 @@ async function onChat<T>(id: string, method: string, params: Record<string, unkn
     return await call()
   } catch (e) {
     if (valid() && (e as { code?: number }).code === 4001) {
-      patch(id, () => ({ runtimeId: undefined }))
+      // (Unless it's back on under another already.)
+      patch(id, (c) => (c.runtimeId === runtime ? { runtimeId: undefined } : undefined))
       return call()
     }
     throw e
@@ -1880,8 +1882,11 @@ async function deliver(
       asked.set(id, Date.now())
       patch(id, (c) => (isBusy(c) ? undefined : { status: 'thinking' }))
     }
-    if (!steer) asking()
-    const refs = await untilThere(hermes, () => bring(id, itemId, files, chat.profile, valid))
+    const refs = await untilThere(hermes, () => {
+      // (Each time it goes: back on after a cut, the chat finds nothing under way at Hermes.)
+      if (!steer) asking()
+      return bring(id, itemId, files, chat.profile, valid)
+    })
     if (!refs || !valid()) return
     // What the chat's routines reported since your last message goes along, and once, how they report here.
     const found = reports.get(id)?.(lastAsked(getChat(id)?.items ?? [], itemId)) ?? []
