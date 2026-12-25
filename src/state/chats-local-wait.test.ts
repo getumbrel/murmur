@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import type { GatewayEvent } from '@/hermes/gateway'
+import { emit, history } from './fake-hermes'
 import { errorActionOf } from '@/features/chat/errors'
 import { summary } from '@/features/chat/work'
 
@@ -7,26 +7,8 @@ import { summary } from '@/features/chat/work'
 // then reading what it's given, which on an Umbrel takes minutes. The status
 // lines are Hermes 0.23's own (agent/chat_completion_local.py).
 
-const listeners: ((ev: GatewayEvent) => void)[] = []
-const history = vi.fn<() => unknown[]>(() => [])
-const rpc = vi.fn(async (method: string) => (method === 'session.resume' ? { session_id: 'rt', running: false } : {}))
-vi.mock('@/hermes/rest', () => ({
-  api: { get: async (path: string) => (path.includes('/messages') ? { messages: history() } : {}) },
-  HermesError: class extends Error {},
-}))
-vi.mock('@/hermes/gateway', () => ({
-  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => listeners.push(fn), onRequest: () => {}, onModel: () => {}, onState: () => {} },
-  rpc: (method: string) => rpc(method),
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
-  whenOpen: async () => {},
-  whenRestarted: async () => {},
-}))
-vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
-vi.stubGlobal('window', { addEventListener: () => {}, setTimeout, clearTimeout })
-
 const { getChat, openChat, send, wireChats } = await import('./chats')
-const emit = (type: string, payload: Record<string, unknown> = {}) =>
-  listeners.forEach((fn) => fn({ type, session_id: 'rt', payload } as GatewayEvent))
+
 const steps = (id: string) =>
   getChat(id)!.items.flatMap((i) =>
     i.kind === 'tool' ? [`${i.label} [${i.status}]${i.detail ? ` ${i.detail}` : ''}`] : [],
@@ -132,7 +114,7 @@ describe('a model on this machine getting ready to answer', () => {
   })
 
   it('keeps the explanation on opening the chat again', async () => {
-    history.mockReturnValueOnce([
+    history([
       { id: 1, role: 'user', content: 'Hello' },
       { id: 2, role: 'assistant', display_kind: 'failed_turn', display_metadata: { error_surface: MEMORY } },
     ])

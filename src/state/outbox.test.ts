@@ -7,7 +7,7 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => store.delete(k),
 })
 
-const { held, hold, release } = await import('./outbox')
+const { claimNext, held, hold, release, waitingHere } = await import('./outbox')
 
 describe('the outbox', () => {
   it('keeps what’s waiting by chat, in the order it was sent', () => {
@@ -33,5 +33,17 @@ describe('the outbox', () => {
   it('reads nothing from storage it can’t parse', () => {
     store.set('murmur:outbox:c', '{oops')
     expect(held('c')).toEqual([])
+  })
+
+  it('still asks next, once, what the browser has no room to keep', () => {
+    const full = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('full')
+    })
+    hold('d', { id: 'u4', text: 'after this one', next: true })
+    expect(held('d')).toEqual([])
+    expect(waitingHere('d')('u4')).toBe(true)
+    expect(claimNext('d', 'u4', (take) => take())).toBe(true)
+    expect(claimNext('d', 'u4', (take) => take())).toBe(false)
+    full.mockRestore()
   })
 })

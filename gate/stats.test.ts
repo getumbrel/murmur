@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { claimOf, idOf, proofOf, signVouch } from '../server/vouch.ts'
 import { createDash } from './dash.ts'
 import { createDoor } from './door.ts'
@@ -22,6 +22,13 @@ const tick = (ms: number) => (clock += ms)
 const murmur = () => {
   const key = randomBytes(32)
   return { id: idOf(key), vouch: (phones: string[] = [], claims: string[] = []) => signVouch(key, { at: clock, phones, claims }) }
+}
+
+/** A folder for one test, gone once it's over (and what it kept there has stopped). */
+function folder() {
+  const dir = mkdtempSync(join(tmpdir(), 'murmur-stats-'))
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
 }
 
 /** What iroh-relay v1.6.0 shows on its metrics address, as iroh-metrics 1.0 writes it (trimmed). */
@@ -191,8 +198,7 @@ describe('the day’s numbers', () => {
 
 describe('a file kept before the newer numbers', () => {
   it('loads as it was, and today carries on with them', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'murmur-stats-'))
-    const file = join(dir, 'stats.json')
+    const file = join(folder(), 'stats.json')
     const relay = { bytesIn: 900, bytesOut: 1000, accepts: 4, disconnects: 2, uniqueClients: 4, rateLimitedBytes: 0, rateLimitedConns: 0, peakConnected: 3, admitted: 4, turnedAway: 1 }
     const old = {
       days: [
@@ -204,32 +210,23 @@ describe('a file kept before the newer numbers', () => {
     }
     writeFileSync(file, JSON.stringify(old))
     const stats = createStats({ now, file })
-    try {
-      const [before, today] = stats.snapshot().days
-      expect(stats.snapshot().days).toHaveLength(2)
-      expect(before).toEqual(old.days[0])
-      expect(before.peakConnected).toBeUndefined()
-      expect(today.perRelay.fra.packetsDropped).toBeUndefined()
-      stats.report({ relay: 'fra', at: clock, connected: 4, counters: { bytesOut: 5100, packetsIn: 50, packetsDropped: 1 } })
-      expect(stats.snapshot().days.at(-1)).toMatchObject({ day: '2027-03-04', peakConnected: 4, perRelay: { fra: { bytesOut: 500, peakConnected: 4, packetsIn: 0, packetsDropped: 0 } } })
-    } finally {
-      stats.stop()
-      rmSync(dir, { recursive: true, force: true })
-    }
+    const [before, today] = stats.snapshot().days
+    expect(stats.snapshot().days).toHaveLength(2)
+    expect(before).toEqual(old.days[0])
+    expect(before.peakConnected).toBeUndefined()
+    expect(today.perRelay.fra.packetsDropped).toBeUndefined()
+    stats.report({ relay: 'fra', at: clock, connected: 4, counters: { bytesOut: 5100, packetsIn: 50, packetsDropped: 1 } })
+    expect(stats.snapshot().days.at(-1)).toMatchObject({ day: '2027-03-04', peakConnected: 4, perRelay: { fra: { bytesOut: 500, peakConnected: 4, packetsIn: 0, packetsDropped: 0 } } })
+    stats.stop()
   })
 
   it('or starts afresh when it isn’t one', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'murmur-stats-'))
-    const file = join(dir, 'stats.json')
-    try {
-      for (const text of ['{', 'null', '[]', '{"days":"x","last":[]}']) {
-        writeFileSync(file, text)
-        const stats = createStats({ now, file })
-        expect(stats.snapshot()).toMatchObject({ days: [{ day: '2027-03-04' }], relays: {} })
-        stats.stop()
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
+    const file = join(folder(), 'stats.json')
+    for (const text of ['{', 'null', '[]', '{"days":"x","last":[]}']) {
+      writeFileSync(file, text)
+      const stats = createStats({ now, file })
+      expect(stats.snapshot()).toMatchObject({ days: [{ day: '2027-03-04' }], relays: {} })
+      stats.stop()
     }
   })
 })
@@ -258,29 +255,24 @@ describe('the list counting', () => {
   })
 
   it('keeps it in a file only it can read, with no id in it, scrambled or not', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'murmur-stats-'))
-    const file = join(dir, 'stats.json')
-    try {
-      list.stop()
-      stats.stop()
-      stats = createStats({ now, file })
-      list = createRegistry({ secret: SECRET, now, stats })
-      const m = murmur()
-      list.vouch(m.vouch([PHONE]), '203.0.113.9')
-      stats.report({ relay: 'fra', at: clock, connected: 2, counters: { bytesOut: 10 } })
-      stats.stop()
-      if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
-      const text = readFileSync(file, 'utf8')
-      expect(text).not.toMatch(/[0-9a-f]{64}/i)
-      expect(text).not.toContain('203.0.113.9')
-      stats = createStats({ now, file })
-      expect(stats.snapshot().days.at(-1)).toMatchObject({ newMurmurs: 1, devices: 1 })
-      stats.report({ relay: 'fra', at: clock, counters: { bytesOut: 25 } })
-      // Where the relay's counter stood is kept too, so a restart of the list loses nothing.
-      expect(stats.snapshot().days.at(-1)!.perRelay.fra.bytesOut).toBe(15)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+    const file = join(folder(), 'stats.json')
+    list.stop()
+    stats.stop()
+    stats = createStats({ now, file })
+    list = createRegistry({ secret: SECRET, now, stats })
+    const m = murmur()
+    list.vouch(m.vouch([PHONE]), '203.0.113.9')
+    stats.report({ relay: 'fra', at: clock, connected: 2, counters: { bytesOut: 10 } })
+    stats.stop()
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
+    const text = readFileSync(file, 'utf8')
+    expect(text).not.toMatch(/[0-9a-f]{64}/i)
+    expect(text).not.toContain('203.0.113.9')
+    stats = createStats({ now, file })
+    expect(stats.snapshot().days.at(-1)).toMatchObject({ newMurmurs: 1, devices: 1 })
+    stats.report({ relay: 'fra', at: clock, counters: { bytesOut: 25 } })
+    // Where the relay's counter stood is kept too, so a restart of the list loses nothing.
+    expect(stats.snapshot().days.at(-1)!.perRelay.fra.bytesOut).toBe(15)
   })
 })
 

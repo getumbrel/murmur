@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { claimOf, hashed, idOf, MAX_PHONES, proofOf, readVouch, signVouch, SKEW_MS } from '../server/vouch.ts'
 import { COOLDOWN_MS, createDoor, FRESH_MS, NO_MS, STALE_MS } from './door.ts'
 import { CLAIM_MS, createRegistry, GUEST_MS, normalizeAddress, VOUCH_MS } from './registry.ts'
@@ -21,6 +21,13 @@ const tick = (ms: number) => (clock += ms)
 const murmur = () => {
   const key = randomBytes(32)
   return { key, id: idOf(key), vouch: (phones: string[] = [], claims: string[] = [], at = clock) => signVouch(key, { at, phones, claims }) }
+}
+
+/** A folder for one test, gone once it's over (and what it kept there has stopped). */
+function folder() {
+  const dir = mkdtempSync(join(tmpdir(), 'murmur-gate-'))
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
 }
 
 beforeEach(() => (clock = 1_800_000_000_000))
@@ -159,24 +166,19 @@ describe('the list', () => {
   })
 
   it('keeps what it knows across a restart, in a file only it can read, with no id in it', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'murmur-gate-'))
-    const file = join(dir, 'list.json')
-    try {
-      const m = murmur()
-      list = createRegistry({ secret: SECRET, now, file })
-      list.vouch(m.vouch([PHONE]), from)
-      list.stop()
-      if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
-      const text = readFileSync(file, 'utf8')
-      expect(text).not.toContain(m.id)
-      expect(text).not.toContain(PHONE)
-      expect(text).not.toContain(from)
-      list = createRegistry({ secret: SECRET, now, file })
-      expect(list.allowed(hashed(m.id))).toBe(true)
-      expect(list.allowed(hashed(PHONE))).toBe(true)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+    const file = join(folder(), 'list.json')
+    const m = murmur()
+    list = createRegistry({ secret: SECRET, now, file })
+    list.vouch(m.vouch([PHONE]), from)
+    list.stop()
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
+    const text = readFileSync(file, 'utf8')
+    expect(text).not.toContain(m.id)
+    expect(text).not.toContain(PHONE)
+    expect(text).not.toContain(from)
+    list = createRegistry({ secret: SECRET, now, file })
+    expect(list.allowed(hashed(m.id))).toBe(true)
+    expect(list.allowed(hashed(PHONE))).toBe(true)
   })
 
   it('normalizes IPv6 to /64 per minute, /48 per day, and IPv4-mapped addresses to IPv4', () => {
@@ -215,75 +217,59 @@ describe('the list', () => {
   })
 
   it('prunes expired murmurs’ phones immediately on allowed(), totals(), and load()', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'murmur-gate-exp-'))
-    const file = join(dir, 'list.json')
-    try {
-      const m = murmur()
-      list = createRegistry({ secret: SECRET, now, file })
-      list.vouch(m.vouch([PHONE]), from)
-      list.stop()
-      // Even without calling prune(), expired murmur's phone is rejected on allowed() and excluded from totals().
-      tick(VOUCH_MS + 1)
-      expect(list.allowed(hashed(PHONE))).toBe(false)
-      expect(list.totals()).toEqual({ murmurs: 0, withDevices: 0, devices: 0 })
-      // Reloading an already-expired file drops the expired murmur and its phones immediately.
-      const reloaded = createRegistry({ secret: SECRET, now, file })
-      expect(reloaded.allowed(hashed(m.id))).toBe(false)
-      expect(reloaded.allowed(hashed(PHONE))).toBe(false)
-      expect(reloaded.totals()).toEqual({ murmurs: 0, withDevices: 0, devices: 0 })
-      reloaded.stop()
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+    const file = join(folder(), 'list.json')
+    const m = murmur()
+    list = createRegistry({ secret: SECRET, now, file })
+    list.vouch(m.vouch([PHONE]), from)
+    list.stop()
+    // Even without calling prune(), expired murmur's phone is rejected on allowed() and excluded from totals().
+    tick(VOUCH_MS + 1)
+    expect(list.allowed(hashed(PHONE))).toBe(false)
+    expect(list.totals()).toEqual({ murmurs: 0, withDevices: 0, devices: 0 })
+    // Reloading an already-expired file drops the expired murmur and its phones immediately.
+    const reloaded = createRegistry({ secret: SECRET, now, file })
+    expect(reloaded.allowed(hashed(m.id))).toBe(false)
+    expect(reloaded.allowed(hashed(PHONE))).toBe(false)
+    expect(reloaded.totals()).toEqual({ murmurs: 0, withDevices: 0, devices: 0 })
+    reloaded.stop()
   })
 
   it('keeps what a save under way was carrying when it’s stopped mid-save', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'murmur-gate-'))
-    const file = join(dir, 'list.json')
+    const file = join(folder(), 'list.json')
     vi.useFakeTimers()
-    try {
-      const m = murmur()
-      list = createRegistry({ secret: SECRET, now, file })
-      list.vouch(m.vouch([PHONE]), from)
-      // The save begins (its file work is still to come), and the stop lands in the middle of it.
-      vi.advanceTimersByTime(10_000)
-      list.stop()
-      vi.useRealTimers()
-      await new Promise((done) => setTimeout(done, 100))
-      const reloaded = createRegistry({ secret: SECRET, now, file })
-      expect(reloaded.allowed(hashed(PHONE))).toBe(true)
-      reloaded.stop()
-    } finally {
-      vi.useRealTimers()
-      rmSync(dir, { recursive: true, force: true })
-    }
+    const m = murmur()
+    list = createRegistry({ secret: SECRET, now, file })
+    list.vouch(m.vouch([PHONE]), from)
+    // The save begins (its file work is still to come), and the stop lands in the middle of it.
+    vi.advanceTimersByTime(10_000)
+    list.stop()
+    vi.useRealTimers()
+    await new Promise((done) => setTimeout(done, 100))
+    const reloaded = createRegistry({ secret: SECRET, now, file })
+    expect(reloaded.allowed(hashed(PHONE))).toBe(true)
+    reloaded.stop()
   })
 
   it('ignores malformed claim lengths loaded from disk without crashing timingSafeEqual', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'murmur-gate-bad-'))
-    const file = join(dir, 'list.json')
-    try {
-      const m = murmur()
-      writeFileSync(
-        file,
-        JSON.stringify({
-          murmurs: {
-            [hashed(m.id)]: {
-              until: clock + VOUCH_MS,
-              at: clock,
-              phones: ['not-a-hash', hashed(PHONE)],
-              claims: [{ claim: 'abcd', until: clock + CLAIM_MS }],
-            },
+    const file = join(folder(), 'list.json')
+    const m = murmur()
+    writeFileSync(
+      file,
+      JSON.stringify({
+        murmurs: {
+          [hashed(m.id)]: {
+            until: clock + VOUCH_MS,
+            at: clock,
+            phones: ['not-a-hash', hashed(PHONE)],
+            claims: [{ claim: 'abcd', until: clock + CLAIM_MS }],
           },
-          guests: {},
-        }),
-      )
-      list = createRegistry({ secret: SECRET, now, file })
-      expect(list.allowed(hashed(PHONE))).toBe(true)
-      expect(list.claim({ murmur: m.id, phone: OTHER, proof: proofOf(LETTERS) })).toBe(403)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+        },
+        guests: {},
+      }),
+    )
+    list = createRegistry({ secret: SECRET, now, file })
+    expect(list.allowed(hashed(PHONE))).toBe(true)
+    expect(list.claim({ murmur: m.id, phone: OTHER, proof: proofOf(LETTERS) })).toBe(403)
   })
 
   it('enforces global caps on murmurs and guests by evicting the oldest entries', () => {
@@ -451,23 +437,18 @@ describe('over HTTP, and a relay’s door', () => {
     })
 
     it('remembers across a restart, without an id on disk', async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'murmur-door-'))
-      const file = join(dir, 'door.json')
-      try {
-        const m = murmur()
-        list.vouch(m.vouch(), '203.0.113.9')
-        const first = createDoor({ registry: origin, secret: SECRET, now, ask, file })
-        expect(await first.allowed(m.id)).toBe(true)
-        first.stop()
-        expect(readFileSync(file, 'utf8')).not.toContain(m.id)
-        reachable = false
-        tick(FRESH_MS + 1)
-        const second = createDoor({ registry: origin, secret: SECRET, now, ask, file })
-        expect(await second.allowed(m.id)).toBe(true)
-        second.stop()
-      } finally {
-        rmSync(dir, { recursive: true, force: true })
-      }
+      const file = join(folder(), 'door.json')
+      const m = murmur()
+      list.vouch(m.vouch(), '203.0.113.9')
+      const first = createDoor({ registry: origin, secret: SECRET, now, ask, file })
+      expect(await first.allowed(m.id)).toBe(true)
+      first.stop()
+      expect(readFileSync(file, 'utf8')).not.toContain(m.id)
+      reachable = false
+      tick(FRESH_MS + 1)
+      const second = createDoor({ registry: origin, secret: SECRET, now, ask, file })
+      expect(await second.allowed(m.id)).toBe(true)
+      second.stop()
     })
 
     it('bounds cached yes/no entries with FIFO eviction and opens a circuit breaker on consecutive failures', async () => {

@@ -1,38 +1,12 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { answer, emit, history, reconnect, resume, rpc, submits } from './fake-hermes'
 import type { ChatItem } from '@/features/chat/types'
-import type { GatewayEvent } from '@/hermes/gateway'
 
 // Hermes restarting can take its connection down before the end of the turn it cut off gets
 // to the page (or before the agent got the message at all). Back on, the page finds the turn
 // as Hermes saved it: your message, what the agent got to, and Hermes's note that a restart
 // cut it off. Your message, if nothing's happened that asking again could repeat, is asked
 // again in its place, as when the turn's end does arrive (chats-restart.test.ts).
-
-class HermesError extends Error {}
-
-const get = vi.fn()
-const rpc = vi.fn()
-const events: ((ev: GatewayEvent) => void)[] = []
-const states: ((state: string) => void)[] = []
-vi.mock('@/hermes/rest', () => ({ api: { get: (path: string) => get(path) }, HermesError }))
-vi.mock('@/hermes/gateway', () => ({
-  gateway: {
-    onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn),
-    onRequest: () => {},
-    onModel: () => {},
-    onState: (fn: (state: string) => void) => states.push(fn),
-  },
-  rpc: (method: string, params: Record<string, unknown>) => rpc(method, params),
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
-  whenOpen: async () => {},
-  whenRestarted: async () => {},
-}))
-vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
-vi.stubGlobal('window', {
-  addEventListener: () => {},
-  setTimeout: (fn: () => void, ms?: number) => setTimeout(fn, ms),
-  clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t),
-})
 
 const { getChat, leaveChat, openChat, send, wireChats } = await import('./chats')
 
@@ -52,16 +26,7 @@ const said = (items: ChatItem[]) =>
             ? ['step']
             : [],
   )
-const history = (messages: unknown[]) =>
-  get.mockImplementation(async (path: string) => {
-    if (!path.includes('/messages')) throw new HermesError('404')
-    return { messages }
-  })
-const emit = (type: string, session_id: string, payload: Record<string, unknown> = {}) =>
-  events.forEach((fn) => fn({ type, session_id, payload } as unknown as GatewayEvent))
-const reconnect = () => states.forEach((fn) => fn('open'))
 const settle = () => vi.advanceTimersByTimeAsync(0)
-const submits = () => rpc.mock.calls.filter(([method]) => method === 'prompt.submit').map(([, params]) => params)
 
 const FIRST = [
   { id: 1, role: 'user', timestamp: 1, content: 'How do kettles work?' },
@@ -78,8 +43,8 @@ async function cutOff(id: string, partial?: string) {
   history(FIRST)
   await openChat(id, 'default')
   await send(id, 'Plan my week')
-  emit('message.start', `${id}-1`)
-  if (partial) emit('message.delta', `${id}-1`, { text: partial })
+  emit('message.start', {}, `${id}-1`)
+  if (partial) emit('message.delta', { text: partial }, `${id}-1`)
 }
 
 /** Back on, the turn over, as Hermes saved it. */
@@ -97,17 +62,11 @@ async function back(rows: unknown[]) {
 beforeAll(() => wireChats())
 beforeEach(() => {
   vi.useFakeTimers()
-  get.mockReset()
-  rpc.mockReset()
-  rpc.mockImplementation(async (method: string) => {
-    if (method === 'session.resume') return { session_id: `${onScreen.at(-1)}-1`, running: false }
-    if (method === 'prompt.submit') return { status: 'streaming' }
-    return {}
-  })
+  resume.mockImplementation(async () => ({ session_id: `${onScreen.at(-1)}-1`, running: false }))
 })
 afterEach(async () => {
   for (const id of onScreen.splice(0)) {
-    emit('message.complete', getChat(id)!.runtimeId ?? '', { status: 'complete' })
+    emit('message.complete', { status: 'complete' }, getChat(id)!.runtimeId)
     leaveChat(id)
   }
   await vi.runOnlyPendingTimersAsync()
@@ -156,7 +115,7 @@ describe('a turn the restart cut off, found only in what Hermes saved', () => {
     await back([ASKED, NOTE])
     expect(submits()).toHaveLength(2)
     // Cut off again: this time it says so.
-    emit('message.start', 'twice-1')
+    emit('message.start', {}, 'twice-1')
     await back([
       { ...ASKED, id: 11 },
       { ...NOTE, id: 12 },
@@ -184,13 +143,12 @@ describe('a message on its way as Hermes went', () => {
     await openChat(id, 'default')
     // Hermes takes it only once it's back (the connection went with it, and it went again).
     let take!: () => void
-    let answer!: () => void
-    rpc.mockImplementation(async (method: string) => {
-      if (method === 'prompt.submit') return new Promise((resolve) => (take = () => resolve({ status: 'queued' })))
-      // Answered after the message is in, from before its turn began.
-      if (method === 'session.resume') return new Promise((resolve) => (answer = () => resolve({ session_id: `${id}-1`, running: false })))
-      return {}
-    })
+    rpc.mockImplementation(async (method) =>
+      method === 'prompt.submit' ? new Promise((resolve) => (take = () => resolve({ status: 'queued' }))) : answer(method),
+    )
+    // Answered after the message is in, from before its turn began.
+    let open!: () => void
+    resume.mockReturnValue(new Promise((resolve) => (open = () => resolve({ session_id: `${id}-1`, running: false }))))
     void send(id, 'Plan my week')
     await settle()
     expect(getChat(id)!.status).toBe('thinking')
@@ -200,12 +158,12 @@ describe('a message on its way as Hermes went', () => {
     await settle()
     take()
     await settle()
-    answer()
+    open()
     await vi.advanceTimersByTimeAsync(1500)
     expect(getChat(id)!.status).toBe('thinking')
-    emit('message.start', `${id}-1`)
-    emit('message.delta', `${id}-1`, { text: 'Here’s your week.' })
-    emit('message.complete', `${id}-1`, { status: 'complete', text: 'Here’s your week.' })
+    emit('message.start', {}, `${id}-1`)
+    emit('message.delta', { text: 'Here’s your week.' }, `${id}-1`)
+    emit('message.complete', { status: 'complete', text: 'Here’s your week.' }, `${id}-1`)
     await settle()
     expect(said(getChat(id)!.items).slice(2)).toEqual(['user: Plan my week', 'assistant: Here’s your week.'])
     expect(getChat(id)!.status).toBe('idle')

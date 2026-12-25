@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { answer, emit, get, rpc, submits, whenOpen } from './fake-hermes'
 import type { ChatItem } from '@/features/chat/types'
-import type { GatewayEvent } from '@/hermes/gateway'
 
 // Hermes restarting (a setting that needs it, Telegram connected, the app updated) takes its
 // connection down a second or two after it's asked, and cuts off whatever reply is under way:
@@ -11,38 +11,12 @@ import type { GatewayEvent } from '@/hermes/gateway'
 
 type Saved = { id: number; role: string; timestamp: number; content: string; display_kind?: string }
 let saved: Saved[] = []
-const get = vi.fn(async () => ({ messages: saved }))
-const rpc = vi.fn()
-const events: ((ev: GatewayEvent) => void)[] = []
-/** The restart under way, if any: what a send (and a message asked again) waits on. */
-let back: Promise<void> = Promise.resolve()
 let reopened = false
 const noteRestart = vi.fn()
-vi.mock('@/hermes/rest', () => ({ api: { get: () => get() }, HermesError: class extends Error {} }))
-vi.mock('@/hermes/gateway', () => ({
-  gateway: {
-    onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn),
-    onRequest: () => {},
-    onModel: () => {},
-    onState: () => {},
-  },
-  rpc: (method: string, params: Record<string, unknown>) => rpc(method, params),
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
-  whenOpen: async () => {},
-  whenRestarted: () => back,
-}))
 vi.mock('@/hermes/restarts', () => ({
   noteRestart: (hermes: string | null) => noteRestart(hermes),
   openedSince: () => reopened,
 }))
-vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
-vi.stubGlobal('window', { addEventListener: () => {}, setTimeout, clearTimeout })
-const stored = new Map<string, string>()
-vi.stubGlobal('localStorage', {
-  getItem: (k: string) => stored.get(k) ?? null,
-  setItem: (k: string, v: string) => void stored.set(k, v),
-  removeItem: (k: string) => void stored.delete(k),
-})
 
 const { getChat, openChat, send, wireChats } = await import('./chats')
 
@@ -64,14 +38,11 @@ const said = (items: ChatItem[]) =>
             ? [`step: ${i.name}`]
             : [],
   )
-const emit = (type: string, payload: Record<string, unknown> = {}) =>
-  events.forEach((fn) => fn({ type, session_id: 'rt', payload } as unknown as GatewayEvent))
-const submits = () => rpc.mock.calls.filter(([method]) => method === 'prompt.submit').map(([, params]) => params)
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
-/** A restart that's under way until `over()`. */
+/** A restart that's under way until `over()`: what a send (and a message asked again) waits on. */
 function restarting() {
   let over!: () => void
-  back = new Promise<void>((resolve) => (over = resolve))
+  whenOpen.mockReturnValue(new Promise((resolve) => (over = resolve)))
   return () => {
     over()
     return settle()
@@ -88,16 +59,13 @@ async function chat() {
 beforeAll(() => wireChats())
 beforeEach(() => {
   saved = []
-  back = Promise.resolve()
+  get.mockImplementation(async () => ({ messages: saved }))
   reopened = false
   noteRestart.mockClear()
   let rows = 10
-  rpc.mockReset()
-  rpc.mockImplementation(async (method: string) => {
-    if (method === 'session.resume') return { session_id: 'rt', running: false }
-    if (method === 'prompt.submit') return { status: 'streaming', submission_id: `sub-${rows++}` }
-    return {}
-  })
+  rpc.mockImplementation(async (method) =>
+    method === 'prompt.submit' ? { status: 'streaming', submission_id: `sub-${rows++}` } : answer(method),
+  )
 })
 
 describe('a message sent while Hermes is restarting', () => {

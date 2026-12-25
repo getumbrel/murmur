@@ -1,53 +1,20 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { emit, get, history, resume, rpc } from './fake-hermes'
+import { HermesError } from '@/hermes/rest'
 import type { ChatItem } from '@/features/chat/types'
 
 // Opening a chat: rows Hermes saved in odd shapes, and the ways Hermes can turn an open away.
 
-class HermesError extends Error {
-  status: number
-  constructor(status: number) {
-    super(String(status))
-    this.status = status
-  }
-}
-const refusal = (code: number, message: string) => Object.assign(new Error(message), { code })
-
-const get = vi.fn()
-const resume = vi.fn()
-vi.mock('@/hermes/rest', () => ({ api: { get: (path: string) => get(path) }, HermesError }))
-vi.mock('@/hermes/gateway', () => ({
-  gateway: { onEvent: () => {}, onRequest: () => {}, onModel: () => {}, onState: () => {} },
-  rpc: vi.fn(async (method: string) => (method === 'session.resume' ? resume() : {})),
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
-  whenOpen: async () => {},
-  whenRestarted: async () => {},
-}))
-vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
-vi.stubGlobal('window', {
-  addEventListener: () => {},
-  setTimeout: (fn: () => void, ms?: number) => setTimeout(fn, ms),
-  clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t),
-})
-
-const { getChat, leaveChat, openChat, readUnread, wireChats } = await import('./chats')
+const { getChat, leaveChat, openChat, readUnread, send, wireChats } = await import('./chats')
 
 const said = (items: ChatItem[]) =>
   items.flatMap((i) => (i.kind === 'user' || i.kind === 'assistant' ? [`${i.kind}: ${i.text}`] : [i.kind]))
-/** The chat's messages answer `messages` (or the error); its own row is never there. */
-const history = (messages: unknown[] | Error) =>
-  get.mockImplementation(async (path: string) => {
-    if (!path.includes('/messages')) throw new HermesError(404)
-    if (messages instanceof Error) throw messages
-    return { messages }
-  })
-const LIVE = { session_id: 'rt' }
+/** Hermes has no history for the chat, or turns opening it away. */
+const MISSING = new HermesError(404, 'Session not found')
+const refusal = (code: number, message: string) => Object.assign(new Error(message), { code })
 
 beforeAll(() => wireChats())
-beforeEach(() => {
-  vi.useFakeTimers()
-  get.mockReset()
-  resume.mockReset()
-})
+beforeEach(() => void vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 
 describe('rows Hermes saved in parts', () => {
@@ -64,7 +31,6 @@ describe('rows Hermes saved in parts', () => {
       },
       { id: 2, role: 'assistant', timestamp: 2, content: [{ type: 'text', text: 'A single ' }, 'pixel.'] },
     ])
-    resume.mockResolvedValue(LIVE)
     await openChat('parts', 'default')
     expect(said(getChat('parts')!.items)).toEqual(['user: What is in this picture?', 'assistant: A single pixel.'])
   })
@@ -77,7 +43,6 @@ describe('rows Hermes saved in parts', () => {
       // Only what you sent: a picture in a step's result isn't yours.
       { id: 2, role: 'assistant', timestamp: 2, content: [{ type: 'text', text: 'The dunes.' }, picture] },
     ])
-    resume.mockResolvedValue(LIVE)
     await openChat('photo', 'default')
     const [yours, reply] = getChat('photo')!.items
     expect(yours).toMatchObject({
@@ -101,7 +66,6 @@ describe('rows Hermes saved in parts', () => {
       { id: 5, role: 'tool', timestamp: 5, tool_call_id: 'gone', content: [{ type: 'text', text: 'done' }] },
       { id: 6, role: 'assistant', timestamp: 6, content: 7 },
     ])
-    resume.mockResolvedValue(LIVE)
     await openChat('odd', 'default')
     expect(said(getChat('odd')!.items)).toEqual(['user: Hello', 'assistant: Hi'])
     expect(getChat('odd')!.ready).toBe(true)
@@ -110,16 +74,15 @@ describe('rows Hermes saved in parts', () => {
 
 describe('a chat Hermes turns away', () => {
   it('is gone only when Hermes has no history for it and says it isn’t there', async () => {
-    history(new HermesError(404))
+    history(MISSING)
     resume.mockRejectedValue(refusal(4007, 'session not found'))
     await expect(openChat('deleted', 'default')).rejects.toThrow('session not found')
     expect(resume).toHaveBeenCalledTimes(1)
   })
 
   it('stops trying after missing history and a gateway not_found, even on a cold open', async () => {
-    history(new HermesError(404))
+    history(MISSING)
     resume.mockRejectedValueOnce(Object.assign(refusal(4001, 'invalid_params'), { reason: 'not_found' }))
-      .mockResolvedValue(LIVE)
     const opened = openChat('missing', 'default').catch((e: unknown) => e)
     await vi.advanceTimersByTimeAsync(1200)
     expect(await opened).toMatchObject({ reason: 'not_found' })
@@ -128,9 +91,8 @@ describe('a chat Hermes turns away', () => {
   })
 
   it('retries a lost subscription even with missing history', async () => {
-    history(new HermesError(404))
+    history(MISSING)
     resume.mockRejectedValueOnce(Object.assign(refusal(4001, 'invalid_params'), { reason: 'permission_denied' }))
-      .mockResolvedValue(LIVE)
     const opened = openChat('lost', 'default')
     await vi.advanceTimersByTimeAsync(1200)
     await opened
@@ -142,7 +104,6 @@ describe('a chat Hermes turns away', () => {
     resume
       .mockRejectedValueOnce(refusal(4007, 'session no longer live; retry resume'))
       .mockRejectedValueOnce(refusal(4009, 'session disconnect interrupt settling'))
-      .mockResolvedValue(LIVE)
     const opened = openChat('handoff', 'default')
     await vi.advanceTimersByTimeAsync(3000)
     await opened
@@ -172,7 +133,7 @@ describe('a chat Hermes turns away', () => {
     expect(said(getChat(id)!.items)).toEqual(['user: Hello'])
     expect(settled).toBe(false)
     // Asked to try again, it opens as soon as Hermes lets it.
-    resume.mockResolvedValue(LIVE)
+    resume.mockReset()
     readUnread()
     await opened
     expect(getChat(id)).toMatchObject({ runtimeId: 'rt', stalled: undefined })
@@ -189,7 +150,7 @@ describe('a chat Hermes turns away', () => {
   })
 
   it('isn’t called gone when Hermes has no history for it but refuses for another reason', async () => {
-    history(new HermesError(404))
+    history(MISSING)
     resume.mockRejectedValue(refusal(5000, 'resume failed'))
     const opened = openChat('empty', 'default')
     await vi.advanceTimersByTimeAsync(3500)
@@ -214,18 +175,17 @@ describe('a chat Hermes turns away', () => {
 it('attaches to the owner even when the other server lists a copy while history loads', async () => {
   const { setHermesIds } = await import('@/hermes/instance')
   const { noteAnswer, routeCall } = await import('@/hermes/route')
-  const { rpc } = await import('@/hermes/gateway')
   setHermesIds(['env', 'vps'])
   let finish!: () => void
   get.mockImplementation(async (path: string) => {
-    if (!path.includes('/messages')) throw new HermesError(404)
+    if (!path.includes('/messages')) throw MISSING
     return new Promise((resolve) => { finish = () => resolve({ messages: [] }) })
   })
   let destination: string | null = null
   resume.mockImplementationOnce(async () => {
-    const [method, params, , server] = vi.mocked(rpc).mock.calls.at(-1)!
+    const [method, params, , server] = rpc.mock.calls.at(-1)!
     destination = routeCall(method, params!, server).hermes
-    return LIVE
+    return { session_id: 'rt' }
   })
   const opening = openChat('late-list', 'default')
   await vi.advanceTimersByTimeAsync(0)
@@ -240,7 +200,7 @@ it.each(['working', 'missing', 'busy'])('ignores a late %s answer from the other
   const { setHermesIds } = await import('@/hermes/instance')
   setHermesIds(['env', 'vps'])
   const id = 'copied-' + answer
-  history(answer === 'missing' ? new HermesError(404) : [])
+  history(answer === 'missing' ? MISSING : [])
   let finish!: () => void
   resume.mockImplementationOnce(() => new Promise((resolve, reject) => {
     finish = () => answer === 'working'
@@ -264,13 +224,12 @@ it('recognises a fresh opening even after switching back to the first server', a
   setHermesIds(['env', 'vps'])
   let finish!: () => void
   get.mockImplementation(async (path: string) => {
-    if (!path.includes('/messages')) throw new HermesError(404)
+    if (!path.includes('/messages')) throw MISSING
     return new Promise((resolve) => { finish = () => resolve({ messages: [{ role: 'user', content: 'Old history' }] }) })
   })
   const first = openChat('round-trip', 'default')
   await vi.advanceTimersByTimeAsync(0)
   history([{ role: 'user', content: 'Fresh history', id: 1 }])
-  resume.mockResolvedValue(LIVE)
   await openChat('round-trip', 'vps~default')
   await openChat('round-trip', 'default')
   finish()
@@ -284,7 +243,6 @@ it('keeps a late page of older messages out of another copy', async () => {
   const { loadOlder } = await import('./chats')
   setHermesIds(['env', 'vps'])
   history(Array.from({ length: 500 }, (_, i) => ({ id: 501 + i, role: 'user', content: 'First' })))
-  resume.mockResolvedValue(LIVE)
   await openChat('earlier', 'default')
   let finish!: () => void
   get.mockImplementationOnce(() => new Promise((resolve) => {
@@ -296,4 +254,19 @@ it('keeps a late page of older messages out of another copy', async () => {
   finish()
   await reading
   expect(getChat('earlier')?.items).toEqual([])
+})
+
+it('opens, asks and answers in a browser that lets nothing be kept', async () => {
+  const kept = globalThis.localStorage
+  const closed = () => {
+    throw new Error('The operation is insecure.')
+  }
+  vi.stubGlobal('localStorage', { getItem: closed, setItem: closed, removeItem: closed, key: closed, length: 0 })
+  history([{ id: 1, role: 'user', timestamp: 1, content: 'Hello' }, { id: 2, role: 'assistant', timestamp: 2, content: 'Hi there.' }])
+  await openChat('unkept', 'default')
+  await send('unkept', 'What’s for dinner?')
+  emit('message.start')
+  emit('message.complete', { text: 'Prado at 8.' })
+  expect(said(getChat('unkept')!.items)).toEqual(['user: Hello', 'assistant: Hi there.', 'user: What’s for dinner?', 'assistant: Prado at 8.'])
+  vi.stubGlobal('localStorage', kept)
 })

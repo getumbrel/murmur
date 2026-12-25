@@ -1,6 +1,6 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { answer, asked, emit, get, resume, rpc, states, submits, until } from './fake-hermes'
 import type { ChatItem } from '@/features/chat/types'
-import type { GatewayEvent } from '@/hermes/gateway'
 import { gatewayWire } from '@shared/chat-wire.ts'
 
 // Messages sent while a reply is under way. One sent as usual (or /steer)
@@ -9,41 +9,16 @@ import { gatewayWire } from '@shared/chat-wire.ts'
 // the chat, which the reply carries on past, and is asked once the reply is
 // done; a reply stopped or failed gives its words back.
 
-type Saved = { id: number; role: string; timestamp: number; content: string }
-const LISBON: Saved[] = [{ id: 1, role: 'user', timestamp: 1, content: 'Plan a trip to Lisbon' }]
-const get = vi.fn(async (): Promise<{ messages: Saved[] }> => ({ messages: LISBON }))
-const rpc = vi.fn(async (method: string, _params?: Record<string, unknown>): Promise<unknown> =>
-  method === 'session.resume' ? { session_id: 'rt', running: true } : {},
-)
-const reconnect: ((state: string, hermes: null) => void)[] = []
-const events: ((ev: GatewayEvent) => void)[] = []
-vi.mock('@/hermes/rest', () => ({ api: { get: () => get() }, HermesError: class extends Error {} }))
-vi.mock('@/hermes/gateway', () => ({
-  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn), onRequest: () => {}, onModel: () => {}, onState: (fn: typeof reconnect[number]) => reconnect.push(fn) },
-  rpc: (method: string, params: Record<string, unknown>) => rpc(method, params),
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
-  whenOpen: async () => {},
-  whenRestarted: async () => {},
-}))
-vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
-vi.stubGlobal('window', { addEventListener: () => {}, setTimeout, clearTimeout })
-const stored = new Map<string, string>()
-vi.stubGlobal('localStorage', {
-  getItem: (k: string) => stored.get(k) ?? null,
-  setItem: (k: string, v: string) => void stored.set(k, v),
-  removeItem: (k: string) => void stored.delete(k),
-})
-
 const { changeCourse, changeNext, getChat, heldBack, leaveChat, openChat, readUnread, regenerate, send, sendNext, stop, takeBack, useChats, wireChats } = await import('./chats')
 const { held } = await import('./outbox')
+
+type Saved = { id: number; role: string; timestamp: number; content: string }
+const LISBON: Saved[] = [{ id: 1, role: 'user', timestamp: 1, content: 'Plan a trip to Lisbon' }]
 
 const said = (items: ChatItem[]) =>
   items.flatMap((i) =>
     i.kind === 'user' || i.kind === 'assistant' || i.kind === 'next' ? [`${i.kind}: ${i.text}`] : i.kind === 'notice' ? [`notice: ${i.text}`] : [],
   )
-const emit = (type: string, payload: Record<string, unknown> = {}) =>
-  events.forEach((fn) => fn({ type, session_id: 'rt', payload } as unknown as GatewayEvent))
-const submits = () => rpc.mock.calls.filter(([method]) => method === 'prompt.submit').map(([, params]) => params)
 
 let n = 0
 /** A chat with a reply under way. */
@@ -55,15 +30,17 @@ async function replying() {
   return id
 }
 
-beforeAll(() => wireChats())
+beforeAll(() => {
+  vi.useFakeTimers()
+  wireChats()
+})
+afterAll(() => void vi.useRealTimers())
 beforeEach(() => {
-  get.mockImplementation(async () => ({ messages: LISBON }))
-  rpc.mockClear()
-  rpc.mockImplementation(async (method: string) => {
-    if (method === 'session.resume') return { session_id: 'rt', running: true }
-    if (method === 'session.steer') return { status: 'queued' }
-    return method === 'prompt.submit' ? { status: 'streaming', user_row_id: 2 } : {}
-  })
+  get.mockResolvedValue({ messages: LISBON })
+  resume.mockResolvedValue({ session_id: 'rt', running: true })
+  rpc.mockImplementation(async (method) =>
+    method === 'session.steer' ? { status: 'queued' } : method === 'prompt.submit' ? { status: 'streaming', user_row_id: 2 } : answer(method),
+  )
 })
 
 describe('a message for after the reply', () => {
@@ -73,7 +50,7 @@ describe('a message for after the reply', () => {
     emit('message.delta', { text: 'Alfama.' })
     expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'assistant: Day one: Alfama.', 'next: Then find a hotel'])
     expect(getChat(id)!.status).toBe('working')
-    expect(rpc.mock.calls.filter(([method]) => method === 'prompt.submit' || method === 'session.steer')).toEqual([])
+    expect([...submits(), ...asked('session.steer')]).toEqual([])
     // Kept meanwhile, for a page closed before the reply ends to give it back; not while it's here.
     expect(held(id)).toEqual([expect.objectContaining({ text: 'Then find a hotel' })])
     expect(heldBack(id)).toEqual([])
@@ -88,8 +65,8 @@ describe('a message for after the reply', () => {
     expect(getChat(id)!.items.at(-1)).toMatchObject({ kind: 'user', id: waiting.id, text: 'Then find a hotel' })
     expect(getChat(id)!.status).toBe('thinking')
     // Queued, in case Hermes is still wrapping the last reply up.
-    await vi.waitFor(() => expect(submits()).toEqual([expect.objectContaining({ text: 'Then find a hotel', queued: true })]))
-    await vi.waitFor(() => expect(getChat(id)!.items.at(-1)).toMatchObject({ rowId: 2 }))
+    await until(() => expect(submits()).toEqual([expect.objectContaining({ text: 'Then find a hotel', queued: true })]))
+    await until(() => expect(getChat(id)!.items.at(-1)).toMatchObject({ rowId: 2 }))
     expect(held(id)).toEqual([])
 
     // Its reply is this page's own, not one begun elsewhere (nothing read back).
@@ -113,14 +90,14 @@ describe('a message for after the reply', () => {
     await sendNext(id, 'And a dinner spot')
     emit('message.complete', { text: 'Day one: Alfama.', status: 'complete' })
     expect(said(getChat(id)!.items).slice(-2)).toEqual(['user: Then find a hotel', 'next: And a dinner spot'])
-    await vi.waitFor(() => expect(submits()).toHaveLength(1))
+    await until(() => expect(submits()).toHaveLength(1))
 
     emit('message.start')
     emit('message.delta', { text: 'Casa do Largo.' })
     expect(said(getChat(id)!.items).slice(-3)).toEqual(['user: Then find a hotel', 'next: And a dinner spot', 'assistant: Casa do Largo.'])
     emit('message.complete', { text: 'Casa do Largo.', status: 'complete' })
     expect(said(getChat(id)!.items).slice(-1)).toEqual(['user: And a dinner spot'])
-    await vi.waitFor(() => expect(submits().map((p) => p?.text)).toEqual(['Then find a hotel', 'And a dinner spot']))
+    await until(() => expect(submits().map((p) => p?.text)).toEqual(['Then find a hotel', 'And a dinner spot']))
   })
 
   it('comes back to the message box when the reply is stopped, never having reached Hermes', async () => {
@@ -164,7 +141,7 @@ describe('a message for after the reply', () => {
     expect(said(page.getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'next: Then find a hotel'])
     expect(page.heldBack(id)).toEqual([])
     emit('message.complete', { text: 'Day one: Alfama.', status: 'complete' })
-    await vi.waitFor(() => expect(submits()).toEqual([expect.objectContaining({ text: 'Then find a hotel', queued: true })]))
+    await until(() => expect(submits()).toEqual([expect.objectContaining({ text: 'Then find a hotel', queued: true })]))
   })
 
   it('comes back to the message box in a page opened once the reply is over', async () => {
@@ -185,7 +162,7 @@ describe('a message for after the reply', () => {
       return {}
     })
     emit('message.complete', { text: 'Day one: Alfama.', status: 'complete' })
-    await vi.waitFor(() => expect(getChat(id)!.status).toBe('error'))
+    await until(() => expect(getChat(id)!.status).toBe('error'))
     expect(getChat(id)!.items.at(-2)).toMatchObject({ kind: 'user', text: 'Then find a hotel' })
     expect(getChat(id)!.items.at(-1)).toMatchObject({ kind: 'error', retryable: true })
   })
@@ -200,8 +177,8 @@ describe('a message sent mid-reply', () => {
     await stop(id)
     const voice = spoken ? { interrupted: true, context: 'Lisbon' } : undefined
     const sending = send(id, 'Keep it cheap', [], { voice })
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(rpc.mock.calls.some(([m]) => m === 'session.steer')).toBe(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(asked('session.steer')).toEqual([])
     expect(submits()).toEqual([])
     expect(held(id).map((m) => m.text)).toContain('Keep it cheap')
     emit('message.delta', { text: 'Alfama.' })
@@ -226,7 +203,7 @@ describe('a message sent mid-reply', () => {
     })
     await stop(id)
     const sending = send(id, 'Keep it cheap')
-    await vi.waitFor(() => expect(idle).toBeDefined())
+    await until(() => expect(idle).toBeDefined())
     expect(submits()).toEqual([])
     idle()
     await sending
@@ -237,7 +214,7 @@ describe('a message sent mid-reply', () => {
   it('steers the reply, which stays the answer to the message that started it', async () => {
     const id = await replying()
     await send(id, 'Keep it cheap')
-    expect(rpc.mock.calls.filter(([method]) => method === 'session.steer')).toEqual([['session.steer', expect.objectContaining({ text: 'Keep it cheap' })]])
+    expect(asked('session.steer')).toEqual([expect.objectContaining({ text: 'Keep it cheap' })])
     emit('message.complete', { text: 'Day one: Alfama.', status: 'complete', persisted_turn: { user_row_id: 1, final_assistant_row_id: 2 } })
     expect(getChat(id)!.items.find((i) => i.kind === 'user' && i.text === 'Plan a trip to Lisbon')).toMatchObject({ rowId: 1 })
     expect(mine(id)).toMatchObject({ steered: true })
@@ -254,7 +231,7 @@ describe('a message sent mid-reply', () => {
     const sending = send(id, 'Keep it cheap')
     emit('message.delta', { text: 'Alfama.' })
     expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'assistant: Day one: Alfama.', 'user: Keep it cheap'])
-    await vi.waitFor(() => expect(rpc.mock.calls.some(([method]) => method === 'session.steer')).toBe(true))
+    await until(() => expect(asked('session.steer')).not.toEqual([]))
     taken()
     await sending
     expect(mine(id)).toMatchObject({ steering: true })
@@ -283,7 +260,7 @@ describe('a message sent mid-reply', () => {
       ],
     }))
     emit('message.start')
-    await vi.waitFor(() => expect(mine(id)).toMatchObject({ id: sent, rowId: 3, at }))
+    await until(() => expect(mine(id)).toMatchObject({ id: sent, rowId: 3, at }))
     expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'assistant: Day one: Alfama.', 'user: Keep it cheap'])
     // It started that turn: its answer is its own.
     expect(mine(id)).not.toHaveProperty('steered')
@@ -316,7 +293,7 @@ describe('a message sent mid-reply', () => {
       const picked = await changeNext(id, getChat(id)!.items.at(-1)!.id, action === 'now' ? 'now' : 'edit')
       if (action === 'edit') void send(id, picked!)
     }
-    await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === 'session.steer')).toBe(true))
+    await until(() => expect(asked('session.steer')).not.toEqual([]))
     expect(submits()).toEqual([])
     const payload = {
       status: 'complete', text: 'Day one.',
@@ -324,7 +301,7 @@ describe('a message sent mid-reply', () => {
     }
     wire.event({ type: 'message.complete', session_id: 'rt', execution_generation: 7, payload })
     emit('message.complete', payload)
-    await vi.waitFor(() => expect(submits()).toEqual([expect.objectContaining({ text })]))
+    await until(() => expect(submits()).toEqual([expect.objectContaining({ text })]))
     emit('message.start')
     emit('message.complete', { text: 'Walk.', persisted_turn: { user_row_id: 3, final_assistant_row_id: 4, submission_id: 'second' } })
     expect(said(getChat(id)!.items).slice(-3)).toEqual(['assistant: Day one.', 'user: Keep it cheap', 'assistant: Walk.'])
@@ -340,7 +317,7 @@ describe('a message sent mid-reply', () => {
       return method === 'session.resume' ? { session_id: 'rt', running: true } : {}
     })
     await send(id, 'Keep it cheap')
-    await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === 'session.resume')).toBe(true))
+    await until(() => expect(asked('session.resume')).not.toEqual([]))
     emit('error', { message: 'The reply failed' })
     get.mockResolvedValue({ messages: [...LISBON, { id: 2, role: 'user', timestamp: 2, content: 'Keep it cheap' }] })
     await regenerate(id)
@@ -365,8 +342,8 @@ describe('a message sent mid-reply', () => {
         changeNext(id, getChat(id)!.items.at(-1)!.id, 'now')
       } else if (action === 'change') expect(changeCourse(id, text)).toBe(true)
       else await send(id, text)
-      await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === 'session.resume')).toBe(true))
-      expect(rpc.mock.calls.filter(([m]) => m === (action === 'change' ? 'session.redirect' : 'session.steer'))).toHaveLength(1)
+      await until(() => expect(asked('session.resume')).not.toEqual([]))
+      expect(asked(action === 'change' ? 'session.redirect' : 'session.steer')).toHaveLength(1)
       expect(submits()).toEqual([])
       expect(held(id)).toMatchObject([{ text, after: 1 }])
       const answer = { id: 2, role: 'assistant', timestamp: 2, content: 'Day one: Alfama.' }
@@ -377,7 +354,7 @@ describe('a message sent mid-reply', () => {
         status: 'complete', text: rows.at(-1)!.content,
         persisted_turn: { user_row_id: 1, final_assistant_row_id: rows.at(-1)!.id },
       })
-      await vi.waitFor(() => expect(getChat(id)!.items.filter((i) => i.kind === 'user').map((i) => i.rowId)).toEqual(saved ? [1, 3] : [1]))
+      await until(() => expect(getChat(id)!.items.filter((i) => i.kind === 'user').map((i) => i.rowId)).toEqual(saved ? [1, 3] : [1]))
       expect(submits()).toEqual([])
       expect(takeBack(id)).toEqual(saved ? [] : [text])
       expect(held(id)).toEqual([])
@@ -448,7 +425,7 @@ describe('a message sent while the agent is only thinking', () => {
     await send(id, 'Make it Porto', [], { voice: {} })
     await sendNext(id, 'Then find a hotel')
     changeNext(id, getChat(id)!.items.at(-1)!.id, 'now')
-    await vi.waitFor(() => expect(corrections()).toEqual(['session.steer', 'session.steer']))
+    await until(() => expect(corrections()).toEqual(['session.steer', 'session.steer']))
   })
 })
 
@@ -464,7 +441,7 @@ describe('picking a waiting message', () => {
     const page = await reopen(id)
     expect(said(page.getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'next: Keep this'])
     emit('message.complete', { status: 'complete' })
-    await vi.waitFor(() => expect(submits().map((p) => p?.text)).toEqual(['Keep this']))
+    await until(() => expect(submits().map((p) => p?.text)).toEqual(['Keep this']))
   })
 
   it('never sends a message twice if the reply ended while the menu was open', async () => {
@@ -475,8 +452,8 @@ describe('picking a waiting message', () => {
     changeNext(id, pick, 'now')
     expect(await changeNext(id, pick, 'edit')).toBeUndefined()
     changeNext(id, pick, 'back')
-    await vi.waitFor(() => expect(submits()).toHaveLength(1))
-    expect(rpc.mock.calls.some(([m]) => m === 'session.steer')).toBe(false)
+    await until(() => expect(submits()).toHaveLength(1))
+    expect(asked('session.steer')).toEqual([])
   })
 
   it('returns a refused change to the box without stopping or resending', async () => {
@@ -484,7 +461,7 @@ describe('picking a waiting message', () => {
     rpc.mockClear()
     rpc.mockResolvedValueOnce({ status: 'rejected' })
     expect(changeCourse(id, 'Stay home')).toBe(true)
-    await vi.waitFor(() => expect(getChat(id)!.returned).toHaveLength(1))
+    await until(() => expect(getChat(id)!.returned).toHaveLength(1))
     expect(takeBack(id)).toEqual(['Stay home'])
     expect(held(id)).toEqual([])
     expect(rpc.mock.calls.map(([m]) => m)).toEqual(['session.redirect'])
@@ -501,7 +478,7 @@ describe('a correction whose acknowledgement was lost', () => {
     rpc.mockClear()
     rpc.mockRejectedValueOnce(new Error('Lost connection to Hermes'))
     await send(id, note.content)
-    await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === 'session.resume')).toBe(true))
+    await until(() => expect(asked('session.resume')).not.toEqual([]))
   }
   const done = (row: Saved) => emit('message.complete', {
     status: 'complete', text: row.content, persisted_turn: { user_row_id: row.id - 1, final_assistant_row_id: row.id },
@@ -513,16 +490,16 @@ describe('a correction whose acknowledgement was lost', () => {
     rpc.mockClear()
     rpc.mockRejectedValueOnce(new Error('Lost connection to Hermes'))
     changeNext(id, getChat(id)!.items.at(-1)!.id, 'now')
-    await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === 'session.resume')).toBe(true))
+    await until(() => expect(asked('session.resume')).not.toEqual([]))
     get.mockResolvedValue({ messages: [...LISBON, first] })
     emit('message.complete', { status: 'complete', text: first.content })
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await vi.advanceTimersByTimeAsync(10)
     expect(takeBack(id)).toEqual([])
     emit('message.start')
     emit('message.delta', { text: last.content })
     get.mockResolvedValue({ messages: [...LISBON, first, note, last] })
     emit('message.complete', { status: 'complete', text: last.content })
-    await vi.waitFor(() => expect(held(id)).toEqual([]))
+    await until(() => expect(held(id)).toEqual([]))
     expect(takeBack(id)).toEqual([])
     expect(submits()).toEqual([])
   })
@@ -535,7 +512,7 @@ describe('a correction whose acknowledgement was lost', () => {
     expect(page.getChat(id)!.items.at(-1)).toMatchObject({ checkingAfter: 1 })
     get.mockResolvedValue({ messages: [...LISBON, first, note, last] })
     done(last)
-    await vi.waitFor(() => expect(held(id)).toEqual([]))
+    await until(() => expect(held(id)).toEqual([]))
     expect(page.takeBack(id)).toEqual([])
     expect(submits()).toEqual([])
   })
@@ -548,7 +525,7 @@ describe('a correction whose acknowledgement was lost', () => {
     emit('message.start')
     get.mockResolvedValue({ messages: [...LISBON, first, { ...note, content: note.content + '\nNo taxis' + (exact ? '' : ' today') }, last] })
     done(last)
-    await vi.waitFor(() => expect(getChat(id)!.items.at(-2)).toMatchObject({ rowId: 3 }))
+    await until(() => expect(getChat(id)!.items.at(-2)).toMatchObject({ rowId: 3 }))
     expect(takeBack(id)).toEqual(exact ? [] : [note.content])
     expect(held(id)).toEqual([])
     expect(submits()).toEqual([])
@@ -557,24 +534,17 @@ describe('a correction whose acknowledgement was lost', () => {
   it('checks again after history comes back, even when the first retries all failed', async () => {
     const id = await replying()
     await lose(id)
-    vi.useFakeTimers()
-    Object.assign(window, { setTimeout, clearTimeout })
-    try {
-      get.mockRejectedValue(new Error('Offline'))
-      done(first)
-      await vi.advanceTimersByTimeAsync(5600)
-      expect(held(id)).toHaveLength(1)
-      get.mockResolvedValue({ messages: [...LISBON, first] })
-      readUnread()
-      leaveChat(id)
-      await openChat(id, 'default')
-      await vi.advanceTimersByTimeAsync(100)
-      expect(takeBack(id)).toEqual([note.content])
-      expect(takeBack(id)).toEqual([])
-    } finally {
-      vi.useRealTimers()
-      Object.assign(window, { setTimeout, clearTimeout })
-    }
+    get.mockRejectedValue(new Error('Offline'))
+    done(first)
+    await vi.advanceTimersByTimeAsync(5600)
+    expect(held(id)).toHaveLength(1)
+    get.mockResolvedValue({ messages: [...LISBON, first] })
+    readUnread()
+    leaveChat(id)
+    await openChat(id, 'default')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(takeBack(id)).toEqual([note.content])
+    expect(takeBack(id)).toEqual([])
   })
 
   it('distinguishes a confirmed empty history from a failed read on Try again', async () => {
@@ -600,14 +570,14 @@ it('keeps the real completion when a running snapshot arrives late', async () =>
     return {}
   })
   await send(id, 'Keep it cheap')
-  await vi.waitFor(() => expect(resume).toBeDefined())
+  await until(() => expect(resume).toBeDefined())
   get.mockResolvedValue({ messages: [...LISBON, { ...LISBON[0], id: 2, content: 'Keep it cheap' }] })
   emit('message.complete', { status: 'complete', continuing: true })
   emit('message.start')
   emit('message.complete', { status: 'complete', persisted_turn: { user_row_id: 2 } })
-  await vi.waitFor(() => expect(held(id)).toEqual([]))
+  await until(() => expect(held(id)).toEqual([]))
   resume()
-  await new Promise((resolve) => setTimeout(resolve, 0))
+  await vi.advanceTimersByTimeAsync(0)
   expect(getChat(id)!.status).toBe('idle')
   await sendNext(id, 'Tomorrow')
   expect(submits()).toEqual([expect.objectContaining({ text: 'Tomorrow' })])
@@ -622,9 +592,9 @@ it('asks once after Stop even if the first reconnect also drops', async () => {
     return { status: 'queued' }
   })
   await stop(id)
-  await vi.waitFor(() => expect(getChat(id)!.runtimeId).toBeUndefined())
+  await until(() => expect(getChat(id)!.runtimeId).toBeUndefined())
   const sending = send(id, 'Keep it cheap')
-  reconnect[0]('open', null)
+  states[0]('open', null)
   await sending
   expect(submits()).toEqual([expect.objectContaining({ text: 'Keep it cheap' })])
 })
@@ -641,7 +611,7 @@ describe('a waiting message shared by two tabs', () => {
     expect(other.getChat(id)?.items.at(-1)).toMatchObject({ kind: 'next', id: item.id })
     if (choice !== 'wait') await other.changeNext(id, item.id, choice)
     emit('message.complete', { status: 'complete', text: 'Day one.', persisted_turn: { user_row_id: 1 } })
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await vi.advanceTimersByTimeAsync(20)
     const messages = rpc.mock.calls.filter(([m]) => m === 'session.steer' || m === 'prompt.submit')
     expect(messages.map(([m]) => m)).toEqual(choice === 'now' ? ['session.steer'] : choice === 'wait' ? ['prompt.submit'] : [])
     expect(getChat(id)?.items.some((i) => i.kind === 'next')).toBe(false)
@@ -655,7 +625,7 @@ it('remembers an automatic submission before its receipt and recognises it on re
   await sendNext(id, text)
   rpc.mockImplementation(async () => new Promise(() => {}))
   emit('message.complete', { status: 'complete', text: 'Day one.', persisted_turn: { user_row_id: 1, final_assistant_row_id: 2 } })
-  await vi.waitFor(() => expect(submits()).toHaveLength(1))
+  await until(() => expect(submits()).toHaveLength(1))
   expect(submits()[0]?.submission_id).toEqual(expect.any(String))
   expect(held(id)).toMatchObject([{ checking: true, submission: submits()[0]?.submission_id, after: 2 }])
   get.mockResolvedValue({ messages: [...LISBON,
@@ -666,7 +636,7 @@ it('remembers an automatic submission before its receipt and recognises it on re
   expect(said(page.getChat(id)!.items).filter((line) => line.includes(text))).toEqual(['user: ' + text])
   expect(held(id)).toEqual([])
   emit('message.complete', { status: 'complete', text: 'Done', persisted_turn: { user_row_id: 3 } })
-  await new Promise((resolve) => setTimeout(resolve, 20))
+  await vi.advanceTimersByTimeAsync(20)
   expect(submits()).toHaveLength(1)
 })
 
@@ -688,7 +658,7 @@ it.each([true, false])('keeps a repeated correction separate from the first ques
     ...(saved ? [{ id: 3, role: 'user', timestamp: 3, content: 'Try again' }] : []),
   ] })
   const page = await reopen(id, { running: false })
-  if (!saved) await vi.waitFor(() => expect(page.getChat(id)?.returned).toHaveLength(1))
+  if (!saved) await until(() => expect(page.getChat(id)?.returned).toHaveLength(1))
   expect(page.takeBack(id)).toEqual(saved ? [] : ['Try again'])
   expect(held(id)).toEqual([])
 })
@@ -713,7 +683,7 @@ it.each([
     get.mockResolvedValue({ messages })
     emit('message.complete', { text: 'Walk.', persisted_turn: { user_row_id: 3, final_assistant_row_id: 4 } })
   }
-  await vi.waitFor(() => expect(held(id)).toEqual([]))
+  await until(() => expect(held(id)).toEqual([]))
   expect(page.takeBack(id)).toEqual([])
   expect(said(page.getChat(id)!.items).slice(-2)).toEqual(['user: Keep it cheap\nNo taxis', 'assistant: Walk.'])
 })
@@ -722,10 +692,10 @@ it('gives back Send now if Hermes took the words but never saved them', async ()
   const id = await replying()
   await sendNext(id, 'Include receipts')
   await changeNext(id, getChat(id)!.items.at(-1)!.id, 'now')
-  await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === 'session.steer')).toBe(true))
+  await until(() => expect(asked('session.steer')).not.toEqual([]))
   get.mockResolvedValue({ messages: [...LISBON, { id: 2, role: 'assistant', timestamp: 2, content: 'Day one.' }] })
   emit('message.complete', { text: 'Day one.', persisted_turn: { user_row_id: 1, final_assistant_row_id: 2 } })
-  await vi.waitFor(() => expect(getChat(id)?.returned).toHaveLength(1), { timeout: 3000 })
+  await until(() => expect(getChat(id)?.returned).toHaveLength(1), 3000)
   expect(takeBack(id)).toEqual(['Include receipts'])
   expect(takeBack(id)).toEqual([])
   expect(submits()).toEqual([])
@@ -736,7 +706,7 @@ it('checks history before Try again after a lost Ask next receipt', async () => 
   await sendNext(id, 'And lunch')
   rpc.mockRejectedValueOnce(new Error('Lost connection to Hermes'))
   emit('message.complete', { text: 'Day one.', persisted_turn: { user_row_id: 1, final_assistant_row_id: 2 } })
-  await vi.waitFor(() => expect(getChat(id)?.status).toBe('error'))
+  await until(() => expect(getChat(id)?.status).toBe('error'))
   get.mockResolvedValue({ messages: [...LISBON,
     { id: 2, role: 'assistant', timestamp: 2, content: 'Day one.' },
     { id: 3, role: 'user', timestamp: 3, content: 'And lunch' },
@@ -763,7 +733,7 @@ it('announces the saved reply once even if Ask next starts while its history com
     get: async <T>() => {
       if (!submits().length) {
         emit('message.complete', { text: 'Alfama.', status: 'complete', persisted_turn: { user_row_id: 1 } })
-        await vi.waitFor(() => expect(submits()).toEqual([expect.objectContaining({ text: 'Then find a hotel', queued: true })]))
+        await until(() => expect(submits()).toEqual([expect.objectContaining({ text: 'Then find a hotel', queued: true })]))
         working = true
       }
       return { messages } as T

@@ -1,21 +1,8 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
-import type { GatewayEvent } from '@/hermes/gateway'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { emit, get, resume } from './fake-hermes'
 import type { ChatItem } from '@/features/chat/types'
 
 // A chat Hermes has summarized, as this store reads it back and watches it happen.
-
-const listeners: ((ev: GatewayEvent) => void)[] = []
-const get = vi.fn()
-vi.mock('@/hermes/rest', () => ({ api: { get: (path: string) => get(path) }, HermesError: class extends Error {} }))
-vi.mock('@/hermes/gateway', () => ({
-  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => listeners.push(fn), onRequest: () => {}, onModel: () => {}, onState: () => {} },
-  rpc: vi.fn(async (method: string) => (method === 'session.resume' ? { session_id: 'rt', running: true } : {})),
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
-  whenOpen: async () => {},
-  whenRestarted: async () => {},
-}))
-vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
-vi.stubGlobal('window', { addEventListener: () => {}, setTimeout })
 
 const { carried, getChat, openChat, wireChats } = await import('./chats')
 
@@ -30,10 +17,9 @@ const said = (items: ChatItem[]) =>
       ? `${i.kind}: ${i.text}`
       : `${i.kind}: ${'status' in i ? i.status : ''}`,
   )
-const emit = (type: string, payload: Record<string, unknown> = {}) =>
-  listeners.forEach((fn) => fn({ type, session_id: 'rt', payload } as GatewayEvent))
 
 beforeAll(() => wireChats())
+beforeEach(() => void resume.mockResolvedValue({ session_id: 'rt', running: true }))
 
 describe('a chat Hermes has summarized', () => {
   it('reads back every message, with a step where Hermes summarized them', async () => {

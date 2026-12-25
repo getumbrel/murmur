@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { asked, emit, events, get, rpc, stored, submits } from './fake-hermes'
 import { gatewayWire } from '@shared/chat-wire.ts'
 import type { ChatItem } from '@/features/chat/types'
 import type { GatewayEvent } from '@/hermes/gateway'
@@ -8,35 +9,15 @@ import type { GatewayEvent } from '@/hermes/gateway'
 // then don't go, the chat stays as Hermes has it, the new words there to try again: not the old
 // thread back, which Hermes no longer has.
 
+const { getChat, heldBack, leaveChat, openChat, recoverQuestion, regenerate, resend, retryOnServer, sendNext, useChats, wireChats } = await import('./chats')
+
 const SAVED = [
   { id: 1, role: 'user', timestamp: 1, content: 'Plan a trip to Lisbon' },
   { id: 2, role: 'assistant', timestamp: 2, content: 'Day one: Alfama.' },
 ]
-const get = vi.fn(async () => ({ messages: SAVED }))
-const rpc = vi.fn()
-const events: ((ev: GatewayEvent) => void)[] = []
-vi.mock('@/hermes/rest', () => ({ hermesHeaders: (headers: object) => headers, api: { get: () => get() }, HermesError: class extends Error {} }))
-vi.mock('@/hermes/gateway', () => ({
-  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn), onRequest: () => {}, onModel: () => {}, onState: () => {} },
-  rpc: (method: string, params: Record<string, unknown>) => rpc(method, params),
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
-  whenOpen: async () => {},
-  whenRestarted: async () => {},
-}))
-vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
-vi.stubGlobal('window', { addEventListener: () => {}, setTimeout, clearTimeout })
-const stored = new Map<string, string>()
-vi.stubGlobal('localStorage', {
-  getItem: (k: string) => stored.get(k) ?? null,
-  setItem: (k: string, v: string) => void stored.set(k, v),
-  removeItem: (k: string) => void stored.delete(k),
-})
-
-const { getChat, heldBack, leaveChat, openChat, recoverQuestion, regenerate, resend, retryOnServer, sendNext, useChats, wireChats } = await import('./chats')
 
 const shown = (items: ChatItem[]) =>
   items.flatMap((i) => (i.kind === 'user' || i.kind === 'assistant' ? [`${i.kind}: ${i.text}`] : i.kind === 'error' ? ['error'] : []))
-const submits = () => rpc.mock.calls.filter(([m]) => m === 'prompt.submit').map(([, p]) => p as Record<string, unknown>)
 const lost = (rewound: boolean) => Object.assign(new Error('Lost connection to Hermes'), rewound ? { rewound } : {})
 
 let n = 0
@@ -51,10 +32,7 @@ async function opened(submit: () => unknown) {
 }
 
 beforeAll(() => wireChats())
-beforeEach(() => {
-  rpc.mockReset()
-  get.mockReset()
-})
+beforeEach(() => void get.mockResolvedValue({ messages: SAVED }))
 
 describe('an edit that doesn’t go', () => {
   it('on a gateway Hermes, which cut the chat already: the chat as Hermes has it, the edit there to try again', async () => {
@@ -233,12 +211,9 @@ describe('a draft after a cut', () => {
   const text = 'Keep my question'
   const later = { id: 5, role: 'user', timestamp: 5, content: 'A different turn' }
   const reply = { id: 6, role: 'assistant', timestamp: 6, content: 'New reply' }
-  const emit = (type: string, payload = {}) => events.forEach((on) => on({ type, session_id: 'rt', payload } as GatewayEvent))
   const durable = () => [...stored.values()].some((value) => value.includes(text))
 
   beforeEach(() => {
-    stored.clear()
-    get.mockResolvedValue({ messages: SAVED })
     let offered = true
     vi.stubGlobal('fetch', async (path: string) => {
       if (path.endsWith('/recover')) return Response.json(offered ? { question: { key: 'k', row: 3, text, submission: 'our-id' } } : {})
@@ -507,7 +482,7 @@ describe('a claim in flight', () => {
     expect(result.status).toBe(accepted ? 'working' : 'error')
     expect(result.items.map((i) => i.kind)).toEqual(accepted ? ['user', 'next'] : ['user', 'error', 'next'])
     expect(result.items.at(-1)).toMatchObject({ text: 'Next question' })
-    expect(rpc.mock.calls.filter(([m]) => m === 'session.resume')).toHaveLength(accepted ? 1 : 0)
+    expect(asked('session.resume')).toHaveLength(accepted ? 1 : 0)
     expect(submits()).toEqual([])
   })
 
@@ -529,9 +504,7 @@ describe('a claim in flight', () => {
   it('keeps a reaction and restores the error when the claim fails', async () => {
     const id = await stopped()
     await expect(retryOnServer(id, async () => {
-      events.forEach((on) => on({ type: 'message.reaction', session_id: 'rt', payload: {
-        row_id: 1, role: 'user', reactions: [{ emoji: '👍', author: 'agent' }],
-      } } as unknown as GatewayEvent))
+      emit('message.reaction', { row_id: 1, role: 'user', reactions: [{ emoji: '👍', author: 'agent' }] })
       throw lost(false)
     })).rejects.toThrow()
     expect(getChat(id)?.status).toBe('error')

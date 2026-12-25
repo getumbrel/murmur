@@ -1,4 +1,5 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { asked, emit, events, get, models, requests, resume, rpc, submits, until } from './fake-hermes'
 import type { ChatItem } from '@/features/chat/types'
 import type { GatewayEvent, ServerRequest } from '@/hermes/gateway'
 
@@ -8,49 +9,11 @@ import type { GatewayEvent, ServerRequest } from '@/hermes/gateway'
 // on as the new kind names it; and what's sent after goes there, never to the
 // old kind's live connection.
 
-type ModelHandler = (model: 'legacy' | 'gateway', hermes: string | null, was: 'legacy' | 'gateway' | undefined) => void
+const { answerApproval, answerQuestion, getChat, openChat, send, sendNext, wireChats } = await import('./chats')
 
-const events: ((ev: GatewayEvent) => void)[] = []
-const requests: ((req: ServerRequest) => boolean | void)[] = []
-const models: ModelHandler[] = []
 /** What Hermes names the chat's live connection: a runtime of its own on the dashboard, the chat itself on the gateway. */
 let kind: 'legacy' | 'gateway' = 'legacy'
 let running = true
-const rpc = vi.fn(async (method: string, params: Record<string, unknown> = {}): Promise<unknown> => {
-  if (method === 'session.resume') {
-    const id = String(params.session_id)
-    return { session_id: kind === 'gateway' ? id : `${id}-rt`, running }
-  }
-  if (method === 'prompt.submit') return { status: 'streaming' }
-  return {}
-})
-vi.mock('@/hermes/rest', () => ({
-  api: { get: async (path: string) => (path.includes('/messages') ? { messages: [{ id: 1, role: 'user', timestamp: 1, content: 'Plan Lisbon' }] } : {}) },
-  HermesError: class extends Error {},
-}))
-vi.mock('@/hermes/gateway', () => ({
-  gateway: {
-    onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn),
-    onRequest: (fn: (req: ServerRequest) => boolean | void) => requests.push(fn),
-    onState: () => {},
-    onModel: (fn: ModelHandler) => models.push(fn),
-  },
-  rpc: (method: string, params?: Record<string, unknown>) => rpc(method, params),
-  wireOf: async () => undefined,
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
-  whenOpen: async () => {},
-  whenRestarted: async () => {},
-}))
-vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
-vi.stubGlobal('window', { addEventListener: () => {}, setTimeout, clearTimeout })
-const stored = new Map<string, string>()
-vi.stubGlobal('localStorage', {
-  getItem: (k: string) => stored.get(k) ?? null,
-  setItem: (k: string, v: string) => void stored.set(k, v),
-  removeItem: (k: string) => void stored.delete(k),
-})
-
-const { answerApproval, answerQuestion, getChat, openChat, send, sendNext, wireChats } = await import('./chats')
 
 /** Hermes came back the other way. */
 function restartAs(model: 'legacy' | 'gateway') {
@@ -76,7 +39,7 @@ const ask = (method: 'approval' | 'clarify', id: string, session_id: string) => 
 }
 const cards = (items: ChatItem[]) =>
   items.flatMap((i) => (i.kind === 'approval' || i.kind === 'clarify' ? [`${i.kind} ${i.status}`] : []))
-const submits = () => rpc.mock.calls.filter(([m]) => m === 'prompt.submit').map(([, p]) => p?.session_id)
+const sentTo = () => submits().map((p) => p.session_id)
 
 let n = 0
 /** A chat open on screen, on the kind Hermes is now. */
@@ -87,10 +50,12 @@ async function opened() {
 }
 
 beforeAll(() => wireChats())
+afterEach(() => void vi.useRealTimers())
 beforeEach(() => {
-  rpc.mockClear()
   kind = 'legacy'
   running = true
+  get.mockImplementation(async (path) => (path.includes('/messages') ? { messages: [{ id: 1, role: 'user', timestamp: 1, content: 'Plan Lisbon' }] } : {}))
+  resume.mockImplementation(async (chat) => ({ session_id: kind === 'gateway' ? chat?.session_id : `${chat?.session_id}-rt`, running }))
 })
 
 it('stays waiting for the other approvals when a settlement arrives after an answer', async () => {
@@ -101,8 +66,7 @@ it('stays waiting for the other approvals when a settlement arrives after an ans
   ask('clarify', 'question', session_id)
   answerQuestion(id, 'question', { q0: 'Oat' })
   expect(getChat(id)?.status).toBe('waiting')
-  const settled = (key: string) => events.forEach((receive) =>
-    receive({ type: 'request.cancel', session_id, payload: { id: key, reason: 'settled' } } as GatewayEvent))
+  const settled = (key: string) => emit('request.cancel', { id: key, reason: 'settled' }, session_id)
   settled('question')
   settled('first')
   expect(getChat(id)?.status).toBe('waiting')
@@ -116,7 +80,7 @@ describe('a Hermes’s first word', () => {
     const id = await opened()
     models.forEach((fn) => fn('legacy', null, undefined))
     expect(getChat(id)!.runtimeId).toBe(`${id}-rt`)
-    expect(rpc.mock.calls.filter(([m]) => m === 'session.resume')).toHaveLength(1)
+    expect(asked('session.resume')).toHaveLength(1)
   })
 })
 
@@ -143,7 +107,7 @@ describe('restarted into its gateway with a chat open', () => {
     rpc.mockClear()
     restartAs('gateway')
     await vi.waitFor(() => expect(getChat(id)!.runtimeId).toBe(id))
-    expect(rpc.mock.calls.filter(([m, p]) => m === 'session.resume' && p?.session_id === id)).toHaveLength(1)
+    expect(asked('session.resume').filter((p) => p.session_id === id)).toHaveLength(1)
   })
 
   it('sends what’s written next to the chat as the gateway names it, never the old live connection', async () => {
@@ -151,26 +115,18 @@ describe('restarted into its gateway with a chat open', () => {
     const id = await opened()
     restartAs('gateway')
     await send(id, 'And Porto?')
-    expect(submits()).toEqual([id])
+    expect(sentTo()).toEqual([id])
   })
 
-  it('asks a message held for after the reply in the new terms, or gives it back', async () => {
+  it('gives back a message held for after the reply, which the restart ended', async () => {
+    vi.useFakeTimers()
     const id = await opened()
     await sendNext(id, 'Then find a hotel')
     rpc.mockClear()
-    // The restart ended the reply.
     running = false
     restartAs('gateway')
-    await vi.waitFor(
-      () => {
-        const c = getChat(id)!
-        const asked = submits().length > 0
-        const givenBack = (c.returned ?? []).some((m) => m.text === 'Then find a hotel')
-        expect(asked || givenBack).toBe(true)
-      },
-      { timeout: 4000 },
-    )
-    expect(submits().every((sid) => sid === id)).toBe(true)
+    await until(() => expect(getChat(id)!.returned).toMatchObject([{ text: 'Then find a hotel' }]), 3000)
+    expect(submits()).toEqual([])
   })
 })
 
@@ -185,7 +141,7 @@ describe('restarted back to its dashboard with a chat open', () => {
     expect(cards(getChat(id)!.items)).toEqual(['approval expired'])
     await vi.waitFor(() => expect(getChat(id)!.runtimeId).toBe(`${id}-rt`))
     await send(id, 'Still there?')
-    expect(submits()).toEqual([`${id}-rt`])
+    expect(sentTo()).toEqual([`${id}-rt`])
     expect(approval).not.toHaveBeenCalled()
   })
 })

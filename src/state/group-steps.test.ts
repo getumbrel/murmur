@@ -1,29 +1,10 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { get, rpc } from './fake-hermes'
 
 // A group's steps, read from each agent's copy of the room the way Hermes
 // keeps it: every turn opens with the request Hermes handed the agent,
 // named for the room's task, and the agent's message in the room's log names
 // the same task.
-
-const get = vi.fn()
-const rpc = vi.fn()
-vi.mock('@/hermes/rest', () => ({
-  api: { get: (path: string) => get(path) },
-  hermesHeaders: () => ({}),
-  HermesError: class extends Error {},
-  on: () => undefined,
-}))
-vi.mock('@/hermes/gateway', () => ({
-  gateway: { onEvent: () => {}, onRequest: () => {}, onState: () => {} },
-  rpc: (method: string, params: unknown) => rpc(method, params),
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
-  whenOpen: async () => {},
-  whenRestarted: async () => {},
-}))
-vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
-vi.stubGlobal('window', { addEventListener: () => {}, setTimeout })
-vi.stubGlobal('addEventListener', () => {})
-vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
 
 const { joinSteps, readTurns, taskOf, turnsIn } = await import('./group-steps')
 const { prefetchGroup, useGroupLive } = await import('./groups')
@@ -109,7 +90,7 @@ describe('reading a turn from an agent’s copy', () => {
   })
 
   it('reads back a page at a time until the turns it wants start, and no further', async () => {
-    rpc.mockImplementation(async (method: string) =>
+    rpc.mockImplementation(async (method) =>
       method === 'session.list' ? { sessions: [{ id: 'copy-1', title: `Group: ${ROOM}` }] } : {},
     )
     const rows = [
@@ -120,7 +101,7 @@ describe('reading a turn from an agent’s copy', () => {
       request(5, 'dtask:b'),
       said(6, 'B'),
     ]
-    get.mockImplementation(async (path: string) => {
+    get.mockImplementation(async (path) => {
       const offset = Number(/offset=(\d+)/.exec(path)?.[1] ?? 0)
       const limit = Number(/limit=(\d+)/.exec(path)?.[1])
       expect(path).toContain('inline_images=false')
@@ -169,18 +150,20 @@ describe('a group showing its agents’ steps', () => {
     prefetchGroup('g1')
   }
 
-  it('shows the steps an agent is taking while it takes them, and keeps them with its words', async () => {
-    rpc.mockImplementation(async (method: string, params: { profile?: string }) => {
+  beforeEach(() => {
+    rpc.mockImplementation(async (method, params) => {
       if (method === 'groups.state') return { room, driver_status: driver }
       if (method === 'groups.log') return { events: log, cursor: log.at(-1)?.seq ?? 0 }
       if (method === 'session.list')
-        return params.profile === 'alpha'
+        return params?.profile === 'alpha'
           ? { sessions: [{ id: 'alpha-copy', title: `Group: ${room.room_id}` }] }
           : { sessions: [] }
       return {}
     })
     get.mockImplementation(async () => ({ messages: copy }))
+  })
 
+  it('shows the steps an agent is taking while it takes them, and keeps them with its words', async () => {
     // Alpha is at work: one step done, one under way.
     log = [ev(1, 'message.user', { text: '@alpha find flights' }, 'desktop')]
     driver = { working: true, member_activity: [{ member_id: 'alpha', status: 'running' }] }
@@ -273,7 +256,7 @@ describe('a group showing its agents’ steps', () => {
       updated_at: 1,
     }
     const asked: string[] = []
-    rpc.mockImplementation(async (method: string, params: { profile?: string }) => {
+    rpc.mockImplementation(async (method, params) => {
       if (method === 'groups.state')
         return {
           room: two,
@@ -282,7 +265,7 @@ describe('a group showing its agents’ steps', () => {
       if (method === 'groups.log')
         return { events: [ev(1, 'message.user', { text: '@alice hi' }, 'desktop')], cursor: 1 }
       if (method === 'session.list') {
-        asked.push(`${params.profile}`)
+        asked.push(`${params?.profile}`)
         return { sessions: [{ id: 'our-copy', title: 'Group: g4' }] }
       }
       if (method === 'session.resume') return { session_id: 'our-runtime' }

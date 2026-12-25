@@ -119,7 +119,9 @@ beforeEach(() => {
     peek: vi.fn(async () => [{ ok: true }]),
   })
 })
-afterEach(() => {
+afterEach(async () => {
+  // What nobody waits for is done too, before its folder goes.
+  await wait(0)
   vi.useRealTimers()
   vi.unstubAllGlobals()
   rmSync(dir, { recursive: true, force: true })

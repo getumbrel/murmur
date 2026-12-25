@@ -1,24 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { GatewayWire } from '@shared/chat-wire.ts'
+import './fake-hermes'
+import { WireError, type GatewayWire } from '@shared/chat-wire.ts'
 
 // Continue in a new chat where the gateway keeps the chats: Hermes cuts the chat itself, keeping
 // its own model and thinking. While a turn runs it won't, so the chat is copied.
 
-vi.mock('@/hermes/rest', () => ({ api: {}, HermesError: class extends Error {} }))
-vi.mock('@/hermes/gateway', () => ({
-  gateway: { onEvent: () => {}, onRequest: () => {}, onModel: () => {}, onState: () => {} },
-  rpc: vi.fn(),
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
-  whenOpen: async () => {},
-  whenRestarted: async () => {},
-  wireOf: async () => undefined,
-}))
-vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
-vi.stubGlobal('window', { addEventListener: () => {}, setTimeout, clearTimeout })
-vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {}, key: () => null, length: 0 })
-
 const { branchChat, ContinueError } = await import('./chats')
-const { WireError } = await import('@shared/chat-wire.ts')
 
 const wire = (branch: GatewayWire['branch']) => ({ branch }) as unknown as GatewayWire
 

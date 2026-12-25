@@ -1,11 +1,13 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { answer, emit, get, rpc, submits } from './fake-hermes'
 import type { ChatItem } from '@/features/chat/types'
-import type { GatewayEvent } from '@/hermes/gateway'
 
 // A turn sent from somewhere else (another device, Hermes's own app) into a
 // chat open here. Its message never comes through this page: it's read back
 // once Hermes has saved it. Hermes saves it only once the agent is ready to
 // answer, which on a busy box can be long after the turn began.
+
+const { getChat, openChat, send, wireChats } = await import('./chats')
 
 type Saved = { id: number; role: string; timestamp: number; content: string }
 const BEFORE: Saved[] = [
@@ -14,33 +16,9 @@ const BEFORE: Saved[] = [
 ]
 const ASKED: Saved = { id: 3, role: 'user', timestamp: 3, content: 'Then find a hotel' }
 let saved = BEFORE
-const get = vi.fn(async (): Promise<{ messages: Saved[] }> => ({ messages: saved }))
-const resumed = async (method: string, _params?: Record<string, unknown>): Promise<unknown> => (method === 'session.resume' ? { session_id: 'rt', running: false } : {})
-const rpc = vi.fn(resumed)
-const events: ((ev: GatewayEvent) => void)[] = []
-vi.mock('@/hermes/rest', () => ({ api: { get: () => get() }, HermesError: class extends Error {} }))
-vi.mock('@/hermes/gateway', () => ({
-  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn), onRequest: () => {}, onModel: () => {}, onState: () => {} },
-  rpc: (method: string, params: Record<string, unknown>) => rpc(method, params),
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
-  whenOpen: async () => {},
-  whenRestarted: async () => {},
-}))
-vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
-vi.stubGlobal('window', { addEventListener: () => {}, setTimeout, clearTimeout })
-const stored = new Map<string, string>()
-vi.stubGlobal('localStorage', {
-  getItem: (k: string) => stored.get(k) ?? null,
-  setItem: (k: string, v: string) => void stored.set(k, v),
-  removeItem: (k: string) => void stored.delete(k),
-})
-
-const { getChat, openChat, send, wireChats } = await import('./chats')
 
 const said = (items: ChatItem[]) =>
   items.flatMap((i) => (i.kind === 'user' || i.kind === 'assistant' || i.kind === 'next' ? [`${i.kind}: ${i.text}`] : []))
-const emit = (type: string, payload: Record<string, unknown> = {}) =>
-  events.forEach((fn) => fn({ type, session_id: 'rt', payload } as unknown as GatewayEvent))
 
 let n = 0
 /** A chat open here, idle, when a turn begins elsewhere whose message Hermes hasn't saved yet. */
@@ -58,23 +36,20 @@ beforeAll(() => wireChats())
 beforeEach(() => {
   vi.useFakeTimers()
   saved = BEFORE
-  get.mockClear()
   get.mockImplementation(async () => ({ messages: saved }))
-  rpc.mockImplementation(resumed)
 })
 /** Hermes taking a message in: its row is a while coming. */
 function slowToAnswer() {
-  rpc.mockImplementation(async (method: string) => (method === 'prompt.submit' ? new Promise(() => {}) : resumed(method)))
+  rpc.mockImplementation(async (method: string) => (method === 'prompt.submit' ? new Promise(() => {}) : answer(method)))
 }
 /** Hermes's answers as a reply ends: a correction comes too late, and a message's own row is a while coming. */
 function replyEnding() {
   rpc.mockImplementation(async (method: string) => {
     if (method === 'session.redirect' || method === 'session.steer') return { status: 'rejected' }
     if (method === 'prompt.submit') return new Promise(() => {})
-    return resumed(method)
+    return answer(method)
   })
 }
-const submits = () => rpc.mock.calls.filter(([method]) => method === 'prompt.submit')
 const row = (id: string, text: string) => getChat(id)!.items.find((i) => i.kind === 'user' && i.text === text)
 
 describe('a turn begun elsewhere, its message saved late', () => {
@@ -143,7 +118,7 @@ describe('a message you send just as a reply ends', () => {
   it('is asked once the reply ends here, after it, and isn’t taken for the message that reply answered', async () => {
     const id = `chat-${n++}`
     await openChat(id, 'default')
-    rpc.mockImplementation(async (method: string) => (method === 'prompt.submit' ? { status: 'streaming' } : resumed(method)))
+    rpc.mockImplementation(async (method: string) => (method === 'prompt.submit' ? { status: 'streaming' } : answer(method)))
     await send(id, 'Then find a hotel')
     emit('message.start')
     emit('message.delta', { text: 'Casa do Largo.' })
@@ -166,7 +141,7 @@ describe('a message you send just as a reply ends', () => {
     expect(row(id, 'Then find a hotel')).toMatchObject({ rowId: 3 })
     expect(getChat(id)!.items.find((i) => i.kind === 'assistant' && i.text === 'Casa do Largo.')).toMatchObject({ rowId: 4, streaming: false })
     expect(row(id, 'Book it')).not.toHaveProperty('rowId', 3)
-    await vi.waitFor(() => expect(submits().map(([, params]) => params)).toEqual([expect.objectContaining({ text: 'Book it', queued: true })]))
+    await vi.waitFor(() => expect(submits()).toEqual([expect.objectContaining({ text: 'Book it', queued: true })]))
   })
 
   it('isn’t taken for the message of a turn begun elsewhere, which is brought in before it', async () => {
@@ -194,7 +169,7 @@ describe('a nudge Hermes answers after the reply it came during', () => {
     const id = `chat-${n++}`
     await openChat(id, 'default')
     rpc.mockImplementation(async (method: string) =>
-      method === 'prompt.submit' ? { status: 'streaming' } : method === 'session.steer' ? { status: 'queued' } : resumed(method),
+      method === 'prompt.submit' ? { status: 'streaming' } : method === 'session.steer' ? { status: 'queued' } : answer(method),
     )
     await send(id, 'Then find a hotel')
     emit('message.start')
@@ -234,7 +209,7 @@ describe('a message sent before the reply it follows has begun', () => {
     rpc.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
       if (method === 'session.steer') throw Object.assign(new Error('No reply to steer'), { code: 4009 })
       if (method === 'prompt.submit') return params?.text === 'Then find a hotel' ? { status: 'streaming', user_row_id: 3 } : { status: 'queued' }
-      return resumed(method)
+      return answer(method)
     })
     await send(id, 'Then find a hotel')
     await send(id, 'Book it')
@@ -263,7 +238,6 @@ describe('a message sent before the reply it follows has begun', () => {
   })
 })
 
-
 describe('a message sent while the agent is still getting ready', () => {
   it('waits for the reply under way, shown after it, and is asked once that ends', async () => {
     const id = `chat-${n++}`
@@ -271,7 +245,7 @@ describe('a message sent while the agent is still getting ready', () => {
     rpc.mockImplementation(async (method: string) => {
       if (method === 'session.redirect' || method === 'session.steer') return { status: 'rejected', delivered: false }
       if (method === 'prompt.submit') return { status: 'streaming' }
-      return resumed(method)
+      return answer(method)
     })
     await send(id, 'Then find a hotel')
     await send(id, 'Book it')
@@ -284,7 +258,7 @@ describe('a message sent while the agent is still getting ready', () => {
     // (Hermes doesn't always name the saved rows.)
     emit('message.complete', { text: 'Casa do Largo.', status: 'complete' })
     await vi.waitFor(() => expect(submits()).toHaveLength(2))
-    expect(submits()[1][1]).toMatchObject({ text: 'Book it', queued: true })
+    expect(submits()[1]).toMatchObject({ text: 'Book it', queued: true })
     saved = [...BEFORE, ASKED, { id: 4, role: 'assistant', timestamp: 4, content: 'Casa do Largo.' }]
     emit('message.start')
     emit('message.delta', { text: 'Booked.' })
@@ -307,7 +281,7 @@ describe('a nudge when Hermes names no rows', () => {
     const id = `chat-${n++}`
     await openChat(id, 'default')
     rpc.mockImplementation(async (method: string) =>
-      method === 'prompt.submit' ? { status: 'streaming' } : method === 'session.steer' ? { status: 'queued' } : resumed(method),
+      method === 'prompt.submit' ? { status: 'streaming' } : method === 'session.steer' ? { status: 'queued' } : answer(method),
     )
     await send(id, 'Then find a hotel')
     emit('message.start')

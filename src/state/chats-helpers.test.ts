@@ -1,79 +1,25 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { answer, emit, get, history, reconnect, resume, rpc, wireOf } from './fake-hermes'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ChatItem } from '@/features/chat/types'
-import type { GatewayEvent } from '@/hermes/gateway'
 
 // Helpers an agent sent off, as a chat reads them back however it was away
 // for their return: with Hermes's summary folded into the message bringing
 // them back, opened again after its connection was let go, far back in a long
 // chat, or with no word back at all.
 
-class HermesError extends Error {}
-
-const get = vi.fn()
-const resume = vi.fn()
-const roster = vi.fn()
-const submit = vi.fn()
-const interrupt = vi.fn()
-// No gateway translation, unless a test gives one (as before it was mocked: none to call).
-const wireOf = vi.fn(async (): Promise<unknown> => {
-  throw new TypeError('wireOf is not a function')
-})
-const events: ((ev: GatewayEvent) => void)[] = []
-const states: ((state: string) => void)[] = []
-vi.mock('@/hermes/rest', () => ({ api: { get: (path: string) => get(path) }, HermesError }))
-vi.mock('@/hermes/gateway', () => ({
-  gateway: {
-    onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn),
-    onRequest: () => {}, onModel: () => {},
-    onState: (fn: (state: string) => void) => states.push(fn),
-  },
-  rpc: vi.fn(async (method: string, params: unknown) =>
-    method === 'session.resume'
-      ? resume()
-      : method === 'subagent.roster'
-        ? roster()
-        : method === 'prompt.submit'
-          ? submit(params)
-          : method === 'subagent.interrupt'
-            ? interrupt(params)
-            : {},
-  ),
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
-  whenOpen: async () => {},
-  whenRestarted: async () => {},
-  wireOf: () => wireOf(),
-}))
-vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
-vi.stubGlobal('window', {
-  addEventListener: () => {},
-  setTimeout: (fn: () => void, ms?: number) => setTimeout(fn, ms),
-  clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t),
-})
-const stored = new Map<string, string>()
-vi.stubGlobal('localStorage', {
-  getItem: (k: string) => stored.get(k) ?? null,
-  setItem: (k: string, v: string) => void stored.set(k, v),
-  removeItem: (k: string) => void stored.delete(k),
-})
-
 const { getChat, leaveChat, loadOlder, openChat, send, sendHidden, sendNext, stopHelper, undo, useChats, wireChats } =
   await import('./chats')
 const { Helpers } = await import('@/features/chat/helpers')
+
 /** A time on a card, as words on it: "6s", "2m 46s". */
 const CLOCK = />[^<]*\b\d+[smh]\b[^<]*</
 
-/** Hermes's saved rows, newest `limit` of them `offset` back from the end, as its messages API pages them. */
-const history = (messages: Row[]) =>
-  get.mockImplementation(async (path: string) => {
-    if (!path.includes('/messages')) throw new HermesError('404')
-    const query = new URLSearchParams(path.split('?')[1])
-    const limit = Number(query.get('limit') ?? 500)
-    const offset = Number(query.get('offset') ?? 0)
-    return { messages: messages.slice(Math.max(0, messages.length - offset - limit), messages.length - offset) }
-  })
-const reconnect = () => states.forEach((fn) => fn('open'))
+/** What Hermes says of the helpers it has at work, a message sent, and a helper stopped. */
+const roster = vi.fn()
+const submit = vi.fn()
+const interrupt = vi.fn()
 const settle = () => vi.advanceTimersByTimeAsync(2000)
 
 type Row = Record<string, unknown> & { id: number; role: string }
@@ -122,11 +68,19 @@ const said = (items: ChatItem[]) =>
 beforeAll(() => wireChats())
 beforeEach(() => {
   vi.useFakeTimers()
-  get.mockReset()
-  resume.mockReset().mockResolvedValue({ session_id: 'rt-1' })
+  resume.mockResolvedValue({ session_id: 'rt-1' })
   roster.mockReset().mockResolvedValue({ sessions: [] })
   submit.mockReset().mockResolvedValue({})
   interrupt.mockReset().mockResolvedValue({ found: true })
+  rpc.mockImplementation(async (method, params) =>
+    method === 'subagent.roster'
+      ? roster()
+      : method === 'prompt.submit'
+        ? submit(params)
+        : method === 'subagent.interrupt'
+          ? interrupt(params)
+          : answer(method),
+  )
 })
 afterEach(() => {
   // Off screen: a reconnect in a later test lets them go rather than attaching them again.
@@ -256,21 +210,16 @@ describe('helpers back in a wake Hermes joined your next message onto', () => {
 
   it('are undone from your message, where this page didn’t see it saved', async () => {
     const rewind = vi.fn(async () => ({}))
-    wireOf.mockImplementation(async () => ({ rewind }))
-    try {
-      history([...sent(1), summary, joined(), reply])
-      await openChat('undo-joined', 'default')
-      await settle()
-      const items = getChat('undo-joined')!.items.map((i) => (i.kind === 'user' ? { ...i, rowId: undefined } : i))
-      useChats.setState((s) => ({ chats: { ...s.chats, 'undo-joined': { ...s.chats['undo-joined'], items } } }))
-      // Hermes keeps it one message with the wake: that one, not the message of yours before it.
-      expect(await undo('undo-joined')).toBe('Book it')
-      expect(rewind).toHaveBeenCalledWith('rt-1', 8)
-    } finally {
-      wireOf.mockReset().mockRejectedValue(new TypeError('wireOf is not a function'))
-    }
+    wireOf.mockResolvedValue({ rewind })
+    history([...sent(1), summary, joined(), reply])
+    await openChat('undo-joined', 'default')
+    await settle()
+    const items = getChat('undo-joined')!.items.map((i) => (i.kind === 'user' ? { ...i, rowId: undefined } : i))
+    useChats.setState((s) => ({ chats: { ...s.chats, 'undo-joined': { ...s.chats['undo-joined'], items } } }))
+    // Hermes keeps it one message with the wake: that one, not the message of yours before it.
+    expect(await undo('undo-joined')).toBe('Book it')
+    expect(rewind).toHaveBeenCalledWith('rt-1', 8)
   })
-
 })
 
 describe('a chat opened again after its connection was let go', () => {
@@ -332,8 +281,7 @@ describe('a chat open as Hermes comes back from a restart', () => {
     await settle()
     expect(helpers('open')).toEqual(['running', 'running'])
     history([...sent(1), ...backAt(5)])
-    const payload = { status: 'complete', text: 'Both are back: book it.', persisted_turn: { user_row_id: 5, final_assistant_row_id: 6 } }
-    events.forEach((fn) => fn({ type: 'message.complete', session_id: 'rt-1', payload } as GatewayEvent))
+    emit('message.complete', { status: 'complete', text: 'Both are back: book it.', persisted_turn: { user_row_id: 5, final_assistant_row_id: 6 } }, 'rt-1')
     await settle()
     expect(helpers('open')).toEqual(['done', 'done'])
     expect(said(getChat('open')!.items).slice(-2)).toEqual(['wake: helpers', 'assistant: Both are back: book it.'])
@@ -404,13 +352,11 @@ describe('helpers with no word back', () => {
 // ── How often Hermes is asked, and when ─────────────────────────────────────
 
 /** Reads of a page of the chat, and looks at only its newest message. */
-const reads = () => get.mock.calls.filter(([p]) => String(p).includes('/messages') && !String(p).includes('limit=1&')).length
-const probes = () => get.mock.calls.filter(([p]) => String(p).includes('/messages') && String(p).includes('limit=1&')).length
+const reads = () => get.mock.calls.filter(([path]) => path.includes('/messages') && !path.includes('limit=1&')).length
+const probes = () => get.mock.calls.filter(([path]) => path.includes('/messages') && path.includes('limit=1&')).length
 const asks = () => roster.mock.calls.length
 const AT_WORK = (chat: string) => ({ sessions: [{ session_id: chat, subagents: 2, tasks: [{ subagent_id: 'sa-1' }, { subagent_id: 'sa-2' }] }] })
 const refused = () => Object.assign(new Error('session busy'), { code: 4009 })
-const emit = (type: string, payload: Record<string, unknown> = {}, sid = 'rt-1') =>
-  events.forEach((fn) => fn({ type, session_id: sid, payload } as unknown as GatewayEvent))
 const plain = (id: number, role: string, content: string): Row => ({ id, role, content, timestamp: id })
 const held = () => {
   let done!: (res: unknown) => void
@@ -1103,7 +1049,7 @@ describe('a phone returning during a reply', () => {
     const id = 'partway'
     await preview(id)
     history([question])
-    resume.mockImplementationOnce(() => {
+    resume.mockImplementationOnce(async () => {
       expect(said(getChat(id)!.preview!)).toEqual(['user: Where?', 'assistant: By the'])
       return { session_id: 'live', running: true, inflight: { assistant: 'By the river' } }
     })

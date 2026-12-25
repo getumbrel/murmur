@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
+import { FakeSocket, settled, tick } from './fake-socket'
 
 // A first visit whose page didn't come from Murmur's server (development, where
 // Vite serves it) carries no list of Hermes: until the server's first answer
@@ -7,71 +8,11 @@ import { describe, expect, it, vi } from 'vitest'
 // asked again, of the Hermes that's really there) rather than wait for ever:
 // that wait was a first load stuck on the splash.
 
-type Listener<T> = (value: T) => void
-
-class FakeClient {
-  static all: FakeClient[] = []
-  connectionState = 'idle'
-  url: string | undefined
-  calls: string[] = []
-  events: Listener<{ type: string; payload?: unknown }>[] = []
-  states: Listener<string>[] = []
-  constructor() {
-    FakeClient.all.push(this)
-  }
-  onEvent(fn: FakeClient['events'][number]) {
-    this.events.push(fn)
-    return () => {}
-  }
-  onRequest() {
-    return () => {}
-  }
-  onState(fn: Listener<string>) {
-    this.states.push(fn)
-    return () => void (this.states = this.states.filter((f) => f !== fn))
-  }
-  async connect(url: string) {
-    this.url = url
-    // The second Hermes (below) is down.
-    if (url.includes('k3f9')) {
-      this.set('error')
-      throw new Error('refused')
-    }
-    this.set('open')
-    for (const fn of [...this.events]) fn({ type: 'gateway.ready', payload: {} })
-  }
-  close() {
-    this.set('closed')
-  }
-  async request(method: string) {
-    this.calls.push(method)
-    return { profiles: [] }
-  }
-  set(state: string) {
-    this.connectionState = state
-    for (const fn of [...this.states]) fn(state)
-  }
-}
-
-vi.mock('./vendor/json-rpc-gateway', () => ({ JsonRpcGatewayClient: FakeClient }))
-vi.mock('./rest', () => ({ SESSION_CHECK: 'session-check' }))
-vi.stubGlobal('location', { protocol: 'http:', host: 'localhost:5173', search: '' })
-// No `murmur_servers` cookie: the page didn't say which Hermes there are.
-vi.stubGlobal('document', { cookie: '', visibilityState: 'visible', addEventListener: () => {} })
-vi.stubGlobal('window', { addEventListener: () => {}, dispatchEvent: () => {} })
-
 const { hermesIds, setHermesIds } = await import('./instance')
 const { openSoon, rpc, startGateway, whenOpen } = await import('./gateway')
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
-const settled = (promise: Promise<unknown>) => {
-  let done = false
-  promise.then(
-    () => (done = true),
-    () => (done = true),
-  )
-  return () => done
-}
+// The second Hermes (below) is down.
+FakeSocket.down = (url) => url.includes('k3f9')
 
 describe('a call made before the server has named any Hermes', () => {
   // The agent list, asked as the app first draws (by the connection banner, say).
@@ -92,10 +33,10 @@ describe('a call made before the server has named any Hermes', () => {
 
   it('is answered when asked again, by the Hermes that is really there', async () => {
     startGateway()
-    await expect(rpc('profiles.list', {})).resolves.toEqual({ profiles: [] })
-    const dialed = FakeClient.all.filter((c) => c.url)
-    expect(dialed.map((c) => c.url)).toEqual(['ws://localhost:5173/hermes/api/ws?hermes=env'])
-    expect(dialed[0].calls).toEqual(['profiles.list'])
+    await expect(rpc('profiles.list', {})).resolves.toEqual({})
+    const dialed = FakeSocket.all.filter((s) => s.url)
+    expect(dialed.map((s) => s.url)).toEqual(['ws://localhost:5173/hermes/api/ws?hermes=env'])
+    expect(dialed[0].calls).toEqual([['profiles.list', {}]])
   })
 })
 

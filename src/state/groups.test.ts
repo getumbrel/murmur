@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { asked, chatModel, rpc } from './fake-hermes'
 import { hueFor } from '@/lib/hues'
 import type { Agent } from './agents'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -9,27 +10,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 // agent `default`, so an agent that joined from another one (Hermes seats it
 // as a "peer") can carry the very name one of yours has. It's still its own.
 
-const rpc = vi.fn(async (..._: unknown[]): Promise<unknown> => ({}))
-vi.mock('@/hermes/rest', () => ({
-  api: { get: async () => ({}) },
-  hermesHeaders: () => ({}),
-  HermesError: class extends Error {},
-  on: () => undefined,
-}))
-vi.mock('@/hermes/gateway', () => ({
-  chatModel: () => 'gateway',
-  gateway: { onEvent: () => {}, onRequest: () => {}, onState: () => {} },
-  rpc: (...args: unknown[]) => rpc(...args),
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
-  whenOpen: async () => {},
-  whenRestarted: async () => {},
-}))
-vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
-vi.stubGlobal('window', { addEventListener: () => {}, setTimeout })
-vi.stubGlobal('addEventListener', () => {})
-vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
-
 const { foldGroups, newGroupChat, NewChatProblem, renameGroup, summarize, toGroup } = await import('./groups')
+
+beforeEach(() => void chatModel.mockReturnValue('gateway'))
 
 // As Hermes lists a room it hosts with an agent of another server in it (Hermes Desktop seats them so).
 const elsewhere = {
@@ -125,7 +108,7 @@ describe('a new chat with a group that has an agent from another server', () => 
     const tried = newGroupChat('r1')
     await expect(tried).rejects.toBeInstanceOf(NewChatProblem)
     await expect(tried).rejects.toThrow('A new chat can’t include Alice, who joined from another server.')
-    expect(rpc.mock.calls.map(([method]) => method)).not.toContain('groups.create')
+    expect(asked('groups.create')).toEqual([])
   })
 
   it('names every one of them, and their servers', async () => {
@@ -155,18 +138,14 @@ describe('a group that shares its name with another', () => {
 
   it('renames itself alone, when the other has your agent where it has another server’s', async () => {
     lists(room([ours, atlasThere], 'Trips', 'theirs'), room([ours, atlas], 'Trips', 'yours'))
-    rpc.mockClear()
     await renameGroup('theirs', 'Holidays')
-    const renamed = rpc.mock.calls.filter(([method]) => method === 'groups.rename').map(([, p]) => p)
-    expect(renamed).toEqual([expect.objectContaining({ room_id: 'theirs', name: 'Holidays' })])
+    expect(asked('groups.rename')).toEqual([expect.objectContaining({ room_id: 'theirs', name: 'Holidays' })])
   })
 
   it('renames itself alone, when the other has a guest from a third server', async () => {
     lists(room([ours, guest], 'Trips', 'with-b'), room([ours, carol], 'Trips', 'with-c'))
-    rpc.mockClear()
     await renameGroup('with-b', 'Holidays')
-    const renamed = rpc.mock.calls.filter(([method]) => method === 'groups.rename').map(([, p]) => p)
-    expect(renamed).toEqual([expect.objectContaining({ room_id: 'with-b' })])
+    expect(asked('groups.rename')).toEqual([expect.objectContaining({ room_id: 'with-b' })])
   })
 
   it('doesn’t open the other’s empty chat for a new one of its own', async () => {
@@ -223,7 +202,6 @@ describe('a local member Hermes no longer lists', () => {
       return null
     }
     renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Garden)))
-    rpc.mockClear()
     rpc.mockImplementation(async (method) => method === 'groups.state' ? { room: garden } : { events: [] })
     prefetchGroup('garden')
     await vi.waitFor(() => expect(useGroupLive.getState().rooms.garden?.loaded).toBe(true))
@@ -232,8 +210,7 @@ describe('a local member Hermes no longer lists', () => {
     await sendToGroup('garden', '@Nico Coffee?')
     await sendToGroup('garden', '@everyone Lunch?')
     await sendToGroup('garden', '@Atlas Still there?')
-    const sent = rpc.mock.calls.filter(([method]) => method === 'groups.send')
-    expect(sent.map(([, p]) => (p as { payload: { text: string } }).payload.text)).toEqual([
+    expect(asked('groups.send').map((p) => (p.payload as { text: string }).text)).toEqual([
       '@hermes Introduce yourself in one line.', '@hermes Tea?', '@hermes Coffee?', '@hermes Lunch?',
     ])
     client.clear()
@@ -246,11 +223,10 @@ describe('a local member Hermes no longer lists', () => {
 
   it('doesn’t try to seat a missing member in a new chat', async () => {
     const said = { ...room([ours, atlas], 'Trips'), latest_seq: 40 }
-    rpc.mockClear()
     rpc.mockImplementation(async (method) => method === 'groups.list' ? { rooms: [said] } :
       method === 'profiles.list' ? { profiles: [{ name: 'default', is_default: true, model: 'here' }] } : {})
     await expect(newGroupChat('r1')).rejects.toThrow('Atlas')
-    expect(rpc.mock.calls.map(([method]) => method)).not.toContain('groups.create')
+    expect(asked('groups.create')).toEqual([])
   })
 })
 
@@ -265,7 +241,6 @@ it.each(['preparing', 'uploading', 'unchanged'])('keeps a group file and its wor
     if (stage === 'preparing') forgetKeptFor('vps')
     return new TextEncoder().encode('Tea?').buffer
   })
-  rpc.mockClear()
   rpc.mockImplementation(async method => {
     if (method === 'groups.attachment.upload') {
       if (stage === 'uploading') forgetKeptFor('vps')

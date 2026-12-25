@@ -1,29 +1,12 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
-import type { GatewayEvent } from '@/hermes/gateway'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { emit } from './fake-hermes'
 import { RESTING, WAITING_ON_LIMIT } from '@/features/chat/errors'
 
 // A reply that runs into a limit: Hermes waits and tries again by itself, then
 // gives up and says when the limit lifts. The events are Hermes 0.23.1's own.
 
-const listeners: ((ev: GatewayEvent) => void)[] = []
-const rpc = vi.fn(async (method: string) => (method === 'session.resume' ? { session_id: 'rt', running: false } : {}))
-vi.mock('@/hermes/rest', () => ({
-  api: { get: async (path: string) => (path.includes('/messages') ? { messages: [] } : {}) },
-  HermesError: class extends Error {},
-}))
-vi.mock('@/hermes/gateway', () => ({
-  gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => listeners.push(fn), onRequest: () => {}, onModel: () => {}, onState: () => {} },
-  rpc: (method: string) => rpc(method),
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
-  whenOpen: async () => {},
-  whenRestarted: async () => {},
-}))
-vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, visibilityState: 'visible' })
-vi.stubGlobal('window', { addEventListener: () => {}, setTimeout, clearTimeout })
-
 const { getChat, openChat, send, wireChats } = await import('./chats')
-const emit = (type: string, payload: Record<string, unknown> = {}) =>
-  listeners.forEach((fn) => fn({ type, session_id: 'rt', payload } as GatewayEvent))
+
 const steps = (id: string) =>
   getChat(id)!.items.flatMap((i) => (i.kind === 'tool' ? [`${i.label} [${i.status}]${i.detail ? ` ${i.detail}` : ''}`] : []))
 

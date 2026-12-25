@@ -1,28 +1,9 @@
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { events, requests, resume, states } from '@/state/fake-hermes'
 import type { GatewayEvent, ServerRequest } from '@/hermes/gateway'
 
-const events: ((ev: GatewayEvent) => void)[] = []
-const requests: ((req: ServerRequest) => boolean)[] = []
-const connections: ((state: string) => void)[] = []
-vi.mock('@/hermes/rest', () => ({
-  api: { get: async () => ({ messages: [] }) },
-  HermesError: class extends Error {},
-}))
-vi.mock('@/hermes/gateway', () => ({
-  gateway: {
-    onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn),
-    onRequest: (fn: (req: ServerRequest) => boolean) => requests.push(fn),
-    onState: (fn: (state: string) => void) => connections.push(fn),
-    onModel: () => {},
-  },
-  rpc: async (method: string, params: { session_id: string }) =>
-    method === 'session.resume' ? { session_id: params.session_id, running: true } : {},
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
-  whenOpen: async () => {},
-  whenRestarted: async () => {},
-}))
-vi.stubGlobal('document', { cookie: '', addEventListener: () => {}, hidden: true, visibilityState: 'hidden' })
-vi.stubGlobal('window', { addEventListener: () => {}, setTimeout, clearTimeout })
+// The page is out of sight, where the browser draws no frames.
+vi.stubGlobal('document', { ...document, hidden: true, visibilityState: 'hidden' })
 
 const { chatLayout, liveWords, useChats, getChat, openChat, leaveChat, wireChats, stop, forgetChats } = await import('@/state/chats')
 const stored = (id = 'one') => useChats.getState().chats[id]
@@ -32,6 +13,7 @@ const emit = (type: string, text = '', session_id = 'one', replayed = false) =>
 beforeAll(() => wireChats())
 beforeEach(async () => {
   vi.useFakeTimers()
+  resume.mockImplementation(async (chat) => ({ session_id: chat?.session_id, running: true }))
   await openChat('one', 'default')
 })
 afterEach(() => {
@@ -103,7 +85,7 @@ it.each(['read', 'leave', 'stop', 'disconnect', 'error', 'replay'])('flushes bef
   if (action === 'read') expect(getChat('one')?.items[0]).toMatchObject({ text: 'AB' })
   if (action === 'leave') leaveChat('one')
   if (action === 'stop') void stop('one')
-  if (action === 'disconnect') connections.forEach(fn => fn('closed'))
+  if (action === 'disconnect') states.forEach((fn) => fn('closed', null))
   if (action === 'error') emit('error', 'Oops')
   if (action === 'replay') emit('message.delta', 'C', 'one', true)
   expect(stored().items[0]).toMatchObject({ text: action === 'replay' ? 'ABC' : 'AB' })
