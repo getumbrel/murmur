@@ -18,6 +18,7 @@
 //
 // Nothing here ever reaches the browser.
 
+import { olderThan } from '../shared/native-app.ts'
 import { keyFor, type Sso, type Target } from './config.ts'
 import { dashboardOwner, localDashboard, type DashboardOwner } from './local-dashboard.ts'
 import { noteIfRestart } from './restarts.ts'
@@ -54,16 +55,6 @@ export const MIN_HERMES_VERSION = '1.0.0'
 export function outdatedHermes(version: string) {
   const number = version.replace(/^v/, '')
   return /^\d{4}\./.test(number) || olderThan(number, MIN_HERMES_VERSION)
-}
-
-/** a < b for dotted versions; anything after the numbers ("+canary…") is ignored. */
-export function olderThan(a: string, b: string) {
-  const parts = (v: string) => v.split(/[^0-9.]/)[0].split('.').map((n) => Number(n) || 0)
-  const [x, y] = [parts(a), parts(b)]
-  for (let i = 0; i < Math.max(x.length, y.length); i++) {
-    if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0)
-  }
-  return false
 }
 
 export class ConnectError extends Error {

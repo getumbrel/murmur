@@ -19,7 +19,7 @@ import { agentName, api, connect, GATEWAY, modelRequests, MURMUR, newChat, q, re
 import type { GatewayEvent } from '@/hermes/gateway'
 import { recoveredQuestion, tookQuestion } from '@/state/ask-again'
 import { startMurmur } from './harness'
-import { olderThan } from '../../server/hermes.ts'
+import { olderThan } from '../../shared/native-app.ts'
 import { toolsTag } from './fake-model'
 
 let socket: Socket

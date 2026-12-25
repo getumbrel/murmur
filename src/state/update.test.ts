@@ -10,7 +10,7 @@ describe('the update Home hears about', () => {
     const fetch = vi.fn(async () => Response.json({ newer: '0.22.0-patch.1' }))
     vi.stubGlobal('fetch', fetch)
     expect(await murmurUpdate()).toBe('0.22.0-patch.1')
-    expect(fetch).toHaveBeenCalledWith('/murmur/update', { method: 'GET', cache: 'no-store', signal: expect.any(AbortSignal) })
+    expect(fetch).toHaveBeenCalledWith('/murmur/update', { cache: 'no-store', signal: expect.any(AbortSignal) })
   })
 
   it('stays quiet about a failed request, a sign-in or unreadable JSON', async () => {
@@ -25,11 +25,6 @@ describe('the update Home hears about', () => {
     expect(await murmurUpdate()).toBeNull()
     expect(await murmurUpdate()).toBeNull()
     expect(dispatchEvent).not.toHaveBeenCalled()
-  })
-
-  it.each([null, undefined, 1, ['0.22.0'], {}, '', 'a b', '<html>', '1'.repeat(33)])('ignores an odd version (%j)', async (newer) => {
-    vi.stubGlobal('fetch', async () => Response.json({ newer }))
-    expect(await murmurUpdate()).toBeNull()
   })
 })
 

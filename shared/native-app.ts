@@ -62,7 +62,7 @@ export function feedbackLink({
 export function olderThan(version: string | undefined, than: string) {
   const parts = (text: string) => {
     const raw = text.split(/[-+]/)[0].split('.')
-    return raw.length && raw.every((part) => /^\d+$/.test(part)) ? raw.map(Number) : null
+    return raw.every((part) => /^\d+$/.test(part)) ? raw.map(Number) : null
   }
   if (!version) return false
   const [a, b] = [parts(version), parts(than)]

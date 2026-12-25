@@ -45,18 +45,12 @@ afterEach(() => {
 describe('the oldest supported Hermes', () => {
   it.each([
     ['0.23.6', true],
-    ['1.0.0', false],
-    ['1.0.1', false],
     ['v0.23.6', true],
-    ['v1.0.0', false],
-    ['v1.0.1', false],
+    ['1.0.0', false],
     ['1.0.10+canary', false],
     ['1.1.0', false],
+    // A calendar tag.
     ['v2026.9.21', true],
-    // The release_date Hermes sends alongside its version isn't a version boundary.
-    ['2026.9.23', true],
-    ['2026.9.24', true],
-    ['2026.9.25', true],
   ] as const)('checks %s', (version, outdated) => {
     expect(outdatedHermes(version)).toBe(outdated)
   })

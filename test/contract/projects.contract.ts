@@ -3,7 +3,7 @@
 // know is a file in that folder, which each chat is told with a message there.
 
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
-import { olderThan } from '../../server/hermes.ts'
+import { olderThan } from '../../shared/native-app.ts'
 import { changeNote, firstMessage, MOST_ASKS, newNotes, NOTES_FILE, projectNews, PROJECTS_SINCE, roomContext, roomPrefix, startedFrom, toldBy } from '@shared/projects.ts'
 import { along } from '@shared/routines.ts'
 import { agentName, api, connect, MURMUR, modelRequests, newChat, q, removeAgent, sleep, turn, whenIdle, type Socket } from './client'

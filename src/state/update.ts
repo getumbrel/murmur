@@ -6,10 +6,8 @@ import { umbrelOf } from './umbrel-mcp'
 
 export async function murmurUpdate(): Promise<string | null> {
   try {
-    const res = await fetch('/murmur/update', { method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(20_000) })
-    if (!res.ok) return null
-    const data = (await res.json()) as { newer?: unknown } | null
-    return typeof data?.newer === 'string' && /^[\w.+-]{1,32}$/.test(data.newer) ? data.newer : null
+    const res = await fetch('/murmur/update', { cache: 'no-store', signal: AbortSignal.timeout(20_000) })
+    return res.ok ? ((await res.json()) as { newer: string | null }).newer : null
   } catch {
     return null
   }

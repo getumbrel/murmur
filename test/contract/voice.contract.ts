@@ -16,7 +16,7 @@ import { signOutChatGPT } from '@/state/models'
 import { LANGUAGES, checkVoiceKey, chooseVoice, readVoice, removeVoiceKey, sampleVoice, voiceSetupError } from '@/features/talk/voice-setup'
 import { liveStatus } from '@/features/talk/live'
 import { UMBREL_IMAGE, agentName, api, connect, newChat, q, removeAgent, type Socket } from './client'
-import { olderThan } from '../../server/hermes.ts'
+import { olderThan } from '../../shared/native-app.ts'
 
 let socket: Socket
 const agent = agentName('voice')
