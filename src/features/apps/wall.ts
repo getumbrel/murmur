@@ -4,7 +4,7 @@
 // tools. Nothing already connected, and nothing that can't connect. Search
 // covers all of it, by name, what it does, and the names people know it by.
 
-import { arrangeApps, type AppTile, type HostedApp } from '@/state/hosted-apps'
+import { arrangeApps, tileName, type AppTile, type HostedApp } from '@/state/hosted-apps'
 import type { CatalogApp } from '@/state/apps'
 import { originOf } from '@/state/vault'
 
@@ -24,7 +24,6 @@ export type Wall = { everyday: WallItem[]; developer: WallItem[] }
 export function arrangeWall({
   direct,
   hosted,
-  nameOf,
   email,
   added,
   connectedSlugs,
@@ -33,7 +32,6 @@ export function arrangeWall({
   direct: CatalogApp[]
   /** Nous's apps (none when this Hermes can't reach them). */
   hosted: readonly HostedApp[]
-  nameOf: (name: string) => string
   /** Offer email: the agent hasn't connected an account (a Hermes without the plugin gets it added first). */
   email: boolean
   /** Hermes's apps the agent already has. */
@@ -41,7 +39,7 @@ export function arrangeWall({
   /** Nous's apps with an account on this Hermes. */
   connectedSlugs: ReadonlySet<string>
 }): Wall {
-  const { everyday, developer } = arrangeApps(direct, hosted, nameOf)
+  const { everyday, developer } = arrangeApps(direct, hosted)
   const fresh = (tile: AppTile) => (tile.kind === 'direct' ? !added.has(tile.app.name) : !connectedSlugs.has(tile.app.slug))
   return {
     everyday: [...(email ? [EMAIL_TILE] : []), ...everyday.filter(fresh)],
@@ -49,11 +47,7 @@ export function arrangeWall({
   }
 }
 
-/** The name a tile shows. */
-export function itemName(item: WallItem, nameOf: (name: string) => string) {
-  if (item.kind === 'email') return 'Email'
-  return item.kind === 'direct' ? nameOf(item.app.name) : item.app.name
-}
+export const itemName = (item: WallItem) => (item.kind === 'email' ? 'Email' : tileName(item))
 
 /** What a tile's app does, in a line. */
 export function itemHint(item: WallItem) {
@@ -64,16 +58,16 @@ export function itemHint(item: WallItem) {
 const keyOf = (item: WallItem) => (item.kind === 'email' ? 'email' : item.kind === 'direct' ? item.app.name : item.app.slug)
 
 /** Whether a tile answers a search ("jira" finds Atlassian, "gmail" finds Email). */
-export function matchesSearch(item: WallItem, query: string, nameOf: (name: string) => string) {
+export function matchesSearch(item: WallItem, query: string) {
   const words = query.trim().toLowerCase()
   if (!words) return true
-  const known = [itemName(item, nameOf), itemHint(item), ...(ALSO[keyOf(item)] ?? [])]
+  const known = [itemName(item), itemHint(item), ...(ALSO[keyOf(item)] ?? [])]
   return known.some((text) => text.toLowerCase().includes(words))
 }
 
 /** Every tile that answers a search, everyday apps first. */
-export function searchWall(wall: Wall, query: string, nameOf: (name: string) => string) {
-  return [...wall.everyday, ...wall.developer].filter((item) => matchesSearch(item, query, nameOf))
+export function searchWall(wall: Wall, query: string) {
+  return [...wall.everyday, ...wall.developer].filter((item) => matchesSearch(item, query))
 }
 
 /**

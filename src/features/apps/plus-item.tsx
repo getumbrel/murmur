@@ -6,10 +6,9 @@ import { useHostedCatalog } from '@/state/hosted-apps'
 import { hermesOf } from '@/hermes/instance'
 import { AppsIcon, IconChip } from '@/ui/icons'
 import { PlusAside, PlusLine, type PlusItem } from '@/features/chat/plus-menu'
-import { appName } from './app-icon'
 import { AppStack } from './apps-glyph'
 import { namesLine, offerLine, useAppsGlance } from './glance'
-import { arrangeWall, itemName } from './wall'
+import { arrangeWall } from './wall'
 
 // Apps in the composer's +, so they're found where you talk: the ones the
 // agent uses now, named underneath and their icons at the end; with none
@@ -29,12 +28,11 @@ export function useAppsPlusItem(agent: Agent | undefined, onOpen: () => void): P
     const wall = arrangeWall({
       direct: CATALOG,
       hosted: hosted?.available ? hosted.apps : [],
-      nameOf: appName,
       email: !!status && !status.configured,
       added: new Set(),
       connectedSlugs: new Set(),
     })
-    return offerLine(wall, (item) => itemName(item, appName)) ?? null
+    return offerLine(wall) ?? null
   }, [mail.isPending, mail.isError, mail.data, hosted])
 
   if (!agent) return undefined

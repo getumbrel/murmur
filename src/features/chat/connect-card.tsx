@@ -16,7 +16,8 @@ import {
   type ChatConnect,
   type ChatConnectTarget,
 } from '@/state/hosted-apps-chat'
-import { AppIcon, appName } from '@/features/apps/app-icon'
+import { AppIcon } from '@/features/apps/app-icon'
+import { appName } from '@/features/apps/marks'
 
 // An agent asking, mid-chat, to connect an app (Hermes's manage_connections,
 // state/hosted-apps-chat.ts). Hermes holds the agent's turn until each app is

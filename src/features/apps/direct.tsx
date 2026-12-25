@@ -34,7 +34,8 @@ import {
   type CatalogApp,
   type Health,
 } from '@/state/apps'
-import { AppIcon, appName } from './app-icon'
+import { AppIcon } from './app-icon'
+import { appName } from './marks'
 import { AppHeader, FINISH_THERE, Heading, Pair, RowStatus, SIGN_IN_OPENS, ease, pop } from './parts'
 
 // Apps Hermes connects itself, from Murmur's catalog (state/apps-catalog.ts): each is

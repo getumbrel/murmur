@@ -34,7 +34,8 @@ import {
 } from '@/state/mcp-servers'
 import { originOf } from '@/state/vault'
 import { queueOpeningLine } from '@/features/chat-screen/opening-line'
-import { AppIcon, appName } from '@/features/apps/app-icon'
+import { AppIcon } from '@/features/apps/app-icon'
+import { appName } from '@/features/apps/marks'
 import { Heading, lift, Pair, RowStatus } from '@/features/apps/parts'
 import { WebsiteArt } from '@/features/apps/other'
 

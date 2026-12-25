@@ -2,9 +2,9 @@ import { useAgentApps, useConnections } from '@/state/apps'
 import { MAIL_PROVIDERS, useMailStatus } from '@/state/mail'
 import { hostedConnectionsOn, useConnectedHostedApps, useHostedConnections } from '@/state/hosted-apps'
 import { hermesOf } from '@/hermes/instance'
-import { appName } from './app-icon'
+import { appName } from './marks'
 import { mailIcon } from './email-form'
-import type { Wall } from './wall'
+import { itemName, type Wall } from './wall'
 
 // An agent's apps at a glance, where they show small: the Apps tile on its
 // page and the Apps line in the composer's +. What it can use right now (its
@@ -62,8 +62,8 @@ export function namesLine(names: readonly string[]) {
 }
 
 /** What an agent with no apps could have: the wall's first two ("Email, Notion and more"). */
-export function offerLine(wall: Wall, nameOf: (item: Wall['everyday'][number]) => string) {
-  const names = wall.everyday.map(nameOf)
+export function offerLine(wall: Wall) {
+  const names = wall.everyday.map(itemName)
   // Email covers Gmail, so after it, Gmail would say the same thing twice.
   const shown = (names[0] === 'Email' ? names.filter((n) => n !== 'Gmail') : names).slice(0, 2)
   return shown.length ? `${shown.join(', ')} and more` : undefined

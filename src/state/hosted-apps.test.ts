@@ -302,7 +302,7 @@ describe('the Apps sheet’s apps', () => {
     tiles.map((t) => (t.kind === 'direct' ? t.app.name : `nous:${(t.app as { slug: string }).slug}`))
 
   it('show an app Murmur connects itself once, direct, and Nous’s in their places', () => {
-    const { everyday, developer } = arrangeApps(DIRECT, apps, (n) => n)
+    const { everyday, developer } = arrangeApps(DIRECT, apps)
     expect(keys(everyday)).toEqual([
       'notion',
       'nous:slack',
@@ -343,7 +343,7 @@ describe('the Apps sheet’s apps', () => {
       hostedAppFrom(row('googledrive', 'Google Drive', 'Files and docs')),
       hostedAppFrom(row('gmail', 'Gmail', 'Communication')),
     ]
-    expect(keys(arrangeApps(DIRECT, more, (n) => n).everyday).slice(0, 4)).toEqual([
+    expect(keys(arrangeApps(DIRECT, more).everyday).slice(0, 4)).toEqual([
       'nous:gmail',
       'nous:googledrive',
       'notion',
@@ -353,7 +353,7 @@ describe('the Apps sheet’s apps', () => {
 
   it('follow a ranked app’s neighbour when its own isn’t there', () => {
     const noAsana = apps.filter((a) => a.slug !== 'asana')
-    const tiles = keys(arrangeApps(DIRECT, noAsana, (n) => n).everyday)
+    const tiles = keys(arrangeApps(DIRECT, noAsana).everyday)
     expect(tiles.indexOf('nous:box')).toBe(tiles.indexOf('linear') + 1)
   })
 })

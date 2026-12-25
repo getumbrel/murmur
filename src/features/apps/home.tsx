@@ -11,7 +11,8 @@ import { useAppHealth, useConnections, type AppServer, type CatalogApp } from '@
 import { isOwnServer } from '@/state/mcp-servers'
 import type { MailHealth, MailStatus } from '@/state/mail'
 import type { ConnectedHostedApp, HostedApp, HostedCatalog } from '@/state/hosted-apps'
-import { AppIcon, appName, EMAIL_ICON } from './app-icon'
+import { AppIcon, EMAIL_ICON } from './app-icon'
+import { appName } from './marks'
 import { AppRow, hostOf, isBusy } from './direct'
 import { namesLine } from './glance'
 import { EmailRow } from './email'
@@ -102,7 +103,6 @@ export function Home({
       arrangeWall({
         direct: catalog ?? [],
         hosted: hosted?.available ? hosted.apps : [],
-        nameOf: appName,
         email: mail ? !mail.configured : mailMissing,
         added: new Set(servers?.map((s) => s.name)),
         connectedSlugs: new Set(viaNous.map((c) => c.app.slug)),
@@ -125,7 +125,7 @@ export function Home({
     )
 
   const tile = (item: WallItem, i: number) => {
-    const name = itemName(item, appName)
+    const name = itemName(item)
     const icon = item.kind === 'email' ? EMAIL_ICON : item.kind === 'direct' ? item.app.name : item.app.icon
     const onClick =
       item.kind === 'email' ? onEmail : item.kind === 'direct' ? () => onAddApp(item.app) : () => onHosted(item.app)
@@ -136,7 +136,7 @@ export function Home({
     )
   }
   const words = query.trim()
-  const found = words ? searchWall(wall, words, appName) : []
+  const found = words ? searchWall(wall, words) : []
   const mcp = !!onMcp && MCP_WORDS.test(words)
   // Any server by its address: after Other on the wall, and first in a search for one.
   const mcpTile = (index: number) => (

@@ -1,6 +1,6 @@
 import { Mail } from 'lucide-react'
 import { cn } from '@/lib/cn'
-import { MARKS } from './marks'
+import { appName, MARKS } from './marks'
 
 // An app's icon, the way a phone shows one: in a rounded square, its real
 // icon where Murmur has it (icons/, full colour, from the maker's own logo),
@@ -20,12 +20,6 @@ const ART: Record<string, string> = Object.fromEntries(
 
 /** Whether Murmur draws this app's icon itself (its real one, or its mark on its colour), rather than an initial. */
 export const drawsIcon = (name: string) => name === EMAIL_ICON || !!ART[name] || !!MARKS[name]?.[2]
-
-/** The app's name the way its maker writes it. */
-export function appName(name: string) {
-  if (name === EMAIL_ICON) return 'Email'
-  return MARKS[name]?.[0] ?? name.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
-}
 
 /** Light colours (Hugging Face's yellow, Robinhood's lime) take a dark mark. */
 function isLight(hex: string) {

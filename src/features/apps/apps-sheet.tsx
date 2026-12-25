@@ -30,7 +30,7 @@ import {
   type HostedApp,
 } from '@/state/hosted-apps'
 import { queueOpeningLine } from '@/features/chat-screen/opening-line'
-import { appName } from './app-icon'
+import { appName } from './marks'
 import { AppView } from './direct'
 import {
   accountTitle,

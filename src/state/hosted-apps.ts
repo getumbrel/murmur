@@ -41,6 +41,7 @@ import type {
   ConnectorsCatalogResult,
   ConnectorsConnectResult,
 } from '@/hermes/vendor/gateway-contract.generated'
+import { appName } from '@/features/apps/marks'
 import { arrange, showSignIn, type CatalogApp } from './apps'
 import { agentIdOn, mainOn } from '@/hermes/instance'
 import { hostedConsent, recordHostedConsent } from './hosted-apps-consent'
@@ -187,15 +188,18 @@ const PLACE: [slug: string, after: string | null][] = [
   ['granola_mcp', 'shopify'],
 ]
 
+/** The name a tile shows. */
+export const tileName = (tile: AppTile) => (tile.kind === 'direct' ? appName(tile.app.name) : tile.app.name)
+
 /**
  * Everything the Apps sheet offers, in order: Hermes's apps (state/apps.ts's
  * arrange) with Nous's among them. An app Hermes connects itself shows once,
  * direct; Nous's ranked apps take their places, its other everyday apps
  * follow, and developer tools from both are sorted by name.
  */
-export function arrangeApps(direct: CatalogApp[], hosted: readonly HostedApp[], nameOf: (name: string) => string) {
+export function arrangeApps(direct: CatalogApp[], hosted: readonly HostedApp[]) {
   const shown = hosted.filter((app) => !directTwin(app.slug, direct))
-  const { everyday, developer } = arrange(direct, nameOf)
+  const { everyday, developer } = arrange(direct)
   const tiles: AppTile[] = everyday.map((app) => ({ kind: 'direct', key: app.name, app }))
   const anchors = new Map(PLACE)
   const keyOf = (tile: AppTile) => (tile.kind === 'direct' ? tile.app.name : tile.app.slug)
@@ -214,10 +218,7 @@ export function arrangeApps(direct: CatalogApp[], hosted: readonly HostedApp[], 
     const app = shown.find((a) => a.slug === slug)
     if (app) tiles.splice(at(after), 0, { kind: 'hosted', key: `nous:${slug}`, app })
   }
-  const byName = (a: AppTile, b: AppTile) =>
-    (a.kind === 'direct' ? nameOf(a.app.name) : a.app.name).localeCompare(
-      b.kind === 'direct' ? nameOf(b.app.name) : b.app.name,
-    )
+  const byName = (a: AppTile, b: AppTile) => tileName(a).localeCompare(tileName(b))
   const rest = shown.filter((app) => !anchors.has(app.slug))
   const hostedTile = (app: HostedApp): AppTile => ({ kind: 'hosted', key: `nous:${app.slug}`, app })
   return {

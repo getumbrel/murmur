@@ -82,7 +82,7 @@ afterEach(() => {
 describe('the catalog', () => {
   it('leads with everyday apps in order, then developer tools by name', () => {
     const entries = ['sentry', 'linear', 'notion', 'airtable', 'context7'].map((name) => ({ ...notion, name }))
-    const { everyday, developer } = arrange(entries, (n) => n)
+    const { everyday, developer } = arrange(entries)
     expect(everyday.map((a) => a.name)).toEqual(['notion', 'linear', 'airtable'])
     expect(developer.map((a) => a.name)).toEqual(['context7', 'sentry'])
   })

@@ -16,7 +16,7 @@ describe('Murmur’s catalog', () => {
   })
 
   it('has every everyday app it puts first', () => {
-    const { everyday, developer } = arrange(CATALOG, (n) => n)
+    const { everyday, developer } = arrange(CATALOG)
     expect(everyday.slice(0, 3).map((a) => a.name)).toEqual(['notion', 'todoist', 'canva'])
     expect(everyday).toHaveLength(30)
     expect(everyday.length + developer.length).toBe(CATALOG.length)

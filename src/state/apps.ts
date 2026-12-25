@@ -16,6 +16,7 @@ import { api, HermesError, on } from '@/hermes/rest'
 import { openChats, rpc, wireOf } from '@/hermes/gateway'
 import { byHermes, firstHermes, hermesOf, isMain, profileOf } from '@/hermes/instance'
 import { isDesktop } from '@/lib/desktop'
+import { appName } from '@/features/apps/marks'
 import type { CatalogApp } from './apps-catalog'
 
 export type { CatalogApp }
@@ -77,11 +78,11 @@ const EVERYDAY = [
 ]
 
 /** The catalog, split into everyday apps (in order) and developer tools. */
-export function arrange(apps: CatalogApp[], nameOf: (name: string) => string) {
+export function arrange(apps: CatalogApp[]) {
   const rank = (a: CatalogApp) => EVERYDAY.indexOf(a.name)
   return {
     everyday: apps.filter((a) => rank(a) >= 0).sort((a, b) => rank(a) - rank(b)),
-    developer: apps.filter((a) => rank(a) < 0).sort((a, b) => nameOf(a.name).localeCompare(nameOf(b.name))),
+    developer: apps.filter((a) => rank(a) < 0).sort((a, b) => appName(a.name).localeCompare(appName(b.name))),
   }
 }
 

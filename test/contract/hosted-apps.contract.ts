@@ -100,7 +100,7 @@ describe('reading, before any app is connected', () => {
 
     // Merged with Hermes's own catalog, no app shows twice.
     const direct = (await api.get<{ entries: CatalogApp[] }>('/api/mcp/catalog')).entries
-    const { everyday, developer } = arrangeApps(direct, catalog.apps, (n) => n)
+    const { everyday, developer } = arrangeApps(direct, catalog.apps)
     const tiles = [...everyday, ...developer]
     const brand = (tile: (typeof tiles)[number]) =>
       (tile.kind === 'direct' ? tile.app.name : tile.app.slug)

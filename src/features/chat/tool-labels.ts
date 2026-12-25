@@ -7,7 +7,7 @@ import { peopleOf } from '@shared/mail-approval.ts'
 import { connectorTool, hostedAppFrom } from '@/state/hosted-apps-names'
 import { readMailResult } from '@/state/mail-chat'
 import { skillTitle } from '@/state/skill-names'
-import { MARKS } from '@/features/apps/marks'
+import { appName, MARKS } from '@/features/apps/marks'
 
 export type { ToolCategory } from '@shared/steps.ts'
 
@@ -130,8 +130,7 @@ const MCP = /^mcp__(.+?)__(.+)$/
  */
 export function serverName(server: string) {
   if (/^umbrel(os)?$/i.test(server)) return 'your Umbrel'
-  const name = server.replace(/_/g, '-')
-  return MARKS[name]?.[0] ?? MARKS[server]?.[0] ?? name.replace(/[-\s]+/g, ' ').trim().replace(/\b\w/g, (c) => c.toUpperCase())
+  return MARKS[server]?.[0] ?? appName(server.replace(/_/g, '-'))
 }
 
 /** Keys as a keyboard prints them: "ctrl+alt+Delete" → "Ctrl+Alt+Delete", "Return" → "Return". */

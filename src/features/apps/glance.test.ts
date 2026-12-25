@@ -7,7 +7,7 @@ vi.mock('@/lib/desktop', () => ({ isDesktop: false }))
 vi.mock('@/state/toolsets', () => ({ allowHostedApps: vi.fn() }))
 
 const { hostedAppFrom } = await import('@/state/hosted-apps-names')
-const { arrangeWall, itemName } = await import('./wall')
+const { arrangeWall } = await import('./wall')
 const { namesLine, offerLine } = await import('./glance')
 
 const direct = (name: string): CatalogApp => ({
@@ -17,19 +17,16 @@ const direct = (name: string): CatalogApp => ({
   required_env: [],
   url: null,
 })
-const name = (n: string) => n.charAt(0).toUpperCase() + n.slice(1)
 const offer = (over: Partial<Parameters<typeof arrangeWall>[0]> = {}) =>
   offerLine(
     arrangeWall({
       direct: ['notion', 'linear'].map(direct),
       hosted: [],
-      nameOf: name,
       email: true,
       added: new Set(),
       connectedSlugs: new Set(),
       ...over,
     }),
-    (item) => itemName(item, name),
   )
 
 describe('the apps an agent uses, in a line', () => {

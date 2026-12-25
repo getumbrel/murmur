@@ -23,10 +23,9 @@ const HOSTED = [
   hostedAppFrom({ slug: 'asana', name: 'Asana', description: 'Tasks', category: 'Work management' }),
   hostedAppFrom({ slug: 'resend_mcp', name: 'Resend', description: 'Send email from code', category: 'Communication' }),
 ]
-const name = (n: string) => n.charAt(0).toUpperCase() + n.slice(1)
 const keys = (items: { key: string }[]) => items.map((i) => i.key)
 const wall = (over: Partial<Parameters<typeof arrangeWall>[0]> = {}) =>
-  arrangeWall({ direct: DIRECT, hosted: HOSTED, nameOf: name, email: true, added: new Set(), connectedSlugs: new Set(), ...over })
+  arrangeWall({ direct: DIRECT, hosted: HOSTED, email: true, added: new Set(), connectedSlugs: new Set(), ...over })
 
 describe('the wall', () => {
   it('leads with Email, then everyday apps with Nous’s among them', () => {
@@ -58,28 +57,28 @@ describe('the wall', () => {
 
 describe('searching', () => {
   it('finds apps by the names people know them by', () => {
-    expect(keys(searchWall(wall(), 'jira', name))).toEqual(['atlassian'])
-    expect(keys(searchWall(wall(), 'confluence', name))).toEqual(['atlassian'])
-    expect(keys(searchWall(wall(), 'gmail', name))).toEqual(['email'])
-    expect(keys(searchWall(wall(), 'inbox', name))).toEqual(['email'])
+    expect(keys(searchWall(wall(), 'jira'))).toEqual(['atlassian'])
+    expect(keys(searchWall(wall(), 'confluence'))).toEqual(['atlassian'])
+    expect(keys(searchWall(wall(), 'gmail'))).toEqual(['email'])
+    expect(keys(searchWall(wall(), 'inbox'))).toEqual(['email'])
   })
 
   it('covers Nous’s apps, by name and by what they do', () => {
-    expect(keys(searchWall(wall(), 'slack', name))).toEqual(['nous:slack'])
-    expect(keys(searchWall(wall(), 'post messages', name))).toEqual(['nous:slack'])
+    expect(keys(searchWall(wall(), 'slack'))).toEqual(['nous:slack'])
+    expect(keys(searchWall(wall(), 'post messages'))).toEqual(['nous:slack'])
   })
 
   it('puts everyday apps before developer tools, and matches any case', () => {
-    expect(keys(searchWall(wall(), 'EMAIL', name))).toEqual(['email', 'nous:resend_mcp'])
+    expect(keys(searchWall(wall(), 'EMAIL'))).toEqual(['email', 'nous:resend_mcp'])
   })
 
   it('matches everything with no words', () => {
-    expect(matchesSearch(EMAIL_TILE, '  ', name)).toBe(true)
+    expect(matchesSearch(EMAIL_TILE, '  ')).toBe(true)
   })
 
   it('names tiles the way their makers do', () => {
-    expect(itemName(EMAIL_TILE, name)).toBe('Email')
-    expect(itemName(wall().everyday[2], name)).toBe('Slack')
+    expect(itemName(EMAIL_TILE)).toBe('Email')
+    expect(itemName(wall().everyday[2])).toBe('Slack')
   })
 })
 
