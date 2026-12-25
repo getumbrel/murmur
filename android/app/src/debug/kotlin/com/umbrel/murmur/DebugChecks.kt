@@ -57,8 +57,8 @@ internal fun checkCards(context: Context): String {
   check(telling.actions.isNullOrEmpty() && telling.timeoutAfter in 1L..TELLING)
   for (seed in listOf("default", "atlas", "芽🌱", "willow", "owl", "fern")) {
     val frames = mutableSetOf<Int>()
-    for (pose in Pose.entries) {
-      val icon = Buddy(seed).icon(278.0, pose)
+    for (dressed in listOf(false, true)) for (pose in Pose.entries) {
+      val icon = Buddy(seed).icon(278.0, pose, dressed)
       val side = 192
       val pixels = IntArray(side * side)
       icon.getPixels(pixels, 0, side, 0, 0, side, side)
@@ -70,5 +70,5 @@ internal fun checkCards(context: Context): String {
       check(pixels.maxOf { it ushr 24 } == if (pose == Pose.Asleep) 217 else 255)
     }
   }
-  return "Passed action gates 29/30/31/35/37, public and private, Telling, 48 bitmaps. Answers shown: ${answers.size}"
+  return "Passed action gates 29/30/31/35/37, public and private, Telling, 96 bitmaps. Answers shown: ${answers.size}"
 }

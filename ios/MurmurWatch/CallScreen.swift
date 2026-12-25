@@ -27,7 +27,7 @@ struct CallScreen: View {
         }
         Spacer(minLength: 2)
         Button(action: call.finishTurn) {
-          BuddyView(hue: agent.hue, seed: agent.seed, state: status.1, size: size)
+          SnugBuddy(hue: agent.hue, seed: agent.seed, state: status.1, size: size)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

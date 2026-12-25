@@ -244,7 +244,7 @@ The Simulator can't show the microphone staying on: its WebKit isn't allowed the
 
 ## In the Dynamic Island and on the Lock Screen
 
-Two things of Murmur's go on while the phone is doing something else, and each is a Live Activity (`ios/MurmurLive`, a widget extension; what an activity is made of is in `ios/Shared`, compiled into both). Both show a simplified SwiftUI Buddy (`Buddy.swift`) in the agent's colour, covering the poses Live Activities need (call states and working/asking/waiting/done). `docs/DESIGN.md` has what each shows.
+Two things of Murmur's go on while the phone is doing something else, and each is a Live Activity (`ios/MurmurLive`, a widget extension; what an activity is made of is in `ios/Shared`, compiled into both). Both show a simplified SwiftUI Buddy (`Buddy.swift`) in the agent's colour, covering the poses Live Activities need (call states and working/asking/waiting/done). From 25 December to 6 January it's dressed as on the page, on the watch too (`BuddyChristmas.swift`). `docs/DESIGN.md` has what each shows.
 
 **Where the island stands on end.** On the Duo, both closed and open wide, the Buddy sits above the time. In a compact island with `isDynamicIslandLimitedInWidth` (iOS 27) the clock uses the system face with monospaced digits, centred in 29 points, with the muted microphone above it. The two compact regions share a centre there. The Buddy lines up by its tilted body, and the clock and symbols by their ink. The wider layout keeps its own end margins. The capture kit checks the centre in every upright compact and minimal picture. The system places the whole island, including where it opens when held.
 

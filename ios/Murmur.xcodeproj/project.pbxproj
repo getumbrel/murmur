@@ -19,6 +19,7 @@
 		4D5500000000000000000152 /* BuddyPose.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000142 /* BuddyPose.swift */; };
 		4D5500000000000000000153 /* BuddyShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000143 /* BuddyShape.swift */; };
 		4D5500000000000000000154 /* Oklch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000144 /* Oklch.swift */; };
+		4D5500000000000000000155 /* BuddyChristmas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000145 /* BuddyChristmas.swift */; };
 		4D5500000000000000000109 /* MurmurWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000102 /* MurmurWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		4D5500000000000000000129 /* MurmurComplication.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000122 /* MurmurComplication.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		4D5500000000000000000161 /* Murmur.icon in Resources */ = {isa = PBXBuildFile; fileRef = 4D5500000000000000000160 /* Murmur.icon */; };
@@ -104,6 +105,7 @@
 		4D5500000000000000000142 /* BuddyPose.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BuddyPose.swift; path = MurmurLive/BuddyPose.swift; sourceTree = "<group>"; };
 		4D5500000000000000000143 /* BuddyShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BuddyShape.swift; path = MurmurLive/BuddyShape.swift; sourceTree = "<group>"; };
 		4D5500000000000000000144 /* Oklch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Oklch.swift; path = MurmurLive/Oklch.swift; sourceTree = "<group>"; };
+		4D5500000000000000000145 /* BuddyChristmas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BuddyChristmas.swift; path = MurmurLive/BuddyChristmas.swift; sourceTree = "<group>"; };
 		4D5500000000000000000102 /* MurmurWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MurmurWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4D5500000000000000000122 /* MurmurComplication.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = MurmurComplication.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4D5500000000000000000160 /* Murmur.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = Murmur.icon; sourceTree = "<group>"; };
@@ -514,6 +516,7 @@
 				4D5500000000000000000152 /* BuddyPose.swift in Sources */,
 				4D5500000000000000000153 /* BuddyShape.swift in Sources */,
 				4D5500000000000000000154 /* Oklch.swift in Sources */,
+				4D5500000000000000000155 /* BuddyChristmas.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

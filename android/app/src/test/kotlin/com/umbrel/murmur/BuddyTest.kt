@@ -2,6 +2,7 @@
 
 package com.umbrel.murmur
 
+import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -40,6 +41,13 @@ class BuddyTest {
     assertEquals(0.99420608, buddy.Frame(Pose.Done).scaleX, 0.00001)
     assertEquals(0.955 * 1.00026194, buddy.Frame(Pose.Asleep).scaleY, 0.00001)
     assertEquals(-32.0, Buddy("芽🌱").Frame(Pose.Asleep).sway)
+  }
+
+  @Test
+  fun atChristmasEachIsDressedAsItIsOnThePage() {
+    assertEquals(listOf(Outfit.Antlers, Outfit.Santa, Outfit.Bobble, Outfit.Elf), listOf("wren", "default", "juniper", "pip").map { Buddy(it).outfit })
+    val eve = LocalDate.of(2026, 12, 24)
+    assertEquals(listOf(false) + List(13) { true } + false, List(15) { christmas(eve.plusDays(it.toLong())) })
   }
 
   @Test

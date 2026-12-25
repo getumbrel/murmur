@@ -237,7 +237,11 @@ struct LitBuddy: View {
     ZStack {
       HueLight(hue: look.asking ? 74 : look.hue, radius: light.width, height: light.height, strength: strength, lightness: look.asking ? 0.68 : 0.58)
         .offset(shift)
-      BuddyView(hue: look.hue, seed: look.seed, state: look.pose, size: size)
+      if room == nil {
+        BuddyView(hue: look.hue, seed: look.seed, state: look.pose, size: size)
+      } else {
+        SnugBuddy(hue: look.hue, seed: look.seed, state: look.pose, size: size)
+      }
     }
     .frame(width: room?.width ?? size, height: room?.height ?? size)
     .animation(.smooth(duration: 0.3), value: look.pose)

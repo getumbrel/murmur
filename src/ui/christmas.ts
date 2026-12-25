@@ -1,7 +1,8 @@
 // What the Buddies wear from 25 December to 6 January, when homes take their
 // tree down: a Santa hat, an elf's with a bell, a bobble hat and scarf, or
 // antlers and a red nose. Each agent has its own, by the calendar of the device
-// in your hand. Nothing turns it on, and nothing says so.
+// in your hand. Nothing turns it on, and nothing says so. Where the phones draw
+// a Buddy themselves they draw the same (BuddyChristmas in ios/ and android/).
 //
 // Every piece is one picture, drawn round (0, 0), the middle of the top of the
 // head, in the units of the Buddy's own 100 box, for a head that leans right.

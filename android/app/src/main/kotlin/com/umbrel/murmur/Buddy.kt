@@ -3,6 +3,7 @@
 
 package com.umbrel.murmur
 
+import java.time.LocalDate
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.pow
@@ -14,6 +15,15 @@ internal enum class Pose(val moment: Double) {
 }
 
 internal enum class Accessory { None, Sprout, Tuft, Antenna }
+
+/** What each has of its own from 25 December to 6 January, by the phone's calendar (BuddyChristmas.kt). */
+internal enum class Outfit { Antlers, Santa, Bobble, Elf }
+
+internal fun christmas(day: LocalDate = LocalDate.now()) = when (day.monthValue) {
+  12 -> day.dayOfMonth >= 25
+  1 -> day.dayOfMonth <= 6
+  else -> false
+}
 
 private fun rounded(n: Double) = floor(n * 100 + 0.5) / 100
 
@@ -57,7 +67,9 @@ internal class Buddy(seed: String) {
     next()
   }
   private val glance = rounded(between(11.0, 17.0))
-  private val delay = rounded(-next() * 10)
+  private val phase = next()
+  private val delay = rounded(-phase * 10)
+  val outfit = Outfit.entries[(phase * 4).toInt()]
 
   // Only the seed's own loops need solving. For the others the held frame is the same for every
   // agent: the hop at 1900 ms, for example, is always 8.04 units up (BuddyFrame in Swift).

@@ -59,7 +59,7 @@ class DebugLive : BroadcastReceiver() {
     if (state == "poses") {
       val seed = intent.getStringExtra("seed") ?: "default"
       for (pose in Pose.entries) {
-        val image = Buddy(seed).icon(intent.getIntExtra("hue", 278).toDouble(), pose)
+        val image = Buddy(seed).icon(intent.getIntExtra("hue", 278).toDouble(), pose, intent.getBooleanExtra("dressed", christmas()))
         File(app.cacheDir, "${pose.name}.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
       }
       return

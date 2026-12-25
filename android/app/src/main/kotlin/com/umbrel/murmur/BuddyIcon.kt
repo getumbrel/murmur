@@ -13,7 +13,7 @@ import android.graphics.Shader.TileMode.CLAMP
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withTranslation
 
-internal fun Buddy.icon(hue: Double, pose: Pose): Bitmap {
+internal fun Buddy.icon(hue: Double, pose: Pose, dressed: Boolean = christmas()): Bitmap {
   val image = createBitmap(192, 192)
   val canvas = Canvas(image)
   canvas.scale(1.92f, 1.92f)
@@ -38,9 +38,10 @@ internal fun Buddy.icon(hue: Double, pose: Pose): Bitmap {
     canvas.light(50f, 50f, 49f, 49f, intArrayOf(ring.color(0.0), ring.color(0.257), ring.color(0.0)), floatArrayOf(0.62f, 0.78f, 1f))
   }
   val hop = pose == Pose.Working
-  // The plant rises another 17 units above the arch, before the hop.
+  // The plant rises another 17 units above the arch, before the hop, and a hat up to 24.
   // Leave it room inside the bitmap while keeping the feet over the shadow.
   val size = when {
+    dressed -> 0.78f
     accessory != Accessory.None -> 0.83f
     hop -> 0.96f
     else -> 1f
@@ -55,7 +56,9 @@ internal fun Buddy.icon(hue: Double, pose: Pose): Bitmap {
   canvas.translate(0f, frame.lift.toFloat())
   canvas.scale(frame.scaleX.toFloat(), frame.scaleY.toFloat())
   canvas.translate(-50f, -91f)
-  if (accessory != Accessory.None) canvas.withTranslation(40 + accessoryX.toFloat(), t - 17) {
+  val clothes = if (dressed) BuddyClothes(this, canvas, asleep) else null
+  clothes?.antlers()
+  if (!dressed && accessory != Accessory.None) canvas.withTranslation(40 + accessoryX.toFloat(), t - 17) {
     rotate(frame.sway.toFloat(), 10f, 20f)
     if (hop) scale(1f, 1.00485f, 10f, 20f)
     plant(accessory, l, c, hue)
@@ -70,6 +73,7 @@ internal fun Buddy.icon(hue: Double, pose: Pose): Bitmap {
     rotate(-24f)
     light(0f, 0f, w * 0.21f, h * 0.1f, intArrayOf(0x61ffffff, 0x1fffffff, 0x00ffffff))
   }
+  clothes?.scarf()
   val blush = if (pose == Pose.Done) 0.85 else if (rosy && !asleep) 0.38 else 0.0
   val cheek = oklch(0.78, 0.14, 12.0)
   val ew = eye.toFloat()
@@ -97,6 +101,8 @@ internal fun Buddy.icon(hue: Double, pose: Pose): Bitmap {
       }
     }
   }
+  clothes?.nose(50 + frame.gazeX.toFloat(), eyesAt.toFloat() + eh * 0.75f + 4.3f + frame.gazeY.toFloat())
+  clothes?.hat(frame.sway.toFloat())
   if (asleep) canvas.restore()
   return image
 }

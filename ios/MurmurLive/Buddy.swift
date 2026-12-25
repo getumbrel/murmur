@@ -29,9 +29,13 @@ struct BuddyView: View {
       BuddyContactShadow(look: look)
       ZStack(alignment: .topLeading) {
         if let accessory = look.accessory { BuddyAccessoryView(look: look, kind: accessory) }
+        if let outfit = look.outfit { BuddyClothes(look: look, outfit: outfit, place: .behind) }
         BuddyBody(look: look)
         if let cheeks = look.cheeks, !look.tiny { BuddyCheeks(look: look).opacity(cheeks) }
+        // A scarf waits for a size where it's more than a stripe.
+        if let outfit = look.outfit, look.glossy { BuddyClothes(look: look, outfit: outfit, place: .neck) }
         BuddyEyes(look: look)
+        if let outfit = look.outfit { BuddyClothes(look: look, outfit: outfit, place: .head) }
       }
       .frame(width: size, height: size, alignment: .topLeading)
       .transformEffect(look.frame.body(size: size))
@@ -51,11 +55,13 @@ struct BuddyLook {
   let tiny: Bool
   /// The pill eyes lose their gloss at small sizes, as on the page.
   let glossy: Bool
+  let outfit: BuddyOutfit?
   let path: Path
 
   init(hue: Double, seed: String, pose: BuddyPose, size: CGFloat) {
     traits = BuddyTraits(seed: seed)
     frame = BuddyFrame(pose: pose, traits: traits)
+    outfit = BuddyOutfit(traits)
     self.size = size
     self.hue = hue
     tiny = size < 24
@@ -66,8 +72,8 @@ struct BuddyLook {
   /// A length in the 100 box, in points.
   func u(_ n: Double) -> CGFloat { CGFloat(n) * size / 100 }
 
-  /// Not under 24 points, where it would be a smudge.
-  var accessory: BuddyTraits.Accessory? { tiny || traits.acc == .none ? nil : traits.acc }
+  /// Not under 24 points, where it would be a smudge, nor under a hat.
+  var accessory: BuddyTraits.Accessory? { tiny || outfit != nil || traits.acc == .none ? nil : traits.acc }
 
   /// The cheeks' opacity: the seed's own (rosy or not), unless the pose says for everyone (done blushes, asleep doesn't).
   var cheeks: Double? { frame.cheeks ?? (traits.rosy ? 0.38 : nil) }
@@ -157,6 +163,7 @@ private struct BuddyEyes: View {
     ZStack(alignment: .topLeading) {
       Eye(look: look, box: look.eyeBox(right: false))
       Eye(look: look, box: look.eyeBox(right: true))
+      if look.outfit == .antlers { BuddyNose(look: look) }
     }
     .frame(width: look.size, height: look.size, alignment: .topLeading)
     .transformEffect(CGAffineTransform(translationX: look.size * look.frame.gaze.0, y: look.size * look.frame.gaze.1))

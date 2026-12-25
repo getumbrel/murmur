@@ -237,7 +237,7 @@ class CardChecks : Instrumentation() {
     val directory = if (android.os.Build.VERSION.SDK_INT == 35) "android35/" else ""
     for (pose in Pose.entries) {
       val expected = context.assets.open("${directory}default-${pose.name}.png").use { BitmapFactory.decodeStream(it) }
-      check(expected.sameAs(agent.icon(pose))) { pose.name }
+      check(expected.sameAs(Buddy(agent.seed).icon(agent.hue, pose, dressed = false))) { pose.name }
     }
     val start = t
     val ask = Work(agent, target, start, "Lisbon", start, State.Asking, Question(key, "pwd", true), null, null)
@@ -264,7 +264,7 @@ class CardChecks : Instrumentation() {
         val icon = public.getLargeIcon()
         if (icon != null) {
           val drawn = icon.loadDrawable(ctx) as BitmapDrawable
-          val reference = context.assets.open("${directory}default-${pose.name}.png").use { BitmapFactory.decodeStream(it) }
+          val reference = agent.icon(pose)
           val system = Notification.Builder(ctx, Notifier.AGENTS).setLargeIcon(reference).build()
           val expected = system.getLargeIcon().loadDrawable(ctx) as BitmapDrawable
           check(drawn.bitmap.sameAs(expected.bitmap)) { "Wrong pose for $state at $scale" }

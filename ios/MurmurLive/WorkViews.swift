@@ -114,8 +114,14 @@ private struct WorkBuddy: View {
           .offset(shift)
           .transition(.opacity)
       }
-      BuddyView(hue: look.hue, seed: look.seed, state: look.pose, size: size)
-        .opacity(dimmed && look.lost ? 0.55 : 1)
+      Group {
+        if room == nil {
+          BuddyView(hue: look.hue, seed: look.seed, state: look.pose, size: size)
+        } else {
+          SnugBuddy(hue: look.hue, seed: look.seed, state: look.pose, size: size)
+        }
+      }
+      .opacity(dimmed && look.lost ? 0.55 : 1)
     }
     .frame(width: room ?? size, height: room ?? size)
     .animation(.smooth(duration: 0.3), value: look.pose)
