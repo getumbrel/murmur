@@ -29,7 +29,7 @@ export const TERMINAL = new Set(['room.activity', 'room.stop_requested', 'room.d
 /** The member an event is from. */
 export const memberOf = (ev: RoomEvent) => String(ev.payload.member_id ?? ev.actor.id ?? '')
 
-/** Where Hermes runs a member's turns: on itself (`local`, or no seat on an older Hermes), or on another Hermes (`peer`). */
+/** Where Hermes runs a member's turns: on itself (`local`, or no seat in a group from before they had one), or on another Hermes (`peer`). */
 type Seat = { kind?: string }
 
 /**

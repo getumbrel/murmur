@@ -40,7 +40,7 @@ const agentApp = (over: Partial<FoundHermes> = {}): FoundHermes => ({
   where: 'umbrel',
   url: 'http://hermes-agent_web_1:18789',
   host: 'hermes-agent_web_1:18789',
-  version: '0.22.7',
+  version: '1.0.8',
   hasModel: true,
   agents: PEOPLE.slice(0, 4),
   agentCount: 4,
@@ -54,7 +54,7 @@ const studio: FoundHermes = {
   where: 'network',
   url: 'http://studio.local:9119',
   host: 'studio.local:9119',
-  version: '0.22.7',
+  version: '1.0.8',
   needsSignIn: true,
 }
 
@@ -64,7 +64,7 @@ const laptop: FoundHermes = {
   where: 'computer',
   url: 'http://localhost:9119',
   host: 'localhost:9119',
-  version: '0.22.7',
+  version: '1.0.8',
   hasModel: true,
   agents: [PEOPLE[3], PEOPLE[6], PEOPLE[8]].map((a, i) => ({
     ...a,
@@ -75,7 +75,7 @@ const laptop: FoundHermes = {
   chats: 18,
 }
 
-const ready = { state: 'ready' as const, version: '0.22.7', hasModel: false, agents: 1, added: false }
+const ready = { state: 'ready' as const, version: '1.0.8', hasModel: false, agents: 1, added: false }
 
 const CASES: Record<string, Setup | undefined> = {
   looking: undefined,
@@ -97,14 +97,14 @@ const CASES: Record<string, Setup | undefined> = {
     decided: false,
     umbrel: true,
     builtin: ready,
-    found: [agentApp({ outdated: true, version: '0.20.1', minVersion: '0.22.7' })],
+    found: [agentApp({ outdated: true, version: '0.23.6', minVersion: '1.0.0' })],
   },
   // Being updated: back, and usable, after a moment (unless frozen with &hold=1).
   updating: {
     decided: false,
     umbrel: true,
     builtin: ready,
-    found: [agentApp({ outdated: true, away: true, version: '0.20.1', minVersion: '0.22.7' })],
+    found: [agentApp({ outdated: true, away: true, version: '0.23.6', minVersion: '1.0.0' })],
   },
   away: { decided: false, umbrel: true, builtin: ready, found: [agentApp({ away: true })] },
   signin: { decided: false, umbrel: false, builtin: ready, found: [studio] },
@@ -129,7 +129,7 @@ const connection = (over: Partial<KnownHermes>): KnownHermes => ({
   source: 'saved',
   mode: 'token',
   status: 'connected',
-  hermesVersion: '0.22.7',
+  hermesVersion: '1.0.8',
   ...over,
 })
 

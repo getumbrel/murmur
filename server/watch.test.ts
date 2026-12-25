@@ -90,14 +90,14 @@ function fakeHermes() {
     throw new RpcError(-32601, `unknown method ${method}`)
   }
   const get = async <T,>(path: string): Promise<T | null> => {
-    if (path === '/api/status') return state.status?.() === false ? null : { version: '0.22.7' } as T
+    if (path === '/api/status') return state.status?.() === false ? null : { version: '1.0.0' } as T
     const url = new URL(path, 'http://hermes')
     if (state.failing.has(url.pathname)) return null
     const profile = url.searchParams.get('profile') ?? ''
     const messages = /^\/api\/sessions\/([^/]+)\/messages$/.exec(url.pathname)
     // Newest first, as order=latest gives them, each with the id Hermes stores it under.
     if (messages) state.beforeHistory?.()
-    if (messages) return { messages: (state.messages[decodeURIComponent(messages[1])] ?? []).map((m, i) => ({ id: i + 1, ...m })).reverse() } as T
+    if (messages) return { messages: (state.messages[decodeURIComponent(messages[1])] ?? []).map((m, i) => ({ id: i + 1, ...m })) } as T
     if (url.pathname === '/api/sessions' && url.searchParams.get('source') === 'cron') return { sessions: state.runs[profile] ?? [] } as T
     if (url.pathname === '/api/cron/jobs') return (state.jobs[profile] ?? []) as T
     return null
@@ -675,7 +675,7 @@ describe('groups', () => {
     expect(told.map((m) => m.kind === 'note' && m.note.body)).toEqual(['Alice: Here, loud and clear.', 'Hermes: Same here.'])
   })
 
-  it('needs no groups at all on a Hermes from before them', async () => {
+  it('leaves groups as they are when Hermes answers without a list of them', async () => {
     const { state, watcher } = fakeHermes()
     state.rooms = undefined as never
     await expect(watcher.groups()).resolves.toBeUndefined()

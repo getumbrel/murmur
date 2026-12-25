@@ -32,11 +32,6 @@ const credentials = new WeakMap<Hermes, Map<string, Promise<Credentials | null>>
 const pictures = new Map<string, Picture>()
 const fetching = new Map<string, Promise<Picture | null>>()
 const covers = new Map<string, { id: string | null; at: number }>()
-/**
- * What each Umbrel's get_photo calls a photo's ID: `photoId` since umbrelOS
- * 2.1, `id` in the preview before it. Learned from the first one that answers.
- */
-const idNames = new Map<string, 'photoId' | 'id'>()
 
 /** Where Hermes keeps a server's key (mcp_config._env_key_for_server; umbrel-mcp.ts). */
 const envKeyOf = (server: string) => `MCP_${server.toUpperCase().replace(/[^A-Z0-9_]/g, '_')}_API_KEY`
@@ -160,17 +155,7 @@ function imageIn(result: Result): Picture | null {
 }
 
 export async function fetchPicture(hermes: Hermes, agent: string, server: string, id: string, version: string): Promise<Picture | null> {
-  return asAgent(hermes, agent, server, async (c) => {
-    // By the name this Umbrel answered to last; else the current one, then the preview's.
-    const first = idNames.get(c.url) ?? 'photoId'
-    for (const name of [first, first === 'photoId' ? 'id' : 'photoId'] as const) {
-      const picture = imageIn(await inTurn(c.url, () => callTool(c, 'get_photo', { [name]: id, image: true }, version)))
-      if (!picture) continue
-      idNames.set(c.url, name)
-      return picture
-    }
-    return null
-  })
+  return asAgent(hermes, agent, server, async (c) => imageIn(await inTurn(c.url, () => callTool(c, 'get_photo', { photoId: id, image: true }, version))))
 }
 
 /** The photo an album shows itself by: the newest in it. */

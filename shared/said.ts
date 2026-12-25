@@ -255,8 +255,6 @@ export function yourLine(message: string, files: readonly { kind?: string; name?
 
 /** Stop pressed mid-reply: Hermes saves its own note as the reply. */
 const INTERRUPTED = /^\s*Operation interrupted\b/
-/** A message sent mid-reply, wrapped in Hermes's steering markers. */
-const STEER = /^\s*\[OUT-OF-BAND USER MESSAGE[^\]]*\]\s*([\s\S]*?)\s*\[\/OUT-OF-BAND USER MESSAGE\]\s*$/
 /** The note Hermes adds for the model to something said on a call: nobody's words. */
 const VOICE_NOTE = '[Note: this message is a delegation'
 
@@ -331,9 +329,8 @@ export function saidBy(row: SaidRow, most = SAID_LENGTH): Said | null {
   const at = typeof row.timestamp === 'number' && Number.isFinite(row.timestamp) ? Math.round(row.timestamp * 1000) : 0
   if (row.role === 'user') {
     // Hermes writes in the person's name to wake the agent or leave the model a note; one sent mid-reply is still theirs.
-    const raw = yoursOf({ ...row, role: 'user', content: stored, display_content: shown })
-    if (raw == null) return null
-    const message = row.display_kind === 'steer' && shown == null ? (STEER.exec(raw)?.[1] ?? raw) : raw
+    const message = yoursOf({ ...row, role: 'user', content: stored, display_content: shown })
+    if (message == null) return null
     if (isRunBrief(message) || startedFrom(message) || message.startsWith(VOICE_NOTE)) return null
     const { text, files } = yourWords(message, picturesIn(row.content))
     const line = yourLine(text, files)

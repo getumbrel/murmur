@@ -37,10 +37,7 @@ import { placeLastChats, toAgent, type Profile } from '@/state/agents'
 import { parseUserMessage } from '@/features/media/parse'
 import { GATEWAY, UMBREL_IMAGE, agentName, api, connect, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { toolsTag, UMBREL_KEY, UMBREL_MACHINE } from './fake-model'
-import { olderThan } from '../../server/hermes.ts'
 
-const version = inject('hermes').version
-const strictJobs = !olderThan(version, '0.23.2')
 const agent = agentName('routines')
 const p = q(agent)
 const job = (id: string, action = '') => `/api/cron/jobs/${id}${action ? `/${action}` : ''}?${p}`
@@ -87,7 +84,7 @@ async function create(name: string, prompt: string, schedule = 'every 1h') {
   return made
 }
 
-/** Runs it now, as Murmur does: done once the run is over, which a 1.0 gateway answers before. */
+/** Runs it now, as Murmur does: done once the run is over, which a gateway Hermes answers before. */
 const trigger = async (id: string) => (await runRoutineNow({ id, agentId: agent })) as Job
 const runs = async (id: string) => (await api.get<{ runs: Run[] }>(`${job(id, 'runs')}&limit=50`)).runs
 const messages = async (session: string, limit = 20) =>
@@ -142,12 +139,12 @@ describe('making routines', () => {
     }
   })
 
-  it('keeps Murmur’s notes with the agent, even where Hermes accepts extra fields', async () => {
+  it('keeps Murmur’s notes with the agent, as Hermes takes none on the routine', async () => {
     const made = await create('Noted', 'x', '0 8 * * *')
-    // From 0.23.2 a routine takes nothing Hermes doesn't know, and refuses the whole change with it.
+    // A routine takes nothing Hermes doesn't know, and refuses the whole change with it.
     const change = await api.call('PUT', job(made.id), { updates: { murmur_template: 'other', name: 'Changed' } })
-    expect(change.status).toBe(strictJobs ? 400 : 200)
-    expect((await api.get<Job>(job(made.id))).name).toBe(strictJobs ? 'Noted' : 'Changed')
+    expect(change.status).toBe(400)
+    expect((await api.get<Job>(job(made.id))).name).toBe('Noted')
     await api.put(job(made.id), { updates: { name: 'Renamed' } })
     const listed = (await api.get<Job[]>(`/api/cron/jobs?${p}`)).find((j) => j.id === made.id)!
     expect(listed).toMatchObject({ name: 'Renamed', deliver: 'local', enabled: true, state: 'scheduled' })
@@ -158,14 +155,8 @@ describe('making routines', () => {
     expect(await notes()).not.toHaveProperty(made.id)
   })
 
-  it('takes the next run time or works it out in the timezone Murmur gives it', async () => {
+  it('works the next run out in the timezone Murmur gives it', async () => {
     const made = await api.post<Job>(`/api/cron/jobs?${p}`, { name: 'Zoned', prompt: 'x', schedule: '0 8 * * *', deliver: 'local' })
-    const next = new Date(Date.now() + 3 * 86_400_000)
-    next.setUTCHours(8, 0, 0, 0)
-    // What setNextRun tries first, for a Hermes up to 0.23.1.
-    const change = await api.call('PUT', job(made.id), { updates: { next_run_at: next.toISOString() } })
-    expect(change.status).toBe(strictJobs ? 400 : 200)
-    if (!strictJobs) expect(Date.parse(change.body.next_run_at)).toBe(next.getTime())
     for (const [zone, offset] of [['Asia/Tokyo', '+09:00'], ['Asia/Kolkata', '+05:30']]) {
       const zoned = await api.put<Job>(job(made.id), { updates: { timezone: zone } })
       expect(zoned.timezone).toBe(zone)
@@ -314,13 +305,11 @@ describe('a quiet run', () => {
       'Nothing changed since this morning.\n[SILENT]', 'NO_REPLY\n\nInbox is empty.', '[SILENT] No new mail.',
       'The agent replied [SILENT] when there was nothing new.', 'Silent retry succeeded', '',
       'Good morning! Octopuses have three hearts.', '[URGENT]', '[SILVER]', '[SLENT] and the rest of the news',
-    ]
-    // From 0.23.4 Hermes also catches a marker wrapped as code, cut short or misspelt.
-    if (!olderThan(version, '0.23.4')) answers.push(
+      // Wrapped as code, cut short or misspelt.
       '[SILENT',
       '`[SILENT]`', '```\n[SILENT]\n```', '`[SILENT]` Nothing new.', '[ SILENT ]', '[\u200bSILENT]', '[SLENT]', '[SLIENT]',
       '[SIL', '[', '[审核]', '```\n[SILENT]\nmore\n```',
-    )
+    ]
     const script = 'import json,sys\nfrom gateway.response_filters import is_autonomous_silence_response as quiet\nprint(json.dumps([quiet(a) for a in json.loads(sys.argv[1])]))'
     const { stdout } = await promisify(execFile)('docker', ['exec', '-w', '/opt/hermes', inject('hermes').container, 'python', '-c', script, JSON.stringify(answers)])
     const hermes: boolean[] = JSON.parse(stdout)
@@ -381,7 +370,7 @@ describe('a routine an agent sets up in a chat', () => {
 
   it('reports to the chat Murmur notes for it, through its runs, and keeps its schedule', async () => {
     const was = await api.get<Job>(job(made))
-    // Saved only; from Hermes 1.0, filed in its Inbox, which keeps the run itself just the same.
+    // Saved only, or filed in Hermes's Inbox, which keeps the run itself just the same.
     expect(['local', 'inbox']).toContain(was.deliver)
     expect(deliversElsewhere(was.deliver)).toBe(false)
     // The app's own note of it, made once: a second chat doesn't take it over.
@@ -458,10 +447,10 @@ describe('a failed run', () => {
 })
 
 describe('a routine removed while it runs', () => {
-  // Hermes 1.0 stops a removed routine's run on the thread it ran on, also once the run is over, and
-  // its stop outlived that thread: the next thread given the ended one's number started out stopped. So
-  // a step of any agent's, seconds or hours later, failed at once, an app's with "MCP call interrupted:
-  // user sent a new message" (patch-umbrel-thread-interrupts in the Hermes image keeps a stop with its thread).
+  // Hermes stops a removed routine's run on the thread it ran on, also once the run is over, and its
+  // stop outlives that thread: the next thread given the ended one's number starts out stopped. So a
+  // step of any agent's, seconds or hours later, fails at once, an app's with "MCP call interrupted:
+  // user sent a new message". Umbrel's image keeps a stop with its thread (patch-umbrel-thread-interrupts).
   const server = 'umbrel'
   beforeAll(async () => {
     const url = `${inject('model').forHermes.replace(/\/v1$/, '')}/mcp/umbrel`
@@ -471,9 +460,7 @@ describe('a routine removed while it runs', () => {
   })
   afterAll(() => api.call('DELETE', `/api/mcp/servers/${server}?${p}`).catch(() => {}))
 
-  it('leaves the agent’s steps after it alone', async ({ skip }) => {
-    // Only Umbrel's image has that patch. Hermes's own from 1.0 still lets a stop outlive its thread.
-    if (!UMBREL_IMAGE && !olderThan(version, '1.0.0')) skip('Hermes’s own image from 1.0 lets a removed routine’s stop reach later steps')
+  it.runIf(UMBREL_IMAGE)('leaves the agent’s steps after it alone', async () => {
     const look = `[[tool: tool_call ${JSON.stringify({ calls: [{ name: `mcp__${server}__get_machine_screenshot`, arguments: { machineId: UMBREL_MACHINE } }] })}]]`
     const missed: string[] = []
     for (let round = 0; round < 3; round++) {

@@ -2,22 +2,20 @@
 // agent's Umbrel (src/features/umbrel) without an Umbrel: a small household
 // library of photos, files and apps, answered in the shapes umbrelOS answers in.
 //
-// Those shapes changed with umbrelOS 2.1, so it plays three of them:
+// Those shapes changed with umbrelOS 2.1, so it plays both:
 //
-//   2.1      search_files finds photos and files by what's in them ({files, filters,
-//            totalFiles, …}), and the Photos tools name a photo by `photoId`
-//            (umbrel: packages/umbreld/source/modules/mcp/tools/{search,photos}.ts).
-//   2.0      search_files finds files by name and answers with a bare list; there
-//            are no Photos tools.
-//   preview  the search preview Murmur 0.8 to 0.15 read: a `search` tool with
-//            {results, understood}, and photos named by `id`.
+//   2.1   search_files finds photos and files by what's in them ({files, filters,
+//         totalFiles, …}), and the Photos tools name a photo by `photoId`
+//         (umbrel: packages/umbreld/source/modules/mcp/tools/{search,photos}.ts).
+//   2.0   search_files finds files by name and answers with a bare list; there
+//         are no Photos tools.
 //
 // Nothing here ships: the cards' gallery (umbrel.html) reads its answers
 // directly, the contract suite reaches it through the fake model's server
 // (test/contract/fake-model.ts), and dev/fake-umbrel.ts serves it to a real
 // Hermes.
 
-export type Era = '2.1' | '2.0' | 'preview'
+export type Era = '2.1' | '2.0'
 
 export const FAKE_UMBREL_KEY = `umbrelmcp_${'c'.repeat(32)}_${'d'.repeat(64)}`
 
@@ -143,7 +141,7 @@ const words = (query: unknown) =>
     .split(/\s+/)
     .filter((w) => w.length > 1)
 
-/** A photo as the 2.1 Photos tools give it. */
+/** A photo as the Photos tools give it. */
 const photoDto = (p: LibraryPhoto) => ({
   photoId: photoId(p.n),
   kind: p.video ? 'video' : 'photo',
@@ -230,17 +228,11 @@ export const FAKE_TOOLS: Record<Era, string[]> = {
     'list_apps', 'get_app_status', 'get_app_details', 'start_app', 'stop_app', 'restart_app', 'update_app', 'uninstall_app', 'search_app_store', 'get_app_store_details', 'install_app',
     'get_system_info', 'get_system_resources', 'check_os_update', 'install_os_update', 'get_os_update_status', 'restart_device',
   ],
-  preview: [
-    'search', 'list_directory', 'list_photos', 'get_photo',
-    'list_apps', 'get_app_status', 'get_app_details', 'search_app_store', 'get_app_store_details', 'install_app',
-    'get_system_info', 'get_system_resources',
-  ],
 }
 
 export const FAKE_VERSION: Record<Era, { version: string; name: string }> = {
   '2.1': { version: '2.1.0', name: 'umbrelOS 2.1' },
   '2.0': { version: '2.0.2', name: 'umbrelOS 2.0.2' },
-  preview: { version: '2.0.0', name: 'umbrelOS 2.0' },
 }
 
 const WRITES = new Set(['create_directory', 'copy', 'move', 'rename', 'trash', 'set_photos_favorite', 'trash_photos', 'restore_photos', 'create_album', 'add_photos_to_album', 'start_app', 'stop_app', 'restart_app', 'update_app', 'uninstall_app', 'install_app', 'install_os_update', 'restart_device'])
@@ -301,28 +293,6 @@ export function callFakeUmbrel(era: Era, name: string, args: Record<string, unkn
         ...note,
       })
     }
-    case 'search': {
-      const { chips, rest } = understand(args.query)
-      const results = [
-        ...findPhotos(args.query).map((p) => ({
-          ...fileDto(photoFile(p)),
-          kind: p.video ? 'video' : 'photo',
-          match: p.video ? 'speech' : 'visual',
-          score: 0.9,
-          ...(p.video?.saidAt !== undefined ? { moment: { startSeconds: p.video.saidAt / 1000 } } : {}),
-          photo: { id: photoId(p.n), takenAt: p.takenAt },
-        })),
-        ...(args.scope === 'photos' ? [] : findFiles(args.query)).map(({ file, match }) => ({
-          ...fileDto(file),
-          kind: 'document',
-          match,
-          score: 0.7,
-          ...(match === 'text' ? { snippet: `…${file.words?.join(' ')}…`, page: file.page } : {}),
-          ...(match === 'speech' && file.saidAt !== undefined ? { snippet: `…${file.words?.join(' ')}…`, moment: { startSeconds: file.saidAt / 1000 } } : {}),
-        })),
-      ]
-      return ok({ status: { available: true }, understood: { filters: chips, text: rest.join(' ') }, results })
-    }
 
     // ── Files ───────────────────────────────────────────────────────────────
     case 'list_directory': {
@@ -353,29 +323,25 @@ export function callFakeUmbrel(era: Era, name: string, args: Record<string, unkn
       const people = Array.isArray(args.personIds) ? args.personIds : args.personId ? [args.personId] : []
       for (const id of people) photos = photos.filter((p) => p.people?.includes(PEOPLE.find((x) => x.id === id)?.name ?? ''))
       const sorted = [...photos].sort((a, b) => b.takenAt.localeCompare(a.takenAt))
-      if (era === 'preview') return ok({ total: sorted.length, items: sorted.map((p) => ({ id: photoId(p.n), kind: p.video ? 'video' : 'image', takenAt: p.takenAt })) })
       return ok({ photos: sorted.map(photoDto), totalPhotos: sorted.length, hasMore: false })
     }
     case 'get_photo': {
-      const id = str(era === 'preview' ? args.id : args.photoId)
+      const id = str(args.photoId)
       const photo = FAKE_PHOTOS.find((p) => photoId(p.n) === id)
-      if (!id) return failed(`[invalid-input] ${era === 'preview' ? 'id' : 'photoId'} is required`)
+      if (!id) return failed('[invalid-input] photoId is required')
       if (!photo) return failed('[not-found] There is no photo with that id.')
-      const details =
-        era === 'preview'
-          ? { id, kind: photo.video ? 'video' : 'image', takenAt: photo.takenAt, fileName: photo.name, path: `/Home/Photos/${photo.name}` }
-          : {
-              ...photoDto(photo),
-              name: photo.name,
-              path: `/Home/Photos/${photo.name}`,
-              size: photoFile(photo).size,
-              width: 4032,
-              height: 3024,
-              source: 'This Umbrel',
-              camera: 'Apple iPhone 16 Pro',
-              albums: ALBUMS.filter((a) => a.id === photo.album).map((a) => ({ albumId: a.id, name: a.name })),
-              people: (photo.people ?? []).map((name) => ({ personId: PEOPLE.find((p) => p.name === name)!.id, name })),
-            }
+      const details = {
+        ...photoDto(photo),
+        name: photo.name,
+        path: `/Home/Photos/${photo.name}`,
+        size: photoFile(photo).size,
+        width: 4032,
+        height: 3024,
+        source: 'This Umbrel',
+        camera: 'Apple iPhone 16 Pro',
+        albums: ALBUMS.filter((a) => a.id === photo.album).map((a) => ({ albumId: a.id, name: a.name })),
+        people: (photo.people ?? []).map((name) => ({ personId: PEOPLE.find((p) => p.name === name)!.id, name })),
+      }
       const content: unknown[] = [text(details)]
       if (args.image !== false) content.push({ type: 'image', ...(options.picture?.(photo.n) ?? PIXEL) })
       return { content }

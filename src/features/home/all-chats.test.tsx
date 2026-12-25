@@ -40,7 +40,7 @@ it.each([false, true])('keeps the marks on the rows and moves a main reply ahead
   const agent = 'scout'
   const now = Date.now()
   client.setQueryData(agentsKey, [{ id: agent, name: 'Scout', hue: 24, mainChatId: 'main', mainChatAt: now - 3000 }])
-  const row = (id: string, at: number) => ({ ...toSummary({ id, title: id }), at, agent, filing: false })
+  const row = (id: string, at: number) => ({ ...toSummary({ id, title: id }), at, agent })
   client.setQueryData(['chats', agent, 'home'], [
     { ...row('question', now - 7000), pinned: true },
     { ...row('work', now - 6000), pinned: true },
@@ -172,7 +172,7 @@ it('keeps the whole list of links without mounting every face and pair of swipe 
   try {
     client.setQueryData(agentsKey, [{ id: 'scout', name: 'Scout', hue: 24 }])
     const rows = Array.from({ length: 100 }, (_, i) =>
-      ({ ...toSummary({ id: 'book' + i, title: 'Book ' + i }), at: Date.now() - i, agent: 'scout', filing: true }))
+      ({ ...toSummary({ id: 'book' + i, title: 'Book ' + i }), at: Date.now() - i, agent: 'scout' }))
     client.setQueryData(['chats', 'scout', 'home'], rows)
     const html = renderToStaticMarkup(<QueryClientProvider client={client}>
       <AllChats actions={actions} compact={false}>{null}</AllChats>

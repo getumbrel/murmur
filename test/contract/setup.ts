@@ -21,8 +21,7 @@ declare module 'vitest' {
   }
 }
 
-/** What one connection's first frame says of where the chats are (shared/chat-wire.ts). */
-/** What a connection says first: where the chats are, or nothing if it's closed before it says (undefined). */
+/** What a connection says first (shared/chat-wire.ts): where the chats are, or nothing if it's closed before it says (undefined). */
 async function firstWord(murmur: string): Promise<'legacy' | 'gateway' | undefined> {
   const ws = new WebSocket(`${murmur.replace(/^http/, 'ws')}/hermes/api/ws`)
   try {
@@ -46,9 +45,9 @@ async function firstWord(murmur: string): Promise<'legacy' | 'gateway' | undefin
 }
 
 /**
- * Where the Hermes under test keeps its chats. From 1.0 the dashboard hands
- * each connection to its gateway once it can reach it, holding it till then,
- * and closes it if it can't (a dashboard that can't run a gateway at all
+ * Where the Hermes under test keeps its chats. The dashboard hands each
+ * connection to its gateway once it can reach it, holding it till then, and
+ * closes it if it can't (one that can't run a gateway at all, or is set to,
  * keeps the chats itself). So ask until a connection is handed over, or the
  * dashboard says where they are.
  */
@@ -62,7 +61,7 @@ async function kindOf(murmur: string): Promise<'legacy' | 'gateway'> {
   }
 }
 
-/** A 1.0 dashboard set to hand its chats to its gateway, which hasn't fallen back to keeping them itself. */
+/** The dashboard is to hand its chats to its gateway, and hasn't fallen back to keeping them itself. */
 async function handsOver(murmur: string): Promise<boolean> {
   const status = (await (await fetch(`${murmur}/hermes/api/status`)).json().catch(() => ({}))) as {
     session_relay?: { mode?: string; state?: string } | null

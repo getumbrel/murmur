@@ -717,11 +717,7 @@ function Files({ files, server, more = 0, moreLink }: { files: FileHit[]; server
             <FileIcon name={f.name} type={f.type} folder={f.folder} path={f.path} />
             <span className="min-w-0 flex-1">
               <span className="umb-name">{f.name}</span>
-              {f.snippet && (f.match === 'text' || f.match === 'speech') ? (
-                <span className="umb-snippet">{f.match === 'speech' ? `“${f.snippet}”` : f.snippet}</span>
-              ) : (
-                <span className="umb-where">{where}</span>
-              )}
+              <span className="umb-where">{where}</span>
               {reason && <span className="umb-why">{reason}</span>}
             </span>
           </>

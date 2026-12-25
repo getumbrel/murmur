@@ -4,8 +4,7 @@
 // them only when asked outright. Two of them are things Murmur draws:
 //
 //   todo_list       the plan an agent writes for a bigger job and ticks off
-//                   as it goes (features/chat/plan.tsx). Hidden since Hermes
-//                   0.21; before that agents always had it.
+//                   as it goes (features/chat/plan.tsx)
 //   image_generate  pictures, once they're switched on (state/pictures.ts)
 //
 // And the other way, where a model reads slowly (a PC's CPU or integrated
@@ -26,11 +25,8 @@ export const IMAGE_TOOL = 'image_generate'
 
 export type ToolSearchConfig = { tools?: { tool_search?: { defer?: unknown } } }
 
-/** Behind the search where reading is slow: about 3.5K tokens of the ~9K, on Hermes 0.23. */
+/** Behind the search where reading is slow: about 3.5K tokens of the ~9K. */
 export const LIGHT_TOOLS = ['delegate_task', 'skill_manage', 'execute_code', 'browser_exec', 'browser_cdp', 'browser_dialog']
-
-/** Tools an older Hermes deferred by default and a newer one no longer has on the list (or at all). */
-const FORMER_DEFAULTS = ['apply_layout']
 
 const names = (list: unknown) => (Array.isArray(list) ? list.filter((n): n is string => typeof n === 'string') : null)
 
@@ -40,8 +36,8 @@ const names = (list: unknown) => (Array.isArray(list) ? list.filter((n): n is st
  * the agent's own list, or nothing when it has none and Hermes's default
  * applies. Null when there's nothing to change: the list is already that,
  * it's empty (Hermes's way of keeping every tool to hand), or there's no list
- * to start from. Without the defaults (an older Hermes that didn't say), only
- * `toHand` comes out and `behind` goes in.
+ * to start from. Without the defaults (they couldn't be read), only `toHand`
+ * comes out and `behind` goes in.
  */
 export function nextDefer(
   current: unknown,
@@ -54,7 +50,7 @@ export function nextDefer(
   if (own?.length === 0) return null
   const now = own ?? base
   if (!now) return null
-  const extras = own && base ? own.filter((n) => !base.includes(n) && !FORMER_DEFAULTS.includes(n)) : []
+  const extras = own && base ? own.filter((n) => !base.includes(n)) : []
   const kept = base ? [...base, ...extras] : now
   const next = [...kept, ...behind.filter((n) => !kept.includes(n))].filter((n) => !toHand.includes(n))
   const same = next.length === now.length && next.every((n) => now.includes(n))

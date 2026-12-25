@@ -54,7 +54,7 @@ Open http://localhost:3000. The Node server listens on all interfaces by default
 
 ## Connecting to Hermes
 
-Murmur needs **Hermes Agent 0.22.7 or newer**. If yours is older, update it in place, keeping its data folder, then choose **Check again** in Murmur.
+Murmur needs **Hermes Agent 1.0 or newer**. If yours is older, update it in place, keeping its data folder, then choose **Check again** in Murmur.
 
 Murmur works out how to sign in by reading Hermes's public `/api/status`.
 

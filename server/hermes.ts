@@ -47,8 +47,8 @@ export type ConnectionInfo = {
   error?: string
 }
 
-/** The oldest Hermes Murmur supports for chats, calls and groups. */
-export const MIN_HERMES_VERSION = '0.22.7'
+/** The oldest Hermes Murmur works with. */
+export const MIN_HERMES_VERSION = '1.0.0'
 
 /** Calendar tags predate the switch to semver. Hermes still sends the old release_date alongside its version. */
 export function outdatedHermes(version: string) {
@@ -92,7 +92,7 @@ const COPY = {
 
 /** How long a gateway Murmur started may take to open the session store. */
 const GATEWAY_START_MS = 20_000
-/** Asked to start at most this often, so a Hermes that can't (one in a Docker dashboard container) isn't asked on every check. */
+/** Asked to start at most this often, so a Hermes that can't isn't asked on every check. */
 const GATEWAY_RETRY_MS = 5 * 60_000
 /** When each Hermes was last asked, by address: a connection test makes a Hermes of its own each time. */
 const gatewayAsked = new Map<string, number>()
@@ -346,8 +346,7 @@ export function createHermes(target: Target) {
    * its gateway (which also runs routines and messaging) first runs, and says
    * so with a 503. Umbrel's image always runs the gateway; elsewhere Murmur
    * starts it the way Hermes's own dashboard does, then waits for the store.
-   * Hermes 0.22.5's Docker images can't start it that way (every action their
-   * dashboard spawns stops at `hermes pm repair`), so there it says where to.
+   * Where that doesn't bring it up, it says where to start it by hand.
    */
   async function startGateway(headers: Record<string, string>) {
     if (Date.now() - (gatewayAsked.get(target.url) ?? -Infinity) < GATEWAY_RETRY_MS) return false
@@ -571,7 +570,7 @@ export function createHermes(target: Target) {
  */
 export function waysIn(body: unknown, native: boolean): SignIn[] {
   const providers = (body as { providers?: { supports_password?: unknown }[] } | null)?.providers
-  // Couldn't tell: a password, as before Hermes said.
+  // Couldn't tell: a password.
   if (!Array.isArray(providers)) return ['password']
   const ways: SignIn[] = []
   if (providers.some((p) => p?.supports_password)) ways.push('password')

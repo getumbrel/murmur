@@ -182,20 +182,6 @@ export function nextOccurrence(when: Extract<When, { kind: 'time' }>, zone: stri
   return null
 }
 
-/** An ISO instant written on `zone`'s wall clock, the way Hermes stores its own. */
-export function isoInZone(at: number, zone: string): string {
-  try {
-    const p = zoneParts(at, zone)
-    const wall = Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi)
-    const off = Math.round((wall - (at - (at % 60_000))) / 60_000)
-    const sign = off >= 0 ? '+' : '-'
-    const abs = Math.abs(off)
-    return `${p.y}-${pad(p.mo)}-${pad(p.d)}T${pad(p.h)}:${pad(p.mi)}:00${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`
-  } catch {
-    return new Date(at).toISOString()
-  }
-}
-
 /** Does the instant `at` fall on this routine's wall-clock time (and day) in `zone`? */
 export function landsAt(at: number, when: Extract<When, { kind: 'time' }>, zone: string): boolean {
   try {

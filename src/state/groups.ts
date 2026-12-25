@@ -37,7 +37,7 @@ import {
   type RoomEvent,
 } from '@shared/groups.ts'
 import { agentIdOn, firstHermes, hermesIds, hermesOf, homeOf, noteHome, profileOf, sameHermes } from '@/hermes/instance'
-import { isMissingMethod, listProfileNames, listProfiles } from '@/hermes/compat'
+import { listProfileNames, listProfiles } from '@/hermes/compat'
 import { approvalText } from '@/features/chat/approval-text'
 import { isPhoto } from '@/features/media/upload'
 import type { UserAttachment } from '@/features/chat/types'
@@ -72,7 +72,7 @@ type PendingAction = {
   member_id?: string
   approval?: { command?: string; description?: string; request_id?: string; pattern_key?: string }
 }
-/** A member's turn under way (absent from older gateways). */
+/** A member's turn under way. */
 type MemberActivity = { member_id?: string; status?: string }
 type DriverStatus = {
   working?: boolean
@@ -261,11 +261,7 @@ const refreshLists = () => {
 
 async function roomsOn(hermes: string | null) {
   const valid = stillOn(hermes)
-  // Hermes before group chats: there are none, rather than an error on repeat.
-  const res = await rpc<{ rooms: WireRoom[] }>('groups.list', { limit: 200 }, undefined, hermes).catch((error) => {
-    if (isMissingMethod(error)) return { rooms: [] as WireRoom[] }
-    throw error
-  })
+  const res = await rpc<{ rooms: WireRoom[] }>('groups.list', { limit: 200 }, undefined, hermes)
   if (!valid()) throw new Error('The server changed.')
   for (const room of res.rooms) noteHome(room.room_id, hermes)
   return res.rooms.map((room) => homed(room, hermes))
@@ -314,12 +310,7 @@ async function placed(id: string) {
 }
 
 const canHost = async (hermes: string | null) =>
-  (
-    await rpc<{ driver?: boolean }>('groups.capabilities', {}, undefined, hermes).catch((error) => {
-      if (isMissingMethod(error)) return { driver: false }
-      throw error
-    })
-  ).driver === true
+  (await rpc<{ driver?: boolean }>('groups.capabilities', {}, undefined, hermes)).driver === true
 
 /** The Hermes that can host group chats (gate "New group" on there being one). A group's agents all live on one. */
 export function useGroupHosts(): (string | null)[] {
@@ -738,7 +729,7 @@ function poll(id: string): Promise<void> {
 }
 
 /** A room that couldn't be read is gone when Hermes says so (4112, or "not found"), or no longer lists it:
- *  Hermes 0.22.6 on answers a disbanded room's reads with invalid_params. A list that fails says nothing. */
+ *  its gateway answers a disbanded room's reads with invalid_params. A list that fails says nothing. */
 async function isGone(id: string, error: unknown) {
   // Not known to be on any Hermes, and one of them hasn't been asked: it may be there.
   if (several() && !homeOf(id) && hermesIds().some((h) => gateway.stateOf(h) !== 'open')) return false
@@ -1020,8 +1011,8 @@ function onEvent(ev: GatewayEvent) {
 }
 
 /**
- * Hermes dropped waiting approvals (Hermes 0.22: a turn stopped, or a member's
- * copy of the room let go) and treated them as a no. Named by their own ids,
+ * Hermes dropped waiting approvals (a turn stopped, or a member's copy of the
+ * room let go) and treated them as a no. Named by their own ids,
  * which is how rooms keep them; none named means all of that member's.
  */
 function cancelApprovals(payload: P) {
@@ -1082,8 +1073,6 @@ const OPEN_WAIT = 1500
 const readTo = new Map<string, number>()
 /** The turn they were last seen on: a long one's start may be further back than a quick read goes. */
 const onTurn = new Map<string, string>()
-/** Their copy doesn't name its turns (an older Hermes): it's left alone. */
-const unnamed = new Set<string>()
 const reading = new Set<string>()
 const readAt = new Map<string, number>()
 const failures = new Map<string, number>()
@@ -1104,7 +1093,7 @@ function followSteps(id: string): Promise<unknown> {
     // A guest works on its own Hermes, and its steps stay there.
     if (isGuest(m) || gone(m)) continue
     const key = `${id}/${m.member_id}`
-    if (unnamed.has(key) || reading.has(key)) continue
+    if (reading.has(key)) continue
     // Their turns that are over (said, or failed) and haven't been read whole.
     const over = live.events.filter(
       (e) =>
@@ -1124,13 +1113,12 @@ function followSteps(id: string): Promise<unknown> {
       m.profile,
       wanted.length ? { wanted } : { before: onTurn.get(key), page: 30, most: 300 },
     )
-      .then((read) => {
+      .then((turns) => {
         failures.delete(key)
         done()
-        if (read?.unnamed) unnamed.add(key)
-        if (!read?.turns.length) return
-        onTurn.set(key, read.turns.at(-1)!.task)
-        showSteps(id, m.member_id, read.turns, working.has(m.member_id))
+        if (!turns?.length) return
+        onTurn.set(key, turns.at(-1)!.task)
+        showSteps(id, m.member_id, turns, working.has(m.member_id))
       })
       .catch(() => {
         const n = (failures.get(key) ?? 0) + 1
@@ -1198,7 +1186,6 @@ function forgetSteps(id: string) {
   forgetCopies(id)
   for (const map of [readTo, onTurn, readAt, failures])
     for (const key of map.keys()) if (key.startsWith(`${id}/`)) map.delete(key)
-  for (const key of unnamed) if (key.startsWith(`${id}/`)) unnamed.delete(key)
 }
 
 let wired = false

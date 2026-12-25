@@ -253,7 +253,6 @@ function Row({ chat, agent, first, onRename, revealed, reveal }: {
       coming={false}
       eased
       act={act}
-      filing
       onRename={() => onRename(chat)}
       revealed={revealed}
       onReveal={reveal}

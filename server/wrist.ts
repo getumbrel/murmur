@@ -8,7 +8,6 @@ import { oneLine, saidBy, type SaidRow } from '../shared/said.ts'
 import { instance, knownTargets, onDrop } from './connection.ts'
 import type { Hermes } from './hermes.ts'
 import { readJson, sendJson } from './http.ts'
-import { inOrder } from './said.ts'
 import { openSocket } from './socket.ts'
 import { canCall, handleCall, onCall, stopCalls } from './wrist-call.ts'
 import { currentTurns } from './watch.ts'
@@ -109,11 +108,11 @@ export async function recent(hermes: Pick<Hermes, 'read' | 'peek'>, agent: Agent
   }
 
   const chats = await Promise.all(latest.map(async (chat) => {
-    const page = await hermes.read<{ messages: SaidRow[]; profile?: string; session_id?: string; pagination?: { order?: string } }>(
+    const page = await hermes.read<{ messages: SaidRow[]; profile?: string; session_id?: string }>(
       `/api/sessions/${q(chat.id)}/messages?profile=${profile}&order=latest&limit=12&include_compacted=true&inline_images=false&tool_preview_chars=1`,
     )
     const messages = Array.isArray(page?.messages) && (!page.profile || page.profile === agent.name)
-      && (!page.session_id || page.session_id === chat.id) ? inOrder(page.messages, page.pagination?.order) : []
+      && (!page.session_id || page.session_id === chat.id) ? page.messages : []
     let reply: string | undefined
     let replyTo: string | undefined
     let newer = false
@@ -133,7 +132,7 @@ export async function recent(hermes: Pick<Hermes, 'read' | 'peek'>, agent: Agent
     return { id: chat.id, title: oneLine(title, 70), reply, replyTo, state: state(chat.id) }
   }))
   if (only) return { chats, state: state(only) }
-  // Older Hermes lists every agent's live chats, even when asked for just one.
+  // Where the dashboard runs the chats, Hermes lists every agent's live ones, even when asked for just one's.
   const states = await Promise.all([...turns].map(async ([key, turn]) => {
     const status = state(key)
     if (status === 'idle') return

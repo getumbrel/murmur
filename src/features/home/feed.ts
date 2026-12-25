@@ -17,7 +17,7 @@ import { useWindows, type Part } from './windows'
 export { frontier } from './windows'
 
 type Findings = { runs: RoutineRun[]; news: RoutineNews[] }
-type Direct = AgentChat & { agent: string; filing: boolean }
+type Direct = AgentChat & { agent: string }
 type Room = GroupChatRow & { group: string; hues: number[]; members: string[]; name: string }
 export type Entry = Direct | Room
 
@@ -32,7 +32,7 @@ export function directChats(parts: Part[], agents: Agent[], findings = new Map<s
     if (row.hidden && owners.get(agent)?.mainChatId !== row.id) continue
     const key = rowKey({ agent, id: row.id })
     if (!owners.has(agent) || chats.has(key) || deletedChats(agent)?.has(row.id)) continue
-    chats.set(key, { ...toSummary(row), agent, at: at(row), pinned: row.pinned, filing: row.pinned != null })
+    chats.set(key, { ...toSummary(row), agent, at: at(row), pinned: row.pinned })
   }
   // The roster knows the hidden main chat. If Hermes listed it too,
   // keep its pin and the newer time, under the same name as on its own page.
@@ -45,7 +45,7 @@ export function directChats(parts: Part[], agents: Agent[], findings = new Map<s
     if (!time) continue
     chats.set(key, {
       id: main, agent: agent.id, title: MAIN_CHAT, preview: '', main: true, source: '', messageCount: 1,
-      at: time, startedAt: time, pinned: listed?.pinned ?? agent.mainChatPinned, filing: false,
+      at: time, startedAt: time, pinned: listed?.pinned ?? agent.mainChatPinned,
     })
   }
   if (findings.size) {
@@ -59,7 +59,7 @@ export function directChats(parts: Part[], agents: Agent[], findings = new Map<s
       if (!owners.has(agent)) continue
       for (const chat of withRoutines(byOwner.get(agent) ?? [], runs, news)) {
         const key = rowKey({ agent, id: chat.id })
-        if (!deletedChats(agent)?.has(chat.id)) chats.set(key, { filing: false, ...chat, agent })
+        if (!deletedChats(agent)?.has(chat.id)) chats.set(key, { ...chat, agent })
       }
     }
   }

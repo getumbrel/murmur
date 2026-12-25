@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 // A group's steps, read from each agent's copy of the room the way Hermes
-// 0.23 keeps it: every turn opens with the request Hermes handed the agent,
+// keeps it: every turn opens with the request Hermes handed the agent,
 // named for the room's task, and the agent's message in the room's log names
 // the same task.
 
@@ -126,21 +126,13 @@ describe('reading a turn from an agent’s copy', () => {
       expect(path).toContain('inline_images=false')
       return { messages: rows.slice(Math.max(0, rows.length - offset - limit), rows.length - offset) }
     })
-    const read = await readTurns(ROOM, 'alpha', { wanted: ['dtask:a'], page: 2 })
-    expect(read?.turns.map((t) => [t.task, ids(t.steps)])).toEqual([
+    const turns = await readTurns(ROOM, 'alpha', { wanted: ['dtask:a'], page: 2 })
+    expect(turns?.map((t) => [t.task, ids(t.steps)])).toEqual([
       ['dtask:a', ['tool-call_1 done']],
       ['dtask:b', []],
     ])
     // Three pages of two: back to the first request, and no further.
     expect(get).toHaveBeenCalledTimes(3)
-  })
-
-  it('leaves alone a copy whose requests aren’t named (an older Hermes)', async () => {
-    rpc.mockImplementation(async (method: string) =>
-      method === 'session.list' ? { sessions: [{ id: 'copy-2', title: 'Group: old-room' }] } : {},
-    )
-    get.mockResolvedValue({ messages: [{ id: 1, role: 'user', content: 'Hi' }, said(2, 'Hello')] })
-    expect(await readTurns('old-room', 'alpha', { wanted: ['dtask:x'] })).toEqual({ turns: [], unnamed: true })
   })
 
   it('has nothing to read before the agent has a copy', async () => {

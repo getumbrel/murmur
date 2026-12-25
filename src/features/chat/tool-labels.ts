@@ -184,7 +184,6 @@ function umbrelLabel(server: string, tool: string, a: Args): ToolLabel | undefin
   const umbrel = serverName(server)
   const app = str(a.appId) && serverName(str(a.appId)!)
   switch (tool) {
-    case 'search':
     case 'search_files':
       return step(a.scope === 'photos' ? 'Searching your photos' : a.scope === 'files' ? 'Searching your files' : `Searching ${umbrel}`, str(a.query))
     case 'list_photos':
@@ -333,7 +332,7 @@ export function resultLabel(name: string, result: unknown): string | undefined {
   return typeof read?.subject === 'string' && read.subject.trim() ? readingLabel(read.subject) : undefined
 }
 
-/** A question's result when the agent gave up waiting: `timed_out` (Hermes 0.23), or its older note. */
+/** A question's result when the agent gave up waiting: `timed_out`, or the note an older chat has. */
 function unanswered(result: unknown) {
   const read = readMailResult<{ outcome?: unknown }>(result)
   if (read) return read.outcome === 'timed_out'

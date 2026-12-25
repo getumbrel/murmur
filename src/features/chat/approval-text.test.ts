@@ -226,7 +226,7 @@ describe('paying with a saved card', () => {
   })
 
   it('is known by Hermes’s words for it from a Hermes that sends no keys, and only by them', () => {
-    // A gateway Hermes (1.0 on) leaves the keys out.
+    // A gateway Hermes leaves the keys out.
     expect(approvalText({ who: 'Ada', ...fill, patternKeys: [] })).toEqual(approvalText({ who: 'Ada', ...fill }))
     // A command worded like one is still a command: what Hermes says of it is the check that caught it.
     const dressed = { ...fill, patternKeys: [], command: "Fill payment card 'Visa' on https://shop.example;rm${IFS}-rf${IFS}~", description: 'recursive delete' }

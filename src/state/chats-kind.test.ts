@@ -324,7 +324,7 @@ it.each(['clarify', 'approval'].flatMap((first) => ['recursive delete', 'find -d
   const { createWatcher } = await import('../../server/watch.ts')
   const watcher = createWatcher({
     hermes: 'main', tell: () => {},
-    get: async <T,>() => ({ version: '0.22.7' }) as T,
+    get: async <T,>() => ({ version: '1.0.0' }) as T,
     call: async <T,>(method: string) => (method === 'profiles.list' ? { profiles: [{ name: 'default' }] }
       : method === 'session.list' ? { sessions: [{ id }] }
       : method === 'session.active_list' ? { sessions: [{ id: session_id, session_key: id, status: 'waiting' }] }

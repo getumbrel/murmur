@@ -492,13 +492,11 @@ describe('helpers out of sight', () => {
     }
   })
 
-  it('go by how many the chat has out where Hermes names none of them', () => {
-    // Hermes 0.23 says how many; a call that named none of its helpers can't be told apart either.
-    expect(statuses(withUnheard(out(), 'chat', [{ session_id: 'chat', subagents: 1 }]))).toEqual(['running', 'running'])
-    expect(statuses(withUnheard(out(), 'chat', [{ session_id: 'other', subagents: 1 }]))).toEqual(['unheard', 'unheard'])
+  it('go by whether the chat has any out where the call named none of them', () => {
     const unnamed = sentItems({ ...dispatched({ subagent_ids: undefined }), timestamp: 890 }, errandsOf([dispatched({ subagent_ids: undefined })]))
-    const named = [{ session_id: 'chat', subagents: 1, tasks: [{ subagent_id: 'sa-x' }] }]
-    expect(statuses(withUnheard(unnamed, 'chat', named))).toEqual(['running', 'running'])
+    const roster = [{ session_id: 'chat', subagents: 1, tasks: [{ subagent_id: 'sa-x' }] }]
+    expect(statuses(withUnheard(unnamed, 'chat', roster))).toEqual(['running', 'running'])
+    expect(statuses(withUnheard(unnamed, 'other', roster))).toEqual(['unheard', 'unheard'])
   })
 
   it('leave any already back as they are, and the turn under way’s out working as it sends them', () => {

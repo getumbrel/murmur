@@ -14,7 +14,7 @@ export type SavedRow = {
   tool_name?: string | null
   display_kind?: string | null
   display_metadata?: unknown
-  /** The ids of messages of yours Hermes joined onto this one (1.0), as a list or as its JSON text. */
+  /** The ids of messages of yours Hermes joined onto this one, as a list or as its JSON text. */
   absorbed_message_uids?: unknown
   timestamp?: number
 }
@@ -80,7 +80,7 @@ const STILL_RUNNING = /^\[Background process \S+ heartbeat #\d+ — still runnin
 
 /**
  * How Hermes marked a message, also where Hermes has since dropped the mark.
- * Summarizing a chat drops it two ways (1.0): a message it keeps can be saved
+ * Summarizing a chat drops it two ways: a message it keeps can be saved
  * again bare, with no mark or notes, and a message it folds the summary into
  * is shown without the summary (`display_content`) and without its mark
  * (`_project_for_display`). Either way a wake would read as yours. A bare one
@@ -116,7 +116,7 @@ export const isYours = (row: Marked) => {
   return row.role === 'user' && (!kind || kind === 'steer')
 }
 
-/** The ids of the messages of yours Hermes joined onto this one (1.0). */
+/** The ids of the messages of yours Hermes joined onto this one. */
 export function absorbedOf(row: Pick<SavedRow, 'absorbed_message_uids'>): string[] {
   let ids = row.absorbed_message_uids
   try {
@@ -128,7 +128,7 @@ export function absorbedOf(row: Pick<SavedRow, 'absorbed_message_uids'>): string
 }
 
 /**
- * Whether Hermes joined messages of yours onto this one (1.0): a wake nothing
+ * Whether Hermes joined messages of yours onto this one: a wake nothing
  * answered, and what you wrote next, become one message under the wake's id,
  * the wake's words first and yours after a blank line, with the wake's mark
  * dropped on purpose (session_rules/turns.py, `_merge_consecutive_users`).
@@ -184,7 +184,7 @@ const shownOf = (row: SavedRow) =>
 /** A wake's own words: without the summary, and without yours where Hermes joined them on. */
 export const wordsOf = (row: SavedRow) => unjoin(row)?.words ?? shownOf(row)
 
-/** Hermes's REST gives JSON columns decoded; an older one gave them as text. */
+/** A row's notes, which Hermes gives decoded, or a tool's answer, which is their JSON text. */
 export function record(value: unknown): Json | undefined {
   if (typeof value === 'string') {
     try {

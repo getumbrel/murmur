@@ -57,8 +57,7 @@ export type LiveEvents = {
   request: (id: string, text: string) => void
   /** The voice's words so far this time it speaks. */
   saying: (text: string) => void
-  /** It's done speaking. */
-  /** It's stopped. On a ChatGPT plan, with all it said: the words as they arrive can start late. */
+  /** It's done speaking. On a ChatGPT plan, with all it said: the words as they arrive can start late. */
   said: (whole?: string) => void
   ended: () => void
   error: (message: string) => void
@@ -147,8 +146,8 @@ export class LiveCall {
    * really hear you (the audio is through and the voice has started), which
    * is what "Listening" waits for. The microphone, the offer and ChatGPT's
    * side all start at once, so the call is ready as soon as the slowest is.
+   * `history` is the chat it's picking up: what it knows of it from the first word.
    */
-  /** `history` is the chat it's picking up: what it knows of it from the first word. */
   async start(instructions: string, history: LiveMessage[] = [], voice?: string) {
     const pc = (this.pc = new RTCPeerConnection())
     // The microphone joins this when it's lent; the offer doesn't wait for it.

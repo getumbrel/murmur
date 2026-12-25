@@ -27,7 +27,7 @@ export function useCutShort(chats: ProjectChat[]) {
     combine: (answers) => Object.fromEntries(chats.map((c) => {
       const { data, dataUpdatedAt } = answers[agents.indexOf(c.agent)]
       if (c.busy || data?.said[c.id]) return [c.id, false]
-      if (!data || data.reading || data.unknown || dataUpdatedAt < c.at + LOOKED_MS) return [c.id, cutShort.get(c.id) === c.at || undefined]
+      if (!data || data.reading || dataUpdatedAt < c.at + LOOKED_MS) return [c.id, cutShort.get(c.id) === c.at || undefined]
       // (Older than any that have been read, there's no telling.)
       const cut = Object.values(data.said).some((said) => said.at < c.at)
       if (cut) cutShort.set(c.id, c.at)

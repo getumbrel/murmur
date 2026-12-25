@@ -1,14 +1,13 @@
 // The steps behind each agent's words in a group chat. An agent takes its
 // turn in its own copy of the room (the hidden chat "Group: <room id>" in its
 // profile), which keeps each step from the moment it starts; the room's log
-// keeps only what was said. Since Hermes 0.23 a turn runs where this
-// connection can't hear it, so the copy is where its steps are read, while
-// the agent works and after (state/groups.ts).
+// keeps only what was said. A turn runs where this connection can't hear it,
+// so the copy is where its steps are read, while the agent works and after
+// (state/groups.ts).
 //
 // Each turn in a copy opens with the request Hermes handed the agent, named
 // for the room's task it runs, and the agent's message in the log names the
-// same task: that's how words find their steps, never by what they say. An
-// older Hermes doesn't name its requests, and its copies are left alone.
+// same task: that's how words find their steps, never by what they say.
 
 import { rpc } from '@/hermes/gateway'
 import { readRows, stepsIn, type Row } from '@/state/chats'
@@ -85,12 +84,6 @@ export function forgetCopies(room: string) {
   for (const key of copies.keys()) if (key.startsWith(`${room}/`)) copies.delete(key)
 }
 
-export type Read = {
-  turns: CopyTurn[]
-  /** Its requests aren't named (an older Hermes): there's no knowing whose steps are whose. */
-  unnamed: boolean
-}
-
 /**
  * An agent's turns in its copy of a room, oldest first, read back from its
  * newest rows a page at a time: until every turn in `wanted` is read from its
@@ -102,7 +95,7 @@ export async function readTurns(
   room: string,
   profile: string,
   { wanted = [], before, page = 100, most = 500 }: { wanted?: string[]; before?: string; page?: number; most?: number },
-): Promise<Read | undefined> {
+): Promise<CopyTurn[] | undefined> {
   const id = await copyOf(room, profile)
   if (!id) return
   let rows: Row[] = []
@@ -119,10 +112,7 @@ export async function readTurns(
     rows = [...older.filter((r) => r.id == null || !have.has(r.id)), ...rows]
     const opened = new Set(rows.map(taskOf).filter(Boolean))
     const found = wanted.length ? wanted.every((t) => opened.has(t)) : opened.size > 0 || Boolean(before)
-    // Requests, none of them named: an older Hermes, where reading on finds no more.
-    const unnamed = !opened.size && rows.some((r) => r.role === 'user')
-    if (found || unnamed || older.length < page) break
+    if (found || older.length < page) break
   }
-  const turns = turnsIn(rows, before)
-  return { turns, unnamed: !turns.length && rows.some((r) => r.role === 'user') }
+  return turnsIn(rows, before)
 }

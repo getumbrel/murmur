@@ -62,19 +62,15 @@ export type Profile = {
   provider?: string | null
   description?: string
   display_name?: string
-  /** REST only: ui_meta['hermes-bots'].title. */
-  bot_title?: string
   role?: string | null
-  /** profiles.list only. */
   ui_meta?: Record<string, unknown> | null
   /**
-   * profiles.list only: how many times each ui_meta record has been written,
-   * so a write can refuse to land on one that changed since it was read. A
-   * Hermes too old to check leaves it out.
+   * How many times each ui_meta record has been written, so a write can refuse
+   * to land on one that changed since it was read.
    */
   ui_meta_revisions?: Record<string, number> | null
   last_session?: LastSession | null
-  /** profiles.list only: the agent's hidden "Bot Chat" (Hermes Desktop's main chat). */
+  /** The agent's hidden "Bot Chat" (Hermes Desktop's main chat). */
   canonical_session?: LastSession | null
 }
 
@@ -120,7 +116,7 @@ export type Agent = {
   sectionsMeta?: unknown
   /** The main agent's pinned models (ui_meta['murmur-pinned-models'], src/features/model/pins.ts). */
   pinsMeta?: unknown
-  /** Each ui_meta record's revision (Profile.ui_meta_revisions); none on an older Hermes. */
+  /** Each ui_meta record's revision (Profile.ui_meta_revisions). */
   metaRevisions?: Record<string, number>
 }
 
@@ -656,8 +652,8 @@ export async function createAgent(input: AgentInput, hermes: string | null = fir
   madeHere(id)
   try {
     // The socket twin of POST /api/profiles: unlike REST it also carries over
-    // API keys, so the new agent can think straight away. From 1.0, Hermes
-    // fetches its default plugins for the agent first, for up to two minutes:
+    // API keys, so the new agent can think straight away. Hermes fetches its
+    // default plugins for the agent first, for up to two minutes:
     // an answer that's later still may have made it.
     await rpc('profiles.create', { name: id, description: input.role, soul: input.soul, share_auth: true }, 180_000, hermes).catch(
       async (e) => {
@@ -731,9 +727,8 @@ const TRIES = 3
  * Hermes takes the write only if nobody else (Hermes Desktop, Murmur on another
  * device) has written those records since `agent` was read, and when somebody
  * has, the agent is read again (through `fresh`, which can fold it into what
- * the caller keeps) and `make` runs on top of theirs. An older Hermes keeps no
- * revisions and takes the write as it comes. `rest` (a description, a soul)
- * goes with the first try. Returns the records' new revisions.
+ * the caller keeps) and `make` runs on top of theirs. `rest` (a description, a
+ * soul) goes with the first try. Returns the records' new revisions.
  */
 export async function writeMeta(
   id: string,
@@ -751,9 +746,7 @@ export async function writeMeta(
       name: id,
       ...(tries === 1 && rest),
       ui_meta: records,
-      ...(revisions && {
-        ui_meta_expected_revisions: Object.fromEntries(Object.keys(records).map((key) => [key, revisions[key] ?? 0])),
-      }),
+      ui_meta_expected_revisions: Object.fromEntries(Object.keys(records).map((key) => [key, revisions?.[key] ?? 0])),
     })
     if (res.applied?.ui_meta !== false) return res.applied?.ui_meta_revisions
     if (!res.applied.ui_meta_conflicts || tries === TRIES) throw new Error('Hermes didn’t save the change.')

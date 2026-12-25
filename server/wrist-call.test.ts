@@ -192,13 +192,11 @@ it('waits for the gateway to start a queued turn and speaks its answer once', as
   expect(submitted).toHaveLength(1)
 })
 
-it('only skips a capabilities probe when an older Hermes lacks the method', async () => {
+it('sends nothing to a dashboard that wouldn’t bring the agent’s questions back', async () => {
   const { settings, start, ask, submitted } = await setup()
-  settings.capabilityError = -32601
-  expect((await ask({ ...audio, id: await start() })).state).toBe('speaking')
   settings.capabilityError = -32603
   expect((await ask({ ...audio, id: await start() })).state).toBe('failed')
-  expect(submitted).toHaveLength(1)
+  expect(submitted).toHaveLength(0)
 })
 
 it('keeps interim words out of a reply built from deltas', async () => {

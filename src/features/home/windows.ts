@@ -3,7 +3,6 @@ import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { agentIdOn, byHermes, hermesOf, profileOf } from '@/hermes/instance'
 import { api, HermesError, on } from '@/hermes/rest'
 import type { Agent } from '@/state/agents'
-import { useServers } from '@/state/connection'
 import { stillOn } from '@/state/kept'
 import { readsOn } from '@/state/seen'
 import { filters, nextOffset, PAGE, type Page, type Stored } from '@/features/agent-page/pages'
@@ -11,7 +10,7 @@ import { filters, nextOffset, PAGE, type Page, type Stored } from '@/features/ag
 type Server = string | null
 type Source = { server: Server; owner?: string }
 type Window = Source & { offset: number }
-export type Part = Window & { page: Page; stalled?: boolean }
+export type Part = Window & { page: Page }
 export type Listing = { parts: Part[]; individual?: boolean; changed?: string[] | null }
 const key = ({ server, owner }: Source) => ['home-pages', server, owner ?? null] as const
 const at = (row: Stored) => (row.last_active ?? row.started_at ?? 0) * 1000
@@ -23,8 +22,7 @@ export function frontier(parts: Part[], limit = PAGE) {
   for (const part of parts) latest.set(JSON.stringify(key(part)), part)
   let cutoff = 0
   let next: Window[] = []
-  for (const { page, offset, stalled, ...source } of latest.values()) {
-    if (stalled) continue
+  for (const { page, offset, ...source } of latest.values()) {
     const more = nextOffset(page, offset, limit)
     if (more === undefined) continue
     const time = at(page.sessions[limit - 1])
@@ -48,8 +46,6 @@ export function usable(page: Page, offset: number, limit: number, aggregate: boo
     (page.sessions.length >= limit || offset + page.sessions.length >= page.total!)
 }
 
-export const capped = (version?: string) => !!version && /^v?0\.21\.[45](?:\D|$)/.test(version)
-
 const same = (a?: Stored, b?: Stored) => a?.id === b?.id && a?.profile === b?.profile
 type Read = (offset: number, limit: number) => Promise<Page>
 
@@ -66,20 +62,6 @@ function reuse(older: Part[], before: Page, first: Page) {
   })
 }
 
-// Some individual lists ignore the offset and have no count. Extra pins
-// don't count as progress, nor do they use up their later ordinary slot.
-function append(parts: Part[], part: Part) {
-  const rows = part.page.sessions.slice(0, PAGE)
-  const previous = parts.at(-1)
-  if (previous && rows.length === PAGE && rows.every(row =>
-    parts.some(p => p.page.sessions.some((old, i) => i < PAGE && same(old, row))))) {
-    parts[parts.length - 1] = { ...previous, stalled: true }
-    return false
-  }
-  parts.push(part)
-  return true
-}
-
 /** Recheck one ordinary row across a page boundary. A changed boundary
  * means the old offsets no longer describe the list. Replace that prefix
  * together, leaving the previous answer on screen until it's ready. */
@@ -91,7 +73,7 @@ export async function readWindows(source: Source, before: Part[], more: boolean,
     const offset = parts.length * PAGE
     const page = await read(offset - 1, PAGE + 1)
     if (same(parts.at(-1)?.page.sessions[PAGE - 1], page.sessions[0])) {
-      append(parts, { ...source, offset, page: { ...page, sessions: page.sessions.slice(1) } })
+      parts.push({ ...source, offset, page: { ...page, sessions: page.sessions.slice(1) } })
       return parts
     }
     parts = []
@@ -102,7 +84,7 @@ export async function readWindows(source: Source, before: Part[], more: boolean,
   let skipped = false
   for (let i = 0; i < count; i++) {
     const old = before[i]
-    if (i && stable && old && !old.stalled && !old.page.sessions.some(r => changed!.includes(r.id))) {
+    if (i && stable && old && !old.page.sessions.some(r => changed!.includes(r.id))) {
       skipped = true
       parts.push(old)
       continue
@@ -117,7 +99,7 @@ export async function readWindows(source: Source, before: Part[], more: boolean,
         changed!.includes(r.id) && !rows.some(row => same(row, r)))
       if (moved || !same(old.page.sessions[0], rows[0])) return readWindows(source, before, false, read)
     }
-    if (!append(parts, { ...source, offset, page })) break
+    parts.push({ ...source, offset, page })
     if (!nextOffset(page, offset)) break
     if (!old || page.total !== old.page.total || !same(old.page.sessions[PAGE - 1], page.sessions[PAGE - 1])) stable = false
   }
@@ -126,7 +108,7 @@ export async function readWindows(source: Source, before: Part[], more: boolean,
 }
 
 export async function readListing(source: Source, before: Part[], more: boolean, signal: AbortSignal,
-  knownVersion?: string, prefix: Part[] = [], changed?: string[] | null): Promise<Listing> {
+  prefix: Part[] = [], changed?: string[] | null): Promise<Listing> {
   const { server, owner } = source
   const valid = stillOn(server)
   const read: Read = async (offset, limit) => {
@@ -135,9 +117,6 @@ export async function readListing(source: Source, before: Part[], more: boolean,
     const complete = readsOn(server)
     const page = await api.get<Page>(path + 'limit=' + limit + '&offset=' + offset + '&' + filters + ',bot_room', on(server, { signal: deadline }))
     if (!valid() || signal.aborted || !usable(page, offset, limit, !owner)) throw new Error('Incomplete list')
-    // With no version to go by, don't let other owners fill the gap
-    // left by the 500-row limit in older combined lists.
-    if (!owner && !knownVersion && page.total! > 500) throw new Error('Check individual lists')
     if (owner) page.sessions = page.sessions.map(row => ({ ...row, profile: profileOf(owner) }))
     complete(page.sessions)
     return page
@@ -151,7 +130,6 @@ export async function readListing(source: Source, before: Part[], more: boolean,
       while (parts.length < prefix.length && frontier(parts).cutoff > cutoff)
         parts = await readWindows(source, parts, true, read)
     }
-    if (!owner && parts.at(-1)?.stalled) return { individual: true, parts }
     return { parts }
   } catch (error) {
     if (signal.aborted || !valid() || owner) throw error
@@ -159,7 +137,7 @@ export async function readListing(source: Source, before: Part[], more: boolean,
   }
 }
 
-function useSources(sources: Source[], versions: Map<string, string | undefined>) {
+function useSources(sources: Source[]) {
   const qc = useQueryClient()
   const advance = useRef(new Set<string>())
   const pages = useQueries({ queries: sources.map(source => {
@@ -174,7 +152,7 @@ function useSources(sources: Source[], versions: Map<string, string | undefined>
         const listing = qc.getQueryData<Listing>(queryKey)
         const more = advance.current.delete(JSON.stringify(queryKey)) && listing?.changed === undefined
         const prefix = source.owner ? qc.getQueryData<Listing>(key({ server: source.server }))?.parts : undefined
-        return readListing(source, listing?.parts ?? [], more, signal, versions.get(source.server ?? ''), prefix, listing?.changed)
+        return readListing(source, listing?.parts ?? [], more, signal, prefix, listing?.changed)
       },
     }
   }) })
@@ -182,7 +160,7 @@ function useSources(sources: Source[], versions: Map<string, string | undefined>
     const result = pages[i]
     const denied = result.error instanceof HermesError && [401, 403].includes(result.error.status)
     return {
-      source, denied, data: denied ? undefined : result.data, failed: result.isError || result.isPaused || !!result.data?.parts.at(-1)?.stalled,
+      source, denied, data: denied ? undefined : result.data, failed: result.isError || result.isPaused,
       at: denied ? result.errorUpdatedAt : result.dataUpdatedAt, busy: result.isFetching, retry: result.refetch,
       load: () => {
         advance.current.add(JSON.stringify(key(source)))
@@ -214,14 +192,12 @@ function extraPins(parts: Part[], agents: Agent[]) {
 export function useWindows(agents: Agent[]) {
   const ids = agents.map(a => a.id)
   const servers = byHermes(ids)
-  const versions = new Map(useServers().map(s => [s.id, s.hermesVersion]))
-  const individual = new Set([...servers.keys()].filter(id => capped(versions.get(id ?? ''))))
-  const combined = useSources([...servers.keys()].filter(server => !individual.has(server)).map(server => ({ server })), versions)
-  for (const answer of combined) if (answer.data?.individual) individual.add(answer.source.server)
+  const combined = useSources([...servers.keys()].map(server => ({ server })))
+  const individual = new Set(combined.filter(answer => answer.data?.individual).map(answer => answer.source.server))
   const separate = useSources(ids.flatMap(owner => {
     const server = hermesOf(owner)
     return individual.has(server) ? [{ server, owner }] : []
-  }), versions)
+  }))
   const readings = [...combined.filter(r => !individual.has(r.source.server)), ...separate]
   /** Whose lists have answered, and when. */
   const answered = new Map<string, number>()
@@ -232,7 +208,7 @@ export function useWindows(agents: Agent[]) {
     if (forbidden) for (const id of owners) denied.add(id)
   }
   const parts = readings.flatMap(r => r.data?.parts ?? [])
-  const checks = useSources(extraPins(parts, agents), versions)
+  const checks = useSources(extraPins(parts, agents))
   const heads = new Map<string, Stored | undefined>()
   for (const { source, data } of checks) {
     const first = data?.parts[0]?.page.sessions.find(r => !r.archived && !r.hidden && r.message_count)

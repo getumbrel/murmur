@@ -80,12 +80,9 @@ export function ConnectFlow({ onConnected, embedded, options }: Props) {
       error: serverError,
     },
     apiKey: { validating, error: keyError },
-    device: {
-      supported: Boolean(deviceModels.data?.supported),
-      loading: deviceModels.isPending,
+    device: deviceModels.data && {
       place: placeOf(connection, umbrel),
-      models: deviceModels.data?.models ?? [],
-      tight: deviceModels.data?.tight,
+      ...deviceModels.data,
       setup: device.setup,
       custom: {
         query: found.query,

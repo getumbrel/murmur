@@ -3,7 +3,7 @@
 // pretend umbrelOS (fake-umbrel.ts) in the shape that umbrelOS answers in, read
 // the way the chat reads them.
 //
-//   ?era=2.1|2.0|preview   which umbrelOS answers (2.1 unless said)
+//   ?era=2.1|2.0           which umbrelOS answers (2.1 unless said)
 //   ?only=search,apps      just these scenes
 //   ?theme=dark|light      ?hue=278      ?umbrel=0 (Murmur somewhere that isn't an Umbrel)
 //
@@ -21,24 +21,23 @@ type Scene = { id: string; title: string; calls: Call[]; live?: boolean; era?: E
 const P = photoId
 
 const SCENES: Scene[] = [
-  { id: 'search', title: 'A search that found photos and files', calls: [{ tool: 'search_files', args: { query: 'dog on the beach' } }, { tool: 'search', args: { query: 'dog on the beach' } }] },
+  { id: 'search', title: 'A search that found photos and files', calls: [{ tool: 'search_files', args: { query: 'dog on the beach' } }] },
   {
     id: 'search-photos',
     title: 'Photos, with what it understood and the one it looked at',
     calls: [
       { tool: 'search_files', args: { query: 'maya in maui 2026', scope: 'photos' } },
-      { tool: 'search', args: { query: 'maya in maui 2026', scope: 'photos' } },
-      { tool: 'get_photo', args: { photoId: P(2), id: P(2) } },
+      { tool: 'get_photo', args: { photoId: P(2) } },
     ],
   },
-  { id: 'search-many', title: 'Many photos', calls: [{ tool: 'search_files', args: { query: 'sunset mountain city food', scope: 'photos' } }, { tool: 'search', args: { query: 'sunset mountain city food', scope: 'photos' } }] },
-  { id: 'search-video', title: 'A video, at the moment that matched', calls: [{ tool: 'search_files', args: { query: 'birthday cake', scope: 'photos' } }, { tool: 'search', args: { query: 'birthday cake', scope: 'photos' } }] },
-  { id: 'search-files', title: 'Files, by what’s in them', calls: [{ tool: 'search_files', args: { query: 'landlord deposit' } }, { tool: 'search', args: { query: 'landlord deposit' } }] },
+  { id: 'search-many', title: 'Many photos', calls: [{ tool: 'search_files', args: { query: 'sunset mountain city food', scope: 'photos' } }] },
+  { id: 'search-video', title: 'A video, at the moment that matched', calls: [{ tool: 'search_files', args: { query: 'birthday cake', scope: 'photos' } }] },
+  { id: 'search-files', title: 'Files, by what’s in them', calls: [{ tool: 'search_files', args: { query: 'landlord deposit' } }] },
   { id: 'search-reading', title: 'While umbrelOS is still reading the library', calls: [{ tool: 'search_files', args: { query: 'ikea receipt' }, options: { indexed: 62 } }] },
-  { id: 'search-none', title: 'Nothing found', live: true, calls: [{ tool: 'search_files', args: { query: 'passport scan' } }, { tool: 'search', args: { query: 'passport scan' } }] },
-  { id: 'search-pending', title: 'Looking', live: true, calls: [{ tool: 'search_files', args: { query: 'northern lights' }, pending: true }, { tool: 'search', args: { query: 'northern lights' }, pending: true }] },
+  { id: 'search-none', title: 'Nothing found', live: true, calls: [{ tool: 'search_files', args: { query: 'passport scan' } }] },
+  { id: 'search-pending', title: 'Looking', live: true, calls: [{ tool: 'search_files', args: { query: 'northern lights' }, pending: true }] },
   { id: 'photos', title: 'The library, listed', calls: [{ tool: 'list_photos', args: { favorite: true } }] },
-  { id: 'look', title: 'One photo, opened', calls: [{ tool: 'get_photo', args: { photoId: P(14), id: P(14) } }] },
+  { id: 'look', title: 'One photo, opened', calls: [{ tool: 'get_photo', args: { photoId: P(14) } }] },
   { id: 'albums', title: 'Albums', calls: [{ tool: 'list_albums' }] },
   { id: 'album', title: 'One album, opened', calls: [{ tool: 'list_albums' }, { tool: 'list_photos', args: { albumId: 'japan' } }] },
   { id: 'people', title: 'People', calls: [{ tool: 'list_people' }] },

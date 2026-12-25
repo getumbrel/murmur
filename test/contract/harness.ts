@@ -2,7 +2,7 @@
 // Murmur ships its built-in one, and Murmur's own server signed in to it.
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -94,6 +94,25 @@ async function mailPlugin(): Promise<{ dir: string; done: () => void } | null> {
   return { dir, done: () => rmSync(dir, { recursive: true, force: true }) }
 }
 
+/**
+ * Where the Hermes under test runs its chats: in its messaging gateway, which is its own choice, or with
+ * HERMES_SESSIONS=legacy in its dashboard, as Hermes Cloud's do. Murmur works with either (shared/chat-wire.ts).
+ */
+const SESSIONS = process.env.HERMES_SESSIONS?.trim() || ''
+
+/** That choice in the settings a new Hermes starts with, which it reads once, as it starts. */
+async function chooseSessions(name: string) {
+  const dir = mkdtempSync(join(tmpdir(), 'murmur-hermes-config-'))
+  const config = join(dir, 'config.yaml')
+  try {
+    await run('docker', ['cp', `${name}:/opt/hermes/cli-config.yaml.example`, config])
+    appendFileSync(config, `\ndashboard:\n  sessions: ${SESSIONS}\n`)
+    await run('docker', ['cp', config, `${name}:/opt/data/config.yaml`])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 export type HermesContainer = { name: string; image: string; url: string; version: string; logs: () => Promise<string>; stop: () => Promise<void> }
 
 /**
@@ -107,7 +126,7 @@ export async function startHermes(image = hermesImage()): Promise<HermesContaine
   await run('docker', ['rm', '-fv', name]).catch(() => {})
   const plugin = await mailPlugin()
   await run('docker', [
-    plugin ? 'create' : 'run', ...(plugin ? [] : ['-d']), '--name', name,
+    'create', '--name', name,
     '-p', `127.0.0.1:${port}:9119`,
     // So Hermes can reach the fake model on this machine.
     '--add-host', 'host.docker.internal:host-gateway',
@@ -118,7 +137,7 @@ export async function startHermes(image = hermesImage()): Promise<HermesContaine
     '-e', 'HERMES_DASHBOARD_BASIC_AUTH_SECRET=contract-test-session-secret',
     '-e', 'HERMES_GATEWAY_BOOTSTRAP_STATE=running',
     '-e', 'HERMES_UMBREL_CONTEXT=0',
-    // From 1.0, Hermes fetches its default plugins from GitHub as it starts and as each agent is
+    // Hermes fetches its default plugins from GitHub as it starts and as each agent is
     // made (up to two minutes an agent): offline, the suite tests Murmur rather than the network.
     '-e', 'HERMES_DISABLE_LAZY_INSTALLS=1',
     image, 'gateway', 'run',
@@ -127,8 +146,9 @@ export async function startHermes(image = hermesImage()): Promise<HermesContaine
     // Where Umbrel's image puts it: among Hermes's bundled plugins.
     await run('docker', ['cp', `${plugin.dir}/.`, `${name}:/opt/hermes/plugins/murmur-mail`])
     plugin.done()
-    await run('docker', ['start', name])
   }
+  if (SESSIONS) await chooseSessions(name)
+  await run('docker', ['start', name])
 
   const url = `http://127.0.0.1:${port}`
   // Hermes logs to both streams.

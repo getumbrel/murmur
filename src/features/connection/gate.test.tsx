@@ -27,7 +27,7 @@ vi.mock('./nearby', () => ({}))
 function screen(over: Partial<HermesConnection> = {}, options: { umbrel?: boolean; several?: boolean } = {}) {
   connection = {
     url: 'http://studio.local:9119', name: 'Studio', source: 'saved', managed: false, mode: 'password',
-    status: 'connected', outdated: true, hermesVersion: '0.22.6', minVersion: '0.22.7', ...over,
+    status: 'connected', outdated: true, hermesVersion: '0.23.6', minVersion: '1.0.0', ...over,
   }
   several = !!options.several
   const client = new QueryClient()
@@ -42,7 +42,7 @@ function screen(over: Partial<HermesConnection> = {}, options: { umbrel?: boolea
 describe('an existing connection', () => {
   it('asks for the update before another sign-in, with a way to check again', () => {
     const words = screen({ status: 'needs-login' })
-    expect(words).toContain('Studio is running Hermes 0.22.6. Murmur needs 0.22.7 or newer.')
+    expect(words).toContain('Studio is running Hermes 0.23.6. Murmur needs 1.0.0 or newer.')
     expect(words).toContain('hermes update')
     expect(words).toContain('Check again')
     expect(words).not.toContain('Home')
@@ -63,7 +63,7 @@ describe('an existing connection', () => {
   })
 
   it('lets an updated Hermes through and leaves other servers available', () => {
-    expect(screen({ hermesVersion: '0.22.7', outdated: undefined })).toBe('Home')
+    expect(screen({ hermesVersion: '1.0.0', outdated: undefined })).toBe('Home')
     expect(screen({}, { several: true })).toBe('Home')
   })
 })

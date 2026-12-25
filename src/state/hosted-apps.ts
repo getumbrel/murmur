@@ -31,7 +31,6 @@
 import { create } from 'zustand'
 import { useQuery, type QueryClient } from '@tanstack/react-query'
 import { gateway, rpc } from '@/hermes/gateway'
-import { isMissingMethod } from '@/hermes/compat'
 import type {
   ConnectionOperationStatus,
   ConnectionOperationTarget,
@@ -42,7 +41,7 @@ import type {
   ConnectorsCatalogResult,
   ConnectorsConnectResult,
 } from '@/hermes/vendor/gateway-contract.generated'
-import { arrange, isOffered, showSignIn, type CatalogApp } from './apps'
+import { arrange, showSignIn, type CatalogApp } from './apps'
 import { agentIdOn, mainOn } from '@/hermes/instance'
 import { hostedConsent, recordHostedConsent } from './hosted-apps-consent'
 import { allowHostedApps } from './toolsets'
@@ -93,7 +92,6 @@ export function hostedErrorText(name: string, error: unknown): string {
         return `Nous Research couldn’t set up apps just now. Try again in ${wait ?? 'a moment'}.`
       }
   }
-  if (isMissingMethod(error)) return `This Hermes can’t connect ${name}.`
   return `Couldn’t connect ${name}. Try again in a moment.`
 }
 
@@ -146,7 +144,7 @@ export async function readHostedCatalog(hermes: string | null): Promise<HostedCa
     const res = await rpc<ConnectorsCatalogResult>('connectors.catalog', { profile: mainOn(hermes) }, CONNECT_MS)
     return { available: true, apps: res.connectors.filter((row) => SLUG.test(row.slug)).map(hostedAppFrom) }
   } catch (error) {
-    if (isMissingMethod(error) || reasonOf(error) === 'CONNECTORS_UNAVAILABLE') return { available: false, apps: [] }
+    if (reasonOf(error) === 'CONNECTORS_UNAVAILABLE') return { available: false, apps: [] }
     if (reasonOf(error) === 'CATALOG_UNAVAILABLE' || reasonOf(error) === 'NEEDS_NOUS_AUTH')
       return { available: true, apps: [], unreachable: true }
     throw error
@@ -167,10 +165,10 @@ export function useHostedCatalog(hermes: string | null, enabled = true) {
   })
 }
 
-/** Hermes's own app that covers this one of Nous's, when Murmur offers it. */
+/** The app in Murmur's own catalog that covers this one of Nous's. */
 function directTwin(slug: string, direct: readonly CatalogApp[]): CatalogApp | undefined {
   const name = TWIN[slug]
-  return direct.find((app) => isOffered(app) && (app.name === name || normal(app.name) === normal(slug)))
+  return direct.find((app) => app.name === name || normal(app.name) === normal(slug))
 }
 
 export type AppTile = { kind: 'direct'; key: string; app: CatalogApp } | { kind: 'hosted'; key: string; app: HostedApp }
@@ -283,7 +281,7 @@ export async function readHostedAccounts(hermes: string | null): Promise<HostedA
       .filter((a): a is HostedAccount => a !== null)
       .sort((a, b) => a.slug.localeCompare(b.slug) || b.since.getTime() - a.since.getTime())
   } catch (error) {
-    if (isMissingMethod(error) || reasonOf(error) === 'CONNECTORS_UNAVAILABLE') return []
+    if (reasonOf(error) === 'CONNECTORS_UNAVAILABLE') return []
     throw error
   }
 }

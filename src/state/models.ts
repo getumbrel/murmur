@@ -16,7 +16,7 @@ import type { ApiKeyService, ChatGPTFlow } from '@/features/onboarding/connect'
 import { addressesFor, hostOf, isPrivateUrl, serverName, ServerProblem, type ModelServer, type ServerModel } from '@/features/onboarding/servers'
 import { readinessKey, type RuntimeCheck } from './readiness'
 import { freshenModels } from '@/features/model/use-models'
-import { planFromAccountLines, planUsage, reportsPlanAsText, type PlanUsage } from './limits'
+import { planUsage, type PlanUsage } from './limits'
 import { shareKey, shareServer, takeFromOthers } from './shared-services'
 
 // ── What's connected ────────────────────────────────────────────────────────
@@ -274,7 +274,7 @@ export async function disconnect(hermes: string | null, service: Service) {
 
 /**
  * Ends the ChatGPT sign-in an agent is using, whichever agent asks: every agent's own, then the main
- * agent's, which every agent shares (as disconnecting it in Settings does). Hermes (0.23.6 on) won't
+ * agent's, which every agent shares (as disconnecting it in Settings does). Hermes won't
  * end the shared one from another agent's side, so the main agent ends it. Every agent thinking on
  * it moves to another service first thing.
  */
@@ -578,38 +578,3 @@ export function useChatGPTSignIn(hermes: string | null, onApproved: () => Promis
 }
 
 export const adoptChatGPT = (hermes: string | null, confirm?: Confirm) => adopt(at(hermes), 'openai-codex', confirm)
-
-// ── How much of the ChatGPT plan is left ────────────────────────────────────
-
-// Hermes reports it with the services themselves now (limits.ts).
-export { planUsageLine, type PlanUsage, type PlanWindow } from './limits'
-
-/**
- * The ChatGPT plan on a Hermes older than 0.22, which only says it per chat:
- * a fresh, never-used chat answers too (and is never saved), so this opens
- * one, asks, and closes it. Null whenever anything doesn't line up.
- */
-export function useOlderPlanUsage(hermes: string | null, enabled: boolean) {
-  const h = at(hermes)
-  const version = useQuery({
-    queryKey: ['hermes-status', hermes],
-    queryFn: () => h.get<{ version?: string }>('/api/status'),
-    staleTime: 5 * 60_000,
-    enabled,
-  }).data?.version
-  return useQuery({
-    queryKey: ['plan-usage', hermes],
-    enabled: enabled && reportsPlanAsText(version),
-    queryFn: async () => {
-      const { session_id } = await h.rpc<{ session_id: string }>('session.create', {}, 15_000)
-      try {
-        const usage = await h.rpc<{ account_lines?: unknown }>('session.usage', { session_id }, 15_000)
-        return planFromAccountLines(usage.account_lines)
-      } finally {
-        void h.rpc('session.close', { session_id }).catch(() => {})
-      }
-    },
-    staleTime: 5 * 60_000,
-    retry: false,
-  }).data
-}

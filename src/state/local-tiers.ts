@@ -1,4 +1,4 @@
-// Which model to run on the machine Hermes is on. Hermes 0.22 runs models
+// Which model to run on the machine Hermes is on. Hermes runs models
 // itself (its local runtime, /api/local-models); this table is what Murmur
 // offers from it, smallest first, and the one place to update as models move.
 //
@@ -204,8 +204,8 @@ export function need(pick: Shape) {
 export const usable = (hw: Hardware) => (hw.uma ? hw.vramUsable : hw.vramUsable + hw.ramAvailable)
 
 // On a CPU or integrated graphics (most Umbrels) the model lives in system
-// RAM, beside every other app, and two things about Hermes 0.22 decide whether
-// it survives there:
+// RAM, beside every other app, and two things about Hermes decide whether it
+// survives there:
 //
 // - The window it starts at. Hermes climbs its ladder (64K, 96K, 144K, 216K,
 //   the model's own 256K) as far as its estimate fits 80% of the RAM the

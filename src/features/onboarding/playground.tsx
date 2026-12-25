@@ -127,8 +127,8 @@ function useFakeFind(key: CustomKey) {
   return { state, find }
 }
 
-type DeviceKey = 'idle' | 'tight' | 'one' | 'none' | 'loading' | DeviceSetup['stage']
-const DEVICE_KEYS: DeviceKey[] = ['idle', 'tight', 'one', 'preparing', 'downloading', 'paused', 'starting', 'ready', 'error', 'loading', 'none']
+type DeviceKey = 'idle' | 'tight' | 'one' | 'none' | DeviceSetup['stage']
+const DEVICE_KEYS: DeviceKey[] = ['idle', 'tight', 'one', 'preparing', 'downloading', 'paused', 'starting', 'ready', 'error', 'none']
 
 const setupFor = (k: DeviceKey): DeviceSetup | null => {
   const base = { id: 'qwen3.5-4b', done: 1_160_000_000, total: 2_740_937_888, eta: 142, canPause: true }
@@ -231,9 +231,7 @@ export function Playground() {
       connecting: null,
     },
     apiKey: keyState,
-    device: {
-      supported: deviceKey !== 'none',
-      loading: deviceKey === 'loading',
+    device: deviceKey === 'none' ? undefined : {
       place: umbrel ? 'this Umbrel' : 'this computer',
       models: deviceKey === 'one' || deviceKey === 'tight' ? DEVICE_MODELS.slice(deviceKey === 'tight' ? 1 : 0).slice(0, 1).map((m) => ({ ...m, recommended: true, fits: deviceKey !== 'tight' })) : DEVICE_MODELS,
       tight: deviceKey === 'tight' ? { free: 3_100_000_000 } : null,

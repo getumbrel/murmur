@@ -4,8 +4,8 @@ import type { GatewayEvent } from '@/hermes/gateway'
 
 // A turn sent from somewhere else (another device, Hermes's own app) into a
 // chat open here. Its message never comes through this page: it's read back
-// once Hermes has saved it. From 1.0 Hermes saves it only once the agent is
-// ready to answer, which on a busy box can be long after the turn began.
+// once Hermes has saved it. Hermes saves it only once the agent is ready to
+// answer, which on a busy box can be long after the turn began.
 
 type Saved = { id: number; role: string; timestamp: number; content: string }
 const BEFORE: Saved[] = [
@@ -66,10 +66,10 @@ beforeEach(() => {
 function slowToAnswer() {
   rpc.mockImplementation(async (method: string) => (method === 'prompt.submit' ? new Promise(() => {}) : resumed(method)))
 }
-/** Hermes's answers as a reply ends: a steer comes too late, and a message's own row is a while coming. */
+/** Hermes's answers as a reply ends: a correction comes too late, and a message's own row is a while coming. */
 function replyEnding() {
   rpc.mockImplementation(async (method: string) => {
-    if (method === 'session.steer') return { status: 'rejected' }
+    if (method === 'session.redirect' || method === 'session.steer') return { status: 'rejected' }
     if (method === 'prompt.submit') return new Promise(() => {})
     return resumed(method)
   })
@@ -201,7 +201,7 @@ describe('a nudge Hermes answers after the reply it came during', () => {
     emit('message.delta', { text: 'Casa do Largo.' })
     await vi.advanceTimersByTimeAsync(1_000)
     await send(id, 'Book it')
-    // The reply ends with no word of its own, and Hermes answers the nudge in a turn after it (as 1.0's are read: chat-wire).
+    // The reply ends with no word of its own, and Hermes answers the nudge in a turn after it (as the gateway's are read: chat-wire).
     emit('message.complete', { status: 'complete' })
     expect(said(getChat(id)!.items).slice(-2)).toEqual(['assistant: Casa do Largo.', 'user: Book it'])
     saved = [...BEFORE, ASKED, { id: 4, role: 'assistant', timestamp: 4, content: 'Casa do Largo.' }, { id: 5, role: 'user', timestamp: 5, content: 'Book it' }]
@@ -264,12 +264,12 @@ describe('a message sent before the reply it follows has begun', () => {
 })
 
 
-describe('a message sent while the agent is still getting ready (Hermes 0.23 and older)', () => {
+describe('a message sent while the agent is still getting ready', () => {
   it('waits for the reply under way, shown after it, and is asked once that ends', async () => {
     const id = `chat-${n++}`
     await openChat(id, 'default')
     rpc.mockImplementation(async (method: string) => {
-      if (method === 'session.steer') throw Object.assign(new Error('agent does not support steer'), { code: 4010 })
+      if (method === 'session.redirect' || method === 'session.steer') return { status: 'rejected', delivered: false }
       if (method === 'prompt.submit') return { status: 'streaming' }
       return resumed(method)
     })
@@ -281,7 +281,7 @@ describe('a message sent while the agent is still getting ready (Hermes 0.23 and
     // (The thread shows what waits after the reply, wherever it is in the list.)
     expect(said(getChat(id)!.items).slice(-2)).toEqual(expect.arrayContaining(['assistant: Casa do Largo.', 'next: Book it']))
     expect(submits()).toHaveLength(1)
-    // (0.21 names no rows.)
+    // (Hermes doesn't always name the saved rows.)
     emit('message.complete', { text: 'Casa do Largo.', status: 'complete' })
     await vi.waitFor(() => expect(submits()).toHaveLength(2))
     expect(submits()[1][1]).toMatchObject({ text: 'Book it', queued: true })
@@ -302,7 +302,7 @@ describe('a message sent while the agent is still getting ready (Hermes 0.23 and
   })
 })
 
-describe('a nudge on Hermes that names no rows (0.21)', () => {
+describe('a nudge when Hermes names no rows', () => {
   it('keeps the reply it came during, and shows with its own answer', async () => {
     const id = `chat-${n++}`
     await openChat(id, 'default')

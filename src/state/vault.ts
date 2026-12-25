@@ -18,7 +18,7 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { rpc } from '@/hermes/gateway'
 import type { VaultItem } from '@/hermes/vendor/gateway-contract.generated'
 
-/** A newer Hermes also says where a card may be used; the vendored contract predates it. */
+/** A Hermes with cards for any website (hermes-agent#146282, still open) also says where a card may be used. */
 type WireItem = VaultItem & { any_site?: boolean | null; used_on?: { origin: string; at?: string }[] | null }
 type WireList = { items?: WireItem[]; features?: string[] }
 
@@ -118,7 +118,7 @@ export function useVault(agentId: string, { enabled = true } = {}) {
   return useQuery({ ...vaultQuery(agentId), enabled, select: (vault: Vault) => vault.entries })
 }
 
-/** Whether this agent's Hermes can keep a card for any website (an older one can't). */
+/** Whether this agent's Hermes can keep a card for any website (once hermes-agent#146282 is in). */
 export function useAnySiteCards(agentId: string) {
   return !!useQuery({ ...vaultQuery(agentId), select: (vault: Vault) => vault.anySite }).data
 }
@@ -193,15 +193,12 @@ export function toWire(input: VaultInput) {
 /** Hermes's errors, in words; ours (already human) pass through. */
 class VaultError extends Error {}
 
-/** Hermes's "method not found": a Hermes from before the vault. */
-const NO_METHOD = -32601
 /** Hermes's vault failure (a field it refused, an unreadable vault file). */
 const VAULT_FAILED = 5095
 
 function friendly(error: unknown, failed = 'Hermes couldn’t save that. Check it and try again.'): VaultError {
   if (error instanceof VaultError) return error
   const { code, message = '' } = (error ?? {}) as { code?: number; message?: string }
-  if (code === NO_METHOD) return new VaultError('This Hermes can’t keep passwords yet. Update it, then try again.')
   if (code !== VAULT_FAILED) return new VaultError('Can’t reach Hermes. Check that it’s running, then try again.')
   if (/authenticator key|otpauth|totp/i.test(message))
     return new VaultError('That setup key doesn’t look right. Paste the key the site shows, or its otpauth:// link.')

@@ -115,9 +115,6 @@ function decide(body: Body): Reply {
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export const UMBREL_KEY = `umbrelmcp_${'c'.repeat(32)}_${'d'.repeat(64)}`
-export const UMBREL_PHOTO = 'e'.repeat(64)
-/** A 1×1 PNG, for the picture get_photo hands back. */
-const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 /** A 1×1 JPEG: a machine's screen, as umbrelOS sends it. */
 const SCREEN =
   '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDi6KKKsk//2Q=='
@@ -139,15 +136,9 @@ function umbrel(message: Rpc): unknown {
       return answer({
         tools: [
           {
-            name: 'search',
+            name: 'search_files',
             description: "Search the owner's files and Photos library.",
             inputSchema: { type: 'object', properties: { query: { type: 'string' }, scope: { type: 'string', enum: ['everything', 'files', 'photos'] } }, required: ['query'] },
-            annotations: readOnly,
-          },
-          {
-            name: 'get_photo',
-            description: 'Get a Photos item and the picture itself.',
-            inputSchema: { type: 'object', properties: { id: { type: 'string' }, image: { type: 'boolean' } }, required: ['id'] },
             annotations: readOnly,
           },
           {
@@ -170,21 +161,8 @@ function umbrel(message: Rpc): unknown {
       })
     case 'tools/call': {
       const { name } = message.params ?? {}
-      if (name === 'search')
-        return answer({
-          content: [
-            text({
-              status: { available: true },
-              understood: { filters: [{ type: 'place', label: 'Big Sur' }], text: 'beach' },
-              results: [
-                { path: '/Home/Photos/IMG_1.HEIC', name: 'IMG_1.HEIC', type: 'image/heic', kind: 'photo', match: 'visual', score: 0.9, photo: { id: UMBREL_PHOTO, takenAt: '2025-06-14T09:00:00-07:00' } },
-                { path: '/Home/Documents/Rental.pdf', name: 'Rental.pdf', type: 'application/pdf', kind: 'document', match: 'text', score: 0.7, snippet: 'private beach access', page: 3 },
-              ],
-            }),
-          ],
-        })
-      if (name === 'get_photo')
-        return answer({ content: [text({ id: UMBREL_PHOTO, kind: 'image', takenAt: '2025-06-14T09:00:00-07:00' }), { type: 'image', data: PIXEL, mimeType: 'image/png' }] })
+      if (name === 'search_files')
+        return answer({ content: [text({ files: [{ name: 'Rental.pdf', path: '/Home/Documents/Rental.pdf', type: 'application/pdf', match: 'text', page: 3 }], totalFiles: 1, hasMore: false })] })
       if (name === 'get_machine_screenshot' || name === 'control_machine') {
         const { machineId, action } = message.params?.arguments ?? {}
         const screenshot = { width: 1280, height: 800, mimeType: 'image/jpeg' }

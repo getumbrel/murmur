@@ -12,7 +12,7 @@
 // the same question twice.
 
 import { rpc } from '@/hermes/gateway'
-import { isMissingMethod, listProfiles } from '@/hermes/compat'
+import { listProfiles } from '@/hermes/compat'
 import { mainOn, profileOf } from '@/hermes/instance'
 
 export const CONSENT_KEY = 'murmur-nous'
@@ -56,13 +56,8 @@ export function hostedConsent(hermes: string | null): Promise<boolean> {
 
 /** Whether a Hermes already has a Nous identity made for apps (free_tier.status reads it from disk). */
 async function hasNousGuest(hermes: string | null) {
-  try {
-    const status = await rpc<{ has_guest?: unknown }>('free_tier.status', { profile: mainOn(hermes) })
-    return status.has_guest === true
-  } catch (error) {
-    if (isMissingMethod(error)) return false
-    throw error
-  }
+  const status = await rpc<{ has_guest?: unknown }>('free_tier.status', { profile: mainOn(hermes) })
+  return status.has_guest === true
 }
 
 /**

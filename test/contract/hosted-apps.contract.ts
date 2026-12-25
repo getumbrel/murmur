@@ -203,7 +203,7 @@ describe('agents and apps through Nous', () => {
     const tools = (last?.body.tools ?? []) as { function: { name: string; description: string } }[]
     return new Map(tools.map((t) => [t.function.name, t.function.description]))
   }
-  /** Whether an agent is offered manage_connections: among its tools up to 0.23.1, behind tool search from 0.23.2. */
+  /** Whether an agent is offered manage_connections: among its tools, or behind tool search. */
   const offered = (tools: Map<string, string>) =>
     tools.has('manage_connections') || (tools.get('tool_search') ?? '').includes('manage_connections')
   const disabled = async (agent: string) =>

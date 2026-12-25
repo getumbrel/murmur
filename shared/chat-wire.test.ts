@@ -412,7 +412,7 @@ describe('changes made against a version of the chat', () => {
     expect(h.asked('session.interrupt')).toEqual([{ session_id: 's1', execution_generation: 8 }])
   })
 
-  it('says a steer the reply turned away was turned away, as the old way does, so the words go as a message', async () => {
+  it('says a steer the reply turned away was turned away, as the dashboard does, so the words go as a message', async () => {
     for (const answer of [{ status: 'rejected', delivered: false }, { status: 'queued', delivered: false }, refusal('execution_not_ready'), refusal('unsupported_control'), [refusal('stale_generation'), refusal('stale_generation')]]) {
       const h = hermes({ 'session.info': { revision: 1, execution_generation: 1 }, 'session.steer': answer })
       const wire = gatewayWire(h.send)
@@ -669,8 +669,8 @@ describe('what the gateway has no word for', () => {
 
   it('reads a chat’s usage from its stats', async () => {
     const stats = { input_tokens: 10, prompt_tokens: 12, completion_tokens: 4, total_tokens: 16, context_length: 8000 }
-    const h = hermes({ 'session.stats': stats, 'session.account_usage': { account_lines: ['5h: 3%'] } })
-    expect(await gatewayWire(h.send).call('session.usage', { session_id: 's1' })).toEqual({ ...stats, prompt: 12, completion: 4, total: 16, account_lines: ['5h: 3%'] })
+    const h = hermes({ 'session.stats': stats })
+    expect(await gatewayWire(h.send).call('session.usage', { session_id: 's1' })).toEqual({ ...stats, prompt: 12, completion: 4, total: 16 })
   })
 
   it('ends a reply Hermes goes on from, in the same turn, with what came in as it ended, and begins a turn after it', () => {

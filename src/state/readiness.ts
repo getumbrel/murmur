@@ -27,7 +27,7 @@ function useRuntimeCheck() {
           await new Promise((done) => setTimeout(done, 1000))
         }
       }
-      // Older or busy backends: the boot record is the next best answer.
+      // A Hermes too busy to say: the boot record is the next best answer.
       const s = await rpc<{ provider_configured?: boolean }>('setup.status', {}, 10_000)
       return { ok: !!s.provider_configured }
     },

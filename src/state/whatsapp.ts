@@ -257,7 +257,7 @@ function schedule(agentId: string, delay = POLL_MS, step: (agentId: string) => P
 }
 
 /**
- * From Hermes 0.22.4 one setup runs at a time. One put away while its bridge
+ * Hermes runs one setup at a time. One put away while its bridge
  * was still downloading, or still open in another tab, holds on until it's done.
  */
 const earlierSetup = (e: unknown) => e instanceof HermesError && e.status === 409 && /still active/i.test(e.message)

@@ -99,7 +99,6 @@ export function ChatsScreen({ agentId }: { agentId: string }) {
             pending={chats.isPending}
             failed={chats.isError}
             onRetry={() => void chats.refetch()}
-            filing={chats.filing}
             heading={false}
           />
         </div>

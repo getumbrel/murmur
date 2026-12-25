@@ -1,10 +1,10 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GatewayEvent, ServerRequest } from '@/hermes/gateway'
 
-// Replying in a routine's run. A gateway Hermes (1.0 on) keeps a run as it
-// ran, so the run goes on in a chat of its own, with everything it found but
-// its instructions, and your message goes there. Any other Hermes takes the
-// reply in the run itself.
+// Replying in a routine's run. A gateway Hermes keeps a run as it ran, so the
+// run goes on in a chat of its own, with everything it found but its
+// instructions, and your message goes there. Any other Hermes takes the reply
+// in the run itself.
 
 type Row = { id: number; role: string; content: string }
 type Session = { id: string; source: string; parent_session_id: string; model_config: string; messages: Row[]; [key: string]: unknown }

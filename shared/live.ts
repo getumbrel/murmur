@@ -88,7 +88,7 @@ export function pageAsk(id: string, p: Record<string, unknown>, source: AskSourc
 }
 
 export function liveAsk(id: string, method: string, p: Record<string, unknown>, source: AskSource & { version?: string; terminal?: boolean }) {
-  const checked = terminalCheck(p, terminalRules(source.version), typeof source.version === 'string' && source.version.startsWith('1.') && source.terminal)
+  const checked = terminalCheck(p, terminalRules(source.version), source.terminal)
   return describeAsk(id, method, p, source, !!checked)
 }
 

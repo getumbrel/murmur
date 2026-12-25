@@ -11,7 +11,6 @@ import { chatModel, gateway, rpc, useConnection, whenRestarted, wireOf, type Gat
 import { noteRestart, openedSince } from '@/hermes/restarts'
 import { requestId, type GatewayWire } from '@shared/chat-wire.ts'
 import { api, HermesError, on } from '@/hermes/rest'
-import { isMissingMethod } from '@/hermes/compat'
 import { attachmentsDir, fitPhoto, isPhoto, upload } from '@/features/media/upload'
 import { restoreChatConnect } from '@/state/hosted-apps-chat'
 import type { ConnectionRequestPayload } from '@/hermes/vendor/gateway-contract.generated'
@@ -274,11 +273,11 @@ export type Row = {
   /** `submission_id`: what the request was sent as (a group's turn names its room task there). */
   submission_id?: string
   display_metadata?: { reactions?: unknown; submission_id?: unknown; error_surface?: unknown } | null
-  /** What Hermes shows for your message when that isn't its content: a request carried inside a chat's summary, say. */
+  /** What Hermes shows for your message when that isn't its content: one sent mid-reply, or carried inside a chat's summary. */
   display_content?: string | null
   /** Hermes's flag on a message that holds its summary of the chat so far. */
   _compressed_summary?: boolean
-  /** Hermes 1.0's own id for a message, and those of yours it joined onto one (`absorbedOf`). */
+  /** Hermes's own id for a message, and those of yours it joined onto one (`absorbedOf`). */
   message_uid?: string | null
   absorbed_message_uids?: unknown
   timestamp?: number
@@ -287,11 +286,10 @@ export type Row = {
 /** The agent's tapbacks land on the message itself; a step saying so would narrate it. */
 const QUIET_TOOLS = new Set(['react_to_message'])
 const INTERRUPTED = /^\s*Operation interrupted\b/
-/** Hermes 1.0's note on a reply its restart (or shutdown) cut off: "Gateway restarting: this turn was interrupted…". */
+/** Hermes's note on a reply its restart (or shutdown) cut off: "Gateway restarting: this turn was interrupted…". */
 const RESTARTED = /^\s*Gateway (?:restarting|shutting down):/
 /** What a reply cut off by Hermes restarting says. */
 const CUT_BY_RESTART = 'Hermes restarted before this reply finished.'
-const STEER = /^\s*\[OUT-OF-BAND USER MESSAGE[^\]]*\]\s*([\s\S]*?)\s*\[\/OUT-OF-BAND USER MESSAGE\]\s*$/
 
 /** A stored call, or the calls a "tool_call" made: `{"calls":[{"name":"mcp__umbrel__…","arguments":{…}}]}`. */
 function viaToolCall(name = 'tool', args?: unknown): { name: string; args?: unknown }[] {
@@ -356,11 +354,7 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
     }
     if (row.role === 'user') {
       const raw = shown ?? row.content ?? ''
-      // A message sent mid-reply is stored wrapped in Hermes's steering markers (an older Hermes shows them).
-      const { text, attachments } = parseUserMessage(
-        row.display_kind === 'steer' && shown == null ? (STEER.exec(raw)?.[1] ?? raw) : raw,
-        row.pictures,
-      )
+      const { text, attachments } = parseUserMessage(raw, row.pictures)
       if (text || attachments.length) {
         items.push({
           kind: 'user',
@@ -530,22 +524,15 @@ const PAGE = 500
  * only after the steps.
  */
 export async function readRows(id: string, profile: string, offset = 0, { limit = PAGE, pictures = true } = {}) {
-  type Res = { messages?: Row[]; data?: Row[] }
   const query =
     `profile=${encodeURIComponent(profile)}&order=latest&limit=${limit}&include_compacted=true` +
     (pictures ? '' : '&inline_images=false')
-  const res = await api.get<Res>(
+  const { messages } = await api.get<{ messages: Row[] }>(
     `/api/sessions/${encodeURIComponent(id)}/messages?${query}${offset ? `&offset=${offset}` : ''}`,
     // A server that has gone out of reach can leave a request hanging for minutes: give up, and try again.
     { signal: AbortSignal.timeout(30_000) },
   )
-  const rows = (res.messages ?? res.data ?? []).map(plain)
-  // An older Hermes gave a "latest" page newest first; put it back in reading order. (A row
-  // copied forward when Hermes summarized keeps its place but not its id: both have to say so.)
-  const first = rows[0]
-  const end = rows.at(-1)
-  if (first && end && (first.id ?? 0) > (end.id ?? 0) && (first.timestamp ?? 0) > (end.timestamp ?? 0)) rows.reverse()
-  return rows
+  return messages.map(plain)
 }
 
 /**
@@ -769,8 +756,8 @@ async function catchUp(
   const checks = checkingWords(current) ? held(chat).filter((m) => m.checking) : []
   const { saved, joined } = matchSent(yours, [...said, ...asking], checks, shown)
   // One of yours answered before the turn began isn't its message, which isn't saved yet. (Known
-  // only by its words where Hermes doesn't say which row a message of yours is: 0.21. A reply
-  // whose row is from before it answered another.)
+  // only by its words until Hermes says which row it is. A reply whose row is from before it
+  // answered another.)
   const mine = live && asking[0] ? saved.get(asking[0].id) : undefined
   const now = current.items
   const answers = (i: ChatItem) => i.kind === 'assistant' && before.has(i.id) && (i.rowId ?? Infinity) > (rows[at].id ?? 0)
@@ -838,9 +825,9 @@ async function catchUp(
 }
 
 /**
- * A turn begun elsewhere, brought in as it starts. Hermes saves a wake's
- * message just after it starts the turn (from 1.0, any message, once the
- * agent's ready to answer it: a few seconds on a small box), so look again
+ * A turn begun elsewhere, brought in as it starts. Hermes saves its message
+ * just after it starts the turn, once the agent's ready to answer it (a few
+ * seconds on a small box), so look again
  * a few times, keeping what streams in meanwhile; the turn's end catches up
  * on anything still missing.
  * Not `live`: a turn joined part-way on a new connection, whose steps so far are read too.
@@ -900,10 +887,8 @@ async function askRoster(id: string) {
   let roster: Roster
   try {
     roster = (await rpc<{ sessions?: Roster }>('subagent.roster', { profile: chat.profile }, undefined, hermesOfChat(id))).sessions ?? []
-  } catch (e) {
-    // A Hermes that can't say has none at work it could vouch for. (Out of reach, it's asked again once back.)
-    if (!isMissingMethod(e)) return
-    roster = []
+  } catch {
+    return // Out of reach: it's asked again once back.
   }
   // Getting back on meanwhile: that asks again once it's on. (Got back on: what it asked may be this.)
   if (!valid() || joining.has(id)) return
@@ -935,8 +920,8 @@ const asked = new Map<string, number>()
 const begunElsewhere = new Set<string>()
 type Untold = { live: boolean; before: Set<string>; tried?: boolean }
 /**
- * Such a turn whose message hasn't come in yet, and how to bring it in. From 1.0 Hermes saves
- * it once the agent's ready to answer, which a busy box can take longer over than catchUpTurn
+ * Such a turn whose message hasn't come in yet, and how to bring it in. Hermes saves it
+ * once the agent's ready to answer, which a busy box can take longer over than catchUpTurn
  * looks for; by the agent's first words it has, so they bring it in (onEvent).
  */
 const untold = new Map<string, Untold>()
@@ -1381,9 +1366,9 @@ async function takeSavedTurn(id: string, since: number) {
 }
 
 // ── Per-chat model choices ──────────────────────────────────────────────────
-// Hermes 0.23 and older forget a chat's model once they let the chat go (thinking
-// survives, but isn't reported back), so this browser remembers both and puts them
-// back. A gateway Hermes (1.0) keeps both with the chat itself.
+// A Hermes whose dashboard runs the chats opens one again on the agent's own model and
+// thinking, whatever the chat was on, so this browser remembers both and puts them back.
+// Where the gateway keeps the chats, it keeps both with the chat itself.
 
 type Pick = { model?: string; provider?: string; reasoning?: string }
 // Kept with the Hermes the chat is on.
@@ -1412,7 +1397,7 @@ async function restorePick(id: string, info: ResumeResult['info']) {
   if (!saved) return
   const valid = stillHere(id)
   try {
-    // A gateway Hermes (1.0) keeps the chat's own and says so on opening: one picked on another device stays.
+    // Where the gateway keeps them, it says the chat's own on opening: one picked on another device stays.
     if (await wireOf(hermesOfChat(id)) || !valid()) return
     if (saved.reasoning) patch(id, () => ({ reasoning: saved.reasoning }))
     if (saved.model && saved.provider && saved.model !== info?.model) {
@@ -1445,7 +1430,7 @@ async function readGoal(id: string) {
     }, undefined, hermesOf(chat.profile), valid)
     if (valid()) patch(id, () => ({ goal: goalOf(res.control) }))
   } catch {
-    /* older Hermes, or no stored chat yet: no goal to show */
+    /* no stored chat yet: no goal to show */
   }
 }
 
@@ -1594,7 +1579,7 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
   const stopping = stoppingReply.get(id)
   // Only thinking, the agent has no step coming for a nudge to ride in on: your words change its course now.
   const rethink = !opts.redirect && busy && !stopping && !files.length && !opts.voice && !opts.claimed && !waitingOn(chat) &&
-    onlyThinking(chat) && !!useConnection.getState(hermesOf(chat.profile)).controls?.redirect
+    onlyThinking(chat) && useConnection.getState(hermesOf(chat.profile)).state === 'open'
   const reply = opts.redirect || rethink ? ends.get(id) ?? 0 : undefined
   const attachments = opts.attachments ?? attachmentsOf(files)
   const urls = attachments.flatMap((a) => (a.kind === 'image' && a.url ? [a.url] : []))
@@ -1918,8 +1903,9 @@ async function deliver(
     if (!valid()) return
     // While it's working, a new message steers the current reply instead of
     // waiting its turn — the way you'd interrupt a person mid-thought. (Before
-    // the agent is up, Hermes 0.23 and older can't steer it yet: then it's for
-    // after the reply, as one that comes as the reply ends is.)
+    // the agent is up, a Hermes that keeps its chats in its dashboard can't
+    // steer it yet: then it's for after the reply, as one that comes as the
+    // reply ends is.)
     let steering: 'queued' | 'redirected' | 'rejected' | 'refused' | 'unknown' | undefined
     if (!question && steer && !files.length) {
       const after = newestHere(id)
@@ -1943,13 +1929,13 @@ async function deliver(
           const res = redirect
             ? await rpc<Verdict>('session.redirect', { session_id: await live(id), text: prompt }, undefined, hermes, current)
             : await onChat<Verdict>(id, 'session.steer', { text: prompt })
-          // (Turned down with no word on whether it landed, as Hermes 1.0 does between the agent's
+          // (Turned down with no word on whether it landed, as Hermes does between the agent's
           // model calls: a change you asked for by name waits to be sure; Murmur's own nudges instead.)
           const verdict = res?.voice_stopped || res?.status === 'queued' ? 'queued'
             : redirect && res?.status === 'redirected' ? 'redirected'
             : res?.status === 'rejected' || (soft && redirect && res?.refused) ? 'rejected' : 'unknown'
-          // An older dashboard streams straight through the change, with no
-          // second first step. Keep the earlier words until its rows arrive.
+          // A dashboard that keeps the chats streams straight through the change,
+          // with no second first step. Keep the earlier words until its rows arrive.
           if (verdict === 'redirected' && res.execution_generation == null && current()) {
             splitTurns.add(id)
             patch(id, (c) => ({ items: settle(c.items) }))
@@ -1958,7 +1944,7 @@ async function deliver(
           return verdict
         } catch (e) {
           const code = (e as { code?: number } | null)?.code
-          return code === 4010 || code === -32601 ? 'rejected' : code === 4009 ? 'refused' : 'unknown'
+          return code === 4010 ? 'rejected' : code === 4009 ? 'refused' : 'unknown'
         }
       }
       steering = await correct()
@@ -2734,9 +2720,9 @@ export async function regenerate(id: string) {
 }
 
 /**
- * Undo where the gateway keeps the chat (Hermes 1.0): the chat goes back to
- * before your last message, which is what undo has always done. Undefined on
- * any other Hermes.
+ * Undo where the gateway keeps the chat: the chat goes back to before your
+ * last message, as an undo in the dashboard takes it. Undefined where the
+ * dashboard keeps it.
  */
 async function undoOnGateway(id: string): Promise<{ removed?: number } | undefined> {
   const wire = await wireOf(hermesOfChat(id))
@@ -2878,18 +2864,12 @@ function attachError(e: unknown) {
 }
 
 /**
- * A prompt from a widget (window.hermes.send). It goes to the agent as a
- * hidden turn: nothing appears in the thread, and the agent answers by
- * updating the widget. Returns false when the chat is busy.
- */
-/**
  * Carry a chat on here when another Hermes app holds it (Hermes lets one
  * program drive a chat at a time, by design). The conversation is copied into
  * a new chat, the message that couldn't be sent goes there, and its id comes
- * back so the screen can move to it. It's the words of the conversation that
- * are copied, on any Hermes: `session.branch_stored` takes your messages and
- * the agent's replies and leaves its steps behind (checked on 0.23.1), as the
- * fallback for a Hermes without it does. (continueFrom copies the steps too.)
+ * back so the screen can move to it. Where the dashboard keeps the chats, only
+ * the words are copied: `session.branch_stored` takes your messages and the
+ * agent's replies and leaves its steps behind. (continueFrom copies those too.)
  */
 export async function continueHere(id: string) {
   const chat = getChat(id)
@@ -2909,26 +2889,7 @@ export async function continueHere(id: string) {
     if (pending) await send(copy, pending)
     return copy
   }
-  try {
-    copy = (await rpc<{ stored_session_id: string }>('session.branch_stored', {
-      profile,
-      parent_session_id: id,
-      source: 'desktop',
-    })).stored_session_id
-  } catch (error) {
-    if (!isMissingMethod(error)) throw error
-    const res = await api.get<{ messages?: Row[]; data?: Row[] }>(
-      `/api/sessions/${encodeURIComponent(id)}/messages?profile=${encodeURIComponent(profile)}&order=oldest&limit=500`,
-    )
-    const messages = (res.messages ?? res.data ?? []).flatMap((r) => {
-      const content = r.role === 'user' ? parseUserMessage(yoursOf(r) ?? '').text : (r.content ?? '').trim()
-      return (r.role === 'user' || r.role === 'assistant') && content && r.display_kind !== 'hidden'
-        ? [{ role: r.role, content }]
-        : []
-    })
-    copy = (await rpc<CreateResult>('session.create', { profile, source: 'desktop', messages, title: chat.title }))
-      .stored_session_id
-  }
+  copy = (await rpc<{ stored_session_id: string }>('session.branch_stored', { profile, parent_session_id: id, source: 'desktop' })).stored_session_id
   await openChat(copy, profile, speaker)
   if (pending) await send(copy, pending)
   return copy
@@ -2939,16 +2900,14 @@ export async function continueHere(id: string) {
 // reply becomes a chat of its own, steps and all, and the one it came from
 // stays as it is.
 //
-// Where the gateway keeps the chats (Hermes 1.0 on), Hermes does it itself:
-// `session.mutate`'s branch cuts at a row and keeps everything, and the chat's
-// own model and thinking with it (branchChat). Before that, Hermes's own ways
-// of copying a chat don't do it from here (checked on 0.23.1): that branch
-// lives on Hermes's session authority, which the dashboard's socket doesn't
-// have ("unknown method"); `session.branch` and `session.branch_stored` copy
-// only what was said, so the agent's steps are gone and it no longer knows
-// what they found. What does keep everything is the dashboard's own export
-// and import of a chat: the rows are read out whole, cut after the reply,
-// and put back under a new id (copyChat).
+// Where the gateway keeps the chats, Hermes does it itself: `session.mutate`'s
+// branch cuts at a row and keeps everything, and the chat's own model and
+// thinking with it (branchChat). Where the dashboard keeps them it has no such
+// branch, and its own (`session.branch`, `session.branch_stored`) copy only
+// what was said, so the agent's steps are gone and it no longer knows what
+// they found. What does keep everything is its export and import of a chat:
+// the rows are read out whole, cut after the reply, and put back under a new
+// id (copyChat).
 
 /** Why a chat couldn't be carried on: for the screen to say. */
 export class ContinueError extends Error {
@@ -2979,22 +2938,6 @@ function newChatId() {
   const now = new Date().toISOString()
   const hex = Math.floor(Math.random() * 0x1000000).toString(16).padStart(6, '0')
   return `${now.slice(0, 10).replace(/-/g, '')}_${now.slice(11, 19).replace(/:/g, '')}_${hex}`
-}
-
-/**
- * Whether a Hermes can carry a chat on in a new one: it has to be able to
- * take a chat in. Hermes has had that since 0.22.0, and nothing says so short
- * of trying; what it added in 0.22.3 for changing chats safely (a chat's
- * revision, read here for a chat that doesn't exist) can be asked for without
- * changing anything, and a Hermes that answers has both.
- */
-export async function canContinue(hermes: string | null) {
-  try {
-    const snapshot = await api.get<{ exists?: boolean } | null>('/api/sessions/murmur-can-continue/mutation-snapshot', on(hermes))
-    return typeof snapshot?.exists === 'boolean'
-  } catch {
-    return false
-  }
 }
 
 /**
@@ -3053,14 +2996,13 @@ export async function copyChat(id: string, profile: string, rowId?: number, { ru
     model_config: JSON.stringify(config),
     messages,
   }
-  // From Hermes 0.22.3 a change to its chats carries a revision, and an id of its own so a retry can't apply twice.
-  const snapshot = await api.get<{ runtime_revision?: number }>(`/api/sessions/${copy}/mutation-snapshot?${q}`).catch(() => null)
   let res: { imported?: number } | null
   try {
     res = await api.post<{ imported?: number } | null>('/api/sessions/import', {
       profile,
+      // As every change to its chats (patchSession): a chat Hermes doesn't have yet is at revision 0.
       request_id: `continue-${copy}`,
-      expected_revision: snapshot?.runtime_revision ?? 0,
+      expected_revision: 0,
       sessions: [session],
     })
   } catch (e) {
@@ -3074,11 +3016,11 @@ export async function copyChat(id: string, profile: string, rowId?: number, { ru
 }
 
 /**
- * Reply in one of a routine's runs. A gateway Hermes (1.0 on) keeps a run as
- * it ran: only its scheduler speaks there, and a message sent into it isn't
- * run. So the run is carried on in a chat of its own, everything it found
- * with it, your message goes there, and the chat's id comes back for the
- * screen to move to. Any other Hermes takes a reply in the run itself.
+ * Reply in one of a routine's runs. Where the gateway keeps the chats, a run
+ * stays as it ran: only its scheduler speaks there, and a message sent into it
+ * isn't run. So the run is carried on in a chat of its own, everything it
+ * found with it, your message goes there, and the chat's id comes back for the
+ * screen to move to. Where the dashboard keeps them, the run itself takes it.
  */
 export async function replyInRun(id: string, text: string, files: File[] = []) {
   const chat = getChat(id)
@@ -3099,7 +3041,7 @@ export async function replyInRun(id: string, text: string, files: File[] = []) {
 }
 
 /**
- * Carries a chat on in a new one where the gateway keeps it (Hermes 1.0 on): Hermes cuts it itself, after
+ * Carries a chat on in a new one where the gateway keeps it: Hermes cuts it itself, after
  * the row `rowId` as copyChat would, into a chat of its own kind that keeps this one's model, thinking
  * and workspace (a copy taken in through import starts on the agent's: a chat's own are kept apart from
  * its rows). `runtime`: the chat as this connection has it open. Undefined while a turn runs in it, which
@@ -3185,7 +3127,7 @@ export async function nameCopy(copy: string, profile: string, title: string | nu
       keepStandIn(copy, name)
       return name
     } catch (e) {
-      // Taken: an older Hermes says so, a newer one (0.22.5 on) answers a bare 409. The next number, then.
+      // Taken (`titleHolder`): the next number, then.
       if (!saysTitleTaken(e) && !(e instanceof HermesError && e.status === 409)) throw e
     }
   }
@@ -3211,12 +3153,17 @@ async function releaseStandIn(id: string) {
 /** Each chat's hidden messages (a widget's) Hermes saved: never on screen, they're not missing from it. */
 const hiddenRows = new Map<string, Set<number>>()
 /**
- * Chats with a hidden message sent from here whose turn hasn't ended: its end names the row (Hermes 1.0
- * names it only there). With the name it was sent under, or its row, where Hermes gave one: a turn's
+ * Chats with a hidden message sent from here whose turn hasn't ended: its end names the row (where the
+ * gateway keeps the chats, only there). With the name it was sent under, or its row, where Hermes gave one: a turn's
  * end is its only if it says so (a wake can end first).
  */
 const hiding = new Map<string, { submission?: string; row?: number }>()
 
+/**
+ * A prompt from a widget (window.hermes.send). It goes to the agent as a
+ * hidden turn: nothing appears in the thread, and the agent answers by
+ * updating the widget. Returns false when the chat is busy.
+ */
 export async function sendHidden(id: string, text: string) {
   const chat = getChat(id)
   if (!chat || (chat.status !== 'idle' && chat.status !== 'error')) return false
@@ -3292,9 +3239,8 @@ async function readRunning(id: string) {
     const res = await rpc<{ processes?: Kept[] }>('process.list', { session_id: runtimeId }, undefined, hermesOfChat(id))
     running = stillRunning(res.processes, Date.now())
   } catch (e) {
-    // A blip leaves what was last known. An older Hermes can't say, and one that let the chat go has nothing to say.
-    const code = (e as { code?: number } | null)?.code
-    if (!isMissingMethod(e) && code !== 4001) return
+    // A blip leaves what was last known. A Hermes that let the chat go has nothing to say.
+    if ((e as { code?: number } | null)?.code !== 4001) return
   }
   if (!valid()) return
   patch(id, (c) => {
@@ -3498,12 +3444,12 @@ class TitleTaken extends Error {}
 /** Hermes refused a title because another of the agent's chats has it. */
 export const titleTaken = (e: unknown) => e instanceof TitleTaken
 
-/** Older Hermes refuses a taken title in so many words. */
+/** A Hermes whose gateway isn't running refuses a taken title in so many words. */
 const saysTitleTaken = (e: unknown) => e instanceof HermesError && e.status === 400 && /already in use/i.test(e.message)
 
 /**
- * Newer Hermes (0.22.5 here) refuses it with a bare 409 `request_failed`, so,
- * like Hermes's own CLI, this asks whether another of the agent's chats,
+ * One whose gateway is running refuses it with a bare 409 `request_failed`,
+ * so, like Hermes's own CLI, this asks whether another of the agent's chats,
  * archived ones too, already has it.
  */
 async function titleHolder(id: string, profile: string, title: string) {
@@ -3526,27 +3472,24 @@ export function clearUnread(id: string, profile: string) {
 }
 
 /**
- * A change to a stored chat's row. From Hermes 0.22.3 such a change carries
- * the chat's revision, and an id of its own so a retry can't apply it twice;
- * older Hermes has neither and takes it bare.
+ * A change to a stored chat's row. It carries the chat's revision, and an id
+ * of its own so a retry can't apply it twice: Hermes takes none without them.
  */
 async function patchSession(id: string, profile: string, change: ChatChange & { unread?: boolean }, tag: string) {
   const path = `/api/sessions/${encodeURIComponent(id)}`
   const hermes = hermesOf(profile)
   const target = atAddress(hermes)
   const valid = stillOn(hermes)
-  const snapshot = await api
-    .get<{ runtime_revision?: number }>(`${path}/mutation-snapshot?profile=${encodeURIComponent(profile)}`, target)
-    .catch(() => null)
+  const { runtime_revision } = await api.get<{ runtime_revision: number }>(
+    `${path}/mutation-snapshot?profile=${encodeURIComponent(profile)}`,
+    target,
+  )
   if (!valid()) throw new Error('The server changed.')
-  const revision = snapshot?.runtime_revision
   await api.patch(path, {
     ...change,
     profile,
-    ...(revision !== undefined && {
-      request_id: `${tag}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
-      expected_revision: revision,
-    }),
+    request_id: `${tag}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
+    expected_revision: runtime_revision,
   }, target)
 }
 
@@ -4330,7 +4273,7 @@ function onEvent(ev: GatewayEvent) {
       }
       const split = splitTurns.has(id)
       const status = String(payload.status ?? 'complete')
-      // Cut off by Hermes restarting, as it says (Hermes 1.0).
+      // Cut off by Hermes restarting, as it says.
       const restarted = status === 'interrupted' && typeof payload.warning === 'string' && RESTARTED.test(payload.warning)
       // Your message, from this page, which the restart cut off before the agent did anything with it.
       let again: string | undefined
@@ -4740,8 +4683,8 @@ export function friendlyError(raw: string) {
 // ── Wiring ──────────────────────────────────────────────────────────────────
 
 /**
- * Hermes dropped a chat's waiting approvals (Hermes 0.22: the turn was
- * stopped, or the chat let go) and treated them as a no. A tab still attached
+ * Hermes dropped a chat's waiting approvals (the turn was stopped, or the
+ * chat let go) and treated them as a no. A tab still attached
  * also gets request.cancel; this catches cards brought back by a replay or a
  * reload. It names approvals by their own id, or none for all of the chat's.
  */

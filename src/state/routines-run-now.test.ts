@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-// Run now is done when the run is over. Hermes up to 0.23 answers then; a 1.0
-// whose gateway runs routines answers as the run begins, so Murmur looks again.
+// Run now is done when the run is over. Hermes answers then, except where its
+// gateway runs the routines: that answers as the run begins, so Murmur looks again.
 
 type Job = { id: string; last_run_at: string | null; last_status: string | null; state?: string }
 

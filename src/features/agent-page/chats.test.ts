@@ -37,7 +37,7 @@ it.each([true, false])('a failed pin leaves the other pin and rename alone (fail
   const sessions = [a, b].map(c => ({ ...c, profile: 'default', pinned: false }))
   client.setQueryData(pages, { parts: [{ page: { sessions } }] })
   client.setQueryData(list, [a, b])
-  client.setQueryData(activity, { at: {}, pinned: [], filing: true })
+  client.setQueryData(activity, { at: {}, pinned: [] })
   vi.spyOn(api, 'get').mockResolvedValue({ runtime_revision: 3 })
   let fail!: () => void
   const slow = new Promise<void>((_, reject) => (fail = () => reject(new Error('busy'))))
@@ -89,11 +89,11 @@ it('shelves the sixtieth chat by its last activity when the second list misses i
   const shelf = () => dayOf(read(() => useAgentChatList('default', { results: false })).data!.find((c) => c.id === '59')!.at, now)
   expect(shelf()).toBe('today')
   const at = Object.fromEntries(rows.slice(0, 59).map((row) => [row.id, now]))
-  client.setQueryData(activity, { at, pinned: [], filing: true })
+  client.setQueryData(activity, { at, pinned: [] })
   expect(shelf()).toBe('today')
   client.setQueryData(list, [toSummary({ id: '59', started_at: old / 1000 })])
   expect(shelf()).toBe('earlier')
-  client.setQueryData(activity, { at: { '59': now }, pinned: [], filing: true })
+  client.setQueryData(activity, { at: { '59': now }, pinned: [] })
   expect(shelf()).toBe('today')
 })
 

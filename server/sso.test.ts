@@ -82,7 +82,7 @@ describe('signing in to a Hermes behind single sign-on', () => {
   const fake = http.createServer(async (req, res) => {
     const path = new URL(req.url ?? '', 'http://x').pathname
     if (path === '/api/status')
-      return send(res, 200, { version: '0.22.7', auth_required: true, auth_flows: hermes.flows })
+      return send(res, 200, { version: '1.0.8', auth_required: true, auth_flows: hermes.flows })
     if (path === '/api/auth/providers') return send(res, 200, { providers: hermes.providers })
     if (path === '/auth/native/authorize') {
       // On to the provider, with a return to Hermes's callback at its public address, else the one it was asked at.

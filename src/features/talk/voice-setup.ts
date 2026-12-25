@@ -172,7 +172,6 @@ export function voiceName(voice: Voice, place: string) {
 /** A voice a call can pick by itself; `own` is whatever Hermes is set to, left as it is. */
 export type AutoVoice = VoiceChoice | 'own'
 
-/** Who listens and speaks on a call with this voice. */
 /** The voices that can work on this Hermes. One without the image's plugin has no ChatGPT voice, and usually no local one. */
 export const voiceRows = (voice?: Voice): VoiceChoice[] =>
   (['local', 'chatgpt', 'openai', 'elevenlabs'] as const).filter((id) =>

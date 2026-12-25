@@ -132,16 +132,14 @@ export function questionIn(rows: Row[]): { row: number; text: string } | undefin
   return { row: asked.id, text: asked.content }
 }
 
-// Hermes can page in either direction. A clock that stepped back, a
+// A page of a chat, if its order can be trusted. A clock that stepped back, a
 // missing time among dated rows or a repeated id cannot authorize a cut.
 function ordered(rows: Row[], checkClock = true) {
-  const sorted = [...rows]
-  if (sorted.length > 1 && sorted[0].id > sorted.at(-1)!.id) sorted.reverse()
   const dated = checkClock && rows.some((r) => r.timestamp !== undefined)
-  if (sorted.some((row, i) => !Number.isSafeInteger(row.id) || row.id <= 0 ||
+  if (rows.some((row, i) => !Number.isSafeInteger(row.id) || row.id <= 0 ||
     (dated && !Number.isFinite(row.timestamp)) ||
-    (i > 0 && (row.id <= sorted[i - 1].id || (dated && row.timestamp! < sorted[i - 1].timestamp!))))) return
-  return sorted
+    (i > 0 && (row.id <= rows[i - 1].id || (dated && row.timestamp! < rows[i - 1].timestamp!))))) return
+  return rows
 }
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')

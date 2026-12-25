@@ -96,9 +96,7 @@ export function HermesGate({ children }: { children: ReactNode }) {
     return () => clearInterval(t)
   }, [starting, builtin?.state])
 
-  // An older Murmur server has no setup step: its first run is the connection form, as it was.
-  const noSetupStep = setup.error?.message === 'Murmur returned 404'
-  const choosing = rechoosing || (undecided && !noSetupStep && setup.data?.decided !== true)
+  const choosing = rechoosing || (undecided && setup.data?.decided !== true)
   // Once the flow is up it stays until it hands over: the choice makes the server "decided" a beat before this tab moves.
   const [inFlow, setInFlow] = useState(false)
   useEffect(() => {

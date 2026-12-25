@@ -3,16 +3,19 @@
 import { expect, it } from 'vitest'
 import { terminalRules } from './terminal-rules.ts'
 
-it('checks the 116 keys in 0.21.4 by name', () => {
-  const keys = terminalRules('0.21.4')!
-  expect(keys.size).toBe(116)
-  expect([...keys].slice(0)).toEqual([
+it('checks the 144 keys in 1.0.0 by name', () => {
+  const keys = terminalRules('1.0.0')!
+  expect(keys.size).toBe(144)
+  expect([...keys]).toEqual([
+    'AppleScript can close or quit apps without saving, delete or move files, send keystrokes, or run shell commands (osascript)',
     'PowerShell destructive delete (Remove-Item)',
+    'PowerShell destructive delete (alias after pipe)',
     'PowerShell encoded command execution',
     'SQL DELETE without WHERE',
     'SQL DROP',
     'SQL TRUNCATE',
     'Windows PowerShell destructive delete',
+    'Windows PowerShell destructive delete (later in the script)',
     'Windows cmd destructive delete',
     'Windows destructive delete (recursive/quiet switch)',
     'access to Hermes secrets (Windows path)',
@@ -29,20 +32,29 @@ it('checks the 116 keys in 0.21.4 by name', () => {
     'cloud metadata endpoint access (instance credentials)',
     'command parser limit exceeded',
     'command parser limit or malformed executable payload',
+    'command too complex to scan fully; review before running',
     'copy/move file into sensitive credential/SSH/shell-rc path',
     'copy/move file into system config path',
+    'create a file in a sensitive credential/SSH/shell-rc path',
     'delete backups (wbadmin)',
     'delete in root path',
     'delete volume shadow copies (vssadmin)',
+    'delete volume shadow copies (wmic)',
+    'delete/move/wipe Hermes home or session store',
     'disk copy',
     'disk partitioning (diskpart)',
     'docker compose restart/stop/kill/down (container lifecycle)',
+    'docker compose rm (container destruction)',
     'docker context use (switches default daemon for future commands)',
     'docker restart/stop/kill (container lifecycle)',
     'docker with daemon redirect (--context: alternate daemon)',
     'docker with remote daemon redirect (-H/--host)',
+    'docker/podman container/system prune, podman system reset (deletes stopped containers and unused data)',
     'docker/podman daemon redirect via environment (DOCKER_HOST/CONTAINER_HOST)',
+    'docker/podman rm (container destruction)',
+    'docker/podman volume rm/prune (volume data destruction)',
     'dynamic shell word may expand to arbitrary program execution flag',
+    'execute a just-downloaded file',
     'execute remote content via Invoke-Expression',
     'execute remote content via command substitution',
     'execute remote script via process substitution',
@@ -67,6 +79,7 @@ it('checks the 116 keys in 0.21.4 by name', () => {
     'git force push short flag (rewrites remote history)',
     'git reset --hard (destroys uncommitted changes)',
     'grant Everyone access (icacls)',
+    'hermes config set approval settings',
     'hermes update (restarts gateway, kills running agents)',
     'in-place edit of Hermes config/env',
     'in-place edit of Hermes config/env (long flag)',
@@ -76,12 +89,17 @@ it('checks the 116 keys in 0.21.4 by name', () => {
     'in-place edit of sensitive credential/SSH/shell-rc path (perl/ruby)',
     'in-place edit of system config',
     'in-place edit of system config (long flag)',
+    'invisible or bidirectional Unicode control character (possible obfuscation)',
     'kill all processes',
     'kill hermes/gateway process (self-termination)',
     'kill process via backtick pgrep/pidof expansion (self-termination)',
     'kill process via pgrep/pidof expansion (self-termination)',
     'kill processes by regex (killall -r)',
+    'link a file into a sensitive credential/SSH/shell-rc path',
+    'modify Hermes session store via sqlite3',
     'modify boot configuration (bcdedit /set)',
+    'osascript program comes from a script file, pipe, carrier or expansion and cannot be reviewed',
+    'overwrite Hermes session/credential store',
     'overwrite project env/config file',
     'overwrite project env/config via redirection',
     'overwrite project env/config via tee',
@@ -89,6 +107,7 @@ it('checks the 116 keys in 0.21.4 by name', () => {
     'overwrite system file via redirection',
     'overwrite system file via tee',
     'package manager uninstall',
+    'pipe a credential file into a curl/wget upload (possible exfiltration)',
     'pipe decoded content to shell (possible command obfuscation)',
     'pipe openssl-decoded content to shell (possible command obfuscation)',
     'pipe remote content to PowerShell (iwr | iex)',
@@ -105,7 +124,15 @@ it('checks the 116 keys in 0.21.4 by name', () => {
     'recursive world/other-writable (long flag)',
     'registry delete (reg delete)',
     'registry value delete (Remove-ItemProperty -Force)',
+    'registry value write (Set-ItemProperty / New-ItemProperty)',
+    'registry write (reg add/import/copy/restore/load/unload)',
+    'registry write (regedit /s silent .reg import)',
+    'registry write (setx persistent environment variable)',
+    'registry write (sp/ni/Set-Item/New-Item on a registry path)',
     'reset ACLs recursively (icacls /reset)',
+    'reverse shell via /dev/tcp or /dev/udp redirect',
+    'reverse shell via netcat -e/-c',
+    'reverse shell via socat EXEC:/SYSTEM:',
     'script execution via -e/-c flag',
     'script execution via heredoc',
     'shell command via -c/-lc flag',
@@ -118,6 +145,7 @@ it('checks the 116 keys in 0.21.4 by name', () => {
     'stop/restart system service',
     'sudo with combined-flag privilege escalation',
     'sudo with privilege flag (stdin/askpass/shell/list)',
+    'upload a secret or credential file via curl/wget (possible exfiltration)',
     'wipe disk (Clear-Disk)',
     'wipe free space (cipher /w)',
     'world/other-writable permissions',
@@ -126,87 +154,19 @@ it('checks the 116 keys in 0.21.4 by name', () => {
   ])
 })
 
-it('checks the 119 keys in 0.21.6 by name', () => {
-  const keys = terminalRules('0.21.6')!
-  expect(keys.size).toBe(119)
-  expect([...keys].slice(116)).toEqual([
-    'invisible or bidirectional Unicode control character (possible obfuscation)',
-    'pipe a credential file into a curl/wget upload (possible exfiltration)',
-    'upload a secret or credential file via curl/wget (possible exfiltration)',
-  ])
-})
-
-it('checks the 122 keys in 0.23.0 by name', () => {
-  const keys = terminalRules('0.23.0')!
-  expect(keys.size).toBe(122)
-  expect([...keys].slice(119)).toEqual([
-    'PowerShell destructive delete (alias after pipe)',
-    'Windows PowerShell destructive delete (later in the script)',
-    'delete volume shadow copies (wmic)',
-  ])
-})
-
-it('checks the 144 keys in 0.23.2 by name', () => {
-  const keys = terminalRules('0.23.2')!
-  expect(keys.size).toBe(144)
-  expect([...keys].slice(122)).toEqual([
-    'AppleScript can close or quit apps without saving, delete or move files, send keystrokes, or run shell commands (osascript)',
-    'command too complex to scan fully; review before running',
-    'create a file in a sensitive credential/SSH/shell-rc path',
-    'delete/move/wipe Hermes home or session store',
-    'docker compose rm (container destruction)',
-    'docker/podman container/system prune, podman system reset (deletes stopped containers and unused data)',
-    'docker/podman rm (container destruction)',
-    'docker/podman volume rm/prune (volume data destruction)',
-    'execute a just-downloaded file',
-    'hermes config set approval settings',
-    'link a file into a sensitive credential/SSH/shell-rc path',
-    'modify Hermes session store via sqlite3',
-    'osascript program comes from a script file, pipe, carrier or expansion and cannot be reviewed',
-    'overwrite Hermes session/credential store',
-    'registry value write (Set-ItemProperty / New-ItemProperty)',
-    'registry write (reg add/import/copy/restore/load/unload)',
-    'registry write (regedit /s silent .reg import)',
-    'registry write (setx persistent environment variable)',
-    'registry write (sp/ni/Set-Item/New-Item on a registry path)',
-    'reverse shell via /dev/tcp or /dev/udp redirect',
-    'reverse shell via netcat -e/-c',
-    'reverse shell via socat EXEC:/SYSTEM:',
-  ])
-})
-
-it('checks the 145 keys in 1.0.5 by name: 0.23.2’s and a remote power-off over ssh', () => {
+it('checks the 145 keys in 1.0.5 by name: 1.0.0’s and a remote power-off over ssh', () => {
   const keys = terminalRules('1.0.5')!
   expect(keys.size).toBe(145)
-  expect([...keys].filter((key) => !terminalRules('0.23.2')!.has(key))).toEqual(['shut down or reboot a remote host (ssh)'])
+  expect([...keys].filter((key) => !terminalRules('1.0.0')!.has(key))).toEqual(['shut down or reboot a remote host (ssh)'])
 })
 
 it('keeps every point release with the right list and leaves other checks out', () => {
   for (const [version, first] of [
-    ['0.21.4', '0.21.4'],
-    ['0.21.5', '0.21.4'],
-    ['0.21.6', '0.21.6'],
-    ['0.21.7', '0.21.6'],
-    ['0.22.0', '0.21.6'],
-    ['0.22.1', '0.21.6'],
-    ['0.22.2', '0.21.6'],
-    ['0.22.3', '0.21.6'],
-    ['0.22.4', '0.21.6'],
-    ['0.22.5', '0.21.6'],
-    ['0.22.6', '0.21.6'],
-    ['0.22.7', '0.21.6'],
-    ['0.23.0', '0.23.0'],
-    ['0.23.1', '0.23.0'],
-    ['0.23.2', '0.23.2'],
-    ['0.23.3', '0.23.2'],
-    ['0.23.4', '0.23.2'],
-    ['0.23.5', '0.23.2'],
-    ['0.23.6', '0.23.2'],
-    ['1.0.0', '0.23.2'],
-    ['1.0.1', '0.23.2'],
-    ['1.0.2', '0.23.2'],
-    ['1.0.3', '0.23.2'],
-    ['1.0.4', '0.23.2'],
+    ['1.0.0', '1.0.0'],
+    ['1.0.1', '1.0.0'],
+    ['1.0.2', '1.0.0'],
+    ['1.0.3', '1.0.0'],
+    ['1.0.4', '1.0.0'],
     ['1.0.5', '1.0.5'],
     ['1.0.6', '1.0.5'],
     ['1.0.7', '1.0.5'],
@@ -219,5 +179,5 @@ it('keeps every point release with the right list and leaves other checks out', 
       'cua:click:local', 'execute_code', 'card_fill', 'fill_payment_card', 'plugin_rule:custom',
       'plugin_rule:murmur-mail-send:1', 'untrusted_tool', 'new_rule', 'unknown']) expect(rules.has(other)).toBe(false)
   }
-  for (const v of [undefined, '', '0.21.3', '0.22.8', '1.0.9', '1.0.8+canary']) expect(terminalRules(v)).toBeUndefined()
+  for (const v of [undefined, '', '0.23.6', '1.0.9', '1.0.8+canary']) expect(terminalRules(v)).toBeUndefined()
 })

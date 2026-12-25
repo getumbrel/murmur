@@ -112,12 +112,6 @@ describe('helpers', () => {
     expect(stopped[1]).toMatchObject({ status: 'stopped' })
   })
 
-  it('are told apart by id, or by their place when Hermes sends none', () => {
-    let items = withHelper([], 'subagent.start', { goal: 'A', task_index: 0, delegation_id: 'd1' }, 0)
-    items = withHelper(items, 'subagent.start', { goal: 'B', task_index: 1, delegation_id: 'd1' }, 0)
-    expect(items.map((i) => i.kind === 'helper' && i.subagentId)).toEqual(['d1-0', 'd1-1'])
-  })
-
   it('still running when the turn ends are settled', () => {
     const items = withHelper([], 'subagent.start', start, 0)
     expect(settleHelpers(items, false, 5)[0]).toMatchObject({ status: 'done', endedAt: 5 })

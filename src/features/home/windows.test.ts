@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import type { Page } from '@/features/agent-page/pages'
 import { api, HermesError } from '@/hermes/rest'
-import { capped, frontier, readListing, readWindows, usable } from './windows'
+import { frontier, readListing, readWindows, usable } from './windows'
 import { directChats, mergeFeed, shelves } from './feed'
 
 vi.mock('@/lib/transitions', () => ({}))
@@ -35,7 +35,6 @@ it.each([source, { server: null }])('shows a pin beyond the first two pages and 
 })
 
 it('keeps every conversation past the 500th, including another owner and an extra pin', async () => {
-  expect(['0.21.4', '0.21.5', '0.21.6', '1.0.3'].map(capped)).toEqual([true,true,false,false])
   const read = page(rows)
   let parts = await readWindows(source, [], false, read)
   parts[0].page.sessions.push({...rows[529], pinned: true})
@@ -93,7 +92,7 @@ it('keeps the combined prefix while a slower individual list catches up', async 
     let release!: (page: Page) => void
     const delayed = new Promise<Page>(resolve => { release = resolve })
     get.mockResolvedValueOnce(await page(list)(0, 60)).mockReturnValueOnce(delayed)
-    const next = readListing(source, [], false, signal, undefined, fallback.parts)
+    const next = readListing(source, [], false, signal, fallback.parts)
       .then(answer => trace.push(visible(answer.parts)))
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(trace).toEqual([visible(two), visible(two)])
@@ -114,19 +113,6 @@ it('refreshes an older title on an unchanged boundary', async () => {
   const result = await readWindows(source, parts, false, read)
 
   expect(directChats(result, [owner]).find((c) => c.id === 'n80')?.title).toBe('new title')
-})
-
-it('does not endlessly advance when an individual source repeats a full page with no total', async () => {
-  const read = vi.fn(async (_offset: number, limit: number) => ({ sessions: rows.slice(0, limit) }))
-  const initial = await readWindows(source, [], false, read)
-  let parts = initial
-  expect(usable(initial[0].page, 0, 60, false)).toBe(true)
-  for (let i = 0; i < 6 && frontier(parts).next.length; i++) parts = await readWindows(source, parts, true, read)
-
-  expect(frontier(parts).next).toEqual([])
-  expect(parts).toHaveLength(1)
-  expect(parts[0].stalled).toBe(true)
-  expect(read).toHaveBeenCalledTimes(4)
 })
 
 it('rechecks just the named older page and the head while offsets are stable', async () => {

@@ -189,7 +189,7 @@ describe('restarted back to its dashboard', () => {
   })
 })
 
-describe('a Hermes from before there was anything to say', () => {
+describe('a Hermes that never says where its chats are', () => {
   it('is taken to keep its chats in its dashboard, after a wait', async () => {
     vi.useFakeTimers()
     try {
@@ -212,8 +212,8 @@ describe('a Hermes from before there was anything to say', () => {
   it('waits for the next connection when a dashboard closes one while its gateway comes up', async () => {
     vi.useFakeTimers()
     try {
-      // A 1.0 dashboard holds a connection while it waits for its gateway, and
-      // may give up on it: that one said nothing, but isn't a Hermes from before.
+      // A dashboard holds a connection while it waits for its gateway, and may
+      // give up on it: that one said nothing, but the next one may.
       client().set('closed')
       client().set('open')
       const asking = rpc('session.list', { scope: 'stored' })
@@ -232,21 +232,3 @@ describe('a Hermes from before there was anything to say', () => {
   })
 })
 
-describe('while a reply is under way', () => {
-  it('checks the two controls independently, once per connection and without a chat or words', async () => {
-    const { readReplyControls, useConnection } = await import('./gateway')
-    await restart(false)
-    const request = vi.spyOn(client(), 'request')
-    request.mockRejectedValueOnce({ code: -32601 }).mockRejectedValueOnce({ code: 4002 })
-    await readReplyControls(null)
-    await readReplyControls(null)
-    expect(request.mock.calls).toEqual([['session.redirect', {}, 5000], ['session.steer', {}, 5000]])
-    expect(useConnection.getState().controls).toEqual({ redirect: false, steer: true })
-    await restart(true)
-    expect(useConnection.getState().controls).toBeUndefined()
-    request.mockRejectedValueOnce({ code: 4001, data: { reason: 'invalid_params' } }).mockRejectedValueOnce(new Error('Lost'))
-    await readReplyControls(null)
-    expect(useConnection.getState().controls).toEqual({ redirect: true, steer: false })
-    request.mockRestore()
-  })
-})

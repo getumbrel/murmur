@@ -5,6 +5,7 @@ import { saidBy, type SaidRow } from '@shared/said.ts'
 import { setHermesIds } from '@/hermes/instance'
 import { applyServers, type KnownHermes } from './connection'
 import { useChats, type Chat } from '@/state/chats'
+import { clearDeletedChats } from './kept'
 import {
   BEHIND,
   chatsChanged,
@@ -13,7 +14,6 @@ import {
   forgetRead,
   forgetSaid,
   forgetStanding,
-  forgetUnknown,
   GRACE_MS,
   graceEnds,
   lineFor,
@@ -134,7 +134,7 @@ describe('the server’s lines and this device’s, together', () => {
   const shown = () => mergeSaid(server, saidOnDevice(chats, 'default'), 'default').c1
   // Hermes's clock, which the server's lines are timed by, and this device's, hours apart.
   const HERMES = 1_800_000_000_000
-  /** A line of the server's; `v`: which reading of the chat it's from, where the server says. */
+  /** A line of the server's; `v`: which reading of the chat it's from, where it matters. */
   const said = (text: string, at: number, by: Said['by'] = 'agent', v?: string): Said => ({ text, at, by, ...(v !== undefined && { v }) })
 
   beforeEach(() => {
@@ -267,7 +267,7 @@ describe('the server’s lines and this device’s, together', () => {
     expect(shown().text).toBe('And now?')
   })
 
-  // From here, a server that says which reading of the chat each line is from (`v`: its count of messages, and
+  // From here, by which reading of the chat each of the server's lines is from (`v`: its count of messages, and
   // Hermes's counts of rewrites and take-backs).
   /** A chat read from Hermes after one exchange, which the server has read too; then a message and its reply land here, with no answer between. */
   const repliedUnasked = () => {
@@ -481,7 +481,7 @@ describe('asking Murmur’s server', () => {
 
   beforeEach(() => {
     calls.length = 0
-    forgetUnknown()
+    clearDeletedChats()
     answer = () => ({ status: 200, body: known })
     vi.stubGlobal('window', { dispatchEvent: vi.fn() })
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
@@ -532,26 +532,6 @@ describe('asking Murmur’s server', () => {
     expect(calls[0].path).toBe('/murmur/said?agent=default&have=abc123&poll=1')
   })
 
-  it('goes without, quietly, on a Murmur server from before it kept these', async () => {
-    answer = () => ({ status: 404, body: { error: 'not_found' } })
-    // Marked as standing in for an answer, so what this device kept from a server that had them isn't replaced by it.
-    const nothing = { said: {}, reading: false, tag: '', unknown: true }
-    expect(await fetchSaid('default', known)).toEqual(nothing)
-    expect(await fetchSaid('atlas')).toEqual(nothing)
-    expect(calls).toHaveLength(1)
-    // Nor is it told about what's deleted.
-    forgetSaid('default', 'c1')
-    expect(calls).toHaveLength(1)
-  })
-
-  it('takes one 404 from a server that has answered as a stumble, and keeps its lines', async () => {
-    expect(await fetchSaid('default')).toEqual(known)
-    answer = () => ({ status: 404, body: { error: 'not_found' } })
-    await expect(fetchSaid('default', known)).rejects.toThrow()
-    answer = () => ({ status: 200, body: { same: true, reading: false, tag: 'abc123' } })
-    expect(await fetchSaid('default', known)).toBe(known)
-  })
-
   it('keeps the lines it has for chats an answer still being read doesn’t mention yet', async () => {
     const have: Known = {
       said: { c1: { text: 'Hello!', at: 1000, by: 'agent' }, c2: { text: 'Second', at: 2000, by: 'you' }, c3: { text: 'Third', at: 3000, by: 'agent' } },
@@ -592,7 +572,7 @@ describe('asking Murmur’s server', () => {
     await expect(fetchSaid('default', { ...have, tag: '' })).rejects.toThrow()
   })
 
-  it('carries which reading of its chat a line is from, where the server says', async () => {
+  it('carries which reading of its chat a line is from', async () => {
     answer = () => ({ status: 200, body: { said: { c1: { ...known.said.c1, v: '2:0/0' }, c2: { ...known.said.c1, v: 7 } }, reading: false, tag: 't' } })
     expect((await fetchSaid('default')).said).toEqual({ c1: { ...known.said.c1, v: '2:0/0' }, c2: known.said.c1 })
   })
@@ -787,7 +767,7 @@ describe('watching what happens in chats, from when the app starts', () => {
 
   beforeEach(() => {
     forgetStanding()
-    forgetUnknown()
+    clearDeletedChats()
     useChats.setState({ chats: {} })
     client = new QueryClient()
     stop = watchSaid(client)

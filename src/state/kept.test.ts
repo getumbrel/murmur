@@ -11,10 +11,10 @@ import { api } from '@/hermes/rest'
 import { agentsKey, deleteAgent, forgetAgent, rosterQuery, saysGone, toAgent, toSummary } from './agents'
 import { deleteChat, findKept, getChat, updateChat, useChats } from './chats'
 import { applyServers, connectionsApi, connectionsKey, useHermesManager, type KnownHermes } from './connection'
-import { agentListed, keepChat, keptChat, keepLists, rewriteKeptList, rosterRevision, serverGeneration } from './kept'
+import { agentListed, clearDeletedChats, keepChat, keptChat, keepLists, rewriteKeptList, rosterRevision, serverGeneration } from './kept'
 import { tellTabs } from './tabs'
 import { noteAnswer } from '@/hermes/route'
-import { fetchSaid, forgetSaid, forgetUnknown, watchSaid } from './said'
+import { fetchSaid, forgetSaid, watchSaid } from './said'
 import { changeChatName } from './search'
 import { wireSessionLists } from './sync'
 
@@ -189,14 +189,6 @@ describe('the last thing said, as this device keeps it', () => {
     expect(keptSaid()).toEqual(whole)
   })
 
-  it('doesn’t replace what it kept with nothing, from a server that keeps no lines', async () => {
-    qc.setQueryData(key, whole)
-    await settle()
-    qc.setQueryData(key, { said: {}, reading: false, tag: '', unknown: true })
-    await settle()
-    expect(keptSaid()).toEqual(whole)
-  })
-
   it('changes what it kept where it’s kept, at once, and leaves alone what it never kept', async () => {
     qc.setQueryData(key, whole)
     await settle()
@@ -214,7 +206,7 @@ describe('the last thing said, as this device keeps it', () => {
   describe('of a chat or an agent deleted on this device', () => {
     let stop: () => void
     beforeEach(() => {
-      forgetUnknown()
+      clearDeletedChats()
       vi.stubGlobal('window', { dispatchEvent: vi.fn() })
       vi.stubGlobal('fetch', async () => new Response('{"ok":true}'))
       stop = watchSaid(qc)
@@ -360,7 +352,7 @@ describe('when something changed while the phone was away', () => {
   }, qc)
   beforeEach(async () => {
     vi.useFakeTimers()
-    forgetUnknown()
+    clearDeletedChats()
     const storage = new Map<string, string>()
     vi.stubGlobal('localStorage', {
       get length() { return storage.size },
@@ -750,7 +742,7 @@ describe('when something changed while the phone was away', () => {
     tab.dispatchEvent(new Event('pagehide'))
     await keepChat(chat)
     other.clear()
-    forgetUnknown()
+    clearDeletedChats()
     const reopened = new QueryClient()
     await keepLists(reopened)
     expect.soft(await keptChat('walk', 'default')).toBeUndefined()

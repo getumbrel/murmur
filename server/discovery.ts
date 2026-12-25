@@ -431,7 +431,7 @@ async function report(hermes: Hermes): Promise<BuiltinReport> {
   }
 }
 
-// Hermes 0.22 gives chats from a desktop app (Murmur's say they are one) the
+// Hermes gives chats from a desktop app (Murmur's say they are one) the
 // `project` and `catalog` toolsets, which only Hermes Desktop can show. Murmur
 // is the only app using the built-in, so its agents have them switched off.
 // (Agents Murmur makes elsewhere get the same in the app: src/state/toolsets.ts.)

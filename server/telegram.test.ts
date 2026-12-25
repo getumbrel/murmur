@@ -36,7 +36,7 @@ function fakeHermes() {
     const method = init.method ?? 'GET'
     state.calls.push(`${method} ${url.pathname}`)
     if (!state.up) throw new TypeError('fetch failed')
-    if (url.pathname === '/api/status') return json(200, { version: '0.22.7', auth_required: false })
+    if (url.pathname === '/api/status') return json(200, { version: '1.0.8', auth_required: false })
     if ((init.headers as Record<string, string>)['x-hermes-session-token'] !== 'secret') return json(401, { detail: 'Unauthorized' })
     // Hermes forgets codes past their time.
     for (const [id, code] of state.codes) if (code.expiresAt <= Date.now()) state.codes.delete(id)

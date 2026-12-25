@@ -46,10 +46,9 @@ import { RenameChatSheet } from './rename-chat'
 // two lines, its name and where it stands (features/home/chat-line.ts), every
 // row the same height whether or not it has a second line, so the list keeps
 // one rhythm. A second line settles once: while the last thing said is on its
-// way its place is kept, and it fades in there; where it can't be had at all
-// (a Murmur server from before it kept them) a row is its name alone, in the
-// middle of the row. The Archived sheet's rows are those two lines too, in a
-// card and in one list.
+// way its place is kept, and it fades in there; where there's none a row is
+// its name alone, in the middle of the row. The Archived sheet's rows are
+// those two lines too, in a card and in one list.
 //
 // A list can be hundreds of chats long, and something on the page changes every few seconds (an agent
 // takes a step, Hermes is asked again, a minute passes). So a row is drawn again only when what it shows
@@ -78,8 +77,6 @@ type Props = {
   pending: boolean
   failed: boolean
   onRetry: () => void
-  /** Whether this Hermes keeps pins and archives. */
-  filing?: boolean
   /** Off where the page itself is the list of chats. */
   heading?: boolean
   /** Home's look: open two-line rows, edge to edge and shelved by day, with no card around them. */
@@ -98,7 +95,6 @@ export const ChatList = memo(function ChatList({
   pending,
   failed,
   onRetry,
-  filing = false,
   heading = true,
   plain = false,
   archived = false,
@@ -114,7 +110,7 @@ export const ChatList = memo(function ChatList({
   const [archive, setArchive] = useState(false)
   const touch = useMedia('(pointer: coarse)')
   const act = useChatActions(agent.id)
-  const stored = useArchivedChats(filing && !archived ? agent.id : undefined).data
+  const stored = useArchivedChats(archived ? undefined : agent.id).data
 
   const ordered = useMemo(() => chats && !archived ? agentOrder(chats) : chats, [chats, archived])
   const shown = useMemo(() => {
@@ -127,8 +123,8 @@ export const ChatList = memo(function ChatList({
   const lines = plain || archived
   const older = useOlderLines(new Map([[agent.id, lines && !archived ? chats?.length ?? 0 : 0]])).get(agent.id)
   const { said, coming } = useSaidList(lines ? agent.id : undefined)
-  // A name glides when its line comes or goes later on. Not as the list first settles: an older server's
-  // answer would send every name to the middle of its row at once.
+  // A name glides when its line comes or goes later on. Not as the list first settles: lines that couldn't
+  // be had would send every name to the middle of its row at once.
   const [eased, setEased] = useState(false)
   useEffect(() => {
     if (coming) return
@@ -164,12 +160,6 @@ export const ChatList = memo(function ChatList({
     document.addEventListener('scroll', close, { capture: true, passive: true, once: true })
     return () => document.removeEventListener('scroll', close, { capture: true })
   }, [revealed])
-
-  const swipeHint = archived
-    ? ''
-    : filing
-      ? 'Swipe left to archive a chat, or right to pin it.'
-      : 'Swipe left on a chat to delete it.'
 
   return (
     <section
@@ -219,7 +209,7 @@ export const ChatList = memo(function ChatList({
         </div>
       ) : !ordered?.length ? !elsewhere && (
         <p className={cn('text-center text-subhead text-ink-3', plain ? plainNote : cardNote)}>
-          {archived ? 'No archived chats.' : 'No chats yet. Say hello to start one.'}
+          {archived ? 'No archived chats.' : `No chats ${stored?.length ? 'here now' : 'yet'}. Say hello to start one.`}
         </p>
       ) : !shown?.length ? paging?.more ? null : (
         <p className={cn('text-center text-subhead text-ink-3', plain ? plainNote : cardNote)}>
@@ -258,7 +248,6 @@ export const ChatList = memo(function ChatList({
                   coming={coming}
                   eased={eased}
                   act={act}
-                  filing={filing}
                   onRename={setRenaming}
                   revealed={revealed?.id === item.chat.id ? revealed.side : null}
                   onReveal={reveal}
@@ -271,14 +260,14 @@ export const ChatList = memo(function ChatList({
         </ul>
       )}
       <MoreChats paging={paging} searching={!!query.trim()} />
-      {touch && swipeHint && (ordered?.length ?? 0) > 1 && !query && (
-        <p className={cn('mt-2 text-footnote text-ink-3', plain ? 'hidden' : 'px-4')}>{swipeHint}</p>
+      {touch && !plain && !archived && (ordered?.length ?? 0) > 1 && !query && (
+        <p className="mt-2 px-4 text-footnote text-ink-3">Swipe left to archive a chat, or right to pin it.</p>
       )}
       {!!stored?.length && !query && (
         <ArchivedRow count={stored.length} plain={plain} onOpen={() => setArchive(true)} />
       )}
 
-      {!archived && filing && <ArchivedSheet agent={agent} open={archive} onOpenChange={setArchive} />}
+      {!archived && <ArchivedSheet agent={agent} open={archive} onOpenChange={setArchive} />}
       <RenameChatSheet
         agent={agent}
         chat={renaming}
@@ -299,13 +288,12 @@ type Options = { menu: ChatOption[]; leading?: Swipe; trailing?: Swipe }
  * A chat's menu, in order, and its swipes: right to pin, left to archive (or
  * back out of Archived). The main chat is shared with Hermes Desktop and stays
  * put; a routine's line is the routine's, and a run you've replied in can only
- * go. Without pins and archives (an older Hermes), left deletes, as it did.
- * `leave` goes elsewhere first, from the chat that's archived or deleted.
+ * go. `leave` goes elsewhere first, from the chat that's archived or deleted.
  */
 export function chatOptions(
   chat: AgentChat,
   act: ChatActions,
-  { filing, rename, leave }: { filing: boolean; rename: (chat: AgentChat) => void; leave?: () => void },
+  { rename, leave }: { rename: (chat: AgentChat) => void; leave?: () => void },
 ): Options {
   if (chat.main || chat.result) return { menu: [] }
   const remove: ChatOption = {
@@ -317,14 +305,12 @@ export function chatOptions(
     },
     danger: true,
   }
-  const deletes: Swipe = { ...remove, tone: 'danger', removes: true }
-  if (chat.routine) return { menu: [remove], trailing: deletes }
+  if (chat.routine) return { menu: [remove], trailing: { ...remove, tone: 'danger', removes: true } }
   const name: ChatOption = { label: 'Rename', icon: PencilLine, run: () => rename(chat) }
   if (chat.archived) {
     const back: ChatOption = { label: 'Unarchive', icon: ArchiveRestore, run: () => void act.unarchive(chat) }
     return { menu: [back, name, remove], trailing: { ...back, tone: 'accent', removes: true } }
   }
-  if (!filing) return { menu: [name, remove], trailing: deletes }
   const pin: ChatOption = chat.pinned
     ? { label: 'Unpin', icon: PinOff, run: () => void act.pin(chat, false) }
     : { label: 'Pin', icon: Pin, run: () => void act.pin(chat, true) }
@@ -386,7 +372,6 @@ export const ChatRow = memo(function ChatRow({
   coming,
   eased,
   act,
-  filing,
   onRename,
   revealed,
   compact,
@@ -410,7 +395,6 @@ export const ChatRow = memo(function ChatRow({
   /** The list's lines have settled: from here on a name glides when its line comes or goes. */
   eased: boolean
   act: ChatActions
-  filing: boolean
   onRename: (chat: AgentChat) => void
   revealed: Side | null
   compact?: boolean
@@ -423,9 +407,9 @@ export const ChatRow = memo(function ChatRow({
 }) {
   const near = useContext(Nearby)
   const { menu, leading, trailing } = useMemo(
-    () => chatOptions(chat, act, { filing, rename: onRename,
+    () => chatOptions(chat, act, { rename: onRename,
       leave: selected ? () => navigate(act.away(chat), { replace: true }) : undefined }),
-    [chat, act, filing, onRename, selected],
+    [chat, act, onRename, selected],
   )
   const onReveal = useCallback((side: Side | null) => reveal(chat.id, side), [reveal, chat.id])
   const via = !chat.routine && sourceLabel(chat.source)

@@ -3,8 +3,7 @@
 // signed into with OAuth. MCP servers are per agent (each profile keeps its
 // own list and its own sign-ins), so everything here is for one agent.
 //
-// Connecting one: Murmur adds it at its address, as any MCP server is added
-// (every Hermes takes that the same way; 1.0 has no catalog to install from),
+// Connecting one: Murmur adds it at its address, as any MCP server is added,
 // then asks Hermes to start the sign-in. Hermes would send the app back to its
 // own address, which the browser can't reach, so Murmur first sets the
 // server's oauth.redirect_uri to its own relay for it (server/oauth-return.ts).
@@ -43,12 +42,6 @@ const path = (name: string) => encodeURIComponent(name)
 
 // ── The catalog ─────────────────────────────────────────────────────────────
 
-// Can't start a sign-in through Hermes (checked against 0.22): they only take
-// apps they've approved (Algolia, Dropbox, Strava), want a developer app of
-// your own (Asana, Hugging Face), or turn down Hermes's request (Indeed, Semgrep).
-// Asana connects through Nous instead (state/hosted-apps.ts).
-const UNAVAILABLE = new Set(['algolia', 'asana', 'dropbox', 'hugging_face', 'indeed', 'semgrep', 'strava'])
-
 // Everyday apps lead, roughly by how many people use them; developer tools follow.
 const EVERYDAY = [
   'notion',
@@ -83,21 +76,12 @@ const EVERYDAY = [
   'comfy-cloud',
 ]
 
-/**
- * Whether Murmur offers an app: one it can sign in to and add without
- * installing anything. Every app in Murmur's catalog is; an app that isn't
- * can still come through Nous (state/hosted-apps.ts), as Asana does.
- */
-export const isOffered = (app: Pick<CatalogApp, 'name' | 'needs_install'>) =>
-  !UNAVAILABLE.has(app.name) && !app.needs_install
-
-/** What's worth offering, split into everyday apps (in order) and developer tools. */
+/** The catalog, split into everyday apps (in order) and developer tools. */
 export function arrange(apps: CatalogApp[], nameOf: (name: string) => string) {
-  const shown = apps.filter(isOffered)
   const rank = (a: CatalogApp) => EVERYDAY.indexOf(a.name)
   return {
-    everyday: shown.filter((a) => rank(a) >= 0).sort((a, b) => rank(a) - rank(b)),
-    developer: shown.filter((a) => rank(a) < 0).sort((a, b) => nameOf(a.name).localeCompare(nameOf(b.name))),
+    everyday: apps.filter((a) => rank(a) >= 0).sort((a, b) => rank(a) - rank(b)),
+    developer: apps.filter((a) => rank(a) < 0).sort((a, b) => nameOf(a.name).localeCompare(nameOf(b.name))),
   }
 }
 
@@ -295,13 +279,11 @@ export async function removeServer(profile: string, app: string) {
 export const reload = (profile: string) => reloadAgents([profile])
 
 /**
- * The same for these agents. A gateway Hermes (1.0 on) runs each agent apart: an agent no reload
- * names doesn't know the app at all, in a new chat either, so each is named.
+ * The same for these agents. Hermes runs each agent apart: an agent no reload names doesn't know
+ * the app at all, in a new chat either, so each is named.
  *
- * A Hermes that keeps its chats the old way reloads its main agent: before 1.0 with every other
- * agent and every open chat, from 1.0 alone, an agent of its own reached only through one of its
- * chats a reload names. So each other agent's is named too, all at once: before 1.0, those are
- * taken in with the first.
+ * Where the dashboard runs the chats, a reload that names none is the main agent's, and every other
+ * agent is reached only through one of its chats, so each of theirs is named too, all at once.
  */
 export async function reloadAgents(agentIds: readonly string[]) {
   const reload = (params: Record<string, unknown>, hermes: string | null) =>
@@ -324,10 +306,9 @@ export const addressOf = (app: Pick<CatalogApp, 'url' | 'required_env'>, env: Re
   app.required_env.reduce((url, e) => url.replaceAll(`\${${e.name}}`, env[e.name]?.trim() ?? ''), app.url ?? '')
 
 /**
- * Adds an app from the catalog to an agent, set up as Hermes's own catalog
- * set it up (0.23): at its address, signed into or not, switched on, with the
- * tools its entry leaves out or keeps. False when the agent had it already,
- * which is left as it was.
+ * Adds an app from the catalog to an agent: at its address, signed into or
+ * not, switched on, with the tools its entry leaves out or keeps. False when
+ * the agent had it already, which is left as it was.
  */
 export async function addApp(profile: string, app: CatalogApp, env?: Record<string, string>) {
   const auth = app.auth_type === 'oauth' ? 'oauth' : 'none'

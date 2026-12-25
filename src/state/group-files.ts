@@ -2,14 +2,11 @@
 // any one agent's disk) and hands them to each agent with the message: photos
 // as pictures to look at, anything else as a file to open. It checks each one
 // is what it says it is, so what goes up is named by its first bytes, not by
-// what the browser guessed. A Hermes from before 0.23 takes words alone, and
-// then nothing here is offered.
+// what the browser guessed.
 
-import { useQuery } from '@tanstack/react-query'
 import { rpc } from '@/hermes/gateway'
 import { firstHermes, homeOf } from '@/hermes/instance'
 import { stillOn } from '@/state/kept'
-import { isMissingMethod } from '@/hermes/compat'
 import { fitPhoto, isPhoto } from '@/features/media/upload'
 import type { FileLimits } from '@/features/chat/composer-files'
 
@@ -33,25 +30,6 @@ export type RoomFile = {
 }
 
 const roomHermes = (room: string) => homeOf(room) ?? firstHermes()
-
-/** Whether the group's Hermes takes photos and files. */
-export function useGroupTakesFiles(room: string) {
-  const hermes = roomHermes(room)
-  return (
-    useQuery({
-      queryKey: ['group-files', hermes],
-      queryFn: async () =>
-        (
-          await rpc<{ methods?: string[] }>('groups.capabilities', {}, undefined, hermes).catch((error) => {
-            if (isMissingMethod(error)) return { methods: [] as string[] }
-            throw error
-          })
-        ).methods?.includes('groups.attachment.upload') === true,
-      staleTime: 5 * 60_000,
-      retry: 1,
-    }).data === true
-  )
-}
 
 /**
  * How big each photo may be, so that it and everything going with it fit in

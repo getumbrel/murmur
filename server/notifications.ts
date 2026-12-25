@@ -118,8 +118,8 @@ type Stored = { waiting?: { digest: string; expires: number }[]; routes?: Route[
 type Tab = { device?: string; hermes?: string; active: boolean; here: boolean; viewing?: string; at: number }
 /** A question told and not yet answered: who was told it, and whether that was every device. */
 type Ask = { note: Note; decision: string; ask?: LiveAsk; hermes: string; told: Set<string>; everyone: boolean }
-/** A note told only where the person was, away from Murmur there, for the others once they've gone: who was told it. */
 /**
+ * A note told only where the person was, away from Murmur there, for the others once they've gone: who was told it.
  * `watched`: the tabs that had it on screen as it arrived, so it was told to nobody. A tab says so every 20 seconds, and
  * a phone's app put away is stopped before it can say it left: until one of them is heard from again, on screen is only
  * what it last said.

@@ -110,7 +110,7 @@ describe('an agent', () => {
     await turn(socket, runtime, 'Any post? [[say: None]]', id)
     const job = await api.post(`/api/cron/jobs?profile=${id}`, { name: 'Inbox watch', prompt: 'Check [[say: Nothing new]]', schedule: 'every 1h', deliver: 'local' })
     await api.post(`/api/cron/jobs/${job.id}/trigger?profile=${id}`)
-    // Hermes 1.0 turns a run away while the one before is still going (409): then once it's done.
+    // Hermes turns a run away while the one before is still going (409): then once it's done.
     for (const until = Date.now() + 60_000; ; await sleep(1000)) {
       const again = await api.call('POST', `/api/cron/jobs/${job.id}/trigger?profile=${id}`)
       if (again.status !== 409 || Date.now() > until) {
@@ -156,17 +156,21 @@ describe('an agent', () => {
     expect((await fetchAgentChats(id)).some((c) => c.id === stored)).toBe(false)
   })
 
-  it('is listed over REST too, for older Hermes and the group picker', async () => {
+  it('is listed over REST too, with the model it thinks with', async () => {
     const { profiles } = await api.get('/api/profiles')
     expect(profiles.find((p: { name: string }) => p.name === id)).toMatchObject({ is_default: false, description: 'Finds more', model: expect.any(String) })
   })
 
-  it('is removed with its chats, and the main agent can’t be', async () => {
+  it('is removed with its chats and nobody else’s, and the main agent can’t be', async () => {
+    const { runtime } = await newChat(socket)
+    await turn(socket, runtime, 'Wait here [[say: Waiting]]')
     await deleteAgent(toAgent(await profile(id)))
     expect((await listProfiles()).map((p) => p.name)).not.toContain(id)
     id = ''
     // Nothing of it is left open in Hermes: refreshing every chat's apps (connecting one) still works.
     expect(await socket.request('reload.mcp', { confirm: true })).toMatchObject({ status: 'reloaded' })
+    const { sessions } = await socket.request<{ sessions: { id: string }[] }>('session.active_list')
+    expect(sessions.map((s) => s.id)).toContain(runtime)
     expect((await api.call('DELETE', '/api/profiles/default')).status).toBeGreaterThanOrEqual(400)
   })
 })

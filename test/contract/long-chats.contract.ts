@@ -6,7 +6,7 @@
 // is 256K (Hermes's guess for a model it can't look up), so Hermes on its own
 // summarizes at 192K.
 
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { createAgent } from '@/state/agents'
 import { LIGHT } from '@/state/long-chats'
@@ -121,9 +121,8 @@ describe('a long chat', () => {
     await settled(agent)
     const trimmed = await toolResultsAfterALongChat(agent)
     expect(trimmed.every((r) => r.length < 1000)).toBe(true)
-    // Hermes 0.22.7 summarizes the command. Where Hermes archives the result it says where to find it.
-    const marker = inject('hermes').version === '0.22.7' ? '[terminal] ran `seq ' : 'full result:'
-    expect(trimmed).toContainEqual(expect.stringContaining(marker))
+    // It says where Hermes put the whole result.
+    expect(trimmed).toContainEqual(expect.stringContaining('full result:'))
   })
 
   it('starts a new agent out the way the main agent works, and keeps what an agent was given', async () => {

@@ -85,7 +85,7 @@ export function openSocket(hermes: Pick<Hermes, 'socketUrl'>, handlers: Handlers
       attempt = 0
       clearInterval(ping)
       ping = setInterval(() => {
-        // Any answer, even "no such method" from an older Hermes, says it's there.
+        // Any answer, a refusal included, says it's there.
         rawCall('gateway.ping', {}, PING_TIMEOUT_MS).catch((error) => {
           if (error instanceof RpcError) return
           // A connection that died quietly (a laptop that slept) may never say it closed: dial again now.
@@ -94,7 +94,7 @@ export function openSocket(hermes: Pick<Hermes, 'socketUrl'>, handlers: Handlers
         })
       }, PING_MS)
       ping.unref?.()
-      // Every Hermes says where its chats are as a connection opens; one that doesn't is from before there was anything to say.
+      // Every Hermes says where its chats are as a connection opens, or closes it: one that does neither isn't waited on for good.
       clearTimeout(readyTimer)
       readyTimer = setTimeout(() => settle(model ?? 'legacy'), READY_WAIT_MS)
       readyTimer.unref?.()

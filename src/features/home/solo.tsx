@@ -34,7 +34,6 @@ export const SoloChats = memo(function SoloChats({
           pending={chats.isPending}
           failed={chats.isError}
           onRetry={chats.refetch}
-          filing={chats.filing}
           heading={false}
           plain
           elsewhere={!!chats.data?.length}

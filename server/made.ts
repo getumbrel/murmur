@@ -93,12 +93,6 @@ const activeAt = (row: ChatRow) => row.last_active ?? row.started_at ?? 0
 const plumbing = (row: ChatRow) => (row.title ?? '').startsWith('Group: ')
 /** A map with nothing in it to begin with, so an agent called "constructor" is just an agent. */
 const bare = <T>(from?: Record<string, T>) => Object.assign(Object.create(null) as Record<string, T>, from)
-/** A page of a transcript in reading order (an older Hermes gave its latest pages newest first). */
-function inOrder(rows: MadeRow[]) {
-  const [first, end] = [rows[0], rows.at(-1)]
-  const backwards = first && end && (first.id ?? 0) > (end.id ?? 0) && (first.timestamp ?? 0) > (end.timestamp ?? 0)
-  return backwards ? rows.reverse() : rows
-}
 
 export function createMade(deps: MadeDeps) {
   const now = deps.now ?? Date.now
@@ -198,7 +192,7 @@ export function createMade(deps: MadeDeps) {
       )
       if (!res) return null
       const rows = res.messages ?? []
-      pages.unshift(inOrder(rows))
+      pages.unshift(rows)
       if (rows.length < ROWS) break
     }
     return pages.flat()

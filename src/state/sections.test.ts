@@ -83,7 +83,7 @@ function roster(sections: unknown = [work, home], extra: Agent[] = []) {
   ])
   return qc
 }
-/** Each agent's ui_meta revisions, as a current Hermes lists them. */
+/** Each agent's ui_meta revisions, as Hermes lists them. */
 const revise = (qc: QueryClient, revisions: Record<string, Record<string, number>>) =>
   qc.setQueryData<Agent[]>(agentsKey, (list) =>
     list!.map((a) => (revisions[a.id] ? { ...a, metaRevisions: revisions[a.id] } : a)),
@@ -96,17 +96,15 @@ const listOf = (qc: QueryClient) => sectionsOf(agentsOf(qc))
 /** Who sits where, by section id ('' for none). */
 const seating = (qc: QueryClient) => Object.fromEntries(agentsOf(qc).map((a) => [a.id, sectionOf(a) ?? '']))
 
-const expecting = (key: string, revision?: number) =>
-  revision === undefined ? {} : { ui_meta_expected_revisions: { [key]: revision } }
-/** The write of an agent's Bot Mode record. */
-const botsWrite = (name: string, botMeta: Record<string, unknown>, revision?: number) => [
+/** The write of an agent's Bot Mode record, on top of the revision read (0, where Hermes has none yet). */
+const botsWrite = (name: string, botMeta: Record<string, unknown>, revision = 0) => [
   'profiles.configure',
-  { name, ui_meta: { 'hermes-bots': botMeta }, ...expecting('hermes-bots', revision) },
+  { name, ui_meta: { 'hermes-bots': botMeta }, ui_meta_expected_revisions: { 'hermes-bots': revision } },
 ]
 /** The write of the list, on the main agent. */
-const listWrite = (sections: Section[], revision?: number) => [
+const listWrite = (sections: Section[], revision = 0) => [
   'profiles.configure',
-  { name: 'default', ui_meta: { 'murmur-sections': sections }, ...expecting('murmur-sections', revision) },
+  { name: 'default', ui_meta: { 'murmur-sections': sections }, ui_meta_expected_revisions: { 'murmur-sections': revision } },
 ]
 
 /** Hermes's answers a test is holding. */
@@ -547,13 +545,6 @@ describe('writing to Hermes', () => {
         7,
       ),
     ])
-  })
-
-  it('sends no revisions to a Hermes too old to keep them', async () => {
-    const qc = roster()
-    await file(qc, { agents: ['scout'], groups: ['g2'] }, work)
-    expect(rpc).toHaveBeenCalledTimes(2)
-    for (const [, params] of rpc.mock.calls) expect(params).not.toHaveProperty('ui_meta_expected_revisions')
   })
 
   it('keeps the revision Hermes gives back, for the next write', async () => {

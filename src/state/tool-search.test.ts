@@ -5,7 +5,7 @@ vi.mock('@/hermes/rest', () => ({ api: {} }))
 
 const { IMAGE_TOOL, LIGHT_TOOLS, PLAN_TOOL, nextDefer } = await import('./tool-search')
 
-// Hermes 0.22's defaults, in short.
+// Hermes's defaults, in short.
 const DEFAULTS = ['browser_vault', 'image_generate', 'manage_catalog', 'set_theme', 'todo_list']
 const PLAN = [PLAN_TOOL]
 const BOTH = [PLAN_TOOL, IMAGE_TOOL]
@@ -43,9 +43,9 @@ describe('the image tool, to hand with pictures on', () => {
     expect(nextDefer(DEFAULTS, DEFAULTS, BOTH)).toEqual(['browser_vault', 'manage_catalog', 'set_theme'])
   })
 
-  it('catches a list an older Hermes wrote up with this one’s defaults', () => {
-    // Written by Murmur on 0.21: no image_generate, an old default, and one the agent added.
-    expect(nextDefer(['apply_layout', 'todo_list', 'my_tool'], DEFAULTS, BOTH)).toEqual([
+  it('catches a list from before a Hermes update up with its defaults', () => {
+    // Written by Murmur when Hermes hid less, with one the agent added.
+    expect(nextDefer(['todo_list', 'my_tool'], DEFAULTS, BOTH)).toEqual([
       'browser_vault',
       'manage_catalog',
       'set_theme',
@@ -54,8 +54,8 @@ describe('the image tool, to hand with pictures on', () => {
   })
 
   it('without the defaults, only takes the tools out', () => {
-    expect(nextDefer(['image_generate', 'todo_list', 'apply_layout'], undefined, BOTH)).toEqual(['apply_layout'])
-    expect(nextDefer(['apply_layout'], undefined, BOTH)).toBeNull()
+    expect(nextDefer(['image_generate', 'todo_list', 'set_theme'], undefined, BOTH)).toEqual(['set_theme'])
+    expect(nextDefer(['set_theme'], undefined, BOTH)).toBeNull()
   })
 })
 

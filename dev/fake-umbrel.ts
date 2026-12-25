@@ -99,7 +99,7 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
   const port = Number(flag('port') ?? 8765)
   const picture = flag('photos') ? picturesFrom(flag('photos')!) : paint
   const options: FakeOptions = { indexed: flag('indexed') ? Number(flag('indexed')) : undefined, picture }
-  if (!FAKE_TOOLS[era]) throw new Error(`--era is 2.1, 2.0 or preview`)
+  if (!FAKE_TOOLS[era]) throw new Error('--era is 2.1 or 2.0')
   http
     .createServer((req, res) => {
       let raw = ''

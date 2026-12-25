@@ -129,7 +129,7 @@ async function follow(steps: readonly Step[], position = -1, fault: Fault = 'mis
             const status = path === '/api/status'
             const snapshot = messages
             if (await failed(status ? 'status' : 'history')) return null
-            return (status ? { version: '0.22.7' } : { messages: snapshot }) as T
+            return (status ? { version: '1.0.8' } : { messages: snapshot }) as T
           },
         })
         return { stop() {}, identity: watcher.identity, selection: watcher.selection, answer: watcher.answer }

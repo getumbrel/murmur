@@ -56,7 +56,6 @@ const notion = {
   auth_type: 'oauth',
   required_env: [],
   url: 'https://mcp.notion.com/mcp',
-  needs_install: false,
 }
 const deepwiki = { ...notion, name: 'deepwiki', auth_type: 'none', url: 'https://mcp.deepwiki.com/mcp' }
 const n8n = {
@@ -81,11 +80,8 @@ afterEach(() => {
 })
 
 describe('the catalog', () => {
-  it('leads with everyday apps in order, then developer tools by name, and leaves out ones that can’t sign in', () => {
-    const entries = ['sentry', 'dropbox', 'linear', 'notion', 'airtable', 'strava', 'context7'].map((name) => ({
-      ...notion,
-      name,
-    }))
+  it('leads with everyday apps in order, then developer tools by name', () => {
+    const entries = ['sentry', 'linear', 'notion', 'airtable', 'context7'].map((name) => ({ ...notion, name }))
     const { everyday, developer } = arrange(entries, (n) => n)
     expect(everyday.map((a) => a.name)).toEqual(['notion', 'linear', 'airtable'])
     expect(developer.map((a) => a.name)).toEqual(['context7', 'sentry'])
@@ -425,11 +421,11 @@ describe('open chats picking up a change', () => {
   const reloads = () => vi.mocked(rpc).mock.calls.filter(([method]) => method === 'reload.mcp')
   beforeEach(() => vi.mocked(rpc).mockClear())
 
-  it('reloads a Hermes that keeps its chats the old way once, and another agent’s chat open here too', async () => {
+  it('reloads a Hermes whose dashboard keeps the chats once, and another agent’s chat open here too', async () => {
     vi.mocked(wireOf).mockResolvedValue(undefined)
     await reloadAgents(['default', 'atlas'])
     expect(reloads()).toEqual([['reload.mcp', { confirm: true }, undefined, null]])
-    // (From 1.0, that reaches only its main agent; another one is reached through a chat of its.)
+    // (That reaches only its main agent; another one is reached through a chat of its.)
     vi.mocked(rpc).mockClear()
     vi.mocked(openChats).mockImplementation((_, profile) => (profile === 'atlas' ? ['r1', 'r2'] : ['r0']))
     await reloadAgents(['default', 'atlas'])

@@ -257,7 +257,6 @@ export function lookupError(
   if (why === 'no-file') return 'That file isn’t in the repo.'
   const { status, message } = why
   if (status === 0) return message
-  if (status === 404 || status === 405) return 'This Hermes can’t get models from Hugging Face.'
   if (/gated|restricted|HTTP Error 403/i.test(message)) return 'That model needs a Hugging Face sign-in.'
   // Hugging Face answers 401 for a private repo and for one that isn't there, alike.
   if (/HTTP Error 40[14]|not found|Unauthorized/i.test(message)) return 'No public model by that name.'

@@ -1,5 +1,5 @@
 // Running a model on the machine Hermes is on, with Hermes's own local runtime
-// (Hermes 0.22+, /api/local-models). Murmur picks what to offer
+// (/api/local-models). Murmur picks what to offer
 // (local-tiers.ts) and drives one setup: get the runtime if it's missing or a
 // better one runs here, download the model, switch the main agent to it. Each
 // leg is a Hermes job, so a reload or a dropped connection finds it again in
@@ -23,7 +23,6 @@ import {
   needsEngine,
   plainError,
   stageOf,
-  UNSUPPORTED,
   type DeviceModels,
   type DeviceSetup,
   type Job,
@@ -76,7 +75,7 @@ export function readsSlowlyOn(hermes: string | null) {
   return known
 }
 
-/** What a Hermes can run, priced for its machine. Unsupported (older Hermes) answers 404. */
+/** What a Hermes can run, priced for its machine. */
 export function useDeviceModels(hermes: string | null) {
   return useQuery({
     queryKey: localRuntimeKey(hermes),
@@ -84,16 +83,8 @@ export function useDeviceModels(hermes: string | null) {
     staleTime: 30_000,
     queryFn: async (): Promise<DeviceModels> => {
       const h = at(hermes)
-      let status: Status
-      try {
-        status = await h.get<Status>(`${M}/status`)
-      } catch (e) {
-        if (e instanceof HermesError && (e.status === 404 || e.status === 405)) return UNSUPPORTED
-        throw e
-      }
-      // Something answered, but not Hermes's local runtime.
-      if (typeof status?.runtime_installed !== 'boolean' || !Array.isArray(status.models)) return UNSUPPORTED
-      const [hw, catalog, narrows] = await Promise.all([
+      const [status, hw, catalog, narrows] = await Promise.all([
+        h.get<Status>(`${M}/status`),
         h.get<HardwareRow>(`${M}/hardware`),
         h.get<{ models: CatalogRow[] }>(`${M}/catalog`).catch(() => ({ models: [] as CatalogRow[] })),
         narrowsWindows(h),

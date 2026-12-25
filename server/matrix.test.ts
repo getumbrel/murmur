@@ -84,7 +84,7 @@ function fakeWorld() {
 
     if (url.host === 'hermes.test:9119') {
       hermes.calls.push(`${method} ${url.pathname}`)
-      if (url.pathname === '/api/status') return json(200, { version: '0.23.5', auth_required: false })
+      if (url.pathname === '/api/status') return json(200, { version: '1.0.8', auth_required: false })
       if (url.pathname === '/api/profiles') return json(200, { profiles: [{ name: 'default', path: '/opt/data', ui_meta: {} }] })
       if (url.pathname === '/api/env' && method === 'PUT') return hermes.env.set(body.key, body.value), json(200, { ok: true })
       if (url.pathname === '/api/env' && method === 'DELETE')

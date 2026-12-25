@@ -541,7 +541,6 @@ class MainActivity : ComponentActivity() {
     model.reopen(view.page, view.path)
   }
 
-  /** A link to another site, over the app, in the browser's Custom Tab: light or dark as the app is, with its title. */
   /** Google Play's page for this app, where it's updated (Bridge.updatable). */
   fun openStore() {
     try {
@@ -589,6 +588,7 @@ class MainActivity : ComponentActivity() {
 
   private var onRatingShown: (() -> Unit)? = null
 
+  /** A link to another site, over the app, in the browser's Custom Tab: light or dark as the app is, with its title. */
   fun openTab(uri: Uri) {
     if (CustomTabsClient.getPackageName(this, null) == null) return openOutside(uri)
     val scheme = when (model.shown.value.theme) {

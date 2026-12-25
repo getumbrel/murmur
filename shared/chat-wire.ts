@@ -1,22 +1,26 @@
 // How Murmur talks to an agent's chats depends on where they live.
 //
-// Until Hermes 1.0 the dashboard ran every chat in its own process: a chat had
-// a short-lived runtime id beside its stored one, and Murmur asked for things
-// by name (session.undo, session.close, config.set model …). From 1.0 the
-// gateway owns the chats (its session authority) and the dashboard passes the
-// socket straight through to it. There a chat has one id; every change says
-// which version of the chat it was made against (its revision, and the
-// execution generation of the reply it's about); the agent's questions arrive
-// as events, answered by id; and a chat of another agent is reached by naming
-// that agent with each call. A Hermes says which kind it is in the first frame
-// of every connection (gateway.ready's session_authority), and can change it
-// across a restart (dashboard.sessions: legacy).
+// In most Hermes the gateway owns them (its session authority), and the
+// dashboard passes the socket straight through to it. There a chat has one id;
+// every change says which version of the chat it was made against (its
+// revision, and the execution generation of the reply it's about); the agent's
+// questions arrive as events, answered by id; and a chat of another agent is
+// reached by naming that agent with each call.
 //
-// Murmur keeps asking in the words it always has. On a gateway Hermes this
-// turns each ask into the gateway's, and folds each answer and event back into
-// the shape the rest of Murmur reads, so nothing above it needs to know. On
-// any other Hermes it isn't used at all. Shared by the app (src/hermes) and
-// Murmur's server (server/socket.ts), one per connection.
+// In the rest the dashboard runs every chat in its own process: a chat has a
+// short-lived runtime id beside its stored one, and things are asked for by
+// name (session.undo, session.close, config.set model …). Those are a Hermes
+// in Hermes Cloud, one set to it (dashboard.sessions: legacy), and one on a
+// machine where no gateway may run.
+//
+// A Hermes says which kind it is in the first frame of every connection
+// (gateway.ready's session_authority), and can change it across a restart.
+//
+// Murmur asks in the dashboard's words. On a gateway Hermes this turns each
+// ask into the gateway's, and folds each answer and event back into the shape
+// the rest of Murmur reads, so nothing above it needs to know. On any other
+// Hermes it isn't used at all. Shared by the app (src/hermes) and Murmur's
+// server (server/socket.ts), one per connection.
 
 // Keep an explicit refusal distinct from a missing reply across the socket.
 export class SubmissionMismatch extends Error {}
@@ -30,7 +34,7 @@ export type Send = <T>(method: string, params: Params, timeoutMs?: number) => Pr
 /**
  * How long an open connection may stay silent about where its chats are,
  * before they're taken to be in the dashboard. Every Hermes says it at once,
- * except a 1.0 dashboard whose gateway is still coming up: it holds the
+ * except a dashboard whose gateway is still coming up: it holds the
  * connection until it can hand it over, or closes it (up to a minute).
  */
 export const READY_WAIT_MS = 65_000
@@ -225,7 +229,7 @@ type Chat = {
 /** Murmur's session verbs that carry an agent on a gateway Hermes (another agent's chats live with it). */
 const PROFILED = new Set([
   'session.create', 'session.resume', 'session.detach', 'session.info', 'session.interrupt', 'session.steer', 'session.redirect',
-  'session.events.since', 'session.mutate', 'session.stats', 'session.account_usage', 'session.context_breakdown',
+  'session.events.since', 'session.mutate', 'session.stats', 'session.context_breakdown',
   'session.control.read', 'prompt.submit', 'prompt.btw', 'prompt.background', 'approval.respond',
   'clarify.respond', 'approval.pending', 'config.set', 'config.get', 'image.attach_bytes', 'file.attach',
   'message.react', 'process.list', 'process.kill', 'process.stop', 'subagent.list', 'subagent.tail', 'subagent.interrupt',
@@ -690,13 +694,9 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
 
       case 'session.usage': {
         if (!id) throw missing('Usage')
-        const [stats, account] = await Promise.all([
-          raw<Params>('session.stats', { session_id: id }, timeoutMs),
-          raw<Params>('session.account_usage', { session_id: id }, timeoutMs).catch(() => null),
-        ])
+        const stats = await raw<Params>('session.stats', { session_id: id }, timeoutMs)
         // Its counts in the words the dashboard's usage used, which Murmur reads (state/insights.ts).
-        const said = { prompt: stats.prompt_tokens, completion: stats.completion_tokens, total: stats.total_tokens }
-        return { ...stats, ...said, ...(account?.account_lines !== undefined && { account_lines: account.account_lines }) } as T
+        return { ...stats, prompt: stats.prompt_tokens, completion: stats.completion_tokens, total: stats.total_tokens } as T
       }
 
       case 'session.events.since': {
@@ -934,9 +934,9 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         return ev
 
       case 'agent.step': {
-        // Hermes 1.0 answers what came in as a reply ended (a nudge too late to steer it, a message sent
+        // The gateway answers what came in as a reply ended (a nudge too late to steer it, a message sent
         // elsewhere meanwhile) in that same turn, from a first step again, its words going on where the
-        // reply's stopped. Read as the old way said it: that reply over, and a turn begun after it.
+        // reply's stopped. Read as the dashboard says it: that reply over, and a turn begun after it.
         if (!id || num(p.iteration) !== 1 || !hooks.event) return ev
         const c = chat(id)
         if (!c.stepped) {

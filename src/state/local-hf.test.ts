@@ -281,7 +281,6 @@ describe('words', () => {
     expect(hermes('Could not list x/y: <urlopen error [Errno -3] Temporary failure in name resolution>')).toBe(
       'Couldn’t reach Hugging Face. Check the internet connection.',
     )
-    expect(hermes('Not Found', 404)).toBe('This Hermes can’t get models from Hugging Face.')
     expect(hermes('Can’t reach Hermes. Check that it’s running.', 0)).toBe(
       'Can’t reach Hermes. Check that it’s running.',
     )

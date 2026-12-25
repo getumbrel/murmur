@@ -109,9 +109,7 @@ const mcp = (name: string) => ({
   auth_type: 'oauth',
   required_env: [],
   url: null,
-  needs_install: false,
 })
-// Hermes's own catalog: Asana is in it, but Murmur doesn't offer it (it can't sign in through Hermes).
 const DIRECT = [
   'notion',
   'todoist',
@@ -122,7 +120,6 @@ const DIRECT = [
   'atlassian',
   'gamma',
   'clickup',
-  'asana',
   'sentry',
 ].map(mcp)
 
@@ -284,8 +281,7 @@ describe('Nous’s catalog', () => {
     expect(JSON.stringify(apps)).not.toContain('logos.composio.dev')
   })
 
-  it('offers none on a Hermes without it, or with it switched off', async () => {
-    expect(await readHostedCatalog(null)).toEqual({ available: false, apps: [] })
+  it('offers none on a Hermes with it switched off', async () => {
     routes['connectors.catalog'] = () => {
       throw refused(4031, 'CONNECTORS_UNAVAILABLE', 'Connectors are not available.')
     }
@@ -305,7 +301,7 @@ describe('the Apps sheet’s apps', () => {
   const keys = (tiles: { kind: string; app: { name: string; slug?: string } }[]) =>
     tiles.map((t) => (t.kind === 'direct' ? t.app.name : `nous:${(t.app as { slug: string }).slug}`))
 
-  it('show an app Hermes connects itself once, direct, and Nous’s in their places', () => {
+  it('show an app Murmur connects itself once, direct, and Nous’s in their places', () => {
     const { everyday, developer } = arrangeApps(DIRECT, apps, (n) => n)
     expect(keys(everyday)).toEqual([
       'notion',
@@ -406,8 +402,7 @@ describe('accounts connected through Nous', () => {
     expect(list[1]).toMatchObject({ slug: 'slack', label: 'sam@example.com', since: new Date('2026-10-28T10:00:00Z') })
   })
 
-  it('are none on a Hermes without apps through Nous', async () => {
-    expect(await readHostedAccounts(null)).toEqual([])
+  it('are none on a Hermes with apps through Nous switched off', async () => {
     routes['connectors.accounts'] = () => {
       throw refused(4031, 'CONNECTORS_UNAVAILABLE')
     }
@@ -688,14 +683,12 @@ describe('the words for what went wrong', () => {
         'Slack',
         refused(5034, 'CONNECTOR_REQUEST_FAILED', 'Connector request failed. Try again explicitly.'),
       ),
-      hostedErrorText('Slack', Object.assign(new Error('Method not found'), { code: -32601 })),
     ]
     expect(texts).toEqual([
       'Slack can’t connect through Nous on this Hermes.',
       'Your Nous Research account doesn’t allow Slack.',
       'Your Nous Research sign-in has ended. Sign in to Nous again, then try again.',
       'Couldn’t connect Slack. Try again in a moment.',
-      'This Hermes can’t connect Slack.',
     ])
     for (const text of texts) expect(text).not.toMatch(/connector|gateway|token|provider|mcp|plugin|toolset/i)
   })

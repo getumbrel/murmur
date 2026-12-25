@@ -6,9 +6,9 @@
 import { plainLine } from './message.ts'
 
 /**
- * A run's chat id up to Hermes 0.22.2 (`cron_<routine>_<yyyymmdd>_<hhmmss>`),
- * which names the routine it belongs to. From 0.22.3 a run is named for its
- * own execution (`local-…`), and only Hermes can say whose it is (`runOf`).
+ * The chat id of a run from before Hermes 0.22.3 (`cron_<routine>_<yyyymmdd>_<hhmmss>`),
+ * which names the routine it belongs to. A run is named for its own execution
+ * since (`local-…`), and only Hermes can say whose it is (`runOf`).
  */
 const RUN_ID = /^cron_([0-9a-z]+)_\d{8}_\d{6}$/i
 
@@ -228,8 +228,8 @@ export function look<R extends RunRow>(rows: R[], memory?: Memory): { memory: Me
 }
 
 /**
- * Where Hermes keeps a run's results without sending them anywhere: saved only, or (Hermes 1.0, for
- * one set up in a chat) filed in its Inbox, which is the run itself, kept unread. Murmur shows both.
+ * Where Hermes keeps a run's results without sending them anywhere: saved only, or (for one set up
+ * in a chat) filed in its Inbox, which is the run itself, kept unread. Murmur shows both.
  */
 export const keptOnly = (to: string) => ['local', 'inbox'].includes(to.trim().toLowerCase())
 
@@ -290,9 +290,9 @@ export function withFindings(kept: Finding[], found: Finding[]): Finding[] {
 
 // ── Murmur's notes on a routine ─────────────────────────────────────────────
 // What Murmur notes on an agent's routines is one record the agent keeps (its
-// ui_meta, under ROUTINE_NOTES), by routine. From 0.23.2 a job takes only
-// Hermes's own fields, so the notes an older Murmur left on one are read
-// along with the record, and every new one goes in the record.
+// ui_meta, under ROUTINE_NOTES), by routine. A job takes only Hermes's own
+// fields, so the notes an older Murmur left on one are read along with the
+// record, and every new one goes in the record.
 
 /** The agent's record of them. */
 export const ROUTINE_NOTES = 'murmur-routines'

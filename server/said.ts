@@ -62,7 +62,7 @@ type ChatRow = {
   message_count?: number | null
   archived?: boolean
   pinned?: boolean
-  /** Goes up each time Hermes rewrites one of the chat's messages where it stands (Hermes 1.0). */
+  /** Goes up each time Hermes rewrites one of the chat's messages where it stands. (The hidden main chat's row says neither.) */
   transcript_revision?: number | null
   /** Goes up each time messages are taken back. */
   rewind_count?: number | null
@@ -161,9 +161,9 @@ const revisionIn = (stamp: string) => stamp.split(':')[2] ?? ''
  * made of a new reading from the old one said again (`v`, shared/said.ts):
  * the chat's count of messages and Hermes's counts of rewrites and take-backs,
  * which move when what's said in it could have. Not when it last moved, which
- * Hermes moves on every minute while a chat waits on someone; except from a
- * Hermes that doesn't count take-backs (before 1.0), where nothing else says
- * that a chat was added to and then put back as it was.
+ * Hermes moves on every minute while a chat waits on someone; except for the
+ * main chat, whose row doesn't count take-backs, so nothing else says that it
+ * was added to and then put back as it was.
  */
 const readingIn = (stamp: string) => (stamp.endsWith('/') ? stamp : stamp.slice(stamp.indexOf(':') + 1))
 /** A message's mark: Hermes's id for it and when it was said, so an id used again for another message isn't taken for it. */
@@ -172,19 +172,6 @@ const markOf = (row?: SaidRow) => (row?.id != null ? `${row.id}@${row.timestamp 
 const plumbing = (row: ChatRow) => typeof row.title === 'string' && row.title.startsWith('Group: ')
 /** A map with nothing in it to begin with, so an agent called "constructor" is just an agent. */
 const bare = <T>() => Object.create(null) as Record<string, T>
-/**
- * A page of a transcript in reading order. A Hermes that says how it paged
- * (`pagination.order`, Hermes 1.0) hands every page over in reading order,
- * whichever end it counted from. An older one says nothing and gave its
- * latest pages newest first, so there it's told from the rows themselves.
- */
-export function inOrder(rows: SaidRow[], stated?: unknown) {
-  if (stated === 'latest' || stated === 'oldest') return rows
-  const [first, end] = [rows[0], rows.at(-1)]
-  const backwards = first && end && (first.id ?? 0) > (end.id ?? 0) && (first.timestamp ?? 0) > (end.timestamp ?? 0)
-  return backwards ? rows.reverse() : rows
-}
-
 const sameSaid = (a?: Said, b?: Said) => a?.text === b?.text && a?.at === b?.at && a?.by === b?.by
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -357,7 +344,7 @@ export function createSaid(deps: SaidDeps) {
     const all = res.body.sessions
     if (all.some(r => !isObject(r) || typeof r.id !== 'string' || !r.id.trim())) return null
     const top = [...new Set(all.filter((r, i) => i < RECENT || r.pinned).map((r) => r.id))].sort().join(' ')
-    // Only what Hermes says is archived: one from before archiving would list everything again.
+    // Only what Hermes says is archived: it adds the pinned chats to every page.
     const rows = all.filter((r) => !plumbing(r) && (!archived || r.archived === true)).map((r) => listed(r))
     return { rows, top, full: all.length >= limit, ...(res.tag && { tag: res.tag }) }
   }
@@ -382,13 +369,13 @@ export function createSaid(deps: SaidDeps) {
    * out from under the newest. Further back, reading stops at the message the
    * last look began from, since everything older has been through here
    * already; but not when Hermes's counts say a message has been rewritten or
-   * taken back since. (A Hermes from before it counted rewrites can't say:
-   * there, one made more than those newest few messages back, under a run of
-   * steps, isn't seen until something is said in the chat.)
+   * taken back since. (The main chat's row can't say: there, one made more than
+   * those newest few messages back, under a run of steps, isn't seen until
+   * something is said in the chat.)
    */
   async function lastSaid(hermes: SaidHermes, profile: string, chat: Listed, was?: Chat) {
-    // Only an append leaves the previous reading intact. Older servers can show a
-    // take-back as a smaller message count alone.
+    // Only an append leaves the previous reading intact. In the main chat a
+    // take-back shows as a smaller message count alone.
     const count = (stamp: string) => Number(stamp.split(':')[1])
     const intact = was && revisionIn(was.seen) === chat.revision && count(chat.stamp) >= count(was.seen)
     const from = intact ? was.top : undefined
@@ -396,15 +383,14 @@ export function createSaid(deps: SaidDeps) {
     let top: string | undefined
     let reached = false
     for (const limit of TAIL) {
-      const res = await hermes.read<{ messages?: SaidRow[]; pagination?: { order?: unknown } }>(
-        // Tools' results are no part of this, and can run to megabytes: Hermes 1.0 cuts them down on request.
+      const res = await hermes.read<{ messages?: SaidRow[] }>(
+        // Tools' results are no part of this, and can run to megabytes: Hermes cuts them down on request.
         `/api/sessions/${q(chat.id)}/messages?profile=${q(profile)}&order=latest&limit=${limit}&offset=${offset}&include_compacted=true&inline_images=false&tool_preview_chars=1`,
         10_000,
       )
       // (Messages that aren't a list are no answer either: read as none, the chat would lose its line.)
       if (!isObject(res) || !Array.isArray(res.messages)) return undefined
-      const messages = res.messages.filter(isObject)
-      const rows = inOrder(messages, isObject(res.pagination) ? res.pagination.order : undefined)
+      const rows = res.messages.filter(isObject)
       if (!offset) top = markOf(rows.at(-1))
       for (let i = rows.length - 1; i >= 0; i--) {
         if (from && markOf(rows[i]) === from) {

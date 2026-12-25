@@ -83,7 +83,7 @@ curl -fsSL https://raw.githubusercontent.com/getumbrel/murmur/master/.env.exampl
 docker compose up -d
 ```
 
-Or run Murmur alone and point it at a Hermes you already have, 0.22.7 or newer:
+Or run Murmur alone and point it at a Hermes you already have, 1.0 or newer:
 
 ```sh
 docker run -d -p 3000:3000 -v murmur:/data ghcr.io/getumbrel/murmur:0.24

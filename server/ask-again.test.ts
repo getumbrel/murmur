@@ -44,7 +44,7 @@ function fakeHermes() {
     ends: { status: 'complete' } as Record<string, unknown>,
   }
   const hermes: AskHermes = {
-    read: async <T>() => (state.up ? ({ messages: [...state.rows].reverse() } as T) : null),
+    read: async <T>() => (state.up ? ({ messages: [...state.rows] } as T) : null),
     open: (handlers) => {
       state.sockets++
       const emit = (event: HermesEvent) => handlers.onEvent(event)

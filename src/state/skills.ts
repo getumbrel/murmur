@@ -36,13 +36,13 @@ const q = (profile: string) => `?profile=${encodeURIComponent(profile)}`
 const skillsKey = (agentId: string) => ['skills', agentId] as const
 const contentKey = (agentId: string, name: string) => ['skill', agentId, name] as const
 
-/** `watch` re-reads every few seconds, e.g. while the agent writes down something it was taught. */
 /** Every skill an agent has, switched on or not. */
 export async function readSkills(agentId: string) {
   const list = await api.get<Skill[]>(`/api/skills${q(agentId)}`)
   return list.map((s) => ({ ...s, description: s.description ?? '', usage: s.usage ?? 0 }))
 }
 
+/** `watch` re-reads every few seconds, e.g. while the agent writes down something it was taught. */
 export function useSkills(agentId: string, { enabled = true, watch = false } = {}) {
   return useQuery({
     queryKey: skillsKey(agentId),

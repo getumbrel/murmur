@@ -16,7 +16,6 @@ const direct = (name: string): CatalogApp => ({
   auth_type: 'oauth',
   required_env: [],
   url: null,
-  needs_install: false,
 })
 const name = (n: string) => n.charAt(0).toUpperCase() + n.slice(1)
 const offer = (over: Partial<Parameters<typeof arrangeWall>[0]> = {}) =>

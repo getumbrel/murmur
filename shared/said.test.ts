@@ -78,8 +78,7 @@ describe('the last thing said in a chat', () => {
 
   it('reads a message sent mid-reply as what was typed', () => {
     const steer = '[OUT-OF-BAND USER MESSAGE — steer]\nMake it shorter\n[/OUT-OF-BAND USER MESSAGE]'
-    expect(saidBy(you(steer, { display_kind: 'steer' }))?.text).toBe('Make it shorter')
-    expect(saidBy(you(steer, { display_kind: 'steer', display_content: 'Make it shorter, please' }))?.text).toBe('Make it shorter, please')
+    expect(saidBy(you(steer, { display_kind: 'steer', display_content: 'Make it shorter' }))?.text).toBe('Make it shorter')
   })
 
   it('is never Hermes’s summary of the chat, but is the message a summary was folded into', () => {

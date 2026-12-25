@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { readOnlyApprovals } from './live-fixtures.ts'
 import { liveAsk, oldestAsk, pageAsk } from './live.ts'
 
-const source = { hermes: 'h', chat: 'c', version: '0.22.7' }
+const source = { hermes: 'h', chat: 'c', version: '1.0.0' }
 const choices = ['once', 'deny']
 const ask = (params: Record<string, unknown>) => liveAsk('outer', 'approval', { request_id: 'inner', choices, ...params }, source)
 

@@ -119,7 +119,7 @@ function useFill(agentId: string, fill: boolean, list: RefObject<HTMLElement | n
 }
 
 function List({ agent, openChatId, fill = false }: { agent: Agent; openChatId?: string; fill?: boolean }) {
-  const { data, isPending, filing } = useAgentChatList(agent.id, { browsing: false })
+  const { data, isPending } = useAgentChatList(agent.id, { browsing: false })
   const room = useRoom((s) => s[agent.id])
   const chats = data ? sidebarChats(data, room) : []
   const act = useChatActions(agent.id)
@@ -162,7 +162,6 @@ function List({ agent, openChatId, fill = false }: { agent: Agent; openChatId?: 
                 selected={chat.id === openChatId}
                 menu={
                   chatOptions(chat, act, {
-                    filing,
                     rename: setRenaming,
                     // Out of the chat that's open, to its agent's main one.
                     leave: chat.id === openChatId ? () => navigate(act.away(chat), { replace: true }) : undefined,

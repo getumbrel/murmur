@@ -105,6 +105,8 @@ describe('a message written instead of answering', () => {
   it('still steers a reply that isn’t waiting on a question', async () => {
     const id = 'steered'
     await openChat(id, 'default')
+    emit('message.start')
+    emit('message.delta', { text: 'Looking at oat' })
     await send(id, 'And make it quick')
     expect(sent()).toEqual(['session.steer'])
   })

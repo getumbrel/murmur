@@ -836,7 +836,7 @@ function AgentBlock({ agent, tag, press, visible, still }: {
   useEffect(() => {
     if (visible) setListed(true)
   }, [visible])
-  const { data, isPending, paging, filing } = useAgentChatList(visible || listed ? agent : undefined, { browsing: false })
+  const { data, isPending, paging } = useAgentChatList(visible || listed ? agent : undefined, { browsing: false })
   const status = useAgentStatus(agent.id)
   const problem = useUnreachable(hermesOf(agent.id))
   const name = tag ? `${agent.name} · ${tag}` : agent.name
@@ -874,7 +874,7 @@ function AgentBlock({ agent, tag, press, visible, still }: {
               const key = rowKey({ agent: agent.id, id: chat.id })
               return (
                 <RowPosition key={chat.id} position={i}>
-                  <ShortChat agent={agent.id} chat={chat} act={act} filing={filing} onRename={setRename}
+                  <ShortChat agent={agent.id} chat={chat} act={act} onRename={setRename}
                     revealed={revealed?.id === key ? revealed.side : null} onReveal={onReveal} />
                 </RowPosition>
               )
@@ -896,15 +896,15 @@ function AgentBlock({ agent, tag, press, visible, still }: {
   )
 }
 
-const ShortChat = memo(function ShortChat({ agent, chat, act, filing, onRename, revealed, onReveal }: {
+const ShortChat = memo(function ShortChat({ agent, chat, act, onRename, revealed, onReveal }: {
   agent: string
   chat: AgentChat
-} & Pick<React.ComponentProps<typeof ChatRow>, 'act' | 'filing' | 'onRename' | 'revealed' | 'onReveal'>) {
+} & Pick<React.ComponentProps<typeof ChatRow>, 'act' | 'onRename' | 'revealed' | 'onReveal'>) {
   const unread = useUnread(chat, agent)
   const away = useAwayOn(hermesOf(agent))
   const waiting = !away && chat.busy === 'waiting'
   return (
-    <ChatRow chat={chat} agentId={agent} plain short coming={false} eased={false} filing={filing} act={act}
+    <ChatRow chat={chat} agentId={agent} plain short coming={false} eased={false} act={act}
       onRename={onRename} revealed={revealed} onReveal={onReveal}>
       <span className="flex min-w-0 flex-1 items-baseline gap-2 text-subhead">
       <span className={cn('min-w-0 flex-1 truncate', unread || waiting ? 'font-semibold' : 'text-ink-2', !away && chat.busy === 'working' && 'text-shimmer')}>{chat.title}</span>

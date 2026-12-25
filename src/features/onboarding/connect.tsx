@@ -64,10 +64,8 @@ export type ConnectState = {
     /** Shown under the key field, e.g. "That key didn’t work. Check it and try again." */
     error?: string | null
   }
-  /** Running a model on Hermes's own machine. Absent or unsupported: no card. */
+  /** Running a model on Hermes's own machine. Absent (not known yet): no card. */
   device?: {
-    supported: boolean
-    loading?: boolean
     /** Where Hermes is: "this Umbrel", "this computer", "VPS". */
     place: string
     /** Up to two, the suggestion first. */
@@ -137,7 +135,7 @@ export function ConnectModel({
   onCancelDevice,
   onFindDevice,
 }: Props) {
-  const device = state.device?.supported && onRunDevice ? state.device : null
+  const device = (onRunDevice && state.device) ?? null
   const options = (state.options ?? ['chatgpt', 'device', 'local', 'api-key']).filter((o) => o !== 'device' || device)
   const setup = device?.setup ?? null
   const [open, setOpen] = useState<ConnectOption | null>(
@@ -231,19 +229,8 @@ export function ConnectModel({
         // While a model sets up, the tile wears its colour.
         hue={setup ? [...device.models, device.custom?.model].find((m) => m?.id === setup.id)?.hue : undefined}
         title={`Run a model on ${device.place}`}
-        subtitle={
-          device.loading ? (
-            <span className="inline-flex items-center gap-1.5">
-              <Spinner size={12} /> Checking what fits…
-            </span>
-          ) : setup ? (
-            <span className="tabular-nums">{setupLine(setup)}</span>
-          ) : (
-            'Private and free'
-          )
-        }
+        subtitle={setup ? <span className="tabular-nums">{setupLine(setup)}</span> : 'Private and free'}
         open={open === 'device'}
-        disabled={device.loading}
         onToggle={() => toggle('device')}
       >
         <DevicePanel

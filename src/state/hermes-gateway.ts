@@ -5,10 +5,9 @@
 // Umbrel's image and Murmur's built-in Hermes always run it. A Hermes started
 // with just `hermes dashboard` doesn't, and until someone starts it routines
 // never fire and nothing answers on Telegram. Hermes can start it itself where
-// it's installed with a service manager (launchd, systemd). Its Docker images
-// can't yet: on 0.22.5 every action their dashboard spawns stops at `hermes pm
-// repair`. Either way it says so only in a log nobody reads, so the way to
-// know is to watch for it coming up, or for Hermes's own start giving up.
+// a service manager runs it (launchd, systemd, s6 in its own Docker image).
+// When it can't, it says so only in a log nobody reads, so the way to know is
+// to watch for it coming up, or for Hermes's own start giving up.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, HermesError, on } from '@/hermes/rest'

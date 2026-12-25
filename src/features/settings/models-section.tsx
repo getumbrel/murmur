@@ -8,8 +8,8 @@ import { Spinner } from '@/ui/spinner'
 import { cn } from '@/lib/cn'
 import { useAgent } from '@/state/agents'
 import { thinksWith } from '@/state/shared-services'
-import { disconnect, LOCAL_SLUG, modelName, planUsageLine, setMainModel, useModels, useOlderPlanUsage, useRefreshModels, type Service } from '@/state/models'
-import { restingUntil } from '@/state/limits'
+import { disconnect, LOCAL_SLUG, modelName, setMainModel, useModels, useRefreshModels, type Service } from '@/state/models'
+import { planUsageLine, restingUntil } from '@/state/limits'
 import { PlanGauge, Resting, ServiceHeading } from '@/features/model/plan'
 import { SearchField } from '@/features/search/search-field'
 import { mainOn } from '@/hermes/instance'
@@ -58,8 +58,6 @@ function Models() {
   const [sheet, setSheet] = useState<{ service: Service; open: boolean } | null>(null)
 
   const chatgpt = data?.services.find((s) => s.slug === 'openai-codex')
-  // (A Hermes before 0.22 only says per chat; models.ts.)
-  const olderPlan = useOlderPlanUsage(hermes, !!chatgpt && !chatgpt.plan)
 
   if (isPending) return <Loading />
   if (isError || !data)
@@ -136,7 +134,7 @@ function Models() {
             <ListRow
               icon={<ServiceTile service={chatgpt} />}
               title="ChatGPT"
-              subtitle={<PlanLine service={{ ...chatgpt, plan: chatgpt.plan ?? olderPlan }} />}
+              subtitle={<PlanLine service={chatgpt} />}
               trailing={trailingFor(chatgpt)}
             />
             <PicturesRow />

@@ -1192,7 +1192,6 @@ function Chat({ scene }: { scene: Scene }) {
                 onStop={stop}
                 busy={busy}
                 draftKey="playground-group"
-                files
               />
             ) : (
               <Composer
@@ -1290,7 +1289,6 @@ function mediaHistory(): ChatItem[] {
   ]
 }
 
-/** The quieter pieces of a thread: a notice, a side question, a command's output, an error. */
 /** Hermes asking for what it must never see: a login, a code, a key. Then how each one settles. */
 function secretsHistory(): ChatItem[] {
   const at = T0
@@ -1348,6 +1346,7 @@ function payHistory(): ChatItem[] {
   ]
 }
 
+/** The quieter pieces of a thread: a notice, a side question, a command's output, an error. */
 function cardsHistory(): ChatItem[] {
   const at = T0
   return [

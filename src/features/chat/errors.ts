@@ -92,7 +92,7 @@ export const RESTING = 'This model has reached its limit for now.'
 
 /**
  * When the limit that stopped a reply lifts (ms), from Hermes's error surface
- * (0.22: `resets_at`, epoch seconds, set only when the service named the time;
+ * (`resets_at`, epoch seconds, set only when the service named the time;
  * `usage_limit.resets_at_ms` on a plan's own window). Undefined when there's
  * none, or it's under a minute away: "try again in a moment" is true then.
  */

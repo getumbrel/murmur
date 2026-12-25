@@ -77,14 +77,10 @@ export type HFDetails = {
 }
 
 export type DeviceModels = {
-  /** This Hermes can run models itself. */
-  supported: boolean
   models: DeviceModel[]
   /** What's free now, when even the suggestion is a squeeze. */
   tight: { free: number } | null
 }
-
-export const UNSUPPORTED: DeviceModels = { supported: false, models: [], tight: null }
 
 /** Hermes's hardware answer, as local-tiers.ts reads it; `narrows` when it's Umbrel's image. */
 export const hardwareOf = (hw: HardwareRow, narrows = false, backend: string | null = null): Hardware => ({
@@ -106,7 +102,6 @@ export function deviceModels(status: Status, hw: HardwareRow, catalog: CatalogRo
   const { offers, tight }: Offers = offersFor(hardwareOf(hw, narrows, status.runtime_backend ?? null), vetoed)
   const staged = new Set(status.models.map((m) => m.id))
   return {
-    supported: true,
     tight,
     models: offers.map(({ pick, recommended, speed, fits }) => {
       const row = 'catalog' in pick.source ? rows.get(pick.source.catalog) : undefined
@@ -142,11 +137,11 @@ export type DeviceSetup = {
   error?: string
 }
 
-/** Which of the three looks a job's phase belongs to. */
 /** Whether a setup installs Hermes's engine first: there's none yet, or a better one runs here. */
 export const needsEngine = (status: Pick<Status, 'runtime_installed' | 'update_available'>) =>
   !status.runtime_installed || Boolean(status.update_available)
 
+/** Which of the three looks a job's phase belongs to. */
 export function stageOf(job: Pick<Job, 'kind' | 'phase'>): 'preparing' | 'downloading' | 'starting' {
   if (job.kind === 'runtime-install') return 'preparing'
   if (job.kind === 'model-download') return 'downloading'

@@ -15,9 +15,8 @@ const direct = (name: string, description = `${name} things`): CatalogApp => ({
   auth_type: 'oauth',
   required_env: [],
   url: null,
-  needs_install: false,
 })
-const DIRECT = ['notion', 'todoist', 'linear', 'atlassian', 'sentry', 'asana'].map((n) => direct(n))
+const DIRECT = ['notion', 'todoist', 'linear', 'atlassian', 'sentry'].map((n) => direct(n))
 const HOSTED = [
   hostedAppFrom({ slug: 'slack', name: 'Slack', description: 'Read and post messages', category: 'Communication' }),
   hostedAppFrom({ slug: 'jira', name: 'Jira', description: 'Issues', category: 'Work management' }),
@@ -43,11 +42,9 @@ describe('the wall', () => {
     expect(keys(everyday)).toEqual(['email', 'todoist', 'linear', 'nous:asana', 'atlassian'])
   })
 
-  it('never offers what can’t connect, or Nous’s twin of one Hermes connects itself', () => {
-    const all = [...wall().everyday, ...wall().developer]
-    // Asana can't sign in through Hermes, so it comes through Nous; Jira is Atlassian's.
-    expect(keys(all)).not.toContain('asana')
-    expect(keys(all)).not.toContain('nous:jira')
+  it('never offers Nous’s twin of one Murmur connects itself', () => {
+    // Jira is Atlassian's.
+    expect(keys([...wall().everyday, ...wall().developer])).not.toContain('nous:jira')
   })
 
   it('keeps developer tools apart', () => {

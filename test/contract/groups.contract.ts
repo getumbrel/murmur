@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { GROUP_LIMITS, uploadToGroup } from '@/state/group-files'
-import { agentName, connect, modelRequests, removeAgent, sleep, type Socket } from './client'
+import { turnsIn } from '@/state/group-steps'
+import { agentName, api, connect, modelRequests, q, removeAgent, sleep, type Socket } from './client'
 
 let socket: Socket
 const member = agentName('member')
@@ -92,6 +93,20 @@ describe('a group', () => {
     expect(sessions[0]).toMatchObject({ title: `Group: ${room}`, source: 'bot_room', id: expect.any(String) })
   })
 
+  it('keeps an agent’s steps there, each turn under the room’s task that its words name', async () => {
+    // How src/state/group-steps.ts finds the steps behind what was said.
+    await socket.request('groups.send', {
+      room_id: room,
+      event_id: 'contract-steps',
+      payload: { text: '@hermes look [[tool: terminal {"command":"echo murmur-room"}]]', thread_id: 'main' },
+    })
+    const events = await logUntil(room, (e) => e.filter((x) => x.kind === 'turn.settled').length > 1)
+    const said = events.findLast((e) => e.kind === 'message.member')!
+    const { sessions } = await socket.request('session.list', { profile: 'default', title: `Group: ${room}`, include_hidden: true, limit: 5 })
+    const { messages } = await api.get(`/api/sessions/${sessions[0].id}/messages?${q('default')}&order=latest&limit=100`)
+    expect(turnsIn(messages).at(-1)).toMatchObject({ task: said.payload.task_id, whole: true, steps: [{ kind: 'tool', status: 'done' }] })
+  })
+
   it('is renamed, logging the new name', async () => {
     const renamed = await socket.request('groups.rename', { room_id: room, event_id: 'rn-contract', name: 'Renamed' })
     expect(renamed.room.name).toBe('Renamed')
@@ -101,7 +116,7 @@ describe('a group', () => {
   it('is disbanded, and then is neither listed nor read', async () => {
     await socket.request('groups.disband', { room_id: room })
     // Murmur takes a room it can't read for gone once Hermes stops listing it (src/state/groups.ts
-    // isGone): Hermes 0.22.6 on answers a disbanded room's reads with invalid_params, not 4112.
+    // isGone): its gateway answers a disbanded room's reads with invalid_params, not 4112.
     const { rooms } = await socket.request('groups.list', { limit: 200 })
     expect(rooms.map((r: { room_id: string }) => r.room_id)).not.toContain(room)
     await socket.failure('groups.log', { room_id: room, since_seq: 0, limit: 10 })

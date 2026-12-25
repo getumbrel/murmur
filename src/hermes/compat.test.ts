@@ -36,7 +36,7 @@ describe('an agent’s list', () => {
     expect(get).not.toHaveBeenCalled()
   })
 
-  it('asks nothing more of a Hermes before 1.0, whose agents without a model have none', async () => {
+  it('asks nothing more where the dashboard keeps the chats: an agent without a model there has none', async () => {
     model = 'legacy'
     rpc.mockResolvedValue({ profiles: [{ name: 'default', is_default: true, model: 'gpt-5' }, { name: 'scout', is_default: false, model: '' }] })
     expect((await listProfiles()).map((p) => p.model)).toEqual(['gpt-5', ''])
@@ -91,7 +91,7 @@ describe('when an agent’s newest chat last moved', () => {
     expect(await lastActive()).toBe(200)
   })
 
-  it('is as the list says before 1.0, which counts the reply', async () => {
+  it('is as the list says where the dashboard keeps the chats, which counts the reply', async () => {
     model = 'legacy'
     rpc.mockResolvedValue(chat({ id: '20261208_1', preview: 'Six', message_count: 2 }))
     expect(await lastActive()).toBe(100)

@@ -1,4 +1,4 @@
-// Toolsets Murmur can't show. Hermes 0.22 gives every chat from a desktop app
+// Toolsets Murmur can't show. Hermes gives every chat from a desktop app
 // (Murmur's chats say they are one) two extra toolsets: `project` (desktop
 // projects) and `catalog` (installing plugins and skills through a card only
 // Hermes Desktop draws). In Murmur an agent reaching for either would just

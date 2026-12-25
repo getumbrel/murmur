@@ -66,8 +66,6 @@ type Activity = {
   at: Record<string, number>
   /** The pinned chats, older ones too: Hermes adds any pin the window missed. */
   pinned: AgentChat[]
-  /** This Hermes keeps pins and archives (it says so on every row). */
-  filing: boolean
 }
 
 const listed = (r: Row): AgentChat => ({ ...toSummary(r), at: (r.last_active ?? r.started_at ?? 0) * 1000 })
@@ -92,7 +90,6 @@ async function fetchActivity(profile: string): Promise<Activity> {
     pinned: rows
       .filter((s) => s.pinned === true && s.archived !== true && said(s))
       .map((s) => ({ ...listed(s), pinned: true })),
-    filing: rows.some((s) => typeof s.pinned === 'boolean'),
   }
 }
 
@@ -198,8 +195,6 @@ export function useAgentChatList(of: Agent | string | undefined, { results = tru
     isPending: conversations.isPending || waiting,
     isError: conversations.isError,
     refetch: conversations.refetch,
-    /** Whether chats can be pinned and archived here. */
-    filing: activity.data?.filing ?? false,
   }
 }
 
@@ -214,8 +209,8 @@ export function useArchivedChats(agentId: string | undefined) {
       const res = await api.get<{ sessions?: Row[] }>(
         `/api/sessions?profile=${encodeURIComponent(agentId!)}&archived=only&limit=100&order=recent&exclude_sources=cron`,
       )
-      // Only what Hermes says is archived (one that predates archiving would list everything),
-      // and none of the hidden ones: the main chat and groups' plumbing are never in a list.
+      // Only what Hermes says is archived (it adds the pinned chats to every page), and none
+      // of the hidden ones: the main chat and groups' plumbing are never in a list.
       return (res.sessions ?? [])
         .filter((s) => s.archived === true && !s.hidden && said(s))
         .map((s): AgentChat => ({ ...listed(s), archived: true }))

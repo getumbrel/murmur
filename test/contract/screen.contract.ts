@@ -40,7 +40,6 @@ import {
   type Screen,
 } from '@/state/screen'
 import { tookFor } from '@/features/chat/tool-labels'
-import { olderThan } from '../../server/hermes.ts'
 import { agentName, api, connect, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
@@ -120,7 +119,7 @@ beforeAll(async () => {
     '--bind',
     '127.0.0.1',
   ])
-  if (host?.installed && saysWho) await standInForGoogle()
+  if (host?.installed) await standInForGoogle()
   // Hermes keeps an agent's browser off this machine's own addresses unless told otherwise.
   await api.put(`/api/config?${q('default')}`, { config: { browser: { allow_private_urls: true } } })
 }, 180_000)
@@ -350,9 +349,6 @@ async function pastes() {
   }
 }
 
-/** Whether murmur-screen can tell the pages who's driving: from Hermes 1.0 on, which tells a plugin that a step begins. */
-const saysWho = !olderThan(hermes.version, '1.0.0')
-
 /**
  * A browser tells its pages when a program drives it, and some sites turn
  * programs away (Google won't sign you in). So the pages are told while the
@@ -430,7 +426,7 @@ async function browserOpen(agent: string) {
 async function idledOut(agent: string, chat: string) {
   const logs = `/opt/data/logs/agent.log /opt/data/profiles/${agent}/logs/agent.log`
   for (const until = Date.now() + 240_000; Date.now() < until; await sleep(2000)) {
-    // "Cleaning up inactive session for task: <chat>@…" on 0.22.5, "… session <chat>@…" from 0.22.6.
+    // "Cleaning up inactive session <chat>@… (inactive for 120s)"
     const { stdout } = await run('docker', [
       ...['exec', hermes.container, 'sh', '-c'],
       `grep -h "Cleaning up inactive session.*${chat}" ${logs} 2>/dev/null; true`,
@@ -695,12 +691,12 @@ describe('a Hermes made for this (the screen and murmur-screen)', () => {
   })
 
   it('tells a page it’s a program driving only while it is, so a site that turns programs away takes you', async (ctx) => {
-    if (!ready() || !saysWho) return ctx.skip()
+    if (!ready()) return ctx.skip()
     await saysWhosDriving()
   })
 
   it('starts Google’s sign-in over as you take over: it goes by who was driving when its page loaded', async (ctx) => {
-    if (!ready() || !saysWho) return ctx.skip()
+    if (!ready()) return ctx.skip()
     await signsInToGoogle()
   })
 
@@ -721,51 +717,29 @@ describe('a Hermes made for this (the screen and murmur-screen)', () => {
   it('has what murmur-screen uses from Hermes where it looks for it', async (ctx) => {
     if (!plugin) return ctx.skip()
     // The plugin looks each one up when it's used and fails soft without it; this is where a Hermes
-    // update that moved one shows up. The browser's are a Hermes's that starts Chromium itself (0.22.6
-    // on) or agent-browser's, found the way the plugin finds them: by its launcher, which 0.23.6 moved
-    // to browser.launcher. "a | b" is the plugin trying a, then b.
+    // update that moved one shows up.
     const needs = {
-      always: {
-        'tools.environments.base': ['touch_activity_if_due'],
-        'tools.bot_desktop.runtime': ['touch_activity', 'published_env', 'is_supported_host', 'missing_binaries'],
-        'tools.bot_desktop.lease': ['get', 'HUMAN'],
-        'gateway.session_context': ['get_session_env'],
-        'tools.interrupt': ['is_interrupted'],
-        'tools.registry': ['no_cache_check_fn'],
-        'hermes_cli.config': ['read_raw_config'],
-        'tools.bot_desktop.browser': ['executable', 'profile_dir'],
-      },
-      chromium: {
-        'browser.launcher | tools.browser_launcher': ['build_chromium_argv', 'get_browser'],
-        'tools.browser_session': ['_cleanup_lock', '_session_last_activity'],
-        'tools.browser_session_lifecycle': ['update_session_activity'],
-        'tools.browser_session_cloud': ['is_headed_mode'],
-        'tools.bot_desktop.browser': ['dock_argv'],
-        'hermes_cli.browser_runtime': ['chromium_executable'],
-        'hermes_cli.plugins': ['VALID_HOOKS'],
-        'websockets.sync.client': ['connect'],
-        hermes_constants: ['get_hermes_home'],
-      },
-      agentBrowser: {
-        'tools.browser_tool': ['_cleanup_lock', '_session_last_activity'],
-        'tools.browser_tool_lifecycle': ['_update_session_activity'],
-        'tools.bot_desktop.browser': ['running_instance_cdp_port'],
-      },
+      'tools.environments.base': ['touch_activity_if_due'],
+      'tools.bot_desktop.runtime': ['touch_activity', 'published_env', 'is_supported_host', 'missing_binaries'],
+      'tools.bot_desktop.lease': ['get', 'HUMAN'],
+      'tools.bot_desktop.browser': ['executable', 'profile_dir', 'dock_argv'],
+      'tools.browser_session': ['_cleanup_lock', '_session_last_activity'],
+      'tools.browser_session_lifecycle': ['update_session_activity'],
+      'tools.browser_session_cloud': ['is_headed_mode'],
+      'tools.interrupt': ['is_interrupted'],
+      'tools.registry': ['no_cache_check_fn'],
+      'browser.launcher': ['build_chromium_argv', 'get_browser'],
+      'gateway.session_context': ['get_session_env'],
+      'hermes_cli.config': ['read_raw_config'],
+      'hermes_cli.browser_runtime': ['chromium_executable'],
+      'hermes_cli.plugins': ['VALID_HOOKS'],
+      'websockets.sync.client': ['connect'],
+      hermes_constants: ['get_hermes_home'],
     }
     const script = [
-      'import importlib, importlib.util, json, sys',
-      'def there(module):',
-      '    try:',
-      '        return importlib.util.find_spec(module) is not None',
-      '    except ImportError:',
-      '        return False',
-      'needs = json.loads(sys.argv[1])',
-      'launcher = there("browser.launcher") or there("tools.browser_launcher")',
-      'browser = needs["chromium" if launcher else "agentBrowser"]',
+      'import importlib, json, sys',
       'missing = []',
-      'for choices, names in [*needs["always"].items(), *browser.items()]:',
-      '    options = choices.split(" | ")',
-      '    module = next((m for m in options if there(m)), options[-1])',
+      'for module, names in json.loads(sys.argv[1]).items():',
       '    try:',
       '        found = importlib.import_module(module)',
       '        missing += [f"{module}.{n}" for n in names if not hasattr(found, n)]',
@@ -834,12 +808,12 @@ describe('a Hermes of someone’s own, with the screen (Nous’s desktop image)'
   })
 
   it('tells a page it’s a program driving only while it is, so a site that turns programs away takes you', async (ctx) => {
-    if (!own() || !saysWho) return ctx.skip()
+    if (!own()) return ctx.skip()
     await saysWhosDriving()
   })
 
   it('starts Google’s sign-in over as you take over: it goes by who was driving when its page loaded', async (ctx) => {
-    if (!own() || !saysWho) return ctx.skip()
+    if (!own()) return ctx.skip()
     await signsInToGoogle()
   })
 

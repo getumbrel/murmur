@@ -872,7 +872,7 @@ describe('Live Activities', () => {
         connect: (hermes, tell, changedChat, observed) => {
           watcher = createWatcher({
             hermes: hermes.target.id, tell, changedChat: (id) => (state.changed ?? changedChat)?.(id), observed, pause: async () => {},
-            get: async <T,>(path: string) => path === '/api/status' ? { version: '0.22.7' } as T : null,
+            get: async <T,>(path: string) => path === '/api/status' ? { version: '1.0.0' } as T : null,
             call: async <T,>(method: string, params?: Record<string, unknown>) => {
               if (method === 'profiles.list') return { profiles: [{ name: 'atlas' }] } as T
               if (method === 'session.list') return { sessions: [{ id: 'c2' }] } as T
@@ -1985,7 +1985,7 @@ it('checks the source and the whole decision again through the answer route', as
   const watchers = new Map<string, ReturnType<typeof createWatcher>>()
   await start({ approvals: (hermes) => {
     const watcher = createWatcher({
-      hermes, get: async <T,>(path: string) => path === '/api/status' ? { version: '0.22.7' } as T : null,
+      hermes, get: async <T,>(path: string) => path === '/api/status' ? { version: '1.0.0' } as T : null,
       tell: (m) => { if (m.kind === 'ask') notes.push(m.note.body) },
       call: async <T,>(method: string, data?: Record<string, unknown>) => {
         if (method === 'profiles.list') return { profiles: [{ name: 'atlas' }] } as T

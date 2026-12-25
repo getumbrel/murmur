@@ -9,7 +9,7 @@ vi.mock('./hosted-apps-consent', () => ({ hostedAppsAllowed }))
 const readsSlowlyOn = vi.fn(async (_hermes: string | null) => true)
 vi.mock('./local-runtime', () => ({ readsSlowlyOn }))
 
-// Hermes's default tool-search list, as /api/config/defaults would have it (none: an older Hermes that doesn't say).
+// Hermes's default tool-search list, as /api/config/defaults would have it (none: it couldn't be read).
 let defaults: string[] | undefined
 vi.mock('./tool-search', async (actual) => ({
   ...(await actual<typeof import('./tool-search')>()),

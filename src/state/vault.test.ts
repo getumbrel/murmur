@@ -298,9 +298,4 @@ describe('changing an item', () => {
     await expect(vaultActions(qc() as never, 'default').replace(old, input)).rejects.toThrow('Hermes couldn’t save that')
     expect(rpc).toHaveBeenCalledTimes(1)
   })
-
-  it('says when Hermes is too old for passwords', async () => {
-    rpc.mockReset().mockRejectedValue(Object.assign(new Error('unknown method'), { code: -32601 }))
-    await expect(vaultActions(qc() as never, 'default').add(input)).rejects.toThrow('This Hermes can’t keep passwords yet')
-  })
 })

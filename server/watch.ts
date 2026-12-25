@@ -122,7 +122,6 @@ const SLACK_MS = 3000
 const LATEST = Number.MAX_SAFE_INTEGER
 const q = encodeURIComponent
 
-const missing = (error: unknown) => error instanceof RpcError && error.code === -32601
 /** How often a note is written again on top of someone else's write (Murmur in a browser, Hermes Desktop). */
 const TRIES = 3
 
@@ -163,15 +162,7 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
 
   async function agents(): Promise<NamedProfile[]> {
     if (profiles && now() - profiles.at < 60_000) return profiles.list
-    let list: NamedProfile[]
-    try {
-      list = (await read<{ profiles: NamedProfile[] }>('profiles.list')).profiles
-    } catch (error) {
-      if (!missing(error)) throw error
-      const data = await get<{ profiles: NamedProfile[] }>('/api/profiles')
-      if (!data) throw error
-      list = data.profiles
-    }
+    const { profiles: list } = await read<{ profiles: NamedProfile[] }>('profiles.list')
     if (!Array.isArray(list)) throw Error('Incomplete profiles')
     profiles = { list, at: now() }
     return list
@@ -189,14 +180,14 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
   type Kept = NamedProfile & { ui_meta_revisions?: Record<string, number> | null }
 
   /**
-   * What's noted on an agent's routines right now, and the record's revision
-   * (none on an older Hermes). Nothing from a Hermes that can't say: a
-   * routine's runs are still told, as their own.
+   * What's noted on an agent's routines right now, and the record's revision.
+   * Nothing from a Hermes that didn't answer: a routine's runs are still told,
+   * as their own.
    */
   async function notesOf(agent: string) {
     const list = await call<{ profiles: Kept[] }>('profiles.list').catch(() => null)
     const kept = list?.profiles.find((p) => p.name === agent)
-    return { notes: routineNotes(kept?.ui_meta?.[ROUTINE_NOTES]), revision: kept?.ui_meta_revisions?.[ROUTINE_NOTES] }
+    return { notes: routineNotes(kept?.ui_meta?.[ROUTINE_NOTES]), revision: kept?.ui_meta_revisions?.[ROUTINE_NOTES] ?? 0 }
   }
 
   /** An agent's routines as Hermes keeps them, with what's noted on each; null when Hermes didn't answer. */
@@ -214,14 +205,14 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
       const res = await call<{ applied?: { ui_meta?: boolean } }>('profiles.configure', {
         name: agent,
         ui_meta: { [ROUTINE_NOTES]: withNote(notes, routineId, change) },
-        ...(revision !== undefined && { ui_meta_expected_revisions: { [ROUTINE_NOTES]: revision } }),
+        ui_meta_expected_revisions: { [ROUTINE_NOTES]: revision },
       }).catch(() => null)
       if (res?.applied?.ui_meta !== false) return
     }
   }
 
-  // Older lists don't say whose chat this is. A gateway names the agent,
-  // but we still need the source to tell routines and groups apart.
+  // A dashboard that runs the chats itself doesn't say whose one is. A gateway
+  // names the agent, but we still need the source to tell routines and groups apart.
   let owners = new Map<string, Owner>()
   let refreshing: Promise<void> | undefined
   let ownersAt = 0
@@ -677,7 +668,7 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
       if (owner.source === GROUP_CHAT) return
       const res = await get<{ messages?: MessageRow[] }>(`/api/sessions/${q(chat.key)}/messages?profile=${q(owner.profile)}&order=latest&limit=20`).catch(() => null)
       if (!Array.isArray(res?.messages)) continue
-      const messages = chronological(res.messages)
+      const { messages } = res
       const answer = messages.findLast((m) => m.role === 'assistant')
       // Replacing an answer can reuse its timestamp, or even its row.
       const identity = answer && createHash('sha256').update(JSON.stringify([
@@ -773,7 +764,7 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
       }
       const job = jobs.find((j) => j.id === routineId)
       if (job && deliversElsewhere(job.deliver)) continue
-      const messages = chronological(said.messages)
+      const { messages } = said
       const chat = job && reportsTo(job)
       const routine = (job?.name || job?.prompt || runTitle(run.title) || 'Routine').trim()
       // A run you've replied in is a conversation, told like any chat.
@@ -809,14 +800,8 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
   const rooms = new Map<string, { seq: number; live: boolean; asks: Set<string> }>()
 
   async function groups() {
-    let list: WireRoom[]
-    try {
-      list = (await call<{ rooms: WireRoom[] }>('groups.list', { limit: 200 })).rooms
-      if (!Array.isArray(list)) return
-    } catch (error) {
-      if (missing(error)) return // A Hermes from before group chats.
-      throw error
-    }
+    const { rooms: list } = await call<{ rooms: WireRoom[] }>('groups.list', { limit: 200 })
+    if (!Array.isArray(list)) return
     const present = new Set(list.map((r) => r.room_id))
     for (const [id, room] of rooms) {
       if (present.has(id)) continue
@@ -885,10 +870,6 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
 
   return { chats, busy, nextLook, reconnect, runs, groups, rounds, heard, identity, answer, selection }
 }
-
-/** Oldest first, in the order Hermes saved them (its ids count up; two can share a timestamp). */
-const chronological = (rows: MessageRow[]) =>
-  [...rows].sort((a, b) => (a.id !== undefined && b.id !== undefined ? a.id - b.id : (a.timestamp ?? 0) - (b.timestamp ?? 0)))
 
 /** The person said something in it, beyond the brief a routine's run starts with. */
 const repliedIn = (messages: StoredMessage[]) => messages.some((m) => m.role === 'user' && m.content?.trim() && !isRunBrief(m.content))

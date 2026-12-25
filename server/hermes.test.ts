@@ -3,7 +3,7 @@ import { createHermes, outdatedHermes, waysIn } from './hermes.ts'
 
 // A Hermes started with just `hermes dashboard`: until its gateway first runs
 // there's no session store, and browsing sessions answers 503 saying so
-// (hermes_cli/web_server_sessions.py in 0.22).
+// (hermes_cli/web_server_sessions.py).
 
 const NO_STORE = "Session store is not initialized. Start this profile's gateway to initialize it."
 
@@ -17,7 +17,7 @@ function dashboardOnly({ starts, exit = 0, image = false }: { starts: boolean; e
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const fetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input))
-    if (url.pathname === '/api/status') return json(200, { version: '0.22.7', auth_required: false, can_update_hermes: !image })
+    if (url.pathname === '/api/status') return json(200, { version: '1.0.0', auth_required: false, can_update_hermes: !image })
     if ((init.headers as Record<string, string>)['x-hermes-session-token'] !== 'secret') return json(401, { detail: 'Unauthorized' })
     if (url.pathname === '/api/gateway/start' && init.method === 'POST') {
       state.starts++
@@ -44,16 +44,16 @@ afterEach(() => {
 
 describe('the oldest supported Hermes', () => {
   it.each([
-    ['0.22.6', true],
-    ['0.22.7', false],
-    ['0.22.8', false],
-    ['v0.22.6', true],
-    ['v0.22.7', false],
-    ['v0.22.8', false],
-    ['0.22.10+canary', false],
-    ['1.0.2', false],
+    ['0.23.6', true],
+    ['1.0.0', false],
+    ['1.0.1', false],
+    ['v0.23.6', true],
+    ['v1.0.0', false],
+    ['v1.0.1', false],
+    ['1.0.10+canary', false],
+    ['1.1.0', false],
     ['v2026.9.21', true],
-    // The release_date alongside 0.22.7 isn't a version boundary.
+    // The release_date Hermes sends alongside its version isn't a version boundary.
     ['2026.9.23', true],
     ['2026.9.24', true],
     ['2026.9.25', true],
@@ -62,7 +62,7 @@ describe('the oldest supported Hermes', () => {
   })
 
   it('goes by the version even when the release date stays the same through an update', async () => {
-    let version = '0.22.6'
+    let version = '0.23.6'
     vi.stubGlobal('fetch', async (url: string) => {
       if (!version) throw new Error('Restarting')
       return Response.json(url.endsWith('/api/status')
@@ -70,11 +70,11 @@ describe('the oldest supported Hermes', () => {
         : { sessions: [] })
     })
     const hermes = createHermes(target())
-    const old = { hermesVersion: '0.22.6', outdated: true, minVersion: '0.22.7', fromImage: true }
+    const old = { hermesVersion: '0.23.6', outdated: true, minVersion: '1.0.0', fromImage: true }
     expect(await hermes.check()).toMatchObject(old)
     version = ''
     expect(await hermes.check()).toMatchObject({ ...old, status: 'unreachable' })
-    for (version of ['0.22.7', '0.22.8']) {
+    for (version of ['1.0.0', '1.0.1']) {
       const updated = await hermes.check()
       expect(updated).toMatchObject({ status: 'connected', hermesVersion: version })
       expect(updated.outdated).toBeUndefined()
@@ -89,7 +89,7 @@ describe('a Hermes running without its gateway', () => {
     vi.stubGlobal('fetch', fake.fetch)
     const checking = createHermes(target()).check()
     await vi.advanceTimersByTimeAsync(5000)
-    expect(await checking).toMatchObject({ status: 'connected', hermesVersion: '0.22.7' })
+    expect(await checking).toMatchObject({ status: 'connected', hermesVersion: '1.0.0' })
     expect(fake.state.starts).toBe(1)
   })
 
@@ -115,7 +115,6 @@ describe('a Hermes running without its gateway', () => {
   })
 
   it('says to start it in the container when Hermes runs in one', async () => {
-    // Hermes 0.22.5's images: every action their dashboard spawns stops at `hermes pm repair`.
     const fake = dashboardOnly({ starts: false, exit: 1, image: true })
     vi.stubGlobal('fetch', fake.fetch)
     const checking = createHermes(target()).check()
@@ -133,7 +132,7 @@ describe('a Hermes behind single sign-on', () => {
     const fetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
       const url = new URL(String(input))
       if (url.pathname === '/api/status')
-        return json(200, { version: '0.22.7', auth_required: true, auth_flows: ['cookie', 'native_pkce'] })
+        return json(200, { version: '1.0.0', auth_required: true, auth_flows: ['cookie', 'native_pkce'] })
       if (url.pathname === '/api/auth/providers')
         return json(200, {
           providers: [

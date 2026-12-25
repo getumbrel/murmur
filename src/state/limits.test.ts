@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { backText, planFromAccountLines, planUsage, planUsageLine, reportsPlanAsText, restingUntil, untilText } from './limits'
+import { backText, planUsage, planUsageLine, restingUntil, untilText } from './limits'
 
 // Provider rows as /api/model/options sends them (hermes_cli/inventory.py _apply_usage/_apply_limits).
 const codex = {
@@ -130,37 +130,6 @@ describe('the plan line', () => {
   it('writes a rest far off as a date', () => {
     const at = new Date(2026, 9, 25, 9)
     expect(untilText(at, now)).toBe(at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))
-  })
-})
-
-describe('the plan on Hermes before 0.22', () => {
-  // session.usage's account_lines, as 0.21 writes them.
-  const lines = [
-    'Provider: openai-codex (Plus)',
-    'Session: 87% remaining (13% used) • resets in 3h 10m (2026-10-15 17:00 UTC)',
-    'Weekly: 96% remaining (4% used) • resets in 6d 15h (2026-10-20 05:01 UTC)',
-  ]
-
-  it('reads the windows from the lines', () => {
-    const plan = planFromAccountLines(lines, 0)!
-    expect(plan.windows.map((w) => [w.label, w.left])).toEqual([
-      ['Session', 87],
-      ['Weekly', 96],
-    ])
-    expect(plan.windows[0].resetsAt?.getTime()).toBe((3 * 60 + 10) * 60_000)
-  })
-
-  it('says nothing for another service, or for lines that aren’t a plan', () => {
-    expect(planFromAccountLines(['Provider: openrouter', ...lines.slice(1)])).toBeNull()
-    expect(planFromAccountLines(['Credits: $4.20'])).toBeNull()
-    expect(planFromAccountLines(undefined)).toBeNull()
-  })
-
-  it('asks that way only before 0.22', () => {
-    expect(reportsPlanAsText('0.21.5')).toBe(true)
-    expect(reportsPlanAsText('0.22.0')).toBe(false)
-    expect(reportsPlanAsText('1.0.0')).toBe(false)
-    expect(reportsPlanAsText(undefined)).toBe(false)
   })
 })
 

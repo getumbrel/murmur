@@ -184,8 +184,8 @@ describe('ElevenLabs on this image', () => {
     expect(await speak()).not.toMatch(/not installed/)
   }, 60_000)
 
-  // Hermes's own image leaves ElevenLabs's SDK out and fetches it the first time it's needed. From 1.0 this suite turns
-  // that off (harness.ts), as it is on a Hermes whose owner turned it off: then Murmur says plainly it can't be used yet.
+  // Hermes's own image leaves ElevenLabs's SDK out and fetches it the first time it's needed. This suite turns that
+  // off (harness.ts), as it is on a Hermes whose owner turned it off: then Murmur says plainly it can't be used yet.
   it.skipIf(UMBREL_IMAGE)('reaches ElevenLabs, or says plainly that this Hermes can’t use it yet', async () => {
     const said = await speak()
     if (/not installed/.test(said)) expect(voiceSetupError(new Error(said), true)).toBe('This Hermes can’t use ElevenLabs yet')

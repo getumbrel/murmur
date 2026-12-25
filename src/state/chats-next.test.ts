@@ -15,15 +15,13 @@ const get = vi.fn(async (): Promise<{ messages: Saved[] }> => ({ messages: LISBO
 const rpc = vi.fn(async (method: string, _params?: Record<string, unknown>): Promise<unknown> =>
   method === 'session.resume' ? { session_id: 'rt', running: true } : {},
 )
-/** What this Hermes can do to a reply under way, once Murmur has asked. */
-const link: { controls?: { redirect: boolean; steer: boolean } } = {}
 const reconnect: ((state: string, hermes: null) => void)[] = []
 const events: ((ev: GatewayEvent) => void)[] = []
 vi.mock('@/hermes/rest', () => ({ api: { get: () => get() }, HermesError: class extends Error {} }))
 vi.mock('@/hermes/gateway', () => ({
   gateway: { onEvent: (fn: (ev: GatewayEvent) => void) => events.push(fn), onRequest: () => {}, onModel: () => {}, onState: (fn: typeof reconnect[number]) => reconnect.push(fn) },
   rpc: (method: string, params: Record<string, unknown>) => rpc(method, params),
-  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open', ...link }) }),
+  useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
   whenOpen: async () => {},
   whenRestarted: async () => {},
 }))
@@ -59,7 +57,6 @@ async function replying() {
 
 beforeAll(() => wireChats())
 beforeEach(() => {
-  link.controls = undefined
   get.mockImplementation(async () => ({ messages: LISBON }))
   rpc.mockClear()
   rpc.mockImplementation(async (method: string) => {
@@ -409,7 +406,6 @@ describe('a message sent while the agent is only thinking', () => {
     await openChat(id, 'default')
     emit('message.start')
     emit('reasoning.delta', { text: 'Lisbon in spring' })
-    link.controls = { redirect: true, steer: true }
     rpc.mockClear()
     return id
   }
@@ -433,15 +429,6 @@ describe('a message sent while the agent is only thinking', () => {
     emit('message.delta', { text: 'Day one: ' })
     await send(writing, 'Keep it cheap')
     expect(corrections()).toEqual(['session.steer'])
-  })
-
-  it('steers on a Hermes that can’t change course, or hasn’t said yet', async () => {
-    const id = await thinking()
-    link.controls = { redirect: false, steer: true }
-    await send(id, 'Keep it cheap')
-    link.controls = undefined
-    await send(id, 'And short')
-    expect(corrections()).toEqual(['session.steer', 'session.steer'])
   })
 
   // (Hermes 1.0 turns a change down between the agent's model calls without saying it missed:

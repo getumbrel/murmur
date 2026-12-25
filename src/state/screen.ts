@@ -331,9 +331,9 @@ async function showBrowser(profile: string, plugin: Plugin) {
 
 /**
  * Where murmur-screen comes from for a Hermes without it (Nous's own image, a
- * Hermes installed with pip): its folder in getumbrel/hermes-agent-umbrel, at
- * the release of the Umbrel image Murmur pins (umbrel/murmur/docker-compose.yml),
- * like murmur-mail (MAIL_PLUGIN_SOURCE). It moves with that image.
+ * Hermes installed with pip): its folder in getumbrel/hermes-agent-umbrel, as
+ * the Umbrel image Murmur pins (umbrel/murmur/docker-compose.yml) has it, like
+ * murmur-mail (MAIL_PLUGIN_SOURCE). It moves when that image's plugin changes.
  */
 export const SCREEN_PLUGIN_SOURCE = {
   repo: 'getumbrel/hermes-agent-umbrel',

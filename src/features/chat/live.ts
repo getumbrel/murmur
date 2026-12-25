@@ -13,7 +13,7 @@ type P = Record<string, unknown>
 
 const STATUSES = new Set<Todo['status']>(['pending', 'in_progress', 'completed', 'cancelled'])
 
-/** Hermes's todo tool (renamed in 0.21; the old name still runs). */
+/** Hermes's todo tool (it was `todo` once: older chats have that). */
 export const isTodoTool = (name: string) => name === 'todo_list' || name === 'todo'
 
 /** A todo list as Hermes sends it, made safe to draw; null when it isn't one. */
@@ -97,12 +97,6 @@ export const ENDED: Record<string, Of<'helper'>['status']> = {
 /** Why one didn't finish, when Hermes says more than that it failed. */
 export const WHY: Record<string, string> = { timeout: 'Ran out of time' }
 
-/** Which helper an event is about: Hermes's id, or (older Hermes) its place in the batch. */
-function helperKey(p: P) {
-  if (typeof p.subagent_id === 'string' && p.subagent_id) return p.subagent_id
-  return `${String(p.delegation_id ?? 'd')}-${Number(p.task_index ?? 0)}`
-}
-
 /** What a helper is up to, in the same words the agent's own steps use. */
 function lineOf(type: string, p: P): string | undefined {
   if (type === 'subagent.thinking') return 'Thinking'
@@ -118,7 +112,7 @@ function lineOf(type: string, p: P): string | undefined {
 
 /** One subagent.* event, folded into its helper's card (made on first sight). */
 export function withHelper(items: ChatItem[], type: string, p: P, now: number): ChatItem[] {
-  const key = helperKey(p)
+  const key = String(p.subagent_id)
   const from = turnStart(items)
   // One working in the background keeps its card in the turn that sent it, whatever has been said since.
   const at = items.findIndex((i, n) => i.kind === 'helper' && i.subagentId === key && (n >= from || i.background))
@@ -152,10 +146,9 @@ export function errandOf(result: unknown) {
 
 /**
  * delegate_task sent its helpers off to work in the background (every call
- * the agent itself makes, since Hermes 0.22): they carry on after this turn,
- * and Hermes wakes the agent when they're back. Their cards stay live, and
- * any helper not heard from yet gets its card now, from what the call says it
- * sent.
+ * the agent itself makes): they carry on after this turn, and Hermes wakes the
+ * agent when they're back. Their cards stay live, and any helper not heard
+ * from yet gets its card now, from what the call says it sent.
  */
 export function withErrand(items: ChatItem[], result: unknown, now: number): ChatItem[] {
   const r = errandOf(result)

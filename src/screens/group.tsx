@@ -31,7 +31,7 @@ import {
   useGroupChats,
 } from '@/state/groups'
 import { deleteGroupChat } from '@/features/home/groups'
-import { GROUP_LIMITS, useGroupTakesFiles } from '@/state/group-files'
+import { GROUP_LIMITS } from '@/state/group-files'
 import { useGroupArrivals } from '@/features/chat/arrivals'
 
 // A group chat: like talking to one agent, except several take turns.
@@ -50,8 +50,6 @@ export function GroupScreen({ groupId }: { groupId: string }) {
   const chats = useGroupChats(groupId)
   const qc = useQueryClient()
   const [draft, setDraft] = useState<{ mentioned: string[]; typing: boolean }>({ mentioned: [], typing: false })
-  // A Hermes from before 0.23 takes words alone: then photos and files aren't offered at all.
-  const files = useGroupTakesFiles(groupId)
   // What's going on in the rest of Murmur while you're in here, on the way back, as in a one-to-one chat.
   const elsewhere = useElsewhere(groupId)
   // One in a project knows its notes, and wears its colour.
@@ -160,19 +158,16 @@ export function GroupScreen({ groupId }: { groupId: string }) {
               draftKey={groupDraft(groupId)}
               onDraftChange={onDraftChange}
               autoFocus={fine}
-              files={files}
             />
           }
         />
 
-        {files && (
-          <DropZone
-            disabled={!members.length}
-            label={group ? `Send to ${group.name}` : 'Drop to attach'}
-            hint={`Photos and files up to ${GROUP_LIMITS.eachLabel}`}
-            onFiles={(dropped) => composer.current?.addFiles(dropped)}
-          />
-        )}
+        <DropZone
+          disabled={!members.length}
+          label={group ? `Send to ${group.name}` : 'Drop to attach'}
+          hint={`Photos and files up to ${GROUP_LIMITS.eachLabel}`}
+          onFiles={(dropped) => composer.current?.addFiles(dropped)}
+        />
 
         {group && (
           <GroupSheet

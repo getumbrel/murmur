@@ -27,11 +27,6 @@ export function markMet() {
   }
 }
 
-/**
- * The glide: a spring with no bounce (it settles into the lockup rather than overshooting it), about 0.8s to all but
- * there. Its clock is its own and counts frames as they're drawn, never more than a frame's worth at a time: a frame the
- * device is slow to draw slows the mark for that moment, and it never jumps ahead to catch up.
- */
 /** The reduced-motion way in: a crossfade, as short as reduced motion asks for. */
 const CROSSFADE_MS = 150
 
@@ -56,6 +51,11 @@ const STIFF = 9.5
 const SETTLED = 0.95
 const LONGEST_STEP = 1 / 40
 
+/**
+ * The glide: a spring with no bounce (it settles into the lockup rather than overshooting it), about 0.8s to all but
+ * there. Its clock is its own and counts frames as they're drawn, never more than a frame's worth at a time: a frame the
+ * device is slow to draw slows the mark for that moment, and it never jumps ahead to catch up.
+ */
 function glideOn(step: (p: number) => void) {
   let raf = 0
   let last = 0

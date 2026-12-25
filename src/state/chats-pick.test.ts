@@ -1,9 +1,9 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GatewayEvent } from '@/hermes/gateway'
 
-// A chat's own model and thinking. Hermes 0.23 and older forget the model once they let the chat
-// go, so this browser remembers the pick and puts it back. A gateway Hermes (1.0) keeps both with
-// the chat and says so on opening: there, one picked on another device stays.
+// A chat's own model and thinking. Where the dashboard keeps the chats, Hermes forgets the model
+// once it lets the chat go, so this browser remembers the pick and puts it back. A gateway Hermes
+// keeps both with the chat and says so on opening: there, one picked on another device stays.
 
 const get = vi.fn(async () => ({ messages: [] as unknown[] }))
 const rpc = vi.fn()
@@ -70,7 +70,7 @@ describe('a chat opened again after its model was picked here', () => {
     expect(getChat(id)).toMatchObject({ model: 'murmur-fake-small', reasoning: 'low' })
   })
 
-  it('on Hermes 0.23 and older, which forgot it, puts this browser’s pick back', async () => {
+  it('where the dashboard keeps the chats, and forgot it, puts this browser’s pick back', async () => {
     onGateway = false
     await reopened({ model: 'murmur-fake-small', reasoning_effort: '' })
     expect(sets()[0]).toMatchObject({ key: 'model', value: 'murmur-fake-large --provider fake --session' })

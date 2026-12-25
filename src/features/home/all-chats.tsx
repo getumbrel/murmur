@@ -109,7 +109,7 @@ const DirectChat = memo(function DirectChat({ chat, older, hue, name, tag, compa
   return (
     <>
       <ChatRow chat={chat} agentId={chat.agent} plain lines compact={compact} first={first} selected={selected}
-        coming={false} eased={false} filing={chat.filing} act={act} onRename={setRename} revealed={revealed} onReveal={onReveal}>
+        coming={false} eased={false} act={act} onRename={setRename} revealed={revealed} onReveal={onReveal}>
         <Buddy still={!near} seed={chat.agent} hue={hue} size={compact ? 34 : 44} className="flex-none" state={away || problem ? 'offline' : busy ?? 'idle'} />
         <Words compact={compact} title={chat.title} name={tag ? `${name} · ${tag}` : name}
           at={chat.at} unread={unread} busy={busy} pinned={chat.pinned} routine={chat.routine} more={!chat.main && !chat.result}>

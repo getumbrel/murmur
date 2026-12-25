@@ -356,7 +356,7 @@ describe('its browser on a call', () => {
   it.each(['approval', 'clarify'])('keeps stage and voice plain if the server still selects the first %s', async (method) => {
     setHermesIds(['main', 'other'])
     const change = await asked()
-    const source = { chat: 'chat-1', hermes: 'main', version: '0.22.7' }
+    const source = { chat: 'chat-1', hermes: 'main', version: '1.0.0' }
     const first = { id: 'a', method, params: method === 'approval'
       ? { request_id: 'a', command: 'echo first', choices: ['once', 'deny'] }
       : { questions: [{ qid: 'q0', question: 'Which colour?' }] } }

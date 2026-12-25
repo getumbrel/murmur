@@ -1,13 +1,13 @@
-// Older Hermes releases speak a smaller protocol (0.19 has no profiles.* or
-// groups.* methods). Murmur keeps working on them: agent lists fall back to the
-// REST API, and features that need newer methods simply stay hidden.
+// Every agent of a Hermes, the same whichever way it keeps its chats
+// (gateway.ts): one that keeps them in its gateway leaves out what an agent
+// thinks with and when a chat last moved, and those are filled in here.
 
 import { chatModel, isOpen, rpc, wireOf, type GatewayEvent } from './gateway'
 import { api, on } from './rest'
 import { rosterDetails, type RosterDetails } from './roster'
 import { agentIdOn, firstHermes, hermesIds, hermesOf } from './instance'
 
-/** JSON-RPC "method not found": this Hermes predates the feature. */
+/** JSON-RPC "method not found": a plugin this Hermes doesn't have, or something newer than it. */
 export function isMissingMethod(error: unknown) {
   return (error as { code?: number } | null)?.code === -32601
 }
@@ -17,39 +17,25 @@ export const retryUnlessMissing = (failures: number, error: unknown) => !isMissi
 
 type ListedProfile = { name: string; is_default: boolean; [key: string]: unknown }
 
-/** The Hermes that only have REST (older than profiles.list). */
-const restOnly = new Set<string | null>()
-
 /**
  * Every agent (profile) of one Hermes (the first, unless said). Each one's
  * `name` is the agent's id: Hermes's own name for it on the first Hermes,
  * with the Hermes's id in front on any other (instance.ts), so passing it
- * back as a `profile` reaches the right Hermes. Newer Hermes answers
- * profiles.list with presentation metadata and each agent's latest chats;
- * older ones only have REST, which has neither, so agents there use their
- * default look.
+ * back as a `profile` reaches the right Hermes.
  */
 export async function listProfiles<P extends ListedProfile = ListedProfile>(
   params: { include_sessions?: boolean } = {},
   hermes: string | null = firstHermes(),
   details?: RosterDetails,
 ) {
-  const named = (profiles: P[]) => profiles.map((p) => ({ ...p, name: agentIdOn(hermes, p.name) }))
-  if (!restOnly.has(hermes)) {
-    try {
-      const listed = (await rpc<{ profiles: P[] }>('profiles.list', params, undefined, hermes)).profiles
-      return named(await withLastMoves(await withModels(listed, hermes), hermes, details ?? rosterDetails(hermes)))
-    } catch (error) {
-      if (!isMissingMethod(error)) throw error
-      restOnly.add(hermes)
-    }
-  }
-  return named((await api.get<{ profiles: P[] }>('/api/profiles', on(hermes))).profiles)
+  const { profiles } = await rpc<{ profiles: P[] }>('profiles.list', params, undefined, hermes)
+  const listed = await withLastMoves(await withModels(profiles, hermes), hermes, details ?? rosterDetails(hermes))
+  return listed.map((p) => ({ ...p, name: agentIdOn(hermes, p.name) }))
 }
 
 /**
  * Sets the thinking level an agent's new chats start at, which Hermes keeps in the agent's settings.
- * A gateway Hermes (1.0 on) takes it only said in one of the agent's chats, so there Murmur puts it
+ * A gateway Hermes takes it only said in one of the agent's chats, so there Murmur puts it
  * in the settings itself, where Hermes would.
  */
 export async function setThinkingDefault(agentId: string, effort: string) {
@@ -61,7 +47,7 @@ export async function setThinkingDefault(agentId: string, effort: string) {
 }
 
 /**
- * A gateway Hermes (1.0 on) lists its other agents without what they think with: on its socket, one
+ * A gateway Hermes lists its other agents without what they think with: on its socket, one
  * agent doesn't read another's settings. Its dashboard's list still says, so that fills them in.
  */
 async function withModels<P extends ListedProfile>(profiles: P[], hermes: string | null) {
@@ -119,7 +105,7 @@ function lastMove(hermes: string | null, profile: string, chat: ListedChat, deta
   return read
 }
 
-/** On newer releases the roster can give the start of a turn instead of the reply's time. */
+/** A gateway Hermes's roster can give the start of a turn instead of the reply's time. */
 async function withLastMoves<P extends ListedProfile>(profiles: P[], hermes: string | null, details: RosterDetails) {
   // Keep only the chats this roster can ask for again. A fixed queue evicts
   // the next chat we'll need on every pass through a long list.

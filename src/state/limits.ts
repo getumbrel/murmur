@@ -126,39 +126,3 @@ function resetText(at: Date, now: Date) {
   if (days <= 7) return `resets ${at.toLocaleDateString(undefined, { weekday: 'short' })}`
   return `resets ${at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
 }
-
-// ── Hermes before 0.22 ──────────────────────────────────────────────────────
-// Its services don't carry `usage`; the plan only shows in session.usage's
-// account lines, as text.
-
-// "Weekly: 96% remaining (4% used) • resets in 6d 15h (2026-10-20 05:01 UTC)"
-const LINE = /^(.+?): (\d+)% remaining.*?resets in (.+?) \(/
-
-/** The ChatGPT plan from session.usage's account_lines; null when nothing in them reads as one. */
-export function planFromAccountLines(lines: unknown, now = Date.now()): PlanUsage | null {
-  if (!Array.isArray(lines)) return null
-  const windows: PlanWindow[] = []
-  for (const line of lines) {
-    if (typeof line !== 'string') continue
-    // Only the ChatGPT plan (the main agent may be thinking with something else).
-    const provider = /^Provider: (\S+)/.exec(line)?.[1]
-    if (provider && provider !== 'openai-codex') return null
-    const m = LINE.exec(line)
-    if (!m) continue
-    // The relative part is timezone-proof; the stamp is in the container's zone.
-    const n = (unit: string) => Number(new RegExp(`(\\d+)${unit}`).exec(m[3])?.[1] ?? 0)
-    const ms = ((n('d') * 24 + n('h')) * 60 + n('m')) * 60_000
-    windows.push({
-      label: m[1].trim(),
-      left: Math.max(0, Math.min(100, Number(m[2]))),
-      resetsAt: ms ? new Date(now + ms) : undefined,
-    })
-  }
-  return windows.length ? { windows } : null
-}
-
-/** A Hermes older than 0.22, from /api/status's version ("0.21.5"). */
-export function reportsPlanAsText(version: string | undefined) {
-  const [major, minor] = (version ?? '').split('.').map(Number)
-  return Number.isFinite(minor) && major === 0 && minor < 22
-}

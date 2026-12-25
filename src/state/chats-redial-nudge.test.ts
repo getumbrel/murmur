@@ -50,10 +50,10 @@ const submits = () => rpc.mock.calls.filter(([method]) => method === 'prompt.sub
 const ASKED = [{ id: 1, role: 'user', timestamp: 1, content: 'Find me a flight to Lisbon' }]
 const ANSWERED = [...ASKED, { id: 2, role: 'assistant', timestamp: 2, content: 'TAP at 9:40.' }]
 
-/** How Hermes turns a nudge away: 0.21–0.23 before the chat's agent is up (4010), 1.0 once the reply is over. */
+/** How Hermes turns a nudge away: before the chat's agent is up (4010, where the dashboard keeps the chats), or once the reply is over. */
 const turnsAway = {
-  'Hermes 0.23 and older': () => Promise.reject(Object.assign(new Error('agent does not support steer'), { code: 4010 })),
-  'Hermes 1.0': () => Promise.resolve({ status: 'rejected' }),
+  'too early': () => Promise.reject(Object.assign(new Error('agent does not support steer'), { code: 4010 })),
+  'too late': () => Promise.resolve({ status: 'rejected' }),
 }
 
 const onScreen: string[] = []

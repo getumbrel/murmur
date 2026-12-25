@@ -28,7 +28,6 @@ import { agentZone, ensureAgentTimezone } from '@/state/timezone'
 import {
   dayPreset,
   hhmm,
-  isoInZone,
   landsAt,
   nextOccurrence,
   parseSchedule,
@@ -76,7 +75,7 @@ type RawJob = Reporting & {
   failure_streak?: number
   deliver?: string
   created_at?: string
-  /** The timezone Hermes works its schedule out in, when the routine has its own (0.23.2 on). */
+  /** The timezone Hermes works its schedule out in, when the routine has its own. */
   timezone?: string | null
 }
 
@@ -216,10 +215,10 @@ function toRoutine(j: RawJob, agentId: string): Routine {
 
 type Kept = { name: string; is_default: boolean; ui_meta?: Record<string, unknown> | null; ui_meta_revisions?: Record<string, number> | null }
 
-/** What the agent holds right now: Murmur's notes on its routines, and the record's revision (none on an older Hermes). */
+/** What the agent holds right now: Murmur's notes on its routines, and the record's revision. */
 async function keptBy(agentId: string) {
   const agent = (await listProfiles<Kept>({ include_sessions: false }, hermesOf(agentId))).find((x) => x.name === agentId)
-  return { notes: routineNotes(agent?.ui_meta?.[ROUTINE_NOTES]), revision: agent?.ui_meta_revisions?.[ROUTINE_NOTES] }
+  return { notes: routineNotes(agent?.ui_meta?.[ROUTINE_NOTES]), revision: agent?.ui_meta_revisions?.[ROUTINE_NOTES] ?? 0 }
 }
 
 /** What Murmur has noted on an agent's routines; nothing when the agent can't be read. */
@@ -246,7 +245,7 @@ async function note(agentId: string, routineId: string, change: (note: RoutineNo
     const res = await rpc<{ applied?: { ui_meta?: boolean } }>('profiles.configure', {
       name: agentId,
       ui_meta: { [ROUTINE_NOTES]: withNote(notes, routineId, change, live) },
-      ...(revision !== undefined && { ui_meta_expected_revisions: { [ROUTINE_NOTES]: revision } }),
+      ui_meta_expected_revisions: { [ROUTINE_NOTES]: revision },
     })
     if (res.applied?.ui_meta !== false) return
     if (tries === TRIES) throw new Error('Hermes didn’t save the change.')
@@ -307,7 +306,7 @@ type SessionRow = {
   pinned?: boolean
   title?: string | null
   source?: string | null
-  /** The routine a run belongs to, from Hermes 0.22.3 on (a run's own row, and its routine's runs). */
+  /** The routine a run belongs to (on a run's own row, and its routine's runs). */
   cron_job_id?: string | null
   started_at?: number
   ended_at?: number | null
@@ -368,10 +367,10 @@ export async function fetchRoutineRuns(agentId: string, signal?: AbortSignal) {
 }
 
 // ── Which chats are runs ────────────────────────────────────────────────────
-// Up to Hermes 0.22.2 a run's id names its routine. From 0.22.3 a run is named
-// for its own execution (`local-…`, like Hermes Desktop's chats), so Hermes is
-// asked: only its scheduler makes chats from "cron", and it says whose they
-// are. A chat never stops being what it is, so each answer is kept.
+// A run is named for its own execution (`local-…`, like Hermes Desktop's
+// chats), so Hermes is asked: only its scheduler makes chats from "cron", and
+// it says whose they are. (Only a run from before Hermes 0.22.3 says it by its
+// id.) A chat never stops being what it is, so each answer is kept.
 
 /** A chat that's one of a routine's runs, and that routine; null for any other chat. */
 export type RunOf = { routineId?: string } | null
@@ -490,7 +489,7 @@ export async function fetchRunResult(agentId: string, runId: string): Promise<Ru
   const res = await api.get<{ messages?: Row[] }>(
     `/api/sessions/${encodeURIComponent(runId)}/messages?${p(agentId)}&order=latest&limit=20`,
   )
-  const rows = (res.messages ?? []).sort((a, b) => (a.timestamp ?? a.id ?? 0) - (b.timestamp ?? b.id ?? 0))
+  const rows = res.messages ?? []
   const said = rows.filter((r) => r.role === 'assistant' && r.content?.trim())
   const text = (said.at(-1)?.content ?? '').trim()
   // A failed turn's words are Hermes's stock apology, not a result.
@@ -631,36 +630,19 @@ function setRunning(id: string, on: boolean) {
 
 /**
  * Hermes works out "next run" in the timezone each of its processes read when
- * it started, which is stale (UTC) right after Murmur fills one in. For
- * time-of-day routines Murmur works the next occurrence out itself and pins
- * it whenever Hermes's answer lands on the wrong wall-clock time.
+ * it started, which is stale (UTC) right after Murmur fills one in. So a
+ * time-of-day routine whose answer lands on the wrong wall-clock time gets a
+ * timezone of its own, which Hermes then works it out in.
  */
-function pinFor(when: When | null, theirs: string | null | undefined, zone: string): Record<string, string> {
-  if (when?.kind !== 'time' || !zone) return {}
-  const at = ms(theirs)
-  if (at && at > Date.now() && landsAt(at, when, zone)) return {}
-  const next = nextOccurrence(when, zone)
-  return next ? { next_run_at: isoInZone(next, zone) } : {}
-}
-
 async function pin(agentId: string, j: RawJob, when: When | null, zone: string) {
-  const { next_run_at } = pinFor(when, j.next_run_at, zone)
-  if (next_run_at) await setNextRun(agentId, j.id, next_run_at, zone).catch(() => {})
+  if (when?.kind !== 'time' || !zone) return
+  const at = ms(j.next_run_at)
+  if (at && at > Date.now() && landsAt(at, when, zone)) return
+  await setZone(agentId, j.id, zone).catch(() => {})
 }
 
-/**
- * Puts a routine's next run where it belongs. Hermes up to 0.23.1 takes the
- * time itself. From 0.23.2 that's Hermes's alone to set, and a routine has a
- * timezone of its own instead, which Hermes works the time out in.
- */
-async function setNextRun(agentId: string, routineId: string, at: string, zone: string) {
-  try {
-    await api.put(job(routineId, agentId), { updates: { next_run_at: at } })
-  } catch (err) {
-    if (!(err instanceof HermesError && err.status === 400)) throw err
-    await api.put(job(routineId, agentId), { updates: { timezone: zone } })
-  }
-}
+const setZone = (agentId: string, routineId: string, zone: string) =>
+  api.put(job(routineId, agentId), { updates: { timezone: zone } })
 
 /** Quietly correct routines whose next run Hermes put on the wrong wall-clock time. */
 async function healNextRuns(agentId: string, list: Routine[]): Promise<Routine[]> {
@@ -681,7 +663,7 @@ async function healNextRuns(agentId: string, list: Routine[]): Promise<Routine[]
       const next = nextOccurrence(when, zone, now)
       if (!next) return
       try {
-        await setNextRun(agentId, r.id, isoInZone(next, zone), zone)
+        await setZone(agentId, r.id, zone)
         fixed.set(r.id, next)
       } catch {
         // Leave it; the next look tries again.
@@ -814,7 +796,7 @@ const RUN_WAIT = 30 * 60_000
  * Run a routine right away. Resolves when the run has finished, with the routine as Hermes has it
  * then: nothing when it was running already, or went with its run, as a one-off does.
  *
- * Hermes answers once the run is over, except one whose gateway runs routines (1.0): that answers
+ * Hermes answers once the run is over, except where its gateway runs the routines: then it answers
  * as soon as the run has begun, so Murmur looks again until Hermes has noted it.
  */
 export async function runRoutineNow(routine: Pick<Routine, 'id' | 'agentId'>): Promise<RawJob | undefined> {

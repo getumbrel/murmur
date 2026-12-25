@@ -6,7 +6,7 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, 
 import { useLocation } from 'wouter'
 import { MotionConfig } from 'motion/react'
 import { Info, PencilLine } from 'lucide-react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { changeChatName } from '@/state/search'
 import { toast } from 'sonner'
 import { AskAgainContext, Thread, type AskAgain, type WordStream } from '@/features/chat/thread'
@@ -78,7 +78,7 @@ import {
   type AutoVoice,
   type Voice,
 } from '@/features/talk/voice-setup'
-import { chatModel, useConnection, useReplyControls } from '@/hermes/gateway'
+import { chatModel, useConnection } from '@/hermes/gateway'
 import { useRestarting } from '@/hermes/restarts'
 import { askAgainAt, dontAskAgain, isKept, pendingPress, refreshAskAgain, tryKept, useAskAgain, waitKey } from '@/state/ask-again'
 import { useAwayOn } from '@/state/reach'
@@ -96,7 +96,6 @@ import {
   answerSecret,
   askAside,
   attachmentsOf,
-  canContinue,
   ContinueError,
   continueFrom,
   continueHere,
@@ -534,7 +533,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
 
   // This chat as one of the agent's: pinned, archived, or the main one.
   const listed = useAgentChatList(id ? agentId : undefined, { browsing: false })
-  const shelved = useArchivedChats(id && listed.filing ? agentId : undefined).data
+  const shelved = useArchivedChats(id ? agentId : undefined).data
   const stored = id ? (listed.data?.find((c) => c.id === id) ?? shelved?.find((c) => c.id === id)) : undefined
   const act = useChatActions(agentId)
   const [renaming, setRenaming] = useState<AgentChat | null>(null)
@@ -806,14 +805,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
 
   // Continue in a new chat, under a reply: the chat up to there becomes one of its own, and
   // you're in it. While it's made, what came after the reply falls away; if it can't be, it
-  // all comes back and you're where you were. Offered where this Hermes can do it, and not in
-  // a routine's run, which is a report.
-  const canCarryOn = useQuery({
-    queryKey: ['can-continue-chats', hermesOf(agentId)],
-    queryFn: () => canContinue(hermesOf(agentId)),
-    staleTime: Infinity,
-    retry: false,
-  }).data
+  // all comes back and you're where you were. Not offered in a routine's run, which is a report.
   const [cut, setCut] = useState<{ chat: string; item: string }>()
   /** The chat made that way just now: its "Continued from" line opens into place. */
   const [continued, setContinued] = useState<string>()
@@ -849,7 +841,6 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
   const inCall = useTalk((s) => s.open && ours(s))
   const callAction = useCallAction(agentId, inCall)
   const working = !!id && busy && !inCall && !runOfChat
-  const controls = useReplyControls(hermes, working && connected)
   const onWaiting = useCallback(async (itemId: string, action: 'now' | 'edit' | 'back') => {
     if (!id || getChat(id)?.profile !== agentId) return
     const at = visit.current
@@ -1017,7 +1008,6 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
   // deleted, it's left for the list it was in (on a wide screen, the agent's main chat).
   const options = stored
     ? chatOptions(stored, act, {
-        filing: listed.filing,
         rename: setRenaming,
         leave: () => wide ? navigate(act.away(stored)) : navigate(up, { state: 'back' }),
       }).menu
@@ -1157,7 +1147,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
             onOlder={id && chat?.older ? () => loadOlder(id) : undefined}
             waiting={!connected}
             onWaiting={id && !inCall ? onWaiting : undefined}
-            sendNow={connected && !!controls?.steer}
+            sendNow={connected}
             lead={
               id && agent && runOfChat ? (
                 <RunHeader
@@ -1268,7 +1258,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
             onDismiss={id ? (itemId) => dismissItem(id, itemId) : undefined}
             onReact={id ? (itemId, emoji) => void react(id, itemId, emoji).catch(() => toast.error('Couldn’t react to that. Try again.')) : undefined}
             onStopHelper={id ? (helper) => void stopHelper(id, helper).catch(() => toast.error('Couldn’t stop that helper. Try again.')) : undefined}
-            onContinue={id && canCarryOn && runOfChat === null ? carryOn : undefined}
+            onContinue={id && runOfChat === null ? carryOn : undefined}
             cut={cut && cut.chat === id ? cut.item : undefined}
             onQuote={typable ? onQuote : undefined}
             footer={
@@ -1279,7 +1269,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
                 reply={working && id && agent ? {
                   name: agent.name,
                   ask: (text) => void sendNext(id, text),
-                  change: connected && controls?.redirect && status !== 'waiting' ? (text) => changeCourse(id, text) : undefined,
+                  change: connected && status !== 'waiting' ? (text) => changeCourse(id, text) : undefined,
                 } : undefined}
                 onStop={id ? () => void stop(id) : starting ? stopMaking : undefined}
                 busy={busy}

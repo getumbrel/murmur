@@ -1,8 +1,8 @@
 // Murmur beside the Hermes Agent app's own chat (its dashboard's Chat tab), on
 // a Hermes whose gateway keeps its chats: both attached to one chat at once.
 // What's sent in one shows in the other, and a question answered in one goes
-// away in the other. (Before 1.0, each dashboard tab kept its own copy of a
-// live chat, and Hermes didn't tell one tab another had answered.)
+// away in the other. (Where the dashboard keeps the chats, each of its tabs has
+// its own copy of a live chat, and isn't told that another answered.)
 
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'

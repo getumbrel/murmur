@@ -4,12 +4,12 @@
 // reading a chat here tells Hermes (shareSeen, in state/status.ts), and a chat
 // read on another device comes back read: with the lists (heardReads), or
 // asked about when it looks new here (askRead). This device keeps its own
-// marks as well, so a look counts at once, offline, and on a Hermes too old
-// to keep them. Chats nobody has looked at count from the first time Murmur
-// ran here, so a fresh install doesn't light everything up: of those only an
-// agent's newest can be new, or what a routine found. One you've looked at can
-// be new again however many have moved since. Groups keep their own mark (the
-// room's log position) in state/groups.
+// marks as well, so a look counts at once, and offline. Chats nobody has
+// looked at count from the first time Murmur ran here, so a fresh install
+// doesn't light everything up: of those only an agent's newest can be new, or
+// what a routine found. One you've looked at can be new again however many
+// have moved since. Groups keep their own mark (the room's log position) in
+// state/groups.
 
 import { create } from 'zustand'
 import { api, within } from '@/hermes/rest'
@@ -81,7 +81,7 @@ onHermesIds(() => {
 
 const MAX_SEEN = 400
 
-/** Keep a fallback for offline and older servers. Only compare shared marks with one another. */
+/** Keep a fallback for offline. Only compare shared marks with one another. */
 function raise(marks: Record<string, number>, server?: string | null, fromHermes = false) {
   const before = useSeen.getState().seen
   useSeen.setState((s) => {
@@ -173,11 +173,7 @@ export function readsOn(server: string | null) {
   }
 }
 
-/** Whether each Hermes keeps how far a chat has been read, once one of its answers has said. */
-const keepsReads = new Map<string | null, boolean>()
-
 onForgetKeptFor((server, clearStorage) => {
-  keepsReads.delete(server)
   const since = Date.now()
   useSeen.setState((state) => {
     const seen = { ...state.seen }
@@ -210,7 +206,7 @@ export async function askRead(chats: readonly { id: string; at: number; agent: s
   const asked = new Set<string>()
   const ask = chats.filter((c) => {
     const key = `${c.agent}\n${c.id}`
-    if (asked.has(key) || keepsReads.get(hermesOf(c.agent)) === false) return false
+    if (asked.has(key)) return false
     asked.add(key)
     // A fast phone can make even a later reply look read while we wait for Hermes's mark.
     const mark = state.shared[readKey(c.id, hermesOf(c.agent))]
@@ -240,10 +236,7 @@ export async function askRead(chats: readonly { id: string; at: number; agent: s
     batch.push({ id, last_read_at: row.last_read_at })
     batches.set(server, batch)
   }
-  for (const [server, rows] of batches) {
-    keepsReads.set(server, rows.some(row => row.last_read_at !== undefined))
-    heardReads(rows, server)
-  }
+  for (const [server, rows] of batches) heardReads(rows, server)
 }
 
 export function setViewingChat(chatId: string | undefined, profile?: string) {

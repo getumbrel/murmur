@@ -58,9 +58,8 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => void stored.delete(k),
 })
 
-const { continueHere, getChat, leaveChat, loadOlder, openChat, send, sendHidden, sendNext, stopHelper, undo, useChats, wireChats } =
+const { getChat, leaveChat, loadOlder, openChat, send, sendHidden, sendNext, stopHelper, undo, useChats, wireChats } =
   await import('./chats')
-const { rpc } = await import('@/hermes/gateway')
 const { Helpers } = await import('@/features/chat/helpers')
 /** A time on a card, as words on it: "6s", "2m 46s". */
 const CLOCK = />[^<]*\b\d+[smh]\b[^<]*</
@@ -272,32 +271,6 @@ describe('helpers back in a wake Hermes joined your next message onto', () => {
     }
   })
 
-  it('are copied as your message, without the report, by a Hermes that can’t copy a chat itself', async () => {
-    const created = vi.fn(async (_: unknown) => ({ stored_session_id: 'copied' }))
-    const was = vi.mocked(rpc).getMockImplementation()!
-    wireOf.mockImplementation(async () => undefined)
-    vi.mocked(rpc).mockImplementation(async (method: string, params?: Record<string, unknown>) => {
-      if (method === 'session.branch_stored') throw Object.assign(new Error('no such method'), { code: -32601 })
-      return method === 'session.create' ? created(params) : was(method, params)
-    })
-    try {
-      history([...sent(1), summary, joined(), reply])
-      await openChat('copy-joined', 'default')
-      await settle()
-      await continueHere('copy-joined')
-      expect(created.mock.calls[0][0]).toMatchObject({
-        messages: [
-          { role: 'user', content: 'Look into Prado' },
-          { role: 'assistant', content: 'Two helpers are on it.' },
-          { role: 'user', content: 'Book it' },
-          { role: 'assistant', content: 'Booked for eight.' },
-        ],
-      })
-    } finally {
-      vi.mocked(rpc).mockImplementation(was)
-      wireOf.mockReset().mockRejectedValue(new TypeError('wireOf is not a function'))
-    }
-  })
 })
 
 describe('a chat opened again after its connection was let go', () => {
@@ -419,12 +392,7 @@ describe('helpers with no word back', () => {
     expect(helpers('quiet')).toEqual(['unheard', 'unheard'])
   })
 
-  it('aren’t vouched for by a Hermes that can’t say, nor called out working or given up on while it can’t be asked', async () => {
-    roster.mockRejectedValue(Object.assign(new Error('Method not found'), { code: -32601 }))
-    history(sent(1))
-    await openChat('older', 'default')
-    await settle()
-    expect(helpers('older')).toEqual(['unheard', 'unheard'])
+  it('aren’t called out working or given up on while Hermes can’t be asked', async () => {
     roster.mockRejectedValue(new Error('socket closed'))
     history(sent(1))
     await openChat('unreachable', 'default')

@@ -34,9 +34,8 @@ type ToolsetRow = { name: string; enabled: boolean }
 
 const q = (profile: string) => `?profile=${encodeURIComponent(profile)}`
 
-/** The ChatGPT row in Hermes' picture-service list ("OpenAI (Codex auth)" in v0.21). */
-const chatgptRow = (c: ImageConfig) =>
-  c.providers.find((p) => p.post_setup === 'openai_codex') ?? c.providers.find((p) => /codex/i.test(p.name))
+/** The ChatGPT row in Hermes' picture-service list ("OpenAI (Codex auth)"). */
+const chatgptRow = (c: ImageConfig) => c.providers.find((p) => p.post_setup === 'openai_codex')
 
 async function read(profile: string) {
   const [toolsets, config] = await Promise.all([

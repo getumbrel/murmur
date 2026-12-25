@@ -2,9 +2,9 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatItem } from '@/features/chat/types'
 import type { GatewayEvent } from '@/hermes/gateway'
 
-// Which saved message is yours. Hermes 0.23 and older say so when they take it; a gateway Hermes
-// (1.0) can't yet, and names it at its turn's end instead, by the name it was sent under. Of two
-// sent before the first reply starts, the first reply's is the first one's.
+// Which saved message is yours. Where the dashboard keeps the chats, Hermes says so when it takes
+// it; a gateway Hermes can't yet, and names it at its turn's end instead, by the name it was sent
+// under. Of two sent before the first reply starts, the first reply's is the first one's.
 
 const get = vi.fn(async () => ({ messages: [] as unknown[] }))
 const rpc = vi.fn()
@@ -41,7 +41,7 @@ beforeEach(() => {
   rpc.mockImplementation(async (method: string) => {
     if (method === 'session.resume') return { session_id: 'rt', running: false }
     // The reply under way can't take it in yet: it goes as a message of its own.
-    if (method === 'session.steer') throw Object.assign(new Error('not running'), { code: 4009 })
+    if (method === 'session.redirect' || method === 'session.steer') throw Object.assign(new Error('not running'), { code: 4009 })
     if (method === 'prompt.submit') return { status: sent++ ? 'queued' : 'streaming', submission_id: `sub-${sent}` }
     return {}
   })

@@ -28,7 +28,7 @@ import { SESSION_CHECK, hermesHeaders } from '@/hermes/rest'
 import { atAddress } from './connection'
 import type { ChatItem } from '@/features/chat/types'
 import { useChats, type Chat } from '@/state/chats'
-import { clearDeletedChats, deletedChats, forgetKeptChat, onForgetKeptFor, rewriteKeptList } from '@/state/kept'
+import { deletedChats, forgetKeptChat, onForgetKeptFor, rewriteKeptList } from '@/state/kept'
 
 export type { Said }
 
@@ -36,28 +36,13 @@ const NONE: Record<string, Said> = Object.freeze({}) as Record<string, Said>
 
 // ── Asking Murmur's server ─────────────────────────────────────────────────
 
-/**
- * What the server last said: each chat's line, whether it was still reading,
- * and its tag for the lot. `unknown`: it's a server that keeps no lines, and
- * this stands in for an answer.
- */
-export type Known = { said: Record<string, Said>; reading: boolean; tag: string; unknown?: true }
+/** What the server last said: each chat's line, whether it was still reading, and its tag for the lot. */
+export type Known = { said: Record<string, Said>; reading: boolean; tag: string }
 
 type Answer = { said?: unknown; unavailable?: unknown; reading?: unknown; tag?: unknown; same?: unknown; error?: unknown }
 
-const NOTHING: Known = { said: NONE, reading: false, tag: '', unknown: true }
-
 /** While the server's still reading chats, asked again this often. */
 const READING_MS = 1500
-
-/**
- * An older Murmur server (a phone's app can be ahead of it) doesn't keep
- * these: rows go without, and it isn't asked again until the app next loads.
- * What this device kept from a server that did is left where it is.
- */
-let unknown = false
-/** The server has answered since the app loaded: it keeps them, whatever one request comes back as. */
-let answered = false
 
 /** Under the agent's chats, so what refreshes the list refreshes its lines. */
 export const saidKey = (agentId: string | undefined) => ['chats', agentId, 'said'] as const
@@ -90,7 +75,6 @@ function linesIn(said: object): Record<string, Said> {
  * The same goes for an answer a chat deleted on this device was still in.
  */
 export async function fetchSaid(agentId: string, have?: Known, { collecting = false, signal, offset }: { collecting?: boolean; signal?: AbortSignal; offset?: number } = {}): Promise<Known> {
-  if (unknown) return NOTHING
   const query = `agent=${encodeURIComponent(profileOf(agentId))}${have?.tag ? `&have=${encodeURIComponent(have.tag)}` : ''}${collecting ? '&poll=1' : ''}${offset ? '&offset=' + offset : ''}`
   const res = await fetch(`/murmur/said?${query}`, {
     cache: 'no-store',
@@ -100,13 +84,7 @@ export async function fetchSaid(agentId: string, have?: Known, { collecting = fa
   const data = (await res.json().catch(() => null)) as Answer | null
   if (data?.error === 'hermes_gone') window.dispatchEvent(new Event(HERMES_GONE))
   if (res.status === 401 && data?.error === 'signed_out') window.dispatchEvent(new Event(SESSION_CHECK))
-  // From a server that has answered before, a 404 is a stumble like any other: the lines stay as they were.
-  if (res.status === 404 && !answered) {
-    unknown = true
-    return NOTHING
-  }
   if (!res.ok || !data) throw new Error('said')
-  answered = true
   const reading = !!data.reading
   // (Only of lines it was told the tag of: said of any others, "the same" isn't an answer.)
   if (data.same && have?.tag) return stillHere(agentId, have.reading === reading ? have : { ...have, reading })
@@ -124,12 +102,6 @@ export async function fetchSaid(agentId: string, have?: Known, { collecting = fa
     }
   }
   return stillHere(agentId, { said, reading, tag: theirs && typeof data.tag === 'string' ? data.tag : '' })
-}
-
-/** For tests: as if the app had just loaded. */
-export function forgetUnknown() {
-  unknown = answered = false
-  clearDeletedChats()
 }
 
 /** This device is changing what it holds, there and then: whoever watches for the server's answers isn't to take that for one. */
@@ -181,7 +153,7 @@ export function forgetSaid(agentId: string, chat?: string, tellServer = true) {
       if (state.isInvalidated) void watching.invalidateQueries({ queryKey: key, exact: true, refetchType: 'none' })
     }
   }
-  if (unknown || !tellServer) return
+  if (!tellServer) return
   const query = `agent=${encodeURIComponent(profileOf(agentId))}${chat ? `&chat=${encodeURIComponent(chat)}` : ''}`
   try {
     const { headers, hermes } = atAddress(hermesOf(agentId))
@@ -286,8 +258,6 @@ export function saidOnDevice(chats: Record<string, Pick<Chat, 'id' | 'profile' |
 //         apart, so this device's stands for a short grace, by its own clock
 //         and nobody else's. Then the server is asked once more, and what it
 //         says once it's done reading is the line.
-//     A server from before its lines said which reading they're from is only
-//     ever behind: its older line stands down to nothing but a newer one.
 //
 // "The same" is by a line's words and whose they are. Two of the server's own
 // lines can also be told apart by their times, both being Hermes's: so the
@@ -426,7 +396,7 @@ export function serverSaid(agentId: string, said: Record<string, Said>, { readin
     // The very line it had when this device learned its own, whatever that line reads like; or another this device knows to be older.
     const theSame = !!theirs && !!mine.against && theirs.at === mine.against.at && words === wordsOf(mine.against)
     if (theSame || (words !== wordsOf(mine.line) && mine.behind.has(words))) {
-      // From the reading it was from then (or with nothing to say which): it hasn't read the chat since.
+      // From the reading it was from then, or no line for the chat at all: it hasn't read it since.
       if (theirs?.v === undefined || theirs.v === mine.against?.v) continue
       // It has, and this still isn't what it says: this device's line has its grace, and then the server's word, once it's done reading, is the word.
       mine.doubted ??= now

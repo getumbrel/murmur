@@ -3,10 +3,10 @@ import { gatewayWire } from '@shared/chat-wire.ts'
 import type { ChatItem } from '@/features/chat/types'
 import type { GatewayEvent } from '@/hermes/gateway'
 
-// Changing your last message and asking again. Hermes 0.23 and older cut the chat and take the new
-// words in one go; a gateway Hermes (1.0) cuts it first, then takes them. If they then don't go,
-// the chat stays as Hermes has it, the new words there to try again: not the old thread back, which
-// Hermes no longer has.
+// Changing your last message and asking again. Where the dashboard keeps the chats, Hermes cuts the
+// chat and takes the new words in one go; a gateway Hermes cuts it first, then takes them. If they
+// then don't go, the chat stays as Hermes has it, the new words there to try again: not the old
+// thread back, which Hermes no longer has.
 
 const SAVED = [
   { id: 1, role: 'user', timestamp: 1, content: 'Plan a trip to Lisbon' },
@@ -71,7 +71,7 @@ describe('an edit that doesn’t go', () => {
     expect(shown(getChat(id)!.items)).toEqual(['user: Plan a trip to Porto'])
   })
 
-  it('on Hermes 0.23 and older, which cut nothing: the chat as it was', async () => {
+  it('where the dashboard keeps the chats, and cut nothing: the chat as it was', async () => {
     const { id, mine } = await opened(() => Promise.reject(lost(false)))
     await expect(resend(id, mine.id, 'Plan a trip to Porto')).rejects.toThrow('Lost connection')
     expect(shown(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'assistant: Day one: Alfama.'])

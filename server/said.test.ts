@@ -57,7 +57,7 @@ function fakeHermes() {
     slow: 0,
     /** How long each answer takes, on the clock Murmur's server goes by. */
     takes: 0,
-    /** Whether it tags its lists, and says so when one hasn't changed (Hermes 1.0). */
+    /** Whether its lists arrive tagged, for it to say so when one hasn't changed. */
     tags: true,
     /** Lists it didn't send again, the one asked for being the one it sent before. */
     same: 0,
@@ -66,10 +66,6 @@ function fakeHermes() {
     agents: undefined as string[] | undefined,
     /** How often it was asked who they are. */
     asked: 0,
-    /** How a page of messages says it's ordered (Hermes 1.0 says; an older one doesn't). */
-    order: undefined as string | undefined,
-    /** An older Hermes: its latest pages come newest first. */
-    backwards: false,
     /** Called as each page of messages is about to be answered. */
     onRead: undefined as ((chat: string) => void) | undefined,
   }
@@ -107,8 +103,7 @@ function fakeHermes() {
       state.onRead?.(id)
       const rows = state.rows[id] ?? []
       const end = Math.max(0, rows.length - offset)
-      const messages = rows.slice(Math.max(0, end - limit), end)
-      return { messages: state.backwards ? messages.reverse() : messages, ...(state.order && { pagination: { order: state.order } }) }
+      return { messages: rows.slice(Math.max(0, end - limit), end) }
   }
   const hermes = {
     read,
@@ -425,7 +420,7 @@ describe('the last thing said in each chat', () => {
     state.rows.c1.length = 2
     state.chats = [{ id: 'c1', last_active: 10, message_count: 2 }]
     expect((await again()).said.c1).toMatchObject({ text: 'first', at: 2000, by: 'agent' })
-    // An older Hermes could give a new message the id of one taken back: it's read as itself.
+    // Were a new message given the id of one taken back, it's read as itself.
     state.rows.c1.push({ id: 3, role: 'user', content: 'c', timestamp: 5 }, { id: 4, role: 'assistant', content: 'third', timestamp: 6 })
     state.chats = [{ id: 'c1', last_active: 11, message_count: 4 }]
     expect((await again()).said.c1.text).toBe('third')
@@ -1053,24 +1048,14 @@ describe('a chat Hermes changed where it stood', () => {
     expect(state.read).toEqual([`bot:${TAIL[0]}@0`])
   })
 
-  it('takes Hermes’s word for how a page is ordered, and tells an older Hermes’s from its rows', async () => {
+  it('reads a page in the order Hermes gives it, whatever the ids and times of its rows', async () => {
     const { state, said } = setup()
     state.chats = [{ id: 'c1', last_active: 10, message_count: 2 }]
-    // Reading order, Hermes says, whatever the ids and times of the rows make it look like.
-    state.order = 'latest'
     state.rows.c1 = [
       { id: 9, role: 'user', content: 'Asked first', timestamp: 5 },
       { id: 3, role: 'assistant', content: 'Answered last', timestamp: 4 },
     ]
     expect((await said.answer('h1', 'default')).said.c1.text).toBe('Answered last')
-
-    // An older Hermes said nothing, and gave its latest pages newest first.
-    const older = fakeHermes()
-    older.state.backwards = true
-    older.state.chats = [{ id: 'c1', last_active: 10, message_count: 2 }]
-    older.state.rows.c1 = [you('Asked first', 4), agent('Answered last', 5)]
-    const from = create({ hermes: () => older.hermes, file: (id) => join(dir, 'said', `older-${id}.json`), now: () => clock })
-    expect((await from.answer('h1', 'default')).said.c1.text).toBe('Answered last')
   })
 })
 
@@ -1512,7 +1497,7 @@ describe('what can go wrong around it', () => {
     state.chats = [{ id: 'c1', last_active: 10, message_count: 2 }]
     state.rows.c1 = [you('q'), agent('a')]
     await said.answer('h1', 'default')
-    // An older Hermes lists no chats for such a name and says no more: what's held for it goes within a couple of minutes.
+    // Were it to list no chats for such a name and say no more, what's held for it goes within a couple of minutes.
     state.chats = []
     for (let n = 0; n < 40; n++) await said.answer('h1', `noone${n}`)
     expect(said.held()).toBe(41)

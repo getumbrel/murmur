@@ -5,14 +5,13 @@ vi.mock('@/hermes/gateway', () => ({ rpc: vi.fn() }))
 vi.mock('@/lib/desktop', () => ({ isDesktop: false }))
 
 const { CATALOG } = await import('./apps-catalog')
-const { addressOf, arrange, isOffered } = await import('./apps')
+const { addressOf, arrange } = await import('./apps')
 
 const named = (name: string) => CATALOG.find((a) => a.name === name)!
 
 describe('Murmur’s catalog', () => {
-  it('offers every app in it, once each', () => {
+  it('has each app once', () => {
     expect(CATALOG.length).toBeGreaterThan(50)
-    expect(CATALOG.filter((a) => !isOffered(a)).map((a) => a.name)).toEqual([])
     expect(new Set(CATALOG.map((a) => a.name)).size).toBe(CATALOG.length)
   })
 

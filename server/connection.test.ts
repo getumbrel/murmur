@@ -43,7 +43,7 @@ describe('a Hermes signed in to with single sign-on', () => {
       provider: 'self-hosted',
     }
   }
-  let version = '0.22.7'
+  let version = '1.0.0'
   const fake = http.createServer(async (req, res) => {
     const path = new URL(req.url ?? '', 'http://x').pathname
     if (path === '/builtin/api/health') return json(res, 200, { version })
@@ -96,7 +96,7 @@ describe('a Hermes signed in to with single sign-on', () => {
   afterAll(() => fake.close())
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'murmur-sso-'))
-    version = '0.22.7'
+    version = '1.0.0'
     resetSignIns()
     await start()
   })
@@ -163,43 +163,43 @@ describe('a Hermes signed in to with single sign-on', () => {
   })
 
   it('recognises an older Hermes both nearby and built in, before signing in', async () => {
-    version = '0.22.6'
+    version = '0.23.6'
     await murmur.close()
     await start({ MURMUR_FIND_HERMES: `Studio=${HERMES}`, MURMUR_BUILTIN_HERMES_URL: `${HERMES}/builtin` })
     const setup = () => call('GET', '/murmur/setup?again=1')
-    const old = { version, minVersion: '0.22.7' }
+    const old = { version, minVersion: '1.0.0' }
     const { body } = await setup()
     expect(body).toMatchObject({
       builtin: { ...old, state: 'outdated' },
       found: [{ ...old, name: 'Studio', outdated: true, fromImage: true }],
     })
-    version = '0.22.7'
+    version = '1.0.0'
     const [found] = (await setup()).body.found
     expect(found).toMatchObject({ version, needsSignIn: true })
     expect(found).not.toHaveProperty('outdated')
   })
 
   it('refuses an old Hermes without adding it or changing a saved connection', async () => {
-    version = '0.22.6'
+    version = '0.23.6'
     const connect = async () => call('POST', '/murmur/connections', { url: HERMES, signIn: await signIn() })
-    const old = { hermesVersion: version, minVersion: '0.22.7', outdated: true }
+    const old = { hermesVersion: version, minVersion: '1.0.0', outdated: true }
     expect(await connect()).toMatchObject({
       status: 422,
-      body: { ...old, error: 'This is Hermes 0.22.6. Update it to 0.22.7 or newer, then try again.' },
+      body: { ...old, error: 'This is Hermes 0.23.6. Update it to 1.0.0 or newer, then try again.' },
     })
     expect(saved() ?? []).toHaveLength(0)
 
-    version = '0.22.7'
+    version = '1.0.0'
     const added = await connect()
     expect(added.status).toBe(200)
     const before = saved()
     const id = added.body.connection.id
-    version = '0.22.6'
+    version = '0.23.6'
     const changed = await call('PATCH', `/murmur/connections/${id}`, { url: HERMES, signIn: await signIn() })
     expect(changed).toMatchObject({ status: 422, body: old })
     expect(saved()).toEqual(before)
     expect((await call('GET', '/murmur/connection')).body).toMatchObject({ id, ...old })
-    version = '0.22.7'
+    version = '1.0.0'
     const updated = (await call('GET', '/murmur/connection')).body
     expect(updated).toMatchObject({ id, status: 'connected', hermesVersion: version })
     expect(updated).not.toHaveProperty('outdated')

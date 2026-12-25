@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest'
 import { createAskAgain, liftsAt, MARGIN_MS, waitHermes } from '../../server/ask-again.ts'
 import { openSocket, type HermesSocket } from '../../server/socket.ts'
 import { createWatcher, type Moment } from '../../server/watch.ts'
-import { branchChat, canContinue, clearUnread, ContinueError, copyChat, nameCopy, titleTaken, updateChat } from '@/state/chats'
+import { branchChat, clearUnread, ContinueError, copyChat, nameCopy, titleTaken, updateChat } from '@/state/chats'
 import { fetchChatRows } from '@/state/agents'
 import { askRead, isUnread, useSeen } from '@/state/seen'
 import { errandsOf, isYours, sentItems, wakeItems, wakeReason, type SavedRow } from '@/features/chat/wake'
@@ -488,8 +488,8 @@ describe('around a turn', () => {
 
   it('switches one chat’s model and thinking, leaving the agent’s alone', async () => {
     const { runtime } = await newChat(socket)
-    // Hermes 0.22.5 drops a pick that lands while the chat's agent is still being built, so pick once it's up.
-    // (A gateway Hermes builds it for a turn, and takes a pick before.)
+    // A dashboard that keeps the chats drops a pick that lands while the chat's agent is still being built, so
+    // pick once it's up. (A gateway Hermes builds it for a turn, and takes a pick before.)
     if (!GATEWAY) await socket.event('session.info', runtime)
     const { provider } = await api.get('/api/model/options')
     // What chats.ts sends when a chat's model is picked.
@@ -506,19 +506,34 @@ describe('around a turn', () => {
     expect((await api.get('/api/model/info')).model).toBe('murmur-fake-small')
   })
 
-  // On a gateway Hermes the chat keeps its own model and thinking, and says so when it's opened again
-  // (chats.ts restorePick leaves them be there: one picked on another device stays). Hermes 0.23 and
-  // older forget the model once they let the chat go, which this browser puts back.
-  it.runIf(GATEWAY)('keeps a chat’s own model and thinking for when it’s opened again, and says so', async () => {
+  // What a chat was on, for when Hermes has let it go and it's opened again, asked for as chats.ts resume
+  // does. A gateway Hermes keeps it with the chat, and says so, so one picked on another device stays. A
+  // dashboard that keeps the chats opens it on the agent's own again: this browser puts it back (restorePick).
+  it(`${GATEWAY ? 'keeps a chat’s own' : 'forgets a chat’s'} model and thinking for when it’s opened again, and says so`, async () => {
     const { runtime, stored } = await newChat(socket)
+    if (!GATEWAY) await socket.event('session.info', runtime)
     const { provider } = await api.get('/api/model/options')
     await socket.request('config.set', { session_id: runtime, key: 'model', value: `murmur-fake-large --provider ${provider} --session` })
     await socket.request('config.set', { session_id: runtime, key: 'reasoning', value: 'high' })
     await turn(socket, runtime, 'Hi [[say: Hello]]')
+    await socket.request('session.close', { session_id: runtime, profile: 'default' })
     const other = await connect()
     try {
-      const res = await other.request<{ info?: { model?: string; reasoning_effort?: string } }>('session.resume', { session_id: stored, profile: 'default' })
-      expect(res.info).toMatchObject({ model: 'murmur-fake-large', reasoning_effort: 'high' })
+      const res = await other.request<{ session_id: string; info?: { model?: string; reasoning_effort?: string } }>('session.resume', {
+        session_id: stored,
+        profile: 'default',
+        source: 'desktop',
+        omit_messages: true,
+        lazy: true,
+      })
+      if (GATEWAY) expect(res.info).toMatchObject({ model: 'murmur-fake-large', reasoning_effort: 'high' })
+      else expect(res.info).toMatchObject({ model: 'murmur-fake-small' })
+      const ask = `And now? ${runtime} [[say: Still here]]`
+      await turn(other, res.session_id, ask)
+      const mine = (await modelRequests()).filter((r) => r.body.tools?.length && JSON.stringify(r.body.messages ?? []).includes(ask))
+      expect(mine.at(-1)?.body).toMatchObject(
+        GATEWAY ? { model: 'murmur-fake-large', reasoning_effort: 'high' } : { model: 'murmur-fake-small', reasoning_effort: 'medium' },
+      )
     } finally {
       other.close()
     }
@@ -620,8 +635,8 @@ describe('a running turn', () => {
   })
 
   // A nudge with no step left in the reply to take it is answered after that reply, as a reply of its
-  // own, and the reply it came during keeps its words. (Hermes 1.0 answers it in the same turn, from a
-  // first step again, its words going on in the reply's: shared/chat-wire.ts reads that as the old way said it.)
+  // own, and the reply it came during keeps its words. (A gateway Hermes answers it in the same turn, from a
+  // first step again, its words going on in the reply's: shared/chat-wire.ts tells the two apart.)
   it('answers a nudge after the reply it came during, as a reply of its own', async () => {
     const { runtime, stored } = await newChat(socket)
     const from = socket.events.length
@@ -669,10 +684,9 @@ describe('a running turn', () => {
     expect((await history(stored)).map((r) => r.content)).not.toContain('Shorter please')
   })
 
-  // A nudge as the reply wraps up, after its last word: Hermes 1.0 took it in there and kept it until
-  // the next message, answered only then. Umbrel's image turns it away instead (patch-umbrel-late-steer.py
-  // in hermes-agent-umbrel), as 0.23 did. A nudge taken in must be answered before the next question.
-  // Stock 1.0.3 can still answer an accepted nudge after the person's next question.
+  // A nudge as the reply wraps up, after its last word: Hermes's own image can take it in there and keep it
+  // until the next message, answered only then (1.0.3 still did). Umbrel's image turns it away instead
+  // (patch-umbrel-late-steer.py in hermes-agent-umbrel). One taken in must be answered before the next question.
   it.skipIf(!UMBREL_IMAGE)('answers a nudge as a reply wraps up, or turns it away, never keeping it for later', async () => {
     const { runtime, stored } = await newChat(socket)
     const running = async () =>
@@ -929,8 +943,8 @@ describe('a helper sent off', () => {
   }
 
   it('is back once Hermes has summarized the chat it came back in', async () => {
-    // A chat that opens on a step of the agent's: its summary is a message of its own, and Hermes 1.0 saves
-    // the messages it keeps again with no mark or notes, the wake among them (0.23 and the Umbrel image keep them).
+    // A chat that opens on a step of the agent's: its summary is a message of its own, and Hermes saves the
+    // messages it keeps again with no mark or notes, the wake among them (the Umbrel image keeps them).
     const { rows, wake } = await backThenSummarized('Hello [[tool: terminal {"command":"echo hi"}]]')
     readsBack(rows, wake)
   })
@@ -943,8 +957,8 @@ describe('a helper sent off', () => {
     await api.put(config, { config: { compression: { ...before, protect_first_n: 0 } } })
     try {
       const { rows, wake } = await backThenSummarized('Hello [[tool: terminal {"command":"echo hi"}]]')
-      // Hermes shows it without the summary, and unmarked: 0.23 keeps its notes, 1.0 saves it without them
-      // too. The Umbrel image keeps both, and gives it back as what it said.
+      // Hermes shows it without the summary, unmarked and without its notes. The Umbrel image keeps both,
+      // and gives it back as what it said.
       expect(holdsSummary(wake)).toBe(true)
       expect(wake.display_content).toMatch(/^\[ASYNC DELEGATION/)
       if (wake.display_kind) expect([wake.display_kind, wake.content]).toEqual(['async_delegation_complete', wake.display_content])
@@ -1213,13 +1227,9 @@ describe('coming back to a chat', () => {
       const { sessions } = await api.get(`/api/sessions?${q('default')}&limit=20&order=recent`)
       return sessions.find((s: { id: string }) => s.id === stored) as { unread?: boolean; last_read_at?: number | null; last_active: number }
     }
-    // Marked the way Desktop marks it: from Hermes 0.22.3, against the chat's revision.
-    const snapshot = await api.call('GET', `/api/sessions/${stored}/mutation-snapshot?${q('default')}`)
-    const fence =
-      snapshot.status === 200
-        ? { request_id: `unread-${stored}`, expected_revision: snapshot.body.runtime_revision }
-        : {}
-    await api.patch(`/api/sessions/${stored}`, { unread: true, profile: 'default', ...fence })
+    // Marked the way Desktop marks it, against the chat's revision.
+    const { runtime_revision } = await api.get(`/api/sessions/${stored}/mutation-snapshot?${q('default')}`)
+    await api.patch(`/api/sessions/${stored}`, { unread: true, profile: 'default', request_id: `unread-${stored}`, expected_revision: runtime_revision })
     expect(await row()).toMatchObject({ unread: true })
 
     const before = await row()
@@ -1335,7 +1345,7 @@ describe('changing a chat', () => {
 
   /**
    * Where a picture sent from `path` is in the chat it went to: there, on any Hermes but one whose
-   * gateway keeps its chats, which keeps its own copy under the same name (1.0: documents/native-inputs).
+   * gateway keeps its chats, which keeps its own copy under the same name (documents/native-inputs).
    */
   const saved = (path: string) => (GATEWAY ? `/${path.split('/').pop()}` : path)
 
@@ -1405,7 +1415,6 @@ describe('changing a chat', () => {
     const shape = (rows: Row[]) => rows.map((r) => `${r.role}${r.tool_calls?.length ? '+calls' : ''}`)
 
     it('copies it up to a reply, steps and what they found too, and leaves the original alone', async () => {
-      expect(await canContinue(null)).toBe(true)
       const { stored, rows, reply } = await threeTurns()
       const copy = await copyChat(stored, 'default', reply.id)
       expect(copy.id).toMatch(/^\d{8}_\d{6}_[0-9a-f]{6}$/)

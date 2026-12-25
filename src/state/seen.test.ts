@@ -153,15 +153,6 @@ describe('asking Hermes', () => {
     await expect(askRead([{ id: 'lisbon', at: reply, agent: 'default' }])).resolves.toBeUndefined()
     expect(looksNew('lisbon', reply)).toBe(true)
   })
-
-  it('stops asking a Hermes too old to keep how far a chat was read', async () => {
-    const reply = Date.now() - HOUR
-    api.get.mockResolvedValue({ id: 'lisbon', title: 'Lisbon in May' })
-    await askRead([{ id: 'lisbon', at: reply, agent: 'old~atlas' }])
-    await askRead([{ id: 'porto', at: reply, agent: 'old~atlas' }])
-    expect(api.get).toHaveBeenCalledTimes(1)
-    expect(looksNew('lisbon', reply)).toBe(true)
-  })
 })
 
 it('keeps the read marks of two copies on their own servers', async () => {

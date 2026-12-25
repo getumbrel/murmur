@@ -185,13 +185,11 @@ export const keptList = (query: Query) => LISTED.has(String(query.queryKey[0]))
 
 /**
  * An answer that isn't one to keep in a whole one's place: an agent's lines
- * while their server is still reading them (only some may be there yet), and
- * what stands in for them where the server keeps none (state/said.ts).
+ * while their server is still reading them (only some may be there yet).
  */
 function passing(query: Query) {
   if (query.queryKey[0] !== 'chats' || query.queryKey[2] !== 'said') return false
-  const lines = query.state.data as { reading?: unknown; unknown?: unknown } | null | undefined
-  return lines?.reading === true || lines?.unknown === true
+  return (query.state.data as { reading?: unknown } | null | undefined)?.reading === true
 }
 
 const combined = (key: QueryKey) => key[0] === 'groups' || key[0] === 'group-summaries'

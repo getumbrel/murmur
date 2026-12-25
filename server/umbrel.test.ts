@@ -9,12 +9,10 @@ const ID = 'f'.repeat(64)
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
 // umbrelOS's MCP endpoint as the SDK serves it: stateless, answering in one server-sent event.
-// Since 2.1 a photo's ID is `photoId`; the preview before it called it `id`, and turns the other down.
 let umbrel: http.Server
 let url = ''
 const seen: { auth?: string; body: any }[] = []
 let key = KEY
-let named: 'photoId' | 'id' = 'photoId'
 
 beforeAll(async () => {
   umbrel = http.createServer((req, res) => {
@@ -28,9 +26,9 @@ beforeAll(async () => {
       const result =
         body.params.name === 'list_photos'
           ? { content: [{ type: 'text', text: JSON.stringify({ photos: args.albumId === 'trip' ? [{ photoId: ID, kind: 'photo' }] : [], hasMore: false }) }] }
-          : args[named] === ID
-            ? { content: [{ type: 'text', text: JSON.stringify({ [named]: ID }) }, { type: 'image', data: PIXEL, mimeType: 'image/png' }] }
-            : { content: [{ type: 'text', text: `[photos-item-not-found] '${args[named]}'` }], isError: true }
+          : args.photoId === ID
+            ? { content: [{ type: 'text', text: JSON.stringify({ photoId: ID }) }, { type: 'image', data: PIXEL, mimeType: 'image/png' }] }
+            : { content: [{ type: 'text', text: `[photos-item-not-found] '${args.photoId}'` }], isError: true }
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       res.end(`event: message\ndata: ${JSON.stringify({ result, jsonrpc: '2.0', id: body.id })}\n\n`)
     })
@@ -62,22 +60,6 @@ describe('pictures of what an agent found', () => {
       method: 'tools/call',
       params: { name: 'get_photo', arguments: { photoId: ID, image: true }, _meta: { 'io.modelcontextprotocol/clientInfo': { name: 'murmur', version: '0.7.0' } } },
     })
-  })
-
-  it('asks an Umbrel from before 2.1 the way it understands, and remembers', async () => {
-    named = 'id'
-    try {
-      const from = seen.length
-      expect(await fetchPicture(hermes(), 'default', 'umbrel', ID, '0.7.0')).not.toBeNull()
-      expect(seen.slice(from).map((c) => Object.keys(c.body.params.arguments)[0])).toEqual(['photoId', 'id'])
-      expect(await fetchPicture(hermes(), 'default', 'umbrel', ID, '0.7.0')).not.toBeNull()
-      expect(seen.slice(from + 2).map((c) => Object.keys(c.body.params.arguments)[0])).toEqual(['id'])
-      // …and finds its way back once that Umbrel is updated.
-      named = 'photoId'
-      expect(await fetchPicture(hermes(), 'default', 'umbrel', ID, '0.7.0')).not.toBeNull()
-    } finally {
-      named = 'photoId'
-    }
   })
 
   it('finds an Umbrel that was connected again at another address', async () => {

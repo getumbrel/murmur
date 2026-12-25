@@ -7,10 +7,10 @@
 // background service routes every agent through its own file) and caches it
 // for the life of the process. So after filling one in for an agent Hermes
 // has already read, Murmur restarts the background service, once: when this
-// page is out of sight and nothing's running, since from Hermes 1.0 a restart
-// takes every conversation down for its few seconds (and interrupts any reply
-// under way). Until then, Murmur pins each routine's next run itself (see
-// state/routines.ts); an agent made here has its zone before Hermes reads it.
+// page is out of sight and nothing's running, since a restart takes every
+// conversation down for its few seconds (and interrupts any reply under way).
+// Until then, each routine carries the timezone itself (see state/routines.ts);
+// an agent made here has its zone before Hermes reads it.
 
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/hermes/rest'

@@ -488,15 +488,6 @@ a.umb-row:hover {
   font-weight: 500;
   line-height: var(--text-caption--line-height);
 }
-.umb-snippet {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  color: var(--ink-2);
-  font-size: var(--text-footnote);
-  line-height: var(--text-footnote--line-height);
-}
 .umb-rest {
   display: inline-flex;
   align-items: center;

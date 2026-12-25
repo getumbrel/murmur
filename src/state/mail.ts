@@ -326,10 +326,10 @@ export function useMailStatus(profile: string, enabled = true, { watch = false }
 
 /**
  * Where the plugin comes from for a Hermes without it (Nous's own image, a
- * Hermes installed with pip, Umbrel's before v0.22.5-1): its folder in
- * getumbrel/hermes-agent-umbrel, at the commit of the Umbrel image Murmur pins
- * (umbrel/murmur/docker-compose.yml), so what an agent gets is the plugin
- * Murmur is tested with. It moves with that image.
+ * Hermes installed with pip): its folder in getumbrel/hermes-agent-umbrel, as
+ * the Umbrel image Murmur pins (umbrel/murmur/docker-compose.yml) has it, so
+ * what an agent gets is the plugin Murmur is tested with. It moves when that
+ * image's plugin changes.
  */
 export const MAIL_PLUGIN_SOURCE = {
   repo: 'getumbrel/hermes-agent-umbrel',

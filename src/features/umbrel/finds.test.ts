@@ -12,57 +12,49 @@ const A = 'a'.repeat(64)
 const B = 'b'.repeat(64)
 const C = 'c'.repeat(64)
 
+// umbrelOS 2.1: one search_files across files and Photos, a photo named by `photoId`.
 const search = {
-  status: { available: true },
-  understood: { filters: [{ type: 'place', label: 'Big Sur' }], text: 'beach' },
-  results: [
-    { path: '/Home/Photos/IMG_1.HEIC', name: 'IMG_1.HEIC', type: 'image/heic', kind: 'photo', match: 'visual', score: 0.9, photo: { id: A, takenAt: '2025-06-14T09:00:00-07:00' } },
-    { path: '/Home/Photos/IMG_2.MOV', name: 'IMG_2.MOV', type: 'video/quicktime', kind: 'video', match: 'speech', score: 0.8, moment: { startSeconds: 42 }, photo: { id: B, takenAt: '2025-06-14T10:00:00-07:00' } },
-    { path: '/Home/Documents/Rental.pdf', name: 'Rental.pdf', type: 'application/pdf', kind: 'document', match: 'text', score: 0.7, snippet: 'private beach access', page: 3 },
+  files: [
+    { name: 'IMG_1.HEIC', path: '/Home/Photos/IMG_1.HEIC', type: 'image/heic', size: 3_100_000, modified: 1_750_000_000_000, photoId: A, match: 'visual' },
+    { name: 'IMG_2.MOV', type: 'video/quicktime', size: 41_000_000, modified: 1_750_000_100_000, photoId: B, match: 'speech', moment: { startMs: 42_000, endMs: 47_000 } },
+    { name: 'Rental.pdf', path: '/Home/Documents/Rental.pdf', type: 'application/pdf', size: 250_000, modified: 1_750_000_200_000, match: 'text', page: 3 },
+  ],
+  totalFiles: 12,
+  hasMore: true,
+  nextCursor: 'next',
+  filters: [
+    { type: 'place', label: 'Big Sur' },
+    { type: 'date', label: 'June 2025' },
   ],
 }
 
 describe('reading umbrelOS results', () => {
   it('reads a live result and a stored one alike', () => {
     expect(unwrap(live(search))?.value).toEqual(search)
-    expect(unwrap(stored('mcp__umbrel__search', search))?.value).toEqual(search)
+    expect(unwrap(stored('mcp__umbrel__search_files', search))?.value).toEqual(search)
     expect(unwrap('not json')).toBeNull()
   })
 
   it('keeps the picture Hermes cached from a result', () => {
-    expect(unwrap(live({ id: A }, '/opt/data/cache/images/img_1.jpg'))?.media).toEqual(['/opt/data/cache/images/img_1.jpg'])
+    expect(unwrap(live({ photoId: A }, '/opt/data/cache/images/img_1.jpg'))?.media).toEqual(['/opt/data/cache/images/img_1.jpg'])
   })
 
   it('reads a result that hands the model the picture too (get_photo with image)', () => {
-    const text = JSON.stringify(live({ id: A, kind: 'photo' }, '/opt/data/cache/images/a.webp'))
+    const text = JSON.stringify(live({ photoId: A, kind: 'photo' }, '/opt/data/cache/images/a.webp'))
     const note = 'The image(s) from this call are attached — inspect them with your native vision.'
     // Live: Hermes's parts, the tool's text first.
     const parts = { _multimodal: true, content: [{ type: 'text', text }, { type: 'text', text: note }, { type: 'image_url' }], text_summary: text }
-    expect(unwrap(parts)).toEqual({ value: { id: A, kind: 'photo' }, media: ['/opt/data/cache/images/a.webp'] })
+    expect(unwrap(parts)).toEqual({ value: { photoId: A, kind: 'photo' }, media: ['/opt/data/cache/images/a.webp'] })
     // Stored: each text part its own untrusted block, then the picture's placeholder.
     const block = (body: string) =>
       `<untrusted_tool_result source="mcp__umbrel__get_photo">\nThe following content was retrieved from an external source.\n\n${body}\n</untrusted_tool_result>`
     expect(unwrap(`${block(text)}\n${block(note)}\n[screenshot]`)?.media).toEqual(['/opt/data/cache/images/a.webp'])
   })
 
-  it('turns a search into photos and files, with what it understood', () => {
-    const piece = pieceOf('mcp__umbrel__search', { query: 'the beach in Big Sur' }, live(search))
-    expect(piece).toEqual({
-      kind: 'search',
-      query: 'the beach in Big Sur',
-      filters: [{ type: 'place', label: 'Big Sur' }],
-      photos: [
-        { id: A, takenAt: '2025-06-14T09:00:00-07:00' },
-        { id: B, takenAt: '2025-06-14T10:00:00-07:00', video: true, at: 42 },
-      ],
-      files: [expect.objectContaining({ name: 'Rental.pdf', match: 'text', snippet: 'private beach access', page: 3 })],
-    })
-  })
-
   it('only reads tools on the Umbrel', () => {
-    expect(foundIn('mcp__github__search', {}, live(search))).toBeUndefined()
-    expect(foundIn('web_search', {}, live(search))).toBeUndefined()
-    expect(foundIn('mcp__umbrelOS__search', {}, live(search))?.server).toBe('umbrelOS')
+    expect(foundIn('mcp__github__search_files', {}, live(search))).toBeUndefined()
+    expect(foundIn('search_files', {}, live(search))).toBeUndefined()
+    expect(foundIn('mcp__umbrelOS__search_files', {}, live(search))?.server).toBe('umbrelOS')
   })
 
   it('reads apps, an install as it goes, and the Umbrel’s health', () => {
@@ -85,25 +77,9 @@ describe('reading umbrelOS results', () => {
   })
 })
 
-// umbrelOS 2.1: one search_files across files and Photos, a photo named by `photoId`.
-const search21 = {
-  files: [
-    { name: 'IMG_1.HEIC', path: '/Home/Photos/IMG_1.HEIC', type: 'image/heic', size: 3_100_000, modified: 1_750_000_000_000, photoId: A, match: 'visual' },
-    { name: 'IMG_2.MOV', type: 'video/quicktime', size: 41_000_000, modified: 1_750_000_100_000, photoId: B, match: 'speech', moment: { startMs: 42_000, endMs: 47_000 } },
-    { name: 'Rental.pdf', path: '/Home/Documents/Rental.pdf', type: 'application/pdf', size: 250_000, modified: 1_750_000_200_000, match: 'text', page: 3 },
-  ],
-  totalFiles: 12,
-  hasMore: true,
-  nextCursor: 'next',
-  filters: [
-    { type: 'place', label: 'Big Sur' },
-    { type: 'date', label: 'June 2025' },
-  ],
-}
-
 describe('reading umbrelOS 2.1, and what came before it', () => {
   it('reads 2.1’s search: photos by their ID, files by why they matched, and how many in all', () => {
-    expect(pieceOf('mcp__umbrel__search_files', { query: 'the beach in Big Sur last June' }, live(search21))).toEqual({
+    expect(pieceOf('mcp__umbrel__search_files', { query: 'the beach in Big Sur last June' }, live(search))).toEqual({
       kind: 'search',
       query: 'the beach in Big Sur last June',
       filters: [
@@ -141,13 +117,13 @@ describe('reading umbrelOS 2.1, and what came before it', () => {
     })
   })
 
-  it('reads a list of photos from 2.1 and from the preview alike', () => {
-    const now = pieceOf(
+  it('reads a list of photos', () => {
+    const listed = pieceOf(
       'mcp__umbrel__list_photos',
       { favorite: true },
       live({ photos: [{ photoId: A, kind: 'photo', takenAt: '2025-06-14T16:00:00.000Z', favorite: true }, { photoId: B, kind: 'video', takenAt: '2025-06-14T17:00:00.000Z', durationMs: 12_000, favorite: true }], totalPhotos: 40, hasMore: true }),
     )
-    expect(now).toMatchObject({
+    expect(listed).toMatchObject({
       kind: 'photos',
       title: 'Favorites',
       link: '/photos/favorites',
@@ -157,18 +133,15 @@ describe('reading umbrelOS 2.1, and what came before it', () => {
         { id: B, video: true, duration: 12, favorite: true },
       ],
     })
-    const before = pieceOf('mcp__umbrel__list_photos', {}, live({ total: 2, items: [{ id: A, kind: 'photo', takenAt: '2025-06-14T09:00:00-07:00' }, { id: B, kind: 'video' }] }))
-    expect(before).toMatchObject({ kind: 'photos', total: 2, photos: [{ id: A }, { id: B, video: true }] })
   })
 
-  it('reads one photo it opened, by either name, with what umbrelOS knows about it', () => {
+  it('reads one photo it opened, with what umbrelOS knows about it', () => {
     const about = { photoId: A, kind: 'photo', takenAt: '2025-06-14T16:00:00.000Z', favorite: true, name: 'IMG_1.HEIC', path: '/Home/Photos/IMG_1.HEIC', size: 3_100_000, width: 4032, height: 3024, camera: 'Apple iPhone 16 Pro', albums: [{ albumId: 'x', name: 'Big Sur' }], people: [{ personId: 'm', name: 'Maya' }, { personId: 'u' }] }
     const piece = pieceOf('mcp__umbrel__get_photo', { photoId: A, image: true }, live(about, '/opt/data/cache/images/a.webp'))
     expect(piece).toMatchObject({
       kind: 'look',
       photo: { id: A, favorite: true, media: '/opt/data/cache/images/a.webp', about: { name: 'IMG_1.HEIC', camera: 'Apple iPhone 16 Pro', people: ['Maya'], albums: ['Big Sur'], width: 4032, height: 3024, size: 3_100_000 } },
     })
-    expect(pieceOf('mcp__umbrel__get_photo', { id: A }, live({ id: A, kind: 'photo' }))).toMatchObject({ kind: 'look', photo: { id: A } })
   })
 
   it('reads what was done to photos and to files', () => {
@@ -219,26 +192,19 @@ describe('settling a turn into cards', () => {
 
   it('keeps the newest search, and puts the photo it looked at first', () => {
     const cards = gather([
-      found('search', {}, { understood: { text: 'dogs' }, results: [{ path: '/a', name: 'a', photo: { id: C } }] }),
-      found('search', {}, search),
-      found('get_photo', { id: B }, { id: B, kind: 'video' }, '/opt/data/cache/images/b.jpg'),
+      found('search_files', { query: 'dogs' }, { files: [{ path: '/a', name: 'a', photoId: C }] }),
+      found('search_files', { query: 'beach' }, search),
+      found('get_photo', { photoId: B, image: true }, { photoId: B, kind: 'video' }, '/opt/data/cache/images/b.jpg'),
     ])
     expect(cards).toHaveLength(1)
     const card = cards[0]
-    expect(card.kind === 'photos' && card.query).toBe('beach')  // (umbrelOS's own words, with no query given)
-    expect(card.kind === 'photos' && card.looked).toEqual([B])
-    expect(card.kind === 'photos' && card.photos.find((p) => p.id === B)?.media).toBe('/opt/data/cache/images/b.jpg')
+    expect(card).toMatchObject({ kind: 'photos', query: 'beach', total: 12, looked: [B], files: [{ name: 'Rental.pdf' }] })
+    expect(card.kind === 'photos' && card.photos.find((p) => p.id === B)).toMatchObject({ at: 42, media: '/opt/data/cache/images/b.jpg' })
   })
 
   it('shows photos it looked at without a search as their own card', () => {
-    const [card] = gather([found('get_photo', { id: A }, { id: A }, '/opt/data/cache/images/a.jpg')])
+    const [card] = gather([found('get_photo', { photoId: A }, { photoId: A }, '/opt/data/cache/images/a.jpg')])
     expect(card).toMatchObject({ kind: 'photos', photos: [{ id: A, media: '/opt/data/cache/images/a.jpg' }], looked: [A] })
-  })
-
-  it('settles a 2.1 search with the photo it then opened, by its new name', () => {
-    const [card] = gather([found('search_files', { query: 'big sur' }, search21), found('get_photo', { photoId: B, image: true }, { photoId: B, kind: 'video' }, '/opt/data/cache/images/b.webp')])
-    expect(card).toMatchObject({ kind: 'photos', query: 'big sur', total: 12, looked: [B], files: [{ name: 'Rental.pdf' }] })
-    expect(card.kind === 'photos' && card.photos.find((p) => p.id === B)).toMatchObject({ at: 42, media: '/opt/data/cache/images/b.webp' })
   })
 
   it('names an album’s photos by the album, when it listed the albums too', () => {
@@ -310,33 +276,33 @@ describe('a call shows what’s coming', () => {
   const found = (name: string, args: unknown, value: unknown) => foundIn(`mcp__umbrel__${name}`, args, live(value))!
 
   it('makes a card as a call starts, from its arguments', () => {
-    expect(pendingIn('mcp__umbrel__search', { query: 'dinner receipt' })).toEqual({
+    expect(pendingIn('mcp__umbrel__search_files', { query: 'dinner receipt' })).toEqual({
       server: 'umbrel',
       pending: true,
       piece: { kind: 'search', query: 'dinner receipt', filters: [], photos: [], files: [] },
     })
     expect(pendingIn('mcp__umbrel__install_app', '{"appId":"plex"}')?.piece).toEqual({ kind: 'app', app: { id: 'plex', state: 'installing', progress: 0 } })
-    expect(pendingIn('mcp__umbrel__get_photo', { id: 'nope' })).toBeUndefined()
-    expect(pendingIn('mcp__github__search', { query: 'x' })).toBeUndefined()
+    expect(pendingIn('mcp__umbrel__get_photo', { photoId: 'nope' })).toBeUndefined()
+    expect(pendingIn('mcp__github__search_files', { query: 'x' })).toBeUndefined()
   })
 
   it('shows a search while it looks, and only on a call', () => {
-    const looking = pendingIn('mcp__umbrel__search', { query: 'dinner receipt' })!
+    const looking = pendingIn('mcp__umbrel__search_files', { query: 'dinner receipt' })!
     expect(gather([looking])).toEqual([])
     expect(gather([looking], { live: true })).toEqual([expect.objectContaining({ kind: 'photos', query: 'dinner receipt', photos: [], pending: true })])
   })
 
   it('keeps what it found while it looks again, or when the next look finds nothing', () => {
-    const first = found('search', { query: 'receipt' }, search)
-    const again = gather([first, pendingIn('mcp__umbrel__search', { query: 'dinner bill' })!], { live: true })
+    const first = found('search_files', { query: 'receipt' }, search)
+    const again = gather([first, pendingIn('mcp__umbrel__search_files', { query: 'dinner bill' })!], { live: true })
     expect(again).toEqual([expect.objectContaining({ query: 'dinner bill', pending: true, photos: expect.arrayContaining([expect.objectContaining({ id: A })]) })])
-    const empty = gather([first, found('search', { query: 'dinner bill' }, { results: [] })], { live: true })
+    const empty = gather([first, found('search_files', { query: 'dinner bill' }, { files: [] })], { live: true })
     expect(empty).toEqual([expect.objectContaining({ query: 'receipt', photos: expect.arrayContaining([expect.objectContaining({ id: A })]) })])
     expect(empty[0].pending).toBeUndefined()
   })
 
   it('says when a search found nothing, on a call', () => {
-    const none = found('search', { query: 'beach' }, { results: [] })
+    const none = found('search_files', { query: 'beach' }, { files: [] })
     expect(gather([none])).toEqual([])
     expect(gather([none], { live: true })).toEqual([expect.objectContaining({ kind: 'photos', query: 'beach', photos: [], files: [] })])
   })

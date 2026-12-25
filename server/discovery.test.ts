@@ -120,7 +120,7 @@ describe('a found Hermes that goes quiet', () => {
     expect(remembered(null, undefined, at)).toBeNull()
   })
   it('is what it says now once it answers again', () => {
-    const back = { ...seen, outdated: undefined, version: '0.22.7' }
+    const back = { ...seen, outdated: undefined, version: '1.0.0' }
     expect(remembered(back, { at, found: seen }, at + 60_000)).toBe(back)
   })
 })

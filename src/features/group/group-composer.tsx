@@ -31,8 +31,7 @@ import '@/features/chat/composer.css'
 
 // The group's message box. Type "@" to ask someone in particular: a small
 // picker of faces floats up, and chosen names tint in that agent's colour.
-// Photos and files come along as in a one-to-one chat, where the group's
-// Hermes takes them.
+// Photos and files come along as in a one-to-one chat.
 
 type Props = {
   members: GroupMember[]
@@ -50,8 +49,6 @@ type Props = {
   autoFocus?: boolean
   /** Lets the screen put a passage to answer above what's typed. */
   handle?: Ref<GroupComposerHandle>
-  /** The group's Hermes takes photos and files: + offers them, and pasting or dropping adds them. */
-  files?: boolean
 }
 
 export type GroupComposerHandle = {
@@ -74,7 +71,6 @@ export function GroupComposer({
   onDraftChange,
   autoFocus,
   handle,
-  files: takesFiles = false,
 }: Props) {
   const [text, setText, clearDraft] = useDraft(draftKey)
   // The parts of a reply this message answers: they go above your words, as quotes.
@@ -91,7 +87,7 @@ export function GroupComposer({
   const { picked, add, remove, clear } = usePicked(GROUP_LIMITS)
   const [dragging, setDragging] = useState(false)
   const addFiles = (files: File[]) => {
-    if (takesFiles && add(files)) area.current?.focus({ preventScroll: true })
+    if (add(files)) area.current?.focus({ preventScroll: true })
   }
   const touch = useMedia('(pointer: coarse)')
   // With the keyboard up, the home indicator is under it: no room to keep for it.
@@ -220,7 +216,7 @@ export function GroupComposer({
 
   const onPaste = (e: ClipboardEvent) => {
     const files = [...e.clipboardData.files]
-    if (!takesFiles || !files.length) return
+    if (!files.length) return
     e.preventDefault()
     addFiles(files)
   }
@@ -281,17 +277,15 @@ export function GroupComposer({
             className="composer glass relative rounded-[1.625rem] shadow-float"
             data-busy={busy || undefined}
             data-dragging={dragging || undefined}
-            {...(takesFiles && {
-              onDragOver: (e: DragEvent) => {
-                if (![...e.dataTransfer.items].some((i) => i.kind === 'file')) return
-                e.preventDefault()
-                setDragging(true)
-              },
-              onDragLeave: (e: DragEvent) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false)
-              },
-              onDrop,
-            })}
+            onDragOver={(e) => {
+              if (![...e.dataTransfer.items].some((i) => i.kind === 'file')) return
+              e.preventDefault()
+              setDragging(true)
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false)
+            }}
+            onDrop={onDrop}
           >
             <span aria-hidden className="composer-rim" />
             <ComposerQuotes
@@ -303,28 +297,23 @@ export function GroupComposer({
             {/* The same row as a one-to-one chat's (features/chat/composer.tsx): +, what you write, then
                 @ where its model sits, and Send. Words past a line take the whole width above them. */}
             <div className="composer-row p-2" data-long={long || undefined}>
-              {takesFiles && (
-                <button
-                  type="button"
-                  onClick={() => picker.current?.click()}
-                  disabled={disabled}
-                  aria-label="Add photos or files"
-                  title="Add photos or files"
-                  className="pressable relative flex size-9 flex-none items-center justify-center rounded-full text-ink-2 hover:bg-fill-2 hover:text-ink disabled:opacity-40 after:absolute after:-inset-1"
-                >
-                  <Plus size={20} strokeWidth={1.75} />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => picker.current?.click()}
+                disabled={disabled}
+                aria-label="Add photos or files"
+                title="Add photos or files"
+                className="pressable relative flex size-9 flex-none items-center justify-center rounded-full text-ink-2 hover:bg-fill-2 hover:text-ink disabled:opacity-40 after:absolute after:-inset-1"
+              >
+                <Plus size={20} strokeWidth={1.75} />
+              </button>
               <div className="composer-words relative min-w-0 flex-1">
                 {/* What you typed, with mentions tinted. Sits exactly under the (then clear) text. */}
                 {tinted && (
                   <div
                     ref={mirror}
                     aria-hidden
-                    className={cn(
-                      'pointer-events-none absolute inset-0 overflow-hidden py-1.5 text-body break-words whitespace-pre-wrap text-ink',
-                      takesFiles ? 'px-1' : 'pr-1 pl-2.5',
-                    )}
+                    className="pointer-events-none absolute inset-0 overflow-hidden px-1 py-1.5 text-body break-words whitespace-pre-wrap text-ink"
                   >
                     {renderTinted(text, ranges, members)}
                   </div>
@@ -357,9 +346,8 @@ export function GroupComposer({
                   aria-activedescendant={open ? `${pickerId}-${index}` : undefined}
                   enterKeyHint={touch ? 'enter' : 'send'}
                   className={cn(
-                    'no-scrollbar relative block w-full resize-none bg-transparent py-1.5 text-body outline-none placeholder:overflow-hidden placeholder:whitespace-nowrap placeholder:text-ink-3 disabled:opacity-50',
+                    'no-scrollbar relative block w-full resize-none bg-transparent px-1 py-1.5 text-body outline-none placeholder:overflow-hidden placeholder:whitespace-nowrap placeholder:text-ink-3 disabled:opacity-50',
                     'placeholder-shown:[-webkit-mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)] placeholder-shown:[mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)]',
-                    takesFiles ? 'px-1' : 'pr-1 pl-2.5',
                     tinted ? 'text-transparent caret-ink' : 'text-ink',
                   )}
                 />
@@ -408,18 +396,16 @@ export function GroupComposer({
               </button>
             </div>
 
-            {takesFiles && (
-              <input
-                ref={picker}
-                type="file"
-                multiple
-                hidden
-                onChange={(e) => {
-                  addFiles([...(e.target.files ?? [])])
-                  e.target.value = ''
-                }}
-              />
-            )}
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                addFiles([...(e.target.files ?? [])])
+                e.target.value = ''
+              }}
+            />
           </div>
         </div>
       </div>

@@ -291,9 +291,8 @@ type ServersConfig = { mcp_servers?: Record<string, { trust?: unknown } | undefi
 
 /**
  * Agents use the Umbrel without asking first. Hermes's only way to ask is
- * marking the server 'trust: untrusted', and then it asks before every call
- * that isn't read-only (from 1.0, every call), each on its own with no
- * "always": a tap for every key an agent presses with umbrelOS's
+ * marking the server 'trust: untrusted', and then it asks before every call,
+ * each on its own with no "always": a tap for every key an agent presses with umbrelOS's
  * control_machine. Murmur 0.5.1 to 0.7 set that mark; this takes it off, once
  * per agent, so one set on purpose stays.
  */

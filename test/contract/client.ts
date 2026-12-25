@@ -15,7 +15,7 @@ export const MURMUR = inject('murmur')
 /** The Hermes under test is Umbrel's image (isUmbrelImage). Tests of what only it has run only there. */
 export const UMBREL_IMAGE = isUmbrelImage(inject('hermes').image)
 
-/** Where the Hermes under test keeps its chats: its gateway (1.0 on), or its dashboard (before, or 1.0 set to). */
+/** Where the Hermes under test keeps its chats: its gateway, or its dashboard (HERMES_SESSIONS, harness.ts). */
 const KIND: ChatModel = inject('hermes').kind
 /** The Hermes under test keeps its chats in its gateway. What differs by kind is said for each. */
 export const GATEWAY = KIND === 'gateway'
@@ -173,19 +173,8 @@ export async function connect(answer?: (request: ServerRequest) => Record<string
   return socket
 }
 
-/** Deletes an agent as Murmur's deleteAgent does (src/state/agents.ts), its chats open in Hermes closed
- *  first: Hermes 0.22.6 on keeps a deleted agent's open chats, and reload.mcp then fails for every agent
- *  in the rest of the run. */
-export async function removeAgent(agent: string) {
-  const socket = await connect()
-  try {
-    const open = await socket.request<{ sessions: { id: string }[] }>('session.active_list', { profile: agent }).catch(() => ({ sessions: [] }))
-    for (const s of open.sessions) await socket.request('session.close', { session_id: s.id, profile: agent }).catch(() => {})
-  } finally {
-    socket.close()
-  }
-  return api.call('DELETE', `/api/profiles/${agent}`)
-}
+/** Deletes an agent, as Murmur's deleteAgent does (src/state/agents.ts). */
+export const removeAgent = (agent: string) => api.call('DELETE', `/api/profiles/${agent}`)
 
 /** A new chat with `agent`, made the way the app makes one. */
 export async function newChat(socket: Socket, agent = 'default') {

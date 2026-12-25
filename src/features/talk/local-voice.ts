@@ -38,7 +38,7 @@ export async function readLocal(profile: string, language?: string): Promise<Loc
   try {
     return await api.get<LocalVoice>(`/api/plugins/murmur-voice/local?${q(profile)}${language ? `&language=${language}` : ''}`)
   } catch (e) {
-    if (e instanceof HermesError && (e.status === 404 || e.status === 405)) return null
+    if (e instanceof HermesError && e.status === 404) return null
     throw e
   }
 }

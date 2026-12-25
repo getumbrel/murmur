@@ -6,13 +6,12 @@
 // `gateway` is all of them as one: its listeners hear every Hermes, and each
 // event and request says which it came from (`hermes`).
 //
-// Each connection's first frame says where that Hermes keeps its chats: in the
-// dashboard (every Hermes before 1.0, and 1.0 set to keep them there), or in
-// its gateway. To the second kind, calls and events go through the gateway's
-// translation (shared/chat-wire.ts); nothing past this module tells them apart.
+// Each connection's first frame says where that Hermes keeps its chats: in its
+// gateway, or in the dashboard. To the first kind, calls and events go through
+// the gateway's translation (shared/chat-wire.ts, which says who's which);
+// nothing past this module tells them apart.
 
 import { create } from 'zustand'
-import { useEffect } from 'react'
 import {
   JsonRpcGatewayClient,
   type ConnectionState,
@@ -46,13 +45,12 @@ type Link = {
   model?: ChatModel
   /** This connection has said it (its first frame is in): calls wait for that. */
   ready: boolean
-  controls?: Promise<ReplyControls>
   readyWaiters: (() => void)[]
   /** Runs while an open connection hasn't said where its chats are. */
   silence?: ReturnType<typeof setTimeout>
   /** The translation for a Hermes whose gateway keeps its chats. */
   wire?: GatewayWire
-  /** On a Hermes that keeps its chats the old way, the ones open on this connection (which they last as long as), by agent. */
+  /** Where the dashboard keeps the chats, the ones open on this connection (which they last as long as), by agent. */
   open: Map<string, string>
   /** A restart under way: whether the connection has gone since it was asked, and how long it has to (watchRestart). */
   restart?: { went: boolean; grace: ReturnType<typeof setTimeout> }
@@ -105,7 +103,6 @@ function promptRequest(prompt: Prompt, hermes: string | null): ServerRequest {
 // ── How each is doing ───────────────────────────────────────────────────────
 
 export type LinkState = {
-  controls?: ReplyControls
   state: ConnectionState
   everOpened: boolean
   /** Not open for a moment now (blips don't count): its agents can't be reached. */
@@ -140,43 +137,6 @@ export const useConnections = () => useLinks()
 
 /** Whether a Hermes is away: its socket has been down for a moment. */
 export const useAway = (hermes: string | null | undefined) => useConnection((s) => s.away, hermes)
-
-type ReplyControls = { redirect: boolean; steer: boolean }
-
-/** Neither dashboard nor owner lists these in gateway.capabilities. With
- * neither a chat nor words, a registered control can only say what's missing.
- * Ask once per connection, and only for a chat that's actually working. */
-export async function readReplyControls(hermes: string | null) {
-  const link = linkTo(hermes)
-  await whenReady(link)
-  const supports = async (method: string) => {
-    try {
-      await link.client.request(method, {}, 5000)
-      return false
-    } catch (error) {
-      const e = error as { code?: number; data?: { reason?: string } }
-      return e.code === 4002 || e.code === 4000 || (e.code === 4001 && e.data?.reason === 'invalid_params')
-    }
-  }
-  if (!link.controls) {
-    const check = Promise.all([supports('session.redirect'), supports('session.steer')]).then(([redirect, steer]) => {
-      const controls = { redirect, steer }
-      if (link.controls === check && links.get(key(hermes)) === link)
-        useLinks.setState((all) => ({ [key(hermes)]: { ...all[key(hermes)], controls } }))
-      return controls
-    })
-    link.controls = check
-  }
-  return link.controls
-}
-
-export function useReplyControls(hermes: string | null, working: boolean) {
-  const { state, controls } = useConnection(hermes)
-  useEffect(() => {
-    if (working && state === 'open' && !controls) void readReplyControls(hermes)
-  }, [hermes, working, state, controls])
-  return controls
-}
 
 // ── Dialing ─────────────────────────────────────────────────────────────────
 
@@ -220,11 +180,10 @@ function linkTo(hermes: string | null): Link {
     link.silence = undefined
     if (state !== 'open') {
       link.ready = false
-      link.controls = undefined
       link.wire?.dropped()
       link.open.clear()
     } else if (!link.ready) {
-      // Every Hermes says it at once; one that stays silent is one from before there was anything to say.
+      // Every Hermes says it at once, or closes: one that does neither isn't waited on for good.
       link.silence = setTimeout(() => settleModel(link, link.model ?? 'legacy'), READY_WAIT_MS)
     }
     if (state !== 'open' && link.restart) link.restart.went = true
@@ -236,7 +195,7 @@ function linkTo(hermes: string | null): Link {
       // Just dropped: a restart Murmur's server knows of, maybe (one this page asked for is noted already).
       if (useLinks.getState()[key(hermes)]?.state === 'open' && state !== 'idle' && link.live && !isRestarting(hermes))
         void readRestarts()
-      set({ state, controls: undefined })
+      set({ state })
       if (state !== 'idle' && link.live) {
         link.awayTimer ??= setTimeout(() => {
           link.awayTimer = undefined
@@ -564,7 +523,7 @@ function noteOpen(link: Link, method: string, params: Record<string, unknown>, r
   if (method === 'session.close' && typeof params.session_id === 'string') link.open.delete(params.session_id)
 }
 
-/** The chats of an agent (by its name on that Hermes) open on a Hermes that keeps its chats the old way. */
+/** The chats of an agent (by its name on that Hermes) open here, on a Hermes whose dashboard keeps them. */
 export const openChats = (hermes: string | null, profile: string) =>
   [...linkTo(hermes).open].flatMap(([id, whose]) => (whose === profile ? [id] : []))
 

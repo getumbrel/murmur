@@ -1,19 +1,19 @@
 // Hermes uses the detector's own descriptions as terminal approval keys.
-// Only releases checked against source are here. The detector gained rules
+// Only releases checked against source are here: approval/detection/
+// patterns.py, with the execution flags, parser limits, gateway lifecycle and
+// AppleScript findings beside its DANGEROUS_PATTERNS. The detector gains rules
 // in groups. Keep each addition with the first release that includes it.
-//
-// 0.21.4 and 0.21.5 are tagged v2026.9.21 and v2026.9.24. From v0.21.6
-// through v0.23.5 see tools/approval_detection.py, then approval/detection/
-// patterns.py through v1.0.8. Include the execution flags, parser limits,
-// gateway lifecycle and AppleScript findings alongside DANGEROUS_PATTERNS.
 
-const since0214 = new Set([
+const since100 = new Set([
+  'AppleScript can close or quit apps without saving, delete or move files, send keystrokes, or run shell commands (osascript)',
   'PowerShell destructive delete (Remove-Item)',
+  'PowerShell destructive delete (alias after pipe)',
   'PowerShell encoded command execution',
   'SQL DELETE without WHERE',
   'SQL DROP',
   'SQL TRUNCATE',
   'Windows PowerShell destructive delete',
+  'Windows PowerShell destructive delete (later in the script)',
   'Windows cmd destructive delete',
   'Windows destructive delete (recursive/quiet switch)',
   'access to Hermes secrets (Windows path)',
@@ -30,20 +30,29 @@ const since0214 = new Set([
   'cloud metadata endpoint access (instance credentials)',
   'command parser limit exceeded',
   'command parser limit or malformed executable payload',
+  'command too complex to scan fully; review before running',
   'copy/move file into sensitive credential/SSH/shell-rc path',
   'copy/move file into system config path',
+  'create a file in a sensitive credential/SSH/shell-rc path',
   'delete backups (wbadmin)',
   'delete in root path',
   'delete volume shadow copies (vssadmin)',
+  'delete volume shadow copies (wmic)',
+  'delete/move/wipe Hermes home or session store',
   'disk copy',
   'disk partitioning (diskpart)',
   'docker compose restart/stop/kill/down (container lifecycle)',
+  'docker compose rm (container destruction)',
   'docker context use (switches default daemon for future commands)',
   'docker restart/stop/kill (container lifecycle)',
   'docker with daemon redirect (--context: alternate daemon)',
   'docker with remote daemon redirect (-H/--host)',
+  'docker/podman container/system prune, podman system reset (deletes stopped containers and unused data)',
   'docker/podman daemon redirect via environment (DOCKER_HOST/CONTAINER_HOST)',
+  'docker/podman rm (container destruction)',
+  'docker/podman volume rm/prune (volume data destruction)',
   'dynamic shell word may expand to arbitrary program execution flag',
+  'execute a just-downloaded file',
   'execute remote content via Invoke-Expression',
   'execute remote content via command substitution',
   'execute remote script via process substitution',
@@ -68,6 +77,7 @@ const since0214 = new Set([
   'git force push short flag (rewrites remote history)',
   'git reset --hard (destroys uncommitted changes)',
   'grant Everyone access (icacls)',
+  'hermes config set approval settings',
   'hermes update (restarts gateway, kills running agents)',
   'in-place edit of Hermes config/env',
   'in-place edit of Hermes config/env (long flag)',
@@ -77,12 +87,17 @@ const since0214 = new Set([
   'in-place edit of sensitive credential/SSH/shell-rc path (perl/ruby)',
   'in-place edit of system config',
   'in-place edit of system config (long flag)',
+  'invisible or bidirectional Unicode control character (possible obfuscation)',
   'kill all processes',
   'kill hermes/gateway process (self-termination)',
   'kill process via backtick pgrep/pidof expansion (self-termination)',
   'kill process via pgrep/pidof expansion (self-termination)',
   'kill processes by regex (killall -r)',
+  'link a file into a sensitive credential/SSH/shell-rc path',
+  'modify Hermes session store via sqlite3',
   'modify boot configuration (bcdedit /set)',
+  'osascript program comes from a script file, pipe, carrier or expansion and cannot be reviewed',
+  'overwrite Hermes session/credential store',
   'overwrite project env/config file',
   'overwrite project env/config via redirection',
   'overwrite project env/config via tee',
@@ -90,6 +105,7 @@ const since0214 = new Set([
   'overwrite system file via redirection',
   'overwrite system file via tee',
   'package manager uninstall',
+  'pipe a credential file into a curl/wget upload (possible exfiltration)',
   'pipe decoded content to shell (possible command obfuscation)',
   'pipe openssl-decoded content to shell (possible command obfuscation)',
   'pipe remote content to PowerShell (iwr | iex)',
@@ -106,7 +122,15 @@ const since0214 = new Set([
   'recursive world/other-writable (long flag)',
   'registry delete (reg delete)',
   'registry value delete (Remove-ItemProperty -Force)',
+  'registry value write (Set-ItemProperty / New-ItemProperty)',
+  'registry write (reg add/import/copy/restore/load/unload)',
+  'registry write (regedit /s silent .reg import)',
+  'registry write (setx persistent environment variable)',
+  'registry write (sp/ni/Set-Item/New-Item on a registry path)',
   'reset ACLs recursively (icacls /reset)',
+  'reverse shell via /dev/tcp or /dev/udp redirect',
+  'reverse shell via netcat -e/-c',
+  'reverse shell via socat EXEC:/SYSTEM:',
   'script execution via -e/-c flag',
   'script execution via heredoc',
   'shell command via -c/-lc flag',
@@ -119,6 +143,7 @@ const since0214 = new Set([
   'stop/restart system service',
   'sudo with combined-flag privilege escalation',
   'sudo with privilege flag (stdin/askpass/shell/list)',
+  'upload a secret or credential file via curl/wget (possible exfiltration)',
   'wipe disk (Clear-Disk)',
   'wipe free space (cipher /w)',
   'world/other-writable permissions',
@@ -126,77 +151,18 @@ const since0214 = new Set([
   'xargs with rm',
 ])
 
-const since0216 = new Set([
-  ...since0214,
-  'invisible or bidirectional Unicode control character (possible obfuscation)',
-  'pipe a credential file into a curl/wget upload (possible exfiltration)',
-  'upload a secret or credential file via curl/wget (possible exfiltration)',
-])
-
-const since0230 = new Set([
-  ...since0216,
-  'PowerShell destructive delete (alias after pipe)',
-  'Windows PowerShell destructive delete (later in the script)',
-  'delete volume shadow copies (wmic)',
-])
-
-const since0232 = new Set([
-  ...since0230,
-  'AppleScript can close or quit apps without saving, delete or move files, send keystrokes, or run shell commands (osascript)',
-  'command too complex to scan fully; review before running',
-  'create a file in a sensitive credential/SSH/shell-rc path',
-  'delete/move/wipe Hermes home or session store',
-  'docker compose rm (container destruction)',
-  'docker/podman container/system prune, podman system reset (deletes stopped containers and unused data)',
-  'docker/podman rm (container destruction)',
-  'docker/podman volume rm/prune (volume data destruction)',
-  'execute a just-downloaded file',
-  'hermes config set approval settings',
-  'link a file into a sensitive credential/SSH/shell-rc path',
-  'modify Hermes session store via sqlite3',
-  'osascript program comes from a script file, pipe, carrier or expansion and cannot be reviewed',
-  'overwrite Hermes session/credential store',
-  'registry value write (Set-ItemProperty / New-ItemProperty)',
-  'registry write (reg add/import/copy/restore/load/unload)',
-  'registry write (regedit /s silent .reg import)',
-  'registry write (setx persistent environment variable)',
-  'registry write (sp/ni/Set-Item/New-Item on a registry path)',
-  'reverse shell via /dev/tcp or /dev/udp redirect',
-  'reverse shell via netcat -e/-c',
-  'reverse shell via socat EXEC:/SYSTEM:',
-])
-
 // Asking before an ssh command powers off or restarts the host at its other end.
 const since105 = new Set([
-  ...since0232,
+  ...since100,
   'shut down or reboot a remote host (ssh)',
 ])
 
 const releases = new Map<string, ReadonlySet<string>>([
-  ['0.21.4', since0214],
-  ['0.21.5', since0214],
-  ['0.21.6', since0216],
-  ['0.21.7', since0216],
-  ['0.22.0', since0216],
-  ['0.22.1', since0216],
-  ['0.22.2', since0216],
-  ['0.22.3', since0216],
-  ['0.22.4', since0216],
-  ['0.22.5', since0216],
-  ['0.22.6', since0216],
-  ['0.22.7', since0216],
-  ['0.23.0', since0230],
-  ['0.23.1', since0230],
-  ['0.23.2', since0232],
-  ['0.23.3', since0232],
-  ['0.23.4', since0232],
-  ['0.23.5', since0232],
-  ['0.23.6', since0232],
-  ['1.0.0', since0232],
-  ['1.0.1', since0232],
-  ['1.0.2', since0232],
-  ['1.0.3', since0232],
-  ['1.0.4', since0232],
+  ['1.0.0', since100],
+  ['1.0.1', since100],
+  ['1.0.2', since100],
+  ['1.0.3', since100],
+  ['1.0.4', since100],
   ['1.0.5', since105],
   ['1.0.6', since105],
   ['1.0.7', since105],
@@ -208,4 +174,4 @@ export function terminalRules(version?: string) {
 }
 
 // Before the connection list arrives, use the full list for presentation alone.
-export const callPriority: ReadonlySet<string> = since0232
+export const callPriority: ReadonlySet<string> = since100

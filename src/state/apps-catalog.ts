@@ -1,14 +1,17 @@
 // The apps Murmur offers an agent: remote MCP servers, each hosted by the
-// app's maker, that need nothing installed. Murmur keeps this list itself:
-// Hermes 1.0 dropped the catalog it used to serve (and install from), so
-// every Hermes gets the same apps, connected the same way (apps.ts).
+// app's maker, that need nothing installed. Hermes has no catalog of its own
+// to install from, so Murmur keeps this list, and apps.ts connects them.
 //
-// Taken from Hermes 0.23.6's catalog (optional-mcps/*/manifest.yaml): every
-// entry served over HTTP, less those apps.ts leaves out as UNAVAILABLE. Each
-// keeps the manifest's address, how it's signed into, the details it asks
-// for and the tools it leaves out (or the only ones it keeps), so an app is
-// added just as Hermes's catalog added it. Descriptions are Murmur's where
-// the manifest's spoke of MCP rather than of the app.
+// Taken from the last catalog Hermes had (0.23.6's optional-mcps/*/manifest.yaml):
+// every entry served over HTTP. Each keeps the manifest's address, how it's
+// signed into, the details it asks for and the tools it leaves out (or the
+// only ones it keeps). Descriptions are Murmur's where the manifest's spoke of
+// MCP rather than of the app.
+//
+// Left out are those that can't start a sign-in through Hermes: they only take
+// apps they've approved (Algolia, Dropbox, Strava), want a developer app of
+// your own (Asana, Hugging Face), or turn down Hermes's request (Indeed,
+// Semgrep). One can still come through Nous (hosted-apps.ts), as Asana does.
 
 export type CatalogApp = {
   name: string
@@ -21,11 +24,9 @@ export type CatalogApp = {
   url: string | null
   /** The tools it leaves out, or the only ones it keeps, as Hermes's catalog set them. */
   tools?: { exclude: string[] } | { include: string[] }
-  /** Hermes's catalog had apps that install something first. Murmur offers none of them. */
-  needs_install?: boolean
 }
 
-type Entry = Omit<CatalogApp, 'required_env' | 'needs_install'> & Partial<Pick<CatalogApp, 'required_env'>>
+type Entry = Omit<CatalogApp, 'required_env'> & Partial<Pick<CatalogApp, 'required_env'>>
 
 const ENTRIES: Entry[] = [
   {

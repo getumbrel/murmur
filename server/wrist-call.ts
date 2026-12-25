@@ -10,7 +10,7 @@ import { cookieValue, onSignOut } from './access.ts'
 import { onDrop } from './connection.ts'
 import type { Hermes } from './hermes.ts'
 import { readJson, sendJson } from './http.ts'
-import { openSocket, RpcError, type HermesEvent, type HermesSocket } from './socket.ts'
+import { openSocket, type HermesEvent, type HermesSocket } from './socket.ts'
 import { compact, recording } from './wrist-audio.ts'
 
 export async function canCall(hermes: Hermes, profile: string) {
@@ -203,13 +203,7 @@ class Call {
     if (!this.runtime) {
       // A dashboard withdraws questions immediately unless the caller can
       // receive them. The phone can then resume this chat and answer there.
-      if (socket.model === 'legacy') {
-        try {
-          await socket.call('client.capabilities', { server_requests: true })
-        } catch (error) {
-          if (!(error instanceof RpcError && error.code === -32601)) throw error
-        }
-      }
+      if (socket.model === 'legacy') await socket.call('client.capabilities', { server_requests: true })
       if (!this.current || this.state !== 'thinking') return
       const chat = await socket.call<{ session_id: string; stored_session_id: string }>('session.create', { profile, source: 'desktop' })
       if (!chat.session_id || !chat.stored_session_id) return this.fail()

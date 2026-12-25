@@ -33,7 +33,7 @@ export function whereBody(lead: FoundHermes | undefined) {
   return hasAgentsOrChats(lead) ? `${there} with your agents in it.` : `${there}. Use it, or start fresh.`
 }
 
-/** When it can't be used as it is, the card says where it is and which Hermes: "On this Umbrel · Hermes 0.20.1". */
+/** When it can't be used as it is, the card says where it is and which Hermes: "On this Umbrel · Hermes 0.23.6". */
 export function problemLine(f: FoundHermes) {
   return [f.where === 'umbrel' ? 'On this Umbrel' : f.host, f.version && `Hermes${NBSP}${f.version}`]
     .filter(Boolean)

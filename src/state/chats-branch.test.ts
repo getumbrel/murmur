@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { GatewayWire } from '@shared/chat-wire.ts'
 
-// Continue in a new chat where the gateway keeps the chats (Hermes 1.0 on): Hermes cuts the chat
-// itself, keeping its own model and thinking. While a turn runs it won't, so the chat is copied.
+// Continue in a new chat where the gateway keeps the chats: Hermes cuts the chat itself, keeping
+// its own model and thinking. While a turn runs it won't, so the chat is copied.
 
 vi.mock('@/hermes/rest', () => ({ api: {}, HermesError: class extends Error {} }))
 vi.mock('@/hermes/gateway', () => ({

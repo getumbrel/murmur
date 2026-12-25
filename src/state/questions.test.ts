@@ -12,7 +12,7 @@ const { QUESTION_WAIT, keepQuestionWait, questionWait } = await import('./questi
 const hermes = (seconds: number) => ({ agent: { clarify_timeout: seconds } })
 
 describe('how long an agent waits for your answer', () => {
-  it('is an hour where Hermes would give up after 90 seconds (0.23.1 on)', () => {
+  it('is an hour where Hermes would give up after 90 seconds', () => {
     expect(QUESTION_WAIT).toBe(3600)
     expect(questionWait({}, hermes(90))).toBe(3600)
     expect(questionWait(undefined, hermes(90))).toBe(3600)
@@ -31,7 +31,7 @@ describe('how long an agent waits for your answer', () => {
     expect(questionWait({ clarify: { timeout: 45 } }, hermes(90))).toBeUndefined()
   })
 
-  it('leaves a Hermes that already waits an hour or more, or forever, as it is (0.23.0 and before)', () => {
+  it('leaves a Hermes that already waits an hour or more, or forever, as it is', () => {
     expect(questionWait({}, hermes(3600))).toBeUndefined()
     expect(questionWait({}, hermes(7200))).toBeUndefined()
     expect(questionWait({}, hermes(0))).toBeUndefined()

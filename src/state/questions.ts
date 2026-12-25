@@ -1,16 +1,13 @@
-// How long an agent waits for the answer to a question it asks you. Hermes
-// 0.23.1 cut its own wait from an hour to 90 seconds, for chats on messaging
-// apps, where a message sent instead of an answer was held behind the question.
-// In Murmur a question buzzes your phone, and a minute and a half is too short
-// to get to it; a message written instead of an answer goes through at once
-// (src/state/chats.ts), and the agent's other chats and routines run while it
-// waits. So every agent waits an hour, as it did before 0.23.1.
+// How long an agent waits for the answer to a question it asks you. Hermes's
+// own wait is 90 seconds, for chats on messaging apps, where a message sent
+// instead of an answer is held behind the question. In Murmur a question buzzes
+// your phone, and a minute and a half is too short to get to it; a message
+// written instead of an answer goes through at once (src/state/chats.ts), and
+// the agent's other chats and routines run while it waits. So every agent waits
+// an hour.
 //
 // Murmur only lifts Hermes's own default: an agent with its own wait (anything
-// but that default) keeps it, and a Hermes that already waits an hour or more
-// (0.23.0 and before) is left as it is. That also keeps an hour Murmur wrote
-// out of the way of Hermes's own 0.23.1 upgrade, which lowers a still-default
-// hour to 90 seconds and couldn't tell Murmur's from its own.
+// but that default) keeps it.
 
 import { useEffect } from 'react'
 import { api, on } from '@/hermes/rest'

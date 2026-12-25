@@ -9,12 +9,10 @@
 // The shapes are umbrelOS's (packages/umbreld/source/modules/mcp/tools/*.ts),
 // and they changed with umbrelOS 2.1, so a result is read by its shape:
 //
-//   2.1      search_files answers {files, totalFiles, filters, note}: photos and
-//            files by what's in them, a photo named by `photoId`. The Photos
-//            tools (list_photos, get_photo, albums, people) name it the same way.
-//   2.0      search_files answers a bare list of files, found by name. No Photos.
-//   preview  a `search` tool with {results, understood} and photos named by `id`,
-//            which Murmur 0.8 to 0.15 read.
+//   2.1   search_files answers {files, totalFiles, filters, note}: photos and
+//         files by what's in them, a photo named by `photoId`. The Photos
+//         tools (list_photos, get_photo, albums, people) name it the same way.
+//   2.0   search_files answers a bare list of files, found by name. No Photos.
 //
 // Hermes hands each result over as {"result": "<the tool's text>"}, with any
 // picture it returned cached and named on a MEDIA: line after the JSON.
@@ -25,7 +23,6 @@
 /** What umbrelOS knows about one photo the agent opened. */
 type PhotoAbout = {
   name?: string
-  path?: string
   camera?: string
   people: string[]
   albums: string[]
@@ -52,12 +49,10 @@ export type FileHit = {
   path: string
   name: string
   type?: string
-  kind?: string
   size?: number
   modified?: number
   /** Why it matched: its name, words in it, words said in it, or how it looks. */
   match?: string
-  snippet?: string
   page?: number
   at?: number
   folder?: boolean
@@ -243,10 +238,9 @@ export function unwrap(result: unknown): { value: unknown; media: string[] } | n
   }
 }
 
-/** A photo, by `photoId` (umbrelOS 2.1) or `id` (the preview). */
 function photoOf(v: unknown): Photo | null {
   const p = obj(v)
-  const id = str(p?.photoId) ?? str(p?.id)
+  const id = str(p?.photoId)
   if (!p || !id || !PHOTO_ID.test(id)) return null
   const duration = num(p.durationMs)
   return {
@@ -258,11 +252,10 @@ function photoOf(v: unknown): Photo | null {
   }
 }
 
-/** When in a video or recording: `startMs` (2.1) or `startSeconds` (the preview). */
+/** When in a video or recording, in seconds. */
 function momentOf(v: unknown) {
-  const m = obj(v)
-  const ms = num(m?.startMs)
-  return ms != null ? ms / 1000 : num(m?.startSeconds)
+  const ms = num(obj(v)?.startMs)
+  return ms != null ? ms / 1000 : undefined
 }
 
 function fileOf(v: unknown): FileHit | null {
@@ -274,11 +267,9 @@ function fileOf(v: unknown): FileHit | null {
     path,
     name,
     type: str(f.type),
-    kind: str(f.kind),
     size: num(f.size),
     modified: num(f.modified),
     match: str(f.match),
-    snippet: str(f.snippet),
     page: num(f.page),
     at: momentOf(f.moment),
     folder: f.type === 'directory' || undefined,
@@ -381,42 +372,16 @@ export function pieceOf(name: string, args: unknown, result: unknown): Piece | n
       })
       return { kind: 'search', query, filters, photos, files, total: num(r.totalFiles), reading: readingOf(str(r.note)) }
     }
-    case 'search': {
-      const photos: Photo[] = []
-      const files: FileHit[] = []
-      for (const hit of list(r?.results)) {
-        const h = obj(hit)
-        const photo = photoOf(obj(h?.photo))
-        if (photo) {
-          const at = momentOf(h?.moment)
-          photos.push({ ...photo, video: h?.kind === 'video' || undefined, ...(at != null && { at }) })
-        } else {
-          const file = fileOf(h)
-          if (file) files.push(file)
-        }
-      }
-      const understood = obj(r?.understood)
-      const filters = list(understood?.filters).flatMap((f): Filter[] => {
-        const label = str(obj(f)?.label)
-        return label ? [{ type: str(obj(f)?.type), label }] : []
-      })
-      // What the agent asked for reads better than what's left once umbrelOS took its filters out.
-      const query = str(a?.query) ?? str(understood?.text)
-      // Nothing found is worth showing too (`gather` keeps it out of the chat).
-      return { kind: 'search', query, filters, photos, files }
-    }
     case 'list_photos': {
-      const photos = list(r?.photos ?? r?.items).flatMap((i) => photoOf(i) ?? [])
-      return photos.length ? { kind: 'photos', photos, total: num(r?.totalPhotos) ?? num(r?.total), ...shelfOf(a) } : null
+      const photos = list(r?.photos).flatMap((i) => photoOf(i) ?? [])
+      return photos.length ? { kind: 'photos', photos, total: num(r?.totalPhotos), ...shelfOf(a) } : null
     }
     case 'get_photo': {
       const photo = photoOf(r)
       if (!photo || !r) return null
       const names = (v: unknown) => list(v).flatMap((x) => str(obj(x)?.name) ?? [])
-      // umbrelOS 2.1 says what it knows about it; the preview said where its file is.
       const about: PhotoAbout = {
-        name: str(r.name) ?? str(r.fileName),
-        path: str(r.path),
+        name: str(r.name),
         camera: str(r.camera),
         people: names(r.people),
         albums: names(r.albums),
@@ -580,13 +545,12 @@ export function pendingIn(name: string, args: unknown): Found | undefined {
   const a = argsOf(args)
   const piece = ((): Piece | null => {
     switch (tool.tool) {
-      case 'search':
       case 'search_files':
         return { kind: 'search', query: str(a?.query), filters: [], photos: [], files: [] }
       case 'list_photos':
         return { kind: 'photos', photos: [], ...shelfOf(a) }
       case 'get_photo': {
-        const id = str(a?.photoId) ?? str(a?.id)
+        const id = str(a?.photoId)
         return id && PHOTO_ID.test(id) ? { kind: 'look', photo: { id } } : null
       }
       case 'list_albums':

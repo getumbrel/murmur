@@ -136,7 +136,7 @@ describe('MCP servers added by address', () => {
   })
 
   it('reaches the agent it’s added to when that isn’t the main one, in a new chat and one open here', async () => {
-    // (A gateway Hermes, 1.0 on, runs each agent apart: one that no reload names never learns of a
+    // (A gateway Hermes runs each agent apart: one that no reload names never learns of a
     // new server, and a chat already under way moves onto it only when it's named too.)
     const other = agentName('servers')
     await socket.request('profiles.create', { name: other, share_auth: true }, 120_000)
@@ -162,11 +162,11 @@ describe('MCP servers added by address', () => {
       const added = await addServer(qc, other, { address: `${model()}/mcp/umbrel`, key: UMBREL_KEY, taken: none })
       expect(added).toMatchObject({ ok: true })
       const name = added.ok ? added.name : ''
-      const search = { calls: [{ name: `mcp__${name}__search`, arguments: { query: 'the beach' } }] }
+      const search = { calls: [{ name: `mcp__${name}__search_files`, arguments: { query: 'the beach' } }] }
       for (const chat of [await opened(), open]) {
         const called = await ask(chat, `[[tool: tool_call ${JSON.stringify(search)}]]`)
-        expect(called?.name).toBe(`mcp__${name}__search`)
-        expect(JSON.stringify(called?.result)).toContain('Big Sur')
+        expect(called?.name).toBe(`mcp__${name}__search_files`)
+        expect(JSON.stringify(called?.result)).toContain('Rental.pdf')
       }
     } finally {
       for (const stop of off) stop()

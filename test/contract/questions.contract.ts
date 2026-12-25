@@ -19,7 +19,7 @@ const ownWait = async () =>
   (await api.get<Config>(`/api/config?${q(agent)}&include_defaults=false`)).agent?.clarify_timeout
 const setWait = (seconds: number) =>
   api.put(`/api/config?${q(agent)}`, { config: { agent: { clarify_timeout: seconds } } })
-/** What this Hermes waits by default: 90 seconds from 0.23.1, an hour before. */
+/** How long Hermes waits by default: 90 seconds. */
 const hermesWait = async () => Number((await api.get<Config>('/api/config/defaults')).agent?.clarify_timeout)
 
 /** A chat asking you a question, on a socket that leaves it unanswered, as someone who hasn't looked yet does. */
@@ -57,23 +57,18 @@ afterAll(async () => {
 })
 
 describe('a question an agent asks you', () => {
-  it('waits an hour for your answer where this Hermes would give up sooner, and a wait set by hand stays', async () => {
-    const hermes = await hermesWait()
+  it('waits an hour for your answer where Hermes would give up sooner, and a wait set by hand stays', async () => {
+    expect(await hermesWait()).toBeLessThan(QUESTION_WAIT)
     await keepQuestionWait(agent)
-    // Hermes 0.23.1 on gives up after 90 seconds; before, it waited an hour, and Murmur leaves that be.
-    if (hermes < QUESTION_WAIT) expect(Number(await ownWait())).toBe(QUESTION_WAIT)
-    else expect(await ownWait()).toBeUndefined()
+    expect(Number(await ownWait())).toBe(QUESTION_WAIT)
 
     await setWait(45)
     await keepQuestionWait(agent)
     expect(Number(await ownWait())).toBe(45)
   })
 
-  it('still waits past 90 seconds with Murmur’s wait, and takes the answer then', async ({ skip }) => {
-    const hermes = await hermesWait()
-    // An hour already: nothing of Murmur's in play.
-    if (hermes >= QUESTION_WAIT) return skip()
-    await setWait(hermes)
+  it('still waits past 90 seconds with Murmur’s wait, and takes the answer then', async () => {
+    await setWait(await hermesWait())
     await keepQuestionWait(agent)
     const { client, question, seen, until } = await asking()
     try {

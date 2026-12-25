@@ -1,6 +1,6 @@
 // Hermes wakes an agent on its own now and then: helpers it sent off are back
-// (since Hermes 0.22 every helper works in the background), a command it left
-// running has finished, or a reply a restart cut off picks up again. The wake
+// (every helper works in the background), a command it left running has
+// finished, or a reply a restart cut off picks up again. The wake
 // is saved as a message from you, so the model reads it in turn, but Hermes
 // marks the row with what it is (`display_kind`) and a few facts about it
 // (`display_metadata`), the same fields Hermes Desktop draws it from. These
@@ -125,8 +125,8 @@ const TASK =
   /^--- \S+ TASK (\d+)\/\d+[^\n]*?\(status=([a-z_]+)(?:, api_calls=\d+)?(?:, ([\d.]+)s)?(?:, TRUNCATED[^)\n]*)?\) ---$/gmu
 /**
  * What Hermes adds under a helper's own words: that it was cut short, where its transcript is, what it
- * left running, and (a gateway Hermes, 1.0 on, under the last) its note to the agent that the whole
- * message is its own, not the person's.
+ * left running, and (under the last, where the gateway keeps the chats) its note to the agent that
+ * the whole message is its own, not the person's.
  */
 const ASIDE = /^(\[TRUNCATED|Full live transcript|Handed off to you:|Child left |Child's process |\[INTERNAL NOTIFICATION)/
 
@@ -156,7 +156,7 @@ function outcomesOf(text: string): Map<number, Outcome> {
 }
 
 // The report's head names the errand, and says how long it all took. A Hermes whose gateway keeps its
-// chats (1.0) keeps none of that with the row as data, only in these words.
+// chats keeps none of that with the row as data, only in these words.
 const BATCH = /^\[ASYNC DELEGATION (?:BATCH )?COMPLETE\W+(deleg_[\w-]+)\]/m
 const TOOK = /\bTotal duration: ([\d.]+)s\b/
 /** A report with no word from any one helper, only that the errand as a whole didn't finish, and why. */
@@ -295,7 +295,7 @@ export function sentItems(row: SavedRow, errands: Map<string, Errand>): Of<'help
   const at = (row.timestamp ?? 0) * 1000
   const parts = partsOf(sent)
   return errand.goals.map((goal, i): Of<'helper'> => {
-    // Hermes's own id when the call names it; otherwise how an older Hermes keyed its live events.
+    // Hermes's own id when the call names it; otherwise its place in the call (live.ts withErrand).
     const key = errand.subagentIds[i] ?? `${sent.delegation_id}-${i}`
     const part = parts.find((p) => p.tasks.includes(i))
     const back = (part && errands.get(part.id)?.back) ?? errand.back
@@ -413,8 +413,7 @@ const OUT = new Set<Of<'helper'>['status']>(['running', 'unasked', 'unheard'])
 
 /**
  * Who Hermes says is at work for an agent (`subagent.roster`): each of its
- * chats with helpers out, and those helpers (1.0). Hermes 0.23 says only how
- * many.
+ * chats with helpers out, and those helpers.
  */
 export type Roster = { session_id: string; subagents?: number; tasks?: { subagent_id?: string }[] }[]
 
@@ -434,14 +433,13 @@ export function withUnheard(items: ChatItem[], chat: string, roster: Roster, fro
   // This chat's own: a chat continued from another holds the call that sent that chat's helpers, ids and all.
   const mine = roster.find((s) => s.session_id === chat)
   const working = new Set(mine?.tasks?.flatMap((t) => (t.subagent_id ? [t.subagent_id] : [])) ?? [])
-  // How many this chat has out, where Hermes names none of them (0.23), or a call named none of its own.
+  // Whether this chat has any out at all, for a call that didn't name its own.
   const busy = (mine?.subagents ?? 0) > 0
-  const named = roster.some((s) => Array.isArray(s.tasks))
   const errand = (h: Of<'helper'>) => h.delegationId ?? h.id
   const unnamed = (h: Of<'helper'>) => !!h.delegationId && h.subagentId.startsWith(`${h.delegationId}-`)
   const out = new Set(
     items.flatMap((i) =>
-      i.kind === 'helper' && OUT.has(i.status) && (working.has(i.subagentId) || ((!named || unnamed(i)) && busy))
+      i.kind === 'helper' && OUT.has(i.status) && (working.has(i.subagentId) || (unnamed(i) && busy))
         ? [errand(i)]
         : [],
     ),

@@ -16,10 +16,8 @@ import { chatGone, chatPlaced, getChat, showChatTitle, useChats, type Chat } fro
 import type { Listing } from '@/features/home/windows'
 import { SAID_WHOLE_MS } from '@shared/said.ts'
 
-/** Hermes 0.22's `browser_vault` with action save_login, or 0.21's `browser_vault_save_login`. */
 const savedLogin = (name: string, args: unknown) =>
-  name === 'browser_vault_save_login' ||
-  (name === 'browser_vault' && (args as { action?: unknown } | null | undefined)?.action === 'save_login')
+  name === 'browser_vault' && (args as { action?: unknown } | null | undefined)?.action === 'save_login'
 
 export function wireSessionLists(qc: QueryClient) {
   hearTabs((agent, change) => {
