@@ -25,7 +25,7 @@ import { Button } from '@/ui/button'
 import { Spinner } from '@/ui/spinner'
 import { cn } from '@/lib/cn'
 import { Contained } from '@/lib/contained'
-import type { ApprovalChoice, ChatItem, Speaker } from './types'
+import type { ChatItem, Speaker } from './types'
 import { Work, type WorkItem } from './work'
 import { asStep } from './compaction'
 import { RichText } from '@/features/media/rich-text'
@@ -40,7 +40,7 @@ import { ChatAlbum } from '@/features/media/album'
 import { mediaPathsOf, proseOf } from '@shared/message.ts'
 import { spokenIds } from '@/features/talk/spoken'
 import { Waveform } from '@/features/talk/call-button'
-import { ApprovalCard } from './approval-card'
+import { ApprovalCard, type OnApprove } from './approval-card'
 import { ClarifyCard } from './clarify-card'
 import { SecretCard } from './secret-card'
 import { MessageActions } from './message-actions'
@@ -61,6 +61,7 @@ import { clock, dayName, timeHeaders, useToday } from './times'
 import { FailedLine, FindingLine } from '@/features/routines/finding-line'
 import { NotedLine } from '@/features/projects/cards'
 import { RoutineCard } from '@/features/routines/routine-card'
+import { SetUp } from './routine-ask'
 import { ReactionBadge, ReactionPills, Tapback } from './reactions'
 import { BubbleQuote, REPLY_SURFACE, ReplyFace, ReplyPill, passageRange, sourceOf, usePassage, washPassage } from './quote'
 import { splitQuotes } from '@/features/media/parse'
@@ -439,7 +440,7 @@ const cameBack = (h: Of<'helper'>, wake: Of<'wake'>) =>
     : !!wake.delegationId && h.delegationId === wake.delegationId
 
 type Handlers = {
-  onApprove: (requestId: string, choice: ApprovalChoice, key?: string) => void
+  onApprove: OnApprove
   /** Offers, on a request's "…", to stop asking in this chat: opens the sheet that agrees to it. */
   onStopAsking?: (requestId: string, key?: string) => void
   onAnswer: (requestId: string, answers: Record<string, string>) => void
@@ -629,7 +630,7 @@ export function Thread({
   latest.current = handlers
   const stable = useMemo<Handlers>(
     () => ({
-      onApprove: (id, choice, key) => latest.current.onApprove(id, choice, key),
+      onApprove: (id, choice, key, kept) => latest.current.onApprove(id, choice, key, kept),
       onStopAsking: (id, key) => latest.current.onStopAsking?.(id, key),
       onAnswer: (id, answers) => latest.current.onAnswer(id, answers),
       onSecret: (id, value) => latest.current.onSecret?.(id, value),
@@ -1578,6 +1579,12 @@ const sameTurn = (a: TurnProps, b: TurnProps) =>
     )
   })
 
+/** Routines a stretch of steps only suggested, by name. */
+const namesOf = (items: WorkItem[]) => items.flatMap((i) => (i.kind === 'tool' && i.proposed ? [i.proposed] : []))
+const suggestions = (section: Section) => section.blocks.flatMap((b) => (b.kind === 'work' ? namesOf(b.items) : []))
+/** Its card for them is in the reply: open, or as you left it. */
+const asksRoutine = (section: Section) => section.blocks.some((b) => b.kind === 'approval' && b.item.routine?.kind === 'new')
+
 const Turn = memo(function Turn({
   stream = noStream,
   stoppedAfter,
@@ -1724,6 +1731,8 @@ const Turn = memo(function Turn({
                   const finds = found.get(block.id) ?? []
                   // Routines it set up, each under the step that did.
                   const routines = block.items.flatMap((i) => (i.kind === 'tool' && i.routineId ? [i.routineId] : []))
+                  // Ones it only suggested are where you said yes to them, or here once that's in the past.
+                  const suggested = asksRoutine(section) ? [] : namesOf(block.items)
                   // Steps that only wrote in a project's notes are said by what they noted.
                   const onlyNoted = !liveBlock && stoppedAfter == null && block.items.every((i) => i.kind === 'tool' && i.noted)
                   return (
@@ -1747,6 +1756,7 @@ const Turn = memo(function Turn({
                       ))}
                       {finds.length > 0 && <Finds finds={finds} agent={seed} />}
                       {seed && routines.map((id) => <RoutineCard key={id} agentId={seed} routineId={id} />)}
+                      {seed && suggested.length > 0 && <SetUp agentId={seed} names={suggested} />}
                       {/* What it wrote in a project's notes. */}
                       {block.items.map((i) => i.kind === 'tool' && i.noted && <NotedLine key={i.id} {...i.noted} />)}
                     </Fragment>
@@ -1784,7 +1794,7 @@ const Turn = memo(function Turn({
                 case 'hand':
                   return who && <HandCard key={block.id} item={block.item} agent={who} site={site} hue={hue} seed={seed} />
                 case 'approval':
-                  return <ApprovalCard key={block.id} item={block.item} hue={hue} seed={seed} onApprove={onApprove} onStopAsking={onStopAsking} />
+                  return <ApprovalCard key={block.id} item={block.item} hue={hue} seed={seed} onApprove={onApprove} onStopAsking={onStopAsking} suggested={suggestions(section).length > 0} />
                 case 'clarify':
                   return (
                     <ClarifyCard

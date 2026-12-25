@@ -104,6 +104,7 @@ type Scene =
   | 'long'
   | 'secrets'
   | 'pay'
+  | 'routines'
   | 'helpers'
   | 'wakes'
   | 'running'
@@ -898,6 +899,8 @@ function Chat({ scene }: { scene: Scene }) {
                     ? helpersHistory()
                     : scene === 'pay'
                       ? payHistory()
+                    : scene === 'routines'
+                      ? routinesHistory()
                       : [],
   )
   const inset = useKeyboardInset()
@@ -1347,6 +1350,57 @@ function payHistory(): ChatItem[] {
   ]
 }
 
+/** Routines the agent suggests: one, several to choose from, one to change, and how each settles. */
+function routinesHistory(): ChatItem[] {
+  const at = T0
+  const ask = (more: Partial<Extract<ChatItem, { kind: 'approval' }>>): ChatItem => ({
+    kind: 'approval',
+    id: uid('ap'),
+    requestId: uid('r'),
+    title: 'Set up this routine?',
+    prose: true,
+    choices: ['once', 'deny'],
+    status: 'pending',
+    ...more,
+  })
+  const plants = { name: 'Water the plants', schedule: { kind: 'cron', expr: '0 8 * * *' }, prompt: 'Remind me to water the plants on the balcony.', tools: [] } as const
+  const suggested = (name: string): ChatItem => ({ ...(tool('cronjob_manage', { name }, at + 1000, 900) as Extract<ChatItem, { kind: 'tool' }>), label: 'Suggesting a routine', proposed: name })
+  return [
+    { kind: 'user', id: uid('u'), text: 'Can you keep an eye on my inbox in the mornings?', at },
+    suggested('Morning inbox'),
+    { kind: 'assistant', id: uid('a'), at, streaming: false, text: 'Happy to. I’d read what came in overnight and tell you only what matters:' },
+    ask({
+      command: 'Morning inbox',
+      routine: {
+        kind: 'new',
+        pick: false,
+        routines: [{ name: 'Morning inbox', schedule: { kind: 'cron', expr: '30 7 * * 1-5' }, prompt: 'Read the email that came in since yesterday evening. Tell me what needs an answer from me today, who it’s from and why, in a few short lines. Leave out newsletters, receipts and anything already answered.', tools: ['mcp'] }],
+      },
+    }),
+    { kind: 'user', id: uid('u'), text: 'Remind me about the plants every day and the rent every month', at: at + 60_000 },
+    suggested('Water the plants'),
+    suggested('Pay the rent'),
+    { kind: 'assistant', id: uid('a'), at: at + 62_000, streaming: false, text: 'Two reminders, then:' },
+    ask({
+      title: 'Set up these routines?',
+      command: 'Water the plants and Pay the rent',
+      routine: {
+        kind: 'new',
+        pick: true,
+        routines: [{ ...plants, tools: [] }, { name: 'Pay the rent', schedule: { kind: 'cron', expr: '0 9 1 * *' }, first: '2027-01-01T09:00', prompt: 'Remind me to pay the rent.', tools: [] }],
+      },
+    }),
+    { kind: 'user', id: uid('u'), text: 'Move the plants to weekdays, a bit later', at: at + 120_000 },
+    ask({
+      title: 'Change this routine?',
+      command: 'Water the plants',
+      routine: { kind: 'change', name: 'Water the plants', changes: [{ field: 'schedule', was: '0 8 * * *', now: '30 9 * * 1-5' }] },
+    }),
+    ask({ command: 'Read the news', status: 'denied', choice: 'deny', routine: { kind: 'new', pick: false, routines: [{ ...plants, name: 'Read the news', tools: [] }] } }),
+    ask({ title: 'Change this routine?', command: 'Pay the rent', status: 'approved', choice: 'once', routine: { kind: 'change', name: 'Pay the rent', changes: [] } }),
+  ]
+}
+
 /** The quieter pieces of a thread: a notice, a side question, a command's output, an error. */
 function cardsHistory(): ChatItem[] {
   const at = T0
@@ -1384,6 +1438,7 @@ const SCENES: { value: Scene; label: string }[] = [
   { value: 'long', label: 'Long' },
   { value: 'secrets', label: 'Logins' },
   { value: 'pay', label: 'Pay' },
+  { value: 'routines', label: 'Routines' },
   { value: 'helpers', label: 'Helpers' },
   { value: 'wakes', label: 'Wakes' },
   { value: 'running', label: 'Running' },

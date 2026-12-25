@@ -111,6 +111,7 @@ function describeAsk(id: string, method: string, p: Record<string, unknown>, sou
     /^<(?:email_send|(?:fill_)?(?:payment_)?card|card_fill|payment)(?:[ >_]|$)/i.test(command) ||
     card.tool === 'email_send' || p.tool_name === 'email_send') return { key, words: 'Needs your OK' }
 
+  if (card.routine) return plain
   const action = card.title.replace(/^Your agent wants to /, '')
   const generic = card.title === 'Your agent needs your OK'
   const line = card.tool || (!generic && action !== 'run a command')

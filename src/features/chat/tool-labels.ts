@@ -2,6 +2,7 @@
 // name never reaches the screen; unknown tools fall back to humanized text.
 
 import { notedBy, NOTES_FILE } from '@shared/projects.ts'
+import { proposedRoutine } from '@shared/routines.ts'
 import { stepRule, type ToolCategory } from '@shared/steps.ts'
 import { peopleOf } from '@shared/mail-approval.ts'
 import { connectorTool, hostedAppFrom } from '@/state/hosted-apps-names'
@@ -83,7 +84,7 @@ const details = {
   goal: (a: Args) => pick(a, 'goal', 'task'),
   prompt: (a: Args) => pick(a, 'prompt'),
   target: (a: Args) => pick(a, 'target', 'to'),
-  name: (a: Args) => pick(a, 'name', 'schedule'),
+  name: (a: Args) => pick(a, 'name'),
   reason: (a: Args) => pick(a, 'reason'),
 }
 
@@ -316,12 +317,32 @@ export function foundSubjects(name: string, result: unknown): [id: string, subje
   )
 }
 
+const ROUTINE_TOOLS = new Set(['cronjob', 'cronjob_manage'])
+
+/** What an agent does with a routine, by the action it asks for. Setting one up is the rule's own label. */
+const ROUTINE_ACTIONS: Record<string, string> = {
+  list: 'Looking at its routines',
+  update: 'Changing a routine',
+  pause: 'Changing a routine',
+  resume: 'Changing a routine',
+  remove: 'Removing a routine',
+  run: 'Running a routine',
+  cancel: 'Stopping a routine',
+}
+
+/** A routine's step goes by its name, else by what it's asked to do. Never by when it runs, which is in Hermes's own code. */
+function routineLabel(a: Args): ToolLabel {
+  const name = pick(a, 'name', 'prompt')
+  return { label: ROUTINE_ACTIONS[str(a.action) ?? ''] ?? 'Scheduling', category: 'schedule', detail: name && clip(name) }
+}
+
 /**
  * A step's label once its result is in, when that says more than the call did: an email read, by
  * its subject; a question the agent stopped waiting on, unanswered.
  */
 export function resultLabel(name: string, result: unknown): string | undefined {
   if (name === 'clarify') return unanswered(result) ? 'Asking you, no answer' : undefined
+  if (proposedRoutine(name, result)) return 'Suggesting a routine'
   if (name !== 'email_read') return undefined
   const read = readMailResult<{ subject?: unknown }>(result)
   return typeof read?.subject === 'string' && read.subject.trim() ? readingLabel(read.subject) : undefined
@@ -476,6 +497,7 @@ export function toolLabel(name: string, args?: unknown, preview?: string): ToolL
   if (mail) return mail
   if (name === 'manage_connections') return connectionsLabel(a)
   if (name === 'browser_exec') return browserCodeLabel(a, preview)
+  if (ROUTINE_TOOLS.has(name)) return routineLabel(a)
   const file = str(a.path) ?? str(a.file_path)
   if (rule && (file?.split('/').at(-1) === NOTES_FILE || notedBy(name, a))) return { label: name === 'read_file' ? 'Reading its notes' : 'Updating its notes', category: 'memory' }
   const tool = connected(name, a)
@@ -517,6 +539,10 @@ const PAST: Record<string, string> = {
   Writing: 'Wrote',
   Editing: 'Edited',
   Asking: 'Asked',
+  Suggesting: 'Suggested',
+  Changing: 'Changed',
+  Removing: 'Removed',
+  Stopping: 'Stopped',
   Remembering: 'Remembered',
   Planning: 'Planned',
   Making: 'Made',
@@ -546,6 +572,20 @@ export function pastLabel(label: string) {
 
 /** How a run of the same kind of step reads afterwards: one, or `n` of them. */
 type Done = { key: string; one: string; many?: (n: number) => string }
+
+/** What an agent did with a routine other than set it up, by the step's label: one tool does all of it. */
+const ROUTINE_DONE: Record<string, Done> = {
+  // Only suggested: your yes on its card sets it up.
+  'Suggesting a routine': { key: 'suggested', one: 'Suggested a routine', many: (n) => `Suggested ${n} routines` },
+  'Looking at its routines': { key: 'routines', one: 'Looked at its routines' },
+  'Changing a routine': { key: 'routine-changed', one: 'Changed a routine', many: (n) => `Changed ${n} routines` },
+  'Removing a routine': { key: 'routine-removed', one: 'Removed a routine', many: (n) => `Removed ${n} routines` },
+  'Running a routine': { key: 'routine-run', one: 'Ran a routine', many: (n) => `Ran ${n} routines` },
+  'Stopping a routine': { key: 'routine-stopped', one: 'Stopped a routine', many: (n) => `Stopped ${n} routines` },
+}
+
+/** What a step counts as among the others (didSummary): its tool, or what it did with a routine. */
+export const stepKind = (step: { name: string; label: string }) => (Object.hasOwn(ROUTINE_DONE, step.label) ? step.label : step.name)
 
 const DONE: Record<string, Done> = {
   web_search: { key: 'search', one: 'Searched the web' },
@@ -607,6 +647,7 @@ export function didSummary(names: string[]): string | undefined {
     const done =
       (viaNous && { key: `nous:${viaNous.slug}`, one: `Used ${viaNous.name}` }) ??
       (machine ? MACHINE : undefined) ??
+      ROUTINE_DONE[name] ??
       DONE[name] ??
       DONE_PREFIXES.find(([p]) => name.startsWith(p))?.[1] ??
       (server ? { key: `mcp:${server}`, one: `Used ${serverName(server)}` } : OTHER)

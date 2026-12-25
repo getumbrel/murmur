@@ -6,6 +6,9 @@ import { Button } from '@/ui/button'
 import { Sheet } from '@/ui/sheet'
 import { cn } from '@/lib/cn'
 import type { Unasked } from '@/features/chat/asking'
+import { hermesOf, hermesVersion } from '@/hermes/instance'
+import { olderThan } from '@shared/native-app.ts'
+import { ASKS_SINCE } from '@shared/routine-approval.ts'
 import { HeaderChip } from './header-chip'
 
 // An agent asks for your OK before anything risky. For a job you trust it
@@ -63,6 +66,8 @@ export function StopAskingSheet({
   onConfirm: () => Promise<void>
 }) {
   const name = agent?.name ?? 'Your agent'
+  const version = hermesVersion(hermesOf(agent?.id ?? '') ?? '')
+  const asksForRoutines = !!version && !olderThan(version, ASKS_SINCE)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(false)
   useEffect(() => {
@@ -91,7 +96,7 @@ export function StopAskingSheet({
           <h2 className="text-title font-semibold tracking-[-0.02em] text-balance">Let {name} go ahead without asking?</h2>
           <p className="mx-auto mt-1.5 max-w-80 text-subhead text-balance text-ink-2">
             In this chat, {name} won’t wait for your OK before running commands, changing files or sending email. It still
-            asks before using a saved card.
+            asks before using a saved card{asksForRoutines && ' or setting up a routine you didn’t ask for'}.
           </p>
         </div>
         <p role={error ? 'alert' : undefined} className="mx-auto mt-3 max-w-80 text-center text-footnote text-balance text-ink-3">

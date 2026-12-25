@@ -61,8 +61,9 @@ import { holdsSummary, isYours, yoursOf } from '@shared/wake.ts'
 import { sameRunning, stillRunning, type Kept, type Running } from '@/features/chat/running'
 import { spokenIds } from '@/features/talk/spoken'
 import { notedBy, offeredIn, startedFrom, toldBy, type Told } from '@shared/projects.ts'
-import { along, madeRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'
-import { reportHere } from '@/state/routines'
+import { along, madeRoutine, proposedRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'
+import { keeping, keptOf } from '@shared/routine-approval.ts'
+import { reportHere, reportKept } from '@/state/routines'
 import { agentRemoved, deletedChats, keepChat, keptChat, onForgetKeptFor, recoverySlot, stillOn } from '@/state/kept'
 import { tellTabs } from './tabs'
 import { atAddress } from './connection'
@@ -477,6 +478,8 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
         if (found) tool.found = found
         const made = tool.status === 'done' ? madeRoutine(tool.name, row.content) : undefined
         if (made) tool.routineId = made
+        const proposed = tool.status === 'done' ? proposedRoutine(tool.name, row.content) : undefined
+        if (proposed) tool.proposed = proposed
         const noted = tool.status === 'done' ? notedBy(tool.name, argsOf.get(tool)) : undefined
         if (noted) tool.noted = noted
       }
@@ -3677,10 +3680,13 @@ export function canStopAsking(id: string, requestId: string, key?: string) {
   return !!key && !!approvalFor(id, requestId, 'once', key)
 }
 
-export function answerApproval(id: string, requestId: string, choice: ApprovalChoice, key?: string, phone?: Selection) {
+/** `kept`: with a yes to a card for several routines, which of them, by their place on it (all of them, unless said). */
+export function answerApproval(id: string, requestId: string, choice: ApprovalChoice, key?: string, phone?: Selection, kept?: number[]) {
   const approval = approvalFor(id, requestId, choice, phone?.card ?? key)
   if (!approval) return
-  const { chat, req, hermes, current } = approval
+  const { chat, req, hermes, current, card } = approval
+  // Hermes takes a yes to several routines only with which ones.
+  const several = card.routine?.kind === 'new' && card.routine.pick && choice !== 'deny' ? (kept ?? card.routine.routines.map((_, i) => i)) : undefined
   const record = () => {
     if (requests.get(requestKey(id, requestId)) !== req) return
     rememberApproval(id, requestId, req.params.execution_generation)
@@ -3688,7 +3694,7 @@ export function answerApproval(id: string, requestId: string, choice: ApprovalCh
     patch(id, (c) => ({
       items: c.items.map((i) =>
         i.kind === 'approval' && i.requestId === requestId && i.status === 'pending'
-          ? { ...i, status: choice === 'deny' ? 'denied' : 'approved', choice }
+          ? { ...i, status: choice === 'deny' ? 'denied' : 'approved', choice, ...(several && { kept: several }) }
           : i,
       ),
       status: stillWaiting(c, requestId) ? 'waiting' : 'working',
@@ -3704,7 +3710,7 @@ export function answerApproval(id: string, requestId: string, choice: ApprovalCh
       return result
     })
   }
-  req.respond({ choice })
+  req.respond({ choice, ...(several && { include: keeping(several) }) })
   record()
 }
 
@@ -3871,6 +3877,7 @@ function onServerRequest(req: ServerRequest) {
       // (It can arrive a moment before the call itself; then tool.start fills it in.)
       call: tool ? callFor(id, tool) : undefined,
       payment: params.gateway ? undefined : params.payment,
+      jobs: params.jobs,
     })
     card = {
       kind: 'approval',
@@ -3897,9 +3904,11 @@ function onServerRequest(req: ServerRequest) {
     if (shown?.kind === 'clarify' && question && question.key === shown.question?.key) return true
     card = { kind: 'clarify', id: uid('q'), requestId: req.id, question, questions, status: 'pending', speaker }
   }
+  // Routines are suggested under the whole reply, which holds only for your answer.
+  const said = (c: Chat) => (card.kind === 'approval' && underReply(card) ? sealAssistant(c.items) : c.items)
   patch(id, (c) => ({
     status: 'waiting',
-    items: shown ? c.items.map((i) => i === shown ? card : i) : [...c.items, card],
+    items: shown ? c.items.map((i) => i === shown ? card : i) : [...said(c), card],
   }))
   return true
 }
@@ -4217,6 +4226,7 @@ function onEvent(ev: GatewayEvent) {
       const read = failed ? undefined : resultLabel(name, payload.result)
       const took = failed ? undefined : tookFor(name, payload.result)
       const made = failed ? undefined : madeRoutine(name, payload.result)
+      const proposed = failed ? undefined : proposedRoutine(name, payload.result)
       const noted = failed ? undefined : notedBy(name, payload.args)
       // A routine set up here reports here, from the moment it's made.
       const profile = getChat(id)?.profile
@@ -4239,6 +4249,7 @@ function onEvent(ev: GatewayEvent) {
                 shot: shot ?? i.shot,
                 found: found ?? i.found,
                 routineId: made ?? i.routineId,
+                proposed: proposed ?? i.proposed,
                 noted: noted ?? i.noted,
               },
             ]
@@ -4305,7 +4316,8 @@ function onEvent(ev: GatewayEvent) {
         const final = persisted?.final_assistant_row_id
         const savedAt = final == null ? -1 : items.findIndex((i) => i.kind === 'assistant' && i.rowId === final)
         const { item: last, at: lastAt } = flowTail(items)
-        if (last?.kind === 'assistant' && last.streaming) {
+        // (Its words can be over before it is: they were, once it suggested a routine under them.)
+        if (last?.kind === 'assistant' && (last.streaming || last.text === finalText)) {
           const reply = { ...last, text: finalText || last.text.trim(), streaming: false }
           // A read for the previous turn can already include this answer.
           // Keep the live bubble in the saved position, once.
@@ -4558,7 +4570,8 @@ function onEvent(ev: GatewayEvent) {
         status: c.status === 'waiting' && !stillWaiting(c, reqId) ? 'working' : c.status,
         items: c.items.flatMap((i) => {
           if ((i.kind === 'approval' || i.kind === 'secret') && i.requestId === reqId && i.status === 'pending')
-            return elsewhere ? [] : [{ ...i, status: 'expired' as const }]
+            // (A routine's suggestion goes too when you say something else instead: it's withdrawn, not late.)
+            return elsewhere || (i.kind === 'approval' && i.routine && !missed) ? [] : [{ ...i, status: 'expired' as const }]
           if (i.kind === 'clarify' && i.requestId === reqId && i.status === 'pending')
             return missed ? [{ ...i, status: 'missed' as const }] : []
           return [i]
@@ -4571,6 +4584,15 @@ function onEvent(ev: GatewayEvent) {
       const kind = String(payload.kind ?? '')
       if (kind === 'compacted')
         return patch(id, (c) => ({ summarized: true, items: endSummarizing(c.items, true) }))
+      // What you said yes to is set up now, or Hermes couldn't: the card shows which.
+      if (kind === 'schedule_outcome') {
+        const chat = getChat(id)
+        const card = chat?.items.findLast((i) => i.kind === 'approval' && i.routine?.kind === 'new' && i.status === 'approved')
+        if (card?.kind !== 'approval') return
+        const over = () => patch(id, (c) => ({ items: c.items.map((i) => (i.id === card.id ? { ...i, settled: true } : i)) }))
+        if (chat?.profile) return void reportKept(chat.profile, keptOf(card.routine, card.kept).map((r) => r.name), id).then(over, over)
+        return over()
+      }
       if (kind !== 'compacting') return
       return patch(id, (c) => {
         // (A summary you asked for, with Tidy up, has its own card.)
@@ -4640,8 +4662,11 @@ function saidSinceAsked(items: ChatItem[], text: string) {
     .some((i) => i.kind === 'assistant' && (text.startsWith(i.text) || i.text.startsWith(text)))
 }
 
+/** A card for routines the agent suggests: it comes once the reply's all there, and its words are still the last. */
+const underReply = (i: ChatItem) => i.kind === 'approval' && i.routine?.kind === 'new'
+
 function flowTail(items: ChatItem[]) {
-  const at = items.findLastIndex((i) => !besideReply(i))
+  const at = items.findLastIndex((i) => !besideReply(i) && !underReply(i))
   return { item: at < 0 ? undefined : items[at], at }
 }
 

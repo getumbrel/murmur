@@ -102,6 +102,8 @@ function fakeHermes() {
     if (messages) state.beforeHistory?.()
     if (messages) return { messages: (state.messages[decodeURIComponent(messages[1])] ?? []).map((m, i) => ({ id: i + 1, ...m })) } as T
     if (url.pathname === '/api/sessions' && url.searchParams.get('source') === 'cron') return { sessions: state.runs[profile] ?? [] } as T
+    const session = /^\/api\/sessions\/([^/]+)$/.exec(url.pathname)
+    if (session) return (state.sessions[profile]?.find((s) => s.id === decodeURIComponent(session[1])) ?? null) as T
     if (url.pathname === '/api/cron/jobs') return (state.jobs[profile] ?? []) as T
     return null
   }
@@ -483,6 +485,24 @@ describe('routines', () => {
       },
     })
     expect(state.jobs.atlas[0].murmur_findings).toEqual([{ run: 'r0', at: 1000 }])
+  })
+
+  it('tells it as the chat’s it was set up in when only Hermes knows which, unless that’s behind a group', async () => {
+    const { state, told, watcher } = fakeHermes()
+    const origin = (chat_id: string) => ({ platform: 'local', chat_id })
+    state.jobs.atlas = [
+      { id: 'j1', name: 'Plants', deliver: 'inbox', origin: origin('c9') },
+      { id: 'j2', name: 'Rent', deliver: 'inbox', origin: origin('room') },
+      { id: 'j3', name: 'News', deliver: 'inbox', origin: { platform: 'telegram', chat_id: 'c9' } },
+    ]
+    state.sessions.atlas = [{ id: 'c9', source: 'desktop' }, { id: 'room', source: 'bot_room' }]
+    await watcher.runs()
+    state.runs.atlas = ['j3', 'j2', 'j1'].map((job, i) => ({ id: `r-${job}`, started_at: 603 - i, ended_at: 610, end_reason: 'cron_complete', cron_job_id: job }))
+    for (const job of ['j1', 'j2', 'j3']) state.messages[`r-${job}`] = [{ role: 'user', content: 'You are running as a scheduled cron job.' }, { role: 'assistant', content: 'Now.' }]
+    await watcher.runs()
+    expect(told.map((m) => m.kind === 'note' && m.note.tag).sort()).toEqual(['murmur:chat:c9', 'murmur:chat:r-j2', 'murmur:chat:r-j3'])
+    expect(notes(state, 'atlas')).toMatchObject({ j1: { chat: 'c9' } })
+    expect((notes(state, 'atlas') as Record<string, { chat?: string }>).j2?.chat).toBeUndefined()
   })
 
   it('tells once when a routine starts failing, and never as something it found', async () => {

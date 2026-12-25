@@ -5,7 +5,7 @@ import { FileProblem } from './file-problem'
 import { Buddy } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
 import type { ChatItem } from './types'
-import { didSummary, pastLabel, toolCategory } from './tool-labels'
+import { didSummary, pastLabel, stepKind, toolCategory } from './tool-labels'
 import { ToolIcon } from './tool-icon'
 import { AppIcon } from '@/features/apps/app-icon'
 import { formatDuration } from './format'
@@ -42,7 +42,7 @@ export function summary(items: WorkItem[]) {
       return failed.length === 2 ? 'Couldn’t save either file' : `Couldn’t save ${failed.length} files`
     }
     if (!done.length) return failed.length === 1 ? `${failed[0].label} · Didn’t finish` : `${failed.length} steps failed`
-    const did = didSummary(done.map(s => s.name)) ?? `${done.length} steps finished`
+    const did = didSummary(done.map(stepKind)) ?? `${done.length} steps finished`
     return `${did} · ${failed.length} failed`
   }
   // A single step says it all: "Read notes.md · 2s".
@@ -51,7 +51,7 @@ export function summary(items: WorkItem[]) {
     return only.status === 'error' ? `${what} · Didn’t finish` : time ? `${what} · ${time}` : what
   }
   // Getting ready to answer isn't something it did for you, but it's where the time went.
-  const tools = actions.map(s => s.name)
+  const tools = actions.map(stepKind)
   const ready = steps.findLast((i) => i.kind === 'tool' && i.name === LOCAL_WAIT)
   if (!tools.length && ready?.kind === 'tool') {
     // Its own time: the thought that follows is the model's, not catching up.
@@ -159,6 +159,10 @@ export function Work({ items, live, hue, seed, stoppedAfter }: { items: WorkItem
 
 const APPROVAL = { approved: 'Allowed', denied: 'Not allowed', expired: 'Timed out', pending: 'Waiting' } as const
 const EMAIL_APPROVAL = { approved: 'Send approved', denied: 'Not sent', expired: 'Timed out', pending: 'Waiting' } as const
+const ROUTINE_APPROVAL = {
+  new: { approved: 'Set up', denied: 'Not set up', expired: 'Timed out', pending: 'Waiting' },
+  change: { approved: 'Changed', denied: 'Not changed', expired: 'Timed out', pending: 'Waiting' },
+} as const
 
 const Step = memo(function Step({
   item,
@@ -194,7 +198,7 @@ const Step = memo(function Step({
   } else if (item.kind === 'approval') {
     const Icon = item.status === 'approved' ? ShieldCheck : item.status === 'expired' ? Clock : Ban
     icon = <Icon size={13} strokeWidth={1.75} aria-hidden />
-    label = item.email ? EMAIL_APPROVAL[item.status] : APPROVAL[item.status]
+    label = item.email ? EMAIL_APPROVAL[item.status] : item.routine ? ROUTINE_APPROVAL[item.routine.kind][item.status] : APPROVAL[item.status]
     detail = item.command ?? item.title
   }
   if (failed) icon = <X size={13} strokeWidth={2} aria-hidden />

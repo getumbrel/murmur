@@ -42,6 +42,7 @@ import {
   isQuiet,
   isRunBrief,
   noted,
+  madeIn,
   reportsTo,
   ROUTINE_NOTES,
   routineIdOf,
@@ -77,6 +78,8 @@ type RawJob = Reporting & {
   created_at?: string
   /** The timezone Hermes works its schedule out in, when the routine has its own. */
   timezone?: string | null
+  /** Where it was set up, as Hermes keeps it (madeIn). */
+  origin?: unknown
 }
 
 export type Routine = {
@@ -103,6 +106,8 @@ export type Routine = {
   createdAt: number
   /** The chat it reports to: the one it was set up in, when it isn't sent elsewhere. */
   chat?: string
+  /** The chat Hermes says it was set up in, seen by a person or not (madeIn). */
+  from?: string
   /** Murmur has noted the chat it was set up in (reporting there or not). */
   noted: boolean
   /** Its runs that found something, as kept on it, newest first (only for one that reports to a chat). */
@@ -199,6 +204,7 @@ function toRoutine(j: RawJob, agentId: string): Routine {
     ownWords: !template || template === 'custom' || template === 'custom-once',
     createdAt: ms(j.created_at) ?? 0,
     chat: reportsTo(j),
+    from: madeIn(j),
     noted: typeof j.murmur_chat === 'string' && j.murmur_chat !== '',
     findings: findingsOf(j),
     findingsRead: typeof j.murmur_read === 'number' ? j.murmur_read : 0,
@@ -754,6 +760,22 @@ export async function reportHere(agentId: string, routineId: string, chatId: str
   })
   return ours
 }
+
+/**
+ * Routines you just said yes to in a chat, by name: they report there. Where
+ * its gateway has the chats Hermes keeps which one it was in, but only Murmur
+ * knows whether that's a chat you see.
+ */
+export async function reportKept(agentId: string, names: string[], chatId: string) {
+  const rows = await api.get<RawJob[]>(`/api/cron/jobs?${p(agentId)}`)
+  for (const j of Array.isArray(rows) ? rows : []) {
+    // (Only one set up just now: an older one called the same isn't it.)
+    const fresh = Date.now() - (ms(j.created_at) ?? 0) < JUST_NOW
+    if (fresh && names.includes(j.name ?? '')) await reportHere(agentId, j.id, chatId)
+  }
+}
+/** Your yes was a moment ago, on a clock that can be a little off Hermes's. */
+const JUST_NOW = 10 * 60_000
 
 /**
  * Keeps what a routine's runs found on it, with how far they've been read.

@@ -23,6 +23,7 @@ import { forgetCopies, joinSteps, readTurns, type CopyTurn } from '@/state/group
 import { toolLabel } from '@/features/chat/tool-labels'
 import type { ApprovalChoice, ChatItem, Speaker } from '@/features/chat/types'
 import { mentionedIds, mentionRanges, toHandles, toNames } from '@shared/mentions.ts'
+import { keeping } from '@shared/routine-approval.ts'
 import {
   foldChats,
   guestName,
@@ -71,7 +72,7 @@ type PendingAction = {
   execution_generation?: number
   request_id?: string
   member_id?: string
-  approval?: { command?: string; description?: string; request_id?: string; pattern_key?: string }
+  approval?: { command?: string; description?: string; request_id?: string; pattern_key?: string; jobs?: unknown }
 }
 /** A member's turn under way. */
 type MemberActivity = { member_id?: string; status?: string }
@@ -525,6 +526,9 @@ type Approval = {
   patternKey?: string
   /** A saved card about to be entered on a site: which card, and where. */
   payment?: unknown
+  /** The routines on a card for several, by Hermes's numbers, and which of them you kept. */
+  jobs?: unknown
+  kept?: number[]
   /** Log position it arrived at, for placing it once the turn is over. */
   after: number
   status: 'pending' | 'approved' | 'denied'
@@ -802,6 +806,7 @@ function apply(id: string, state: StateResult, fresh: RoomEvent[], cursor: numbe
           command: a.approval?.command,
           description: a.approval?.description,
           patternKey: a.approval?.pattern_key,
+          jobs: a.approval?.jobs,
           after: end,
           status: 'pending',
         })
@@ -1040,6 +1045,7 @@ function onServerRequest(req: ServerRequest) {
           description: typeof params.description === 'string' ? params.description : undefined,
           patternKey: typeof params.pattern_key === 'string' ? params.pattern_key : undefined,
           payment: params.payment,
+          jobs: params.jobs,
           after: l.cursor,
           status: 'pending',
         },
@@ -1331,16 +1337,21 @@ export async function stopGroup(id: string) {
   void poll(id)
 }
 
-/** Answer an agent's permission request. Rooms only offer "this once" or "no". */
-export async function approveInGroup(id: string, requestId: string, choice: ApprovalChoice) {
+/** Answer an agent's permission request. Rooms only offer "this once" or "no". Resolves false when it still waits. */
+export async function approveInGroup(id: string, requestId: string, choice: ApprovalChoice, kept?: number[]) {
   const answer = choice === 'deny' ? 'deny' : 'once'
+  // A yes to several routines says which ones, and only the agent's own copy of the room takes that.
+  if (kept && !held.has(requestId)) await listenIn(id)
+  const asked = held.get(requestId)
+  // (Where the dashboard has the chats it can't be reached: the group itself is in Hermes's gateway.)
+  if (kept && !asked) return false
   patch(id, (l) => ({
     approvals: l.approvals.map((a) =>
-      a.requestId === requestId ? { ...a, status: answer === 'deny' ? 'denied' : 'approved', choice: answer } : a,
+      a.requestId === requestId ? { ...a, status: answer === 'deny' ? 'denied' : 'approved', choice: answer, kept } : a,
     ),
   }))
   const action = get(id)?.driver?.pending_actions?.find((a) => a.kind === 'approval' && requestIdOf(a) === requestId)
-  if (action) {
+  if (action && !kept) {
     await rpc('groups.approve', {
       room_id: id,
       member_id: action.member_id,
@@ -1350,9 +1361,10 @@ export async function approveInGroup(id: string, requestId: string, choice: Appr
       request_id: action.request_id ?? action.approval?.request_id,
     }).catch(() => {})
   }
-  held.get(requestId)?.respond({ choice: answer })
+  asked?.respond({ choice: answer, ...(kept && { include: keeping(kept) }) })
   held.delete(requestId)
   void poll(id)
+  return true
 }
 
 /** Try again: a message that didn't send, or a turn Hermes couldn't finish. */
@@ -1527,6 +1539,7 @@ function castOf(members: GroupMember[], former: GroupMember[] = []) {
       description: a.description,
       patternKeys: a.patternKey ? [a.patternKey] : [],
       payment: a.payment,
+      jobs: a.jobs,
     })
     return {
       kind: 'approval',
@@ -1537,6 +1550,7 @@ function castOf(members: GroupMember[], former: GroupMember[] = []) {
       choices: ['once', 'deny'],
       status: a.status,
       choice: a.choice,
+      kept: a.kept,
       speaker: say(who),
     }
   }

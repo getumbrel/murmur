@@ -4,6 +4,7 @@ import { useLocation } from 'wouter'
 import { MotionConfig } from 'motion/react'
 import { toast } from 'sonner'
 import { useQueryClient } from '@tanstack/react-query'
+import type { OnApprove } from '@/features/chat/approval-card'
 import { Thread } from '@/features/chat/thread'
 import { groupDraft } from '@/features/chat/use-draft'
 import { GroupHeader } from '@/features/group/group-header'
@@ -92,6 +93,12 @@ export function GroupScreen({ groupId }: { groupId: string }) {
     }
   }
 
+  const approve: OnApprove = async (requestId, choice, _key, kept) => {
+    const took = await approveInGroup(groupId, requestId, choice, kept)
+    if (!took) toast.error('Couldn’t set them up together. Ask for one at a time.')
+    return took
+  }
+
   return (
     <MotionConfig reducedMotion="user">
       <div
@@ -142,7 +149,7 @@ export function GroupScreen({ groupId }: { groupId: string }) {
               <GroupSkeleton hues={group?.members.map((m) => m.hue) ?? []} />
             ) : undefined
           }
-          onApprove={(requestId, choice) => void approveInGroup(groupId, requestId, choice)}
+          onApprove={approve}
           onAnswer={() => {}}
           onRetry={() => void retryGroup(groupId)}
           onQuote={group ? onQuote : undefined}

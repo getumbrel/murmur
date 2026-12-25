@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { motion } from 'motion/react'
 import * as Popover from '@radix-ui/react-popover'
 import { Ban, Check, Clock, Ellipsis, LockKeyhole } from 'lucide-react'
@@ -10,6 +10,8 @@ import type { SendApproval } from '@shared/mail-approval.ts'
 import { cardFromLabel } from '@/state/vault'
 import { CardFace } from '@/features/vault/card-face'
 import { SiteIcon } from '@/features/vault/site-icon'
+import { keptOf, type RoutineApproval } from '@shared/routine-approval.ts'
+import { RoutinePreview, SetUp } from './routine-ask'
 import type { ApprovalChoice, CardPayment, ChatItem } from './types'
 import { Swap, arrive } from './collapse'
 
@@ -28,6 +30,14 @@ const EMAIL_RECEIPT = { approved: 'Send approved', denied: 'Not sent' } as const
 /** A saved card's asks Use card or Not now. */
 const PAY = { once: 'Use card', deny: 'Not now' } as const
 const PAY_RECEIPT = { approved: 'Card used', denied: 'Card not used' } as const
+/** A routine's asks Set it up or Not now; one to change, Change it. */
+const ROUTINE_RECEIPT = {
+  new: { approved: 'Set up', denied: 'Not set up' },
+  change: { approved: 'Changed', denied: 'Not changed' },
+} as const
+
+/** The answers a card takes. `kept`: with a yes to several routines, which of them, by their place on it. False: it couldn't be answered, and still waits. */
+export type OnApprove = (requestId: string, choice: ApprovalChoice, key?: string, kept?: number[]) => unknown
 
 /**
  * A card's answers, on a phone: side by side at equal width, the refusal on the left and the go-ahead on
@@ -46,11 +56,14 @@ export const ApprovalCard = memo(function ApprovalCard({
   seed,
   onApprove,
   onStopAsking,
+  suggested,
 }: {
   item: Item
   hue: number
   seed?: string
-  onApprove: (requestId: string, choice: ApprovalChoice, key?: string) => void
+  onApprove: OnApprove
+  /** It's for routines the agent only suggested: once they're set up, their cards take this one's place. */
+  suggested?: boolean
   /** Where the chat can stop asking altogether, the card's "…" offers it. */
   onStopAsking?: (requestId: string, key?: string) => void
 }) {
@@ -62,7 +75,9 @@ export const ApprovalCard = memo(function ApprovalCard({
       {pending ? (
         <Card key={item.ask?.key} item={item} hue={hue} seed={seed} onApprove={onApprove} onStopAsking={onStopAsking} />
       ) : (
-        <Receipt item={item} fresh={watched.current} />
+        <Settled item={item} seed={suggested ? seed : undefined}>
+          <Receipt item={item} fresh={watched.current} />
+        </Settled>
       )}
     </Swap>
   )
@@ -78,28 +93,32 @@ function Card({
   item: Item
   hue: number
   seed?: string
-  onApprove: (id: string, c: ApprovalChoice, key?: string) => void
+  onApprove: OnApprove
   onStopAsking?: (id: string, key?: string) => void
 }) {
   const [sent, setSent] = useState<ApprovalChoice>()
+  // Several routines: each is ticked to begin with, and a yes is for the ones still ticked.
+  const several = item.routine?.kind === 'new' && item.routine.pick ? item.routine.routines.length : 0
+  const [picked, setPicked] = useState(() => Array.from({ length: several }, (_, i) => i))
   const has = (c: ApprovalChoice) => item.choices.includes(c)
-  const choose = (c: ApprovalChoice) => {
+  const choose = async (c: ApprovalChoice) => {
     // Allowed (or sent, or the card used): a tap you can feel, as sending is.
     if (c !== 'deny') haptic()
     setSent(c)
-    onApprove(item.requestId, c, item.ask?.key)
+    const took = await onApprove(item.requestId, c, item.ask?.key, several && c !== 'deny' ? picked : undefined)
+    if (took === false) setSent(undefined)
   }
   // What "…" holds: this kind of thing for the rest of the chat, and (for a command, never an
   // email or a card, which are each looked at) not being asked in this chat at all.
   const forChat = has('session') && !item.email
-  const stopAsking = onStopAsking && has('once') && !item.email && !item.payment
+  const stopAsking = onStopAsking && has('once') && !item.email && !item.payment && !item.routine
   const option = 'flex h-10 w-full items-center rounded-md px-3 text-subhead whitespace-nowrap hover:bg-fill-1'
   const button = (c: ApprovalChoice, label: string, variant: 'primary' | 'secondary') =>
     has(c) && (c === 'once' || c === 'deny' || !item.email) && (
       <Button
         variant={variant}
         className={ANSWER}
-        disabled={!!sent && sent !== c}
+        disabled={(!!sent && sent !== c) || (c === 'once' && several > 0 && !picked.length)}
         loading={sent === c}
         onClick={() => choose(c)}
       >
@@ -153,6 +172,8 @@ function Card({
         <EmailPreview email={item.email} />
       ) : item.payment ? (
         <PaymentPreview payment={item.payment} />
+      ) : item.routine ? (
+        <RoutinePreview asked={item.routine} agentId={seed} picked={picked} onPick={setPicked} />
       ) : (
         item.command && <Command text={item.command} prose={item.prose} />
       )}
@@ -165,9 +186,9 @@ function Card({
           </p>
         )}
         <div className={cn(ANSWERS, '@min-[26rem]/card:ml-auto')}>
-          {button('deny', item.email ? EMAIL.deny : item.payment ? PAY.deny : 'Don’t allow', 'secondary')}
+          {button('deny', item.email ? EMAIL.deny : item.payment ? PAY.deny : item.routine ? 'Not now' : 'Don’t allow', 'secondary')}
           {button('always', 'Always allow', 'secondary')}
-          {button('once', item.email ? EMAIL.once : item.payment ? PAY.once : 'Allow', 'primary')}
+          {button('once', item.email ? EMAIL.once : item.payment ? PAY.once : item.routine ? routineYes(item.routine, picked.length) : 'Allow', 'primary')}
         </div>
       </div>}
     </motion.section>
@@ -209,6 +230,20 @@ function Command({ text, prose }: { text: string; prose?: boolean }) {
   )
 }
 
+const routineYes = (asked: RoutineApproval, picked: number) =>
+  asked.kind === 'change' ? 'Change it' : asked.routines.length === 1 ? 'Set it up' : picked === 2 && asked.routines.length === 2 ? 'Set up both' : picked ? `Set up ${picked}` : 'Set up'
+
+/** What a card leaves behind: routines you said yes to are there themselves, and everything else has its receipt. */
+function Settled({ item, seed, children }: { item: Item; seed?: string; children: ReactNode }) {
+  const kept = item.status === 'approved' ? keptOf(item.routine, item.kept) : []
+  if (!seed || !kept.length) return children
+  return (
+    <SetUp agentId={seed} names={kept.map((r) => r.name)} settled={item.settled}>
+      {children}
+    </SetUp>
+  )
+}
+
 function Receipt({ item, fresh }: { item: Item; fresh: boolean }) {
   const allowed = item.status === 'approved'
   const label =
@@ -218,11 +253,13 @@ function Receipt({ item, fresh }: { item: Item; fresh: boolean }) {
         ? EMAIL_RECEIPT[allowed ? 'approved' : 'denied']
         : item.payment
           ? PAY_RECEIPT[allowed ? 'approved' : 'denied']
-          : item.choice
-            ? RECEIPT[item.choice]
-            : allowed
-              ? 'Allowed'
-              : 'Not allowed'
+          : item.routine
+            ? ROUTINE_RECEIPT[item.routine.kind][allowed ? 'approved' : 'denied']
+            : item.choice
+              ? RECEIPT[item.choice]
+              : allowed
+                ? 'Allowed'
+                : 'Not allowed'
   const Icon = item.status === 'expired' ? Clock : allowed ? Check : Ban
   return (
     <p
@@ -235,11 +272,14 @@ function Receipt({ item, fresh }: { item: Item; fresh: boolean }) {
       <span className="flex-none text-ink-2">{label}</span>
       <span aria-hidden>·</span>
       <span className={cn('truncate', item.command && !item.prose && 'font-mono text-caption tracking-normal')}>
-        {item.command && (!item.prose || item.email) ? item.command : item.title}
+        {item.command && (!item.prose || item.email || item.routine) ? receiptOf(item) : item.title}
       </span>
     </p>
   )
 }
+
+/** What it was about: of several routines, the ones a yes was for. */
+const receiptOf = ({ routine, kept, command }: Item) => (routine?.kind === 'new' && kept ? keptOf(routine, kept).map((r) => r.name).join(', ') : command)
 
 /**
  * The site the card goes to and the card. The name the site is registered

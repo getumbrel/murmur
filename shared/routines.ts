@@ -395,6 +395,35 @@ export function madeRoutine(tool: string, result: unknown): string | undefined {
   return made ? (a.job_id as string) : undefined
 }
 
+/**
+ * The routine a call to Hermes's scheduler only suggested, by name (Hermes
+ * 1.1): nothing is set up until you say yes, on a card at the end of the
+ * turn, and the answer has no id for it.
+ */
+export function proposedRoutine(tool: string, result: unknown): string | undefined {
+  if (!SCHEDULER.has(tool)) return undefined
+  let answer = result
+  if (typeof result === 'string') {
+    try {
+      answer = JSON.parse(result)
+    } catch {
+      return undefined
+    }
+  }
+  const a = answer && typeof answer === 'object' ? (answer as Record<string, unknown>) : {}
+  return a.success === true && a.proposed === true && typeof a.name === 'string' && a.name ? a.name : undefined
+}
+
+/**
+ * The chat a routine was set up in, as Hermes keeps it. A group's agents each
+ * have a chat of their own behind it, so whether it's one a person sees is
+ * for the reader to check.
+ */
+export function madeIn(job: { origin?: unknown }): string | undefined {
+  const { platform, chat_id: chat } = (job.origin ?? {}) as { platform?: unknown; chat_id?: unknown }
+  return platform === 'local' && typeof chat === 'string' && chat ? chat : undefined
+}
+
 type Said = { role?: string | null; content?: string | null; display_kind?: string | null; display_metadata?: unknown }
 
 /** The agent's last words in a run, before anyone replied in it. `messages` are oldest first. */

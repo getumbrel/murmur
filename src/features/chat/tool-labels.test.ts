@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { didSummary, foundSubjects, pageAddress, pastLabel, resultLabel, searchWords, toolLabel, tookFor } from './tool-labels'
+import { didSummary, foundSubjects, pageAddress, pastLabel, resultLabel, searchWords, stepKind, toolLabel, tookFor } from './tool-labels'
 import { peopleOf } from '@shared/mail-approval.ts'
 
 describe('tools from connected servers', () => {
@@ -76,6 +76,31 @@ describe('tools Hermes renamed', () => {
     expect(toolLabel('process_manage', {}).label).toBe('Checking on a task')
     expect(toolLabel('cronjob_manage', { name: 'Morning briefing' })).toMatchObject({ label: 'Scheduling', detail: 'Morning briefing' })
     expect(didSummary(['cronjob_manage'])).toBe('Set up a routine')
+  })
+})
+
+describe('routines', () => {
+  const step = (args: Record<string, unknown>) => toolLabel('cronjob_manage', args)
+
+  it('says what the agent does with one, by its name', () => {
+    expect(step({ action: 'create', name: 'Morning briefing', schedule: '0 8 * * *' })).toMatchObject({ label: 'Scheduling', detail: 'Morning briefing' })
+    expect(step({ action: 'update', job_id: 'j1', name: 'Morning briefing' })).toMatchObject({ label: 'Changing a routine', detail: 'Morning briefing' })
+    expect(step({ action: 'pause', job_id: 'j1' }).label).toBe('Changing a routine')
+    expect(step({ action: 'remove', job_id: 'j1' }).label).toBe('Removing a routine')
+    expect(step({ action: 'list' }).label).toBe('Looking at its routines')
+  })
+
+  it('never shows when it runs the way Hermes writes it, or its id', () => {
+    expect(toolLabel('cronjob_manage', { action: 'update', job_id: 'j1', schedule: '0 9 * * *' }, 'update j1').detail).toBeUndefined()
+    expect(step({ action: 'create', prompt: 'Remind me to water the plants', schedule: '0 9 * * *' }).detail).toBe('Remind me to water the plants')
+  })
+
+  it('sums them up by what was done', () => {
+    const did = (...actions: string[]) => didSummary(actions.map((action) => stepKind({ name: 'cronjob_manage', ...step({ action }) })))
+    expect(did('create')).toBe('Set up a routine')
+    expect(did('list', 'update')).toBe('Looked at its routines and changed a routine')
+    expect(did('remove', 'remove')).toBe('Removed 2 routines')
+    expect(pastLabel('Changing a routine')).toBe('Changed a routine')
   })
 })
 

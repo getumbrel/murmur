@@ -13,7 +13,9 @@ import {
   isQuietExcerpt,
   isRunBrief,
   look,
+  madeIn,
   madeRoutine,
+  proposedRoutine,
   noted,
   reportsTo,
   resultLine,
@@ -419,5 +421,23 @@ describe('a message that may get something scheduled', () => {
   it('and most messages don’t', () => {
     for (const text of ['What is the capital of France?', 'Write a haiku about rain', 'Summarize this PDF'])
       expect(soundsScheduled(text), text).toBe(false)
+  })
+})
+
+describe('a routine only suggested', () => {
+  it('is known by its name, since it has no id until you say yes', () => {
+    const suggested = { success: true, proposed: true, name: 'Water the plants', message: 'Asked at the end of the turn.' }
+    expect(proposedRoutine('cronjob_manage', suggested)).toBe('Water the plants')
+    expect(proposedRoutine('tool_call', JSON.stringify(suggested))).toBe('Water the plants')
+    expect(madeRoutine('cronjob_manage', suggested)).toBeUndefined()
+    expect(proposedRoutine('terminal', suggested)).toBeUndefined()
+    expect(proposedRoutine('cronjob_manage', '{"success": true, "prop')).toBeUndefined()
+  })
+
+  it('is set up in the chat Hermes says, when that’s one of its own', () => {
+    expect(madeIn({ origin: { platform: 'local', chat_id: 'c1' } })).toBe('c1')
+    expect(madeIn({ origin: { platform: 'telegram', chat_id: '123' } })).toBeUndefined()
+    expect(madeIn({})).toBeUndefined()
+    expect(madeIn({ origin: null })).toBeUndefined()
   })
 })

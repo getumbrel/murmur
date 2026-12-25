@@ -2,11 +2,15 @@
 // talked to, read back as a log, renamed and disbanded.
 
 import { createHash } from 'node:crypto'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { olderThan } from '../../shared/native-app.ts'
+import { ASKS_SINCE, keeping, readRoutineApproval } from '@shared/routine-approval.ts'
+import { madeIn } from '@shared/routines.ts'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { GROUP_LIMITS, uploadToGroup } from '@/state/group-files'
 import { turnsIn } from '@/state/group-steps'
-import { agentName, api, connect, modelRequests, q, removeAgent, sleep, type Socket } from './client'
+import { GATEWAY, agentName, api, connect, modelRequests, q, removeAgent, sleep, type Socket } from './client'
+import { toolsTag } from './fake-model'
 
 let socket: Socket
 const member = agentName('member')
@@ -107,6 +111,36 @@ describe('a group', () => {
     expect(turnsIn(messages).at(-1)).toMatchObject({ task: said.payload.task_id, whole: true, steps: [{ kind: 'tool', status: 'done' }] })
   })
 
+  it.runIf(GATEWAY && !olderThan(inject('hermes').version, ASKS_SINCE))('answers for several routines an agent suggests there, on its own copy of the room', async () => {
+    // (src/state/groups.ts) The room's own yes can't say which ones, so Hermes turns it down.
+    const calls = [
+      { action: 'create', name: 'Group plants', prompt: 'Remind me to water the plants.', schedule: '0 8 * * *' },
+      { action: 'create', name: 'Group rent', prompt: 'Remind me to pay the rent.', schedule: '0 9 1 * *' },
+    ].map((args) => ({ name: 'cronjob_manage', arguments: args }))
+    await socket.request('groups.send', { room_id: room, event_id: 'contract-suggest', payload: { text: `@hermes go ${toolsTag([{ name: 'tool_call', args: { calls } }])}`, thread_id: 'main' } })
+    type Waiting = { request_id: string; task_id: string; member_id: string; execution_generation: number; session_id: string; approval: Record<string, unknown> }
+    let waiting: Waiting | undefined
+    for (let i = 0; i < 60 && !waiting; i++) {
+      await sleep(500)
+      waiting = (await socket.request('groups.state', { room_id: room })).driver_status.pending_actions[0]
+    }
+    expect(readRoutineApproval(waiting!.approval)).toMatchObject({ kind: 'new', pick: true, routines: [{ name: 'Group plants' }, { name: 'Group rent' }] })
+    const { room_id, member_id, task_id, execution_generation, request_id } = { ...waiting!, room_id: room }
+    expect(await socket.failure('groups.approve', { room_id, member_id, task_id, execution_generation, request_id, choice: 'once' })).toMatchObject({ message: 'invalid_params' })
+
+    const mine = await connect((r) => (r.method === 'approval' ? { choice: 'once', include: keeping([1]) } : undefined))
+    await mine.request('session.resume', { session_id: waiting!.session_id, profile: 'default', omit_messages: true, source: 'bot_room' })
+    expect((await mine.serverRequest('approval')).params.request_id).toBe(request_id)
+    await logUntil(room, (e) => e.filter((x) => x.kind === 'turn.settled').length > 2)
+    mine.close()
+    const jobs = (await api.get<{ id: string; name: string; origin?: unknown }[]>('/api/cron/jobs?profile=default')).filter((j) => j.name.startsWith('Group '))
+    expect(jobs.map((j) => j.name)).toEqual(['Group rent'])
+    // Its chat is the one behind the room, which nobody sees: the reader has to tell (server/watch.ts).
+    expect(madeIn(jobs[0])).toBe(waiting!.session_id)
+    expect(await api.get(`/api/sessions/${waiting!.session_id}?profile=default`)).toMatchObject({ source: 'bot_room' })
+    for (const j of jobs) await api.delete(`/api/cron/jobs/${j.id}?profile=default`)
+  })
+
   it('is renamed, logging the new name', async () => {
     const renamed = await socket.request('groups.rename', { room_id: room, event_id: 'rn-contract', name: 'Renamed' })
     expect(renamed.room.name).toBe('Renamed')
@@ -181,7 +215,8 @@ describe('a group’s photos and files', () => {
     })
     expect(back).toMatchObject({ data_base64: PIXEL, mime: 'image/png', name: 'pixel.png' })
 
-    // The agent got the picture itself (inline, or staged under its hash) and the file to open.
+    // The agent got the picture itself (inline, or where Hermes keeps it: by a short name from 1.1, by its hash before)
+    // and the file to open, by its name.
     // (Its own turn: the one with tools. Naming the chat afterwards repeats the words, without the files.)
     const body = JSON.stringify(
       (await modelRequests()).find((r) => {

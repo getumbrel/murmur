@@ -5,7 +5,7 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from 'vitest'
 import {
   along,
   deliversElsewhere,
@@ -15,8 +15,10 @@ import {
   findingsOf,
   isQuiet,
   isRunBrief,
+  madeIn,
   madeRoutine,
   noted,
+  proposedRoutine,
   reportsTo,
   ROUTINE_NOTES,
   routineNotes,
@@ -25,10 +27,14 @@ import {
   withNote,
   type RoutineNote,
 } from '@shared/routines.ts'
+import { liveAsk } from '@shared/live.ts'
+import { olderThan } from '../../shared/native-app.ts'
+import { ASKS_SINCE, keeping, readRoutineApproval } from '@shared/routine-approval.ts'
+import { approvalText } from '@/features/chat/approval-text'
 import { parseSchedule, toSchedule, WEEKDAYS, type When } from '@/features/routines/schedule'
 import { startGateway as openSocket, stopGateway as closeSocket } from '@/hermes/gateway'
 import { startGateway } from '@/state/hermes-gateway'
-import { chatOfRoutine, deleteRoutine, fetchRoutineRuns, fetchRunResult, reportHere, runOf, runRoutineNow, type Routine } from '@/state/routines'
+import { chatOfRoutine, deleteRoutine, fetchRoutineRuns, fetchRunResult, reportHere, reportKept, runOf, runRoutineNow, type Routine } from '@/state/routines'
 import { reload } from '@/state/apps'
 import { shotOf } from '@/features/machine/shots'
 import { clearUnread } from '@/state/chats'
@@ -42,7 +48,16 @@ const agent = agentName('routines')
 const p = q(agent)
 const job = (id: string, action = '') => `/api/cron/jobs/${id}${action ? `/${action}` : ''}?${p}`
 
-type Job = { id: string; name: string; prompt: string; state: string; enabled: boolean; schedule: { kind: string; display: string }; next_run_at: string | null; last_status: string | null; deliver: string; timezone?: string | null }
+type Job = { id: string; name: string; prompt: string; state: string; enabled: boolean; schedule: { kind: string; display: string }; next_run_at: string | null; last_status: string | null; deliver: string; timezone?: string | null; origin?: unknown }
+const ASKS = !olderThan(inject('hermes').version, ASKS_SINCE)
+
+/** A message that has the agent call Hermes's scheduler so: directly when it's among its tools, else through tool_call. */
+async function schedule(calls: Record<string, unknown>[]) {
+  const tools = ((await modelRequests()).at(-1)?.body.tools ?? []) as { function: { name: string } }[]
+  const direct = ['cronjob_manage', 'cronjob'].find((name) => tools.some((t) => t.function.name === name))
+  return toolsTag(direct ? calls.map((args) => ({ name: direct, args })) : [{ name: 'tool_call', args: { calls: calls.map((args) => ({ name: 'cronjob_manage', arguments: args })) } }])
+}
+
 type Run = { id: string; title: string; source: string; started_at: number; ended_at: number | null; end_reason: string | null; last_active: number; is_active: boolean; message_count: number }
 type Message = { id: number; role: string; content: string | null; timestamp: number }
 
@@ -343,29 +358,36 @@ describe('a routine an agent sets up in a chat', () => {
   type Row = Message & { tool_name?: string | null }
   let chat: { runtime: string; stored: string }
   let made: string
-  let live: string | undefined
+  let live: { made?: string; suggested?: string }
+  let mine: Socket
 
   beforeAll(async () => {
-    chat = await newChat(socket, agent)
-    await turn(socket, chat.runtime, 'hello', agent)
-    // As the agent reaches it: directly when it's among the tools, else through Hermes's tool_call.
-    const tools = ((await modelRequests()).at(-1)?.body.tools ?? []) as { function: { name: string } }[]
-    const direct = ['cronjob_manage', 'cronjob'].find((name) => tools.some((t) => t.function.name === name))
-    const args = { action: 'create', name: 'Reply watch', prompt: 'Look for a reply [[say: AIS replied. Thursday at 2 PM works.]]', schedule: 'every 1h' }
-    const call = direct ? { name: direct, args } : { name: 'tool_call', args: { calls: [{ name: 'cronjob_manage', arguments: args }] } }
-    const from = socket.events.length
-    await turn(socket, chat.runtime, toolsTag([call]), agent)
-    const done = socket.events.slice(from).find((e) => e.type === 'tool.complete' && e.session_id === chat.runtime)
-    const payload = (done?.payload ?? {}) as { name?: string; result?: unknown }
-    live = madeRoutine(String(payload.name ?? ''), payload.result)
+    // (A Hermes from 1.1 asks before it keeps one.)
+    mine = await connect((r) => (r.method === 'approval' ? { choice: 'once' } : undefined))
+    chat = await newChat(mine, agent)
+    await turn(mine, chat.runtime, 'hello', agent)
+    const from = mine.events.length
+    await turn(mine, chat.runtime, await schedule([{ action: 'create', name: 'Reply watch', prompt: 'Look for a reply [[say: AIS replied. Thursday at 2 PM works.]]', schedule: 'every 1h' }]), agent)
+    const done = mine.events.slice(from).find((e) => e.type === 'tool.complete' && e.session_id === chat.runtime)
+    const { name, result } = (done?.payload ?? {}) as { name?: string; result?: unknown }
+    live = { made: madeRoutine(String(name ?? ''), result), suggested: proposedRoutine(String(name ?? ''), result) }
     made = (await api.get<Job[]>(`/api/cron/jobs?${p}`)).find((j) => j.name === 'Reply watch')!.id
   })
 
-  it('is told apart from the step that made it, live and from the history', async () => {
-    expect(live).toBe(made)
+  it('is told apart from the step that made it, or only suggested it, live and from the history', async () => {
     const rows = (await api.get<{ messages: Row[] }>(`/api/sessions/${chat.stored}/messages?${p}&order=oldest&limit=50`)).messages
     const tools = rows.filter((r) => r.role === 'tool')
-    expect(tools.map((r) => madeRoutine(r.tool_name || 'cronjob', r.content))).toContain(made)
+    if (ASKS) {
+      expect(live).toEqual({ suggested: 'Reply watch' })
+      expect(tools.map((r) => proposedRoutine(r.tool_name || 'cronjob', r.content))).toContain('Reply watch')
+    } else {
+      expect(live).toEqual({ made })
+      expect(tools.map((r) => madeRoutine(r.tool_name || 'cronjob', r.content))).toContain(made)
+    }
+  })
+
+  it.runIf(GATEWAY)('knows the chat it was set up in, where its gateway has the chats', async () => {
+    expect(madeIn(await api.get<Job>(job(made)))).toBe(chat.stored)
   })
 
   it('reports to the chat Murmur notes for it, through its runs, and keeps its schedule', async () => {
@@ -400,17 +422,108 @@ describe('a routine an agent sets up in a chat', () => {
 
   it('goes to the agent with your next message, which reads back as just what you wrote', async () => {
     const extra = along({ found: [{ routine: 'Reply watch', when: 'today at 9:15 AM', text: 'AIS replied.' }], note: true })
-    await turn(socket, chat.runtime, `What did they say?\n\n${extra}`, agent)
+    await turn(mine, chat.runtime, `What did they say?\n\n${extra}`, agent)
     const sent = (await modelRequests()).at(-1)!.body.messages as { role: string; content: unknown }[]
     expect(JSON.stringify(sent.filter((m) => m.role === 'user').at(-1)?.content)).toContain('AIS replied.')
     const rows = (await api.get<{ messages: Row[] }>(`/api/sessions/${chat.stored}/messages?${p}&order=latest&limit=10`)).messages
-    const mine = rows.filter((r) => r.role === 'user').at(-1)!.content!
-    expect(toldIn(mine)).toBe(true)
-    expect(parseUserMessage(mine).text).toBe('What did they say?')
+    const said = rows.filter((r) => r.role === 'user').at(-1)!.content!
+    expect(toldIn(said)).toBe(true)
+    expect(parseUserMessage(said).text).toBe('What did they say?')
   })
 
   afterAll(async () => {
     if (made) await api.delete(job(made))
+    mine?.close()
+  })
+})
+
+// Hermes asks before it keeps a routine an agent came up with (tools/cronjob_consent.py), on one card
+// for a whole reply's, or on a card of its own for one to change. Murmur reads each in its own words
+// (shared/routine-approval.ts), and answers for the ones kept.
+describe.runIf(ASKS)('a routine an agent suggests', () => {
+  const plants = { action: 'create', name: 'Water the plants', prompt: 'Remind me to water the plants.', schedule: '0 8 * * *' }
+  const rent = { action: 'create', name: 'Pay rent', prompt: 'Remind me to pay the rent.', schedule: '0 9 1 * *' }
+  const names = async () => (await api.get<Job[]>(`/api/cron/jobs?${p}`)).map((j) => j.name)
+  const read = (params: Record<string, unknown>) => readRoutineApproval(params as { command?: string; description?: string; jobs?: unknown })
+  let mine: Socket
+
+  /** One reply that suggests these, its card, and the end of the turn once it's answered. */
+  async function suggest(calls: Record<string, unknown>[]) {
+    mine = await connect((r) => (r.method === 'approval' ? true : undefined))
+    const chat = await newChat(mine, agent)
+    await turn(mine, chat.runtime, 'hello', agent)
+    await mine.request('prompt.submit', { session_id: chat.runtime, text: await schedule(calls), profile: agent })
+    const asked = await mine.serverRequest('approval')
+    const from = mine.events.length
+    const over = () => mine.until('the turn to end', () => mine.events.slice(from).find((e) => e.type === 'message.complete' && e.session_id === chat.runtime))
+    return { chat, asked, over }
+  }
+  afterEach(async () => {
+    mine?.close()
+    for (const j of await api.get<Job[]>(`/api/cron/jobs?${p}`)) if (['Water the plants', 'Pay rent', 'Tea'].includes(j.name)) await api.delete(job(j.id))
+  })
+
+  it('is asked about in full, and is there once you say yes, reporting to its chat', async () => {
+    const { chat, asked, over } = await suggest([plants])
+    expect(read(asked.params)).toMatchObject({
+      kind: 'new',
+      pick: false,
+      routines: [{ name: 'Water the plants', schedule: { kind: 'cron', expr: '0 8 * * *' }, first: expect.stringMatching(/T08:00Z?$/), prompt: 'Remind me to water the plants.' }],
+    })
+    expect(await names()).not.toContain('Water the plants')
+    asked.respond({ choice: 'once' })
+    // What tells the page it's there (or couldn't be), before the turn ends.
+    await mine.until('the outcome', () => mine.of(chat.runtime).find((e) => e.type === 'status.update' && (e.payload as { kind?: string }).kind === 'schedule_outcome'))
+    await over()
+    const kept = (await api.get<Job[]>(`/api/cron/jobs?${p}`)).find((j) => j.name === 'Water the plants')!
+    if (GATEWAY) expect(madeIn(kept)).toBe(chat.stored)
+    await reportKept(agent, ['Water the plants'], chat.stored)
+    expect(await chatOfRoutine(agent, kept.id)).toBe(chat.stored)
+  })
+
+  it('can be one of several, and only the ones kept are set up', async () => {
+    const { asked, over } = await suggest([plants, rent])
+    const card = read(asked.params)
+    expect(card).toMatchObject({ kind: 'new', pick: true, routines: [{ name: 'Water the plants' }, { name: 'Pay rent' }] })
+    expect(approvalText(asked.params as object).title).toBe('Set up these routines?')
+    asked.respond({ choice: 'once', include: keeping([1]) })
+    await over()
+    expect(await names()).toContain('Pay rent')
+    expect(await names()).not.toContain('Water the plants')
+  })
+
+  it('leaves nothing behind when you’d rather not', async () => {
+    const { asked, over } = await suggest([plants])
+    asked.respond({ choice: 'deny' })
+    await over()
+    expect(await names()).not.toContain('Water the plants')
+  })
+
+  it('is asked the same way to someone who opens the chat later', async () => {
+    const { chat, asked, over } = await suggest([plants, rent])
+    const later = await connect((r) => (r.method === 'approval' ? true : undefined))
+    await later.request('session.resume', { session_id: chat.stored, profile: agent })
+    const again = await later.serverRequest('approval')
+    later.close()
+    expect(read(again.params)).toEqual(read(asked.params))
+    const source = { hermes: 'env', chat: chat.stored }
+    expect(liveAsk(again.id, 'approval', again.params, source)?.key).toBe(liveAsk(asked.id, 'approval', asked.params, source)?.key)
+    asked.respond({ choice: 'deny' })
+    await over()
+  })
+
+  it('is asked about again to change it, with what was and what becomes', async () => {
+    const tea = await create('Tea', 'Remind me about tea')
+    const { asked, over } = await suggest([{ action: 'update', job_id: tea.id, prompt: 'Remind me about green tea', schedule: '30 16 * * 1-5' }])
+    const card = read(asked.params)
+    expect(card).toMatchObject({ kind: 'change', name: 'Tea', next: expect.stringMatching(/T16:30Z?$/) })
+    expect(card?.kind === 'change' && card.changes).toEqual([
+      { field: 'prompt', was: 'Remind me about tea', now: 'Remind me about green tea' },
+      { field: 'schedule', was: expect.any(String), now: '30 16 * * 1-5' },
+    ])
+    asked.respond({ choice: 'once' })
+    await over()
+    expect((await api.get<Job>(job(tea.id))).prompt).toBe('Remind me about green tea')
   })
 })
 

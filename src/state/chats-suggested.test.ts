@@ -1,0 +1,115 @@
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { emit, history, requests, resume } from './fake-hermes'
+import type { ServerRequest } from '@/hermes/gateway'
+import type { ChatItem } from '@/features/chat/types'
+
+// Routines an agent suggests (Hermes 1.1): the card at the end of its reply, and what becomes of them.
+
+const { answerApproval, getChat, openChat, wireChats } = await import('./chats')
+
+const summary = (name: string) => `"${name}" (0 8 * * *, first run Sat Dec 26 08:00 UTC, runs until you stop it): Remind me.; only looks things up, never acts; results go to inbox`
+const respond = vi.fn()
+let n = 0
+
+/** A chat whose agent just suggested these, with its card up. */
+async function suggested(...names: string[]) {
+  const id = `s${++n}`
+  await openChat(id, 'default')
+  emit('message.start')
+  for (const name of names) {
+    emit('tool.start', { tool_id: name, name: 'cronjob_manage', args: { action: 'create', name } })
+    emit('tool.complete', { tool_id: name, name: 'cronjob_manage', result: { success: true, proposed: true, name, message: 'Asked at the end.' } })
+  }
+  emit('message.delta', { text: 'Every morning, then:' })
+  requests.some((fn) =>
+    fn({
+      id: `ap${n}`,
+      method: 'approval',
+      params: {
+        session_id: 'rt',
+        request_id: `ap${n}`,
+        kind: 'approval',
+        approval_kind: 'schedule',
+        command: `<cronjob_manage> (schedule "${names[0]}")`,
+        description: names.length > 1 ? 'Schedule these jobs:' : `Schedule ${summary(names[0])}\nWhy: you said "hi"`,
+        choices: ['once', 'deny', 'session', 'always'],
+        ...(names.length > 1 && { jobs: names.map((name, i) => ({ index: i + 1, name, summary: summary(name) })) }),
+      },
+      respond,
+      fail: vi.fn(),
+    } as unknown as ServerRequest),
+  )
+  return { id, request: `ap${n}` }
+}
+type Card = Extract<ChatItem, { kind: 'approval' }>
+const card = (id: string) => getChat(id)!.items.find((i): i is Card => i.kind === 'approval')
+const steps = (id: string) => getChat(id)!.items.filter((i) => i.kind === 'tool')
+
+beforeAll(() => wireChats())
+beforeEach(() => {
+  respond.mockReset()
+  resume.mockResolvedValue({ session_id: 'rt', running: true })
+})
+
+it('is a step that says it was only suggested, live and from history', async () => {
+  const { id } = await suggested('Water the plants')
+  expect(steps(id)).toMatchObject([{ label: 'Suggesting a routine', proposed: 'Water the plants', routineId: undefined }])
+  history([
+    { id: 1, role: 'user', content: 'Remind me' },
+    { id: 2, role: 'assistant', content: '', tool_calls: [{ id: 'c1', function: { name: 'cronjob_manage', arguments: '{"action":"create","name":"Tea"}' } }] },
+    { id: 3, role: 'tool', tool_call_id: 'c1', tool_name: 'cronjob_manage', content: '{"success": true, "proposed": true, "name": "Tea", "message": "x"}' },
+  ])
+  await openChat('from-history', 'default')
+  await vi.waitFor(() => expect(steps('from-history')).toMatchObject([{ proposed: 'Tea', label: 'Suggesting a routine' }]))
+})
+
+it('is answered once or not at all, never for later ones too', async () => {
+  const { id, request } = await suggested('Water the plants')
+  expect(card(id)).toMatchObject({ title: 'Set up this routine?', choices: ['once', 'deny'], routine: { kind: 'new', pick: false } })
+  answerApproval(id, request, 'once')
+  expect(respond).toHaveBeenCalledExactlyOnceWith({ choice: 'once' })
+})
+
+it('says yes to several with the ones you kept, and all of them when you chose none in particular', async () => {
+  const one = await suggested('Water the plants', 'Pay rent', 'Read the news')
+  answerApproval(one.id, one.request, 'once', undefined, undefined, [2, 0])
+  expect(respond).toHaveBeenLastCalledWith({ choice: 'once', include: [1, 3] })
+  expect(card(one.id)).toMatchObject({ status: 'approved', kept: [2, 0] })
+  const all = await suggested('Water the plants', 'Pay rent')
+  answerApproval(all.id, all.request, 'once')
+  expect(respond).toHaveBeenLastCalledWith({ choice: 'once', include: [1, 2] })
+  // A no names none: Hermes would refuse it.
+  const none = await suggested('Water the plants', 'Pay rent')
+  answerApproval(none.id, none.request, 'deny')
+  expect(respond).toHaveBeenLastCalledWith({ choice: 'deny' })
+  expect(card(none.id)).toMatchObject({ status: 'denied' })
+})
+
+it('comes under the whole reply, which is said once', async () => {
+  const { id, request } = await suggested('Water the plants')
+  const shown = () => getChat(id)!.items.flatMap((i) => (i.kind === 'assistant' ? [`${i.text}${i.streaming ? '…' : ''}`] : i.kind === 'approval' ? [i.status] : []))
+  // Nothing's still being written over a card that waits for you.
+  expect(shown()).toEqual(['Every morning, then:', 'pending'])
+  answerApproval(id, request, 'once')
+  emit('message.complete', { status: 'complete', text: 'Every morning, then:', persisted_turn: { user_row_id: 1, final_assistant_row_id: 4 } })
+  expect(shown()).toEqual(['Every morning, then:', 'approved'])
+  expect(getChat(id)!.items.find((i) => i.kind === 'assistant')).toMatchObject({ rowId: 4 })
+  expect(getChat(id)!.status).toBe('idle')
+})
+
+it('knows when Hermes is done with them', async () => {
+  const { id, request } = await suggested('Water the plants')
+  answerApproval(id, request, 'once')
+  expect(card(id)?.settled).toBeUndefined()
+  emit('status.update', { kind: 'schedule_outcome', text: 'Saved: "Water the plants"' })
+  await vi.waitFor(() => expect(card(id)?.settled).toBe(true))
+})
+
+it('goes when you say something else instead, and says so when it waited too long', async () => {
+  const withdrawn = await suggested('Water the plants')
+  emit('request.cancel', { id: withdrawn.request, method: 'approval', reason: 'withdrawn' })
+  expect(card(withdrawn.id)).toBeUndefined()
+  const late = await suggested('Water the plants')
+  emit('request.cancel', { id: late.request, method: 'approval', reason: 'timeout' })
+  expect(card(late.id)).toMatchObject({ status: 'expired' })
+})

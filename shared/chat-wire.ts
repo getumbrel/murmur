@@ -68,7 +68,10 @@ export function covered(list: ActiveList<unknown>, scope: Set<string> | undefine
   return !list.partial || !!(profile && list.missing && !list.missing.includes(profile))
 }
 
-/** One of the agent's questions, as Murmur answers it: `respond` takes what it always has ({choice}, {answers}). */
+/**
+ * One of the agent's questions, as Murmur answers it: `respond` takes what it always has ({choice}, {answers}),
+ * and with a yes to a card for several routines, which of them to keep ({include}, from 1).
+ */
 export type Prompt = {
   sessionId: string
   id: string
@@ -83,13 +86,17 @@ export type Prompt = {
 // The pending list also contains transport-only fields (allow_permanent).
 export function approvalParams(id: string, promptId: string, p: Params) {
   const generation = num(p.execution_generation)
+  // A routine's card says so beside its kind in the event, and as its kind in the pending list.
+  const routine = [p.approval_kind, p.kind].find((k) => k === 'schedule' || k === 'schedule_edit')
   return {
     session_id: id,
     request_id: promptId,
     gateway: true,
     execution_generation: generation,
     command: p.command,
-    kind: p.kind,
+    kind: routine ? 'approval' : p.kind,
+    ...(routine !== undefined && { approval_kind: routine }),
+    ...(routine !== undefined && Array.isArray(p.jobs) && { jobs: p.jobs }),
     tool: p.tool,
     tool_name: p.tool_name,
     email: p.email,
@@ -364,7 +371,10 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
       replayed,
       respond: (result) => {
         const fence = { session_id: id, prompt_id: promptId, execution_generation: generation ?? chat(id).generation ?? 0 }
-        if (kind === 'approval') return raw('approval.respond', { ...fence, choice: String(result.choice ?? 'deny') })
+        if (kind === 'approval') {
+          const include = Array.isArray(result.include) ? { include: result.include } : {}
+          return raw('approval.respond', { ...fence, choice: String(result.choice ?? 'deny'), ...include })
+        }
         const answers = (result.answers ?? {}) as Record<string, unknown>
         const answer = answers.q0 ?? Object.values(answers)[0] ?? ''
         return raw('clarify.respond', { ...fence, answer: Array.isArray(answer) ? answer.join(', ') : String(answer) })

@@ -8,6 +8,7 @@ import type { Told } from '@shared/projects.ts'
 import type { Found } from '@/features/umbrel/finds'
 import type { Shot } from '@/features/machine/shots'
 import type { SendApproval } from '@shared/mail-approval.ts'
+import type { RoutineApproval } from '@shared/routine-approval.ts'
 import type { RoomRef } from '@/features/media/files'
 
 export type Speaker = { id: string; name: string; hue: number }
@@ -122,6 +123,8 @@ export type ChatItem =
       took?: number
       /** The routine it set up (Hermes's scheduler), which reports in this chat. */
       routineId?: string
+      /** The routine it only suggested, by name: nothing is set up until you say yes on its card. */
+      proposed?: string
       /** What it wrote down in its project's notes (shared/projects.ts), and which file those are. */
       noted?: { path: string; added: string[] }
       /** The whole address a browser step opened, for the link where its browser left off. */
@@ -147,6 +150,12 @@ export type ChatItem =
       email?: SendApproval
       /** A saved card to fill in, shown with the site it goes to. */
       payment?: CardPayment
+      /** Routines to set up, or one to change, shown with when each runs. */
+      routine?: RoutineApproval
+      /** With a yes to several, the ones kept, by their place on the card. */
+      kept?: number[]
+      /** Hermes is done with what was kept: its routines are there now, if they ever will be. */
+      settled?: boolean
       choices: ApprovalChoice[]
       status: 'pending' | 'approved' | 'denied' | 'expired'
       /** What the person picked, once resolved. */

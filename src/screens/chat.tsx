@@ -1203,7 +1203,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
                 <ThreadSkeleton stalled={chat?.stalled} onRetry={readUnread} />
               ) : null
             }
-            onApprove={(requestId, choice, key) => id && answerApproval(id, requestId, choice, key)}
+            onApprove={(requestId, choice, key, kept) => id && answerApproval(id, requestId, choice, key, undefined, kept)}
             onStopAsking={unasked === false ? (requestId, key) => setStopAsking({ requestId, key }) : undefined}
             onAnswer={(requestId, answers) => id && answerQuestion(id, requestId, answers)}
             onSecret={(requestId, value) => id && answerSecret(id, requestId, value)}

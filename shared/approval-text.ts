@@ -8,8 +8,10 @@
 // 4242' on https://www.bestbuy.com", with the site's details alongside). Checks
 // that aren't about a command (a plugin's rule, a write to a file that steers
 // SSH or agents) put a stand-in like "<terminal> (plugin approval rule)" where
-// the command goes; that's never shown, only what it stands for.
+// the command goes; that's never shown, only what it stands for. A routine the
+// agent wants to set up or change comes that way too (routine-approval.ts).
 
+import { readRoutineApproval, routineNames, type RoutineApproval } from './routine-approval.ts'
 import { peopleOf, isSendApproval, readSendApproval, type SendApproval } from './mail-approval.ts'
 
 export type ApprovalChoice = 'once' | 'session' | 'always' | 'deny'
@@ -35,6 +37,8 @@ export type ApprovalText = {
   email?: SendApproval
   /** A saved card the agent wants to fill in: the card shows the site and the card. */
   payment?: CardPayment
+  /** Routines the agent wants to set up, or one it wants to change: the card shows each, and when it runs. */
+  routine?: RoutineApproval
 }
 
 /** A tool call: Hermes's name for it, its arguments and its own one-line preview. */
@@ -51,6 +55,8 @@ export type Request = {
   call?: ToolCall
   /** What Hermes sends with a card fill: the card, the page's origin, its site, and whether a card has gone there. */
   payment?: unknown
+  /** The routines on a card for several, by Hermes's numbers. */
+  jobs?: unknown
 }
 
 const UNTRUSTED = /^MCP tool '([^']+)' on UNTRUSTED server '([^']+)'/
@@ -88,6 +94,7 @@ export function approvalText({
   patternKeys = [],
   call,
   payment,
+  jobs,
 }: Request, label?: (name: string) => string): ApprovalText {
   // An email (the murmur-mail plugin): every send is its own yes, never "always". A Hermes whose
   // gateway keeps its chats doesn't say which rule asked; then it's the plugin's stand-in for the
@@ -103,6 +110,17 @@ export function approvalText({
       choices: ONCE,
       tool: 'email_send',
       email,
+    }
+  }
+  // A routine: each is looked at, so never "always" (Hermes would then add every later one unasked).
+  const routine = readRoutineApproval({ command, description, jobs })
+  if (routine) {
+    return {
+      title: routine.kind === 'change' ? 'Change this routine?' : routine.routines.length > 1 ? 'Set up these routines?' : 'Set up this routine?',
+      command: routineNames(routine),
+      prose: true,
+      choices: ONCE,
+      routine,
     }
   }
   const untrusted = UNTRUSTED.exec(command ?? '')

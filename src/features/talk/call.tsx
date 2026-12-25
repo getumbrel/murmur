@@ -579,7 +579,7 @@ function Stage({ items, name, hue, seed }: { items: StageItem[]; name: string; h
                     item={it.item}
                     hue={hue}
                     seed={seed}
-                    onApprove={(requestId, choice, key) => chatId && answerApproval(chatId, requestId, choice, key)}
+                    onApprove={(requestId, choice, key, kept) => chatId && answerApproval(chatId, requestId, choice, key, undefined, kept)}
                   />
                 ) : it.kind === 'machine' ? (
                   <MachineScreen key={it.key} screen={it.screen} live={working} />

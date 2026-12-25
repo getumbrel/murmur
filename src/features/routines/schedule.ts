@@ -233,9 +233,26 @@ function describeEvery(minutes: number) {
   return `Every ${minutes} minutes`
 }
 
+/**
+ * A cron line that goes by dates, which only an agent writes (the editor here
+ * has no such choice): "Every month on the 1st at 9:00 AM", "Every year on
+ * 24 December at 6:00 PM". Undefined for anything else.
+ */
+function describeDates(expr: string): string | undefined {
+  const at = /^(\d{1,2}) (\d{1,2}) (\d{1,2}(?:,\d{1,2})*) (\*|\d{1,2}) [*?]$/.exec(expr.trim())
+  if (!at) return undefined
+  const time = formatTime(Number(at[2]), Number(at[1]))
+  const days = at[3].split(',').map(Number)
+  if (at[4] === '*') return `Every month on the ${listOf(days.map(nth))} at ${time}`
+  if (days.length > 1) return undefined
+  return `Every year on ${new Date(2000, Number(at[4]) - 1, days[0]).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })} at ${time}`
+}
+
+const nth = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th')}`
+
 /** "Every day at 8:00 AM", "Weekdays at 9:00", "Every 2 hours", "Once, Tue 20 Oct at 9:00". */
 export function describeWhen(when: When | null, fallback = 'On a schedule', zone?: string): string {
-  if (!when) return fallback
+  if (!when) return describeDates(fallback) ?? fallback
   switch (when.kind) {
     case 'time':
       return `${describeDays(when.days)} at ${formatTime(when.hour, when.minute)}`
@@ -298,7 +315,8 @@ export function relativeDate(
       weekday: 'short',
       day: 'numeric',
       month: 'short',
-      year: year(ms) === year(now) ? undefined : 'numeric',
+      // January is next year's all through December: the year is only news when it's further off.
+      year: year(ms) === year(now) || Math.abs(days) < 183 ? undefined : 'numeric',
       ...tz,
     })
   return withTime

@@ -36,6 +36,7 @@ import {
   isQuiet,
   isRunBrief,
   look,
+  madeIn,
   madeRoutine,
   noted,
   reportsTo,
@@ -99,7 +100,7 @@ type SessionRow = {
   cron_job_id?: string | null
 }
 type MessageRow = StoredMessage & { display_kind?: string; id?: number; timestamp?: number; tool_name?: string | null }
-type JobRow = Reporting & { id: string; name?: string; prompt?: string; deliver?: unknown; last_status?: unknown; last_error?: unknown; last_failure?: unknown; failure_streak?: unknown; last_run_at?: unknown }
+type JobRow = Reporting & { id: string; name?: string; prompt?: string; deliver?: unknown; last_status?: unknown; last_error?: unknown; last_failure?: unknown; failure_streak?: unknown; last_run_at?: unknown; origin?: unknown }
 type WireMember = {
   member_id: string
   profile: string
@@ -732,6 +733,20 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
 
   // ── Routines ──────────────────────────────────────────────────────────────
 
+  /**
+   * The chat a routine was set up in, by Hermes's word, when Murmur saw nothing of it (you said yes
+   * to it on another device, or in Hermes). It reports there from now on, if that's a chat you see:
+   * not one behind a group, nor another routine's run.
+   */
+  async function setUpIn(agent: string, job: JobRow) {
+    const chat = job.murmur_chat ? undefined : madeIn(job)
+    if (!chat) return
+    const row = await get<SessionRow>(`/api/sessions/${q(chat)}?profile=${q(agent)}`).catch(() => null)
+    if (row?.id !== chat || row.source === GROUP_CHAT || row.source === RUN) return
+    await note(agent, job.id, (n) => (n.chat ? n : { ...n, chat }))
+    return chat
+  }
+
   const memories = new Map<string, Memory>()
 
   async function runs() {
@@ -772,7 +787,7 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
       const job = jobs.find((j) => j.id === routineId)
       if (job && deliversElsewhere(job.deliver)) continue
       const { messages } = said
-      const chat = job && reportsTo(job)
+      const chat = job && (reportsTo(job) ?? (await setUpIn(agent, job).catch(() => undefined)))
       const routine = (job?.name || job?.prompt || runTitle(run.title) || 'Routine').trim()
       // A run you've replied in is a conversation, told like any chat.
       if (repliedIn(messages)) continue

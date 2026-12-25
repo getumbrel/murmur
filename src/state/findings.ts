@@ -44,7 +44,7 @@ export function useChatFindings(agentId: string | undefined, chatId: string | un
   const mine = useMemo(
     () =>
       (routines.data ?? []).filter(
-        (r) => r.chat === chatId || (madeKey.split(',').includes(r.id) && !deliversElsewhere(r.deliver)),
+        (r) => r.chat === chatId || ((madeKey.split(',').includes(r.id) || (!r.noted && r.from === chatId)) && !deliversElsewhere(r.deliver)),
       ),
     [routines.data, chatId, madeKey],
   )

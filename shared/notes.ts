@@ -4,6 +4,7 @@
 
 import type { LiveAgent } from './live.ts'
 import { proseOf } from './message.ts'
+import { readRoutineApproval, routineAskLine } from './routine-approval.ts'
 
 export type Note = {
   title: string
@@ -119,6 +120,8 @@ function toRun(command: string) {
  */
 export function askText(method: string, params: Record<string, unknown>): string | undefined {
   if (method === 'approval') {
+    const routine = readRoutineApproval({ command: text(params.command), description: text(params.description), jobs: params.jobs })
+    if (routine) return clip(routineAskLine(routine))
     const command = commandAsked(params)
     return command ? toRun(command) : 'Needs your OK'
   }
