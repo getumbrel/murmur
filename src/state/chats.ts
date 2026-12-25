@@ -4059,6 +4059,8 @@ function onEvent(ev: GatewayEvent) {
 
     case 'message.start': {
       turnBegan.set(id, Date.now())
+      // Stopped before it began, when Hermes had nothing to stop yet: it's asked again now.
+      if (stoppingReply.has(id)) void onChat(id, 'session.interrupt').catch(() => {})
       // Everything sent from here shows as busy first, so an idle chat means it came from elsewhere.
       const chat = getChat(id)
       if (isBusy(chat)) return patch(id, (c) => ({ status: c.status === 'waiting' ? 'waiting' : 'thinking' }))

@@ -231,6 +231,24 @@ describe('a message sent mid-reply', () => {
     expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'assistant: Day one:', 'user: Keep it cheap', 'notice: Stopped'])
   })
 
+  it('is stopped as it begins when Stop was pressed before that, with nothing at Hermes to stop yet', async () => {
+    resume.mockResolvedValue({ session_id: 'rt', running: false })
+    const id = `chat-${n++}`
+    await openChat(id, 'default')
+    rpc.mockClear()
+    await send(id, 'Keep it cheap')
+    await stop(id)
+    expect(asked('session.interrupt')).toHaveLength(1)
+    emit('message.start')
+    await until(() => expect(asked('session.interrupt')).toHaveLength(2))
+    emit('message.complete', { status: 'interrupted', text: '' })
+    // And only that one.
+    await send(id, 'By the sea')
+    emit('message.start')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(asked('session.interrupt')).toHaveLength(2)
+  })
+
   it('stays in the chat, stopped, when it was said on a call', async () => {
     resume.mockResolvedValue({ session_id: 'rt', running: false })
     rpc.mockImplementation(async (method) => (method === 'prompt.submit' ? { status: 'queued', submission_id: 'mine' } : answer(method)))
