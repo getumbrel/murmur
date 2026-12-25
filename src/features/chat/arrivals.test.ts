@@ -178,7 +178,7 @@ describe('the chat on screen', () => {
 describe('a group on screen', () => {
   type View = Parameters<ReturnType<typeof groupArrivals>['see']>[0]
   const at = (extra: Partial<View> = {}): View => ({ loaded: true, working: false, stopping: false, active: undefined, items: [], ...extra })
-  const member = { id: 'scout', name: 'Scout', hue: 250, profile: 'scout', handle: 'scout', role: '' }
+  const member = { id: 'scout', key: 'scout', name: 'Scout', hue: 250, profile: 'scout', handle: 'scout', role: '' }
   let felt: string[]
   beforeEach(() => {
     vi.useFakeTimers()

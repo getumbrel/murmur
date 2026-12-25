@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { animate, useReducedMotion } from 'motion/react'
 import { BuddyRow, type BuddyState } from '@/ui/buddy'
-import type { Speaker } from '@/features/chat/types'
+import type { GroupMember } from '@/state/groups'
 
 // The group's buddies, standing side by side (BuddyRow). Whoever has the
 // floor perks up and the others lean in and look at them. Someone you
@@ -9,7 +9,7 @@ import type { Speaker } from '@/features/chat/types'
 // you're addressing glances down to listen.
 
 type Props = {
-  members: Speaker[]
+  members: GroupMember[]
   size: number
   /** Who's talking, and how. */
   active?: { id: string; state: BuddyState }
@@ -34,7 +34,7 @@ export function MemberRow({ members, size, active, listening = [], mentioned = [
     was.current = mentioned
     if (reduce || !row.current) return
     for (const id of fresh) {
-      const slot = row.current.querySelector(`[data-seed="${CSS.escape(id)}"]`)
+      const slot = row.current.querySelectorAll('.buddy-row-slot')[shown.findIndex((m) => m.id === id)]
       if (slot) void animate(slot, { y: [0, -size * 0.16, 0] }, { duration: 0.46, ease: [0.34, 1.4, 0.64, 1] })
     }
     // A new mention is a change in who, not in the array's identity.
@@ -48,7 +48,7 @@ export function MemberRow({ members, size, active, listening = [], mentioned = [
         speaking={speaking >= 0 ? speaking : undefined}
         members={shown.map((m) => ({
           hue: m.hue,
-          seed: m.id,
+          seed: m.key,
           state: m.id === active?.id ? active.state : listening.includes(m.id) ? 'listening' : undefined,
         }))}
       />
@@ -66,7 +66,7 @@ export function MemberRow({ members, size, active, listening = [], mentioned = [
 }
 
 /** Faces to show: roster order, but whoever is talking is never hidden. */
-function pick(members: Speaker[], max: number, activeId?: string) {
+function pick(members: GroupMember[], max: number, activeId?: string) {
   if (members.length <= max) return members
   const room = max - 1
   const head = members.slice(0, room)

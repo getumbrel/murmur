@@ -86,14 +86,12 @@ type LogResult = { events: RoomEvent[]; cursor?: number; latest_seq?: number; ha
 
 // ── Public shapes ───────────────────────────────────────────────────────────
 
-type Seated = Speaker & { handle: string; role: string }
+/** `id` is its seat in this one room; `key` who it is anywhere (see `memberKey`), which is what its face, voice and browser go by. */
+type Seated = Speaker & { key: string; handle: string; role: string }
 /** One of your agents: `profile` is its id. */
 type Yours = Seated & { guest?: false; profile: string }
-/**
- * Joined from another server: none of your agents, so there's nothing of it
- * to open here. `key` is who it is from chat to chat (see `memberKey`).
- */
-type Guest = Seated & { guest: true; key: string }
+/** Joined from another server: none of your agents, so there's nothing of it to open here. */
+type Guest = Seated & { guest: true }
 export type GroupMember = Yours | Guest
 
 export type Group = {
@@ -190,15 +188,16 @@ const hermesOfRoom = (id: string) => homeOf(id) ?? firstHermes()
 const several = () => hermesIds().length > 1
 
 function toMember(m: WireMember, agents?: Agent[]): GroupMember {
+  const key = memberKey(m)
   if (isGuest(m)) {
     // Its own Hermes may call it `default` too, but it isn't yours: it keeps the name the room gave it.
-    const key = memberKey(m)
     return { id: m.member_id, key, handle: m.handle, name: guestName(m), hue: hueFor(key), role: '', guest: true }
   }
   const agent = agents?.find((a) => a.id === m.profile)
   const profile = profileOf(m.profile)
   return {
     id: m.member_id,
+    key,
     profile: m.profile,
     handle: m.handle,
     name: agent?.name ?? (m.display_name?.trim() || (profile === 'default' ? 'Hermes' : titleCase(profile))),
@@ -1512,12 +1511,12 @@ function castOf(members: GroupMember[], former: GroupMember[] = []) {
   const roster = history.map((m) => ({ id: m.id, name: m.name, handle: m.handle }))
   const speaker = (id: string): GroupMember => {
     let m = byId.get(id) ?? strangers.get(id)
-    if (!m) strangers.set(id, (m = { id, profile: id, handle: id, name: titleCase(id), hue: hueFor(id), role: '' }))
+    if (!m) strangers.set(id, (m = { id, key: id, profile: id, handle: id, name: titleCase(id), hue: hueFor(id), role: '' }))
     return m
   }
   const say = (m: GroupMember): Speaker => {
     let s = faces.get(m)
-    if (!s) faces.set(m, (s = { id: m.id, name: m.name, hue: m.hue }))
+    if (!s) faces.set(m, (s = { id: m.key, name: m.name, hue: m.hue }))
     return s
   }
   const approvalItem = (a: Approval): ChatItem => {
@@ -1898,7 +1897,7 @@ export function summarize(
     id: group.id,
     name: group.name,
     // A guest by its server too, so it's never taken for an agent of yours, or another server's, with the same name.
-    memberIds: group.members.map((m) => m.guest ? m.key : m.profile),
+    memberIds: group.members.map((m) => m.key),
     // Two groups with the same name stay separate even if the same people are left in them.
     ...(group.former && { originalMemberIds: room.members.map(memberKey) }),
     memberHues: group.members.map((m) => m.hue),

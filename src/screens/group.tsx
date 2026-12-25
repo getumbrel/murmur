@@ -72,7 +72,7 @@ export function GroupScreen({ groupId }: { groupId: string }) {
   const members = group?.members ?? []
   // Its @names are its members, a guest from another server as much as one of yours.
   const mentions = [...members, ...(group?.former ?? [])].map((m) => ({
-    id: m.guest ? m.key : m.profile,
+    id: m.key,
     handle: m.handle,
     name: m.name,
     hue: m.hue,

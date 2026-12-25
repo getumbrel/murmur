@@ -166,6 +166,34 @@ describe('a member whose seat Murmur doesn’t know', () => {
   })
 })
 
+it('speaks as the agent it is, whatever the room calls its seat', async () => {
+  const { useGroup, prefetchGroup, useGroupLive } = await import('./groups')
+  const client = new QueryClient()
+  client.setQueryData(['agents'], [nico])
+  const two = room([ours, guest], 'Two homes', 'two-homes')
+  client.setQueryData(['groups'], [two])
+  let spoke: unknown[] = []
+  function Chat() {
+    spoke = useGroup('two-homes').items.map((i) => 'speaker' in i && i.speaker?.id)
+    return null
+  }
+  const draw = () => renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Chat)))
+  const said = (seq: number, id: string) => ({
+    seq, event_id: `two-${seq}`, kind: 'message.member', actor: { kind: 'member', id }, payload: { text: 'Hello' }, created_at: seq,
+  })
+  rpc.mockImplementation(async (method) =>
+    method === 'groups.state' ? { room: two } : method === 'groups.log' ? { events: [said(1, 'hermes'), said(2, 'alice')], cursor: 2 } : {})
+  draw()
+  prefetchGroup('two-homes')
+  await vi.waitFor(() => expect(useGroupLive.getState().rooms['two-homes']?.loaded).toBe(true))
+  // A still drawing sees a store as it began.
+  Object.assign(useGroupLive.getInitialState().rooms, useGroupLive.getState().rooms)
+  draw()
+  // Its face, its voice and its browser all go by this.
+  expect(spoke).toEqual(['default', 'inst-b/default'])
+  client.clear()
+})
+
 describe('a local member Hermes no longer lists', () => {
   it('keeps the name for older messages but leaves only current members and guests to talk to', () => {
     const r = room([ours, atlas, guest])

@@ -88,7 +88,7 @@ const WREN: Speaker = { id: 'wren', name: 'Wren', hue: 28 }
 const ROOM: Group = {
   id: 'room',
   name: params0.get('name') ?? 'Weekend plans',
-  members: [ATLAS, JUNIPER, WREN].map((m) => ({ ...m, profile: m.id, handle: m.id, role: '' })),
+  members: [ATLAS, JUNIPER, WREN].map((m) => ({ ...m, key: m.id, profile: m.id, handle: m.id, role: '' })),
   createdAt: 0,
   updatedAt: 0,
 }

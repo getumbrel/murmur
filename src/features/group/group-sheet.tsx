@@ -136,14 +136,14 @@ export function GroupSheet({ open, onOpenChange, group, chats, onOpenChat, onRen
               // Not one of yours: it has no page here to open.
               <ListRow
                 key={m.id}
-                icon={<Buddy hue={m.hue} size={28} seed={m.id} />}
+                icon={<Buddy hue={m.hue} size={28} seed={m.key} />}
                 title={m.name}
                 subtitle="From another server"
               />
             ) : (
               <ListRow
                 key={m.id}
-                icon={<Buddy hue={m.hue} size={28} seed={m.id} />}
+                icon={<Buddy hue={m.hue} size={28} seed={m.key} />}
                 title={m.name}
                 subtitle={m.role || undefined}
                 onClick={() => onOpenMember(m.profile)}

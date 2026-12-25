@@ -463,7 +463,7 @@ function MentionPicker({
         >
           {o.everyone ? (
             <span className="-mx-1 flex w-9 flex-none justify-center">
-              <BuddyStack hues={members.map((m) => m.hue)} seeds={members.map((m) => m.id)} size={32} />
+              <BuddyStack hues={members.map((m) => m.hue)} seeds={members.map((m) => m.key)} size={32} />
             </span>
           ) : (
             <Buddy hue={o.hue ?? 278} size={28} seed={o.id} />
