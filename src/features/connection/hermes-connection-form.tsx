@@ -129,7 +129,8 @@ export function HermesConnectionFormView({
   // The answer for the address as typed: from leaving the field, or from Connect.
   const [result, setResult] = useState<HermesConnection | undefined>(initial?.result)
   const [probing, setProbing] = useState(false)
-  const probed = useRef<string | undefined>(initial?.result?.url)
+  // The address last asked about. A new one each time: an answer still on its way counts for nothing once Connect asks.
+  const probed = useRef<{ url?: string }>({ url: initial?.result?.url })
   const usernameRef = useRef<HTMLInputElement>(null)
   const passwordRef = useRef<HTMLInputElement>(null)
   const looked = useNearbyHermes(!!suggest, added, round)
@@ -161,12 +162,12 @@ export function HermesConnectionFormView({
 
   const probe = async () => {
     const address = url.trim()
-    if (!address || probed.current === address || phase !== 'idle') return
-    probed.current = address
+    if (!address || probed.current.url === address || phase !== 'idle') return
+    const mine = (probed.current = { url: address })
     setProbing(true)
     try {
       const answer = await onTest({ url: address })
-      if (probed.current !== address) return
+      if (probed.current !== mine) return
       // Leaving the field only opens doors; problems wait until Connect.
       if (answer.outdated) {
         setResult({ ...answer, error: undefined })
@@ -210,7 +211,7 @@ export function HermesConnectionFormView({
       return
     }
     setUrl(n.url)
-    probed.current = n.url
+    probed.current = { url: n.url }
     if (n.connection.status === 'connected') {
       setPicked(n.url)
       void connect({ url: n.url })
@@ -223,7 +224,7 @@ export function HermesConnectionFormView({
 
   const connect = async (req: ConnectionRequest, via?: () => Promise<HermesConnection>) => {
     setPhase('connecting')
-    probed.current = req.url
+    probed.current = { url: req.url }
     let answer: HermesConnection
     try {
       answer = await (via ? via() : onSave(req))
@@ -271,7 +272,7 @@ export function HermesConnectionFormView({
 
   const edit = (set: (v: string) => void, field: 'url' | 'auth') => (v: string) => {
     set(v)
-    if (field === 'url') probed.current = undefined
+    if (field === 'url') probed.current = {}
     // A sign-in under way is for the address as it was.
     if (field === 'url' && signingIn) sso.cancel()
     // A fresh edit clears the complaint about the old value.
