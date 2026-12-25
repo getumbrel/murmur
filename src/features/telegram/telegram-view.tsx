@@ -230,17 +230,7 @@ function Waiting({ agent, pairing }: { agent: Agent; pairing: Pairing }) {
           >
             <div className="relative mx-auto mt-6 w-fit rounded-[26px] p-2 shadow-[0_0_0_0.5px_var(--line-strong),0_12px_32px_-12px_hsl(var(--shadow-color)/0.25)]">
               {pairing.qr ? (
-                <QrCode
-                  value={pairing.qr}
-                  size={phone ? 196 : 212}
-                  hue={agent.hue}
-                  className={cn('transition-[filter,opacity] duration-300', expired && 'opacity-30 blur-[3px]')}
-                  center={
-                    <span className="flex items-center justify-center rounded-full bg-white p-[3px]">
-                      <Buddy hue={agent.hue} size={phone ? 30 : 34} seed={agent.id} />
-                    </span>
-                  }
-                />
+                <QrCode value={pairing.qr} size={phone ? 196 : 212} agent={agent} buddy={phone ? 30 : 34} expired={expired} />
               ) : (
                 <div
                   className="animate-pulse rounded-[18px] bg-fill-2"

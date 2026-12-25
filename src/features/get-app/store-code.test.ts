@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { decodeQR } from 'qr/decode.js'
-import jsQR from 'jsqr'
 import { APP_STORE_LINKS } from '@shared/native-app'
 import { HOLE, QUIET, layout, type Layout } from '@/features/anywhere/code-art'
 import { STORE_HOLE, storeArt } from './store-code'
@@ -25,11 +24,9 @@ describe('the code to the store', () => {
   for (const store of ['ios', 'android'] as const) {
     it(`reads as the ${store} link, its middle cleared`, () => {
       const art = storeArt(store)
-      expect(art.version).toBe(5)
+      expect(art.n).toBe(37)
       expect(art.hole.w).toBeGreaterThanOrEqual(STORE_HOLE.w)
-      const p = picture(art)
-      expect(decodeQR(p)).toBe(APP_STORE_LINKS[store])
-      expect(jsQR(p.data, p.width, p.height)?.data).toBe(APP_STORE_LINKS[store])
+      expect(decodeQR(picture(art))).toBe(APP_STORE_LINKS[store])
     })
   }
 

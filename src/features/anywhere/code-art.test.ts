@@ -13,7 +13,6 @@ describe('the code’s plan', () => {
   it('is a standard code, in one alphanumeric segment, small', () => {
     // 91 characters, all capitals: version 7 at the highest error correction, 45 modules across (the old form needed 61).
     expect(CODE).toMatch(/^[0-9A-Z $%*+\-./:]+$/)
-    expect(art.version).toBe(7)
     expect(art.n).toBe(45)
     expect(encode(`murmur://anywhere/${L}?r=${encodeURIComponent('https://murmur-relay-fra.umbrel.com/')}`, { ecc: 'H' }).version).toBe(11)
   })

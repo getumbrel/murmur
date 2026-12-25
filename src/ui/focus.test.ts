@@ -1,39 +1,11 @@
 // @vitest-environment node
-import { afterAll, beforeAll, expect, it } from 'vitest'
-import { existsSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { build } from 'vite'
-import config from '../../vite.config'
-import tailwindcss from '@tailwindcss/vite'
-import { chromium, type Browser, type Locator, type Page } from 'playwright'
+import { afterAll, beforeAll, expect } from 'vitest'
+import type { Locator, Page } from 'playwright'
+import { inBrowser, openBrowser } from './browser-page'
 
-// Exercise actual layout and the browser's Tab order. Keep the page in memory,
-// with no server or network, and skip where Playwright's Chromium isn't installed.
-let browser: Browser | undefined
 let page: Page
-
 beforeAll(async () => {
-  if (!existsSync(chromium.executablePath())) return
-  browser = await chromium.launch()
-  const result = await build({
-    configFile: false,
-    oxc: { jsx: { development: false } },
-    plugins: [tailwindcss({ optimize: false })],
-    resolve: config.resolve,
-    define: { ...config.define, 'process.env.NODE_ENV': '"production"' },
-    logLevel: 'error',
-    build: {
-      write: false,
-      minify: false,
-      lib: { entry: fileURLToPath(new URL('./focus.page.tsx', import.meta.url)), formats: ['es'], fileName: 'focus' },
-    },
-  })
-  const bundle = Array.isArray(result) ? result[0] : result
-  if (!('output' in bundle)) throw new Error('Expected a browser build')
-  const files = bundle.output
-  const entry = files.find((f) => f.type === 'chunk' && f.isEntry)!
-  const css = files.find((f) => f.fileName.endsWith('.css'))!
-  page = await browser.newPage({ viewport: { width: 375, height: 812 }, reducedMotion: 'reduce' })
+  page = await openBrowser(new URL('./focus.page.tsx', import.meta.url), { viewport: { width: 375, height: 812 }, reducedMotion: 'reduce' })
   await page.context().addCookies([{ name: 'murmur_servers', value: 'a.b', url: 'https://murmur.test' }])
   await page.addInitScript(() => {
     const mode = new URLSearchParams(location.search).get('mode')
@@ -46,23 +18,9 @@ beforeAll(async () => {
       Object.defineProperty(window, 'murmurNative', { value: { platform: mode, ...rating } })
     }
   })
-  await page.route('**/*', (route) => {
-    const name = new URL(route.request().url()).pathname.slice(1)
-    if (!name)
-      return route.fulfill({
-        contentType: 'text/html',
-        body: `<!doctype html><link rel="stylesheet" href="/${css.fileName}"><div id="root"></div><script type="module" src="/${entry.fileName}"></script>`,
-      })
-    if (name === 'Lisbon%2Etxt' || name === 'map.py')
-      return route.fulfill({ contentType: 'text/plain', body: 'Walk to the river' })
-    const file = files.find((f) => f.fileName === name)
-    if (!file) return route.fulfill({ status: 404 })
-    return file.type === 'chunk'
-      ? route.fulfill({ contentType: 'text/javascript', body: file.code })
-      : route.fulfill({ contentType: 'text/css', body: Buffer.from(file.source) })
-  })
+  await page.route(/\/(Lisbon%2Etxt|map\.py)$/, (route) => route.fulfill({ contentType: 'text/plain', body: 'Walk to the river' }))
 }, 60_000)
-afterAll(async () => browser?.close())
+afterAll(() => page?.context().browser()?.close())
 
 const open = (scene: string) => page.goto('https://murmur.test/?scene=' + scene)
 const button = (name: string) => page.getByRole('button', { name, exact: true })
@@ -70,8 +28,7 @@ const key = (key: string) => page.keyboard.press(key)
 const focus = () => page.evaluate(() => document.activeElement?.textContent)
 const notice = () => page.locator('[data-sonner-toast]:focus-within[data-expanded=true][data-visible=true]')
 
-it('releases the arrow keys during a rating and ignores a late reply during replay', async ({ skip }) => {
-  if (!browser) return skip()
+inBrowser('releases the arrow keys during a rating and ignores a late reply during replay', async () => {
   await open('news&mode=ios')
   await page.getByRole('dialog').waitFor()
   while (await button('Next').count()) await button('Next').click()
@@ -93,8 +50,7 @@ it('releases the arrow keys during a rating and ignores a late reply during repl
   await expect.poll(() => page.locator('[aria-current=step][aria-label^="2 of "]').count()).toBe(1)
 }, 15_000)
 
-it('opens a new chat at the face and can reach the last starter at the largest size', async ({ skip }) => {
-  if (!browser) return skip()
+inBrowser('opens a new chat at the face and can reach the last starter at the largest size', async () => {
   const before = page.viewportSize()!
   try {
     for (const [width, height] of [[375, 667], [320, 568]]) {
@@ -116,8 +72,7 @@ it('opens a new chat at the face and can reach the last starter at the largest s
   }
 })
 
-it.for(['picker', 'search', 'sidebar'])('keeps both servers in sight in %s even at the largest size', async (scene, { skip }) => {
-  if (!browser) return skip()
+inBrowser.for(['picker', 'search', 'sidebar'])('keeps both servers in sight in %s even at the largest size', async (scene) => {
   await open(scene)
   for (const size of ['normal', 'largest']) {
     await page.evaluate((size) => {
@@ -146,8 +101,7 @@ it.for(['picker', 'search', 'sidebar'])('keeps both servers in sight in %s even 
   }
 })
 
-it('shows Undo behind an ordinary notice, including when the notice arrives during focus', async ({ skip }) => {
-  if (!browser) return skip()
+inBrowser('shows Undo behind an ordinary notice, including when the notice arrives during focus', async () => {
   await open('toast')
   await button('First').click()
   await button('Before').click()
@@ -177,8 +131,7 @@ it('shows Undo behind an ordinary notice, including when the notice arrives duri
   expect(new URL(page.url()).hash).toBe('')
 })
 
-it('visits both visible actions in either direction and returns from Alt+T', async ({ skip }) => {
-  if (!browser) return skip()
+inBrowser('visits both visible actions in either direction and returns from Alt+T', async () => {
   await open('toast')
   await button('First').click()
   await button('Second').click()
@@ -203,8 +156,7 @@ it('visits both visible actions in either direction and returns from Alt+T', asy
   expect(await focus()).toBe('Before')
 })
 
-it('returns focus when the action leaves even the expanded stack', async ({ skip }) => {
-  if (!browser) return skip()
+inBrowser('returns focus when the action leaves even the expanded stack', async () => {
   await open('toast')
   await button('First').click()
   await button('Undo').waitFor()
@@ -217,8 +169,7 @@ it('returns focus when the action leaves even the expanded stack', async ({ skip
   expect(await focus()).toBe('After')
 })
 
-it('checks a saved file on its own server and never requests a path on the strength of a link', async ({ skip }) => {
-  if (!browser) return skip()
+inBrowser('checks a saved file on its own server and never requests a path on the strength of a link', async () => {
   const files: string[] = []
   const checks: string[] = []
   const route = '**/hermes/api/**'
@@ -258,11 +209,10 @@ it('checks a saved file on its own server and never requests a path on the stren
   }
 }, 20000)
 
-it.for(['installed', 'ios', 'android', 'safari'])(
+inBrowser.for(['installed', 'ios', 'android', 'safari'])(
   'opens local text with a way back in %s',
   { timeout: 20000 },
-  async (mode, { skip }) => {
-    if (!browser) return skip()
+  async (mode) => {
     await open('docs&mode=' + mode)
     const link = (name: string) => page.getByRole('link', { name, exact: true })
     for (const name of ['Website', 'Chat']) expect(await link(name).getAttribute('target')).toBe('_blank')
@@ -283,8 +233,7 @@ it.for(['installed', 'ios', 'android', 'safari'])(
   },
 )
 
-it.for(['search', 'sidebar'])('keeps %s focused and never opens a result that has left the list', async (scene, { skip }) => {
-  if (!browser) return skip()
+inBrowser.for(['search', 'sidebar'])('keeps %s focused and never opens a result that has left the list', async (scene) => {
   await open(scene)
   const field = page.locator('input')
   await field.focus()
@@ -310,8 +259,7 @@ it.for(['search', 'sidebar'])('keeps %s focused and never opens a result that ha
   expect(await page.evaluate(() => location.hash)).toBe('#0')
 })
 
-it('keeps a current match offline and moves the sidebar keys to saved names on a new search', async ({ skip }) => {
-  if (!browser) return skip()
+inBrowser('keeps a current match offline and moves the sidebar keys to saved names on a new search', async () => {
   await open('sidebar')
   const field = page.locator('input')
   await field.focus()
@@ -329,8 +277,7 @@ it('keeps a current match offline and moves the sidebar keys to saved names on a
   expect(await page.evaluate(() => location.hash)).toBe('#saved')
 })
 
-it('cycles through the open photo and returns to its button on Escape', async ({ skip }) => {
-  if (!browser) return skip()
+inBrowser('cycles through the open photo and returns to its button on Escape', async () => {
   await open('photo')
   await button('Open photo').focus()
   await key('Enter')
@@ -350,8 +297,7 @@ it('cycles through the open photo and returns to its button on Escape', async ({
   await expect.poll(focus).toBe('Open photo')
 })
 
-it('opens a sheet or a photo without styling the page behind again, and gives the one in front the keyboard', async ({ skip }) => {
-  if (!browser) return skip()
+inBrowser('opens a sheet or a photo without styling the page behind again, and gives the one in front the keyboard', async () => {
   await open('layers')
   await button('Sheet').waitFor()
   const sheet = page.locator('[data-sheet]')
@@ -425,8 +371,7 @@ it('opens a sheet or a photo without styling the page behind again, and gives th
   }
 }, 20_000)
 
-it('keeps the end of a focused draft in view when the window narrows', async ({ skip }) => {
-  if (!browser) return skip()
+inBrowser('keeps the end of a focused draft in view when the window narrows', async () => {
   await page.setViewportSize({ width: 951, height: 669 })
   await open('long&bare')
   const field = page.locator('textarea[data-composer]')
@@ -439,8 +384,7 @@ it('keeps the end of a focused draft in view when the window narrows', async ({ 
   await expect.poll(() => field.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2)
 })
 
-it('keeps the scroll made between two window resizes', async ({ skip }) => {
-  if (!browser) return skip()
+inBrowser('keeps the scroll made between two window resizes', async () => {
   const resize = (width: number) => page.setViewportSize({ width, height: 600 })
   const thread = page.getByRole('log')
   const gap = () => thread.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop)

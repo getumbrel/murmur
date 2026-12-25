@@ -86,9 +86,6 @@
   box-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.08);
 }
 
-.flock-code[data-still] .flock-code-halo {
-  animation: none;
-}
 @media (prefers-reduced-motion: reduce) {
   .flock-code-halo {
     animation: none;

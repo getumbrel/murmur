@@ -64,10 +64,6 @@ export function createFlight() {
   let birds: Bird[] = []
   let scene: ((t: number, dt: number) => boolean) | null = null
   let t = 0
-  /** How fast the clock runs: 1, but for the scan gate, which slows a landing down to read every frame of it. */
-  let pace = 1
-  /** The whole page's frame cost, for measuring (ms of script per frame). */
-  const stats = { frames: 0, total: 0, worst: 0 }
 
   const ensure = () => {
     if (canvas) return
@@ -109,10 +105,9 @@ export function createFlight() {
   const frame = (now: number) => {
     raf = 0
     if (!scene || !ctx) return
-    const began = performance.now()
     const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60
     last = now
-    t += dt * pace
+    t += dt
     size()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, canvas!.width, canvas!.height)
@@ -123,10 +118,6 @@ export function createFlight() {
     } catch {
       going = false
     }
-    const spent = performance.now() - began
-    stats.frames += 1
-    stats.total += spent
-    stats.worst = Math.max(stats.worst, spent)
     if (going) raf = requestAnimationFrame(frame)
     else drop()
   }
@@ -258,7 +249,7 @@ export function createFlight() {
    * The code takes its seats: from wherever the birds are (or the middle of the tile, or another code's seats), each
    * dark module flies to its own, and the still drawing (`ink`, `mark`) comes up as the last of them land.
    */
-  function land(tile: Element, l: Layout, { ink, mark, from, done }: { ink: HTMLElement | SVGElement; mark?: HTMLElement | null; from?: Layout; done?: () => void }) {
+  function land(tile: Element, l: Layout, { ink, mark, from }: { ink: HTMLElement | SVGElement; mark?: HTMLElement | null; from?: Layout }) {
     const random = seeded(l.seed)
     const r0 = rectOf(tile)
     const order = landingOrder(l, random)
@@ -341,7 +332,6 @@ export function createFlight() {
         if (mark) void getComputedStyle(mark).opacity
         ink.style.transition = ''
         if (mark) mark.style.transition = ''
-        done?.()
         return false
       }
       return true
@@ -665,21 +655,14 @@ export function createFlight() {
   return {
     wheel,
     land,
-    reseat: (tile: Element, from: Layout, to: Layout, options: { ink: HTMLElement | SVGElement; mark?: HTMLElement | null; done?: () => void }) => land(tile, to, { ...options, from }),
+    reseat: (tile: Element, from: Layout, to: Layout, options: { ink: HTMLElement | SVGElement; mark?: HTMLElement | null }) => land(tile, to, { ...options, from }),
     lift,
     /** Whether anything is flying. */
     get flying() {
       return !!scene
     },
-    stats,
-    set pace(v: number) {
-      pace = v
-    },
     /** Stops wherever it is and takes the canvas away. */
     stop: drop,
-    dispose: () => {
-      drop()
-    },
   }
 }
 

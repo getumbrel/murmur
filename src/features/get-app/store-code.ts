@@ -9,4 +9,4 @@ import { layout } from '@/features/anywhere/code-art'
  */
 export const STORE_HOLE = { w: 13, h: 9 }
 
-export const storeArt = (store: AppStore) => layout(APP_STORE_LINKS[store], { hole: STORE_HOLE })
+export const storeArt = (store: AppStore) => layout(APP_STORE_LINKS[store], STORE_HOLE)

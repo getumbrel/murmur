@@ -25,7 +25,7 @@ export const QUIET = 4
 /** How much of a cell a pebble fills, and how round it is. */
 const PEBBLE = 0.96
 const RADIUS = 0.34
-/** The cleared middle, in modules (wide, because the mark is): chosen by the scan gate (anywhere/scan-gate.test.ts). */
+/** The cleared middle, in modules (wide, because the mark is). */
 export const HOLE = { w: 15, h: 11 }
 
 type Module = {
@@ -40,7 +40,6 @@ export type Layout = {
   text: string
   /** Modules across, without the quiet zone. */
   n: number
-  version: number
   /** Whether each module is dark, as drawn (the hole cleared). */
   dark: boolean[][]
   /** The cleared middle, in modules: where it starts and how big it is. */
@@ -58,7 +57,7 @@ export type Layout = {
 }
 
 /** The plan for a code: everything the drawing and the flock need. */
-export function layout(text: string, { hole = HOLE, pebble = PEBBLE }: { hole?: { w: number; h: number }; pebble?: number } = {}): Layout {
+export function layout(text: string, hole = HOLE): Layout {
   const qr = encode(text, { ecc: 'H', border: 0 })
   const n = qr.size
   // Odd on odd: the hole centred on the middle module.
@@ -75,17 +74,17 @@ export function layout(text: string, { hole = HOLE, pebble = PEBBLE }: { hole?: 
 
   const modules: Module[] = []
   let ink = ''
-  const m = (1 - pebble) / 2
+  const m = (1 - PEBBLE) / 2
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       if (!dark[y][x]) continue
       const finder = finderOf(x, y)
       modules.push({ x, y, finder })
       if (finder >= 0) continue
-      ink += roundRect(x + m, y + m, pebble, pebble, RADIUS)
+      ink += roundRect(x + m, y + m, PEBBLE, PEBBLE, RADIUS)
       // Joins: only ever between two dark modules (centre to centre), so no light module takes any ink.
-      if (data(x + 1, y)) ink += rect(x + 0.5, y + m, 1, pebble)
-      if (data(x, y + 1)) ink += rect(x + m, y + 0.5, pebble, 1)
+      if (data(x + 1, y)) ink += rect(x + 0.5, y + m, 1, PEBBLE)
+      if (data(x, y + 1)) ink += rect(x + m, y + 0.5, PEBBLE, 1)
       // Four in a square: the gap where their joins cross is theirs too.
       if (data(x + 1, y) && data(x, y + 1) && data(x + 1, y + 1)) ink += rect(x + 0.5, y + 0.5, 1, 1)
     }
@@ -96,7 +95,7 @@ export function layout(text: string, { hole = HOLE, pebble = PEBBLE }: { hole?: 
     [0, n - 7],
   ]
   const finders = eyes.map(([x, y]) => `${roundRect(x, y, 7, 7, 2.2)}${roundRect(x + 1, y + 1, 5, 5, 1.5)}${roundRect(x + 2, y + 2, 3, 3, 1)}`).join('')
-  return { text, n, version: qr.version, dark, hole: { x: hx, y: hy, w: hw, h: hh }, modules, ink, finders, eyes, seed: seedOf(lettersOf(text)) }
+  return { text, n, dark, hole: { x: hx, y: hy, w: hw, h: hh }, modules, ink, finders, eyes, seed: seedOf(lettersOf(text)) }
 }
 
 /** A code's own letters, lowercase: the choreography is seeded from these, so a code's case never changes it. */
@@ -127,7 +126,7 @@ export function liftOrder(l: Layout, random: () => number) {
 
 const f = (v: number) => +v.toFixed(3)
 
-function roundRect(x: number, y: number, w: number, h: number, r: number) {
+export function roundRect(x: number, y: number, w: number, h: number, r: number) {
   return (
     `M${f(x + r)} ${f(y)}h${f(w - 2 * r)}a${r} ${r} 0 0 1 ${r} ${r}v${f(h - 2 * r)}a${r} ${r} 0 0 1 ${-r} ${r}` +
     `h${f(-(w - 2 * r))}a${r} ${r} 0 0 1 ${-r} ${-r}v${f(-(h - 2 * r))}a${r} ${r} 0 0 1 ${r} ${-r}z`

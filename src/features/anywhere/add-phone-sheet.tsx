@@ -90,7 +90,7 @@ export function Adding({ onDone, heading }: { onDone: () => void; /** Its name o
     mounted.current = true
     return () => {
       mounted.current = false
-      made.dispose()
+      made.stop()
     }
   }, [made])
   const parts = useRef<Parts>({ tile: null, ink: null, paper: null, small: null, art: null })

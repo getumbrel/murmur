@@ -1,42 +1,45 @@
-import { useMemo, type ReactNode } from 'react'
+import { useMemo } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { encode } from 'uqr'
+import { cn } from '@/lib/cn'
+import { roundRect } from '@/features/anywhere/code-art'
+import type { Agent } from '@/state/agents'
+import { Buddy } from '@/ui/buddy'
 
-// A QR code drawn as soft rounded modules with rounded finder eyes, dark ink
-// on white (cameras still prefer it, even in dark mode), and a clear centre
-// for the agent's orb. High error correction keeps it scannable with the
-// centre cut out.
+// A QR code drawn as soft rounded modules with rounded finder eyes, a deep
+// shade of the agent's own color on white (cameras still prefer it, even in
+// dark mode), and its Buddy in the clear centre. High error correction keeps
+// it scannable with the centre cut out.
+
+/** The clear white around the code, in modules: enough for the apps that read these (Telegram, WhatsApp). */
+const QUIET = 2
 
 type Props = {
   value: string
-  size?: number
-  /** Agent hue: the modules take a deep shade of it. */
-  hue?: number
-  /** Drawn over the cleared centre, e.g. the agent's orb. */
-  center?: ReactNode
-  /**
-   * The clear white around the code, in modules. Two is enough for the apps that read these (Telegram, WhatsApp).
-   * A code that any camera may read, Murmur's own included, keeps the four that cameras are promised.
-   */
-  quiet?: number
-  className?: string
+  size: number
+  agent: Pick<Agent, 'id' | 'hue'>
+  /** The Buddy's size, in px. */
+  buddy: number
+  /** Run out: faint and blurred, so it can't be scanned. */
+  expired?: boolean
 }
 
-export function QrCode({ value, size = 220, hue, center, quiet = 2, className }: Props) {
+export function QrCode({ value, size, agent, buddy, expired }: Props) {
   const reduce = useReducedMotion()
-  const { n, dots, eyes, hole } = useMemo(() => layout(value), [value])
-  const ink = hue === undefined ? '#0e0e10' : `oklch(0.28 0.07 ${hue})`
+  const { n, dots, eyes } = useMemo(() => layout(value), [value])
+  const units = n + QUIET * 2
+  const ink = `oklch(0.28 0.07 ${agent.hue})`
 
   return (
     <motion.div
-      className={className}
+      className={cn('transition-[filter,opacity] duration-300', expired && 'opacity-30 blur-[3px]')}
       style={{ width: size, height: size, position: 'relative' }}
       initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.96, clipPath: 'circle(0% at 50% 50%)' }}
       animate={reduce ? { opacity: 1 } : { opacity: 1, scale: 1, clipPath: 'circle(75% at 50% 50%)' }}
       transition={{ duration: reduce ? 0.15 : 0.7, ease: [0.16, 1, 0.3, 1] }}
     >
       <svg
-        viewBox={`${-quiet} ${-quiet} ${n + quiet * 2} ${n + quiet * 2}`}
+        viewBox={`${-QUIET} ${-QUIET} ${units} ${units}`}
         width={size}
         height={size}
         role="img"
@@ -52,16 +55,11 @@ export function QrCode({ value, size = 220, hue, center, quiet = 2, className }:
           </g>
         ))}
       </svg>
-      {center && hole > 0 && (
-        <div className="absolute inset-0 flex items-center justify-center">
-          <div
-            style={{ width: (hole / (n + quiet * 2)) * size, height: (hole / (n + quiet * 2)) * size }}
-            className="flex items-center justify-center"
-          >
-            {center}
-          </div>
-        </div>
-      )}
+      <div className="absolute inset-0 flex items-center justify-center">
+        <span className="flex rounded-full bg-white p-[3px]">
+          <Buddy hue={agent.hue} size={buddy} seed={agent.id} />
+        </span>
+      </div>
     </motion.div>
   )
 }
@@ -90,13 +88,5 @@ function layout(value: string) {
     [n - 7, 0],
     [0, n - 7],
   ]
-  return { n, dots, eyes, hole }
-}
-
-function roundRect(x: number, y: number, w: number, h: number, r: number) {
-  const f = (v: number) => +v.toFixed(3)
-  return (
-    `M${f(x + r)} ${f(y)}h${f(w - 2 * r)}a${r} ${r} 0 0 1 ${r} ${r}v${f(h - 2 * r)}a${r} ${r} 0 0 1 ${-r} ${r}` +
-    `h${f(-(w - 2 * r))}a${r} ${r} 0 0 1 ${-r} ${-r}v${f(-(h - 2 * r))}a${r} ${r} 0 0 1 ${r} ${-r}z`
-  )
+  return { n, dots, eyes }
 }
