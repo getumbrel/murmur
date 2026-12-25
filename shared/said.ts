@@ -254,20 +254,44 @@ export function yourLine(message: string, files: readonly { kind?: string; name?
 // ── Out of a transcript ─────────────────────────────────────────────────────
 
 /** Stop pressed mid-reply: Hermes saves its own note as the reply. */
-const INTERRUPTED = /^\s*Operation interrupted\b/
+export const INTERRUPTED = /^\s*Operation interrupted\b/
 /** The note Hermes adds for the model to something said on a call: nobody's words. */
-const VOICE_NOTE = '[Note: this message is a delegation'
+export const VOICE_NOTE = '[Note: this message is a delegation'
 
 // What Hermes writes into the person's message around their words: what they
-// attached, files read in for the model, and its own context (features/media/parse.ts).
+// attached, files read in for the model, and its own context.
 const ATTACHED_CONTEXT = /(?:^|\n)--- Attached Context ---\s*\n[\s\S]*$/
 const CONTEXT_WARNINGS = /(?:^|\n)--- Context Warnings ---[\s\S]*$/
 const RUNTIME_CONTEXT = /\n*Umbrel Runtime Context:[\s\S]*$/
+// A picture's file on the Hermes host ("at: <path>"), or its address on the web.
 const IMAGE_ATTACHED = /\[Image attached(?: at: ([^\]\n]+)|: (https?:\/\/[^\]\s]+))\]/g
 const IMAGE_ATTACHED_TAIL = /\n*\[Image attached(?: at: [^\]]+|: https?:\/\/[^\]\s]+)\][\s\S]*$/
 const REF = /@(file|image):(`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|\S+)/g
 const SCREENSHOT_LINE = /^\[screenshot\]\n?/gm
 const PICTURE_FILE = /\.(png|jpe?g|gif|webp|avif|svg)$/i
+
+/** What a message Hermes keeps says was attached, in order: a path on its machine, or a picture's address on the web. */
+export function attachedIn(raw: string): ({ kind: 'image' | 'file'; path: string } | { kind: 'image'; url: string })[] {
+  return [
+    ...[...raw.matchAll(IMAGE_ATTACHED)].map(([, path, url]) => (url ? { kind: 'image' as const, url } : { kind: 'image' as const, path: path.trim() })),
+    // Refs can sit in the prose or after the inlined context (`@image:` lines).
+    ...[...raw.replace(RUNTIME_CONTEXT, '').matchAll(REF)].map(([, kind, ref]) => {
+      const path = unquote(ref)
+      return { kind: kind === 'image' || PICTURE_FILE.test(path) ? ('image' as const) : ('file' as const), path }
+    }),
+  ]
+}
+
+/** The words in it, without any of that. With `pictures`, the line Hermes writes for each goes too. */
+export function wordsIn(raw: string, pictures: boolean) {
+  const text = raw
+    .replace(CONTEXT_WARNINGS, '')
+    .replace(ATTACHED_CONTEXT, '')
+    .replace(IMAGE_ATTACHED_TAIL, '')
+    .replace(RUNTIME_CONTEXT, '')
+    .replace(REF, '')
+  return (pictures ? text.replace(SCREENSHOT_LINE, '') : text).trim()
+}
 
 type Part = { type?: unknown; text?: unknown; image_url?: unknown } | string | null | undefined
 
@@ -297,26 +321,15 @@ export function yourWords(stored: string, pictures = 0): { text: string; files: 
   const raw = stored.replace(ALONG, '')
   const files: { kind: 'image' | 'file'; name: string }[] = []
   const seen = new Set<string>()
-  const add = (kind: 'image' | 'file', where: string) => {
-    if (seen.has(where)) return
+  for (const a of attachedIn(raw)) {
+    const where = 'url' in a ? a.url : a.path
+    if (seen.has(where)) continue
     seen.add(where)
-    files.push({ kind, name: nameOf(where) })
-  }
-  for (const m of raw.matchAll(IMAGE_ATTACHED)) add('image', (m[1] ?? m[2]).trim())
-  for (const m of raw.replace(RUNTIME_CONTEXT, '').matchAll(REF)) {
-    const path = unquote(m[2])
-    add(m[1] === 'image' || PICTURE_FILE.test(path) ? 'image' : 'file', path)
+    files.push({ kind: a.kind, name: nameOf(where) })
   }
   // Each picture saved in the message is one its words name; any more stand on their own.
   for (let n = files.filter((f) => f.kind === 'image').length; n < pictures; n++) files.push({ kind: 'image', name: 'image' })
-  let text = raw
-    .replace(CONTEXT_WARNINGS, '')
-    .replace(ATTACHED_CONTEXT, '')
-    .replace(IMAGE_ATTACHED_TAIL, '')
-    .replace(RUNTIME_CONTEXT, '')
-    .replace(REF, '')
-  if (files.some((f) => f.kind === 'image')) text = text.replace(SCREENSHOT_LINE, '')
-  return { text: text.trim(), files }
+  return { text: wordsIn(raw, files.some((f) => f.kind === 'image')), files }
 }
 
 /** What this message said, if it's one a person would call said. */

@@ -17,6 +17,7 @@ import { addressesFor, hostOf, isPrivateUrl, serverName, ServerProblem, type Mod
 import { readinessKey, type RuntimeCheck } from './readiness'
 import { freshenModels } from '@/features/model/use-models'
 import { planUsage, type PlanUsage } from './limits'
+import { plural } from './setup'
 import { shareKey, shareServer, takeFromOthers } from './shared-services'
 
 // ── What's connected ────────────────────────────────────────────────────────
@@ -141,8 +142,6 @@ export async function readModels(hermes: string | null): Promise<Models> {
     .sort((a, b) => Number(b.current) - Number(a.current))
   return { model: options.model, provider: options.provider, services }
 }
-
-const plural = (n: number, word: string) => `${n}\u00a0${word}${n === 1 ? '' : 's'}`
 
 /** «redacted:sk-o...1c65» → "Key ending in 1c65" */
 function keyHint(redacted?: string | null) {

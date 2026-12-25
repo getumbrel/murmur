@@ -551,11 +551,11 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
 
   /** Read without announcing anything. A press and the page both need
    * the present selection, even before the next poll. */
-  async function selection(key: string, includeMissing = false) {
+  async function selection(key: string) {
     const current = await readTurns(key)
     const row = current.get(key)
     const owner = await ownerOf(key, true, row)
-    if ((!owner && !includeMissing) || owner?.source === GROUP_CHAT) return
+    if (owner?.source === GROUP_CHAT) return
     if (!row && current.has(key)) return
     if (!row || row.status === 'idle') return { state: 'gone' as const }
     if (!owner || !BUSY.has(row.status)) return
@@ -967,8 +967,8 @@ export async function answerOnce(hermes: Hermes, ...args: Parameters<ReturnType<
   return withWatcher(hermes, (watcher) => watcher.answer(...args))
 }
 
-export function selectionOnce(hermes: Hermes, chat: string, includeMissing = false) {
-  return withWatcher(hermes, (watcher) => watcher.selection(chat, includeMissing))
+export function selectionOnce(hermes: Hermes, chat: string) {
+  return withWatcher(hermes, (watcher) => watcher.selection(chat))
 }
 
 async function withWatcher<T>(hermes: Hermes, read: (watcher: ReturnType<typeof createWatcher>) => Promise<T>) {

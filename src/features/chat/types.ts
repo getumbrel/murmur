@@ -3,6 +3,7 @@
 
 import type { ApprovalChoice, CardPayment } from '@shared/approval-text.ts'
 import type { LiveAsk } from '@shared/live.ts'
+import type { SecretAsk } from '@shared/notes.ts'
 import type { Told } from '@shared/projects.ts'
 import type { Found } from '@/features/umbrel/finds'
 import type { Shot } from '@/features/machine/shots'
@@ -12,8 +13,6 @@ import type { RoomRef } from '@/features/media/files'
 export type Speaker = { id: string; name: string; hue: number }
 
 export type { ApprovalChoice, CardPayment } from '@shared/approval-text.ts'
-
-export type SecretAsk = 'login' | 'code' | 'key'
 
 export type ClarifyQuestion = {
   qid: string

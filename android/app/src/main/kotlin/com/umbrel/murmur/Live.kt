@@ -155,7 +155,6 @@ internal data class Work(
   val state: State, val ask: Question?, val until: Long?, val wait: Wait?,
   val q: String? = ask?.key?.questionMark(),
 ) {
-  val freshUntil get() = if (rev == 0L) Long.MAX_VALUE else rev + FRESH
   val incomplete get() = state == State.Waiting && (until == null || wait == null) ||
     state == State.Asking && (ask == null || q == null)
   fun plain() = copy(ask = null, wait = null)

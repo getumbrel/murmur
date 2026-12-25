@@ -7,7 +7,6 @@ import { Button } from '@/ui/button'
 import { Buddy, type BuddyState } from '@/ui/buddy'
 import { ConfirmCard } from '@/ui/confirm-card'
 import { Label, SecretField, TextField } from '@/ui/field'
-import { Skeleton } from '@/ui/skeleton'
 import { ChatIcon, LockIcon, PersonIcon } from '@/ui/icons'
 import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
@@ -32,6 +31,7 @@ import {
   type SignedIn,
 } from '@/state/matrix'
 import { GatewayOff } from '@/features/hermes-gateway/gateway-off'
+import { Heading, Loading, Points, Standing } from '@/features/messaging/parts'
 import { lift, OutLink, Pair } from '@/features/apps/parts'
 import { MatrixGlyph } from './matrix-glyph'
 
@@ -213,28 +213,6 @@ function Hero({ agent, state = 'idle', badge = true }: { agent: Agent; state?: B
 
 const glyph = <MatrixGlyph size={68} className={lift} />
 
-function Heading({ title, children }: { title: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="mt-5 text-center">
-      <h2 className="text-title font-semibold tracking-[-0.02em] text-balance">{title}</h2>
-      {children && <p className="mx-auto mt-1.5 max-w-80 text-subhead text-balance text-ink-2">{children}</p>}
-    </div>
-  )
-}
-
-/** While we check: the face, and the shape of what's coming. */
-function Loading({ agent }: { agent: Agent }) {
-  return (
-    <div className="pt-4 pb-10" aria-busy aria-label="Loading">
-      <Hero agent={agent} badge={false} />
-      <div className="mt-6 flex flex-col items-center gap-2.5">
-        <Skeleton className="h-4 w-52 rounded-full" />
-        <Skeleton className="h-3 w-64 rounded-full" />
-      </div>
-    </div>
-  )
-}
-
 /** A field's trouble, said under it; with no field, under the button. */
 function Said({ id, failure, field }: { id: string; failure: Failure | null; field: MatrixField | null }) {
   if (!failure || failure.field !== field) return null
@@ -298,25 +276,7 @@ function Intro({ agent, onStart }: { agent: Agent; onStart: () => void }) {
     <div className="pt-4">
       <Hero agent={agent} />
       <Heading title={`Text ${agent.name} from Matrix`}>Message {agent.name} from Element, or any Matrix app.</Heading>
-      <ul className="mt-7 space-y-4 px-1">
-        {points.map(([icon, title, body], i) => (
-          <motion.li
-            key={title}
-            className="flex gap-3.5"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.38, ease, delay: 0.08 + i * 0.05 }}
-          >
-            <span className="flex size-9 flex-none items-center justify-center rounded-full bg-accent-soft text-accent">
-              {icon}
-            </span>
-            <span className="min-w-0 pt-px">
-              <span className="block text-subhead font-medium text-ink">{title}</span>
-              <span className="block text-footnote text-ink-2">{body}</span>
-            </span>
-          </motion.li>
-        ))}
-      </ul>
+      <Points points={points} />
       <div className="mt-8">
         <Button variant="accent" size="lg" onClick={onStart}>
           Set up Matrix
@@ -754,27 +714,12 @@ function Connected({
     }
   }
   const signedOut = status.state === 'problem' && status.signedOut
-  const pill =
-    status.state === 'connected'
-      ? { dot: 'bg-success', text: account ? `Connected as ${account.userId}` : 'Connected' }
-      : status.state === 'starting'
-        ? { dot: 'bg-warning animate-pulse', text: 'Connecting…' }
-        : { dot: 'bg-danger', text: status.problem ?? 'Not connected' }
 
   return (
     <div className="flex flex-col items-center pt-4 text-center">
       <Hero agent={agent} state={status.state === 'problem' ? 'offline' : 'idle'} />
       <p className="mt-5 text-title font-semibold tracking-[-0.02em]">{agent.name} on Matrix</p>
-      <motion.div
-        key={pill.text}
-        initial={{ opacity: 0, y: 4 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.24, ease }}
-        className="mt-2 inline-flex max-w-full items-center gap-2 rounded-full bg-fill-1 px-3.5 py-1.5 text-footnote text-ink-2"
-      >
-        <span className={cn('size-2 flex-none rounded-full', pill.dot)} />
-        <span className="truncate">{pill.text}</span>
-      </motion.div>
+      <Standing status={status} connected={account ? `Connected as ${account.userId}` : 'Connected'} />
 
       <GatewayOff agentId={agent.id} title={`${agent.name} can’t answer on Matrix`} className="mt-6 w-full" />
 

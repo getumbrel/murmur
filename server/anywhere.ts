@@ -42,7 +42,7 @@ import { mind, sameRelays } from './anywhere-fallback.ts'
 import { loadIroh } from './anywhere-iroh.ts'
 import { writeAtomicSync } from './atomic-file.ts'
 import { cleanName, dataDir, setting } from './config.ts'
-import { readJson, sendJson } from './http.ts'
+import { readJson, reply, sendJson } from './http.ts'
 import { claimOf, MAX_PHONES, proofOf, signVouch } from './vouch.ts'
 
 const ALPN = 'murmur/1'
@@ -1128,8 +1128,6 @@ export function createAnywhere(deps: Deps) {
   }
 
   // ── HTTP ──────────────────────────────────────────────────────────────────
-
-  const reply = (res: http.ServerResponse, status: number, body: unknown) => (sendJson(res, status, body), true)
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse, path: string) {
     const root = '/murmur/anywhere'

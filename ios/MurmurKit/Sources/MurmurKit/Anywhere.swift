@@ -35,10 +35,6 @@ public struct Remote: Codable, Hashable, Sendable {
 
   /// The address every request sent this way names: the server's own, as it sees itself.
   var upstream: Upstream { Upstream(secure: false, host: "localhost", port: port) }
-
-  static func isID(_ text: String) -> Bool {
-    text.count == 64 && text.allSatisfy { $0.isHexDigit }
-  }
 }
 
 /// One stream of bytes each way, to a Murmur's server.

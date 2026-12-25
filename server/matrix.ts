@@ -25,7 +25,7 @@ import type http from 'node:http'
 import { createCipheriv, createHmac, hkdfSync, randomUUID } from 'node:crypto'
 import { hermesById, requestTarget } from './connection.ts'
 import type { Hermes } from './hermes.ts'
-import { readJson, sendJson } from './http.ts'
+import { readJson, reply } from './http.ts'
 
 /** The little of a Hermes this needs (hermes.ts). */
 export type MatrixHermes = Pick<Hermes, 'send' | 'peek'>
@@ -713,7 +713,6 @@ export function stopMatrix() {
 
 const cleanProfile = (raw: unknown) => (typeof raw === 'string' ? raw.trim().slice(0, 128) : '')
 const text = (raw: unknown, max = 512) => (typeof raw === 'string' ? raw.slice(0, max) : '')
-const reply = (res: http.ServerResponse, status: number, body: unknown) => (sendJson(res, status, body), true)
 
 export async function handleMatrix(req: http.IncomingMessage, res: http.ServerResponse, path: string) {
   if (!path.startsWith('/murmur/matrix/')) return false

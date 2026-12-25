@@ -16,6 +16,7 @@
 // a while), then Murmur signs in as it always will.
 
 import { createHash } from 'node:crypto'
+import { titleCase } from '../shared/agents.ts'
 import { isThisComputer, keyFor, memo, normalizeUrl, setting, UMBREL_HOST } from './config.ts'
 import { ConnectError, createHermes, MIN_HERMES_VERSION, outdatedHermes, waysIn, type Hermes, type SignIn } from './hermes.ts'
 import { localDashboard } from './local-dashboard.ts'
@@ -169,7 +170,6 @@ type Profile = {
 const record = (v: unknown) =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
-const titleCase = (s: string) => s.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 
 /** An agent as the app will show it (the same rules as toAgent() in src/state/agents.ts). */
 function toFoundAgent(p: Profile): FoundAgent | null {

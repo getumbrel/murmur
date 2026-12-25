@@ -3,9 +3,9 @@ import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { ArrowUp, Clock3, CornerUpRight, PencilLine, Undo2 } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { menuKeys } from '@/lib/menu-keys'
 import { onPage } from '@/lib/shape'
 import { useLongPress, type MenuAction } from './message-menu'
-import { menuKeys } from './plus-menu'
 
 export type ReplyChoice = MenuAction & { detail?: string }
 export const AFTER_REPLY = 'Sends after this reply'

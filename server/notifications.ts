@@ -62,7 +62,8 @@ import { writeAtomicSync } from './atomic-file.ts'
 import { dataDir } from './config.ts'
 import { hermesById, knownTargets, onDrop, requestTarget } from './connection.ts'
 import type { Hermes } from './hermes.ts'
-import { readJson, secure, sendJson } from './http.ts'
+import { readJson, reply, secure } from './http.ts'
+import { ipv6Words } from './ipv6.ts'
 import { answerOnce, selectionOnce, watchHermes, type Delivery, type Tell, type WatchDeps, type Moment } from './watch.ts'
 import { onWrist } from './wrist.ts'
 import { generateVapidKeys, sendPush, validPushKey, validVapidKeys, vapidAuthorization, type PushOptions, type PushResult, type Subscription, type VapidKeys } from './web-push.ts'
@@ -204,42 +205,8 @@ function isBlockedIpv4(ip: string) {
   )
 }
 
-function parseIpv6Words(ip: string): number[] | null {
-  let text = ip
-  let ipv4Tail: number[] | null = null
-  const lastColon = text.lastIndexOf(':')
-  if (lastColon >= 0 && text.slice(lastColon + 1).includes('.')) {
-    const tail = text.slice(lastColon + 1)
-    if (isIP(tail) !== 4) return null
-    const octets = tail.split('.').map(Number)
-    ipv4Tail = [(octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]]
-    text = text.slice(0, lastColon)
-    if (text.endsWith(':')) text += '0'
-  }
-  const halves = text.split('::')
-  if (halves.length > 2) return null
-  const parsePart = (part: string) => {
-    if (!part) return []
-    const groups = part.split(':')
-    if (groups.some((g) => !/^[0-9a-f]{1,4}$/i.test(g))) return null
-    return groups.map((g) => parseInt(g, 16))
-  }
-  const left = parsePart(halves[0])
-  const right = halves.length === 2 ? parsePart(halves[1]) : null
-  if (!left || (halves.length === 2 && !right)) return null
-  const target = ipv4Tail ? 6 : 8
-  if (halves.length === 1) {
-    if (left.length !== target) return null
-    return ipv4Tail ? [...left, ...ipv4Tail] : left
-  }
-  const missing = target - left.length - right!.length
-  if (missing < 1) return null
-  const words = [...left, ...Array<number>(missing).fill(0), ...right!]
-  return ipv4Tail ? [...words, ...ipv4Tail] : words
-}
-
 function isBlockedIpv6(ip: string) {
-  const words = parseIpv6Words(ip)
+  const words = ipv6Words(ip)
   if (!words) return true
   const zeroPrefix = words[0] === 0 && words[1] === 0 && words[2] === 0 && words[3] === 0
   if (zeroPrefix && words[4] === 0 && words[5] === 0 && words[6] === 0 && (words[7] === 0 || words[7] === 1)) return true
@@ -1136,8 +1103,8 @@ export function createNotifications(options: NotifyOptions = {}) {
     const key = hermes + '\n' + tag
     const wait = waits.get(key)
     const read = () => watcher?.hermes === target
-      ? watcher.selection?.(chat, true)
-      : selectionOnce(target, chat, true)
+      ? watcher.selection?.(chat)
+      : selectionOnce(target, chat)
     let turn = await read()?.catch(() => undefined)
     if (!turn || stopped || hermesById(hermes) !== target) return
     const check = candidate ?? wait?.check
@@ -1436,8 +1403,6 @@ export function createNotifications(options: NotifyOptions = {}) {
   }
 
   // ── The API ───────────────────────────────────────────────────────────────
-
-  const reply = (res: http.ServerResponse, status: number, body: unknown) => (sendJson(res, status, body), true)
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse, path: string) {
     if (path === '/murmur/presence') {

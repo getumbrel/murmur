@@ -3,18 +3,9 @@
 
 import type { UserAttachment } from '@/features/chat/types'
 import { scoped } from '@/hermes/instance'
-import { unquote } from '@shared/message.ts'
 import { ALONG } from '@shared/routines.ts'
+import { attachedIn, wordsIn } from '@shared/said.ts'
 export type { UserAttachment }
-
-const ATTACHED_CONTEXT = /(?:^|\n)--- Attached Context ---\s*\n[\s\S]*$/
-const CONTEXT_WARNINGS = /(?:^|\n)--- Context Warnings ---[\s\S]*$/
-const RUNTIME_CONTEXT = /\n*Umbrel Runtime Context:[\s\S]*$/
-// A picture's file on the Hermes host ("at: <path>"), or its address on the web.
-const IMAGE_ATTACHED = /\[Image attached(?: at: ([^\]\n]+)|: (https?:\/\/[^\]\s]+))\]/g
-const IMAGE_ATTACHED_TAIL = /\n*\[Image attached(?: at: [^\]]+|: https?:\/\/[^\]\s]+)\][\s\S]*$/
-const REF = /@(file|image):(`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|\S+)/g
-const SCREENSHOT_LINE = /^\[screenshot\]\n?/gm
 
 const nameOf = (path: string) =>
   path
@@ -115,31 +106,16 @@ export function parseUserMessage(
   const names = uploadNames()
   // What Murmur sent along (what routines reported, say) isn't what the person wrote.
   const raw = stored.replace(ALONG, '')
-  for (const m of raw.matchAll(IMAGE_ATTACHED)) {
-    const path = m[1]?.trim()
-    if (path) add({ kind: 'image', name: imageName(path, names), path })
-    else add({ kind: 'image', name: pictureName(m[2]), url: m[2] })
-  }
-
-  // Refs can sit in the prose or after the inlined context (`@image:` lines).
-  for (const m of raw.replace(RUNTIME_CONTEXT, '').matchAll(REF)) {
-    const path = unquote(m[2])
-    const image = m[1] === 'image' || /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(path)
-    add({ kind: image ? 'image' : 'file', name: image ? imageName(path, names) : nameOf(path), path })
+  for (const a of attachedIn(raw)) {
+    if ('url' in a) add({ kind: a.kind, name: pictureName(a.url), url: a.url })
+    else add({ kind: a.kind, name: a.kind === 'image' ? imageName(a.path, names) : nameOf(a.path), path: a.path })
   }
   // Each picture saved in the message is one its words name, in the same order; any more stand on their own.
   for (const [n, url] of pictures.entries()) {
     if (named[n]) named[n].url ??= url
     else attachments.push({ kind: 'image', name: pictureName(url), url })
   }
-  let text = raw
-    .replace(CONTEXT_WARNINGS, '')
-    .replace(ATTACHED_CONTEXT, '')
-    .replace(IMAGE_ATTACHED_TAIL, '')
-    .replace(RUNTIME_CONTEXT, '')
-  text = text.replace(REF, '')
-  if (attachments.some((a) => a.kind === 'image')) text = text.replace(SCREENSHOT_LINE, '')
-  return { text: text.replace(/^\s*\n/, '').trim(), attachments }
+  return { text: wordsIn(raw, attachments.some((a) => a.kind === 'image')), attachments }
 }
 
 // ── Replying to a part of what the agent said ───────────────────────────────

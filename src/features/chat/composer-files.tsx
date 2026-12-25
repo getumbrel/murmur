@@ -38,16 +38,14 @@ const localId = () => `a${(made++).toString(36)}-${Math.random().toString(36).sl
  * Which of `incoming` can join `have`, in order, and a word for each one that
  * can't. Photos of any size go, since they're made smaller on the way.
  */
-export function admit(have: File[], incoming: File[], limits: FileLimits, anyFile = true) {
+export function admit(have: File[], incoming: File[], limits: FileLimits) {
   const notes: string[] = []
-  const files = anyFile ? incoming : incoming.filter((f) => f.type.startsWith('image/'))
-  if (!files.length && incoming.length) notes.push('Only photos can be added here.')
   const weight = (f: File) => (isPhoto(f) ? (limits.total?.photo ?? 0) : f.size)
   let carried = have.reduce((sum, f) => sum + weight(f), 0)
   let room = limits.count - have.length
   let full = false
   const take: File[] = []
-  for (const f of files) {
+  for (const f of incoming) {
     const where = limits.where ? ` ${limits.where}` : ''
     if (f.size > limits.each && !isPhoto(f))
       notes.push(`“${f.name}” is too large. Files${where} can be up to ${limits.eachLabel}.`)
@@ -66,7 +64,7 @@ export function admit(have: File[], incoming: File[], limits: FileLimits, anyFil
 }
 
 /** The files waiting in a message box, with their previews' lifetimes looked after. */
-export function usePicked(limits: FileLimits, anyFile = true) {
+export function usePicked(limits: FileLimits) {
   const [picked, setPicked] = useState<Picked[]>([])
   const latest = useRef(picked)
   latest.current = picked
@@ -78,7 +76,6 @@ export function usePicked(limits: FileLimits, anyFile = true) {
       latest.current.map((a) => a.file),
       incoming,
       limits,
-      anyFile,
     )
     notes.forEach((note) => toast(note))
     if (!take.length) return false

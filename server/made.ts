@@ -28,7 +28,7 @@ import { madeIn, type Made, type MadeRow } from '../shared/made.ts'
 import { dataDir } from './config.ts'
 import { hermesById, requestTarget } from './connection.ts'
 import type { Hermes } from './hermes.ts'
-import { sendJson } from './http.ts'
+import { reply } from './http.ts'
 
 export type { Made }
 
@@ -368,8 +368,6 @@ export function stopMade() {
   store?.flush()
   store = null
 }
-
-const reply = (res: http.ServerResponse, status: number, body: unknown) => (sendJson(res, status, body), true)
 
 export async function handleMade(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
   if (url.pathname !== '/murmur/made') return false

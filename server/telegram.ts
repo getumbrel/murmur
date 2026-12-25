@@ -22,7 +22,7 @@ import { dirname, join } from 'node:path'
 import { dataDir } from './config.ts'
 import { hermesById, requestTarget } from './connection.ts'
 import type { Hermes } from './hermes.ts'
-import { readJson, sendJson } from './http.ts'
+import { readJson, reply } from './http.ts'
 
 export type Phase = 'waiting' | 'applying' | 'connected' | 'expired' | 'failed'
 
@@ -438,7 +438,6 @@ export function stopTelegram() {
 }
 
 const cleanProfile = (raw: unknown) => (typeof raw === 'string' ? raw.trim().slice(0, 128) : '')
-const reply = (res: http.ServerResponse, status: number, body: unknown) => (sendJson(res, status, body), true)
 
 export async function handleTelegram(req: http.IncomingMessage, res: http.ServerResponse, path: string) {
   if (path !== '/murmur/telegram' && !path.startsWith('/murmur/telegram/')) return false

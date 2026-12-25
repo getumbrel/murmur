@@ -122,7 +122,7 @@ describe('MCP servers added by address', () => {
 
   it('connects with the key, and says what the agent can now do', async () => {
     const result = await addServer(qc, agent, { address: `${model()}/mcp/umbrel`, key: `Bearer ${UMBREL_KEY}`, taken: none })
-    expect(result).toMatchObject({ ok: true, tools: expect.arrayContaining([expect.objectContaining({ name: 'search' })]) })
+    expect(result).toMatchObject({ ok: true, tools: expect.arrayContaining([expect.objectContaining({ name: 'search_files' })]) })
     const name = result.ok ? result.name : ''
     expect(name).toBe(nameFor(`${model()}/mcp/umbrel`, none))
     const saved = (await servers()).find((s) => s.name === name)

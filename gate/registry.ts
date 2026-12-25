@@ -24,6 +24,7 @@ import { chmod, mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { dirname } from 'node:path'
 import { writeAtomicSync } from '../server/atomic-file.ts'
+import { ipv6Words } from '../server/ipv6.ts'
 import { claimOf, hashed, MAX_CLAIMS, MAX_PHONES, readVouch } from '../server/vouch.ts'
 import type { Stats } from './stats.ts'
 
@@ -67,41 +68,6 @@ type Kept = { murmurs: Map<string, Murmur>; guests: Map<string, number> }
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** Parses an IPv6 address into 8 uint16 words, expanding `::` and any trailing IPv4 dotted quad. */
-function parseIpv6(ip: string): number[] | null {
-  let text = ip
-  let ipv4Tail: number[] | null = null
-  const lastColon = text.lastIndexOf(':')
-  if (lastColon >= 0 && text.slice(lastColon + 1).includes('.')) {
-    const tail = text.slice(lastColon + 1)
-    if (isIP(tail) !== 4) return null
-    const octets = tail.split('.').map(Number)
-    ipv4Tail = [(octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]]
-    text = text.slice(0, lastColon)
-    if (text.endsWith(':')) text += '0'
-  }
-  const halves = text.split('::')
-  if (halves.length > 2) return null
-  const parsePart = (part: string) => {
-    if (!part) return []
-    const groups = part.split(':')
-    if (groups.some((g) => !/^[0-9a-f]{1,4}$/i.test(g))) return null
-    return groups.map((g) => parseInt(g, 16))
-  }
-  const left = parsePart(halves[0])
-  const right = halves.length === 2 ? parsePart(halves[1]) : null
-  if (!left || (halves.length === 2 && !right)) return null
-  const target = ipv4Tail ? 6 : 8
-  if (halves.length === 1) {
-    if (left.length !== target) return null
-    return ipv4Tail ? [...left, ...ipv4Tail] : left
-  }
-  const missing = target - left.length - right!.length
-  if (missing < 1) return null
-  const words = [...left, ...Array<number>(missing).fill(0), ...right!]
-  return ipv4Tail ? [...words, ...ipv4Tail] : words
-}
-
 /**
  * Normalizes a client address for rate-limit bucketing: IPv4-mapped IPv6 becomes
  * plain IPv4; native IPv6 is masked to /64 (per-minute) or /48 (per-day) so a
@@ -113,7 +79,7 @@ export function normalizeAddress(address: string, scope: 'minute' | 'day'): stri
   const family = isIP(cleaned)
   if (family === 4) return cleaned
   if (family === 6) {
-    const words = parseIpv6(cleaned)
+    const words = ipv6Words(cleaned)
     if (words) {
       if (words[0] === 0 && words[1] === 0 && words[2] === 0 && words[3] === 0 && words[4] === 0 && words[5] === 0xffff) {
         return `${words[6] >> 8}.${words[6] & 0xff}.${words[7] >> 8}.${words[7] & 0xff}`

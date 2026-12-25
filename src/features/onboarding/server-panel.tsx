@@ -9,6 +9,7 @@ import { cn } from '@/lib/cn'
 import { Field, Note, StatusDot } from '@/features/connection/fields'
 import { SearchField } from '@/features/search/search-field'
 import { prettyModel } from '@/features/model/names'
+import { plural } from '@/state/setup'
 import { emptyLine, privacyLine } from './connect-copy'
 import { addressesFor, hostOf, serverName, ServerProblem, type ModelServer, type ServerModel } from './servers'
 
@@ -466,8 +467,6 @@ export function ServerForm({
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 function formatBytes(bytes: number) {
   const gb = bytes / 1e9

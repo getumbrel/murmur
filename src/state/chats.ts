@@ -15,7 +15,8 @@ import { attachmentsDir, fitPhoto, isPhoto, upload } from '@/features/media/uplo
 import { restoreChatConnect } from '@/state/hosted-apps-chat'
 import type { ConnectionRequestPayload } from '@/hermes/vendor/gateway-contract.generated'
 import { foundSubjects, readingLabel, resultLabel, toolLabel, tookFor } from '@/features/chat/tool-labels'
-import { chatTag } from '@shared/notes.ts'
+import { chatTag, SECRET_ASKS } from '@shared/notes.ts'
+import { INTERRUPTED } from '@shared/said.ts'
 import type { Selection } from './native-selection'
 import { liveAsk, pageAsk } from '@shared/live.ts'
 import { approvalText, detailOf, isCallTo, toolAsked, type ToolCall } from '@/features/chat/approval-text'
@@ -30,7 +31,7 @@ import {
 } from '@/features/chat/errors'
 import { untilText } from '@/state/limits'
 import { holdsSummary } from '@/features/chat/compaction'
-import type { ApprovalChoice, ChatItem, ChatStatus, ClarifyQuestion, Reaction, SecretAsk, Speaker } from '@/features/chat/types'
+import type { ApprovalChoice, ChatItem, ChatStatus, ClarifyQuestion, Reaction, Speaker } from '@/features/chat/types'
 import { fileRef, parseUserMessage, picturesIn, rememberUpload, type UserAttachment } from '@/features/media/parse'
 import { toolMedia } from '@/features/media/tool-media'
 import { shotOf } from '@/features/machine/shots'
@@ -63,6 +64,7 @@ import { reportHere } from '@/state/routines'
 import { agentRemoved, deletedChats, keepChat, keptChat, onForgetKeptFor, recoverySlot, stillOn } from '@/state/kept'
 import { tellTabs } from './tabs'
 import { atAddress } from './connection'
+import { dataUrl } from '@/lib/data-url'
 import { readingRow } from '@/lib/restore'
 import { forgetSaid } from '@/state/said'
 
@@ -285,7 +287,6 @@ export type Row = {
 
 /** The agent's tapbacks land on the message itself; a step saying so would narrate it. */
 const QUIET_TOOLS = new Set(['react_to_message'])
-const INTERRUPTED = /^\s*Operation interrupted\b/
 /** Hermes's note on a reply its restart (or shutdown) cut off: "Gateway restarting: this turn was interrupted…". */
 const RESTARTED = /^\s*Gateway (?:restarting|shutting down):/
 /** What a reply cut off by Hermes restarting says. */
@@ -1519,15 +1520,6 @@ async function onChat<T>(id: string, method: string, params: Record<string, unkn
 
 // ── Sending ─────────────────────────────────────────────────────────────────
 
-function readDataUrl(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(reader.error)
-    reader.readAsDataURL(file)
-  })
-}
-
 /** The full prompt each message went out with (refs included), for Try again. */
 const prompts = new Map<string, string>()
 
@@ -1839,7 +1831,7 @@ async function deliver(
           continue
         }
         const photo = await fitPhoto(file)
-        const data = await readDataUrl(photo)
+        const data = await dataUrl(photo)
         if (!valid()) return
         const res = await onChat<{ path?: string }>(id, 'image.attach_bytes', {
           content_base64: data.split(',')[1] ?? '',
@@ -3316,7 +3308,7 @@ export async function react(id: string, itemId: string, emoji: string) {
       items: c.items.map((i): ChatItem => (i.id === itemId && (i.kind === 'user' || i.kind === 'assistant') ? { ...i, ...next } : i)),
     }))
   const before = item.reactions
-  set({ reactions: toggled(before, emoji, 'user') })
+  set({ reactions: toggled(before, emoji) })
   try {
     const res = await onChat<{ row_id: number; reactions?: unknown }>(id, 'message.react', {
       ...(item.rowId != null ? { row_id: item.rowId } : { newest_role: item.kind }),
@@ -3776,9 +3768,6 @@ export function answerSecret(id: string, requestId: string, value: string) {
     status: stillWaiting(c, requestId) ? 'waiting' : 'working',
   }))
 }
-
-/** Hermes's masked prompts, by what each asks you for. */
-const SECRET_ASKS: Record<string, SecretAsk> = { 'vault.save_login': 'login', 'vault.code': 'code', secret: 'key' }
 
 const trimmed = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
 

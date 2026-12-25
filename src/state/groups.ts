@@ -7,6 +7,7 @@
 // behind their words are read (state/group-steps.ts). The log stays the source
 // of truth.
 
+import { titleCase } from '@shared/agents.ts'
 import { samePlace } from '@shared/projects.ts'
 import { create } from 'zustand'
 import { useEffect, useMemo, useRef } from 'react'
@@ -164,8 +165,6 @@ const FAST = 800
 const SLOW = 5000
 
 // ── Members ─────────────────────────────────────────────────────────────────
-
-const titleCase = (s: string) => s.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 
 /** Hermes's handle for an agent: its profile name, and "hermes" for the main one. */
 export const handleFor = (agentId: string) => {

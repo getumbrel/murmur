@@ -4,7 +4,6 @@ dist-gate
 dev/hermes-data
 dev/builtin-data
 test-results
-playwright-report
 *.log
 .DS_Store
 /data

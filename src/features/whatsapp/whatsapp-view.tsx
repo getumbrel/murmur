@@ -6,9 +6,9 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/ui/button'
 import { Buddy, type BuddyState } from '@/ui/buddy'
 import { ConfirmCard } from '@/ui/confirm-card'
-import { Skeleton } from '@/ui/skeleton'
 import { cn } from '@/lib/cn'
 import { useIsWide, useMedia } from '@/lib/use-media'
+import { useNow } from '@/lib/use-now'
 import type { Agent } from '@/state/agents'
 import {
   cancelLink,
@@ -29,6 +29,7 @@ import {
 import { QrCode } from '@/features/telegram/qr-code'
 import { People } from '@/features/access/people'
 import { GatewayOff } from '@/features/hermes-gateway/gateway-off'
+import { clock, Heading, Loading, Standing } from '@/features/messaging/parts'
 import { WhatsAppGlyph } from './whatsapp-glyph'
 import { PersonIcon, PhoneIcon } from '@/ui/icons'
 import { haptic } from '@/lib/haptics'
@@ -109,29 +110,6 @@ function Hero({ agent, state = 'idle', size = 84 }: { agent: Agent; state?: Budd
       >
         <WhatsAppGlyph size={Math.round(size * 0.38)} ring />
       </motion.span>
-    </div>
-  )
-}
-
-function Heading({ title, children }: { title: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="mt-5 text-center">
-      <h2 className="text-title font-semibold tracking-[-0.02em] text-balance">{title}</h2>
-      {children && <p className="mx-auto mt-1.5 max-w-80 text-subhead text-balance text-ink-2">{children}</p>}
-    </div>
-  )
-}
-
-function Loading({ agent }: { agent: Agent }) {
-  return (
-    <div className="pt-4 pb-10" aria-busy aria-label="Loading">
-      <div className="mx-auto w-fit">
-        <Buddy hue={agent.hue} size={84} seed={agent.id} />
-      </div>
-      <div className="mt-6 flex flex-col items-center gap-2.5">
-        <Skeleton className="h-4 w-52 rounded-full" />
-        <Skeleton className="h-3 w-64 rounded-full" />
-      </div>
     </div>
   )
 }
@@ -251,21 +229,6 @@ function Intro({ agent }: { agent: Agent }) {
 }
 
 // ── Showing the code ────────────────────────────────────────────────────────
-
-function useNow(active: boolean) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!active) return
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [active])
-  return now
-}
-
-const clock = (ms: number) => {
-  const s = Math.max(0, Math.ceil(ms / 1000))
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
-}
 
 function Linking({ agent, link }: { agent: Agent; link: Link }) {
   const wide = useIsWide()
@@ -553,27 +516,12 @@ function Connected({ agent, status }: { agent: Agent; status: WhatsAppStatus }) 
   }
 
   const who = accountLabel(status.account)
-  const pill =
-    status.state === 'connected'
-      ? { dot: 'bg-success', text: who ? `Connected · ${who}` : 'Connected' }
-      : status.state === 'starting'
-        ? { dot: 'bg-warning animate-pulse', text: 'Connecting…' }
-        : { dot: 'bg-danger', text: status.problem ?? 'Not connected' }
 
   return (
     <div className="flex flex-col items-center pt-4 text-center">
       <Hero agent={agent} state={status.state === 'problem' ? 'offline' : 'idle'} />
       <p className="mt-5 text-title font-semibold tracking-[-0.02em]">{agent.name} on WhatsApp</p>
-      <motion.div
-        key={pill.text}
-        initial={{ opacity: 0, y: 4 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.24, ease }}
-        className="mt-2 inline-flex max-w-full items-center gap-2 rounded-full bg-fill-1 px-3.5 py-1.5 text-footnote text-ink-2"
-      >
-        <span className={cn('size-2 flex-none rounded-full', pill.dot)} />
-        <span className="truncate">{pill.text}</span>
-      </motion.div>
+      <Standing status={status} connected={who ? `Connected · ${who}` : 'Connected'} />
 
       <GatewayOff
         agentId={agent.id}

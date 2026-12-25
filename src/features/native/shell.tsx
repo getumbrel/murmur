@@ -5,11 +5,12 @@ import { haptic, type Haptic } from '@/lib/haptics'
 import { native, type MurmurNative } from '@/lib/native'
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import { Note } from '@/features/connection/fields'
+import { QuietLink } from '@/features/onboarding/step'
 import { Welcome } from '@/features/onboarding/welcome'
 import { Agreement } from './agreement'
 import { CodeField } from './code'
 import { codeHeld, doneFrom, framed, fromScan, scanFrom, screenOf, sendCode, startOf, tidyCode, type Screen, type View } from './flow'
-import { Frame, QuietLink } from './frame'
+import { Frame } from './frame'
 import { carryMark, markMet, metBefore } from './meet'
 import { OpenButton } from './open-button'
 import { problemOf, relay, type Murmur, type Problem, type RelayState } from './relay'
@@ -509,7 +510,7 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
                   </Button>
                 </>
               ) : screen === 'code' ? (
-                <OpenButton label="Connect" busy={busy} done={opened} disabled={!tidyCode(code)} />
+                <OpenButton busy={busy} done={opened} disabled={!tidyCode(code)} />
               ) : screen === 'this-device' ? (
                 <Button size="lg" variant="accent" disabled={busy} onClick={done}>
                   Done

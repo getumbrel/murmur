@@ -61,8 +61,6 @@ type Props = {
   accessory?: ReactNode
   /** Unsent text is kept per key (usually the chat id) across reloads. */
   draftKey?: DraftKey
-  /** Accept any file, not just images. */
-  files?: boolean
   handle?: Ref<ComposerHandle>
   /** Typing "/" offers these; sending "/name arg" calls `onCommand` instead of `onSend`. */
   commands?: Command[]
@@ -102,7 +100,6 @@ export function Composer({
   placeholder = 'Message',
   accessory,
   draftKey,
-  files: anyFile = false,
   handle,
   commands,
   extraCommands,
@@ -122,7 +119,7 @@ export function Composer({
   // One picked a second time: its card lights instead.
   const [again, setAgain] = useState<{ quote: string; at: number }>()
 
-  const { picked: images, add, remove: removeImage, clear: clearImages } = usePicked(LIMITS, anyFile)
+  const { picked: images, add, remove: removeImage, clear: clearImages } = usePicked(LIMITS)
   const [dragging, setDragging] = useState(false)
   const area = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -192,13 +189,13 @@ export function Composer({
   const plusItems: PlusItem[] = [
     {
       key: 'files',
-      label: anyFile ? 'Photos & files' : 'Photos',
+      label: 'Photos & files',
       icon: <IconChip icon={PicturesIcon} size={32} radius={10} />,
       onSelect: pick,
     },
     ...(more ?? []),
   ]
-  const plusLabel = menu ? 'Add photos, files and more' : anyFile ? 'Add photos or files' : 'Add images'
+  const plusLabel = menu ? 'Add photos, files and more' : 'Add photos or files'
 
   // Talk instead of type: the words land here to look over, never sent by themselves.
   const [micOk] = useState(canDictate)
@@ -475,7 +472,6 @@ export function Composer({
             <input
               ref={picker}
               type="file"
-              accept={anyFile ? undefined : 'image/*'}
               multiple
               hidden
               onChange={(e) => {

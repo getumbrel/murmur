@@ -1,21 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { ToolIcon } from '@/features/chat/tool-icon'
 import { formatDuration } from '@/features/chat/format'
 import { runningLine, type Running } from '@/features/chat/running'
 import { haptic } from '@/lib/haptics'
-
-/** The time, each half minute while something's counting: a long wait is told in minutes. */
-function useNow(active: boolean) {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    if (!active) return
-    setNow(Date.now())
-    const t = setInterval(() => setNow(Date.now()), 30_000)
-    return () => clearInterval(t)
-  }, [active])
-  return now
-}
+import { useNow } from '@/lib/use-now'
 
 /** How long it's been going, in whole minutes; nothing for the first one. */
 function goingFor(since: number, now: number) {
@@ -39,7 +28,8 @@ export function StillRunning({
   onStop: () => void
 }) {
   const reduce = useReducedMotion()
-  const now = useNow(!!running)
+  // Each half minute: a long wait is told in minutes.
+  const now = useNow(!!running, 30_000)
   // On its way out it still says what it said.
   const last = useRef(running)
   if (running) last.current = running

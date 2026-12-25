@@ -81,7 +81,6 @@ import { NestedGroupChats } from './nested-group-chats'
 // (time.ts), and the rows measure where they are, to glide to where they're going, only when the order
 // they're told of has changed.
 
-
 export type Density = 'roomy' | 'compact'
 
 const spring = { type: 'spring', stiffness: 420, damping: 40 } as const

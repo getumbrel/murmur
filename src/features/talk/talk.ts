@@ -19,7 +19,7 @@ import { api, HermesError } from '@/hermes/rest'
 import { getChat, keepSpoken, send, stop as stopReply, useChats } from '@/state/chats'
 import { HANGUP_NOTE } from '@shared/voice.ts'
 import { hangsUp, splitMessage, withoutHangup } from '@shared/message.ts'
-import { gather, umbrelTool, type Find, type Found } from '@/features/umbrel/finds'
+import { appName, gather, umbrelTool, type Find, type Found } from '@/features/umbrel/finds'
 import { isMachineTool, placeScreens, type Screen, type Shot } from '@/features/machine/shots'
 import { ASK_TOOL, OPENS_PAGES, pastLabel, serverName, toolCategory } from '@/features/chat/tool-labels'
 import type { ChatItem } from '@/features/chat/types'
@@ -39,6 +39,7 @@ import { isIOS } from './ios'
 import { spokenIds } from './spoken'
 import { closeSounds, loopSound, playSound, unlockSounds } from './sounds'
 import { arrival, haptic } from '@/lib/haptics'
+import { dataUrl } from '@/lib/data-url'
 
 export type Phase = 'connecting' | 'listening' | 'hearing' | 'transcribing' | 'thinking' | 'speaking' | 'waiting' | 'ended'
 
@@ -1029,11 +1030,10 @@ const APP_DOING: Record<string, string> = {
   uninstall_app: 'Removing',
 }
 const QUIET = new Set(['skill', 'plan', 'memory'])
-const titled = (id: string) => id.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 
 function activityOf(item: ToolStep) {
   const tool = umbrelTool(item.name)?.tool
-  if (tool && APP_DOING[tool]) return item.detail ? `${APP_DOING[tool]} ${titled(item.detail)}` : APP_DOING[tool]
+  if (tool && APP_DOING[tool]) return item.detail ? `${APP_DOING[tool]} ${appName(item.detail)}` : APP_DOING[tool]
   if (tool) return UMBREL_DOING[tool] ?? item.label
   const category = toolCategory(item.name)
   if (QUIET.has(category) || item.name.startsWith('tool_')) return undefined
@@ -1084,10 +1084,3 @@ function transcribeError(raw: string) {
   return 'Couldn’t make that out. Try again.'
 }
 
-const dataUrl = (blob: Blob) =>
-  new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(reader.error)
-    reader.readAsDataURL(blob)
-  })

@@ -4,6 +4,7 @@ import { Compass, Ellipsis, Share, SquarePlus, X } from 'lucide-react'
 import { MurmurMark } from '@/ui/brand'
 import { Button } from '@/ui/button'
 import { cn } from '@/lib/cn'
+import { dataUrl } from '@/lib/data-url'
 import { useChats } from '@/state/chats'
 import { useMedia } from '@/lib/use-media'
 import { compactSafari, ios, safariLink, standalone, umbrelApp } from '@/lib/device'
@@ -97,12 +98,7 @@ async function inlineIcon() {
     const res = await fetch(link.href)
     const picture = await res.blob()
     if (!res.ok || !picture.type.startsWith('image/')) return
-    link.href = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(reader.result as string)
-      reader.onerror = () => reject(reader.error)
-      reader.readAsDataURL(picture)
-    })
+    link.href = await dataUrl(picture)
   } catch {
     // Safari fetches the address itself, as it would have anyway.
   }

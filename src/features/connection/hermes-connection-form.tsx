@@ -13,7 +13,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useHermesConnection, type ConnectionRequest, type HermesConnection } from '@/state/connection'
 import { looksFinished, useSsoSignIn } from '@/state/sign-in'
 import { fetchSetup, setupKey } from '@/state/setup'
-import { isBuiltinHermes, isUmbrelHermes, tokenError, toneOf, updateInstructions } from './describe'
+import { hostOf, isBuiltinHermes, isUmbrelHermes, tokenError, toneOf, updateInstructions } from './describe'
 import { BackPill, STEP_COLUMN, StepHeader } from '@/features/onboarding/step'
 import { useKeyboardInset } from '@/features/chat/use-keyboard-inset'
 import { BrandHeader } from './brand-header'
@@ -622,15 +622,6 @@ export function ManagedHermes({ connection: c, starting }: { connection: HermesC
 /** Whether a Hermes's answer leads to its password fields: it takes a password, and not single sign-on too. */
 function wantsPassword(c: HermesConnection) {
   return !tokenError(c) && (!c.signIns || (c.signIns.includes('password') && !c.signIns.includes('sso')))
-}
-
-function hostOf(url: string) {
-  try {
-    const u = new URL(url)
-    return u.host + u.pathname.replace(/\/$/, '')
-  } catch {
-    return url
-  }
 }
 
 function sameUrl(a: string, b: string) {

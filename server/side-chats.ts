@@ -29,7 +29,7 @@ import { writeAtomicSync } from './atomic-file.ts'
 import { dataDir } from './config.ts'
 import { hermesFor, onDrop } from './connection.ts'
 import type { Hermes } from './hermes.ts'
-import { readJson, sendJson } from './http.ts'
+import { readJson, reply } from './http.ts'
 import { fileName } from './made.ts'
 import { openSocket, type HermesSocket } from './socket.ts'
 
@@ -279,25 +279,24 @@ const text = (v: unknown, most: number): v is string => typeof v === 'string' &&
 
 export async function handleSideChats(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
   if (url.pathname !== '/murmur/side-chats') return false
-  if (req.method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' }), true
+  if (req.method !== 'POST') return reply(res, 405, { error: 'method_not_allowed' })
   const hermes = hermesFor(req, url)
-  if (!hermes) return sendJson(res, 409, { error: 'hermes_gone' }), true
+  if (!hermes) return reply(res, 409, { error: 'hermes_gone' })
   const body = (await readJson(req).catch(() => null)) as (Place & { asks?: Ask[]; find?: boolean }) | null
-  const bad = () => (sendJson(res, 400, { error: 'bad_request' }), true)
+  const bad = () => reply(res, 400, { error: 'bad_request' })
   if (!body || !text(body.agent, 64) || !text(body.chat, 512)) return bad()
   const { asks, find: only, ...place } = body
   if (asks && (!Array.isArray(asks) || !asks.length || asks.length > MOST_ASKS || !asks.every((a) => text(a?.title, 80) && text(a?.brief, 5000)))) return bad()
-  if (asks && only) return sendJson(res, 200, { chats: await find(hermes, place, asks) }), true
+  if (asks && only) return reply(res, 200, { chats: await find(hermes, place, asks) })
   if (!text(body.project, 64) || !text(body.name, 200) || !text(body.folder, 1024) || !Array.isArray(body.mates) || !body.mates.every((m) => text(m, 64)) ||
     (body.model && (!text(body.model.model, 200) || !text(body.model.provider, 200)))) return bad()
   if (!asks) {
     void follow(hermes, place).catch(() => {})
-    return sendJson(res, 200, { ok: true }), true
+    return reply(res, 200, { ok: true })
   }
   try {
-    sendJson(res, 200, { chats: await connected(hermes, (socket) => startAll(hermes, socket, place, asks)) })
+    return reply(res, 200, { chats: await connected(hermes, (socket) => startAll(hermes, socket, place, asks)) })
   } catch {
-    sendJson(res, 503, { error: 'unavailable' })
+    return reply(res, 503, { error: 'unavailable' })
   }
-  return true
 }

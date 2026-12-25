@@ -157,9 +157,6 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
   /** (Waits for it the first time, on whatever thread asks: the relay's, or a page made once it's known.) */
   override val id: String get() = currentId.get() ?: ready.get()
 
-  /** It has a key, so it can carry: false only when iroh's library couldn't be loaded. */
-  val able: Boolean get() = id.isNotEmpty()
-
   /**
    * Told on the relay's thread each time a request has tried to go this way, carried or not (either way the endpoint may
    * be up again): the model rests the carrier again after a while.

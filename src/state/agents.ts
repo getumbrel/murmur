@@ -25,6 +25,7 @@ import { everyHermes, keepOn, keptByAgent, keptOn } from '@/hermes/kept'
 import { forgetMoves, listProfiles } from '@/hermes/compat'
 import { isQuietExcerpt, isRunBrief, resultLine, runTitle } from '@shared/routines.ts'
 import { agentName, botTitle } from '@shared/agents.ts'
+import { VOICE_NOTE } from '@shared/said.ts'
 import { chatOfRoutine, fetchRunResult, knowRun, runOf } from '@/state/routines'
 import { withReply } from '@/features/home/newest'
 import type { Part } from '@/features/home/windows'
@@ -167,8 +168,6 @@ const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
  * One line a person would write: no `@file:` paths, `MEDIA:` tags or injected
  * context. Hermes titles chats from the expanded prompt, so titles need it too.
  */
-const VOICE_NOTE = '[Note: this message is a delegation'
-
 export function readable(raw: string | null | undefined, { files = true } = {}) {
   // Hermes names a chat started on a call after the note it adds for the model, when it can't reach
   // the model to name it properly. That's nobody's title: the chat goes by your words instead.

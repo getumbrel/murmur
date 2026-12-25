@@ -40,15 +40,7 @@ function hueOf(name: string) {
   return h
 }
 
-export function AppIcon({
-  name,
-  size = 56,
-  className,
-}: {
-  name: string
-  size?: number
-  className?: string
-}) {
+export function AppIcon({ name, size = 56, className }: { name: string; size?: number; className?: string }) {
   if (name === EMAIL_ICON) return <EmailIcon size={size} className={className} />
   const art = ART[name]
   if (art) {

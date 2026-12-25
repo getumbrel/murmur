@@ -8,6 +8,7 @@ import { Sheet } from '@/ui/sheet'
 import { haptic } from '@/lib/haptics'
 import { isNative } from '@/lib/native'
 import { useFinePointer } from '@/lib/use-media'
+import { useNow } from '@/lib/use-now'
 import { anywhereKey, newCode, useAnywhere, type Anywhere, type Code, type Phone } from '@/state/anywhere'
 import { useCopy } from '@/features/chat/use-copy'
 import { useQueryClient } from '@tanstack/react-query'
@@ -180,19 +181,6 @@ const STAGES = ['code', 'joined', 'clear', 'landed'] as const
 type Stage = (typeof STAGES)[number]
 
 const known = (anywhere: Anywhere | undefined) => (anywhere?.available ? anywhere.phones : [])
-
-/** A clock that only ticks while something's counting on it. */
-function useNow(active: boolean) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!active) return
-    // (From now, not from whenever it was last asked: a code that took a while to come says ten minutes, not eleven.)
-    setNow(Date.now())
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [active])
-  return now
-}
 
 function Waiting({
   asked,

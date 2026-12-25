@@ -83,7 +83,7 @@ export function secretAskText(item: { ask: SecretAsk; site?: string; skill?: str
 }
 
 /** Hermes's masked asks, by the method it asks with. */
-const SECRET_ASKS: Record<string, SecretAsk> = { 'vault.save_login': 'login', 'vault.code': 'code', secret: 'key' }
+export const SECRET_ASKS: Record<string, SecretAsk> = { 'vault.save_login': 'login', 'vault.code': 'code', secret: 'key' }
 
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
 const record = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})

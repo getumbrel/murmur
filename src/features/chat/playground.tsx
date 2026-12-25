@@ -1196,7 +1196,6 @@ function Chat({ scene }: { scene: Scene }) {
             ) : (
               <Composer
                 handle={composer}
-                files
                 onSend={send}
                 onStop={stop}
                 busy={busy}

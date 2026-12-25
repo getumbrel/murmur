@@ -38,7 +38,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { dataDir } from './config.ts'
-import { sendJson } from './http.ts'
+import { reply } from './http.ts'
 
 const ROUTE = '/murmur/browser-frames'
 /** One picture: a page 1120px wide comes to 60–150 KB. */
@@ -227,8 +227,6 @@ async function readBody(req: http.IncomingMessage, limit: number) {
   }
   return Buffer.concat(chunks)
 }
-
-const reply = (res: http.ServerResponse, status: number, body: unknown) => (sendJson(res, status, body), true)
 
 /** `hermes`: the Hermes the request is for (connection.ts), or null when it named one that's gone. */
 export async function handleBrowserFrames(

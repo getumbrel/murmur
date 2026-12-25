@@ -13,6 +13,9 @@ export function sendJson(res: http.ServerResponse, status: number, body: unknown
   res.end(JSON.stringify(body))
 }
 
+/** The same, for a handler to return: true, it answered the request. */
+export const reply = (res: http.ServerResponse, status: number, body: unknown) => (sendJson(res, status, body), true)
+
 export async function readJson(req: http.IncomingMessage, limit = 64 * 1024): Promise<unknown> {
   const chunks: Buffer[] = []
   let size = 0

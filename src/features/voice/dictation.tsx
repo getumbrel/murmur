@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Check, Mic, MicOff, X } from 'lucide-react'
 import { api } from '@/hermes/rest'
 import { cn } from '@/lib/cn'
+import { dataUrl } from '@/lib/data-url'
 import { Spinner } from '@/ui/spinner'
 import { haptic } from '@/lib/haptics'
 import { micError, micSettings } from '@/features/talk/mic'
@@ -212,14 +213,6 @@ function transcribeError(raw: string) {
   if (/too large/i.test(raw)) return 'That recording was too long. Try a shorter one.'
   return 'Couldn’t turn that into text. Try again in a moment.'
 }
-
-const dataUrl = (blob: Blob) =>
-  new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(reader.error)
-    reader.readAsDataURL(blob)
-  })
 
 const clock = (ms: number) => {
   const s = Math.floor(ms / 1000)

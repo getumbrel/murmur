@@ -11,6 +11,7 @@
 // Only the tool names are matched, never the server's, since a person may have
 // connected umbrelOS under any name.
 
+import { titleCase } from '@shared/agents.ts'
 import { unwrap } from '@/features/umbrel/finds'
 
 const MCP = /^mcp__(.+?)__(get_machine_screenshot|control_machine)$/
@@ -80,7 +81,7 @@ export function shotOf(name: string, args: unknown, result: unknown): Shot | nul
 export type Screen = { key: string; machine: string; shots: Shot[] }
 
 /** "ubuntu-desktop" → "Ubuntu Desktop": umbrelOS makes a machine's id from its name. */
-export const machineName = (id: string) => id.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+export const machineName = titleCase
 
 /**
  * A reply's screens, each under the run of steps that last showed it, holding

@@ -26,7 +26,7 @@
 import type http from 'node:http'
 import { hermesFor } from './connection.ts'
 import type { Hermes } from './hermes.ts'
-import { readJson, sendJson } from './http.ts'
+import { readJson, reply } from './http.ts'
 
 export type Send = Hermes['send']
 
@@ -228,8 +228,6 @@ export function shareOf(body: unknown): Share | null {
   }
   return null
 }
-
-const reply = (res: http.ServerResponse, status: number, body: unknown) => (sendJson(res, status, body), true)
 
 export async function handleServices(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
   if (url.pathname !== '/murmur/services/share') return false

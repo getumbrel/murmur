@@ -31,14 +31,7 @@ type Stage = { kind: 'pick' } | { kind: 'edit'; from: string }
 
 const blank = (): AgentDraft => ({ name: '', hue: HUES[0], role: '', personality: 'warm', custom: '' })
 
-export function FirstAgent({
-  onSubmit,
-  submitting,
-  onSkip,
-  seed = 'default',
-  takenNames = [],
-  takenIds = [],
-}: Props) {
+export function FirstAgent({ onSubmit, submitting, onSkip, seed = 'default', takenNames = [], takenIds = [] }: Props) {
   const formId = useId()
   const [stage, setStage] = useState<Stage>({ kind: 'pick' })
   const [draft, setDraft] = useState<AgentDraft>(blank)

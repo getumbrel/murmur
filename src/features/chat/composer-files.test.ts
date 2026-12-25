@@ -29,10 +29,6 @@ describe('what a message box takes', () => {
     expect(notes).toEqual(['You can attach up to 10 files at a time.'])
   })
 
-  it('only takes photos where only photos go', () => {
-    expect(admit([], [file('a.txt', 1, 'text/plain')], CHAT, false).notes).toEqual(['Only photos can be added here.'])
-  })
-
   it('in a group, says whose limit it is, and keeps what goes together under its total', () => {
     expect(admit([], [file('big.zip', 51)], GROUP).notes).toEqual([
       '“big.zip” is too large. Files in a group can be up to 50 B.',

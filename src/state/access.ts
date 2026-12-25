@@ -223,8 +223,7 @@ function useIgnored() {
 // ── Words ───────────────────────────────────────────────────────────────────
 
 const PLATFORM_NAMES: Record<string, string> = { telegram: 'Telegram', whatsapp: 'WhatsApp' }
-const platformName = (platform: string) =>
-  PLATFORM_NAMES[platform] ?? platform[0]?.toUpperCase() + platform.slice(1)
+const platformName = (platform: string) => PLATFORM_NAMES[platform] ?? platform[0]?.toUpperCase() + platform.slice(1)
 
 /** Their name as the platform gave it; WhatsApp ids aren't always phone numbers, so they're never shown. */
 export function personName(person: { userName: string; userId: string; platform: string }) {

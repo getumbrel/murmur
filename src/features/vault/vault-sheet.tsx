@@ -535,26 +535,7 @@ function CardSite({ agent, entry, onDone }: { agent: Agent; entry: VaultEntry; o
         )}
       </div>
 
-      <AnimatePresence initial={false}>
-        {error && (
-          <motion.p
-            role="alert"
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.24, ease }}
-            className="mt-5 px-4 text-footnote text-pretty text-danger"
-          >
-            {error}
-          </motion.p>
-        )}
-      </AnimatePresence>
-
-      <div className="mt-7">
-        <Button type="submit" variant="accent" size="lg" disabled={!origin} loading={saving}>
-          Save
-        </Button>
-      </div>
+      <Save ready={!!origin} saving={saving} error={error} />
     </form>
   )
 }
@@ -916,6 +897,15 @@ function ItemForm({
         )}
       </div>
 
+      <Save ready={ready} saving={saving} error={error} />
+    </form>
+  )
+}
+
+/** A form's last line: Save, and over it why it couldn't. */
+function Save({ ready, saving, error }: { ready: boolean; saving: boolean; error?: string }) {
+  return (
+    <>
       <AnimatePresence initial={false}>
         {error && (
           <motion.p
@@ -936,7 +926,7 @@ function ItemForm({
           Save
         </Button>
       </div>
-    </form>
+    </>
   )
 }
 

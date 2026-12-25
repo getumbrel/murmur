@@ -1,10 +1,11 @@
 import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, motion } from 'motion/react'
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { FolderPlus, Plus } from 'lucide-react'
 import { AgentAddIcon, AgentsIcon } from '@/ui/icons'
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import { cn } from '@/lib/cn'
+import { menuKeys } from '@/lib/menu-keys'
 import { onPage } from '@/lib/shape'
 
 type Props = {
@@ -79,16 +80,6 @@ export function NewMenu({ onNewAgent, onNewGroup, onNewProject, compact, dim }: 
 /** One menu row, shared by every small menu on Home (this one and the roster's). */
 export const menuItem =
   'flex h-11 w-full items-center justify-between gap-6 px-4 text-left text-body outline-none select-none transition-colors hover:bg-fill-1 focus-visible:bg-fill-1 active:bg-fill-2'
-
-/** Arrow keys, Home and End move between a menu's items, as a role=menu promises. */
-export function menuKeys(e: KeyboardEvent<HTMLElement>) {
-  const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role^=menuitem]')]
-  const at = items.indexOf(document.activeElement as HTMLElement)
-  const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[e.key]
-  if (next === undefined || !items.length) return
-  e.preventDefault()
-  items[(next + items.length) % items.length].focus()
-}
 
 function Item({
   icon,

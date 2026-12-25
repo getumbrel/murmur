@@ -1264,7 +1264,6 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
             footer={
               <Composer
                 handle={composer}
-                files
                 onSend={onSend}
                 reply={working && id && agent ? {
                   name: agent.name,

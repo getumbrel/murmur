@@ -56,7 +56,7 @@ export function RequestCard({
       <span className="relative flex-none">
         <Orb hue={agent.hue} size={roomy ? 40 : 32} state={allowed ? 'done' : 'waiting'} seed={agent.id} />
         <span className="absolute -right-1 -bottom-0.5">
-          <PlatformGlyph platform={request.platform} size={roomy ? 17 : 15} ring />
+          <PlatformGlyph platform={request.platform} size={roomy ? 17 : 15} />
         </span>
       </span>
       <AnimatePresence mode="popLayout" initial={false}>

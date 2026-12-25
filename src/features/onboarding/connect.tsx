@@ -15,10 +15,12 @@ import { TextField } from '@/ui/field'
 import { Orb } from '@/ui/orb'
 import { Spinner } from '@/ui/spinner'
 import { cn } from '@/lib/cn'
+import { useNow } from '@/lib/use-now'
 import type { DeviceModel, DeviceSetup } from '@/state/local-jobs'
 import { overall } from '@/state/local-jobs'
 import { formatSize } from '@/state/local-tiers'
 import { fitLine } from '@/state/local-hf'
+import { plural } from '@/state/setup'
 import { Bloom } from './bloom'
 import { ServerPanel } from './server-panel'
 import type { ModelServer, ServerModel } from './servers'
@@ -458,7 +460,7 @@ function Measured({ children }: { children: ReactNode }) {
 
 function DeviceCodeView({ flow }: { flow: Extract<ChatGPTFlow, { status: 'code' | 'waiting' }> }) {
   const [copied, setCopied] = useState(false)
-  const left = useSecondsLeft(flow.expiresAt)
+  const left = Math.max(0, Math.round((flow.expiresAt - useNow(true)) / 1000))
 
   useEffect(() => {
     if (!copied) return
@@ -1155,18 +1157,7 @@ function ApiKeyPanel({
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-function useSecondsLeft(expiresAt: number) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(id)
-  }, [])
-  return Math.max(0, Math.round((expiresAt - now) / 1000))
-}
-
 const formatClock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
-
-const plural = (n: number, word: string) => `${n}\u00a0${word}${n === 1 ? '' : 's'}`
 
 // umbrel.local is plain http, where navigator.clipboard doesn't exist.
 async function copyText(text: string) {

@@ -109,3 +109,17 @@ export function BackPill({ onClick, disabled, children = 'Back' }: { onClick: ()
     </Rail>
   )
 }
+
+/** Another way on, there for those who look for it and quiet for everyone else: the link under Where's cards. */
+export function QuietLink({ onClick, hidden, children }: { onClick: () => void; hidden?: boolean; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={hidden}
+      className="pressable flex h-11 items-center rounded-full px-4 text-subhead font-medium text-accent transition-opacity select-none hover:bg-fill-1 active:bg-fill-2 disabled:opacity-0"
+    >
+      {children}
+    </button>
+  )
+}

@@ -221,12 +221,9 @@ describe('reactions', () => {
 
   it('follow tapback rules: one each, the same again takes it back', () => {
     const agent = { emoji: '😂', author: 'agent' as const }
-    expect(toggled([agent], '❤️', 'user')).toEqual([agent, { emoji: '❤️', author: 'user' }])
-    expect(toggled([agent, { emoji: '❤️', author: 'user' }], '👍', 'user')).toEqual([
-      agent,
-      { emoji: '👍', author: 'user' },
-    ])
-    expect(toggled([{ emoji: '❤️', author: 'user' }], '❤️', 'user')).toBeUndefined()
+    expect(toggled([agent], '❤️')).toEqual([agent, { emoji: '❤️', author: 'user' }])
+    expect(toggled([agent, { emoji: '❤️', author: 'user' }], '👍')).toEqual([agent, { emoji: '👍', author: 'user' }])
+    expect(toggled([{ emoji: '❤️', author: 'user' }], '❤️')).toBeUndefined()
   })
 
   it('land on their message by row id', () => {

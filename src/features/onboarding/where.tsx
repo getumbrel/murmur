@@ -28,7 +28,7 @@ import { ssoOnly } from '@/state/connection'
 import { looksFinished, useSsoSignIn } from '@/state/sign-in'
 import { SsoSteps } from '@/features/connection/sso-steps'
 import { agentHue, problemLine, useLabel, whereBody } from './setup-copy'
-import { STEP_COLUMN, StepHeader } from './step'
+import { QuietLink, STEP_COLUMN, StepHeader } from './step'
 import { IconChip, LockIcon, ServerIcon } from '@/ui/icons'
 
 // "Where should your agents live?": the one question onboarding can't answer
@@ -894,20 +894,6 @@ function ChoiceRow({
       ) : (
         !disabled && <ChevronRight size={18} className="-mr-1 flex-none text-ink-3" aria-hidden />
       )}
-    </button>
-  )
-}
-
-/** "Connect a different Hermes…": there for those who look for it, quiet for everyone else. */
-function QuietLink({ onClick, hidden, children }: { onClick: () => void; hidden?: boolean; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={hidden}
-      className="pressable flex h-11 items-center rounded-full px-4 text-subhead font-medium text-accent transition-opacity select-none hover:bg-fill-1 active:bg-fill-2 disabled:opacity-0"
-    >
-      {children}
     </button>
   )
 }

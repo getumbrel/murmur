@@ -199,7 +199,6 @@ struct Answer {
 
   var status: Int { head.status }
   var json: [String: Any]? { (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] }
-  var isJSON: Bool { (head["Content-Type"] ?? "").lowercased().contains("json") }
 }
 
 enum Ask {

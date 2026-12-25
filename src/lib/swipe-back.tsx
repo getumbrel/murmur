@@ -1,6 +1,7 @@
 import { animate, motion, useMotionValue, useTransform, type MotionValue } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useMedia, usePrefersReducedMotion } from '@/lib/use-media'
+import { ios } from '@/lib/device'
 import { isNative } from '@/lib/native'
 import { backInstantly, previousScroll, useArrival } from '@/lib/transitions'
 
@@ -13,9 +14,6 @@ import { backInstantly, previousScroll, useArrival } from '@/lib/transitions'
 const EDGE = 20
 const settle = { type: 'spring', duration: 0.32, bounce: 0 } as const
 
-const ios =
-  typeof navigator !== 'undefined' &&
-  (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
 const installed = () =>
   isNative || matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true
 

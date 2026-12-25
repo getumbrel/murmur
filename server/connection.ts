@@ -46,7 +46,7 @@ import {
   type Target,
 } from './config.ts'
 import { createHermes, MIN_HERMES_VERSION, type ConnectionInfo, type Hermes } from './hermes.ts'
-import { appendCookie, readCookie, readJson, secure, sendJson } from './http.ts'
+import { appendCookie, readCookie, readJson, reply, secure, sendJson } from './http.ts'
 import { candidateById, publicStatus } from './discovery.ts'
 import { takeGrant, type Grant } from './sso.ts'
 
@@ -378,8 +378,6 @@ function remove(req: http.IncomingMessage, res: http.ServerResponse, target: Tar
   reload()
   appendCookie(res, serversCookie(req))
 }
-
-const reply = (res: http.ServerResponse, status: number, body: unknown) => (sendJson(res, status, body), true)
 
 const MANAGED = 'Murmur’s server configuration sets this Hermes, so it can’t be changed here.'
 const BUILTIN_FIXED = 'Murmur’s built-in Hermes comes with Murmur, so it can’t be changed here.'

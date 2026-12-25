@@ -50,12 +50,6 @@ const SLOW_MS = 45_000
 const q = (profile: string) => `?profile=${encodeURIComponent(profile)}`
 export const telegramKey = (agentId: string) => ['telegram', agentId] as const
 
-const local = {
-  get: (agentId: string) => kept.get(agentId),
-  // (Private mode: ui_meta still has it.)
-  set: (agentId: string, username: string | null) => kept.set(agentId, username ?? undefined),
-}
-
 async function storedUsername(agentId: string) {
   try {
     const profiles = await listProfiles<{ name: string; is_default: boolean; ui_meta?: Record<string, unknown> | null }>(
@@ -67,7 +61,7 @@ async function storedUsername(agentId: string) {
   } catch {
     // Fall back to this browser's copy.
   }
-  return local.get(agentId)
+  return kept.get(agentId)
 }
 
 async function readTelegram(agentId: string): Promise<TelegramStatus> {
@@ -212,7 +206,7 @@ function refreshPairings() {
             const id = agentIdOn(hermes, profile)
             next[id] = p
             // This browser's copy of the bot's name, beside ui_meta.
-            if (p.phase === 'connected' && p.username && server[id]?.phase !== 'connected') local.set(id, p.username)
+            if (p.phase === 'connected' && p.username && server[id]?.phase !== 'connected') kept.set(id, p.username)
           }
           server = next
         }),
@@ -302,14 +296,6 @@ export function cancelPairing(agentId: string) {
 
 // ── Disconnecting ───────────────────────────────────────────────────────────
 
-async function remember(agentId: string, username: string | null) {
-  local.set(agentId, username)
-  await rpc('profiles.configure', {
-    name: agentId,
-    ui_meta: { [META_KEY]: username ? { username, since: Date.now() } : null },
-  }).catch(() => {})
-}
-
 /** Turn Telegram off for this agent and remove its bot from Hermes. */
 export async function disconnectTelegram(agentId: string) {
   const res = await api.put<{ hot_served?: boolean }>(
@@ -320,7 +306,8 @@ export async function disconnectTelegram(agentId: string) {
   // A shared messaging process picks the change up by itself; otherwise
   // restart it, the way Hermes does after setting Telegram up.
   if (!res.hot_served) await api.post(`/api/gateway/restart${q(agentId)}`, {}, within(SLOW_MS)).catch(() => {})
-  await remember(agentId, null)
+  kept.set(agentId, undefined)
+  await rpc('profiles.configure', { name: agentId, ui_meta: { [META_KEY]: null } }).catch(() => {})
   cancelPairing(agentId)
 }
 

@@ -8,7 +8,6 @@ docs
 umbrel
 scripts
 test-results
-playwright-report
 Dockerfile
 .dockerignore
 README.md

@@ -20,6 +20,8 @@
 // A call can also show what's coming (`pendingIn`): a search's card appears,
 // titled and shimmering, the moment the agent starts looking.
 
+import { titleCase } from '@shared/agents.ts'
+
 /** What umbrelOS knows about one photo the agent opened. */
 type PhotoAbout = {
   name?: string
@@ -796,7 +798,7 @@ export function searchTitle(query: string, filters: Filter[] = []) {
 }
 
 /** "home-assistant" → "Home Assistant", for an app known only by its id. */
-export const appName = (id: string) => id.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+export const appName = titleCase
 
 /** A folder's name, as Files shows it: "/Home" is Home, "/" is Files. */
 export const folderName = (path: string) => path.split('/').filter(Boolean).pop() ?? 'Files'

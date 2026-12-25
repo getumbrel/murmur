@@ -212,10 +212,10 @@ export function reactionsOf(value: unknown): Reaction[] | undefined {
 }
 
 /** Tapback rules, for showing yours at once: the same emoji takes it back, another replaces it. */
-export function toggled(reactions: Reaction[] | undefined, emoji: string, author: Reaction['author']) {
-  const mine = reactions?.find((r) => r.author === author)
-  const rest = (reactions ?? []).filter((r) => r.author !== author)
-  const next = mine?.emoji === emoji ? rest : [...rest, { emoji, author }]
+export function toggled(reactions: Reaction[] | undefined, emoji: string) {
+  const mine = reactions?.find((r) => r.author === 'user')
+  const rest = (reactions ?? []).filter((r) => r.author !== 'user')
+  const next: Reaction[] = mine?.emoji === emoji ? rest : [...rest, { emoji, author: 'user' }]
   return next.length ? next : undefined
 }
 

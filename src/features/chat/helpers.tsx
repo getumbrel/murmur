@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Check, X } from 'lucide-react'
 import { Orb, type OrbState } from '@/ui/orb'
 import { cn } from '@/lib/cn'
+import { useNow } from '@/lib/use-now'
 import type { ChatItem, Speaker } from './types'
 import { formatDuration } from './format'
 
@@ -87,18 +88,6 @@ function awayFor(items: HelperItem[], now = 0) {
   // (One not heard from since says nothing of when it was done.)
   const back = Math.max(...items.map((h) => h.endedAt ?? (h.status === 'running' ? Math.max(now, h.startedAt) : h.startedAt)))
   return back - left >= 1000 ? formatDuration(back - left) : ''
-}
-
-/** The time, every second while something's counting. */
-function useNow(active: boolean) {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    if (!active) return
-    setNow(Date.now())
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [active])
-  return now
 }
 
 /** The card holding any of these helpers, in this scroller. */

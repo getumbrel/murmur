@@ -48,7 +48,8 @@ import { writeAtomicSync } from './atomic-file.ts'
 import { dataDir, memo } from './config.ts'
 import { hermesById, requestTarget } from './connection.ts'
 import type { Hermes } from './hermes.ts'
-import { accepted, sendJson } from './http.ts'
+import { accepted, reply } from './http.ts'
+import { fileName } from './made.ts'
 
 export type { Said }
 
@@ -876,10 +877,6 @@ export function createSaid(deps: SaidDeps) {
 
 // ── The server's own ─────────────────────────────────────────────────────────
 
-const SAFE = /^[A-Za-z0-9_-]{1,96}$/
-/** A Hermes's id as a file's name: as it is when it can be, or else one of its own. */
-const fileName = (id: string) => (SAFE.test(id) ? id : createHash('sha256').update(id).digest('hex').slice(0, 32))
-
 /**
  * One for the server as it's set up (config.ts): a server started again in
  * the same process, as tests do, has settings of its own and so a new one.
@@ -901,7 +898,6 @@ export const forgetSaid = (connection: string) => said().forget(connection)
  */
 export const stopSaid = () => said().stop()
 
-const reply = (res: http.ServerResponse, status: number, body: unknown) => (sendJson(res, status, body), true)
 const BROTLI = { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } }
 /** A chat's id as Hermes makes them, give or take: enough to tell one from a mistake. */
 const CHAT = /^[^\s\\/]{1,200}$/

@@ -6,6 +6,7 @@ import { Check, ChevronDown, Keyboard, Mic, MicOff, Phone, X } from 'lucide-reac
 import { Buddy, type BuddyState } from '@/ui/buddy'
 import { Rail } from '@/ui/rail'
 import { cn } from '@/lib/cn'
+import { useNow } from '@/lib/use-now'
 import { MediaBlock } from '@/features/media/blocks'
 import { MediaProvider, useMediaContext, type MediaContext } from '@/features/media/context'
 import { baseName, fileUrl } from '@/features/media/files'
@@ -683,11 +684,7 @@ export function Clock({ className }: { className?: string }) {
   const startedAt = useTalk((s) => s.startedAt)
   // Hung up, it stops where the call ended.
   const endedAt = useTalk((s) => s.endedAt)
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(t)
-  }, [])
+  const now = useNow(true)
   const s = Math.max(0, Math.floor(((endedAt ?? now) - startedAt) / 1000))
   return <span className={className}>{`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`}</span>
 }

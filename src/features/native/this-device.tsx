@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { Check } from 'lucide-react'
 import { ConfirmCard } from '@/ui/confirm-card'
+import { IconChip, ServerIcon } from '@/ui/icons'
 import { ListGroup, ListRow } from '@/ui/list'
 import { Spinner } from '@/ui/spinner'
 import { Note } from '@/features/connection/fields'
-import { Picture } from './open-button'
 import type { Device, Murmur } from './relay'
 import { forgetWords, murmurWords, openProblem } from './words'
 
@@ -62,7 +62,8 @@ export function ThisDevice({
           return (
             <ListRow
               key={murmur.id}
-              icon={<Picture size={29} />}
+              // A computer, wherever it is: where it lives is its name's to say, never a guess drawn as an Umbrel.
+              icon={<IconChip icon={ServerIcon} size={29} />}
               title={title}
               subtitle={
                 mine && standing ? (

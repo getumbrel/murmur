@@ -2,8 +2,8 @@ import * as Popover from '@radix-ui/react-popover'
 import { Check, ChevronDown } from 'lucide-react'
 import { useState } from 'react'
 import { cn } from '@/lib/cn'
+import { menuKeys } from '@/lib/menu-keys'
 import { onPage } from '@/lib/shape'
-import { menuKeys } from './new-menu'
 import type { View } from './selection'
 
 const choices = {

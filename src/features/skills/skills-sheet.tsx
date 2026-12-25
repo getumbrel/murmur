@@ -16,6 +16,7 @@ import { TellField } from '@/ui/tell-field'
 import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
 import { useMedia } from '@/lib/use-media'
+import { lift } from '@/features/apps/parts'
 import { Markdown } from '@/features/chat/lazy-markdown'
 import type { Agent } from '@/state/agents'
 import {
@@ -51,8 +52,6 @@ const spring = { type: 'spring', duration: 0.35, bounce: 0 } as const
 const ease = [0.16, 1, 0.3, 1] as const
 /** How long to keep checking for the agent to write down what it was taught. */
 const WATCH_MS = 60_000
-/** A skill's icon, lifted off the sheet like an app's. */
-const lift = 'shadow-[inset_0_0_0_0.5px_var(--line-strong),0_8px_20px_rgb(0_0_0/0.14)]'
 
 export function SkillsSheet({ agent, open, onOpenChange, onTeach }: Props) {
   const reduce = useReducedMotion()

@@ -4,7 +4,7 @@
 // `usage` (each window's % spent and when it resets) and, while it's rate
 // limited, `limit` (the whole account, or just some of its models).
 
-export type PlanWindow = {
+type PlanWindow = {
   /** Hermes' label, e.g. "Weekly" or "Session". */
   label: string
   /** Percent remaining, 0–100. */

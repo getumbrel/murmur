@@ -4,12 +4,12 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { cn } from '@/lib/cn'
+import { menuKeys } from '@/lib/menu-keys'
 import { Skeleton } from '@/ui/skeleton'
 import type { ReplyChoice } from './reply-menu'
 
@@ -237,14 +237,4 @@ export function PlusAside({ children }: { children: ReactNode }) {
       )}
     </AnimatePresence>
   )
-}
-
-/** Arrow keys, Home and End move between the items. */
-export function menuKeys(e: KeyboardEvent<HTMLElement>) {
-  const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role=menuitem]')]
-  const at = items.indexOf(document.activeElement as HTMLElement)
-  const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[e.key]
-  if (next === undefined || !items.length) return
-  e.preventDefault()
-  items[(next + items.length) % items.length].focus()
 }

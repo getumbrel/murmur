@@ -1,10 +1,11 @@
-import { isValidElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react'
+import { isValidElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowDownToLine, ChevronLeft, Copy, Ellipsis, Search, Share } from 'lucide-react'
 import { toast } from 'sonner'
 import { IconButton } from '@/ui/button'
 import { cn } from '@/lib/cn'
+import { menuKeys } from '@/lib/menu-keys'
 import { edges, sideOf } from '@/lib/shape'
 import { useLongPress } from '@/features/chat/message-menu'
 import { copyText } from '@/features/chat/use-copy'
@@ -271,13 +272,3 @@ export function ChatMenu({ menu }: { menu: Menu }) {
 const Glyph = ({ icon: Icon, danger }: { icon: Exclude<Action['icon'], ReactElement>; danger?: boolean }) => (
   <Icon size={18} strokeWidth={1.85} className={cn('flex-none', !danger && 'text-ink-2')} aria-hidden />
 )
-
-/** Arrow keys, Home and End move between the items. */
-function menuKeys(e: KeyboardEvent<HTMLElement>) {
-  const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role=menuitem]')]
-  const at = items.indexOf(document.activeElement as HTMLElement)
-  const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[e.key]
-  if (next === undefined || !items.length) return
-  e.preventDefault()
-  items[(next + items.length) % items.length].focus()
-}
