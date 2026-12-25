@@ -17,8 +17,9 @@
 // → connected. Or expired (the code ran out), or failed (with a message).
 
 import type http from 'node:http'
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { writeAtomicSync } from './atomic-file.ts'
 import { dataDir } from './config.ts'
 import { hermesById, requestTarget } from './connection.ts'
 import type { Hermes } from './hermes.ts'
@@ -128,11 +129,7 @@ export function createPairings(deps: Deps) {
   function save() {
     const file = deps.file()
     try {
-      mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-      const tmp = `${file}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify({ pairings: [...all.values()] }, null, 2) + '\n', { mode: 0o600 })
-      chmodSync(tmp, 0o600)
-      renameSync(tmp, file)
+      writeAtomicSync(file, JSON.stringify({ pairings: [...all.values()] }, null, 2) + '\n')
     } catch (error) {
       console.warn(`Murmur: couldn’t save Telegram setup to ${file} (${(error as Error).message}).`)
     }

@@ -22,9 +22,10 @@
 
 import type http from 'node:http'
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { madeIn, type Made, type MadeRow } from '../shared/made.ts'
+import { writeAtomicSync } from './atomic-file.ts'
 import { dataDir } from './config.ts'
 import { hermesById, requestTarget } from './connection.ts'
 import type { Hermes } from './hermes.ts'
@@ -127,11 +128,7 @@ export function createMade(deps: MadeDeps) {
     if (!saved) return
     const file = deps.file(connection)
     try {
-      mkdirSync(join(file, '..'), { recursive: true, mode: 0o700 })
-      const tmp = `${file}.tmp`
-      writeFileSync(tmp, JSON.stringify(saved), { mode: 0o600 })
-      chmodSync(tmp, 0o600)
-      renameSync(tmp, file)
+      writeAtomicSync(file, JSON.stringify(saved), 0o600, { fsync: false })
     } catch (error) {
       console.error(`Couldn’t save ${file}:`, error instanceof Error ? error.message : error)
     }

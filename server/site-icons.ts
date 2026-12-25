@@ -22,11 +22,12 @@
 import type http from 'node:http'
 import https from 'node:https'
 import { lookup, type LookupAddress, type LookupOptions } from 'node:dns'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { BlockList, isIP } from 'node:net'
 import { join } from 'node:path'
 import type { Readable } from 'node:stream'
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
+import { writeAtomicSync } from './atomic-file.ts'
 import { dataDir } from './config.ts'
 import { sendJson } from './http.ts'
 
@@ -241,18 +242,16 @@ const age = (file: string) => {
 }
 
 function keep(host: string, icon: Buffer | null) {
-  mkdirSync(join(dataDir(), 'site-icons'), { recursive: true, mode: 0o700 })
   const file = iconFile(host)
   if (icon) {
-    writeFileSync(`${file}.tmp`, icon, { mode: 0o600 })
-    renameSync(`${file}.tmp`, file)
+    writeAtomicSync(file, icon, 0o600, { fsync: false })
     rmSync(noneFile(host), { force: true })
   } else if (existsSync(file)) {
     // The one it had stays, rather than a site that's down today losing its icon.
     const now = new Date()
     utimesSync(file, now, now)
   } else {
-    writeFileSync(noneFile(host), '', { mode: 0o600 })
+    writeAtomicSync(noneFile(host), '', 0o600, { fsync: false })
   }
 }
 

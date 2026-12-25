@@ -20,9 +20,10 @@
 //   None yet: the Hermes Agent app on umbrelOS, at its container address, as
 //       an unsaved default, until the app makes the choice (setup.ts).
 
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { randomBytes } from 'node:crypto'
+import { writeAtomicSync } from './atomic-file.ts'
 
 const DEFAULT_HERMES_URL = 'http://hermes-agent_web_1:18789'
 export const UMBREL_HOST = 'hermes-agent_web_1'
@@ -176,12 +177,7 @@ function read(): Stored {
 
 /** Atomic, owner-only write: the file can hold Hermes passwords. */
 function write(data: Stored) {
-  const file = dataFile()
-  mkdirSync(dataDir(), { recursive: true, mode: 0o700 })
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 })
-  chmodSync(tmp, 0o600)
-  renameSync(tmp, file)
+  writeAtomicSync(dataFile(), JSON.stringify(data, null, 2) + '\n')
 }
 
 const pinned = () => Boolean(env.HERMES_URL)

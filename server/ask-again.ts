@@ -27,8 +27,9 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { LiveWait } from '../shared/live.ts'
 import { requestId, SubmissionMismatch } from '../shared/chat-wire.ts'
 import type http from 'node:http'
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { writeAtomicSync } from './atomic-file.ts'
 import { dataDir } from './config.ts'
 import { hermesById, onDrop, requestTarget } from './connection.ts'
 import type { Hermes } from './hermes.ts'
@@ -207,11 +208,7 @@ export function createAskAgain(deps: Deps) {
   function save() {
     const file = deps.file()
     try {
-      mkdirSync(dirname(file), { recursive: true })
-      const tmp = `${file}.tmp`
-      writeFileSync(tmp, JSON.stringify({ held: [...all.values()], recovery, taken: [...taken.values()] }, null, 2), { mode: 0o600 })
-      chmodSync(tmp, 0o600)
-      renameSync(tmp, file)
+      writeAtomicSync(file, JSON.stringify({ held: [...all.values()], recovery, taken: [...taken.values()] }, null, 2))
       return true
     } catch (error) {
       console.error(`Couldn’t save ${file}:`, error instanceof Error ? error.message : error)

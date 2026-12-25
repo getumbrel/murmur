@@ -1,7 +1,7 @@
 // Follow each turn through the watcher, sender and scheduler. At each
 // read, miss it, let the next step happen before it returns, or both.
 import { createECDH } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,11 +13,14 @@ import { reload } from './connection.ts'
 import { createNotifications } from './notifications.ts'
 import { createWatcher } from './watch.ts'
 
-// Reopen the real files, without flushing every numbered read to disk.
-vi.mock('./atomic-file.ts', async (load) => {
-  const { writeAtomicSync } = await load<typeof import('./atomic-file.ts')>()
-  return { writeAtomicSync: (path: string, data: string) => writeAtomicSync(path, data, 0o600, { fsync: false }) }
-})
+// The files are real, but only their words matter here: replacing one makes
+// the disk catch up, which adds up over thousands of them.
+vi.mock('./atomic-file.ts', () => ({
+  writeAtomicSync(path: string, data: string) {
+    rmSync(path, { force: true })
+    writeFileSync(path, data)
+  },
+}))
 
 const scripts = {
   reply: ['work', 'reply'],

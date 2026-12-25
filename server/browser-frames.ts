@@ -23,20 +23,9 @@
 // When they'd take more room than KEEP_BYTES, the oldest go first.
 
 import type http from 'node:http'
-import {
-  closeSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  readSync,
-  renameSync,
-  rmSync,
-  rmdirSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { closeSync, openSync, readdirSync, readFileSync, readSync, rmSync, rmdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { writeAtomicSync } from './atomic-file.ts'
 import { dataDir } from './config.ts'
 import { reply } from './http.ts'
 
@@ -157,10 +146,7 @@ export function keepFrame(hermes: string, chat: string, step: string, picture: B
   const file = frameFile(hermes, chat, step)
   const count = held()
   const had = sizeOf(file)
-  mkdirSync(root(), { recursive: true, mode: 0o700 })
-  mkdirSync(chatDir(hermes, chat), { recursive: true, mode: 0o700 })
-  writeFileSync(`${file}.tmp`, picture, { mode: 0o600 })
-  renameSync(`${file}.tmp`, file)
+  writeAtomicSync(file, picture, 0o600, { fsync: false })
   count.bytes += picture.length - had
   makeRoom(limit)
 }
