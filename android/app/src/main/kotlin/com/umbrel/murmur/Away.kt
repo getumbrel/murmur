@@ -74,6 +74,8 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
   private val idFile = File(keyDir, "device.id")
   private val seal: Seal = KeystoreSeal("murmur.device")
   private val keyLock = Any()
+  /** The key and the id, once they've been opened or made. Each endpoint needs the key, and the Keystore is asked just once. */
+  private var secret: Pair<ByteArray, String>? = null
   private val currentId = AtomicReference<String?>(null)
   /** Where streams are let go of, off the thread that let go, and where connections are made. Nothing that fails there ends the app. */
   private val tidy = CoroutineScope(
@@ -121,16 +123,24 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
    * exists or the stored key is corrupt/unreadable. Must be called inside `loaded { ... }`.
    */
   private fun loadOrMakeKey(): Pair<ByteArray, String> = synchronized(keyLock) {
+    secret ?: openOrMakeKey().also { secret = it }
+  }
+
+  private fun openOrMakeKey(): Pair<ByteArray, String> {
     keyDir.mkdirs()
     if (keyFile.exists()) {
-      val opened = runCatching { seal.open(keyFile.readBytes()) }.getOrNull()
+      // With a new key this would be a device no Murmur knows, and the Keystore may only have no answer just now: it's asked again first.
+      val opened = (1..KEY_TRIES).firstNotNullOfOrNull { turn ->
+        if (turn > 1) Thread.sleep(KEY_PAUSE_MS)
+        runCatching { seal.open(keyFile.readBytes()) }.getOrNull()
+      }
       val validId = opened?.let { raw -> runCatching { SecretKey.fromBytes(raw).use { s -> s.`public`().use { it.toString() } } }.getOrNull() }
       if (opened != null && validId != null && isId(validId)) {
         if (legacyKeyFile.exists()) runCatching { legacyKeyFile.delete() }
         if (legacyIdFile.exists()) runCatching { legacyIdFile.delete() }
         if (!idFile.exists()) runCatching { Storage.write(idFile, validId.toByteArray(Charsets.UTF_8)) }
         currentId.set(validId)
-        return@synchronized opened to validId
+        return opened to validId
       }
       Log.w(TAG, "This device’s sealed key couldn’t be opened; recovering")
     }
@@ -144,7 +154,7 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
         runCatching { legacyIdFile.delete() }
         currentId.set(validId)
         Log.i(TAG, "Migrated this device’s key into Keystore-sealed storage")
-        return@synchronized legacy to validId
+        return legacy to validId
       }
       runCatching { legacyKeyFile.delete() }
       runCatching { legacyIdFile.delete() }
@@ -157,7 +167,7 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
     Storage.write(keyFile, seal.close(raw))
     Storage.write(idFile, madeId.toByteArray(Charsets.UTF_8))
     currentId.set(madeId)
-    raw to madeId
+    return raw to madeId
   }
 
   /** (Waits for it the first time, on whatever thread asks: the relay's, or a page made once it's known.) */
@@ -531,6 +541,10 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
     /** What both ends call what they speak to each other (server/anywhere.ts). */
     val ALPN = "murmur/1".toByteArray()
     const val READ_SIZE = 64u * 1024u
+
+    /** How often the Keystore is asked for this device's key before a new one is made, and how long apart. */
+    const val KEY_TRIES = 3
+    const val KEY_PAUSE_MS = 500L
 
     /** How long the goodbyes to each Murmur have to go out before the endpoint that sends them is gone. */
     const val GOODBYES_MS = 50L

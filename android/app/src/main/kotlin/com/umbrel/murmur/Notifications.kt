@@ -477,27 +477,15 @@ class Messages : FirebaseMessagingService() {
  * Seals local secret files with an AES-256-GCM key held in Android's Keystore (in hardware where available).
  * Shared by push subscriptions (`murmur.notifications`) and this device's Anywhere key (`murmur.device`).
  * If the Keystore entry is ever invalidated or broken, `close` deletes the broken alias, generates a fresh key,
- * and retries once; `open` returns null so the caller recovers cleanly.
+ * and retries once; `open` returns null so the caller recovers cleanly, and leaves the entry as it is: it may only
+ * have been the Keystore that had no answer just then.
  */
 internal class KeystoreSeal(private val alias: String) : Seal {
   private val lock = Any()
 
   private fun key(reset: Boolean = false): SecretKey {
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    if (reset) {
-      runCatching { store.deleteEntry(alias) }
-    } else {
-      val existing = try {
-        store.getKey(alias, null) as? SecretKey
-      } catch (_: GeneralSecurityException) {
-        runCatching { store.deleteEntry(alias) }
-        null
-      } catch (_: ProviderException) {
-        runCatching { store.deleteEntry(alias) }
-        null
-      }
-      if (existing != null) return existing
-    }
+    if (reset) runCatching { store.deleteEntry(alias) } else (store.getKey(alias, null) as? SecretKey)?.let { return it }
     val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
       .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
       .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
