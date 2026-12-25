@@ -20,6 +20,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      # Some tests open a page in a real browser. Where there isn't one they're skipped.
+      - run: npx playwright install --with-deps chromium
       - run: npm test
       - run: npm run build
 

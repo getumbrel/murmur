@@ -38,7 +38,7 @@ MURMUR_HERMES_KEY_URL=http://localhost:9120 MURMUR_HERMES_KEY=murmur-dev-webapp-
 |---|---|
 | `npm run typecheck` | `tsc -b` for the app and the server |
 | `npm run build` | Typecheck, then build the app into `dist/` |
-| `npm test` | The unit tests (Vitest) |
+| `npm test` | The unit tests (Vitest). Those that open a page in a real browser are skipped until `npx playwright install chromium` has fetched one |
 | `npm run test:contract` | The Hermes contract suite, against a real Hermes in Docker (below) |
 | `npm start` | Serve `dist/` and proxy Hermes, the same way production does |
 | `node scripts/shot.mjs <url> <out.png> [w] [h] [dark\|light]` | Take a screenshot with Playwright |
@@ -172,6 +172,6 @@ open ios/Murmur.xcodeproj              # then Run, on a simulator
   ```
   `docker-compose.yml` runs the same image beside its own Hermes, as on umbrelOS ([`STANDALONE.md`](STANDALONE.md)).
 - **Release.** Pushing a `v*` tag runs `.github/workflows/release.yml`. It first checks that the tag matches `version` in both `package.json` and `umbrel/murmur/umbrel-app.yml`, then builds `linux/amd64` and `linux/arm64` images and pushes them to `ghcr.io/getumbrel/murmur`. The run summary prints the digest to pin. `.github/workflows/desktop.yml` attaches the desktop apps to the same release.
-- **CI.** `.github/workflows/ci.yml` runs the typecheck, the unit tests, the build and a Docker build on every push to `main` (or `master`) and every pull request. It then starts the image and checks `/healthz`, the app, the manifest and the `/data` permissions, and runs the Hermes contract suite. `hermes-nightly.yml` runs that suite against Hermes's newest release. Workflow actions are pinned to commit SHAs.
+- **CI.** `.github/workflows/ci.yml` runs the typecheck, the unit tests (with a browser there for those that need one), the build and a Docker build on every push to `main` (or `master`) and every pull request. It then starts the image and checks `/healthz`, the app, the manifest and the `/data` permissions, and runs the Hermes contract suite. `hermes-nightly.yml` runs that suite against Hermes's newest release. Workflow actions are pinned to commit SHAs.
 - **Security.** `npm run security` checks whether anything Murmur ships is missing a published fix: Node in the image, on each platform it's published for; the npm packages that ship, Electron included; and whether Electron's major still gets fixes. `.github/workflows/security.yml` runs it with a Trivy scan of the image's Alpine packages on every push to master, and `release.yml` and `desktop.yml` run that workflow before they publish, so a release can't go out without a fix that's already out. Nothing bumps a version by itself: base images, actions and packages are pinned and moved by hand when the check says one is due. An Alpine fix that no `alpine:3.24` digest has yet is raised in the `Dockerfile`'s runtime stage until one does.
 - **umbrelOS.** The store app lives in [`umbrel/murmur/`](../umbrel/murmur), and its icon and App Store gallery in [`umbrel/gallery/murmur/`](../umbrel/gallery/murmur), mirrored in getumbrel/umbrel-apps-gallery. It runs Murmur beside its own Hermes and offers the Hermes Agent app when it's installed. See [`umbrel/README.md`](../umbrel/README.md) for how to submit it.
