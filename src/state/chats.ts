@@ -7,7 +7,7 @@
 // runtime id is only used to talk to Hermes and to route its events.
 
 import { create } from 'zustand'
-import { chatModel, gateway, rpc, useConnection, whenRestarted, wireOf, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
+import { chatModel, countWorking, gateway, rpc, useConnection, whenRestarted, wireOf, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
 import { noteRestart, openedSince } from '@/hermes/restarts'
 import { requestId, type GatewayWire } from '@shared/chat-wire.ts'
 import { api, HermesError, on } from '@/hermes/rest'
@@ -4819,17 +4819,19 @@ export function wireChats() {
   // Back in the foreground, online again, or Hermes back: history that couldn't be read is read now.
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && readUnread())
   window.addEventListener('online', readUnread)
+  const isOn = (chat: Chat, hermes: string | null) => hermesIds().length <= 1 || hermesOf(chat.profile) === hermes
+  countWorking((hermes) => Object.values(useChats.getState().chats).filter((chat) => isBusy(chat) && isOn(chat, hermes)).length)
   gateway.onState((state, hermes) => {
     for (const id of writing.keys()) {
       const chat = useChats.getState().chats[id]
-      if (!chat || hermesIds().length <= 1 || hermesOf(chat.profile) === hermes) flushWords(id)
+      if (!chat || isOn(chat, hermes)) flushWords(id)
     }
     if (state !== 'open') return
     readUnread()
     for (const chat of Object.values(useChats.getState().chats)) {
       if (!chat.runtimeId && !recovering(chat.id)) continue
       // Only that Hermes's chats: the others' sockets never dropped.
-      if (hermesIds().length > 1 && hermesOf(chat.profile) !== hermes) continue
+      if (!isOn(chat, hermes)) continue
       if (viewing.has(chat.id) || isBusy(chat) || recovering(chat.id)) {
         reattach(chat.id)
       } else if (chat.runtimeId) {

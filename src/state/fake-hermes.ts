@@ -59,6 +59,7 @@ vi.mock('@/hermes/gateway', () => ({
     onModel: (fn: (typeof models)[number]) => models.push(fn),
   },
   rpc: (...args: Parameters<typeof rpc>) => rpc(...args),
+  countWorking: () => {},
   chatModel: () => chatModel(),
   wireOf: () => wireOf(),
   whenOpen: () => whenOpen(),

@@ -19,6 +19,7 @@ import {
   type GatewayEventName,
 } from './vendor/json-rpc-gateway'
 import type { ServerRequest as WireRequest } from './vendor/json-rpc-channel'
+import { decideLivenessForceClose, LIVENESS_REPROBE_DELAY_MS, probeGatewayLiveness } from './vendor/gateway-liveness-policy'
 import { chatModelOf, gatewayWire, READY_WAIT_MS, type ChatModel, type GatewayWire, type Prompt } from '@shared/chat-wire.ts'
 import { SESSION_CHECK } from './rest'
 import { browserServers, firstHermes, HERMES_GONE, HERMES_PARAM, hermesIds, noteHome, onHermesIds } from './instance'
@@ -39,6 +40,10 @@ type Link = {
   timer: ReturnType<typeof setTimeout> | undefined
   /** Counting down to "away" while the socket is down. */
   awayTimer: ReturnType<typeof setTimeout> | undefined
+  /** Being asked whether it still leads anywhere (check). */
+  checking?: Promise<void>
+  /** Photos and files on their way up it (PIECES). */
+  pieces: number
   /** Being dialed (and redialed): not before the app starts, nor for a Hermes it's left or can't use. */
   live: boolean
   /** Where this Hermes keeps its chats, as its last connection said. */
@@ -151,6 +156,10 @@ function url(hermes: string | null) {
   return `${base}?${HERMES_PARAM}=${hermes}${address ? '&murmur-address=' + address : ''}`
 }
 
+/** How many replies are under way on a Hermes, as the app has it (state/chats.ts). */
+let working: (hermes: string | null) => number = () => 0
+export const countWorking = (count: typeof working) => void (working = count)
+
 function linkTo(hermes: string | null): Link {
   const had = links.get(key(hermes))
   if (had) return had
@@ -158,8 +167,10 @@ function linkTo(hermes: string | null): Link {
     requestIdPrefix: 'm',
     closedErrorMessage: LOST,
     notConnectedErrorMessage: NOT_CONNECTED,
+    // In the middle of a reply Hermes can be slow to answer for itself: a silence then isn't taken for the end at once.
+    workingSessionCount: () => working(hermes),
   })
-  const link: Link = { hermes, client, attempt: 0, timer: undefined, awayTimer: undefined, live: false, ready: false, readyWaiters: [], open: new Map() }
+  const link: Link = { hermes, client, attempt: 0, timer: undefined, awayTimer: undefined, pieces: 0, live: false, ready: false, readyWaiters: [], open: new Map() }
   links.set(key(hermes), link)
   client.onEvent((event) => {
     if (event.type === 'gateway.ready') settleModel(link, chatModelOf(event.payload))
@@ -314,6 +325,28 @@ export function redialNow(hermes?: string | null) {
   }
 }
 
+/**
+ * A socket can look open and lead nowhere: the phone slept, or is on another network by now, and nobody told it. Its
+ * heartbeat takes up to a minute to find out. Asked as the page comes back, it's known in seconds, and dialed again.
+ */
+const check = (link: Link) => (link.checking ??= ask(link).finally(() => (link.checking = undefined)))
+
+async function ask(link: Link) {
+  const { client } = link
+  if (link.pieces || client.connectionState !== 'open') return
+  // (One that drops while it's being asked is redialed as ever, and what's asked here says nothing of the next.)
+  let same = true
+  const off = client.onState((state) => void (same &&= state === 'open'))
+  for (let failures = 1; same; failures++) {
+    // "Never heard of it" is an answer too.
+    const answered = await probeGatewayLiveness(client).then(() => true, (e: { code?: number }) => e.code === -32601)
+    if (answered || !same) break
+    if (decideLivenessForceClose({ workingSessionCount: working(link.hermes), consecutiveFailures: failures }).close) client.invalidate()
+    else await new Promise((resolve) => setTimeout(resolve, LIVENESS_REPROBE_DELAY_MS))
+  }
+  off()
+}
+
 // Hermes the app has but can't use as they are (too old for Murmur, or their
 // sign-in stopped working): not dialed, and away until that changes.
 let benched = new Set<string>()
@@ -367,7 +400,9 @@ export function startGateway(address?: typeof addressOf) {
   started = true
   // Phones suspend sockets in the background; come back fast when visible.
   const wake = () => {
-    if (document.visibilityState === 'visible') redialNow()
+    if (document.visibilityState !== 'visible') return
+    redialNow()
+    for (const link of links.values()) void check(link)
   }
   document.addEventListener('visibilitychange', wake)
   window.addEventListener('focus', wake)
@@ -487,6 +522,9 @@ export function openSoon(hermes: string | null, ms: number): Promise<boolean> {
   return Promise.race([whenOpen(hermes).then(() => true, () => false), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms))])
 }
 
+/** What goes up the socket in one piece, however big it is: whatever's asked after one waits until it's through. */
+const PIECES = new Set(['image.attach_bytes', 'groups.attachment.upload'])
+
 /**
  * A request that waits for the connection instead of failing while dialing.
  * It goes to the Hermes of the agent, chat or group it names (route.ts), or
@@ -509,10 +547,16 @@ export async function rpc<T = Record<string, unknown>>(
   // Only a gateway accepts the submission id kept with a draft.
   const { submission_id, ...rest } = to.params
   const paramsForDashboard = method === 'prompt.submit' && submission_id ? rest : to.params
-  const result = wire ? await wire.call<T>(method, to.params, timeoutMs, valid) : await link.client.request<T>(method, paramsForDashboard, timeoutMs)
-  noteAnswer(to.hermes, result)
-  if (!wire) noteOpen(link, method, to.params, result)
-  return result
+  const piece = PIECES.has(method) ? 1 : 0
+  link.pieces += piece
+  try {
+    const result = wire ? await wire.call<T>(method, to.params, timeoutMs, valid) : await link.client.request<T>(method, paramsForDashboard, timeoutMs)
+    noteAnswer(to.hermes, result)
+    if (!wire) noteOpen(link, method, to.params, result)
+    return result
+  } finally {
+    link.pieces -= piece
+  }
 }
 
 /** Keeps which chats are open on an old-style connection, and whose. */

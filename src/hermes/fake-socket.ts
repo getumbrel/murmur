@@ -20,6 +20,8 @@ export class FakeSocket {
   calls: [method: string, params: Record<string, unknown>][] = []
   /** What it answers, by method. */
   answers: Record<string, unknown> = {}
+  /** Open as far as this side can tell, and leading nowhere: whatever it's asked runs out of time. */
+  lost = false
   private events: Listener<Event>[] = []
   private states: Listener<string>[] = []
 
@@ -47,8 +49,13 @@ export class FakeSocket {
   close() {
     this.set('closed')
   }
-  async request(method: string, params: Record<string, unknown>) {
+  invalidate() {
+    this.lost = false
+    this.set('closed')
+  }
+  async request(method: string, params: Record<string, unknown>, timeoutMs?: number) {
     this.calls.push([method, params])
+    if (this.lost) await new Promise((_, reject) => setTimeout(() => reject(new Error('request timed out')), timeoutMs))
     return this.answers[method] ?? {}
   }
 
@@ -77,5 +84,5 @@ export function settled(promise: Promise<unknown>) {
 
 vi.mock('./vendor/json-rpc-gateway', () => ({ JsonRpcGatewayClient: FakeSocket }))
 vi.stubGlobal('location', { protocol: 'http:', host: 'localhost:5173', search: '' })
-vi.stubGlobal('document', { cookie: '', visibilityState: 'visible', addEventListener: () => {} })
-vi.stubGlobal('window', { addEventListener: () => {}, dispatchEvent: () => {} })
+vi.stubGlobal('document', Object.assign(new EventTarget(), { cookie: '', visibilityState: 'visible' }))
+vi.stubGlobal('window', new EventTarget())
