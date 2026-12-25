@@ -576,25 +576,21 @@ describe('when something changed while the phone was away', () => {
     expect(sent.mock.calls.some(([key]) => key === 'murmur@vps:change')).toBe(false)
   })
 
-  it.each(['session.active_list', 'session.close'])('stops deleting if an address changes during %s', async (hold) => {
+  it('an agent deleted as the address changes leaves the next server’s agent of that name alone', async () => {
     const owner = toAgent({ name: 'vps~sky', is_default: false })
-    const open = { sessions: [{ id: 'live' }] }
     let finish!: () => void
-    const rpc = vi.spyOn(connection, 'rpc').mockImplementation((method) =>
-      method === hold ? new Promise((done) => { finish = () => done(open) }) : Promise.resolve(open))
-    const remove = vi.spyOn(api, 'delete').mockResolvedValue({})
+    vi.spyOn(api, 'delete').mockImplementationOnce(() => new Promise<void>((done) => { finish = done }))
     const deleting = deleteAgent(owner, qc)
     await vi.advanceTimersByTimeAsync(0)
     replace('http://first', 'http://second')
+    localStorage.setItem('murmur:draft:vps~sky:new', 'Unsent')
     finish()
-    await deleting.catch(() => {})
-    expect(remove).not.toHaveBeenCalled()
-    if (hold === 'session.active_list') expect(rpc.mock.calls.map(([name]) => name)).not.toContain('session.close')
+    await expect(deleting).rejects.toThrow('Hermes couldn’t finish removing this agent.')
+    expect(localStorage.getItem('murmur:draft:vps~sky:new')).toBe('Unsent')
   })
 
   it('pins the removal to the address this tab knows', async () => {
     const owner = toAgent({ name: 'vps~sky', is_default: false })
-    vi.spyOn(connection, 'rpc').mockResolvedValue({ sessions: [] })
     const remove = vi.spyOn(api, 'delete').mockResolvedValue({})
     await deleteAgent(owner, qc)
     expect(remove.mock.calls[0][2]).toMatchObject({ hermes: 'vps', headers: { 'x-murmur-address': encodeURIComponent('http://other') } })

@@ -763,8 +763,6 @@ export async function deleteAgent(agent: Agent, qc = rosterClient) {
   const valid = stillOn(hermes)
   try {
     if (!valid()) throw new Error('Server changed')
-    await closeOpenChats(agent.id, valid)
-    if (!valid()) throw new Error('Server changed')
     await api.delete(`/api/profiles/${encodeURIComponent(agent.id)}`, undefined, target)
     if (!valid()) throw new Error('Server changed')
   } catch (cause) {
@@ -821,16 +819,6 @@ export function forgetAgent(id: string, qc: QueryClient | undefined, here = fals
     void qc.resetQueries({ queryKey: ['search'] })
   }
   return done
-}
-
-/** Closes the agent's chats that are open in Hermes, so none outlives it there: Hermes keeps a deleted
- *  agent's open chats, and refreshing them (reload.mcp, as connecting an app does) then fails for every
- *  agent. A Hermes that can't list them leaves them as they were. */
-async function closeOpenChats(agent: string, valid: () => boolean) {
-  const open = await rpc<{ sessions: { id: string }[] }>('session.active_list', { profile: agent }).catch(() => ({ sessions: [] }))
-  if (!valid()) return
-  await Promise.all(open.sessions.map((s) =>
-    rpc('session.close', { session_id: s.id, profile: agent }, undefined, hermesOf(agent), valid).catch(() => {})))
 }
 
 // ── Chats per agent ─────────────────────────────────────────────────────────

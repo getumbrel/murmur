@@ -123,7 +123,6 @@ describe('a deleted agent', () => {
   it.each([true, false])('checks the roster after an unfinished deletion (still listed: %s)', async (listed) => {
     const qc = roster()
     const off = new QueryObserver(qc, rosterQuery).subscribe(() => {})
-    rpc.mockResolvedValue({ sessions: [] })
     api.delete = vi.fn(async () => { throw new Error('Run hermes profile delete zed') })
     if (!listed) listProfiles.mockResolvedValue([{ name: 'default', is_default: true }])
     await expect(deleteAgent(agent('zed'), qc)).rejects.toThrow('Hermes couldn’t finish removing this agent.')
@@ -133,23 +132,11 @@ describe('a deleted agent', () => {
     qc.clear()
   })
 
-  it('has its chats that are open in Hermes closed first, so none outlives it there', async () => {
-    const asked: string[] = []
-    rpc.mockImplementation(async (method: string, params: { session_id?: string }) => {
-      asked.push(params.session_id ? `${method} ${params.session_id}` : method)
-      return method === 'session.active_list' ? { sessions: [{ id: 'run-1' }, { id: 'run-2' }] } : { closed: true }
-    })
-    api.delete = vi.fn(async () => asked.push('delete'))
-    await deleteAgent(agent('zed'))
-    expect(rpc).toHaveBeenCalledWith('session.active_list', { profile: 'zed' })
-    expect(asked).toEqual(['session.active_list', 'session.close run-1', 'session.close run-2', 'delete'])
-  })
-
-  it('is deleted on a Hermes that can’t list them', async () => {
-    rpc.mockRejectedValue(new Error('unknown method'))
+  it('takes its open chats with it, and Murmur closes nobody else’s', async () => {
     api.delete = vi.fn(async () => {})
     await deleteAgent(agent('zed'))
     expect(api.delete).toHaveBeenCalledWith('/api/profiles/zed', undefined, { hermes: null, headers: {} })
+    expect(rpc).not.toHaveBeenCalled()
   })
 })
 
