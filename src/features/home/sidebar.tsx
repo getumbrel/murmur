@@ -86,11 +86,9 @@ export function Sidebar() {
             busy={search.searching}
           />
         </div>
-        {/* With one agent, its chats fill this down to the foot (features/home/nested-chats.tsx). */}
         <motion.div
           ref={list}
           layoutScroll
-          data-sidebar-list=""
           className="isolate min-h-0 flex-1 overflow-y-auto pt-1 pb-4"
           style={{ maskImage: EDGE_FADE, WebkitMaskImage: EDGE_FADE }}
         >

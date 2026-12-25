@@ -356,7 +356,6 @@ export function Roster({
                     density={density}
                     selected={entry.key === selectedId}
                     openChatId={entry.key === selectedId ? openChatId : undefined}
-                    alone={entries.length === 1}
                     last={last}
                     fresh={!calm && freshArrival(entry.key)}
                     onEdit={onEdit}
@@ -567,7 +566,6 @@ const AgentRow = memo(function AgentRow({
   density,
   selected,
   openChatId,
-  alone,
   last,
   fresh,
   onEdit,
@@ -579,7 +577,6 @@ const AgentRow = memo(function AgentRow({
   /** Its server's name, where another agent goes by the same name. */
   tag?: string
   openChatId?: string
-  alone?: boolean
   onEdit: (agent: Agent) => void
   onDelete?: (agent: Agent) => void
 }) {
@@ -688,7 +685,7 @@ const AgentRow = memo(function AgentRow({
             last={last}
             newChat={`/chat/${agent.id}/new`}
           />}
-          {!roomy && <NestedChats id={chatsId} agent={agent} open={expanded} openChatId={openChatId} fill={alone} />}
+          {!roomy && <NestedChats id={chatsId} agent={agent} open={expanded} openChatId={openChatId} />}
         </div>
       </Popover.Anchor>
       <RowMenu

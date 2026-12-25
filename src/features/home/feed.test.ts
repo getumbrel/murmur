@@ -90,7 +90,6 @@ it('leads each agent’s list with the main chat, then pins, even in a short lis
   const direct = directChats([part(null, [row(6), row(5), row(4), { ...row(3), pinned: true }, row(2)])], [owner])
   expect(agentOrder(direct).slice(0, 3).map(c => c.id)).toEqual(['1', '3', '6'])
   expect(agentOrder(direct, 2).map(c => c.id)).toEqual(['1', '3', '6', '5'])
-  expect(agentOrder(direct, 2, 5).map(c => c.id)).toEqual(['1', '3', '6', '5', '4'])
 })
 
 it('keeps unrelated rows when a chat starts working and when it changes position', () => {
