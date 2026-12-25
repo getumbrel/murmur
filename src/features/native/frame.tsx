@@ -91,16 +91,6 @@ export function Frame({ screen, title, body, shimmer, hero, children, actions, l
     if (!document.activeElement?.matches('input')) heading.current?.focus({ preventScroll: true })
   }, [step])
 
-  // Escape is Back, as the pill is.
-  useEffect(() => {
-    if (!onBack || busy) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) onBack()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onBack, busy])
-
   const submit = (e: FormEvent) => {
     e.preventDefault()
     onSubmit?.()

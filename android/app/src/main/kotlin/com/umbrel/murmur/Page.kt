@@ -66,6 +66,9 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
    */
   var whole = false
     private set
+  /** The page has said the next Back is its own: something's open on it, or there's a screen to go back to. */
+  var takesBack = false
+    private set
   /** When the wait for the page now loading began (Model.loading), in milliseconds since 1970. */
   private var since = 0L
   private var retries = 0
@@ -184,6 +187,11 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
     postDelayed({ if (!gone) model.went(going, false) }, 2_000)
   }
 
+  /** Back, for the page. `unused` runs when it had no use for it after all. */
+  fun back(unused: () -> Unit) {
+    evaluate(Bridge.BACK) { if (!gone && it != "true") unused() }
+  }
+
   /** The page, loaded again where it is: its sign-in ran out, and loading is what leads back through signing in. */
   fun loadAgain() {
     if (!isLocal(url)) return
@@ -292,6 +300,10 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
         if (BuildConfig.DEBUG && !whole && isMurmur) Log.d(TAG, "Murmur's page knows the app (whole): it will say settled itself")
         whole = true
         model.whole(page.profile, true)
+      }
+      "back" -> {
+        takesBack = message.optBoolean("value")
+        window.updateBack()
       }
       // Murmur's own page says how it looks. The app's own page was told, and doesn't say.
       "look" -> if (isMurmur) {
@@ -443,6 +455,7 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
 
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
       whole = false
+      takesBack = false
       // A new page from the start (a reload, a sign-in on its way): whatever had the microphone has gone with the old one.
       if (isMurmur) left()
       moved(url)

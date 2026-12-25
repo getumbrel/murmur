@@ -9,6 +9,7 @@ import { Buddy } from '@/ui/buddy'
 import { Button, IconButton } from '@/ui/button'
 import { Rail } from '@/ui/rail'
 import { cn } from '@/lib/cn'
+import { isBack } from '@/lib/use-escape'
 import { useIsWide } from '@/lib/use-media'
 import type { Speaker } from '@/features/chat/types'
 import { takeOver, useControl, useStill } from '@/state/screen'
@@ -157,6 +158,8 @@ function Viewer({ viewing, open }: { viewing: Viewing; open: boolean }) {
           aria-describedby={undefined}
           data-screen-viewer
           onCloseAutoFocus={(e) => e.preventDefault()}
+          // Android's Back is for the viewer. The page on the agent's screen, where keys go while you're in control, never sees it.
+          onEscapeKeyDown={(e) => isBack(e) && e.stopPropagation()}
           className={cn(
             'hue-scope fixed z-[70] flex flex-col bg-bg outline-none contain-layout',
             // Its ground fills a phone's screen; what's on it keeps to the page's column. Wide, it centres on the page's room.

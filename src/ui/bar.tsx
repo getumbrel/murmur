@@ -38,12 +38,13 @@ export function Back({ href, onClick, to, hint = '', children }: BackProps) {
       {children}
     </>
   )
+  // (`data-up`: Android's Back finds it by this, src/lib/back.ts.)
   return href !== undefined ? (
-    <Link href={href} state="back" aria-label={label} className={className}>
+    <Link href={href} state="back" aria-label={label} data-up="" className={className}>
       {mark}
     </Link>
   ) : (
-    <button type="button" onClick={onClick} aria-label={label} className={className}>
+    <button type="button" onClick={onClick} aria-label={label} data-up="" className={className}>
       {mark}
     </button>
   )

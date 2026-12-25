@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
+import { useEscape } from '@/lib/use-escape'
 import { edges } from '@/lib/shape'
 import type { Reaction } from './types'
 
@@ -39,15 +40,11 @@ export function Tapback({
     setRect(anchor.getBoundingClientRect())
     setHue(getComputedStyle(anchor).getPropertyValue('--hue').trim())
   }, [anchor])
+  useEscape(anchor ? onClose : undefined)
   useEffect(() => {
     if (!anchor) return
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', key)
     window.addEventListener('resize', onClose)
-    return () => {
-      window.removeEventListener('keydown', key)
-      window.removeEventListener('resize', onClose)
-    }
+    return () => window.removeEventListener('resize', onClose)
   }, [anchor, onClose])
 
   // Above what was held when there's room, else below, else over the middle of

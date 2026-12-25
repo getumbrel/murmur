@@ -7,6 +7,7 @@ import { draftFromTemplate, type Template } from '@/features/templates/templates
 import { Button } from '@/ui/button'
 import { HUES } from '@shared/hues.ts'
 import { cn } from '@/lib/cn'
+import { useEscapeBack } from '@/lib/use-escape'
 import { Rail } from '@/ui/rail'
 import { STEP_COLUMN, StepHeader } from './step'
 
@@ -52,6 +53,7 @@ export function FirstAgent({ onSubmit, submitting, onSkip, seed = 'default', tak
     toTop()
     setStage({ kind: 'pick' })
   }
+  useEscapeBack(stage.kind === 'edit' && !submitting ? back : undefined)
 
   return (
     <div className="safe-x">
@@ -86,6 +88,7 @@ export function FirstAgent({ onSubmit, submitting, onSkip, seed = 'default', tak
                   type="button"
                   onClick={back}
                   disabled={submitting}
+                  data-over=""
                   className={cn(
                     'pressable absolute top-1 left-0 z-10 inline-flex h-8 animate-fade items-center gap-0.5 rounded-full bg-fill-2 pr-3 pl-1.5',
                     'text-footnote font-medium text-ink-2 transition-opacity select-none hover:text-ink disabled:opacity-0',

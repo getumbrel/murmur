@@ -137,11 +137,15 @@ class MainActivity : ComponentActivity() {
   /** Firebase renewed this device's push token: Murmur's page signs up again. This window's, while it's on the screen. */
   private val tokenRefreshed = { notificationsChanged() }
 
-  /** Back: the app's own page down, then back in the page, then the system's (home), so predictive back shows where it leads. */
+  /**
+   * Back: the page's while it says so (what's open on it closes, then it goes back through its screens: src/lib/back.ts),
+   * then the app's own page down, then the system's (home), so predictive back shows where it leads. A page from before it
+   * knew of Back, or from elsewhere, goes back as in a browser.
+   */
   private val back = object : OnBackPressedCallback(false) {
     override fun handleOnBackPressed() {
-      val shown = shown ?: return
-      if (shown.own != null && shown.murmur != null) model.leaveOwn() else top()?.goBack()
+      val page = top() ?: return
+      if (page.takesBack) page.back { leave() } else leave()
     }
   }
 
@@ -431,9 +435,22 @@ class MainActivity : ComponentActivity() {
     WindowInsetsControllerCompat(window, root).hide(WindowInsetsCompat.Type.ime())
   }
 
+  private fun ownOverMurmur() = shown?.let { it.own != null && it.murmur != null } == true
+
   fun updateBack() {
-    val shown = shown
-    back.isEnabled = shown != null && (shown.own != null && shown.murmur != null || top()?.canGoBack() == true)
+    back.isEnabled = ownOverMurmur() || top()?.let { it.takesBack || it.canGoBack() } == true
+  }
+
+  /** Back, once the page itself has nothing to do with it. */
+  private fun leave() {
+    val page = top()
+    if (ownOverMurmur()) model.leaveOwn()
+    else if (page?.canGoBack() == true) page.goBack()
+    else {
+      back.isEnabled = false
+      onBackPressedDispatcher.onBackPressed()
+      updateBack()
+    }
   }
 
   /**

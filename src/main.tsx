@@ -7,6 +7,8 @@ import { TitlebarStrip } from '@/ui/titlebar'
 import { Contained } from '@/lib/contained'
 import { keepApp } from '@/lib/keep-app'
 import { native } from '@/lib/native'
+import { hearBack } from '@/lib/back'
+import { onMove, previous } from '@/lib/transitions'
 import './styles.css'
 
 // The page has what it's made of (index.html). What it loads from here on asks for itself (lib/lazy.tsx).
@@ -17,6 +19,7 @@ keepApp()
 
 // In Murmur's own app, every screen minds the sides of the window itself.
 native?.whole?.()
+hearBack({ previous, onMove })
 
 const root = createRoot(document.getElementById('root')!)
 function draw() {

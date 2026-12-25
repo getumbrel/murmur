@@ -105,6 +105,7 @@ export function NewAgentSheet({
       open={open}
       onOpenChange={onOpenChange}
       title="New agent"
+      back={editing && !submitting && !born ? { onBack: back } : undefined}
       width={wide ? 560 : undefined}
       className={wide ? 'h-[min(660px,calc(100dvh-48px))]' : 'h-[calc(100dvh-env(safe-area-inset-top)-12px)]'}
       footer={

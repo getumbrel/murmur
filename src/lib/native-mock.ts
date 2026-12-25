@@ -40,6 +40,8 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !window.murmurNative
       haptic: (kind) => console.debug(`haptic: ${kind}`),
       openSettings: () => console.debug('opens Settings › Murmur'),
       settled: () => console.debug('settled: Murmur is on screen'),
+      // (To press it: dispatchEvent(new Event('murmur:back', { cancelable: true })).)
+      ...(platform === 'android' && { back: (ours) => console.debug(`back: ${ours ? 'Murmur’s' : 'leaves Murmur'}`) }),
       // A device of its own, so a made-up phone in Settings › Devices can be this one.
       anywhere: { id: '0'.repeat(64) },
       // The device's own question would come up; here it's only said, a moment later.

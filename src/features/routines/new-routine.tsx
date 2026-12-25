@@ -72,6 +72,7 @@ export function NewRoutineSheet({ agent, open, onOpenChange, onCreated, initialV
     setDir(d)
     setView(next)
   }
+  const back = () => go({ page: 'pick' }, -1)
 
   // A new page starts at its top, the way a pushed screen does.
   const pageKey = view.page === 'template' ? view.key : view.page
@@ -123,7 +124,7 @@ export function NewRoutineSheet({ agent, open, onOpenChange, onCreated, initialV
                 template={template}
                 telegram={Boolean(targets.data?.telegram)}
                 busy={busy}
-                onBack={() => go({ page: 'pick' }, -1)}
+                onBack={back}
                 onSubmit={(input) =>
                   finish(() => actions.createFromTemplate({ blueprint: template.blueprint, ...input }))
                 }
@@ -138,7 +139,7 @@ export function NewRoutineSheet({ agent, open, onOpenChange, onCreated, initialV
                   agent={agent}
                   telegram={Boolean(targets.data?.telegram)}
                   busy={busy}
-                  onBack={() => go({ page: 'pick' }, -1)}
+                  onBack={back}
                   onSubmit={(input) => finish(() => actions.createCustom(input))}
                 />
               ),
@@ -146,7 +147,7 @@ export function NewRoutineSheet({ agent, open, onOpenChange, onCreated, initialV
           : tile && blueprints.isPending
             ? {
                 key: `t-${tile.key}`,
-                body: <FormSkeleton tile={tile} onBack={() => go({ page: 'pick' }, -1)} />,
+                body: <FormSkeleton tile={tile} onBack={back} />,
               }
             : {
                 key: 'loading',
@@ -162,6 +163,8 @@ export function NewRoutineSheet({ agent, open, onOpenChange, onCreated, initialV
       open={open}
       onOpenChange={onOpenChange}
       title={title}
+      // (A form's own Change goes back to the gallery.)
+      back={view.page === 'pick' ? undefined : { onBack: back }}
       // The gallery says what it's for right under its title, like Routines does.
       description={
         view.page === 'pick' ? `Pick something for ${agent.name} to do on its own. You can change it any time.` : undefined

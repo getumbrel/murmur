@@ -31,22 +31,24 @@ let shown = location.pathname
 let arrivals = 0
 let callArrival: number | undefined
 const subscribers = new Set<() => void>()
-const subscribe = (fn: () => void) => (subscribers.add(fn), () => void subscribers.delete(fn))
+/** Hears every move, a pick on Home included. */
+export const onMove = (fn: () => void) => (subscribers.add(fn), () => void subscribers.delete(fn))
+const tellMoved = () => subscribers.forEach((fn) => fn())
 function show(path: string, call: boolean) {
   leavePlace(path, arrival !== 'pop')
   shown = path
   arrivals++
   callArrival = call ? arrivals : undefined
-  subscribers.forEach((fn) => fn())
+  tellMoved()
 }
 
 export const useTransitionLocation = (): [string, typeof navigate] => [
-  useSyncExternalStore(subscribe, () => shown),
+  useSyncExternalStore(onMove, () => shown),
   navigate,
 ]
 
 /** Changes each time a page is arrived at, the one already showing included. */
-export const useArrival = () => useSyncExternalStore(subscribe, () => arrivals)
+export const useArrival = () => useSyncExternalStore(onMove, () => arrivals)
 
 /** A press on the phone's shortcut belongs to this arrival alone. Never put it in a link or in history. */
 export function takeCallShortcut(arrival: number) {
@@ -126,7 +128,7 @@ export function navigate(to: string, { replace = false, state = null, call = fal
   history[push ? 'pushState' : 'replaceState'](entry, '', to)
   picked = filter && !!state.homePick
   // Changing the sidebar shouldn't make the composer take focus.
-  if (filter) return
+  if (filter) return tellMoved()
   go(path, back ? 'pop' : replace ? 'replace' : 'push', 0, call)
 }
 
@@ -172,7 +174,7 @@ addEventListener('popstate', (e) => {
   paths[pos] = location.pathname
   const filter = shown === location.pathname && (picked || !!e.state?.state?.homePick)
   picked = !!e.state?.state?.homePick
-  if (filter) return
+  if (filter) return tellMoved()
   // Safari's own swipe-back already animated; don't do it twice.
   if ((e as PopStateEvent & { hasUAVisualTransition?: boolean }).hasUAVisualTransition) instantNext = true
   go(location.pathname, back ? 'pop' : 'push', scrolls[pos] ?? (location.pathname === '/' ? pageTop('/', true) : 0))

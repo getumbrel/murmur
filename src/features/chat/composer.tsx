@@ -13,6 +13,7 @@ import {
 } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { PencilLine, Plus, X } from 'lucide-react'
+import { useEscapeBack } from '@/lib/use-escape'
 import { useMedia } from '@/lib/use-media'
 import { haptic } from '@/lib/haptics'
 import { cn } from '@/lib/cn'
@@ -251,6 +252,7 @@ export function Composer({
     clearDraft()
   }
 
+  useEscapeBack(editing ? onCancelEdit : undefined)
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // With the + menu open, the arrows go into it; typing carries on, and closes it (as Esc did).
     if (plus.open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
@@ -261,10 +263,6 @@ export function Composer({
     if (plus.open) plus.close()
     if (e.defaultPrevented) return
     if (palette.onKeyDown(e)) return
-    if (e.key === 'Escape' && editing && onCancelEdit) {
-      e.preventDefault()
-      return onCancelEdit()
-    }
     if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
     if (touch && !(e.metaKey || e.ctrlKey)) return
     e.preventDefault()
@@ -401,6 +399,7 @@ export function Composer({
             <AnimatePresence initial={false}>
               {editing && (
                 <motion.div
+                  data-over=""
                   initial={{ height: 0, opacity: 0 }}
                   animate={{ height: 'auto', opacity: 1 }}
                   exit={{ height: 0, opacity: 0 }}

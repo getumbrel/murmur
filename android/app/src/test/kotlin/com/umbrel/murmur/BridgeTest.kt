@@ -45,6 +45,22 @@ class BridgeTest {
   }
 
   @Test
+  fun backIsThePagesOnlyWhileItHasAUseForIt() {
+    val script = """
+      const assert = require('node:assert/strict')
+      const page = new EventTarget()
+      const dispatchEvent = e => page.dispatchEvent(e)
+      let sheet = true
+      page.addEventListener('murmur:back', e => { if (sheet) e.preventDefault(); sheet = false })
+      assert.equal(${Bridge.BACK}, true)
+      assert.equal(${Bridge.BACK}, false)
+    """.trimIndent()
+    val node = ProcessBuilder("node", "-e", script).redirectErrorStream(true).start()
+    val output = node.inputStream.bufferedReader().readText()
+    assertEquals(0, node.waitFor(), output)
+  }
+
+  @Test
   fun theCallIsIndependentAndVisibilityOnlyUpdatesTheDevice() {
     val script = """
       const assert = require('node:assert/strict')

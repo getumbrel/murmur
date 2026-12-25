@@ -235,7 +235,7 @@ export function FindBar({ find, onDone }: { find: Find; onDone: () => void }) {
   const { asked, total, at, reading } = find
   const count = !asked ? '' : total ? `${at || 1} of ${total}` : reading ? '' : 'No matches'
   return (
-    <div role="search" className="flex min-w-0 flex-1 animate-fade items-center gap-0.5 pr-1 pl-3 sm:pr-2 sm:pl-4">
+    <div role="search" data-over="" className="flex min-w-0 flex-1 animate-fade items-center gap-0.5 pr-1 pl-3 sm:pr-2 sm:pl-4">
       <label className="relative flex min-w-0 flex-1 items-center">
         <Search size={17} strokeWidth={2} aria-hidden className="pointer-events-none absolute left-3 text-ink-3" />
         <input

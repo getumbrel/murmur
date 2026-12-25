@@ -578,6 +578,7 @@ export function Scanner({ stream, onBack, onCode, onTypeInstead, bridge, connect
       {/* The way back, top-left, where every screen keeps it. Over a picture that's always dark, it's always light. */}
       <div
         data-scan-back
+        data-over=""
         className={cn(
           'absolute inset-x-0 top-[max(8px,env(safe-area-inset-top))] z-20 mx-auto flex w-full max-w-[30rem] px-0.5 transition-opacity duration-200 md:top-[max(1.5rem,env(safe-area-inset-top))]',
           held && 'pointer-events-none opacity-0',

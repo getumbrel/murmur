@@ -23,6 +23,7 @@ import {
 } from 'react'
 import { ChevronLeft, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { isBack } from '@/lib/use-escape'
 import { useIsRoomy } from '@/lib/use-media'
 import { restoringSheet, watchSheet } from '@/lib/restore'
 import { edges } from '@/lib/shape'
@@ -39,8 +40,11 @@ type Props = {
   title: string
   /** Visually hide the title (it is still announced). */
   hideTitle?: boolean
-  /** A way back to the sheet's first view, in the title's place: the label is where it goes. */
-  back?: { label: string; onBack: () => void }
+  /**
+   * A way back to the sheet's first view, in the title's place: the label is where it goes. Without one, what's in the
+   * sheet draws the way itself. Android's Back takes it too.
+   */
+  back?: { label?: string; onBack: () => void }
   description?: string
   children: ReactNode
   footer?: ReactNode
@@ -146,6 +150,12 @@ export function Sheet({
                 e.preventDefault()
                 const taken = document.activeElement && document.activeElement !== document.body
                 if (!taken && opener.current?.isConnected) opener.current.focus({ preventScroll: true })
+              }}
+              // Escape closes the sheet from any of its views. Android's Back goes back to the first one first.
+              onEscapeKeyDown={(e) => {
+                if (!back || !isBack(e)) return
+                e.preventDefault()
+                back.onBack()
               }}
               // A toast over the sheet is no way out of it: its button (Undo, say) is for what's on the sheet.
               onInteractOutside={(e) => {
@@ -310,7 +320,7 @@ function SheetHeader({
   return (
     <div className={cn('flex flex-none items-start gap-3', compact ? 'px-5 pt-1 pb-3' : 'px-6 pt-5 pb-4')}>
       <div className="min-w-0 flex-1">
-        {back && (
+        {back?.label && (
           <button
             type="button"
             onClick={back.onBack}
@@ -323,7 +333,7 @@ function SheetHeader({
         <Dialog.Title
           className={cn(
             'text-title font-semibold tracking-[-0.02em] text-balance break-words',
-            (hideTitle || back) && 'sr-only',
+            (hideTitle || back?.label) && 'sr-only',
           )}
         >
           {title}

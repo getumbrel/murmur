@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import type { LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
+import { useEscape } from '@/lib/use-escape'
 import { edges } from '@/lib/shape'
 
 // Press and hold a message (or right-click it) for what you can do with it.
@@ -91,15 +92,11 @@ export function MessageMenu({
     if (menu.current) setMenuHeight(menu.current.offsetHeight)
   }, [rect])
 
+  useEscape(anchor ? onClose : undefined)
   useEffect(() => {
     if (!anchor) return
-    const close = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', close)
     window.addEventListener('resize', onClose)
-    return () => {
-      window.removeEventListener('keydown', close)
-      window.removeEventListener('resize', onClose)
-    }
+    return () => window.removeEventListener('resize', onClose)
   }, [anchor, onClose])
 
   // Below the bubble if it fits, else above it; nudged on screen either way.

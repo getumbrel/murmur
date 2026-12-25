@@ -54,6 +54,12 @@ export type MurmurNative = Readonly<{
    */
   settled?(): void
   /**
+   * Says whether the next Back is the page's: something is open, or there's a screen to go back to (src/lib/back.ts). The
+   * app then dispatches `murmur:back` on window for it, which the page takes (`preventDefault()`). Any other Back is the
+   * device's, which can show where it leads. Android only, where there is a Back; missing in older builds.
+   */
+  back?(ours: boolean): void
+  /**
    * When the app put its launch colour over this page's loading, in milliseconds since 1970. Its mark rises there on
    * that clock (0.35s in, over 0.7s), and the page's own splash keeps the same one (src/ui/splash.tsx), so one becomes the
    * other. Missing in older builds, and on the app's own page.

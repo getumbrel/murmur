@@ -12,7 +12,7 @@ import config from '../../vite.config'
 /** A test that needs the browser: skipped where Playwright's Chromium isn't installed. */
 export const inBrowser = it.runIf(existsSync(chromium.executablePath()))
 
-/** Builds the page and opens the browser, where https://murmur.test/ is that page. */
+/** Builds the page and opens the browser, where https://murmur.test is that page at every path, as Murmur's server has it. */
 export async function openBrowser(entry: URL, options?: BrowserContextOptions) {
   const built = await build({
     configFile: false,
@@ -33,9 +33,8 @@ export async function openBrowser(entry: URL, options?: BrowserContextOptions) {
   const browser = await chromium.launch()
   const page = await browser.newPage(options)
   await page.route('**/*', (route) => {
-    const name = new URL(route.request().url()).pathname.slice(1)
-    if (!name) return route.fulfill({ contentType: 'text/html', body: html })
-    const file = files.find((f) => f.fileName === name)
+    if (route.request().isNavigationRequest()) return route.fulfill({ contentType: 'text/html', body: html })
+    const file = files.find((f) => f.fileName === new URL(route.request().url()).pathname.slice(1))
     if (!file) return route.fulfill({ status: 404 })
     return file.type === 'chunk'
       ? route.fulfill({ contentType: 'text/javascript', body: file.code })

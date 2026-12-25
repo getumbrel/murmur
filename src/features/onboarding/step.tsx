@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import { Button } from '@/ui/button'
 import { cn } from '@/lib/cn'
+import { useEscapeBack } from '@/lib/use-escape'
 import { Rail } from '@/ui/rail'
 import { WindowControlsGap } from '@/ui/titlebar'
 
@@ -86,16 +87,19 @@ export function StepHeader({
 
 /**
  * A step's way back, top-left on Skip's line: the pill First agent uses for
- * "Templates". On an iPhone that folds it stands at the side of the screen
- * (src/ui/rail.tsx), a chevron alone, as the system's own way back is there.
+ * "Templates". Escape and Android's Back go the same way. On an iPhone that
+ * folds it stands at the side of the screen (src/ui/rail.tsx), a chevron
+ * alone, as the system's own way back is there.
  */
 export function BackPill({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+  useEscapeBack(disabled ? undefined : onClick)
   return (
     <Rail lead>
       <button
         type="button"
         onClick={onClick}
         disabled={disabled}
+        data-over=""
         className={cn(
           'pressable relative ml-4 inline-flex h-8 animate-fade items-center gap-0.5 rounded-full bg-fill-2 pr-3 pl-1.5',
           'text-footnote font-medium text-ink-2 transition-opacity select-none hover:text-ink disabled:opacity-40',

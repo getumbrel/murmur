@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Shell, type ShellProps } from './features/native/shell'
+import { hearBack } from '@/lib/back'
 import { native } from '@/lib/native'
 import './styles.css'
 
@@ -23,5 +24,6 @@ async function start() {
 
 // (Its frame minds the sides of the window itself: features/native/frame.tsx.)
 native?.whole?.()
+hearBack()
 
 void start()

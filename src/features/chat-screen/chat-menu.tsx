@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { IconButton } from '@/ui/button'
 import { cn } from '@/lib/cn'
 import { menuKeys } from '@/lib/menu-keys'
+import { useEscape } from '@/lib/use-escape'
 import { edges, sideOf } from '@/lib/shape'
 import { useLongPress } from '@/features/chat/message-menu'
 import { copyText } from '@/features/chat/use-copy'
@@ -170,20 +171,11 @@ export function ChatMenu({ menu }: { menu: Menu }) {
   useLayoutEffect(() => {
     if (rect) box.current?.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true })
   }, [rect, sub])
+  useEscape(anchor ? () => (close(), anchor.focus({ preventScroll: true })) : undefined)
   useEffect(() => {
     if (!anchor) return
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      close()
-      anchor.focus({ preventScroll: true })
-    }
-    window.addEventListener('keydown', onKey)
     window.addEventListener('resize', close)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('resize', close)
-    }
+    return () => window.removeEventListener('resize', close)
   }, [anchor, close])
 
   const width = 224

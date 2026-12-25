@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { toast } from 'sonner'
 import { ChevronDown } from 'lucide-react'
@@ -259,16 +259,6 @@ export function HermesConnectionFormView({
     // Refused, or nothing there: felt. (Asking for a password is the way on, not a failure.)
     if (answer.status === 'bad-login' || answer.status === 'unreachable') haptic('warning')
   }
-
-  // Escape is Back, as the pill is (not while connecting).
-  useEffect(() => {
-    if (!onBack || phase !== 'idle') return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[data-sheet]')) onBack()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onBack, phase])
 
   const edit = (set: (v: string) => void, field: 'url' | 'auth') => (v: string) => {
     set(v)

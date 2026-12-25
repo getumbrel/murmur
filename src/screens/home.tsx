@@ -10,6 +10,7 @@ import { ByUmbrel, MurmurWordmark } from '@/ui/brand'
 import { useAgents } from '@/state/agents'
 import { useAway } from '@/state/reach'
 import { useAwayWords } from '@/features/connection/away-words'
+import { isBack } from '@/lib/use-escape'
 import { useIsWide, usePrefersReducedMotion } from '@/lib/use-media'
 import { arrivedBy } from '@/lib/transitions'
 import { pageTop, watchPage } from '@/lib/restore'
@@ -92,7 +93,7 @@ function PhoneHome() {
     if (e.key === 'Escape') {
       // (Ours: nothing behind it should hear this one too.)
       e.preventDefault()
-      close()
+      close(isBack(e) ? 'touch' : undefined)
       return
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || (e.key === 'Enter' && keys.active >= 0)) {
@@ -111,7 +112,8 @@ function PhoneHome() {
       if (e.key !== 'Escape' || e.defaultPrevented) return
       // A menu or a sheet over the results takes it first.
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
-      close()
+      e.preventDefault()
+      close(isBack(e) ? 'touch' : undefined)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -198,6 +200,7 @@ function PhoneHome() {
           {/* Results take the screen from the top down, and run on under the bar at the foot. */}
           <div
             ref={results}
+            data-over=""
             onScroll={(e) => (resultsAt = e.currentTarget.scrollTop)}
             // (A result lit from the keyboard is brought into view clear of the bar at the foot.)
             className="absolute inset-0 scroll-pt-4 scroll-pb-[calc(var(--foot)+1.5rem)] overflow-y-auto overscroll-contain pt-[calc(var(--bar-top)+0.75rem)] pb-[calc(var(--foot)+1.5rem)] safe-x desktop:pt-(--titlebar-h)"

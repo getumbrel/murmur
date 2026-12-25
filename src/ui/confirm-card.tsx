@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { useEscape } from '@/lib/use-escape'
 import { Button } from './button'
 
 const enter = { type: 'spring', visualDuration: 0.3, bounce: 0 } as const
@@ -51,6 +52,8 @@ export function ConfirmCard({
     setAsking(false)
     requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }))
   }
+  // Escape takes back the question, not the sheet it's asked in.
+  useEscape(asking && !busy ? cancel : undefined)
 
   return (
     <div className={className}>

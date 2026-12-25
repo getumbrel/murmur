@@ -86,6 +86,7 @@ import { useChatUsage } from '@/state/insights'
 import { useRunOf } from '@/state/routines'
 import { placeFindings, useChatFindings } from '@/state/findings'
 import type { VaultKind } from '@/state/vault'
+import { isBack } from '@/lib/use-escape'
 import { useFinePointer, useIsWide } from '@/lib/use-media'
 import { takeCallShortcut, useArrival, useUpFrom } from '@/lib/transitions'
 import {
@@ -783,12 +784,12 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
   const root = useRef<HTMLDivElement>(null)
 
   // Esc stops the reply (listed as "Stop reply" in src/features/commands/shortcuts.tsx),
-  // unless it's closing something first: a sheet, a menu, the palette, an edit, dictation.
+  // unless it's closing something first: a sheet, a menu, the palette, an edit, dictation. (Android's Back never stops one.)
   const stopNow = useRef<() => void>(undefined)
   stopNow.current = busy ? (id ? () => void stop(id) : starting ? stopMaking : undefined) : undefined
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !stopNow.current) return
+      if (e.key !== 'Escape' || isBack(e) || e.defaultPrevented || e.isComposing || !stopNow.current) return
       // (Where the key was pressed: something elsewhere may have just let go of focus.)
       const at = e.target instanceof Node ? e.target : null
       if (at && at !== document.body && at !== document.documentElement && !root.current?.contains(at)) return

@@ -60,12 +60,13 @@ object Bridge {
   /**
    * The bridge itself, `<html data-native="android">` and the device's text size before the first paint, and then how
    * the page looks as it changes (Settings › Appearance): the system bars are the page's colour too, and the app's own
-   * page matches. On Murmur's page, `coveredSince` is when the wait for it began (Model's), the clock the cover's mark
-   * rises by and the page's own splash keeps, and `settled` is how it says its own screens are up (the moment for the
-   * notifications question). On the app's own page, `camera` says it may use the camera (to scan a code), on a device
-   * that has one. `update` is there only when the app can be updated from where it came from (`updatable`), `rate`
-   * (a rating asked for, MainActivity.rate) only there too and on Murmur's page, and
-   * `notifications` only on Murmur's page in a build that has them (Notifications.kt), answered as `share` is (`reply`).
+   * page matches. `back` is how either page says whose the next Back is. On Murmur's page, `coveredSince` is when the
+   * wait for it began (Model's), the clock the cover's mark rises by and the page's own splash keeps, and `settled` is
+   * how it says its own screens are up (the moment for the notifications question). On the app's own page, `camera`
+   * says it may use the camera (to scan a code), on a device that has one. `update` is there only when the app can be
+   * updated from where it came from (`updatable`), `rate` (a rating asked for, MainActivity.rate) only there too and on
+   * Murmur's page, and `notifications` only on Murmur's page in a build that has them (Notifications.kt), answered as
+   * `share` is (`reply`).
    */
   fun core(token: String?, version: String, id: String, address: String?, look: Map<String, String>, size: Double, since: Long?, camera: Boolean, update: Boolean = false, notifications: Boolean = false): String = """
     (() => {
@@ -81,6 +82,7 @@ object Bridge {
           update: ${if (update) "() => post({ type: 'update' })" else "undefined"},
           rate: ${if (update && since != null) "() => post({ type: 'rate' })" else "undefined"},
           whole: () => post({ type: 'whole' }),
+          back: (ours) => post({ type: 'back', value: !!ours }),
           address: ${quoted(address)},
           coveredSince: ${since ?: "undefined"},
           camera: ${if (camera) "true" else "undefined"},
@@ -380,6 +382,9 @@ object Bridge {
 
   /** A place for Murmur's page to go to by itself. True when it does: only a page that knows how takes the event. */
   fun open(path: String): String = "!dispatchEvent(new CustomEvent('murmur:open', { detail: ${quoted(path)}, cancelable: true }))"
+
+  /** Back, for a page that said the next one is its own (`back` on the bridge). True when it had a use for it. */
+  const val BACK = "!dispatchEvent(new Event('murmur:back', { cancelable: true }))"
 
   /** An answer to a page's question (a share), for a web view that can't reply through androidx.webkit's listener. */
   fun answer(id: String, ok: Boolean): String =
