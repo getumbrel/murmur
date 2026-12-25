@@ -81,7 +81,7 @@ export function useShowsChat(agentId: string, open: boolean, chatId: string | un
 }
 
 function List({ agent, openChatId }: { agent: Agent; openChatId?: string }) {
-  const { data, isPending } = useAgentChatList(agent.id, { browsing: false })
+  const { data, isPending, refetch } = useAgentChatList(agent.id, { browsing: false })
   const chats = data ? sidebarChats(data) : []
   const act = useChatActions(agent.id)
   const [renaming, setRenaming] = useState<AgentChat | null>(null)
@@ -104,6 +104,13 @@ function List({ agent, openChatId }: { agent: Agent; openChatId?: string }) {
               <Skeleton className="h-2.5 rounded-full" style={{ width: `${w}%` }} />
             </li>
           ))
+        ) : !data ? (
+          <li className="px-2.5 py-1.5 text-footnote text-ink-3">
+            Can’t load chats right now.{' '}
+            <button type="button" onClick={() => void refetch()} className="pressable font-medium text-accent">
+              Try again
+            </button>
+          </li>
         ) : chats.length === 0 ? (
           <li>
             <Item href={`/chat/${agent.id}/new`} muted>

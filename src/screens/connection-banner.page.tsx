@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MotionGlobalConfig } from 'motion/react'
 import { createRoot } from 'react-dom/client'
 import { AllChats } from '@/features/home/all-chats'
+import { NestedChats } from '@/features/home/nested-chats'
 import { MemorySheet } from '@/features/memory/memory-sheet'
 import { MessagingSheet } from '@/features/messaging'
 import { RoutinesSheet } from '@/features/routines/routines-sheet'
@@ -31,6 +32,7 @@ const screen = {
   '#models': <ModelsSection />,
   '#routines': <RoutinesSheet agent={agent} open onOpenChange={nothing} />,
   '#messaging': <MessagingSheet agent={agent} open onOpenChange={nothing} />,
+  '#sidebar': <NestedChats id="chats" agent={agent} open />,
 }[location.hash]
 
 setHermesIds(['main'])

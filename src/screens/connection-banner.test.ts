@@ -35,9 +35,11 @@ beforeAll(async () => {
   await page.routeWebSocket('wss://murmur.test/hermes/api/ws*', (dialed) => {
     if (!murmur || !hermes) return void dialed.close()
     socket = dialed
+    dialed.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload: {} } }))
     dialed.onMessage((message) => {
       const { id, method } = JSON.parse(String(message))
       if (method === 'profiles.list') dialed.send(JSON.stringify({ jsonrpc: '2.0', id, result: { profiles: [] } }))
+      if (method === 'session.list') dialed.send(JSON.stringify({ jsonrpc: '2.0', id, result: { sessions: [] } }))
     })
   })
   await page.route('**/murmur/**', (route) => (murmur ? route.fulfill({ json: {} }) : route.abort()))
@@ -259,6 +261,14 @@ inBrowser('never takes routines it can’t ask for yet for none', async () => {
   await page.getByText('Morning watering').click()
   // Nor its results, which this Hermes won't say.
   await reads('Can’t load the results right now.')
+})
+
+inBrowser('never takes chats it can’t ask for yet for none in the sidebar either', async () => {
+  await openAway('sidebar')
+  await reads('Can’t load chats right now.')
+  expect(await page.getByText('Start a chat').count()).toBe(0)
+  murmur = true
+  await reads('Ferry to Naxos')
 })
 
 inBrowser('never offers to connect an app it can’t check', async () => {
