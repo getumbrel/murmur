@@ -10,7 +10,7 @@ import { Button, IconButton } from '@/ui/button'
 import { Rail } from '@/ui/rail'
 import { cn } from '@/lib/cn'
 import { isBack } from '@/lib/use-escape'
-import { useIsWide } from '@/lib/use-media'
+import { useFinePointer, useIsWide } from '@/lib/use-media'
 import type { Speaker } from '@/features/chat/types'
 import { takeOver, useControl, useStill } from '@/state/screen'
 import { giveBack, LiveView, type LiveViewHandle } from './live-view'
@@ -37,9 +37,9 @@ export async function takeOverAndOpen(viewing: Viewing) {
  * The agent's browser, live and big (one, over everything). Watching: what it's
  * doing right now, with Take over. In control: your pointer and keys reach the
  * page, the frame wears the agent's colour, and Hand back gives it back, as
- * does closing. Phones get the whole screen, the one action under the thumb,
- * a keyboard and a Paste key; wide, it's a window over the chat, and ⌘V or
- * Ctrl+V pastes.
+ * does closing. Under a finger it has the whole screen, the one action by the
+ * thumb, a keyboard and a Paste key; on a computer it's a window over the
+ * chat, and ⌘V or Ctrl+V pastes.
  */
 export function ScreenViewer() {
   const { viewing, open } = useViewer()
@@ -49,7 +49,9 @@ export function ScreenViewer() {
 
 function Viewer({ viewing, open }: { viewing: Viewing; open: boolean }) {
   const { profile, agent, site } = viewing
-  const wide = useIsWide()
+  // (A phone on its side and an iPad are wide as well, and need the keys to type.)
+  const fine = useFinePointer()
+  const wide = useIsWide() && fine
   const reduce = useReducedMotion()
   const control = useControl(profile)
   const yours = control === 'you'
@@ -160,6 +162,10 @@ function Viewer({ viewing, open }: { viewing: Viewing; open: boolean }) {
           onCloseAutoFocus={(e) => e.preventDefault()}
           // Android's Back is for the viewer. The page on the agent's screen, where keys go while you're in control, never sees it.
           onEscapeKeyDown={(e) => isBack(e) && e.stopPropagation()}
+          // A tap beside the page puts the keyboard away: on a phone held sideways it covers the keys below.
+          onPointerDown={(e) => {
+            if (!wide && typing && !(e.target as Element).closest('canvas, button')) live.current?.keyboard()
+          }}
           className={cn(
             'hue-scope fixed z-[70] flex flex-col bg-bg outline-none contain-layout',
             // Its ground fills a phone's screen; what's on it keeps to the page's column. Wide, it centres on the page's room.
@@ -212,7 +218,7 @@ function Viewer({ viewing, open }: { viewing: Viewing; open: boolean }) {
               className={cn('min-h-0 flex-1', wide ? 'px-6 pb-6' : 'px-3 pb-3')}
             />
             {!wide && (
-              <footer className="flex-none px-4 pt-1 pb-[max(16px,env(safe-area-inset-bottom))]">
+              <footer className="mx-auto w-full max-w-[560px] flex-none px-4 pt-1 pb-[max(16px,env(safe-area-inset-bottom))]">
                 <AnimatePresence mode="popLayout" initial={false}>
                   {pasting ? (
                     <motion.div

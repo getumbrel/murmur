@@ -174,8 +174,10 @@ inBrowser('has a key for the phone’s keyboard that also puts it away, and that
   await anew
 })
 
+/** What the agent's screen has been typed. */
+const typed = () => heard.filter((what) => typeof what === 'string' && what.length === 1).join('')
+
 inBrowser('types on once a dropped connection is back, and nothing twice', async () => {
-  const typed = () => heard.filter((what) => typeof what === 'string' && what.length === 1).join('')
   await phone.goto('https://murmur.test/')
   await expect.poll(pointer).toBe('away')
   await phone.getByRole('button', { name: 'Keyboard' }).click()
@@ -186,4 +188,23 @@ inBrowser('types on once a dropped connection is back, and nothing twice', async
   await expect.poll(pointer).toBe('away')
   await phone.keyboard.type('c')
   await expect.poll(typed).toBe('c')
+})
+
+inBrowser('has a phone’s keys on every touch screen, however wide', async () => {
+  await phone.setViewportSize({ width: 1180, height: 820 })
+  await phone.goto('https://murmur.test/')
+  await expect.poll(pointer).toBe('away')
+  await phone.getByRole('button', { name: 'Keyboard' }).click()
+  await phone.keyboard.type('a')
+  await expect.poll(typed).toBe('a')
+})
+
+inBrowser('puts the keyboard away with a tap beside the page: on a phone held sideways it covers the keys', async () => {
+  await phone.setViewportSize({ width: 844, height: 390 })
+  await phone.goto('https://murmur.test/')
+  await phone.getByRole('button', { name: 'Keyboard', exact: true }).click()
+  await phone.getByRole('button', { name: 'Hide keyboard' }).waitFor()
+  // (Only the touch: an iPhone moves no focus with a tap on nothing in particular.)
+  await phone.locator('[data-screen-viewer] h2').dispatchEvent('pointerdown')
+  await phone.getByRole('button', { name: 'Keyboard', exact: true }).waitFor()
 })
