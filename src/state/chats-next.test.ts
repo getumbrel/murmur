@@ -193,6 +193,21 @@ describe('a message sent mid-reply', () => {
     expect(mine(id)).not.toHaveProperty('steered')
   })
 
+  it('gives back the words of one stopped before the agent had begun on it', async () => {
+    resume.mockResolvedValue({ session_id: 'rt', running: false })
+    rpc.mockImplementation(async (method) => (method === 'prompt.submit' ? { status: 'queued', submission_id: 'mine' } : answer(method)))
+    const id = `chat-${n++}`
+    await openChat(id, 'default')
+    await send(id, 'Keep it cheap')
+    emit('message.start')
+    await sendNext(id, 'Then find a hotel')
+    await stop(id)
+    emit('message.complete', { status: 'interrupted', text: 'Stopped before this turn started. Your message was not processed.' })
+    expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon'])
+    expect(takeBack(id)).toEqual(['Keep it cheap', 'Then find a hotel'])
+    expect(getChat(id)!.status).toBe('idle')
+  })
+
   it('waits for an idle snapshot if the connection lost the end of Stop', async () => {
     const id = await replying()
     let idle!: () => void

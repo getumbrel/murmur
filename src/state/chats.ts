@@ -292,6 +292,8 @@ const QUIET_TOOLS = new Set(['react_to_message'])
 const RESTARTED = /^\s*Gateway (?:restarting|shutting down):/
 /** What a reply cut off by Hermes restarting says. */
 const CUT_BY_RESTART = 'Hermes restarted before this reply finished.'
+/** Hermes's note on a message stopped before the agent had begun on it, which it doesn't keep. */
+const NOT_BEGUN = /Your message was not processed/
 
 /** A stored call, or the calls a "tool_call" made: `{"calls":[{"name":"mcp__umbrel__…","arguments":{…}}]}`. */
 function viaToolCall(name = 'tool', args?: unknown): { name: string; args?: unknown }[] {
@@ -4307,11 +4309,24 @@ function onEvent(ev: GatewayEvent) {
         const named = byRow >= 0 || !sent ? byRow : items.findIndex((i) => startsTurn(i) && i.id === sent)
         const start =
           named >= 0 ? named : items.findLastIndex((i) => startsTurn(i) && !(i.kind === 'user' && i.rowId == null && began != null && i.at > began))
+        const cut = items[start]
+        // Its words go back in the box, as those of one stopped before it went do (deliver).
+        if (status === 'interrupted' && !persisted && NOT_BEGUN.test(text) && !begunElsewhere.has(id) && cut?.kind === 'user' && cut.rowId == null && !cut.attachments) {
+          prompts.delete(cut.id)
+          onceSaved(cut.id)
+          return {
+            items: takeIn(items.filter((i) => i !== cut)),
+            returned: backInBox(c, [cut]),
+            claim: undefined,
+            status: 'idle',
+            turns: (c.turns ?? 0) + 1,
+            ended: status,
+          }
+        }
         // Hermes says to send it again once it's back, and nothing's happened that asking again could
         // repeat (no step run, no question asked: words alone). So it waits for Hermes, as a message
         // sent while it's away does, and goes again in its place (askWhenBack). Not with messages
         // queued for after it: asking again would drop them.
-        const cut = items[start]
         if (
           restarted &&
           cut?.kind === 'user' &&
