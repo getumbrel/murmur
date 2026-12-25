@@ -244,6 +244,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
   useEffect(() => {
     visit.current++
     if (id && id === born.current) return
+    born.current = undefined
     making.current = undefined
     setStarting(null)
     setStartingMore([])
@@ -942,7 +943,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
   )
   useEffect(() => {
     const s = useTalk.getState()
-    if (s.open && s.chatId && s.chatId !== id && s.chatId !== born.current) endCall()
+    if (s.open && !ours(s)) endCall()
   }, [id])
   // Reopened over HTTPS from the sheet: one tap from the call.
   const [resumed, setResumed] = useState(false)
