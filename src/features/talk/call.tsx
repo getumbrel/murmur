@@ -1,5 +1,5 @@
 import { oldestAsk } from '@shared/live.ts'
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
 import { Check, ChevronDown, Keyboard, Mic, MicOff, Phone, X } from 'lucide-react'
@@ -10,6 +10,7 @@ import { useNow } from '@/lib/use-now'
 import { MediaBlock } from '@/features/media/blocks'
 import { MediaProvider, useMediaContext, type MediaContext } from '@/features/media/context'
 import { baseName, fileUrl } from '@/features/media/files'
+import { PreviewFrame } from '@/features/media/preview-frame'
 import { FindCard } from '@/features/umbrel/cards'
 import { count } from '@/features/umbrel/finds'
 import { ApprovalCard } from '@/features/chat/approval-card'
@@ -27,8 +28,6 @@ import { useNativeCall } from './native-call'
 import { micSettings } from './mic'
 import { haptic } from '@/lib/haptics'
 import './talk.css'
-
-const PreviewFrame = lazy(() => import('@/features/media/preview-frame').then((m) => ({ default: m.PreviewFrame })))
 
 type Props = {
   name: string
@@ -592,9 +591,7 @@ function Stage({ items, name, hue, seed }: { items: StageItem[]; name: string; h
                     <Peek key={it.key} profile={profile} agent={{ id: profile, name, hue }} site={it.site} step={it.step} />
                   ))
                 ) : (
-                  <Suspense key={it.key} fallback={<div className="media-skeleton h-44 rounded-md" />}>
-                    <PreviewFrame file={it.file} />
-                  </Suspense>
+                  <PreviewFrame key={it.key} file={it.file} />
                 ),
               )
             )}

@@ -1,11 +1,29 @@
 import { lazy, Suspense, type ComponentProps, type JSXElementConstructor, type ReactNode } from 'react'
+import { served } from './anew'
+import { Contained } from './contained'
+
+/**
+ * Asks for what's needed on screen until it comes: a connection that dropped is soon back. Only Murmur itself saying no,
+ * twice, ends it: the page is from before an update, and its parts have gone from the server.
+ */
+async function insist<T>(ask: () => Promise<T>) {
+  for (let refused = 0, wait = 500; ; wait = Math.min(wait * 2, 8000)) {
+    try {
+      return await ask()
+    } catch (error) {
+      if (!(await served())) await new Promise((done) => setTimeout(done, wait))
+      else if (refused++) throw error
+    }
+  }
+}
 
 /**
  * A component split out of the main bundle, so the first open of the app only
  * downloads and runs what the first screen needs. `preload()` fetches it ahead
  * of need; once it has arrived it renders straight away without suspending, so
- * a view transition never captures a loading state. Until then it shows
- * `fallback`, or without one suspends to the nearest <Suspense>.
+ * a view transition never captures a loading state. Until then, and when it
+ * can't be drawn, it shows `fallback`. Without one it's up to the nearest
+ * <Suspense> and <Contained>.
  */
 export function lazyComponent<C extends JSXElementConstructor<any>>(
   load: () => Promise<C>,
@@ -21,14 +39,16 @@ export function lazyComponent<C extends JSXElementConstructor<any>>(
         throw err
       },
     ))
-  const Lazy = lazy(() => preload().then((component) => ({ default: component })))
+  const Lazy = lazy(() => insist(preload).then((component) => ({ default: component })))
   function Component(props: ComponentProps<C>) {
     const Ready = (loaded ?? Lazy) as JSXElementConstructor<ComponentProps<C>>
-    if (loaded || !fallback) return <Ready {...props} />
+    if (!fallback) return <Ready {...props} />
     return (
-      <Suspense fallback={fallback(props)}>
-        <Ready {...props} />
-      </Suspense>
+      <Contained fallback={fallback(props)} of={props}>
+        <Suspense fallback={fallback(props)}>
+          <Ready {...props} />
+        </Suspense>
+      </Contained>
     )
   }
   return Object.assign(Component, { preload, ready: () => !!loaded })

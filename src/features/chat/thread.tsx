@@ -23,6 +23,7 @@ import { Buddy } from '@/ui/buddy'
 import { Button } from '@/ui/button'
 import { Spinner } from '@/ui/spinner'
 import { cn } from '@/lib/cn'
+import { Contained } from '@/lib/contained'
 import type { ApprovalChoice, ChatItem, Speaker } from './types'
 import { Work, type WorkItem } from './work'
 import { asStep } from './compaction'
@@ -315,6 +316,11 @@ function TimeHeader({ at, fresh }: { at: number; fresh: boolean }) {
       <span className="font-semibold">{dayName(at)}</span> {clock(at)}
     </time>
   )
+}
+
+/** Said by the way, between the messages. */
+function QuietLine({ children }: { children: ReactNode }) {
+  return <p className="mx-auto max-w-sm text-center text-footnote text-balance text-ink-3">{children}</p>
 }
 
 /** The row a message is in: its own, or the reply it's part of. */
@@ -1154,12 +1160,7 @@ export function Thread({
                           content = onWaiting ? (
                             <WaitingMessage item={row.item} isNew={isNew(key)} sendNow={!!sendNow} onPick={onWaiting} />
                           ) : <UserMessage item={row.item} isNew={isNew(key)} waiting="reply" onQuote={openQuote} />
-                        else if (row.kind === 'notice')
-                          content = (
-                            <p className="mx-auto max-w-sm text-center text-footnote text-balance text-ink-3">
-                              {row.item.text}
-                            </p>
-                          )
+                        else if (row.kind === 'notice') content = <QuietLine>{row.item.text}</QuietLine>
                         else if (row.kind === 'failed') content = <FailedLine item={row.item} agentId={agent?.id} />
                         else if (row.kind === 'command')
                           content = <CommandCard item={row.item} isNew={isNew(row.id)} onDismiss={onDismiss} />
@@ -1215,7 +1216,7 @@ export function Thread({
                             style={{ transformOrigin: '50% 0%' }}
                           >
                             {headers.has(row.id) && <TimeHeader at={headers.get(row.id)!} fresh={isNew(key)} />}
-                            {content}
+                            <Contained of={row} fallback={<QuietLine>Can’t show this part of the chat.</QuietLine>}>{content}</Contained>
                           </motion.div>
                         )
                       })}

@@ -1,13 +1,12 @@
-import { lazy, memo, Suspense, useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import { replyWords } from '@/features/chat/file-problem'
 import { useMediaContext } from './context'
 import { Markdown } from '@/features/chat/lazy-markdown'
 import { MediaBlock } from './blocks'
+import { PreviewFrame } from './preview-frame'
 import { splitMessage } from '@shared/message.ts'
 import { OfferCard, SideChats } from '@/features/projects/cards'
 import './media.css'
-
-const PreviewFrame = lazy(() => import('./preview-frame').then((m) => ({ default: m.PreviewFrame })))
 
 /**
  * An assistant reply: prose as markdown, with the files and widgets it
@@ -35,9 +34,7 @@ export const RichText = memo(function RichText({ text, streaming }: { text: stri
           case 'preview':
             return (
               <div key={i} data-handed={s.file} className="min-w-0">
-                <Suspense fallback={<div className="media-skeleton h-44 rounded-md" />}>
-                  <PreviewFrame file={s.file} />
-                </Suspense>
+                <PreviewFrame file={s.file} />
               </div>
             )
           case 'chats':

@@ -26,7 +26,14 @@ import './markdown.css'
 // Shiki is heavy: load the highlighter only once a code block appears.
 type CodePlugin = typeof import('@streamdown/code').code
 let plugin: Promise<CodePlugin> | undefined
-const loadPlugin = () => (plugin ??= import('@streamdown/code').then((m) => m.code))
+const loadPlugin = () =>
+  (plugin ??= import('@streamdown/code').then(
+    (m) => m.code,
+    (e) => {
+      plugin = undefined // a dropped connection shouldn't stick
+      throw e
+    },
+  ))
 const THEMES: ['github-light-default', 'github-dark'] = ['github-light-default', 'github-dark']
 
 function textOf(node: ReactNode): string {

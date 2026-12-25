@@ -99,7 +99,7 @@ export function App() {
     // they don't compete with it: markdown first (chats are what people open),
     // then the other screens. Markdown comes at once only when the app opens
     // straight into a chat, where the first messages need it.
-    preloadWhenIdle(Markdown, AgentScreen, ProjectScreen, ChatsScreen, AgentsScreen, GroupScreen, SettingsScreen, OnboardingScreen)
+    preloadWhenIdle(Markdown, AgentScreen, ProjectScreen, ChatsScreen, AgentsScreen, MadeScreen, GroupScreen, SettingsScreen, OnboardingScreen)
   }, [])
 
   return (
@@ -122,7 +122,7 @@ export function App() {
               <LowSpaceHost />
               <NewProjectHost />
               <Shell>
-                <Suspense>
+                <Suspense fallback={<Splash />}>
                   <Switch>
                     {/* (A blank chat's third part is the project it'll be in.) */}
                     <Route<{ agent: string; chat?: string; project?: string }> path="/chat/:agent/:chat?/:project?">
@@ -306,7 +306,7 @@ function Pushed({ children }: { children: ReactNode }) {
   // Always wrapped, the gesture just off when wide: crossing into the wide layout
   // (an iPad turning) must not remount the page, or its open sheets and edits go with it.
   return (
-    <SwipeBack off={wide} under={wide ? null : <Beneath path={up} />}>
+    <SwipeBack off={wide} under={wide ? null : <Suspense><Beneath path={up} /></Suspense>}>
       {children}
     </SwipeBack>
   )

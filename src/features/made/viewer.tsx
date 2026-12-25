@@ -3,7 +3,7 @@
 // page live, the file's words). Both name when it was made and carry the words
 // that asked for it, and those words go to the reply that handed it over.
 
-import { Suspense, useMemo, useState, type RefObject } from 'react'
+import { useMemo, useState, type RefObject } from 'react'
 import { useLocation } from 'wouter'
 import { ChevronRight, Download, Share } from 'lucide-react'
 import { Sheet } from '@/ui/sheet'
@@ -159,11 +159,7 @@ function ThingSheet({
 function Body({ thing }: { thing: Thing }) {
   switch (thing.face) {
     case 'page':
-      return (
-        <Suspense fallback={<Loading />}>
-          <PreviewFrame file={thing.path} />
-        </Suspense>
-      )
+      return <PreviewFrame file={thing.path} />
     case 'video':
       return (
         <video
@@ -233,13 +229,5 @@ function SaveButton({ thing }: { thing: Thing }) {
     >
       {saving ? <Spinner size={18} /> : <Icon size={19} strokeWidth={1.9} />}
     </IconButton>
-  )
-}
-
-function Loading() {
-  return (
-    <div className="flex h-40 items-center justify-center text-ink-3">
-      <Spinner />
-    </div>
   )
 }

@@ -2,10 +2,15 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App, firstScreen } from './app'
 import { AccessGate } from '@/features/connection/gate'
+import { Broken } from '@/screens/broken'
 import { TitlebarStrip } from '@/ui/titlebar'
+import { Contained } from '@/lib/contained'
 import { keepApp } from '@/lib/keep-app'
 import { native } from '@/lib/native'
 import './styles.css'
+
+// The page has what it's made of (index.html). What it loads from here on asks for itself (lib/lazy.tsx).
+dispatchEvent(new Event('murmur:here'))
 
 // Kept on the device, so Murmur opens even when its server can't be reached.
 keepApp()
@@ -19,10 +24,12 @@ function draw() {
     <StrictMode>
       {/* The desktop app's window drags by its top edge; first, so everything after can opt out. */}
       <TitlebarStrip />
-      {/* Standalone installs can require a password before anything connects. */}
-      <AccessGate>
-        <App />
-      </AccessGate>
+      <Contained fallback={<Broken />}>
+        {/* Standalone installs can require a password before anything connects. */}
+        <AccessGate>
+          <App />
+        </AccessGate>
+      </Contained>
     </StrictMode>,
   )
 }

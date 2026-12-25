@@ -37,6 +37,23 @@
         if (s === 'small' || s === 'large' || s === 'larger' || s === 'largest') document.documentElement.dataset.textSize = s
       } catch (e) {}
     </script>
+    <!-- Without its code or its styles (the connection dropped as it opened) the page would stay empty for good. It's
+         loaded again instead, a little later each time: if the server is away by then, the Murmur this device keeps opens. -->
+    <script>
+      function again(e) {
+        if (e.target.localName !== 'script' && e.target.rel !== 'stylesheet') return
+        var tries = Number(sessionStorage.getItem('murmur:tries'))
+        if (tries > 5) return
+        sessionStorage.setItem('murmur:tries', tries + 1)
+        setTimeout(function () { location.reload() }, 500 * Math.pow(2, tries))
+      }
+      addEventListener('error', again, true)
+      // It's all here (src/main.tsx).
+      addEventListener('murmur:here', function () {
+        removeEventListener('error', again, true)
+        try { sessionStorage.removeItem('murmur:tries') } catch (e) {}
+      })
+    </script>
     <!-- The first frame is already the app's colour, so the splash fades in from nothing. -->
     <style>
       html { background: #fbfbfa }

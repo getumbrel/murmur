@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import {
   ChevronDown,
@@ -41,10 +41,9 @@ import {
 import { Lightbox } from './lightbox'
 import { useChatAlbum, type Opened } from './album'
 import { Hold, pictureName, usePictureRoom } from './held'
+import { PreviewFrame } from './preview-frame'
 import { keepRoom, roomOf } from '@/lib/room'
-
 import { Markdown } from '@/features/chat/lazy-markdown'
-const PreviewFrame = lazy(() => import('./preview-frame').then((m) => ({ default: m.PreviewFrame })))
 
 /** A file the agent delivered with MEDIA:, shown the way its type deserves. */
 export function MediaBlock({ path }: { path: string }) {
@@ -456,11 +455,9 @@ export function FileCard({ fileRef }: { fileRef: FileRef }) {
           >
             <div className="border-t-[0.5px] border-line">
               {isHtml ? (
-                <Suspense fallback={<Loading />}>
-                  <div className="p-3">
-                    <PreviewFrame file={fileRef.path} />
-                  </div>
-                </Suspense>
+                <div className="p-3">
+                  <PreviewFrame file={fileRef.path} />
+                </div>
               ) : (
                 <TextPreview path={fileRef.path} />
               )}
@@ -515,9 +512,7 @@ export function TextPreview({ path, full }: { path: string; full?: boolean }) {
   else if (e === 'md' || e === 'markdown') {
     body = (
       <div className="px-4 py-3 text-subhead">
-        <Suspense fallback={<Loading />}>
-          <Markdown text={file.text} />
-        </Suspense>
+        <Markdown text={file.text} />
       </div>
     )
   } else {
