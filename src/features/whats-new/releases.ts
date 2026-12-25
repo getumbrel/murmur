@@ -11,6 +11,8 @@
 //      one short headline and one sentence.
 // Only the newest release's slides are ever shown, so a release with nothing
 // to say needs no entry, and someone who skipped a few sees only the latest.
+// Settings shows the newest one that has something for that page, so once a
+// release has a slide for everyone, the ones before it can go.
 
 export type Slide = {
   /** Its pictures' name in public/whats-new/<version>/: `<picture>-light.webp` and `<picture>-dark.webp`. */
@@ -35,7 +37,6 @@ export type Slide = {
   android?: Pick<Slide, 'picture' | 'alt' | 'body'>
 }
 
-// The first version after 0.20.0, whether the next build is a patch or a minor release.
 export const RELEASES: Record<string, Slide[]> = {
   '0.24.0': [
     {
@@ -139,42 +140,6 @@ export const RELEASES: Record<string, Slide[]> = {
       alt: 'A call with Hermes showing what it’s doing: reading what the rebate covers, with two finished steps.',
       title: 'Calls show each step',
       body: 'See what your agent is doing as you talk, like searching the web or reading a page.',
-    },
-    {
-      picture: 'apps',
-      alt: 'Murmur on an iPhone and an Android phone, each showing its chats.',
-      title: 'Murmur for iPhone and Android',
-      body: 'Your agents, in your pocket, from anywhere.',
-      action: 'get-app',
-      browserOnly: true,
-      devices: true,
-    },
-  ],
-  '0.20.1': [
-    {
-      picture: 'apps',
-      alt: 'Murmur on an iPhone and an Android phone, each showing its chats.',
-      title: 'Murmur for iPhone and Android',
-      body: 'Your agents, in your pocket, from anywhere.',
-      action: 'get-app',
-      browserOnly: true,
-      devices: true,
-    },
-    {
-      picture: 'devices',
-      alt: 'A phone scanning the code shown in Add a device on a computer.',
-      title: 'Add a device with a code',
-      body: 'In Settings › Devices, choose Add a device and scan the code with your phone.',
-      browserOnly: true,
-      devices: true,
-    },
-    {
-      picture: 'private',
-      alt: 'The same chat at home and away, with a lock between the two phones.',
-      title: 'Works at home and away',
-      body: 'Your connection stays encrypted all the way to your Murmur, wherever you are.',
-      browserOnly: true,
-      devices: true,
     },
   ],
 }

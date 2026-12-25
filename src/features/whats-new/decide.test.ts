@@ -27,6 +27,7 @@ describe('what an update shows', () => {
   })
   it('never shows a release newer than this Murmur', () => {
     expect(newsToShow(releases, { seen: '0.17.0', fresh: false }, { ...browser, current: '0.19.2' })?.version).toBe('0.19.0')
+    expect(newsToShow(releases, updated, { ...browser, current: '0.17.0' })).toBeNull()
   })
   it('shows nothing for a release with no slides, and leaves older news as old news', () => {
     // 0.21.0 says nothing: the 0.20.0 news someone already saw isn't shown again, nor 0.20.0's to someone who skipped it.
@@ -76,26 +77,6 @@ describe('the release with the stores, the one-press call and the Watch', () => 
   it('shows an Android phone its own way to call in one press', () => {
     const [slide] = slidesFor(RELEASES['0.23.0'], { native: true, devices: true, projects: true, platform: 'android' })
     expect(slide).toMatchObject({ title: 'Call your agent in one press', body: 'Hold Murmur’s icon, then drag Call my agent onto your Home screen.' })
-  })
-})
-
-describe('the mobile apps release', () => {
-  const next = { ...browser, current: '0.20.1' }
-  const previous = { seen: '0.20.0', fresh: false }
-  it('shows both apps on the next update, including an upgrade that skips the patch', () => {
-    expect(newsToShow(RELEASES, updated, browser)).toBeNull()
-    const news = newsToShow(RELEASES, previous, next)
-    expect(news?.slides.map((s) => s.picture)).toEqual(['apps', 'devices', 'private'])
-    expect(news?.slides[0]).toMatchObject({ title: 'Murmur for iPhone and Android', action: 'get-app' })
-    const justApps = { '0.20.1': RELEASES['0.20.1'] }
-    expect(newsToShow(justApps, previous, { ...next, current: '0.21.0' })).toEqual(news)
-    expect(replayable(RELEASES, next)).toEqual(news)
-  })
-  it('skips new installations, native apps, unsupported Devices and repeat visits', () => {
-    expect(newsToShow(RELEASES, { fresh: true, seen: null }, next)).toBeNull()
-    expect(newsToShow(RELEASES, previous, { ...next, native: true })).toBeNull()
-    expect(newsToShow(RELEASES, previous, { ...next, devices: false })).toBeNull()
-    expect(newsToShow(RELEASES, { seen: next.current, fresh: false }, next)).toBeNull()
   })
 })
 
