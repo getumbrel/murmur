@@ -1648,6 +1648,8 @@ const Turn = memo(function Turn({
   }, [sections, agent])
   const foldedKeys = new Set(folded?.split('\n'))
   const tail = sections.at(-1)?.blocks.at(-1)
+  // Waiting for you to take over its browser: the card that asks has the page in it.
+  const asksForHand = tail?.kind === 'hand' && tail.item.status === 'running'
   // Between steps (or before the first one) there's still something to say.
   const needsLine =
     live &&
@@ -1655,7 +1657,7 @@ const Turn = memo(function Turn({
     !(tail?.kind === 'helpers' && tail.items.some((h) => h.status === 'running')) &&
     !(tail?.kind === 'text' && tail.item.streaming) &&
     !((tail?.kind === 'approval' || tail?.kind === 'clarify' || tail?.kind === 'secret') && tail.item.status === 'pending') &&
-    !(tail?.kind === 'hand' && tail.item.status === 'running')
+    !asksForHand
   const fallback = sections.at(-1)?.speaker ?? agent
   // Where the agent's browser is, as far as this reply says: the last page it opened.
   const site = sections
@@ -1736,6 +1738,7 @@ const Turn = memo(function Turn({
                             // In a group, an agent's browser is live while it's their turn.
                             live={live && lastSection}
                             folded={foldedKeys.has(browserKey(section.speaker?.id))}
+                            asking={asksForHand && lastSection}
                           />
                         ))}
                       {made.length > 0 && <ToolMedia items={made} />}

@@ -27,11 +27,14 @@ export function BrowserCard({
   agent,
   live,
   folded,
+  asking,
 }: {
   browsing: Browsing
   agent: Speaker
   live: boolean
   folded?: boolean
+  /** Its page is in the card that asks for a hand (hand-card.tsx) until that's done. */
+  asking?: boolean
 }) {
   const { step, frame, site, page } = browsing
   const profile = agent.id
@@ -73,19 +76,21 @@ export function BrowserCard({
   const none = !!screen && (!screen.supported || !screen.installed || unseen)
   const setup = live && (offer || settingUp)
   const link = page ? 'link' : null
-  const form = setup
-    ? 'setup'
-    : folded
-      ? left || coming
-        ? 'folded'
-        : left === null
-          ? link
-          : null
-      : (live && showable) || left || coming || settling
-        ? 'peek'
-        : (live ? none : left === null)
-          ? link
-          : null
+  const form = asking
+    ? null
+    : setup
+      ? 'setup'
+      : folded
+        ? left || coming
+          ? 'folded'
+          : left === null
+            ? link
+            : null
+        : (live && showable) || left || coming || settling
+          ? 'peek'
+          : (live ? none : left === null)
+            ? link
+            : null
 
   return (
     <AnimatePresence initial={false}>
