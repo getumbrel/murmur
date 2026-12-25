@@ -870,12 +870,12 @@ private class Bar(context: Context, cancel: () -> Unit) : FrameLayout(context) {
     host.text = elsewhere.host
     lock.isVisible = elsewhere.secure
     group.contentDescription = context.getString(R.string.signing_in_at, elsewhere.host)
+    // (It may still be on its way out: asked for again by then, it stays.)
     if (!isVisible) {
-      animate().cancel()
       alpha = 0f
       isVisible = true
-      animate().alpha(1f).setDuration(200).start()
     }
+    animate().alpha(1f).setDuration(200).start()
   }
 
   fun paint(colors: MainActivity.Colors) {
