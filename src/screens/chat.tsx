@@ -26,7 +26,7 @@ import { useDrawable } from '@/features/chat/drawable'
 import { takeOpeningLine } from '@/features/chat-screen/opening-line'
 import { CantOpen, LastSeen, NotFound } from '@/features/chat-screen/not-found'
 import { ThreadSkeleton } from '@/features/chat-screen/thread-skeleton'
-import { useOrbState } from '@/features/chat-screen/use-orb-state'
+import { useBuddyState } from '@/features/chat-screen/use-buddy-state'
 import { GoalChip } from '@/features/chat-screen/goal-chip'
 import { ASK_AGAIN, AskAgainIcon, AskingChip, StopAskingIcon, StopAskingSheet } from '@/features/chat-screen/asking'
 import { StillRunning } from '@/features/chat-screen/still-running'
@@ -283,10 +283,10 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
   const items = useMemo(() => placeFindings(run.items, findings, busy), [run.items, findings, busy])
   const [typing, setTyping] = useState(false)
   const speaking = useSpeech((s) => s.profile === agentId && s.phase === 'playing')
-  const mood = useOrbState(online ? status : 'offline', { typing, speaking })
+  const mood = useBuddyState(online ? status : 'offline', { typing, speaking })
   // You said something sweet: a happy hop under the hearts.
   const loved = useLoved(chat?.vibes)
-  const orb = loved && online ? 'done' : mood
+  const buddy = loved && online ? 'done' : mood
   const pick =
     chat?.model && chat.provider ? { model: chat.model, provider: chat.provider } : (draftPick ?? agentPick(agent))
   const effort = chat ? chat.reasoning : draftEffort
@@ -544,7 +544,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
   const project = entering ?? holding
   const { data: desk, isLoading: unread } = useDesk(project)
   const main = desk?.main?.chat === id
-  const face = agent ? [{ id: agent.id, hue: agent.hue, state: orb }] : []
+  const face = agent ? [{ id: agent.id, hue: agent.hue, state: buddy }] : []
   const subtitle = isDraft ? 'New chat' : project && main && agent ? `with ${agent.name}` : project && unread ? '' : name
   const blankDraft = isDraft && projectId ? newInProjectDraft(agentId, projectId) : newChatDraft(agentId)
   // Deleted meanwhile: it's a chat like any other, with what was typed.
@@ -1110,7 +1110,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
             {!wide && <WhatElse here={id && agentId} />}
             <ChatHeader
               agent={agent}
-              orb={orb}
+              buddy={buddy}
               project={project && { name: project.name, face: <ProjectTile look={project} size={38} peeks={face} /> }}
               subtitle={subtitle}
               showBack={!wide}
@@ -1204,7 +1204,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
                 />
               ) : agent && (isDraft || (chat?.ready && !busy)) ? (
                 project ? <NewHere project={project} agent={agent} face={[{ ...face[0], state: typing ? 'listening' : 'idle' }]} /> :
-                <EmptyState agent={agent} orb={!online ? 'offline' : typing ? 'listening' : 'idle'} onStart={(prompt) => post(prompt)} />
+                <EmptyState agent={agent} buddy={!online ? 'offline' : typing ? 'listening' : 'idle'} onStart={(prompt) => post(prompt)} />
               ) : id && away && chat?.unkept && !chat.ready ? (
                 // Out of reach, and not one this device kept: nothing to try, it comes by itself.
                 <NotFound

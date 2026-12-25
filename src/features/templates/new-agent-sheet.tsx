@@ -25,7 +25,7 @@ type Props = {
   /** Called with the finished draft and the Hermes it should live on; `draft.template` names the template, if any. */
   onSubmit: (draft: AgentDraft, hermes: string | null) => void
   submitting?: boolean
-  /** It exists now: the orb celebrates and the button turns into a tick. */
+  /** It exists now: the Buddy celebrates and the button turns into a tick. */
   born?: boolean
   /** Colour for "Start from scratch" (e.g. one nobody is wearing yet). */
   defaultHue?: number

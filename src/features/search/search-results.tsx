@@ -4,7 +4,7 @@ import { onlineManager } from '@tanstack/react-query'
 import { Link } from 'wouter'
 import { CloudOff, Search, SearchX } from 'lucide-react'
 import { Button } from '@/ui/button'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { Skeleton } from '@/ui/skeleton'
 import { cn } from '@/lib/cn'
 import { shortTime } from '@/features/home/time'
@@ -19,7 +19,7 @@ import { Tile, keyOf as thingKey } from '@/features/made/tile'
 import { useThingViewer } from '@/features/made/viewer'
 
 // What a search found: what the agents made that was asked for in those words,
-// then one row per chat, newest first. The orb says whose chat it is, the
+// then one row per chat, newest first. The Buddy says whose chat it is, the
 // words you searched for glow in that agent's colour.
 //
 // When the search can't be asked (this device is offline, or Murmur or Hermes
@@ -295,7 +295,7 @@ function ResultRow({
         )}
       >
         {/* Named only where the row doesn't print the name (the sidebar's), so it's never read twice. */}
-        <Orb
+        <Buddy
           hue={r.agent.hue}
           size={roomy ? 44 : 32}
           seed={r.agent.id}

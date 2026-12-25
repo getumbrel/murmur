@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import type { OrbState } from '@/ui/orb'
+import type { BuddyState } from '@/ui/buddy'
 import type { ChatStatus } from '@/features/chat/types'
 
 /**
- * The header orb mirrors the chat: a little "done" bounce when a reply lands,
+ * The header's Buddy mirrors the chat: a little "done" bounce when a reply lands,
  * eyes on the composer while you type, and a soft pulse while it reads aloud.
  */
-export function useOrbState(
+export function useBuddyState(
   status: ChatStatus | 'offline',
   { typing = false, speaking = false }: { typing?: boolean; speaking?: boolean } = {},
-): OrbState {
+): BuddyState {
   const [done, setDone] = useState(false)
   const prev = useRef(status)
   useEffect(() => {

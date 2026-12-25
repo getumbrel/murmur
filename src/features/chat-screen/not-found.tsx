@@ -1,8 +1,8 @@
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { Button } from '@/ui/button'
 import { sinceWords } from '@/features/home/time'
 
-/** Something you followed a link to isn't there: a sleeping orb, what happened, and one way on. */
+/** Something you followed a link to isn't there: a sleeping Buddy, what happened, and one way on. */
 export function NotFound({
   title,
   body,
@@ -19,7 +19,7 @@ export function NotFound({
 }) {
   return (
     <div role="alert" className="flex animate-rise flex-col items-center px-8 text-center">
-      <Orb hue={hue} size={72} state="offline" />
+      <Buddy hue={hue} size={72} state="offline" />
       <h1 className="mt-5 text-title font-semibold tracking-[-0.02em] text-balance">{title}</h1>
       <p className="mt-1 max-w-72 text-subhead text-pretty text-ink-2">{body}</p>
       {action && (

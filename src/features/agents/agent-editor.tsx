@@ -13,7 +13,7 @@ import {
 import { Download } from 'lucide-react'
 import { Button } from '@/ui/button'
 import { Label, TextArea, TextField } from '@/ui/field'
-import { Orb, type OrbState } from '@/ui/orb'
+import { Buddy, type BuddyState } from '@/ui/buddy'
 import { Sheet } from '@/ui/sheet'
 import { HUES } from '@/lib/hues'
 import { HuePicker } from '@/ui/hue-picker'
@@ -26,7 +26,7 @@ import { useKeyboardInset } from '@/features/chat/use-keyboard-inset'
 import { haptic } from '@/lib/haptics'
 
 // Make or edit an agent: a name, a colour, what it's for and how it talks.
-// The preview orb at the top is the agent; everything below shapes it live.
+// The preview Buddy at the top is the agent; everything below shapes it live.
 //
 // Its Buddy is the one it has everywhere else: every surface seeds Buddy with
 // the agent's id. Editing, that's the id it has. Making one, it's the id it
@@ -189,11 +189,11 @@ export type AgentFieldsProps = Taken & {
   onSubmit: (draft: AgentDraft) => void
   onDelete?: () => void
   onExport?: () => Promise<void>
-  /** Arriving from somewhere (a template card): fields rise in, the orb says hello. */
+  /** Arriving from somewhere (a template card): fields rise in, the Buddy says hello. */
   entering?: boolean
-  /** Just created: the orb is delighted. */
+  /** Just created: the Buddy is delighted. */
   celebrate?: boolean
-  /** Saving: the orb gets to work and the fields hold still. */
+  /** Saving: the Buddy gets to work and the fields hold still. */
   busy?: boolean
   /** Making one, with several servers: the one it will live on, and choosing another. */
   livesOn?: { hermes: string | null; onChange: (hermes: string) => void }
@@ -218,27 +218,27 @@ export function AgentFields({
   // Short phones keep the Name field in the first screenful.
   const short = useMedia('(max-height: 700px)')
   const set = (patch: Partial<AgentDraft>) => onChange({ ...draft, ...patch })
-  const [orbState, setOrbState] = useState<OrbState>('idle')
+  const [face, setFace] = useState<BuddyState>('idle')
   const happy = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(happy.current), [])
   // Only a tap on Custom should raise the keyboard, not a pre-filled one.
   const [focusCustom, setFocusCustom] = useState(false)
 
-  // A greeting once the orb has landed.
+  // A greeting once the Buddy has landed.
   useEffect(() => {
     if (!entering) return
     const t = setTimeout(() => {
-      setOrbState('done')
-      happy.current = setTimeout(() => setOrbState('idle'), 900)
+      setFace('done')
+      happy.current = setTimeout(() => setFace('idle'), 900)
     }, 380)
     return () => clearTimeout(t)
   }, [entering])
   const rise = (ms: number) => (entering ? { className: 'animate-rise', style: { animationDelay: `${ms}ms` } } : {})
 
   const hop = () => {
-    setOrbState('done')
+    setFace('done')
     clearTimeout(happy.current)
-    happy.current = setTimeout(() => setOrbState('idle'), 900)
+    happy.current = setTimeout(() => setFace('idle'), 900)
   }
   const pickHue = (hue: number) => {
     if (hue !== draft.hue) haptic('select')
@@ -299,10 +299,10 @@ export function AgentFields({
             aria-hidden
           />
           <span className={cn('relative block', entering && 'animate-rise')}>
-            <Orb
+            <Buddy
               hue={draft.hue}
               size={short ? 72 : 96}
-              state={celebrate ? 'done' : busy ? 'working' : orbState}
+              state={celebrate ? 'done' : busy ? 'working' : face}
               seed={body}
               className="block transition-[filter] duration-500"
             />
@@ -364,7 +364,7 @@ export function AgentFields({
         {/* Colour */}
         <div {...rise(100)}>
           <Label>Colour</Label>
-          <HuePicker hue={draft.hue} onPick={pickHue}>{(hue) => <Orb hue={hue} size={22} />}</HuePicker>
+          <HuePicker hue={draft.hue} onPick={pickHue}>{(hue) => <Buddy hue={hue} size={22} />}</HuePicker>
         </div>
 
         {/* Role */}
@@ -412,7 +412,7 @@ export function AgentFields({
               <SoulField value={draft.custom} onChange={(custom) => set({ custom })} autoFocus={focusCustom} />
             ) : (
               <div className="flex items-end gap-2">
-                <Orb hue={draft.hue} size={24} seed={body} className="mb-0.5" />
+                <Buddy hue={draft.hue} size={24} seed={body} className="mb-0.5" />
                 <AnimatePresence mode="popLayout" initial={false}>
                   <motion.p
                     key={current.id}

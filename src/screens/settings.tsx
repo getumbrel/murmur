@@ -4,7 +4,7 @@ import { useLocation } from 'wouter'
 import { ArrowUpRight, ChevronRight } from 'lucide-react'
 import { ListGroup, ListRow } from '@/ui/list'
 import { Segmented } from '@/ui/segmented'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { ByUmbrel, MurmurMark, SOURCE_URL, UmbrelIcon } from '@/ui/brand'
 import { useIsWide } from '@/lib/use-media'
 import { isNative } from '@/lib/native'
@@ -142,7 +142,7 @@ function Root({ onVoice }: { onVoice: () => void }) {
           {/* The buddy's body is narrower than its box: pull it out so the body
               lines up with the icon tiles below, and the name with their titles. */}
           <span className="-ml-2 flex-none">
-            <Orb hue={main.hue} size={52} seed={main.id} />
+            <Buddy hue={main.hue} size={52} seed={main.id} />
           </span>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-title font-semibold tracking-[-0.02em]">{main.name}</span>
@@ -308,7 +308,7 @@ function AgentsSection() {
             .map((a) => (
               <ListRow
                 key={a.id}
-                icon={<Orb hue={a.hue} size={28} seed={a.id} />}
+                icon={<Buddy hue={a.hue} size={28} seed={a.id} />}
                 title={a.name}
                 subtitle={subtitleFor(a)}
                 chevron

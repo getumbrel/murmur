@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { motion } from 'motion/react'
 import { ArrowUpRight, Check, KeyRound, X } from 'lucide-react'
 import { Button } from '@/ui/button'
-import { Orb, OrbStack } from '@/ui/orb'
+import { Buddy, BuddyStack } from '@/ui/buddy'
 import { TextArea, TextField, Label } from '@/ui/field'
 import { ListGroup, ListRow } from '@/ui/list'
 import { Spinner } from '@/ui/spinner'
@@ -344,7 +344,7 @@ function Hero({ agents, on, place }: { agents: Agent[]; on: boolean; place: stri
             transition={{ type: 'spring', duration: 0.7, bounce: 0 }}
           />
         </span>
-        <OrbStack
+        <BuddyStack
           hues={agents.map((a) => a.hue)}
           seeds={agents.map((a) => a.id)}
           states={agents.map(() => (on ? 'done' : 'idle'))}
@@ -491,7 +491,7 @@ function AgentList({ agents, has, working }: { agents: Agent[]; has: (id: string
         return (
           <ListRow
             key={a.id}
-            icon={<Orb hue={a.hue} seed={a.id} size={29} state={done ? 'done' : working ? 'thinking' : 'idle'} />}
+            icon={<Buddy hue={a.hue} seed={a.id} size={29} state={done ? 'done' : working ? 'thinking' : 'idle'} />}
             title={a.name}
             trailing={
               done ? (

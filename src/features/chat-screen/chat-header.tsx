@@ -5,7 +5,7 @@ import { useLocation } from 'wouter'
 import { IconButton } from '@/ui/button'
 import { Back } from '@/ui/bar'
 import { GlassGroup } from '@/ui/glass'
-import { Orb, type OrbState } from '@/ui/orb'
+import { Buddy, type BuddyState } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
 import { upFrom } from '@/lib/transitions'
 import { Rail } from '@/ui/rail'
@@ -15,7 +15,7 @@ import { Hearts } from './hearts'
 
 type Props = {
   agent?: { id: string; name: string; hue: number }
-  orb: OrbState
+  buddy: BuddyState
   /** What the chat's called. */
   subtitle: string
   showBack: boolean
@@ -44,7 +44,7 @@ type Props = {
 
 export function ChatHeader({
   agent,
-  orb,
+  buddy,
   subtitle,
   showBack,
   onNewChat,
@@ -138,7 +138,7 @@ export function ChatHeader({
               <span className="relative flex-none @max-[20rem]:hidden">{project.face}</span>
             ) : agent ? (
               <span className="relative flex-none @max-[20rem]:hidden">
-                <Orb hue={agent.hue} size={34} state={orb} seed={agent.id} />
+                <Buddy hue={agent.hue} size={34} state={buddy} seed={agent.id} />
                 <Hearts count={vibes} />
               </span>
             ) : (

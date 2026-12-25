@@ -2,7 +2,7 @@ import { motion } from 'motion/react'
 import { useEffect, useState, type CSSProperties } from 'react'
 import { Button } from '@/ui/button'
 import { ByUmbrel } from '@/ui/brand'
-import { Orb, type OrbState } from '@/ui/orb'
+import { Buddy, type BuddyState } from '@/ui/buddy'
 import { Bloom } from './bloom'
 import { STEP_COLUMN } from './step'
 
@@ -11,7 +11,7 @@ import { STEP_COLUMN } from './step'
 // welcome, so the first and last screens frame the setup.
 
 export function Done({ name, hue, seed, onStart }: { name: string; hue: number; seed: string; onStart: () => void }) {
-  const [state, setState] = useState<OrbState>('done')
+  const [state, setState] = useState<BuddyState>('done')
   useEffect(() => {
     const id = setTimeout(() => setState('idle'), 1600)
     return () => clearTimeout(id)
@@ -39,7 +39,7 @@ export function Done({ name, hue, seed, onStart }: { name: string; hue: number; 
               animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={{ type: 'spring', duration: 0.7, bounce: 0.3 }}
             >
-              <Orb hue={hue} size={112} state={state} seed={seed} />
+              <Buddy hue={hue} size={112} state={state} seed={seed} />
             </motion.span>
           </span>
         </div>

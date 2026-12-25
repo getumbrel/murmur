@@ -2,7 +2,7 @@ import { useId, type CSSProperties } from 'react'
 import { motion } from 'motion/react'
 import { Sheet } from '@/ui/sheet'
 import { ListGroup, ListRow } from '@/ui/list'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { Skeleton } from '@/ui/skeleton'
 import { money, tokensText, useContextBreakdown, type ChatUsage, type Slice } from '@/state/insights'
 
@@ -37,7 +37,7 @@ export function ChatInfoSheet({ open, onOpenChange, agent, usage, summarized, ru
     <Sheet open={open} onOpenChange={onOpenChange} title="This chat" width={420}>
       <div className="hue-scope space-y-7 pt-1" style={{ '--hue': agent.hue } as CSSProperties}>
         <div className="flex flex-col items-center text-center">
-          <Orb hue={agent.hue} size={64} seed={agent.id} />
+          <Buddy hue={agent.hue} size={64} seed={agent.id} />
           <p className="mt-4 text-body font-semibold tracking-[-0.01em] text-balance text-ink">
             {summarized ? `${agent.name} summarized earlier messages` : `${agent.name} remembers every message`}
           </p>

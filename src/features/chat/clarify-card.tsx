@@ -1,7 +1,7 @@
 import { memo, useRef, useState, type FormEvent } from 'react'
 import { motion } from 'motion/react'
 import { Check, Clock } from 'lucide-react'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { Button } from '@/ui/button'
 import { TextField } from '@/ui/field'
 import { cn } from '@/lib/cn'
@@ -82,7 +82,7 @@ function Card({
       className="rounded-xl bg-elevated p-4 shadow-[inset_0_0_0_0.5px_var(--line-strong)]"
     >
       <div className="flex items-center gap-3">
-        <Orb hue={hue} size={28} state="waiting" seed={seed} />
+        <Buddy hue={hue} size={28} state="waiting" seed={seed} />
         <h3 className="min-w-0 flex-1 text-subhead font-semibold tracking-[-0.01em]">
           {single ? item.questions[0].question : 'A few questions'}
         </h3>

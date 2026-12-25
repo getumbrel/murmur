@@ -58,7 +58,7 @@ export function TelegramView({ agent, onClose }: Props) {
   return (
     <AnimatePresence mode="wait" initial={false}>
       <motion.div
-        // Saving and done are one view, so the orb carries straight on into its smile.
+        // Saving and done are one view, so the Buddy carries straight on into its smile.
         key={view === 'done' ? 'saving' : view}
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
@@ -338,7 +338,7 @@ function Live({ expiresIn }: { expiresIn?: number }) {
 // ── Finishing, failed ───────────────────────────────────────────────────────
 
 /**
- * Saving, then done, as one moment: the working orb stays where it is, then
+ * Saving, then done, as one moment: the working Buddy stays where it is, then
  * smiles and bounces as two soft rings ripple out and the way to say hi rises in.
  */
 function Finish({
@@ -375,7 +375,7 @@ function Finish({
               transition={{ duration: 1.1, ease, delay: 0.05 + delay }}
             />
           ))}
-        {/* The orb's own "done" bounce is the celebration. */}
+        {/* The Buddy's own "done" bounce is the celebration. */}
         <Hero agent={agent} state={done ? 'done' : 'working'} size={96} />
       </div>
       <AnimatePresence mode="popLayout" initial={false}>

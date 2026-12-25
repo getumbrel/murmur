@@ -3,7 +3,7 @@ import { Link, useLocation } from 'wouter'
 import { MotionConfig } from 'motion/react'
 import { ChevronRight, SquarePen } from 'lucide-react'
 import { GlassButton } from '@/ui/glass'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { useIsWide } from '@/lib/use-media'
 import { cn } from '@/lib/cn'
 import { useAgentGone, useAgents } from '@/state/agents'
@@ -70,7 +70,7 @@ export function ChatsScreen({ agentId }: { agentId: string }) {
             aria-label={`${agent.name}, agent details`}
             className="pressable -mx-2 mb-6 flex items-center gap-3.5 rounded-2xl p-2 hover:bg-fill-1"
           >
-            <Orb hue={agent.hue} size={52} state={status.state} seed={agent.id} />
+            <Buddy hue={agent.hue} size={52} state={status.state} seed={agent.id} />
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-0.5">
                 <h1

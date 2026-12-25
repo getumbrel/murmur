@@ -3,7 +3,6 @@ import { StrictMode, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowUp, ChevronLeft, Dices, Pause, Play, Plus } from 'lucide-react'
 import { Buddy, BuddyRow, BuddyStack, type BuddyState } from '@/ui/buddy'
-import { Orb } from '@/ui/orb'
 import { glassControl } from '@/ui/glass'
 import { Segmented } from '@/ui/segmented'
 import { Toggle } from '@/ui/toggle'
@@ -506,7 +505,7 @@ function App() {
       </header>
 
       {/* ── Hero ───────────────────────────────────────────────────────── */}
-      <div className="mt-8 grid gap-4 lg:grid-cols-[1fr_340px]">
+      <div className="mt-8">
         <Card className="relative overflow-hidden">
           <div
             className="pointer-events-none absolute inset-0 opacity-70"
@@ -573,23 +572,6 @@ function App() {
                 <Dices size={15} />
                 New seed <span className="font-mono text-ink-3">{seed}</span>
               </button>
-            </div>
-          </div>
-        </Card>
-
-        <Card className="flex flex-col">
-          <p className="px-5 pt-5 text-caption font-semibold tracking-[0.08em] text-ink-3 uppercase">Before · the Orb</p>
-          <div className="flex flex-1 items-center justify-center py-10">
-            <Orb hue={hue} size={160} seed={seed} state={state} />
-          </div>
-          <div className="grid grid-cols-2 border-t border-line">
-            <div className="flex flex-col items-center gap-2 py-5">
-              <Orb hue={hue} size={52} seed={seed} state={state} />
-              <span className="text-caption text-ink-3">Orb 52</span>
-            </div>
-            <div className="flex flex-col items-center gap-2 border-l border-line py-5">
-              <Buddy hue={hue} size={52} seed={seed} state={state} />
-              <span className="text-caption text-ink-3">Buddy 52</span>
             </div>
           </div>
         </Card>

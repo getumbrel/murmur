@@ -5,7 +5,7 @@ import { Plus, Settings, X } from 'lucide-react'
 import { Button } from '@/ui/button'
 import { BarFade, PageTop } from '@/ui/bar'
 import { GlassButton } from '@/ui/glass'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { ByUmbrel, MurmurWordmark } from '@/ui/brand'
 import { useAgents } from '@/state/agents'
 import { useAway } from '@/state/reach'
@@ -363,7 +363,7 @@ function WideEmpty() {
           className="pointer-events-none absolute -inset-16 rounded-full bg-[radial-gradient(closest-side,var(--accent-soft),transparent)]"
         />
         <span>
-          <Orb hue={hue} size={112} seed="home" state={away ? 'offline' : 'idle'} />
+          <Buddy hue={hue} size={112} seed="home" state={away ? 'offline' : 'idle'} />
         </span>
       </div>
       <h1 className="mt-9 text-title font-semibold tracking-[-0.02em] text-balance">

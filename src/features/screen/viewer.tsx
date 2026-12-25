@@ -5,7 +5,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { ClipboardPaste, Keyboard, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { create } from 'zustand'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { Button, IconButton } from '@/ui/button'
 import { Rail } from '@/ui/rail'
 import { cn } from '@/lib/cn'
@@ -174,7 +174,7 @@ function Viewer({ viewing, open }: { viewing: Viewing; open: boolean }) {
             transition={{ type: 'spring', duration: 0.45, bounce: 0.1 }}
           >
             <header className={cn('safe-top flex flex-none items-center gap-3', wide ? 'h-[72px] px-6' : 'h-16 px-4')}>
-              <Orb
+              <Buddy
                 hue={agent.hue}
                 size={wide ? 34 : 30}
                 state={control === 'agent' ? 'working' : 'waiting'}

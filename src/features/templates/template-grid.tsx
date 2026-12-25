@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react'
 import { ChevronRight, Plus } from 'lucide-react'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
 import { TEMPLATES, type Template } from './templates'
 
@@ -95,7 +95,7 @@ function TemplateCard({ template, seed, onPick, wide }: CardProps) {
       />
       {/* -ml-2.5: a 56px Buddy's body starts ~10px into its box; this puts it on the title's left edge. */}
       <span className={cn('relative block flex-none', !wide && '-ml-2.5')}>
-        <Orb hue={template.hue} size={56} seed={seed} className="block" />
+        <Buddy hue={template.hue} size={56} seed={seed} className="block" />
       </span>
       <span className={cn('relative flex min-w-0 flex-col', !wide && 'mt-4')}>
         <span className="text-body font-semibold tracking-[-0.015em]">{template.title}</span>

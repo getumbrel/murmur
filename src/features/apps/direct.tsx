@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { Check, Plus } from 'lucide-react'
 import { Button } from '@/ui/button'
 import { ConfirmCard } from '@/ui/confirm-card'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { Spinner } from '@/ui/spinner'
 import { Toggle } from '@/ui/toggle'
 import { Segmented } from '@/ui/segmented'
@@ -507,7 +507,7 @@ function ShareChip({ agent, app }: { agent: Agent; app: CatalogApp }) {
       )}
       style={{ '--hue': agent.hue } as CSSProperties}
     >
-      <Orb hue={agent.hue} seed={agent.id} size={24} state={connection?.phase === 'done' ? 'done' : 'idle'} />
+      <Buddy hue={agent.hue} seed={agent.id} size={24} state={connection?.phase === 'done' ? 'done' : 'idle'} />
       <span className="max-w-28 truncate font-medium">{agent.name}</span>
       <span className="grid size-4 place-items-center text-ink-3">
         <AnimatePresence mode="popLayout" initial={false}>

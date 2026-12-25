@@ -1,6 +1,6 @@
 import { motion } from 'motion/react'
 import { CalendarDays, Lightbulb, PenLine } from 'lucide-react'
-import { Orb, type OrbState } from '@/ui/orb'
+import { Buddy, type BuddyState } from '@/ui/buddy'
 import { templateStarters, type Starter } from '@/features/templates/templates'
 
 const STARTERS: readonly Starter[] = [
@@ -13,11 +13,11 @@ type Props = {
   agent: { id: string; name: string; hue: number; role: string; template?: string }
   onStart: (prompt: string) => void
   /** e.g. 'listening' while you type the first message. */
-  orb?: OrbState
+  buddy?: BuddyState
 }
 
 /** A new chat: the agent says hello and offers a few ways in. */
-export function EmptyState({ agent, onStart, orb }: Props) {
+export function EmptyState({ agent, onStart, buddy }: Props) {
   return (
     // Give the greeting its own scroll area. It starts at the face even
     // when the thread underneath is following the bottom. Borrow the
@@ -34,7 +34,7 @@ export function EmptyState({ agent, onStart, orb }: Props) {
           aria-hidden
           className="pointer-events-none absolute -inset-6 [@media(max-height:600px)]:-inset-3 rounded-full bg-[radial-gradient(closest-side,var(--accent-soft),transparent)]"
         />
-        <Orb hue={agent.hue} size={96} seed={agent.id} state={orb} />
+        <Buddy hue={agent.hue} size={96} seed={agent.id} state={buddy} />
       </motion.div>
       <h2 className="mt-6 [@media(max-height:700px)]:mt-3 max-w-full animate-rise text-title font-semibold tracking-[-0.02em] text-balance break-words [animation-delay:80ms]">
         Hi, I’m {agent.name}

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import type { ChatItem, WakeReason } from './types'
 import { ToolIcon } from './tool-icon'
 
@@ -19,7 +19,7 @@ const SAID: Record<Exclude<WakeReason, 'helpers'>, string> = {
  */
 export function WakeLine({ item, hue, seed }: { item: Of<'wake'>; hue: number; seed?: string }) {
   if (item.reason === 'helpers') return null
-  let mark: ReactNode = <Orb hue={hue} size={20} seed={seed} />
+  let mark: ReactNode = <Buddy hue={hue} size={20} seed={seed} />
   if (item.reason === 'command')
     mark = (
       <span className="flex size-5 items-center justify-center rounded-full bg-fill-2 text-ink-2">

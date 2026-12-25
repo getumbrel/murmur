@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowUpRight, Check, X } from 'lucide-react'
 import { Button } from '@/ui/button'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { UmbrelIcon } from '@/ui/brand'
 import { cn } from '@/lib/cn'
 import { umbrelApp } from '@/lib/device'
@@ -186,7 +186,7 @@ function UmbrelKeyCard({
           className="relative"
           style={phase === null ? ({ '--bd-gaze-x': -0.06, '--bd-lean': '-5deg' } as CSSProperties) : undefined}
         >
-          <Orb
+          <Buddy
             hue={agent.hue}
             seed={agent.id}
             size={36}

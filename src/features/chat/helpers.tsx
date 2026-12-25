@@ -1,7 +1,7 @@
 import { useEffect, useState, type RefObject } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Check, X } from 'lucide-react'
-import { Orb, type OrbState } from '@/ui/orb'
+import { Buddy, type BuddyState } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
 import { useNow } from '@/lib/use-now'
 import type { ChatItem, Speaker } from './types'
@@ -17,7 +17,7 @@ const pop = { type: 'spring', duration: 0.42, bounce: 0.45 } as const
 /** Kin of the agent: its hue, nudged a little for each helper. */
 const kin = (hue: number, i: number) => (hue + 24 * (i + 1)) % 360
 
-const FACE: Record<HelperItem['status'], OrbState> = {
+const FACE: Record<HelperItem['status'], BuddyState> = {
   running: 'working',
   done: 'idle',
   error: 'error',
@@ -124,7 +124,7 @@ function Huddle({ items, agent, hue, size }: { items: HelperItem[]; agent?: Spea
   const ok = items.every((h) => h.status === 'done')
   return (
     <span className="flex flex-none items-end" aria-hidden>
-      <Orb hue={hue} size={size} seed={agent?.id} state={ok ? 'done' : 'idle'} className="relative z-10" />
+      <Buddy hue={hue} size={size} seed={agent?.id} state={ok ? 'done' : 'idle'} className="relative z-10" />
       <Faces items={items} hue={hue} size={Math.round(size * 0.68)} className="-ml-1.5" />
     </span>
   )
@@ -145,7 +145,7 @@ function Faces({
     <span className={cn('flex flex-none items-end', className)} aria-hidden>
       {items.slice(0, 4).map((h, i) => (
         <span key={h.id} className="relative" style={{ marginLeft: i ? -Math.round(size * 0.3) : 0, zIndex: 4 - i }}>
-          <Orb hue={kin(hue, i)} size={size} seed={h.subagentId} state={FACE[h.status]} />
+          <Buddy hue={kin(hue, i)} size={size} seed={h.subagentId} state={FACE[h.status]} />
         </span>
       ))}
     </span>
@@ -238,7 +238,7 @@ function Tile({
       transition={reduce ? { duration: 0.15 } : { ...arrive, delay: Math.min(i, 4) * 0.06 }}
       className="group/helper flex items-start gap-3 rounded-[14px] bg-elevated py-2.5 pr-2.5 pl-3 shadow-[inset_0_0_0_0.5px_var(--line)]"
     >
-      <Orb hue={kin(hue, i)} size={24} seed={h.subagentId} state={FACE[h.status]} className="mt-px flex-none" />
+      <Buddy hue={kin(hue, i)} size={24} seed={h.subagentId} state={FACE[h.status]} className="mt-px flex-none" />
       <div className="min-w-0 flex-1">
         <p title={goal} className="line-clamp-2 text-footnote text-ink sm:line-clamp-1">
           {goal}
@@ -354,7 +354,7 @@ export function HelpersBack({ items, back, hue }: { items: HelperItem[]; back: W
     >
       <span className="flex flex-none -space-x-1.5">
         {faces.slice(0, 4).map((h, i) => (
-          <Orb key={h.id} hue={kin(hue, i)} size={20} seed={h.subagentId} state={FACE[h.status]} />
+          <Buddy key={h.id} hue={kin(hue, i)} size={20} seed={h.subagentId} state={FACE[h.status]} />
         ))}
       </span>
       <span className="truncate">{[doneLine(all, ok), away].filter(Boolean).join(' · ')}</span>

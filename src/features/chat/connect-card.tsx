@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Check } from 'lucide-react'
 import { Button } from '@/ui/button'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
 import type { Agent } from '@/state/agents'
 import { openSignInTab } from '@/state/apps'
@@ -107,7 +107,7 @@ function Card({ card, agent }: { card: ChatConnect; agent: Agent }) {
           />
         </span>
         <span className="relative">
-          <Orb hue={agent.hue} seed={agent.id} size={36} state={done ? 'done' : broke ? 'idle' : 'waiting'} />
+          <Buddy hue={agent.hue} seed={agent.id} size={36} state={done ? 'done' : broke ? 'idle' : 'waiting'} />
           <AnimatePresence>
             {done && (
               <motion.span

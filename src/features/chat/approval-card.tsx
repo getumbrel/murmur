@@ -2,7 +2,7 @@ import { memo, useLayoutEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import * as Popover from '@radix-ui/react-popover'
 import { Ban, Check, Clock, Ellipsis, LockKeyhole } from 'lucide-react'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { Button, IconButton } from '@/ui/button'
 import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
@@ -114,7 +114,7 @@ function Card({
       className="@container/card rounded-xl bg-elevated p-4 shadow-[inset_0_0_0_0.5px_var(--line-strong)]"
     >
       <div className="flex items-center gap-3">
-        <Orb hue={hue} size={28} state="waiting" seed={seed} />
+        <Buddy hue={hue} size={28} state="waiting" seed={seed} />
         <h3 className="min-w-0 flex-1 text-subhead font-semibold tracking-[-0.01em]">{item.title}</h3>
         {(forChat || stopAsking) && (
           <Popover.Root>

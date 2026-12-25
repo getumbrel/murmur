@@ -1,7 +1,7 @@
 import { memo, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { Check, EyeOff } from 'lucide-react'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { Button } from '@/ui/button'
 import { cn } from '@/lib/cn'
 import type { ChatItem, Speaker } from '@/features/chat/types'
@@ -87,7 +87,7 @@ function Asking({
   return (
     <motion.div {...arrive} className="rounded-xl bg-elevated p-4 shadow-[inset_0_0_0_0.5px_var(--line-strong)]">
       <div className="flex items-center gap-3">
-        <Orb hue={hue} size={28} state="waiting" seed={seed} />
+        <Buddy hue={hue} size={28} state="waiting" seed={seed} />
         <h3 className="min-w-0 flex-1 text-subhead font-semibold tracking-[-0.01em]">
           {yours
             ? 'You’re in control'

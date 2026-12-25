@@ -34,7 +34,7 @@ type Props = {
   backHint?: string
 }
 
-const ORB_STATE: Record<GroupActivity['phase'], BuddyState> = {
+const FACE: Record<GroupActivity['phase'], BuddyState> = {
   thinking: 'thinking',
   working: 'working',
   replying: 'speaking',
@@ -157,7 +157,7 @@ export function GroupHeader({
                 members={group.members}
                 size={34}
                 max={4}
-                active={active ? { id: active.member.id, state: ORB_STATE[active.phase] } : undefined}
+                active={active ? { id: active.member.id, state: FACE[active.phase] } : undefined}
                 listening={listening}
                 mentioned={mentioned}
               />

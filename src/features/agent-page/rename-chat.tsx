@@ -2,7 +2,7 @@ import { useState, type CSSProperties } from 'react'
 import { motion, useAnimationControls } from 'motion/react'
 import { Button } from '@/ui/button'
 import { TextField } from '@/ui/field'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { Sheet } from '@/ui/sheet'
 import { titleTaken } from '@/state/chats'
 import type { Agent } from '@/state/agents'
@@ -67,7 +67,7 @@ export function RenameChatSheet({ agent, chat, onClose, onRename }: Props) {
           void save()
         }}
       >
-        <Orb hue={agent.hue} size={64} seed={agent.id} />
+        <Buddy hue={agent.hue} size={64} seed={agent.id} />
         <motion.div animate={shake} className="mt-6 w-full">
           <TextField
             value={name}

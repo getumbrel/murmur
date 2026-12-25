@@ -7,7 +7,7 @@ import { firstHermes, hermesOf, homeOf } from '@/hermes/instance'
 import { troubleOf, useHermesIds, useServers, type HermesConnection, type Trouble } from '@/state/connection'
 import { useAway, type Away } from '@/state/reach'
 import { Spinner } from '@/ui/spinner'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
 import { isBuiltinHermes, isUmbrelHermes, troubleLine } from '@/features/connection/describe'
 import { useAwayWords } from '@/features/connection/away-words'
@@ -354,7 +354,7 @@ function Pill({ children }: { children: ReactNode }) {
 
 function Glyph({ phase }: { phase: Phase }) {
   return phase === 'lost' ? (
-    <Orb hue={278} size={22} state="offline" seed="murmur" />
+    <Buddy hue={278} size={22} state="offline" seed="murmur" />
   ) : phase === 'back' || phase === 'hidden' ? (
     <Tick />
   ) : (

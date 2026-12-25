@@ -8,8 +8,6 @@ import './buddy.css'
 // for the parts that move), so it's crisp from 20px to 200px and every agent
 // gets its own colour from `hue`. All motion is CSS transform/opacity on
 // composited layers; the SVG itself never repaints while animating.
-//
-// Drop-in for the Orb: same props, same states (see BuddyState).
 
 export type BuddyState =
   'idle' | 'listening' | 'speaking' | 'thinking' | 'working' | 'waiting' | 'done' | 'error' | 'offline'
@@ -411,7 +409,7 @@ function MovingBuddy({ hue, size = 44, state = 'idle', seed = '', className, lab
 
 // ── Groups ───────────────────────────────────────────────────────────────────
 // Buddies in a group lean on one another. Leaning and gazing are driven by two
-// inherited custom properties, so Buddy keeps the Orb's exact props:
+// inherited custom properties, so Buddy's own props stay as they are:
 //   --bd-lean    extra rotation about the feet (deg; + leans right)
 //   --bd-gaze-x  extra eye shift (fraction of the buddy's size; + looks right)
 

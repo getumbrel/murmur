@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Button } from '@/ui/button'
 import { Label, TextField } from '@/ui/field'
 import { CheckRow } from '@/ui/list'
-import { Orb, OrbStack } from '@/ui/orb'
+import { Buddy, BuddyStack } from '@/ui/buddy'
 import { Sheet } from '@/ui/sheet'
 import { cn } from '@/lib/cn'
 import { joinNames } from '@shared/groups.ts'
@@ -65,7 +65,7 @@ export function NewGroupSheet({ open, onOpenChange, agents, onCreate, submitting
         on={on}
         disabled={disabled}
         onToggle={() => toggle(agent.id)}
-        icon={<Orb hue={agent.hue} size={28} seed={agent.id} className={cn('transition-opacity', disabled && 'opacity-40')} />}
+        icon={<Buddy hue={agent.hue} size={28} seed={agent.id} className={cn('transition-opacity', disabled && 'opacity-40')} />}
         title={agent.name}
       />
     )
@@ -98,9 +98,9 @@ export function NewGroupSheet({ open, onOpenChange, agents, onCreate, submitting
               {members.length === 0 ? (
                 <span className="block size-14 rounded-full border-[1.5px] border-dashed border-line-strong" />
               ) : members.length === 1 ? (
-                <Orb hue={members[0].hue} size={56} seed={members[0].id} />
+                <Buddy hue={members[0].hue} size={56} seed={members[0].id} />
               ) : (
-                <OrbStack hues={members.map((m) => m.hue)} seeds={members.map((m) => m.id)} size={80} />
+                <BuddyStack hues={members.map((m) => m.hue)} seeds={members.map((m) => m.id)} size={80} />
               )}
             </motion.div>
           </AnimatePresence>

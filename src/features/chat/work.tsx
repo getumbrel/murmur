@@ -2,7 +2,7 @@ import { Fragment, memo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Ban, ChevronRight, Clock, ShieldCheck, Sparkle, X } from 'lucide-react'
 import { FileProblem } from './file-problem'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
 import type { ChatItem } from './types'
 import { didSummary, pastLabel, toolCategory } from './tool-labels'
@@ -106,7 +106,7 @@ export function Work({ items, live, hue, seed, stoppedAfter }: { items: WorkItem
           !line && canOpen && 'hover:text-ink-2',
         )}
       >
-        {line && <Orb hue={hue} size={18} state={line.state} seed={seed} className="flex-none" />}
+        {line && <Buddy hue={hue} size={18} state={line.state} seed={seed} className="flex-none" />}
         <span className="relative min-w-0 overflow-hidden" aria-live="polite">
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.span

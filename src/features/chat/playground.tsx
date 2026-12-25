@@ -10,7 +10,7 @@
 // (an agent with no model yet).
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { Segmented } from '@/ui/segmented'
 import { useIsWide } from '@/lib/use-media'
 import { cn } from '@/lib/cn'
@@ -1102,7 +1102,7 @@ function Chat({ scene }: { scene: Scene }) {
       ) : (
         <ChatHeader
           agent={agent}
-          orb={away ? 'offline' : busy ? 'working' : 'idle'}
+          buddy={away ? 'offline' : busy ? 'working' : 'idle'}
           subtitle={params0.get('chat') ?? 'Async errors in Rust'}
           showBack={!wide}
           onNewChat={() => toast('A new chat starts here.')}
@@ -1174,7 +1174,7 @@ function Chat({ scene }: { scene: Scene }) {
         }
         emptyState={
           <div className="flex flex-col items-center gap-4 pb-16 text-center">
-            <Orb hue={ATLAS.hue} size={96} seed="atlas" />
+            <Buddy hue={ATLAS.hue} size={96} seed="atlas" />
             <div>
               <h2 className="text-title font-semibold tracking-[-0.02em]">Atlas</h2>
               <p className="mt-1 max-w-72 text-subhead text-balance text-ink-2">

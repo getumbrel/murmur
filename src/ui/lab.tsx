@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Toaster, toast } from 'sonner'
 import { Plus, Settings } from 'lucide-react'
 import { Button, IconButton } from './button'
-import { Orb, OrbStack, type OrbState } from './orb'
+import { Buddy, BuddyStack, type BuddyState } from './buddy'
 import { Sheet } from './sheet'
 import { Segmented } from './segmented'
 import { Toggle } from './toggle'
@@ -15,7 +15,7 @@ import * as Icons from './icons'
 import { Island } from '@/screens/connection-banner'
 import '../styles.css'
 
-const STATES: OrbState[] = [
+const STATES: BuddyState[] = [
   'idle',
   'listening',
   'thinking',
@@ -43,7 +43,7 @@ function Lab() {
   return (
     <div className="mx-auto max-w-3xl space-y-10 px-4 py-8">
       <Island phase={island} />
-      <Section title="Orb" id="orbs">
+      <Section title="Buddy" id="buddies">
         <div className="overflow-x-auto">
           <table className="border-separate border-spacing-x-3 border-spacing-y-2">
             <tbody>
@@ -52,7 +52,7 @@ function Lab() {
                   <td className="pr-2 text-footnote text-ink-2">{s}</td>
                   {SIZES.map((size, i) => (
                     <td key={size} className="align-middle">
-                      <Orb hue={[278, 192, 28, 128][i]} size={size} state={s} seed={s + size} />
+                      <Buddy hue={[278, 192, 28, 128][i]} size={size} state={s} seed={s + size} />
                     </td>
                   ))}
                 </tr>
@@ -61,10 +61,10 @@ function Lab() {
           </table>
         </div>
         <div className="mt-4 flex items-center gap-4">
-          <OrbStack hues={[278, 160, 28]} size={44} />
-          <OrbStack hues={[222, 338]} size={44} />
+          <BuddyStack hues={[278, 160, 28]} size={44} />
+          <BuddyStack hues={[222, 338]} size={44} />
           {[278, 250, 222, 192, 160, 128, 82, 52, 28, 4, 338, 308].map((h) => (
-            <Orb key={h} hue={h} size={28} seed={String(h)} />
+            <Buddy key={h} hue={h} size={28} seed={String(h)} />
           ))}
         </div>
       </Section>

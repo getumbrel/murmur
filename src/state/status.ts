@@ -1,4 +1,4 @@
-// What each agent is doing right now, for the roster's orbs and activity lines.
+// What each agent is doing right now, for the roster's Buddies and activity lines.
 //
 // Chats open in Murmur report through the chat store. Chats running elsewhere
 // (Hermes Desktop, the CLI, another tab) are picked up from Hermes's list of
@@ -11,7 +11,7 @@ import { changedProfiles, covered, type ActiveList } from '@shared/chat-wire.ts'
 import { chatModel, gateway, rpc, type GatewayEvent } from '@/hermes/gateway'
 import { besideReply, clearUnread, useChats, type Chat } from '@/state/chats'
 import { secretAskText } from '@shared/notes.ts'
-import type { OrbState } from '@/ui/orb'
+import type { BuddyState } from '@/ui/buddy'
 import { agentIdOn, firstHermes, hermesIds, hermesOf, onHermesIds, profileOf } from '@/hermes/instance'
 import { rowKey } from '@/features/home/keep-same'
 import { everyHermes } from '@/hermes/kept'
@@ -29,7 +29,7 @@ type Store = {
   remote: Record<string, Remote>
   /** The same key → agent id, once known. */
   owners: Record<string, string>
-  /** Agents that just finished a reply, so their orb can smile for a moment. */
+  /** Agents that just finished a reply, so their Buddy can smile for a moment. */
   finished: Record<string, true>
   /** Hermes has been asked which chats are mid-turn, since this page loaded, and the asking is over. */
   heard: boolean
@@ -291,7 +291,7 @@ export function onChatMoment(fn: (moment: ChatMoment) => void) {
 // ── Reading ─────────────────────────────────────────────────────────────────
 
 export type AgentStatus = {
-  state: OrbState
+  state: BuddyState
   /** Present-tense words for what it's doing: "Searching the web". */
   activity?: string
   /** The chat it's busy in, if any. */
@@ -354,7 +354,7 @@ export function useAgentStatus(agentId: string): AgentStatus {
       const best = busiest(chatsOf(s.chats, agentId), agentId, connected)
       if (!best) return { state: undefined, activity: undefined, chatId: undefined }
       const state = best.status === 'thinking' ? 'thinking' : best.status
-      return { state: state as OrbState, activity: best.status === 'error' ? undefined : activityOf(best), chatId: best.id }
+      return { state: state as BuddyState, activity: best.status === 'error' ? undefined : activityOf(best), chatId: best.id }
     }),
   )
   const remote = useStatus(

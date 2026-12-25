@@ -30,7 +30,6 @@ import {
   SquarePen,
   Trash2,
 } from 'lucide-react'
-import { Orb, OrbStack } from '@/ui/orb'
 import { Buddy, BuddyStack } from '@/ui/buddy'
 import { Button } from '@/ui/button'
 import { fetchAgentChats, useAgents, type Agent } from '@/state/agents'
@@ -400,7 +399,7 @@ export function OutOfReach({ density }: { density: Density }) {
         density === 'roomy' ? 'px-10 pt-16' : 'px-4 pt-10',
       )}
     >
-      <Orb hue={278} size={density === 'roomy' ? 52 : 40} state="offline" seed="murmur" />
+      <Buddy hue={278} size={density === 'roomy' ? 52 : 40} state="offline" seed="murmur" />
       <p className={cn('mt-4 font-semibold tracking-[-0.015em]', density === 'roomy' ? 'text-body' : 'text-subhead')}>
         {away === 'offline' ? 'You’re offline' : away === 'murmur' ? 'Can’t reach Murmur' : 'Can’t reach Hermes'}
       </p>
@@ -519,7 +518,7 @@ function noteArrivals(keys: string[]) {
 const arriving = (key: string) => Date.now() - (arrivedAt.get(key) ?? 0) < 1500
 const freshArrival = (key: string) => !greeted.has(key) && Date.now() - (arrivedAt.get(key) ?? 0) < 90_000
 
-/** A soft ring that blooms once around a newcomer's orb. */
+/** A soft ring that blooms once around a newcomer's Buddy. */
 function Halo({ id }: { id: string }) {
   useEffect(() => {
     greeted.add(id)
@@ -679,7 +678,7 @@ const AgentRow = memo(function AgentRow({
             face={
               <span className={cn('relative flex-none', roomy && 'my-2.5')}>
                 {halo && <Halo id={agent.id} />}
-                <Orb still={still} hue={agent.hue} size={roomy ? 52 : 40} state={unreachable ? 'offline' : status.state} seed={agent.id} />
+                <Buddy still={still} hue={agent.hue} size={roomy ? 52 : 40} state={unreachable ? 'offline' : status.state} seed={agent.id} />
               </span>
             }
             name={agent.name}
@@ -793,7 +792,7 @@ const GroupRowView = memo(function GroupRowView({
             face={
               <span className={cn('relative flex-none [&_.buddy]:block', roomy && 'my-2.5')}>
                 {halo && <Halo id={`group:${group.id}`} />}
-                <OrbStack still={still} hues={group.memberHues} seeds={group.memberIds} size={size}
+                <BuddyStack still={still} hues={group.memberHues} seeds={group.memberIds} size={size}
                   states={away || problem ? group.memberHues.map(() => 'offline') : undefined} />
               </span>
             }

@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { Check, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useQueryClient } from '@tanstack/react-query'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { Button } from '@/ui/button'
 import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
@@ -54,7 +54,7 @@ export function RequestCard({
       )}
     >
       <span className="relative flex-none">
-        <Orb hue={agent.hue} size={roomy ? 40 : 32} state={allowed ? 'done' : 'waiting'} seed={agent.id} />
+        <Buddy hue={agent.hue} size={roomy ? 40 : 32} state={allowed ? 'done' : 'waiting'} seed={agent.id} />
         <span className="absolute -right-1 -bottom-0.5">
           <PlatformGlyph platform={request.platform} size={roomy ? 17 : 15} />
         </span>

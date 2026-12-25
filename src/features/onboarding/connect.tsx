@@ -12,7 +12,7 @@ import {
 import { Button } from '@/ui/button'
 import { ChipIcon, KeyIcon, ModelServerIcon, SparkIcon } from '@/ui/icons'
 import { TextField } from '@/ui/field'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { Spinner } from '@/ui/spinner'
 import { cn } from '@/lib/cn'
 import { useNow } from '@/lib/use-now'
@@ -415,7 +415,7 @@ export function ChatGPTPanel({ flow, onStart, onDone }: { flow: ChatGPTFlow; onS
                   animate={{ scale: 1 }}
                   transition={{ type: 'spring', duration: 0.6, bounce: 0.35 }}
                 >
-                  <Orb hue={150} size={64} state="done" seed="chatgpt" />
+                  <Buddy hue={150} size={64} state="done" seed="chatgpt" />
                 </motion.span>
               </span>
               <p className="mt-4 animate-rise text-body font-semibold [animation-delay:120ms]">You’re connected</p>
@@ -555,7 +555,7 @@ function ChatGPTError({ error, onRetry }: { error: Extract<ChatGPTFlow, { status
 
   return (
     <div className="flex flex-col items-center pt-2 text-center">
-      <Orb
+      <Buddy
         hue={278}
         size={48}
         state={error.kind === 'device_login_disabled' ? 'waiting' : error.kind === 'expired' ? 'offline' : 'error'}
@@ -839,7 +839,7 @@ function ModelCard({
     <>
       <span className="relative flex-none">
         {setup?.stage === 'ready' && <Bloom />}
-        <Orb hue={model.hue} size={44} state={state} seed={model.id} />
+        <Buddy hue={model.hue} size={44} state={state} seed={model.id} />
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2">

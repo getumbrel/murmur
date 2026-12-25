@@ -11,7 +11,6 @@ let groupsAt = 1
 vi.mock('@/state/agents',()=>({useAgents:()=>roster,useAgentsAsTheyAre:()=>roster.dataUpdatedAt>0?roster.data:undefined}))
 vi.mock('@/state/groups',()=>({useGroupHosts:()=>['vps'],useGroupSummaries:()=>({isPending:false,isSuccess:true,dataUpdatedAt:groupsAt,data:[]}),foldGroups:()=>[]}))
 vi.mock('@/state/sections',()=>({useSections:()=>[]}))
-vi.mock('@/ui/orb',()=>({Orb:()=>null}))
 vi.mock('@/features/templates/templates',()=>({TEMPLATES:[0,1,2,3].map(id=>({id,hue:22}))}))
 setHermesIds(['env','vps'])
 function Picker() {

@@ -139,7 +139,7 @@ const pendingLooks = () => looks.all()
 
 const setPendingLook = (id: string, meta?: Record<string, unknown>) => looks.set(id, meta)
 
-/** The orb's own colour (oklch 0.66 0.17 h) as hex, for Bot Mode's `color`. */
+/** The Buddy's own colour (oklch 0.66 0.17 h) as hex, for Bot Mode's `color`. */
 export function hueHex(hue: number): string {
   const h = (hue * Math.PI) / 180
   const L = 0.66, A = 0.17 * Math.cos(h), B = 0.17 * Math.sin(h)

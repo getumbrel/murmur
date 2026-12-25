@@ -19,7 +19,7 @@ import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/
 import { ArrowDown, Check, CircleAlert, Clock3, Copy, Moon, PencilLine } from 'lucide-react'
 import { useStickToBottom } from 'use-stick-to-bottom'
 import { markPlace, readingAt, readingWindow, watchPosition, type Reading } from '@/lib/restore'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { Button } from '@/ui/button'
 import { Spinner } from '@/ui/spinner'
 import { cn } from '@/lib/cn'
@@ -476,7 +476,7 @@ type Props = Handlers &
     stream?: WordStream
     items: ChatItem[]
     busy: boolean
-    /** The agent this chat is with; colours the working orb in one-to-one chats. */
+    /** The agent this chat is with; colours the working Buddy in one-to-one chats. */
     agent?: Speaker
     emptyState?: ReactNode
     /** Above the first message, scrolling with them: what a routine's run was for. */
@@ -1860,7 +1860,7 @@ const Turn = memo(function Turn({
 function SpeakerName({ speaker }: { speaker: Speaker }) {
   return (
     <div className="-mb-1 flex items-center gap-2">
-      <Orb hue={speaker.hue} size={24} seed={speaker.id} />
+      <Buddy hue={speaker.hue} size={24} seed={speaker.id} />
       <span className="text-subhead font-semibold tracking-[-0.01em] text-accent">{speaker.name}</span>
     </div>
   )

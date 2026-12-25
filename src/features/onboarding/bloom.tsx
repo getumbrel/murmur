@@ -1,8 +1,8 @@
 import { motion } from 'motion/react'
 
-// A one-time celebration around an orb: two soft rings ripple outward over a
+// A one-time celebration around a Buddy: two soft rings ripple outward over a
 // brief glow, in the surrounding accent. Place inside a `relative` box the
-// orb's size. Under reduced motion it simply isn't there.
+// Buddy's size. Under reduced motion it simply isn't there.
 
 const ease = [0.16, 1, 0.3, 1] as const
 

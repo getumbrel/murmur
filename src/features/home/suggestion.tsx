@@ -2,7 +2,7 @@ import { usePrefersReducedMotion } from '@/lib/use-media'
 import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import { X } from 'lucide-react'
-import { Orb } from '@/ui/orb'
+import { Buddy } from '@/ui/buddy'
 import { useAgents } from '@/state/agents'
 import { sameHermes } from '@/hermes/instance'
 import { useGroupSummaries } from '@/state/groups'
@@ -137,7 +137,7 @@ export function Suggestion({ density, onNewAgent, onNewGroup, onNewSection }: Pr
   )
 }
 
-/** A few orbs huddled at the card's bottom edge, peeking up to say hello. */
+/** A few Buddies huddled at the card's bottom edge, peeking up to say hello. */
 function Peek({ faces, small }: { faces: { id: string; hue: number }[]; small?: boolean }) {
   const k = small ? 0.72 : 1
   // Biggest in the middle, in front; the others lean in from either side.
@@ -167,7 +167,7 @@ function Peek({ faces, small }: { faces: { id: string; hue: number }[]; small?: 
               className="block transition-transform duration-300 ease-[var(--ease-out)] group-hover/tip:-translate-y-1"
               style={{ transitionDelay: `${i * 40}ms` }}
             >
-              <Orb hue={f.hue} size={Math.round(s.size * k)} seed={f.id} />
+              <Buddy hue={f.hue} size={Math.round(s.size * k)} seed={f.id} />
             </span>
           </motion.span>
         )

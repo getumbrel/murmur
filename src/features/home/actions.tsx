@@ -10,7 +10,7 @@ import { exportWithToast, useImportAgent } from '@/features/agents/import-agent'
 import { NewAgentSheet } from '@/features/templates/new-agent-sheet'
 import { Button } from '@/ui/button'
 import { TextField } from '@/ui/field'
-import { Orb, OrbStack } from '@/ui/orb'
+import { Buddy, BuddyStack } from '@/ui/buddy'
 import { Sheet } from '@/ui/sheet'
 import {
   agentsKey,
@@ -58,7 +58,7 @@ export function useAgentActions() {
   const [groupOpen, setGroupOpen] = useState(false)
   const [groupName, setGroupName] = useState('')
   const [busy, setBusy] = useState(false)
-  // Just made: the preview orb gets its moment before the sheet lets go.
+  // Just made: the preview Buddy gets its moment before the sheet lets go.
   const [born, setBorn] = useState(false)
   // Who a new group could have: agents on a server that hosts groups and has two of them.
   const groupable = useGroupCandidates()
@@ -81,7 +81,7 @@ export function useAgentActions() {
   // A fresh agent gets a colour nobody else is wearing yet.
   const freeHue = HUES.find((h) => !agents.some((a) => a.hue === h)) ?? HUES[agents.length % HUES.length]
 
-  // Creating is a small ceremony: the preview orb smiles, the sheet slips
+  // Creating is a small ceremony: the preview Buddy smiles, the sheet slips
   // away, the newcomer springs into the roster with a halo, then its chat opens.
   const create = async (draft: AgentDraft, hermes: string | null) => {
     setBusy(true)
@@ -365,7 +365,7 @@ export function useAgentActions() {
             className="hue-scope flex flex-col items-center pt-2 text-center"
             style={{ '--hue': deleting.hue } as CSSProperties}
           >
-            <Orb hue={deleting.hue} size={64} seed={deleting.id} />
+            <Buddy hue={deleting.hue} size={64} seed={deleting.id} />
             <p
               aria-hidden
               className="mt-4 w-full text-title font-semibold tracking-[-0.02em] text-balance [overflow-wrap:anywhere]"
@@ -400,7 +400,7 @@ export function useAgentActions() {
             }}
           >
             <span className="[&_.buddy]:block">
-              <OrbStack hues={group.row.memberHues} seeds={group.row.memberIds} size={64} />
+              <BuddyStack hues={group.row.memberHues} seeds={group.row.memberIds} size={64} />
             </span>
             <TextField
               value={groupName}
@@ -421,7 +421,7 @@ export function useAgentActions() {
         {group?.mode === 'delete' && (
           <div className="flex flex-col items-center pt-2 text-center">
             <span className="[&_.buddy]:block">
-              <OrbStack hues={group.row.memberHues} seeds={group.row.memberIds} size={64} />
+              <BuddyStack hues={group.row.memberHues} seeds={group.row.memberIds} size={64} />
             </span>
             <p
               aria-hidden
