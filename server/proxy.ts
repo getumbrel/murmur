@@ -16,8 +16,20 @@ import { noteIfRestart } from './restarts.ts'
 const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer'])
 // Browser-side identity never reaches Hermes; Murmur speaks for the browser.
 // Forwarding headers go too: Hermes trusts them from loopback, and they would
-// let the browser pick the client address Hermes sees.
-const STRIP = new Set(['host', 'cookie', 'origin', 'referer', 'authorization', 'x-hermes-session-token', 'forwarded', 'x-real-ip', 'x-murmur-address'])
+// let the browser pick the client address Hermes sees. And Hermes answers as it
+// is: Murmur does the compressing, smaller than the gzip Hermes 1.1 would send.
+const STRIP = new Set([
+  'host',
+  'cookie',
+  'origin',
+  'referer',
+  'authorization',
+  'x-hermes-session-token',
+  'forwarded',
+  'x-real-ip',
+  'x-murmur-address',
+  'accept-encoding',
+])
 const stripped = (key: string) => HOP_BY_HOP.has(key) || STRIP.has(key) || key.startsWith('x-forwarded-')
 // Only server/anywhere.ts itself may send this header (MARK); never let Hermes spoof it.
 const ANYWHERE_MARK = 'murmur-anywhere'

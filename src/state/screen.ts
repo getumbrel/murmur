@@ -337,10 +337,10 @@ async function showBrowser(profile: string, plugin: Plugin) {
 export const SCREEN_PLUGIN_SOURCE = {
   repo: 'getumbrel/hermes-agent-umbrel',
   path: 'umbrel-context/plugins/murmur-screen',
-  // v1.0.8-3 (Hermes's installer takes only a full commit)
-  ref: '968246c8a96f2dbe273333980ccfb3583fbe1a5c',
+  // v1.1.1-1 (Hermes's installer takes only a full commit)
+  ref: '0da59892786e51fc86ebd35ec65312f377752d01',
   /** The version its plugin.yaml has there: what tells an older copy from this one. */
-  version: '1.1.1',
+  version: '1.1.2',
 } as const
 
 /**

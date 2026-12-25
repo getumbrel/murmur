@@ -167,6 +167,8 @@ const releases = new Map<string, ReadonlySet<string>>([
   ['1.0.6', since105],
   ['1.0.7', since105],
   ['1.0.8', since105],
+  ['1.1.0', since105],
+  ['1.1.1', since105],
 ])
 
 export function terminalRules(version?: string) {

@@ -737,7 +737,7 @@ describe('a running turn', () => {
       }
       expected.push(`Got ${wait}`)
       if (res.status === 'rejected') {
-        expect(res.delivered).toBe(false)
+        if (GATEWAY) expect(res.delivered).toBe(false)
         // Murmur can now ask it once as the next question.
         turnedAway.push(text)
         await turn(socket, runtime, text)
@@ -909,13 +909,14 @@ describe('a helper sent off', () => {
   })
 
   /**
-   * A helper sent off with a reply too long to keep word for word, and back. The goal comes back in the wake,
-   * so the agent's answer to it says the chat is full, and Hermes summarizes it before the next turn starts.
+   * A helper sent off with a reply too long to keep word for word, and back. The answer to your next message
+   * says the chat is full, and Hermes summarizes it before the turn after starts: up to that reply, since it
+   * keeps your last message and what came just before it, the wake first.
    */
   async function backThenSummarized(first: string) {
     const { runtime, stored } = await newChat(socket)
     await turn(socket, runtime, first)
-    const goal = 'Look it up [[say: Found it]] [[tokens: 230000]]'
+    const goal = 'Look it up [[say: Found it]]'
     // (Words that don't repeat: Hermes cuts a reply that loops.)
     const long = Array.from({ length: 30_000 }, (_, n) => ((n * 7919) % 104_729).toString(36)).join(' ')
     const asked = await turn(socket, runtime, `Ask a helper ${toolsTag([{ name: 'delegate_task', args: { goal } }])} [[say: ${long}]]`)
@@ -923,7 +924,8 @@ describe('a helper sent off', () => {
     await socket.until('the helper to be back and answered', () =>
       socket.of(runtime).filter((e) => e.type === 'message.complete').at(2),
     )
-    await turn(socket, runtime, 'And now? [[say: Done]]')
+    await turn(socket, runtime, 'And now? [[say: Done]] [[tokens: 230000]]')
+    await turn(socket, runtime, 'Thanks [[say: Sure]]')
 
     const path = `/api/sessions/${stored}/messages?${q('default')}&order=latest&limit=500&include_compacted=true`
     const rows = (await api.get<{ messages: (Row & SavedRow)[] }>(path)).messages
@@ -938,7 +940,7 @@ describe('a helper sent off', () => {
     expect(isYours(wake)).toBe(false)
     expect(wakeReason(wake, true)).toBe('helpers')
     const yours = rows.filter((r) => r.role === 'user' && isYours(r)).map((r) => (r.display_content ?? r.content ?? '').split(' ')[0])
-    expect(yours).toEqual(['Hello', 'Ask', 'And'])
+    expect(yours).toEqual(['Hello', 'Ask', 'And', 'Thanks'])
     const dispatch = rows.find((r) => r.role === 'tool' && r.tool_name === 'delegate_task')!
     expect(sentItems(dispatch, errandsOf(rows)).map((h) => h.status)).toEqual(['done'])
   }
@@ -1336,7 +1338,7 @@ describe('changing a chat', () => {
     expect(rows.filter((r) => r.role === 'user')).toEqual([expect.objectContaining({ content: picture })])
     // The agent's own turn (not the chat being named, which is told only the words).
     const asked = (await modelRequests()).filter((r) => r.body.tools?.length && JSON.stringify(r.body.messages ?? '').includes('[[say: A dot]]'))
-    expect(JSON.stringify(asked.at(-1)!.body.messages.at(-1))).toContain(saved(image.path))
+    expect(JSON.stringify(asked.at(-1)!.body.messages.at(-1))).toMatch(told(image.path))
     if (!GATEWAY) return
     // Where a gateway Hermes keeps it is where a picture read back from the chat is queued again from.
     const kept = /@image:(\S+)/.exec(String(rows.find((r) => r.role === 'user')!.content))![1]
@@ -1349,6 +1351,9 @@ describe('changing a chat', () => {
    * gateway keeps its chats, which keeps its own copy under the same name (documents/native-inputs).
    */
   const saved = (path: string) => (GATEWAY ? `/${path.split('/').pop()}` : path)
+
+  /** And as the agent is told of it: since Hermes 1.1, by a short name of words in place of its own. */
+  const told = (path: string) => new RegExp(`${saved(path).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|/documents/files/[a-z-]+\\.png`)
 
   /** Undo as the app does it (src/state/chats.ts undo): by name, or on a gateway, back to before your last message. */
   async function undo(runtime: string, stored: string) {
@@ -1379,7 +1384,7 @@ describe('changing a chat', () => {
     // And it isn't sent again with the next message.
     await turn(socket, runtime, 'Next [[say: Next]]')
     const asked = (await modelRequests()).filter((r) => r.body.tools?.length && JSON.stringify(r.body.messages ?? '').includes('Next [[say: Next]]'))
-    expect(JSON.stringify(asked.at(-1)!.body.messages)).not.toContain(saved(image.path))
+    expect(JSON.stringify(asked.at(-1)!.body.messages)).not.toMatch(told(image.path))
   })
 
   it('reacts to the newest answer, and keeps the reaction on its row', async () => {

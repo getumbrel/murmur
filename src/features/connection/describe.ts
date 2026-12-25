@@ -38,7 +38,7 @@ export function troubleLine(name: string, trouble: Trouble) {
 }
 
 /**
- * "umbrel.local · Hermes 1.0.8", or what's wrong, in a few words. Where it
+ * "umbrel.local · Hermes 1.1.1", or what's wrong, in a few words. Where it
  * is, never a container's name: the built-in "Comes with Murmur", the Hermes
  * Agent app is "On this Umbrel".
  */

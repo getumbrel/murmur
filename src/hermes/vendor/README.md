@@ -1,5 +1,5 @@
-Vendored from NousResearch/hermes-agent `apps/shared/src` at tag **v1.0.8**
-(Hermes v1.0.8, the version Murmur bundles). MIT licensed,
+Vendored from NousResearch/hermes-agent `apps/shared/src` at tag **v1.1.1**
+(Hermes v1.1.1, the version Murmur bundles). MIT licensed,
 © Nous Research: `LICENSE` is upstream's notice and must stay with these files.
 
 These are Hermes's own typed JSON-RPC client and the generated wire contract

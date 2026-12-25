@@ -12,12 +12,12 @@ it('is what each Hermes asks about, word for word', () => {
     expect(terminalRules(version)!.size).toBe(144)
     expect(sum(version)).toBe('a745ff0878cdfcf65d3efac7ad1fb27acabfeaa9a6b9a6726ad3606e29f94f62')
   }
-  for (const version of ['1.0.5', '1.0.6', '1.0.7', '1.0.8']) {
+  for (const version of ['1.0.5', '1.0.6', '1.0.7', '1.0.8', '1.1.0', '1.1.1']) {
     expect(terminalRules(version)!.size).toBe(145)
     expect(sum(version)).toBe('a383f867662df4119ddf45fd156e53aab251140baf477adcd5808a95997bc7df')
   }
 })
 
 it('says nothing of a Hermes it wasn’t read for', () => {
-  for (const version of [undefined, '', '0.23.6', '1.0.9', '1.0.8+canary']) expect(terminalRules(version)).toBeUndefined()
+  for (const version of [undefined, '', '0.23.6', '1.1.2', '1.1.1+canary']) expect(terminalRules(version)).toBeUndefined()
 })

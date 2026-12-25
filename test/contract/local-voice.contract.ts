@@ -30,7 +30,7 @@ beforeAll(async () => {
     throw new Error(
       `The Hermes image under test (${hermes.image}) has no local voices (the murmur-voice plugin's /local route). ` +
         'Pin a getumbrel/hermes-agent-umbrel release that has them in umbrel/murmur/docker-compose.yml, or test a local build: ' +
-        'HERMES_IMAGE=murmur-local/hermes-agent-umbrel:v1.0.8-3 npm run test:contract',
+        'HERMES_IMAGE=murmur-local/hermes-agent-umbrel:v1.1.1-1 npm run test:contract',
     )
 }, 180_000)
 afterAll(async () => {

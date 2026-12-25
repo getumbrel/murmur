@@ -40,7 +40,7 @@ const agentApp = (over: Partial<FoundHermes> = {}): FoundHermes => ({
   where: 'umbrel',
   url: 'http://hermes-agent_web_1:18789',
   host: 'hermes-agent_web_1:18789',
-  version: '1.0.8',
+  version: '1.1.1',
   hasModel: true,
   agents: PEOPLE.slice(0, 4),
   agentCount: 4,
@@ -54,7 +54,7 @@ const studio: FoundHermes = {
   where: 'network',
   url: 'http://studio.local:9119',
   host: 'studio.local:9119',
-  version: '1.0.8',
+  version: '1.1.1',
   needsSignIn: true,
 }
 
@@ -64,7 +64,7 @@ const laptop: FoundHermes = {
   where: 'computer',
   url: 'http://localhost:9119',
   host: 'localhost:9119',
-  version: '1.0.8',
+  version: '1.1.1',
   hasModel: true,
   agents: [PEOPLE[3], PEOPLE[6], PEOPLE[8]].map((a, i) => ({
     ...a,
@@ -75,7 +75,7 @@ const laptop: FoundHermes = {
   chats: 18,
 }
 
-const ready = { state: 'ready' as const, version: '1.0.8', hasModel: false, agents: 1, added: false }
+const ready = { state: 'ready' as const, version: '1.1.1', hasModel: false, agents: 1, added: false }
 
 const CASES: Record<string, Setup | undefined> = {
   looking: undefined,
@@ -129,7 +129,7 @@ const connection = (over: Partial<KnownHermes>): KnownHermes => ({
   source: 'saved',
   mode: 'token',
   status: 'connected',
-  hermesVersion: '1.0.8',
+  hermesVersion: '1.1.1',
   ...over,
 })
 
