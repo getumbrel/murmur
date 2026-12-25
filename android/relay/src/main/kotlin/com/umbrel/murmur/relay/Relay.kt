@@ -689,6 +689,17 @@ public class Relay(
     }
   }
 
+  /** Whether the Murmur this device opens answers within `timeoutMs`, over whatever connection the carrier has to it. Waits for it. */
+  public fun answers(timeoutMs: Long): Boolean {
+    val dial = server?.let { dial(it) } ?: return false
+    return try {
+      Ask.send(dial, "GET", "/murmur/session", timeoutMs = timeoutMs)
+      true
+    } catch (_: DialException) {
+      false
+    }
+  }
+
   internal fun noteFailed(serverId: String, since: Long) {
     synchronized(lock) {
       if (current != serverId || answers != since) return

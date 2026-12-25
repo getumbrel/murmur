@@ -10,13 +10,18 @@
 
 package com.umbrel.murmur
 
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 class Ways<C : Any>(
@@ -27,9 +32,7 @@ class Ways<C : Any>(
 ) {
   private val lock = Mutex()
   private val made = HashMap<String, C>()
-  private val making = HashMap<String, CompletableDeferred<C>>()
-  /** Counts up at each rest: a connection that was being made before it isn't kept after it. */
-  private var rests = 0
+  private val making = HashMap<String, Deferred<C>>()
 
   /**
    * The connection to a Murmur: the one made before, the one being made now, or a new one made with `connect`. Within
@@ -40,59 +43,58 @@ class Ways<C : Any>(
       var mine = false
       val pending = lock.withLock {
         made[id]?.let { return@withTimeout it }
-        making[id] ?: CompletableDeferred<C>().also { started ->
+        making[id] ?: scope.async { make(id, timeoutMs, connect) }.also {
           mine = true
-          making[id] = started
-          val rest = rests
-          scope.launch {
-            val outcome = runCatching { withTimeout(timeoutMs) { connect() } }
-            val kept = lock.withLock {
-              if (making[id] === started) making.remove(id)
-              val connection = outcome.getOrNull()
-              if (connection != null && rest == rests) {
-                made[id] = connection
-                true
-              } else {
-                false
-              }
-            }
-            val connection = outcome.getOrNull()
-            when {
-              connection == null -> started.completeExceptionally(outcome.exceptionOrNull() ?: IllegalStateException())
-              kept -> started.complete(connection)
-              else -> {
-                // Made after everything was let go: let go of it too.
-                close(connection)
-                started.completeExceptionally(IllegalStateException("Let go while it was being made"))
-              }
-            }
-          }
+          making[id] = it
         }
       }
       try {
         return@withTimeout pending.await()
-      } catch (ran: TimeoutCancellationException) {
-        // This request's own time: it's over. Someone else's, whose connection this one was waiting on: that says
-        // nothing of the Murmur, only of how long they'd wait, so this request makes its own.
+      } catch (over: CancellationException) {
+        // This request's own time: it's over.
         ensureActive()
-        if (mine) throw ran
+        if (mine && over is TimeoutCancellationException) throw over
+        // Someone else's, whose connection this one was waiting on: that says nothing of the Murmur, only of how long
+        // they'd wait, so this request makes its own. Or it was called off as everything was let go of: this request
+        // has the next one.
       }
     }
     @Suppress("UNREACHABLE_CODE")
     error("unreachable")
   }
 
-  /** Leave a live connection to iroh as it moves between networks. Only a fresh handshake counts as an answer. */
+  private suspend fun make(id: String, timeoutMs: Long, connect: suspend () -> C): C {
+    val self = currentCoroutineContext().job
+    var arrived: C? = null
+    try {
+      return withTimeout(timeoutMs) { connect().also { arrived = it } }
+    } finally {
+      withContext(NonCancellable) {
+        val kept = lock.withLock { making.remove(id, self).also { mine -> if (mine) arrived?.let { made[id] = it } } }
+        // It arrived as everything was let go of: so is it.
+        if (!kept) arrived?.let(close)
+      }
+    }
+  }
+
+  /**
+   * Has a connection ready before anything needs it: the one that's there while it's still `good`, or one made after
+   * everything was let go of (`rest`), what was being made included. True when it's a new one: only a fresh handshake
+   * counts as an answer.
+   */
   suspend fun preconnect(
     id: String,
     current: () -> Boolean,
-    closed: (C) -> Boolean,
+    good: suspend (C) -> Boolean,
+    rest: suspend () -> Unit,
     connect: suspend () -> C,
   ): Boolean {
     if (!current()) return false
     val existing = lock.withLock { made[id] }
-    if (existing != null && (!closed(existing) || !drop(id, existing))) return false
+    if (existing != null && good(existing)) return false
+    // (Finding out can take a moment. By then the phone may be offline, or a request may have replaced it.)
     if (!current()) return false
+    if (lock.withLock { made[id] === existing }) rest()
     get(id, 10_000, connect)
     return current()
   }
@@ -105,10 +107,10 @@ class Ways<C : Any>(
     return mine
   }
 
-  /** Lets every connection go, and any being made now once it's made. */
+  /** Lets every connection go, and calls off any being made now. */
   suspend fun rest() {
     val all = lock.withLock {
-      rests++
+      making.values.forEach { it.cancel() }
       making.clear()
       made.values.toList().also { made.clear() }
     }

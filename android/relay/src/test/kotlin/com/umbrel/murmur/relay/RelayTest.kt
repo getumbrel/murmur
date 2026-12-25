@@ -102,6 +102,23 @@ class RelayTest : Quick() {
   }
 
   @Test
+  fun murmurIsAskedWhetherItAnswersAndGivenOnlySoLong() {
+    val upstairs = Upstairs()
+    teardown { upstairs.stop() }
+    val relay = relay(to = upstairs)
+    // Whatever it says is an answer.
+    upstairs.answer { Reply(401) }
+    assertTrue(relay.answers(2_000))
+    assertEquals("GET /murmur/session HTTP/1.1", upstairs.requests.single().startLine)
+    upstairs.answerRaw { _, _, _ -> } // Picks up, and says nothing.
+    val started = System.currentTimeMillis()
+    assertFalse(relay.answers(300))
+    assertTrue(System.currentTimeMillis() - started < 1_500)
+    relay.direct.place(MURMUR_ID, null)
+    assertFalse(relay.answers(2_000))
+  }
+
+  @Test
   fun murmurSeesWhatABrowserAtItsOwnAddressWouldSend() {
     val upstairs = Upstairs()
     upstairs.answer { Reply(200, body = "ok") }

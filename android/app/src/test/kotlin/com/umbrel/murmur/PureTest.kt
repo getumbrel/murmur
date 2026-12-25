@@ -3,12 +3,16 @@ package com.umbrel.murmur
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -194,12 +198,16 @@ class WaysTest {
 
   private fun made() = Made(count.incrementAndGet())
 
+  /** As the app does it: on screen and online, with a connection that has nothing to say, unless told otherwise. */
+  private suspend fun preconnect(current: () -> Boolean = { true }, good: suspend (Made) -> Boolean = { false }, connect: suspend () -> Made = ::made) =
+    ways.preconnect("a", current, good, ways::rest, connect)
+
   @Test
   fun preconnectingAndTheFirstRequestShareOneDial() = runBlocking {
     val started = CompletableDeferred<Unit>()
     val finish = CompletableDeferred<Unit>()
     val connecting = async {
-      ways.preconnect("a", { true }, { it.closed }) {
+      preconnect {
         started.complete(Unit)
         finish.await()
         made()
@@ -214,21 +222,56 @@ class WaysTest {
   }
 
   @Test
-  fun preconnectingLeavesALiveConnectionAlone() = runBlocking {
+  fun preconnectingLeavesAGoodConnectionAlone() = runBlocking {
     val existing = ways.get("a", 1_000) { made() }
-    assertFalse(ways.preconnect("a", { true }, { it.closed }) { error("already connected") })
+    assertFalse(preconnect(good = { it === existing }) { error("already connected") })
     assertTrue(ways.get("a", 1_000) { made() } === existing)
     assertFalse(existing.closed)
   }
 
   @Test
-  fun aClosedConnectionIsReplacedOnlyWhileStillOnScreenAndOnline() = runBlocking {
+  fun aConnectionThatIsNoGoodGoesWithAllTheOthersBeforeANewOneIsMade() = runBlocking {
     val old = ways.get("a", 1_000) { made() }
-    assertFalse(ways.preconnect("a", { false }, { true }, ::made))
+    val other = ways.get("b", 1_000) { made() }
+    assertTrue(preconnect {
+      assertTrue(old.closed && other.closed)
+      made()
+    })
+    assertEquals(3, ways.get("a", 1_000) { error("already replaced") }.number)
+  }
+
+  @Test
+  fun oneThatWasBeingMadeIsStartedAgainAndItsRequestWaitsForThat() = runBlocking {
+    val begun = CompletableDeferred<Unit>()
+    val request = async(Dispatchers.Default) {
+      // (Started again, it may be this one that dials.)
+      ways.get("a", 2_000) { if (begun.complete(Unit)) awaitCancellation() else made() }
+    }
+    begun.await()
+    assertTrue(preconnect())
+    assertEquals(1, request.await().number)
+    assertEquals(1, count.get())
+  }
+
+  @Test
+  fun offTheScreenOrOfflineNothingChanges() = runBlocking {
+    val old = ways.get("a", 1_000) { made() }
+    assertFalse(preconnect(current = { false }, good = { error("not asked") }))
+    // Nor when it goes offline while the connection is being asked.
+    var online = true
+    assertFalse(preconnect(current = { online }, good = { online = false; false }))
     assertFalse(old.closed)
-    assertTrue(ways.preconnect("a", { true }, { true }, ::made))
+    assertEquals(1, count.get())
+  }
+
+  @Test
+  fun oneThatARequestReplacedWhileItWasAskedIsLeftAtThat() = runBlocking {
+    val old = ways.get("a", 1_000) { made() }
+    assertTrue(preconnect(good = { ways.drop("a", it); ways.get("a", 1_000) { made() }; false }) { error("already replaced") })
     assertTrue(old.closed)
-    assertEquals(2, ways.get("a", 1_000) { error("already replaced") }.number)
+    val new = ways.get("a", 1_000) { error("already replaced") }
+    assertEquals(2, new.number)
+    assertFalse(new.closed)
   }
 
   @Test
@@ -299,23 +342,25 @@ class WaysTest {
   @Test
   fun restingLetsEverythingGoEvenWhatsBeingMade() = runBlocking {
     val kept = ways.get("a", 1_000) { made() }
-    val making = async(Dispatchers.Default) { runCatching { ways.get("b", 2_000) { delay(300); made() } } }
-    delay(50)
+    val begun = CompletableDeferred<Unit>()
+    val late = CompletableDeferred<Made>()
+    val request = async(Dispatchers.Default) {
+      ways.get("b", 2_000) {
+        // The first one can't be called off any more: it arrives all the same.
+        if (begun.complete(Unit)) withContext(NonCancellable) { delay(100); made().also(late::complete) } else made()
+      }
+    }
+    begun.await()
     ways.rest()
     assertTrue(kept.closed)
-    assertTrue(making.await().isFailure)
-    eventually { count.get() == 2 }
-    // What was being made was let go of as it arrived, and nothing old is handed out.
-    val after = ways.get("a", 1_000) { made() }
-    assertEquals(3, after.number)
-  }
-
-  private suspend fun eventually(condition: () -> Boolean) {
-    repeat(100) {
-      if (condition()) return
-      delay(20)
-    }
-    error("never happened")
+    val next = request.await()
+    val old = late.await()
+    assertTrue(next !== old)
+    withTimeout(1_000) { while (!old.closed) delay(10) }
+    // Nothing old is handed out.
+    assertTrue(ways.get("b", 1_000) { error("already made") } === next)
+    assertFalse(next.closed)
+    assertTrue(ways.get("a", 1_000) { made() } !== kept)
   }
 }
 

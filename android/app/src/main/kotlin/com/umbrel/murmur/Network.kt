@@ -46,8 +46,11 @@ internal class DefaultNetwork<T : Any>(initial: Result<T?>) {
 }
 
 object Network {
-  /** Tells the relay whether the device has any connection at all: with none, a Murmur isn't waited for. */
-  fun watch(context: Context, relay: Relay, changed: () -> Unit) {
+  /**
+   * Tells the relay whether the device has any connection at all: with none, a Murmur isn't waited for. `changed` hears of
+   * each change, and whether it's the device coming back from having none.
+   */
+  fun watch(context: Context, relay: Relay, changed: (back: Boolean) -> Unit) {
     val connectivity = context.getSystemService<ConnectivityManager>() ?: return
     val path = DefaultNetwork(runCatching { connectivity.activeNetwork })
     relay.online = { path.online }
@@ -56,12 +59,12 @@ object Network {
         val back = path.online == false
         if (!path.available(network)) return
         relay.networkBack()
-        changed()
+        changed(back)
         if (back) Working.connected()
       }
 
       override fun onLost(network: Link) {
-        if (path.lost(network)) changed()
+        if (path.lost(network)) changed(false)
       }
     })
   }

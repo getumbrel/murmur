@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.WindowManager
 import android.util.Log
@@ -194,10 +195,10 @@ class Model(private val app: Application) {
     // Assign `relay.carrier` before `carrier.ready` completes so the first page load never races against a null carrier.
     carrier = Away(app, storage) { relay.carrier = it }
     for (known in relay.servers) unforget(known.id)
-    Network.watch(app, relay) {
+    Network.watch(app, relay) { back ->
       main.post {
         if (relay.online() == false) carrier.stopPreconnecting()
-        else if (windows > 0 || listeningIn) carrier.preconnect(relay)
+        else if (windows > 0 || listeningIn) connect(if (back) Away.There.GOES else Away.There.MOVED)
       }
     }
     files = Files(app, relay)
@@ -227,7 +228,7 @@ class Model(private val app: Application) {
       main.post {
         if (away && !listeningIn && !main.hasCallbacks(rest)) {
           Log.d(TAG, "The carrier was used off the screen: it rests again in a while")
-          main.postDelayed(rest, REST_MS)
+          restLater()
         }
       }
     }
@@ -568,7 +569,7 @@ class Model(private val app: Application) {
         CallService.stop()
         if (away) {
           carrier.stopPreconnecting()
-          main.postDelayed(rest, REST_MS)
+          restLater()
         }
       }
       update { it.copy(asleep = away && !value) }
@@ -581,13 +582,26 @@ class Model(private val app: Application) {
     carrier.rest()
   }
 
+  /** When the carrier is due its rest, by the clock that counts a phone's sleep. */
+  private var restsAt = Long.MAX_VALUE
+
+  /** The handler's clock stops while the phone sleeps, so it may not get to it. Then the carrier starts anew when the app is back. */
+  private fun restLater() {
+    restsAt = SystemClock.elapsedRealtime() + REST_MS
+    main.postDelayed(rest, REST_MS)
+  }
+
+  /** A connection that works, ready for the page (Away.preconnect). A call keeps the one it's going over. */
+  private fun connect(there: Away.There) = carrier.preconnect(relay, if (listeningIn) Away.There.STAYS else there)
+
   /** A window is on the screen (its onStart). */
   fun foreground() {
     windows++
     away = false
     Notifier.inFront = true
     main.removeCallbacks(rest)
-    if (windows == 1) carrier.preconnect(relay)
+    if (windows == 1) connect(if (SystemClock.elapsedRealtime() < restsAt) Away.There.ASKED else Away.There.GOES)
+    restsAt = Long.MAX_VALUE
     if (listeningIn && !CallService.isRunning) CallService.start(app, inForeground = true)
     // Every port it tries was taken at launch: tried again, and the pages opened afresh at the address it has now.
     if (relay.port == 0 && listen()) {
@@ -612,7 +626,7 @@ class Model(private val app: Application) {
     Log.d(TAG, "Off the screen${if (listeningIn) ", with the microphone" else ""}")
     if (listeningIn) return
     carrier.stopPreconnecting()
-    main.postDelayed(rest, REST_MS)
+    restLater()
     update { it.copy(asleep = true) }
   }
 

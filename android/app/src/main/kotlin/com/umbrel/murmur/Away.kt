@@ -42,9 +42,11 @@ import computer.iroh.SendStream
 import computer.iroh.WatchHandle
 import computer.iroh.presetN0
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -56,10 +58,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit)? = null) : Carrier {
@@ -71,8 +75,10 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
   private val seal: Seal = KeystoreSeal("murmur.device")
   private val keyLock = Any()
   private val currentId = AtomicReference<String?>(null)
-  /** Where streams are let go of, off the thread that let go, and where connections are made. */
-  private val tidy = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  /** Where streams are let go of, off the thread that let go, and where connections are made. Nothing that fails there ends the app. */
+  private val tidy = CoroutineScope(
+    SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w(TAG, "The way to a Murmur: ${e.javaClass.simpleName}") },
+  )
   private val link = Link()
 
   /**
@@ -170,15 +176,44 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
     opened?.invoke()
   }
 
-  // Foreground and a new default network can arrive together. The main thread starts just one connection attempt.
-  private var preconnecting: Job? = null
+  /** What becomes of a connection that's there already when the app wants one that works (`preconnect`). */
+  enum class There {
+    /** It's left as it is: a call goes over it, and ends with it. */
+    STAYS,
 
-  fun preconnect(relay: Relay) {
+    /** It stays if Murmur answers over it. With a file on its way up it's given longer, as that begins again over another. */
+    ASKED,
+
+    /** The same, but with no more time for a file: the phone is on another network, and a way that led over the last one won't be back. */
+    MOVED,
+
+    /** It goes. Murmur gave it up while the phone slept, or it went with the network it was made on. */
+    GOES,
+  }
+
+  private var preconnecting: Job? = null
+  private var resting: Job? = null
+
+  /** Writes under way. One that's asked about by then is a file's on its way up: anything small is taken at once. */
+  private val writing = AtomicInteger()
+
+  /**
+   * Has a connection that works ready for the page: the app is back on the screen, or the phone on another network.
+   *
+   * On Android iroh hears of neither. It goes on sending the way it did, for 15 seconds, before it tries another, and a
+   * phone's sleep stops its clock. So the connection that's there is asked for an answer, and one that has none to give
+   * is let go of for a new one, endpoint and all: a new one starts out from the network the phone is on now.
+   */
+  fun preconnect(relay: Relay, there: There) {
     val remote = relay.server?.remote ?: return
-    if (preconnecting?.isActive == true || relay.online() != true) return
+    if (relay.online() != true) return
+    // (The latest counts: one that's being made may have set out from the network before.)
+    stopPreconnecting()
+    val resting = resting
     preconnecting = tidy.launch {
       try {
-        link.preconnect(remote, relay)
+        resting?.join()
+        link.preconnect(remote, relay, there)
       } catch (_: Exception) {
         // The page still gets its own try.
       }
@@ -192,7 +227,7 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
 
   /** Lets every connection go: the app has been off the screen a while, with no call going on. */
   fun rest() {
-    tidy.launch { link.rest() }
+    resting = tidy.launch { link.rest() }
   }
 
   /**
@@ -231,14 +266,34 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
       throw IllegalStateException("No stream")
     }
 
-    suspend fun preconnect(remote: Remote, relay: Relay) {
+    suspend fun preconnect(remote: Remote, relay: Relay, there: There) {
       val made = ways.preconnect(
         remote.id,
         current = { relay.online() == true && relay.server?.remote == remote },
-        closed = { it.closeReason() != null },
+        good = {
+          it.closeReason() == null && when (there) {
+            There.STAYS -> true
+            There.ASKED -> works(it, relay, if (writing.get() > 0) ASK_FOR_A_FILE_MS else ASK_MS)
+            There.MOVED -> works(it, relay, ASK_MS)
+            There.GOES -> false
+          }
+        },
+        rest = ::rest,
         connect = { connect(remote) },
       )
       if (made) relay.answered(remote.id)
+    }
+
+    /**
+     * Whether Murmur answers over a connection, `within` a while or the second after it. On a slow network its answer can
+     * take longer than that behind a file, which shows in how much goes back and forth meanwhile.
+     */
+    private suspend fun works(connection: Connection, relay: Relay, within: Long): Boolean {
+      suspend fun answers(ms: Long) = runInterruptible { relay.answers(ms) }
+      fun carried() = runCatching { connection.paths().find { it.isSelected }?.stats }.getOrNull()?.let { it.udpTxDatagrams + it.udpRxDatagrams } ?: 0uL
+      if (answers(within)) return true
+      val before = carried()
+      return answers(ASK_MS) || carried() > before + A_FILE_A_SECOND
     }
 
     private suspend fun connect(remote: Remote): Connection {
@@ -320,28 +375,26 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
 
     private val publicRelays: List<String> by lazy { RelayMode.defaultMode().use { mode -> mode.relayMap().use { it.urls() } } }
 
-    suspend fun rest() {
-      // Swap out `endpoint` and drain `ways` atomically under `binding` so no concurrent `connect()` can bind a new
-      // connection onto an endpoint that is being shut down.
-      val (oldEndpoint, oldWatching) = binding.withLock {
+    /** Lets every connection go, and the endpoint with them, so the next one starts from nothing. Once begun it's done to the end. */
+    suspend fun rest() = withContext(NonCancellable) {
+      binding.withLock {
         minding?.cancel()
         minding = null
-        val prevWatching = watching
+        watching?.let {
+          quietly { it.stop() }
+          it.close()
+        }
         watching = null
-        val prevEndpoint = endpoint
-        endpoint = null
         ways.rest()
-        prevEndpoint to prevWatching
-      }
-      oldWatching?.let {
-        quietly { it.stop() }
-        it.close()
-      }
-      // (`shutdown` ends it; `close` only frees what Kotlin held of it.)
-      oldEndpoint?.let {
-        quietly { it.shutdown() }
-        it.close()
-        Log.i(TAG, "The way to a Murmur let its connections go")
+        // Freed once the goodbyes are out, which ends it there and then. Its `shutdown` waits for Murmur to hear them, for
+        // seconds where it can't, and keeps its line to the relay server meanwhile. The next endpoint has the same key,
+        // that server sends what comes for a key down one line only, and the old one would take it back.
+        endpoint?.let {
+          delay(GOODBYES_MS)
+          it.close()
+          Log.i(TAG, "The way to a Murmur let its connections go")
+        }
+        endpoint = null
       }
     }
 
@@ -362,6 +415,8 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
     private var writeDone = false
     private var cancelled = false
     private var closed = false
+    /** Ends a read or a write that's waiting. iroh keeps its half of the stream to itself meanwhile, `stop` and `reset` included. */
+    private val waiting = Job()
 
     init {
       stream.use {
@@ -388,7 +443,7 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
         activeReads++
       }
       try {
-        val bytes = runBlocking { recv.read(READ_SIZE) }
+        val bytes = runBlocking(waiting) { recv.read(READ_SIZE) }
         if (bytes.isEmpty()) synchronized(lock) { readDone = true }
         return bytes
       } catch (e: Throwable) {
@@ -408,12 +463,14 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
         if (cancelled || closed || writeDone) throw IOException("Stream closed")
         activeWrites++
       }
+      writing.incrementAndGet()
       try {
-        runBlocking { send.writeAll(bytes) }
+        runBlocking(waiting) { send.writeAll(bytes) }
       } catch (e: Throwable) {
         synchronized(lock) { writeDone = true }
         throw e
       } finally {
+        writing.decrementAndGet()
         val closeNow = synchronized(lock) {
           activeWrites--
           shouldCloseLocked()
@@ -448,6 +505,7 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
         }
       }
       if (!first) return
+      waiting.cancel()
       tidy.launch {
         synchronized(lock) {
           if (closed) return@launch
@@ -473,6 +531,18 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
     /** What both ends call what they speak to each other (server/anywhere.ts). */
     val ALPN = "murmur/1".toByteArray()
     const val READ_SIZE = 64u * 1024u
+
+    /** How long the goodbyes to each Murmur have to go out before the endpoint that sends them is gone. */
+    const val GOODBYES_MS = 50L
+
+    /** How long Murmur has to answer over a connection from before the app was away or the network changed: this, twice. */
+    const val ASK_MS = 1_000L
+
+    /** Or the first time this, with a file on its way up. */
+    const val ASK_FOR_A_FILE_MS = 4_000L
+
+    /** The packets a file takes each second, both ways, at 60 KB of it or more. Where Murmur hears nothing back, it and the phone still send two dozen. */
+    const val A_FILE_A_SECOND = 50uL
 
     fun isId(text: String): Boolean = text.length == 64 && text.all { it in '0'..'9' || it in 'a'..'f' }
   }
