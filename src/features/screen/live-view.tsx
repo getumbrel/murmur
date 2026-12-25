@@ -494,6 +494,8 @@ export const LiveView = forwardRef<
       el.removeEventListener('input', onInput)
       el.removeEventListener('keydown', onKeyDown)
       el.removeEventListener('blur', onBlur)
+      // It has all been typed. Over the next connection (a phone put away to fetch a code) it would be typed again.
+      el.value = ''
     }
   }, [rfb])
   useEffect(() => {

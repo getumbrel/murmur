@@ -21,8 +21,10 @@ const answers: Record<string, unknown> = {
 
 let mouse: Page
 let phone: Page
-/** What the agent's screen heard of its pointer, and what Hermes was asked, in order. */
+/** What the agent's screen heard of its pointer and its keys, and what Hermes was asked, in order. */
 let heard: ({ x: number; y: number } | string)[]
+/** The connection to the agent's screen. */
+let link: WebSocketRoute
 
 /** An agent's screen, as far as its viewer needs one: nothing on it, and an arrow for its pointer. */
 function serve(viewer: WebSocketRoute) {
@@ -37,12 +39,14 @@ function serve(viewer: WebSocketRoute) {
       send([0, 0], 1, 5, 5, 16, 16, [255, 255, 255, 17], Array(16 * 16 * 4 + 16 * 2).fill(255))
     },
   ]
+  link = viewer
   viewer.send(Buffer.from('RFB 003.008\n'))
   viewer.onMessage((message) => {
     const answer = hello.shift()
     if (answer) return answer()
     const said = Buffer.from(message as Buffer)
     if (said[0] === 5) heard.push({ x: said.readUInt16BE(2), y: said.readUInt16BE(4) })
+    if (said[0] === 4 && said[1]) heard.push(String.fromCodePoint(said.readUInt32BE(4)))
   })
 }
 
@@ -151,4 +155,18 @@ inBrowser('has a key for the phone’s keyboard that also puts it away, and that
   const anew = phone.evaluate(() => new Promise<void>((given) => addEventListener('focusin', () => given(), { once: true })))
   await press()
   await anew
+})
+
+inBrowser('types on once a dropped connection is back, and nothing twice', async () => {
+  const typed = () => heard.filter((what) => typeof what === 'string' && what.length === 1).join('')
+  await phone.goto('https://murmur.test/')
+  await expect.poll(pointer).toBe('away')
+  await phone.getByRole('button', { name: 'Keyboard' }).click()
+  await phone.keyboard.type('ab')
+  await expect.poll(typed).toBe('ab')
+  heard = []
+  await link.close()
+  await expect.poll(pointer).toBe('away')
+  await phone.keyboard.type('c')
+  await expect.poll(typed).toBe('c')
 })
