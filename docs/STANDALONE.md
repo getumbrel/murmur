@@ -163,6 +163,8 @@ Beside it, `DATA_DIR/browser-frames/` holds the last picture of an agent's brows
 
 `DATA_DIR/anywhere.json` (mode 0600) is there once Anywhere has been turned on: the server's own secret key for it, whether it's on, and the phones it lets in, each by its id and name ([`ANYWHERE.md`](ANYWHERE.md)).
 
+A file beside these with `.unreadable-` and a time after its name is one Murmur couldn't read when it had something to keep there: damaged, or no longer Murmur's to read after a restored backup. It's put aside whole, with everything that was in it, and a new one takes its place.
+
 Keep the data volume private. If you'd rather not keep the Hermes password on disk, pass it as `HERMES_PASSWORD` from your secret manager instead. Settings that come from the environment are never written to the file.
 
 ## Environment

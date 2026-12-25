@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   addBuiltin,
   addTarget,
@@ -11,10 +11,12 @@ import {
   normalizeUrl,
   noteSetupSeen,
   removeTarget,
+  sessionSecret,
   updateTarget,
   useEnv,
   type Env,
 } from './config.ts'
+import { knownTargets } from './connection.ts'
 
 let dir: string
 const BUILTIN = { MURMUR_BUILTIN_HERMES_URL: 'http://murmur_hermes_1:9119', MURMUR_BUILTIN_HERMES_PASSWORD: 'secret' }
@@ -134,6 +136,43 @@ describe('an update from before the choice', () => {
     expect(noteSetupSeen()).toBe(true)
     expect(noteSetupSeen()).toBe(false)
     expect(stored()).toEqual({ managedName: 'Home', setupSeen: true })
+  })
+})
+
+describe('data that’s there and can’t be read', () => {
+  const file = () => join(dir, 'murmur.json')
+  const studio = { id: 'main', name: 'Studio', url: 'http://studio.local:9119', username: 'me', password: 'secret' }
+  const kept = { secret: 'signs', connections: [studio] }
+  const damaged = JSON.stringify(kept).slice(0, -9)
+  beforeEach(() => void vi.spyOn(console, 'warn').mockImplementation(() => {}))
+  afterEach(() => void vi.restoreAllMocks())
+
+  it('is left as it is when Murmur starts, and is there again once it can be read', () => {
+    writeFileSync(file(), damaged)
+    expect(noteSetupSeen()).toBe(false)
+    expect(sessionSecret()).not.toBe('signs')
+    expect(knownTargets()).toEqual([])
+    expect(readFileSync(file(), 'utf8')).toBe(damaged)
+    writeFileSync(file(), JSON.stringify(kept))
+    expect(sessionSecret()).toBe('signs')
+    expect(knownTargets()).toMatchObject([{ name: 'Studio', credentials: { password: 'secret' } }])
+  })
+
+  it('is moved aside, whole, when someone chooses a Hermes meanwhile', () => {
+    writeFileSync(file(), damaged)
+    addTarget({ url: 'http://hermes.local:9119' })
+    expect(stored().connections).toMatchObject([{ url: 'http://hermes.local:9119' }])
+    const aside = readdirSync(dir).filter((name) => name !== 'murmur.json')
+    expect(aside).toEqual([expect.stringMatching(/^murmur\.json\.unreadable-\d+$/)])
+    expect(readFileSync(join(dir, aside[0]), 'utf8')).toBe(damaged)
+  })
+
+  it('costs nothing while Murmur runs, which goes by what it last knew', () => {
+    addTarget({ url: studio.url, credentials: { username: 'me', password: 'secret' } })
+    rmSync(file())
+    mkdirSync(file()) // a folder there, which can't be read as a file by anyone
+    updateTarget('main', { name: 'Home' })
+    expect(stored().connections).toEqual([{ ...studio, name: 'Home' }])
   })
 })
 

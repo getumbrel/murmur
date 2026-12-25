@@ -35,12 +35,11 @@
 import type http from 'node:http'
 import net from 'node:net'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { mind, sameRelays } from './anywhere-fallback.ts'
 import { loadIroh } from './anywhere-iroh.ts'
-import { writeAtomicSync } from './atomic-file.ts'
+import { readKept, writeAtomicSync } from './atomic-file.ts'
 import { cleanName, dataDir, setting } from './config.ts'
 import { readJson, reply, sendJson } from './http.ts'
 import { claimOf, MAX_PHONES, proofOf, signVouch } from './vouch.ts'
@@ -587,8 +586,6 @@ async function answer(stream: Stream, status: number, body: { error: 'code' | 'b
 
 export function createAnywhere(deps: Deps) {
   const host = !deps.host || deps.host === '0.0.0.0' || deps.host === '::' ? '127.0.0.1' : deps.host
-  /** True when anywhere.json existed on disk but could not be read or parsed; prevents silently overwriting it with a fresh key. */
-  let loadFailed = false
   let kept = load()
   let library: Promise<Library | null> | undefined
   let endpoint: Endpoint | null = null
@@ -620,42 +617,20 @@ export function createAnywhere(deps: Deps) {
   // ── Keeping ───────────────────────────────────────────────────────────────
 
   function load(): Kept {
-    const file = deps.file()
-    let raw: string
-    try {
-      raw = readFileSync(file, 'utf8')
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
-      loadFailed = true
-      console.warn(`Murmur: couldn’t read Anywhere’s settings at ${file} (${(error as Error).message}); leaving the file untouched.`)
-      return {}
-    }
-    try {
-      const parsed = JSON.parse(raw) as unknown
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('unexpected format')
-      const saved = parsed as Kept
-      if (saved.key !== undefined && (typeof saved.key !== 'string' || !ID.test(saved.key))) {
-        throw new Error('invalid server key')
-      }
-      const phones = (Array.isArray(saved.phones) ? saved.phones : [])
-        .filter((p) => p && ID.test(p.id) && typeof p.name === 'string')
-        .slice(-MAX_PHONES)
-      return {
-        key: saved.key,
-        on: typeof saved.on === 'boolean' ? saved.on : undefined,
-        phones,
-        ...(addressOf(saved.address) && { address: addressOf(saved.address)! }),
-      }
-    } catch (error) {
-      loadFailed = true
-      console.warn(`Murmur: Anywhere’s settings at ${file} are unreadable (${(error as Error).message}); leaving the file untouched.`)
-      return {}
+    const saved = readKept<Kept>(deps.file()) ?? {}
+    const phones = (Array.isArray(saved.phones) ? saved.phones : [])
+      .filter((p) => p && ID.test(p.id) && typeof p.name === 'string')
+      .slice(-MAX_PHONES)
+    return {
+      key: saved.key,
+      on: typeof saved.on === 'boolean' ? saved.on : undefined,
+      phones,
+      ...(addressOf(saved.address) && { address: addressOf(saved.address)! }),
     }
   }
 
   /** Atomic, owner-only, like murmur.json: it holds the server's secret key. */
   function save() {
-    if (loadFailed) return
     const file = deps.file()
     try {
       writeAtomicSync(file, JSON.stringify(kept, null, 2) + '\n', 0o600)
@@ -671,9 +646,8 @@ export function createAnywhere(deps: Deps) {
   const known = (id: string) => phones().some((p) => p.id === id)
   const here = (id: string) => [...calls].some((c) => c.remoteId === id)
 
-  /** This server's key, made the first time it's wanted. Refuses to generate a new key over an unreadable settings file. */
+  /** This server's key, made the first time it's wanted. */
   function theKey() {
-    if (loadFailed) throw new Error(`Anywhere’s settings at ${deps.file()} couldn’t be read; refusing to overwrite with a new key`)
     if (!kept.key || !ID.test(kept.key)) {
       kept = { ...kept, key: randomBytes(32).toString('hex') }
       save()
@@ -806,6 +780,8 @@ export function createAnywhere(deps: Deps) {
   }
 
   async function turnOn() {
+    // What's kept may be readable by now: with a new key, every phone would have to be added again.
+    if (!kept.key) kept = load()
     const before = kept.on
     kept = { ...kept, on: true }
     try {

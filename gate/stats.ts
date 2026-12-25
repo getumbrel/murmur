@@ -9,8 +9,7 @@
 // packets it couldn't hand on. Never an id, scrambled or not, never an address,
 // never a row for one Murmur or one device. Kept for 400 days.
 
-import { readFileSync } from 'node:fs'
-import { writeAtomicSync } from '../server/atomic-file.ts'
+import { readKept, writeAtomicSync } from '../server/atomic-file.ts'
 
 /**
  * What a relay's own numbers are called, as iroh-relay v1.6.0 says them on its
@@ -122,17 +121,12 @@ export function createStats(options: StatsOptions = {}) {
 
   function load(): Kept {
     if (!options.file) return { days: [], last: {} }
-    try {
-      const raw = readFileSync(options.file, 'utf8')
-      const saved = JSON.parse(raw) as Partial<Kept>
-      // A file from before a number was counted loads as it is: what it lacks is left out, not taken as zero.
-      const days = (Array.isArray(saved.days) ? saved.days : []).filter((d) => isObject(d) && typeof d.day === 'string' && isObject(d.perRelay))
-      const loaded: Kept = { days, last: isObject(saved.last) ? saved.last : {} }
-      lastWritten = JSON.stringify(loaded)
-      return loaded
-    } catch {
-      return { days: [], last: {} }
-    }
+    const saved = readKept<Partial<Kept>>(options.file) ?? {}
+    // A file from before a number was counted loads as it is: what it lacks is left out, not taken as zero.
+    const days = (Array.isArray(saved.days) ? saved.days : []).filter((d) => isObject(d) && typeof d.day === 'string' && isObject(d.perRelay))
+    const loaded: Kept = { days, last: isObject(saved.last) ? saved.last : {} }
+    lastWritten = JSON.stringify(loaded)
+    return loaded
   }
 
   function write() {

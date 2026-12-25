@@ -19,11 +19,10 @@
 
 import type http from 'node:http'
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { chmod, mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { dirname } from 'node:path'
-import { writeAtomicSync } from '../server/atomic-file.ts'
+import { readKept, writeAtomicSync } from '../server/atomic-file.ts'
 import { ipv6Words } from '../server/ipv6.ts'
 import { claimOf, hashed, MAX_CLAIMS, MAX_PHONES, readVouch } from '../server/vouch.ts'
 import type { Stats } from './stats.ts'
@@ -161,38 +160,36 @@ export function createRegistry(options: RegistryOptions) {
     const murmurs = new Map<string, Murmur>()
     const guests = new Map<string, number>()
     if (!options.file) return { murmurs, guests }
-    try {
-      const saved = JSON.parse(readFileSync(options.file, 'utf8')) as unknown
-      if (!isObject(saved)) return { murmurs, guests }
-      const at = now()
-      if (isObject(saved.murmurs)) {
-        for (const [key, raw] of Object.entries(saved.murmurs)) {
-          if (murmurs.size >= maxMurmurs) break
-          if (!HASH.test(key) || !isObject(raw)) continue
-          if (typeof raw.until !== 'number' || !Number.isFinite(raw.until) || raw.until <= at) continue
-          if (typeof raw.at !== 'number' || !Number.isFinite(raw.at)) continue
-          const rawPhones = Array.isArray(raw.phones) ? raw.phones : []
-          const validPhones = [...new Set(rawPhones.filter((p): p is string => typeof p === 'string' && HASH.test(p)))].slice(0, MAX_PHONES)
-          const rawClaims = Array.isArray(raw.claims) ? raw.claims : []
-          const validClaims: Claim[] = []
-          for (const c of rawClaims) {
-            if (validClaims.length >= MAX_CLAIMS + MAX_TOMBSTONES) break
-            if (!isObject(c) || typeof c.claim !== 'string' || !HASH.test(c.claim)) continue
-            if (typeof c.until !== 'number' || !Number.isFinite(c.until) || c.until <= at) continue
-            validClaims.push(c.used === true ? { claim: c.claim, until: c.until, used: true } : { claim: c.claim, until: c.until })
-          }
-          murmurs.set(key, { until: raw.until, at: raw.at, phones: validPhones, claims: validClaims })
+    const saved = readKept<unknown>(options.file)
+    // Better no list than an empty one, which would turn everyone away: while it can't be asked, the doors go by what they know (door.ts).
+    if (saved === null) throw new Error(`Murmur gate: couldn’t read the list (${options.file}).`)
+    if (!isObject(saved)) return { murmurs, guests }
+    const at = now()
+    if (isObject(saved.murmurs)) {
+      for (const [key, raw] of Object.entries(saved.murmurs)) {
+        if (murmurs.size >= maxMurmurs) break
+        if (!HASH.test(key) || !isObject(raw)) continue
+        if (typeof raw.until !== 'number' || !Number.isFinite(raw.until) || raw.until <= at) continue
+        if (typeof raw.at !== 'number' || !Number.isFinite(raw.at)) continue
+        const rawPhones = Array.isArray(raw.phones) ? raw.phones : []
+        const validPhones = [...new Set(rawPhones.filter((p): p is string => typeof p === 'string' && HASH.test(p)))].slice(0, MAX_PHONES)
+        const rawClaims = Array.isArray(raw.claims) ? raw.claims : []
+        const validClaims: Claim[] = []
+        for (const c of rawClaims) {
+          if (validClaims.length >= MAX_CLAIMS + MAX_TOMBSTONES) break
+          if (!isObject(c) || typeof c.claim !== 'string' || !HASH.test(c.claim)) continue
+          if (typeof c.until !== 'number' || !Number.isFinite(c.until) || c.until <= at) continue
+          validClaims.push(c.used === true ? { claim: c.claim, until: c.until, used: true } : { claim: c.claim, until: c.until })
         }
+        murmurs.set(key, { until: raw.until, at: raw.at, phones: validPhones, claims: validClaims })
       }
-      if (isObject(saved.guests)) {
-        for (const [guest, until] of Object.entries(saved.guests)) {
-          if (guests.size >= maxGuests) break
-          if (!HASH.test(guest) || typeof until !== 'number' || !Number.isFinite(until) || until <= at) continue
-          guests.set(guest, until)
-        }
+    }
+    if (isObject(saved.guests)) {
+      for (const [guest, until] of Object.entries(saved.guests)) {
+        if (guests.size >= maxGuests) break
+        if (!HASH.test(guest) || typeof until !== 'number' || !Number.isFinite(until) || until <= at) continue
+        guests.set(guest, until)
       }
-    } catch {
-      // Fresh start or unreadable file.
     }
     return { murmurs, guests }
   }

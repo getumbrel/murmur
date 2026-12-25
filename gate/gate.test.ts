@@ -181,6 +181,15 @@ describe('the list', () => {
     expect(list.allowed(hashed(PHONE))).toBe(true)
   })
 
+  it('doesn’t start, rather than start empty, when its file is there and can’t be read', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const file = join(folder(), 'list.json')
+    writeFileSync(file, '{"murmurs": {')
+    expect(() => createRegistry({ secret: SECRET, now, file })).toThrow('couldn’t read the list')
+    expect(readFileSync(file, 'utf8')).toBe('{"murmurs": {')
+    warn.mockRestore()
+  })
+
   it('normalizes IPv6 to /64 per minute, /48 per day, and IPv4-mapped addresses to IPv4', () => {
     expect(normalizeAddress('::ffff:203.0.113.9', 'minute')).toBe('203.0.113.9')
     expect(normalizeAddress('::ffff:cb00:7109', 'day')).toBe('203.0.113.9')

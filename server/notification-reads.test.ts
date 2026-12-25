@@ -15,7 +15,8 @@ import { createWatcher } from './watch.ts'
 
 // The files are real, but only their words matter here: replacing one makes
 // the disk catch up, which adds up over thousands of them.
-vi.mock('./atomic-file.ts', () => ({
+vi.mock('./atomic-file.ts', async (original) => ({
+  ...(await original<typeof import('./atomic-file.ts')>()),
   writeAtomicSync(path: string, data: string) {
     rmSync(path, { force: true })
     writeFileSync(path, data)

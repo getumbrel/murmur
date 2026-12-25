@@ -20,10 +20,10 @@
 //   None yet: the Hermes Agent app on umbrelOS, at its container address, as
 //       an unsaved default, until the app makes the choice (setup.ts).
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { writeAtomicSync } from './atomic-file.ts'
+import { readKept, writeAtomicSync } from './atomic-file.ts'
 
 const DEFAULT_HERMES_URL = 'http://hermes-agent_web_1:18789'
 export const UMBREL_HOST = 'hermes-agent_web_1'
@@ -167,17 +167,20 @@ export function cleanName(raw: unknown): string | undefined {
   return name || undefined
 }
 
-function read(): Stored {
-  try {
-    return JSON.parse(readFileSync(dataFile(), 'utf8')) as Stored
-  } catch {
-    return {}
-  }
+/** What the file held when it was last read or written: what Murmur goes by while it can't be read. */
+const last = memo((): { stored: Stored | null } => ({ stored: null }))
+
+/** What's kept. Null when nobody can say: the file is there, and hasn't been readable since Murmur started. */
+function read(): Stored | null {
+  const kept = readKept<Stored>(dataFile())
+  if (kept !== null) last().stored = kept ?? {}
+  return last().stored
 }
 
 /** Atomic, owner-only write: the file can hold Hermes passwords. */
 function write(data: Stored) {
   writeAtomicSync(dataFile(), JSON.stringify(data, null, 2) + '\n')
+  last().stored = data
 }
 
 const pinned = () => Boolean(env.HERMES_URL)
@@ -269,7 +272,8 @@ const newId = () => randomBytes(6).toString('base64url').replace(/[-_]/g, 'x')
  * entries keep the browser's original, unprefixed storage, so they must never
  * both exist: pinned later, `main` gets an id of its own.
  */
-function migrated(stored: Stored): Stored {
+function migrated(stored: Stored | null): Stored {
+  if (!stored) return {}
   if (pinned() && stored.connections?.some((c) => c.id === MAIN_ID)) {
     const next = { ...stored, connections: stored.connections.map((c) => (c.id === MAIN_ID ? { ...c, id: newId() } : c)) }
     tryWrite(next)
@@ -337,20 +341,16 @@ export function addBuiltin(): Target {
  * the note, so this Murmur was set up before it came with a Hermes (an update).
  */
 export function noteSetupSeen(): boolean {
-  let raw: string | null
-  try {
-    raw = readFileSync(dataFile(), 'utf8')
-  } catch {
-    raw = null
-  }
-  const stored = raw === null ? {} : read()
-  if (stored.setupSeen) return false
+  const before = existsSync(dataFile())
+  const stored = read()
+  // (Data that can't be read is left alone: only what someone does in the app takes its place.)
+  if (!stored || stored.setupSeen) return false
   tryWrite({ ...stored, setupSeen: true })
-  return raw !== null
+  return before
 }
 
 /** What the person renamed the HERMES_URL Hermes to, if they did (kept after it's no longer pinned). */
-export const managedName = () => read().managedName
+export const managedName = () => read()?.managedName
 
 export function addTarget(input: { name?: string; url: string; credentials?: Credentials; sso?: Sso }): Target {
   const stored = migrated(read())
@@ -404,8 +404,9 @@ export function removeTarget(id: string) {
 export function sessionSecret(): string {
   if (env.MURMUR_SECRET) return env.MURMUR_SECRET
   const stored = read()
-  if (stored.secret) return stored.secret
+  if (stored?.secret) return stored.secret
   const secret = randomBytes(32).toString('base64url')
+  if (!stored) return secret // the kept one may be in there: this one is good until the next start
   try {
     write({ ...stored, secret })
   } catch (error) {

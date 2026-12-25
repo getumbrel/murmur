@@ -51,14 +51,13 @@
 
 import type http from 'node:http'
 import { createHash, randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { isIP } from 'node:net'
 import { join } from 'node:path'
 import { questionTag } from '../shared/live.ts'
 import type { LiveAsk, LiveContent, LiveDetail, LiveMessage, LiveSelection, LiveState, LiveWithdrawal } from '../shared/live.ts'
 import { sealLive } from './live-seal.ts'
 import { chatHref, chatTag, groupTag, type Note } from '../shared/notes.ts'
-import { writeAtomicSync } from './atomic-file.ts'
+import { readKept, writeAtomicSync } from './atomic-file.ts'
 import { dataDir } from './config.ts'
 import { hermesById, knownTargets, onDrop, requestTarget } from './connection.ts'
 import type { Hermes } from './hermes.ts'
@@ -276,12 +275,7 @@ export function createNotifications(options: NotifyOptions = {}) {
 
   // ── Keeping ───────────────────────────────────────────────────────────────
 
-  let stored: Stored = {}
-  try {
-    stored = JSON.parse(readFileSync(file(), 'utf8')) as Stored
-  } catch {
-    // None yet.
-  }
+  const stored = readKept<Stored>(file()) ?? {}
   stored.devices = (stored.devices ?? [])
     .filter((d) => d && typeof d.id === 'string' && subscriptionOf(d) && validOrigin(d.origin))
     .sort((a, b) => a.since - b.since)

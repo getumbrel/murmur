@@ -1483,14 +1483,28 @@ describe('when none of Murmur’s own relays can be reached', () => {
 })
 
 describe('production hardening regressions', () => {
-  it('refuses to overwrite a corrupt anywhere.json with a freshly generated key', async () => {
+  it('moves an anywhere.json it can’t read aside, whole, before it makes a new key, and only if it still can’t', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const corrupt = '{not valid json'
+    await anywhere.addPhone(PHONE, 'iPhone')
+    await anywhere.stop()
+    const good = readFileSync(file, 'utf8')
+    const corrupt = good.slice(0, -9)
     writeFileSync(file, corrupt)
     anywhere = make()
-    expect(warn).toHaveBeenCalled()
-    await expect(anywhere.turn(true)).rejects.toThrow(/couldn’t be read|refusing to overwrite/i)
+    expect(await anywhere.status()).toMatchObject({ on: false, phones: [] })
     expect(readFileSync(file, 'utf8')).toBe(corrupt)
+    // Readable again by the time it's turned on: the same key, and the phones that know it.
+    writeFileSync(file, good)
+    await anywhere.turn(true)
+    expect(kept()).toMatchObject({ key: JSON.parse(good).key, phones: [{ id: PHONE }] })
+    await anywhere.stop()
+
+    writeFileSync(file, corrupt)
+    anywhere = make()
+    await anywhere.turn(true)
+    expect(kept().key).not.toBe(JSON.parse(good).key)
+    const aside = readdirSync(dir).filter((name) => name.includes('.unreadable-'))
+    expect(aside.map((name) => readFileSync(join(dir, name), 'utf8'))).toEqual([corrupt])
     warn.mockRestore()
   })
 

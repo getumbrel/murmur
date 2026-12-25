@@ -68,7 +68,12 @@ export function onDrop(fn: (hermes: Hermes) => void) {
   return () => void dropped.delete(fn)
 }
 
-const targets = () => known().targets
+/** Listed again while there's none, as the list may not have been readable when Murmur started. */
+const targets = () => {
+  const now = known()
+  if (now.targets[0].source === 'default') now.targets = listTargets()
+  return now.targets
+}
 const find = (id: string | null | undefined) => (id ? targets().find((t) => t.id === id) : undefined)
 
 export function instance(target: Target) {

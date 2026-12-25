@@ -1,7 +1,7 @@
 import { createDecipheriv, createECDH } from 'node:crypto'
 import http from 'node:http'
 import type net from 'node:net'
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -146,6 +146,18 @@ describe('devices', () => {
     // Windows keeps no owner-only permissions for a file, only whether it's read-only.
     if (process.platform !== 'win32') expect(statSync(join(dir, 'notifications.json')).mode & 0o777).toBe(0o600)
     expect(JSON.parse(readFileSync(join(dir, 'notifications.json'), 'utf8')).devices[0]).toMatchObject({ id, origin: 'https://umbrel.local' })
+  })
+
+  it('moves devices it can’t read aside, whole, before it keeps new ones', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const damaged = '{"devices": [{"id": "a pho'
+    writeFileSync(join(dir, 'notifications.json'), damaged)
+    await start()
+    const id = await register(1)
+    expect(JSON.parse(readFileSync(join(dir, 'notifications.json'), 'utf8')).devices).toMatchObject([{ id }])
+    const aside = readdirSync(dir).filter((name) => name.startsWith('notifications.json.unreadable-'))
+    expect(aside.map((name) => readFileSync(join(dir, name), 'utf8'))).toEqual([damaged])
+    warn.mockRestore()
   })
 
   it('takes only a subscription a browser could have made', async () => {
