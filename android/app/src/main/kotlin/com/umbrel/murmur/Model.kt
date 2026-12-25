@@ -372,18 +372,33 @@ class Model(private val app: Application) {
   /** When pages' renderers went away lately, by the page's storage. */
   private val ended = HashMap<String, ArrayDeque<Long>>()
 
+  /** Pages that lost theirs with the app off the screen, and where each of them was. */
+  private val lost = LinkedHashMap<Page, String>()
+
   /**
    * The page's renderer was ended by Android: it's built again where it was. A page that ends its renderer again and
    * again (more than three times in a minute) isn't: Murmur's page gives way to the app's own, where opening Murmur
    * again is the person's choice; the app's own page, over Murmur, just goes.
+   *
+   * With the app off the screen it's Android that's short of memory, not the page that's at fault, and the next renderer
+   * would be the first to go again: the page is built once the app is back (foreground).
    */
   fun reopen(page: Page, path: String) {
-    val now = System.nanoTime()
+    if (state.value.asleep) {
+      lost[page] = path
+      return
+    }
+    // (The clock that counts a phone's sleep: by one that doesn't, a whole night can pass for less than a minute.)
+    val now = SystemClock.elapsedRealtime()
     val times = ended.getOrPut(page.profile) { ArrayDeque() }
     times.addLast(now)
-    while (times.isNotEmpty() && now - times.first() > 60_000_000_000L) times.removeFirst()
+    while (now - times.first() > 60_000) times.removeFirst()
     val again = times.size <= REBUILDS
     if (!again) Log.w(TAG, "A page keeps ending its renderer: it isn't built again")
+    build(page, path, again)
+  }
+
+  private fun build(page: Page, path: String, again: Boolean) {
     if (page == state.value.murmur && again) cover()
     update {
       when {
@@ -607,6 +622,8 @@ class Model(private val app: Application) {
     if (relay.port == 0 && listen()) {
       update { it.copy(murmur = it.murmur?.let { page -> next(page.kind, page.path) }, own = it.own?.let { page -> next(page.kind, page.path) }) }
     }
+    lost.forEach { (page, path) -> build(page, path, again = true) }
+    lost.clear()
     update { it.copy(asleep = false) }
     // The live cards (Working.kt) learn the app is on the screen.
     Working.front()

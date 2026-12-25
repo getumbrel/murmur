@@ -328,7 +328,8 @@ class MainActivity : ComponentActivity() {
     // Each page is a web view of its own, with storage of its own: a different Murmur is a different one.
     if (next.murmur != before?.murmur) {
       lastFrame = null
-      if (next.murmur?.kind != before?.murmur?.kind) cover.foreground = null
+      // The last picture is for the page it's of, built again where it was: not for a chat a notification opens meanwhile.
+      if (next.murmur?.kind != before?.murmur?.kind || next.murmur?.path != murmurView?.path) cover.foreground = null
       murmurView?.let { gone(it) }
       murmurView = next.murmur?.let { page -> PageView(this, page).also { murmurFrame.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) } }
     }
