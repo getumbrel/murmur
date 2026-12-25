@@ -41,6 +41,11 @@ it('finds the agent on the Hermes a notification names, and leaves that out of t
   expect(go.mock.calls).toEqual([['/chat/atlas/s_1'], ['/chat/k3f9~atlas/s_2']])
 })
 
+it('leaves it to the app when it’s from a Hermes this page has yet to hear of, instead of opening another’s agent', () => {
+  expect(open('/chat/default/s_3?hermes=p7q2')).toBe(false)
+  expect(go).not.toHaveBeenCalled()
+})
+
 it('leaves it to the app when something lies over the screens', () => {
   over = ['[role="menu"]']
   expect(open('/chat/default/abc')).toBe(false)
