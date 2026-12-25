@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { answer, asked, emit, get, resume, rpc, states, submits, until } from './fake-hermes'
 import type { ChatItem } from '@/features/chat/types'
+import { spokenIds } from '@/features/talk/spoken'
 import { gatewayWire } from '@shared/chat-wire.ts'
 
 // Messages sent while a reply is under way. One sent as usual (or /steer)
@@ -205,6 +206,22 @@ describe('a message sent mid-reply', () => {
     emit('message.complete', { status: 'interrupted', text: 'Stopped before this turn started. Your message was not processed.' })
     expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon'])
     expect(takeBack(id)).toEqual(['Keep it cheap', 'Then find a hotel'])
+    expect(getChat(id)!.status).toBe('idle')
+  })
+
+  it('stays in the chat, stopped, when it was said on a call', async () => {
+    resume.mockResolvedValue({ session_id: 'rt', running: false })
+    rpc.mockImplementation(async (method) => (method === 'prompt.submit' ? { status: 'queued', submission_id: 'mine' } : answer(method)))
+    const id = `chat-${n++}`
+    await openChat(id, 'default')
+    // (The call goes on once it sees its message there, with nothing under way.)
+    spokenIds.add('talk-1')
+    await send(id, 'Keep it cheap', [], { itemId: 'talk-1', voice: {} })
+    emit('message.start')
+    await stop(id)
+    emit('message.complete', { status: 'interrupted', text: 'Stopped before this turn started. Your message was not processed.' })
+    expect(said(getChat(id)!.items)).toEqual(['user: Plan a trip to Lisbon', 'user: Keep it cheap', 'notice: Stopped'])
+    expect(takeBack(id)).toEqual([])
     expect(getChat(id)!.status).toBe('idle')
   })
 

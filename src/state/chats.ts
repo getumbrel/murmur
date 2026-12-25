@@ -59,6 +59,7 @@ import {
 import { errandsOf, sentItems, wakeItems, wakeReason, withSeenHelpers, withUnheard, type Errand, type Roster } from '@/features/chat/wake'
 import { holdsSummary, isYours, yoursOf } from '@shared/wake.ts'
 import { sameRunning, stillRunning, type Kept, type Running } from '@/features/chat/running'
+import { spokenIds } from '@/features/talk/spoken'
 import { notedBy, offeredIn, startedFrom, toldBy, type Told } from '@shared/projects.ts'
 import { along, madeRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'
 import { reportHere } from '@/state/routines'
@@ -4326,7 +4327,8 @@ function onEvent(ev: GatewayEvent) {
           named >= 0 ? named : items.findLastIndex((i) => startsTurn(i) && !(i.kind === 'user' && i.rowId == null && began != null && i.at > began))
         const cut = items[start]
         // Its words go back in the box, as those of one stopped before it went do (deliver).
-        if (status === 'interrupted' && !persisted && NOT_BEGUN.test(text) && !begunElsewhere.has(id) && cut?.kind === 'user' && cut.rowId == null && !cut.attachments) {
+        // (Said on a call, it stays: the call follows it here, and listens again once it's stopped.)
+        if (status === 'interrupted' && !persisted && NOT_BEGUN.test(text) && !begunElsewhere.has(id) && cut?.kind === 'user' && cut.rowId == null && !cut.attachments && !spokenIds.has(cut.id)) {
           prompts.delete(cut.id)
           onceSaved(cut.id)
           return {
