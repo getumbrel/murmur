@@ -6,31 +6,21 @@
 // password (ConnectionRequest.signIn).
 
 import { useEffect, useRef, useState } from 'react'
+import { askMurmur } from '@/hermes/murmur'
 import { isDesktop } from '@/lib/desktop'
 import { openSignInTab, showSignIn } from './apps'
 
 type Started = { id: string; address: string; returns: 'here' | 'paste' }
 type Status = { status: 'waiting' | 'ready' | 'failed'; error?: string }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  let res: Response
-  try {
-    res = await fetch(path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-  } catch {
-    throw new Error('Can’t reach Murmur. Check your connection, then try again.')
-  }
-  const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null
-  if (!data || (!res.ok && !('status' in data))) throw new Error(data?.error ?? `Murmur returned ${res.status}`)
+async function post<T extends object>(path: string, body: object): Promise<T> {
+  const { ok, status, data } = await askMurmur<T & { error?: string }>(path, { method: 'POST', body })
+  if (!data || (!ok && !('status' in data))) throw new Error(data?.error ?? `Murmur returned ${status}`)
   return data
 }
 
 async function status(id: string): Promise<Status> {
-  const res = await fetch(`/murmur/sign-in/${encodeURIComponent(id)}`, { cache: 'no-store' })
-  const data = (await res.json().catch(() => null)) as Status | null
+  const { data } = await askMurmur<Status>(`/murmur/sign-in/${encodeURIComponent(id)}`)
   return data ?? { status: 'waiting' }
 }
 

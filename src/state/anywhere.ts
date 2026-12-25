@@ -16,7 +16,7 @@
 //   newCode()                 a new code; the last one stops working.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { SESSION_CHECK } from '@/hermes/rest'
+import { askMurmur } from '@/hermes/murmur'
 
 export type Phone = {
   /** Its own id: 64 hex. */
@@ -52,25 +52,11 @@ export type Code = {
 export const anywhereKey = ['murmur', 'anywhere'] as const
 
 const ROOT = '/murmur/anywhere'
-const UNREACHABLE = 'Can’t reach Murmur. Check your connection, then try again.'
 
-async function murmur<T>(method: string, path: string, body?: unknown): Promise<T> {
-  let res: Response
-  try {
-    res = await fetch(path, {
-      method,
-      cache: 'no-store',
-      // (A code can take a few seconds the first time: Anywhere is turning on.)
-      signal: AbortSignal.timeout(20_000),
-      headers: body ? { 'content-type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    })
-  } catch {
-    throw new Error(UNREACHABLE)
-  }
-  const data = (await res.json().catch(() => null)) as (T & { error?: unknown }) | null
-  if (res.status === 401 && data?.error === 'signed_out') window.dispatchEvent(new Event(SESSION_CHECK))
-  if (!res.ok || !data) throw new Error(`Murmur returned ${res.status}`)
+async function murmur<T>(method: string, path: string, body?: object): Promise<T> {
+  // (A code can take a few seconds the first time: Anywhere is turning on.)
+  const { ok, status, data } = await askMurmur<T>(path, { method, body, signal: AbortSignal.timeout(20_000) })
+  if (!ok || !data) throw new Error(`Murmur returned ${status}`)
   return data
 }
 

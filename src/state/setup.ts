@@ -31,6 +31,7 @@
 //   isBuiltinId(id)            The built-in's connection id is always 'builtin'.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { askMurmur } from '@/hermes/murmur'
 import type { HermesConnection, HermesList, KnownHermes, SignInWay } from '@/state/connection'
 import { inWords } from '@shared/words.ts'
 
@@ -120,26 +121,10 @@ export type Setup = {
 
 export const setupKey = ['murmur', 'setup'] as const
 
-async function request(method: string, path: string, body?: unknown) {
-  let res: Response
-  try {
-    res = await fetch(path, {
-      method,
-      cache: 'no-store',
-      headers: body ? { 'content-type': 'application/json' } : {},
-      body: body ? JSON.stringify(body) : undefined,
-    })
-  } catch {
-    throw new Error('Can’t reach Murmur. Check your connection, then try again.')
-  }
-  const data = (await res.json().catch(() => null)) as Record<string, unknown> | null
-  return { res, data }
-}
-
 async function getSetup(path: string): Promise<Setup> {
-  const { res, data } = await request('GET', path)
-  if (!res.ok || !data || typeof data.decided !== 'boolean') throw new Error(`Murmur returned ${res.status}`)
-  return data as unknown as Setup
+  const { ok, status, data } = await askMurmur<Setup>(path)
+  if (!ok || typeof data?.decided !== 'boolean') throw new Error(`Murmur returned ${status}`)
+  return data
 }
 
 /** The answer; the server reuses what it found for a few seconds. */
@@ -214,15 +199,15 @@ function toResult(status: number, data: Record<string, unknown> | null): ChoiceR
 
 /** Make this the Hermes this Murmur uses (onboarding). */
 export async function chooseHermes(choice: Choice): Promise<ChoiceResult> {
-  const { res, data } = await request('POST', '/murmur/setup', choice)
-  return toResult(res.status, data)
+  const { status, data } = await askMurmur<Record<string, unknown>>('/murmur/setup', { method: 'POST', body: choice })
+  return toResult(status, data)
 }
 
 /** Add a found Hermes (by its id) or the built-in to this Murmur's servers. */
 export async function addFoundHermes(id: string, creds: { username?: string; password?: string } = {}): Promise<ChoiceResult> {
   const body = isBuiltinId(id) ? { builtin: true } : { found: id, ...creds }
-  const { res, data } = await request('POST', '/murmur/connections', body)
-  return toResult(res.status, data)
+  const { status, data } = await askMurmur<Record<string, unknown>>('/murmur/connections', { method: 'POST', body })
+  return toResult(status, data)
 }
 
 // ── Choosing what to show ───────────────────────────────────────────────────

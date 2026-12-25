@@ -11,7 +11,8 @@ import { useMemo } from 'react'
 import { skipToken, useQueries, useQuery, type QueryClient } from '@tanstack/react-query'
 import { gateway, rpc, wireOf } from '@/hermes/gateway'
 import { agentIdOn, firstHermes, hermesOf, hermesVersion, profileOf } from '@/hermes/instance'
-import { api, HermesError, hermesHeaders, within as giveUpAfter } from '@/hermes/rest'
+import { askMurmur } from '@/hermes/murmur'
+import { api, HermesError, within as giveUpAfter } from '@/hermes/rest'
 import { agentsKey, BOT_CHAT, hueHex, rosterQuery, toSummary, type Agent, type SessionRow } from '@/state/agents'
 import { chatPlaced, createChat, getChat, keepCompany, readRows, sendHidden, type Chat } from '@/state/chats'
 import { useHermesIds, useHermesList } from '@/state/connection'
@@ -407,13 +408,10 @@ export async function briefRoom(project: Project, room: string) {
 type SideChat = { id: string; agent: string }
 
 const askServer = async (hermes: string | null, body: object) => {
-  const res = await fetch('/murmur/side-chats', {
-    method: 'POST', headers: hermesHeaders({ 'content-type': 'application/json' }, hermes), body: JSON.stringify(body),
-    // (Heard even if the app is closed right after.)
-    keepalive: true,
-  })
-  if (!res.ok) throw new Error('side-chats')
-  return ((await res.json()) as { chats?: (SideChat | null)[] }).chats ?? []
+  // (Heard even if the app is closed right after.)
+  const { ok, data } = await askMurmur<{ chats?: (SideChat | null)[] }>('/murmur/side-chats', { method: 'POST', body, hermes, keepalive: true })
+  if (!ok || !data) throw new Error('side-chats')
+  return data.chats ?? []
 }
 
 /** Starts what a reply asked for, or (without `asks`) what the reply under way will. */

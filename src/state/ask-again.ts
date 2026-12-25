@@ -8,8 +8,8 @@ import { bytesToHex } from '@noble/hashes/utils.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import type { LiveWait } from '@shared/live.ts'
 import { create } from 'zustand'
-import { HERMES_GONE, agentIdOn, cardOwner, profileOf } from '@/hermes/instance'
-import { SESSION_CHECK, hermesHeaders } from '@/hermes/rest'
+import { agentIdOn, cardOwner, profileOf } from '@/hermes/instance'
+import { askMurmur } from '@/hermes/murmur'
 
 type Held = LiveWait & { profile: string; chat: string; at: number; row?: number }
 
@@ -42,24 +42,20 @@ export const isKept = (kept: Kept | undefined, row: number | undefined) => !!kep
 
 class Refused extends Error {}
 
-async function murmur<T>(hermes: string | null, method: string, path: string, body?: unknown, operation?: string): Promise<T> {
-  const res = await fetch(path, {
+async function murmur<T>(hermes: string | null, method: string, path: string, body?: object, operation?: string): Promise<T> {
+  const { ok, status, data } = await askMurmur<T>(path, {
     method,
-    cache: 'no-store',
+    body,
+    hermes,
     signal: !operation && method === 'GET' ? AbortSignal.timeout(8000) : undefined,
-    headers: hermesHeaders({
-      ...(body ? { 'content-type': 'application/json' } : {}),
+    headers: {
       ...(operation && { 'murmur-operation': operation }),
       ...(operation && method === 'POST' && { prefer: 'return=minimal' }),
-    }, hermes),
-    body: body ? JSON.stringify(body) : undefined,
+    },
   })
-  const data = (await res.json().catch(() => null)) as { error?: unknown } | null
-  if (data?.error === 'hermes_gone') window.dispatchEvent(new Event(HERMES_GONE))
-  if (res.status === 401 && data?.error === 'signed_out') window.dispatchEvent(new Event(SESSION_CHECK))
-  if (res.status >= 400 && res.status < 500) throw new Refused('ask-again')
-  if (!res.ok || !data) throw new Error('ask-again')
-  return data as T
+  if (status >= 400 && status < 500) throw new Refused('ask-again')
+  if (!ok || !data) throw new Error('ask-again')
+  return data
 }
 
 /**
@@ -144,7 +140,7 @@ async function watching<T>(agent: string, chat: string, operation: string, show:
 
 // A lost response and a lost request look alike. Ask for the receipt
 // first. Only an unchanged wait permits one more copy of the same POST.
-async function control(agent: string, chat: string, path: string, body: unknown, operation: string, was?: Kept) {
+async function control(agent: string, chat: string, path: string, body: object, operation: string, was?: Kept) {
   const hermes = owner(agent)
   const profile = profileOf(agent)
   for (let attempt = 0; ; attempt++) {

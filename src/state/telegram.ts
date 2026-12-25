@@ -13,9 +13,10 @@
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, hermesHeaders, SESSION_CHECK, within } from '@/hermes/rest'
+import { api, within } from '@/hermes/rest'
+import { askMurmur } from '@/hermes/murmur'
 import { rpc } from '@/hermes/gateway'
-import { agentIdOn, HERMES_GONE, hermesOf, profileOf } from '@/hermes/instance'
+import { agentIdOn, hermesOf, profileOf } from '@/hermes/instance'
 import { keptByAgent } from '@/hermes/kept'
 import { listProfiles } from '@/hermes/compat'
 
@@ -150,26 +151,11 @@ const mine: Record<string, Pairing> = {}
 const publish = () => usePairings.setState({ byAgent: { ...server, ...mine } })
 
 const TIMEOUT_MS = 15_000
-const UNREACHABLE = 'Can’t reach Murmur. Check your connection, then try again.'
 
-async function murmur<T>(hermes: string | null, method: string, path: string, body?: unknown, timeout = TIMEOUT_MS): Promise<T> {
-  let res: Response
-  try {
-    res = await fetch(path, {
-      method,
-      cache: 'no-store',
-      signal: AbortSignal.timeout(timeout),
-      // Names the agent's Hermes: setups are per Hermes.
-      headers: hermesHeaders(body ? { 'content-type': 'application/json' } : {}, hermes),
-      body: body ? JSON.stringify(body) : undefined,
-    })
-  } catch {
-    throw new Error(UNREACHABLE)
-  }
-  const data = (await res.json().catch(() => null)) as { error?: unknown } | null
-  if (data?.error === 'hermes_gone') window.dispatchEvent(new Event(HERMES_GONE))
-  if (res.status === 401 && data?.error === 'signed_out') window.dispatchEvent(new Event(SESSION_CHECK))
-  if (!res.ok) throw new Error(typeof data?.error === 'string' && res.status !== 409 ? data.error : 'Something went wrong setting up Telegram. Try again.')
+async function murmur<T>(hermes: string | null, method: string, path: string, body?: object, timeout = TIMEOUT_MS): Promise<T> {
+  // Names the agent's Hermes: setups are per Hermes.
+  const { ok, status, data } = await askMurmur<T>(path, { method, body, hermes, signal: AbortSignal.timeout(timeout) })
+  if (!ok) throw new Error(typeof data?.error === 'string' && status !== 409 ? data.error : 'Something went wrong setting up Telegram. Try again.')
   return data as T
 }
 

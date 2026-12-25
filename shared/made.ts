@@ -22,7 +22,7 @@ export type Made = {
 }
 
 /** A chat's message as Hermes's REST transcript gives it. */
-export type MadeRow = { id?: number; role?: string; content?: unknown; timestamp?: number }
+export type MadeRow = { role?: string; content?: unknown; timestamp?: number }
 
 /** Enough of what asked for it to read its words out, however long the message. */
 const ASKED = 600

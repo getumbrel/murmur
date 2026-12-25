@@ -23,8 +23,8 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { queryOptions, useQueries, useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLine, yourLine, type Said } from '@shared/said.ts'
-import { HERMES_GONE, hermesOf, profileOf } from '@/hermes/instance'
-import { SESSION_CHECK, hermesHeaders } from '@/hermes/rest'
+import { hermesOf, profileOf } from '@/hermes/instance'
+import { askMurmur } from '@/hermes/murmur'
 import { atAddress } from './connection'
 import type { ChatItem } from '@/features/chat/types'
 import { useChats, type Chat } from '@/state/chats'
@@ -39,7 +39,7 @@ const NONE: Record<string, Said> = Object.freeze({}) as Record<string, Said>
 /** What the server last said: each chat's line, whether it was still reading, and its tag for the lot. */
 export type Known = { said: Record<string, Said>; reading: boolean; tag: string }
 
-type Answer = { said?: unknown; unavailable?: unknown; reading?: unknown; tag?: unknown; same?: unknown; error?: unknown }
+type Answer = { said?: unknown; unavailable?: unknown; reading?: unknown; tag?: unknown; same?: unknown }
 
 /** While the server's still reading chats, asked again this often. */
 const READING_MS = 1500
@@ -76,15 +76,8 @@ function linesIn(said: object): Record<string, Said> {
  */
 export async function fetchSaid(agentId: string, have?: Known, { collecting = false, signal, offset }: { collecting?: boolean; signal?: AbortSignal; offset?: number } = {}): Promise<Known> {
   const query = `agent=${encodeURIComponent(profileOf(agentId))}${have?.tag ? `&have=${encodeURIComponent(have.tag)}` : ''}${collecting ? '&poll=1' : ''}${offset ? '&offset=' + offset : ''}`
-  const res = await fetch(`/murmur/said?${query}`, {
-    cache: 'no-store',
-    signal,
-    headers: hermesHeaders({}, hermesOf(agentId)),
-  })
-  const data = (await res.json().catch(() => null)) as Answer | null
-  if (data?.error === 'hermes_gone') window.dispatchEvent(new Event(HERMES_GONE))
-  if (res.status === 401 && data?.error === 'signed_out') window.dispatchEvent(new Event(SESSION_CHECK))
-  if (!res.ok || !data) throw new Error('said')
+  const { ok, data } = await askMurmur<Answer>(`/murmur/said?${query}`, { hermes: hermesOf(agentId), signal })
+  if (!ok || !data) throw new Error('said')
   const reading = !!data.reading
   // (Only of lines it was told the tag of: said of any others, "the same" isn't an answer.)
   if (data.same && have?.tag) return stillHere(agentId, have.reading === reading ? have : { ...have, reading })
@@ -157,7 +150,7 @@ export function forgetSaid(agentId: string, chat?: string, tellServer = true) {
   const query = `agent=${encodeURIComponent(profileOf(agentId))}${chat ? `&chat=${encodeURIComponent(chat)}` : ''}`
   try {
     const { headers, hermes } = atAddress(hermesOf(agentId))
-    void fetch(`/murmur/said?${query}`, { method: 'DELETE', headers: hermesHeaders(headers, hermes) }).catch(() => {})
+    void askMurmur(`/murmur/said?${query}`, { method: 'DELETE', headers, hermes }).catch(() => {})
   } catch {
     // Deleting the chat never waits on this, or fails for it.
   }

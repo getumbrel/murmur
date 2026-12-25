@@ -9,6 +9,7 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { activeVoice, chainedVoice, type ToolsetConfig } from '@shared/voice.ts'
+import { askMurmur } from '@/hermes/murmur'
 import { api } from '@/hermes/rest'
 import { liveStatus, type LiveStatus } from './live'
 import { installLocal, readLocal, type LocalVoice } from './local-voice'
@@ -228,12 +229,8 @@ export async function chooseVoice(profile: string, choice: VoiceChoice, opts: { 
  * wrong is thrown in terms voiceSetupError understands.
  */
 export async function checkVoiceKey(id: 'openai' | 'elevenlabs', key: string) {
-  const res = await fetch('/murmur/voice/check-key', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ service: id, key: key.trim() }),
-  })
-  const checked = (await res.json().catch(() => null)) as { ok?: boolean; detail?: string } | null
+  const body = { service: id, key: key.trim() }
+  const checked = await askMurmur<{ ok?: boolean; detail?: string }>('/murmur/voice/check-key', { method: 'POST', body }).then((r) => r.data, () => null)
   if (!checked?.ok) throw new Error(checked?.detail ?? 'Not checked')
 }
 

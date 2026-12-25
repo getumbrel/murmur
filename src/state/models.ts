@@ -9,6 +9,7 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { askMurmur } from '@/hermes/murmur'
 import { HermesError } from '@/hermes/rest'
 import { at, type At } from '@/hermes/at'
 import { firstHermes, hermesOf } from '@/hermes/instance'
@@ -359,9 +360,7 @@ export function useLocalServers(hermes: string | null) {
 
 export async function findLocalServers(hermes: string | null): Promise<ModelServer[]> {
   const h = at(hermes)
-  const beside = await fetch('/murmur/local')
-    .then(async (res) => (res.ok ? ((await res.json()) as { servers: ModelServer[] }).servers : []))
-    .catch(() => [] as ModelServer[])
+  const beside = await askMurmur<{ servers: ModelServer[] }>('/murmur/local').then(({ ok, data }) => (ok && data?.servers) || [], () => [])
   const urls = [...beside.map((s) => s.baseUrl), ...NEARBY]
   const asked = await Promise.all(
     urls.map((url) => h.post<Validation>('/api/providers/validate', { key: 'OPENAI_BASE_URL', value: url }).catch(() => null)),

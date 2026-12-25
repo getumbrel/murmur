@@ -9,7 +9,8 @@
 
 import { type Query, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { hermesHeaders, SESSION_CHECK } from '@/hermes/rest'
+import { askMurmur } from '@/hermes/murmur'
+import { SESSION_CHECK } from '@/hermes/rest'
 import { gateway, redialNow, replaceGateway, setBenched, stopGateway } from '@/hermes/gateway'
 import {
   browserServers,
@@ -74,37 +75,23 @@ export type ConnectionRequest = { url: string; username?: string; password?: str
 export const connectionKey = ['murmur', 'connection'] as const
 export const connectionsKey = ['murmur', 'connections'] as const
 
-async function send(method: string, path: string, body?: unknown, signal?: AbortSignal) {
-  let res: Response
-  try {
-    res = await fetch(path, {
-      method,
-      signal,
-      // Names the first Hermes, which the single-Hermes endpoints act on.
-      headers: hermesHeaders(body ? { 'content-type': 'application/json' } : {}),
-      body: body ? JSON.stringify(body) : undefined,
-    })
-  } catch {
-    throw new Error('Can’t reach Murmur. Check your connection, then try again.')
-  }
-  const data = (await res.json().catch(() => null)) as Record<string, unknown> | null
-  if (data?.error === 'hermes_gone') window.dispatchEvent(new Event(HERMES_GONE))
-  return { res, data }
-}
+/** Names the first Hermes, which the single-Hermes endpoints act on. */
+const send = (method: string, path: string, body?: object, signal?: AbortSignal) =>
+  askMurmur<Record<string, unknown>>(path, { method, body, signal, hermes: firstHermes() })
 
-async function call(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<HermesConnection> {
-  const { res, data } = await send(method, path, body, signal)
+async function call(method: string, path: string, body?: object, signal?: AbortSignal): Promise<HermesConnection> {
+  const { status, data } = await send(method, path, body, signal)
   // 422 carries a full answer (what went wrong, in words); anything else without one is unexpected.
   if (data && 'status' in data) return data as HermesConnection
-  throw new Error((data?.error as string | undefined) ?? `Murmur returned ${res.status}`)
+  throw new Error((data?.error as string | undefined) ?? `Murmur returned ${status}`)
 }
 
-async function callList<T = HermesList>(method: string, path: string, body?: unknown): Promise<T> {
-  const { res, data } = await send(method, path, body)
-  if (res.ok && data) return data as T
+async function callList<T = HermesList>(method: string, path: string, body?: object): Promise<T> {
+  const { ok, status, data } = await send(method, path, body)
+  if (ok && data) return data as T
   // A Hermes that couldn't be reached or signed in to answers like the single form does.
   if (data && 'status' in data) return { connection: data } as T
-  throw new Error((data?.error as string | undefined) ?? `Murmur returned ${res.status}`)
+  throw new Error((data?.error as string | undefined) ?? `Murmur returned ${status}`)
 }
 
 // The first Hermes's connection, as Murmur's server last described it, so the
@@ -486,26 +473,17 @@ export function useMurmurSession() {
 
   const signIn = useCallback(async (password: string) => {
     setError(null)
-    let res: Response
     try {
-      res = await fetch('/murmur/login', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ password }),
-      })
-    } catch {
-      setError('Can’t reach Murmur. Check your connection, then try again.')
+      const { ok, data } = await askMurmur<{ error?: string }>('/murmur/login', { method: 'POST', body: { password } })
+      if (!ok) throw new Error(data?.error ?? 'Something went wrong. Try again.')
+    } catch (e) {
+      setError((e as Error).message)
       return false
     }
-    if (res.ok) {
-      signedInAgain()
-      rememberPlaces()
-      setSession({ required: true, signedIn: true })
-      return true
-    }
-    const data = (await res.json().catch(() => null)) as { error?: string } | null
-    setError(data?.error ?? 'Something went wrong. Try again.')
-    return false
+    signedInAgain()
+    rememberPlaces()
+    setSession({ required: true, signedIn: true })
+    return true
   }, [])
 
   const signOut = useCallback(async () => {

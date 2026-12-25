@@ -14,9 +14,10 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, hermesHeaders, SESSION_CHECK, within } from '@/hermes/rest'
+import { api, within } from '@/hermes/rest'
+import { askMurmur } from '@/hermes/murmur'
 import { rpc } from '@/hermes/gateway'
-import { HERMES_GONE, hermesOf, profileOf } from '@/hermes/instance'
+import { hermesOf, profileOf } from '@/hermes/instance'
 import { listProfiles } from '@/hermes/compat'
 
 // ── Status ──────────────────────────────────────────────────────────────────
@@ -124,33 +125,16 @@ export class MatrixError extends Error {
 
 export type MatrixField = 'address' | 'password' | 'server' | 'recoveryKey' | 'owner'
 
-const UNREACHABLE = 'Can’t reach Murmur. Check your connection, then try again.'
-
-async function murmur<T>(agentId: string, method: string, path: string, body?: unknown, timeout = 30_000): Promise<T> {
-  let res: Response
-  try {
-    res = await fetch(path, {
-      method,
-      cache: 'no-store',
-      signal: AbortSignal.timeout(timeout),
-      headers: hermesHeaders(body ? { 'content-type': 'application/json' } : {}, hermesOf(agentId)),
-      body: body ? JSON.stringify(body) : undefined,
-    })
-  } catch {
-    throw new MatrixError(UNREACHABLE)
-  }
-  const data = (await res.json().catch(() => null)) as {
-    error?: unknown
-    field?: MatrixField | null
-    needs?: 'server' | 'recoveryKey'
-  } | null
-  if (data?.error === 'hermes_gone') window.dispatchEvent(new Event(HERMES_GONE))
-  if (res.status === 401 && data?.error === 'signed_out') window.dispatchEvent(new Event(SESSION_CHECK))
-  if (!res.ok)
+async function murmur<T>(agentId: string, method: string, path: string, body?: object, timeout = 30_000): Promise<T> {
+  const { ok, status, data } = await askMurmur<T & { field?: MatrixField | null; needs?: 'server' | 'recoveryKey' }>(path, {
+    method,
+    body,
+    hermes: hermesOf(agentId),
+    signal: AbortSignal.timeout(timeout),
+  })
+  if (!ok)
     throw new MatrixError(
-      typeof data?.error === 'string' && res.status !== 409
-        ? data.error
-        : 'Something went wrong setting up Matrix. Try again.',
+      typeof data?.error === 'string' && status !== 409 ? data.error : 'Something went wrong setting up Matrix. Try again.',
       data?.field ?? null,
       data?.needs,
     )

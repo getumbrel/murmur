@@ -11,6 +11,7 @@
 //   useSeeNews()       (version) => that release's news has been seen (or, on a fresh Murmur, the release it started on).
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { askMurmur } from '@/hermes/murmur'
 
 export type News = {
   /** The last release whose news was seen here; null when none has been. */
@@ -21,16 +22,9 @@ export type News = {
 
 const newsKey = ['murmur', 'news'] as const
 
-async function call(method: 'GET' | 'POST', body?: unknown): Promise<News> {
-  const res = await fetch('/murmur/news', {
-    method,
-    cache: 'no-store',
-    signal: AbortSignal.timeout(10_000),
-    headers: body ? { 'content-type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  const data = (await res.json().catch(() => null)) as News | null
-  if (!res.ok || !data || typeof data.fresh !== 'boolean') throw new Error(`Murmur returned ${res.status}`)
+async function call(method: 'GET' | 'POST', body?: object): Promise<News> {
+  const { ok, status, data } = await askMurmur<News>('/murmur/news', { method, body, signal: AbortSignal.timeout(10_000) })
+  if (!ok || typeof data?.fresh !== 'boolean') throw new Error(`Murmur returned ${status}`)
   return data
 }
 

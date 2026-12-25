@@ -28,7 +28,8 @@ import { useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { listProfiles } from '@/hermes/compat'
 import { agentIdOn, byHermes, isMain, profileOf, scoped } from '@/hermes/instance'
-import { api, HermesError, hermesHeaders } from '@/hermes/rest'
+import { askMurmur } from '@/hermes/murmur'
+import { api, HermesError } from '@/hermes/rest'
 import { rememberedSet, upkeep } from '@/lib/upkeep'
 
 type Endpoint = { id: string; name: string; base_url: string; is_current?: boolean }
@@ -58,14 +59,9 @@ const copyOf = (servers: Endpoint[], e: { id: string; base_url?: string }) =>
 
 /** Asks Murmur's server to hand the main agent's services on (server/services.ts). Returns the agents (ids) left behind. */
 async function handOn(hermes: string | null, share: { server: string; before?: string; apiKey?: string } | { agents: string[] }) {
-  const res = await fetch('/murmur/services/share', {
-    method: 'POST',
-    headers: hermesHeaders({ 'content-type': 'application/json' }, hermes),
-    body: JSON.stringify(share),
-  })
-  if (!res.ok) throw new Error(`Murmur said ${res.status}`)
-  const { behind } = (await res.json()) as { behind?: string[] }
-  return (behind ?? []).map((profile) => agentIdOn(hermes, profile))
+  const { ok, status, data } = await askMurmur<{ behind?: string[] }>('/murmur/services/share', { method: 'POST', body: share, hermes })
+  if (!ok || !data) throw new Error(`Murmur said ${status}`)
+  return (data.behind ?? []).map((profile) => agentIdOn(hermes, profile))
 }
 
 // ── Connecting ──────────────────────────────────────────────────────────────

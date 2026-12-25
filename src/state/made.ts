@@ -7,8 +7,8 @@ import { useMemo } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { create } from 'zustand'
 import { background } from '@/hermes/background'
-import { HERMES_GONE, hermesOf, profileOf } from '@/hermes/instance'
-import { SESSION_CHECK, hermesHeaders } from '@/hermes/rest'
+import { hermesOf, profileOf } from '@/hermes/instance'
+import { askMurmur } from '@/hermes/murmur'
 import { readable, type Agent } from '@/state/agents'
 import { baseName, mediaKind } from '@/features/media/files'
 import { extOf } from '@/lib/text-file'
@@ -70,15 +70,8 @@ type Answer = { made: Made[]; reading: boolean }
 type Known = { things: Thing[]; reading: boolean }
 
 async function fetchMade(agentId: string, signal?: AbortSignal): Promise<Answer> {
-  const res = await fetch(`/murmur/made?agent=${encodeURIComponent(profileOf(agentId))}`, {
-    cache: 'no-store',
-    signal,
-    headers: hermesHeaders({}, hermesOf(agentId)),
-  })
-  const data = (await res.json().catch(() => null)) as (Answer & { error?: unknown }) | null
-  if (data?.error === 'hermes_gone') window.dispatchEvent(new Event(HERMES_GONE))
-  if (res.status === 401 && data?.error === 'signed_out') window.dispatchEvent(new Event(SESSION_CHECK))
-  if (!res.ok || !data || !Array.isArray(data.made)) throw new Error('made')
+  const { ok, data } = await askMurmur<Answer>(`/murmur/made?agent=${encodeURIComponent(profileOf(agentId))}`, { hermes: hermesOf(agentId), signal })
+  if (!ok || !Array.isArray(data?.made)) throw new Error('made')
   return data
 }
 

@@ -3,7 +3,7 @@ import { keepsake, madeIn, type MadeRow } from './made.ts'
 
 const chat = { id: 'c1', title: 'Sunset painting' }
 const you = (content: unknown, timestamp = 1): MadeRow => ({ role: 'user', content, timestamp })
-const agent = (content: unknown, timestamp = 2, id = 7): MadeRow => ({ id, role: 'assistant', content, timestamp })
+const agent = (content: unknown, timestamp = 2): MadeRow => ({ role: 'assistant', content, timestamp })
 
 describe('what a chat’s agent made', () => {
   it('is what its replies handed over, with the words that asked for it', () => {
@@ -46,11 +46,11 @@ describe('what a chat’s agent made', () => {
     const made = madeIn(
       [
         you('A page with the tides'),
-        agent('MEDIA:/opt/data/tides.html', 10, 1),
+        agent('MEDIA:/opt/data/tides.html', 10),
         you('Make it blue'),
-        agent('MEDIA:/opt/data/tides.html', 20, 3),
+        agent('MEDIA:/opt/data/tides.html', 20),
         you('And a logo'),
-        agent('MEDIA:/opt/data/logo.png', 30, 5),
+        agent('MEDIA:/opt/data/logo.png', 30),
       ],
       chat,
     )
