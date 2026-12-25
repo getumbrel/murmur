@@ -188,7 +188,7 @@ class MainActivity : ComponentActivity() {
     if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) take(intent)
     // The pages are made once the cover's first frame is on its way: the first web view a process makes ties up the main
     // thread for a moment (a second or more on a busy device), and the cover, the mark rising in it, is on screen meanwhile.
-    model.shown.value.let { if (it.covered) cover.show(it.coveredSince, fade = false, waiting = model.showMark(it.murmur)) }
+    model.shown.value.let { if (it.covered) cover.show(it.coveredSince, fade = false, waiting = it.murmur != null) }
     root.doOnPreDraw {
       Log.d(TAG, "The window's first frame at ${sinceLaunch()} ms")
       root.post {
@@ -342,7 +342,7 @@ class MainActivity : ComponentActivity() {
     if (next.theme != before?.theme) restyle()
     bar.show(next.elsewhere)
     if (next.covered != before?.covered) cover(next, before == null)
-    else if (next.covered && (next.murmur != null) != (before?.murmur != null)) cover.waiting(model.showMark(next.murmur))
+    else if (next.covered && (next.murmur != null) != (before?.murmur != null)) cover.waiting(next.murmur != null)
     // The notifications question waits until Murmur itself is on screen (screen).
     if (next.murmur != before?.murmur) settled = false
     screen()
@@ -424,7 +424,7 @@ class MainActivity : ComponentActivity() {
   /** Murmur's colour over the page, on the wait's clock, or lifting from it. At the window's first frame it's there already. */
   private fun cover(next: Shown, first: Boolean) {
     if (!next.covered) return cover.lift()
-    cover.show(next.coveredSince, fade = !first && cover.foreground == null, waiting = model.showMark(next.murmur))
+    cover.show(next.coveredSince, fade = !first && cover.foreground == null, waiting = next.murmur != null)
     // Nothing to type into under it: a keyboard left up (a sign-in's password, just sent) goes down with it.
     currentFocus?.clearFocus()
     WindowInsetsControllerCompat(window, root).hide(WindowInsetsCompat.Type.ime())

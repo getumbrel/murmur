@@ -123,8 +123,6 @@ class Model(private val app: Application) {
   // The screen, saved as it changes, also survives Android ending the whole process. No sign-ins or one-time actions.
   private fun lastPath(id: String, fallback: String = "/") = prefs.getString("place.$id", null) ?: fallback
 
-  fun showMark(page: Page?) = page != null && !prefs.contains("place.${page.profile}")
-
   fun remember(page: Page, path: String) {
     if (page != state.value.murmur || !screen.matches(path)) return
     prefs.edit { putString("place.${page.profile}", path) }

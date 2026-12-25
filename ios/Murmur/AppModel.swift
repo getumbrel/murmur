@@ -30,8 +30,7 @@ struct Page: Hashable {
 
   // Only a screen in Murmur. Never keep the way in, a sign-in, a share, or a one-time action.
   private var placeKey: String { "place.\(store)" }
-  var savedPath: String? { UserDefaults.standard.string(forKey: placeKey) }
-  var lastPath: String { savedPath ?? path }
+  var lastPath: String { UserDefaults.standard.string(forKey: placeKey) ?? path }
 
   func remember(_ path: String) {
     guard case .murmur = kind,
