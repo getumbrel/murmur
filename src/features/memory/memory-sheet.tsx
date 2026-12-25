@@ -25,6 +25,7 @@ import { useEscape } from '@/lib/use-escape'
 import type { Agent } from '@/state/agents'
 import { fullMemoryText, useMemories, useMemoryActions, type Memory } from '@/state/memory'
 import { haptic } from '@/lib/haptics'
+import { taken } from '@/lib/taken'
 
 type Props = {
   agent: Agent
@@ -253,11 +254,11 @@ export function MemoryCard({
     return () => controls.stop()
   }, [revealed, x])
 
-  const onDragEnd = (_: unknown, info: PanInfo) => {
+  const onDragEnd = (e: Event, info: PanInfo) => {
     setTimeout(() => (dragged.current = false), 0)
     // A long, fast swipe forgets straight away, the way Mail deletes.
-    if (info.offset.x < -200 || info.velocity.x < -1400) return onForget()
-    const open = info.offset.x < -REVEAL / 2 || info.velocity.x < -400
+    if (!taken(e) && (info.offset.x < -200 || info.velocity.x < -1400)) return onForget()
+    const open = taken(e) ? revealed : info.offset.x < -REVEAL / 2 || info.velocity.x < -400
     animate(x, open ? -REVEAL : 0, { type: 'spring', stiffness: 500, damping: 42, velocity: info.velocity.x })
     onReveal(open)
   }

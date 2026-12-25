@@ -1,4 +1,4 @@
-import { isValidElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactElement } from 'react'
+import { isValidElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactElement, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowDownToLine, ChevronLeft, Copy, Ellipsis, Search, Share } from 'lucide-react'
@@ -191,11 +191,13 @@ export function ChatMenu({ menu }: { menu: Menu }) {
   const top = rect ? (beside ? rect.top : rect.bottom + 6) : 0
   // (A long list of projects scrolls within the screen.)
   const style = rect ? { top, left, width, maxHeight: window.innerHeight - top - 12 } : undefined
+  const away = (e: SyntheticEvent) => e.target === e.currentTarget && close()
 
   return createPortal(
     <AnimatePresence onExitComplete={() => setRect(null)}>
       {anchor && rect && (
-        <div key="menu" className="fixed inset-0 z-50" onPointerDown={(e) => e.target === e.currentTarget && close()}>
+        // (A finger's press counts as it lifts: src/lib/taken.ts.)
+        <div key="menu" className="fixed inset-0 z-50" onPointerDown={(e) => e.pointerType !== 'touch' && away(e)} onTouchEnd={away}>
           <motion.div
             ref={box}
             role="menu"

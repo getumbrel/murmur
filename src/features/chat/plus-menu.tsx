@@ -98,7 +98,9 @@ export function PlusMenu({
 
   useEffect(() => {
     if (!open) return
-    const away = (e: PointerEvent) => {
+    const away = (e: PointerEvent | TouchEvent) => {
+      // (A finger's press counts as it lifts: src/lib/taken.ts.)
+      if ('pointerType' in e && e.pointerType === 'touch') return
       const at = e.target as Node
       if (!box.current?.contains(at) && !trigger.current?.contains(at)) close()
     }
@@ -111,9 +113,11 @@ export function PlusMenu({
       if (inside) back.current?.focus({ preventScroll: true })
     }
     document.addEventListener('pointerdown', away, true)
+    document.addEventListener('touchend', away, true)
     window.addEventListener('keydown', onKey, true)
     return () => {
       document.removeEventListener('pointerdown', away, true)
+      document.removeEventListener('touchend', away, true)
       window.removeEventListener('keydown', onKey, true)
     }
   }, [open, close, trigger])

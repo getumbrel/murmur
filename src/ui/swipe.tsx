@@ -12,6 +12,7 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
+import { taken } from '@/lib/taken'
 
 // A row you swipe sideways to act on, the way Mail's are: a short swipe opens
 // the action's button, a long one does it outright, with a tick under your
@@ -92,11 +93,12 @@ export function useSwipe<T extends HTMLElement>({
     if (next && dragging.current) haptic('select')
   })
 
+  const rest = useCallback((side: Side | null) => animate(x, side === 'trailing' ? -REVEAL : side === 'leading' ? REVEAL : 0, spring), [x])
   useEffect(() => {
     if (leaving.current) return
-    const controls = animate(x, revealed === 'trailing' ? -REVEAL : revealed === 'leading' ? REVEAL : 0, spring)
+    const controls = rest(revealed)
     return () => controls.stop()
-  }, [revealed, x])
+  }, [revealed, rest])
   // Put back (Undo, or Hermes said no) before it had quite gone.
   useEffect(() => {
     if (!present || !leaving.current) return
@@ -122,8 +124,9 @@ export function useSwipe<T extends HTMLElement>({
     }
   }
 
-  const onDragEnd = (_: unknown, info: PanInfo) => {
+  const onDragEnd = (e: Event, info: PanInfo) => {
     dragging.current = false
+    if (taken(e)) return void rest(revealed)
     const v = x.get()
     const far = width.current * FULL
     if (trailing && v <= -far) return run('trailing')
@@ -135,7 +138,7 @@ export function useSwipe<T extends HTMLElement>({
           ? 'leading'
           : null
     // Settle even when the state doesn't change (a short drag that snaps back).
-    animate(x, side === 'trailing' ? -REVEAL : side === 'leading' ? REVEAL : 0, spring)
+    rest(side)
     onReveal(side)
   }
 

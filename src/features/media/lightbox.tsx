@@ -14,6 +14,7 @@ import { ArrowUpRight, ChevronLeft, ChevronRight, Download, Share, X } from 'luc
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import { PageBehind } from '@/ui/sheet'
 import { carried, edges, fitPicture } from '@/lib/shape'
+import { taken } from '@/lib/taken'
 import { cn } from '@/lib/cn'
 import { BAR_ROUND, GlassGroup, glassControl } from '@/ui/glass'
 import { Rail } from '@/ui/rail'
@@ -452,6 +453,13 @@ function Viewer({ src, alt = '', name, video, origin, radius = 12, fixedSize, al
       return
     }
     if (left > 0) return
+    if (taken(e)) {
+      g.mode = 'none'
+      if (!g.moved) return
+      animate(dragX, 0, settle)
+      animate(dragY, 0, settle)
+      return settlePan()
+    }
 
     if (g.mode === 'page') {
       g.mode = 'none'

@@ -3,6 +3,7 @@ import { animate, motion, useMotionValue, useReducedMotion, useTransform, type P
 import { MoreHorizontal } from 'lucide-react'
 import { Toggle } from '@/ui/toggle'
 import { cn } from '@/lib/cn'
+import { taken } from '@/lib/taken'
 import { useRunningNow, type Routine } from '@/state/routines'
 import { Glyph } from './glyph'
 import { iconFor } from './templates'
@@ -84,8 +85,8 @@ export function RoutineItem({
     return () => c.stop()
   }, [revealed, x])
 
-  const onDragEnd = (_: unknown, info: PanInfo) => {
-    const open = info.offset.x < -ACTION / 2 || info.velocity.x < -400
+  const onDragEnd = (e: Event, info: PanInfo) => {
+    const open = taken(e) ? revealed : info.offset.x < -ACTION / 2 || info.velocity.x < -400
     animate(x, open ? -REVEAL : 0, { ...snap, velocity: info.velocity.x })
     onReveal(open)
   }

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { AnimatePresence, animate, motion, useMotionValue, useTransform } from 'motion/react'
+import { taken } from '@/lib/taken'
 import { useIsWide, usePrefersReducedMotion } from '@/lib/use-media'
 
 // A two-level navigation stack, iOS style. On phones the page pushes in from
@@ -94,7 +95,7 @@ function Push({ top, root, render, onBack }: Props) {
     const d = drag.current
     if (!d || d.id !== e.pointerId) return
     drag.current = null
-    const back = x.get() > width.current * 0.4 || (d.v > 400 && x.get() > 12)
+    const back = !taken(e) && (x.get() > width.current * 0.4 || (d.v > 400 && x.get() > 12))
     if (back) {
       fling.current = Math.max(0, d.v)
       onBack()

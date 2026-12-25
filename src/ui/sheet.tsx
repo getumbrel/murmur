@@ -23,6 +23,7 @@ import {
 } from 'react'
 import { ChevronLeft, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { taken } from '@/lib/taken'
 import { isBack } from '@/lib/use-escape'
 import { useIsRoomy } from '@/lib/use-media'
 import { restoringSheet, watchSheet } from '@/lib/restore'
@@ -107,9 +108,10 @@ export function Sheet({
     const h = sheet.current?.offsetHeight || 600
     pull.set(1 - Math.min(1, Math.max(0, info.offset.y) / h))
   }
-  const onDragEnd = (_: unknown, info: PanInfo) => {
+  const onDragEnd = (e: Event, info: PanInfo) => {
     const h = sheet.current?.offsetHeight || 600
-    if (info.offset.y > Math.min(140, h * 0.3) || (info.velocity.y > 500 && info.offset.y > 8)) onOpenChange(false)
+    const down = info.offset.y > Math.min(140, h * 0.3) || (info.velocity.y > 500 && info.offset.y > 8)
+    if (down && !taken(e)) onOpenChange(false)
     else animate(pull, 1, enter)
   }
 
