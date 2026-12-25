@@ -31,6 +31,10 @@ export type Slide = {
   devices?: true
   /** About projects, so left out where no Hermes here can keep them, or none has said. */
   projects?: true
+  /** About a routine an agent suggests by itself, so left out where no Hermes here does that, or none has said. */
+  suggests?: true
+  /** About taking over an agent's browser, so left out where there's no screen to see it on. */
+  hands?: true
   /** About something an iPhone brings (the Watch app): left out in the Android app. */
   iphone?: true
   /** How the Android app shows and says it, where an Android phone does it another way. */
@@ -38,6 +42,32 @@ export type Slide = {
 }
 
 export const RELEASES: Record<string, Slide[]> = {
+  '0.25.0': [
+    {
+      picture: 'ahead',
+      alt: 'You mention a flight to Lisbon, and Hermes offers to remind you to check in the day before.',
+      wide: 'Murmur on a computer: you mention a flight to Lisbon, and Hermes offers to remind you to check in the day before.',
+      title: 'An agent that thinks ahead',
+      body: 'Mention a trip or a deadline, and your agent offers to keep an eye on it for you.',
+      suggests: true,
+    },
+    {
+      picture: 'hand',
+      alt: 'A card saying Hermes needs a hand, with an airline’s sign-in page and a button to take over.',
+      wide: 'Murmur on a computer: a card saying Hermes needs a hand, with an airline’s sign-in page and a button to take over.',
+      title: 'It asks when it needs you',
+      body: 'When a site wants a sign-in or a code, your agent shows you the page and waits.',
+      hands: true,
+    },
+    {
+      picture: 'viewer',
+      alt: 'You’re in control of Hermes’s browser on a phone, on an airline’s sign-in page, with a button to hand it back.',
+      wide: 'Murmur on a computer: you’re in control of Hermes’s browser, on an airline’s sign-in page, with a button to hand it back.',
+      title: 'Take over its browser',
+      body: 'Do that step yourself, even from your phone, then hand the page back.',
+      hands: true,
+    },
+  ],
   '0.24.0': [
     {
       picture: 'project',

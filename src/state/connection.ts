@@ -28,6 +28,7 @@ import {
 import { forgetKept, forgetKeptFor, keptList, signedInAgain } from '@/state/kept'
 import { openedKept } from '@/lib/keep-app'
 import { forgetPlaces, rememberPlaces } from '@/lib/restore'
+import { olderThan } from '@shared/native-app.ts'
 
 type ConnectionMode = 'token' | 'password' | 'sso' | 'unknown'
 /** How a Hermes behind a sign-in lets people in: a password, single sign-on, or both. */
@@ -177,6 +178,12 @@ export function useHermesConnection() {
 /** Every Hermes this Murmur knows, first one first, with each one's status. */
 export function useHermesList() {
   return useQuery({ queryKey: connectionsKey, queryFn: connectionsApi.list, staleTime: 15_000 })
+}
+
+/** Whether any Hermes Murmur can reach is this version or newer: undefined until the list of them is in. */
+export function useAnySince(version: string): boolean | undefined {
+  const list = useHermesList().data?.connections
+  return list?.some((c) => c.status === 'connected' && !olderThan(c.hermesVersion, version))
 }
 
 /** The ids of every Hermes the app is using, first one first: known before the list is. */

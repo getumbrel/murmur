@@ -13,8 +13,10 @@ import { haptic } from '@/lib/haptics'
 import { useFinePointer, useIsRoomy, useIsWide } from '@/lib/use-media'
 import { useAnywhere } from '@/state/anywhere'
 import { useChats } from '@/state/chats'
+import { useAnySince } from '@/state/connection'
 import { useNews, useSeeNews } from '@/state/news'
 import { useKeepsProjects } from '@/state/projects'
+import { useTakesOver } from '@/state/screen'
 import { useTalk } from '@/features/talk/talk'
 import { useSpeech } from '@/features/voice/speech'
 import { useOffering } from '@/features/notifications/notify'
@@ -22,6 +24,7 @@ import { useDark } from '@/features/settings/theme'
 import { openGetApp } from '@/features/get-app/get-app-sheet'
 import { paired as isPaired } from '@/features/get-app/where'
 import { APP_STORE_LINKS, feedbackLink, type AppStore } from '@shared/native-app'
+import { ASKS_SINCE } from '@shared/routine-approval.ts'
 import { lastButton, newsToShow, quiet, replayable, type News, type Where } from './decide'
 import { addedAt, askable, keepAsked, onComputer, readAsked, settledIn, type Answer } from './rate'
 import { RateAsk } from './rate-ask'
@@ -70,12 +73,14 @@ function useWhere(): Where & { paired: boolean | undefined } {
     platform: native?.platform,
     devices: anywhere?.available,
     projects: useKeepsProjects(),
+    suggests: useAnySince(ASKS_SINCE),
+    hands: useTakesOver(),
     paired: isPaired(anywhere),
   }
 }
 
 /** Everything the slides depend on has answered: before that, one could be left out that belongs. */
-const settled = (where: Where) => where.devices !== undefined && where.projects !== undefined
+const settled = ({ devices, projects, suggests, hands }: Where) => ![devices, projects, suggests, hands].includes(undefined)
 
 let replaying = false
 

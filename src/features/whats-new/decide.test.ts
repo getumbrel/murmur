@@ -9,7 +9,7 @@ const releases: Record<string, Slide[]> = {
   '0.19.0': [slide('one'), slide('two')],
   '0.20.0': [slide('three')],
 }
-const browser: Where = { current: '0.20.0', native: false, devices: true, projects: true }
+const browser: Where = { current: '0.20.0', native: false, devices: true, projects: true, suggests: true, hands: true }
 const updated = { seen: null, fresh: false }
 
 describe('what an update shows', () => {
@@ -45,7 +45,23 @@ describe('what an update shows', () => {
     expect(newsToShow(releases, updated, { ...at18, devices: false })).toBeNull()
   })
   it('says nothing about Devices until the server has', () => {
-    expect(slidesFor(releases['0.18.0'], { native: false, devices: undefined, projects: true })).toEqual([])
+    expect(slidesFor(releases['0.18.0'], { ...browser, devices: undefined })).toEqual([])
+  })
+})
+
+describe('the release where an agent thinks ahead', () => {
+  const now = { ...browser, current: '0.25.0' }
+  const news = (where: Where) => newsToShow(RELEASES, { seen: '0.24.0', fresh: false }, where)?.slides.map((s) => s.picture)
+  it('says only what the Hermes here can do', () => {
+    expect(news(now)).toEqual(['ahead', 'hand', 'viewer'])
+    // A Hermes on a Mac has no screen to take over, and one before 1.1 suggests nothing by itself.
+    expect(news({ ...now, hands: false })).toEqual(['ahead'])
+    expect(news({ ...now, suggests: false })).toEqual(['hand', 'viewer'])
+  })
+  it('waits for a Hermes that can do any of it, and tells it then', () => {
+    expect(news({ ...now, suggests: false, hands: false })).toBeUndefined()
+    // Until then Settings still has the release before.
+    expect(replayable(RELEASES, { ...now, suggests: false, hands: false })?.version).toBe('0.24.0')
   })
 })
 
@@ -70,12 +86,12 @@ describe('the release with projects', () => {
 describe('the release with the stores, the one-press call and the Watch', () => {
   const pictures = (where: Parameters<typeof slidesFor>[1]) => slidesFor(RELEASES['0.23.0'], where).map((s) => s.picture)
   it('tells a browser all three, an iPhone the call and the Watch, an Android phone only the call', () => {
-    expect(pictures({ native: false, devices: true, projects: true })).toEqual(['stores', 'shortcut', 'watch'])
-    expect(pictures({ native: true, devices: true, projects: true, platform: 'ios' })).toEqual(['shortcut', 'watch'])
-    expect(pictures({ native: true, devices: true, projects: true, platform: 'android' })).toEqual(['shortcut-android'])
+    expect(pictures(browser)).toEqual(['stores', 'shortcut', 'watch'])
+    expect(pictures({ ...browser, native: true, platform: 'ios' })).toEqual(['shortcut', 'watch'])
+    expect(pictures({ ...browser, native: true, platform: 'android' })).toEqual(['shortcut-android'])
   })
   it('shows an Android phone its own way to call in one press', () => {
-    const [slide] = slidesFor(RELEASES['0.23.0'], { native: true, devices: true, projects: true, platform: 'android' })
+    const [slide] = slidesFor(RELEASES['0.23.0'], { ...browser, native: true, platform: 'android' })
     expect(slide).toMatchObject({ title: 'Call your agent in one press', body: 'Hold Murmur’s icon, then drag Call my agent onto your Home screen.' })
   })
 })

@@ -17,18 +17,24 @@ export type Where = {
   devices: boolean | undefined
   /** Whether a Hermes here can keep projects: known only once they've said how old they are. */
   projects: boolean | undefined
+  /** Whether an agent here suggests routines by itself: known only once each Hermes has said how old it is. */
+  suggests: boolean | undefined
+  /** Whether there's a screen here to take over an agent's browser on: known only once its Hermes has said. */
+  hands: boolean | undefined
 }
 
 export type News = { version: string; slides: Slide[] }
 
-/** A release's slides as this page shows them: some aren't for an app, or for a Murmur without Devices or projects, and the Android app has its own way to show a few. */
-export function slidesFor(slides: Slide[], { native, devices, projects, platform }: Omit<Where, 'current'>) {
+/** A release's slides as this page shows them: some aren't for an app, or for a Murmur without Devices, projects or an agent's screen, and the Android app has its own way to show a few. */
+export function slidesFor(slides: Slide[], { native, devices, projects, suggests, hands, platform }: Omit<Where, 'current'>) {
   return slides
     .filter(
       (slide) =>
         !(slide.browserOnly && native) &&
         !(slide.devices && devices !== true) &&
         !(slide.projects && projects !== true) &&
+        !(slide.suggests && suggests !== true) &&
+        !(slide.hands && hands !== true) &&
         !(slide.iphone && platform === 'android'),
     )
     .map((slide) => (platform === 'android' && slide.android ? { ...slide, ...slide.android } : slide))

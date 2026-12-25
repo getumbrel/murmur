@@ -421,6 +421,16 @@ export function useScreenSync(agentIds: readonly string[] | undefined) {
 /** The screen as a Hermes's host has it (its main agent's): what that Hermes can show at all. The first Hermes's, unless one is named. */
 export const useHostScreen = (hermes?: string | null) => useScreen(hermes === undefined ? MAIN : mainOn(hermes))
 
+/** Whether an agent's browser can be taken over here, on the first Hermes: undefined until it has answered. */
+export function useTakesOver(): boolean | undefined {
+  const screen = useHostScreen()
+  const [silent, setSilent] = useState(false)
+  useEffect(() => {
+    void loadScreen(MAIN).then((answer) => setSilent(!answer))
+  }, [])
+  return screen ? screen.supported && screen.installed : silent ? false : undefined
+}
+
 // ── Installing the screen (a Linux Hermes without it) ────────────────────────
 
 export type Install =
