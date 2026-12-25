@@ -11,6 +11,8 @@ import java.util.UUID
 
 internal const val FRESH = 15 * 60_000L
 internal const val TELLING = 5_000L
+/** A note waits for its phone for a day at most (server/notifications.ts). The rest is for a clock that's off. */
+internal const val KEPT = 7 * 24 * 60 * 60_000L
 
 internal enum class Change { Ignore, Save, Remove, Quiet, Alert }
 internal enum class Delivery { Live, End, Reply, Dismissed }
@@ -119,6 +121,10 @@ internal class Card(
   val pending get() = attempt?.action
   val pressed get() = attempt?.source
   val sending get() = attempt?.id == receipt && receipt != null
+
+  /** Nothing is going on, and nothing older than its last news can still be on its way. */
+  fun spent(now: Long) = work == null && subscription == null && leaving == null && attempt == null &&
+    !waking && order.rev < now - KEPT
 
   // Leaving the window can expose a question for the first time. A
   // redraw stripped of its mark must never make a second sound.
@@ -411,7 +417,9 @@ internal class CardBook(context: Context, private val seal: Seal = KeystoreSeal(
     check(prefs.edit().putString(card.slot, Base64.getEncoder().encodeToString(bytes)).commit())
   }
 
-  fun remove(slot: String) {
-    check(prefs.edit().remove(slot).commit())
+  fun remove(slots: List<String>) {
+    val edit = prefs.edit()
+    for (slot in slots) edit.remove(slot)
+    check(edit.commit())
   }
 }

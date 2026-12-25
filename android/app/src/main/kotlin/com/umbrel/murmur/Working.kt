@@ -66,9 +66,15 @@ internal object Working {
     }, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
     write {
       val active = activeSlots()
-      cards.putAll(book.load { remove(it) })
+      cards += book.load { remove(listOf(it)) }
+      // Every chat that ever had a note leaves a card. If they all stayed in the book, each
+      // start would open and check more of them than the last, and a tapped note waits for
+      // that. (This run still knows them: a note just tapped has left the shade already.)
+      val (spent, kept) = cards.values.partition { it.slot !in active && it.spent(now) }
+      remove(spent.map { it.slot })
       for (slot in active - cards.keys) manager.cancel(slot, Notifier.NOTE)
-      for (card in cards.values.toList()) if (verified(card)) restore(card, card.slot in active)
+      val who = once(::loginFor)
+      for (card in kept) if (verified(card, who)) restore(card, card.slot in active)
     }
   }
 
@@ -94,9 +100,9 @@ internal object Working {
     main.post { write { inquire(card) } }
   }
 
-  private fun remove(slot: String) {
-    if (runCatching { book.remove(slot) }.isFailure)
-      writer.schedule({ write { if (slot !in cards) remove(slot) } }, 3, TimeUnit.SECONDS)
+  private fun remove(slots: List<String>) {
+    if (runCatching { book.remove(slots) }.isFailure)
+      writer.schedule({ write { remove(slots - cards.keys) } }, 3, TimeUnit.SECONDS)
   }
 
   private fun save(card: Card): Boolean {
@@ -117,13 +123,13 @@ internal object Working {
 
   // A busy cookie store tells us nothing about ownership. Hide the
   // picture until it answers, keeping the floor and the original address.
-  private fun verified(card: Card): Boolean {
+  private fun verified(card: Card, who: (String) -> String? = ::loginFor): Boolean {
     if (cards[card.slot] !== card) return false
     if (!current(card)) {
       drop(card)
       return false
     }
-    val owner = loginFor(card.murmur)
+    val owner = who(card.murmur)
     if (owner == null) {
       hide(card)
       return false
@@ -196,7 +202,7 @@ internal object Working {
     val old = cards.values.filter { it.murmur == murmur && it.generation < generation }
     old.forEach { drop(it, erase = false) }
     retired()
-    old.forEach { remove(it.slot) }
+    remove(old.map { it.slot })
   }
 
   private fun drop(card: Card, erase: Boolean = true) {
@@ -206,7 +212,7 @@ internal object Working {
     if (card.slot == callSlot) { callSlot = null; owner = null; callKey = null }
     hidden.remove(card.slot)
     manager.cancel(card.slot, Notifier.NOTE)
-    if (erase) remove(card.slot)
+    if (erase) remove(listOf(card.slot))
   }
 
   private fun reset() {
@@ -266,15 +272,20 @@ internal object Working {
     if (Notifier.inFront) hideViewed()
   }
 
-  fun front() = write {
-    hideViewed()
-    reconcile()
-    connected()
+  // A tapped note comes right after, in the same turn of the main thread
+  // (MainActivity.take). It goes before the walk through every card.
+  fun front() {
+    write(::hideViewed)
+    main.post {
+      write { reconcile() }
+      connected()
+    }
   }
 
   fun connected() = write {
     caughtUp()
-    for (card in cards.values.toList()) if (card.needsRead && verified(card)) inquire(card)
+    val who = once(::loginFor)
+    for (card in cards.values.toList()) if (card.needsRead && verified(card, who)) inquire(card)
   }
 
   /**
@@ -324,9 +335,10 @@ internal object Working {
     if (pageGeneration != Notifier.generation(murmur)) return
     val id = device ?: return
     if (Notifier.permission(app, true) != "granted") return
+    val who = once(::loginFor)
     for (target in targets.keys) {
       val card = cards[target.slot(murmur)] ?: continue
-      if (!verified(card) || card.work == null || card.expires <= now) continue
+      if (!verified(card, who) || card.work == null || card.expires <= now) continue
       val alert = card.announce()
       if (card.subscription == null) {
         val asked = Subscription(target, id, Registration.Asked)
@@ -600,8 +612,9 @@ internal object Working {
 
   private fun reconcile(redraw: Boolean = false) {
     val active = activeSlots()
+    val who = once(::loginFor)
     for (card in cards.values.toList()) {
-      if (!verified(card) || card.work == null) continue
+      if (!verified(card, who) || card.work == null) continue
       if (card.expires <= now || card.work?.until?.let { it <= now } == true) clear(card)
       else if (redraw && card.slot in active) draw(card)
     }

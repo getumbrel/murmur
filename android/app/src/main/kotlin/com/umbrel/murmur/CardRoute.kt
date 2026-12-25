@@ -17,6 +17,13 @@ internal fun login(murmur: String, added: Long, cookies: String?): String? {
   return digest(murmur, added.toString(), accounts.singleOrNull().orEmpty())
 }
 
+/** Answers for one walk through the cards. Each is a trip to the main thread, busiest
+ * just as the app opens, so it's made once. One that didn't come is asked for again. */
+internal fun once(ask: (String) -> String?): (String) -> String? {
+  val answers = mutableMapOf<String, String?>()
+  return { murmur -> answers.getOrPut(murmur) { ask(murmur) } }
+}
+
 /** The final check, after waiting for the carrier and reading that profile.
  * A request never borrows the profile of the frontmost page. */
 internal fun Card.send(

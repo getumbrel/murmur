@@ -205,6 +205,44 @@ class LiveTest {
       assertEquals("""{"device":"device","tag":"murmur:chat:abc","hermes":"a4","knows":2}""".json(), sub.body())
     }
   }
+
+  @Test
+  fun aWalkThroughTheCardsAsksOnceWhoIsSignedIn() {
+    val asked = mutableListOf<String>()
+    var busy = true
+    val who = once { murmur ->
+      asked += murmur
+      if (busy) null else "me at $murmur"
+    }
+    assertNull(who("one"))
+    busy = false
+    repeat(3) { for (murmur in listOf("one", "two")) assertEquals("me at $murmur", who(murmur)) }
+    assertEquals(listOf("one", "one", "two"), asked)
+  }
+
+  @Test
+  fun aCardGoesAWeekAfterItsChatWentQuiet() {
+    val work = page(ask())
+    val end = work.rev + 1
+    val later = end + KEPT + 1
+    val card = Card("one", work.target.slot("one"), "mine")
+    card.update(work, work.rev, false, null)
+    assertFalse(card.spent(later))
+    card.update(work.copy(rev = end, state = State.Gone), end, false, null)
+    assertFalse(card.spent(end + KEPT))
+    assertTrue(card.spent(later))
+    // Not while something is still owed.
+    fun owed(change: Card.() -> Unit) = assertFalse(Card.read(card.json()).apply(change).spent(later))
+    owed { waking = true }
+    owed { subscription = Subscription(work.target, "device", Registration.Confirmed) }
+    owed { leaving = Subscription(work.target, "device", Registration.Withdrawn) }
+    owed {
+      replace(work, later)
+      assertNotNull(claim(receipt!!, Press.Allow, end))
+      replace(null)
+    }
+  }
+
   @Test
   fun pagesCannotMintAPushNumberOrOverruleALaterMessage() {
     val local = fields.replace("\"rev\":1700000000001,", "")
