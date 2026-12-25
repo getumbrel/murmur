@@ -37,7 +37,7 @@ type Raw = {
   approved?: { platform: string; user_id: string; user_name?: string; approved_at?: number }[]
 }
 
-export const accessKey = (agentId: string) => ['access', agentId] as const
+const accessKey = (agentId: string) => ['access', agentId] as const
 const q = (profile: string) => `?profile=${encodeURIComponent(profile)}`
 
 /** Hermes's lists, tidied: requests it can't approve by id (from old versions) are left out. */
@@ -97,11 +97,11 @@ export const accessQuery = (agentId: string, ahead = false) => ({
 })
 
 /** One agent's requests and who's allowed. */
-export function useAccess(agentId: string, { enabled = true } = {}) {
+export function useAccess(agentId: string) {
   const qc = useQueryClient()
   wireAccess(qc)
   const ignored = useIgnored()
-  const res = useQuery({ ...accessQuery(agentId), enabled })
+  const res = useQuery(accessQuery(agentId))
   const data = useMemo(
     () => res.data && { ...res.data, pending: res.data.pending.filter((r) => !ignored.has(r.requestId)) },
     [res.data, ignored],
@@ -188,10 +188,10 @@ const IGNORED_KEY = scoped('murmur:access-ignored')
 const KEEP_MS = 60 * 60_000
 const listeners = new Set<() => void>()
 
-function loadIgnored(now = Date.now()): Record<string, number> {
+function loadIgnored(): Record<string, number> {
   try {
     const all = JSON.parse(localStorage.getItem(IGNORED_KEY) ?? '{}') as Record<string, number>
-    return Object.fromEntries(Object.entries(all).filter(([, at]) => now - at < KEEP_MS))
+    return Object.fromEntries(Object.entries(all).filter(([, at]) => Date.now() - at < KEEP_MS))
   } catch {
     return {}
   }
@@ -223,7 +223,7 @@ function useIgnored() {
 // ── Words ───────────────────────────────────────────────────────────────────
 
 const PLATFORM_NAMES: Record<string, string> = { telegram: 'Telegram', whatsapp: 'WhatsApp' }
-export const platformName = (platform: string) =>
+const platformName = (platform: string) =>
   PLATFORM_NAMES[platform] ?? platform[0]?.toUpperCase() + platform.slice(1)
 
 /** Their name as the platform gave it; WhatsApp ids aren't always phone numbers, so they're never shown. */

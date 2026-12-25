@@ -20,7 +20,7 @@ export type RecordKey = keyof typeof FIELDS
 
 export const agentsIn = (qc: QueryClient) => qc.getQueryData<Agent[]>(agentsKey) ?? []
 
-export const patchAgent = (qc: QueryClient, id: string, fn: (agent: Agent) => Agent) =>
+const patchAgent = (qc: QueryClient, id: string, fn: (agent: Agent) => Agent) =>
   qc.setQueryData<Agent[]>(agentsKey, (list) => list?.map((a) => (a.id === id ? fn(a) : a)))
 
 /** One write at a time per record, so quick changes queue rather than race (and conflict) each other. */

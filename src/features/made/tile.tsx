@@ -10,7 +10,7 @@ export const TILE_RADIUS = 14
 export const keyOf = (thing: Thing) => `${thing.agentId}|${thing.path}`
 
 /** What it is, in a word, for a screen reader: "picture", "page", "spreadsheet". */
-export function kindOf(thing: Thing) {
+function kindOf(thing: Thing) {
   if (thing.face === 'picture') return 'picture'
   if (thing.face === 'video') return 'video'
   if (thing.face === 'audio') return 'recording'
@@ -26,11 +26,10 @@ type Props = {
   named?: boolean
   /** Its agent's colour, where things from several agents sit together. */
   hue?: number
-  className?: string
 }
 
 /** Something an agent made: its face, its name under it, and a tap opens it. */
-export function Tile({ thing, onOpen, named = true, hue, className }: Props) {
+export function Tile({ thing, onOpen, named = true, hue }: Props) {
   const face = useRef<HTMLSpanElement>(null)
   return (
     <button
@@ -38,11 +37,7 @@ export function Tile({ thing, onOpen, named = true, hue, className }: Props) {
       data-thing={keyOf(thing)}
       onClick={() => face.current && onOpen(thing, face.current)}
       aria-label={`${thing.label}, ${kindOf(thing)}`}
-      className={cn(
-        'pressable group block w-full min-w-0 text-left outline-offset-4',
-        hue != null && 'hue-scope',
-        className,
-      )}
+      className={cn('pressable group block w-full min-w-0 text-left outline-offset-4', hue != null && 'hue-scope')}
       style={hue != null ? ({ '--hue': hue } as CSSProperties) : undefined}
     >
       <span

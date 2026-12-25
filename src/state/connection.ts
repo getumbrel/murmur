@@ -28,13 +28,13 @@ import { forgetKept, forgetKeptFor, keptList, signedInAgain } from '@/state/kept
 import { openedKept } from '@/lib/keep-app'
 import { forgetPlaces, rememberPlaces } from '@/lib/restore'
 
-export type ConnectionMode = 'token' | 'password' | 'sso' | 'unknown'
+type ConnectionMode = 'token' | 'password' | 'sso' | 'unknown'
 /** How a Hermes behind a sign-in lets people in: a password, single sign-on, or both. */
 export type SignInWay = 'password' | 'sso'
 
 /** A Hermes that signs in with single sign-on and nothing else. */
 export const ssoOnly = (ways?: SignInWay[]) => !!ways?.includes('sso') && !ways.includes('password')
-export type ConnectionStatus = 'connected' | 'unreachable' | 'needs-login' | 'bad-login'
+type ConnectionStatus = 'connected' | 'unreachable' | 'needs-login' | 'bad-login'
 
 export type HermesConnection = {
   /** Which of Murmur's Hermes this is, and what the person calls it. */
@@ -189,8 +189,8 @@ export function useHermesConnection() {
 // ── Several Hermes ──────────────────────────────────────────────────────────
 
 /** Every Hermes this Murmur knows, first one first, with each one's status. */
-export function useHermesList(enabled = true) {
-  return useQuery({ queryKey: connectionsKey, queryFn: connectionsApi.list, staleTime: 15_000, enabled })
+export function useHermesList() {
+  return useQuery({ queryKey: connectionsKey, queryFn: connectionsApi.list, staleTime: 15_000 })
 }
 
 /** The ids of every Hermes the app is using, first one first: known before the list is. */
@@ -310,7 +310,7 @@ const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastCh
 let leaving = false
 
 /** The app's ids no longer mean what they did: load it again, at home. */
-export function startOver() {
+function startOver() {
   if (leaving) return
   leaving = true
   forgetPlaces()

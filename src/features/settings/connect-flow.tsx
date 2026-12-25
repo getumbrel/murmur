@@ -44,12 +44,11 @@ function placeOf(c: Partial<HermesConnection> | undefined, umbrel: boolean) {
 
 type Props = {
   onConnected: () => void
-  onSkip?: () => void
   embedded?: boolean
   options?: ConnectOption[]
 }
 
-export function ConnectFlow({ onConnected, onSkip, embedded, options }: Props) {
+export function ConnectFlow({ onConnected, embedded, options }: Props) {
   const refresh = useRefreshModels()
   const hermes = useScopeHermes()
   const connection = useConnectionOn(hermes)
@@ -103,7 +102,6 @@ export function ConnectFlow({ onConnected, onSkip, embedded, options }: Props) {
       state={state}
       embedded={embedded}
       umbrel={umbrel}
-      onSkip={onSkip}
       onDone={onConnected}
       onChooseChatGPT={() => void chatgpt.start()}
       onRunDevice={device.start}

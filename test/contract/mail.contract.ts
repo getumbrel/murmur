@@ -26,12 +26,11 @@ import {
   fetchMailStatus,
   MAIL_ENV_KEYS,
   MailError,
-  readMailResult,
-  readSendApproval,
-  isSendApproval,
   setMailEnabled,
   type MailConnectInput,
 } from '@/state/mail'
+import { readMailResult } from '@/state/mail-chat'
+import { isSendApproval, readSendApproval } from '@shared/mail-approval.ts'
 import { approvalText } from '@/features/chat/approval-text'
 import type { ApprovalChoice } from '@/features/chat/types'
 import { agentName, api, connect, GATEWAY, MURMUR, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'

@@ -187,7 +187,7 @@ describe('a group on screen', () => {
   afterEach(() => vi.useRealTimers())
 
   it('is felt once, as the last agent of the round finishes, not as each does', () => {
-    const g = groupArrivals({ play: (k) => felt.push(k) })
+    const g = groupArrivals((k) => felt.push(k))
     g.see(at())
     g.see(at({ working: true, active: { member, phase: 'replying' } }))
     // Between two agents a look catches the room at rest for a moment.
@@ -202,7 +202,7 @@ describe('a group on screen', () => {
   })
 
   it('is felt at once when an agent asks, and not for a round that was stopped', () => {
-    const g = groupArrivals({ play: (k) => felt.push(k) })
+    const g = groupArrivals((k) => felt.push(k))
     g.see(at())
     g.see(at({ working: true }))
     g.see(at({ working: true, active: { member, phase: 'waiting' } }))
@@ -219,7 +219,7 @@ describe('a group on screen', () => {
   })
 
   it('is nothing while the group first loads, and stops with the screen', () => {
-    const g = groupArrivals({ play: (k) => felt.push(k) })
+    const g = groupArrivals((k) => felt.push(k))
     g.see(at({ loaded: false, working: true }))
     g.see(at())
     g.see(at({ working: true }))

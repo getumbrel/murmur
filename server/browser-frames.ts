@@ -44,7 +44,7 @@ const ROUTE = '/murmur/browser-frames'
 /** One picture: a page 1120px wide comes to 60–150 KB. */
 export const FRAME_BYTES = 300 * 1024
 /** All of them together: about a thousand replies' worth. */
-export const KEEP_BYTES = 100 * 1024 * 1024
+const KEEP_BYTES = 100 * 1024 * 1024
 /** Brought down to this much of the limit when it's passed, so making room isn't every picture's job. */
 const ROOM = 0.9
 
@@ -202,7 +202,7 @@ function headOf(file: string) {
 }
 
 /** Forgets a chat's pictures: the chat was deleted. */
-export function forgetChat(hermes: string, chat: string) {
+function forgetChat(hermes: string, chat: string) {
   rmSync(chatDir(hermes, chat), { recursive: true, force: true })
   tidy(join(root(), hermes))
   tally = undefined

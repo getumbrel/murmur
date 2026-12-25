@@ -61,7 +61,6 @@ type Props = {
   accessory?: ReactNode
   /** Unsent text is kept per key (usually the chat id) across reloads. */
   draftKey?: DraftKey
-  className?: string
   /** Accept any file, not just images. */
   files?: boolean
   handle?: Ref<ComposerHandle>
@@ -103,7 +102,6 @@ export function Composer({
   placeholder = 'Message',
   accessory,
   draftKey,
-  className,
   files: anyFile = false,
   handle,
   commands,
@@ -404,7 +402,7 @@ export function Composer({
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className={cn('px-3 sm:px-6 sm:pb-6', keyboard ? 'pb-3' : 'pb-[max(env(safe-area-inset-bottom),12px)]', className)}>
+      <div className={cn('px-3 sm:px-6 sm:pb-6', keyboard ? 'pb-3' : 'pb-[max(env(safe-area-inset-bottom),12px)]')}>
         <div className="relative">
           {commands && <span role="status" className="sr-only">{!plus.open && palette.open ? 'Commands available' : ''}</span>}
           {commands && !plus.open && <CommandPalette state={palette} id={paletteId} />}

@@ -9,10 +9,10 @@ import { useSyncExternalStore } from 'react'
 // size and space in the app is measured from that, so the whole page grows in
 // proportion, on top of whatever size the browser itself is set to.
 
-export const TEXT_SIZES = ['small', 'default', 'large', 'larger', 'largest'] as const
+const TEXT_SIZES = ['small', 'default', 'large', 'larger', 'largest'] as const
 export type TextSize = (typeof TEXT_SIZES)[number]
 
-export const TEXT_SIZE_KEY = 'murmur:text-size'
+const TEXT_SIZE_KEY = 'murmur:text-size'
 
 const valid = (v: unknown): v is TextSize => TEXT_SIZES.includes(v as TextSize)
 
@@ -34,7 +34,7 @@ function apply(size: TextSize) {
   else root.dataset.textSize = size
 }
 
-export function setTextSize(size: TextSize) {
+function setTextSize(size: TextSize) {
   if (size === current) return
   current = size
   try {

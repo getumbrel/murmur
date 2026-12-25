@@ -72,7 +72,7 @@ const ROW_PAGES = 20
 /** Chats read side by side, so Hermes is never swamped. */
 const READERS = 3
 /** What an answer holds at most. */
-export const MOST = 3000
+const MOST = 3000
 
 // Murmur's own chat list leaves out Hermes's plumbing; a routine's runs count here.
 const NOT_CHATS = 'kanban,tool,oneshot'

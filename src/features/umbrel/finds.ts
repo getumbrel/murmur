@@ -23,7 +23,7 @@
 // titled and shimmering, the moment the agent starts looking.
 
 /** What umbrelOS knows about one photo the agent opened. */
-export type PhotoAbout = {
+type PhotoAbout = {
   name?: string
   path?: string
   camera?: string

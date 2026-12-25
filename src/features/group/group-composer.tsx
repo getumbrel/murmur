@@ -46,8 +46,6 @@ type Props = {
   draftKey: string
   /** Who the text currently @mentions, and whether anything is typed. */
   onDraftChange?: (draft: { mentioned: string[]; typing: boolean }) => void
-  placeholder?: string
-  className?: string
   /** Takes focus as soon as there's a group to type to. */
   autoFocus?: boolean
   /** Lets the screen put a passage to answer above what's typed. */
@@ -74,8 +72,6 @@ export function GroupComposer({
   hue,
   draftKey,
   onDraftChange,
-  placeholder = 'Message the group',
-  className,
   autoFocus,
   handle,
   files: takesFiles = false,
@@ -265,7 +261,7 @@ export function GroupComposer({
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className={cn('px-3 sm:px-6 sm:pb-6', keyboard ? 'pb-3' : 'pb-[max(env(safe-area-inset-bottom),12px)]', className)}>
+      <div className={cn('px-3 sm:px-6 sm:pb-6', keyboard ? 'pb-3' : 'pb-[max(env(safe-area-inset-bottom),12px)]')}>
         <div className="hue-scope relative" style={hue !== undefined ? ({ '--hue': hue } as CSSProperties) : undefined}>
           <AnimatePresence>
             {open && (
@@ -352,7 +348,7 @@ export function GroupComposer({
                   onScroll={(e) => {
                     if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop
                   }}
-                  placeholder={placeholder}
+                  placeholder="Message the group"
                   disabled={disabled}
                   data-composer=""
                   aria-label="Message"

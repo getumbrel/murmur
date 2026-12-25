@@ -2,7 +2,7 @@ import { useId } from 'react'
 import { cn } from '@/lib/cn'
 
 /** WhatsApp's phone-in-a-bubble in its green circle, for rows, tiles and badges. */
-export function WhatsAppGlyph({ size = 28, className, ring }: { size?: number; className?: string; ring?: boolean }) {
+export function WhatsAppGlyph({ size = 28, ring }: { size?: number; ring?: boolean }) {
   // Each glyph its own gradient: a shared id breaks every copy once the first is hidden.
   const fill = `wa${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
   return (
@@ -11,7 +11,7 @@ export function WhatsAppGlyph({ size = 28, className, ring }: { size?: number; c
       height={size}
       viewBox="0 0 24 24"
       aria-hidden
-      className={cn('block flex-none rounded-full', ring && 'ring-[3px] ring-elevated', className)}
+      className={cn('block flex-none rounded-full', ring && 'ring-[3px] ring-elevated')}
     >
       <defs>
         <linearGradient id={fill} x1="0.5" y1="0" x2="0.5" y2="1">

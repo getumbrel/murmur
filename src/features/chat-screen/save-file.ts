@@ -1,13 +1,13 @@
 import { ios } from '@/lib/device'
 
 /**
- * Hands the person a file to keep: into Downloads from a browser, through
+ * Hands the person a Markdown file to keep: into Downloads from a browser, through
  * the Save panel in the desktop app. An iPhone has no Downloads for a web
  * app to save into, so there it's the share sheet, which has Save to Files.
  * False if it couldn't be handed over.
  */
-export async function saveFile(name: string, text: string, type = 'text/markdown') {
-  const file = new File([text], name, { type })
+export async function saveFile(name: string, text: string) {
+  const file = new File([text], name, { type: 'text/markdown' })
   if (ios && typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({ files: [file] })

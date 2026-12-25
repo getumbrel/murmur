@@ -323,7 +323,7 @@ type SessionRow = {
  * Every run of every routine of one agent, newest first, labelled with the
  * routine's name. Runs are chats: open one by its `id` like any other.
  */
-export function useRoutineRuns(agentId: string | undefined) {
+function useRoutineRuns(agentId: string | undefined) {
   const routines = useRoutines(agentId)
   const runs = useQuery({
     queryKey: routineRunsKey(agentId ?? ''),
@@ -613,12 +613,6 @@ export function useContinuedRuns(agentId: string | undefined) {
   return { ...runs, data }
 }
 
-/** How many routines an agent has switched on, for "Routines · 2 on". */
-export function useRoutineCount(agentId: string | undefined) {
-  const { data } = useRoutines(agentId)
-  return { total: data?.length ?? 0, on: data?.filter((r) => r.enabled).length ?? 0, loaded: Boolean(data) }
-}
-
 // ── Running now ─────────────────────────────────────────────────────────────
 
 /** Routines running because someone pressed Run now (survives closing the sheet). */
@@ -707,7 +701,7 @@ export type TemplateInput = {
   deliver: 'local' | 'telegram'
 }
 
-export async function createFromTemplate({ agentId, blueprint, values, when, name, deliver }: TemplateInput) {
+async function createFromTemplate({ agentId, blueprint, values, when, name, deliver }: TemplateInput) {
   const zone = await ensureAgentTimezone(agentId)
   const has = (n: string) => blueprint.fields.some((f) => f.name === n)
   const filled: Record<string, string> = {}
@@ -745,7 +739,7 @@ export type CustomInput = {
   deliver: 'local' | 'telegram'
 }
 
-export async function createCustom({ agentId, prompt, when, name, deliver }: CustomInput) {
+async function createCustom({ agentId, prompt, when, name, deliver }: CustomInput) {
   const zone = await ensureAgentTimezone(agentId)
   const created = await api.post<RawJob>(`/api/cron/jobs?${p(agentId)}`, {
     name,
@@ -758,19 +752,19 @@ export async function createCustom({ agentId, prompt, when, name, deliver }: Cus
   return created.id
 }
 
-export async function setRoutineEnabled(routine: Routine, on: boolean) {
+async function setRoutineEnabled(routine: Routine, on: boolean) {
   const res = await api.post<RawJob>(job(routine.id, routine.agentId, on ? 'resume' : 'pause'))
   // Back on means "from now on", at the right local time.
   if (on) await pin(routine.agentId, res, routine.when, await agentZone(routine.agentId).catch(() => ''))
 }
 
-export async function rescheduleRoutine(routine: Routine, when: When) {
+async function rescheduleRoutine(routine: Routine, when: When) {
   const zone = await ensureAgentTimezone(routine.agentId)
   const updated = await api.put<RawJob>(job(routine.id, routine.agentId), { updates: { schedule: toSchedule(when) } })
   if (routine.enabled) await pin(routine.agentId, updated, when, zone)
 }
 
-export async function renameRoutine(routine: Routine, name: string) {
+async function renameRoutine(routine: Routine, name: string) {
   await api.put(job(routine.id, routine.agentId), { updates: { name } })
 }
 
@@ -849,7 +843,7 @@ export async function runRoutineNow(routine: Pick<Routine, 'id' | 'agentId'>): P
 
 // ── Hooks that keep lists fresh ─────────────────────────────────────────────
 
-export function refreshRoutines(qc: QueryClient, agentId: string) {
+function refreshRoutines(qc: QueryClient, agentId: string) {
   void qc.invalidateQueries({ queryKey: routinesKey(agentId) })
   void qc.invalidateQueries({ queryKey: routineRunsKey(agentId) })
   void qc.invalidateQueries({ queryKey: ['routine-job-runs', agentId] })

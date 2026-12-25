@@ -1,6 +1,5 @@
 import { useId } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { cn } from '@/lib/cn'
 import { formatCardNumber, type CardBrand } from '@/state/vault'
 
 // A payment card as you'd hold it: its network's colours, a chip, the number
@@ -18,7 +17,6 @@ type Props = {
   expiry?: string
   /** `row` is a 28px thumbnail for lists; `face` is the card itself. */
   size?: 'row' | 'face'
-  className?: string
 }
 
 /** Each network's colour, deep enough under white type in either theme. */
@@ -34,13 +32,13 @@ const FACES: Record<CardBrand | 'none', string> = {
   none: 'linear-gradient(135deg, oklch(0.6 0.15 var(--hue)) 0%, oklch(0.46 0.15 var(--hue)) 60%, oklch(0.36 0.12 var(--hue)) 100%)',
 }
 
-export function CardFace({ brand, digits, last4, name, expiry, size = 'face', className }: Props) {
+export function CardFace({ brand, digits, last4, name, expiry, size = 'face' }: Props) {
   const face = FACES[brand ?? 'none']
   if (size === 'row')
     return (
       <span
         aria-hidden
-        className={cn('relative block h-[19px] w-7 overflow-hidden rounded-[4px] shadow-[inset_0_0_0_0.5px_rgb(255_255_255/0.18)]', className)}
+        className="relative block h-[19px] w-7 overflow-hidden rounded-[4px] shadow-[inset_0_0_0_0.5px_rgb(255_255_255/0.18)]"
         style={{ background: face }}
       >
         <span className="absolute inset-0 bg-[linear-gradient(160deg,rgb(255_255_255/0.22),transparent_50%)]" />
@@ -55,11 +53,7 @@ export function CardFace({ brand, digits, last4, name, expiry, size = 'face', cl
   return (
     <div
       aria-hidden
-      className={cn(
-        'relative aspect-[1.586] w-full overflow-hidden rounded-[14px] text-left text-white select-none [container-type:inline-size]',
-        'shadow-[0_10px_30px_-8px_rgb(0_0_0/0.35),inset_0_0_0_0.5px_rgb(255_255_255/0.2)]',
-        className,
-      )}
+      className="relative aspect-[1.586] w-full overflow-hidden rounded-[14px] text-left text-white shadow-[0_10px_30px_-8px_rgb(0_0_0/0.35),inset_0_0_0_0.5px_rgb(255_255_255/0.2)] select-none [container-type:inline-size]"
     >
       {/* The colour crossfades as the network becomes known. */}
       <AnimatePresence initial={false}>

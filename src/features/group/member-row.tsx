@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { animate, useReducedMotion } from 'motion/react'
 import { BuddyRow, type BuddyState } from '@/ui/buddy'
-import { cn } from '@/lib/cn'
 import type { Speaker } from '@/features/chat/types'
 
 // The group's buddies, standing side by side (BuddyRow). Whoever has the
@@ -20,10 +19,9 @@ type Props = {
   mentioned?: string[]
   /** At most this many buddies; the rest become "+n". */
   max?: number
-  className?: string
 }
 
-export function MemberRow({ members, size, active, listening = [], mentioned = [], max = 4, className }: Props) {
+export function MemberRow({ members, size, active, listening = [], mentioned = [], max = 4 }: Props) {
   const shown = pick(members, max, active?.id)
   const extra = members.length - shown.length
   const speaking = active ? shown.findIndex((m) => m.id === active.id) : -1
@@ -44,7 +42,7 @@ export function MemberRow({ members, size, active, listening = [], mentioned = [
   }, [mentioned.join(), reduce, size])
 
   return (
-    <span ref={row} className={cn('flex flex-none items-center', className)}>
+    <span ref={row} className="flex flex-none items-center">
       <BuddyRow
         size={size}
         speaking={speaking >= 0 ? speaking : undefined}

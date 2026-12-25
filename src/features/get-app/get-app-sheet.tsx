@@ -24,7 +24,7 @@ import { PHONES, getAppWords } from './words'
 // as Add a device does there). Opened from the sidebar's "Murmur in your
 // pocket" and from What's new.
 
-export const useGetApp = create<{ open: boolean }>(() => ({ open: false }))
+const useGetApp = create<{ open: boolean }>(() => ({ open: false }))
 /** On a phone, straight to its store; anywhere else, the sheet with a code for a phone's camera. */
 export const openGetApp = () => {
   const own = phoneStore(navigator.userAgent)
@@ -49,7 +49,7 @@ type Step = 'app' | 'add'
 
 const ease = [0.16, 1, 0.3, 1] as const
 
-export function GetAppSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+function GetAppSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const reduce = !!useReducedMotion()
   const anywhere = useAnywhere().data
   const { turn } = useAnywhereActions()

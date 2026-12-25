@@ -11,7 +11,7 @@
 import { create } from 'zustand'
 
 /** As long as Murmur's server keeps one (server/restarts.ts). */
-export const RESTART_MS = 90_000
+const RESTART_MS = 90_000
 
 /** When each Hermes was asked to restart, by Hermes. */
 const useRestarts = create<Record<string, number>>(() => ({}))

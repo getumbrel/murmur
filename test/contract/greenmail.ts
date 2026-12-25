@@ -11,7 +11,7 @@ import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 
-export const GREENMAIL_IMAGE = 'greenmail/standalone:2.1.5'
+const GREENMAIL_IMAGE = 'greenmail/standalone:2.1.5'
 
 /** The accounts on it: login is the address, and the password stands in for an app password. */
 export const MAILBOXES = {
@@ -24,7 +24,7 @@ export const MAILBOXES = {
 export const MAIL_HOST = 'mail'
 export const PORTS = { imap: 3143, smtp: 3025, imaps: 3993, smtps: 3465 } as const
 
-export type Stored = { uid: string; 'Message-ID': string | null; subject: string; mimeMessage: string }
+type Stored = { uid: string; 'Message-ID': string | null; subject: string; mimeMessage: string }
 
 export type GreenMail = {
   /** Puts a message in someone's inbox, as if it came from elsewhere. Resolves once it's stored. */

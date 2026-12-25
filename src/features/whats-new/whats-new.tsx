@@ -254,7 +254,7 @@ function useLayout(news: News | null) {
   return wide ? { wide, card: 520, shape: 'aspect-[16/10]' } : { wide, card: 440, shape: 'aspect-[4/3]' }
 }
 
-export function WhatsNewSheet({
+function WhatsNewSheet({
   news,
   open,
   paired,

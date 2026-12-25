@@ -24,6 +24,8 @@ vi.mock('@/hermes/rest', () => ({
 }))
 vi.mock('@/hermes/gateway', () => ({ rpc: (...args: unknown[]) => rpc(...args) }))
 
+const { isSendApproval, readSendApproval } = await import('@shared/mail-approval.ts')
+const { readMailResult } = await import('./mail-chat')
 const mail = await import('./mail')
 const {
   MAIL_PLUGIN_SOURCE,
@@ -39,15 +41,12 @@ const {
   fetchMailStatus,
   forgetInheritedMail,
   healthOf,
-  isSendApproval,
   mailErrorText,
   mailPluginCommand,
   mailWebUrl,
   parsePort,
   pluginErrorText,
   providerFor,
-  readMailResult,
-  readSendApproval,
   toCheck,
   useAddingMailPlugin,
 } = mail

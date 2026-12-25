@@ -11,7 +11,7 @@ import type { Reaction } from './types'
 // of your bubble. Holding a reply is left to the system: that's how its words
 // are selected.
 
-export const TAPBACKS = ['❤️', '👍', '👎', '😂', '‼️', '❓']
+const TAPBACKS = ['❤️', '👍', '👎', '😂', '‼️', '❓']
 
 const spring = { type: 'spring', duration: 0.32, bounce: 0.22 } as const
 const pop = { type: 'spring', duration: 0.4, bounce: 0.5 } as const

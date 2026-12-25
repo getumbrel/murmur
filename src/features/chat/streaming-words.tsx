@@ -54,7 +54,7 @@ type Entering = Entrance & { until: number }
 
 // A word keeps its place and its clock until it has landed, even if
 // another piece of that word arrived in the meantime.
-export const Words = memo(function Words({ run }: { run: Run }) {
+const Words = memo(function Words({ run }: { run: Run }) {
   const previous = useRef<Entering[]>([])
   const [settled, setSettled] = useState<Run>()
   const { text, fresh } = run

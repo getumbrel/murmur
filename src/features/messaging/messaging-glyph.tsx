@@ -6,11 +6,11 @@ import { MatrixGlyph } from '@/features/matrix/matrix-glyph'
 import type { Messenger } from './standing'
 
 /** Each app Messaging holds, as its own mark. */
-export function MessengerGlyph({ messenger, size, ring }: { messenger: Messenger; size: number; ring?: boolean }) {
+export function MessengerGlyph({ messenger, size }: { messenger: Messenger; size: number }) {
   const glyphs: Record<Messenger, ReactNode> = {
-    telegram: <TelegramGlyph size={size} ring={ring} />,
-    whatsapp: <WhatsAppGlyph size={size} ring={ring} />,
-    matrix: <MatrixGlyph size={size} ring={ring} />,
+    telegram: <TelegramGlyph size={size} />,
+    whatsapp: <WhatsAppGlyph size={size} />,
+    matrix: <MatrixGlyph size={size} />,
   }
   return glyphs[messenger]
 }

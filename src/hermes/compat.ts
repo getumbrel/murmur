@@ -155,10 +155,10 @@ async function withLastMoves<P extends ListedProfile>(profiles: P[], hermes: str
 }
 
 /** Every agent of every Hermes, by id. With several, one that's away or doesn't answer is left out, not waited for. */
-export async function listEveryProfile<P extends ListedProfile = ListedProfile>(params: { include_sessions?: boolean } = {}) {
+export async function listEveryProfile<P extends ListedProfile = ListedProfile>() {
   const all = hermesIds().length ? [...hermesIds()] : [null]
   const ids = all.length > 1 ? all.filter(isOpen) : all
-  const lists = await Promise.all(ids.map((hermes) => listProfiles<P>(params, hermes).catch(() => [] as P[])))
+  const lists = await Promise.all(ids.map((hermes) => listProfiles<P>({}, hermes).catch(() => [] as P[])))
   return lists.flat()
 }
 

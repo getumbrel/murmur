@@ -37,14 +37,14 @@ type Rect = { left: number; top: number; width: number; height: number }
 type Bird = { x: number; y: number; vx: number; vy: number; r: number; u: number; v: number; w: number; ph: number }
 
 /** The landing, start to still (s): never later to a scannable code than the reveal it replaced. */
-export const LAND_S = 0.56
+const LAND_S = 0.56
 const LAND_FADE_S = 0.1
 const RESEAT_S = 0.5
 /**
  * The lift's beats (s), from the moment the device is known. The paper folds away (`fold`) as the view changes under
  * it (`swap`); only once it's gone (`clear`) may anything new come up where it was.
  */
-export const LIFT = { ring: 0.14, lifted: 0.6, small: [0.4, 0.58], swap: 0.6, fold: [0.57, 0.86], clear: 0.86, gather: [0.7, 1.3], pour: [1.3, 1.62], swell: [1.6, 1.75], land: 1.75, end: 1.95 }
+const LIFT = { ring: 0.14, lifted: 0.6, small: [0.4, 0.58], swap: 0.6, fold: [0.57, 0.86], clear: 0.86, gather: [0.7, 1.3], pour: [1.3, 1.62], swell: [1.6, 1.75], land: 1.75, end: 1.95 }
 
 const VIOLET = hex(BRAND.violet)
 const CORAL = hex(BRAND.coral)

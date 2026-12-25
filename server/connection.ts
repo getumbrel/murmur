@@ -52,9 +52,9 @@ import { appendCookie, readCookie, readJson, secure, sendJson } from './http.ts'
 import { candidateById, publicStatus } from './discovery.ts'
 import { takeGrant, type Grant } from './sso.ts'
 
-export const HERMES_COOKIE = 'murmur_hermes'
-export const SERVERS_COOKIE = 'murmur_servers'
-export const HERMES_HEADER = 'x-murmur-hermes'
+const HERMES_COOKIE = 'murmur_hermes'
+const SERVERS_COOKIE = 'murmur_servers'
+const HERMES_HEADER = 'x-murmur-hermes'
 export const HERMES_PARAM = 'hermes'
 const COOKIE_MAX_AGE_S = 400 * 24 * 60 * 60
 
@@ -154,7 +154,7 @@ const FOLLOW_MS = 60_000
  * Webapp, which lets Murmur in with the key alone. It keeps its id, its name
  * and its place, so the app carries on with its chats.
  */
-export async function followKeyed() {
+async function followKeyed() {
   const given = keyed()
   if (!given) return
   const host = new URL(given.url).hostname

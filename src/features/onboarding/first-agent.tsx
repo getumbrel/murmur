@@ -25,7 +25,6 @@ type Props = {
   takenNames?: string[]
   /** Ids already in use. */
   takenIds?: string[]
-  submitLabel?: string
 }
 
 type Stage = { kind: 'pick' } | { kind: 'edit'; from: string }
@@ -39,7 +38,6 @@ export function FirstAgent({
   seed = 'default',
   takenNames = [],
   takenIds = [],
-  submitLabel = 'Continue',
 }: Props) {
   const formId = useId()
   const [stage, setStage] = useState<Stage>({ kind: 'pick' })
@@ -128,7 +126,7 @@ export function FirstAgent({
                   loading={submitting}
                   disabled={!canSubmit(draft)}
                 >
-                  {submitLabel}
+                  Continue
                 </Button>
               </div>
             </motion.div>

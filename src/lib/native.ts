@@ -118,7 +118,7 @@ export type NativeCall = {
   muted: boolean
 }
 
-export type NativeCallResult = { attempt?: string } & (
+type NativeCallResult = { attempt?: string } & (
   | { action: 'allow' | 'deny'; since: number; key: string; live?: LiveSelection; result: 'accepted' | 'stale' | 'unreachable' }
   | { action: 'end'; since: number; result: 'released' | 'stale' | 'unreachable' }
   | { action: 'mute' | 'unmute'; since: number; result: 'accepted' | 'stale' }

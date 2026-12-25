@@ -31,12 +31,12 @@ import { Face, thingUrl } from './face'
 import { TILE_RADIUS, keyOf } from './tile'
 
 /** "Today, 16:05", "Yesterday, 9:12 AM", "Mon, 12 Oct, 09:12". */
-export const madeWhen = (at: number) => `${dayName(at)}, ${clock(at)}`
+const madeWhen = (at: number) => `${dayName(at)}, ${clock(at)}`
 
 const refOf = (thing: Thing): FileRef => ({ path: thing.path, profile: thing.agentId })
 
 /** The reply that handed it over, opened with the thing lit. */
-export function useGoToReply() {
+function useGoToReply() {
   const [, navigate] = useLocation()
   return (thing: Thing) => {
     seekHanded(thing.chat, { path: thing.path, at: thing.at })

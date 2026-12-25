@@ -12,17 +12,11 @@ import type { Screen } from './flow'
 /** Where to read how Murmur is installed, for someone who has the app and no Murmur yet. */
 export const GET_MURMUR_URL = 'https://github.com/getumbrel/murmur#get-murmur'
 
-/** "this iPhone" (or "this phone" on Android), in a sentence. */
+/** "this iPhone" (or "this phone" on Android, whose devices go by what they are), in a sentence. */
 export const thisDevice = (device: Device | undefined) => `this ${device ?? 'device'}`
-
-/** Android's devices go by what they are, "phone" and "tablet"; Apple's by their names. */
-const android = (device: Device | undefined) => device === 'phone' || device === 'tablet'
 
 /** An Android device by its web view's user agent, for before (or without) the relay saying: a phone's says "Mobile", a tablet's doesn't. */
 export const androidDevice = (userAgent: string): Device => (/\bMobile\b/.test(userAgent) ? 'phone' : 'tablet')
-
-/** The app, by name: "Murmur for iPhone", "Murmur for Android" (never "Murmur for phone"). */
-export const appName = (device: Device | undefined) => `Murmur for ${android(device) ? 'Android' : (device ?? 'this device')}`
 
 const sentence = (words: string) => words.charAt(0).toUpperCase() + words.slice(1)
 
@@ -101,9 +95,6 @@ export const welcomeWords = { line: 'Your agents, in your pocket.', action: 'Con
  * step of its own: going on is agreeing.
  */
 export const agreeWords = { before: 'By continuing, you agree to Murmur’s', terms: 'terms', and: 'and', privacy: 'privacy policy', after: '.' }
-
-/** The fine print as one sentence, as it reads. */
-export const agreeSentence = `${agreeWords.before} ${agreeWords.terms} ${agreeWords.and} ${agreeWords.privacy}${agreeWords.after}`
 
 /**
  * Where the code is, as Murmur's own Settings names each place on the way to

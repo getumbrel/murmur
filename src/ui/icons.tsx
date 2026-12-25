@@ -114,27 +114,6 @@ function Eyes({ cx, y, gap = 3.2, h = 2.6 }: { cx: number; y: number; gap?: numb
   )
 }
 
-/** Edit an agent: its look, not a pencil. A Buddy with a two-tone swatch at its heel, the way an appearance setting looks. */
-export function LookIcon(props: IconProps) {
-  const id = useCut()
-  return (
-    <Icon {...props}>
-      <mask id={id} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
-        <rect width="24" height="24" fill="#fff" />
-        <circle cx="17.75" cy="17.5" r="5.6" fill="#000" />
-      </mask>
-      <g mask={`url(#${id})`}>
-        <path className="mi-tint" d={buddy(10.5, 3.75, 20.25, 14)} />
-        <path d={buddy(10.5, 3.75, 20.25, 14)} />
-      </g>
-      <Eyes cx={10.5} y={9.25} gap={3.6} />
-      <circle className="mi-tint" cx="17.75" cy="17.5" r="3.75" />
-      <path className="mi-solid" d="M20.4 14.85a3.75 3.75 0 0 1-5.3 5.3Z" />
-      <circle cx="17.75" cy="17.5" r="3.75" />
-    </Icon>
-  )
-}
-
 /** Agents: two Buddies, one a step behind the other. */
 export function AgentsIcon(props: IconProps) {
   const id = useCut()
@@ -329,18 +308,6 @@ export function ServerIcon(props: IconProps) {
       <path d="M3.75 12h16.5" />
       <circle className="mi-solid" cx="7.75" cy="15.5" r="1.15" />
       <circle className="mi-solid" cx="7.75" cy="8.5" r="1.15" />
-    </Icon>
-  )
-}
-
-/** Anywhere, away from home: the world, soft as everything else here. */
-export function AnywhereIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <circle className="mi-tint" cx="12" cy="12" r="8.75" />
-      <circle cx="12" cy="12" r="8.75" />
-      <path d="M3.25 12h17.5" />
-      <path d="M12 3.25c-2.5 2.4-3.75 5.3-3.75 8.75s1.25 6.35 3.75 8.75c2.5-2.4 3.75-5.3 3.75-8.75S14.5 5.65 12 3.25Z" />
     </Icon>
   )
 }

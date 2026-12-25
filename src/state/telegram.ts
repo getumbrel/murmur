@@ -24,7 +24,7 @@ const kept = keptByAgent<string>('murmur:telegram')
 
 // ── Status ──────────────────────────────────────────────────────────────────
 
-export type TelegramState =
+type TelegramState =
   /** Not set up. */
   | 'off'
   /** Saved; messaging is starting up or reconnecting. */
@@ -96,7 +96,7 @@ async function readTelegram(agentId: string): Promise<TelegramStatus> {
 }
 
 /** Telegram status for one agent. Re-checks every few seconds while it settles. */
-export function useTelegram(agentId: string, { enabled = true } = {}) {
+export function useTelegram(agentId: string) {
   const qc = useQueryClient()
   const phase = usePairings((s) => s.byAgent[agentId]?.phase)
   // A finished pairing changes what Hermes reports.
@@ -106,7 +106,6 @@ export function useTelegram(agentId: string, { enabled = true } = {}) {
   return useQuery({
     queryKey: telegramKey(agentId),
     queryFn: () => readTelegram(agentId),
-    enabled,
     staleTime: 10_000,
     refetchInterval: (query) => (query.state.data?.state === 'starting' ? 3_000 : false),
   })
@@ -143,12 +142,12 @@ type ServerPairing = Required<Pick<Pairing, 'link' | 'qr' | 'expiresAt'>> &
 export const pairingActive = (phase?: PairingPhase) => phase === 'starting' || phase === 'waiting' || phase === 'applying'
 
 /** A code past its time has expired, whatever the last answer said. */
-export const effectivePhase = (p: Pairing | undefined, now = Date.now()): PairingPhase | undefined =>
-  p?.phase === 'waiting' && (p.expiresAt ?? Infinity) <= now ? 'expired' : p?.phase
+const effectivePhase = (p: Pairing | undefined): PairingPhase | undefined =>
+  p?.phase === 'waiting' && (p.expiresAt ?? Infinity) <= Date.now() ? 'expired' : p?.phase
 
 type Store = { byAgent: Record<string, Pairing> }
 
-export const usePairings = create<Store>(() => ({ byAgent: {} }))
+const usePairings = create<Store>(() => ({ byAgent: {} }))
 
 // What the server said, and what this tab is doing before it can say (a code
 // being asked for, or one Hermes couldn't make).
@@ -201,7 +200,7 @@ function schedule() {
 }
 
 /** What the server knows about the setups on each Hermes someone's looking at, now. */
-export function refreshPairings() {
+function refreshPairings() {
   inflight ??= (async () => {
     try {
       await Promise.all(
@@ -301,8 +300,6 @@ export function cancelPairing(agentId: string) {
   if (had) murmur(hermesOf(agentId), 'POST', '/murmur/telegram/cancel', { profile: profileOf(agentId) }).catch(() => {})
 }
 
-export const clearPairing = cancelPairing
-
 // ── Disconnecting ───────────────────────────────────────────────────────────
 
 async function remember(agentId: string, username: string | null) {
@@ -324,7 +321,7 @@ export async function disconnectTelegram(agentId: string) {
   // restart it, the way Hermes does after setting Telegram up.
   if (!res.hot_served) await api.post(`/api/gateway/restart${q(agentId)}`, {}, within(SLOW_MS)).catch(() => {})
   await remember(agentId, null)
-  clearPairing(agentId)
+  cancelPairing(agentId)
 }
 
 /** A t.me link to the agent's bot. */

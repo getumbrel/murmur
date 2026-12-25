@@ -15,7 +15,7 @@ import { Everyone, type To } from '@/features/share/share-sheet'
 // that lists everyone as Share with does: an agent opens a new chat with them,
 // a group opens the group.
 
-export function NewChatButton({ solo, className, compact }: { compact?: boolean; solo: Agent | undefined; className?: string }) {
+export function NewChatButton({ solo, compact }: { compact?: boolean; solo: Agent | undefined }) {
   const [, navigate] = useLocation()
   const [picking, setPicking] = useSheetState<boolean>('newChat', false)
   const agents = useAgents().data
@@ -45,7 +45,6 @@ export function NewChatButton({ solo, className, compact }: { compact?: boolean;
         size="lg"
         label="New chat"
         aria-haspopup={several && !solo ? 'dialog' : undefined}
-        className={className}
         onClick={onClick}
       >
         <SquarePen size={21} strokeWidth={1.9} aria-hidden />

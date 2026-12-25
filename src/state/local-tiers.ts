@@ -28,8 +28,8 @@ const RECURRENT_STATE = 4 * MIB
 /** context_policy.RUNTIME_OVERHEAD_BYTES. */
 export const OVERHEAD = 1.5 * GIB
 
-export type Speed = 'Fastest' | 'Fast' | 'Steady' | 'Slow'
-export type Smarts = 'Basic' | 'Good' | 'Smart' | 'Smarter' | 'Smartest'
+type Speed = 'Fastest' | 'Fast' | 'Steady' | 'Slow'
+type Smarts = 'Basic' | 'Good' | 'Smart' | 'Smarter' | 'Smartest'
 
 export type Source =
   /** A Hermes catalog entry: one quickstart job installs, downloads and switches to it. */
@@ -268,10 +268,10 @@ function onGpu(pick: ModelPick, hw: Hardware) {
  */
 export const readsSlowly = (hw: Hardware) => inRam(hw) && (hw.backend ? hw.backend !== 'metal' : Boolean(hw.narrows))
 
-export const speedOn = (pick: ModelPick, hw: Hardware): Speed =>
+const speedOn = (pick: ModelPick, hw: Hardware): Speed =>
   pick.speed[onGpu(pick, hw) ? 'gpu' : readsSlowly(hw) ? 'small' : 'cpu']
 
-export type Offer = {
+type Offer = {
   pick: ModelPick
   /** First of the two, the one Murmur suggests. */
   recommended: boolean

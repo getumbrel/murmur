@@ -28,7 +28,7 @@ const RADIUS = 0.34
 /** The cleared middle, in modules (wide, because the mark is): chosen by the scan gate (anywhere/scan-gate.test.ts). */
 export const HOLE = { w: 15, h: 11 }
 
-export type Module = {
+type Module = {
   x: number
   y: number
   /** Which finder pattern it's part of (0 top-left, 1 top-right, 2 bottom-left), or -1 for the rest. */
@@ -127,7 +127,7 @@ export function liftOrder(l: Layout, random: () => number) {
 
 const f = (v: number) => +v.toFixed(3)
 
-export function roundRect(x: number, y: number, w: number, h: number, r: number) {
+function roundRect(x: number, y: number, w: number, h: number, r: number) {
   return (
     `M${f(x + r)} ${f(y)}h${f(w - 2 * r)}a${r} ${r} 0 0 1 ${r} ${r}v${f(h - 2 * r)}a${r} ${r} 0 0 1 ${-r} ${r}` +
     `h${f(-(w - 2 * r))}a${r} ${r} 0 0 1 ${-r} ${-r}v${f(-(h - 2 * r))}a${r} ${r} 0 0 1 ${r} ${-r}z`
@@ -140,5 +140,4 @@ const rect = (x: number, y: number, w: number, h: number) => `M${f(x)} ${f(y)}h$
 // The tile is paper in both themes: a code is never drawn inverted. In the dark it's a shade dimmer, on a soft
 // halo, so it doesn't glare. The ink is Murmur's own violet-black (BRAND.ink), well past 10:1 on either paper.
 
-export const PAPER = { light: '#FFFCF4', dark: '#EEEAE1' }
 export const INK = '#1D1626'

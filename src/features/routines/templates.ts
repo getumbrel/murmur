@@ -137,9 +137,9 @@ export type Template = {
   nameFor: (values: Record<string, string>) => string
 }
 
-const clip = (s: string, n = 48) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s)
+const clip = (s: string) => (s.length > 48 ? `${s.slice(0, 47).trimEnd()}…` : s)
 
-export function toTemplate(b: Blueprint): Template {
+function toTemplate(b: Blueprint): Template {
   const copy = COPY[b.key]
   const timed = b.fields.some((f) => f.type === 'time')
   const days = b.fields.some((f) => f.type === 'weekdays')

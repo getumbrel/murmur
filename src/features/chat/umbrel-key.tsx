@@ -31,7 +31,7 @@ const leave = { duration: 0.16, ease: [0.16, 1, 0.3, 1] } as const
 const pop = { type: 'spring', duration: 0.45, bounce: 0.45 } as const
 
 /** What's left to say once it's connected: the umbrelOS message ends with this. */
-export const UMBREL_HELLO = 'Say hello to my Umbrel and tell me what you find.'
+const UMBREL_HELLO = 'Say hello to my Umbrel and tell me what you find.'
 
 type Phase = 'connecting' | 'done' | 'refused' | 'unreachable'
 

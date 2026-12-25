@@ -214,7 +214,7 @@ export const SIGN_IN_OPENS = isNative ? 'Its sign-in opens over Murmur.' : 'Its 
 export const FINISH_THERE = isNative ? 'Finish signing in there' : 'Finish in the new tab'
 
 /** A link out of Murmur (a provider's own page, Nous's privacy terms), in a new tab. */
-export function OutLink({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
+export function OutLink({ href, children }: { href: string; children: ReactNode }) {
   return (
     <a
       href={href}
@@ -224,7 +224,6 @@ export function OutLink({ href, children, className }: { href: string; children:
         'relative inline-flex items-center gap-0.5 rounded-sm text-footnote font-medium text-accent hover:underline',
         // A 44px target around a one-line link.
         'after:absolute after:-inset-x-1 after:-inset-y-3',
-        className,
       )}
     >
       {children}

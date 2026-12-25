@@ -21,7 +21,7 @@ import { listProfiles } from '@/hermes/compat'
 
 // ── Status ──────────────────────────────────────────────────────────────────
 
-export type MatrixState = 'off' | 'starting' | 'connected' | 'problem'
+type MatrixState = 'off' | 'starting' | 'connected' | 'problem'
 
 /** Who the agent is on Matrix, who it's for, and the chat it opened with them. */
 export type MatrixAccount = { userId: string; owner?: string; room?: string }
@@ -94,7 +94,7 @@ async function readMatrix(agentId: string): Promise<MatrixStatus> {
 }
 
 /** Matrix status for one agent. Re-checks every few seconds while it settles. */
-export function useMatrix(agentId: string, { enabled = true } = {}) {
+export function useMatrix(agentId: string) {
   const qc = useQueryClient()
   const phase = useMatrixSetups((s) => s.byAgent[agentId]?.phase)
   // A finished setup changes what Hermes reports.
@@ -104,7 +104,6 @@ export function useMatrix(agentId: string, { enabled = true } = {}) {
   return useQuery({
     queryKey: matrixKey(agentId),
     queryFn: () => readMatrix(agentId),
-    enabled,
     staleTime: 10_000,
     refetchInterval: (query) => (query.state.data?.state === 'starting' ? 3_000 : false),
   })
@@ -160,7 +159,7 @@ async function murmur<T>(agentId: string, method: string, path: string, body?: u
 
 // ── Setting up ──────────────────────────────────────────────────────────────
 
-export type SetupPhase =
+type SetupPhase =
   /** Saving the account to Hermes, waiting for it to sign in and vouch for itself, then inviting the owner. */
   | 'saving'
   /** The owner has an invite; waiting for them to join. */

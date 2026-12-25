@@ -45,7 +45,7 @@ import { cleanName, dataDir, setting } from './config.ts'
 import { readJson, sendJson } from './http.ts'
 import { claimOf, MAX_PHONES, proofOf, signVouch } from './vouch.ts'
 
-export const ALPN = 'murmur/1'
+const ALPN = 'murmur/1'
 export const PAIR_PATH = '/murmur/anywhere/pair'
 /** How long a code is good for. */
 export const CODE_MS = 10 * 60_000
@@ -70,7 +70,7 @@ const RETRY_MS = 30_000
 const HEAD_LIMIT = 32 * 1024
 const BODY_LIMIT = 1024
 /** Concurrency bounds so no peer or flood of strangers can exhaust sockets or memory. */
-export const MAX_KNOWN_CONNECTIONS = 64
+const MAX_KNOWN_CONNECTIONS = 64
 export const MAX_STRANGER_CONNECTIONS = 16
 export const MAX_STREAMS_PER_CONNECTION = 64
 
@@ -162,7 +162,7 @@ const hostOf = (url: string) => {
   }
 }
 /** A relay's short name, when it's one of Murmur's own. */
-export const relayName = (relay: string) =>
+const relayName = (relay: string) =>
   Object.entries(RELAY_NAMES).find(([, url]) => hostOf(url) === hostOf(relay))?.[0] ?? null
 const CODE_VERSION = 1
 const ID_BYTES = 32
@@ -241,7 +241,7 @@ export function codeMatches(given: unknown, id: string, out: { secret: Buffer; e
 
 // ── What's kept ─────────────────────────────────────────────────────────────
 
-export type Phone = {
+type Phone = {
   /** Its id (64 hex). */
   id: string
   name: string
@@ -309,7 +309,7 @@ const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
  * where Murmur is to anyone else, and neither does the app's own page, which
  * a phone's Murmur sees the same way.
  */
-export function addressOf(origin: unknown) {
+function addressOf(origin: unknown) {
   if (typeof origin !== 'string' || origin.length > 300 || !URL.canParse(origin)) return null
   const url = new URL(origin)
   if ((url.protocol !== 'http:' && url.protocol !== 'https:') || LOOPBACK.has(url.hostname) || url.username || url.password) return null
@@ -321,7 +321,7 @@ export function addressOf(origin: unknown) {
  * opened on the machine itself ("http://studio.local:3000"). A container's
  * made-up name (twelve hex digits) is nobody's name for anything.
  */
-export function machineAddress(port: number, name = hostname()) {
+function machineAddress(port: number, name = hostname()) {
   if (!name || LOOPBACK.has(name) || /^[0-9a-f]{12}$/.test(name) || !URL.canParse(`http://${name}`)) return null
   return `http://${name.toLowerCase()}:${port}`
 }
@@ -1167,7 +1167,7 @@ let anywhere: ReturnType<typeof createAnywhere> | null = null
 
 /** The relays Umbrel runs for Murmur, and the gate they ask who to let in (vouch.ts, gate/README.md). */
 export const RELAYS = ['https://murmur-relay-fra.umbrel.com/', 'https://murmur-relay-nyc.umbrel.com/', 'https://murmur-relay-sgp.umbrel.com/']
-export const GATE = 'https://murmur-gate.umbrel.com'
+const GATE = 'https://murmur-gate.umbrel.com'
 
 /** `MURMUR_ANYWHERE_RELAYS`: relays of someone's own, or `iroh` for the library's makers' public ones. */
 const ownRelays = () => {

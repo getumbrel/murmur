@@ -54,23 +54,20 @@ export async function copyText(text: string | Promise<string>) {
 }
 
 /** Copy text to the clipboard; `copied` stays true briefly for feedback. */
-export function useCopy(timeout = 1600) {
+export function useCopy() {
   const [copied, setCopied] = useState(false)
   const timer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
-  const copy = useCallback(
-    async (text: string) => {
-      if (!(await copyText(text))) return false
-      // Copied: felt as the check appears.
-      haptic()
-      setCopied(true)
-      window.clearTimeout(timer.current)
-      timer.current = window.setTimeout(() => setCopied(false), timeout)
-      return true
-    },
-    [timeout],
-  )
+  const copy = useCallback(async (text: string) => {
+    if (!(await copyText(text))) return false
+    // Copied: felt as the check appears.
+    haptic()
+    setCopied(true)
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setCopied(false), 1600)
+    return true
+  }, [])
 
   return { copied, copy }
 }

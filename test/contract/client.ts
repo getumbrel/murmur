@@ -16,7 +16,7 @@ export const MURMUR = inject('murmur')
 export const UMBREL_IMAGE = isUmbrelImage(inject('hermes').image)
 
 /** Where the Hermes under test keeps its chats: its gateway (1.0 on), or its dashboard (before, or 1.0 set to). */
-export const KIND: ChatModel = inject('hermes').kind
+const KIND: ChatModel = inject('hermes').kind
 /** The Hermes under test keeps its chats in its gateway. What differs by kind is said for each. */
 export const GATEWAY = KIND === 'gateway'
 

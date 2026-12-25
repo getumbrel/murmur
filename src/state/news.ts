@@ -19,7 +19,7 @@ export type News = {
   fresh: boolean
 }
 
-export const newsKey = ['murmur', 'news'] as const
+const newsKey = ['murmur', 'news'] as const
 
 async function call(method: 'GET' | 'POST', body?: unknown): Promise<News> {
   const res = await fetch('/murmur/news', {

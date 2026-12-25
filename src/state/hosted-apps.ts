@@ -98,7 +98,7 @@ export function hostedErrorText(name: string, error: unknown): string {
 }
 
 /** Why a sign-in Nous started didn't end with the app connected. */
-export function signInFailureText(name: string, target: Pick<ConnectionOperationTarget, 'state' | 'detail'>) {
+function signInFailureText(name: string, target: Pick<ConnectionOperationTarget, 'state' | 'detail'>) {
   if (target.state === 'expired' || target.state === 'not_connected') return 'The sign-in took too long. Try again.'
   const detail = target.detail ?? ''
   if (/not a connector slug/i.test(detail)) return `Nous Research doesn’t offer ${name} right now.`
@@ -108,7 +108,7 @@ export function signInFailureText(name: string, target: Pick<ConnectionOperation
 
 // ── Asking first ────────────────────────────────────────────────────────────
 
-export const hostedConsentKey = (hermes: string | null) => ['hosted-consent', hermes] as const
+const hostedConsentKey = (hermes: string | null) => ['hosted-consent', hermes] as const
 
 /**
  * Whether the person agreed to apps through Nous on a Hermes. Until then,
@@ -153,7 +153,7 @@ export async function readHostedCatalog(hermes: string | null): Promise<HostedCa
   }
 }
 
-export const hostedCatalogKey = (hermes: string | null) => ['hosted-catalog', hermes] as const
+const hostedCatalogKey = (hermes: string | null) => ['hosted-catalog', hermes] as const
 
 /** Nous's catalog. The same for every agent on a Hermes, so it's fetched once for each. */
 export function useHostedCatalog(hermes: string | null, enabled = true) {
@@ -168,7 +168,7 @@ export function useHostedCatalog(hermes: string | null, enabled = true) {
 }
 
 /** Hermes's own app that covers this one of Nous's, when Murmur offers it. */
-export function directTwin(slug: string, direct: readonly CatalogApp[]): CatalogApp | undefined {
+function directTwin(slug: string, direct: readonly CatalogApp[]): CatalogApp | undefined {
   const name = TWIN[slug]
   return direct.find((app) => isOffered(app) && (app.name === name || normal(app.name) === normal(slug)))
 }
@@ -239,7 +239,7 @@ export function arrangeApps(direct: CatalogApp[], hosted: readonly HostedApp[], 
 
 // ── Accounts ────────────────────────────────────────────────────────────────
 
-export type HostedAccountState =
+type HostedAccountState =
   /** Working. */
   | 'connected'
   /** A sign-in under way (or left unfinished). */
@@ -288,9 +288,9 @@ export async function readHostedAccounts(hermes: string | null): Promise<HostedA
   }
 }
 
-export const hostedAccountsKey = (hermes: string | null) => ['hosted-accounts', hermes] as const
+const hostedAccountsKey = (hermes: string | null) => ['hosted-accounts', hermes] as const
 
-export function useHostedAccounts(hermes: string | null, enabled = true) {
+function useHostedAccounts(hermes: string | null, enabled = true) {
   return useQuery({ queryKey: hostedAccountsKey(hermes), enabled, queryFn: () => readHostedAccounts(hermes), staleTime: 30_000 })
 }
 
@@ -639,7 +639,7 @@ export const clearHostedConnection = (hermes: string | null, slug: string) => pa
 // ── Disconnecting ───────────────────────────────────────────────────────────
 
 /** Why a disconnect didn't happen, in a sentence for the person. */
-export function disconnectErrorText(name: string, error: unknown) {
+function disconnectErrorText(name: string, error: unknown) {
   if (reasonOf(error) === 'ACCOUNTS_UNAVAILABLE')
     return `Couldn’t reach Nous Research to disconnect ${name}. Try again in a moment.`
   return `Couldn’t disconnect ${name}. Try again in a moment.`

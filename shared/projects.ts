@@ -41,7 +41,7 @@ const BULLET = /^\s*[-*+]\s+(.*\S)\s*$/
 const HEADING = /^#{1,2}\s+(.*\S)\s*$/
 
 /** One line, as a note is kept. */
-export const noteLine = (text: string) => text.replace(/\s+/g, ' ').trim()
+const noteLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 
 const bullets = (text: string) => text.split('\n').flatMap((line) => BULLET.exec(line)?.[1] ?? [])
 

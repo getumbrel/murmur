@@ -48,22 +48,16 @@ function startsAway(): Away | undefined {
 
 /** What's out of reach for every agent right now, if anything. */
 export const useAway = () => useReach((s) => s.away)
-export const away = () => useReach.getState().away
+const away = () => useReach.getState().away
 
 const several = () => hermesIds().length > 1
 
 /** What's out of reach for one Hermes's agents: whatever is for all of them, or, with several, that Hermes alone. */
-export function useAwayOn(hermes: string | null | undefined): Away | undefined {
-  const all = useAway()
-  const alone = useHermesAway(hermes)
-  const many = useSyncExternalStore(onHermesIds, several)
-  const restarting = useRestarting(hermes)
-  return all ?? (alone && many && !restarting ? 'hermes' : undefined)
-}
+export const awayFor = (all: Away | undefined, alone: boolean, many: boolean, restarting: boolean): Away | undefined =>
+  all ?? (alone && many && !restarting ? 'hermes' : undefined)
 
-/** The same, now. */
-export const awayOn = (hermes: string | null | undefined): Away | undefined =>
-  away() ?? (several() && useConnection.getState(hermes).away && !isRestarting(hermes) ? 'hermes' : undefined)
+export const useAwayOn = (hermes: string | null | undefined) =>
+  awayFor(useAway(), useHermesAway(hermes), useSyncExternalStore(onHermesIds, several), useRestarting(hermes))
 
 /** Every Hermes, or the one there will be before the server has named any. */
 const everyHermes = () => (hermesIds().length ? hermesIds() : [null])
@@ -74,7 +68,7 @@ const everOpened = () => everyHermes().some((hermes) => useConnection.getState(h
 /** Blips shorter than this are never mentioned. */
 const BLIP_MS = 1500
 /** How long Hermes alone may be away before it's said: longer once it has been reached, as a restart is likelier. */
-export const hermesPatience = (everOpened: boolean) => (everOpened ? 12_000 : 6000)
+const hermesPatience = (everOpened: boolean) => (everOpened ? 12_000 : 6000)
 const LOOK_AGAIN_MS = 8000
 
 /** Asks Murmur's server the smallest thing it answers, to tell which side of it the trouble is. */

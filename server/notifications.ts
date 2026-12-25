@@ -151,7 +151,7 @@ type Activity = {
   since: number
 }
 
-export const NATIVE = 'desktop'
+const NATIVE = 'desktop'
 /** A tab not heard from in this long has gone, or its computer is asleep (it says every 20 seconds while the person's there). */
 export const TAB_TTL_MS = 50_000
 const SWEEP_MS = 15_000
@@ -1646,7 +1646,7 @@ export function createNotifications(options: NotifyOptions = {}) {
  * with Murmur open, where the worker's opens the chat in the window already
  * there. Its link names the Hermes it's from, so it opens there.
  */
-export function payloadFor(note: Note, hermes: string, origin: string, sent: { id: string; at: number; ask?: boolean; rev?: number; q?: string }) {
+function payloadFor(note: Note, hermes: string, origin: string, sent: { id: string; at: number; ask?: boolean; rev?: number; q?: string }) {
   return JSON.stringify({ notification: notificationFor(note, hermes, origin, sent) })
 }
 

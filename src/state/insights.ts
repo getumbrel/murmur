@@ -15,7 +15,7 @@ type ToolRow = { tool?: string; count?: number }
 export type UsageAnalytics = { daily?: DailyRow[]; tools?: ToolRow[] }
 
 export type Day = { key: string; date: Date; chats: number }
-export type ToolUse = { category: ToolCategory; count: number }
+type ToolUse = { category: ToolCategory; count: number }
 export type Week = {
   /** The last seven days, oldest first, ending today. */
   days: Day[]
@@ -28,7 +28,7 @@ export type Week = {
 
 const pad = (n: number) => String(n).padStart(2, '0')
 /** A local date as Hermes keys its days ("2026-10-15"). */
-export const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 
 /** Hermes's per-day rows as a week you can glance at; null when there's nothing in it yet. */
 export function summarizeWeek(raw: UsageAnalytics, now = new Date()): Week | null {

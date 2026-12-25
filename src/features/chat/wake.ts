@@ -66,13 +66,13 @@ const count = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 
 /** How one helper went, by the report under the wake. */
-export type Outcome = { status: Of<'helper'>['status']; took?: number; line?: string; summary?: string }
+type Outcome = { status: Of<'helper'>['status']; took?: number; line?: string; summary?: string }
 
 /**
  * How an errand went, as the wake that brought its helpers back tells it:
  * the counts, and each helper by its place in the call that sent it.
  */
-export type Return = {
+type Return = {
   at: number
   helpers: number
   /** How many didn't finish. */

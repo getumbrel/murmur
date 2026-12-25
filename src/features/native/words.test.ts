@@ -2,13 +2,15 @@ import { describe, expect, it } from 'vitest'
 import type { Screen } from './flow'
 import type { Murmur, Problem } from './relay'
 import { APP_POLICY_LINKS } from '@shared/native-app'
-import { addAnotherWords, agreeSentence, agreeWords, androidDevice, anotherWords, appName, codeProblem, forgetWords, murmurWords, openProblem, removedWords, scanWords, screenWords, standingWords, thisDevice, thisDeviceTitle, updateWords, welcomeWords, whereWords } from './words'
+import { addAnotherWords, agreeWords, androidDevice, anotherWords, codeProblem, forgetWords, murmurWords, openProblem, removedWords, scanWords, screenWords, standingWords, thisDevice, thisDeviceTitle, updateWords, welcomeWords, whereWords } from './words'
 
 const NOW = new Date(2026, 11, 9, 12).getTime()
 const umbrel: Murmur = { id: 'a1'.repeat(32), name: 'umbrel.local', added: NOW - 40 * 86_400_000 }
 const studio: Murmur = { id: 'b2'.repeat(32), name: 'studio.local', added: NOW - 86_400_000 }
 // One that couldn't say where its person opens it.
 const unnamed: Murmur = { id: 'c3'.repeat(32), name: null, added: NOW }
+/** The fine print under Meet Murmur's button, as it reads. */
+const agreeSentence = `${agreeWords.before} ${agreeWords.terms} ${agreeWords.and} ${agreeWords.privacy}${agreeWords.after}`
 
 describe('the device', () => {
   it('is named from what the app says, never assumed', () => {
@@ -25,13 +27,6 @@ describe('the device', () => {
   it('on Android, can be told from the web view before the app says: a tablet’s doesn’t say Mobile', () => {
     expect(androidDevice('Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36 wv')).toBe('phone')
     expect(androidDevice('Mozilla/5.0 (Linux; Android 16; Pixel Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Safari/537.36 wv')).toBe('tablet')
-  })
-  it('names the app as people know it: Murmur for Android, never for a phone', () => {
-    expect(appName('iPhone')).toBe('Murmur for iPhone')
-    expect(appName('Mac')).toBe('Murmur for Mac')
-    expect(appName('phone')).toBe('Murmur for Android')
-    expect(appName('tablet')).toBe('Murmur for Android')
-    expect(appName(undefined)).toBe('Murmur for this device')
   })
 })
 
@@ -170,8 +165,6 @@ describe('meeting Murmur', () => {
   })
   it('says quietly under the button what going on agrees to, with nothing to tick', () => {
     expect(agreeSentence).toBe('By continuing, you agree to Murmur’s terms and privacy policy.')
-    expect(agreeWords.terms).toBe('terms')
-    expect(agreeWords.privacy).toBe('privacy policy')
     expect(agreeSentence).not.toMatch(/\b(tick|check|accept|I agree)\b/i)
   })
   it('links the terms and the privacy policy to their own pages, over https', () => {

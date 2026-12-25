@@ -9,7 +9,7 @@ import { Orb, OrbStack, type OrbState } from './orb'
 import { Sheet } from './sheet'
 import { Segmented } from './segmented'
 import { Toggle } from './toggle'
-import { Skeleton, SkeletonText } from './skeleton'
+import { Skeleton } from './skeleton'
 import { ListGroup, ListRow } from './list'
 import * as Icons from './icons'
 import { Island } from '@/screens/connection-banner'
@@ -142,7 +142,7 @@ function Lab() {
       <Section title="Skeleton" id="skeleton">
         <div className="flex items-center gap-3">
           <Skeleton className="size-11 rounded-full" />
-          <SkeletonText lines={2} className="flex-1" />
+          <Skeleton className="h-3 flex-1 rounded-full" />
         </div>
         <Skeleton className="mt-4 h-40 rounded-xl" />
       </Section>
@@ -210,7 +210,7 @@ function Lab() {
         <div className="h-40" />
       </Sheet>
       <Sheet open={sheet === 'b'} onOpenChange={(o) => setSheet(o ? 'b' : null)} title="Memory">
-        <SkeletonText lines={4} />
+        <Skeleton className="h-3 w-2/3 rounded-full" />
         <div className="h-24" />
       </Sheet>
       <Nested open={confirm} onClose={() => setConfirm(false)} />

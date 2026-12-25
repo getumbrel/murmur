@@ -328,7 +328,7 @@ export function busiest(chats: Record<string, Chat>, agentId: string, connected:
 // All Buddies receive the same store snapshot on a streamed update.
 // Index it once, rather than walking every open conversation per Buddy.
 const indexed = new WeakMap<Record<string, Chat>, Map<string, Record<string, Chat>>>()
-export function chatsOf(chats: Record<string, Chat>, profile: string) {
+function chatsOf(chats: Record<string, Chat>, profile: string) {
   let owners = indexed.get(chats)
   if (!owners) {
     owners = new Map()

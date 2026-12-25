@@ -47,7 +47,7 @@ export const mul = (m: Mat, n: Mat): Mat => [
 ]
 export const apply = (m: Mat, [x, y]: Pt): Pt => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]
 
-export type Stop = { at: number; color: RGB }
+type Stop = { at: number; color: RGB }
 export type Body = {
   path: Path2D
   /** The body's own gradient, in mark units, so the dots are lit the way the mark is. */
@@ -72,7 +72,7 @@ export type Body = {
  * lit and shaded, and the hand-over to the live mark is only the seam
  * melting as they touch (and the shadow, as they land).
  */
-export function portrait(svg: SVGSVGElement, side: 0 | 1, scale: number) {
+function portrait(svg: SVGSVGElement, side: 0 | 1, scale: number) {
   const clone = svg.cloneNode(true) as SVGSVGElement
   const vb = svg.viewBox.baseVal
   clone.setAttribute('width', String(Math.ceil(vb.width * scale)))
@@ -108,7 +108,7 @@ export function portrait(svg: SVGSVGElement, side: 0 | 1, scale: number) {
 }
 
 /** Where on a gradient (0–1) a point falls, and the colour there. */
-export function shade(b: Pick<Body, 'from' | 'to' | 'stops'>, x: number, y: number): RGB {
+function shade(b: Pick<Body, 'from' | 'to' | 'stops'>, x: number, y: number): RGB {
   const [dx, dy] = [b.to[0] - b.from[0], b.to[1] - b.from[1]]
   const k = clamp(((x - b.from[0]) * dx + (y - b.from[1]) * dy) / (dx * dx + dy * dy), 0, 1)
   const s = b.stops

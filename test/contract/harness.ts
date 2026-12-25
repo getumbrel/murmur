@@ -24,7 +24,7 @@ export const HERMES_PASSWORD = 'contract-test-password'
 export const isUmbrelImage = (image: string) => /hermes-agent-umbrel/.test(image)
 
 /** The Hermes Murmur ships (the umbrelOS package's), unless HERMES_IMAGE names another. */
-export function hermesImage({ pinned = false } = {}) {
+function hermesImage({ pinned = false } = {}) {
   const requested = !pinned && process.env.HERMES_IMAGE
   if (requested === 'minimum') return `nousresearch/hermes-agent:v${MIN_HERMES_VERSION}`
   if (requested) return requested

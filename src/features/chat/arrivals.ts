@@ -57,15 +57,15 @@ export function lookOfChat(c: Pick<Chat, 'status' | 'turns' | 'ended' | 'items'>
 }
 
 type Store = Pick<typeof useChats, 'getState' | 'subscribe'>
-/** How a watcher feels what it finds (`play`), and when it holds back (`quiet`). */
-type Watch = { play?: (kind: Arrival) => unknown; quiet?: () => boolean }
+/** How a watcher feels what it finds. */
+type Play = (kind: Arrival) => unknown
 
 /**
  * Feels chat `id`'s arrivals from `store` (the chats) through `play`, until stopped. Read once its changes have
  * settled (a microtask on), so a reply that hands straight on to a queued message reads as one turn still going.
  * `quiet` says when not to: a call is on, and speaks for itself.
  */
-export function watchChat(id: string, { store = useChats, play = arrival, quiet = () => false }: Watch & { store?: Store } = {}) {
+export function watchChat(id: string, { store = useChats, play = arrival, quiet = () => false }: { store?: Store; play?: Play; quiet?: () => boolean } = {}) {
   let prev: Look | undefined
   let queued = false
   let stopped = false
@@ -106,7 +106,7 @@ export const ROUND_SETTLES_MS = 800
  * Follows a group's view, feeling what `arrivalOf` says of it: the round's end, once it has stayed ended for
  * ROUND_SETTLES_MS; an agent asking at once. Returns the next view's handler and a way to stop.
  */
-export function groupArrivals({ play = arrival, quiet = () => false, settles = ROUND_SETTLES_MS }: Watch & { settles?: number } = {}) {
+export function groupArrivals(play: Play = arrival) {
   let prev: Look | undefined
   /** Stop was pressed during this round. */
   let stopped = false
@@ -127,13 +127,13 @@ export function groupArrivals({ play = arrival, quiet = () => false, settles = R
         clearTimeout(pending)
         pending = undefined
       }
-      if (!kind || quiet()) return
+      if (!kind) return
       if (kind === 'medium') return void play(kind)
       clearTimeout(pending)
       pending = setTimeout(() => {
         pending = undefined
-        if (!quiet()) play(kind)
-      }, settles)
+        play(kind)
+      }, ROUND_SETTLES_MS)
     },
     stop() {
       clearTimeout(pending)
@@ -142,12 +142,10 @@ export function groupArrivals({ play = arrival, quiet = () => false, settles = R
 }
 
 /** The group on screen's arrivals, felt. */
-export function useGroupArrivals(id: string, view: GroupView, quiet?: () => boolean) {
-  const hush = useRef(quiet)
-  hush.current = quiet
+export function useGroupArrivals(id: string, view: GroupView) {
   const watcher = useRef<ReturnType<typeof groupArrivals>>(undefined)
   useEffect(() => {
-    const w = groupArrivals({ quiet: () => !!hush.current?.() })
+    const w = groupArrivals()
     watcher.current = w
     return () => {
       w.stop()

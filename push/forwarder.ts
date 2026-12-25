@@ -48,7 +48,7 @@ const MAX_TTL = 28 * 24 * 60 * 60
 const MAX_SIGNED_MS = 24 * 60 * 60 * 1000
 const MINUTE = 60_000
 /** Hard cap on in-memory rate-limit entries so random tokens can't exhaust RAM. */
-export const MAX_TRACKED = 100_000
+const MAX_TRACKED = 100_000
 /** How many of the addresses apps have left it remembers: each is needed only until its Murmur next sends something. */
 const MAX_LEFT = 10_000
 
@@ -120,7 +120,7 @@ function sealed(body: Buffer) {
 }
 
 /** Only what iOS reads and the seal. No attributes, alert or way to start one. */
-export function contentOf(body: Buffer): Content | undefined {
+function contentOf(body: Buffer): Content | undefined {
   try {
     const value = JSON.parse(body.toString()) as Record<string, unknown>
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined

@@ -665,10 +665,10 @@ describe('folded sections', () => {
     return import('./sections')
   }
   /** What the hooks give on a first render. */
-  const read = ({ useFolded, useFoldedMap }: Awaited<ReturnType<typeof reload>>) => {
+  const read = ({ useFoldedMap }: Awaited<ReturnType<typeof reload>>) => {
     let seen: unknown
     const Probe = () => {
-      seen = { work: useFolded('work'), home: useFolded('home'), side: useFolded('side'), all: useFoldedMap() }
+      seen = useFoldedMap()
       return null
     }
     renderToStaticMarkup(createElement(Probe))
@@ -690,10 +690,10 @@ describe('folded sections', () => {
   it('are read back on the next visit', async () => {
     const store = storage()
     ;(await reload()).setFolded('work', true)
-    expect(read(await reload())).toEqual({ work: true, home: false, side: false, all: { work: true } })
+    expect(read(await reload())).toEqual({ work: true })
     // Whatever can't be read starts unfolded.
     store.set(KEY, '{not json')
-    expect(read(await reload())).toEqual({ work: false, home: false, side: false, all: {} })
+    expect(read(await reload())).toEqual({})
   })
 
   it('last the visit when the browser won’t keep them (private mode)', async () => {
@@ -702,7 +702,7 @@ describe('folded sections', () => {
     }
     vi.stubGlobal('localStorage', { getItem: refuse, setItem: refuse })
     const sections = await reload()
-    expect(read(sections)).toEqual({ work: false, home: false, side: false, all: {} })
+    expect(read(sections)).toEqual({})
     expect(() => sections.setFolded('work', true)).not.toThrow()
     // Once storage works again, the fold from before is in what's written.
     const store = storage()

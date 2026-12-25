@@ -37,14 +37,18 @@ const RIGHT: Part = { cx: 69.2, w: 40.2, top: 24.2, bottom: 75.6, notch: 62.4, n
 
 const f = (n: number) => Math.round(n * 100) / 100
 
+/** How tall the arch is over its half width, and how full its shoulders are. */
+const ARCH = 1.24
+const FULL = 0.6
+
 /** A plump arch with its foot-gap where the "m" needs it. */
-function partPath(p: Part, arch = 1.24, full = 0.6) {
+function partPath(p: Part) {
   const hw = p.w / 2
   const L = p.cx - hw
   const R = p.cx + hw
   const T = p.top
   const B = p.bottom
-  const S = T + hw * arch
+  const S = T + hw * ARCH
   const left = p.cx < 50
   const rR = left ? p.ri : p.ro
   const rL = left ? p.ro : p.ri
@@ -56,8 +60,8 @@ function partPath(p: Part, arch = 1.24, full = 0.6) {
   const s2 = (r: number) => S + (B - r - S) * 0.78
   return [
     `M${f(L)} ${f(S)}`,
-    `C${f(L)} ${f(S - (S - T) * full)} ${f(p.cx - hw * full)} ${f(T)} ${f(p.cx)} ${f(T)}`,
-    `C${f(p.cx + hw * full)} ${f(T)} ${f(R)} ${f(S - (S - T) * full)} ${f(R)} ${f(S)}`,
+    `C${f(L)} ${f(S - (S - T) * FULL)} ${f(p.cx - hw * FULL)} ${f(T)} ${f(p.cx)} ${f(T)}`,
+    `C${f(p.cx + hw * FULL)} ${f(T)} ${f(R)} ${f(S - (S - T) * FULL)} ${f(R)} ${f(S)}`,
     `C${f(R + bulge)} ${f(s1(rR))} ${f(R + bulge)} ${f(s2(rR))} ${f(R)} ${f(B - rR)}`,
     `C${f(R)} ${f(B - rR * 0.42)} ${f(R - rR * 0.42)} ${f(B)} ${f(R - rR)} ${f(B)}`,
     `L${f(n + nr + fr)} ${f(B)}`,
@@ -168,7 +172,7 @@ export function MurmurMark({
   )
 }
 
-function Eyes({ glints = true, ink, expression }: { glints?: boolean; ink: [string, string]; expression?: MarkProps['expression'] }) {
+function Eyes({ ink, expression }: { ink: [string, string]; expression?: MarkProps['expression'] }) {
   // ∩ ∩ when happy, lids down when asleep: drawn over the same places, with the eyes' own ink.
   if (expression === 'happy' || expression === 'asleep') {
     return (
@@ -194,17 +198,15 @@ function Eyes({ glints = true, ink, expression }: { glints?: boolean; ink: [stri
           {EYES[side].map((e) => (
             <g key={e.cx}>
               <ellipse cx={e.cx} cy={e.cy} rx={e.rx} ry={e.ry} fill={ink[i]} />
-              {glints && (
-                <ellipse
-                  cx={f(e.cx + e.rx * 0.22)}
-                  cy={f(e.cy - e.ry * 0.5)}
-                  rx={f(e.rx * 0.36)}
-                  ry={f(e.ry * 0.25)}
-                  fill="#fff"
-                  fillOpacity="0.9"
-                  transform={`rotate(14 ${f(e.cx + e.rx * 0.22)} ${f(e.cy - e.ry * 0.5)})`}
-                />
-              )}
+              <ellipse
+                cx={f(e.cx + e.rx * 0.22)}
+                cy={f(e.cy - e.ry * 0.5)}
+                rx={f(e.rx * 0.36)}
+                ry={f(e.ry * 0.25)}
+                fill="#fff"
+                fillOpacity="0.9"
+                transform={`rotate(14 ${f(e.cx + e.rx * 0.22)} ${f(e.cy - e.ry * 0.5)})`}
+              />
             </g>
           ))}
         </g>
@@ -381,24 +383,15 @@ function Mono({ id, tile }: { id: string; tile: boolean }) {
  * with display-tight tracking. `size` is the mark's height; the type is
  * sized from it so the lockup always keeps its proportions.
  */
-export function MurmurWordmark({
-  size = 28,
-  mark = true,
-  className,
-}: {
-  size?: number
-  /** Show the mark (default) or just the word. */
-  mark?: boolean
-  className?: string
-}) {
+export function MurmurWordmark({ size }: { size: number }) {
   return (
     <span
-      className={cn('murmur-wordmark', className)}
+      className="murmur-wordmark"
       style={{ '--mw': `${size}px` } as CSSProperties}
       role="img"
       aria-label="Murmur"
     >
-      {mark && <MurmurMark size={size} label="" className="murmur-wordmark-mark" />}
+      <MurmurMark size={size} label="" className="murmur-wordmark-mark" />
       <span className="murmur-wordmark-word" aria-hidden>
         murmur
       </span>
@@ -410,12 +403,9 @@ export function MurmurWordmark({
 export const SOURCE_URL = 'https://github.com/getumbrel/murmur'
 
 /** The endorsement signature: "Murmur by Umbrel". Quiet, legible, deferential. */
-export function ByUmbrel({ className, mark = false }: { className?: string; mark?: boolean }) {
+export function ByUmbrel({ className }: { className?: string }) {
   return (
     <p className={cn('by-umbrel', className)}>
-      {/* The flat glyph is the mark drawn for this size: 16px square, an m
-          about 10px tall that sits on the caption's x-height. */}
-      {mark && <MurmurMark variant="glyph" size={16} label="" />}
       <a href={SOURCE_URL} target="_blank" rel="noopener" className="by-umbrel-link by-umbrel-name">
         Murmur
       </a>
@@ -428,14 +418,14 @@ export function ByUmbrel({ className, mark = false }: { className?: string; mark
 }
 
 /** The version, quieter still, beside the signature; it opens what's new in it. */
-export function MurmurVersion({ className }: { className?: string }) {
+export function MurmurVersion() {
   return (
     <a
       href={`${SOURCE_URL}/releases/tag/v${__MURMUR_VERSION__}`}
       target="_blank"
       rel="noopener"
       title={`What’s new in Murmur ${__MURMUR_VERSION__}`}
-      className={cn('by-umbrel-link murmur-version', className)}
+      className="by-umbrel-link murmur-version"
     >
       v{__MURMUR_VERSION__}
     </a>

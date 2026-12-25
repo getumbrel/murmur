@@ -11,7 +11,7 @@ import type { Wall } from './wall'
 // email, its own apps and MCP servers, and apps through Nous, which every
 // agent shares), each as its icon and its name.
 
-export type AppOn = { icon: string; name: string }
+type AppOn = { icon: string; name: string }
 
 export function useAppsGlance(agentId: string, enabled = true) {
   const apps = useAgentApps(agentId, enabled).data

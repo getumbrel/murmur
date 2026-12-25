@@ -29,12 +29,9 @@ const CAPS: Record<string, [mac: string, other: string]> = {
 }
 
 /** "mod+shift+o" → ['⌘', '⇧', 'O'] (or ['Ctrl', 'Shift', 'O']). */
-export function caps(combo: string) {
+function caps(combo: string) {
   return combo.split('+').map((k) => CAPS[k]?.[isMac ? 0 : 1] ?? k.toUpperCase())
 }
-
-/** One string for a hint: "⌘⇧O" on a Mac, "Ctrl+Shift+O" elsewhere. */
-export const hint = (combo: string) => caps(combo).join(isMac ? '' : '+')
 
 type Shortcut = { title: string; keys: string[] }
 
@@ -96,7 +93,7 @@ const otherDialog = () =>
   )
 
 /** New chat with the agent on screen, or the main one; in the project on screen, if it's in one. */
-export function newChat() {
+function newChat() {
   const [, kind, at, chat, inside] = location.pathname.split('/').map(decodeURIComponent)
   const agent = (kind === 'chat' || kind === 'agent') && at ? at : mainAgentId()
   const project = projectOn(kind === 'project' ? at : inside, agent, chat)
@@ -219,10 +216,10 @@ const spoken: Record<string, string> = {
 }
 
 /** A combo as key caps, e.g. ⌘ ⇧ O. */
-export function Keys({ combo, small, className }: { combo: string; small?: boolean; className?: string }) {
+export function Keys({ combo, small }: { combo: string; small?: boolean }) {
   const label = caps(combo)
   return (
-    <kbd className={cn('flex items-center font-sans', small ? 'gap-0.5' : 'gap-1', className)}>
+    <kbd className={cn('flex items-center font-sans', small ? 'gap-0.5' : 'gap-1')}>
       <span className="sr-only">{label.map((k) => spoken[k] ?? k).join(' ')}</span>
       {label.map((k, i) => (
         <span

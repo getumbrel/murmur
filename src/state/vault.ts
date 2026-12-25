@@ -41,8 +41,8 @@ export type VaultEntry = {
   added?: Date
 }
 
-export type LoginInput = { kind: 'login'; site: string; identifier: string; password: string; otp?: string }
-export type CardInput = {
+type LoginInput = { kind: 'login'; site: string; identifier: string; password: string; otp?: string }
+type CardInput = {
   kind: 'payment'
   site: string
   /** Any website instead of `site`. */
@@ -54,7 +54,7 @@ export type CardInput = {
   name?: string
   postcode?: string
 }
-export type AddressInput = {
+type AddressInput = {
   kind: 'address'
   site: string
   line1: string
@@ -66,7 +66,7 @@ export type AddressInput = {
 }
 export type VaultInput = LoginInput | CardInput | AddressInput
 
-export const vaultKey = (agentId: string) => ['vault', agentId] as const
+const vaultKey = (agentId: string) => ['vault', agentId] as const
 
 const KINDS = new Set<string>(['login', 'payment', 'address'])
 
@@ -107,23 +107,20 @@ export async function readVaultList(agentId: string): Promise<Vault> {
   }
 }
 
-export const readVault = async (agentId: string) => (await readVaultList(agentId)).entries
-
-const vaultQuery = (agentId: string, enabled: boolean) => ({
+const vaultQuery = (agentId: string) => ({
   queryKey: vaultKey(agentId),
   queryFn: () => readVaultList(agentId),
-  enabled,
   // The agent can save a login mid-chat, so a sheet opening reads it fresh.
   staleTime: 5_000,
 })
 
 export function useVault(agentId: string, { enabled = true } = {}) {
-  return useQuery({ ...vaultQuery(agentId, enabled), select: (vault: Vault) => vault.entries })
+  return useQuery({ ...vaultQuery(agentId), enabled, select: (vault: Vault) => vault.entries })
 }
 
 /** Whether this agent's Hermes can keep a card for any website (an older one can't). */
-export function useAnySiteCards(agentId: string, { enabled = true } = {}) {
-  return !!useQuery({ ...vaultQuery(agentId, enabled), select: (vault: Vault) => vault.anySite }).data
+export function useAnySiteCards(agentId: string) {
+  return !!useQuery({ ...vaultQuery(agentId), select: (vault: Vault) => vault.anySite }).data
 }
 
 // ── Saving ──────────────────────────────────────────────────────────────────
@@ -194,7 +191,7 @@ export function toWire(input: VaultInput) {
 }
 
 /** Hermes's errors, in words; ours (already human) pass through. */
-export class VaultError extends Error {}
+class VaultError extends Error {}
 
 /** Hermes's "method not found": a Hermes from before the vault. */
 const NO_METHOD = -32601
@@ -363,7 +360,7 @@ export function cardBrand(number: string): CardBrand | undefined {
   return BRANDS.find(([, , prefix]) => prefix.test(digits))?.[0]
 }
 
-export const brandName = (brand: CardBrand | undefined) => BRANDS.find(([b]) => b === brand)?.[1]
+const brandName = (brand: CardBrand | undefined) => BRANDS.find(([b]) => b === brand)?.[1]
 
 /** Amex reads 4-6-5; everything else in fours. */
 export function formatCardNumber(value: string) {
@@ -391,7 +388,7 @@ export function luhn(digits: string) {
 }
 
 export const cardNumberOk = (digits: string) => digits.length >= 12 && digits.length <= 19 && luhn(digits)
-export const cvcOk = (cvc: string, number: string) =>
+const cvcOk = (cvc: string, number: string) =>
   cardBrand(number) === 'amex' ? cvc.length === 4 : cvc.length === 3 || cvc.length === 4
 
 /** How a card is named in the list: "Visa •••• 4242". */

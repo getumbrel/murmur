@@ -26,7 +26,7 @@ const skill = (a: Args) => {
   return name && skillTitle(name)
 }
 
-export function basename(path: string) {
+function basename(path: string) {
   const clean = path.replace(/[/\\]+$/, '')
   return clean.slice(clean.search(/[^/\\]*$/)) || clean
 }
@@ -308,7 +308,7 @@ const clip = (s: string, max = 48) => {
 
 // ── Email (the murmur-mail plugin) and apps through Nous ─────────────────────
 
-export { peopleOf, personOf } from '@shared/mail-approval.ts'
+export { peopleOf } from '@shared/mail-approval.ts'
 
 /** "Reading ‘Your boarding pass’": an email, by its subject once Murmur knows it. */
 export const readingLabel = (subject?: string) => (subject?.trim() ? `Reading ‘${clip(subject, 40)}’` : 'Reading an email')

@@ -369,7 +369,7 @@ export function TypeIcon({ path, className }: { path: string; className?: string
   )
 }
 
-function DownloadButton({ fileRef, className }: { fileRef: FileRef; className?: string }) {
+function DownloadButton({ fileRef }: { fileRef: FileRef }) {
   const { saving, save } = useSave(fileRef)
   // Where saving is the share sheet, the button says so.
   const share = savesByShare()
@@ -384,10 +384,7 @@ function DownloadButton({ fileRef, className }: { fileRef: FileRef; className?: 
       aria-label={`${share ? 'Share' : 'Download'} ${baseName(fileRef.path)}`}
       aria-busy={saving || undefined}
       title={share ? 'Share' : 'Download'}
-      className={cn(
-        'pressable relative flex size-9 flex-none items-center justify-center rounded-full text-ink-2 hover:bg-fill-2 hover:text-ink after:absolute after:-inset-1',
-        className,
-      )}
+      className="pressable relative flex size-9 flex-none items-center justify-center rounded-full text-ink-2 hover:bg-fill-2 hover:text-ink after:absolute after:-inset-1"
     >
       {saving ? <Spinner size={18} /> : <Icon size={18} strokeWidth={1.9} />}
     </button>

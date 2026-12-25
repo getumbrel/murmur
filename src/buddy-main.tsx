@@ -361,7 +361,6 @@ function Brand() {
         ))}
         <Card className="flex flex-col items-center justify-center gap-3 py-6">
           <ByUmbrel />
-          <ByUmbrel mark />
           <span className="text-caption text-ink-3">Endorsement · ByUmbrel</span>
         </Card>
       </div>

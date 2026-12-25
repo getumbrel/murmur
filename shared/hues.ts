@@ -31,13 +31,6 @@ export function freeHue(hue: number, worn: ReadonlySet<number>): number {
   return best
 }
 
-/** Deterministic 0..1 for staggering per-agent animations (blinks etc). */
-export function phaseFor(seed: string): number {
-  let h = 0
-  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0
-  return (h % 1000) / 1000
-}
-
 /** The nearest palette hue, so pickers can show it as selected. */
 const snapHue = (h: number) =>
   HUES.reduce((best, x) => (Math.abs(((x - h + 540) % 360) - 180) < Math.abs(((best - h + 540) % 360) - 180) ? x : best), HUES[0])

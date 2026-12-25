@@ -88,16 +88,16 @@ export type Deps = {
 /** After the limit lifts, so the service's clock and this one can disagree a little. */
 export const MARGIN_MS = 60_000
 /** A limit this far off isn't one to wait for. */
-export const FURTHEST_MS = 31 * 24 * 60 * 60_000
+const FURTHEST_MS = 31 * 24 * 60 * 60_000
 /** Found this long after its time (the server was off): too late to be what the person meant. */
 export const TOO_LATE_MS = 24 * 60 * 60_000
 /** Asked this many times, with the limit still there each time, it's let go. */
-export const TRIES = 2
+const TRIES = 2
 /** Hermes out of reach, or the chat busy: looked at again this often, this many times. */
 export const RETRY_MS = 60_000
 export const REACH_TRIES = 5
 /** How long a reply may take (Hermes waits out a limit by itself for up to twenty minutes). */
-export const REPLY_MS = 45 * 60_000
+const REPLY_MS = 45 * 60_000
 
 const keyOf = (connection: string, chat: string) => `${connection}\n${chat}`
 const q = encodeURIComponent
@@ -917,7 +917,7 @@ export function stopAskAgain() {
   store = null
 }
 
-const clean = (raw: unknown, max: number) => (typeof raw === 'string' ? raw.trim().slice(0, max) : '')
+const clean = (raw: unknown) => (typeof raw === 'string' ? raw.trim().slice(0, 128) : '')
 const reply = (res: http.ServerResponse, status: number, body: unknown) => (sendJson(res, status, body), true)
 
 export async function handleAskAgain(req: http.IncomingMessage, res: http.ServerResponse, path: string) {
@@ -955,7 +955,7 @@ export async function handleAskAgain(req: http.IncomingMessage, res: http.Server
     })
     return press(receipt)
   }
-  const profile = clean(body.profile, 128)
+  const profile = clean(body.profile)
   const at = typeof body.at === 'number' && Number.isFinite(body.at) ? body.at : NaN
   if (path === '/murmur/ask-again/now') {
     const receipt = await store!.once(target.id, operation, async () => ({
@@ -967,8 +967,8 @@ export async function handleAskAgain(req: http.IncomingMessage, res: http.Server
   if (path === '/murmur/ask-again/recover')
     return reply(res, 200, { question: await store!.recover(target.id, profile, chat) })
   if (path === '/murmur/ask-again/taken') {
-    const key = clean(body.key, 128)
-    const receipt = clean(body.receipt, 128)
+    const key = clean(body.key)
+    const receipt = clean(body.receipt)
     const ok = !!key && !!receipt && await store!.acknowledge(target.id, profile, chat, key, receipt, body)
     return reply(res, ok === undefined ? 503 : 200, { ok })
   }

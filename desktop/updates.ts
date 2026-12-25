@@ -11,7 +11,7 @@ const EVERY_MS = 4 * 60 * 60 * 1000
 const FIRST_AFTER_MS = 15_000
 
 /** Whether this build may update itself. Linux updates only as an AppImage. */
-export const updatesEnabled = () =>
+const updatesEnabled = () =>
   __MURMUR_UPDATES__ && app.isPackaged && (process.platform !== 'linux' || Boolean(process.env.APPIMAGE))
 
 export function startUpdates() {

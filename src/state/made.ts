@@ -18,7 +18,7 @@ import type { Made } from '@shared/made.ts'
 export type { Made }
 
 /** How a thing shows itself: a picture as itself, a page as a small version of itself, a file as its paper. */
-export type Face = 'picture' | 'video' | 'audio' | 'page' | 'paper'
+type Face = 'picture' | 'video' | 'audio' | 'page' | 'paper'
 
 export type Thing = Made & {
   agentId: string
@@ -37,7 +37,7 @@ export type Thing = Made & {
 
 const HTML = new Set(['html', 'htm', 'xhtml'])
 
-export function faceOf(path: string): Face {
+function faceOf(path: string): Face {
   if (HTML.has(extOf(path))) return 'page'
   const kind = mediaKind(path)
   return kind === 'image' ? 'picture' : kind === 'file' ? 'paper' : kind

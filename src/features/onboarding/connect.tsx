@@ -32,7 +32,7 @@ import { haptic } from '@/lib/haptics'
 /** `device`: a model Hermes runs itself, on its own machine. `local`: a model server, such as Ollama at home or Groq online. */
 export type ConnectOption = 'chatgpt' | 'device' | 'local' | 'api-key'
 
-export type DeviceCode = { userCode: string; verificationUrl: string; /** epoch ms */ expiresAt: number }
+type DeviceCode = { userCode: string; verificationUrl: string; /** epoch ms */ expiresAt: number }
 
 export type ChatGPTFlow =
   | { status: 'idle' }
@@ -82,7 +82,7 @@ export type ConnectState = {
 
 export type FindState = { query: string; finding: boolean; model: DeviceModel | null; error: string | null }
 
-export const API_KEY_SERVICES: { id: ApiKeyService; label: string; placeholder: string; keysUrl: string }[] = [
+const API_KEY_SERVICES: { id: ApiKeyService; label: string; placeholder: string; keysUrl: string }[] = [
   { id: 'openrouter', label: 'OpenRouter', placeholder: 'sk-or-…', keysUrl: 'https://openrouter.ai/keys' },
   { id: 'openai', label: 'OpenAI', placeholder: 'sk-…', keysUrl: 'https://platform.openai.com/api-keys' },
   {
@@ -104,7 +104,6 @@ type Props = {
   onSubmitKey: (service: ApiKeyService, key: string) => void
   /** What's at an address the person types in (a key with it, if any); throws a ServerProblem. */
   onFindServer?: (address: string, apiKey?: string) => Promise<ModelServer>
-  onSkip?: () => void
   /** Shown once ChatGPT is connected, if the lead doesn't move on by itself. */
   onDone?: () => void
   /** Card to open on first render (playground, deep links). */
@@ -128,7 +127,6 @@ export function ConnectModel({
   onChooseLocal,
   onSubmitKey,
   onFindServer,
-  onSkip,
   onDone,
   defaultOpen,
   embedded,
@@ -299,7 +297,6 @@ export function ConnectModel({
           animate
           title="Connect a model"
           body="Murmur needs a model to think with. You can change this anytime."
-          onSkip={onSkip}
           className="pb-8 md:pt-0"
         />
         {list}

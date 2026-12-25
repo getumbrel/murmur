@@ -159,7 +159,7 @@ export const TEMPLATES: readonly Template[] = [
   },
 ]
 
-export const templateById = (id: string | undefined) => TEMPLATES.find((t) => t.id === id)
+const templateById = (id: string | undefined) => TEMPLATES.find((t) => t.id === id)
 
 /** The first suggested name nobody is using yet. */
 export function suggestName(template: Template, taken: Iterable<string> = []) {

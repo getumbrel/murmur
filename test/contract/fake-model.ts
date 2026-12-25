@@ -70,13 +70,13 @@ export function toolsTag(calls: { name: string; args: Record<string, unknown> }[
 }
 
 /** How many tokens to say the request took: what the newest message asks, or a few. */
-export function promptTokens(body: Body) {
+function promptTokens(body: Body) {
   const lastUser = textOf([...(body.messages ?? [])].reverse().find((m) => m.role === 'user')?.content)
   return Number(lastUser.match(/\[\[tokens:\s*(\d+)\s*\]\]/)?.[1] ?? 12)
 }
 
 /** What to answer, from the newest message Hermes sent. Exported for the suite's own unit test. */
-export function decide(body: Body): Reply {
+function decide(body: Body): Reply {
   const messages = body.messages ?? []
   const last = messages.at(-1)
   if (!body.tools?.length) {

@@ -13,12 +13,10 @@ type Props = {
   /** The chosen Hermes's id. */
   value: string | null
   onChange: (hermes: string) => void
-  /** Leave out where it is ("umbrel.local · Hermes 0.23.1"), where the screen already says. */
-  plain?: boolean
   className?: string
 }
 
-export function ServerChips({ label, value, onChange, plain, className }: Props) {
+export function ServerChips({ label, value, onChange, className }: Props) {
   const servers = useServers()
   const chosen = servers.find((s) => s.id === value)
   return (
@@ -46,7 +44,7 @@ export function ServerChips({ label, value, onChange, plain, className }: Props)
           )
         })}
       </div>
-      {!plain && chosen && (
+      {chosen && (
         <p className="mt-2.5 truncate pl-4 text-footnote text-ink-3">
           {/* Its status once the list is in; where it is meanwhile. */}
           {chosen.status ? hermesDetail({ ...chosen, status: chosen.status } as Parameters<typeof hermesDetail>[0]) : hostOf(chosen.url)}

@@ -193,20 +193,10 @@ type View = 'loading' | 'intro' | 'account' | 'owner' | 'saving' | 'invited' | '
 
 // ── Pieces ──────────────────────────────────────────────────────────────────
 
-function Hero({
-  agent,
-  state = 'idle',
-  badge = true,
-  size = 84,
-}: {
-  agent: Agent
-  state?: BuddyState
-  badge?: boolean
-  size?: number
-}) {
+function Hero({ agent, state = 'idle', badge = true }: { agent: Agent; state?: BuddyState; badge?: boolean }) {
   return (
     <div className="relative mx-auto w-fit">
-      <Buddy hue={agent.hue} size={size} seed={agent.id} state={state} />
+      <Buddy hue={agent.hue} size={84} seed={agent.id} state={state} />
       {badge && (
         <motion.span
           className="absolute -right-1.5 -bottom-1"
@@ -214,7 +204,7 @@ function Hero({
           animate={{ opacity: 1, scale: 1 }}
           transition={{ type: 'spring', duration: 0.45, bounce: 0.3, delay: 0.12 }}
         >
-          <MatrixGlyph size={Math.round(size * 0.38)} ring />
+          <MatrixGlyph size={32} ring />
         </motion.span>
       )}
     </div>

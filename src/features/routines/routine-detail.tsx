@@ -241,7 +241,7 @@ function EditTime({
 // ── Results ─────────────────────────────────────────────────────────────────
 
 /** A routine's past runs, newest first; tap one to read what came of it. Runs with nothing to report fold together. */
-export function RoutineRunsList({
+function RoutineRunsList({
   agentId,
   routine,
   zone,

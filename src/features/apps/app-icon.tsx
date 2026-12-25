@@ -1,4 +1,3 @@
-import type { CSSProperties } from 'react'
 import { Mail } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { MARKS } from './marks'
@@ -29,7 +28,7 @@ export function appName(name: string) {
 }
 
 /** Light colours (Hugging Face's yellow, Robinhood's lime) take a dark mark. */
-export function isLight(hex: string) {
+function isLight(hex: string) {
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6
 }
@@ -45,14 +44,12 @@ export function AppIcon({
   name,
   size = 56,
   className,
-  style,
 }: {
   name: string
   size?: number
   className?: string
-  style?: CSSProperties
 }) {
-  if (name === EMAIL_ICON) return <EmailIcon size={size} className={className} style={style} />
+  if (name === EMAIL_ICON) return <EmailIcon size={size} className={className} />
   const art = ART[name]
   if (art) {
     return (
@@ -63,7 +60,7 @@ export function AppIcon({
           'shadow-[inset_0_0_0_0.5px_var(--line-strong)]',
           className,
         )}
-        style={{ width: size, height: size, borderRadius: size * 0.2237, ...style }}
+        style={{ width: size, height: size, borderRadius: size * 0.2237 }}
       >
         <img src={art} alt="" draggable={false} decoding="async" className="block size-full" />
         {/* The light from above and the hairline lie over the artwork, as over a drawn mark. */}
@@ -83,7 +80,7 @@ export function AppIcon({
         'shadow-[inset_0_0_0_0.5px_var(--line-strong)]',
         className,
       )}
-      style={{ width: size, height: size, borderRadius: size * 0.2237, background, ...style }}
+      style={{ width: size, height: size, borderRadius: size * 0.2237, background }}
     >
       {/* A soft light from above, like a phone's icons. */}
       <span className="absolute inset-0 bg-[linear-gradient(180deg,rgb(255_255_255/0.14),transparent_55%)]" />
@@ -110,7 +107,7 @@ export function AppIcon({
 }
 
 /** Email that isn't one company's: an envelope on a calm blue, drawn like the other app icons. */
-function EmailIcon({ size, className, style }: { size: number; className?: string; style?: CSSProperties }) {
+function EmailIcon({ size, className }: { size: number; className?: string }) {
   return (
     <span
       aria-hidden
@@ -124,7 +121,6 @@ function EmailIcon({ size, className, style }: { size: number; className?: strin
         height: size,
         borderRadius: size * 0.2237,
         background: 'linear-gradient(180deg, oklch(0.72 0.14 235), oklch(0.58 0.17 252))',
-        ...style,
       }}
     >
       <span className="absolute inset-0 bg-[linear-gradient(180deg,rgb(255_255_255/0.16),transparent_55%)]" />

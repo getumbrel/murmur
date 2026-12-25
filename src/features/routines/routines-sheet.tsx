@@ -18,7 +18,7 @@ import { Glyph } from './glyph'
 import { useIsRoomy } from '@/lib/use-media'
 import { GatewayOff } from '@/features/hermes-gateway/gateway-off'
 
-export type RoutinesSheetView =
+type RoutinesSheetView =
   { page: 'list' } | { page: 'new'; start?: NewRoutineView } | { page: 'detail'; id: string }
 
 type Props = {

@@ -22,8 +22,6 @@
 //   chooseHermes(choice)       POST /murmur/setup. Resolves to a ChoiceResult;
 //                              throws only when Murmur's server can't be reached.
 //   addFoundHermes(id, opts)   Settings: add a found Hermes or the built-in without switching.
-//   carryOn(result)            After a choice: this tab moves to the chosen Hermes
-//                              (in place when it can, else through the switch curtain).
 //   pickLead(found)            The found Hermes to lead with, or undefined.
 //   holdsSomething(found)      Whether it has agents, chats or a model: worth recommending.
 //   recommended(found)         Usable and holds something: gets the Recommended badge.
@@ -33,25 +31,16 @@
 //   isBuiltinId(id)            The built-in's connection id is always 'builtin'.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  connectionKey,
-  publishServers,
-  startOver,
-  takeListed,
-  type HermesConnection,
-  type HermesList,
-  type KnownHermes,
-  type SignInWay,
-} from '@/state/connection'
+import type { HermesConnection, HermesList, KnownHermes, SignInWay } from '@/state/connection'
 
 // ── The answer ──────────────────────────────────────────────────────────────
 
 export const BUILTIN_ID = 'builtin'
-export const isBuiltinId = (id: string | null | undefined) => id === BUILTIN_ID
+const isBuiltinId = (id: string | null | undefined) => id === BUILTIN_ID
 
 export type BuiltinState = 'starting' | 'ready' | 'unreachable' | 'outdated'
 
-export type BuiltinHermes = {
+type BuiltinHermes = {
   /**
    * `starting` from the moment Murmur starts until the built-in answers (a
    * first start takes from about 15 seconds to a few minutes). `unreachable`:
@@ -81,7 +70,7 @@ export type FoundAgent = {
   isDefault?: boolean
 }
 
-export type FoundWhere = 'umbrel' | 'computer' | 'network'
+type FoundWhere = 'umbrel' | 'computer' | 'network'
 
 export type FoundHermes = {
   /** Stable while Murmur runs: send it back to choose or add this one. */
@@ -241,28 +230,6 @@ export async function addFoundHermes(
   return toResult(res.status, data)
 }
 
-/**
- * After a successful choice: carry on with the chosen Hermes. In place when
- * it joins the ones the app has, or files things where the app has been
- * looking (a first run becoming the first saved Hermes); otherwise the app
- * starts over. Returns false when it does.
- */
-export function useCarryOn() {
-  const qc = useQueryClient()
-  return (result: Extract<ChoiceResult, { ok: true }>) => {
-    const { connection } = result
-    if (!takeListed()) {
-      startOver()
-      return false
-    }
-    qc.setQueryData(connectionKey, connection)
-    publishServers(qc, result)
-    void qc.invalidateQueries({ queryKey: setupKey })
-    if (connection.status === 'connected') void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'murmur' })
-    return true
-  }
-}
-
 // ── Choosing what to show ───────────────────────────────────────────────────
 
 const WHERE_ORDER: Record<FoundWhere, number> = { umbrel: 0, computer: 1, network: 2 }
@@ -304,8 +271,8 @@ export function agentNames(f: Pick<FoundHermes, 'agents' | 'agentCount'>): strin
 const NBSP = '\u00a0'
 
 /** "6 agents", "1 chat", "100+ chats": numbers held to their word. */
-export function plural(n: number, one: string, many = `${one}s`) {
-  return n >= 100 && one === 'chat' ? `100+${NBSP}${many}` : `${n}${NBSP}${n === 1 ? one : many}`
+export function plural(n: number, one: string) {
+  return n >= 100 && one === 'chat' ? `100+${NBSP}chats` : `${n}${NBSP}${one}${n === 1 ? '' : 's'}`
 }
 
 /** "On this Umbrel · 6 agents · 100+ chats". Leaves out what's unknown or zero chats. */

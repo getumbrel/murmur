@@ -105,7 +105,7 @@ const emptyDraft = (initial?: Partial<AgentDraft>): AgentDraft => ({
 export const canSubmit = (d: AgentDraft) => d.name.trim().length > 0
 
 /** Who's already here: their names (kept out of the suggestions) and ids (taken slugs). */
-export type Taken = { names?: readonly string[]; ids?: readonly string[] }
+type Taken = { names?: readonly string[]; ids?: readonly string[] }
 
 type EditorProps = Taken & {
   initial?: Partial<AgentDraft>
@@ -118,43 +118,6 @@ type EditorProps = Taken & {
   submitting?: boolean
   submitLabel?: string
   className?: string
-}
-
-/** Full-page editor with its own sticky footer. In a sheet, use AgentEditorSheet. */
-export function AgentEditor({
-  initial,
-  onSubmit,
-  onDelete,
-  submitting,
-  submitLabel = 'Create agent',
-  className,
-  seed,
-  names,
-  ids,
-}: EditorProps) {
-  const [draft, setDraft] = useState(() => emptyDraft(initial))
-  const id = useId()
-  return (
-    <div className={cn('hue-scope flex flex-col', className)} style={{ '--hue': draft.hue } as CSSProperties}>
-      <AgentFields
-        id={id}
-        draft={draft}
-        onChange={setDraft}
-        onSubmit={onSubmit}
-        onDelete={onDelete}
-        busy={submitting}
-        seed={seed}
-        names={names}
-        ids={ids}
-      />
-      {/* Solid under the button, fading out above it, and above the fields it scrolls over. */}
-      <div className="sticky bottom-0 z-10 mt-auto bg-[linear-gradient(to_top,var(--bg)_calc(100%-24px),transparent)] pt-6 pb-[max(16px,env(safe-area-inset-bottom))]">
-        <Button form={id} type="submit" size="lg" variant="accent" loading={submitting} disabled={!canSubmit(draft)}>
-          {submitLabel}
-        </Button>
-      </div>
-    </div>
-  )
 }
 
 type SheetProps = Omit<EditorProps, 'submitLabel' | 'className'> & {

@@ -36,7 +36,7 @@ import { candidateById } from './discovery.ts'
 import { readJson, sendJson } from './http.ts'
 import { sendReturnPage } from './oauth-return.ts'
 
-export const SIGN_IN_RETURN = '/murmur/sign-in/return'
+const SIGN_IN_RETURN = '/murmur/sign-in/return'
 
 /** A sign-in that worked: what a connection call takes in place of a password. */
 export type Grant = Sso & { url: string; access: string; expiresAt: number }

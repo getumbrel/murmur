@@ -30,7 +30,7 @@ const PAIRS: Record<Pair, { stt: string; tts: string; key?: string }> = {
 }
 
 /** OpenAI's transcription model for completed audio (July 2026); `gpt-live-transcribe` is its streaming twin. */
-export const OPENAI_STT = 'gpt-transcribe'
+const OPENAI_STT = 'gpt-transcribe'
 
 const LOCAL_TTS = new Set(['Piper', 'KittenTTS', 'NeuTTS'])
 
@@ -71,7 +71,7 @@ const MURMUR = 'murmur'
 
 const q = (profile: string) => `profile=${encodeURIComponent(profile)}`
 
-export const voiceKey = (profile: string) => ['voice', profile]
+const voiceKey = (profile: string) => ['voice', profile]
 
 export function useVoice(profile?: string) {
   return useQuery({
@@ -260,7 +260,7 @@ export function afterRemoving(
   return { to: 'local', note: `${done} ${name} now talks on ${place}.` }
 }
 
-export async function setLanguage(profile: string, lang: Language) {
+async function setLanguage(profile: string, lang: Language) {
   await api.put(`/api/config?${q(profile)}`, {
     config: { stt: { language: lang.id, local: { model: lang.id === 'en' ? 'base.en' : 'base' } }, tts: { piper: { voice: lang.piper } } },
   })

@@ -24,8 +24,6 @@ export function whatItIs(desktop?: DesktopPlatform, native = false) {
   return `Murmur’s app for iPhone and Android connects to this Murmur and works from anywhere, on any network${when}. Nothing in between can read what’s said.`
 }
 
-export const WHAT_IT_IS = whatItIs()
-
 /** Beside "Devices" in Settings: how many, once there are any. */
 export function anywhereDetail(anywhere: Anywhere | undefined) {
   if (!anywhere?.available || !anywhere.on) return undefined

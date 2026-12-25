@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Anywhere, Phone } from '@/state/anywhere'
-import { addedWords, anywhereDetail, arrived, codeWords, phoneWords, WHAT_IT_IS, whatItIs } from './words'
+import { addedWords, anywhereDetail, arrived, codeWords, phoneWords, whatItIs } from './words'
 
 const NBSP = ' '
 const phone = (id: string, over: Partial<Phone> = {}): Phone => ({ id, name: 'Craig’s iPhone', added: 1000, seen: null, here: false, ...over })
@@ -86,8 +86,7 @@ describe('the phone a code brought', () => {
 
 describe('what it is', () => {
   it('names both apps, and what they’re for', () => {
-    expect(WHAT_IT_IS).toBe('Murmur’s app for iPhone and Android connects to this Murmur and works from anywhere, on any network. Nothing in between can read what’s said.')
-    expect(whatItIs(undefined)).toBe(WHAT_IT_IS)
+    expect(whatItIs()).toBe('Murmur’s app for iPhone and Android connects to this Murmur and works from anywhere, on any network. Nothing in between can read what’s said.')
   })
 
   it('offers another device without naming other platforms inside the app', () => {
@@ -108,7 +107,7 @@ describe('what it is', () => {
 
 describe('what it never says', () => {
   it('keeps to Murmur’s words', () => {
-    for (const words of [WHAT_IT_IS, whatItIs('darwin'), whatItIs('win32'), codeWords(Date.now() + 60_000)!]) {
+    for (const words of [whatItIs(), whatItIs('darwin'), whatItIs('win32'), codeWords(Date.now() + 60_000)!]) {
       expect(words).not.toMatch(/iroh|relay|tunnel|endpoint|node|\bkey\b|peer|p2p|nat\b|\bport\b|session|token|server|\bhost\b|\bqr\b|pairing/i)
     }
   })

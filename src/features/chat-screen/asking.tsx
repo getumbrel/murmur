@@ -15,7 +15,7 @@ import type { Unasked } from '@/features/chat/asking'
 // changes, and then worn by the chat for as long as it's on, as a chip under
 // the header that is also the way back.
 
-export const STOP_ASKING = 'Stop asking in this chat'
+const STOP_ASKING = 'Stop asking in this chat'
 export const ASK_AGAIN = 'Ask me first again'
 export { ShieldCheck as AskAgainIcon, ShieldOff as StopAskingIcon }
 

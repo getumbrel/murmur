@@ -21,7 +21,7 @@ function topIn(root: HTMLElement, el: HTMLElement) {
 }
 
 /** What to hold still: the first thing that begins in sight, or what fills the top of it when nothing does. */
-export function inSight(scroller: HTMLElement, root: HTMLElement): HTMLElement | null {
+function inSight(scroller: HTMLElement, root: HTMLElement): HTMLElement | null {
   const from = scroller.scrollTop + (parseFloat(getComputedStyle(scroller).paddingTop) || 0)
   const to = scroller.scrollTop + scroller.clientHeight
   let found: HTMLElement | null = null

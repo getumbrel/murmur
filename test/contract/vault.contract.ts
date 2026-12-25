@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { composeSoul, createAgent } from '@/state/agents'
 import { approvalText } from '@/features/chat/approval-text'
-import { readVault, readVaultList, vaultActions } from '@/state/vault'
+import { readVaultList, vaultActions } from '@/state/vault'
 import { GATEWAY, UMBREL_IMAGE, api, connect, newChat, removeAgent, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 import { olderThan } from '../../server/hermes.ts'
@@ -34,6 +34,7 @@ async function stored(profile: string) {
 }
 
 const vault = vaultActions(new QueryClient(), 'default')
+const readVault = async (agent: string) => (await readVaultList(agent)).entries
 const login = { kind: 'login', site: 'github.com/login', identifier: 'octocat@example.com', password: 'correct horse', otp: 'JBSWY3DPEHPK3PXP' } as const
 const card = { kind: 'payment', site: 'www.amazon.com', number: '4242 4242 4242 4242', expiry: '12 / 30', cvc: '123', name: 'Ada Lovelace' } as const
 const address = { kind: 'address', site: 'www.amazon.com', line1: '1 Infinite Loop', city: 'Cupertino', state: 'CA', postcode: '95014', country: 'United States' } as const

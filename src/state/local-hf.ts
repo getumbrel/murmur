@@ -129,14 +129,14 @@ function shapeOf(bytes: number, repo: string): Shape {
 }
 
 /** Memory a model needs to start, as Hermes reckons it (its 64K estimate). */
-export const needOf = (bytes: number, repo: string) => need(shapeOf(bytes, repo))
+const needOf = (bytes: number, repo: string) => need(shapeOf(bytes, repo))
 
 /**
  * The memory it needs here, honestly. On a CPU or integrated graphics, what
  * it really holds at the window Hermes starts it at (local-tiers.ts `held`);
  * with a graphics card, Hermes's estimate, which it won't launch without.
  */
-export const heldOf = (bytes: number, repo: string, hw: Hardware) =>
+const heldOf = (bytes: number, repo: string, hw: Hardware) =>
   inRam(hw) ? held(shapeOf(bytes, repo), hw) : needOf(bytes, repo)
 
 /**
@@ -205,7 +205,7 @@ export function prettyName(repo: string) {
 const HUES = [172, 192, 210, 236, 258, 278, 296, 314, 330, 346]
 
 /** A steady hue per repo, for its buddy. */
-export function hueOf(repo: string) {
+function hueOf(repo: string) {
   let h = 0
   for (const ch of repo.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0
   return HUES[h % HUES.length]

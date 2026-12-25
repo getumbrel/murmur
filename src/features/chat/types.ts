@@ -6,7 +6,7 @@ import type { LiveAsk } from '@shared/live.ts'
 import type { Told } from '@shared/projects.ts'
 import type { Found } from '@/features/umbrel/finds'
 import type { Shot } from '@/features/machine/shots'
-import type { SendApproval } from '@/state/mail-chat'
+import type { SendApproval } from '@shared/mail-approval.ts'
 import type { RoomRef } from '@/features/media/files'
 
 export type Speaker = { id: string; name: string; hue: number }

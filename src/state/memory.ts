@@ -9,7 +9,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/hermes/rest'
 
-export type MemoryKind = 'you' | 'note'
+type MemoryKind = 'you' | 'note'
 
 export type Memory = {
   /** Hermes's positional id at read time; only good until the next change. */
@@ -25,7 +25,7 @@ type Card = { source: 'memory' | 'profile'; title: string; body: string; timesta
 const CLIP = 1200
 const q = (profile: string) => `?profile=${encodeURIComponent(profile)}`
 
-export const memoryKey = (agentId: string) => ['memory', agentId] as const
+const memoryKey = (agentId: string) => ['memory', agentId] as const
 
 async function readMemories(agentId: string): Promise<Memory[]> {
   const res = await api.get<{ memory?: Card[] }>(`/api/learning/graph${q(agentId)}`)

@@ -43,15 +43,13 @@ const ease = [0.16, 1, 0.3, 1] as const
 /** Buddies shown on a card before the rest become "+N". */
 const FACES = 5
 
-export type Chosen = Extract<ChoiceResult, { ok: true }>
+type Chosen = Extract<ChoiceResult, { ok: true }>
 
 export type WhereProps = {
   /** Undefined while Murmur is still looking. */
   setup?: Setup
   /** Murmur's own server didn't answer. */
   failed?: boolean
-  /** Known before the answer (say "on this Umbrel" while looking). */
-  umbrel?: boolean
   choose: (choice: Choice) => Promise<ChoiceResult>
   /** Ask again: "Check again", "Try again", or after a Hermes went missing. */
   refresh: () => Promise<Setup | undefined>
@@ -78,7 +76,6 @@ type Busy = 'found' | 'fresh' | null
 export function WhereStep({
   setup,
   failed,
-  umbrel,
   choose,
   refresh,
   onChosen,
@@ -103,15 +100,11 @@ export function WhereStep({
 
   const builtin = setup?.builtin
   const builtinDown = builtin?.state === 'unreachable' || builtin?.state === 'outdated'
-  const onUmbrel = setup?.umbrel ?? umbrel
-
   const looking = !setup && !failed
   const body = failed ? (
     'Murmur couldn’t look for your Hermes just now.'
   ) : looking ? (
-    <span className="text-shimmer">
-      {onUmbrel ? 'Looking for Hermes on this Umbrel…' : 'Looking for Hermes nearby…'}
-    </span>
+    <span className="text-shimmer">Looking for Hermes nearby…</span>
   ) : (
     whereBody(shown)
   )
@@ -272,7 +265,7 @@ export function WhereStep({
               </span>
             }
             title="I already have Hermes"
-            subtitle={onUmbrel ? 'Connect one on your network' : 'Connect one on this computer or your network'}
+            subtitle={setup?.umbrel ? 'Connect one on your network' : 'Connect one on this computer or your network'}
             onClick={onOther}
           />
         </motion.div>

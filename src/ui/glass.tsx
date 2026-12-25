@@ -14,7 +14,7 @@ import { cn } from '@/lib/cn'
 // (styles.css, "Desktop window chrome"); it's unset everywhere else.
 
 /** As tall as a bar's controls are. */
-export const BAR_H = 'h-[var(--bar-control,2.75rem)]'
+const BAR_H = 'h-[var(--bar-control,2.75rem)]'
 /** A bar's round: as wide as it's tall. */
 export const BAR_ROUND = 'size-[var(--bar-control,2.75rem)]'
 

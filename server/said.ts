@@ -117,7 +117,7 @@ export const LOOK_MS = 2500
  * the app waits longer than this after Hermes says something changed before
  * it asks, so what it's asking about was there for that look to find.
  */
-export const SAME_MS = 300
+const SAME_MS = 300
 /** How long the first answer waits for a first look to finish. */
 export const FIRST_MS = 1500
 /** How long any other answer waits for a look that's going on: most are over well within it. */
@@ -171,7 +171,7 @@ const markOf = (row?: SaidRow) => (row?.id != null ? `${row.id}@${row.timestamp 
 /** Group plumbing: each member's side of a group, which the group shows. */
 const plumbing = (row: ChatRow) => typeof row.title === 'string' && row.title.startsWith('Group: ')
 /** A map with nothing in it to begin with, so an agent called "constructor" is just an agent. */
-const bare = <T>(from?: Record<string, T>) => Object.assign(Object.create(null) as Record<string, T>, from)
+const bare = <T>() => Object.create(null) as Record<string, T>
 /**
  * A page of a transcript in reading order. A Hermes that says how it paged
  * (`pagination.order`, Hermes 1.0) hands every page over in reading order,

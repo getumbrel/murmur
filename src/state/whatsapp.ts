@@ -28,7 +28,7 @@ export type WhatsAppMode = 'self-chat' | 'bot'
 
 // ── Status ──────────────────────────────────────────────────────────────────
 
-export type WhatsAppState = 'off' | 'starting' | 'connected' | 'problem'
+type WhatsAppState = 'off' | 'starting' | 'connected' | 'problem'
 
 /** Who the agent is on WhatsApp, as Murmur saw it when it was linked. */
 export type WhatsAppAccount = { name?: string; phone?: string }
@@ -117,7 +117,7 @@ async function readWhatsApp(agentId: string): Promise<WhatsAppStatus> {
 }
 
 /** WhatsApp status for one agent. Re-checks every few seconds while it settles. */
-export function useWhatsApp(agentId: string, { enabled = true } = {}) {
+export function useWhatsApp(agentId: string) {
   const qc = useQueryClient()
   const phase = useLinks((s) => s.byAgent[agentId]?.phase)
   // A finished link changes what Hermes reports.
@@ -127,7 +127,6 @@ export function useWhatsApp(agentId: string, { enabled = true } = {}) {
   return useQuery({
     queryKey: whatsappKey(agentId),
     queryFn: () => readWhatsApp(agentId),
-    enabled,
     staleTime: 10_000,
     refetchInterval: (query) => (query.state.data?.state === 'starting' ? 3_000 : false),
   })

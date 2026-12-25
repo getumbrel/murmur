@@ -54,7 +54,7 @@ export type Problem = 'invalid' | 'device' | 'unreachable' | 'code' | 'busy'
 const PROBLEMS = new Set<string>(['invalid', 'device', 'unreachable', 'code', 'busy'])
 
 /** The relay said no, and why. Anything else that goes wrong is a plain Error. */
-export class RelayProblem extends Error {
+class RelayProblem extends Error {
   constructor(readonly problem: Problem) {
     super(problem)
   }

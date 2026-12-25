@@ -6,15 +6,12 @@ import { planUsageLine, untilText, type PlanUsage } from '@/state/limits'
 // limit says when it's back. Used wherever services and models are listed.
 
 /** A tiny capsule that empties as the plan is used: warm when it's running low. */
-export function PlanGauge({ left, className }: { left: number; className?: string }) {
+export function PlanGauge({ left }: { left: number }) {
   const low = left < 20
   return (
     <span
       aria-hidden
-      className={cn(
-        'relative inline-block h-1.5 w-6 flex-none overflow-hidden rounded-full bg-fill-3 align-middle',
-        className,
-      )}
+      className="relative inline-block h-1.5 w-6 flex-none overflow-hidden rounded-full bg-fill-3 align-middle"
     >
       <span
         className={cn(

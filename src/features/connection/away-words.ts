@@ -10,7 +10,7 @@ import { isBuiltinHermes, isUmbrelHermes } from './hermes-connection-form'
  * server not answering (the phone has left home, say): nobody's to blame and
  * there's nothing to fix, so it says what's still here.
  */
-export function awayWords(away: Away, { agents, builtin, umbrel }: { agents: number; builtin: boolean; umbrel: boolean }) {
+function awayWords(away: Away, { agents, builtin, umbrel }: { agents: number; builtin: boolean; umbrel: boolean }) {
   const here = agents ? 'Recent chats are here as you last saw them.' : ''
   if (away === 'offline') return ['You’re offline', here || 'Murmur will be back when you are.'] as const
   if (away === 'murmur') {

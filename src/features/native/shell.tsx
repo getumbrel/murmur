@@ -509,7 +509,7 @@ function Flow({ state, bridge, initial }: { state: RelayState | null; bridge?: M
                   </Button>
                 </>
               ) : screen === 'code' ? (
-                <OpenButton type="submit" size="lg" label="Connect" busy={busy} done={opened} disabled={!tidyCode(code)} />
+                <OpenButton label="Connect" busy={busy} done={opened} disabled={!tidyCode(code)} />
               ) : screen === 'this-device' ? (
                 <Button size="lg" variant="accent" disabled={busy} onClick={done}>
                   Done

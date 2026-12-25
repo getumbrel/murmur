@@ -178,7 +178,7 @@ export function useAppHealth(profile: string, servers: AppServer[] | undefined, 
 
 // ── Connecting ──────────────────────────────────────────────────────────────
 
-export type Phase =
+type Phase =
   /** Adding it to the agent and starting the sign-in. */
   | 'adding'
   /** The sign-in is open in another tab. */

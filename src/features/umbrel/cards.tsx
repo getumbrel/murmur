@@ -59,10 +59,10 @@ const CardAgent = createContext<string | undefined>(undefined)
  * Umbrel the agent found it on, the one its own Hermes runs on or another it
  * was connected to (`umbrelLinkOrigin`). Undefined when there's nowhere to go.
  */
-export function useUmbrelLink(server: string, agent?: string): UmbrelUrl | undefined {
+export function useUmbrelLink(server: string): UmbrelUrl | undefined {
   const mine = useContext(CardAgent)
   const chat = useMediaContext().profile
-  const who = agent ?? mine ?? chat
+  const who = mine ?? chat
   const hermes = who ? hermesOf(who) : firstHermes()
   const onUmbrel = useHermesOnUmbrel(hermes).data
   const hermesUrl = useServer(hermes)?.url
@@ -521,11 +521,11 @@ function About({ photo, said = [] }: { photo: Photo; said?: string[] }) {
 }
 
 /** A picture for something only its photos can show: an album's cover, by asking for its newest photo. */
-function Cover({ src, className }: { src: string; className?: string }) {
+function Cover({ src }: { src: string }) {
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
   return (
-    <span className={cn('umb-cover', !loaded && !failed && 'media-skeleton', className)} data-empty={failed || undefined}>
+    <span className={cn('umb-cover', !loaded && !failed && 'media-skeleton')} data-empty={failed || undefined}>
       {failed ? (
         <Images size={20} strokeWidth={1.7} aria-hidden />
       ) : (

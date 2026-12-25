@@ -13,7 +13,6 @@ import type { Agent } from '@/state/agents'
 import {
   botLink,
   cancelPairing,
-  clearPairing,
   disconnectTelegram,
   pairingActive,
   startPairing,
@@ -93,7 +92,7 @@ export function useTelegramTidy(agentId: string, showing: boolean) {
     if (showing || !phase || pairingActive(phase) || shown.current !== phase) return
     const t = setTimeout(() => {
       shown.current = undefined
-      clearPairing(agentId)
+      cancelPairing(agentId)
     }, 400)
     return () => clearTimeout(t)
   }, [showing, phase, agentId])
@@ -501,7 +500,7 @@ function Failed({ agent, message }: { agent: Agent; message?: string }) {
       <Heading title="Telegram didn’t connect">{message ?? 'Something went wrong.'}</Heading>
       <div className="mt-8 w-full space-y-2">
         <StartButton onStart={() => startPairing(agent.id, agent.name)} label="Set up again" />
-        <Button variant="ghost" size="lg" onClick={() => clearPairing(agent.id)}>
+        <Button variant="ghost" size="lg" onClick={() => cancelPairing(agent.id)}>
           Back
         </Button>
       </div>

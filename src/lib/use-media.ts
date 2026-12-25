@@ -44,7 +44,7 @@ export const useIsWide = () => useMedia(WIDE)
  * first rows under the footer. A computer's window starts well above (Murmur's own stops at 560, a small laptop's
  * browser has about 650), and so does an iPad's or an unfolded phone's.
  */
-export const TALL = '(min-height: 500px)'
+const TALL = '(min-height: 500px)'
 /**
  * Room for a dialog, and for the roomier layouts that go in one. A wide screen has it, except a short one (TALL),
  * where a sheet rises from the bottom as it does on a phone and has all of the screen's height, and a folding phone

@@ -1,7 +1,8 @@
 /** "14:05" today, "Yesterday", "Monday" this week, then "12 Oct" (and the year once it's not this one). */
-export function relativeDay(ms: number, now = new Date()) {
+export function relativeDay(ms: number) {
   if (!ms) return ''
   const date = new Date(ms)
+  const now = new Date()
   const days = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000)
   if (days <= 0) return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
   if (days === 1) return 'Yesterday'

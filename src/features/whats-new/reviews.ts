@@ -21,9 +21,9 @@ export type Review = {
 }
 
 /** How many it takes for a row to flow without the same card in sight twice. */
-export const ENOUGH = 3
+const ENOUGH = 3
 
-export const REVIEWS: Review[] = [
+const REVIEWS: Review[] = [
   {
     words: 'imo murmur is the most satisfying way to use Hermes agent with multiple bots and profiles. props to the Umbrel team',
     by: 'Yaël Ossowski',
@@ -48,4 +48,4 @@ export const REVIEWS: Review[] = [
 export const faceOf = (review: Review) => (review.face ? `${import.meta.env.BASE_URL}whats-new/reviews/${review.face}` : undefined)
 
 /** The reviews to show, or none: never a thin row. */
-export const reviewsToShow = (reviews: Review[] = REVIEWS) => (reviews.length >= ENOUGH ? reviews : [])
+export const reviewsToShow = () => (REVIEWS.length >= ENOUGH ? REVIEWS : [])

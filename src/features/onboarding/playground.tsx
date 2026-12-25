@@ -276,7 +276,6 @@ export function Playground() {
             setKeyState({ validating: true })
             setTimeout(() => setKeyState({ validating: false, error: 'That key didn’t work. Check it and try again.' }), 1200)
           }}
-          onSkip={() => setScreen('first-agent')}
           onDone={() => setScreen('first-agent')}
         />
       )}

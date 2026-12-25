@@ -1,12 +1,5 @@
-// Email in a chat (state/mail.ts has the account): the agent's email tools,
-// the approval Hermes asks for before a send, and the tools' results. Pure,
-// so chat labels and approval cards can use it anywhere.
-
-export const MAIL_TOOLS = ['email_search', 'email_read', 'email_draft', 'email_send'] as const
-export type MailTool = (typeof MAIL_TOOLS)[number]
-export const isMailTool = (name: string): name is MailTool => (MAIL_TOOLS as readonly string[]).includes(name)
-
-export { isSendApproval, readSendApproval, SEND_APPROVAL_PREFIX, type SendApproval } from '@shared/mail-approval.ts'
+// Email in a chat (state/mail.ts has the account): what the agent's email
+// tools hand back. The approval before a send is in shared/mail-approval.ts.
 
 /**
  * A mail tool's result as data. Search and read results arrive inside the

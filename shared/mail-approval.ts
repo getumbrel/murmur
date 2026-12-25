@@ -1,7 +1,7 @@
 // How to recognize a send and read its preview. It always needs the whole card.
 
 /** Approvals for a send carry this pattern key (the rest names the message). */
-export const SEND_APPROVAL_PREFIX = 'plugin_rule:murmur-mail-send:'
+const SEND_APPROVAL_PREFIX = 'plugin_rule:murmur-mail-send:'
 
 export const isSendApproval = (patternKeys: readonly string[] | undefined) =>
   !!patternKeys?.some((k) => k.startsWith(SEND_APPROVAL_PREFIX))
@@ -34,7 +34,7 @@ export function readSendApproval(description: string | undefined): SendApproval 
 }
 
 /** Who an address is ("Priya Raman <priya@…>" → "Priya Raman", "sam@…" → "sam"). */
-export function personOf(address: string) {
+function personOf(address: string) {
   const named = /^\s*"?([^"<]*?)"?\s*<([^>]*)>\s*$/.exec(address)
   const name = named?.[1].trim()
   if (name) return name

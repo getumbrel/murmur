@@ -155,8 +155,6 @@ export function draw(diagram: string | Model, width: number, fonts: Fonts, ids =
   return below.width < across.width ? { svg: below.svg, down: true } : { svg: across.svg, down: false }
 }
 
-export const markup = (diagram: string | Model, width: number, fonts: Fonts, ids = 'pele') => draw(diagram, width, fonts, ids).svg
-
 /**
  * Only what Pele draws with: shapes, text and gradients. Nothing that links,
  * fetches, styles the page, runs or moves, whatever Pele might let through.

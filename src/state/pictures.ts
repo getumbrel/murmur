@@ -5,8 +5,8 @@
 // its own image_gen.provider and its own tool list, and a new agent starts
 // from fresh config rather than a copy of the main one. So one switch here
 // means writing every agent, and agents made later are caught up by
-// usePicturesSync() / ensurePicturesFor(), quietly in the background (see
-// lib/upkeep). The main agent is the source of truth for the switch's state.
+// usePicturesSync(), quietly in the background (see lib/upkeep). The main
+// agent is the source of truth for the switch's state.
 //
 //   on  → PUT /api/tools/toolsets/image_gen/provider {provider: <ChatGPT row>}
 //         and make sure the image_gen tool is switched on
@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 import { api } from '@/hermes/rest'
 import { rpc } from '@/hermes/gateway'
 import { rememberedSet, upkeep } from '@/lib/upkeep'
-import { byHermes, hermesOf, isMain, mainFor, mainOn, scoped } from '@/hermes/instance'
+import { byHermes, hermesOf, mainOn, scoped } from '@/hermes/instance'
 import { listProfileNames } from '@/hermes/compat'
 import { IMAGE_TOOL, PLAN_TOOL, nextDefer, readDefaultDefer, type ToolSearchConfig } from './tool-search'
 
@@ -76,13 +76,12 @@ async function apply(profile: string, on: boolean) {
 // most page loads cost Hermes nothing. Cleared when the switch flips.
 const synced = rememberedSet(scoped('murmur:pictures-synced'))
 
-export const picturesKey = (hermes: string | null) => ['pictures', hermes] as const
+const picturesKey = (hermes: string | null) => ['pictures', hermes] as const
 
 /** Can a Hermes's agents make pictures? (Its main agent's setting.) */
-export function usePictures(hermes: string | null, enabled = true) {
+export function usePictures(hermes: string | null) {
   return useQuery({
     queryKey: picturesKey(hermes),
-    enabled,
     queryFn: async () => (await read(mainOn(hermes))).on,
     staleTime: 60_000,
   })
@@ -128,14 +127,6 @@ export function useSetPictures(hermes: string | null) {
     onError: (_e, _on, ctx) => qc.setQueryData(key, ctx?.before),
     onSettled: () => qc.invalidateQueries({ queryKey: key }),
   })
-}
-
-/** Gives one agent the same picture setting as its Hermes's main agent. Call after creating an agent. */
-export async function ensurePicturesFor(agentId: string) {
-  if (isMain(agentId)) return
-  const on = (await read(mainFor(agentId))).on
-  if (on) await apply(agentId, true)
-  synced.add(agentId)
 }
 
 /** Brings agents not yet in step into line with their Hermes's main agent, one at a time. */

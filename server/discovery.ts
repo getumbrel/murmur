@@ -26,7 +26,7 @@ import { localDashboard } from './local-dashboard.ts'
 const DEFAULT_FIND =
   'Hermes Agent=http://hermes-agent_web_1:18789,http://localhost:9119,http://127.0.0.1:9119,http://localhost:18789'
 
-export type FoundWhere = 'umbrel' | 'computer' | 'network'
+type FoundWhere = 'umbrel' | 'computer' | 'network'
 
 export type Candidate = {
   /** Stable for an address: send it back to choose or add this one. */
@@ -145,9 +145,9 @@ async function signInsAt(url: string, native: boolean): Promise<SignIn[]> {
 }
 
 /** Hermes's public health check, the cheapest sign of life: its version, or null. */
-export async function health(url: string, timeout = PUBLIC_MS): Promise<{ version?: string } | null> {
+async function health(url: string): Promise<{ version?: string } | null> {
   try {
-    const res = await fetch(`${url}/api/health`, { redirect: 'manual', signal: AbortSignal.timeout(timeout) })
+    const res = await fetch(`${url}/api/health`, { redirect: 'manual', signal: AbortSignal.timeout(PUBLIC_MS) })
     if (!res.ok) return null
     const body = (await res.json().catch(() => null)) as { version?: unknown } | null
     return { version: typeof body?.version === 'string' ? body.version : undefined }
@@ -172,7 +172,7 @@ const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 const titleCase = (s: string) => s.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 
 /** An agent as the app will show it (the same rules as toAgent() in src/state/agents.ts). */
-export function toFoundAgent(p: Profile): FoundAgent | null {
+function toFoundAgent(p: Profile): FoundAgent | null {
   const id = text(p.name)
   if (!id) return null
   const meta = record(p.ui_meta) ?? {}
@@ -204,10 +204,10 @@ const MAX_AGENTS = 24
 
 const CHATS_PATH = '/api/profiles/sessions?limit=0&min_messages=1&exclude_sources=cron'
 
-export type Contents = { agents?: FoundAgent[]; agentCount?: number; chats?: number; hasModel?: boolean }
+type Contents = { agents?: FoundAgent[]; agentCount?: number; chats?: number; hasModel?: boolean }
 
 /** What's in a Hermes Murmur can read: its agents, its chats, whether it has a model. Unknowns are left out. */
-export async function contents(hermes: Hermes, timeout = 3000): Promise<Contents> {
+async function contents(hermes: Hermes, timeout = 3000): Promise<Contents> {
   const [profiles, sessions, [listed, setup]] = await Promise.all([
     hermes.read<{ profiles?: unknown }>('/api/profiles', timeout),
     hermes.read<{ total?: unknown }>(CHATS_PATH, timeout),
@@ -357,7 +357,7 @@ export const START_PATIENCE_MS = 5 * 60_000
 /** A restart of an already-running built-in (e.g. after a settings change) takes about as long as a start. */
 export const RESTART_PATIENCE_MS = 60_000
 
-export type BuiltinState = 'starting' | 'ready' | 'unreachable' | 'outdated'
+type BuiltinState = 'starting' | 'ready' | 'unreachable' | 'outdated'
 
 /**
  * Whether a built-in that isn't answering is still on its way: `starting`

@@ -1,14 +1,13 @@
 import { AnimatePresence, motion } from 'motion/react'
 import type { ReactNode } from 'react'
-import { cn } from '@/lib/cn'
 
 /**
  * Text that changes in place: the old line slides up and fades as the new one
  * rises from below (200ms). `id` decides when it's a new line.
  */
-export function Swap({ id, children, className }: { id: string; children: ReactNode; className?: string }) {
+export function Swap({ id, children }: { id: string; children: ReactNode }) {
   return (
-    <span className={cn('relative block overflow-hidden', className)}>
+    <span className="relative block overflow-hidden">
       <AnimatePresence mode="popLayout" initial={false}>
         <motion.span
           key={id}

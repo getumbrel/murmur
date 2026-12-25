@@ -51,7 +51,7 @@ export type Reach =
   | { state: 'key' }
   | { state: 'down' }
 
-export const reachKey = (profile: string) => ['mcp-reach', profile] as const
+const reachKey = (profile: string) => ['mcp-reach', profile] as const
 
 function reachOf(probe: Probe): Reach {
   if (probe.ok) return { state: 'ok', tools: probe.tools ?? [] }

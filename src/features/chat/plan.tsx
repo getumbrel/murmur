@@ -12,7 +12,7 @@ const pop = { type: 'spring', duration: 0.42, bounce: 0.45 } as const
 const ease = [0.16, 1, 0.3, 1] as const
 
 /** "3 of 5": cancelled items don't count either way. */
-export function progressOf(todos: Todo[]) {
+function progressOf(todos: Todo[]) {
   const counted = todos.filter((t) => t.status !== 'cancelled')
   return { done: counted.filter((t) => t.status === 'completed').length, total: counted.length }
 }

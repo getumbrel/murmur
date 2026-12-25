@@ -26,18 +26,7 @@ import { rpc } from '@/hermes/gateway'
 import { isMain, profileOf } from '@/hermes/instance'
 import { togglePlugin } from '@/hermes/plugins'
 
-export const MAIL_PLUGIN = 'murmur-mail'
-
-export {
-  isMailTool,
-  isSendApproval,
-  MAIL_TOOLS,
-  readMailResult,
-  readSendApproval,
-  SEND_APPROVAL_PREFIX,
-  type MailTool,
-  type SendApproval,
-} from './mail-chat'
+const MAIL_PLUGIN = 'murmur-mail'
 
 const q = (profile: string) => `profile=${encodeURIComponent(profile)}`
 const route = (path: string, profile: string) => `/api/plugins/${MAIL_PLUGIN}/${path}?${q(profile)}`
@@ -248,7 +237,7 @@ type WireStatus = {
 
 const isProvider = (id: string): id is MailProviderId => id in MAIL_PROVIDERS
 
-export function toAccount(wire: WireAccount): MailAccount {
+function toAccount(wire: WireAccount): MailAccount {
   return {
     address: wire.address,
     name: wire.name ?? '',
@@ -260,8 +249,8 @@ export function toAccount(wire: WireAccount): MailAccount {
   }
 }
 
-export const mailKey = (profile: string) => ['mail', profile] as const
-export const mailHealthKey = (profile: string) => ['mail-health', profile] as const
+const mailKey = (profile: string) => ['mail', profile] as const
+const mailHealthKey = (profile: string) => ['mail-health', profile] as const
 
 /**
  * The agent's email, or null when the agent's Hermes doesn't have the plugin
@@ -291,7 +280,7 @@ export async function fetchMailStatus(profile: string): Promise<MailStatus | nul
 // ── On and off ──────────────────────────────────────────────────────────────
 
 /** The plugin's toolset: what Murmur switches off to take an agent's email tools away. */
-export const MAIL_TOOLSET = 'email'
+const MAIL_TOOLSET = 'email'
 
 const toolsetList = (value: unknown) =>
   Array.isArray(value) ? value.map(String) : typeof value === 'string' && value.trim() ? [value.trim()] : []

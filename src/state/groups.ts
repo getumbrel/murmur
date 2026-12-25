@@ -156,8 +156,8 @@ export const foldGroups = (chats: GroupSummary[]): GroupTeam[] =>
     return { id, name, memberIds, memberHues, memberNames, chats: all }
   })
 
-export const MIN_MEMBERS = 2
-export const MAX_MEMBERS = 6
+const MIN_MEMBERS = 2
+const MAX_MEMBERS = 6
 const THREAD = 'main'
 const HISTORY = 400
 const FAST = 800
@@ -311,16 +311,6 @@ async function fetchRooms() {
 async function placed(id: string) {
   if (!several() || homeOf(id)) return
   await qc?.fetchQuery({ queryKey: LIST, queryFn: fetchRooms, staleTime: 5_000 }).catch(() => {})
-}
-
-/** Every group, most recently active first. */
-export function useGroups() {
-  bind(useQueryClient())
-  const people = useAgents()
-  const agents = people.data
-  const rooms = useQuery({ queryKey: LIST, queryFn: fetchRooms, staleTime: 5_000 })
-  const data = useMemo(() => rooms.data?.map((r) => toGroup(r, agents, people)), [rooms.data, agents, people.isSuccess, people.dataUpdatedAt])
-  return { ...rooms, data }
 }
 
 const canHost = async (hermes: string | null) =>

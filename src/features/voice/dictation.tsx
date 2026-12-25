@@ -250,10 +250,9 @@ export function MicButton({ dictation, disabled }: { dictation: Dictation; disab
 /**
  * Covers the composer while recording: cancel on the left, the live level and
  * the time in the middle, ✓ where the mic was. Put it inside the composer's
- * capsule (it fills the nearest positioned box). `roomy` composers (with a
- * toolbar under the text) draw the level across the text area instead.
+ * capsule (it fills the nearest positioned box).
  */
-export function DictationPanel({ dictation, roomy }: { dictation: Dictation; roomy?: boolean }) {
+export function DictationPanel({ dictation }: { dictation: Dictation }) {
   const { phase, elapsed, cancel, stop } = dictation
   const busy = phase === 'transcribing'
   const ref = useRef<HTMLDivElement>(null)
@@ -279,20 +278,6 @@ export function DictationPanel({ dictation, roomy }: { dictation: Dictation; roo
     if (phase === 'recording') ref.current?.querySelector<HTMLElement>('[data-done]')?.focus({ preventScroll: true })
   }, [phase])
 
-  const meter = <Meter dictation={dictation} className={cn('min-w-0 flex-1', roomy ? 'h-8' : 'h-6')} />
-  const status = (
-    <span className="flex flex-none items-center gap-1.5 text-footnote text-ink-2 tabular-nums" aria-live="polite">
-      {busy ? (
-        <span className="text-shimmer">Turning it into text…</span>
-      ) : (
-        <>
-          <span aria-hidden className="dictation-dot size-2 rounded-full bg-danger" />
-          <span aria-label={`Recording, ${clock(elapsed)}`}>{clock(elapsed)}</span>
-        </>
-      )}
-    </span>
-  )
-
   return (
     <AnimatePresence>
       {dictation.active && (
@@ -306,10 +291,7 @@ export function DictationPanel({ dictation, roomy }: { dictation: Dictation; roo
           transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
           className="dictation absolute inset-0 z-10 flex flex-col justify-end rounded-[inherit]"
         >
-          {roomy && (
-            <div className={cn('flex min-h-0 flex-1 items-center px-4.5 pt-2', busy && 'opacity-40')}>{meter}</div>
-          )}
-          <div className={cn('flex items-center gap-2', roomy ? 'px-2 pt-1 pb-2' : 'p-2')}>
+          <div className="flex items-center gap-2 p-2">
             <button
               type="button"
               onClick={cancel}
@@ -319,17 +301,19 @@ export function DictationPanel({ dictation, roomy }: { dictation: Dictation; roo
             >
               <X size={19} strokeWidth={2} />
             </button>
-            {roomy ? (
-              <>
-                {status}
-                <div className="flex-1" />
-              </>
-            ) : (
-              <>
-                {status}
-                <div className={cn('flex min-w-0 flex-1', busy && 'opacity-40')}>{meter}</div>
-              </>
-            )}
+            <span className="flex flex-none items-center gap-1.5 text-footnote text-ink-2 tabular-nums" aria-live="polite">
+              {busy ? (
+                <span className="text-shimmer">Turning it into text…</span>
+              ) : (
+                <>
+                  <span aria-hidden className="dictation-dot size-2 rounded-full bg-danger" />
+                  <span aria-label={`Recording, ${clock(elapsed)}`}>{clock(elapsed)}</span>
+                </>
+              )}
+            </span>
+            <div className={cn('flex min-w-0 flex-1', busy && 'opacity-40')}>
+              <Meter dictation={dictation} className="h-6 min-w-0 flex-1" />
+            </div>
             <button
               type="button"
               data-done

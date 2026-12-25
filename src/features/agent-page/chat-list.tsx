@@ -291,7 +291,7 @@ export const ChatList = memo(function ChatList({
 
 // ── What you can do to a chat ────────────────────────────────────────────────
 
-export type ChatOption = { label: string; icon: LucideIcon; run: () => void; danger?: boolean }
+type ChatOption = { label: string; icon: LucideIcon; run: () => void; danger?: boolean }
 type Swipe = ChatOption & Pick<SwipeOption, 'tone' | 'removes'>
 type Options = { menu: ChatOption[]; leading?: Swipe; trailing?: Swipe }
 

@@ -35,7 +35,6 @@ const rise: Variants = {
 
 export type WelcomeProps = {
   onContinue: () => void
-  hue?: number
   settled?: boolean
   /** The line under "Meet Murmur", where it says something else (Murmur's own app). */
   line?: string
@@ -51,7 +50,7 @@ export type WelcomeProps = {
   fine?: ReactNode
 }
 
-export function Welcome({ onContinue, hue = 278, settled = false, line, action, onAwake, leaving = false, markRef, fine }: WelcomeProps) {
+export function Welcome({ onContinue, settled = false, line, action, onAwake, leaving = false, markRef, fine }: WelcomeProps) {
   const reduced = usePrefersReducedMotion()
   // Coming back to it (browser back from the next step): already landed, no murmuration again.
   const still = reduced || settled
@@ -98,7 +97,7 @@ export function Welcome({ onContinue, hue = 278, settled = false, line, action, 
   return (
     <main
       className={`welcome-page relative flex min-h-dvh flex-col overflow-hidden safe-top safe-x-centred-5 md:justify-center ${leaving ? 'pointer-events-none' : 'bg-bg'}`}
-      style={{ '--hue': hue } as React.CSSProperties}
+      style={{ '--hue': 278 } as React.CSSProperties}
       onPointerDown={shown || leaving ? undefined : () => skip.current?.()}
       inert={leaving}
     >

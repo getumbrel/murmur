@@ -41,7 +41,7 @@ const ORB_STATE: Record<GroupActivity['phase'], BuddyState> = {
   waiting: 'waiting',
 }
 
-export function subtitleFor(
+function subtitleFor(
   group: Group | undefined,
   active: GroupActivity | undefined,
   working: boolean,

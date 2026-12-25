@@ -15,9 +15,9 @@ import { editsFile, liveLine, said, stepTime, toolWords } from './work-line'
 import './work.css'
 
 export type ToolItem = Extract<ChatItem, { kind: 'tool' }>
-export type ThinkingItem = Extract<ChatItem, { kind: 'thinking' }>
+type ThinkingItem = Extract<ChatItem, { kind: 'thinking' }>
 /** A permission request that has been settled reads as just another step. */
-export type ApprovalItem = Extract<ChatItem, { kind: 'approval' }>
+type ApprovalItem = Extract<ChatItem, { kind: 'approval' }>
 export type WorkItem = ToolItem | ThinkingItem | ApprovalItem
 
 const timed = (items: WorkItem[]) => items.filter((i) => i.kind !== 'approval')

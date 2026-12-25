@@ -32,7 +32,7 @@ export function useNewChatIn(project: Project | undefined): { newChat: () => voi
   }
 }
 
-export function AgentChoices({ agents, onPick }: { agents: Agent[]; onPick: (agent: Agent) => void }) {
+function AgentChoices({ agents, onPick }: { agents: Agent[]; onPick: (agent: Agent) => void }) {
   return (
     <div className="list-group overflow-hidden rounded-xl bg-fill-1">
       {agents.map((agent) => (

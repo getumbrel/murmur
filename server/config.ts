@@ -24,7 +24,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'n
 import { join, resolve } from 'node:path'
 import { randomBytes } from 'node:crypto'
 
-export const DEFAULT_HERMES_URL = 'http://hermes-agent_web_1:18789'
+const DEFAULT_HERMES_URL = 'http://hermes-agent_web_1:18789'
 export const UMBREL_HOST = 'hermes-agent_web_1'
 
 // ── Settings ──────────────────────────────────────────────────────────────
@@ -63,12 +63,12 @@ export const builtVersion = memo(() => {
 })
 
 /** The managed entry's id, and the id a pre-list saved connection is given. */
-export const ENV_ID = 'env'
-export const MAIN_ID = 'main'
+const ENV_ID = 'env'
+const MAIN_ID = 'main'
 const DEFAULT_ID = 'default'
 /** The built-in Hermes, once it's in the list. */
 export const BUILTIN_ID = 'builtin'
-export const BUILTIN_NAME = 'Built-in'
+const BUILTIN_NAME = 'Built-in'
 
 export type Credentials = { username: string; password: string }
 

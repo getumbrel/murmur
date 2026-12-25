@@ -10,38 +10,15 @@ export function Picture({ size }: { size: number }) {
 }
 
 /** The button a code is sent with: a spinner while its Murmur is asked, then a green tick before Murmur takes over. */
-export function OpenButton({
-  label,
-  name,
-  size,
-  busy,
-  done,
-  disabled,
-  onClick,
-  className,
-  type = 'button',
-}: {
-  label: string
-  /** Its full name for a screen reader, where the label alone doesn't say which. */
-  name?: string
-  size: 'md' | 'lg'
-  busy: boolean
-  done: boolean
-  disabled?: boolean
-  onClick?: () => void
-  className?: string
-  type?: 'button' | 'submit'
-}) {
+export function OpenButton({ label, busy, done, disabled }: { label: string; busy: boolean; done: boolean; disabled?: boolean }) {
   return (
     <Button
-      type={type}
-      size={size}
+      type="submit"
+      size="lg"
       variant="accent"
       loading={busy && !done}
       disabled={disabled && !done}
-      onClick={done ? undefined : onClick}
-      aria-label={done ? 'Connected' : name}
-      className={cn('flex-none', className, done && 'bg-success! text-accent-ink! opacity-100!')}
+      className={cn('flex-none', done && 'bg-success! text-accent-ink! opacity-100!')}
     >
       <AnimatePresence mode="popLayout" initial={false}>
         <motion.span
@@ -54,7 +31,7 @@ export function OpenButton({
         >
           {done ? (
             <>
-              <Check size={18} strokeWidth={2.5} /> {size === 'lg' && 'Connected'}
+              <Check size={18} strokeWidth={2.5} /> Connected
             </>
           ) : (
             label

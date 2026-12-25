@@ -52,9 +52,9 @@ export const VOUCH_MS = 35 * DAY
 export const CLAIM_MS = 15 * 60_000
 /** How long a phone that showed a code is let in, which is long enough for its Murmur to vouch for it. */
 export const GUEST_MS = 15 * 60_000
-export const MAX_MURMURS = 200_000
-export const MAX_GUESTS = 50_000
-export const MAX_RATE_ENTRIES = 100_000
+const MAX_MURMURS = 200_000
+const MAX_GUESTS = 50_000
+const MAX_RATE_ENTRIES = 100_000
 const WRITE_DEBOUNCE_MS = 3_000
 const MAX_BODY = 16 * 1024
 const MAX_TOMBSTONES = 32

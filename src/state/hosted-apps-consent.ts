@@ -23,7 +23,7 @@ export const NOUS_PRIVACY_URL = 'https://portal.nousresearch.com/privacy'
 type Profile = { name: string; is_default?: boolean; ui_meta?: Record<string, unknown> | null }
 
 /** When the person agreed, from the agents Hermes lists (the main agent's ui_meta), or null. */
-export function consentOf(profiles: readonly Profile[]): Date | null {
+function consentOf(profiles: readonly Profile[]): Date | null {
   const main = profiles.find((p) => p.is_default) ?? profiles.find((p) => profileOf(p.name) === 'default')
   const meta = main?.ui_meta?.[CONSENT_KEY] as { since?: unknown } | null | undefined
   return typeof meta?.since === 'number' ? new Date(meta.since) : null

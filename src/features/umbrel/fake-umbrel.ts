@@ -40,7 +40,7 @@ const DAY = 86_400_000
 /** A fixed "now", so what the gallery shows doesn't drift from day to day. */
 const NOW = Date.parse('2026-12-05T10:00:00Z')
 
-export const FAKE_PHOTOS: LibraryPhoto[] = [
+const FAKE_PHOTOS: LibraryPhoto[] = [
   { n: 1, name: 'IMG_4102.HEIC', takenAt: '2026-08-02T15:10:00.000Z', about: ['dog', 'beach', 'sea', 'biscuit', 'frisbee'], favorite: true, album: 'biscuit' },
   { n: 2, name: 'IMG_4107.HEIC', takenAt: '2026-03-14T17:51:00.000Z', about: ['beach', 'sea', 'sunset', 'maui'], place: 'Maui', people: ['Maya'], favorite: true, album: 'maui' },
   { n: 3, name: 'IMG_2291.HEIC', takenAt: '2024-11-09T09:12:00.000Z', about: ['dog', 'puppy', 'biscuit', 'asleep'], album: 'biscuit' },

@@ -145,18 +145,6 @@ async function fromRoom(ref: RoomRef) {
   return (await fetch(`data:${file.mime || 'application/octet-stream'};base64,${file.data_base64}`)).blob()
 }
 
-/** Forget a cached file (the agent rewrote it). */
-export function forgetBlob(ref: FileRef) {
-  const k = sourceKey(ref)
-  const task = blobs.get(k)
-  blobs.delete(k)
-  here.delete(k)
-  task?.then(
-    (l) => URL.revokeObjectURL(l.url),
-    () => {},
-  )
-}
-
 export function useBlob(ref: Source | null) {
   const k = ref ? sourceKey(ref) : ''
   const [state, setState] = useState<{ key: string; data?: Loaded; error?: FileError }>(() => ({ key: k, data: here.get(k) }))
@@ -181,7 +169,7 @@ export function useBlob(ref: Source | null) {
 const sizes = new Map<string, Promise<number | null>>()
 
 /** The file's size, from a one-byte ranged read (Hermes has no stat route). */
-export function fileSize(ref: FileRef): Promise<number | null> {
+function fileSize(ref: FileRef): Promise<number | null> {
   const k = sourceKey(ref)
   let task = sizes.get(k)
   if (!task) {

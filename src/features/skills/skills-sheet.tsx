@@ -515,7 +515,7 @@ function Editable({ label, onEdit, children }: { label: string; onEdit: () => vo
 }
 
 /** A first heading (with the blank lines after it) that only repeats the skill's name; '' when there's none. */
-export function titleOf(body: string, title: string) {
+function titleOf(body: string, title: string) {
   const match = body.match(/^#{1,2}\s+(.+)(?:\r?\n)+/)
   const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '')
   return match && plain(match[1]) === plain(title) ? match[0] : ''

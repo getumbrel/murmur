@@ -117,8 +117,8 @@ export function sideOf(rect: { left: number; right: number }, side: { left: numb
   return null
 }
 
-/** A popover's `collisionPadding`: `gap` in from the screen's edges, under the status bar, and off the sides that aren't the page's. */
-export function onPage(gap = 12) {
+/** A popover's `collisionPadding`: in a little from the screen's edges, under the status bar, and off the sides that aren't the page's. */
+export function onPage() {
   const side = edges()
-  return { top: side.bar + gap, bottom: gap, left: side.left + gap, right: side.right + gap }
+  return { top: side.bar + 12, bottom: 12, left: side.left + 12, right: side.right + 12 }
 }

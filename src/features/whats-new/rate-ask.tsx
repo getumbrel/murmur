@@ -162,7 +162,7 @@ function Flowing({ reviews, rating, stars, shape }: { reviews: Review[]; rating:
 }
 
 /** The picture: in the room a slide's picture has, so nothing moves as the news gives way to it. */
-export function RateArt({ rating, reviews, stars = true, shape = 'aspect-[4/3]' }: { rating: boolean; reviews: Review[]; stars?: boolean; shape?: string }) {
+function RateArt({ rating, reviews, stars = true, shape = 'aspect-[4/3]' }: { rating: boolean; reviews: Review[]; stars?: boolean; shape?: string }) {
   return reviews.length ? <Flowing reviews={reviews} rating={rating} stars={stars} shape={shape} /> : <Plain rating={rating} stars={stars} shape={shape} />
 }
 
@@ -170,7 +170,6 @@ export function RateAsk({
   store,
   feedback,
   rating,
-  reviews = reviewsToShow(),
   shape,
   onRate,
   onLater,
@@ -178,8 +177,6 @@ export function RateAsk({
 }: {
   /** Where the app came from. None: a computer, where the ask is for a star on GitHub, which opens Murmur's page there. */
   store: AppStore | undefined
-  /** What people have said of Murmur, to drift past its icon. None: the icon over its stars. */
-  reviews?: Review[]
   /** The shape of the slides' pictures before it, so the sheet keeps its height. */
   shape?: string
   /** Where a letter to Murmur's makers begins (a mailto: link). */
@@ -194,7 +191,7 @@ export function RateAsk({
   return (
     <>
       <div className="text-center">
-        <RateArt rating={rating} reviews={reviews} stars={!github} shape={shape} />
+        <RateArt rating={rating} reviews={reviewsToShow()} stars={!github} shape={shape} />
         <h2 className="mt-6 animate-fade text-title font-semibold tracking-[-0.02em] text-balance">
           {github ? rateWords.starHeadline : rateWords.headline}
         </h2>

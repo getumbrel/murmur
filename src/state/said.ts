@@ -547,11 +547,6 @@ export function mergeSaid(fetched: Record<string, Said> | undefined, here: Recor
   return merged
 }
 
-/** By chat id. Empty until it's known, and for an agent nothing has been said to. */
-export function useSaid(agentId: string | undefined): Record<string, Said> {
-  return useSaidList(agentId).said
-}
-
 /** The lines and whether more are on their way, from the same look at the agent's chats. */
 export function useSaidList(agentId: string | undefined) {
   const client = useQueryClient()

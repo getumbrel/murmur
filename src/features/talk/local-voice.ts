@@ -6,7 +6,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, HermesError } from '@/hermes/rest'
 
-export type LocalKind = 'speak' | 'listen'
+type LocalKind = 'speak' | 'listen'
 
 export type LocalDownload = {
   state: 'downloading' | 'unpacking' | 'installing' | 'done' | 'failed'
@@ -31,7 +31,7 @@ export type LocalVoice = {
 }
 
 const q = (profile: string) => `profile=${encodeURIComponent(profile)}`
-export const localKey = (profile: string, language?: string) => ['local-voice', profile, language ?? '']
+const localKey = (profile: string, language?: string) => ['local-voice', profile, language ?? '']
 
 /** The plugin's picture of this machine, or null for a Hermes without it. */
 export async function readLocal(profile: string, language?: string): Promise<LocalVoice | null> {
@@ -48,7 +48,7 @@ export function installLocal(profile: string, language?: string) {
   return api.post<LocalVoice>(`/api/plugins/murmur-voice/local/install?${q(profile)}`, { language })
 }
 
-export const downloading = (d?: LocalDownload | null) =>
+const downloading = (d?: LocalDownload | null) =>
   !!d && (d.state === 'downloading' || d.state === 'unpacking' || d.state === 'installing')
 
 /** Kept fresh while something downloads, so progress moves. */

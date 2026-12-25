@@ -67,7 +67,7 @@ const AgentsScreen = lazyComponent(() => import('@/screens/agents').then((m) => 
 const ProjectScreen = lazyComponent(() => import('@/screens/project').then((m) => m.ProjectScreen))
 const MadeScreen = lazyComponent(() => import('@/screens/made').then((m) => m.MadeScreen))
 
-export const queryClient = new QueryClient({
+const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: retryUnlessMissing, refetchOnWindowFocus: true } },
 })
 // Hear changes in other tabs even while the device's own copies are opening.

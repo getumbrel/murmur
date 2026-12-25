@@ -128,7 +128,7 @@ export function AnywhereSection() {
  * The relay says which device it is; until it has, Android's web view says
  * whether it's a phone or a tablet. In a browser, neither.
  */
-export function useThisDevice() {
+function useThisDevice() {
   const id = native?.anywhere?.id?.toLowerCase()
   const { data } = useQuery({ queryKey: ['native', 'state'], queryFn: relay.state, enabled: isNative && !!id, staleTime: 60_000, retry: false })
   return { id, name: thisDevice(data?.app.device ?? (native?.platform === 'android' ? androidDevice(navigator.userAgent) : undefined)) }

@@ -138,14 +138,13 @@ export function useChatMenu({ text, whole, find, more = [] }: Options) {
 type Menu = ReturnType<typeof useChatMenu>
 
 /** The "…" for wide screens. */
-export function ChatMenuButton({ menu, disabled }: { menu: Menu; disabled?: boolean }) {
+export function ChatMenuButton({ menu }: { menu: Menu }) {
   return (
     <IconButton
       size="lg"
       label="More for this chat"
       aria-haspopup="menu"
       aria-expanded={!!menu.anchor}
-      disabled={disabled}
       onClick={(e) => menu.open(menu.anchor ? null : e.currentTarget)}
     >
       <Ellipsis size={20} strokeWidth={1.85} aria-hidden />

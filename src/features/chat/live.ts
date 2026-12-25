@@ -98,7 +98,7 @@ export const ENDED: Record<string, Of<'helper'>['status']> = {
 export const WHY: Record<string, string> = { timeout: 'Ran out of time' }
 
 /** Which helper an event is about: Hermes's id, or (older Hermes) its place in the batch. */
-export function helperKey(p: P) {
+function helperKey(p: P) {
   if (typeof p.subagent_id === 'string' && p.subagent_id) return p.subagent_id
   return `${String(p.delegation_id ?? 'd')}-${Number(p.task_index ?? 0)}`
 }

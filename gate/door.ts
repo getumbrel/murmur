@@ -38,7 +38,7 @@ export type DoorOptions = {
 }
 
 /** How often the list is told how much the relay is used. */
-export const REPORT_MS = 60_000
+const REPORT_MS = 60_000
 
 /** A yes is taken as good for this long before the list is asked again. */
 export const FRESH_MS = 60 * 60_000
@@ -48,8 +48,8 @@ export const STALE_MS = 35 * 24 * 60 * 60_000
 export const NO_MS = 5_000
 /** Circuit-breaker cooldown after consecutive registry failures so reconnects don't each stall for ASK_MS. */
 export const COOLDOWN_MS = 15_000
-export const MAX_YES = 200_000
-export const MAX_NO = 10_000
+const MAX_YES = 200_000
+const MAX_NO = 10_000
 const FAIL_THRESHOLD = 3
 const ASK_MS = 4_000
 const ID = /^[0-9a-f]{64}$/

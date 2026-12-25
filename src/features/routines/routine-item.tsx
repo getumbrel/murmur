@@ -14,7 +14,7 @@ const REVEAL = ACTION * 2
 const snap = { type: 'spring', stiffness: 500, damping: 42 } as const
 
 /** What's going on with a routine, in a few words. */
-export function routineStatus(
+function routineStatus(
   r: Routine,
   running: boolean,
   /** Say "next" on this zone's calendar (the agent's), not the browser's. */
@@ -24,7 +24,7 @@ export function routineStatus(
   if (r.done) return { text: 'Done', tone: 'muted' }
   if (!r.enabled) return { text: 'Off', tone: 'muted' }
   if (r.lastOk === false) return { text: 'The last run hit a problem', tone: 'danger' }
-  const next = describeNext(r.when, r.nextAt, undefined, zone)
+  const next = describeNext(r.when, r.nextAt, zone)
   return next ? { text: `Next: ${next}`, tone: 'plain' } : { text: '', tone: 'plain' }
 }
 

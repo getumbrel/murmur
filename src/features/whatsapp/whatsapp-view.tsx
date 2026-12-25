@@ -137,16 +137,13 @@ function Loading({ agent }: { agent: Agent }) {
 }
 
 /** Your own number opens your "Message yourself" chat; the agent's opens a chat with it. */
-function OpenChat({ phone, className }: { phone: string; className?: string }) {
+function OpenChat({ phone }: { phone: string }) {
   return (
     <a
       href={chatLink(phone)}
       target="_blank"
       rel="noreferrer"
-      className={cn(
-        'pressable flex h-13 w-full items-center justify-center gap-2 rounded-full bg-[#25c152] text-body font-medium text-white hover:brightness-105',
-        className,
-      )}
+      className="pressable flex h-13 w-full items-center justify-center gap-2 rounded-full bg-[#25c152] text-body font-medium text-white hover:brightness-105"
     >
       Open WhatsApp
     </a>

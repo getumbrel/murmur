@@ -9,7 +9,7 @@ import { useSyncExternalStore } from 'react'
 
 export type ThemePref = 'system' | 'light' | 'dark'
 
-export const THEME_KEY = 'murmur:theme'
+const THEME_KEY = 'murmur:theme'
 /** Fired on window when the theme changes, for surfaces that copy the tokens (inline previews). */
 export const THEME_EVENT = 'murmur:theme'
 
@@ -53,7 +53,7 @@ function apply(pref: ThemePref) {
   window.dispatchEvent(new Event(THEME_EVENT))
 }
 
-export function setTheme(pref: ThemePref) {
+function setTheme(pref: ThemePref) {
   if (pref === current) return
   current = pref
   try {

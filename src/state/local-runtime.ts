@@ -36,7 +36,7 @@ import { hfModel, lookupError, parseModelRef, pickFile, type FileGroup, type HFM
 import { moveOff } from './models'
 import { UMBREL_PLUGIN } from './umbrel-context'
 
-export type { DeviceModel, DeviceModels, DeviceSetup, SetupStage } from './local-jobs'
+export type { DeviceModels, DeviceSetup } from './local-jobs'
 
 export const localRuntimeKey = (hermes: string | null) => ['local-runtime', hermes] as const
 
@@ -77,10 +77,9 @@ export function readsSlowlyOn(hermes: string | null) {
 }
 
 /** What a Hermes can run, priced for its machine. Unsupported (older Hermes) answers 404. */
-export function useDeviceModels(hermes: string | null, enabled = true) {
+export function useDeviceModels(hermes: string | null) {
   return useQuery({
     queryKey: localRuntimeKey(hermes),
-    enabled,
     retry: false,
     staleTime: 30_000,
     queryFn: async (): Promise<DeviceModels> => {
@@ -393,10 +392,9 @@ export function useFindModel(hermes: string | null) {
 export type Downloaded = { id: string; bytes: number }
 
 /** The models on a Hermes's machine, with their size on disk. */
-export function useDownloaded(hermes: string | null, enabled = true) {
+export function useDownloaded(hermes: string | null) {
   return useQuery({
     queryKey: [...localRuntimeKey(hermes), 'downloaded'],
-    enabled,
     staleTime: 30_000,
     queryFn: async (): Promise<Downloaded[]> =>
       (await at(hermes).get<Status>(`${M}/status`)).models.map((m) => ({ id: m.id, bytes: m.size_bytes })),

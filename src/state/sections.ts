@@ -258,7 +258,6 @@ function load(): Record<string, boolean> {
 
 const useFoldStore = create<{ folded: Record<string, boolean> }>(() => ({ folded: load() }))
 
-export const useFolded = (id: string) => useFoldStore((s) => !!s.folded[id])
 export const useFoldedMap = () => useFoldStore((s) => s.folded)
 
 /** Only the folded ones are kept, so a deleted section leaves nothing behind. */

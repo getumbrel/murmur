@@ -348,12 +348,3 @@ export function saidBy(row: SaidRow, most = SAID_LENGTH): Said | null {
   const line = agentLine(reply, most)
   return line ? { text: line, at, by: 'agent' } : null
 }
-
-/** The last thing said in these messages (in reading order), if anything was. */
-export function saidIn(rows: readonly SaidRow[]): Said | null {
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const said = saidBy(rows[i])
-    if (said) return said
-  }
-  return null
-}

@@ -160,9 +160,7 @@ export function McpSheet({ agent, open, onOpenChange, onAddLogin, onAsk }: Props
 }
 
 /** A server, as the plug on the agent's colour: before it has a name of its own. */
-function PlugArt({ size = 68 }: { size?: number }) {
-  return <IconChip icon={PlugIcon} size={size} radius={Math.round(size * 0.2237)} className={lift} />
-}
+const plugArt = <IconChip icon={PlugIcon} size={68} radius={15} className={lift} />
 
 // ── The list ────────────────────────────────────────────────────────────────
 
@@ -381,7 +379,7 @@ function Add({
           if (wantsKey ? key.trim() : address.trim()) void connect(wantsKey)
         }}
       >
-        <Pair agent={agent} icon={<PlugArt />} state={broken ? 'broken' : 'linking'} />
+        <Pair agent={agent} icon={plugArt} state={broken ? 'broken' : 'linking'} />
         <Heading title={title}>{body}</Heading>
         <div className="mt-6">
           {wantsKey ? (
@@ -496,9 +494,9 @@ function Step({ id, children }: { id: string; children: ReactNode }) {
 }
 
 /** What a server lets the agent do, a line each: the first few, and how many more. */
-function ToolList({ tools: list, className, all }: { tools: Tool[]; className?: string; all?: boolean }) {
+function ToolList({ tools: list, className }: { tools: Tool[]; className?: string }) {
   const [more, setMore] = useState(false)
-  const shown = all || more ? list : list.slice(0, 4)
+  const shown = more ? list : list.slice(0, 4)
   const rest = list.length - shown.length
   return (
     <ul className={cn('rounded-xl bg-fill-1 px-4 py-1', className)}>

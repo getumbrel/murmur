@@ -127,7 +127,7 @@ export function deviceModels(status: Status, hw: HardwareRow, catalog: CatalogRo
 
 // ── One setup, from nothing to a working model ──────────────────────────────
 
-export type SetupStage = 'preparing' | 'downloading' | 'starting' | 'ready' | 'paused' | 'error'
+type SetupStage = 'preparing' | 'downloading' | 'starting' | 'ready' | 'paused' | 'error'
 
 export type DeviceSetup = {
   /** The pick being set up. */

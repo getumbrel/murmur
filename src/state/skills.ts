@@ -33,7 +33,7 @@ export const DESCRIPTION_LIMIT = 60
 
 const q = (profile: string) => `?profile=${encodeURIComponent(profile)}`
 
-export const skillsKey = (agentId: string) => ['skills', agentId] as const
+const skillsKey = (agentId: string) => ['skills', agentId] as const
 const contentKey = (agentId: string, name: string) => ['skill', agentId, name] as const
 
 /** `watch` re-reads every few seconds, e.g. while the agent writes down something it was taught. */
@@ -222,7 +222,7 @@ export function teachMessage(text: string) {
 const ORDER = Object.keys(CATEGORIES)
 
 /** A category as a heading: "note-taking" → "Notes". */
-export const categoryTitle = (category: string | null) =>
+const categoryTitle = (category: string | null) =>
   category ? (CATEGORIES[category] ?? skillTitle(category)) : 'Other'
 
 /** Skills grouped by category, everyday ones first. */

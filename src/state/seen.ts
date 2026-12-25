@@ -246,9 +246,6 @@ export async function askRead(chats: readonly { id: string; at: number; agent: s
   }
 }
 
-/** The chat on screen while the tab is visible, if any. */
-export const viewingChat = () => useSeen.getState().viewing
-
 export function setViewingChat(chatId: string | undefined, profile?: string) {
   if (useSeen.getState().viewing !== chatId || useSeen.getState().profile !== profile) useSeen.setState({ viewing: chatId, profile })
 }

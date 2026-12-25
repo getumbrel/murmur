@@ -9,9 +9,9 @@ import { Bars, Clock } from './call'
 import { setMinimized, useTalk } from './talk'
 
 /** A voice in five strokes: the sign for it, wherever it appears. */
-export function Waveform({ size = 18, className }: { size?: number; className?: string }) {
+export function Waveform({ size }: { size: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" aria-hidden className={className}>
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" aria-hidden>
       <path d="M4 10v4M8 6.5v11M12 3.5v17M16 6.5v11M20 10v4" />
     </svg>
   )

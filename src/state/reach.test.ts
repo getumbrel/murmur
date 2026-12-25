@@ -27,8 +27,11 @@ vi.stubGlobal('window', { addEventListener: vi.fn() })
 vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: vi.fn() })
 vi.stubGlobal('fetch', () => answers())
 
-const { awayOn, useReach, wireReach } = await import('./reach')
+const { awayFor, useReach, wireReach } = await import('./reach')
 const { isRestarting, noteOpened, noteRestart } = await import('@/hermes/restarts')
+
+/** What `useAwayOn` gives, now. */
+const awayOn = (hermes: string) => awayFor(useReach.getState().away, links[hermes].away, ids.length > 1, isRestarting(hermes))
 
 const settle = async (ms: number) => {
   await vi.advanceTimersByTimeAsync(ms)

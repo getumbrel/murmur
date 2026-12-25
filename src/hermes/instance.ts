@@ -21,7 +21,7 @@ export const HERMES_PARAM = 'hermes'
 export const HERMES_GONE = 'murmur:hermes-gone'
 
 /** The browser's last choice, as its `murmur_hermes` cookie says now (from before every Hermes was used at once). */
-export function browserHermes(): string | null {
+function browserHermes(): string | null {
   if (typeof document === 'undefined') return null
   const match = /(?:^|;\s*)murmur_hermes=([A-Za-z0-9]+)/.exec(document.cookie)
   return match?.[1] ?? null
@@ -191,18 +191,6 @@ export const scopeOf = (id: string | null | undefined) => (!id || ORIGINAL.has(i
 export const scoped = (key: string, hermes: string | null = firstHermes()) => {
   const scope = scopeOf(hermes)
   return scope ? key.replace(/^murmur:/, `murmur@${scope}:`) : key
-}
-
-/**
- * Carry on with `id` as the only Hermes without a reload, when it files
- * things in the same place (a first run's default becoming the Hermes just
- * set up). False when a reload is needed.
- */
-export function adoptHermes(id: string) {
-  if (servers.includes(id)) return true
-  if (servers.length > 1 || scopeOf(id) !== scopeOf(servers[0])) return false
-  servers = [id]
-  return true
 }
 
 /** Forget what this browser kept under `key` ('murmur:…') for every Hermes, as signing out of Murmur locks them all. */

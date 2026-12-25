@@ -208,7 +208,6 @@ export function SetupPlayground({ screen }: { screen: 'where' | 'ready' | 'here'
         key={kase}
         setup={setup}
         failed={kase === 'cant-reach' && !setup}
-        umbrel
         choose={choose}
         refresh={refresh}
         onOther={() => alert('Connect a different Hermes…')}

@@ -122,8 +122,8 @@ export const WAITING_ON_LIMIT = 'Waiting for the model’s limit'
 
 /** The step a reply shows while a model on Hermes's own machine gets ready to answer, and what it says. */
 export const LOCAL_WAIT = 'local_wait'
-export const GETTING_READY = 'Getting ready'
-export const CATCHING_UP = 'Catching up'
+const GETTING_READY = 'Getting ready'
+const CATCHING_UP = 'Catching up'
 
 /**
  * What a model Hermes runs itself is doing before its first word, from the

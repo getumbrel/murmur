@@ -27,7 +27,7 @@ import { useThingViewer } from '@/features/made/viewer'
 // never "No results": nothing was looked through. The chats this device has
 // already listed are still found by name (by-name.ts).
 
-export type Density = 'roomy' | 'compact'
+type Density = 'roomy' | 'compact'
 
 export const resultHref = (r: SearchResult) => `/chat/${r.agent.id}/${r.chatId}`
 const keyOf = (r: SearchResult) => `${r.agent.id}/${r.chatId}`
@@ -41,7 +41,6 @@ type Props = {
   activeIndex?: number
   /** The chat that's open, on wide screens. */
   selectedChatId?: string
-  onOpen?: (r: SearchResult) => void
   className?: string
 }
 
@@ -66,7 +65,7 @@ export function useFound(search: ChatSearch, text: string) {
   return { results, down, out, query: down ? typed : search.query }
 }
 
-export function SearchResults({ search, text, density, activeIndex = -1, selectedChatId, onOpen, className }: Props) {
+export function SearchResults({ search, text, density, activeIndex = -1, selectedChatId, className }: Props) {
   const roomy = density === 'roomy'
   const typed = text.trim()
   const made = useFoundMade(search.query)
@@ -116,7 +115,7 @@ export function SearchResults({ search, text, density, activeIndex = -1, selecte
           <p className={cn('mt-0.5 text-pretty text-ink-2', roomy ? 'text-footnote' : 'text-caption')}>{words}</p>
           {again}
         </div>
-        <Results results={found.results} query={found.query} density={density} activeIndex={activeIndex} selectedChatId={selectedChatId} onOpen={onOpen} />
+        <Results results={found.results} query={found.query} density={density} activeIndex={activeIndex} selectedChatId={selectedChatId} />
       </div>
     )
   }
@@ -138,7 +137,7 @@ export function SearchResults({ search, text, density, activeIndex = -1, selecte
       {!search.results.length ? (
         search.searching && <ResultsSkeleton density={density} />
       ) : (
-        <Results results={search.results} query={search.query} density={density} activeIndex={activeIndex} selectedChatId={selectedChatId} onOpen={onOpen} />
+        <Results results={search.results} query={search.query} density={density} activeIndex={activeIndex} selectedChatId={selectedChatId} />
       )}
     </div>
   )
@@ -151,8 +150,7 @@ function Results({
   density,
   activeIndex,
   selectedChatId,
-  onOpen,
-}: Pick<Props, 'density' | 'selectedChatId' | 'onOpen'> & { results: SearchResult[]; query: string; activeIndex: number }) {
+}: Pick<Props, 'density' | 'selectedChatId'> & { results: SearchResult[]; query: string; activeIndex: number }) {
   const roomy = density === 'roomy'
   const list = useId()
   // The phone field and the sidebar field can briefly coexist during navigation.
@@ -189,7 +187,6 @@ function Results({
               active={i === activeIndex}
               selected={r.chatId === selectedChatId}
               last={i === results.length - 1}
-              onOpen={onOpen}
             />
           </li>
         ))}
@@ -260,7 +257,6 @@ function ResultRow({
   active,
   selected,
   last,
-  onOpen,
 }: {
   id: string
   result: SearchResult
@@ -269,7 +265,6 @@ function ResultRow({
   active?: boolean
   selected?: boolean
   last?: boolean
-  onOpen?: (r: SearchResult) => void
 }) {
   const roomy = density === 'roomy'
   // Its server, where another agent goes by the same name.
@@ -288,10 +283,7 @@ function ResultRow({
         aria-selected={active}
         tabIndex={-1}
         href={resultHref(r)}
-        onClick={() => {
-          seek(r)
-          onOpen?.(r)
-        }}
+        onClick={() => seek(r)}
         data-active={active || undefined}
         aria-current={selected ? 'page' : undefined}
         className={cn(

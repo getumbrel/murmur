@@ -17,7 +17,7 @@ import { writeAtomicSync } from '../server/atomic-file.ts'
  * metrics address (iroh-relay/src/server/metrics.rs, group `relayserver`; iroh-metrics
  * writes a counter as `<group>_<name>_total`). All are counted since the relay started.
  */
-export const RELAY_METRICS = {
+const RELAY_METRICS = {
   /** What devices sent through it. */
   bytesIn: 'relayserver_bytes_recv_total',
   /** What it passed on to devices: what it carried. */
@@ -54,7 +54,7 @@ export type RelayDay = Record<Exclude<Counter, Later>, number> & Partial<Record<
   turnedAway: number
 }
 
-export type Day = {
+type Day = {
   /** `YYYY-MM-DD`, UTC. */
   day: string
   /** Vouched for, as last seen that day. */
@@ -75,9 +75,6 @@ export type Day = {
 }
 
 export type Totals = { murmurs: number; withDevices: number; devices: number }
-
-/** What a door sends: its relay's counters as they stand, and its own answers since it last sent. */
-export type Report = { relay: string; at: number; id?: string; connected?: number; counters?: Partial<Record<Counter, number>>; admitted?: number; turnedAway?: number }
 
 type Last = { at: number; connected: number | null; counters: Partial<Record<Counter, number>>; reportId?: string }
 type Kept = { days: Day[]; last: Record<string, Last> }

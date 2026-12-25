@@ -81,7 +81,6 @@ import { NestedGroupChats } from './nested-group-chats'
 // (time.ts), and the rows measure where they are, to glide to where they're going, only when the order
 // they're told of has changed.
 
-export { agentAt }
 
 export type Density = 'roomy' | 'compact'
 
@@ -505,7 +504,7 @@ const greeted = new Set<string>()
 let primed = false
 
 /** Notes who's in the roster; anyone not seen before arrives with a halo. */
-export function noteArrivals(keys: string[]) {
+function noteArrivals(keys: string[]) {
   if (!primed) {
     keys.forEach((k) => known.add(k))
     primed = true
@@ -1189,7 +1188,6 @@ function RowLink({
   selected,
   unread,
   waiting,
-  label,
   face,
   name,
   tag,
@@ -1212,7 +1210,6 @@ function RowLink({
   unread: boolean
   /** It's waiting on you: the dot at the end of its line says so, in the agent's colour, as its words do. */
   waiting?: boolean
-  label?: string
   face: ReactNode
   name: string
   /** The server it lives on, said only when the name alone doesn't. */
@@ -1252,7 +1249,6 @@ function RowLink({
         data-open={open || undefined}
         data-nav={nav}
         aria-current={selected ? 'page' : undefined}
-        aria-label={label}
         className={cn(
           'relative isolate flex w-full items-center text-start select-none [-webkit-touch-callout:none]',
           'transition-[background-color,transform] duration-200 ease-[var(--ease-out)]',

@@ -4,7 +4,7 @@
 // "+N" on the last one.
 
 export type Box = { width: number; height: number }
-export type Tile = Box & { index: number; x: number; y: number }
+type Tile = Box & { index: number; x: number; y: number }
 export type Layout = Box & { tiles: Tile[] }
 
 const GAP = 3

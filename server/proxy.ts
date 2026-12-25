@@ -30,7 +30,7 @@ export const HERMES_MAX_FILE = 100 * 1024 * 1024
  * Upper bound on a buffered non-GET request body so a replayable upload cannot exhaust server memory:
  * the biggest file Hermes takes, with room for the form it's sent in.
  */
-export const MAX_PROXY_BODY = HERMES_MAX_FILE + 1024 * 1024
+const MAX_PROXY_BODY = HERMES_MAX_FILE + 1024 * 1024
 
 // Hermes pages carry its session token; only files the person asked for may be markup.
 const MARKUP = /^\s*(text\/html|application\/xhtml|image\/svg|text\/xml|application\/xml)/i

@@ -31,7 +31,7 @@
 
 import type { Endpoint } from './anywhere.ts'
 
-export const FALLBACK = {
+const FALLBACK = {
   /** How long none of Murmur's own relays is the endpoint's home before the public ones are added. */
   downMs: 2 * 60_000,
   /** How long Murmur's own must answer, every time they're asked, before the public ones are let go. */
@@ -45,8 +45,8 @@ export const FALLBACK = {
 }
 
 export type Times = typeof FALLBACK
-export type Step = 'fall back' | 'go back' | null
-export type Reason = 'unreachable' | 'refused' | null
+type Step = 'fall back' | 'go back' | null
+type Reason = 'unreachable' | 'refused' | null
 
 /** A relay's host, without the dot the library sometimes ends one with ("relay.example." is "relay.example"). */
 const hostOf = (relay: string) => {
@@ -58,7 +58,7 @@ const hostOf = (relay: string) => {
 }
 
 /** Whether a relay is one of `ours`. */
-export const isOurs = (relay: string, ours: string[]) => {
+const isOurs = (relay: string, ours: string[]) => {
   const host = hostOf(relay)
   return !!host && ours.some((own) => hostOf(own) === host)
 }
@@ -86,7 +86,7 @@ export function sameRelays(a: string[] | null, b: string[]) {
  * The rule, with no clock or network of its own: it's told what the endpoint's home is, what asking the relays found,
  * and the time, and says what to do. It starts with nothing home yet, as an endpoint does.
  */
-export function fallback(ours: string[], now: number, times: Times = FALLBACK) {
+function fallback(ours: string[], now: number, times: Times = FALLBACK) {
   /** The public relays are in use, and why they were added. */
   let using = false
   let reason: Reason = null
@@ -210,7 +210,7 @@ export function fallback(ours: string[], now: number, times: Times = FALLBACK) {
 }
 
 /** Whether a relay answers its own probe (`/ping`, which the library asks too), soon. */
-export async function answers(relay: string) {
+async function answers(relay: string) {
   try {
     const res = await fetch(new URL('ping', relay), { signal: AbortSignal.timeout(5000) })
     await res.body?.cancel()
@@ -225,7 +225,7 @@ const FELL_BACK =
 const WENT_BACK = 'Murmur: Murmur’s relays answer again; Anywhere has stopped using the public ones.'
 
 /** One that's well known, where the library's own list of public relays can't be had. */
-export const A_PUBLIC_RELAY = 'https://euc1-1.relay.n0.iroh.link./'
+const A_PUBLIC_RELAY = 'https://euc1-1.relay.n0.iroh.link./'
 
 /** Probes all relays concurrently and resolves `true` as soon as any one answers, without waiting on slower or dead relays. */
 function anyAnswers(relays: string[], probe: (relay: string) => Promise<boolean>) {

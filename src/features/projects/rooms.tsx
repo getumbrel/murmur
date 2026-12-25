@@ -41,7 +41,7 @@ const escaped = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const names = (agent: Agent) => [agent.name, handleFor(agent.id)].map(escaped).join('|')
 
 /** Who else, of this agent's own Hermes, `text` calls on by "@name". */
-export const calledOn = (text: string, agents: Agent[], self: string) =>
+const calledOn = (text: string, agents: Agent[], self: string) =>
   agents.filter((a) => a.id !== self && hermesOf(a.id) === hermesOf(self) && new RegExp(`(^|[\\s(])@(${names(a)})(?![\\p{L}\\p{N}_-])`, 'iu').test(text))
 
 /** Calling on someone who isn't in this chat offers one with both of you in it, with what's written by the time it's there (`take`). */

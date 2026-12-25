@@ -92,7 +92,7 @@ function dowExpr(days: Days) {
 const pad = (n: number) => String(n).padStart(2, '0')
 
 /** An ISO instant with this browser's offset, e.g. 2026-10-20T09:00:00+07:00. */
-export function localIso(ms: number) {
+function localIso(ms: number) {
   const d = new Date(ms)
   const off = -d.getTimezoneOffset()
   const sign = off >= 0 ? '+' : '-'
@@ -227,7 +227,7 @@ function listOf(items: string[]) {
 }
 
 /** "Every day", "Weekdays", "Mondays", "Mon, Wed and Fri". */
-export function describeDays(days: Days) {
+function describeDays(days: Days) {
   const preset = dayPreset(days)
   if (preset === 'everyday') return 'Every day'
   if (preset === 'weekdays') return 'Weekdays'
@@ -339,8 +339,9 @@ export function zoneLabel(zone: string | undefined, at = Date.now()) {
 export const capitalize = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s)
 
 /** A short "Next: …" for a row: just the day when the time is already said. */
-export function describeNext(when: When | null, nextAt: number | undefined, now = Date.now(), zone?: string) {
+export function describeNext(when: When | null, nextAt: number | undefined, zone?: string) {
   if (!nextAt) return ''
+  const now = Date.now()
   if (when?.kind === 'time') return relativeDate(nextAt, { now, zone })
   if (when?.kind === 'once') return ''
   const sameDay = dayNumber(nextAt, onClock(zone).timeZone) === dayNumber(now, onClock(zone).timeZone)

@@ -45,7 +45,7 @@ export const groupTag = (groupId: string) => `murmur:group:${groupId}`
 
 export const chatHref = (chat: { id: string; profile: string }) =>
   `/chat/${encodeURIComponent(chat.profile)}/${encodeURIComponent(chat.id)}`
-export const groupHref = (groupId: string) => `/group/${encodeURIComponent(groupId)}`
+const groupHref = (groupId: string) => `/group/${encodeURIComponent(groupId)}`
 
 // ── Replies ─────────────────────────────────────────────────────────────────
 
@@ -83,7 +83,7 @@ export function secretAskText(item: { ask: SecretAsk; site?: string; skill?: str
 }
 
 /** Hermes's masked asks, by the method it asks with. */
-export const SECRET_ASKS: Record<string, SecretAsk> = { 'vault.save_login': 'login', 'vault.code': 'code', secret: 'key' }
+const SECRET_ASKS: Record<string, SecretAsk> = { 'vault.save_login': 'login', 'vault.code': 'code', secret: 'key' }
 
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
 const record = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})

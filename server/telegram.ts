@@ -66,7 +66,7 @@ export const MAX_BACKOFF_MS = 30_000
 /** The setup service saying no this many times in a row means it won't finish this code. */
 export const SERVICE_TRIES = 4
 /** How often to try starting Telegram again when Hermes was busy restarting another agent's. */
-export const RESTART_TRIES = 3
+const RESTART_TRIES = 3
 const RESTART_GAP_MS = 5000
 /** Finished setups are forgotten after this, if nobody dismissed them. */
 const KEEP_MS = 24 * 60 * 60_000
@@ -91,7 +91,7 @@ const detailOf = (body: unknown) => {
   return typeof detail === 'string' ? detail : undefined
 }
 
-export class StartError extends Error {
+class StartError extends Error {
   status: number
   constructor(status: number, message: string) {
     super(message)

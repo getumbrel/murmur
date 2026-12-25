@@ -274,7 +274,7 @@ export function RowMore({ name, open, onOpen, className }: {
  * Touch-and-hold (or right-click) opens the menu; the tap that ends a hold
  * doesn't navigate. A mouse's right-click says where it was.
  */
-export function useLongPress(onLongPress: (at?: { x: number; y: number }) => void, ms = 450) {
+export function useLongPress(onLongPress: (at?: { x: number; y: number }) => void) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const origin = useRef<{ x: number; y: number }>(undefined)
   const fired = useRef(false)
@@ -291,7 +291,7 @@ export function useLongPress(onLongPress: (at?: { x: number; y: number }) => voi
         fired.current = true
         haptic()
         onLongPress()
-      }, ms)
+      }, 450)
     },
     onPointerMove: (e: React.PointerEvent) => {
       if (origin.current && Math.hypot(e.clientX - origin.current.x, e.clientY - origin.current.y) > 8) cancel()

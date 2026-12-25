@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { agentLine, charactersBy, handedOver, oneLine, saidBy, saidIn, SAID_LENGTH, yourLine, yourWords, type SaidRow } from './said.ts'
+import { agentLine, charactersBy, handedOver, oneLine, saidBy, SAID_LENGTH, yourLine, yourWords, type SaidRow } from './said.ts'
 
 const you = (content: unknown, more: Partial<SaidRow> = {}): SaidRow => ({ role: 'user', content, timestamp: 10, ...more })
 const agent = (content: unknown, more: Partial<SaidRow> = {}): SaidRow => ({ role: 'assistant', content, timestamp: 20, ...more })
 const tool = (content: string): SaidRow => ({ role: 'tool', content, timestamp: 15 })
+/** The last thing said in these messages, in reading order. */
+const saidIn = (rows: SaidRow[]) => rows.map((row) => saidBy(row)).findLast((said) => said) ?? null
 const calls = [{ id: 'call_1', function: { name: 'web_search', arguments: '{"query":"furnace filter sizes"}' } }]
 
 describe('the last thing said in a chat', () => {

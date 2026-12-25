@@ -116,9 +116,6 @@ export function useGroupCandidates(): Agent[] {
   }, [agents, hosts])
 }
 
-/** Whether "New group" makes sense here: a Hermes can host groups, and has two agents to put in one. */
-export const useCanMakeGroups = () => useGroupCandidates().length >= 2
-
 export async function createGroup(group: { name?: string; memberIds: string[] }): Promise<string | null> {
   return create(group)
 }

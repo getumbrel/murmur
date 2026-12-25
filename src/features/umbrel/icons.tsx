@@ -6,7 +6,6 @@
 
 import { useId, useState, type CSSProperties } from 'react'
 import { LayoutGrid, Search } from 'lucide-react'
-import { cn } from '@/lib/cn'
 import { appName } from './finds'
 import { FOLDER, FOLDER_MARKS } from './folder-shapes'
 import ai from './assets/files/ai.webp'
@@ -158,11 +157,11 @@ export function FileIcon({ name, type, folder, path, size = 40 }: { name: string
 }
 
 /** umbrelOS's folder, in the agent's colour. */
-export function FolderIcon({ size = 40, mark, className }: { size?: number; mark?: string; className?: string }) {
+function FolderIcon({ size, mark }: { size: number; mark?: string }) {
   const id = useId()
   const glyph = mark ? FOLDER_MARKS[mark] : undefined
   return (
-    <span aria-hidden className={cn('umb-folder', className)} style={{ width: size, height: size }}>
+    <span aria-hidden className="umb-folder" style={{ width: size, height: size }}>
       <svg viewBox="0 0 57 50" fill="none">
         <g clipPath={`url(#${id}c)`}>
           <path d={FOLDER.back} fill="#fff" opacity="0.6" />
@@ -260,10 +259,10 @@ function deviceOf(model?: string, device?: string) {
   return { src: generic }
 }
 
-export function DevicePicture({ model, device, size = 44 }: { model?: string; device?: string; size?: number }) {
+export function DevicePicture({ model, device }: { model?: string; device?: string }) {
   const { src, wide } = deviceOf(model, device)
   return (
-    <span aria-hidden className="umb-device" data-wide={wide || undefined} style={{ width: wide ? size * 1.5 : size, height: size }}>
+    <span aria-hidden className="umb-device" data-wide={wide || undefined} style={{ width: wide ? 66 : 44, height: 44 }}>
       <img src={src} alt="" draggable={false} />
     </span>
   )

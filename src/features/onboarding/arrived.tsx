@@ -274,4 +274,4 @@ function rand(seed: string) {
 }
 
 // Who came along (arrival.ts), where it's always been read from.
-export { clearArrived, markArrived, readArrived, type Arrival } from './arrival'
+export { clearArrived, markArrived, readArrived } from './arrival'

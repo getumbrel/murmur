@@ -311,7 +311,7 @@ export function useRefreshModels() {
 export function useCheckReady() {
   const qc = useQueryClient()
   return useCallback(
-    () => qc.fetchQuery({ queryKey: readinessKey(), queryFn: () => at(firstHermes()).rpc<RuntimeCheck>('setup.runtime_check', {}, 20_000), staleTime: 0 }),
+    () => qc.fetchQuery({ queryKey: readinessKey, queryFn: () => at(firstHermes()).rpc<RuntimeCheck>('setup.runtime_check', {}, 20_000), staleTime: 0 }),
     [qc],
   )
 }
@@ -357,8 +357,8 @@ const NEARBY = ['localhost', 'host.docker.internal'].flatMap((host) =>
  * asked of Hermes, since it's Hermes that will use them: Ollama on an Umbrel
  * is no use to a Hermes on a laptop.
  */
-export function useLocalServers(hermes: string | null, enabled = true) {
-  return useQuery({ queryKey: ['local-servers', hermes], enabled, queryFn: () => findLocalServers(hermes), staleTime: 15_000 })
+export function useLocalServers(hermes: string | null) {
+  return useQuery({ queryKey: ['local-servers', hermes], queryFn: () => findLocalServers(hermes), staleTime: 15_000 })
 }
 
 export async function findLocalServers(hermes: string | null): Promise<ModelServer[]> {

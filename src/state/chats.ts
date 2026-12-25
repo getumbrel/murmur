@@ -3283,7 +3283,7 @@ export async function stopHelper(id: string, subagentId: string) {
  * Ask Hermes what this chat's agent has left running. Only a chat Hermes has
  * live is asked (the one on screen is): a chat isn't brought back for this.
  */
-export async function readRunning(id: string) {
+async function readRunning(id: string) {
   const runtimeId = getChat(id)?.runtimeId
   if (!runtimeId) return
   const valid = stillHere(id)

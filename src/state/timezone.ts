@@ -21,7 +21,7 @@ import { hermesOf, isMain, mainFor, mainOn, scoped } from '@/hermes/instance'
 import { everyHermes } from '@/hermes/kept'
 import { listProfiles } from '@/hermes/compat'
 
-export const browserTimeZone = () => {
+const browserTimeZone = () => {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   } catch {

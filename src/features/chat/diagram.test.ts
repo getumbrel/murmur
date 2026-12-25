@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { isDiagramFence, isUnnamedYet } from './diagram-fence'
-import { CLEAN, markup, prepare, read, ready, runningDown } from './diagram-draw'
+import { CLEAN, draw, prepare, read, ready, runningDown } from './diagram-draw'
 
 const fonts = { sans: 'sans-serif', mono: 'monospace', size: 14 }
+const markup = (...args: Parameters<typeof draw>) => draw(...args).svg
 const sizeOf = (svg: string) => {
   const [, , w, h] = (/viewBox="([^"]+)"/.exec(svg)?.[1] ?? '').split(/\s+/).map(Number)
   return { width: w, height: h }

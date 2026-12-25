@@ -30,7 +30,7 @@ export function usePins(agent: string) {
   return pinsOf(mainAgentFor(useAgents().data, agent))
 }
 
-export async function setPinned(qc: QueryClient, agent: string, pick: ModelPick, on: boolean) {
+async function setPinned(qc: QueryClient, agent: string, pick: ModelPick, on: boolean) {
   await qc.cancelQueries({ queryKey: agentsKey })
   const main = mainAgentFor(agentsIn(qc), agent)
   if (!main) return
@@ -53,7 +53,7 @@ export function useSetPinned(agent: string) {
 
 // ── The list ────────────────────────────────────────────────────────────────
 
-export type Model = ModelGroup['models'][number]
+type Model = ModelGroup['models'][number]
 export type PinnedModel = Model & { provider: string; service: string }
 
 /**

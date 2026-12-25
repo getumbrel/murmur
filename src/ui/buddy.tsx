@@ -491,18 +491,16 @@ export type BuddyMember = { hue: number; seed?: string; state?: BuddyState; labe
 export function BuddyRow({
   members,
   speaking,
-  size = 36,
-  className,
+  size,
 }: {
   members: BuddyMember[]
   /** Index of the member who has the floor, if anyone. */
   speaking?: number
-  size?: number
-  className?: string
+  size: number
 }) {
   const has = speaking !== undefined && speaking >= 0 && speaking < members.length
   return (
-    <span className={cn('buddy-row', className)} style={{ height: size }}>
+    <span className="buddy-row" style={{ height: size }}>
       {members.map((m, i) => {
         const me = has && i === speaking
         const dir = !has || me ? 0 : i < speaking! ? 1 : -1

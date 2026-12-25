@@ -32,17 +32,6 @@ export const desktop: MurmurDesktop | undefined = typeof window === 'undefined' 
 
 export const isDesktop = !!desktop
 
-/** Which window chrome the page sits in: the titlebar it has to make room for. */
-export type DesktopChrome = 'mac' | 'win' | 'linux'
-
-export function desktopChrome(): DesktopChrome | undefined {
-  if (typeof document === 'undefined') return undefined
-  const value = document.documentElement.dataset.desktop
-  return value === 'mac' || value === 'win' || value === 'linux' ? value : undefined
-}
-
-export const isMacDesktop = desktop?.platform === 'darwin'
-
 /** The unread count on the dock or taskbar icon. A no-op in a browser. */
 export function setDesktopBadge(count: number) {
   try {

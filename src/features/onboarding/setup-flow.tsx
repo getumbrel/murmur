@@ -308,7 +308,7 @@ function Readying({
 }
 
 /** The built-in's connection, asked of it directly (this tab may still be on no Hermes at all). Polled while `enabled`. */
-export function useBuiltinConnection(enabled: boolean) {
+function useBuiltinConnection(enabled: boolean) {
   const last = useRef<HermesConnection | undefined>(undefined)
   const query = useQuery({
     queryKey: ['murmur', 'connection', BUILTIN_ID],

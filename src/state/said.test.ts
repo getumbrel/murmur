@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import type { ChatItem } from '@/features/chat/types'
-import { saidIn, type SaidRow } from '@shared/said.ts'
+import { saidBy, type SaidRow } from '@shared/said.ts'
 import { setHermesIds } from '@/hermes/instance'
 import { applyServers, type KnownHermes } from './connection'
 import { useChats, type Chat } from '@/state/chats'
@@ -89,8 +89,8 @@ describe('the last thing said in a chat open on this device', () => {
       { role: 'assistant', content: 'MEDIA:/opt/data/cache/generated/sunset.png', timestamp: 2 },
     ]
     const items = [you('Paint me a sunset', 1000), agent('MEDIA:/opt/data/cache/generated/sunset.png', 2000)]
-    expect(saidHere(items)).toEqual(saidIn(rows))
-    expect(saidHere(items.slice(0, 1))).toEqual(saidIn(rows.slice(0, 1)))
+    expect(saidHere(items)).toEqual(saidBy(rows[1]))
+    expect(saidHere(items.slice(0, 1))).toEqual(saidBy(rows[0]))
   })
 
   it('is read once for a settled message, however often it’s asked', () => {
