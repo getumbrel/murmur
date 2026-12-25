@@ -15,6 +15,7 @@ import { MediaProvider } from '@/features/media/context'
 import { DocumentLink } from '@/features/media/document-link'
 import { Everyone } from '@/features/share/share-sheet'
 import { useReplay, WhatsNewHost } from '@/features/whats-new/whats-new'
+import { useScreens, type Screen } from '@/state/screen'
 import type { ChatSearch } from '@/state/search'
 import { Sheet } from './sheet'
 import { Toasts } from './toasts'
@@ -34,7 +35,7 @@ client.setQueryData(['chats', 'b~default'], [{ id: 'saved', title: 'Sunday morni
 client.setQueryData(['murmur', 'connections'], {
   active: 'a',
   connections: [
-    { id: 'a', name: 'Home', status: 'connected' },
+    { id: 'a', name: 'Home', status: 'connected', hermesVersion: '1.1.1' },
     { id: 'b', name: 'Work', status: 'connected' },
   ],
 })
@@ -202,6 +203,8 @@ const scene = new URLSearchParams(location.search).get('scene') as keyof typeof 
 if (scene === 'news') {
   client.setQueryData(['murmur', 'anywhere'], { available: true, phones: [{ id: 'phone', added: 1 }] })
   client.setQueryData(['murmur', 'news'], { fresh: false, seen: null })
+  // Some releases tell only what the Hermes here can do: this one can do all of it.
+  useScreens.setState({ screens: { default: { supported: true, installed: true } as Screen } })
 }
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={client}>{scenes[scene]}</QueryClientProvider>,
