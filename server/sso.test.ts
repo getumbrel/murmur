@@ -293,6 +293,19 @@ describe('signing in to a Hermes behind single sign-on', () => {
     expect(takeGrant(opened.id, HERMES)).toBeNull()
   })
 
+  it('comes back to the phone in Murmur’s apps', async () => {
+    // Their relay (ios/MurmurKit, android/relay) says Murmur's own address for the page's, which is one of the phone's.
+    const { body } = await call('/murmur/sign-in', { url: HERMES, page: 'http://127.0.0.1:28687' }, 'http://localhost:3000')
+    expect(body.returns).toBe('here')
+    expect(new URL(body.address).searchParams.get('redirect_uri')).toBe('http://127.0.0.1:28687/murmur/sign-in/return')
+    // A page anywhere but on the browser's own device has no say.
+    for (const page of ['https://murmur.example.com', 'http://192.168.1.20:3000', 'https://127.0.0.1:28687', 'nonsense', 28687]) {
+      const { body: opened } = await call('/murmur/sign-in', { url: HERMES, page })
+      expect(opened.returns).toBe('paste')
+      expect(new URL(opened.address).searchParams.get('redirect_uri')).toBe('http://127.0.0.1/murmur/sign-in/return')
+    }
+  })
+
   it('comes back by itself on Murmur’s own computer, once', async () => {
     const { body: opened } = await call('/murmur/sign-in', { url: HERMES }, MURMUR)
     expect(opened.returns).toBe('here')

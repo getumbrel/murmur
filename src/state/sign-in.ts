@@ -72,7 +72,7 @@ export function useSsoSignIn(finished: (id: string) => void) {
     const tab = isDesktop ? null : openSignInTab('Hermes')
     setPhase({ step: 'opening' })
     try {
-      const opened = await post<Started>('/murmur/sign-in', to)
+      const opened = await post<Started>('/murmur/sign-in', { ...to, page: location.origin })
       if (round !== live.current) return void tab?.close()
       showSignIn(opened.address, tab)
       setPhase({ step: 'waiting', id: opened.id, returns: opened.returns })

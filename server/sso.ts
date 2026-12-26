@@ -2,9 +2,10 @@
 // Authentik or Keycloak in front of its dashboard. Murmur's server does what
 // Hermes Desktop does, with Hermes's native-app sign-in (RFC 8252 + PKCE):
 //
-//   POST /murmur/sign-in        {url} or {found: id} → {id, address, returns}
+//   POST /murmur/sign-in        {url} or {found: id}, and {page} → {id, address, returns}
 //                               Opens a sign-in. The browser shows `address`
 //                               (Hermes, which sends it on to the provider).
+//                               `page` is where that browser has Murmur open.
 //   GET  /murmur/sign-in/return ?code&state, public: where Hermes sends the
 //                               browser back, when it's on this computer.
 //   POST /murmur/sign-in/:id    {address}: the address the sign-in ended on,
@@ -22,12 +23,13 @@
 // browser back to, so the sign-in has to start there too.
 //
 // Hermes only ever sends a sign-in back to a loopback address (127.0.0.1), on
-// the computer the browser runs on. When that's Murmur's computer (the desktop
-// app, or Murmur at localhost) it comes straight back here (`returns: 'here'`).
-// Anywhere else the browser lands on a page that can't load, and the person
-// pastes its address into Murmur (`returns: 'paste'`). Either way the code in
-// it is useless without the PKCE verifier, which never leaves this server, and
-// Hermes takes it once, for two minutes.
+// the device the browser runs on. When that's where it has Murmur open (the
+// desktop app, Murmur at localhost, or a phone app, whose relay sends it on) it
+// comes straight back here (`returns: 'here'`). Anywhere else the browser lands
+// on a page that can't load, and the person pastes its address into Murmur
+// (`returns: 'paste'`). Either way the code in it is useless without the PKCE
+// verifier, which never leaves this server, and Hermes takes it once, for two
+// minutes.
 
 import type http from 'node:http'
 import { randomBytes } from 'node:crypto'
@@ -170,7 +172,7 @@ function hermesUrl(body: { url?: unknown; found?: unknown }) {
   return normalizeUrl(found.url)
 }
 
-async function start(req: http.IncomingMessage, body: { url?: unknown; found?: unknown }) {
+async function start(req: http.IncomingMessage, body: { url?: unknown; found?: unknown; page?: unknown }) {
   const url = hermesUrl(body)
   const { provider, any } = await ssoProviders(url)
   const base = await publicBase(url, any)
@@ -178,7 +180,10 @@ async function start(req: http.IncomingMessage, body: { url?: unknown; found?: u
   if (pending.size >= MAX_OPEN) throw new SignInError(429, COPY.busy)
   const open: Pending = { id: random(18), state: random(24), url, verifier: random(32), createdAt: Date.now() }
   pending.set(open.id, open)
-  const { address: redirect_uri, here } = returnAddress(req.headers.origin)
+  // In Murmur's phone apps the page is at an address of the phone's own, which their relay makes Murmur's on the way here
+  // (and takes this return at): so the page says where it is, and that counts where it's the browser's own device.
+  const page = typeof body.page === 'string' && returnAddress(body.page).here ? body.page : req.headers.origin
+  const { address: redirect_uri, here } = returnAddress(page)
   const authorize = authorizePath(open.verifier, { ...(provider && { provider }), redirect_uri, state: open.state })
   return { id: open.id, address: `${base}${authorize}`, returns: here ? 'here' : 'paste' }
 }
