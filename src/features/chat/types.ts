@@ -142,6 +142,8 @@ export type ChatItem =
       title: string
       /** The exact command or action, shown on request. */
       command?: string
+      /** What using a connected tool costs, for one that has a price. */
+      price?: string
       /** `command` is a sentence from a connected tool, not code. */
       prose?: boolean
       /** The connected tool it's about (Hermes asking before using it). */

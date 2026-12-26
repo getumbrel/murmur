@@ -43,6 +43,20 @@ describe('approvalText', () => {
     expect(detailOf({ name: 'mcp__umbrel__get_storage', context: 'Umbrel · get storage' })).toBe('Umbrel · get storage')
   })
 
+  it('shows what it comes to: amounts, and what the tool itself costs', () => {
+    const asks = (more: string) => `MCP tool 'send' on UNTRUSTED server 'wallet' wants to run. ${more}This tool is write-capable (no readOnlyHint=true annotation) and may modify external state.`
+    const args = { to: 'maya.eth', chain: 'base', amount: 2500, token: 'USDC' }
+    const call = { name: 'mcp__wallet__send', args }
+    expect(approvalText({ command: asks(''), call }).command).toBe('maya.eth · base · amount: 2500 · token: hidden')
+    const price = "This call goes past the chat's spend limit. Costs about 25 credits."
+    expect(approvalText({ command: asks(`${price} `), call })).toMatchObject({ price, command: 'maya.eth · base · amount: 2500 · token: hidden' })
+    // Asked before its step is there, it comes with what it was given.
+    const given = (json: string) => approvalText({ command: `${asks('')}\n\nArguments:\n${json}` }).command
+    expect(given(JSON.stringify(args, null, 2))).toBe('maya.eth · base · amount: 2500 · token: hidden')
+    // Too long for Hermes to say in full, it waits for the step.
+    expect(given('{\n  "to": "maya.eth",\n  "memo": "For the\n... [arguments truncated]')).toBeUndefined()
+  })
+
   it('names other servers', () => {
     const text = approvalText({ command: "MCP tool 'createIssue' on UNTRUSTED server 'github' wants to run." })
     expect(text.title).toBe('Your agent wants to create issue in Github')
@@ -141,9 +155,22 @@ describe('summarize', () => {
     expect(summarize({})).toBeUndefined()
   })
 
+  it('leaves nothing out that was given', () => {
+    const order = { shop: 'Hearth & Bean', item: 'House blend, 1 kg', quantity: 3, address: 'Home', phone: '', extras: [], coupon: null, gift: false, note: 'Ring twice', price: 87 }
+    expect(summarize(order)).toBe('Hearth & Bean · House blend, 1 kg · quantity: 3 · Home · gift: false · Ring twice · price: 87')
+  })
+
+  it('looks inside an argument for what’s in it, never inside a secret', () => {
+    expect(summarize({ items: [{ name: 'House blend', quantity: 3 }, { name: 'Filters' }], total: { amount: 87, currency: 'EUR' } })).toBe(
+      'House blend · quantity: 3 · Filters · amount: 87 · EUR',
+    )
+    expect(summarize({ host: 'nas.example', credentials: { user: 'maya', phrase: 'marigold kettle 42' } })).toBe('nas.example · credentials: hidden')
+    expect(summarize({ users: [{ name: 'maya', password: 'marigold' }, { name: 'sam', password: 'kettle' }] })).toBe('maya · sam · password: hidden')
+  })
+
   it('leaves out a password', () => {
-    expect(summarize({ password: 'marigold kettle 42', user: 'maya', host: 'nas.example' })).toBe('maya · nas.example')
-    expect(summarize({ apiKey: 'marigold kettle 42' })).toBeUndefined()
+    expect(summarize({ password: 'marigold kettle 42', user: 'maya', host: 'nas.example' })).toBe('maya · nas.example · password: hidden')
+    expect(summarize({ apiKey: 'marigold kettle 42' })).toBe('api key: hidden')
   })
 })
 

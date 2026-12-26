@@ -114,8 +114,9 @@ function describeAsk(id: string, method: string, p: Record<string, unknown>, sou
   if (card.routine) return plain
   const action = card.title.replace(/^Your agent wants to /, '')
   const generic = card.title === 'Your agent needs your OK'
+  // (A connected tool by what it does alone. What it was given can be a password to type, and a locked phone shows this.)
   const line = card.tool || (!generic && action !== 'run a command')
-    ? [action.replace(/^./, (c) => c.toUpperCase()), card.command].filter(Boolean).join(' · ')
+    ? [action.replace(/^./, (c) => c.toUpperCase()), !card.tool && card.command].filter(Boolean).join(' · ')
     : card.command || ''
   const words = lineOf(line)
   if (!words || UNSPECIFIC.test(words)) return { key, words: 'Needs your OK' }

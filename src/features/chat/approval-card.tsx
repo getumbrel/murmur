@@ -175,7 +175,7 @@ function Card({
       ) : item.routine ? (
         <RoutinePreview asked={item.routine} agentId={seed} picked={picked} onPick={setPicked} />
       ) : (
-        item.command && <Command text={item.command} prose={item.prose} />
+        (item.price || item.command) && <Command text={[item.price, item.command].filter(Boolean).join('\n')} prose={item.prose} />
       )}
 
       {(item.payment || item.choices.length > 0) && <div className="mt-4 flex flex-col gap-3 @min-[26rem]/card:flex-row @min-[26rem]/card:items-center">

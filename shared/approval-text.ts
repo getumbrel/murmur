@@ -28,6 +28,8 @@ export type ApprovalText = {
   title: string
   /** The exact command, or what the tool will act on. */
   command?: string
+  /** What using the tool costs, for one that has a price: "Costs about 25 credits." */
+  price?: string
   /** `command` is a sentence to read, not code. */
   prose?: boolean
   choices: ApprovalChoice[]
@@ -59,6 +61,10 @@ export type Request = {
   jobs?: unknown
 }
 
+// What Hermes adds for a tool with a price: "This call goes past the chat's spend limit. Costs about 25 credits. …"
+const PRICE = /wants to run\. ((?:This call goes past|Costs|Spend limit|This chat has used) .*?\.) (?:This tool is|Server-declared)/
+// And what it's asked with, for a card that gets here before the step does. (Cut short, it's left for the step to say.)
+const ARGUMENTS = /\n\nArguments:\n(\{[\s\S]*\})$/
 const UNTRUSTED = /^MCP tool '([^']+)' on UNTRUSTED server '([^']+)'/
 // Hermes's card fill: "Fill payment card 'Visa •••• 4242' on https://www.bestbuy.com".
 const PAYMENT = /^Fill payment card '(.+)' on ([a-z][a-z0-9+.-]*:\/\/\S+)$/
@@ -128,7 +134,8 @@ export function approvalText({
     const [, tool, server] = untrusted
     return {
       title: `${who} wants to ${words(tool)} ${placeOf(server)}`,
-      command: call && detailOf(call),
+      command: call ? detailOf(call) : summarize(ARGUMENTS.exec(command ?? '')?.[1]),
+      price: PRICE.exec(command ?? '')?.[1],
       choices: ONCE,
       tool,
     }
@@ -217,7 +224,25 @@ const SECRET = /pass(word|phrase|code|wd|key)|\b(pass|pwd|pin|t?otp|cvv|cvc|2fa|
 /** Whether an argument is a password or the like, by its name ("newPassword", "api_key"): never one to show. */
 export const isSecret = (name: string) => SECRET.test(words(name))
 
-/** What a tool call will act on, briefly: its paths, names or values. */
+/** Each argument given, by its name: the ones inside another too, unless that one's a secret. */
+function* each(args: object): Generator<[name: string, value: unknown]> {
+  for (const [name, value] of Object.entries(args)) {
+    if (value == null || value === '') continue
+    if (typeof value !== 'object' || isSecret(name)) yield [name, value]
+    else if (!Array.isArray(value)) yield* each(value)
+    else if (value.every((v) => typeof v !== 'object')) yield [name, value]
+    else for (const v of value) yield* each({ [name]: v })
+  }
+}
+
+/** An argument as a card shows it: a path or a name by itself, a number by what it counts. */
+function shown(name: string, value: unknown) {
+  if (typeof value === 'string') return value.trim()
+  if (!Array.isArray(value)) return `${words(name)}: ${value}`
+  return value.length > 3 ? `${value.slice(0, 3).join(', ')} and ${value.length - 3} more` : value.join(', ')
+}
+
+/** What a tool call will act on: each path, name or value it was given, since that's what the person says yes to. */
 export function summarize(args: unknown): string | undefined {
   let a = args
   if (typeof args === 'string') {
@@ -229,15 +254,12 @@ export function summarize(args: unknown): string | undefined {
   }
   if (!a || typeof a !== 'object' || Array.isArray(a)) return undefined
   const parts: string[] = []
-  for (const [key, value] of Object.entries(a as Record<string, unknown>)) {
-    if (isSecret(key)) continue
-    if (typeof value === 'string' && value.trim()) parts.push(value.trim())
-    else if (Array.isArray(value)) {
-      const items = value.filter((v): v is string => typeof v === 'string')
-      if (items.length)
-        parts.push(items.length > 3 ? `${items.slice(0, 3).join(', ')} and ${items.length - 3} more` : items.join(', '))
-    } else if (typeof value === 'number' || typeof value === 'boolean') parts.push(`${words(key)}: ${value}`)
-    if (parts.length === 2) break
+  // Named, never quoted: a "token" can be the coin that's being sent.
+  const secrets = new Set<string>()
+  for (const [name, value] of each(a)) {
+    if (isSecret(name)) secrets.add(words(name))
+    else parts.push(shown(name, value))
   }
-  return parts.join(' · ') || undefined
+  if (secrets.size) parts.push(`${[...secrets].join(', ')}: hidden`)
+  return parts.filter(Boolean).join(' · ') || undefined
 }

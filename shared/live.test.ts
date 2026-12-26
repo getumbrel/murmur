@@ -39,6 +39,11 @@ it('leaves questions, tool wording, missing choices and partial commands for the
     expect(liveAsk('id', method, { choices }, source)?.answers).toBeUndefined()
 })
 
+it('says what a connected tool does, never what it was given to type', () => {
+  const command = `MCP tool 'fill' on UNTRUSTED server 'chrome' wants to run. This tool is write-capable (no readOnlyHint=true annotation) and may modify external state.\n\nArguments:\n${JSON.stringify({ uid: '1_23', value: 'marigold kettle 42' }, null, 2)}`
+  expect(ask({ command })).toEqual({ key: expect.any(String), words: 'Fill in Chrome' })
+})
+
 it('requires the dashboard terminal rule and a complete printable line', () => {
   const command = 'rm -rf /tmp/demo'
   for (const change of [{ gateway: true }, { pattern_key: 'new' }, { pattern_keys: undefined },
