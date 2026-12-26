@@ -62,6 +62,8 @@ export type HermesConnection = {
   signIns?: SignInWay[]
   /** The name in its address can't be looked up where Murmur's server runs. Hermes itself may well be up. */
   nameNotFound?: true
+  /** Its Umbrel asks for the Umbrel login before it lets anything through to Hermes. */
+  umbrelLogin?: true
   /** Friendly, ready to show. */
   error?: string
 }

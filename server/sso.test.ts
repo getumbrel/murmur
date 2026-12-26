@@ -11,6 +11,7 @@ import {
   signInReturn,
   takeGrant,
 } from './sso.ts'
+import { UMBREL_LOGIN } from './unreachable.ts'
 
 describe('where a sign-in comes back to', () => {
   it('is Murmur’s server when the page is on its computer, as an IP literal', () => {
@@ -74,6 +75,8 @@ describe('signing in to a Hermes behind single sign-on', () => {
     redeemed: 0,
     /** HERMES_DASHBOARD_PUBLIC_URL, when it's set. */
     publicUrl: '',
+    /** Its Umbrel asks for the Umbrel login before anything gets to it. */
+    umbrelLogin: false,
     asked: 0,
   }
   const b64 = (b: Buffer) => b.toString('base64url')
@@ -81,6 +84,8 @@ describe('signing in to a Hermes behind single sign-on', () => {
     res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
   const fake = http.createServer(async (req, res) => {
     const path = new URL(req.url ?? '', 'http://x').pathname
+    if (hermes.umbrelLogin)
+      return res.writeHead(302, { location: `http://umbrel.local:2000/app-auth?origin=host&app=hermes-agent&path=${encodeURIComponent(req.url!)}` }).end()
     if (path === '/api/status')
       return send(res, 200, { version: '1.0.8', auth_required: true, auth_flows: hermes.flows })
     if (path === '/api/auth/providers') return send(res, 200, { providers: hermes.providers })
@@ -142,6 +147,7 @@ describe('signing in to a Hermes behind single sign-on', () => {
     hermes.flows = ['cookie', 'native_pkce']
     hermes.refreshes = true
     hermes.publicUrl = ''
+    hermes.umbrelLogin = false
   })
 
   const call = async (path: string, body?: unknown, origin = 'https://murmur.example.com') => {
@@ -221,6 +227,11 @@ describe('signing in to a Hermes behind single sign-on', () => {
       /^Murmur couldn’t find “hermes\.invalid”/,
     )
     expect((await call('/murmur/sign-in', { url: 'not a url' })).status).toBe(422)
+  })
+
+  it('says it’s the Umbrel’s login when that’s what answers', async () => {
+    hermes.umbrelLogin = true
+    expect(await call('/murmur/sign-in', { url: HERMES })).toEqual({ status: 422, body: { error: UMBREL_LOGIN } })
   })
 
   it('finishes with the address the sign-in ended on, pasted', async () => {

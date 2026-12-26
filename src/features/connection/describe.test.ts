@@ -44,6 +44,13 @@ describe('what to check when a server is out of reach', () => {
     ])
   })
 
+  it('is the Umbrel’s login when that’s what answers', () => {
+    const umbrel = { id: 'umbrel', url: 'http://umbrel.local:18790', status: 'unreachable', umbrelLogin: true } as const
+    const body = 'Your Umbrel asks for its login first. Update the Hermes Agent app on it to let Murmur in.'
+    expect(outOfReach(umbrel)).toEqual(['Can’t reach Hermes', body])
+    expect(outOfReach(umbrel, 'umbrel.local')).toEqual(['Can’t reach umbrel.local', body])
+  })
+
   it('is the app or Murmur itself for the ones they run, never a container’s name', () => {
     expect(outOfReach({ url: 'http://hermes-agent_web_1:9120', nameNotFound: true })).toEqual([
       'Can’t reach Hermes',

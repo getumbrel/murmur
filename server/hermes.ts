@@ -25,7 +25,7 @@ import { olderThan } from '../shared/native-app.ts'
 import { keyFor, type Sso, type Target } from './config.ts'
 import { dashboardOwner, localDashboard, type DashboardOwner } from './local-dashboard.ts'
 import { noteIfRestart } from './restarts.ts'
-import { UNREACHABLE, whyUnreachable } from './unreachable.ts'
+import { asksUmbrelLogin, UMBREL_LOGIN, UNREACHABLE, whyUnreachable } from './unreachable.ts'
 
 export type Mode = 'token' | 'password' | 'sso' | 'unknown'
 /** How a gated Hermes lets people in. */
@@ -51,6 +51,8 @@ export type ConnectionInfo = {
   signIns?: SignIn[]
   /** The name in its address couldn't be looked up here (unreachable.ts): nothing's known of Hermes itself. */
   nameNotFound?: true
+  /** Its Umbrel asks for the Umbrel login first (unreachable.ts), so nothing gets to Hermes from here. */
+  umbrelLogin?: true
   error?: string
 }
 
@@ -63,13 +65,16 @@ export function outdatedHermes(version: string) {
   return /^\d{4}\./.test(number) || olderThan(number, MIN_HERMES_VERSION)
 }
 
+/** What kept a request from ever getting to Hermes, for the app to say in its own words. */
+type InTheWay = Pick<ConnectionInfo, 'nameNotFound' | 'umbrelLogin'>
+
 export class ConnectError extends Error {
   status: Status
-  nameNotFound?: true
-  constructor(status: Status, message: string, nameNotFound?: true) {
+  inTheWay: InTheWay
+  constructor(status: Status, message: string, inTheWay: InTheWay = {}) {
     super(message)
     this.status = status
-    this.nameNotFound = nameNotFound
+    this.inTheWay = inTheWay
   }
 }
 
@@ -162,14 +167,17 @@ export function createHermes(target: Target) {
   }
 
   async function call(path: string, init: RequestInit = {}, timeout = 8000) {
+    let res: Response
     try {
       const deadline = AbortSignal.timeout(timeout)
       const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline
-      return await fetch(endpoint(path), { redirect: 'manual', ...init, signal })
+      res = await fetch(endpoint(path), { redirect: 'manual', ...init, signal })
     } catch (error) {
-      const why = await whyUnreachable(error, target.url)
-      throw new ConnectError('unreachable', why.error, why.nameNotFound)
+      const { error: words, ...inTheWay } = await whyUnreachable(error, target.url)
+      throw new ConnectError('unreachable', words, inTheWay)
     }
+    if (asksUmbrelLogin(res)) throw new ConnectError('unreachable', UMBREL_LOGIN, { umbrelLogin: true })
+    return res
   }
 
   const postJson = (path: string, body: unknown, headers: Record<string, string> = {}) =>
@@ -180,6 +188,12 @@ export function createHermes(target: Target) {
   function detect(): Promise<Mode> {
     return once('detect', async () => {
       const res = await call('/api/status', {}, 5000)
+      // Something in front of Hermes answered: that it's down (or still starting, as Hermes itself says too)…
+      if (res.status >= 502 && res.status <= 504) throw new ConnectError('unreachable', UNREACHABLE)
+      // …or that it's at the same address, with https.
+      const to = res.headers.get('location') ?? ''
+      if (base.protocol === 'http:' && /^https:.*\/api\/status$/.test(to) && URL.canParse(to) && new URL(to).hostname === base.hostname)
+        throw new ConnectError('unreachable', `Couldn’t reach Hermes there. Try ${to.slice(0, -'/api/status'.length)} instead.`)
       const body = (await res.json().catch(() => null)) as { version?: unknown; auth_required?: unknown; auth_flows?: unknown; can_update_hermes?: unknown } | null
       if (!res.ok || !body || typeof body.version !== 'string' || typeof body.auth_required !== 'boolean') {
         throw new ConnectError('unreachable', COPY.notHermes)
@@ -433,7 +447,7 @@ export function createHermes(target: Target) {
       if (signIns) info.signIns = signIns
       info.status = error instanceof ConnectError ? error.status : 'unreachable'
       info.error = error instanceof ConnectError ? error.message : UNREACHABLE
-      if (error instanceof ConnectError && error.nameNotFound) info.nameNotFound = true
+      if (error instanceof ConnectError) Object.assign(info, error.inTheWay)
     }
     // An update can take Hermes offline. Keep asking for it until a newer version answers.
     info.hermesVersion = version

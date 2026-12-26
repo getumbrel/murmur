@@ -135,7 +135,9 @@ export function createProxy(pick: Pick, { maxBody = MAX_PROXY_BODY }: { maxBody?
             return void send(true)
           }
           const type = String(up.headers['content-type'] ?? '')
-          if (MARKUP.test(type) && url.pathname !== DOWNLOAD) {
+          // Its data never redirects: this is a login in front of Hermes, and a page for the browser to follow it to.
+          const elsewhere = up.headers.location && Math.floor((up.statusCode ?? 0) / 100) === 3
+          if (elsewhere || (MARKUP.test(type) && url.pathname !== DOWNLOAD)) {
             up.destroy()
             return unavailable(res, 'Hermes sent a page where Murmur expected data.')
           }

@@ -1,10 +1,11 @@
 // @vitest-environment node
+import http from 'node:http'
 import { createServer, type AddressInfo } from 'node:net'
 import { lookup } from 'node:dns/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useEnv } from './config.ts'
 import { createHermes } from './hermes.ts'
-import { UNREACHABLE, whyUnreachable } from './unreachable.ts'
+import { asksUmbrelLogin, UMBREL_LOGIN, UNREACHABLE, whyUnreachable } from './unreachable.ts'
 
 vi.mock('node:dns/promises', () => ({ lookup: vi.fn() }))
 
@@ -79,4 +80,64 @@ it('tells the app, until the name is known again', async () => {
   const back = await hermes.check()
   expect(back.status).toBe('connected')
   expect(back.nameNotFound).toBeUndefined()
+})
+
+describe('an Umbrel that asks for its login first', () => {
+  const asked = 'http://umbrel.local:18790/api/sessions?limit=1'
+  /** The answer to a request for `asked` that sends it on to `to`. */
+  const sentOn = (to: string, status = 302) =>
+    Object.defineProperty(new Response(null, { status, headers: { location: to } }), 'url', { value: asked })
+  const login = (query: Record<string, string> = {}) =>
+    new URLSearchParams({ origin: 'host', app: 'hermes-agent', path: '/api/sessions?limit=1', ...query })
+
+  it('is known by where it sends every request: umbrelOS 2, and the ones before it', () => {
+    expect(asksUmbrelLogin(sentOn(`http://umbrel.local:2000/app-auth?${login()}`))).toBe(true)
+    expect(asksUmbrelLogin(sentOn(`https://umbrel.local:2000/app-auth?${login()}`))).toBe(true)
+    expect(asksUmbrelLogin(sentOn(`http://umbrel.local:2000/?${login()}`))).toBe(true)
+  })
+
+  it.each([
+    ['Hermes’s own sign-in', '/login?next=%2Fapi%2Fsessions'],
+    ['another app’s port on the Umbrel', `http://umbrel.local:2000/app-auth?${login({ app: 'nextcloud' })}`],
+    ['another login', `https://auth.example.com/app-auth?${login()}`],
+    ['another page at that port', 'http://umbrel.local:2000/'],
+    ['a login for something else', `http://umbrel.local:2000/app-auth?${login({ path: '/' })}`],
+    ['its https address', 'https://umbrel.local:18790/api/sessions?limit=1'],
+    ['nowhere', 'http://'],
+  ])('is never made out of %s', (_, to) => {
+    expect(asksUmbrelLogin(sentOn(to))).toBe(false)
+  })
+
+  it('keeps the sign-in, and is connected again once the login is off', async () => {
+    let on = false
+    const paths: string[] = []
+    const umbrel = http.createServer((req, res) => {
+      paths.push(req.url!)
+      const json = (body: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+      if (on) return res.writeHead(302, { location: `http://umbrel.local:2000/app-auth?${login({ path: req.url! })}` }).end()
+      if (req.url === '/api/status') return json({ version: '1.1.1', auth_required: true, auth_flows: ['native_pkce'] })
+      if (req.url === '/api/auth/providers') return json({ providers: [{ name: 'umbrel', supports_password: false }] })
+      if (req.url === '/auth/native/refresh') return json({ access_token: 'a2', refresh_token: 'r2', expires_at: Date.now() / 1000 + 3600 })
+      json({ sessions: [] })
+    })
+    await new Promise<void>((done) => umbrel.listen(0, '127.0.0.1', done))
+    const url = `http://127.0.0.1:${(umbrel.address() as AddressInfo).port}`
+    const hermes = createHermes({ id: 'umbrel', name: 'Umbrel', url, source: 'saved', sso: { provider: 'umbrel', refresh: 'r1' } })
+    try {
+      expect((await hermes.check()).status).toBe('connected')
+      on = true
+      // (Hermes turned its access away meanwhile, so it's due a new one: the login answers that too.)
+      hermes.reject((await hermes.restAuth()).credential)
+      expect(await hermes.check()).toMatchObject({ status: 'unreachable', umbrelLogin: true, error: UMBREL_LOGIN, mode: 'sso' })
+      await expect(hermes.socketAuth()).rejects.toMatchObject({ status: 'unreachable', message: UMBREL_LOGIN })
+      expect(paths).toContain('/auth/native/refresh')
+      on = false
+      const back = await hermes.check()
+      expect(back.status).toBe('connected')
+      expect(back).not.toHaveProperty('umbrelLogin')
+    } finally {
+      umbrel.closeAllConnections()
+      umbrel.close()
+    }
+  })
 })

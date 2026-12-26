@@ -38,7 +38,7 @@ import { candidateById } from './discovery.ts'
 import { authorizePath } from './hermes.ts'
 import { readJson, sendJson } from './http.ts'
 import { sendReturnPage } from './oauth-return.ts'
-import { whyUnreachable } from './unreachable.ts'
+import { asksUmbrelLogin, UMBREL_LOGIN, whyUnreachable } from './unreachable.ts'
 
 const SIGN_IN_RETURN = '/murmur/sign-in/return'
 
@@ -94,8 +94,10 @@ class SignInError extends Error {
 async function getJson(url: string, path: string): Promise<Record<string, unknown> | null> {
   try {
     const res = await fetch(`${url}${path}`, { redirect: 'manual', signal: AbortSignal.timeout(8000) })
+    if (asksUmbrelLogin(res)) throw new SignInError(422, UMBREL_LOGIN)
     return res.ok ? ((await res.json()) as Record<string, unknown>) : null
   } catch (error) {
+    if (error instanceof SignInError) throw error
     throw new SignInError(422, (await whyUnreachable(error, url)).error)
   }
 }

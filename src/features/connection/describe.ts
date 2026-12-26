@@ -45,6 +45,7 @@ export function outOfReach(c?: Partial<HermesConnection>, name?: string): [title
   if (isBuiltinHermes(c)) return ['Murmur’s built-in Hermes isn’t responding', 'Try restarting Murmur.']
   const title = `Can’t reach ${name ?? 'Hermes'}`
   if (isUmbrelHermes(c)) return [title, 'Make sure the Hermes Agent app is running on your Umbrel.']
+  if (c?.umbrelLogin) return [title, 'Your Umbrel asks for its login first. Update the Hermes Agent app on it to let Murmur in.']
   if (c?.nameNotFound && c.url) {
     const { hostname } = new URL(c.url)
     // A computer answers for its own ".local" name, and Docker for a container's while it runs. Those go when it's off.

@@ -361,6 +361,31 @@ describe('a Hermes with a password', () => {
   })
 })
 
+describe('an answer from in front of Hermes', () => {
+  /** What's at an address when asked how Hermes is. */
+  const asked = async (url: string, answer: () => Response) => {
+    vi.stubGlobal('fetch', vi.fn(async () => answer()))
+    const { status, error } = await createHermes({ ...target(), url }).check()
+    return { status, error }
+  }
+  const sentOn = (location: string) => () => new Response(null, { status: 301, headers: { location } })
+  const NOT_HERMES = { status: 'unreachable', error: 'That doesn’t look like a Hermes dashboard.' }
+
+  it('is a Hermes that’s down, or still starting', async () => {
+    for (const status of [502, 503, 504])
+      expect(await asked('https://hermes.example.com', () => new Response('<h1>Bad gateway</h1>', { status }))).toEqual({ status: 'unreachable', error: UNREACHABLE })
+  })
+
+  it('says to use https where that’s all it takes', async () => {
+    const better = (to: string) => ({ status: 'unreachable', error: `Couldn’t reach Hermes there. Try ${to} instead.` })
+    expect(await asked('http://hermes.example.com', sentOn('https://hermes.example.com/api/status'))).toEqual(better('https://hermes.example.com'))
+    expect(await asked('http://example.com/hermes', sentOn('https://example.com/hermes/api/status'))).toEqual(better('https://example.com/hermes'))
+    // Never to somewhere else.
+    for (const to of ['https://evil.example/api/status', 'https://hermes.example.com/login', '/api/status', 'https://'])
+      expect(await asked('http://hermes.example.com', sentOn(to))).toEqual(NOT_HERMES)
+  })
+})
+
 describe('the ways into a Hermes behind a sign-in', () => {
   const basic = { name: 'basic', supports_password: true }
   const oidc = { name: 'self-hosted', supports_password: false }

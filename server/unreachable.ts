@@ -11,6 +11,10 @@ import { builtinConfig, UMBREL_HOST } from './config.ts'
 
 export const UNREACHABLE = 'Couldn’t reach that address. Check that Hermes is running and the address is right.'
 
+// (Newer versions of the Hermes Agent app let Murmur through and check it themselves.)
+export const UMBREL_LOGIN =
+  'Your Umbrel asks for its login before it opens Hermes. Update the Hermes Agent app on your Umbrel, then try again.'
+
 /** How long a name may take to be found again. It was just looked up, so one that's known is known at once. */
 const KNOWN_MS = 1000
 
@@ -33,6 +37,25 @@ const isContainer = (hostname: string) => {
   return hostname === UMBREL_HOST || (!!builtin && hostname === new URL(builtin.url).hostname)
 }
 
+/**
+ * Whether umbrelOS answered instead of its Hermes Agent app, to ask for the Umbrel login. It sends every request on to
+ * its login page (umbrelOS 2: `:2000/app-auth?…`, before that `:2000/?…`) with the app's name and the very path that
+ * was asked for. All of it has to be there: any other answer isn't the Umbrel's, and is never called that.
+ */
+export function asksUmbrelLogin(res: Response): boolean {
+  const to = res.status === 302 ? res.headers.get('location') : null
+  if (!to || !URL.canParse(to) || !URL.canParse(res.url)) return false
+  const { port, pathname, searchParams: query } = new URL(to)
+  const asked = new URL(res.url)
+  return (
+    port === '2000' &&
+    (pathname === '/app-auth' || pathname === '/') &&
+    query.get('origin') === 'host' &&
+    query.get('app') === 'hermes-agent' &&
+    query.get('path') === asked.pathname + asked.search
+  )
+}
+
 /** Why a request to a Hermes failed: `nameNotFound` when its name couldn't be looked up. `url` as normalizeUrl left it. */
 export async function whyUnreachable(error: unknown, url: string): Promise<{ error: string; nameNotFound?: true }> {
   const { hostname, port, protocol } = new URL(url)
@@ -42,5 +65,7 @@ export async function whyUnreachable(error: unknown, url: string): Promise<{ err
     protocol === 'http:' && port
       ? `or try its IP address, like ${url.replace(`//${hostname}`, '//192.168.1.20')}.`
       : 'and that the name works on the computer running Murmur.'
-  return { error: `Murmur couldn’t find “${hostname}”. Check the spelling, ${next}`, nameNotFound: true }
+  // (Only the computer itself answers for its ".local" name, so one that's off can't be told from one misspelt.)
+  const check = hostname.endsWith('.local') ? 'Check that it’s on and the spelling is right,' : 'Check the spelling,'
+  return { error: `Murmur couldn’t find “${hostname}”. ${check} ${next}`, nameNotFound: true }
 }
