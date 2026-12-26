@@ -277,7 +277,7 @@ export type Row = {
   display_kind?: string | null
   /** `submission_id`: what the request was sent as (a group's turn names its room task there). */
   submission_id?: string
-  display_metadata?: { reactions?: unknown; submission_id?: unknown; error_surface?: unknown } | null
+  display_metadata?: { reactions?: unknown; submission_id?: unknown; error_surface?: unknown; notification_category?: unknown } | null
   /** What Hermes shows for your message when that isn't its content: one sent mid-reply, or carried inside a chat's summary. */
   display_content?: string | null
   /** Hermes's flag on a message that holds its summary of the chat so far. */
@@ -349,8 +349,12 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
       if (items.at(-1)?.kind !== 'compaction') items.push({ kind: 'compaction', id: key, status: 'done', speaker })
       continue
     }
-    // Hidden turns aren't for the person at all.
-    if (row.display_kind === 'hidden') continue
+    // A hidden row's words aren't for the person: a plugin goes over what the agent writes before anyone
+    // reads it, or a wake may leave nothing to say. What the agent did there still shows, as it did live.
+    // (Nothing showed of a turn Hermes muted, about a warning of its own.)
+    const hidden = row.display_kind === 'hidden'
+    const muted = row.display_metadata?.notification_category === 'diagnostic'
+    if (hidden && (muted || row.role !== 'assistant' || !row.tool_calls?.length)) continue
     // Hermes writing in the person's name: waking the agent (a helper back, say) or a note to the model.
     if (row.role === 'user' && !isYours(row)) {
       items.push(...wakeItems(row, key, errands, rows[n + 1]?.role === 'assistant', kept))
@@ -415,7 +419,7 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
         })
       }
       // The model writes before it calls tools: its words go first.
-      const text = (shown ?? row.content)?.trim()
+      const text = hidden ? '' : (shown ?? row.content)?.trim()
       if (text) {
         const reactions = reactionsOf(row.display_metadata?.reactions)
         items.push({ kind: 'assistant', id: key, text, streaming: false, at, speaker, rowId: row.id, reactions })

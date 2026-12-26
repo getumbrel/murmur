@@ -6,11 +6,14 @@
 //   [[silent]]             answer "[SILENT]" (a routine with nothing to report)
 //   [[tool: name {json}]]  call a tool with those arguments, then answer
 //                          "[[tool done]]" once Hermes sends back its result
+//                          (or "[SILENT]", with `[[silent]]`)
 //   [[tools: base64]]      call several tools one after another in the same
 //                          turn (base64 of [{name, args}], see `toolsTag`),
 //                          then answer "[[tools done]]", or a `[[say: text]]`
 //                          in the same message (streamed slowly with `[[slow]]`)
 //   [[think: text]]        think `text` first, before whatever it answers
+//   [[aside: text]]        write `text` beside each tool it calls, as many
+//                          models do ("Let me look.")
 //   [[slow: ms]]           stream the answer a word at a time, `ms` apart
 //   [[fail]]               refuse the request (400), an error Hermes won't retry
 //   [[limit: s]]           turn the request away at a usage limit (429) that
@@ -79,6 +82,9 @@ const promptTokens = (body: Body) => Number(newestAsk(body).match(/\[\[tokens:\s
 /** What it thinks before it answers, if the newest message has it think. */
 const thoughtFor = (body: Body) => (body.tools?.length ? newestAsk(body).match(/\[\[think:\s*([\s\S]*?)\]\]/)?.[1].trim() : undefined)
 
+/** What it writes beside a tool it calls, if the newest message has it write something. */
+const asideFor = (body: Body) => newestAsk(body).match(/\[\[aside:\s*([\s\S]*?)\]\]/)?.[1].trim()
+
 /** What to answer, from the newest message Hermes sent. Exported for the suite's own unit test. */
 function decide(body: Body): Reply {
   const messages = body.messages ?? []
@@ -102,16 +108,17 @@ function decide(body: Body): Reply {
     return { kind: 'text', text: asked.match(/\[\[say:\s*([\s\S]*?)\]\]/)?.[1].trim() ?? '[[tools done]]', delayMs }
   }
 
-  if (last?.role === 'tool') return { kind: 'text', text: '[[tool done]]' }
-
   const lastUser = newestAsk(body)
+  const silent = /\[\[silent\]\]/.test(lastUser)
+  if (last?.role === 'tool') return { kind: 'text', text: silent ? '[SILENT]' : '[[tool done]]' }
+
+  const tool = lastUser.match(/\[\[tool:\s*([\w.-]+)\s*(\{[\s\S]*?\})\s*\]\]/)
+  if (tool) return { kind: 'tool', name: tool[1], args: tool[2] }
   if (/\[\[fail\]\]/.test(lastUser)) return { kind: 'fail' }
   const limit = lastUser.match(/\[\[limit:\s*(\d+)(?:\s*x(\d+)\s+([\w-]+))?\s*\]\]/)
   if (limit) return { kind: 'limit', seconds: Number(limit[1]), ...(limit[2] && { times: Number(limit[2]) }), key: limit[3] ?? '' }
-  const tool = lastUser.match(/\[\[tool:\s*([\w.-]+)\s*(\{[\s\S]*?\})\s*\]\]/)
-  if (tool) return { kind: 'tool', name: tool[1], args: tool[2] }
   const delayMs = Number(lastUser.match(/\[\[slow:\s*(\d+)\s*\]\]/)?.[1] ?? 0) || undefined
-  if (/\[\[silent\]\]/.test(lastUser)) return { kind: 'text', text: '[SILENT]', delayMs }
+  if (silent) return { kind: 'text', text: '[SILENT]', delayMs }
   const say = lastUser.match(/\[\[say:\s*([\s\S]*?)\]\]/)
   return { kind: 'text', text: say ? say[1].trim() : 'pong', delayMs }
 }
@@ -256,10 +263,11 @@ export async function startFakeModel(port = 0) {
 
       const thought = thoughtFor(body)
       const thinking = thought && { reasoning_content: thought }
+      const aside = asideFor(body)
 
       if (reply.kind === 'text' && reply.waitMs) await sleep(reply.waitMs)
       if (!body.stream) {
-        const message = toolCall ? { role: 'assistant', content: null, tool_calls: [toolCall] } : { role: 'assistant', content: reply.kind === 'text' ? reply.text : '' }
+        const message = toolCall ? { role: 'assistant', content: aside ?? null, tool_calls: [toolCall] } : { role: 'assistant', content: reply.kind === 'text' ? reply.text : '' }
         return send(200, { id, object: 'chat.completion', created: 1, model, choices: [{ index: 0, message: { ...message, ...thinking }, finish_reason: finish }], usage })
       }
 
@@ -269,6 +277,7 @@ export async function startFakeModel(port = 0) {
       chunk({ role: 'assistant', content: '' })
       if (thinking) chunk(thinking)
       if (toolCall) {
+        if (aside) chunk({ content: aside })
         chunk({ tool_calls: [{ index: 0, ...toolCall }] })
       } else if (reply.kind === 'text') {
         const words = reply.delayMs ? reply.text.split(/(?<= )/) : [reply.text]

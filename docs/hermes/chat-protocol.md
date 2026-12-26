@@ -367,7 +367,7 @@ projection (`TranscriptMessage[]`) [live]:
     complete. Some actions may already have run; …";
   - `process_complete`: a synthetic user row when a background process finishes;
   - `skill_invocation`;
-  - `hidden`: such rows are never sent.
+  - `hidden`: such rows are never sent here. REST (B) has them.
 - `count` counts DB rows, so it can exceed `messages.length`.
 
 **B. REST `GET /api/sessions/{stored_id}/messages?profile=<p>[&limit=&offset=&order=latest|oldest]`** gives
@@ -377,6 +377,18 @@ the raw DB rows, paged, with the latest 500 by default [live]. Each row carries 
 - the tool row has `role:"tool"`, `tool_call_id`, `tool_name` and `content:"{\"output\": \"hello-from-murmur\\n2026\", \"exit_code\": 0, \"error\": null}"`;
 - other columns: `reasoning`, `codex_message_items` (a **JSON string** here, but a decoded list over RPC),
   `display_kind` and `api_content`, which is the model‑facing text with the injected Umbrel runtime context.
+
+**Hidden rows** come too, words and all, and what they mean depends on why Hermes hid them [live, 1.1.1]:
+
+| Why | Hidden rows | What showed live |
+|---|---|---|
+| A plugin goes over each reply first (`transform_llm_output` with `hold_stream`) | Assistant rows with words beside their calls. The tool rows aren't hidden, nor is the reply, saved as the plugin left it | What it thinks (if the agent shows that) and the steps, then the reply. Never the words beside a step |
+| A wake may leave the agent with nothing to say (since 1.0.7, in chats the gateway keeps) | Every assistant row of the turn, marked `display_metadata.pending_silence_turn` while it runs. They're unhidden at its end, unless the agent answered `[SILENT]` or nothing (`settled_silence_turn`) | The same, with no reply if it had nothing to say |
+| The turn is about a warning of Hermes's own, such as one helper failing ahead of the rest, and `display.suppress_warning_notifications` is on | Every row, tool rows too, marked `display_metadata.notification_category:"diagnostic"` | No step and no word, only the turn's start and end |
+| It was sent with `display_kind:"hidden"` ([§3.1](#31-promptsubmit--live)) | The user row | Its reply |
+
+So a chat read back keeps the steps of the first two, and what was thought before them, without the words,
+and nothing of the third (`rowsToItems` in `src/state/chats.ts`).
 
 **Recommendation:** render from REST (B) to get full tool results and paging. Use RPC history only for a quick
 first paint.

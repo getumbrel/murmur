@@ -74,6 +74,12 @@ describe('reading a turn from an agent’s copy', () => {
     expect(turns[1].steps[0]).toMatchObject({ callId: 'call_1', page: 'https://example.com/flights' })
   })
 
+  it('keeps the steps of a turn whose words a plugin went over first', () => {
+    const held = { ...call(2, 'call_1', 'https://example.com/flights'), content: 'Let me look.', display_kind: 'hidden' }
+    const [turn] = turnsIn([request(1, 'dtask:a'), held, result(3, 'call_1'), said(4, 'Found one.')])
+    expect(ids(turn.steps)).toEqual(['tool-call_1 done'])
+  })
+
   it('reads rows before the first request as the end of the turn the agent was on, when it knows which', () => {
     const tail = [result(5, 'call_1'), call(6, 'call_2', 'https://example.com/b')]
     expect(turnsIn(tail)).toEqual([])
