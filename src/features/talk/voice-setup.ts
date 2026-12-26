@@ -304,7 +304,7 @@ export function voiceSetupError(e: unknown, keyed = false, service = 'ElevenLabs
     return `Turn on ${permission} for this key in ${service}`
   }
   if (/not installed/i.test(raw)) return `This Hermes can’t use ${service} yet`
-  if (/quota_exceeded|insufficient_quota|paid_plan|payment_required|payment_issue|credits|\b402\b/i.test(raw)) return `Your ${service} plan doesn’t cover this`
+  if (/quota_exceeded|insufficient_quota|paid_plan|payment_required|payment_issue|credit|(spend|usage)_limit|\b402\b/i.test(raw)) return `Your ${service} plan doesn’t cover this`
   if (/invalid_api_key|api key (is invalid|must)|unauthorized|\b401\b|\b403\b/i.test(raw)) return 'That key didn’t work'
   if (/connect|timed? ?out|resolve|network|unreachable|\b50[234]\b/i.test(raw)) return `Couldn’t reach ${service}, try again`
   return keyed ? 'Couldn’t check that key, try again' : 'Couldn’t switch, try again'

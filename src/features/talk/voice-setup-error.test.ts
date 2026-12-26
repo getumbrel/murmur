@@ -49,6 +49,13 @@ describe('what setting up a voice says when it fails', () => {
     expect(tried('Not checked', 'OpenAI')).toBe('Couldn’t check that key, try again')
   })
 
+  it('knows every way OpenAI says an account can’t pay for it', () => {
+    const codes = ['credit_balance_exhausted', 'organization_spend_limit_exceeded', 'project_spend_limit_exceeded', 'api_key_spend_limit_exceeded', 'organization_usage_limit_exceeded']
+    for (const code of codes) expect(voiceSetupError(new Error(`HTTP 429 ${code} speech_to_text`), true, 'OpenAI'), code).toBe('Your OpenAI plan doesn’t cover this')
+    // Too many requests at once is not that.
+    expect(voiceSetupError(new Error('HTTP 429 rate_limit_exceeded speech_to_text'), true, 'OpenAI')).toBe('Couldn’t check that key, try again')
+  })
+
   it('falls back on what it was doing', () => {
     expect(said('Something else')).toBe('Couldn’t check that key, try again')
     expect(said('Something else', false)).toBe('Couldn’t switch, try again')

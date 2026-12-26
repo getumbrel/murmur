@@ -29,8 +29,8 @@ describe('trying a key on OpenAI', () => {
   })
 
   it('recognises an account out of credit', async () => {
-    const send = answers(reply(429, { error: { code: 'insufficient_quota' } }))
-    expect(await checkKey('openai', KEY, send)).toEqual({ ok: false, detail: 'HTTP 429 insufficient_quota speech_to_text' })
+    const send = answers(reply(429, { error: { type: 'insufficient_quota', code: 'credit_balance_exhausted' } }))
+    expect(await checkKey('openai', KEY, send)).toEqual({ ok: false, detail: 'HTTP 429 credit_balance_exhausted speech_to_text' })
   })
 })
 
