@@ -8,7 +8,7 @@
 // state here is Hermes's.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { activeVoice, chainedVoice, type ToolsetConfig } from '@shared/voice.ts'
+import { activeVoice, chainedVoice, OPENAI_HEARING, type ToolsetConfig } from '@shared/voice.ts'
 import { askMurmur } from '@/hermes/murmur'
 import { api } from '@/hermes/rest'
 import { liveStatus, type LiveStatus } from './live'
@@ -29,9 +29,6 @@ const PAIRS: Record<Pair, { stt: string; tts: string; key?: string }> = {
   openai: { stt: 'OpenAI', tts: 'OpenAI TTS', key: 'VOICE_TOOLS_OPENAI_KEY' },
   elevenlabs: { stt: 'ElevenLabs Scribe', tts: 'ElevenLabs', key: 'ELEVENLABS_API_KEY' },
 }
-
-/** OpenAI's transcription model for completed audio (July 2026); `gpt-live-transcribe` is its streaming twin. */
-const OPENAI_STT = 'gpt-transcribe'
 
 const LOCAL_TTS = new Set(['Piper', 'KittenTTS', 'NeuTTS'])
 
@@ -220,7 +217,7 @@ export async function chooseVoice(profile: string, choice: VoiceChoice, opts: { 
   await api.put(`/api/tools/toolsets/tts/provider?${q(profile)}`, { provider: pair.tts })
   if (choice === 'local') await setLanguage(profile, opts.language ?? LANGUAGES[0])
   // Calls use the live voice; dictation and Read aloud still use these, with OpenAI's newest for hearing a finished turn.
-  if (choice === 'openai') await api.put(`/api/config?${q(profile)}`, { config: { stt: { openai: { model: OPENAI_STT } } } })
+  if (choice === 'openai') await api.put(`/api/config?${q(profile)}`, { config: { stt: { openai: { model: OPENAI_HEARING } } } })
 }
 
 /**

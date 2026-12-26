@@ -6,23 +6,31 @@ const reply = (status: number, body: unknown = {}) => new Response(JSON.stringif
 const answers = (...responses: Response[]) => vi.fn(async () => responses.shift() ?? reply(500)) as unknown as typeof fetch & { mock: { calls: [string, RequestInit][] } }
 
 describe('trying a key on OpenAI', () => {
-  it('passes a key that can speak', async () => {
-    const send = answers(reply(200))
+  it('passes a key that can listen, on a moment of silence', async () => {
+    const send = answers(reply(200, { text: '' }))
     expect(await checkKey('openai', KEY, send)).toEqual({ ok: true })
-    const [url, init] = send.mock.calls[0]
-    expect(url).toBe('https://api.openai.com/v1/audio/speech')
+    // Never its text-to-speech, which is gone from 6 January 2027.
+    expect(send.mock.calls.map(([url]) => url)).toEqual(['https://api.openai.com/v1/audio/transcriptions'])
+    const [, init] = send.mock.calls[0]
     expect((init.headers as Record<string, string>).authorization).toBe(`Bearer ${KEY}`)
+    const form = init.body as FormData
+    expect(form.get('model')).toBe('gpt-transcribe')
+    const wav = Buffer.from(await (form.get('file') as File).arrayBuffer())
+    expect([wav.toString('latin1', 0, 4), wav.toString('latin1', 8, 15), wav.toString('latin1', 36, 40)]).toEqual(['RIFF', 'WAVEfmt', 'data'])
+    expect([wav.readUInt32LE(4) + 8, wav.readUInt32LE(40) + 44]).toEqual([wav.length, wav.length])
+    // Its length over its bytes a second: OpenAI turns away anything under a tenth of one.
+    expect(wav.readUInt32LE(40) / wav.readUInt32LE(28)).toBe(0.5)
   })
 
   it('says why it refused, without repeating what the service said', async () => {
     const send = answers(reply(401, { error: { message: `Incorrect API key provided: ${KEY}`, code: 'invalid_api_key' } }))
     const checked = await checkKey('openai', KEY, send)
-    expect(checked).toEqual({ ok: false, detail: 'HTTP 401 invalid_api_key text_to_speech' })
+    expect(checked).toEqual({ ok: false, detail: 'HTTP 401 invalid_api_key speech_to_text' })
   })
 
   it('recognises an account out of credit', async () => {
     const send = answers(reply(429, { error: { code: 'insufficient_quota' } }))
-    expect(await checkKey('openai', KEY, send)).toEqual({ ok: false, detail: 'HTTP 429 insufficient_quota text_to_speech' })
+    expect(await checkKey('openai', KEY, send)).toEqual({ ok: false, detail: 'HTTP 429 insufficient_quota speech_to_text' })
   })
 })
 

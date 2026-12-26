@@ -41,8 +41,8 @@ describe('what setting up a voice says when it fails', () => {
 
   it('names the service a replacement key was tried on', () => {
     const tried = (detail: string, service: string) => voiceSetupError(new Error(detail), true, service)
-    expect(tried('HTTP 401 invalid_api_key text_to_speech', 'OpenAI')).toBe('That key didn’t work')
-    expect(tried('HTTP 429 insufficient_quota text_to_speech', 'OpenAI')).toBe('Your OpenAI plan doesn’t cover this')
+    expect(tried('HTTP 401 invalid_api_key speech_to_text', 'OpenAI')).toBe('That key didn’t work')
+    expect(tried('HTTP 429 insufficient_quota speech_to_text', 'OpenAI')).toBe('Your OpenAI plan doesn’t cover this')
     expect(tried('connect failed', 'OpenAI')).toBe('Couldn’t reach OpenAI, try again')
     expect(tried('HTTP 401 missing_permissions speech_to_text', 'ElevenLabs')).toBe('Turn on Speech to Text for this key in ElevenLabs')
     expect(tried('invalid_api_key', 'ElevenLabs')).toBe('That key didn’t work')

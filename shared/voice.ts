@@ -17,6 +17,12 @@ export function chainedVoice(stt: Provider | undefined, tts: Provider | undefine
   return ready(stt) && ready(tts) && tts?.tts_provider !== 'edge'
 }
 
+/**
+ * OpenAI's model for a finished recording (July 2026); `gpt-live-transcribe` is its streaming twin. An agent on an
+ * OpenAI key hears dictation with it, and a new key is tried on it.
+ */
+export const OPENAI_HEARING = 'gpt-transcribe'
+
 /** The agent decides when the call is over, in whatever language it's in: no phrases to match. */
 export const HANGUP_NOTE =
   '(When the person is ending the call (saying goodbye, or that is all for now), answer with a short goodbye in their language and ' +

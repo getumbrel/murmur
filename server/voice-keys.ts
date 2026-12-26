@@ -1,8 +1,10 @@
 // A voice's new API key, tried on the service itself before it takes the place
 // of one that works. Hermes can only use a key it has saved, and a key saved
 // over another is gone for good: Murmur can't read the old one back. So this
-// does here what setting up a voice does through Hermes: says a word, and for
-// ElevenLabs, which hears on a call too, listens to it.
+// tries it on what the voice will use it for. ElevenLabs says a word and
+// listens to it. OpenAI listens to a moment of silence, and isn't asked to
+// speak: its text-to-speech models stop on 6 January 2027, and what replaces
+// them only talks over a live connection.
 //
 //   POST /murmur/voice/check-key {service, key} → {ok: true} | {ok: false, detail}
 //
@@ -11,18 +13,19 @@
 // voiceSetupError: never its words, which can repeat the key.
 
 import type http from 'node:http'
+import { OPENAI_HEARING } from '../shared/voice.ts'
 import { readJson, sendJson } from './http.ts'
 
 const OPENAI = 'https://api.openai.com/v1'
 const ELEVENLABS = 'https://api.elevenlabs.io/v1'
-/** What Hermes uses when an agent has chosen nothing else (tools/tts_tool_*.py, transcription_common.py). */
-const OPENAI_MODEL = 'gpt-4o-mini-tts'
-const OPENAI_VOICE = 'alloy'
+/** What Hermes uses when an agent has chosen nothing else (speech/synthesis/providers.py, speech/transcription/settings.py). */
 const ELEVENLABS_VOICE = 'pNInz6obpgDQGcFmaJgB'
 const ELEVENLABS_MODEL = 'eleven_multilingual_v2'
 const ELEVENLABS_HEARING = 'scribe_v2'
 
 const WORD = 'Hello.'
+/** Half a second of silence as a WAV: the header, then 8-bit samples at 8 kHz. */
+const SILENCE = Buffer.concat([Buffer.from('UklGRsQPAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YaAPAAA=', 'base64'), Buffer.alloc(4000, 0x80)])
 const PATIENCE = 20_000
 
 /** No spaces or control characters: anything else can't be a key, and can't go in a header. */
@@ -40,13 +43,16 @@ async function refused(res: Response, step: string): Promise<Checked> {
 }
 
 async function openai(key: string, send: Fetch): Promise<Checked> {
-  const res = await send(`${OPENAI}/audio/speech`, {
+  const form = new FormData()
+  form.set('model', OPENAI_HEARING)
+  form.set('file', new Blob([SILENCE], { type: 'audio/wav' }), 'silence.wav')
+  const heard = await send(`${OPENAI}/audio/transcriptions`, {
     method: 'POST',
-    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ model: OPENAI_MODEL, voice: OPENAI_VOICE, input: WORD }),
+    headers: { authorization: `Bearer ${key}` },
+    body: form,
     signal: AbortSignal.timeout(PATIENCE),
   })
-  return res.ok ? { ok: true } : refused(res, 'text_to_speech')
+  return heard.ok ? { ok: true } : refused(heard, 'speech_to_text')
 }
 
 async function elevenlabs(key: string, send: Fetch): Promise<Checked> {
