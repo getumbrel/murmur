@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHermes, outdatedHermes, waysIn } from './hermes.ts'
+import { UNREACHABLE } from './unreachable.ts'
 
 // A Hermes started with just `hermes dashboard`: until its gateway first runs
 // there's no session store, and browsing sessions answers 503 saying so
@@ -233,7 +234,7 @@ describe('a Hermes with a password', () => {
    * browser's cookies. Begun as an app's, it ends in a code for tokens that work on their own.
    */
   function withPassword({ publicUrl = '' } = {}) {
-    const state = { password: 'right', begun: new Map<string, string>(), codes: new Map<string, string>(), access: new Set<string>(), refresh: new Set<string>(), asks: 0, n: 0 }
+    const state = { password: 'right', frozen: false, begun: new Map<string, string>(), codes: new Map<string, string>(), access: new Set<string>(), refresh: new Set<string>(), asks: 0, n: 0 }
     const json = (status: number, body: unknown, cookies: string[] = []) =>
       new Response(JSON.stringify(body), { status, headers: [['content-type', 'application/json'], ...cookies.map((c): [string, string] => ['set-cookie', c])] })
     const tokens = () => {
@@ -261,6 +262,8 @@ describe('a Hermes with a password', () => {
           return new Response(null, { status: 302, headers: { location: '/login', 'set-cookie': `hermes_session_pkce_b7dd404ef0fcd08f=${id}; HttpOnly; Max-Age=600; Path=/; SameSite=lax` } })
         }
         case '/auth/password-login': {
+          // It never answers, until the request is given up on.
+          if (state.frozen) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
           state.asks++
           if (body.password !== state.password) return json(401, { detail: 'Invalid credentials' })
           const id = headers.get('cookie')?.match(/^hermes_session_pkce_b7dd404ef0fcd08f=([^;]+)$/)?.[1]
@@ -318,6 +321,19 @@ describe('a Hermes with a password', () => {
     // Each try from the form is a Hermes of its own. Hermes lets an address begin eight sign-ins in ten minutes.
     for (let i = 0; i < 12; i++) expect(await createHermes(me(`guess ${i}`, to)).check()).toMatchObject(wrong)
     expect(fake.state.begun.size).toBe(1)
+    expect(await createHermes(me('right', to)).check()).toMatchObject(connected)
+    expect(fake.state.begun.size).toBe(0)
+  })
+
+  it('signs in once Hermes answers again, however often it hasn’t', async () => {
+    const fake = withPassword()
+    vi.stubGlobal('fetch', fake.fetch)
+    const to = { ...target(), url: 'http://192.0.2.7:9119' }
+    fake.state.frozen = true
+    for (let i = 0; i < 12; i++) expect(await createHermes(me('right', to)).check()).toMatchObject({ status: 'unreachable', error: UNREACHABLE })
+    // The one it began the first time is still good, and stays the only one.
+    expect(fake.state.begun.size).toBe(1)
+    fake.state.frozen = false
     expect(await createHermes(me('right', to)).check()).toMatchObject(connected)
     expect(fake.state.begun.size).toBe(0)
   })

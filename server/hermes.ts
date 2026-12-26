@@ -262,17 +262,17 @@ export function createHermes(target: Target) {
         )
       }
       provider = await pickProvider()
-      const left = leftOpen.get(target.url)
-      leftOpen.delete(target.url)
-      let begun = left ?? (await begin())
+      // Kept until Hermes has used it: an answer that never came may have left it open there too.
+      let begun = leftOpen.get(target.url) ?? (await begin())
+      leftOpen.set(target.url, begun)
       const ask = () => postJson('/auth/password-login', { provider, ...target.credentials }, { cookie: begun.cookie })
       let res = await ask()
-      if (left && res.status === 400) {
-        // It timed out, or Hermes has restarted since.
-        begun = await begin()
+      if (res.status === 400) {
+        // Used, timed out, or Hermes has restarted since.
+        leftOpen.set(target.url, (begun = await begin()))
         res = await ask()
       }
-      if (!res.ok) leftOpen.set(target.url, begun)
+      if (res.ok) leftOpen.delete(target.url)
       if (res.status === 401) throw new ConnectError('bad-login', COPY.badLogin)
       if (res.status === 429) throw new ConnectError('bad-login', COPY.rateLimited)
       if (res.status === 404) throw new ConnectError('needs-login', COPY.unsupported)
