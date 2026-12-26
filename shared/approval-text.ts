@@ -212,7 +212,7 @@ function words(name: string) {
     .toLowerCase()
 }
 
-const SECRET = /pass(word|phrase|code|wd)|\bpwd\b|secret|token|credential|\b(pin|otp|cvv|cvc)\b|(api|access|private|license) ?key/
+const SECRET = /pass(word|phrase|code|wd|key)|\b(pass|pwd|pin|t?otp|cvv|cvc|2fa|mfa|psk)\b|secret|token|credential|(api|access|private|license|encryption|signing|ssh) ?key|\b(verification|security|auth|authentication|login|sms|backup|recovery|confirmation|one time) code\b/
 
 /** Whether an argument is a password or the like, by its name ("newPassword", "api_key"): never one to show. */
 export const isSecret = (name: string) => SECRET.test(words(name))

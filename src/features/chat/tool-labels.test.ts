@@ -271,18 +271,36 @@ describe('what an agent types or signs in with', () => {
     expect(toolLabel('browser_press', { key: '4' }, '4')).toEqual({ label: 'Pressing a key', category: 'browser' })
     expect(toolLabel('computer_use', { action: 'type', text: password }, password)).toEqual({ label: 'Using a computer', category: 'machine' })
     expect(didSummary(['computer_use', 'computer_use'])).toBe('Used a computer')
+    // Hermes sums up a step on its page beside the chat as what was typed there.
+    const page = toolLabel('drive_preview', { action: 'type', text: password }, password)
+    expect(page).toEqual({ label: 'Using the page', category: 'browser' })
+    expect(pastLabel(page.label)).toBe('Used the page')
   })
 
   it('stays out of one that Hermes sums up as the code it runs', () => {
     const code = 'press_key("4"); press_key("8")'
     expect(toolLabel('browser_exec', { code }, code).label).toBe('Using the browser')
     // (A helper's step has only the summary.)
-    expect(toolLabel('browser_exec', undefined, code).label).toBe('Using the browser')
+    for (const summary of [code, `pin = "${password}"`, `{"pin": "${password}"}`])
+      expect(toolLabel('browser_exec', undefined, summary).label).toBe('Using the browser')
     expect(toolLabel('browser_exec', undefined, 'Signing in to example.com').label).toBe('Signing in to example.com')
   })
 
   it('stays out of what a connected tool was given', () => {
-    for (const [tool, args] of Object.entries({ type_text: { text: password }, fill: { uid: '1_23', value: password }, browser_press_key: { key: '4' } }))
+    for (const [tool, args] of Object.entries({
+      type_text: { text: password },
+      fill: { uid: '1_23', value: password },
+      browser_press_key: { key: '4' },
+      browser_handle_dialog: { accept: true, promptText: password },
+      set_clipboard: { text: password },
+      browser_evaluate: { expr: password },
+      stagehand_act: { action: `type ${password} into the password field` },
+      // By the argument, whatever the tool is called.
+      interact_with_process: { pid: 42, input: password },
+      select_option: { value: password },
+      run: { script: password },
+      start_process: { command: `login --password "${password}"` },
+    }))
       expect(toolLabel(`mcp__chrome__${tool}`, args).detail).toBe('Chrome')
     expect(toolLabel('mcp__nas__create_user', { password, name: 'maya' })).toMatchObject({ label: 'Creating user', detail: 'maya' })
     for (const key of ['newPassword', 'api_key', 'access_token', 'licenseKey', 'pin'])

@@ -52,6 +52,8 @@ const RULES: Record<string, Rule> = {
   browser_vision: { label: 'Looking at the page', category: 'vision' },
   browser_get_images: { label: 'Collecting images', category: 'browser' },
   browser_close: { label: 'Closing the browser', category: 'browser' },
+  // Hermes Desktop's page beside the chat: one tool that clicks, scrolls and types.
+  drive_preview: { label: 'Using the page', category: 'browser' },
   // Hermes at a computer's own keyboard and mouse: one tool for all of it, typing included.
   computer_use: { label: 'Using a computer', category: 'machine' },
 

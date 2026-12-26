@@ -271,8 +271,11 @@ function umbrelLabel(server: string, tool: string, a: Args): ToolLabel | undefin
   return undefined
 }
 
-/** Connected tools that type, by their names: "type_text", "fill", "press_key". */
-const TYPES = /\b(type|fill|enter|press|keys?|input)\b/
+/** Connected tools that type, by their names: "type_text", "fill", "press_key", "set_clipboard", "evaluate_script". */
+const TYPES = /\b(type|fill|enter|press|keys?|input|paste|clipboard|dialog|evaluate|act)\b/
+
+/** Arguments that hold what's typed, or the code or command that types it, whatever their tool is called. */
+const TYPED = /\b(input|stdin|value|function|script|code|expression|javascript|js|command|cmd)\b/
 
 function connected(name: string, args: Args): ToolLabel | undefined {
   const m = MCP.exec(name)
@@ -286,7 +289,7 @@ function connected(name: string, args: Args): ToolLabel | undefined {
   const known = VERBS[verb]
   const label = known ? [known[0], ...rest].join(' ') : humanize(m[2])
   // The first thing it was given to act on.
-  const given = TYPES.test(words) ? undefined : Object.entries(args).find(([key, value]) => str(value) && !isSecret(key))
+  const given = TYPES.test(words) ? undefined : Object.entries(args).find(([key, value]) => str(value) && !isSecret(key) && !TYPED.test(humanize(key).toLowerCase()))
   return { label, category: 'other', detail: clip(str(given?.[1]) ?? serverName(m[1])) }
 }
 
@@ -476,7 +479,7 @@ function connectorLabel(calls: { name: string }[]): ToolLabel | undefined {
 function browserCodeLabel(a: Args, preview?: string): ToolLabel {
   const code = str(a.code) ?? ''
   // (Without a comment, Hermes's own summary is the code.)
-  const step = str(code.match(/^\s*#\s*(.+)/)?.[1]) ?? (/\w\(/.test(preview ?? '') ? undefined : str(preview))
+  const step = str(code.match(/^\s*#\s*(.+)/)?.[1]) ?? (/\w\(|[=[\]{}]/.test(preview ?? '') ? undefined : str(preview))
   const opened = [...code.matchAll(/\b(?:new_tab|goto_url)\(\s*(['"])(.+?)\1/g)].map((m) => m[2])
   const to = opened[0]
   // Where it ends up is the last page it opens.

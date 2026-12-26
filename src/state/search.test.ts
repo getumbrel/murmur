@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
-import { parseSnippet, quoteOf, searchActions, useSearchStore } from './search'
+import { QueryClient } from '@tanstack/react-query'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { api } from '@/hermes/rest'
+import { parseSnippet, quoteOf, searchActions, searchAgent, useSearchStore } from './search'
 
 it('keeps a search begun in the sidebar open when Home takes over', () => {
   searchActions.set('river')
@@ -49,4 +51,40 @@ it('quotes the last thing said with what was typed', () => {
   expect(quoteOf(lines, 'gas hob')).toEqual({ role: 'assistant', snippet: 'Good: the hob can stay on >>>gas<<<.' })
   expect(quoteOf(lines.slice(0, 1), 'gas hob')).toEqual({ role: 'user', snippet: 'We’re keeping the >>>gas hob<<<' })
   expect(quoteOf(lines, 'oven')).toBeUndefined()
+})
+
+describe('a hit in what the agent ran or typed', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  /** What a search for `q` shows, when Hermes's best hit is `snippet` and this is what was said in the chat. */
+  const find = async (q: string, snippet: string, said: string[]) => {
+    const get = vi.spyOn(api, 'get').mockImplementation(async (path) =>
+      path.startsWith('/api/sessions/search')
+        ? { results: [{ session_id: 'c1', title: 'Coffee', role: 'assistant', snippet, last_active: 1000 }] }
+        : { messages: said.map((content) => ({ role: 'assistant', content })) })
+    const [found] = await searchAgent(new QueryClient(), { id: 'atlas', name: 'Atlas', role: '', isDefault: true, hue: 250 }, q)
+    const chatRead = get.mock.calls.some(([path]) => path.includes('/messages?'))
+    return { shows: found?.snippet.map(({ text }) => text).join(''), chatRead }
+  }
+
+  it('gives way to what was said in the chat', async () => {
+    // Cut out of the middle of a command, or of a page's code.
+    for (const snippet of [
+      '...login --user maya --password \\"marigold >>>kettle<<< 42\\" && curl -s https://hearth.example...',
+      "...querySelector('#pin').value = 'marigold >>>kettle<<< 42'; document.forms[0].submit()...",
+      '...export PIN="marigold >>>kettle<<< 42"\\nsh order.sh...',
+    ])
+      expect(await find('kettle', snippet, ['The kettle ships on Friday.'])).toEqual({ shows: 'The kettle ships on Friday.', chatRead: true })
+  })
+
+  it('isn’t one when nobody said it', async () => {
+    expect((await find('kettle', '...PIN="marigold >>>kettle<<< 42"; sh order.sh...', ['Your order is in.'])).shows).toBeUndefined()
+  })
+
+  it('is never mistaken for words, which stand as Hermes found them', async () => {
+    expect(await find('kettle', '...the gooseneck >>>kettle<<<: $79 (was $95), ships Friday...', [])).toEqual({
+      shows: '…the gooseneck kettle: $79 (was $95), ships Friday…',
+      chatRead: false,
+    })
+  })
 })

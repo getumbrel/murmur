@@ -122,7 +122,12 @@ const behindTheScenes = (h: Hit) =>
  * with your messages, and the agent writes in those notes as it works.
  */
 const maybeTold = (h: Hit, inProject: boolean) =>
-  inProject ? h.role === 'user' || behindTheScenes(h) : h.role === 'user' && toldNotSaid(h.snippet ?? '')
+  inProject ? h.role === 'user' || behindTheScenes(h) : h.role === 'user' ? toldNotSaid(h.snippet ?? '') : maybeTyped(h)
+
+// Out of the middle of a long command or page code there's no JSON left to know it by.
+const CODE_LIKE = /\\[nrt"'\\]|&&|\|\||\$[({]|[;{}]\s|=\s*["'([]|["'`]\s*\)/
+/** Whether a hit may be what the agent ran or typed: Hermes searches its calls along with its words. */
+const maybeTyped = (h: Hit) => h.role === 'assistant' && CODE_LIKE.test(h.snippet ?? '')
 
 type Line = { role: 'user' | 'assistant'; text: string }
 
@@ -166,7 +171,8 @@ function markedIn(text: string, q: string): SnippetPart[] | undefined {
   ])
 }
 
-async function searchAgent(qc: QueryClient, agent: Agent, q: string, signal?: AbortSignal): Promise<SearchResult[]> {
+/** The chats with one agent whose words hold `q`. */
+export async function searchAgent(qc: QueryClient, agent: Agent, q: string, signal?: AbortSignal): Promise<SearchResult[]> {
   const params = new URLSearchParams({ q, profile: agent.id, limit: String(PER_AGENT), exclude_sources: HIDDEN_SOURCES.join(',') })
   const res = await api.get<{ results?: Hit[] }>(`/api/sessions/search?${params}`, { signal })
   // Hermes gives one hit per chat, its best. When that may not have been said, the chat itself is asked for one that was.
