@@ -1,23 +1,13 @@
 // How Murmur's server finds and signs in to a Hermes (server/hermes.ts): the
-// public status probe, password sign-in, token refresh and socket tickets.
+// public status probe, password sign-in, token refresh and socket tickets, at
+// its dashboard and at its Webapp.
 
-import { describe, expect, inject, it } from 'vitest'
-import { MIN_HERMES_VERSION, outdatedHermes, readCookies } from '../../server/hermes.ts'
+import { describe, expect, inject, it, vi } from 'vitest'
+import { createHermes, MIN_HERMES_VERSION, outdatedHermes } from '../../server/hermes.ts'
 import { HERMES_PASSWORD, HERMES_USERNAME } from './harness'
 import { api, MURMUR } from './client'
 
-const HERMES = inject('hermes').url
-
-async function signIn() {
-  const res = await fetch(`${HERMES}/auth/password-login`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ provider: 'basic', username: HERMES_USERNAME, password: HERMES_PASSWORD }),
-    redirect: 'manual',
-  })
-  // Read the way Murmur's server reads them (refresh tokens come quoted).
-  return { res, jar: readCookies(res.headers.getSetCookie()) }
-}
+const { url: HERMES, webapp: WEBAPP } = inject('hermes')
 
 describe('finding Hermes', () => {
   it('says what it is and whether it needs a sign-in, without one', async () => {
@@ -43,49 +33,37 @@ describe('finding Hermes', () => {
   })
 })
 
-describe('password sign-in', () => {
+describe.each([['dashboard', HERMES], ['Webapp', WEBAPP]])('password sign-in to its %s', (_, url) => {
+  const as = (password: string) =>
+    createHermes({ id: 'main', name: 'Hermes', url, source: 'saved', credentials: { username: HERMES_USERNAME, password } })
+  const hermes = as(HERMES_PASSWORD)
+
   it('offers a provider that takes a password', async () => {
-    const { providers } = await (await fetch(`${HERMES}/api/auth/providers`)).json()
+    const { providers } = await (await fetch(`${url}/api/auth/providers`)).json()
     expect(providers).toContainEqual(expect.objectContaining({ name: expect.any(String), supports_password: true }))
   })
 
-  it('signs in with tokens in cookies, and refuses a wrong password with 401', async () => {
-    const { res, jar } = await signIn()
-    expect(res.ok).toBe(true)
-    expect(jar.get('hermes_session_at')?.value).toBeTruthy()
-    expect(jar.get('hermes_session_at')?.maxAge).toBeGreaterThan(60)
-    expect(jar.get('hermes_session_rt')?.value).toBeTruthy()
-
-    const wrong = await fetch(`${HERMES}/auth/password-login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ provider: 'basic', username: HERMES_USERNAME, password: 'not-it' }),
-    })
-    expect(wrong.status).toBe(401)
+  it('refuses a wrong password, then takes the right one', async () => {
+    expect(await as('not-it').check()).toMatchObject({ status: 'bad-login', mode: 'password', signIns: ['password'] })
+    expect(await hermes.check()).toMatchObject({ status: 'connected', mode: 'password' })
   })
 
   it('takes the access token as a Bearer token, and mints socket tickets with it', async () => {
-    const { jar } = await signIn()
-    const auth = { authorization: `Bearer ${jar.get('hermes_session_at')!.value}` }
-    expect((await fetch(`${HERMES}/api/sessions?limit=1`, { headers: auth })).ok).toBe(true)
-
-    const ticket = await fetch(`${HERMES}/api/auth/ws-ticket`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: '{}' })
-    expect(ticket.ok).toBe(true)
-    expect((await ticket.json()).ticket).toEqual(expect.any(String))
+    const { headers } = await hermes.restAuth()
+    expect(headers).toEqual({ authorization: expect.stringMatching(/^Bearer ./) })
+    expect((await fetch(`${url}/api/sessions?limit=1`, { headers })).ok).toBe(true)
+    expect(await hermes.peek([['profiles.list']])).toMatchObject([{ profiles: expect.any(Array) }])
   })
 
-  it('rotates the refresh token', async () => {
-    const { jar } = await signIn()
-    const res = await fetch(`${HERMES}/auth/native/refresh`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ refresh_token: jar.get('hermes_session_rt')!.value, provider: 'basic' }),
-    })
-    expect(res.ok).toBe(true)
-    const body = await res.json()
-    expect(body.access_token).toEqual(expect.any(String))
-    expect(body.expires_at * 1000).toBeGreaterThan(Date.now())
-    expect(body.refresh_token === null || typeof body.refresh_token === 'string').toBe(true)
+  it('renews it without the password', async () => {
+    const { credential } = await hermes.restAuth()
+    hermes.reject(credential)
+    const asked = vi.spyOn(globalThis, 'fetch')
+    const { headers } = await hermes.restAuth()
+    expect(asked.mock.calls.map(([to]) => String(to))).toEqual([`${url}/auth/native/refresh`])
+    asked.mockRestore()
+    expect(headers.authorization).not.toBe(`Bearer ${credential}`)
+    expect((await fetch(`${url}/api/sessions?limit=1`, { headers })).ok).toBe(true)
   })
 })
 

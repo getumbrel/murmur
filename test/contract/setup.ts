@@ -17,7 +17,7 @@ declare module 'vitest' {
     /** The fake model: `local` from the tests, `forHermes` from inside its container. */
     model: { local: string; forHermes: string }
     /** The Hermes container, directly (only the sign-in tests skip Murmur). */
-    hermes: { image: string; version: string; url: string; container: string; kind: 'legacy' | 'gateway' }
+    hermes: { image: string; version: string; url: string; webapp: string; container: string; kind: 'legacy' | 'gateway' }
   }
 }
 
@@ -112,7 +112,7 @@ export default async function setup(project: TestProject) {
     project.provide('model', { local: `http://127.0.0.1:${model.port}`, forHermes })
     const kind = await kindOf(murmur.url)
     console.log(`Its chats are kept in its ${kind === 'gateway' ? 'gateway' : 'dashboard'}.`)
-    project.provide('hermes', { image: hermes.image, version: hermes.version, url: hermes.url, container: hermes.name, kind })
+    project.provide('hermes', { image: hermes.image, version: hermes.version, url: hermes.url, webapp: hermes.webapp, container: hermes.name, kind })
   } catch (error) {
     await teardown()
     throw error

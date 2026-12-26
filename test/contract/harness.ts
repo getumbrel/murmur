@@ -100,34 +100,37 @@ async function mailPlugin(): Promise<{ dir: string; done: () => void } | null> {
  */
 const SESSIONS = process.env.HERMES_SESSIONS?.trim() || ''
 
-/** That choice in the settings a new Hermes starts with, which it reads once, as it starts. */
-async function chooseSessions(name: string) {
+/** The settings a new Hermes starts with, which it reads once, as it starts. */
+async function configure(name: string, settings: Record<string, object>) {
   const dir = mkdtempSync(join(tmpdir(), 'murmur-hermes-config-'))
   const config = join(dir, 'config.yaml')
   try {
     await run('docker', ['cp', `${name}:/opt/hermes/cli-config.yaml.example`, config])
-    appendFileSync(config, `\ndashboard:\n  sessions: ${SESSIONS}\n`)
+    // YAML takes JSON.
+    for (const [key, value] of Object.entries(settings)) appendFileSync(config, `\n${key}: ${JSON.stringify(value)}\n`)
     await run('docker', ['cp', config, `${name}:/opt/data/config.yaml`])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 }
 
-export type HermesContainer = { name: string; image: string; url: string; version: string; logs: () => Promise<string>; stop: () => Promise<void> }
+export type HermesContainer = { name: string; image: string; url: string; webapp: string; version: string; logs: () => Promise<string>; stop: () => Promise<void> }
 
 /**
  * A fresh Hermes with no saved data: the dashboard behind a username and
  * password, and the messaging gateway running (routines need it), like the
- * built-in Hermes in umbrel/murmur/docker-compose.yml.
+ * built-in Hermes in umbrel/murmur/docker-compose.yml. The gateway serves
+ * Hermes's Webapp too, behind the same sign-in, as people's own may.
  */
 export async function startHermes(image = hermesImage()): Promise<HermesContainer> {
   const name = `murmur-contract-${process.pid}`
-  const port = await freePort()
+  const [port, webappPort] = [await freePort(), await freePort()]
   await run('docker', ['rm', '-fv', name]).catch(() => {})
   const plugin = await mailPlugin()
   await run('docker', [
     'create', '--name', name,
     '-p', `127.0.0.1:${port}:9119`,
+    '-p', `127.0.0.1:${webappPort}:9120`,
     // So Hermes can reach the fake model on this machine.
     '--add-host', 'host.docker.internal:host-gateway',
     '-e', 'HERMES_UID=1000', '-e', 'HERMES_GID=1000',
@@ -147,10 +150,15 @@ export async function startHermes(image = hermesImage()): Promise<HermesContaine
     await run('docker', ['cp', `${plugin.dir}/.`, `${name}:/opt/hermes/plugins/murmur-mail`])
     plugin.done()
   }
-  if (SESSIONS) await chooseSessions(name)
+  await configure(name, {
+    // Browsers open it somewhere else, through a proxy, say: Murmur signs in at the address it's given all the same.
+    webapp: { enabled: true, host: '0.0.0.0', port: 9120, public_url: 'https://hermes.example.com' },
+    ...(SESSIONS && { dashboard: { sessions: SESSIONS } }),
+  })
   await run('docker', ['start', name])
 
   const url = `http://127.0.0.1:${port}`
+  const webapp = `http://127.0.0.1:${webappPort}`
   // Hermes logs to both streams.
   const logs = () =>
     run('docker', ['logs', '--tail', '500', name], { maxBuffer: 16 << 20 }).then(
@@ -162,9 +170,9 @@ export async function startHermes(image = hermesImage()): Promise<HermesContaine
   try {
     const version = await until('Hermes to start', 180_000, async () => {
       const status = (await (await fetch(`${url}/api/status`)).json()) as { version?: string; gateway_running?: boolean }
-      return status.gateway_running ? status.version : undefined
+      return status.gateway_running && (await fetch(`${webapp}/api/status`)).ok ? status.version : undefined
     })
-    return { name, image, url, version: version ?? 'unknown', logs, stop }
+    return { name, image, url, webapp, version: version ?? 'unknown', logs, stop }
   } catch (error) {
     console.error(await logs())
     await stop()

@@ -6,18 +6,21 @@
 //             X-Hermes-Session-Token; the socket as ?token=.
 //             Or it is given: HERMES_TOKEN, or the key for its address
 //             (MURMUR_HERMES_KEY), as the Hermes Agent app's Webapp needs.
-//   password  The dashboard is gated (auth_required). Sign in at
-//             /auth/password-login, keep the access token in memory, rotate it
-//             at /auth/native/refresh, send it as a Bearer token, and mint a
-//             single-use ?ticket= at /api/auth/ws-ticket for every socket.
+//   password  The dashboard is gated (auth_required). Sign in with the password
+//             through Hermes's native-app sign-in, keep the access token in
+//             memory, rotate it at /auth/native/refresh, send it as a Bearer
+//             token, and mint a single-use ?ticket= at /api/auth/ws-ticket for
+//             every socket. (The password alone gets a browser's sign-in, which
+//             Hermes's Webapp takes only as that browser's cookies.)
 //   sso       Gated, and signed in to with single sign-on (an OIDC provider
-//             such as Authentik or Keycloak) through Hermes's native-app
+//             such as Authentik or Keycloak) through the same native-app
 //             sign-in (sso.ts). From there it's password mode without the
 //             password: the refresh token is what's kept, and when it stops
 //             working someone signs in again.
 //
 // Nothing here ever reaches the browser.
 
+import { createHash, randomBytes } from 'node:crypto'
 import { olderThan } from '../shared/native-app.ts'
 import { keyFor, type Sso, type Target } from './config.ts'
 import { dashboardOwner, localDashboard, type DashboardOwner } from './local-dashboard.ts'
@@ -92,6 +95,19 @@ const REFRESH_MARGIN_MS = 60_000
 const FRESH_MS = 10_000
 
 type Session = { access: string; refresh: string | null; expiresAt: number }
+/** What Hermes answers a native-app sign-in or its renewal with. */
+type Tokens = { access_token: string; refresh_token?: string | null; expires_at: number }
+
+/** A native-app sign-in Hermes has begun, which it knows by the cookie it set. */
+type Begun = { verifier: string; cookie: string }
+/**
+ * The ones a wrong password left open, by address, for the next try to finish (a connection test makes
+ * a Hermes of its own each time): Hermes lets each address begin only eight in ten minutes.
+ */
+const leftOpen = new Map<string, Begun>()
+
+const couldNotSignIn = (status: number) =>
+  new ConnectError('unreachable', `Hermes couldn’t sign in right now (${status}). Try again in a moment.`)
 
 export type Hermes = ReturnType<typeof createHermes>
 
@@ -221,6 +237,15 @@ export function createHermes(target: Target) {
     return password?.name ?? 'basic'
   }
 
+  /** Begin a native-app sign-in, for the password to finish. */
+  async function begin(): Promise<Begun> {
+    const verifier = randomBytes(32).toString('base64url')
+    const res = await call(authorizePath(verifier, { provider, redirect_uri: 'http://127.0.0.1/', public_host_hop: '1' }))
+    const cookie = res.headers.getSetCookie().map((line) => line.split(';')[0]).join('; ')
+    if (!cookie) throw couldNotSignIn(res.status)
+    return { verifier, cookie }
+  }
+
   function signIn(): Promise<void> {
     return once('auth', async () => {
       if (!target.credentials) {
@@ -232,20 +257,28 @@ export function createHermes(target: Target) {
         )
       }
       provider = await pickProvider()
-      const res = await postJson('/auth/password-login', { provider, ...target.credentials })
+      const left = leftOpen.get(target.url)
+      leftOpen.delete(target.url)
+      let begun = left ?? (await begin())
+      const ask = () => postJson('/auth/password-login', { provider, ...target.credentials }, { cookie: begun.cookie })
+      let res = await ask()
+      if (left && res.status === 400) {
+        // It timed out, or Hermes has restarted since.
+        begun = await begin()
+        res = await ask()
+      }
+      if (!res.ok) leftOpen.set(target.url, begun)
       if (res.status === 401) throw new ConnectError('bad-login', COPY.badLogin)
       if (res.status === 429) throw new ConnectError('bad-login', COPY.rateLimited)
       if (res.status === 404) throw new ConnectError('needs-login', COPY.unsupported)
-      if (!res.ok) throw new ConnectError('unreachable', `Hermes couldn’t sign in right now (${res.status}). Try again in a moment.`)
-      // The tokens arrive as cookies (named with a __Host-/__Secure- prefix over HTTPS).
-      const cookies = readCookies(res.headers.getSetCookie())
-      const access = cookies.get('hermes_session_at')
-      if (!access) throw new ConnectError('unreachable', COPY.notHermes)
-      session = {
-        access: access.value,
-        refresh: cookies.get('hermes_session_rt')?.value ?? null,
-        expiresAt: Date.now() + (access.maxAge ?? 900) * 1000,
-      }
+      // It answers with where a browser would go next: back to the app, with a code for its tokens.
+      const { next } = (await res.json().catch(() => ({}))) as { next?: string }
+      const code = next && URL.canParse(next) ? new URL(next).searchParams.get('code') : null
+      if (!code) throw couldNotSignIn(res.status)
+      const traded = await postJson('/auth/native/token', { code, code_verifier: begun.verifier })
+      if (!traded.ok) throw couldNotSignIn(traded.status)
+      const tokens = (await traded.json()) as Tokens
+      session = { access: tokens.access_token, refresh: tokens.refresh_token || null, expiresAt: tokens.expires_at * 1000 }
     })
   }
 
@@ -255,15 +288,13 @@ export function createHermes(target: Target) {
       if (rt) {
         const res = await postJson('/auth/native/refresh', { refresh_token: rt, provider })
         if (res.ok) {
-          const body = (await res.json()) as { access_token: string; refresh_token?: string | null; expires_at: number }
+          const body = (await res.json()) as Tokens
           session = { access: body.access_token, refresh: body.refresh_token || rt, expiresAt: body.expires_at * 1000 }
           // Hermes may rotate it: a single sign-on has nothing else to come back with.
           if (target.sso && session.refresh !== rt) keep?.({ provider, refresh: session.refresh! })
           return
         }
-        if (res.status !== 400 && res.status !== 401) {
-          throw new ConnectError('unreachable', `Hermes couldn’t sign in right now (${res.status}). Try again in a moment.`)
-        }
+        if (res.status !== 400 && res.status !== 401) throw couldNotSignIn(res.status)
       }
       // A single sign-on's refresh token stays saved: signing in again replaces it.
       session = null
@@ -569,17 +600,13 @@ export function waysIn(body: unknown, native: boolean): SignIn[] {
   return ways
 }
 
-/** Set-Cookie lines by name, without any __Host-/__Secure- prefix or quotes. */
-export function readCookies(lines: string[]) {
-  const out = new Map<string, { value: string; maxAge?: number }>()
-  for (const line of lines) {
-    const [pair, ...attrs] = line.split(';')
-    const eq = pair.indexOf('=')
-    if (eq < 0) continue
-    const name = pair.slice(0, eq).trim().replace(/^__(Host|Secure)-/, '')
-    const value = pair.slice(eq + 1).trim().replace(/^"(.*)"$/, '$1')
-    const maxAge = attrs.map((a) => a.trim().match(/^max-age=(\d+)$/i)?.[1]).find(Boolean)
-    out.set(name, { value, maxAge: maxAge ? Number(maxAge) : undefined })
-  }
-  return out
+/**
+ * Where a native-app sign-in begins (RFC 8252 with PKCE), the one Hermes Desktop uses. It ends at
+ * `redirect_uri`, always on this computer, with a code that only the holder of `verifier` can trade
+ * for tokens, at /auth/native/token. Hermes first sends a browser on to its public address, if it
+ * has one. `public_host_hop` says that's been done, so whoever asks stays at the address they have.
+ */
+export function authorizePath(verifier: string, query: { redirect_uri: string; provider?: string; state?: string; public_host_hop?: '1' }) {
+  const code_challenge = createHash('sha256').update(verifier).digest('base64url')
+  return `/auth/native/authorize?${new URLSearchParams({ ...query, code_challenge, code_challenge_method: 'S256' })}`
 }

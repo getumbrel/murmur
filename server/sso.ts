@@ -30,9 +30,10 @@
 // Hermes takes it once, for two minutes.
 
 import type http from 'node:http'
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { normalizeUrl, UrlError, type Sso } from './config.ts'
 import { candidateById } from './discovery.ts'
+import { authorizePath } from './hermes.ts'
 import { readJson, sendJson } from './http.ts'
 import { sendReturnPage } from './oauth-return.ts'
 
@@ -75,7 +76,7 @@ const COPY = {
   seeWhy: 'Head back to Murmur to see why.',
 }
 
-const base64url = (bytes: Buffer) => bytes.toString('base64url')
+const random = (bytes: number) => randomBytes(bytes).toString('base64url')
 const sweep = () => {
   for (const [id, p] of pending) if (Date.now() - p.createdAt > OPEN_MS) pending.delete(id)
 }
@@ -131,14 +132,8 @@ async function publicBase(url: string, provider: string): Promise<string> {
   if (kept && Date.now() - kept.at < OPEN_MS) return kept.base
   let base = url
   try {
-    const ask = authorizeUrl(
-      url,
-      provider,
-      base64url(randomBytes(32)),
-      base64url(randomBytes(24)),
-      returnAddress(undefined).address,
-    )
-    const res = await fetch(ask, { redirect: 'manual', signal: AbortSignal.timeout(8000) })
+    const ask = authorizePath(random(32), { provider, redirect_uri: returnAddress(undefined).address })
+    const res = await fetch(`${url}${ask}`, { redirect: 'manual', signal: AbortSignal.timeout(8000) })
     const next = res.headers.get('location')
     const back = next && URL.canParse(next, url) ? new URL(next, url).searchParams.get('redirect_uri') : null
     if (back && /^https?:\/\/[^/]/.test(back) && URL.canParse(back) && new URL(back).pathname.endsWith(CALLBACK))
@@ -148,16 +143,6 @@ async function publicBase(url: string, provider: string): Promise<string> {
   }
   publicBases.set(url, { base, at: Date.now() })
   return base
-}
-
-function authorizeUrl(base: string, provider: string, challenge: string, state: string, redirect: string) {
-  const authorize = new URL(`${base}/auth/native/authorize`)
-  if (provider) authorize.searchParams.set('provider', provider)
-  authorize.searchParams.set('code_challenge', challenge)
-  authorize.searchParams.set('code_challenge_method', 'S256')
-  authorize.searchParams.set('redirect_uri', redirect)
-  authorize.searchParams.set('state', state)
-  return authorize
 }
 
 /**
@@ -191,19 +176,11 @@ async function start(req: http.IncomingMessage, body: { url?: unknown; found?: u
   const base = await publicBase(url, any)
   sweep()
   if (pending.size >= MAX_OPEN) throw new SignInError(429, COPY.busy)
-  const verifier = base64url(randomBytes(32))
-  const open: Pending = {
-    id: base64url(randomBytes(18)),
-    state: base64url(randomBytes(24)),
-    url,
-    verifier,
-    createdAt: Date.now(),
-  }
+  const open: Pending = { id: random(18), state: random(24), url, verifier: random(32), createdAt: Date.now() }
   pending.set(open.id, open)
-  const { address: redirect, here } = returnAddress(req.headers.origin)
-  const challenge = base64url(createHash('sha256').update(verifier).digest())
-  const authorize = authorizeUrl(base, provider, challenge, open.state, redirect)
-  return { id: open.id, address: authorize.toString(), returns: here ? 'here' : 'paste' }
+  const { address: redirect_uri, here } = returnAddress(req.headers.origin)
+  const authorize = authorizePath(open.verifier, { ...(provider && { provider }), redirect_uri, state: open.state })
+  return { id: open.id, address: `${base}${authorize}`, returns: here ? 'here' : 'paste' }
 }
 
 /** Trade the code Hermes sent back for the sign-in's tokens. */

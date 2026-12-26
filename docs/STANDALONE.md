@@ -61,7 +61,7 @@ Murmur works out how to sign in by reading Hermes's public `/api/status`.
 | How Hermes is running | What Murmur does |
 |---|---|
 | `hermes dashboard` on the **same computer** | Run both under the same user account. In Murmur Desktop or standalone Node, choose the dashboard Murmur finds or enter `http://localhost:9119`. |
-| A dashboard on **another computer** (`--host 0.0.0.0`) | Hermes requires a sign-in for this. Turn on its built-in password sign-in, then enter the same username and password in Murmur. |
+| A dashboard or Webapp on **another computer** (`--host 0.0.0.0`) | Hermes requires a sign-in for this. Turn on its built-in [password sign-in](#password-sign-in), then enter the same username and password in Murmur. |
 | A dashboard behind **single sign-on** (Authentik, Keycloak, Zitadel, Authelia…) | Murmur offers **Continue with SSO** and signs in the way Hermes Desktop does. See [Single sign-on](#single-sign-on). |
 | You manage the dashboard's key yourself | Set `HERMES_DASHBOARD_SESSION_TOKEN` on Hermes to a long random key. Set `HERMES_URL` and the same key as `HERMES_TOKEN` on Murmur. Keep the key private. |
 
@@ -85,7 +85,14 @@ hermes dashboard --host 0.0.0.0 --port 9119
 
 The Hermes Docker image does the same with `HERMES_DASHBOARD=1` plus those two variables.
 
-With a password, Murmur signs in once and keeps the short-lived access token in memory. It renews the token the way Hermes Desktop does (`/auth/native/refresh`) and asks for a new single-use ticket for every live connection. If Hermes restarts and forgets its sessions, Murmur signs in again on its own. You don't need to, but setting `HERMES_DASHBOARD_BASIC_AUTH_SECRET` on Hermes keeps its sessions alive across restarts.
+Hermes's Webapp takes the same password. Its gateway serves the Webapp, on port 9120:
+
+```sh
+hermes webapp password --username me    # asks for the password
+hermes webapp --host 0.0.0.0
+```
+
+With a password, Murmur signs in once, with Hermes's sign-in for apps, and keeps the short-lived access token in memory. It renews the token the way Hermes Desktop does (`/auth/native/refresh`) and asks for a new single-use ticket for every live connection. If Hermes restarts and forgets its sessions, Murmur signs in again on its own. You don't need to, but setting `HERMES_DASHBOARD_BASIC_AUTH_SECRET` on Hermes keeps its sessions alive across restarts.
 
 ### Single sign-on
 

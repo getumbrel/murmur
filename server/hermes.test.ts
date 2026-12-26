@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHermes, outdatedHermes, waysIn } from './hermes.ts'
 
@@ -222,6 +223,125 @@ describe('a Hermes behind single sign-on', () => {
       mode: 'password',
       signIns: ['password', 'sso'],
     })
+  })
+})
+
+describe('a Hermes with a password', () => {
+  /**
+   * Its sign-in as Hermes keeps it (hermes_cli/dashboard_auth, hermes_cli/webapp_sign_in.py), on
+   * its Webapp: a password sent alone is a browser's sign-in, whose tokens work only as that
+   * browser's cookies. Begun as an app's, it ends in a code for tokens that work on their own.
+   */
+  function withPassword({ publicUrl = '' } = {}) {
+    const state = { password: 'right', begun: new Map<string, string>(), codes: new Map<string, string>(), access: new Set<string>(), refresh: new Set<string>(), asks: 0, n: 0 }
+    const json = (status: number, body: unknown, cookies: string[] = []) =>
+      new Response(JSON.stringify(body), { status, headers: [['content-type', 'application/json'], ...cookies.map((c): [string, string] => ['set-cookie', c])] })
+    const tokens = () => {
+      const n = ++state.n
+      state.access.add(`at-${n}`)
+      state.refresh.add(`rt-${n}`)
+      return json(200, { access_token: `at-${n}`, refresh_token: `rt-${n}`, expires_at: Date.now() / 1000 + 43_200, provider: 'basic' })
+    }
+    const fetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = new URL(String(input))
+      const headers = new Headers(init.headers)
+      const body = init.body ? JSON.parse(String(init.body)) : {}
+      switch (url.pathname) {
+        case '/api/status':
+          return json(200, { version: '1.1.1', auth_required: true, auth_flows: ['cookie', 'native_pkce'] })
+        case '/api/auth/providers':
+          return json(200, { providers: [{ name: 'basic', supports_password: true }] })
+        case '/auth/native/authorize': {
+          // A browser goes on to the public address first.
+          if (publicUrl && !url.searchParams.get('public_host_hop'))
+            return new Response(null, { status: 302, headers: { location: `${publicUrl}${url.pathname}${url.search}&public_host_hop=1` } })
+          if (state.begun.size >= 8) return json(503, { detail: 'too many pending native authorizations from this address' })
+          const id = `begun-${++state.n}`
+          state.begun.set(id, url.searchParams.get('code_challenge')!)
+          return new Response(null, { status: 302, headers: { location: '/login', 'set-cookie': `hermes_session_pkce_b7dd404ef0fcd08f=${id}; HttpOnly; Max-Age=600; Path=/; SameSite=lax` } })
+        }
+        case '/auth/password-login': {
+          state.asks++
+          if (body.password !== state.password) return json(401, { detail: 'Invalid credentials' })
+          const id = headers.get('cookie')?.match(/^hermes_session_pkce_b7dd404ef0fcd08f=([^;]+)$/)?.[1]
+          if (!id) return json(200, { ok: true, next: '/' }, ['hermes_session_at_b7dd404ef0fcd08f=browsers-only; HttpOnly; Max-Age=43200; Path=/; SameSite=lax'])
+          const challenge = state.begun.get(id)
+          if (!challenge) return json(400, { detail: 'Native login expired or unknown; restart sign-in.' })
+          state.begun.delete(id)
+          state.codes.set(`code-${id}`, challenge)
+          return json(200, { ok: true, next: `http://127.0.0.1/?code=code-${id}&state=` })
+        }
+        case '/auth/native/token': {
+          const challenge = state.codes.get(body.code)
+          state.codes.delete(body.code)
+          return challenge && challenge === createHash('sha256').update(body.code_verifier).digest('base64url') ? tokens() : json(400, { detail: 'Invalid or expired authorization code.' })
+        }
+        case '/auth/native/refresh':
+          return state.refresh.delete(body.refresh_token) ? tokens() : json(401, { error: 'session_expired' })
+      }
+      if (!state.access.has(headers.get('authorization')?.replace(/^Bearer /, '') ?? '')) return json(401, { error: 'session_expired' })
+      return url.pathname === '/api/sessions' ? json(200, { sessions: [] }) : json(404, { detail: 'Not Found' })
+    })
+    /** Hermes restarting: what's begun and who's signed in are forgotten. */
+    const restart = () => [state.begun, state.codes, state.access, state.refresh].forEach((kept) => kept.clear())
+    return { state, fetch, restart }
+  }
+  const me = (password = 'right', to = target()) => ({ ...to, token: undefined, credentials: { username: 'me', password } })
+  const connected = { status: 'connected', mode: 'password', signIns: ['password'] }
+  const wrong = { status: 'bad-login', error: 'That username or password didn’t work.' }
+
+  it('signs in as an app does, and stays signed in', async () => {
+    const fake = withPassword()
+    vi.stubGlobal('fetch', fake.fetch)
+    const hermes = createHermes(me())
+    expect(await hermes.check()).toMatchObject(connected)
+    expect((await hermes.restAuth()).headers).toEqual({ authorization: 'Bearer at-2' })
+
+    // Renewed half a day later, with no password.
+    await vi.advanceTimersByTimeAsync(43_200_000)
+    expect(await hermes.check()).toMatchObject(connected)
+    expect(fake.state.asks).toBe(1)
+  })
+
+  it('signs in at the address it was given when Hermes has a public one', async () => {
+    const fake = withPassword({ publicUrl: 'https://hermes.example.com' })
+    vi.stubGlobal('fetch', fake.fetch)
+    const to = target()
+    expect(await createHermes(me('right', to)).check()).toMatchObject(connected)
+    for (const [asked] of fake.fetch.mock.calls) expect(String(asked)).toContain(to.url)
+  })
+
+  it('takes the right password after any number of wrong ones', async () => {
+    const fake = withPassword()
+    vi.stubGlobal('fetch', fake.fetch)
+    const to = target()
+    // Each try from the form is a Hermes of its own. Hermes lets an address begin eight sign-ins in ten minutes.
+    for (let i = 0; i < 12; i++) expect(await createHermes(me(`guess ${i}`, to)).check()).toMatchObject(wrong)
+    expect(fake.state.begun.size).toBe(1)
+    expect(await createHermes(me('right', to)).check()).toMatchObject(connected)
+    expect(fake.state.begun.size).toBe(0)
+  })
+
+  it('begins again when Hermes has forgotten the sign-in a wrong password left open', async () => {
+    const fake = withPassword()
+    vi.stubGlobal('fetch', fake.fetch)
+    const to = target()
+    expect(await createHermes(me('wrong', to)).check()).toMatchObject(wrong)
+    fake.restart()
+    expect(await createHermes(me('right', to)).check()).toMatchObject(connected)
+  })
+
+  it('signs in again by itself after Hermes restarts', async () => {
+    const fake = withPassword()
+    vi.stubGlobal('fetch', fake.fetch)
+    const hermes = createHermes(me())
+    await hermes.check()
+    fake.restart()
+    expect(await hermes.check()).toMatchObject(connected)
+    // Until its password changes.
+    fake.restart()
+    fake.state.password = 'new'
+    expect(await hermes.check()).toMatchObject(wrong)
   })
 })
 
