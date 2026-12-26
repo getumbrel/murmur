@@ -212,6 +212,11 @@ function words(name: string) {
     .toLowerCase()
 }
 
+const SECRET = /pass(word|phrase|code|wd)|\bpwd\b|secret|token|credential|\b(pin|otp|cvv|cvc)\b|(api|access|private|license) ?key/
+
+/** Whether an argument is a password or the like, by its name ("newPassword", "api_key"): never one to show. */
+export const isSecret = (name: string) => SECRET.test(words(name))
+
 /** What a tool call will act on, briefly: its paths, names or values. */
 export function summarize(args: unknown): string | undefined {
   let a = args
@@ -225,6 +230,7 @@ export function summarize(args: unknown): string | undefined {
   if (!a || typeof a !== 'object' || Array.isArray(a)) return undefined
   const parts: string[] = []
   for (const [key, value] of Object.entries(a as Record<string, unknown>)) {
+    if (isSecret(key)) continue
     if (typeof value === 'string' && value.trim()) parts.push(value.trim())
     else if (Array.isArray(value)) {
       const items = value.filter((v): v is string => typeof v === 'string')

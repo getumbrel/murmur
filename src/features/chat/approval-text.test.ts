@@ -140,6 +140,11 @@ describe('summarize', () => {
     expect(summarize(JSON.stringify({ ids: ['a', 'b', 'c', 'd', 'e'] }))).toBe('a, b, c and 2 more')
     expect(summarize({})).toBeUndefined()
   })
+
+  it('leaves out a password', () => {
+    expect(summarize({ password: 'marigold kettle 42', user: 'maya', host: 'nas.example' })).toBe('maya · nas.example')
+    expect(summarize({ apiKey: 'marigold kettle 42' })).toBeUndefined()
+  })
 })
 
 // The murmur-mail plugin asks before every send (getumbrel/hermes-agent-umbrel),

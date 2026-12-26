@@ -12,7 +12,7 @@ The bar: build it the way Apple would. Calm, precise, alive. Every pixel is inte
    - Use: "Agent", "Chat", "Group", "Model", "Thinking".
    - Never use: profile, session, toolset, cron, token, provider (say "account" or "service" when you must), gateway.
    - "Skill" and "MCP" are words people already know, so they're fine where they help someone find something: an agent's skills are how it does things, and its MCP servers have a sheet of their own, inside Apps. Say what each does in plain words beside it, never as the only explanation.
-   - Tool activity is a present-tense verb: "Searching the web", "Reading notes.md", "Running a command".
+   - Tool activity is a present-tense verb: "Searching the web", "Reading notes.md", "Running a command". What an agent types is never part of it, since it can be a password: that's only "Typing".
 4. **Mobile first, desktop great.**
    - Design at 375–430px first: thumb-reachable actions, 44px minimum touch targets, safe areas, a keyboard-aware composer, `100dvh`.
    - Wide screens (≥840px, where an unfolded folding phone begins) get a sidebar and centred dialogs.

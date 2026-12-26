@@ -239,20 +239,62 @@ describe('a machine’s keyboard and mouse', () => {
 
   it('says what the agent does there (its screen, below, says which machine)', () => {
     expect(drive({ action: 'left_click', coordinate: [1, 2] })).toEqual({ label: 'Clicking', category: 'machine' })
-    expect(drive({ action: 'type', text: 'sudo apt install firefox' }).label).toBe('Typing ‘sudo apt install firefox’')
     expect(drive({ action: 'key', text: 'ctrl+alt+Delete' }).label).toBe('Pressing Ctrl+Alt+Delete')
     expect(drive({ action: 'key', text: 'Return' }).label).toBe('Pressing Return')
+    expect(drive({ action: 'key', text: 'super shift+Tab Page_Down F5' }).label).toBe('Pressing Super, Shift+Tab, Page_Down, F5')
     expect(drive({ action: 'scroll', scrollDirection: 'down' }).label).toBe('Scrolling down')
     expect(drive({ action: 'double_click' }).label).toBe('Double-clicking')
     expect(toolLabel('mcp__umbrel__get_machine_screenshot', { machineId: 'win-11' }).label).toBe('Looking at the screen')
   })
 
+  it('never says what it types there, all at once or a key at a time', () => {
+    expect(drive({ action: 'type', text: 'marigold kettle 42' })).toEqual({ label: 'Typing', category: 'machine' })
+    // A PIN, a capital, a number pad's digit, a symbol by its name.
+    for (const text of ['4 8 2 1 Return', 'h', 'shift+h', 'KP_7', 'exclam', 'altgr+q'])
+      expect(drive({ action: 'key', text })).toEqual({ label: 'Pressing a key', category: 'machine' })
+  })
+
   it('reads in the past once done, and sums up as using a machine', () => {
     expect(pastLabel('Double-clicking')).toBe('Double-clicked')
-    expect(pastLabel('Typing ‘hi’')).toBe('Typed ‘hi’')
+    expect(pastLabel('Typing')).toBe('Typed')
     expect(pastLabel('Looking at the screen')).toBe('Looked at the screen')
     expect(didSummary(['mcp__umbrel__get_machine_screenshot', 'mcp__umbrel__control_machine'])).toBe('Used a machine')
     expect(didSummary(['mcp__umbrel__start_machine'])).toBe('Used your Umbrel')
+  })
+})
+
+describe('what an agent types or signs in with', () => {
+  const password = 'marigold kettle 42'
+
+  it('stays out of a step in the browser, or at a computer', () => {
+    expect(toolLabel('browser_type', { ref: '@e5', text: password }, password)).toEqual({ label: 'Typing', category: 'browser' })
+    expect(toolLabel('browser_press', { key: '4' }, '4')).toEqual({ label: 'Pressing a key', category: 'browser' })
+    expect(toolLabel('computer_use', { action: 'type', text: password }, password)).toEqual({ label: 'Using a computer', category: 'machine' })
+    expect(didSummary(['computer_use', 'computer_use'])).toBe('Used a computer')
+  })
+
+  it('stays out of one that Hermes sums up as the code it runs', () => {
+    const code = 'press_key("4"); press_key("8")'
+    expect(toolLabel('browser_exec', { code }, code).label).toBe('Using the browser')
+    // (A helper's step has only the summary.)
+    expect(toolLabel('browser_exec', undefined, code).label).toBe('Using the browser')
+    expect(toolLabel('browser_exec', undefined, 'Signing in to example.com').label).toBe('Signing in to example.com')
+  })
+
+  it('stays out of what a connected tool was given', () => {
+    for (const [tool, args] of Object.entries({ type_text: { text: password }, fill: { uid: '1_23', value: password }, browser_press_key: { key: '4' } }))
+      expect(toolLabel(`mcp__chrome__${tool}`, args).detail).toBe('Chrome')
+    expect(toolLabel('mcp__nas__create_user', { password, name: 'maya' })).toMatchObject({ label: 'Creating user', detail: 'maya' })
+    for (const key of ['newPassword', 'api_key', 'access_token', 'licenseKey', 'pin'])
+      expect(toolLabel('mcp__nas__sign_in', { [key]: password }).detail).toBe('Nas')
+    // Another kind of key is what it's about.
+    expect(toolLabel('mcp__jira__get_issue', { issueKey: 'MUR-94' }).detail).toBe('MUR-94')
+  })
+
+  it('stays out of the site a command reaches, even one whose address can’t be read', () => {
+    const reach = (url: string) => toolLabel('terminal', { command: `curl -O ${url}` }).detail
+    expect(reach('https://maya:kettle@nas.example/x')).toBe('nas.example')
+    expect(reach('https://maya:ket#tle@nas.example/x')).toBe('nas.example/x')
   })
 })
 

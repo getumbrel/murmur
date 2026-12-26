@@ -1,10 +1,13 @@
 // Hermes tool names → warm, present-tense words people understand. The raw
 // name never reaches the screen; unknown tools fall back to humanized text.
+// Nor does anything an agent types or signs in with: it can be a password, and
+// a step is also on Home, in a chat you share and read out on a call.
 
 import { notedBy, NOTES_FILE } from '@shared/projects.ts'
 import { proposedRoutine } from '@shared/routines.ts'
 import { stepRule, type ToolCategory } from '@shared/steps.ts'
 import { peopleOf } from '@shared/mail-approval.ts'
+import { isSecret } from '@shared/approval-text.ts'
 import { connectorTool, hostedAppFrom } from '@/state/hosted-apps-names'
 import { readMailResult } from '@/state/mail-chat'
 import { skillTitle } from '@/state/skill-names'
@@ -34,7 +37,8 @@ export function domain(url: string) {
   try {
     return new URL(url.includes('://') ? url : `https://${url}`).hostname.replace(/^www\./, '')
   } catch {
-    return url
+    // One that can't be read, less any sign-in in it.
+    return url.replace(/^.*@/, '')
   }
 }
 
@@ -79,8 +83,6 @@ export const OPENS_PAGES = new Set(['browser_navigate', 'browser_exec'])
 const details = {
   skill, query, path, url, site,
   element: (a: Args) => pick(a, 'element', 'ref', 'text'),
-  text: (a: Args) => pick(a, 'text'),
-  key: (a: Args) => pick(a, 'key'),
   goal: (a: Args) => pick(a, 'goal', 'task'),
   prompt: (a: Args) => pick(a, 'prompt'),
   target: (a: Args) => pick(a, 'target', 'to'),
@@ -132,12 +134,21 @@ export function serverName(server: string) {
   return MARKS[server]?.[0] ?? appName(server.replace(/_/g, '-'))
 }
 
-/** Keys as a keyboard prints them: "ctrl+alt+Delete" → "Ctrl+Alt+Delete", "Return" → "Return". */
-const keysOf = (combo: string) =>
-  combo
-    .split(/\s+/)
-    .map((keys) => keys.split('+').map((k) => (k.length > 1 ? k[0].toUpperCase() + k.slice(1) : k.toUpperCase())).join('+'))
-    .join(', ')
+// Keys that do something, held or pressed, by umbrelOS's names for them (umbrel/…/machine-control.ts).
+// Any other writes a character.
+const HELD = /^(ctrl|control|alt|super|meta|cmd|command|win|windows)(_[lr])?$/i
+const ACTS = /^(return|(kp_)?enter|tab|esc(ape)?|backspace|del(ete)?|ins(ert)?|home|end|page_?(up|down)|up|down|left|right|space|menu|print|f\d+)$/i
+
+/**
+ * Keys as a keyboard prints them: "ctrl+alt+Delete" → "Ctrl+Alt+Delete", "Return" → "Return".
+ * Undefined when any of them writes, as in "4 8 2 1": that's typing, a key at a time.
+ */
+function keysOf(combos: string) {
+  const pressed = combos.split(/\s+/).map((combo) => combo.split('+'))
+  if (!pressed.every((keys) => keys.some((k) => HELD.test(k)) || ACTS.test(keys.at(-1)!))) return undefined
+  const printed = (k: string) => (k.length > 1 ? k[0].toUpperCase() + k.slice(1) : k.toUpperCase())
+  return pressed.map((keys) => keys.map(printed).join('+')).join(', ')
+}
 
 /**
  * umbrelOS's machine tools (umbrel/…/mcp/tools/machines.ts): what the agent does at a machine's
@@ -147,12 +158,12 @@ function machineLabel(tool: string, a: Args): ToolLabel | undefined {
   const at = (label: string): ToolLabel => ({ label, category: 'machine' })
   if (tool === 'get_machine_screenshot') return at('Looking at the screen')
   if (tool !== 'control_machine') return undefined
-  const text = str(a.text)
+  const keys = keysOf(str(a.text) ?? '')
   switch (a.action) {
     case 'type':
-      return at(text ? `Typing ‘${clip(text, 32)}’` : 'Typing')
+      return at('Typing')
     case 'key':
-      return at(text ? `Pressing ${clip(keysOf(text), 32)}` : 'Pressing a key')
+      return at(keys ? `Pressing ${clip(keys, 32)}` : 'Pressing a key')
     case 'double_click':
       return at('Double-clicking')
     case 'right_click':
@@ -260,6 +271,9 @@ function umbrelLabel(server: string, tool: string, a: Args): ToolLabel | undefin
   return undefined
 }
 
+/** Connected tools that type, by their names: "type_text", "fill", "press_key". */
+const TYPES = /\b(type|fill|enter|press|keys?|input)\b/
+
 function connected(name: string, args: Args): ToolLabel | undefined {
   const m = MCP.exec(name)
   if (!m) return undefined
@@ -267,11 +281,13 @@ function connected(name: string, args: Args): ToolLabel | undefined {
   if (machine) return machine
   const umbrel = /^umbrel(os)?(_|$)/i.test(m[1]) ? umbrelLabel(m[1], m[2], args) : undefined
   if (umbrel) return umbrel
-  const [verb, ...rest] = humanize(m[2]).toLowerCase().split(' ')
+  const words = humanize(m[2]).toLowerCase()
+  const [verb, ...rest] = words.split(' ')
   const known = VERBS[verb]
   const label = known ? [known[0], ...rest].join(' ') : humanize(m[2])
-  const value = Object.values(args).find((v) => typeof v === 'string' && v.trim()) as string | undefined
-  return { label, category: 'other', detail: clip(value ?? serverName(m[1])) }
+  // The first thing it was given to act on.
+  const given = TYPES.test(words) ? undefined : Object.entries(args).find(([key, value]) => str(value) && !isSecret(key))
+  return { label, category: 'other', detail: clip(str(given?.[1]) ?? serverName(m[1])) }
 }
 
 function humanize(name: string) {
@@ -459,7 +475,8 @@ function connectorLabel(calls: { name: string }[]): ToolLabel | undefined {
  */
 function browserCodeLabel(a: Args, preview?: string): ToolLabel {
   const code = str(a.code) ?? ''
-  const step = str(code.match(/^\s*#\s*(.+)/)?.[1]) ?? str(preview)
+  // (Without a comment, Hermes's own summary is the code.)
+  const step = str(code.match(/^\s*#\s*(.+)/)?.[1]) ?? (/\w\(/.test(preview ?? '') ? undefined : str(preview))
   const opened = [...code.matchAll(/\b(?:new_tab|goto_url)\(\s*(['"])(.+?)\1/g)].map((m) => m[2])
   const to = opened[0]
   // Where it ends up is the last page it opens.
@@ -608,6 +625,7 @@ const DONE: Record<string, Done> = {
   todo_list: { key: 'plan', one: 'Made a plan' },
   vision_analyze: { key: 'look', one: 'Looked at an image', many: (n) => `Looked at ${n} images` },
   browser_vision: { key: 'browse', one: 'Used the browser' },
+  computer_use: { key: 'computer', one: 'Used a computer' },
   image_generate: { key: 'image', one: 'Made an image', many: (n) => `Made ${n} images` },
   text_to_speech: { key: 'voice', one: 'Recorded a voice note', many: (n) => `Recorded ${n} voice notes` },
   send_message: { key: 'message', one: 'Sent a message', many: (n) => `Sent ${n} messages` },

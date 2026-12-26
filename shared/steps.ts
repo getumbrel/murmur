@@ -25,7 +25,7 @@ export type ToolCategory =
 type Rule = {
   label: string
   category: ToolCategory
-  detail?: 'element' | 'text' | 'key' | 'goal' | 'prompt' | 'target' | 'name' | 'reason' | 'skill' | 'query' | 'path' | 'url' | 'site'
+  detail?: 'element' | 'goal' | 'prompt' | 'target' | 'name' | 'reason' | 'skill' | 'query' | 'path' | 'url' | 'site'
   /** Hermes's own one-line summary is jargon here (a shell command): never show it. */
   private?: boolean
   /** Verb that reads naturally with the detail: "Reading" + "notes.md". */
@@ -43,14 +43,17 @@ const RULES: Record<string, Rule> = {
   // Hermes Desktop's preview pane; in Murmur what it opens shows under the step.
   desktop_preview: { label: 'Opening a page', category: 'browser', detail: 'url' },
   browser_click: { label: 'Clicking', category: 'browser', detail: 'element' },
-  browser_type: { label: 'Typing', category: 'browser', detail: 'text' },
+  // (Not what it types, nor which keys: it can be a password.)
+  browser_type: { label: 'Typing', category: 'browser' },
   browser_snapshot: { label: 'Looking at the page', category: 'browser' },
   browser_scroll: { label: 'Scrolling the page', category: 'browser' },
   browser_back: { label: 'Going back', category: 'browser' },
-  browser_press: { label: 'Pressing a key', category: 'browser', detail: 'key' },
+  browser_press: { label: 'Pressing a key', category: 'browser' },
   browser_vision: { label: 'Looking at the page', category: 'vision' },
   browser_get_images: { label: 'Collecting images', category: 'browser' },
   browser_close: { label: 'Closing the browser', category: 'browser' },
+  // Hermes at a computer's own keyboard and mouse: one tool for all of it, typing included.
+  computer_use: { label: 'Using a computer', category: 'machine' },
 
   terminal: { label: 'Running a command', category: 'terminal', detail: 'site', private: true },
   process: { label: 'Checking on a task', category: 'terminal' },
