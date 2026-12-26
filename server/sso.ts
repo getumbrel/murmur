@@ -132,7 +132,7 @@ async function publicBase(url: string, provider: string): Promise<string> {
   if (kept && Date.now() - kept.at < OPEN_MS) return kept.base
   let base = url
   try {
-    const ask = authorizePath(random(32), { provider, redirect_uri: returnAddress(undefined).address })
+    const ask = authorizePath(random(32), { provider, redirect_uri: returnAddress(undefined).address, public_host_hop: '1' })
     const res = await fetch(`${url}${ask}`, { redirect: 'manual', signal: AbortSignal.timeout(8000) })
     const next = res.headers.get('location')
     const back = next && URL.canParse(next, url) ? new URL(next, url).searchParams.get('redirect_uri') : null

@@ -85,8 +85,11 @@ describe('signing in to a Hermes behind single sign-on', () => {
       return send(res, 200, { version: '1.0.8', auth_required: true, auth_flows: hermes.flows })
     if (path === '/api/auth/providers') return send(res, 200, { providers: hermes.providers })
     if (path === '/auth/native/authorize') {
-      // On to the provider, with a return to Hermes's callback at its public address, else the one it was asked at.
       hermes.asked++
+      // A browser goes on to its public address first.
+      if (hermes.publicUrl && !new URL(req.url!, 'http://x').searchParams.has('public_host_hop'))
+        return res.writeHead(302, { location: `${hermes.publicUrl}${req.url}&public_host_hop=1` }).end()
+      // Then to the provider, with a return to Hermes's callback at that address, else the one it was asked at.
       const callback = `${hermes.publicUrl || `http://${req.headers.host}`}/auth/callback`
       const idp = `https://auth.example.com/authorize?client_id=hermes&redirect_uri=${encodeURIComponent(callback)}`
       return res.writeHead(302, { location: idp, 'set-cookie': 'hermes_session_pkce=x; HttpOnly' }).end()
