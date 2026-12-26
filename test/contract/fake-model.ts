@@ -10,6 +10,7 @@
 //                          turn (base64 of [{name, args}], see `toolsTag`),
 //                          then answer "[[tools done]]", or a `[[say: text]]`
 //                          in the same message (streamed slowly with `[[slow]]`)
+//   [[think: text]]        think `text` first, before whatever it answers
 //   [[slow: ms]]           stream the answer a word at a time, `ms` apart
 //   [[fail]]               refuse the request (400), an error Hermes won't retry
 //   [[limit: s]]           turn the request away at a usage limit (429) that
@@ -69,11 +70,14 @@ export function toolsTag(calls: { name: string; args: Record<string, unknown> }[
   return `[[tools: ${Buffer.from(JSON.stringify(calls)).toString('base64')}]]`
 }
 
+/** The newest message to it. */
+const newestAsk = (body: Body) => textOf([...(body.messages ?? [])].reverse().find((m) => m.role === 'user')?.content)
+
 /** How many tokens to say the request took: what the newest message asks, or a few. */
-function promptTokens(body: Body) {
-  const lastUser = textOf([...(body.messages ?? [])].reverse().find((m) => m.role === 'user')?.content)
-  return Number(lastUser.match(/\[\[tokens:\s*(\d+)\s*\]\]/)?.[1] ?? 12)
-}
+const promptTokens = (body: Body) => Number(newestAsk(body).match(/\[\[tokens:\s*(\d+)\s*\]\]/)?.[1] ?? 12)
+
+/** What it thinks before it answers, if the newest message has it think. */
+const thoughtFor = (body: Body) => (body.tools?.length ? newestAsk(body).match(/\[\[think:\s*([\s\S]*?)\]\]/)?.[1].trim() : undefined)
 
 /** What to answer, from the newest message Hermes sent. Exported for the suite's own unit test. */
 function decide(body: Body): Reply {
@@ -100,7 +104,7 @@ function decide(body: Body): Reply {
 
   if (last?.role === 'tool') return { kind: 'text', text: '[[tool done]]' }
 
-  const lastUser = textOf([...messages].reverse().find((m) => m.role === 'user')?.content)
+  const lastUser = newestAsk(body)
   if (/\[\[fail\]\]/.test(lastUser)) return { kind: 'fail' }
   const limit = lastUser.match(/\[\[limit:\s*(\d+)(?:\s*x(\d+)\s+([\w-]+))?\s*\]\]/)
   if (limit) return { kind: 'limit', seconds: Number(limit[1]), ...(limit[2] && { times: Number(limit[2]) }), key: limit[3] ?? '' }
@@ -250,16 +254,20 @@ export async function startFakeModel(port = 0) {
       const toolCall = reply.kind === 'tool' ? { id: `call_${calls}`, type: 'function', function: { name: reply.name, arguments: reply.args } } : null
       const finish = toolCall ? 'tool_calls' : 'stop'
 
+      const thought = thoughtFor(body)
+      const thinking = thought && { reasoning_content: thought }
+
       if (reply.kind === 'text' && reply.waitMs) await sleep(reply.waitMs)
       if (!body.stream) {
         const message = toolCall ? { role: 'assistant', content: null, tool_calls: [toolCall] } : { role: 'assistant', content: reply.kind === 'text' ? reply.text : '' }
-        return send(200, { id, object: 'chat.completion', created: 1, model, choices: [{ index: 0, message, finish_reason: finish }], usage })
+        return send(200, { id, object: 'chat.completion', created: 1, model, choices: [{ index: 0, message: { ...message, ...thinking }, finish_reason: finish }], usage })
       }
 
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
       const chunk = (delta: unknown, finishReason: string | null = null, extra = {}) =>
         res.write(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 1, model, choices: [{ index: 0, delta, finish_reason: finishReason }], ...extra })}\n\n`)
       chunk({ role: 'assistant', content: '' })
+      if (thinking) chunk(thinking)
       if (toolCall) {
         chunk({ tool_calls: [{ index: 0, ...toolCall }] })
       } else if (reply.kind === 'text') {

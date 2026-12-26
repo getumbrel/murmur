@@ -359,6 +359,8 @@ projection (`TranscriptMessage[]`) [live]:
 - Assistant rows may carry reasoning sidecars: `reasoning`, `reasoning_content`, `reasoning_details`,
   `codex_reasoning_items` (**can be many KB of `encrypted_content`**; ignore it) and `codex_message_items`.
   Observed on `gpt-5.6-sol`: `"reasoning":"**Calculating XOR result using counts**"`.
+- **Reasoning is here even when the agent doesn't show it** [live]. Hermes only stops streaming it (§4.2).
+  Murmur leaves it out where a chat is drawn (`src/state/thinking.ts`).
 - `display_kind` marks special rows:
   - `steer`: a user correction made mid‑turn;
   - `failed_turn`: the assistant row added after an interrupted or failed turn, e.g. "This turn did not
@@ -549,6 +551,11 @@ Details:
 - **`scope:"global"` writes the profile's `config.yaml`. Avoid it.**
 - **`value` words `show`/`hide`/`full`/`clamp` do not set effort.** They change the reasoning *display* config,
   and **write config.yaml** for the profile.
+- `display` in the answer to `config.get` says whether the agent shows its reasoning:
+  `display.platforms.cli.show_reasoning`, which `/reasoning hide` in a chat writes, else
+  `display.show_reasoning`, else `show`. Nothing is sent when it changes, and a chat made before the change
+  streams as it did. A dashboard that keeps the chats knows only the second, and streams every agent's
+  reasoning by the main agent's [live].
 - A model switch is session‑scoped. To name a provider, use `"<model> --provider <slug>"`, the `/model`
   syntax [source]. If `confirm_required:true`, re‑send with `confirm_expensive_model:true`. A switch made
   while a turn runs is stashed and applies at the next turn (`deferred:true`).

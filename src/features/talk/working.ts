@@ -8,19 +8,19 @@ import { besideReply } from '@/state/chats'
 import type { Phase } from './talk'
 
 /** Only the question the voice handed over can put work on the call. */
-export function callWork(phase: Phase, items: ChatItem[] | undefined, from: string | undefined, compact: boolean) {
+export function callWork(phase: Phase, items: ChatItem[] | undefined, from: string | undefined, compact: boolean, withThinking: boolean) {
   if (phase !== 'thinking') return null
-  const { line, thinking, finished } = work(items, from, compact)
+  const { line, thinking, finished } = work(items, from, compact, withThinking)
   return { step: line.text, thinking, finished }
 }
 
 /** Leave the fallback to the phone. Until there's a step, it can show what it heard. */
-export function callStep(items: ChatItem[], from?: string) {
-  const { line } = work(items, from, true)
+export function callStep(items: ChatItem[], from: string | undefined, withThinking: boolean) {
+  const { line } = work(items, from, true, withThinking)
   if (line.key !== 'thinking') return line.text
 }
 
-function work(items: ChatItem[] | undefined, from: string | undefined, compact: boolean) {
+function work(items: ChatItem[] | undefined, from: string | undefined, compact: boolean, withThinking: boolean) {
   const finished: ToolItem[] = []
   let tail: WorkItem | undefined
   let thought: string | undefined
@@ -29,7 +29,7 @@ function work(items: ChatItem[] | undefined, from: string | undefined, compact: 
     let latest = true
     for (let i = items.length - 1; i > start; i--) {
       const item = items[i]
-      if (besideReply(item)) continue
+      if (besideReply(item) || (item.kind === 'thinking' && !withThinking)) continue
       const step = item.kind === 'compaction' ? asStep(item) : item
       if (step.kind === 'tool' && toolDisplay(step) !== 'step') continue
       if (latest && (step.kind === 'thinking' || step.kind === 'tool')) tail = step

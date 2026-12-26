@@ -149,6 +149,7 @@ import {
   type Agent,
 } from '@/state/agents'
 import { doneSeeking, findOlder, findRead, handedOf, matchOf, seekSaid, useSeek } from '@/state/seek'
+import { thinkingQuery, useShowsThinking } from '@/state/thinking'
 import { inWords } from '@shared/words.ts'
 
 const NONE: ChatItem[] = []
@@ -260,7 +261,9 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
   // A routine's run reads as a report, under what the routine is.
   const runOfChat = useRunOf(agentId, id)
   const shown = useMemo(() => chat && retryItems(chat), [chat])
-  const solo = useSolo(chat?.preview ?? shown ?? (starting ? [starting, ...startingMore] : []))
+  // Thinking the agent doesn't show is saved with its chats all the same.
+  const withThinking = useShowsThinking(agentId, id)
+  const solo = useSolo(chat?.preview ?? shown ?? (starting ? [starting, ...startingMore] : []), withThinking)
   // What the agent asked of itself, starting this chat from another, stands at its head instead (features/projects/chat.tsx).
   const brief = solo[0]?.kind === 'user' && solo[0].started && !chat?.older ? solo[0] : undefined
   const starter = brief && agents.data?.find((a) => a.id === agentIdOn(hermesOf(agentId), brief.started!.agent))
@@ -737,7 +740,11 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
       return false
     }
     if (!id) return later()
-    void runSlash(id, `/${name}${arg ? ` ${arg}` : ''}`).then((r) => r.prefill && fill(r.prefill))
+    void runSlash(id, `/${name}${arg ? ` ${arg}` : ''}`).then((r) => {
+      if (r.prefill) fill(r.prefill)
+      // It may have changed how the agent thinks, or whether it shows it (/reasoning).
+      void qc.invalidateQueries({ queryKey: thinkingQuery(agentId).queryKey })
+    })
   }
 
   const onGoal = (action: 'pause' | 'resume' | 'clear') => {
@@ -1538,8 +1545,11 @@ function solo(i: ChatItem) {
   if (!out) untagged.set(i, (out = { ...i, speaker: undefined }))
   return out
 }
-function useSolo(items: ChatItem[]) {
-  return useMemo(() => items.map(solo), [items])
+function useSolo(items: ChatItem[], withThinking: boolean) {
+  return useMemo(
+    () => (withThinking ? items : items.filter((i) => i.kind !== 'thinking')).map(solo),
+    [items, withThinking],
+  )
 }
 
 /** The routines the agent set up in this chat. */

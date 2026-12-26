@@ -803,6 +803,7 @@ export function forgetAgent(id: string, qc: QueryClient | undefined, here = fals
   setPendingLook(id)
   hues.set(id, undefined)
   keptByAgent('murmur:telegram').set(id, undefined)
+  keptByAgent('murmur:thinking').set(id, undefined)
   if (qc) {
     void qc.cancelQueries({ queryKey: agentsKey })
     const roster = qc.getQueryState<Agent[]>(agentsKey)

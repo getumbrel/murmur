@@ -2,14 +2,16 @@
 // connecting a model server the way onboarding does, switching models, and
 // the readiness check. The fake model stands in for Ollama or LM Studio.
 
+import { QueryClient } from '@tanstack/react-query'
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import { at } from '@/hermes/at'
 import { setThinkingDefault } from '@/hermes/compat'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { narrowsWindows } from '@/state/local-runtime'
 import { connectServer, disconnect, findServer, readModels, setMainModel, updateServer, type Service } from '@/state/models'
+import { thinkingQuery } from '@/state/thinking'
 import { MODEL_KEY, MODELS } from './fake-model'
-import { UMBREL_IMAGE, api, connect, modelRequests, newChat, turn, type Socket } from './client'
+import { GATEWAY, UMBREL_IMAGE, agentName, api, connect, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
 
 let socket: Socket
 const forHermes = inject('model').forHermes
@@ -176,6 +178,40 @@ describe('readiness', () => {
     expect((await socket.request('config.get', { session_id: runtime, key: 'reasoning' })).value).toBe('low')
     await setThinkingDefault('default', before.value)
     expect((await socket.request('config.get', { profile: 'default', key: 'reasoning' })).value).toBe(before.value)
+  })
+
+  it('says whether each agent shows its thinking, and saves it with the chat either way', async () => {
+    const quiet = agentName('quiet')
+    await socket.request('profiles.create', { name: quiet, share_auth: true }, 120_000)
+    const shown = async (agent: string) => (await new QueryClient().fetchQuery(thinkingQuery(agent))).shown
+    const think = async (agent: string) => {
+      const { runtime, stored } = await newChat(socket, agent)
+      await turn(socket, runtime, 'Hi [[think: They said hi first.]] [[say: Hello]]', agent)
+      const { messages } = await api.get(`/api/sessions/${stored}/messages?${q(agent)}`)
+      return {
+        runtime,
+        live: socket.of(runtime).some((e) => e.type === 'reasoning.delta'),
+        saved: messages.find((m: { role: string }) => m.role === 'assistant').reasoning,
+      }
+    }
+    try {
+      expect(await shown(quiet)).toBe(true)
+      await api.put(`/api/config?${q(quiet)}`, { config: { display: { show_reasoning: false } } })
+      expect([await shown('default'), await shown(quiet)]).toEqual([true, false])
+      expect(await think('default')).toMatchObject({ live: true, saved: 'They said hi first.' })
+      const { runtime, ...rest } = await think(quiet)
+      // A dashboard that keeps the chats streams every agent's by the main agent's settings.
+      expect(rest).toEqual({ live: !GATEWAY, saved: 'They said hi first.' })
+      // Typed in a chat, it's kept elsewhere in the agent's settings (display.platforms.cli) and comes first,
+      // except with that dashboard, which goes by the other alone.
+      if (!GATEWAY) return
+      for (const word of ['show', 'hide']) {
+        await socket.request('slash.exec', { session_id: runtime, command: `/reasoning ${word}`, profile: quiet })
+        expect(await shown(quiet)).toBe(word === 'show')
+      }
+    } finally {
+      await removeAgent(quiet)
+    }
   })
 })
 

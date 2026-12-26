@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Check } from 'lucide-react'
 import { said, stepTime, toolWords } from '@/features/chat/work-line'
 import { useChats } from '@/state/chats'
+import { useShowsThinking } from '@/state/thinking'
 import { useTalk } from './talk'
 import { callWork, fitWork } from './working'
 
@@ -13,7 +14,8 @@ export function CallWork({ compact = false }: { compact?: boolean }) {
   const chatId = useTalk((s) => s.chatId)
   const profile = useTalk((s) => s.profile)
   const items = useChats((s) => (chatId && from && s.chats[chatId]?.profile === profile ? s.chats[chatId]?.items : undefined))
-  const work = callWork(phase, items, from, compact)
+  const withThinking = useShowsThinking(profile, chatId)
+  const work = callWork(phase, items, from, compact, withThinking)
   if (!work) return null
   if (compact) return <StepLine step={work.step} compact />
   return (

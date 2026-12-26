@@ -17,6 +17,7 @@ import { oldestAsk } from '@shared/live.ts'
 import { create } from 'zustand'
 import { api, HermesError } from '@/hermes/rest'
 import { getChat, keepSpoken, send, stop as stopReply, useChats } from '@/state/chats'
+import { showsThinking } from '@/state/thinking'
 import { HANGUP_NOTE } from '@shared/voice.ts'
 import { hangsUp, splitMessage, withoutHangup } from '@shared/message.ts'
 import { appName, gather, umbrelTool, type Find, type Found } from '@/features/umbrel/finds'
@@ -953,7 +954,7 @@ function follow(chatId: string, itemId: string, mine: number) {
     const phase = get().phase
     const failed = chat.status === 'error' ? after.findLast((i) => i.kind === 'error') : undefined
     set({
-      activity: waiting ? 'Needs you' : callStep(chat.items, get().workFrom),
+      activity: waiting ? 'Needs you' : callStep(chat.items, get().workFrom, showsThinking(profile)),
       ...(failed?.kind === 'error' ? { error: failed.message } : {}),
       stage: order.flatMap((key) => {
         const item = shown.get(key)!

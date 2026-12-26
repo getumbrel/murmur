@@ -6,6 +6,7 @@ import { useTalk } from '@/features/talk/talk'
 import { startGateway } from '@/hermes/gateway'
 import { setHermesIds } from '@/hermes/instance'
 import { agentsKey } from '@/state/agents'
+import { wireChats } from '@/state/chats'
 import { ChatScreen } from './chat'
 import '../styles.css'
 
@@ -14,6 +15,7 @@ import '../styles.css'
 const client = new QueryClient()
 client.setQueryData(agentsKey, [{ id: 'default', name: 'Buddy', hue: 24, isDefault: true, role: '' }])
 setHermesIds(['main'])
+wireChats()
 startGateway()
 Object.assign(window, {
   go: (to: string) => navigate(to),

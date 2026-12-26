@@ -1237,7 +1237,7 @@ function useFakeModels() {
       groups: none ? [] : groups,
       current: none ? undefined : { model: 'gpt-6.1-sol', provider: 'openai' },
     })
-    qc.setQueryData(['thinking-default', ATLAS.id], 'medium')
+    qc.setQueryData(['thinking', ATLAS.id], { level: 'medium', shown: true })
   })
 }
 

@@ -44,6 +44,8 @@ vi.mock('@/state/chats', () => ({
     },
   },
 }))
+let shows = true
+vi.mock('@/state/thinking', () => ({ showsThinking: (agent: string) => agent === 'agent' && shows }))
 vi.mock('./live', () => ({
   LiveCall: class {
     constructor(_: string, callbacks: On) {
@@ -326,6 +328,7 @@ describe('its browser on a call', () => {
     told.mockClear()
     said.mockClear()
     status = 'idle'
+    shows = true
     items = []
   })
   afterEach(() => {
@@ -351,6 +354,17 @@ describe('its browser on a call', () => {
     next(thought)
     expect(useTalk.getState().workFrom).toBeUndefined()
     expect(said).not.toHaveBeenCalled()
+  })
+
+  it('says what it’s thinking about only if the agent shows its thinking', async () => {
+    const thought = { kind: 'thinking', id: 't', text: '**Checking the price**', streaming: true, startedAt: 1 }
+    const next = await asked(thought)
+    expect(useTalk.getState().activity).toBe('Checking the price')
+    shows = false
+    next(thought)
+    expect(useTalk.getState().activity).toBeUndefined()
+    next(tool('read_file', 'coffee.txt'), thought)
+    expect(useTalk.getState().activity).toBe('read_file · coffee.txt')
   })
 
   it.each(['approval', 'clarify'])('keeps stage and voice plain if the server still selects the first %s', async (method) => {

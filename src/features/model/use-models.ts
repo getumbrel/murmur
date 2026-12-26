@@ -1,9 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, on } from '@/hermes/rest'
-import { rpc } from '@/hermes/gateway'
 import { setThinkingDefault } from '@/hermes/compat'
 import { serviceName } from './names'
 import { planUsage, restingUntil, type PlanUsage } from '@/state/limits'
+import { thinkingQuery } from '@/state/thinking'
 
 export type ModelPick = { model: string; provider: string }
 
@@ -81,12 +81,7 @@ export function useModelOptions(profile: string | undefined) {
 
 /** The agent's own thinking level, which "Auto" means. */
 export function useThinkingDefault(profile: string | undefined) {
-  return useQuery({
-    queryKey: ['thinking-default', profile],
-    enabled: Boolean(profile),
-    staleTime: 5 * 60_000,
-    queryFn: async () => (await rpc<{ value?: string }>('config.get', { profile, key: 'reasoning' })).value ?? 'medium',
-  })
+  return useQuery({ ...thinkingQuery(profile), staleTime: 5 * 60_000, select: (thinking) => thinking.level })
 }
 
 /** Make a model (and optionally a thinking level) the default for an agent's new chats. */
@@ -99,7 +94,7 @@ export function useSetAgentDefault(profile: string) {
     if (effort) await setThinkingDefault(profile, effort)
     await Promise.all([
       qc.invalidateQueries({ queryKey: ['model-options', profile] }),
-      qc.invalidateQueries({ queryKey: ['thinking-default', profile] }),
+      qc.invalidateQueries({ queryKey: thinkingQuery(profile).queryKey }),
       qc.invalidateQueries({ queryKey: ['agents'] }),
     ])
   }
