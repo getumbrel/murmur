@@ -16,6 +16,7 @@ import { Buddy } from '@/ui/buddy'
 import { Spinner } from '@/ui/spinner'
 import { cn } from '@/lib/cn'
 import { useNow } from '@/lib/use-now'
+import { copyText } from '@/features/chat/use-copy'
 import type { DeviceModel, DeviceSetup } from '@/state/local-jobs'
 import { overall } from '@/state/local-jobs'
 import { formatSize } from '@/state/local-tiers'
@@ -1158,19 +1159,3 @@ function ApiKeyPanel({
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 const formatClock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
-
-// umbrel.local is plain http, where navigator.clipboard doesn't exist.
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    return true
-  } catch {
-    const el = Object.assign(document.createElement('textarea'), { value: text })
-    el.style.cssText = 'position:fixed;opacity:0'
-    document.body.append(el)
-    el.select()
-    const ok = document.execCommand('copy')
-    el.remove()
-    return ok
-  }
-}
