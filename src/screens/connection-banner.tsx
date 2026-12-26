@@ -4,13 +4,13 @@ import { useLocation } from 'wouter'
 import { useConnections } from '@/hermes/gateway'
 import { useAllRestarting } from '@/hermes/restarts'
 import { firstHermes, hermesOf, homeOf } from '@/hermes/instance'
-import { troubleOf, useHermesIds, useServers, type HermesConnection, type Trouble } from '@/state/connection'
+import { troubleOf, useHermesIds, useServers, useWhyAway, type HermesConnection, type Trouble } from '@/state/connection'
 import { BLIP_MS, murmurAway, useAway, type Away } from '@/state/reach'
 import { Spinner } from '@/ui/spinner'
 import { Buddy } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
 import { useVisible } from '@/lib/use-visible'
-import { isBuiltinHermes, isUmbrelHermes, troubleLine } from '@/features/connection/describe'
+import { isBuiltinHermes, outOfReach, troubleLine } from '@/features/connection/describe'
 import { useAwayWords } from '@/features/connection/away-words'
 
 // A Dynamic Island for the connection. It only speaks up when Hermes has been
@@ -73,6 +73,7 @@ export function ConnectionBanner({ inset = 0, hold = false }: { inset?: number; 
     several,
     restarting,
   )
+  useWhyAway(phase === 'lost' && !murmurAway(away))
   return (
     <Island
       phase={trouble && !hold ? 'lost' : phase}
@@ -197,25 +198,12 @@ export function Island({
       clearTimeout(leave)
     }
   }, [resting, away])
-  const words = useAwayWords(everything ? away : undefined, visible && everything)
+  const words = useAwayWords(everything ? away : undefined)
 
-  // The Umbrel's own Hermes app, not merely an address from the environment:
-  // a standalone Docker run sets HERMES_URL too, and has no Umbrel to check.
-  const umbrel = isUmbrelHermes(server as HermesConnection | undefined)
-  // Murmur's own: nothing to check but Murmur itself.
-  const builtin = isBuiltinHermes(server as HermesConnection | undefined)
   // By name where there's more than one to tell apart (Murmur's own goes by what it is).
-  const name = (named && (builtin ? 'Built-in Hermes' : server?.name)) || 'Hermes'
-  const [title, body] = words ?? [
-    trouble ? troubleLine(name, trouble) : builtin ? 'Murmur’s built-in Hermes isn’t responding' : `Can’t reach ${name}`,
-    trouble
-      ? 'Settings → Server has the way back.'
-      : builtin
-        ? 'Try restarting Murmur.'
-        : umbrel
-          ? 'Make sure the Hermes Agent app is running on your Umbrel.'
-          : `Make sure ${named ? 'it' : 'Hermes'} is running. Murmur keeps trying.`,
-  ]
+  const called = named ? (isBuiltinHermes(server) ? 'Built-in Hermes' : server?.name) : undefined
+  const name = called || 'Hermes'
+  const [title, body] = words ?? (trouble ? [troubleLine(name, trouble), 'Settings → Server has the way back.'] : outOfReach(server, called))
 
   return (
     <MotionConfig reducedMotion="user">
@@ -262,7 +250,8 @@ export function Island({
                     >
                       {phase === 'lost' ? (
                         <span className="flex items-center gap-3">
-                          <Hug className="max-w-[15.5rem] py-2.5 whitespace-normal text-balance text-white/65">
+                          {/* (No wider than a small phone leaves it: a server's name can be long.) */}
+                          <Hug className="max-w-[min(15.5rem,100vw-5.75rem)] py-2.5 whitespace-normal text-balance wrap-anywhere text-white/65">
                             <span className="block text-white">{title}</span>
                             {body}
                           </Hug>

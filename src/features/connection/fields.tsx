@@ -51,7 +51,7 @@ export function Note({ tone = 'quiet', children }: { tone?: 'quiet' | 'danger'; 
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-          className={cn('mt-2 px-4 text-footnote text-pretty', tone === 'danger' ? 'text-danger' : 'text-ink-2')}
+          className={cn('mt-2 px-4 text-footnote text-pretty wrap-anywhere', tone === 'danger' ? 'text-danger' : 'text-ink-2')}
           aria-live="polite"
         >
           {children}

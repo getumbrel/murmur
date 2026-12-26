@@ -36,6 +36,7 @@ import { fetchAgentChats, useAgents, type Agent } from '@/state/agents'
 import { useClock } from '@/lib/use-clock'
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import { useSaidIn, type Said } from '@/state/said'
+import { useServers } from '@/state/connection'
 import { useAway } from '@/state/reach'
 import {
   useActivityHeard,
@@ -49,6 +50,7 @@ import { sectionOf, setFolded, useFoldedMap, type Section } from '@/state/sectio
 import { prefetchGroup, useGroupSummaries } from '@/state/groups'
 import { useAccessRequests } from '@/state/access'
 import { memberCount } from './owner'
+import { outOfReach } from '@/features/connection/describe'
 import { useServerTags } from '@/features/connection/tag'
 import { useAwayOn } from '@/state/reach'
 import { hermesOf, homeOf } from '@/hermes/instance'
@@ -392,23 +394,29 @@ export function Roster({
 export function OutOfReach({ density }: { density: Density }) {
   const { refetch, isRefetching } = useAgents()
   const away = useAway()
+  const [first] = useServers()
+  const [title, body] =
+    away === 'offline'
+      ? ['You’re offline', 'Murmur will be back when you are.']
+      : away === 'murmur'
+        ? ['Can’t reach Murmur', 'Check your connection, then try again.']
+        : outOfReach(first)
   return (
     <div
       className={cn(
         'flex animate-rise flex-col items-center text-center',
-        density === 'roomy' ? 'px-10 pt-16' : 'px-4 pt-10',
+        // On a phone the notice about it hangs over the top of this: the Buddy stands clear of it.
+        density === 'roomy'
+          ? 'px-10 pt-[max(4rem,var(--connection-height,0px)+1.5rem)] transition-[padding] duration-300 ease-out'
+          : 'px-4 pt-10',
       )}
     >
       <Buddy hue={278} size={density === 'roomy' ? 52 : 40} state="offline" seed="murmur" />
       <p className={cn('mt-4 font-semibold tracking-[-0.015em]', density === 'roomy' ? 'text-body' : 'text-subhead')}>
-        {away === 'offline' ? 'You’re offline' : away === 'murmur' ? 'Can’t reach Murmur' : 'Can’t reach Hermes'}
+        {title}
       </p>
-      <p className={cn('mt-1 max-w-72 text-balance text-ink-2', density === 'roomy' ? 'text-subhead' : 'text-footnote')}>
-        {away === 'offline'
-          ? 'Murmur will be back when you are.'
-          : away === 'murmur'
-            ? 'Check your connection, then try again.'
-            : 'Check that it’s running, then try again.'}
+      <p className={cn('mt-1 max-w-72 text-balance wrap-anywhere text-ink-2', density === 'roomy' ? 'text-subhead' : 'text-footnote')}>
+        {body}
       </p>
       <Button variant="secondary" size="sm" className="mt-5" loading={isRefetching} onClick={() => refetch()}>
         Try again

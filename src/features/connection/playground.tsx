@@ -11,7 +11,7 @@ import { HermesConnectionForm, HermesConnectionFormView, ManagedHermes } from '.
 import { LoginScreen } from './login'
 
 // Dev playground for the connection pieces, at /connection.html?view=…
-//   form · form-needs-login · form-bad-login · form-unreachable · form-connected
+//   form · form-needs-login · form-bad-login · form-unreachable · form-name-not-found · form-connected
 //   form-sso · form-sso-ended (single sign-on; Continue opens a real sign-in on the dev server)
 //   settings · managed · managed-down · managed-env · login · login-error · live
 //   servers (Settings → Server, on the real server)
@@ -20,17 +20,28 @@ import { LoginScreen } from './login'
 //   managed-builtin · managed-builtin-starting · managed-builtin-down · update-builtin · no-hermes
 // Fake answers: any address containing "gated" needs murmur / hunter2;
 // "sso" signs in with single sign-on only;
-// "nope" is unreachable; "example" isn't Hermes.
+// "nope" is unreachable; "lost" has a name that can't be looked up; "example" isn't Hermes.
 
 const view = new URLSearchParams(location.search).get('view') ?? 'form'
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 const base = { managed: false, source: 'saved' as const, hermesVersion: '1.1.1' }
 
+const nameNotFound = (url: string): HermesConnection => ({
+  ...base,
+  url,
+  mode: 'unknown',
+  status: 'unreachable',
+  hermesVersion: undefined,
+  nameNotFound: true,
+  error: `Murmur couldn’t find “${new URL(url).hostname}”. Check the spelling, or try its IP address, like http://192.168.1.20:9119.`,
+})
+
 async function fake(req: ConnectionRequest): Promise<HermesConnection> {
   await wait(700)
   const url = req.url.startsWith('http') ? req.url : `http://${req.url}`
   if (url.includes('nope')) return { ...base, url, mode: 'unknown', status: 'unreachable', hermesVersion: undefined, error: 'Couldn’t reach that address. Check that Hermes is running and the address is right.' }
+  if (url.includes('lost')) return nameNotFound(url)
   if (url.includes('example')) return { ...base, url, mode: 'unknown', status: 'unreachable', hermesVersion: undefined, error: 'That doesn’t look like a Hermes dashboard.' }
   if (url.includes('sso')) {
     if (req.signIn) return { ...base, url, mode: 'sso', signIns: ['sso'], status: 'connected' }
@@ -64,6 +75,7 @@ const presets: Record<string, Parameters<typeof HermesConnectionFormView>[0]['in
     url: '192.168.1.21:9119',
     result: { ...base, url: 'http://192.168.1.21:9119', mode: 'unknown', status: 'unreachable', hermesVersion: undefined, error: 'Couldn’t reach that address. Check that Hermes is running and the address is right.' },
   },
+  'form-name-not-found': { url: 'http://studio.local:9119', result: nameNotFound('http://studio.local:9119') },
   'form-sso': {
     url: sso,
     result: { ...base, url: sso, mode: 'sso', signIns: ['sso'], status: 'needs-login', error: 'This Hermes signs in with single sign-on.' },

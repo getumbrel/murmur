@@ -65,6 +65,8 @@ Murmur works out how to sign in by reading Hermes's public `/api/status`.
 | A dashboard behind **single sign-on** (Authentik, Keycloak, Zitadel, Authelia…) | Murmur offers **Continue with SSO** and signs in the way Hermes Desktop does. See [Single sign-on](#single-sign-on). |
 | You manage the dashboard's key yourself | Set `HERMES_DASHBOARD_SESSION_TOKEN` on Hermes to a long random key. Set `HERMES_URL` and the same key as `HERMES_TOKEN` on Murmur. Keep the key private. |
 
+**Names are looked up where Murmur runs.** Murmur's server opens the address, not your browser. A name that works on your laptop or phone, such as a Tailscale MagicDNS name or `studio.local`, may mean nothing there, above all inside a container. When Murmur says it couldn't find a name, enter an IP address instead. Where only the name will do, as with HTTPS, tell Murmur's container about it with `--add-host hermes.example.ts.net:100.64.0.7`, or point it at a DNS server that knows it with `--dns`.
+
 ### Local dashboards
 
 From Hermes 1.0.1, the link printed by `hermes dashboard` opens a browser tab once. Give Murmur the plain address. It checks the private record Hermes publishes for your account and picks up a new key when Hermes restarts. Older dashboards can still supply their key in the page.
@@ -244,6 +246,7 @@ type Connection = {
   minVersion?: string         // with outdated
   fromImage?: boolean         // update the Docker image
   username?: string
+  nameNotFound?: true         // with 'unreachable': the name in its address can't be looked up where Murmur runs
   error?: string              // ready to show: "Couldn’t reach that address. …"
 }
 

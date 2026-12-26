@@ -372,7 +372,7 @@ function WideEmpty() {
       <h1 className="mt-9 text-title font-semibold tracking-[-0.02em] text-balance">
         {words?.[0] ?? 'Pick an agent to start chatting'}
       </h1>
-      <p className="mt-1.5 max-w-80 text-balance text-subhead text-ink-2">
+      <p className="mt-1.5 max-w-80 text-balance wrap-anywhere text-subhead text-ink-2">
         {words?.[1] ?? 'Or make a new one for something you do often.'}
       </p>
       {!away && (

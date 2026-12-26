@@ -216,6 +216,10 @@ describe('signing in to a Hermes behind single sign-on', () => {
     expect((await call('/murmur/sign-in', { url: 'http://127.0.0.1:9' })).body.error).toMatch(
       /^Couldn’t reach that address/,
     )
+    // A name nobody has is no reason to check on Hermes (unreachable.ts).
+    expect((await call('/murmur/sign-in', { url: 'https://hermes.invalid' })).body.error).toMatch(
+      /^Murmur couldn’t find “hermes\.invalid”/,
+    )
     expect((await call('/murmur/sign-in', { url: 'not a url' })).status).toBe(422)
   })
 

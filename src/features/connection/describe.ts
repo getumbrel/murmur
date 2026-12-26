@@ -38,6 +38,23 @@ export function troubleLine(name: string, trouble: Trouble) {
 }
 
 /**
+ * A Hermes out of reach, and what to check. One whose name can't be looked up may well be running (it's Murmur's
+ * network that's off), so that says which name instead. `name`: what it's called, where there are several.
+ */
+export function outOfReach(c?: Partial<HermesConnection>, name?: string): [title: string, body: string] {
+  if (isBuiltinHermes(c)) return ['Murmur’s built-in Hermes isn’t responding', 'Try restarting Murmur.']
+  const title = `Can’t reach ${name ?? 'Hermes'}`
+  if (isUmbrelHermes(c)) return [title, 'Make sure the Hermes Agent app is running on your Umbrel.']
+  if (c?.nameNotFound && c.url) {
+    const { hostname } = new URL(c.url)
+    // A computer answers for its own ".local" name, and Docker for a container's while it runs. Those go when it's off.
+    const itsOwn = hostname.endsWith('.local') || !hostname.includes('.')
+    return [title, `Murmur can’t find “${hostname}” right now. ${itsOwn ? 'Make sure it’s on.' : 'It keeps trying.'}`]
+  }
+  return [title, `Make sure ${name ? 'it' : 'Hermes'} is running. Murmur keeps trying.`]
+}
+
+/**
  * "umbrel.local · Hermes 1.1.1", or what's wrong, in a few words. Where it
  * is, never a container's name: the built-in "Comes with Murmur", the Hermes
  * Agent app is "On this Umbrel".

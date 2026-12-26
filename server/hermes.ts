@@ -25,6 +25,7 @@ import { olderThan } from '../shared/native-app.ts'
 import { keyFor, type Sso, type Target } from './config.ts'
 import { dashboardOwner, localDashboard, type DashboardOwner } from './local-dashboard.ts'
 import { noteIfRestart } from './restarts.ts'
+import { UNREACHABLE, whyUnreachable } from './unreachable.ts'
 
 export type Mode = 'token' | 'password' | 'sso' | 'unknown'
 /** How a gated Hermes lets people in. */
@@ -48,6 +49,8 @@ export type ConnectionInfo = {
   username?: string
   /** What a gated Hermes accepts, once it's been asked. */
   signIns?: SignIn[]
+  /** The name in its address couldn't be looked up here (unreachable.ts): nothing's known of Hermes itself. */
+  nameNotFound?: true
   error?: string
 }
 
@@ -62,14 +65,15 @@ export function outdatedHermes(version: string) {
 
 export class ConnectError extends Error {
   status: Status
-  constructor(status: Status, message: string) {
+  nameNotFound?: true
+  constructor(status: Status, message: string, nameNotFound?: true) {
     super(message)
     this.status = status
+    this.nameNotFound = nameNotFound
   }
 }
 
 const COPY = {
-  unreachable: 'Couldn’t reach that address. Check that Hermes is running and the address is right.',
   notHermes: 'That doesn’t look like a Hermes dashboard.',
   needsLogin: 'This Hermes needs a username and password.',
   badLogin: 'That username or password didn’t work.',
@@ -162,8 +166,9 @@ export function createHermes(target: Target) {
       const deadline = AbortSignal.timeout(timeout)
       const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline
       return await fetch(endpoint(path), { redirect: 'manual', ...init, signal })
-    } catch {
-      throw new ConnectError('unreachable', COPY.unreachable)
+    } catch (error) {
+      const why = await whyUnreachable(error, target.url)
+      throw new ConnectError('unreachable', why.error, why.nameNotFound)
     }
   }
 
@@ -427,7 +432,8 @@ export function createHermes(target: Target) {
       info.mode = mode
       if (signIns) info.signIns = signIns
       info.status = error instanceof ConnectError ? error.status : 'unreachable'
-      info.error = error instanceof ConnectError ? error.message : COPY.unreachable
+      info.error = error instanceof ConnectError ? error.message : UNREACHABLE
+      if (error instanceof ConnectError && error.nameNotFound) info.nameNotFound = true
     }
     // An update can take Hermes offline. Keep asking for it until a newer version answers.
     info.hermesVersion = version

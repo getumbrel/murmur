@@ -222,6 +222,24 @@ inBrowser('blames Hermes only once it has had its time since Murmur is back', as
   expect(await said()).toContain('Can’t reach Hermes')
 })
 
+inBrowser('says which name can’t be found, not to check on a Hermes that may well be running, and keeps up with why', async () => {
+  const main = { id: 'main', name: 'hermes.tail1234.ts.net', url: 'https://hermes.tail1234.ts.net', managed: false, source: 'saved', mode: 'token', status: 'unreachable' }
+  const list = '**/murmur/connections'
+  let lost = true
+  await page.route(list, (route) => route.fulfill({ json: { connections: [{ ...main, ...(lost && { nameNotFound: true }) }] } }))
+  hermes = false
+  await page.goto('https://murmur.test/')
+  await pass(10)
+  const words = await said()
+  expect(words).toContain('Murmur can’t find “hermes.tail1234.ts.net” right now. It keeps trying.')
+  expect(words).not.toContain('Make sure')
+  // Its name is known again, and nothing answers there yet.
+  lost = false
+  await pass(13)
+  expect(await said()).toContain('Make sure Hermes is running. Murmur keeps trying.')
+  await page.unroute(list)
+})
+
 /** Opens another screen in place of Home. */
 async function open(screen: string, words: string) {
   await page.goto('https://murmur.test/#' + screen)

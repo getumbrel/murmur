@@ -36,6 +36,7 @@ import { candidateById } from './discovery.ts'
 import { authorizePath } from './hermes.ts'
 import { readJson, sendJson } from './http.ts'
 import { sendReturnPage } from './oauth-return.ts'
+import { whyUnreachable } from './unreachable.ts'
 
 const SIGN_IN_RETURN = '/murmur/sign-in/return'
 
@@ -63,7 +64,6 @@ const pending = new Map<string, Pending>()
 
 const COPY = {
   notSso: 'This Hermes doesn’t sign in with single sign-on.',
-  unreachable: 'Couldn’t reach that address. Check that Hermes is running and the address is right.',
   expired: 'That sign-in took too long. Start again.',
   stale: 'That sign-in timed out. Start again, then paste the address within two minutes.',
   otherSignIn: 'That address is from a different sign-in. Paste the one this sign-in ended on.',
@@ -89,12 +89,12 @@ class SignInError extends Error {
   }
 }
 
-async function getJson(url: string): Promise<Record<string, unknown> | null> {
+async function getJson(url: string, path: string): Promise<Record<string, unknown> | null> {
   try {
-    const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(8000) })
+    const res = await fetch(`${url}${path}`, { redirect: 'manual', signal: AbortSignal.timeout(8000) })
     return res.ok ? ((await res.json()) as Record<string, unknown>) : null
-  } catch {
-    throw new SignInError(422, COPY.unreachable)
+  } catch (error) {
+    throw new SignInError(422, (await whyUnreachable(error, url)).error)
   }
 }
 
@@ -103,11 +103,11 @@ async function getJson(url: string): Promise<Record<string, unknown> | null> {
  * several. `any`: one of them, to ask Hermes where it lives.
  */
 async function ssoProviders(url: string): Promise<{ provider: string; any: string }> {
-  const status = await getJson(`${url}/api/status`)
+  const status = await getJson(url, '/api/status')
   const flows = status?.auth_flows
   if (!status?.auth_required || !Array.isArray(flows) || !flows.includes('native_pkce'))
     throw new SignInError(422, COPY.notSso)
-  const body = await getJson(`${url}/api/auth/providers`)
+  const body = await getJson(url, '/api/auth/providers')
   const providers = Array.isArray(body?.providers)
     ? (body.providers as { name?: unknown; supports_password?: unknown }[])
     : []
@@ -196,8 +196,8 @@ function redeem(open: Pending, code: string) {
         body: JSON.stringify({ code, code_verifier: open.verifier }),
         signal: AbortSignal.timeout(15_000),
       })
-    } catch {
-      open.error = COPY.unreachable
+    } catch (error) {
+      open.error = (await whyUnreachable(error, open.url)).error
       return
     }
     const body = (await res.json().catch(() => null)) as {

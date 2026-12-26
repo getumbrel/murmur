@@ -60,6 +60,8 @@ export type HermesConnection = {
   username?: string
   /** What a Hermes behind a sign-in accepts, once Murmur has asked it. */
   signIns?: SignInWay[]
+  /** The name in its address can't be looked up where Murmur's server runs. Hermes itself may well be up. */
+  nameNotFound?: true
   /** Friendly, ready to show. */
   error?: string
 }
@@ -178,6 +180,17 @@ export function useHermesConnection() {
 /** Every Hermes this Murmur knows, first one first, with each one's status. */
 export function useHermesList() {
   return useQuery({ queryKey: connectionsKey, queryFn: connectionsApi.list, staleTime: 15_000 })
+}
+
+/** Murmur's server goes by a look at a Hermes for 10 seconds (server/hermes.ts), so any sooner would only hear the same. */
+const LOOK_AGAIN_MS = 12_000
+
+/**
+ * For as long as a Hermes is said to be out of reach, asks for the list as it is now, then again and again: it says
+ * why, and that may change. Its name is found again, say, with nothing running there yet.
+ */
+export function useWhyAway(said: boolean) {
+  useQuery({ queryKey: connectionsKey, queryFn: connectionsApi.list, enabled: said, refetchInterval: LOOK_AGAIN_MS })
 }
 
 /** Whether any Hermes Murmur can reach is this version or newer: undefined until the list of them is in. */
