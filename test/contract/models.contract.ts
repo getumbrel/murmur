@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import { at } from '@/hermes/at'
 import { setThinkingDefault } from '@/hermes/compat'
 import { startGateway, stopGateway } from '@/hermes/gateway'
-import { narrowsWindows } from '@/state/local-runtime'
+import { isUmbrelImage } from '@/state/umbrel-context'
 import { connectServer, disconnect, findServer, readModels, setMainModel, updateServer, type Service } from '@/state/models'
 import { thinkingQuery } from '@/state/thinking'
 import { MODEL_KEY, MODELS } from './fake-model'
@@ -230,6 +230,6 @@ describe('models on this machine', () => {
   })
 
   it('says whether it starts them at the memory free now, as only Umbrel’s image does', async () => {
-    expect(await narrowsWindows(at(null))).toBe(UMBREL_IMAGE)
+    expect(await isUmbrelImage(at(null))).toBe(UMBREL_IMAGE)
   })
 })

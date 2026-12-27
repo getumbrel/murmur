@@ -27,7 +27,7 @@ Each is a `patch-umbrel-<name>.py` that opens with the whole story. To try Herme
 
 | Patch | Without it | Fixed when |
 |---|---|---|
-| `group-file-names` | An agent in a group never hears what a shared file is called | [#177178](https://github.com/NousResearch/hermes-agent/issues/177178) |
+| `group-file-names` | An agent in a group never hears what a shared file is called | [#177178](https://github.com/NousResearch/hermes-agent/issues/177178). Goes with [Files in a group](#files-in-a-group) |
 | `openai-speech` | OpenAI's voices fall silent on 6 January 2027, when it shuts down the models Hermes speaks with | A release has [#175660](https://github.com/NousResearch/hermes-agent/pull/175660) |
 | `search-links` | Some searches hand an agent links that lead nowhere | The `ddgs` Hermes pins can read Brave's links or leaves Brave out: see its release notes |
 | `late-steer` | Something you add just as a reply ends goes unanswered until your next message | Without the patch, "answers a nudge as a reply wraps up" passes (in `chat`). Not reported yet |
@@ -57,6 +57,7 @@ And three that aren't patches of their own:
 
 | | What Hermes does | Ours | Fixed when |
 |---|---|---|---|
+| **Files in a group** | From 1.1, never tells an agent what a shared file is called ([#177178](https://github.com/NousResearch/hermes-agent/issues/177178)) | The message says: [below](#files-in-a-group) | Test in `groups` |
 | **An agent's model** | Lists agents without it, except the main one | Read from the dashboard's list: `withModels` in `src/hermes/compat.ts` | Test |
 | **When a chat last moved** | Lists an agent's newest chat with the time its last turn began, not when the reply landed | Read from the chat itself: `withLastMoves` in `src/hermes/compat.ts` | Test |
 | **The main chat's pin** | Doesn't say whether it's pinned | `withLastMoves` too | Test |
@@ -80,9 +81,21 @@ And three that aren't patches of their own:
 
 "Test" on its own is in `test/contract/workarounds.contract.ts`, "Test in `agents`" in `agents.contract.ts`, and so on.
 
+### Files in a group
+
+From Hermes 1.1, the agents in a group open a shared file at a short made-up path, like `files/point-hope-open.csv`, and nothing says what it's called. Asked to compare `budget-2025.csv` with `budget-2026.csv`, they have two files and no idea which is which. Umbrel's image tells them. On any other Hermes the message does, on a line of its own under the words: "Attached, in this order: budget-2025.csv, budget-2026.csv". The group shows the words without it (`withFileNames` and `wordsOf` in `shared/groups.ts`).
+
+It doesn't cover a file an agent shares itself, and Hermes's own apps show the line.
+
+Once Hermes says the name:
+
+1. Have `leavesNamesOut` (`src/state/group-files.ts`) stop at the version that does.
+2. Run the test in `groups` on the versions before it alone.
+3. Drop `group-file-names` from the image.
+
 ### Kept for older chats
 
-Some of ours outlives Hermes's fix, for what's already saved: `shared/wake.ts` knows helpers coming back by the words, and `separate` in `src/features/chat/reasoning.ts` puts back the breaks between thoughts that Hermes left out before 1.0.
+Some of ours outlives Hermes's fix, for what's already saved: `wordsOf` takes the names off a group's older messages, `shared/wake.ts` knows helpers coming back by the words, and `separate` in `src/features/chat/reasoning.ts` puts back the breaks between thoughts that Hermes left out before 1.0.
 
 ## Log
 

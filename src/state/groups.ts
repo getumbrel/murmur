@@ -36,6 +36,8 @@ import {
   teamKey,
   TERMINAL,
   visibleText,
+  withFileNames,
+  wordsOf,
   type RoomEvent,
 } from '@shared/groups.ts'
 import { finalWords } from '@shared/silence.ts'
@@ -44,7 +46,7 @@ import { listProfileNames, listProfiles } from '@/hermes/compat'
 import { approvalText } from '@/features/chat/approval-text'
 import { isPhoto } from '@/features/media/upload'
 import type { UserAttachment } from '@/features/chat/types'
-import { photoBudget, uploadError, uploadToGroup, type RoomFile } from '@/state/group-files'
+import { leavesNamesOut, photoBudget, uploadError, uploadToGroup, type RoomFile } from '@/state/group-files'
 
 // ── Wire shapes (groups.* JSON-RPC) ─────────────────────────────────────────
 
@@ -549,6 +551,8 @@ type Outgoing = {
   /** Photos and files going with it, each kept by the group once it's up (`sent`, in the same order). */
   files?: File[]
   sent?: (RoomFile | undefined)[]
+  /** Whether it has to say what they're called. Asked once, so a retry goes in the same words. */
+  unnamed?: Promise<boolean>
   at: number
   stored?: string
   /** Why it didn't go, when Hermes said: otherwise it was the connection. */
@@ -1267,7 +1271,7 @@ export async function sendToGroup(id: string, text: string, files: File[] = []) 
     eventId,
     text: body,
     wire: body,
-    ...(files.length ? { files, sent: [] } : {}),
+    ...(files.length ? { files, sent: [], unnamed: leavesNamesOut(hermes) } : {}),
     at: Date.now(),
   }
   patch(id, (l) => ({ outgoing: [...l.outgoing, out], stopping: undefined }))
@@ -1295,10 +1299,12 @@ async function deliver(id: string, out: Outgoing) {
         outgoing: l.outgoing.map((o) => (o.id === out.id ? { ...o, sent: Object.assign([...(o.sent ?? [])], { [i]: taken }) } : o)),
       }))
     }
+    const unnamed = await out.unnamed
     const sent = pending()?.sent?.filter((f) => !!f) ?? []
     if (!valid() || sent.length !== files.length) return
     // Check just before sending, including after an upload or a retry.
-    const wire = addressed(id, out.text)
+    const words = addressed(id, out.text)
+    const wire = unnamed ? withFileNames(words, sent) : words
     if (wire !== out.wire) patch(id, (l) => ({ outgoing: l.outgoing.map((o) => o.id === out.id ? { ...o, wire } : o) }))
     const res = await rpc<{ event?: { event_id?: string } }>('groups.send', {
       room_id: id,
@@ -1397,7 +1403,7 @@ function putAside(live: Live) {
   const ev = live.events.findLast((e, i) => i > asked && e.kind === 'turn.deferred')
   const task = ev && String(ev.payload.task_id ?? '')
   if (!ev || !live.driver?.pending_actions?.some((a) => a.kind === 'retry' && a.task_id === task)) return
-  return { task: task!, member: memberOf(ev), text: String(live.events[asked]?.payload.text ?? '') }
+  return { task: task!, member: memberOf(ev), text: asked < 0 ? '' : wordsOf(live.events[asked]) }
 }
 
 // ── Photos and files ────────────────────────────────────────────────────────
@@ -1611,7 +1617,7 @@ function presentLog(
         items.push({
           kind: 'user',
           id: key(ev.event_id),
-          text: toNames(String(ev.payload.text ?? ''), roster),
+          text: toNames(wordsOf(ev), roster),
           ...(attachments && { attachments }),
           at,
         })
@@ -1861,7 +1867,7 @@ async function fetchTail(room: WireRoom) {
 /** How each chat opened; it never changes, so it's read once. */
 const heads = new Map<string, string>()
 const opening = (events: RoomEvent[]) =>
-  String(events.find((e) => e.kind === 'message.user' && String(e.payload.text ?? '').trim())?.payload.text ?? '')
+  events.filter((e) => e.kind === 'message.user').map(wordsOf).find((words) => words.trim()) ?? ''
 
 async function fetchHead(room: WireRoom, tail: RoomEvent[]) {
   const valid = stillOn(hermesOfRoom(room.room_id))

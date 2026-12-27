@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { asked, chatModel, emit, rpc } from './fake-hermes'
+import { asked, chatModel, emit, get, rpc } from './fake-hermes'
 import { hueFor } from '@shared/hues.ts'
 import type { Agent } from './agents'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -326,7 +326,59 @@ it.each(['preparing', 'uploading', 'unchanged'])('keeps a group file and its wor
   expect(uploads).toHaveLength(stage === 'preparing' ? 0 : 1)
   expect(messages).toHaveLength(stage === 'unchanged' ? 1 : 0)
   if (stage === 'unchanged') {
-    expect(messages[0][1]).toMatchObject({ payload: { text: 'For this room', attachments: [{ attachment_id: 'note' }] } })
+    expect(messages[0][1]).toMatchObject({ payload: { text: expect.stringContaining('For this room'), attachments: [{ attachment_id: 'note' }] } })
     for (const call of [uploads[0], messages[0]]) expect(call.slice(3)).toEqual(['vps', expect.any(Function)])
   }
+})
+
+describe('a file sent to a group', () => {
+  const umbrels = [{ name: 'umbrel-runtime', source: 'bundled' }]
+  const texts = () => asked('groups.send').map((p) => (p.payload as { text: string }).text)
+
+  /** A group on a Hermes of this version, with these plugins among its own. */
+  async function group(id: string, version: string, plugins: object[] = []) {
+    const { noteHome, setHermesIds, setHermesVersions } = await import('@/hermes/instance')
+    const { prefetchGroup, useGroupLive } = await import('./groups')
+    setHermesIds(['env', 'vps'])
+    setHermesVersions([{ id: 'vps', hermesVersion: version }])
+    noteHome(id, 'vps')
+    get.mockImplementation(async (path) => (path === '/api/dashboard/plugins/hub' ? { plugins } : {}))
+    rpc.mockImplementation(async (method, params) => {
+      if (method === 'groups.attachment.upload') return { attachment_id: String(params?.name), name: params?.name, mime: params?.mime }
+      return method === 'groups.state' ? { room: room([ours, atlas], 'Files', id) } : { events: [] }
+    })
+    prefetchGroup(id)
+    await vi.waitFor(() => expect(useGroupLive.getState().rooms[id]?.loaded).toBe(true))
+  }
+  const file = (name: string) => new File(['a,b'], name, { type: 'text/csv' })
+
+  it('is named in the message where Hermes doesn’t say what it’s called, and only there', async () => {
+    const { sendToGroup } = await import('./groups')
+    const send = (id: string) => sendToGroup(id, '@Nico Compare these', [file('2026.csv'), file('2025.csv')])
+    await group('from-1.1', '1.1.1')
+    await send('from-1.1')
+    await group('before', '1.0.8')
+    await send('before')
+    await group('umbrel', '1.1.1', umbrels)
+    await send('umbrel')
+    expect(texts()).toEqual([
+      '@hermes Compare these\n\nAttached, in this order: 2026.csv, 2025.csv', '@hermes Compare these', '@hermes Compare these',
+    ])
+  })
+
+  it('goes again in the same words', async () => {
+    const { retryGroup, sendToGroup } = await import('./groups')
+    await group('again', '1.1.1')
+    const answers = rpc.getMockImplementation()!
+    let cut = true
+    rpc.mockImplementation(async (method, ...rest) => {
+      if (method !== 'groups.send' || !cut) return answers(method, ...rest)
+      cut = false
+      throw new Error('Lost the connection')
+    })
+    await sendToGroup('again', '', [file('list.csv')])
+    get.mockImplementation(async () => ({ plugins: umbrels }))
+    await retryGroup('again')
+    expect(texts()).toEqual(['Attached: list.csv', 'Attached: list.csv'])
+  })
 })

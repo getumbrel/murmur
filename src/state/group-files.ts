@@ -4,9 +4,13 @@
 // is what it says it is, so what goes up is named by its first bytes, not by
 // what the browser guessed.
 
+import { olderThan } from '@shared/native-app.ts'
+import { at } from '@/hermes/at'
 import { rpc, untilThere } from '@/hermes/gateway'
-import { firstHermes, homeOf } from '@/hermes/instance'
+import { firstHermes, hermesVersion, homeOf } from '@/hermes/instance'
+import { within } from '@/hermes/rest'
 import { stillOn } from '@/state/kept'
+import { isUmbrelImage } from '@/state/umbrel-context'
 import { fitPhoto, isPhoto } from '@/features/media/upload'
 import type { FileLimits } from '@/features/chat/composer-files'
 
@@ -75,6 +79,13 @@ export async function uploadToGroup(
   const { attachment_id, name, size } = taken
   return { attachment_id, kind: taken.kind ?? kind, name, size, mime: taken.mime ?? mime }
 }
+
+/** The first Hermes that leaves a file's name out (docs/hermes/workarounds.md, "Files in a group"). */
+export const UNNAMED_SINCE = '1.1.0'
+
+/** Whether a group's agents only learn what a file is called when the message says so (`withFileNames`). Umbrel's image tells them itself. */
+export const leavesNamesOut = async (hermes: string | null) =>
+  !olderThan(hermesVersion(hermes ?? ''), UNNAMED_SINCE) && !(await isUmbrelImage(at(hermes), within(10_000)))
 
 /** What a failed upload says. Hermes refusing one says so; anything else was the connection. */
 export function uploadError(error: unknown, name: string) {

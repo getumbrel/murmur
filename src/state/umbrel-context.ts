@@ -10,11 +10,12 @@
 // switched the plugin off itself keeps it off. With several Hermes, each
 // agent takes after the main agent of the Hermes it lives on.
 
+import type { At } from '@/hermes/at'
 import { api } from '@/hermes/rest'
 import { rememberedSet, useCatchUp } from '@/lib/upkeep'
 import { isMain, mainFor, scoped } from '@/hermes/instance'
 
-export const UMBREL_PLUGIN = 'umbrel-runtime'
+const UMBREL_PLUGIN = 'umbrel-runtime'
 /** Umbrel's skill folders, wherever an image version keeps them. */
 const isUmbrelSkills = (dir: string) => /umbrel/i.test(dir)
 
@@ -24,6 +25,13 @@ type Config = {
 }
 
 export type UmbrelContext = { plugin: boolean; skills: string[] }
+
+/** Whether a Hermes is Umbrel's image: every build of it carries Umbrel's plugin among Hermes's own, switched on or not. */
+export const isUmbrelImage = (h: At, init?: RequestInit) =>
+  h
+    .get<{ plugins?: { name?: string; source?: string }[] }>('/api/dashboard/plugins/hub', init)
+    .then((hub) => Boolean(hub.plugins?.some((p) => p.name === UMBREL_PLUGIN && p.source === 'bundled')))
+    .catch(() => false)
 
 const list = (value: unknown): string[] =>
   Array.isArray(value) ? value.map(String) : typeof value === 'string' && value.trim() ? [value.trim()] : []

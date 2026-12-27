@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { foldChats, lastLine, liveFromLog, visibleText, type RoomEvent } from './groups.ts'
+import { foldChats, lastLine, liveFromLog, visibleText, withFileNames, wordsOf, type RoomEvent } from './groups.ts'
+import { mentionedIds } from './mentions.ts'
 
 const now = 1_800_000_000_000
 let seq = 0
@@ -76,6 +77,40 @@ describe('lastLine', () => {
     expect(lastLine([event('message.user', { text: 'Which one?', attachments: [photo] })], roster)).toBe(
       'You: Which one?',
     )
+  })
+})
+
+describe('a message that says what its files are called', () => {
+  const file = (name: string, mime = 'text/csv') => ({ kind: 'file', name, mime })
+  const photo = { kind: 'image', name: 'IMG_1.jpg', mime: 'image/jpeg' }
+  const sent = (text: string, ...attachments: object[]) =>
+    event('message.user', { text: withFileNames(text, attachments), attachments })
+
+  it('says it under the words, in the order the agents get them, and is read back without', () => {
+    const two = sent('Which is cheaper?', file('2026.csv'), photo, file('2025.csv'))
+    expect(two.payload.text).toBe('Which is cheaper?\n\nAttached, in this order: 2026.csv, 2025.csv')
+    expect(wordsOf(two)).toBe('Which is cheaper?')
+    expect(lastLine([two], roster)).toBe('You: Which is cheaper?')
+    const alone = sent('', file('Lease.pdf', 'application/pdf'))
+    expect(alone.payload.text).toBe('Attached: Lease.pdf')
+    expect(wordsOf(alone)).toBe('')
+    expect(lastLine([alone], roster)).toBe('You: Lease.pdf')
+  })
+
+  it('has nothing to say of photos, except the kind an agent has to open', () => {
+    expect(sent('Look', photo).payload.text).toBe('Look')
+    expect(sent('Look', { ...photo, name: 'scan.bmp', mime: 'image/bmp' }).payload.text).toBe('Look\n\nAttached: scan.bmp')
+  })
+
+  it('asks no agent by the name of a file', () => {
+    const { text } = sent('@atlas thoughts?', file('for @nova.csv'), file('@all (1).csv')).payload
+    expect(mentionedIds(String(text), roster)).toEqual(['m1'])
+  })
+
+  it('leaves what you wrote yourself as you wrote it', () => {
+    const wrote = (text: string) => wordsOf(event('message.user', { text, attachments: [file('a.csv')] }))
+    expect(wrote('Attached: b.csv')).toBe('Attached: b.csv')
+    expect(wrote('See what’s Attached: a.csv')).toBe('See what’s Attached: a.csv')
   })
 })
 

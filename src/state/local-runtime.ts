@@ -13,7 +13,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { HermesError } from '@/hermes/rest'
-import { at, type At } from '@/hermes/at'
+import { at } from '@/hermes/at'
 import { scoped } from '@/hermes/instance'
 import { listProfiles } from '@/hermes/compat'
 import {
@@ -33,22 +33,11 @@ import {
 import { PICKS, readsSlowly, stagedId, type ModelPick } from './local-tiers'
 import { hfModel, lookupError, parseModelRef, pickFile, type FileGroup, type HFModel } from './local-hf'
 import { moveOff } from './models'
-import { UMBREL_PLUGIN } from './umbrel-context'
+import { isUmbrelImage } from './umbrel-context'
 
 export const localRuntimeKey = (hermes: string | null) => ['local-runtime', hermes] as const
 
 const M = '/api/local-models'
-
-/**
- * Whether this Hermes is Umbrel's image, which starts a model at the window
- * the memory free now allows (local-tiers.ts): every build of it carries
- * Umbrel's plugin among Hermes's own, switched on or not.
- */
-export const narrowsWindows = (h: At) =>
-  h
-    .get<{ plugins?: { name?: string; source?: string }[] }>('/api/dashboard/plugins/hub')
-    .then((hub) => Boolean(hub.plugins?.some((p) => p.name === UMBREL_PLUGIN && p.source === 'bundled')))
-    .catch(() => false)
 
 const slowReaders = new Map<string | null, Promise<boolean>>()
 
@@ -61,7 +50,7 @@ export function readsSlowlyOn(hermes: string | null) {
   let known = slowReaders.get(hermes)
   if (!known) {
     const h = at(hermes)
-    known = Promise.all([h.get<Status>(`${M}/status`), h.get<HardwareRow>(`${M}/hardware`), narrowsWindows(h)]).then(
+    known = Promise.all([h.get<Status>(`${M}/status`), h.get<HardwareRow>(`${M}/hardware`), isUmbrelImage(h)]).then(
       ([status, hw, narrows]) => readsSlowly(hardwareOf(hw, narrows, status.runtime_backend ?? null)),
       () => {
         slowReaders.delete(hermes)
@@ -85,7 +74,7 @@ export function useDeviceModels(hermes: string | null) {
         h.get<Status>(`${M}/status`),
         h.get<HardwareRow>(`${M}/hardware`),
         h.get<{ models: CatalogRow[] }>(`${M}/catalog`).catch(() => ({ models: [] as CatalogRow[] })),
-        narrowsWindows(h),
+        isUmbrelImage(h),
       ])
       return deviceModels(status, hw, catalog.models, narrows)
     },
@@ -361,7 +350,7 @@ export function useFindModel(hermes: string | null) {
         h.get<{ files: FileGroup[] }>(`${M}/search/files?repo=${encodeURIComponent(ref.repo)}`),
         h.get<HardwareRow>(`${M}/hardware`),
         h.get<Status>(`${M}/status`),
-        narrowsWindows(h),
+        isUmbrelImage(h),
       ])
       const hardware = hardwareOf(hw, narrows, status.runtime_backend ?? null)
       const choice = pickFile(files ?? [], ref, hardware)

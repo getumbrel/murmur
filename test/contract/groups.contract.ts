@@ -4,27 +4,27 @@
 import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import { olderThan } from '../../shared/native-app.ts'
+import { withFileNames, wordsOf, type RoomEvent } from '@shared/groups.ts'
 import { ASKS_SINCE, keeping, readRoutineApproval } from '@shared/routine-approval.ts'
 import { madeIn } from '@shared/routines.ts'
 import { startGateway, stopGateway } from '@/hermes/gateway'
-import { GROUP_LIMITS, uploadToGroup } from '@/state/group-files'
+import { setHermesVersions } from '@/hermes/instance'
+import { GROUP_LIMITS, leavesNamesOut, UNNAMED_SINCE, uploadToGroup } from '@/state/group-files'
 import { turnsIn } from '@/state/group-steps'
-import { GATEWAY, agentName, api, connect, modelRequests, q, removeAgent, sleep, type Socket } from './client'
+import { GATEWAY, UMBREL_IMAGE, agentName, api, connect, fixed, modelRequests, q, removeAgent, sleep, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
 let socket: Socket
 const member = agentName('member')
 const room = `murmur-contract-${Date.now().toString(36)}`
 
-type LogEvent = { seq: number; event_id: string; kind: string; actor: unknown; payload: Record<string, unknown>; created_at: number }
-
 async function log(since = 0, of = room) {
-  return socket.request<{ events: LogEvent[]; latest_seq: number; has_more: boolean }>('groups.log', { room_id: of, since_seq: since, limit: 500 })
+  return socket.request<{ events: RoomEvent[]; latest_seq: number; has_more: boolean }>('groups.log', { room_id: of, since_seq: since, limit: 500 })
 }
 
 /** The room's log once `done` finds what it waits for. */
-async function logUntil(of: string, done: (events: LogEvent[]) => boolean) {
-  let events: LogEvent[] = []
+async function logUntil(of: string, done: (events: RoomEvent[]) => boolean) {
+  let events: RoomEvent[] = []
   for (let i = 0; i < 60 && !done(events); i++) {
     await sleep(1000)
     events = (await log(0, of)).events
@@ -68,7 +68,7 @@ describe('a group', () => {
     const sent = await socket.request('groups.send', { room_id: room, event_id: 'contract-1', payload: { text: '@hermes hi [[say: Hello room]]', thread_id: 'main' } })
     expect(sent.event).toMatchObject({ event_id: expect.any(String), kind: 'message.user' })
 
-    let events: LogEvent[] = []
+    let events: RoomEvent[] = []
     for (let i = 0; i < 60 && !events.some((e) => e.kind === 'turn.settled'); i++) {
       await sleep(1000)
       events = (await log()).events
@@ -196,15 +196,23 @@ describe('a group’s photos and files', () => {
     const list = await uploadToGroup(files, 'contract-up-2', new File(['Pack: passport, charger'], 'notes.txt', { type: 'text/plain' }), GROUP_LIMITS.each)
     expect(list).toMatchObject({ kind: 'file', name: 'notes.txt', mime: 'text/plain', size: 23 })
 
+    // As the app sends it: the message says what the file is called where Hermes doesn't.
+    setHermesVersions([{ id: '', hermesVersion: inject('hermes').version }])
+    const words = '@hermes what are these? [[say: A pixel and a list]]'
     await socket.request('groups.send', {
       room_id: files,
       event_id: 'contract-files-1',
-      payload: { text: '@hermes what are these? [[say: A pixel and a list]]', thread_id: 'main', attachments: [shot, list] },
+      payload: {
+        text: (await leavesNamesOut(null)) ? withFileNames(words, [shot, list]) : words,
+        thread_id: 'main',
+        attachments: [shot, list],
+      },
     })
     const events = await logUntil(files, (e) => e.some((x) => x.kind === 'turn.settled'))
     const asked = events.find((e) => e.kind === 'message.user')!
     // The log names them as they were sent: what the thread draws them from.
     expect(asked.payload.attachments).toEqual([shot, list])
+    expect(wordsOf(asked)).toBe(words)
     expect(events.find((e) => e.kind === 'message.member')?.payload).toMatchObject({ text: 'A pixel and a list' })
 
     // Read back for the thread, by the message they came with.
@@ -226,6 +234,19 @@ describe('a group’s photos and files', () => {
     )
     expect(body.includes(PIXEL) || body.includes(`${createHash('sha256').update(pixel).digest('hex')}.png`) || /\/documents\/files\/[a-z-]+\.png/.test(body)).toBe(true)
     expect(body).toContain('notes.txt')
+  })
+
+  it.skipIf(UMBREL_IMAGE || olderThan(inject('hermes').version, UNNAMED_SINCE))('still never tells an agent what a file is called on Hermes’s own image', async () => {
+    const lease = await uploadToGroup(files, 'contract-up-4', new File(['Until May'], 'lease.txt', { type: 'text/plain' }), GROUP_LIMITS.each)
+    await socket.request('groups.send', {
+      room_id: files,
+      event_id: 'contract-files-3',
+      payload: { text: '@hermes until when? [[say: Until May]]', thread_id: 'main', attachments: [lease] },
+    })
+    await logUntil(files, (e) => e.some((x) => x.kind === 'message.member' && x.payload.text === 'Until May'))
+    const body = JSON.stringify((await modelRequests()).find((r) => JSON.stringify(r.body).includes('[[say: Until May]]'))?.body)
+    expect(body).toContain('[Shared attachment] file:')
+    expect(body, fixed('Files in a group')).not.toContain('lease.txt')
   })
 
   it('takes photos alone, with no words', async () => {

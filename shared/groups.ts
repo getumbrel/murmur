@@ -73,9 +73,9 @@ export function liveFromLog(events: RoomEvent[], now = Date.now()) {
 }
 
 /** A message's words, as the group shows them. */
-function wordsOf(e: RoomEvent) {
+export function wordsOf(e: RoomEvent) {
   const text = String(e.payload.text ?? '')
-  return e.kind === 'message.member' ? visibleText(text) : text
+  return e.kind === 'message.member' ? visibleText(text) : withoutFileNames(text, e.payload.attachments)
 }
 
 /** "Atlas: Sounds good" or "You: …", from the newest thing said; empty for a brand-new group. */
@@ -96,6 +96,36 @@ export function sentFiles(attachments: unknown) {
   if (!others) return photos ? some(photos, 'Photo', 'photos') : ''
   if (!photos) return others === 1 ? String(files[0].name ?? 'File') : `${others} files`
   return `${some(photos, 'A photo', 'photos')} and ${some(others, 'a file', 'files')}`
+}
+
+// ── What the files are called ───────────────────────────────────────────────
+// From 1.1, Hermes hands a group's agents each file at a short made-up path and
+// never says its name (docs/hermes/workarounds.md, "Files in a group"). So the
+// message says it, on a line of its own under the words. That line is for the
+// agents: the group shows the files themselves, and the words without it.
+
+/** What Hermes shows an agent. Anything else is a file for it to open. */
+const PICTURE = /^image\/(png|jpeg|gif|webp)$/
+
+/** "Attached, in this order: budget.csv, lease.pdf". Unless the order is said, an agent goes looking for which path is which. */
+function namesLine(attachments: unknown) {
+  const files = Array.isArray(attachments) ? (attachments as { name?: string; mime?: string }[]) : []
+  const names = files.filter((f) => !PICTURE.test(f.mime ?? '')).map((f) => f.name)
+  if (!names.length) return ''
+  // Hermes asks everyone a message names after an "@": a file's name asks no one.
+  return `Attached${names.length > 1 ? ', in this order' : ''}: ${names.join(', ').replaceAll('@', '＠')}`
+}
+
+/** A message that says what its files are called, for agents who'd otherwise never hear. */
+export const withFileNames = (text: string, attachments: unknown) =>
+  [text, namesLine(attachments)].filter(Boolean).join('\n\n')
+
+/** Its words alone, as they were written. */
+function withoutFileNames(text: string, attachments: unknown) {
+  const line = namesLine(attachments)
+  if (!line || !text.endsWith(line)) return text
+  const words = text.slice(0, -line.length)
+  return !words || words.endsWith('\n\n') ? words.slice(0, -2) : text
 }
 
 /** What makes two chats the same group: the same agents, under the same name. */

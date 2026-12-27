@@ -1,7 +1,7 @@
 // What Murmur makes up for in Hermes (docs/hermes/workarounds.md). Each test holds Hermes to a gap that
 // ours fills, so it fails on the first Hermes without it, and says which entry of that list to follow.
-// The rest are beside what they're about: a step that needs your OK (approvals), a chat waiting on you
-// (questions), hidden thinking (models), the newest chat (agents).
+// The rest are beside what they're about: files in a group (groups), a step that needs your OK
+// (approvals), a chat waiting on you (questions), hidden thinking (models), the newest chat (agents).
 
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import { olderThan } from '../../shared/native-app.ts'
