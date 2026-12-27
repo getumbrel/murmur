@@ -39,13 +39,9 @@ export type Platform = {
   id: string
   enabled: boolean
   configured: boolean
-  gateway_running: boolean
   state: string | null
-  error_message?: string | null
   whatsapp_setup?: { mode?: string } | null
 }
-
-type Runtime = { state?: string | null; error_message?: string | null } | null | undefined
 
 const META_KEY = 'murmur-whatsapp'
 /** Hermes's messaging routes can take 15s or more to answer; past this, they're not going to. */
@@ -56,18 +52,11 @@ export const whatsappKey = (agentId: string) => ['whatsapp', agentId] as const
 const modeOf = (raw?: string | null): WhatsAppMode | undefined =>
   raw === 'bot' || raw === 'self-chat' ? raw : undefined
 
-/**
- * Where WhatsApp stands, from Hermes's platform list. For an agent other than
- * the main one Hermes calls WhatsApp "not configured" even once it's linked
- * (it has no required keys to look for), so its mode says it's set up and the
- * agent's own messaging status says how it's doing.
- */
-export function statusFrom(p: Platform | undefined, runtime?: Runtime): WhatsAppStatus {
-  const mode = modeOf(p?.whatsapp_setup?.mode)
-  if (!p?.enabled || (!p.configured && !mode)) return { state: 'off' }
-  const state =
-    p.state === 'not_configured' ? (runtime?.state ?? (p.gateway_running ? null : 'gateway_stopped')) : p.state
-  switch (state) {
+/** Where WhatsApp stands, from Hermes's platform list. */
+export function statusFrom(p: Platform | undefined): WhatsAppStatus {
+  if (!p?.enabled || !p.configured) return { state: 'off' }
+  const mode = modeOf(p.whatsapp_setup?.mode)
+  switch (p.state) {
     case 'connected':
       return { state: 'connected', mode }
     case 'pending_restart':
@@ -75,7 +64,6 @@ export function statusFrom(p: Platform | undefined, runtime?: Runtime): WhatsApp
     case 'starting':
     case 'retrying':
     case null:
-    case undefined:
       return { state: 'starting', mode }
     case 'gateway_stopped':
       return { state: 'problem', mode, problem: 'Messaging is switched off in Hermes.' }
@@ -104,15 +92,7 @@ async function readWhatsApp(agentId: string): Promise<WhatsAppStatus> {
     api.get<{ platforms: Platform[] }>(`/api/messaging/platforms${q(agentId)}`, within(SLOW_MS)),
     storedAccount(agentId),
   ])
-  const p = platforms.find((x) => x.id === 'whatsapp')
-  let runtime: Runtime
-  if (p?.enabled && p.state === 'not_configured' && p.gateway_running) {
-    runtime = await api
-      .get<{ gateway_platforms?: Record<string, Runtime> }>(`/api/status${q(agentId)}`, within(SLOW_MS))
-      .then((s) => s.gateway_platforms?.whatsapp)
-      .catch(() => undefined)
-  }
-  const status = statusFrom(p, runtime)
+  const status = statusFrom(platforms.find((x) => x.id === 'whatsapp'))
   return status.state === 'off' ? status : { ...status, account }
 }
 

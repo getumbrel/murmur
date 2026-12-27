@@ -29,13 +29,6 @@ describe('WhatsApp status', () => {
     expect(statusFrom(platform({ ...setup, state: 'gateway_stopped' })).state).toBe('problem')
     expect(statusFrom(platform({ ...setup, state: 'fatal' })).problem).toMatch(/answering/)
   })
-
-  it('trusts the mode for an agent Hermes calls “not configured”, and its own messaging for how it’s doing', () => {
-    const named = platform({ configured: false, state: 'not_configured', whatsapp_setup: { mode: 'self-chat' } })
-    expect(statusFrom(named, { state: 'connected' })).toEqual({ state: 'connected', mode: 'self-chat' })
-    expect(statusFrom(named).state).toBe('starting')
-    expect(statusFrom({ ...named, gateway_running: false }).state).toBe('problem')
-  })
 })
 
 describe('linking', () => {

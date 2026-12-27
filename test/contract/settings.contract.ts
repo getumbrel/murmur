@@ -12,6 +12,7 @@ import { importAgent } from '@/state/backups'
 import { chatUsageOf, slicesOf, summarizeWeek } from '@/state/insights'
 import { ensureAgentTimezone, readTimezone } from '@/state/timezone'
 import { hideDesktopToolsets } from '@/state/toolsets'
+import { disconnectWhatsApp, statusFrom, type Platform } from '@/state/whatsapp'
 import { HIDDEN_TOOLSETS } from '../../shared/toolsets.ts'
 import { agentName, api, connect, newChat, q, removeAgent, turn, type Socket } from './client'
 
@@ -169,6 +170,17 @@ describe('messaging', () => {
     for (const id of ['telegram', 'whatsapp']) {
       expect(platforms.find((x: { id: string }) => x.id === id), id).toMatchObject({ enabled: false, configured: false, state: expect.any(String) })
     }
+  })
+
+  it('knows WhatsApp is set up on an agent that isn’t the main one', async () => {
+    const whatsapp = async () => (await api.get<{ platforms: Platform[] }>(`/api/messaging/platforms?${p}`)).platforms.find((x) => x.id === 'whatsapp')
+    expect(statusFrom(await whatsapp())).toEqual({ state: 'off' })
+    // What linking a phone saves (linking one takes a phone).
+    await api.put(`/api/messaging/platforms/whatsapp?${p}`, { enabled: true, env: { WHATSAPP_ENABLED: 'true', WHATSAPP_MODE: 'self-chat' }, profile: agent })
+    expect(await whatsapp()).toMatchObject({ enabled: true, configured: true })
+    expect(statusFrom(await whatsapp()).mode).toBe('self-chat')
+    await disconnectWhatsApp(agent)
+    expect(statusFrom(await whatsapp())).toEqual({ state: 'off' })
   })
 
   it('lists who may message the agent', async () => {

@@ -60,7 +60,7 @@ or **A spare number** (`bot`: anyone can write; new people wait for your OK, §3
 | Follow it | `GET …/onboarding/{id}`: `installing` → `starting` → `waiting` (QR) → `connected` (scanned) / `expired` / `error` |
 | Save it, turn WhatsApp on | `POST …/onboarding/{id}/apply?profile=`; Murmur restarts messaging itself if Hermes's restart didn't start (`POST /api/gateway/restart`) |
 | Stop the bridge | `DELETE …/onboarding/{id}` (also on sheet close and `pagehide`) |
-| Status | `GET /api/messaging/platforms`, plus `GET /api/status` → `gateway_platforms.whatsapp` (below) |
+| Status | `GET /api/messaging/platforms` |
 | Disconnect | `PUT /api/messaging/platforms/whatsapp {enabled:false, clear_env:[…]}` |
 | The linked name and number | RPC `profiles.configure {ui_meta:{'murmur-whatsapp':{name, phone, mode}}}` (Hermes doesn't keep them where Murmur can read) |
 
@@ -77,8 +77,6 @@ minutes).
 - Hermes links WhatsApp the way WhatsApp Web does, through an **unofficial bridge** (Baileys, in
   `scripts/whatsapp-bridge/`). WhatsApp doesn't officially support this, so the sheet says a spare number is
   the safest bet. The first start installs the bridge, so it can take a minute.
-- Hermes calls WhatsApp "not configured" for every agent but the main one. Murmur treats a saved
-  `whatsapp_setup.mode` as set up and reads the agent's own messaging status for how it's doing.
 - Disconnect can't unlink the device (no API): it stays under Linked devices on the phone, and the confirm
   says so. Removing it there and then setting up again is untested: Hermes keeps the old link and reports it
   as linked. `reset_session: true` on start puts the old link aside and pairs afresh (WhatsApp
