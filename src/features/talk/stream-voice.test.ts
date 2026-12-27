@@ -13,6 +13,7 @@ class FakeContext {
   createBuffer(_: number, frames: number, rate: number) {
     return { copyToChannel: (piece: Float32Array) => void this.heard.push(...piece), duration: frames / rate, frames, rate }
   }
+  decodeAudioData = async () => ({ sampleRate: 24000, getChannelData: () => new Float32Array(2400) })
   createBufferSource() {
     const played = this.played
     return {
@@ -28,7 +29,8 @@ class FakeContext {
 const ctx = new FakeContext()
 vi.mock('./sounds', () => ({ audioContext: () => ctx }))
 vi.mock('./voice', () => ({ speakError: (m: string) => m }))
-vi.mock('@/hermes/rest', async (real) => ({ ...(await real()), api: {} }))
+const whole = vi.fn(async () => ({ data_url: 'data:audio/wav;base64,AAAA' }))
+vi.mock('@/hermes/rest', async (real) => ({ ...(await real()), api: { post: () => whole() } }))
 
 class FakeSocket {
   static last: FakeSocket
@@ -112,6 +114,18 @@ describe('streaming a sentence', () => {
     const { socket } = say()
     socket.chunk(80)
     socket.event({ type: 'end' })
+    expect(ctx.played).toHaveLength(1)
+  })
+
+  it('says one it can’t stream once, fetched whole', async () => {
+    const voice = new StreamVoice('agent')
+    voice.say('Hello there.')
+    // Hermes says so, and then hangs up.
+    FakeSocket.last.event({ type: 'fallback' })
+    FakeSocket.last.onclose?.()
+    await vi.waitFor(() => expect(ctx.played).toHaveLength(1))
+    await new Promise((settle) => setTimeout(settle))
+    expect(whole).toHaveBeenCalledTimes(1)
     expect(ctx.played).toHaveLength(1)
   })
 

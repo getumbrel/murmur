@@ -160,7 +160,8 @@ export class StreamVoice {
       }
     }
     socket.onclose = () => {
-      if (mine !== this.run || item.ended) return
+      // (Without its socket, it's being fetched whole already.)
+      if (mine !== this.run || item.ended || !item.socket) return
       // It went away before the end: what came is kept, the rest is fetched whole if nothing came.
       if (heard) {
         item.ended = true
