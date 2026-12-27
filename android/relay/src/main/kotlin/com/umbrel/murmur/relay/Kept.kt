@@ -7,6 +7,8 @@
 //
 // A build is kept whole or not at all: every file first, the page last, so a
 // kept page always has all it needs. The newest whole build is the one used.
+// The one before it stays until the next page opens, since the page on screen
+// may be from it, with parts it hasn't asked for yet.
 //
 // On disk, in one Murmur's folder (`kept/<Server.id>/`):
 //
@@ -154,6 +156,10 @@ internal class KeptStore(private val root: File) {
     if (version != null && Build.validVersion(version) && types != null) Manifest(version, types) else null
   }
 
+  /** The build this one took the place of, while a page from it may still be on screen. */
+  @Volatile
+  private var earlier: Manifest? = null
+
   /** The build kept whole, if there is one. */
   val version: String? get() = manifest?.version
 
@@ -161,11 +167,12 @@ internal class KeptStore(private val root: File) {
 
   private fun place(path: String, version: String): File = File(folder(version), sha256(path))
 
-  /** Whether a path is one of the kept build's own files (the page aside). */
-  fun has(path: String): Boolean = path != PAGE && manifest?.types?.containsKey(path) == true
+  /** Whether a path is one of the kept build's own files (the page aside), or of the one before it. */
+  fun has(path: String): Boolean = path != PAGE && listOfNotNull(manifest, earlier).any { path in it.types }
 
-  fun file(path: String): Item? {
-    val manifest = manifest ?: return null
+  fun file(path: String): Item? = listOfNotNull(manifest, earlier).firstNotNullOfOrNull { file(path, it) }
+
+  private fun file(path: String, manifest: Manifest): Item? {
     val type = manifest.types[path] ?: return null
     val file = place(path, manifest.version)
     if (file.length() > Ask.LIMIT) return null
@@ -204,7 +211,7 @@ internal class KeptStore(private val root: File) {
     true
   }
 
-  /** Makes a build the kept one, once all of it is here (its page last), and lets earlier builds go. */
+  /** Makes a build the kept one, once all of it is here (its page last), and lets all but the one before it go. */
   fun finish(build: Build, types: Map<String, String>): Boolean = synchronized(writeLock) {
     if (forgotten.get()) return false
     // Files stored on an earlier, interrupted try keep the type they came with then.
@@ -215,11 +222,25 @@ internal class KeptStore(private val root: File) {
       put("version", build.version)
       put("types", typesJson(known))
     }))
+    earlier = manifest
     manifest = next
-    for (name in root.list() ?: emptyArray()) {
-      if (name != build.version && name != "current.json") File(root, name).deleteRecursively()
-    }
+    tidy()
     true
+  }
+
+  /** A page has opened since the kept build came in, so none is left from the one before it: that goes too. */
+  fun settle() {
+    synchronized(writeLock) {
+      earlier = null
+      tidy()
+    }
+  }
+
+  private fun tidy() {
+    val needed = setOf("current.json", manifest?.version, earlier?.version)
+    for (name in root.list() ?: emptyArray()) {
+      if (name !in needed) File(root, name).deleteRecursively()
+    }
   }
 
   /**
@@ -244,6 +265,7 @@ internal class KeptStore(private val root: File) {
     synchronized(writeLock) {
       root.deleteRecursively()
       manifest = null
+      earlier = null
     }
   }
 
@@ -266,8 +288,12 @@ internal class KeptStore(private val root: File) {
   }
 }
 
-/** Fetches a build's files from its Murmur into the store, a few at a time. */
-internal class Keeper(private val pool: ExecutorService) {
+/**
+ * Fetches a build's files from its Murmur into the store, a few at a time.
+ *
+ * @param apart Whether an answer says this app and its Murmur have grown apart (`Relay.apart`): a page that says so isn't kept.
+ */
+internal class Keeper(private val pool: ExecutorService, private val apart: (HttpHead) -> Boolean = { false }) {
   private val running = HashSet<String>()
   private val lookedAt = HashMap<String, Long>()
 
@@ -308,7 +334,7 @@ internal class Keeper(private val pool: ExecutorService) {
     val gzip = path.substringAfterLast('.') in compressible
     val answer = ask(dial, path, cookies, if (path == KeptStore.PAGE) 8_000 else 30_000, gzip) ?: return null
     val type = answer.head["Content-Type"] ?: "application/octet-stream"
-    if (answer.status != 200 || !validType(path, type)) return null
+    if (answer.status != 200 || !validType(path, type) || apart(answer.head)) return null
     val data = when (answer.head.all("Content-Encoding").map { it.lowercase() }) {
       emptyList<String>(), listOf("identity") -> answer.body
       listOf("gzip") -> {
@@ -331,7 +357,8 @@ internal class Keeper(private val pool: ExecutorService) {
       if (worker.status != 200) return
       Build.read(worker.body.decodeToString()) ?: return
     }
-    if (store.isForgotten || store.version == build.version) return
+    if (store.isForgotten) return
+    if (store.version == build.version) return store.settle()
 
     val types = LinkedHashMap<String, String>()
     val missing = store.missing(build)

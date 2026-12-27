@@ -42,7 +42,7 @@ open class Quick : Harness() {
     Relay.keepAfterMs = 50
     Keeper.pauseMs = 0
     teardown {
-      Relay.patienceMs = 3_000
+      Relay.patienceMs = 2_500
       Relay.keepAfterMs = 2_000
       Keeper.pauseMs = 30_000
     }
@@ -71,7 +71,7 @@ class RelayTest : Quick() {
     assertEquals(200, page.get(path)?.status)
     val next = relay.lastAnswer
     relay.noteFailed(MURMUR_ID, next)
-    relay.answered("another")
+    relay.connected("another")
     assertTrue(relay.justFailed)
     relay.networkBack()
     relay.noteFailed(MURMUR_ID, next)
@@ -96,7 +96,7 @@ class RelayTest : Quick() {
     assertEquals(1, upstairs.accepted.get())
     val beforeHandshake = relay.lastAnswer
     relay.noteFailed(MURMUR_ID, beforeHandshake)
-    relay.answered(MURMUR_ID)
+    relay.connected(MURMUR_ID)
     relay.noteFailed(MURMUR_ID, beforeHandshake)
     assertFalse(relay.justFailed)
   }
@@ -681,16 +681,24 @@ class RelayTest : Quick() {
 }
 
 class KeptTest : Quick() {
-  private fun murmur(upstairs: Upstairs, version: String = "v1", away: () -> Int? = { null }) {
+  private fun murmur(
+    upstairs: Upstairs, version: String = "v1", pageTakesMs: Long = 0, saying: List<HttpHead.Header> = emptyList(), away: () -> Int? = { null },
+  ) {
     upstairs.answer { request ->
       val status = away()
       if (status != null) return@answer Reply(status, body = "the proxy says no")
       when (request.path) {
-        "/sw.js" -> Reply(200, listOf(header("Content-Type", "text/javascript")), "// worker\nconst SHELL = {\"version\":\"$version\",\"files\":[\"/assets/app-1.js\",\"/icon.svg\"]}\nrest()\n")
-        "/assets/app-1.js" -> Reply(200, listOf(header("Content-Type", "text/javascript; charset=utf-8")), "app($version)")
+        "/sw.js" -> Reply(200, listOf(header("Content-Type", "text/javascript")), "// worker\nconst SHELL = {\"version\":\"$version\",\"files\":[\"/assets/app-1.js\",\"/assets/only-$version.js\",\"/icon.svg\"]}\nrest()\n")
+        "/assets/app-1.js", "/assets/only-$version.js" -> Reply(200, listOf(header("Content-Type", "text/javascript; charset=utf-8")), "app($version)")
         "/icon.svg" -> Reply(200, listOf(header("Content-Type", "image/svg+xml")), "<svg/>")
         "/murmur/session" -> Reply(200, listOf(header("Content-Type", "application/json")), "{\"required\":false,\"signedIn\":true}")
-        else -> Reply(200, listOf(header("Content-Type", "text/html; charset=utf-8")), "<!doctype html>$version")
+        else -> when {
+          request.path.startsWith("/assets/") -> Reply(404)
+          else -> {
+            if (request.path != KeptStore.PAGE) Thread.sleep(pageTakesMs)
+            Reply(200, listOf(header("Content-Type", "text/html; charset=utf-8")) + saying, "<!doctype html>$version")
+          }
+        }
       }
     }
   }
@@ -760,6 +768,95 @@ class KeptTest : Quick() {
     page.open("/")
     eventually("v2 is kept") { relay.kept?.version == "v2" }
     assertEquals("app(v2)", page.get("/assets/app-1.js")?.text)
+  }
+
+  /** The page on screen can be from the build that was just replaced, and ask for a part of it only now. */
+  @Test
+  fun theOldBuildStaysUntilThePageItMayHaveOpenedIsGone() {
+    val upstairs = Upstairs()
+    murmur(upstairs)
+    val relay = relay(to = upstairs)
+    val page = Page(relay)
+    page.open("/")
+    eventually("v1 is kept") { relay.kept?.version == "v1" }
+
+    murmur(upstairs, version = "v2")
+    page.open("/")
+    eventually("v2 is kept") { relay.kept?.version == "v2" }
+    assertEquals("app(v1)", page.get("/assets/only-v1.js")?.text)
+    assertEquals("app(v2)", page.get("/assets/only-v2.js")?.text)
+
+    page.open("/")
+    eventually("v1 is gone") { page.get("/assets/only-v1.js")?.status == 404 }
+    assertEquals("app(v2)", page.get("/assets/only-v2.js")?.text)
+  }
+
+  /** A Murmur whose page always comes too late, as over a slow connection: what's kept of it is one opening behind at most. */
+  @Test
+  fun theNewBuildIsKeptThoughMurmursOwnPageNeverOpens() {
+    val upstairs = Upstairs()
+    murmur(upstairs)
+    val relay = relay(to = upstairs)
+    val page = Page(relay)
+    page.open("/")
+    eventually("v1 is kept") { relay.kept?.version == "v1" }
+
+    for ((version, before) in listOf("v2" to "v1", "v3" to "v2")) {
+      murmur(upstairs, version, pageTakesMs = 1_000)
+      val opened = page.open("/")
+      assertEquals("<!doctype html>$before", opened?.text)
+      assertEquals("murmur-kept", opened?.head?.get("Server-Timing"))
+      Thread.sleep(200)
+      assertEquals(before, relay.kept?.version, "nothing is fetched until Murmur answers")
+      // The page goes on to ask for what it shows, and gets it once the connection is there.
+      relay.connected(MURMUR_ID)
+      assertEquals(200, page.get("/murmur/session")?.status)
+      eventually("$version is kept") { relay.kept?.version == version }
+      // Waiting longer for the page wouldn't have brought it.
+      assertEquals(true, relay.server?.away)
+    }
+  }
+
+  @Test
+  fun aMurmurThatWouldHaveAnsweredInTimeIsGivenTheUsualWaitAgain() {
+    Relay.patienceMs = 2_500
+    val upstairs = Upstairs()
+    murmur(upstairs)
+    val relay = relay(to = upstairs)
+    val page = Page(relay)
+    page.open("/")
+    eventually("v1 is kept") { relay.kept?.version == "v1" }
+    // Out of reach once, as on the way through a tunnel.
+    relay.direct.place(MURMUR_ID, null)
+    assertEquals("murmur-kept", page.open("/")?.head?.get("Server-Timing"))
+    assertEquals(true, relay.server?.away)
+
+    relay.direct.place(MURMUR_ID, upstairs.upstream)
+    murmur(upstairs, version = "v2", pageTakesMs = 1_500)
+    val started = System.currentTimeMillis()
+    assertEquals("<!doctype html>v1", page.open("/")?.text)
+    assertTrue(System.currentTimeMillis() - started < 1_500, "it was away the last time, so it isn't waited for as long")
+    relay.connected(MURMUR_ID)
+    assertEquals(200, page.get("/murmur/session")?.status)
+    assertNull(relay.server?.away)
+    assertEquals("<!doctype html>v2", page.open("/")?.text)
+  }
+
+  @Test
+  fun aBuildThisAppIsTooOldForIsNotKept() {
+    val upstairs = Upstairs()
+    murmur(upstairs)
+    val relay = relay(to = upstairs)
+    val page = Page(relay)
+    page.open("/")
+    eventually("v1 is kept") { relay.kept?.version == "v1" }
+
+    murmur(upstairs, version = "v2", saying = listOf(header("Murmur-App-Floor", "1.1")))
+    val asked = upstairs.requests.size
+    page.open("/")
+    eventually("v2's page is looked at") { upstairs.requests.drop(asked).any { it.path == KeptStore.PAGE } }
+    Thread.sleep(200)
+    assertEquals("v1", relay.kept?.version)
   }
 
   @Test
@@ -895,7 +992,7 @@ class KeptTest : Quick() {
     assertEquals(listOf("/murmur/shell.json", js, page), keep("c", "two").map { it.path })
     assertEquals("two", store.file(js)?.data?.decodeToString())
     store.store(icon, "wrong".toByteArray(), "c")
-    assertEquals(listOf("/murmur/shell.json", icon, page), keep("b", "two").map { it.path })
+    assertEquals(listOf("/murmur/shell.json", icon, page), keep("d", "two").map { it.path })
     assertEquals("picture", store.file(icon)?.data?.decodeToString())
   }
 

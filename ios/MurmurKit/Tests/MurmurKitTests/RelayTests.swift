@@ -715,7 +715,8 @@ final class RelayTests: XCTestCase {
     }
     // Current server is B; stale callbacks for A must be ignored so A's cookies/reach never bleed into B.
     relay.queue.sync {
-      relay.noteReached(for: idA, cookies: "murmur_session=from-a")
+      relay.noteAsked(of: idA, cookies: "murmur_session=from-a")
+      relay.answered(idA)
       relay.noteFailed(for: idA)
       XCTAssertFalse(relay.justFailed)
       relay.noteReach(.unreachable, for: idA)
@@ -767,16 +768,25 @@ final class KeptTests: XCTestCase {
     Keeper.pause = 0
   }
 
-  private func murmur(_ upstairs: Upstairs, version: String = "v1", away: @escaping () -> Int? = { nil }) {
-    upstairs.answer { request in
+  private func murmur(
+    _ upstairs: Upstairs, version: String = "v1", pageTakes: TimeInterval = 0, saying: [HTTPHead.Header] = [], away: @escaping () -> Int? = { nil }
+  ) {
+    let respond = { (request: HTTPHead) -> (status: Int, headers: [HTTPHead.Header], body: String) in
       if let status = away() { return (status, [], "the proxy says no") }
       switch request.path {
       case "/murmur/shell.json": return (404, [], "")
-      case "/sw.js": return (200, [.init("Content-Type", "text/javascript")], "// worker\nconst SHELL = {\"version\":\"\(version)\",\"files\":[\"/assets/app-1.js\",\"/icon.svg\"]}\nrest()\n")
-      case "/assets/app-1.js": return (200, [.init("Content-Type", "text/javascript; charset=utf-8")], "app(\(version))")
+      case "/sw.js": return (200, [.init("Content-Type", "text/javascript")], "// worker\nconst SHELL = {\"version\":\"\(version)\",\"files\":[\"/assets/app-1.js\",\"/assets/only-\(version).js\",\"/icon.svg\"]}\nrest()\n")
+      case "/assets/app-1.js", "/assets/only-\(version).js": return (200, [.init("Content-Type", "text/javascript; charset=utf-8")], "app(\(version))")
+      case let path where path.hasPrefix("/assets/"): return (404, [], "")
       case "/icon.svg": return (200, [.init("Content-Type", "image/svg+xml")], "<svg/>")
       case "/murmur/session": return (200, [.init("Content-Type", "application/json")], "{\"required\":false,\"signedIn\":true}")
-      default: return (200, [.init("Content-Type", "text/html; charset=utf-8")], "<!doctype html>\(version)")
+      default: return (200, [.init("Content-Type", "text/html; charset=utf-8")] + saying, "<!doctype html>\(version)")
+      }
+    }
+    upstairs.answer { [queue = upstairs.queue] request, _, wire in
+      let reply = respond(request)
+      queue.asyncAfter(deadline: .now() + (request.path == "/" ? pageTakes : 0)) {
+        wire.write(Upstairs.response(reply.status, reply.headers, Data(reply.body.utf8))) { _ in wire.finish() }
       }
     }
   }
@@ -850,6 +860,99 @@ final class KeptTests: XCTestCase {
     await eventually("v2 is kept") { relay.queue.sync { relay.kept?.version } == "v2" }
     let file = await page.get("/assets/app-1.js")
     XCTAssertEqual(file.map { String(decoding: $0.body, as: UTF8.self) }, "app(v2)")
+  }
+
+  /// The page on screen can be from the build that was just replaced, and ask for a part of it only now.
+  func testTheOldBuildStaysUntilThePageItMayHaveOpenedIsGone() async throws {
+    let upstairs = try Upstairs()
+    murmur(upstairs)
+    let relay = try relay(to: upstairs)
+    let page = Page(relay: relay)
+    _ = await page.open("/")
+    await eventually("v1 is kept") { relay.queue.sync { relay.kept?.version } == "v1" }
+
+    murmur(upstairs, version: "v2")
+    _ = await page.open("/")
+    await eventually("v2 is kept") { relay.queue.sync { relay.kept?.version } == "v2" }
+    let old = await page.get("/assets/only-v1.js")
+    XCTAssertEqual(old?.text, "app(v1)")
+    let new = await page.get("/assets/only-v2.js")
+    XCTAssertEqual(new?.text, "app(v2)")
+
+    _ = await page.open("/")
+    await eventually("v1 is gone") { await page.get("/assets/only-v1.js")?.status == 404 }
+    let kept = await page.get("/assets/only-v2.js")
+    XCTAssertEqual(kept?.text, "app(v2)")
+  }
+
+  /// A Murmur whose page always comes too late, as over a slow connection: what's kept of it is one opening behind at most.
+  func testTheNewBuildIsKeptThoughMurmursOwnPageNeverOpens() async throws {
+    let upstairs = try Upstairs()
+    murmur(upstairs)
+    let relay = try relay(to: upstairs)
+    let page = Page(relay: relay)
+    _ = await page.open("/")
+    await eventually("v1 is kept") { relay.queue.sync { relay.kept?.version } == "v1" }
+
+    for (version, before) in [("v2", "v1"), ("v3", "v2")] {
+      murmur(upstairs, version: version, pageTakes: 1)
+      let opened = await page.open("/")
+      XCTAssertEqual(opened?.text, "<!doctype html>\(before)")
+      XCTAssertEqual(opened?.head["Server-Timing"], "murmur-kept")
+      try await Task.sleep(nanoseconds: 200_000_000)
+      XCTAssertEqual(relay.queue.sync { relay.kept?.version }, before, "nothing is fetched until Murmur answers")
+      // The page goes on to ask for what it shows, and gets it once the connection is there.
+      relay.connected(Self.murmurID)
+      let session = await page.get("/murmur/session")
+      XCTAssertEqual(session?.status, 200)
+      await eventually("\(version) is kept") { relay.queue.sync { relay.kept?.version } == version }
+      // Waiting longer for the page wouldn't have brought it.
+      XCTAssertEqual(relay.server?.away, true)
+    }
+  }
+
+  func testAMurmurThatWouldHaveAnsweredInTimeIsGivenTheUsualWaitAgain() async throws {
+    Relay.patience = 3
+    let upstairs = try Upstairs()
+    murmur(upstairs)
+    let relay = try relay(to: upstairs)
+    let page = Page(relay: relay)
+    _ = await page.open("/")
+    await eventually("v1 is kept") { relay.queue.sync { relay.kept?.version } == "v1" }
+    // Out of reach once, as on the way through a tunnel.
+    relay.direct.place(Self.murmurID, at: nil)
+    let missed = await page.open("/")
+    XCTAssertEqual(missed?.head["Server-Timing"], "murmur-kept")
+    XCTAssertEqual(relay.server?.away, true)
+
+    relay.direct.place(Self.murmurID, at: upstairs.upstream)
+    murmur(upstairs, version: "v2", pageTakes: 1.5)
+    let started = Date()
+    let opened = await page.open("/")
+    XCTAssertEqual(opened?.text, "<!doctype html>v1")
+    XCTAssertLessThan(Date().timeIntervalSince(started), 1.5, "it was away the last time, so it isn't waited for as long")
+    relay.connected(Self.murmurID)
+    let session = await page.get("/murmur/session")
+    XCTAssertEqual(session?.status, 200)
+    XCTAssertNil(relay.server?.away)
+    let next = await page.open("/")
+    XCTAssertEqual(next?.text, "<!doctype html>v2")
+  }
+
+  func testABuildThisAppIsTooOldForIsNotKept() async throws {
+    let upstairs = try Upstairs()
+    murmur(upstairs)
+    let relay = try relay(to: upstairs)
+    let page = Page(relay: relay)
+    _ = await page.open("/")
+    await eventually("v1 is kept") { relay.queue.sync { relay.kept?.version } == "v1" }
+
+    murmur(upstairs, version: "v2", saying: [.init("Murmur-App-Floor", "1.1")])
+    let asked = upstairs.requests.count
+    _ = await page.open("/")
+    await eventually("v2's page is looked at") { upstairs.requests.dropFirst(asked).contains { $0.path == KeptStore.page } }
+    try await Task.sleep(nanoseconds: 200_000_000)
+    XCTAssertEqual(relay.queue.sync { relay.kept?.version }, "v1")
   }
 
   func testASignInPageInAFilesPlaceIsNotKept() async throws {
@@ -938,8 +1041,8 @@ final class KeptTests: XCTestCase {
     XCTAssertEqual(relay.queue.sync { relay.kept?.file(js)?.data }, Data("two".utf8))
     XCTAssertEqual(upstairs.requests.filter { $0.path == js }.count, 3)
     try relay.queue.sync { try relay.kept?.store(icon, Data("wrong".utf8), in: "c") }
-    serve("b", "two")
-    await open("b")
+    serve("d", "two")
+    await open("d")
     XCTAssertEqual(upstairs.requests.filter { $0.path == icon }.count, 2)
     XCTAssertEqual(relay.queue.sync { relay.kept?.file(icon)?.data }, Data("picture".utf8))
   }

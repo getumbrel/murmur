@@ -291,7 +291,7 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
         rest = ::rest,
         connect = { connect(remote) },
       )
-      if (made) relay.answered(remote.id)
+      if (made) relay.connected(remote.id)
     }
 
     /**

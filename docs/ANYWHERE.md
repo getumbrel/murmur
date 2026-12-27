@@ -37,7 +37,7 @@ When the app comes back on screen or the phone changes networks, the phone sees 
 
 The page asks too: as it comes back into view, it asks Hermes for a sign of life over its live connection, and dials again if none comes within five seconds (`check` in `src/hermes/gateway.ts`). Its heartbeat alone takes up to a minute to notice. A photo or a file that was cut off with its connection goes up again over the next (`untilThere`). While one is on its way over the live connection, the heartbeat rests: any question would wait behind it, and a slow connection would pass for a dead one. Hermes's own pings wait behind it too, and it hangs up after 40 to 60 seconds. (One that listens only on its own computer doesn't ping.)
 
-After a missed connection the phone spares the rest of a page's requests the same wait for up to 1.5 seconds. A new network, a fresh handshake or an answer from that Murmur ends the wait at once, even if an earlier request is still on its way to failing. Only a live page starts keeping the app.
+After a missed connection the phone spares the rest of a page's requests the same wait for up to 1.5 seconds. A new network, a fresh handshake or an answer from that Murmur ends the wait at once, even if an earlier request is still on its way to failing. The first answer after a page was asked also has the phone look for a newer app to [keep](IOS.md#the-kept-copy).
 
 Anywhere reads only the request's head, and changes only this:
 

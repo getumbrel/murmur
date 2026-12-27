@@ -33,7 +33,7 @@ public struct Server: Codable, Equatable, Sendable {
   public var address: String?
   /// When this device was let in.
   public var added: Date
-  /// It didn't answer the last time a page asked.
+  /// The last time a page asked, it didn't answer within the usual wait.
   public var away: Bool?
 
   public init(remote: Remote, address: String? = nil, added: Date = Date()) {
@@ -227,7 +227,7 @@ public final class Relay: @unchecked Sendable {
   let shell: URL?
   private let storage: URL
   private let guarded: Bool
-  private let keeper: Keeper
+  private lazy var keeper = Keeper(queue: queue) { [weak self] in self?.apart($0) != nil }
   private let monitor = NWPathMonitor()
   private var path: NWPath?
   private var networkChanged: (@Sendable () -> Void)?
@@ -267,6 +267,8 @@ public final class Relay: @unchecked Sendable {
   /// The cookies the page's last screen went to Murmur with (its sign-in to Murmur among them), for what the app
   /// asks of Murmur on its own behalf (`activity`, `forget`).
   private var pageCookies: String?
+  /// When a page was last asked of this Murmur, until Murmur answers: what's kept of it is looked at then.
+  private var askedAt: Date?
   var generations: [String: UUID] = [:]
   private var addresses: [String: Set<String>] = [:]
   public var cardsRetired: (@Sendable (String) -> Void)?
@@ -331,7 +333,6 @@ public final class Relay: @unchecked Sendable {
     self.shell = shell
     self.storage = storage
     self.guarded = guarded
-    keeper = Keeper(queue: queue)
     secret = SecureRandom.token(bytes: 24)
     try? FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
     // What a build from before a device could know several Murmurs saved: the one it opened at an address, and the
@@ -465,7 +466,10 @@ public final class Relay: @unchecked Sendable {
   @discardableResult
   func turn(to id: String) -> Bool {
     guard known.murmurs.contains(where: { $0.id == id }) else { return false }
-    if known.current != id { pageCookies = nil }
+    if known.current != id {
+      pageCookies = nil
+      askedAt = nil
+    }
     removed = nil
     known.current = id
     kept = store(for: id)
@@ -526,6 +530,7 @@ public final class Relay: @unchecked Sendable {
     reach = nil
     clearFailure()
     pageCookies = nil
+    askedAt = nil
     save()
     announce()
   }
@@ -714,12 +719,36 @@ public final class Relay: @unchecked Sendable {
     failedAt = .distantPast
   }
 
+  /// A fresh handshake with this Murmur ends the wait for the rest of the page.
   public func connected(_ id: String) {
-    queue.async { self.answered(id) }
+    queue.async {
+      if id == self.known.current { self.clearFailure() }
+    }
   }
 
+  /// A page is asked of this Murmur, with the cookies it has for it.
+  func noteAsked(of id: String, cookies: String?) {
+    guard id == known.current else { return }
+    askedAt = Date()
+    pageCookies = cookies
+  }
+
+  /// An answer from this Murmur, to a page or to anything else, ends that wait too. The first since a page was asked also
+  /// has the app looked at for keeping, whichever page opened. Were it only Murmur's own page that did, a phone whose
+  /// Murmur is always a little late would open the same kept one from then on, whatever Murmur has been updated to.
   func answered(_ id: String) {
-    if id == known.current { clearFailure() }
+    guard id == known.current else { return }
+    clearFailure()
+    guard let asked = askedAt else { return }
+    askedAt = nil
+    // In time for the usual wait: the next page is given that again. Any later, and waiting longer would only hold it up.
+    if Date().timeIntervalSince(asked) <= Relay.patience { note(away: nil) }
+    guard let saved, let kept, let dial = dial(saved) else { return }
+    let cookies = pageCookies
+    queue.asyncAfter(deadline: .now() + Relay.keepAfter) { [weak self] in
+      guard let self, self.known.current == id, self.kept === kept else { return }
+      self.keeper.keep(for: id, via: dial, cookies: cookies, into: kept)
+    }
   }
 
   func noteFailed(for id: String, since: UInt64? = nil) {
@@ -734,21 +763,6 @@ public final class Relay: @unchecked Sendable {
   /// How long a screen waits on Murmur before the kept one opens. Shorter when it was away the last time:
   /// it likely still is, and the page saying so beats an empty screen. It takes the page's place the moment it's back.
   var patience: TimeInterval { hopeless ? 0 : saved?.away == true ? min(1, Relay.patience) : Relay.patience }
-
-  /// Murmur answered a page: it's in reach, and its app is worth keeping.
-  func noteReached(for id: String, cookies: String?) {
-    guard id == known.current else { return }
-    reach = nil
-    clearFailure()
-    note(away: nil)
-    pageCookies = cookies
-    guard let saved, saved.id == id, let kept, let dial = dial(saved) else { return }
-    let keeper = self.keeper
-    queue.asyncAfter(deadline: .now() + Relay.keepAfter) { [weak self] in
-      guard let self, self.known.current == id, let currentKept = self.kept, currentKept === kept else { return }
-      keeper.keep(for: id, via: dial, cookies: cookies, into: currentKept)
-    }
-  }
 
   /// Whether a page Murmur answered with says the two have grown apart: Murmur says its own version and the oldest app
   /// it works with on every page, and the app knows the oldest Murmur it works with. The app's own page then stands

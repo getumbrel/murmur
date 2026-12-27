@@ -68,7 +68,7 @@ public class Server(
   public val address: String? = null,
   /** When this device was let in, in milliseconds since 1970. */
   public val added: Long = System.currentTimeMillis(),
-  /** It didn't answer the last time a page asked. */
+  /** The last time a page asked, it didn't answer within the usual wait. */
   public val away: Boolean? = null,
 ) {
   /** What the app knows it by, and files what's its under: its key's own id (64 hex). It never changes. */
@@ -196,9 +196,13 @@ public class Relay(
     @Volatile
     internal var murmurFloor: String = "0.18.0"
 
-    /** How long a page waits on Murmur before the kept one opens instead (sw.js's PATIENCE). */
+    /**
+     * How long a page waits on Murmur before the kept one opens instead. Android's web view runs Murmur's service worker too,
+     * which keeps a page of its own and has an update one opening later: this one opens before the worker gives up (sw.js's
+     * PATIENCE).
+     */
     @Volatile
-    internal var patienceMs: Long = 3_000
+    internal var patienceMs: Long = 2_500
 
     /** How long after a page opens the app is looked at for keeping: once the page has what it needs for its first screen (src/lib/keep-app.ts). */
     @Volatile
@@ -312,7 +316,7 @@ public class Relay(
     0, MAX_CONNECTIONS * 2 + 32, 60L, TimeUnit.SECONDS, SynchronousQueue(), threads("murmur-relay"),
   )
   private val timer = Executors.newSingleThreadScheduledExecutor(threads("murmur-relay-timer"))
-  private val keeper = Keeper(pool)
+  private val keeper = Keeper(pool) { apart(it) != null }
   private val exchanges: MutableSet<Exchange> = ConcurrentHashMap.newKeySet()
   private val listening = Any()
   private var listener: ServerSocket? = null
@@ -339,6 +343,8 @@ public class Relay(
    * Murmur on its own behalf (`forget`).
    */
   private var pageCookies: String? = null
+  /** When a page was last asked of this Murmur, until Murmur answers: what's kept of it is looked at then. */
+  private var askedAt: Long? = null
 
   /** One writer of `murmurs.json` at a time, each writing what's latest. */
   private val saving = Any()
@@ -437,7 +443,10 @@ public class Relay(
   internal fun turn(id: String): Boolean {
     synchronized(lock) {
       if (known.none { it.id == id }) return false
-      if (current != id) pageCookies = null
+      if (current != id) {
+        pageCookies = null
+        askedAt = null
+      }
       removedNow = null
       current = id
       keptStore = store(id)
@@ -487,6 +496,7 @@ public class Relay(
         reachNow = null
         clearFailure()
         pageCookies = null
+        askedAt = null
       }
     }
     val carrier = carrier
@@ -682,11 +692,45 @@ public class Relay(
 
   public fun networkBack(): Unit = synchronized(lock) { clearFailure() }
 
-  /** A fresh handshake or an answer from this Murmur ends the wait for the rest of the page. */
-  public fun answered(serverId: String) {
+  /** A fresh handshake with this Murmur ends the wait for the rest of the page. */
+  public fun connected(serverId: String) {
     synchronized(lock) {
       if (serverId == current) clearFailure()
     }
+  }
+
+  /** A page is asked of this Murmur, with the cookies it has for it. */
+  internal fun noteAsked(serverId: String, cookies: String?) {
+    synchronized(lock) {
+      if (serverId != current) return
+      askedAt = System.nanoTime()
+      if (cookies != null) pageCookies = cookies
+    }
+  }
+
+  /**
+   * An answer from this Murmur, to a page or to anything else, ends that wait too. The first since a page was asked also
+   * has the app looked at for keeping, whichever page opened. Were it only Murmur's own page that did, a phone whose
+   * Murmur is always a little late would open the same kept one from then on, whatever Murmur has been updated to.
+   */
+  internal fun answered(serverId: String) {
+    val asked: Long
+    val server: Server
+    val kept: KeptStore
+    val cookies: String?
+    synchronized(lock) {
+      if (serverId != current) return
+      clearFailure()
+      asked = askedAt ?: return
+      askedAt = null
+      server = saved ?: return
+      kept = keptStore ?: return
+      cookies = pageCookies
+    }
+    // In time for the usual wait: the next page is given that again. Any later, and waiting longer would only hold it up.
+    if (!longerThan(asked, Relay.patienceMs)) note(serverId, away = null)
+    val dial = dial(server) ?: return
+    after(keepAfterMs) { keeper.keep(dial, cookies, kept) }
   }
 
   /** Whether the Murmur this device opens answers within `timeoutMs`, over whatever connection the carrier has to it. Waits for it. */
@@ -727,21 +771,6 @@ public class Relay(
    * it likely still is, and the page saying so beats an empty screen. It takes the page's place the moment it's back.
    */
   internal val patienceMs: Long get() = if (hopeless) 0 else if (server?.away == true) minOf(1_000, Relay.patienceMs) else Relay.patienceMs
-
-  /** Murmur answered a page: it's in reach, and its app is worth keeping. */
-  internal fun noteReached(serverId: String, cookies: String?) {
-    val (server, kept) = synchronized(lock) {
-      if (current != serverId) return
-      reachNow = null
-      clearFailure()
-      if (cookies != null) pageCookies = cookies
-      saved to keptStore
-    }
-    note(serverId, away = null)
-    if (server == null || server.id != serverId || kept == null) return
-    val dial = dial(server) ?: return
-    after(keepAfterMs) { keeper.keep(dial, cookies, kept) }
-  }
 
   /**
    * Whether a page Murmur answered with says the two have grown apart: Murmur says its own version and the oldest app it

@@ -91,7 +91,7 @@ class AnywhereTest : Harness() {
     // (Keeping the app is another test's business: nothing dials a stand-in after its test is over.)
     Relay.keepAfterMs = 60_000
     teardown {
-      Relay.patienceMs = 3_000
+      Relay.patienceMs = 2_500
       Relay.keepAfterMs = 2_000
     }
   }
@@ -320,7 +320,7 @@ class MurmursTest : Harness() {
     Relay.patienceMs = 400
     Relay.keepAfterMs = 60_000
     teardown {
-      Relay.patienceMs = 3_000
+      Relay.patienceMs = 2_500
       Relay.keepAfterMs = 2_000
     }
   }
@@ -474,7 +474,7 @@ class KeptForEachTest : Harness() {
     Relay.keepAfterMs = 50
     Keeper.pauseMs = 0
     teardown {
-      Relay.patienceMs = 3_000
+      Relay.patienceMs = 2_500
       Relay.keepAfterMs = 2_000
       Keeper.pauseMs = 30_000
     }
@@ -538,7 +538,7 @@ class RemovedTest : Harness() {
     Relay.patienceMs = 400
     Relay.keepAfterMs = 60_000
     teardown {
-      Relay.patienceMs = 3_000
+      Relay.patienceMs = 2_500
       Relay.keepAfterMs = 2_000
     }
   }

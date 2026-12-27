@@ -7,6 +7,8 @@
 //
 // A build is kept whole or not at all: every file first, the page last, so a
 // kept page always has all it needs. The newest whole build is the one used.
+// The one before it stays until the next page opens, since the page on screen
+// may be from it, with parts it hasn't asked for yet.
 
 import CryptoKit
 import Foundation
@@ -149,6 +151,8 @@ final class KeptStore: @unchecked Sendable {
   static let page = "/index.html"
   private let root: URL
   private var manifest: Manifest?
+  /// The build this one took the place of, while a page from it may still be on screen.
+  private var earlier: Manifest?
   private let files = FileManager.default
   private(set) var forgotten = false
 
@@ -171,14 +175,16 @@ final class KeptStore: @unchecked Sendable {
     return folder(version).appendingPathComponent(name)
   }
 
-  /// Whether a path is one of the kept build's own files (the page aside).
+  /// Whether a path is one of the kept build's own files (the page aside), or of the one before it.
   func has(_ path: String) -> Bool {
-    path != Self.page && manifest?.types[path] != nil
+    path != Self.page && [manifest, earlier].contains { $0?.types[path] != nil }
   }
 
   func file(_ path: String) -> File? {
-    guard let manifest, let type = manifest.types[path], let data = contents(path, in: manifest.version) else { return nil }
-    return File(type: type, data: data)
+    for case let build? in [manifest, earlier] {
+      if let type = build.types[path], let data = contents(path, in: build.version) { return File(type: type, data: data) }
+    }
+    return nil
   }
 
   private func contents(_ path: String, in version: String) -> Data? {
@@ -219,7 +225,7 @@ final class KeptStore: @unchecked Sendable {
     try data.write(to: place(path, in: version), options: .atomic)
   }
 
-  /// Makes a build the kept one, once all of it is here (its page last), and lets earlier builds go.
+  /// Makes a build the kept one, once all of it is here (its page last), and lets all but the one before it go.
   func finish(_ build: Build, types: [String: String]) throws {
     guard !forgotten else { throw StoreError.forgotten }
     // Files stored on an earlier, interrupted try keep the type they came with then.
@@ -227,8 +233,20 @@ final class KeptStore: @unchecked Sendable {
     let known = noted(in: build.version).filter { paths.contains($0.key) }
     let next = Manifest(version: build.version, types: known.merging(types) { _, new in new })
     try JSONEncoder().encode(next).write(to: root.appendingPathComponent("current.json"), options: .atomic)
+    earlier = manifest
     manifest = next
-    for name in (try? files.contentsOfDirectory(atPath: root.path)) ?? [] where name != build.version && name != "current.json" {
+    tidy()
+  }
+
+  /// A page has opened since the kept build came in, so none is left from the one before it: that goes too.
+  func settle() {
+    earlier = nil
+    tidy()
+  }
+
+  private func tidy() {
+    let needed = ["current.json", manifest?.version, earlier?.version]
+    for name in (try? files.contentsOfDirectory(atPath: root.path)) ?? [] where !needed.contains(name) {
       try? files.removeItem(at: root.appendingPathComponent(name))
     }
   }
@@ -250,12 +268,15 @@ final class KeptStore: @unchecked Sendable {
     forgotten = true
     try? files.removeItem(at: root)
     manifest = nil
+    earlier = nil
   }
 }
 
 /// Fetches a build's files from its Murmur into the store, a few at a time.
 final class Keeper: @unchecked Sendable {
   private let queue: DispatchQueue
+  /// Whether an answer says this app and its Murmur have grown apart (`Relay.apart`): a page that says so isn't kept.
+  private let apart: (HTTPHead) -> Bool
   /// A page just opened asks once; the next few don't ask again.
   static var pause: TimeInterval = 30
   // Accessed on `queue`:
@@ -264,8 +285,9 @@ final class Keeper: @unchecked Sendable {
   private var lookedAt: [String: Date] = [:]
   private var generations: [String: UInt64] = [:]
 
-  init(queue: DispatchQueue) {
+  init(queue: DispatchQueue, apart: @escaping (HTTPHead) -> Bool) {
     self.queue = queue
+    self.apart = apart
   }
 
   private static let compressible: Set<String> = ["html", "js", "mjs", "css", "svg", "json", "webmanifest", "txt", "xml", "wasm"]
@@ -296,27 +318,25 @@ final class Keeper: @unchecked Sendable {
     }
   }
 
-  private static func file(
-    _ path: String, build: Build, store: KeptStore, dial: @escaping Dialer, cookies: String?, queue: DispatchQueue
-  ) async -> KeptStore.File? {
+  private func file(_ path: String, build: Build, store: KeptStore, dial: @escaping Dialer, cookies: String?) async -> KeptStore.File? {
     let expected = build.hashes[path]
     // A name can stay the same across builds. Check the bytes themselves, off the relay's queue.
-    if let expected, let previous = await on(queue, { store.file(path) }),
+    if let expected, let previous = await Self.on(queue, { store.file(path) }),
       validType(previous.type, for: path), Build.sha256Hex(previous.data) == expected {
       return previous
     }
-    let gzip = compressible.contains((path as NSString).pathExtension)
+    let gzip = Self.compressible.contains((path as NSString).pathExtension)
     let timeout: TimeInterval = path == KeptStore.page ? 8 : 30
     guard !Task.isCancelled,
       case .success(let answer) = await Ask.send(via: dial, "GET", path, cookies: cookies, queue: queue, timeout: timeout, gzip: gzip),
-      answer.status == 200 else { return nil }
+      answer.status == 200, !apart(answer.head) else { return nil }
     let type = answer.head["Content-Type"] ?? "application/octet-stream"
     guard validType(type, for: path) else { return nil }
     let data: Data
     switch answer.head.all("Content-Encoding").map({ $0.lowercased() }) {
     case [], ["identity"]: data = answer.body
     case ["gzip"]:
-      guard gzip, let decoded = unpack(answer.body) else { return nil }
+      guard gzip, let decoded = Self.unpack(answer.body) else { return nil }
       data = decoded
     default: return nil
     }
@@ -387,8 +407,11 @@ final class Keeper: @unchecked Sendable {
     id: String, generation: UInt64, keeper: Keeper, dial: @escaping Dialer, cookies: String?, store: KeptStore, queue: DispatchQueue
   ) async {
     guard !Task.isCancelled, let build = await fetchBuild(via: dial, cookies: cookies, queue: queue) else { return }
-    let needed = await on(queue) {
-      keeper.isCurrent(id: id, generation: generation, store: store) && store.version != build.version
+    let needed = await on(queue) { () -> Bool in
+      guard keeper.isCurrent(id: id, generation: generation, store: store) else { return false }
+      guard store.version == build.version else { return true }
+      store.settle()
+      return false
     }
     guard needed else { return }
     // Only immutable paths and files already on disk are read here. Hashing them mustn't hold up live requests.
@@ -405,7 +428,7 @@ final class Keeper: @unchecked Sendable {
         for path in batch {
           group.addTask {
             guard !Task.isCancelled else { return (path, nil) }
-            return (path, await file(path, build: build, store: store, dial: dial, cookies: cookies, queue: queue))
+            return (path, await keeper.file(path, build: build, store: store, dial: dial, cookies: cookies))
           }
         }
         var all: [(String, KeptStore.File?)] = []
@@ -441,7 +464,7 @@ final class Keeper: @unchecked Sendable {
     }
 
     guard !Task.isCancelled,
-      let page = await file(KeptStore.page, build: build, store: store, dial: dial, cookies: cookies, queue: queue),
+      let page = await keeper.file(KeptStore.page, build: build, store: store, dial: dial, cookies: cookies),
       totalBytes + page.data.count <= Build.maxBuildBytes else { return }
     types[KeptStore.page] = page.type
     await on(queue) {

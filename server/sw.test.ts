@@ -169,6 +169,13 @@ describe('the service worker keeping the app', () => {
     expect((await b.get('/'))!.status).toBe(404)
   })
 
+  it('waits longer than the Android app, whose web view runs it too: the page the app keeps is the newer one', () => {
+    const relay = readFileSync(new URL('../android/relay/src/main/kotlin/com/umbrel/murmur/relay/Relay.kt', import.meta.url), 'utf8')
+    const [, app] = /var patienceMs: Long = ([\d_]+)/.exec(relay)!
+    const [, worker] = /const PATIENCE = (\d+)/.exec(SOURCE)!
+    expect(Number(worker) - Number(app.replace('_', ''))).toBeGreaterThanOrEqual(500)
+  })
+
   it('lets go of the build before once the new one is whole, and not before', async () => {
     const old = browser()
     old.serve(old.server())

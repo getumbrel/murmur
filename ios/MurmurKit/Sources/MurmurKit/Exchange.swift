@@ -293,6 +293,12 @@ final class Exchange: @unchecked Sendable {
 
   private var local: String { "http://\((request["Host"] ?? "").lowercased())" }
 
+  /// The page's cookies for Murmur: all but the one that's for the relay. Nil when there are none.
+  private var cookies: String? {
+    let pairs = Cookies.pairs(request["Cookie"]).filter { $0.name.lowercased() != Relay.cookie.lowercased() }
+    return pairs.isEmpty ? nil : Cookies.header(pairs)
+  }
+
   private static func asciiLower(_ byte: UInt8) -> UInt8 {
     (0x41...0x5A).contains(byte) ? byte + 32 : byte
   }
@@ -319,7 +325,7 @@ final class Exchange: @unchecked Sendable {
     let upgrade = request.lists("Connection", "upgrade")
 
     // The request as Murmur should get it, naming the address it knows itself by (Anywhere.swift).
-    let addressed = { [self] (upstream: Upstream) -> (head: HTTPHead, cookies: String) in
+    let addressed = { [self] (upstream: Upstream) -> HTTPHead in
       var outgoing = request
       outgoing.set("Host", upstream.authority)
       if unauthenticatedReturn {
@@ -332,16 +338,14 @@ final class Exchange: @unchecked Sendable {
         outgoing.set("Connection", "close")
         outgoing.remove("Keep-Alive")
         outgoing.remove("Proxy-Connection")
-        return (outgoing, "")
+        return outgoing
       }
       // Murmur checks that a request comes from its own page (server/http.ts): it does.
       if let origin = outgoing["Origin"], origin.lowercased() == local { outgoing.set("Origin", upstream.origin) }
       if let referer = outgoing["Referer"], let count = Self.originPrefixCount(referer, matching: local) {
         outgoing.set("Referer", upstream.origin + String(decoding: referer.utf8.dropFirst(count), as: UTF8.self))
       }
-      let cookies = Cookies.pairs(outgoing["Cookie"]).filter { $0.name.lowercased() != Relay.cookie.lowercased() }
-      let cookieHeader = Cookies.header(cookies)
-      if cookies.isEmpty { outgoing.remove("Cookie") } else { outgoing.set("Cookie", cookieHeader) }
+      if let cookies { outgoing.set("Cookie", cookies) } else { outgoing.remove("Cookie") }
       // One request to a stream: where each answer ends is then never in doubt.
       if !upgrade {
         outgoing.set("Connection", "close")
@@ -349,10 +353,11 @@ final class Exchange: @unchecked Sendable {
       }
       outgoing.remove("Keep-Alive")
       outgoing.remove("Proxy-Connection")
-      return (outgoing, cookieHeader)
+      return outgoing
     }
 
     let since = relay.lastAnswer
+    if page { relay.noteAsked(of: server.id, cookies: cookies) }
     let away = { [self] (_: DialError) in
       guard !answered, !over else { return }
       relay.noteFailed(for: server.id, since: since)
@@ -375,13 +380,12 @@ final class Exchange: @unchecked Sendable {
       case .success(let (wire, upstream)):
         guard !answered, !over else { return wire.cancel() }
         up = wire
-        let outgoing = addressed(upstream)
-        wire.write(outgoing.head.serialized + pending) { sent in
+        wire.write(addressed(upstream).serialized + pending) { sent in
           if !sent { away(.unreachable) }
         }
         pending = Data()
         if !headOnly { pumpUp() }
-        readAnswer(server, page: page, keptPage: keptPage, upstream: upstream, cookies: outgoing.cookies, away: away)
+        readAnswer(server, page: page, keptPage: keptPage, upstream: upstream, away: away)
       }
     }
   }
@@ -412,19 +416,18 @@ final class Exchange: @unchecked Sendable {
     }
   }
 
-  private func readAnswer(_ server: Server, page: Bool, keptPage: KeptStore.File?, upstream: Upstream, cookies: String, away: @escaping (DialError) -> Void) {
+  private func readAnswer(_ server: Server, page: Bool, keptPage: KeptStore.File?, upstream: Upstream, away: @escaping (DialError) -> Void) {
     guard let up else { return }
     up.read { [self] data, end in
       guard !answered, !over else { return }
       buffer.append(data)
-      parseAnswer(server, page: page, keptPage: keptPage, upstream: upstream, cookies: cookies, end: end, away: away)
+      parseAnswer(server, page: page, keptPage: keptPage, upstream: upstream, end: end, away: away)
     }
   }
 
   /// Parses buffered upstream response head(s), re-parsing immediately when `1xx` interim responses are coalesced with the final head.
   private func parseAnswer(
-    _ server: Server, page: Bool, keptPage: KeptStore.File?, upstream: Upstream, cookies: String, end: Wire.ReadEnd,
-    away: @escaping (DialError) -> Void
+    _ server: Server, page: Bool, keptPage: KeptStore.File?, upstream: Upstream, end: Wire.ReadEnd, away: @escaping (DialError) -> Void
   ) {
     guard !answered, !over, let up else { return }
     while !answered, !over {
@@ -433,7 +436,7 @@ final class Exchange: @unchecked Sendable {
         if end != .none {
           away(.unreachable)
         } else {
-          readAnswer(server, page: page, keptPage: keptPage, upstream: upstream, cookies: cookies, away: away)
+          readAnswer(server, page: page, keptPage: keptPage, upstream: upstream, away: away)
         }
         return
       case .malformed:
@@ -482,7 +485,7 @@ final class Exchange: @unchecked Sendable {
             shellPage()
             return
           }
-          relay.noteReached(for: server.id, cookies: cookies.isEmpty ? nil : cookies)
+          relay.noteReach(nil, for: server.id)
         }
         answered = true
         if head.status == 101 {

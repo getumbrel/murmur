@@ -341,21 +341,20 @@ internal class Exchange(
 
   private val local: String get() = "http://${(request["Host"] ?: "").lowercase()}"
 
-  /** The request as Murmur should get it, and the cookies it carries. */
-  private class Addressed(val head: HttpHead, val cookies: String)
+  /** The page's cookies for Murmur: all but the one that's for the relay. Null when there are none. */
+  private val cookies: String?
+    get() = Cookies.header(Cookies.pairs(request["Cookie"]).filter { it.first != Relay.COOKIE }).ifEmpty { null }
 
   /** The request as Murmur should get it, naming the address it knows itself by (Anywhere.kt). */
-  private fun addressed(upstream: Upstream, upgrade: Boolean): Addressed {
+  private fun addressed(upstream: Upstream, upgrade: Boolean): HttpHead {
     val outgoing = request.copy()
     outgoing.set("Host", upstream.authority)
-    val cookieHeader: String
     if (strangerReturn) {
       // Unauthenticated OAuth/SSO returns from another browser carry no credentials or origin claims upstream.
       outgoing.remove("Cookie")
       outgoing.remove("Origin")
       outgoing.remove("Referer")
       outgoing.remove("X-Murmur-Hermes")
-      cookieHeader = ""
     } else {
       // Murmur checks that a request comes from its own page (server/http.ts): it does.
       val origin = outgoing["Origin"]
@@ -364,9 +363,8 @@ internal class Exchange(
       if (referer != null && referer.regionMatches(0, local, 0, local.length, ignoreCase = true) && (referer.length == local.length || referer[local.length] in "/?#")) {
         outgoing.set("Referer", upstream.origin + referer.substring(local.length))
       }
-      val cookies = Cookies.pairs(outgoing["Cookie"]).filter { it.first != Relay.COOKIE }
-      cookieHeader = Cookies.header(cookies)
-      if (cookies.isEmpty()) outgoing.remove("Cookie") else outgoing.set("Cookie", cookieHeader)
+      val cookies = cookies
+      if (cookies == null) outgoing.remove("Cookie") else outgoing.set("Cookie", cookies)
     }
     // One request to a stream: where each answer ends is then never in doubt.
     if (!upgrade) {
@@ -375,7 +373,7 @@ internal class Exchange(
     }
     outgoing.remove("Keep-Alive")
     outgoing.remove("Proxy-Connection")
-    return Addressed(outgoing, cookieHeader)
+    return outgoing
   }
 
   private fun proxy(server: Server) {
@@ -385,6 +383,7 @@ internal class Exchange(
     val upgrade = request.lists("Connection", "upgrade")
 
     val since = relay.lastAnswer
+    if (page) relay.noteAsked(server.id, cookies)
     val away = { _: DialError ->
       if (claim()) {
         relay.noteFailed(server.id, since)
@@ -429,8 +428,7 @@ internal class Exchange(
       }
     }
     if (!taken) return wire.cancel()
-    val outgoing = addressed(dialed.upstream, upgrade)
-    val sent = wire.write(outgoing.head.serialized + pending)
+    val sent = wire.write(addressed(dialed.upstream, upgrade).serialized + pending)
     val sentBodyBytes = pending.size.toLong()
     pending = EMPTY
     if (!sent) return away(DialError.UNREACHABLE)
@@ -443,7 +441,7 @@ internal class Exchange(
         return close()
       }
     }
-    readAnswer(server, wire, page, keptPage, dialed.upstream, outgoing.cookies, away)
+    readAnswer(server, wire, page, keptPage, dialed.upstream, away)
   }
 
   /** The request's body, and after an upgrade whatever the page says: on to Murmur as it comes. On a thread of its own. */
@@ -460,7 +458,7 @@ internal class Exchange(
     }
   }
 
-  private fun readAnswer(server: Server, up: Wire, page: Boolean, keptPage: KeptStore.Item?, upstream: Upstream, cookies: String, away: (DialError) -> Unit) {
+  private fun readAnswer(server: Server, up: Wire, page: Boolean, keptPage: KeptStore.Item?, upstream: Upstream, away: (DialError) -> Unit) {
     val buffer = ByteArrayOutputStream()
     var ended = false
     while (true) {
@@ -530,7 +528,7 @@ internal class Exchange(
             up.cancel()
             return respond(403, "Forbidden", claimed = true)
           }
-          if (page && head.status in 200 until 400) relay.noteReached(server.id, cookies.ifEmpty { null })
+          if (page && head.status in 200 until 400) relay.noteReach(server.id, null)
           val tracker = if (head.status == 101) null else BodyTracker(BodyFraming.response(head, request.method))
           val wroteHead = synchronized(writeLock) { down.write(rewritten(head, upstream, stripCookies = strangerReturn)) }
           if (!wroteHead) return close()

@@ -58,12 +58,12 @@ Two addresses are let through without the cookie, because Murmur's server keeps 
 
 ### The kept copy
 
-`Kept.swift` reads what a build is made of from Murmur's shell manifest (`/murmur/shell.json`, falling back to `const SHELL = {…}` in `/sw.js` for older Murmurs, both written by `vite.config.ts`), gets the files six at a time and the page last, and only then makes that build the kept one.
+`Kept.swift` reads what a build is made of from Murmur's shell manifest (`/murmur/shell.json`, falling back to `const SHELL = {…}` in `/sw.js` for older Murmurs, both written by `vite.config.ts`), gets the files six at a time and the page last, and only then makes that build the kept one. It looks two seconds after Murmur's first answer since a page was asked, to that page or to whatever the kept one went on to ask (`Relay.answered`). A phone whose Murmur is always a little late never opens Murmur's own page, and this way it's still only one opening behind an update.
 
 For text files the keeper asks for gzip and takes an uncompressed answer too. Each file is limited to 48 MiB both on the wire and unpacked, and the unpacked build to 100 MiB. It checks the unpacked bytes against the SHA-256 in the manifest. A file already here from the previous build or an interrupted update gets the same check. A match saves a download. Without digests only an interrupted copy of that same build can be resumed. After that:
 
-- A file of the kept build is answered from the device.
-- A screen is asked of Murmur first. If no answer comes within three seconds, or something in front of Murmur answers 502, 503 or 504, the kept page opens, marked `Server-Timing: murmur-kept` so the page knows from its first moment that it's on its own (`src/lib/keep-app.ts`).
+- A file of the kept build is answered from the device. So is one of the build before it until the next page opens, since the page on screen may be from that one, with parts it hasn't asked for yet.
+- A screen is asked of Murmur first. If no answer comes within three seconds (one, when Murmur didn't answer within three the last time), or something in front of Murmur answers 502, 503 or 504, the kept page opens, marked `Server-Timing: murmur-kept` so the page knows from its first moment that it's on its own (`src/lib/keep-app.ts`).
 - Hermes and Murmur's server (`/hermes`, `/murmur`) are never answered from the device. When Murmur is away those requests get no answer at all, as from a server that's down, which is what the page's own "out of reach" listens for (`src/state/reach.ts`).
 
 Keep `public/sw.js` and `Kept.swift` in step: they are the same promise on two platforms.
@@ -172,7 +172,7 @@ The app and a person's Murmur update apart: Murmur where it runs, the app from t
 
 - **Murmur says two things on every page**: `Murmur-App-Floor`, the oldest app it works with (`APP_FLOOR`), and `Murmur-Version`, its own version, when it was built with one (`version.json`, `server/app.ts`).
 - **The app knows the oldest Murmur it works with** (`Relay.murmurFloor`).
-- **Each screen Murmur answers is checked** (`Relay.apart`). An app older than Murmur's floor, or a Murmur older than the app's, gets the app's own page in Murmur's place, kept copy or not, with `reach` saying which (`app-too-old`, `murmur-too-old`): a page that would only fail in ways nobody could explain says what to update instead. A Murmur that says neither is taken as it is. A version that isn't numbers ("dev") is never older.
+- **Each screen Murmur answers is checked** (`Relay.apart`). An app older than Murmur's floor, or a Murmur older than the app's, gets the app's own page in Murmur's place, kept copy or not, with `reach` saying which (`app-too-old`, `murmur-too-old`): a page that would only fail in ways nobody could explain says what to update instead. Nor is such a page kept. A Murmur that says neither is taken as it is. A version that isn't numbers ("dev") is never older.
 - **Update Murmur on this iPhone** has **Open the App Store** when the bridge has `update()`, and the page tries again when the person comes back. A build knows where it's updated from `MurmurAppStoreID` in `Info.plist` (the build setting `MURMUR_APP_STORE_ID`, the number in the app's App Store address). Without it there's no `update()`, and the page offers only Try again.
 - **A newer app is offered quietly.** When the app's version is older than the newest app Murmur knows of (`APP_LATEST`), Murmur's Settings shows an update row under This iPhone's Murmur, where the bridge has `update()`. Everything still works meanwhile.
 
