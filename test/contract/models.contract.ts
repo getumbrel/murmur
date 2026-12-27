@@ -11,7 +11,7 @@ import { narrowsWindows } from '@/state/local-runtime'
 import { connectServer, disconnect, findServer, readModels, setMainModel, updateServer, type Service } from '@/state/models'
 import { thinkingQuery } from '@/state/thinking'
 import { MODEL_KEY, MODELS } from './fake-model'
-import { GATEWAY, UMBREL_IMAGE, agentName, api, connect, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
+import { GATEWAY, UMBREL_IMAGE, agentName, api, connect, fixed, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
 
 let socket: Socket
 const forHermes = inject('model').forHermes
@@ -201,7 +201,7 @@ describe('readiness', () => {
       expect(await think('default')).toMatchObject({ live: true, saved: 'They said hi first.' })
       const { runtime, ...rest } = await think(quiet)
       // A dashboard that keeps the chats streams every agent's by the main agent's settings.
-      expect(rest).toEqual({ live: !GATEWAY, saved: 'They said hi first.' })
+      expect(rest, fixed('Hidden thinking')).toEqual({ live: !GATEWAY, saved: 'They said hi first.' })
       // Typed in a chat, it's kept elsewhere in the agent's settings (display.platforms.cli) and comes first,
       // except with that dashboard, which goes by the other alone.
       if (!GATEWAY) return

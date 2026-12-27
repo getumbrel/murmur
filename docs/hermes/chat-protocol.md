@@ -556,11 +556,14 @@ Murmur's chats are desktop‑surface sessions, so Hermes gives them its `desktop
 | `prompt.submit {session_id, text, queued:true}` | `{"status":"queued"}` | Server FIFO. It **runs automatically after the current turn**: a new `message.start` … `message.complete(SECOND-OK)` followed. |
 | `session.interrupt {session_id}` | `{"status":"interrupted"}` | The turn ends with `message.complete {"text":"","status":"interrupted","persisted_turn":{…,"complete":false}}`, and history gets a `failed_turn` assistant row. |
 
-Observed in one run: a prompt queued with `queued:true` was **dropped** when `session.interrupt` followed it,
-while a background‑process follow‑up still triggered a new turn. The dropped one **stays saved** all
-the same, never answered, between the message the stopped reply answered and that reply. So Murmur keeps its own
-"send next" queue client‑side, as Desktop does (Ask next, `sendNext` in `src/state/chats.ts`): each item goes
-with `prompt.submit {queued:true}` only after `message.complete`.
+What `session.interrupt` does to a prompt queued with `queued:true` depends on who keeps the chat [live, 1.1.1]:
+- **The dashboard** drops it. It **stays saved** all the same, never answered, between the message the stopped
+  reply answered and that reply. (A background‑process follow‑up still triggers a new turn.)
+- **The gateway** goes on to answer it, or with `hold_queue:true` on the interrupt keeps it waiting until
+  `prompt.resume_queue {session_id, profile}` or your next message.
+
+Murmur gives the words back on a Stop, so it keeps its own "send next" queue client‑side (Ask next, `sendNext` in
+`src/state/chats.ts`): each item goes with `prompt.submit {queued:true}` only after `message.complete`.
 
 `session.active_list[].preview` shows the queued text while it waits.
 
@@ -771,7 +774,7 @@ A:2:message.start A:3:session.title B:2:message.start A:5:status.update B:3:sess
 13. **`config.set reasoning show|hide|full|clamp` and `approvals.mode` write the profile's `config.yaml`.**
     Effort words are session‑scoped only when a `session_id` is given and there is no `scope:"global"`.
 14. **Busy semantics.** A plain second `prompt.submit` *redirects* the running turn. Use `queued:true` for
-    "send after". `session.interrupt` may drop server‑queued prompts, so keep the queue client‑side.
+    "send after". `session.interrupt` can drop server‑queued prompts (§4.1), so keep the queue client‑side.
 15. **Broadcasts are process‑wide.** `sessions.changed`, `session.reclaimed` and `session.active_list` include
     other clients' and other profiles' sessions. Here they included group‑chat sessions from other test
     profiles.

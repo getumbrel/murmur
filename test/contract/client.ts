@@ -20,6 +20,9 @@ const KIND: ChatModel = inject('hermes').kind
 /** The Hermes under test keeps its chats in its gateway. What differs by kind is said for each. */
 export const GATEWAY = KIND === 'gateway'
 
+/** What a test says once a problem Murmur works around is gone from Hermes: the entry in the list to follow. */
+export const fixed = (entry: string) => `Hermes does this itself now: follow “${entry}” in docs/hermes/workarounds.md`
+
 export type Res<T> = { status: number; body: T }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<Res<T>> {

@@ -9,7 +9,7 @@ import { startGateway, stopGateway } from '@/hermes/gateway'
 import { listProfiles } from '@/hermes/compat'
 import { composeSoul, createAgent, deleteAgent, fetchAgentChats, fetchSoul, placeLastChats, readSoul, sourceLabel, toAgent, updateAgent, type Profile } from '@/state/agents'
 import { updateChat } from '@/state/chats'
-import { GATEWAY, api, connect, newChat, removeAgent, sleep, turn, type Socket } from './client'
+import { GATEWAY, api, connect, fixed, newChat, removeAgent, sleep, turn, type Socket } from './client'
 
 let socket: Socket
 let id: string
@@ -136,7 +136,7 @@ describe('an agent', () => {
 
     const row = await profile(id)
     // Hermes names the chat it left as the newest.
-    expect(row.last_session).toMatchObject({ message_count: 0 })
+    expect(row.last_session, fixed('The newest chat')).toMatchObject({ message_count: 0 })
     const blank = row.last_session!.id
     expect(blank).not.toBe(stored)
     const [placed] = await placeLastChats([row])

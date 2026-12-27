@@ -9,7 +9,7 @@ import { startGateway, stopGateway } from '@/hermes/gateway'
 import type { GatewayEvent } from '@/hermes/vendor/json-rpc-gateway'
 import { QUESTION_WAIT, keepQuestionWait } from '@/state/questions'
 import { resultLabel } from '@/features/chat/tool-labels'
-import { agentName, api, connect, newChat, q, removeAgent, sleep } from './client'
+import { GATEWAY, agentName, api, connect, fixed, newChat, q, removeAgent, sleep } from './client'
 
 const agent = agentName('questions')
 const QUESTION = 'Ask me [[tool: clarify {"questions":[{"question":"Which colour?","choices":["Oat","Slate"]}]}]]'
@@ -25,7 +25,7 @@ const hermesWait = async () => Number((await api.get<Config>('/api/config/defaul
 /** A chat asking you a question, on a socket that leaves it unanswered, as someone who hasn't looked yet does. */
 async function asking() {
   const client = await connect((r) => (r.method === 'clarify' ? true : undefined))
-  const { runtime: chat } = await newChat(client, agent)
+  const { runtime: chat, stored } = await newChat(client, agent)
   await client.request('prompt.submit', { session_id: chat, text: QUESTION, profile: agent })
   const question = await client.serverRequest('clarify', 60_000).catch(() => {
     throw new Error('No question came')
@@ -41,7 +41,7 @@ async function asking() {
     }
     throw new Error(`No ${type} in ${ms / 1000}s`)
   }
-  return { client, chat, question, events, seen, until }
+  return { client, chat, stored, question, events, seen, until }
 }
 
 beforeAll(async () => {
@@ -70,11 +70,16 @@ describe('a question an agent asks you', () => {
   it('still waits past 90 seconds with Murmur’s wait, and takes the answer then', async () => {
     await setWait(await hermesWait())
     await keepQuestionWait(agent)
-    const { client, question, seen, until } = await asking()
+    const { client, stored, question, seen, until } = await asking()
+    const movedAt = async () =>
+      (await api.get<{ sessions: { id: string; last_active: number }[] }>(`/api/sessions?${q(agent)}&limit=20&min_messages=0`)).sessions.find((s) => s.id === stored)!.last_active
+    const asked = await movedAt()
     try {
       await sleep(100_000)
       expect(seen('request.cancel')).toBeUndefined()
       expect(seen('tool.complete')).toBeUndefined()
+      // Its time moved on as it waited, with nothing new in it: why Murmur places a waiting chat itself (src/state/status.ts).
+      if (GATEWAY) expect((await movedAt()) - asked, fixed('A chat waiting on you')).toBeGreaterThan(30)
       question.respond({ answers: { q0: 'Slate' } })
       const done = (await until('tool.complete')).payload as { result: unknown }
       expect(JSON.stringify(done.result)).toContain('Slate')

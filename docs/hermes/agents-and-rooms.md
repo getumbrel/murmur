@@ -558,10 +558,11 @@ seq 9 room.activity    payload {status:"settled", reason_code:"silent_round", th
 - The member `Group: <room_id>` sessions are **not** deleted. They are hidden; delete them yourself if wanted.
 - Rooms are **host-global**, stored in `/opt/data/shared-state.db`, not per profile. Their message limits are §4.4.
 
-**Adding or removing members: not supported.** The roster is frozen at create time. There is no `groups.*` method for it; re-creating with a different roster returns 4110 [LIVE].
-- **Murmur workaround:** "edit members" = create a new room (new `room_id`) with the new roster and disband the old one.
-  - You may seed context by sending the new room a first user message that summarises the old one.
-  - Present the two rooms as one conversation client-side, e.g. keep `ui_meta.murmur.rooms` on `default` linking old→new room ids. This chaining is a Murmur design choice, not a Hermes feature.
+**Adding or removing members** (since 1.0): `groups.members.update {room_id, event_id, expected_revision, members}`, with everyone who's to be in it [LIVE on 1.1.1].
+- It answers like a rename: the room, one `revision` on. The log gets a `room.members_changed` with `previous_members` and `members`.
+- Refused with **4000** while a member is at work (`"Finish the current Group Chat work before editing members."`), and when `expected_revision` isn't the room's (`"This Group Chat changed. Reopen Manage members and try again."`).
+- Creating the room again with other members is still refused with 4110.
+- Murmur doesn't offer it yet.
 
 ### 4.3 Approvals and clarify in 1:1 chats (needed for the roster's "waiting" state) [LIVE]
 

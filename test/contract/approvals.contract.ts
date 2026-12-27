@@ -8,7 +8,7 @@ import { afterEach, describe, expect, inject, it } from 'vitest'
 import { approvalText } from '@/features/chat/approval-text'
 import type { ApprovalChoice } from '@/features/chat/types'
 import { liveAsk, questionTag } from '@shared/live.ts'
-import { api, connect, GATEWAY, MURMUR, newChat, turn, type Socket } from './client'
+import { api, connect, fixed, GATEWAY, MURMUR, newChat, turn, type Socket } from './client'
 
 const inHermes = (...args: string[]) => promisify(execFile)('docker', ['exec', '-w', '/opt/hermes', inject('hermes').container, ...args])
 
@@ -31,8 +31,12 @@ describe('approval', () => {
       ...(!GATEWAY && { pattern_keys: expect.any(Array) }),
       request_id: expect.any(String),
     })
-    // A gateway Hermes doesn't say which rule asked (the card goes by its words then): if it starts to, the card can use it.
-    if (GATEWAY) expect(params).not.toHaveProperty('pattern_keys')
+    // A gateway Hermes doesn't say which rule asked, and no Hermes says about which call. The card goes by its words,
+    // and by what each call was given: once Hermes says, it can use that.
+    if (GATEWAY) expect(params, fixed('A step that needs your OK')).not.toHaveProperty('pattern_keys')
+    const { tool_id } = (await socket.event('tool.start', runtime)).payload as { tool_id?: string }
+    expect(tool_id).toBeTruthy()
+    expect(JSON.stringify(params), fixed('A step that needs your OK')).not.toContain(tool_id)
     // Every choice is one the card has a button for.
     const known: ApprovalChoice[] = ['once', 'session', 'always', 'deny']
     for (const choice of params.choices as string[]) expect(known).toContain(choice)

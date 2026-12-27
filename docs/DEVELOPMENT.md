@@ -118,6 +118,7 @@ Murmur depends on a lot of Hermes behaviour that no type can describe, such as h
   Or put the plugin into any image as it starts: `MURMUR_MAIL_PLUGIN=<hermes-agent-umbrel>/umbrel-context/plugins/murmur-mail` tests a working copy without building (into the pinned image, say), and `MURMUR_MAIL_PLUGIN=pinned` takes the one in the pinned Umbrel image. `MURMUR_MAIL_PLUGIN=add` puts nothing in: the email tests have Murmur add it from GitHub, the way it does for a Hermes of someone's own (`addMailPlugin`), so Hermes needs to reach github.com. The plugin's own unit tests live with it, in that repo's `tests/`.
 - **Another Hermes.** Set `HERMES_IMAGE` to test against a different image, for example `HERMES_IMAGE=nousresearch/hermes-agent:latest npm run test:contract`.
 - **In CI.** `ci.yml` runs the suite on every pull request against the pinned Hermes, and against the oldest supported stock image with its chats left with the dashboard. `hermes-nightly.yml` runs it every night against Hermes's newest release, twice: with the pinned image's `murmur-mail` put into it (`MURMUR_MAIL_PLUGIN=pinned`), so the email tests check that plugin against Hermes's next release too, and with Murmur adding it (`MURMUR_MAIL_PLUGIN=add`), as it does for anyone running that release themselves. Hermes's own image doesn't have what Umbrel's adds (local voices, the ChatGPT voice), so those tests are skipped there (`UMBREL_IMAGE` in `test/contract/client.ts`); an Umbrel image without them fails. It can also be started by hand with any image, such as an Umbrel build you're about to pin.
+- **When Hermes gets better.** Some tests hold Hermes to a problem we work around, and fail once it's gone, so the nightly run says when ours can go too ([`hermes/workarounds.md`](hermes/workarounds.md)).
 
 When you find something new about Hermes, add a test for it here.
 
@@ -137,6 +138,7 @@ When you find something new about Hermes, add a test for it here.
 3. Update the tag in `src/hermes/vendor/README.md`, and the image in `umbrel/murmur/docker-compose.yml`, `docker-compose.yml` and `dev/docker-compose.yml` (which upgrades `dev/hermes-data` in place on its next start). If the new image's `murmur-mail` changed, move `MAIL_PLUGIN_SOURCE.ref` in `src/state/mail.ts` to the hermes-agent-umbrel commit it was built from, so a Hermes of someone's own gets the same plugin. For `murmur-screen` it's `SCREEN_PLUGIN_SOURCE` in `src/state/screen.ts`, with the version in its `plugin.yaml` too: that's how Murmur knows to update the copies it added before.
 4. Run `npm run typecheck`. Contract drift shows up as type errors.
 5. Run `npm run test:contract`. It tests the image you just pinned, and any behaviour Murmur relies on that changed fails there, the `murmur-mail` plugin's included (the Umbrel image must bundle it; see above).
+6. Go through [`hermes/workarounds.md`](hermes/workarounds.md), the list of what we make up for in Hermes, and drop what the new version has fixed.
 
 ## Desktop
 

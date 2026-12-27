@@ -768,8 +768,7 @@ describe('a running turn', () => {
   })
 
   // Ask next (/queue): Murmur holds the message while a reply is under way, and sends it the moment
-  // the reply ends (src/state/chats.ts afterReply). (Not Hermes's own queue: a Stop leaves a message
-  // waiting there saved in the chat, never answered.)
+  // the reply ends (src/state/chats.ts afterReply), rather than leave it to Hermes's own queue (sendNext).
   it('takes a message sent the moment its reply ends as a turn of its own, saved after that reply', async () => {
     const { runtime, stored } = await newChat(socket)
     const from = socket.events.length

@@ -1637,8 +1637,9 @@ const onlyThinking = (c: Chat) =>
  * Ask next (/queue): a message for after the reply under way, instead of one
  * that steers it. It waits at the end of the chat, kept in the outbox so a
  * page closed meanwhile gives its words back (heldBack), and goes once the
- * reply has ended (afterReply). Murmur holds it, not Hermes: a Stop leaves a
- * message Hermes was holding saved in the chat, never answered.
+ * reply has ended (afterReply). Murmur holds it, not Hermes, to give its words
+ * back on a Stop. (Where Hermes's dashboard keeps the chats, a Stop leaves one
+ * Hermes was holding saved in the chat, never answered.)
  */
 export async function sendNext(id: string, text: string) {
   const chat = getChat(id)

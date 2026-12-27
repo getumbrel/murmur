@@ -1,0 +1,94 @@
+# Workarounds for Hermes
+
+Some of what Hermes gets wrong or leaves out would show in Murmur, so we make up for it until Hermes doesn't. This is everything we carry for that, and how to tell when each can go.
+
+It's in two places:
+
+- **Umbrel's Hermes image** ([getumbrel/hermes-agent-umbrel](https://github.com/getumbrel/hermes-agent-umbrel)) patches Hermes itself as it's built, for everyone on that image.
+- **Murmur** does the rest, whatever Hermes it's connected to.
+
+What Murmur does by choice isn't here, like giving every agent the keys you've connected, which Hermes keeps apart on purpose (`src/state/shared-services.ts`).
+
+## On every Hermes update
+
+1. **Build Umbrel's image on the new Hermes.** A patch that no longer fits stops the build. Read the code it changes: Hermes fixed the problem, and the patch goes, or moved the code, and the patch moves with it.
+2. **Run the contract tests on Hermes's own image of that version**: `HERMES_IMAGE=nousresearch/hermes-agent:<tag> npm run test:contract`. Where "Fixed when" says "Test", a test there holds Hermes to the problem. It fails as soon as Hermes gets it right, and names its entry here. (`hermes-nightly.yml` runs them on Hermes's newest release every night, so one can say so sooner.)
+3. **Look up the rest** under "Fixed when". A patch can still fit when Hermes has fixed the problem somewhere else.
+4. **Drop what's fixed.**
+   - In the image, straight away, since it only runs on the Hermes it's built on: the patch, its test in `tests/`, its `COPY` and `RUN` in the `Dockerfile`, and its part of the README.
+   - In Murmur, once every Hermes it supports has the fix (`MIN_HERMES_VERSION` in `server/hermes.ts`). Until then ours stays for older ones, left off from the fixed version on if the two would get in each other's way (`olderThan` in `shared/native-app.ts`), and its test runs on the older ones alone.
+5. **Add to the [log](#log)** what went, and what's left to do.
+
+Something new to work around gets an entry here, a test that fails once it's fixed (`test/contract/workarounds.contract.ts`), and an issue at Hermes.
+
+## In Umbrel's image
+
+Each is a `patch-umbrel-<name>.py` that opens with the whole story. To try Hermes without one, leave out its `RUN` in the `Dockerfile`. A test named here is one of the contract tests.
+
+| Patch | Without it | Fixed when |
+|---|---|---|
+| `group-file-names` | An agent in a group never hears what a shared file is called | [#177178](https://github.com/NousResearch/hermes-agent/issues/177178) |
+| `openai-speech` | OpenAI's voices fall silent on 6 January 2027, when it shuts down the models Hermes speaks with | A release has [#175660](https://github.com/NousResearch/hermes-agent/pull/175660) |
+| `search-links` | Some searches hand an agent links that lead nowhere | The `ddgs` Hermes pins can read Brave's links or leaves Brave out: see its release notes |
+| `late-steer` | Something you add just as a reply ends goes unanswered until your next message | Without the patch, "answers a nudge as a reply wraps up" passes (in `chat`). Not reported yet |
+| `folded-wakes` | In a long chat, the word that helpers are back reads as a message of yours, and they never show as done | A message keeps its `display_kind` through a summary (`_build_replay_entry` in `gateway/run.py`, `project_compaction_message_for_display`). Not reported yet |
+| `thread-interrupts` | A stop meant for one step also ends a later one, in any agent's chat | Without the patch, "a routine removed while it runs" passes (in `routines`). Not reported yet |
+| `expired-signin` | When a sign-in to Hermes's Webapp ends, its own sign-in screen shows, though umbrelOS has let you in | One that's ended goes straight through, as a first one does (`hermes_cli/dashboard_auth/middleware.py`) |
+| `local-memory` | A model on the machine plans for all the memory there is, not what's free, and is killed mid-reply ([murmur#60](https://github.com/getumbrel/murmur/issues/60)) | `launch_budget()` answers for shared memory on Linux (`hermes_cli/local_runtime/hardware.py`) |
+| `local-window` | Chats going at once share one model's room, one that outgrows it can't recover, and the ones set aside fill the memory | Hermes gives each the whole of it, reads llama.cpp's "exceeds the available context size", and sizes its cache on Linux too. Related: [#108596](https://github.com/NousResearch/hermes-agent/issues/108596) |
+| `local-reuse` | A model on the machine reads a chat again from the start after a pause, for minutes | Hermes keeps what a model has read when it unloads it (`hermes_cli/local_runtime/supervisor.py`), and knows before it loads one whether it sees pictures (`capabilities.py`) |
+| `local-load` (after `local-reuse`) | A model that just fits a graphics card fails to load, over and over | Hermes keeps the vision part off a card that's full, and stops at a load that ran out of memory |
+| `intel-graphics` | On Intel graphics, a model answers with nonsense past a few thousand words | Hermes or llama.cpp keeps each job there under 20 seconds |
+| `cuda-12` | GTX 16 and RTX 20 cards aren't used | Hermes picks a CUDA build the card's driver can load. (When it moves llama.cpp, the patch needs that build's digests) |
+| `better-engine` | A machine that fell back to a slower engine stays on it | `update_available` counts a better build (`hermes_cli/web_routers/local_models.py`) |
+| `export-vault-values` | An agent exported after its browser filled in a card loses that card's values everywhere: a hue of 120 comes out without its 12 | [#149596](https://github.com/NousResearch/hermes-agent/issues/149596). Since 1.0 it's only where someone has Hermes's dashboard keep the chats (`dashboard.sessions: legacy`), so the test in `vault` needs `HERMES_SESSIONS=legacy` |
+
+And three that aren't patches of their own:
+
+| | Without it | Fixed when |
+|---|---|---|
+| `umbrel-browser-cont-init.sh` | An agent's browser won't open again once the app has restarted | [#147739](https://github.com/NousResearch/hermes-agent/issues/147739), if its fix also clears a lock left by another container |
+| `murmur-screen`, `driving.py` | Websites hear that a program is driving the browser even while you are, and Google turns your sign-in down | [#137774](https://github.com/NousResearch/hermes-agent/issues/137774) |
+| `webapp-page`, two parts | Hermes's Webapp says every browser is on a remote display, and to update with a command | Its notes say, at "Drop it once" |
+
+`app-signin`, `update-message`, `wake-word` and the rest of `webapp-page` fit Hermes to umbrelOS. There's nothing in them for Hermes to fix, so they stay.
+
+## In Murmur
+
+| | What Hermes does | Ours | Fixed when |
+|---|---|---|---|
+| **An agent's model** | Lists agents without it, except the main one | Read from the dashboard's list: `withModels` in `src/hermes/compat.ts` | Test |
+| **When a chat last moved** | Lists an agent's newest chat with the time its last turn began, not when the reply landed | Read from the chat itself: `withLastMoves` in `src/hermes/compat.ts` | Test |
+| **The main chat's pin** | Doesn't say whether it's pinned | `withLastMoves` too | Test |
+| **The newest chat** | Counts one with nothing said in it | The newest that has something: `placeLastChats` in `src/state/agents.ts` | Test in `agents` ("shows the newest chat something was said in") |
+| **A chat waiting on you** | Moves its time on every minute, as if something were new | Keeps its place, and is no news: `settledAt` and `useActivityHeard` in `src/state/status.ts`, `server/said.ts` | Test in `questions` |
+| **A step that needs your OK** | Doesn't say which rule asked, or which of the agent's steps it's for | Told from its words: `shared/approval-text.ts` | Test in `approvals` |
+| **How hard an agent thinks** | Sets it only from inside one of the agent's chats | Written into the agent's settings: `setThinkingDefault` in `src/hermes/compat.ts` | Test |
+| **Hidden thinking** | Saves it anyway, and still sends it in chats already open | Left out wherever a chat is drawn: `src/state/thinking.ts` | Test in `models` |
+| **A Stop as a message goes** | Ignores it if the reply hasn't begun | Asked again as the reply begins: `message.start` in `src/state/chats.ts` | Test |
+| **Words a Stop drops** | Forgets what you'd added for the reply to take in | They go back in the box: `message.complete` in `src/state/chats.ts` | Test |
+| **Helpers coming back** | In a long chat, saves the word of it as a message of yours | Known by its words: `shared/wake.ts` | With `folded-wakes` |
+| **An app's key** | Keeps it when the app is removed, and takes a new one only for a new app | Removed with it, and added again: `remove` in `src/state/umbrel-mcp.ts`, `rekeyServer` in `src/state/mcp-servers.ts` | Test |
+| **A new app in open chats** | Reaches only the chats a reload names | Each is named: `reloadAgents` in `src/state/apps.ts`, `reload.mcp` in `shared/chat-wire.ts` | `reload_mcp` moves every open chat (`gateway/session_ancillary.py`) |
+| **Switching a plugin** | Refuses if its settings changed a moment before | Tried once more: `togglePlugin` in `src/hermes/plugins.ts` | It no longer answers "changed since this selection was read" (`pm/publication.py`) |
+| **An agent's time zone** | Reads it once, then not again until it restarts | Restarted at a quiet moment: `src/state/timezone.ts` | Saving the settings calls `reset_cache` (`hermes_time.py`) |
+| **A routine's results** | Can't bring them to the chat it was set up in | Murmur shows them there: `shared/routines.ts` | `_local_delivery_notice` is gone (`cron/job_args.py`) |
+| **Turning someone down** | Can let someone message an agent, but not say no to one | Hidden until it runs out, in an hour: `src/state/access.ts` | `/api/pairing` has a way to |
+| **Unlinking WhatsApp** | Has no way to | Turned off, and still listed on the phone until it's removed there: `disconnectWhatsApp` in `src/state/whatsapp.ts` | `/api/messaging/whatsapp` has one |
+| **An agent's name in other apps** | Says it on Telegram, WhatsApp or Matrix only while it's set up | Kept with the agent: `src/state/telegram.ts`, `whatsapp.ts` and `matrix.ts` | `/api/messaging/platforms` says it |
+| **A model on a busy machine** | Plans for all the memory there is, except in Umbrel's image | Offers only the models that fit even so: `narrows` in `src/state/local-tiers.ts` | With `local-memory` |
+
+"Test" on its own is in `test/contract/workarounds.contract.ts`, "Test in `agents`" in `agents.contract.ts`, and so on.
+
+### Kept for older chats
+
+Some of ours outlives Hermes's fix, for what's already saved: `shared/wake.ts` knows helpers coming back by the words, and `separate` in `src/features/chat/reasoning.ts` puts back the breaks between thoughts that Hermes left out before 1.0.
+
+## Log
+
+**27 December 2026, Hermes 1.1.1.** The first time through.
+
+- **Dropped from Murmur:** how WhatsApp stands on an agent that isn't the main one. Hermes has it right since 1.0.
+- **Hermes could take over:** a message for after the reply ("Ask next"). Murmur holds it, since a Stop made Hermes forget one it held. Its gateway has kept them since 1.0 ([`chat-protocol.md`](chat-protocol.md), 4.1), and would send one with Murmur closed.
+- **Next Hermes:** on its main branch that day, two patches had to follow code that moved: `local-window` (to `stated_window` in `agent/compaction/policy.py`) and `folded-wakes` (to `agent/compaction/compaction_display.py`).
+- Everything else is still needed.
