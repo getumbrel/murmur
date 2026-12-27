@@ -23,4 +23,5 @@ export const readOnlyApprovals: Record<string, unknown>[] = [
   { command: 'ls', choices: [] }, { command: 'ls', request_id: '  ' },
   { command: 'ls', request_id: 'misplaced ' }, { command: 'ls', tool_name: 'plugin' },
   { command: 'ls', gateway: true, request_id: 'outer', execution_generation: -1 },
+  { command: "browser_exec <<'PY'\nnew_tab(\"https://shop.example/\")\nPY", description: 'browser_exec script execution.', pattern_key: 'browser_exec' },
 ]

@@ -641,6 +641,19 @@ Outcomes, all observed live:
 
 The agent then continues the turn and explains the outcome.
 
+**A step in the browser** asks for its whole script, where a command would be [live, 1.1.1]:
+
+```json
+"command":"browser_exec <<'PY'\nnew_tab(\"https://www.example.com/\")\nPY","pattern_key":"browser_exec","pattern_keys":["browser_exec"],
+"description":"browser_exec script execution. The script runs as Python on this host (never inside the terminal sandbox) …"
+```
+
+- The script is all there, with what it types: `shared/browser-approval.ts` reads the sites from it and hides the rest.
+  Files of the agent's own that run with it follow, each under `# --- <path> (imported before the code) ---`.
+- `session` and `always` are for every later step in the browser, on any site.
+- A gateway that keeps the chats doesn't ask in a turn you sent while you still have the chat open, and when it asks
+  it sends no keys. A group's request has none on either kind. Hermes 1.0 never asks.
+
 **How to trigger an approval in testing.** The default profile here uses `approval_mode:"smart"`. In that
 mode an auxiliary LLM **auto‑approved** `rm -rf /tmp/x`, and `tool.complete.result.approval` read
 `"Command was flagged (delete in root path) and auto-approved by smart approval."`. You need a profile with:

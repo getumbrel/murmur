@@ -3,6 +3,7 @@
 // reads the same everywhere and is easy to test (notes.test.ts).
 
 import type { LiveAgent } from './live.ts'
+import { browserAskLine, readBrowserApproval } from './browser-approval.ts'
 import { proseOf } from './message.ts'
 import { readRoutineApproval, routineAskLine } from './routine-approval.ts'
 import { saysNothing, withoutSilence } from './silence.ts'
@@ -99,6 +100,9 @@ export const SECRET_ASKS: Record<string, SecretAsk> = { 'vault.save_login': 'log
 
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
 const record = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
+/** The rules an approval is asked by, as Hermes names them. */
+const keysOf = (params: Record<string, unknown>) =>
+  [params.pattern_key, ...(Array.isArray(params.pattern_keys) ? params.pattern_keys : [])].filter((k) => typeof k === 'string')
 
 /**
  * The command an approval asks to run, when it's Hermes's own check before a
@@ -108,7 +112,7 @@ const record = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string
  */
 function commandAsked(params: Record<string, unknown>): string | undefined {
   const command = text(params.command)
-  const keys = [params.pattern_key, ...(Array.isArray(params.pattern_keys) ? params.pattern_keys : [])].filter((k) => typeof k === 'string')
+  const keys = keysOf(params)
   if (!command || /^<[^<>]+>(?: \([^()]*\))?$/.test(command) || /^MCP tool '/.test(command)) return undefined
   // A gateway Hermes sends no keys: a card fill is known by what Hermes says of it.
   if (!keys.length && /^The agent wants to enter your saved card details/.test(text(params.description) ?? '')) return undefined
@@ -122,14 +126,18 @@ function toRun(command: string) {
 }
 
 /**
- * What Hermes is asking, in a line: the command it wants to run, a question,
- * an OK, a login. Undefined for requests Murmur can't answer (a terminal read,
- * a theme pick), which aren't the person's to be told about.
+ * What Hermes is asking, in a line: the command it wants to run, the site it
+ * wants its browser on, a question, an OK, a login. Undefined for requests
+ * Murmur can't answer (a terminal read, a theme pick), which aren't the
+ * person's to be told about.
  */
 export function askText(method: string, params: Record<string, unknown>): string | undefined {
   if (method === 'approval') {
-    const routine = readRoutineApproval({ command: text(params.command), description: text(params.description), jobs: params.jobs })
+    const asked = { command: text(params.command), description: text(params.description) }
+    const routine = readRoutineApproval({ ...asked, jobs: params.jobs })
     if (routine) return clip(routineAskLine(routine))
+    const browser = readBrowserApproval({ ...asked, patternKeys: keysOf(params) })
+    if (browser) return clip(browserAskLine(browser))
     const command = commandAsked(params)
     return command ? toRun(command) : 'Needs your OK'
   }

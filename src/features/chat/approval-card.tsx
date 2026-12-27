@@ -4,8 +4,10 @@ import * as Popover from '@radix-ui/react-popover'
 import { Ban, Check, Clock, Ellipsis, LockKeyhole } from 'lucide-react'
 import { Buddy } from '@/ui/buddy'
 import { Button, IconButton } from '@/ui/button'
+import { BrowserIcon, IconChip } from '@/ui/icons'
 import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
+import { everySite, type BrowserApproval } from '@shared/browser-approval.ts'
 import type { SendApproval } from '@shared/mail-approval.ts'
 import { cardFromLabel } from '@/state/vault'
 import { CardFace } from '@/features/vault/card-face'
@@ -174,6 +176,8 @@ function Card({
         <PaymentPreview payment={item.payment} />
       ) : item.routine ? (
         <RoutinePreview asked={item.routine} agentId={seed} picked={picked} onPick={setPicked} />
+      ) : item.browser ? (
+        <BrowserPreview browser={item.browser} />
       ) : (
         (item.price || item.command) && <Command text={[item.price, item.command].filter(Boolean).join('\n')} prose={item.prose} />
       )}
@@ -273,14 +277,18 @@ function Receipt({ item, fresh }: { item: Item; fresh: boolean }) {
       <span className="flex-none text-ink-2">{label}</span>
       <span aria-hidden>·</span>
       <span className={cn('truncate', item.command && !item.prose && 'font-mono text-caption tracking-normal')}>
-        {item.command && (!item.prose || item.email || item.routine) ? receiptOf(item) : item.title}
+        {receiptOf(item)}
       </span>
     </p>
   )
 }
 
-/** What it was about: of several routines, the ones a yes was for. */
-const receiptOf = ({ routine, kept, command }: Item) => (routine?.kind === 'new' && kept ? keptOf(routine, kept).map((r) => r.name).join(', ') : command)
+/** What it was about: of several routines, the ones a yes was for, and of a browser step its site, unless the yes was for the browser from now on. */
+function receiptOf({ title, command, prose, email, routine, kept, browser, choice }: Item) {
+  if (routine?.kind === 'new' && kept) return keptOf(routine, kept).map((r) => r.name).join(', ')
+  const lasts = choice === 'session' || choice === 'always'
+  return ((!prose || email || routine || (browser && !lasts)) && command) || title
+}
 
 /**
  * The site the card goes to and the card. The name the site is registered
@@ -316,6 +324,43 @@ function PaymentPreview({ payment }: { payment: CardPayment }) {
         </span>
         <p className="min-w-0 flex-1 truncate text-subhead text-ink">{payment.card}</p>
       </div>
+    </div>
+  )
+}
+
+/**
+ * Which site the agent's browser is wanted on, whole however long it is, and
+ * the step's code for whoever asks to see it. Beside the browser's own icon,
+ * never the site's, which a look-alike could borrow.
+ */
+function BrowserPreview({ browser }: { browser: BrowserApproval }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="mt-3 overflow-hidden rounded-sm bg-sunken ring-[0.5px] ring-line">
+      <div className="flex items-center gap-3 px-3 py-2.5">
+        <IconChip icon={BrowserIcon} size={32} />
+        <div className="min-w-0 flex-1">
+          {browser.sites.length ? (
+            <p className="text-body font-semibold tracking-[-0.01em] wrap-anywhere">{everySite(browser)}</p>
+          ) : (
+            <p className="text-subhead text-ink-2">{browser.unnamed ? 'It doesn’t say which site' : 'The page it has open'}</p>
+          )}
+          {browser.more && <p className="text-footnote text-warning">Does more than browse</p>}
+        </div>
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className="relative flex-none text-footnote font-medium text-ink-2 select-none hover:text-ink after:absolute after:-inset-x-3 after:-inset-y-3.5"
+        >
+          {open ? 'Hide code' : 'Show code'}
+        </button>
+      </div>
+      {open && (
+        <pre className="hairline-t px-3 py-2.5 font-mono text-footnote leading-5 tracking-normal wrap-anywhere whitespace-pre-wrap text-ink">
+          {browser.code}
+        </pre>
+      )}
     </div>
   )
 }

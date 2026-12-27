@@ -8,7 +8,10 @@ import { afterEach, describe, expect, inject, it } from 'vitest'
 import { approvalText } from '@/features/chat/approval-text'
 import type { ApprovalChoice } from '@/features/chat/types'
 import { liveAsk, questionTag } from '@shared/live.ts'
+import { askText } from '@shared/notes.ts'
+import { olderThan } from '../../shared/native-app.ts'
 import { api, connect, fixed, GATEWAY, MURMUR, newChat, turn, type Socket } from './client'
+import { toolsTag } from './fake-model'
 
 const inHermes = (...args: string[]) => promisify(execFile)('docker', ['exec', '-w', '/opt/hermes', inject('hermes').container, ...args])
 
@@ -173,6 +176,24 @@ describe('approval for something other than a command', () => {
     expect(params).toMatchObject({ command: expect.stringMatching(/^<write to .*\.ssh\/config>$/), ...(!GATEWAY && { pattern_keys: ['ssh_config_write'] }) })
     const card = approvalText({ command: params.command as string, description: params.description as string, choices: params.choices as ApprovalChoice[], patternKeys: params.pattern_keys as string[] })
     expect(card).toMatchObject({ title: 'Your agent wants to edit SSH settings', command: expect.stringMatching(/\.ssh\/config$/) })
+  })
+
+  // Since 1.1. A gateway Hermes lets a step go ahead while you're in the chat, and asks where you aren't (groups.contract.ts).
+  it.skipIf(GATEWAY || olderThan(inject('hermes').version, '1.1.0'))('says which site a browser step is on, and hides what it types', async () => {
+    socket = await connect((r) => (r.method === 'approval' ? { choice: 'deny' } : undefined))
+    const { runtime } = await newChat(socket)
+    const code = '# Signing in\ngoto_url("https://www.example.com/login")\nfill_input("#password", "marigold-kettle")'
+    await turn(socket, runtime, `Sign in ${toolsTag([{ name: 'browser_exec', args: { code } }])}`)
+    const { params } = await socket.serverRequest('approval')
+    expect(params).toMatchObject({ command: `browser_exec <<'PY'\n${code}\nPY`, pattern_keys: ['browser_exec'] })
+    const card = approvalText({ command: params.command as string, description: params.description as string, choices: params.choices as ApprovalChoice[], patternKeys: params.pattern_keys as string[] })
+    expect(card).toMatchObject({
+      title: 'Your agent wants to use its browser',
+      command: 'example.com',
+      choices: params.choices,
+      browser: { sites: ['example.com'], code: code.replace('"marigold-kettle"', "'•••'") },
+    })
+    expect(askText('approval', params)).toBe('Wants to use its browser on example.com')
   })
 })
 

@@ -5,9 +5,10 @@
 // app has gone, a question left waiting (and still answerable once the person
 // is back), a routine's news, and a group's round ending or waiting on an OK.
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import { openSocket, type HermesSocket } from '../../server/socket.ts'
 import { createWatcher, type Moment } from '../../server/watch.ts'
+import { olderThan } from '../../shared/native-app.ts'
 import { agentName, api, connect, GATEWAY, MURMUR, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 import { copyChat } from '@/state/chats'
@@ -145,6 +146,29 @@ describe('a chat', () => {
     await back.request('session.resume', { session_id: stored, profile: 'default', source: 'desktop', omit_messages: true, lazy: true })
     expect((await back.serverRequest('approval')).id).toBe(ask.key)
     expect(await until(watch.chats, () => told('answered'))).toMatchObject({ kind: 'answered', key: ask.key })
+    back.close()
+  })
+
+  // Since 1.1, and wherever Hermes keeps its chats: a gateway one asks too, once nobody's there.
+  it.skipIf(olderThan(inject('hermes').version, '1.1.0'))('is heard asking to use its browser, and on which site', async () => {
+    const watch = watcher()
+    await watch.chats()
+    const app = await connect()
+    const { runtime, stored } = await newChat(app)
+    const steps = toolsTag([
+      { name: 'terminal', args: { command: 'sleep 2' } },
+      { name: 'browser_exec', args: { code: 'new_tab("https://www.example.com/shop")' } },
+    ])
+    await app.request('prompt.submit', { session_id: runtime, text: `Look at the shop ${steps}`, profile: 'default' })
+    app.close()
+
+    const { ask, note } = await until(watch.chats, () => told('ask', `murmur:chat:${stored}`))
+    expect(note.body).toBe('Wants to use its browser on example.com')
+    expect(ask).toEqual({ key: expect.any(String), words: 'Use its browser · example.com' })
+
+    const back = await connect((r) => (r.method === 'approval' ? { choice: 'deny' } : undefined))
+    await back.request('session.resume', { session_id: stored, profile: 'default', source: 'desktop', omit_messages: true, lazy: true })
+    await until(watch.chats, () => told('answered'))
     back.close()
   })
 })

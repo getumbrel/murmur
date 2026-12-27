@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import { olderThan } from '../../shared/native-app.ts'
 import { withFileNames, wordsOf, type RoomEvent } from '@shared/groups.ts'
+import { readBrowserApproval } from '@shared/browser-approval.ts'
 import { ASKS_SINCE, keeping, readRoutineApproval } from '@shared/routine-approval.ts'
 import { madeIn } from '@shared/routines.ts'
 import { startGateway, stopGateway } from '@/hermes/gateway'
@@ -139,6 +140,22 @@ describe('a group', () => {
     expect(madeIn(jobs[0])).toBe(waiting!.session_id)
     expect(await api.get(`/api/sessions/${waiting!.session_id}?profile=default`)).toMatchObject({ source: 'bot_room' })
     for (const j of jobs) await api.delete(`/api/cron/jobs/${j.id}?profile=default`)
+  })
+
+  it.skipIf(olderThan(inject('hermes').version, '1.1.0'))('asks before a step in an agent’s browser, which only Hermes’s words tell from a command', async () => {
+    const code = 'new_tab("https://www.example.com/shop")'
+    await socket.request('groups.send', { room_id: room, event_id: 'contract-browse', payload: { text: `@hermes look ${toolsTag([{ name: 'browser_exec', args: { code } }])}`, thread_id: 'main' } })
+    let waiting: { request_id: string; task_id: string; member_id: string; execution_generation: number; approval: Record<string, unknown> } | undefined
+    for (let i = 0; i < 60 && !waiting; i++) {
+      await sleep(500)
+      waiting = (await socket.request('groups.state', { room_id: room })).driver_status.pending_actions[0]
+    }
+    expect(waiting!.approval).not.toHaveProperty('pattern_key')
+    expect(readBrowserApproval(waiting!.approval)).toEqual({ sites: ['example.com'], code })
+    const settled = (await log()).events.filter((e) => e.kind === 'turn.settled').length
+    const { member_id, task_id, execution_generation, request_id } = waiting!
+    await socket.request('groups.approve', { room_id: room, member_id, task_id, execution_generation, request_id, choice: 'deny' })
+    await logUntil(room, (e) => e.filter((x) => x.kind === 'turn.settled').length > settled)
   })
 
   it('is renamed, logging the new name', async () => {

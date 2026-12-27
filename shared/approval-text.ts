@@ -9,8 +9,11 @@
 // that aren't about a command (a plugin's rule, a write to a file that steers
 // SSH or agents) put a stand-in like "<terminal> (plugin approval rule)" where
 // the command goes; that's never shown, only what it stands for. A routine the
-// agent wants to set up or change comes that way too (routine-approval.ts).
+// agent wants to set up or change comes that way too (routine-approval.ts). And
+// a step in the agent's browser comes as the script that drives it, which is
+// about the site it's on, not the script (browser-approval.ts).
 
+import { readBrowserApproval, siteNames, type BrowserApproval } from './browser-approval.ts'
 import { readRoutineApproval, routineNames, type RoutineApproval } from './routine-approval.ts'
 import { peopleOf, isSendApproval, readSendApproval, type SendApproval } from './mail-approval.ts'
 
@@ -43,6 +46,8 @@ export type ApprovalText = {
   payment?: CardPayment
   /** Routines the agent wants to set up, or one it wants to change: the card shows each, and when it runs. */
   routine?: RoutineApproval
+  /** A step in the agent's browser: the card shows which site it's on, and the script only when asked. */
+  browser?: BrowserApproval
 }
 
 /** A tool call: Hermes's name for it, its arguments and its own one-line preview. */
@@ -160,6 +165,16 @@ export function approvalText({
     return { title: `${who} needs your OK`, command: command || description, prose: true, choices: ONCE }
   }
   const asked = choices?.length ? choices : (['once', 'always', 'deny'] as ApprovalChoice[])
+  const browser = readBrowserApproval({ command, description, patternKeys })
+  if (browser) {
+    return {
+      title: `${who} wants to use its browser`,
+      command: siteNames(browser) || undefined,
+      prose: true,
+      choices: asked,
+      browser,
+    }
+  }
   const write = patternKeys.length
     ? patternKeys.map((key) => WRITES[key]).find(Boolean)
     : WRITE_WORDS.find(([said]) => said.test(description ?? ''))?.[1]

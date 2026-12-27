@@ -2,6 +2,7 @@
 // shape by the chat store; components render it and never see wire types.
 
 import type { ApprovalChoice, CardPayment } from '@shared/approval-text.ts'
+import type { BrowserApproval } from '@shared/browser-approval.ts'
 import type { LiveAsk } from '@shared/live.ts'
 import type { SecretAsk } from '@shared/notes.ts'
 import type { Told } from '@shared/projects.ts'
@@ -156,6 +157,8 @@ export type ChatItem =
       payment?: CardPayment
       /** Routines to set up, or one to change, shown with when each runs. */
       routine?: RoutineApproval
+      /** A step in the agent's browser, shown by the site it's on. */
+      browser?: BrowserApproval
       /** With a yes to several, the ones kept, by their place on the card. */
       kept?: number[]
       /** Hermes is done with what was kept: its routines are there now, if they ever will be. */

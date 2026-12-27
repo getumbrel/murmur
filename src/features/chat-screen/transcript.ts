@@ -55,7 +55,7 @@ export function transcript(items: ChatItem[], { title, agent }: { title?: string
       case 'approval':
         step(
           name,
-          `${item.command ? `Asked to run \`${item.command.split('\n')[0]}\`` : `Asked: ${item.title}`}${
+          `${item.command && !item.prose ? `Asked to run \`${item.command.split('\n')[0]}\`` : `Asked: ${item.title}`}${
             item.status === 'approved' ? ' (allowed)' : item.status === 'denied' ? ' (not allowed)' : ''
           }`,
         )

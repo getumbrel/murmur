@@ -1,5 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { fileName } from './transcript'
+import type { ChatItem } from '@/features/chat/types'
+import { fileName, transcript } from './transcript'
+
+describe('a chat as text', () => {
+  it('says what was asked for, and quotes only a command', () => {
+    const asked = (more: Partial<Extract<ChatItem, { kind: 'approval' }>>): ChatItem => ({
+      kind: 'approval', id: 'a', requestId: 'r', title: 'Atlas wants to run a command', choices: [], status: 'approved', ...more,
+    })
+    const text = transcript(
+      [
+        asked({ command: 'cd ~/site\nnpm run build' }),
+        asked({ title: 'Atlas wants to use its browser', command: 'johnlewis.com', prose: true, status: 'denied' }),
+        asked({ title: 'Send this email to Sam?', command: 'Lunch on Friday', prose: true }),
+      ],
+      { agent: 'Atlas' },
+    )
+    expect(text).toContain('Asked to run `cd ~/site` (allowed)')
+    expect(text).toContain('Asked: Atlas wants to use its browser (not allowed)')
+    expect(text).toContain('Asked: Send this email to Sam? (allowed)')
+  })
+})
 
 describe("a chat's file name", () => {
   it('is what the chat is called', () => {

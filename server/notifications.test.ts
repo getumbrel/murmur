@@ -2085,4 +2085,5 @@ const islandsNotes = [
   ["Wants to run “ls”", "Wants to run “ls”"],
   ["Wants to run “ls”", "Wants to run “ls”"],
   ["Wants to run “ls”", "Wants to run “ls”"],
+  ["Wants to use its browser on shop.example", "Wants to use its browser on shop.example"],
 ].flat()

@@ -1,7 +1,7 @@
 // Dev-only playground: the chat's own header, Thread and Composer with fake
 // data and simulated streaming, so the chat can be designed and reviewed
 // without Hermes.
-// Scenes: ?scene=solo | live | group | empty | media | cards | mail | helpers | wakes | running | days | diagrams | long | errors. Sending anything plays a reply.
+// Scenes: ?scene=solo | live | group | empty | media | cards | mail | pay | browser | helpers | wakes | running | days | diagrams | long | errors. Sending anything plays a reply.
 // (media shows files from the connected Hermes: /opt/data/murmur-media-test.)
 // The frame takes a few more: &name= and &chat= (what the header says), &unread=2 and &waiting (on the
 // way back), &goal (a goal under the header), &asking=off | everywhere | sheet, &away (the agent asleep,
@@ -25,6 +25,7 @@ import { CallButton } from '@/features/talk/call-button'
 import { useTalk } from '@/features/talk/talk'
 import type { Group } from '@/state/groups'
 import type { ApprovalChoice, ChatItem, Speaker } from './types'
+import { approvalText } from './approval-text'
 import { AskAgainContext, ErrorNote, Thread } from './thread'
 import { Work } from './work'
 import { Toaster, toast } from 'sonner'
@@ -104,6 +105,7 @@ type Scene =
   | 'long'
   | 'secrets'
   | 'pay'
+  | 'browser'
   | 'routines'
   | 'helpers'
   | 'wakes'
@@ -899,6 +901,8 @@ function Chat({ scene }: { scene: Scene }) {
                     ? helpersHistory()
                     : scene === 'pay'
                       ? payHistory()
+                    : scene === 'browser'
+                      ? browserHistory()
                     : scene === 'routines'
                       ? routinesHistory()
                       : [],
@@ -1350,6 +1354,51 @@ function payHistory(): ChatItem[] {
   ]
 }
 
+/** Steps in the agent's browser that Hermes asks about: on one site, on several, signing in, and doing more than browse. */
+function browserHistory(): ChatItem[] {
+  const at = T0
+  const ask = (code: string, more: Partial<Extract<ChatItem, { kind: 'approval' }>> = {}): ChatItem => ({
+    kind: 'approval',
+    id: uid('ap'),
+    requestId: uid('r'),
+    status: 'pending',
+    ...approvalText({
+      who: 'Atlas',
+      command: `browser_exec <<'PY'\n${code}\nPY`,
+      patternKeys: ['browser_exec'],
+      choices: ['once', 'session', 'always', 'deny'],
+    }),
+    ...more,
+  })
+  const step = (code: string) => tool('browser_exec', { code }, at, 2400)
+  const open = '# Checking the price of the kettle\nnew_tab("https://www.johnlewis.com/kettles/blue")\nwait_for_load()\nprint(js("document.querySelector(\'.price\').innerText"))'
+  const compare =
+    '# Comparing prices\nfor url in ["https://www.johnlewis.com/kettles/blue", "https://www.argos.co.uk/product/9382716"]:\n    goto_url(url)\n    wait_for_load()\n    print(js("document.title"))'
+  const signIn =
+    '# Signing in to Argos\ngoto_url("https://www.argos.co.uk/login")\nwait_for_load()\nfill_input("#email", "sam@example.com")\nfill_input("#password", "tulips-4-ever")\njs("document.querySelector(\'button[type=submit]\').click()")'
+  const basket = '# Adding it to the basket\nclick_at_xy(612, 488)\nwait_for_load()\nprint(page_info())'
+  const save =
+    '# Saving the receipt\nimport os\nresponse = http_get("https://www.argos.co.uk/orders/receipt.pdf")\nopen(os.path.expanduser("~/receipt.pdf"), "wb").write(response)'
+  return [
+    { kind: 'user', id: uid('u'), text: 'What does the blue kettle cost at John Lewis?', at },
+    step(open),
+    ask(open),
+    { kind: 'user', id: uid('u'), text: 'And at Argos? Get it from there if it’s cheaper.', at: at + 60_000 },
+    step(compare),
+    ask(compare),
+    step(basket),
+    ask(basket),
+    step(signIn),
+    ask(signIn),
+    step(save),
+    ask(save, { choices: ['once', 'deny'] }),
+    ask('goto_url(links[0])'),
+    ask(open, { status: 'approved', choice: 'once' }),
+    ask(open, { status: 'approved', choice: 'always' }),
+    ask(open, { status: 'denied', choice: 'deny' }),
+  ]
+}
+
 /** Routines the agent suggests: one, several to choose from, one to change, and how each settles. */
 function routinesHistory(): ChatItem[] {
   const at = T0
@@ -1438,6 +1487,7 @@ const SCENES: { value: Scene; label: string }[] = [
   { value: 'long', label: 'Long' },
   { value: 'secrets', label: 'Logins' },
   { value: 'pay', label: 'Pay' },
+  { value: 'browser', label: 'Browser' },
   { value: 'routines', label: 'Routines' },
   { value: 'helpers', label: 'Helpers' },
   { value: 'wakes', label: 'Wakes' },
