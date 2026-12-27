@@ -144,6 +144,8 @@ export type ChatItem =
       command?: string
       /** What using a connected tool costs, for one that has a price. */
       price?: string
+      /** There's more to it than `command` says, and the card says so. */
+      cut?: boolean
       /** `command` is a sentence from a connected tool, not code. */
       prose?: boolean
       /** The connected tool it's about (Hermes asking before using it). */

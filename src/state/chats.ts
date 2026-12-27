@@ -20,7 +20,7 @@ import { INTERRUPTED } from '@shared/said.ts'
 import type { Selection } from './native-selection'
 import { liveAsk, pageAsk } from '@shared/live.ts'
 import { approvalText } from '@/features/chat/approval-text'
-import { detailOf, isCallTo, toolAsked, type ToolCall } from '@shared/approval-text.ts'
+import { askedWith, canBeAbout, isCallTo, toolAsked, type ToolCall } from '@shared/approval-text.ts'
 import {
   LIMIT_WAIT,
   LOCAL_WAIT,
@@ -173,6 +173,8 @@ let attaching = 0
 const pendingReasoning = new Map<string, string>()
 /** Each chat's tool calls still running, so an approval about one can say what it will act on. */
 const runningCalls = new Map<string, Map<string, ToolCall>>()
+/** What the calls history leaves unfinished were given, by their steps. (Not on the step: this device keeps those, and a password can be in it.) */
+const given = new Map<string, unknown>()
 
 let n = 0
 const uid = (p: string) => `${p}-${Date.now().toString(36)}-${(n++).toString(36)}`
@@ -310,6 +312,15 @@ function viaToolCall(name = 'tool', args?: unknown): { name: string; args?: unkn
     /* not the shape we know: keep the call as it was */
   }
   return [{ name, args }]
+}
+
+/** What a saved call was given, which Hermes keeps as JSON. */
+function givenIn(args: unknown): unknown {
+  try {
+    return typeof args === 'string' ? JSON.parse(args) : args
+  } catch {
+    return undefined
+  }
 }
 
 /** Reading an email the agent found earlier in the chat: "Reading ‘<its subject>’" from the start. */
@@ -451,6 +462,7 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
             speaker,
           }
           argsOf.set(tool, args)
+          given.set(tool.id, givenIn(args))
           return tool
         })
         items.push(...steps)
@@ -470,6 +482,7 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
         continue
       }
       for (const tool of steps) {
+        given.delete(tool.id)
         tool.status = /"exit_code":\s*-1|BLOCKED:|"error":\s*"/.test(row.content ?? '') ? 'error' : 'done'
         tool.endedAt = (row.timestamp ?? 0) * 1000
         tool.label = resultLabel(tool.name, row.content) ?? tool.label
@@ -1247,9 +1260,7 @@ async function resume(id: string, first: boolean) {
   const before = new Set(getChat(id)?.items.map((i) => i.id))
   patch(id, (c) => {
     // Steps from history with no result are still going only if the turn is.
-    let items = busy
-      ? c.items
-      : c.items.map((i): ChatItem => (i.kind === 'tool' && i.status === 'running' ? { ...i, status: 'done' } : i))
+    let items = busy ? c.items : fresher ? stepsDone(c.items) : callsOver(id, c.items)
     // A reply was mid-stream when we arrived: show what it has so far.
     // (On a reconnect, the replayed events carry it instead.)
     const seen = c.preview?.at(-1)
@@ -3845,7 +3856,10 @@ function onServerRequest(req: ServerRequest) {
   )
   if (shown && !isAsking(shown)) return true
   if (shown && shown.kind !== (secret ? 'secret' : req.method)) return false
-  requests.set(requestKey(id, req.id), req)
+  // One this page saw asked stays so when it's handed over again (a reconnect).
+  const before = requests.get(requestKey(id, req.id))
+  const replayed = req.replayed && !(before && !before.replayed && before.params.command === params.command)
+  requests.set(requestKey(id, req.id), { ...req, replayed })
   if (shown && secret) return true
   const speaker = getChat(id)?.speaker
   const question = req.method !== 'approval' ? liveAsk(req.id, req.method, params, { hermes: hermes ?? '', chat: id }) : undefined
@@ -3866,7 +3880,6 @@ function onServerRequest(req: ServerRequest) {
     }
   } else if (req.method === 'approval') {
     const command = typeof params.command === 'string' ? params.command : undefined
-    const tool = toolAsked(command)
     const text = approvalText({
       who: speaker?.name,
       command,
@@ -3879,8 +3892,7 @@ function onServerRequest(req: ServerRequest) {
         : typeof params.pattern_key === 'string'
           ? [params.pattern_key]
           : [],
-      // (It can arrive a moment before the call itself; then tool.start fills it in.)
-      call: tool ? callFor(id, tool) : undefined,
+      calls: replayed ? [] : underWay(id, getChat(id)?.items),
       payment: params.gateway ? undefined : params.payment,
       jobs: params.jobs,
     })
@@ -3918,13 +3930,48 @@ function onServerRequest(req: ServerRequest) {
   return true
 }
 
-/** The newest call to a tool an approval names: running now, or its step from history (opened while it waits). */
-function callFor(id: string, tool: string): ToolCall | undefined {
-  const live = [...(runningCalls.get(id)?.values() ?? [])].reverse().find((c) => isCallTo(c.name, tool))
-  if (live) return live
-  const step = getChat(id)?.items.findLast((i) => i.kind === 'tool' && isCallTo(i.name, tool))
-  return step?.kind === 'tool' ? { name: step.name, context: step.detail } : undefined
+/** The chat's tool calls under way: those heard to start, and those from before a reload. */
+function underWay(id: string, items: ChatItem[] = []): ToolCall[] {
+  const calls = runningCalls.get(id)
+  const before = items.flatMap((i) =>
+    i.kind === 'tool' && i.status === 'running' && i.callId && !calls?.has(i.callId) ? [{ name: i.name, args: given.get(i.id) }] : [],
+  )
+  return [...(calls?.values() ?? []), ...before]
 }
+
+/**
+ * The cards about tool calls, now that one has started, or some are `over`. A card says what its call was
+ * given, as far as it's certain which that is. (Handed over as this page got back on, its call may be one
+ * whose start was missed: then it's only what Hermes says.) It goes once its call is over: answered
+ * somewhere else (another window, Telegram), the step says how it went. But one that can be about a call
+ * still under way stays, as it may be waiting for you.
+ */
+function asksAfter(id: string, items: ChatItem[], over: ToolCall[] = []) {
+  const calls = underWay(id, items)
+  return items.flatMap((i): ChatItem[] => {
+    if (i.kind !== 'approval' || i.status !== 'pending' || !i.tool) return [i]
+    const { tool, requestId } = i
+    const ask = requests.get(requestKey(id, requestId))
+    const command = typeof ask?.params.command === 'string' ? ask.params.command : undefined
+    const about = (call: ToolCall) => canBeAbout(call, tool, command)
+    if (over.some(about) && !calls.some(about)) {
+      requests.delete(requestKey(id, requestId))
+      return []
+    }
+    return [toolAsked(command) ? { ...i, ...askedWith(command, ask?.replayed ? [] : calls) } : i]
+  })
+}
+
+/** The turn is over, and its calls with it: their steps are done, and their cards go. (A helper's in the background stay.) */
+function callsOver(id: string, items: ChatItem[], endedAt?: number) {
+  const over = underWay(id, items)
+  runningCalls.delete(id)
+  for (const i of items) given.delete(i.id)
+  return asksAfter(id, stepsDone(items, endedAt), over)
+}
+
+const stepsDone = (items: ChatItem[], endedAt?: number) =>
+  items.map((i): ChatItem => (i.kind === 'tool' && i.status === 'running' ? { ...i, status: 'done', endedAt } : i))
 
 // ── The event stream ────────────────────────────────────────────────────────
 
@@ -4169,6 +4216,7 @@ function onEvent(ev: GatewayEvent) {
       if (toolId) {
         const calls = runningCalls.get(id) ?? new Map<string, ToolCall>()
         runningCalls.set(id, calls.set(toolId, { name, args: payload.args, context }))
+        patch(id, (c) => ({ items: asksAfter(id, c.items) }))
       }
       // Already here from history (a reload mid-reply, then a replay): it carries on in place.
       const loaded = toolId ? getChat(id)?.items.findIndex((i) => i.kind === 'tool' && i.callId === toolId) : -1
@@ -4192,17 +4240,13 @@ function onEvent(ev: GatewayEvent) {
           speaker: c.speaker,
           looking: pendingIn(name, payload.args),
         }
-        // Its approval got here first: the step goes above the card, and the card learns what it's about.
+        // Its approval got here first: the step goes above the card.
         const asked = c.items.findIndex(
           (i) => i.kind === 'approval' && i.status === 'pending' && !!i.tool && isCallTo(name, i.tool),
         )
         if (asked >= 0) {
-          const card = c.items[asked] as Extract<ChatItem, { kind: 'approval' }>
           const items = [...c.items]
-          items.splice(asked, 1, step, {
-            ...card,
-            command: card.command ?? detailOf({ name, args: payload.args, context }),
-          })
+          items.splice(asked, 0, step)
           return { status: c.status, items }
         }
         return {
@@ -4214,6 +4258,7 @@ function onEvent(ev: GatewayEvent) {
 
     case 'tool.complete': {
       const toolId = String(payload.tool_id ?? '')
+      const over = runningCalls.get(id)?.get(toolId) ?? { name: String(payload.name ?? ''), args: payload.args }
       runningCalls.get(id)?.delete(toolId)
       const key = `tool-${toolId}`
       // (A step loaded from history, after a reload mid-reply, is known by its call id.)
@@ -4241,7 +4286,7 @@ function onEvent(ev: GatewayEvent) {
         // and their card takes the place of the step that sent them.
         const handedOff = name === 'delegate_task' && !!errandOf(payload.result)
         const sent = handedOff ? withErrand(c.items, payload.result, Date.now()) : c.items
-        const items = sent.flatMap((i): ChatItem[] => {
+        const steps = sent.flatMap((i): ChatItem[] => {
           if (i.kind === 'tool' && isIt(i))
             return handedOff ? [] : [
               {
@@ -4258,13 +4303,9 @@ function onEvent(ev: GatewayEvent) {
                 noted: noted ?? i.noted,
               },
             ]
-          // Answered somewhere else (another window, Telegram): the step says how it went, so the card goes.
-          if (i.kind === 'approval' && i.status === 'pending' && i.tool && name && isCallTo(name, i.tool)) {
-            requests.delete(requestKey(id, i.requestId))
-            return []
-          }
           return [i]
         })
+        const items = asksAfter(id, steps, [over])
         // What you said meanwhile goes to the agent with what this step found.
         return { status: hasPending(items) ? 'waiting' : 'working', items: takeIn(items) }
       })
@@ -4285,7 +4326,6 @@ function onEvent(ev: GatewayEvent) {
       const restarted = status === 'interrupted' && typeof payload.warning === 'string' && RESTARTED.test(payload.warning)
       // Your message, from this page, which the restart cut off before the agent did anything with it.
       let again: string | undefined
-      runningCalls.delete(id)
       const persisted = payload.persisted_turn as
         | { user_row_id?: number; user_row_ids?: number[]; final_assistant_row_id?: number; submission_id?: string }
         | undefined
@@ -4314,9 +4354,7 @@ function onEvent(ev: GatewayEvent) {
       // (Heard only now, after a reconnect, the restart is over already.)
       if (restarted && !openedSince(hermesOfChat(id), began ?? asked.get(id) ?? 0)) noteRestart(hermesOfChat(id))
       patch(id, (c) => {
-        let items = closeThinking(c.items).map((i) =>
-          i.kind === 'tool' && i.status === 'running' ? { ...i, status: 'done' as const, endedAt: Date.now() } : i,
-        )
+        let items = callsOver(id, closeThinking(c.items), Date.now())
         const finalText = text.trim()
         const final = persisted?.final_assistant_row_id
         const savedAt = final == null ? -1 : items.findIndex((i) => i.kind === 'assistant' && i.rowId === final)
@@ -4622,7 +4660,7 @@ function onEvent(ev: GatewayEvent) {
       }
       return patch(id, (c) => ({
         status: 'error',
-        items: [...endSummarizing(c.items), { kind: 'error', id: uid('e'), ...note }],
+        items: [...callsOver(id, endSummarizing(c.items), Date.now()), { kind: 'error', id: uid('e'), ...note }],
       }))
     }
   }
@@ -4712,9 +4750,7 @@ function sealAssistant(items: ChatItem[]) {
 
 /** Nothing is live anymore: seal the reply, close its thinking and tick off its steps. */
 function settle(items: ChatItem[]) {
-  return takeIn(closeThinking(sealAssistant(items))).map((i) =>
-    i.kind === 'tool' && i.status === 'running' ? { ...i, status: 'done' as const, endedAt: Date.now() } : i,
-  )
+  return stepsDone(takeIn(closeThinking(sealAssistant(items))), Date.now())
 }
 
 function errorText(e: unknown) {

@@ -30,10 +30,12 @@ export type ApprovalText = {
   command?: string
   /** What using the tool costs, for one that has a price: "Costs about 25 credits." */
   price?: string
+  /** There's more to it than `command` says: Hermes cut it short, and which call it's for isn't certain. */
+  cut?: boolean
   /** `command` is a sentence to read, not code. */
   prose?: boolean
   choices: ApprovalChoice[]
-  /** The connected tool it's about, so its details can fill in once the call shows up. */
+  /** The connected tool it's about, so the card goes once its call is over. */
   tool?: string
   /** An email the agent wants to send: the card shows it whole, and asks Send or Don't send. */
   email?: SendApproval
@@ -53,8 +55,8 @@ export type Request = {
   description?: string
   choices?: ApprovalChoice[]
   patternKeys?: string[]
-  /** The tool call waiting on this, when it has already started. */
-  call?: ToolCall
+  /** The chat's tool calls under way: the one waiting on this is among them, once it has started. */
+  calls?: Iterable<ToolCall>
   /** What Hermes sends with a card fill: the card, the page's origin, its site, and whether a card has gone there. */
   payment?: unknown
   /** The routines on a card for several, by Hermes's numbers. */
@@ -63,8 +65,10 @@ export type Request = {
 
 // What Hermes adds for a tool with a price: "This call goes past the chat's spend limit. Costs about 25 credits. …"
 const PRICE = /wants to run\. ((?:This call goes past|Costs|Spend limit|This chat has used) .*?\.) (?:This tool is|Server-declared)/
-// And what it's asked with, for a card that gets here before the step does. (Cut short, it's left for the step to say.)
-const ARGUMENTS = /\n\nArguments:\n(\{[\s\S]*\})$/
+// And what it's asked with, which Hermes cuts short past 1,200 characters. (Without any, it says nothing of them.)
+const ARGUMENTS = /\n\nArguments:\n(\{[\s\S]*?)(\n\.\.\. \[arguments truncated\])?$/
+// What Hermes puts in place of a password, a number or a run of spaces it leaves out of those.
+const LEFT_OUT = /"\*{3}"|\*{3,}|\.{3}|«redacted[^»]*»|\[REDACTED[^\]]*\]| ?⟨[^⟩]*⟩ ?/
 const UNTRUSTED = /^MCP tool '([^']+)' on UNTRUSTED server '([^']+)'/
 // Hermes's card fill: "Fill payment card 'Visa •••• 4242' on https://www.bestbuy.com".
 const PAYMENT = /^Fill payment card '(.+)' on ([a-z][a-z0-9+.-]*:\/\/\S+)$/
@@ -98,7 +102,7 @@ export function approvalText({
   description,
   choices,
   patternKeys = [],
-  call,
+  calls,
   payment,
   jobs,
 }: Request, label?: (name: string) => string): ApprovalText {
@@ -134,7 +138,7 @@ export function approvalText({
     const [, tool, server] = untrusted
     return {
       title: `${who} wants to ${words(tool)} ${placeOf(server)}`,
-      command: call ? detailOf(call) : summarize(ARGUMENTS.exec(command ?? '')?.[1]),
+      ...askedWith(command, calls),
       price: PRICE.exec(command ?? '')?.[1],
       choices: ONCE,
       tool,
@@ -201,7 +205,86 @@ function cardPayment(command: string | undefined, details: unknown): CardPayment
 export const isCallTo = (name: string, tool: string) => name === tool || name.endsWith(`__${tool}`)
 
 /** What a call will act on: its arguments, or Hermes's own preview of it. */
-export const detailOf = (call: ToolCall) => summarize(call.args) ?? (call.context?.trim() || undefined)
+const detailOf = (call: ToolCall) => summarize(call.args) ?? (call.context?.trim() || undefined)
+
+/** The arguments a question about a connected tool came with, and whether they're cut short. */
+function argumentsOf(command = '') {
+  const [, text = '{}', cut] = ARGUMENTS.exec(command) ?? []
+  // Hermes spells out characters that don't show, some in ways JSON doesn't have (\xad).
+  const plain = text.replace(/\\(?:x([\da-f]{2})|u([\da-f]{4})|U([\da-f]{8})|.)/g, (as, x, u, U) => {
+    const code = parseInt(x ?? u ?? U, 16)
+    return code > 0x7e && code <= 0x10ffff ? String.fromCodePoint(code) : as
+  })
+  return { text: plain, cut: !!cut }
+}
+
+/**
+ * Whether a call can be the one a question is about. Hermes doesn't say which it is, and an agent can
+ * call one tool several times at once, so it goes by what the call was given, as far as both are known.
+ */
+export function canBeAbout(call: ToolCall, tool: string, command?: string) {
+  if (!isCallTo(call.name, tool)) return false
+  if (!UNTRUSTED.test(command ?? '') || !call.args) return true
+  const { text, cut } = argumentsOf(command)
+  const given = JSON.stringify(call.args, null, 2)
+  const [start, ...rest] = text.split(LEFT_OUT)
+  if (!given.startsWith(start)) return false
+  let at = start.length
+  const end = cut ? '' : rest.pop()
+  for (const part of rest) {
+    const found = given.indexOf(part, at)
+    if (found < 0) return false
+    at = found + part.length
+  }
+  return end === undefined ? at === given.length : given.length - end.length >= at && given.endsWith(end)
+}
+
+/** Hermes shortens very long arguments in a step too (each to 4,096 characters, and 64 of them), without saying so. */
+const isWhole = ({ args }: ToolCall) => JSON.stringify(args).length < 4096 && Object.keys(args!).length < 64
+
+/**
+ * What a connected tool is asked with. The call says it best, with nothing cut or left out, but only when
+ * every call it can be about says the same; otherwise it's what Hermes sent with this very question.
+ */
+export function askedWith(command: string | undefined, calls: Iterable<ToolCall> = []): Pick<ApprovalText, 'command' | 'cut'> {
+  const { text, cut } = argumentsOf(command)
+  const about = [...calls].filter((call) => canBeAbout(call, toolAsked(command)!, command))
+  const [detail, ...others] = new Set(about.map(detailOf))
+  if (about.length && !others.length && about.every((call) => call.args)) return { command: detail, cut: (cut && !about.every(isWhole)) || undefined }
+  const whole = cut ? undefined : parsed(text)
+  return { command: summarize(whole ?? readable(text)), cut: !whole || undefined }
+}
+
+function parsed(json: string): unknown {
+  try {
+    return JSON.parse(json)
+  } catch {
+    return undefined
+  }
+}
+
+/** As much as reads of arguments cut short, by their names still, so a password among them stays hidden. */
+function readable(json: string): unknown {
+  // A number that stops there may have gone on: never "12" of 1200.
+  let said = json.replace(/[-+.\w]+$/, (last) => (openIn(json).startsWith('"') ? last : ''))
+  for (const cut = said; said; said = said.slice(0, -1)) {
+    const ends = openIn(said)
+    const value = parsed(said + (said === cut && ends.startsWith('"') ? '…' : '') + ends)
+    if (value) return value
+  }
+}
+
+/** What would close the text, lists and objects still open at the end of some JSON. */
+function openIn(json: string) {
+  let ends = ''
+  for (const [mark] of json.matchAll(/\\.|["{}[\]]/g)) {
+    const quoted = ends.startsWith('"')
+    if (mark === '"') ends = quoted ? ends.slice(1) : mark + ends
+    else if (quoted || mark.startsWith('\\')) continue
+    else ends = mark === '{' ? `}${ends}` : mark === '[' ? `]${ends}` : ends.slice(1)
+  }
+  return ends
+}
 
 /** "umbrel" → "on your Umbrel"; any other server by its name. */
 function placeOf(server: string) {
@@ -257,7 +340,8 @@ export function summarize(args: unknown): string | undefined {
   // Named, never quoted: a "token" can be the coin that's being sent.
   const secrets = new Set<string>()
   for (const [name, value] of each(a)) {
-    if (isSecret(name)) secrets.add(words(name))
+    // (One Hermes hid itself, too.)
+    if (isSecret(name) || value === '***') secrets.add(words(name))
     else parts.push(shown(name, value))
   }
   if (secrets.size) parts.push(`${[...secrets].join(', ')}: hidden`)

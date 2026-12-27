@@ -12,6 +12,7 @@ import { startGateway, stopGateway } from '@/hermes/gateway'
 import { foundIn, gather } from '@/features/umbrel/finds'
 import { photoId } from '@/features/umbrel/fake-umbrel'
 import { shotOf } from '@/features/machine/shots'
+import { askedWith, canBeAbout, type ToolCall } from '@shared/approval-text.ts'
 import { UMBREL_KEY, UMBREL_MACHINE } from './fake-model'
 import { api, connect, newChat, q, turn, type Socket } from './client'
 
@@ -24,11 +25,11 @@ const server = 'umbrel'
  * asking first (Hermes's 'full' trust). Hermes asks before every call to a server marked untrusted,
  * reads included.
  */
-async function connectTo(path: string) {
+async function connectTo(path: string, trust = 'full') {
   await api.call('DELETE', `/api/mcp/servers/${server}?${p}`).catch(() => {})
   const url = `${inject('model').forHermes.replace(/\/v1$/, '')}${path}`
   await api.post(`/api/mcp/servers?${p}`, { name: server, url, auth: 'header', bearer_token: UMBREL_KEY, profile: 'default' })
-  await api.put(`/api/config?${p}`, { config: { mcp_servers: { [server]: { trust: 'full' } } } })
+  await api.put(`/api/config?${p}`, { config: { mcp_servers: { [server]: { trust } } } })
   await socket.request('reload.mcp', { confirm: true })
 }
 
@@ -123,5 +124,40 @@ describe('umbrelOS 2.0', () => {
     expect(found?.piece).toMatchObject({ kind: 'search', query: 'receipt', photos: [], filters: [] })
     expect(found?.piece.kind === 'search' && found.piece.files.map((f) => f.name)).toEqual(expect.arrayContaining(['IKEA receipt.pdf']))
     expect(foundIn('mcp__umbrel__search_files', { query: 'receipt' }, stored)).toEqual(found)
+  })
+})
+
+// The card says what a call was given, and goes with that call. Hermes doesn't say which call it asks
+// about, so Murmur goes by the arguments in the question: as JSON, passwords left out, cut short past
+// 1,200 characters and marked so.
+describe('asking before a tool is used', () => {
+  beforeAll(() => connectTo('/mcp/umbrel', 'untrusted'))
+
+  it('says what the call was given, the way the card reads it', async () => {
+    const asked: string[] = []
+    const asking = await connect((r) => {
+      if (r.method !== 'approval') return undefined
+      asked.push(String((r.params as { command?: unknown }).command))
+      return { choice: 'deny' }
+    })
+    try {
+      const about = async (args: Record<string, unknown>) => {
+        const { runtime } = await newChat(asking)
+        await turn(asking, runtime, ask('control_machine', args))
+        const started = asking.of(runtime).find((e) => e.type === 'tool.start')?.payload as ToolCall
+        expect(started).toMatchObject({ name: 'mcp__umbrel__control_machine', args })
+        return started
+      }
+      const short = await about({ machineId: UMBREL_MACHINE, action: 'type', text: 'Olá, Maya' })
+      const long = await about({ machineId: UMBREL_MACHINE, action: 'type', password: 'hunter2', text: 'Olá, Maya. '.repeat(120) })
+      const [first, second] = asked
+      const fits = (command: string) => [short, long].map((call) => canBeAbout(call, 'control_machine', command))
+      expect(fits(first)).toEqual([true, false])
+      expect(fits(second)).toEqual([false, true])
+      expect(askedWith(first)).toEqual(askedWith(first, [short]))
+      expect(askedWith(second)).toEqual({ command: expect.stringMatching(/Olá, Maya.*… · password: hidden$/), cut: true })
+    } finally {
+      asking.close()
+    }
   })
 })

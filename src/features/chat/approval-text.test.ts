@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { approvalText } from './approval-text'
-import { detailOf, isCallTo, summarize, toolAsked } from '@shared/approval-text.ts'
+import { canBeAbout, isCallTo, summarize, toolAsked, type ToolCall } from '@shared/approval-text.ts'
 import type { ApprovalChoice } from './types'
 
 // As Hermes v2026.9.24 sends it for a tool on a `trust: untrusted` MCP server.
@@ -11,6 +11,12 @@ const UMBREL = {
     "Server 'umbrel' is configured 'trust: untrusted'. Approve to run 'delete_files' once, or deny to block it.",
   patternKeys: ['mcp_elicitation'],
   choices: ['once', 'session', 'always', 'deny'] as const,
+}
+
+// What it's called with, as Hermes adds it to the question: whole up to 1,200 characters.
+const asking = (args: object, max = 1200) => {
+  const json = JSON.stringify(args, null, 2)
+  return `${UMBREL.command}\n\nArguments:\n${json.length > max ? `${json.slice(0, max).trimEnd()}\n... [arguments truncated]` : json}`
 }
 
 describe('approvalText', () => {
@@ -26,7 +32,7 @@ describe('approvalText', () => {
 
   it('retells a tool on an untrusted server in plain words', () => {
     const call = { name: 'mcp__umbrel__delete_files', args: { path: 'Downloads/phone-backups' } }
-    expect(approvalText({ who: 'Hermes', ...UMBREL, choices: [...UMBREL.choices], call })).toEqual({
+    expect(approvalText({ who: 'Hermes', ...UMBREL, command: asking(call.args), choices: [...UMBREL.choices], calls: [call] })).toEqual({
       title: 'Hermes wants to delete files on your Umbrel',
       command: 'Downloads/phone-backups',
       choices: ['once', 'deny'],
@@ -34,27 +40,94 @@ describe('approvalText', () => {
     })
   })
 
-  it('waits for the call when the request comes first', () => {
+  it('says no more than the tool when it was given nothing', () => {
     const text = approvalText({ who: 'Hermes', ...UMBREL, choices: [...UMBREL.choices] })
     expect(text.command).toBeUndefined()
     expect(toolAsked(UMBREL.command)).toBe('delete_files')
     expect(isCallTo('mcp__umbrel__delete_files', 'delete_files')).toBe(true)
     expect(isCallTo('mcp__umbrel__undelete_files', 'delete_files')).toBe(false)
-    expect(detailOf({ name: 'mcp__umbrel__get_storage', context: 'Umbrel · get storage' })).toBe('Umbrel · get storage')
+    const calls = [{ name: 'mcp__umbrel__delete_files', args: {}, context: 'Umbrel · delete files' }]
+    expect(approvalText({ ...UMBREL, choices: [...UMBREL.choices], calls }).command).toBe('Umbrel · delete files')
   })
 
   it('shows what it comes to: amounts, and what the tool itself costs', () => {
-    const asks = (more: string) => `MCP tool 'send' on UNTRUSTED server 'wallet' wants to run. ${more}This tool is write-capable (no readOnlyHint=true annotation) and may modify external state.`
     const args = { to: 'maya.eth', chain: 'base', amount: 2500, token: 'USDC' }
-    const call = { name: 'mcp__wallet__send', args }
-    expect(approvalText({ command: asks(''), call }).command).toBe('maya.eth · base · amount: 2500 · token: hidden')
+    const asks = (more: string, json = JSON.stringify(args, null, 2)) =>
+      `MCP tool 'send' on UNTRUSTED server 'wallet' wants to run. ${more}This tool is write-capable (no readOnlyHint=true annotation) and may modify external state.\n\nArguments:\n${json}`
+    const calls = [{ name: 'mcp__wallet__send', args }]
+    expect(approvalText({ command: asks(''), calls }).command).toBe('maya.eth · base · amount: 2500 · token: hidden')
     const price = "This call goes past the chat's spend limit. Costs about 25 credits."
-    expect(approvalText({ command: asks(`${price} `), call })).toMatchObject({ price, command: 'maya.eth · base · amount: 2500 · token: hidden' })
+    expect(approvalText({ command: asks(`${price} `), calls })).toMatchObject({ price, command: 'maya.eth · base · amount: 2500 · token: hidden' })
     // Asked before its step is there, it comes with what it was given.
-    const given = (json: string) => approvalText({ command: `${asks('')}\n\nArguments:\n${json}` }).command
-    expect(given(JSON.stringify(args, null, 2))).toBe('maya.eth · base · amount: 2500 · token: hidden')
-    // Too long for Hermes to say in full, it waits for the step.
-    expect(given('{\n  "to": "maya.eth",\n  "memo": "For the\n... [arguments truncated]')).toBeUndefined()
+    expect(approvalText({ command: asks('') }).command).toBe('maya.eth · base · amount: 2500 · token: hidden')
+  })
+
+  describe('with several calls to one tool', () => {
+    const NAME = 'mcp__umbrel__delete_files'
+    const call = (args: object): ToolCall => ({ name: NAME, args })
+    const shown = (command: string, ...calls: ToolCall[]) => {
+      const { command: said, cut } = approvalText({ command, calls })
+      return { said, cut }
+    }
+    const lisbon = { path: 'Photos/Lisbon', note: 'x'.repeat(40) }
+    const tmp = { path: 'Downloads/tmp' }
+
+    it('says what this question is about, whichever call started last', () => {
+      expect(shown(asking(lisbon), call(lisbon), call(tmp))).toEqual({ said: `Photos/Lisbon · ${lisbon.note}`, cut: undefined })
+      expect(shown(asking(tmp), call(tmp), call(lisbon))).toEqual({ said: 'Downloads/tmp', cut: undefined })
+      expect(shown(asking(tmp), call(lisbon))).toEqual({ said: 'Downloads/tmp', cut: undefined })
+    })
+
+    it('fills in what was cut short from the only call it can be', () => {
+      const long = { to: 'maya', body: `Dear Maya, ${'hello '.repeat(300)}bye.`, password: 'hunter2' }
+      const other = { ...long, to: 'sam' }
+      expect(shown(asking(long), call(other), call(long))).toEqual({ said: `maya · ${long.body} · password: hidden`, cut: undefined })
+    })
+
+    it('says so where there is more, and which call it is can’t be told', () => {
+      const one = { body: `Hello ${'there '.repeat(300)}one`, to: 'maya' }
+      const two = { ...one, to: 'sam' }
+      const { said, cut } = shown(asking(one), call(one), call(two))
+      expect(cut).toBe(true)
+      expect(said).toMatch(/^Hello there there .*…$/s)
+      expect(said).not.toMatch(/maya|sam/)
+      // Nor when it's none that's here, or one whose words aren't known (it began before a reload).
+      expect(shown(asking(one)).cut).toBe(true)
+      expect(shown(asking(one), call(one), { name: NAME })).toEqual({ said, cut })
+    })
+
+    it('says so where Hermes shortened the step too', () => {
+      const long = { body: 'a'.repeat(4096) }
+      expect(shown(asking(long), call(long))).toEqual({ said: long.body, cut: true })
+    })
+
+    it('never shows a secret, cut short or not', () => {
+      const secret = { path: 'Safe', password: 'hunter2-hunter2-hunter2' }
+      expect(shown(asking({ ...secret, password: '***' }), call(tmp)).said).toBe('Safe · password: hidden')
+      expect(shown(asking({ path: 'Safe', one_time: '***' })).said).toBe('Safe · one time: hidden')
+      const json = JSON.stringify(secret, null, 2)
+      for (let max = json.indexOf('Safe'); max < json.length; max++)
+        expect(shown(asking(secret, max)).said ?? '', `cut at ${max}`).not.toMatch(/hunt/)
+    })
+
+    it('never shows part of a number as all of it', () => {
+      const pay = { to: 'maya', amount: 12500 }
+      const json = JSON.stringify(pay, null, 2)
+      expect(shown(asking(pay, json.indexOf('500')))).toEqual({ said: 'maya', cut: true })
+      expect(shown('MCP tool \'x\' on UNTRUSTED server \'y\' wants to run.\n\nArguments:\n{\n  "a\n... [arguments truncated]')).toEqual({ said: undefined, cut: true })
+    })
+
+    it('knows a call by what Hermes left out of the question, too', () => {
+      const about = (args: object, json: string) => canBeAbout(call(args), 'delete_files', `${UMBREL.command}\n\nArguments:\n${json}`)
+      const text = { to: '+351912345678', password: 'hunter2', note: 'soft\u00adhyphen \\xad' }
+      const hidden = '{\n  "to": "+351****5678",\n  "password": "***",\n  "note": "soft\\xadhyphen \\\\xad"\n}'
+      expect(about(text, hidden)).toBe(true)
+      expect(about({ ...text, to: '+351912340000' }, hidden)).toBe(false)
+      expect(about({ ...text, note: 'other' }, hidden)).toBe(false)
+      expect(about({ ...text, more: 1 }, hidden)).toBe(false)
+      expect(about({ to: 'ab' }, '{\n  "to": "abcdef...wxyz"\n}')).toBe(false)
+      expect(canBeAbout({ name: 'mcp__umbrel__move', args: text }, 'delete_files', UMBREL.command)).toBe(false)
+    })
   })
 
   it('names other servers', () => {

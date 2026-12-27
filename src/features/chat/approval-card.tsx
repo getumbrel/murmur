@@ -178,13 +178,14 @@ function Card({
         (item.price || item.command) && <Command text={[item.price, item.command].filter(Boolean).join('\n')} prose={item.prose} />
       )}
 
-      {(item.payment || item.choices.length > 0) && <div className="mt-4 flex flex-col gap-3 @min-[26rem]/card:flex-row @min-[26rem]/card:items-center">
+      {(item.payment || item.cut || item.choices.length > 0) && <div className="mt-4 flex flex-col gap-3 @min-[26rem]/card:flex-row @min-[26rem]/card:items-center">
         {item.payment && (
           <p className="flex min-w-0 flex-1 items-center gap-1.5 text-caption text-ink-3">
             <LockKeyhole size={12} strokeWidth={2} aria-hidden className="flex-none" />
             <span className="min-w-0">Goes only to this site, never into this chat.</span>
           </p>
         )}
+        {item.cut && <p className="min-w-0 flex-1 text-caption text-ink-2">There’s more than can be shown here.</p>}
         <div className={cn(ANSWERS, '@min-[26rem]/card:ml-auto')}>
           {button('deny', item.email ? EMAIL.deny : item.payment ? PAY.deny : item.routine ? 'Not now' : 'Don’t allow', 'secondary')}
           {button('always', 'Always allow', 'secondary')}
