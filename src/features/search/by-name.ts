@@ -3,6 +3,7 @@ import { useEffect, useMemo, useReducer } from 'react'
 import { deletedChats } from '@/state/kept'
 import type { Page } from '@/features/agent-page/pages'
 import { toSummary, readable, useAgents, type Agent } from '@/state/agents'
+import type { Away } from '@/state/reach'
 import { hidden, type SearchResult, type Session } from '@/state/search'
 
 // When the search can't be asked (this device offline, Murmur or Hermes out
@@ -44,12 +45,18 @@ export function byName(lists: { agent: Agent; chats: Listed[] }[], query: string
  * What to say under what's out of reach: what was looked through here, and when the rest can be.
  * `out` is undefined when the search simply failed and nothing is known to be away.
  */
-export function searchAwayWords(out: 'offline' | 'murmur' | 'hermes' | undefined, query: string, named: number) {
+export function searchAwayWords(out: Away | undefined, query: string, named: number) {
   const names =
     named > 1 ? 'These chats match by name.' : named ? 'This chat matches by name.' : `No chat’s name matches “${query}”.`
   if (!out) return `${names} To search what’s said in your chats, check that Hermes is running, then try again.`
   const back =
-    out === 'offline' ? 'when you’re back online' : out === 'murmur' ? 'once Murmur is connected again' : 'once Hermes is back'
+    out === 'offline'
+      ? 'when you’re back online'
+      : out === 'signed-out'
+        ? 'once you’ve signed in again'
+        : out === 'murmur'
+          ? 'once Murmur is connected again'
+          : 'once Hermes is back'
   return `${names} What’s said in your chats can be searched ${back}.`
 }
 

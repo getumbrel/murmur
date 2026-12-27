@@ -14,6 +14,7 @@ import { markPlace } from '@/lib/restore'
 import { wireProjects } from '@/state/projects'
 import { watchSaid } from '@/state/said'
 import { wireReach } from '@/state/reach'
+import { bringBack } from '@/state/carry'
 import { wireChatConnects } from '@/state/hosted-apps-chat'
 import { markWelcomed, useReadiness, useWelcomed } from '@/state/readiness'
 import { firstOpen, settle } from '@/features/onboarding/first-open'
@@ -198,7 +199,10 @@ export function App() {
  * set up (the umbrelOS default, on a desktop).
  */
 function Dial() {
-  useEffect(() => startGateway(atAddress), [])
+  useEffect(() => {
+    startGateway(atAddress)
+    void bringBack()
+  }, [])
   // One more Hermes or one fewer, wherever it was added or removed: the app follows.
   useServersSync()
   return null

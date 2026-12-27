@@ -37,6 +37,7 @@ import { useClock } from '@/lib/use-clock'
 import { usePrefersReducedMotion } from '@/lib/use-media'
 import { useSaidIn, type Said } from '@/state/said'
 import { useServers } from '@/state/connection'
+import { signInAgain } from '@/state/carry'
 import { useAway } from '@/state/reach'
 import {
   useActivityHeard,
@@ -50,6 +51,7 @@ import { sectionOf, setFolded, useFoldedMap, type Section } from '@/state/sectio
 import { prefetchGroup, useGroupSummaries } from '@/state/groups'
 import { useAccessRequests } from '@/state/access'
 import { memberCount } from './owner'
+import { awayWords } from '@/features/connection/away-words'
 import { outOfReach } from '@/features/connection/describe'
 import { useServerTags } from '@/features/connection/tag'
 import { useAwayOn } from '@/state/reach'
@@ -400,7 +402,9 @@ export function OutOfReach({ density }: { density: Density }) {
       ? ['You’re offline', 'Murmur will be back when you are.']
       : away === 'murmur'
         ? ['Can’t reach Murmur', 'Check your connection, then try again.']
-        : outOfReach(first)
+        : away === 'signed-out'
+          ? awayWords(away)
+          : outOfReach(first)
   return (
     <div
       className={cn(
@@ -418,9 +422,15 @@ export function OutOfReach({ density }: { density: Density }) {
       <p className={cn('mt-1 max-w-72 text-balance wrap-anywhere text-ink-2', density === 'roomy' ? 'text-subhead' : 'text-footnote')}>
         {body}
       </p>
-      <Button variant="secondary" size="sm" className="mt-5" loading={isRefetching} onClick={() => refetch()}>
-        Try again
-      </Button>
+      {away === 'signed-out' ? (
+        <Button variant="secondary" size="sm" className="mt-5" onClick={() => void signInAgain()}>
+          Sign in
+        </Button>
+      ) : (
+        <Button variant="secondary" size="sm" className="mt-5" loading={isRefetching} onClick={() => refetch()}>
+          Try again
+        </Button>
+      )}
     </div>
   )
 }

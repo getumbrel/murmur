@@ -85,7 +85,7 @@ export function GroupComposer({
   const area = useRef<HTMLTextAreaElement>(null)
   const mirror = useRef<HTMLDivElement>(null)
   const picker = useRef<HTMLInputElement>(null)
-  const { picked, add, remove, clear } = usePicked(GROUP_LIMITS)
+  const { picked, add, remove, clear } = usePicked(GROUP_LIMITS, draftKey)
   const [dragging, setDragging] = useState(false)
   const addFiles = (files: File[]) => {
     if (add(files)) area.current?.focus({ preventScroll: true })

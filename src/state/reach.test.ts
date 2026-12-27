@@ -29,6 +29,7 @@ vi.stubGlobal('document', page)
 vi.stubGlobal('fetch', () => answers())
 
 const { awayFor, useReach, wireReach } = await import('./reach')
+const { UNANSWERED } = await import('@/hermes/rest')
 const { isRestarting, noteOpened, noteRestart } = await import('@/hermes/restarts')
 
 /** What `useAwayOn` gives, now. */
@@ -101,6 +102,50 @@ describe('what’s out of reach, with several Hermes', () => {
     expect(useReach.getState().away).toBe('offline')
     onLine = true
     change('open')
+  })
+})
+
+describe('a sign-in in front of Murmur that has run out', () => {
+  /** What the browser makes of being sent on to a login. */
+  const sentOn = () => Promise.resolve({ type: 'opaqueredirect', ok: false, status: 0 } as Response)
+
+  it('is what’s said, not that Murmur can’t be reached, until Murmur answers again', async () => {
+    answers = sentOn
+    change('down')
+    await settle(3000)
+    expect(useReach.getState().away).toBe('signed-out')
+    // Signed in again in another tab.
+    answers = () => Promise.resolve(new Response('{}'))
+    await settle(8000)
+    expect(useReach.getState().away).toBeUndefined()
+    change('open')
+  })
+
+  it('takes being turned down for the same', async () => {
+    answers = () => Promise.resolve(new Response('Unauthorized', { status: 401 }))
+    change('down')
+    await settle(3000)
+    expect(useReach.getState().away).toBe('signed-out')
+    change('open')
+  })
+
+  it('is found by a request that went unanswered, where the connection from before it stands', async () => {
+    answers = sentOn
+    await settle(20_000)
+    expect(useReach.getState().away).toBeUndefined()
+    page.dispatchEvent(new Event(UNANSWERED))
+    await settle(0)
+    expect(useReach.getState().away).toBe('signed-out')
+    answers = () => Promise.resolve(new Response('{}'))
+    await settle(8000)
+    expect(useReach.getState().away).toBeUndefined()
+  })
+
+  it('isn’t made of a request that only got lost', async () => {
+    answers = () => Promise.reject(new TypeError('Failed to fetch'))
+    page.dispatchEvent(new Event(UNANSWERED))
+    await settle(20_000)
+    expect(useReach.getState().away).toBeUndefined()
   })
 })
 

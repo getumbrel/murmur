@@ -5,6 +5,8 @@ import { toast } from 'sonner'
 import { TypeIcon } from '@/features/media/blocks'
 import { formatSize } from '@/features/media/files'
 import { isPhoto } from '@/features/media/upload'
+import { carries } from '@/state/carry'
+import type { DraftKey } from './use-draft'
 
 // What's waiting to go with the next message: picked, pasted or dropped, shown
 // above the field as thumbnails and file cards, each with its ×. A chat and a
@@ -63,8 +65,26 @@ export function admit(have: File[], incoming: File[], limits: FileLimits) {
   return { take, notes }
 }
 
-/** The files waiting in a message box, with their previews' lifetimes looked after. */
-export function usePicked(limits: FileLimits) {
+// Signing in again takes the page away (state/carry.ts): what was picked is there again once it's back.
+type Tray = { box: string; files: File[] }
+const nameOf = (draft: DraftKey) => (typeof draft === 'string' ? draft : `${draft.profile}/${draft.id}`)
+const boxes = new Set<{ box: string; files: () => File[]; add: (files: File[]) => void }>()
+let back: Tray[] = []
+carries<Tray>('files', {
+  take: () => [...boxes].map(({ box, files }) => ({ box, files: files() })).filter((tray) => tray.files.length),
+  bring: (trays) => {
+    back = trays
+    for (const { box, add } of boxes) putBack(box, add)
+  },
+})
+function putBack(box: string, add: (files: File[]) => void) {
+  const mine = back.find((tray) => tray.box === box)
+  back = back.filter((tray) => tray !== mine)
+  if (mine) add(mine.files)
+}
+
+/** The files waiting in a message box (the one with this `draft`), with their previews' lifetimes looked after. */
+export function usePicked(limits: FileLimits, draft?: DraftKey) {
   const [picked, setPicked] = useState<Picked[]>([])
   const latest = useRef(picked)
   latest.current = picked
@@ -87,6 +107,16 @@ export function usePicked(limits: FileLimits) {
     setPicked(next)
     return true
   }
+  const box = draft && nameOf(draft)
+  const adding = useRef(add)
+  adding.current = add
+  useEffect(() => {
+    if (!box) return
+    const mine = { box, files: () => latest.current.map((a) => a.file), add: (files: File[]) => void adding.current(files) }
+    boxes.add(mine)
+    putBack(box, mine.add)
+    return () => void boxes.delete(mine)
+  }, [box])
   const remove = (id: string) => {
     const gone = latest.current.find((a) => a.id === id)
     if (gone?.url) URL.revokeObjectURL(gone.url)

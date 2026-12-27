@@ -40,6 +40,7 @@ import { unaskedOf, type Unasked } from '@/features/chat/asking'
 import { cardOwner, firstHermes, hermesIds, hermesOf, hermesVersion, homeOf, mainOn, noteHome, scoped } from '@/hermes/instance'
 import { forgetFrames } from '@/state/browser-frames'
 import { MissingWait, recoveredQuestion, shownQuestion, tookQuestion } from '@/state/ask-again'
+import { carries, isCarried, notCarried } from '@/state/carry'
 import { claimNext, held, hold, outboxKey, release, waitingHere, type Held } from '@/state/outbox'
 import {
   isTodoTool,
@@ -1806,10 +1807,46 @@ export function heldBack(id: string): Held[] {
   const items = chat.items
   // (What a reply took with it comes back by takeBack; what was for after it, by bringBackNext.)
   const here = new Set([...items, ...(chat?.returned ?? [])].map((i) => i.id))
-  const gone = held(chat).filter((m) => !here.has(m.id) && !m.next && !m.checking && !m.recovery)
+  const gone = held(chat).filter((m) => !here.has(m.id) && !m.next && !m.checking && !m.recovery && !isCarried(m.id))
   release(chat, gone.map((m) => m.id))
   const saved = (m: Held) => items.some((i) => i.kind === 'user' && (i.rowId ?? -1) > (m.after ?? -1) && i.text === m.text)
   return gone.filter((m) => !saved(m))
+}
+
+type Waiting = { chat: string; profile: string; id: string; text: string; shown: string; files: File[]; after?: number }
+
+// Signing in again takes the page away (carry.ts): what was waiting for the connection goes once it's back.
+carries<Waiting>('messages', {
+  take: () =>
+    Object.values(useChats.getState().chats).flatMap((chat) =>
+      chat.items.flatMap((i) => {
+        const going = i.kind === 'user' && i.pending ? unsent.get(i.id) : undefined
+        if (!going || i.kind !== 'user') return []
+        const after = held(chat).find((m) => m.id === i.id)?.after
+        return [{ chat: chat.id, profile: chat.profile, id: i.id, ...going, shown: i.text, after }]
+      }),
+    ),
+  bring: (messages) => {
+    for (const chat of new Set(messages.map((m) => m.chat))) void sendCarried(chat, messages.filter((m) => m.chat === chat))
+  },
+})
+
+async function sendCarried(id: string, messages: Waiting[]) {
+  const { profile } = messages[0]
+  try {
+    await openChat(id, profile)
+  } catch {
+    return messages.forEach((m) => notCarried(m.id))
+  }
+  for (const m of messages) {
+    const chat = getChat(id)
+    if (!chat) return
+    // Hermes had it after all, and only its answer was lost.
+    if (chat.items.some((i) => i.kind === 'user' && (i.rowId ?? -1) > (m.after ?? -1) && i.text === m.shown)) await release(chat, [m.id])
+    else await send(id, m.text, m.files, { itemId: m.id, shown: m.shown })
+  }
+  // (Written in one chat, signed in from another.)
+  if (!location.pathname.endsWith(`/${id}`)) leaveChat(id)
 }
 
 /**

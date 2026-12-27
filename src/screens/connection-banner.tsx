@@ -5,6 +5,7 @@ import { useConnections } from '@/hermes/gateway'
 import { useAllRestarting } from '@/hermes/restarts'
 import { firstHermes, hermesOf, homeOf } from '@/hermes/instance'
 import { troubleOf, useHermesIds, useServers, useWhyAway, type HermesConnection, type Trouble } from '@/state/connection'
+import { signInAgain } from '@/state/carry'
 import { BLIP_MS, murmurAway, useAway, type Away } from '@/state/reach'
 import { Spinner } from '@/ui/spinner'
 import { Buddy } from '@/ui/buddy'
@@ -19,7 +20,8 @@ import { useAwayWords } from '@/features/connection/away-words'
 // say what's happening. If Hermes stays away it says what to check; if it's this
 // device that's offline, or Murmur itself that can't be reached (away from home,
 // say), it says that instead, and that the chats on screen are as they were last
-// seen (state/reach.ts, state/kept.ts).
+// seen (state/reach.ts, state/kept.ts). Signed out by whatever stands in front
+// of Murmur, it stays until you've signed in, with the button that takes you.
 // When Murmur is restarting Hermes, it says just that until Hermes is back
 // (hermes/restarts.ts).
 // When Hermes is back it says "Connected" with a tick, folds
@@ -55,7 +57,9 @@ export function ConnectionBanner({ inset = 0, hold = false }: { inset?: number; 
   const several = ids.length > 1
   const inView = several ? hermesInView(location) : firstHermes()
   // Idle is before the first dial (Connect to Hermes is up): nothing's away yet.
+  // (Signed out, a connection made before that may stand, with nothing getting through beside it.)
   const down = (id: string | null) => {
+    if (away === 'signed-out') return true
     const state = links[id ?? '']?.state ?? 'idle'
     return state !== 'open' && state !== 'idle'
   }
@@ -187,7 +191,8 @@ export function Island({
   // out of the way of what's being read. The sleeping Buddies go on saying it,
   // and a chat says it's as it was last seen. It comes back to say "Connected".
   const everything = murmurAway(away)
-  const resting = phase === 'lost' && everything
+  const signedOut = phase === 'lost' && away === 'signed-out'
+  const resting = phase === 'lost' && everything && !signedOut
   const [said, setSaid] = useState(false)
   useEffect(() => {
     if (!resting) return setSaid(false)
@@ -255,6 +260,7 @@ export function Island({
                             <span className="block text-white">{title}</span>
                             {body}
                           </Hug>
+                          {signedOut && <SignIn />}
                         </span>
                       ) : phase === 'back' ? (
                         'Connected'
@@ -274,6 +280,24 @@ export function Island({
         </AnimatePresence>
       </div>
     </MotionConfig>
+  )
+}
+
+/** To the sign-in and back, with what was waiting (state/carry.ts). */
+function SignIn() {
+  const [going, setGoing] = useState(false)
+  return (
+    <button
+      type="button"
+      disabled={going}
+      onClick={() => {
+        setGoing(true)
+        void signInAgain()
+      }}
+      className="relative h-8 flex-none rounded-full bg-white px-3.5 text-footnote font-semibold text-black transition active:scale-95 active:opacity-80 disabled:opacity-60 after:absolute after:-inset-x-2 after:-inset-y-1.5"
+    >
+      Sign in
+    </button>
   )
 }
 

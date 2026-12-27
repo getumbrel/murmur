@@ -52,7 +52,7 @@ function AgentCard({ agent, compact }: { agent: Agent; compact: boolean }) {
   const calm = usePrefersReducedMotion()
   const busy = status.activity && status.state !== 'idle' && status.state !== 'done'
   const away = useAwayOn(hermesOf(agent.id))
-  const asleep = away === 'offline' ? 'Asleep while you’re offline' : away ? 'Out of reach right now' : undefined
+  const asleep = away === 'offline' ? 'Asleep while you’re offline' : away === 'signed-out' ? 'Asleep until you sign in again' : away ? 'Out of reach right now' : undefined
   const line = asleep ?? (busy ? status.activity : agent.role || (agent.isDefault ? 'Your main agent' : 'Your agent'))
   return (
     <div className={compact ? 'px-2 pt-3' : 'px-4 pt-5'}>

@@ -19,6 +19,9 @@ export class HermesError extends Error {
 /** Fired when Murmur may have signed this browser out (an expired cookie), so the sign-in gate looks again. */
 export const SESSION_CHECK = 'murmur:check-session'
 
+/** Fired when a request got no answer at all, so what's out of reach is looked at (state/reach.ts). */
+export const UNANSWERED = 'murmur:unanswered'
+
 /** Headers naming a Hermes (the first, unless said), for requests made outside `api`. */
 export function hermesHeaders(headers: Record<string, string> = {}, hermes: string | null = firstHermes()): Record<string, string> {
   return hermes ? { ...headers, [HERMES_HEADER]: hermes } : headers
@@ -65,6 +68,13 @@ async function request<T>(method: string, path: string, body?: unknown, init?: I
   } catch {
     // (Refused, the restart isn't happening.)
     if (restart) endRestart(to.hermes)
+    if (!rest.signal?.aborted) window.dispatchEvent(new Event(UNANSWERED))
+    throw unreachable()
+  }
+  // Sent on to a sign-in in front of Murmur, whose page isn't Hermes's answer.
+  if (res.redirected && !new URL(res.url).pathname.startsWith('/hermes/')) {
+    if (restart) endRestart(to.hermes)
+    window.dispatchEvent(new Event(UNANSWERED))
     throw unreachable()
   }
   // (An answer cut off halfway is as good as none.)

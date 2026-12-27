@@ -17,6 +17,7 @@ import { freeHue, hueFor } from '@shared/hues.ts'
 import { agentsKey, saysGone, toAgent, useAgents, type Agent, type Profile, type Roster } from '@/state/agents'
 import { forgetFrames } from '@/state/browser-frames'
 import { onForgetKeptFor, stillOn } from '@/state/kept'
+import { carries } from '@/state/carry'
 import { keptByHome } from '@/hermes/kept'
 import { friendlyError, resumeHolding } from '@/state/chats'
 import { forgetCopies, joinSteps, readTurns, type CopyTurn } from '@/state/group-steps'
@@ -1278,6 +1279,27 @@ export async function sendToGroup(id: string, text: string, files: File[] = []) 
   fastUntil.set(id, Date.now() + 6000)
   await deliver(id, out)
 }
+
+// Signing in again takes the page away (carry.ts): what was on its way to a group goes once it's back.
+carries<Omit<Outgoing, 'valid' | 'unnamed'> & { group: string }>('group-messages', {
+  take: () =>
+    Object.entries(useGroupLive.getState().rooms).flatMap(([group, live]) =>
+      live.outgoing.flatMap(({ valid, unnamed: _, ...out }) => (out.stored || !valid() ? [] : [{ ...out, group }])),
+    ),
+  bring: async (messages) => {
+    // Whose it is, and who's in it, for a group that isn't on screen.
+    await qc?.ensureQueryData({ queryKey: LIST, queryFn: fetchRooms }).catch(() => {})
+    for (const { group, ...message } of messages) {
+      const { hermes } = message
+      const out: Outgoing = { ...message, valid: stillOn(hermes), ...(message.files && { unnamed: leavesNamesOut(hermes) }) }
+      if (!get(group)) useGroupLive.setState((s) => ({ rooms: { ...s.rooms, [group]: blank() } }))
+      // (One Hermes turned down says so still. One the connection failed gets the try it was waiting for.)
+      const again = typeof out.failed !== 'string'
+      patch(group, (l) => ({ outgoing: [...l.outgoing, again ? { ...out, failed: false } : out] }))
+      if (again) void deliver(group, out)
+    }
+  },
+})
 
 /** Each photo or file up to the group, then the words that name them. Run again, it sends only what didn't get there. */
 async function deliver(id: string, out: Outgoing) {

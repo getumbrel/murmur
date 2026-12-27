@@ -17,6 +17,8 @@ let page: Page
 /** Whether Murmur's server can be reached, and Hermes behind it. */
 let murmur = true
 let hermes = true
+/** Whether a sign-in in front of Murmur has run out. */
+let signedOut = false
 let socket: WebSocketRoute | undefined
 /** The chats Hermes has, and what it has been asked for them. */
 let chats: string[]
@@ -33,7 +35,7 @@ const known: Record<string, unknown> = {
 beforeAll(async () => {
   page = await openBrowser(new URL('./connection-banner.page.tsx', import.meta.url), { reducedMotion: 'reduce' })
   await page.routeWebSocket('wss://murmur.test/hermes/api/ws*', (dialed) => {
-    if (!murmur || !hermes) return void dialed.close()
+    if (!murmur || !hermes || signedOut) return void dialed.close()
     socket = dialed
     dialed.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload: {} } }))
     dialed.onMessage((message) => {
@@ -42,7 +44,7 @@ beforeAll(async () => {
       if (method === 'session.list') dialed.send(JSON.stringify({ jsonrpc: '2.0', id, result: { sessions: [] } }))
     })
   })
-  await page.route('**/murmur/**', (route) => (murmur ? route.fulfill({ json: {} }) : route.abort()))
+  await page.route('**/murmur/**', (route) => (signedOut ? route.fulfill({ status: 401 }) : murmur ? route.fulfill({ json: {} }) : route.abort()))
   await page.route('**/hermes/api/**', (route) => {
     const { pathname, searchParams } = new URL(route.request().url())
     if (!murmur) return route.abort()
@@ -84,6 +86,7 @@ afterAll(() => page?.context().browser()?.close())
 beforeEach(async () => {
   if (!page) return
   murmur = hermes = true
+  signedOut = false
   socket = undefined
   chats = ['Ferry to Naxos']
   asked = []
@@ -205,6 +208,23 @@ inBrowser('says what’s out of reach once it stays so, and that it’s back, wi
   const words = await said()
   expect(words).toContain('Connected')
   expect(words).not.toContain('Hermes')
+})
+
+inBrowser('stays with the way to sign in while you’re signed out, and takes it', async () => {
+  signedOut = true
+  await drop()
+  await pass(4)
+  expect(await said()).toContain('You’ve been signed out')
+  // It doesn't go out of the way, as it does when there's nothing to be done.
+  await pass(30)
+  const signIn = page.getByRole('status').getByRole('button', { name: 'Sign in' })
+  expect(await signIn.isVisible()).toBe(true)
+  signedOut = false
+  const again = page.waitForEvent('framenavigated')
+  await signIn.click()
+  await again
+  await expect.poll(() => socket).toBeDefined()
+  expect(await page.getByText('You’ve been signed out').count()).toBe(0)
 })
 
 inBrowser('blames Hermes only once it has had its time since Murmur is back', async () => {

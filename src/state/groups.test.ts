@@ -6,6 +6,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
+// What's brought along when you go to sign in again (carry.ts), by what it is.
+type Carrier = { take: () => unknown[]; bring: (things: unknown[]) => void }
+const carriers = vi.hoisted(() => new Map<string, Carrier>())
+vi.mock('./carry', () => ({ carries: (name: string, carrier: Carrier) => carriers.set(name, carrier), isCarried: () => false, notCarried: () => {} }))
+
 // Who's who in a group that spans two servers. Every Hermes calls its first
 // agent `default`, so an agent that joined from another one (Hermes seats it
 // as a "peer") can carry the very name one of yours has. It's still its own.
@@ -380,5 +385,25 @@ describe('a file sent to a group', () => {
     get.mockImplementation(async () => ({ plugins: umbrels }))
     await retryGroup('again')
     expect(texts()).toEqual(['Attached: list.csv', 'Attached: list.csv'])
+  })
+
+  it.each([
+    ['named', '1.1.1', [], '@hermes Compare these\n\nAttached: 2026.csv'],
+    ['not named', '1.1.1', umbrels, '@hermes Compare these'],
+  ])('goes once you’ve signed in again, %s as it would have been', async (how, version, plugins, words) => {
+    const { sendToGroup, useGroupLive } = await import('./groups')
+    const id = `signed-out-${how}`
+    useGroupLive.setState({ rooms: {} })
+    await group(id, version, plugins)
+    const answers = rpc.getMockImplementation()!
+    rpc.mockImplementation((method, ...rest) => (method === 'groups.attachment.upload' ? new Promise(() => {}) : answers(method, ...rest)))
+    void sendToGroup(id, '@Nico Compare these', [file('2026.csv')])
+    const carrier = carriers.get('group-messages')!
+    // As the browser's database takes it, or refuses to. (It takes files too, which Node makes nameless.)
+    const kept = (carrier.take() as { files: File[] }[]).map(({ files, ...message }) => ({ ...structuredClone(message), files }))
+    useGroupLive.setState({ rooms: {} })
+    await group(id, version, plugins)
+    carrier.bring(kept)
+    await vi.waitFor(() => expect(texts()).toEqual([words]))
   })
 })

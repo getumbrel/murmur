@@ -69,6 +69,9 @@ describe('what a search says when it can’t be asked', () => {
     expect(searchAwayWords('murmur', 'kyoto', 0)).toBe(
       'No chat’s name matches “kyoto”. What’s said in your chats can be searched once Murmur is connected again.',
     )
+    expect(searchAwayWords('signed-out', 'kyoto', 0)).toBe(
+      'No chat’s name matches “kyoto”. What’s said in your chats can be searched once you’ve signed in again.',
+    )
   })
 
   it('says what to check when the search failed and nothing is known to be away', () => {

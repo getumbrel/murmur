@@ -118,7 +118,7 @@ export function Composer({
   // One picked a second time: its card lights instead.
   const [again, setAgain] = useState<{ quote: string; at: number }>()
 
-  const { picked: images, add, remove: removeImage, clear: clearImages } = usePicked(LIMITS)
+  const { picked: images, add, remove: removeImage, clear: clearImages } = usePicked(LIMITS, draftKey)
   const [dragging, setDragging] = useState(false)
   const area = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)

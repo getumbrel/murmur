@@ -23,6 +23,7 @@ import { EmptyState } from '@/features/chat-screen/empty-state'
 import { ContinuedFrom } from '@/features/chat-screen/continued'
 import { splitQuotes } from '@/features/media/parse'
 import { useDrawable } from '@/features/chat/drawable'
+import { CANT_START, makeChat, onScreen, starting as comingUp } from '@/features/chat-screen/starts'
 import { takeOpeningLine } from '@/features/chat-screen/opening-line'
 import { AgentGone, CantOpen, LastSeen, NotFound } from '@/features/chat-screen/not-found'
 import { ThreadSkeleton } from '@/features/chat-screen/thread-skeleton'
@@ -43,7 +44,7 @@ import { useWithProject } from '@/features/projects/menu'
 import { newChatIn } from '@/features/projects/new-chat'
 import { Together } from '@/features/projects/rooms'
 import { ProjectTile } from '@/features/projects/tile'
-import { createIn, useDesk, useProject, useProjectOf } from '@/state/projects'
+import { useDesk, useProject, useProjectOf } from '@/state/projects'
 import { transcript } from '@/features/chat-screen/transcript'
 import { ModelChip } from '@/features/model/model-chip'
 import { EFFORT, thinkingOf, type Thinking } from '@/features/model/names'
@@ -101,7 +102,6 @@ import {
   continueFrom,
   continueHere,
   replyInRun,
-  createChat,
   chatLayout,
   liveWords,
   dismissItem,
@@ -179,7 +179,7 @@ let startCount = 0
 // a blank chat in a project.
 
 
-type Making = { made: Promise<string>; more: Set<string>; stop?: boolean }
+type Making = { made: Promise<string>; more: Set<string>; going: ReturnType<typeof comingUp>; stop?: boolean }
 
 const callOn = () => useTalk.getState().open
 
@@ -309,13 +309,17 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
     born.current = newId
     navigate(`/chat/${from}/${newId}`, { replace: true })
   }
-  /** The chat itself, in the project it was opened in. */
-  const create = async () => {
+  /** The chat to make of this blank one. */
+  const plan = () => ({
+    agent: agentId,
+    project,
+    opts: { speaker: agent && speakerOf(agent), ...draftPick, reasoning: draftEffort },
+  })
+  const create = async (as: Parameters<typeof makeChat>[0] = plan()) => {
     if (isDraft && projectId && !project) throw new Error('Its project isn’t known yet.')
-    const opts = { speaker: agent && speakerOf(agent), ...draftPick, reasoning: draftEffort }
-    return project ? createIn(project, agentId, opts) : createChat(agentId, opts)
+    return makeChat(as)
   }
-  const start = async (text: string, files: File[]) => {
+  const start = async (text: string, files: File[], as: Parameters<typeof makeChat>[0] = plan()) => {
     if (!agent) return
     const attachments = attachmentsOf(files)
     const local: ChatItem = {
@@ -330,6 +334,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
     // Another message before the chat exists: it follows the first, as it would a moment later.
     if (making.current) {
       making.current.more.add(local.id)
+      making.current.going.add({ text, files })
       setStartingMore((more) => [...more, local])
       return making.current.made.then((newId) => send(newId, text, files, { itemId: local.id, attachments }), () => {})
     }
@@ -337,13 +342,15 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
     const from = agentId
     const at = visit.current
     const draft = blankDraft
-    const made = create()
+    const made = create(as)
     const more = new Set<string>()
-    const entry: Making = { made, more }
+    const going = comingUp({ ...as, at: window.location.pathname, draft, messages: [{ text, files }] })
+    const entry: Making = { made, more, going }
     making.current = entry
     // Made (or not): the chat holds what was sent, and from here a message goes by the chat's own
     // id. A blank chat opened meanwhile, while a file is still on its way, is a new one.
     const settle = () => {
+      going.over()
       if (making.current?.made === made) making.current = undefined
       setStarting((s) => (s === local ? null : s))
       setStartingMore((shown) => shown.filter((m) => !more.has(m.id)))
@@ -365,7 +372,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
         composer.current?.setText(text)
         if (files.length) composer.current?.addFiles(files)
       }
-      toast.error('Can’t start a chat right now. Check that Hermes is running, then try again.')
+      toast.error(CANT_START)
     }
   }
 
@@ -546,6 +553,16 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
   const { project: entering, gone: noProject } = useProject(isDraft ? projectId : undefined)
   const holding = useProjectOf(agentId, id ? (chat?.place ?? stored) : undefined)
   const project = entering ?? holding
+  // Signed in again: what was written here before that begins it, as it was about to.
+  const begin = useRef(start)
+  begin.current = start
+  const blank = isDraft && !!agent && (!projectId || !!project)
+  useEffect(() => {
+    if (!blank) return
+    return onScreen(window.location.pathname, ({ messages, project, opts }) => {
+      for (const { text, files } of messages) void begin.current(text, files, { agent: agentId, project, opts })
+    })
+  }, [blank, agentId, projectId])
   const { data: desk, isLoading: unread } = useDesk(project)
   const main = desk?.main?.chat === id
   const face = agent ? [{ id: agent.id, hue: agent.hue, state: buddy }] : []

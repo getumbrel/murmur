@@ -1,10 +1,11 @@
 // What's out of reach, when something is. Murmur talks to its own server,
-// which talks to each Hermes, so three things can be away, and each wants its
+// which talks to each Hermes, so four things can be away, and each wants its
 // own words: this device has no connection, Murmur's server doesn't answer
-// (the phone has left home, the Umbrel is off), or Murmur is there and Hermes
-// isn't.
+// (the phone has left home, the Umbrel is off), a sign-in stands in front of
+// Murmur and this browser's has run out (umbrelOS's does after a week), or
+// Murmur is there and Hermes isn't.
 //
-// The first two take every agent with them, and so does the third when no
+// The first three take every agent with them, and so does the last when no
 // Hermes answers. With several, one Hermes away on its own is only its own
 // agents' business: they doze off where they are and the rest carry on
 // (`useAwayOn`, features/connection/unreachable.ts).
@@ -20,15 +21,16 @@ import { create } from 'zustand'
 import { gateway, stateOfAll, useAway as useHermesAway, useConnection } from '@/hermes/gateway'
 import { hermesIds, onHermesIds } from '@/hermes/instance'
 import { everyHermes } from '@/hermes/kept'
+import { UNANSWERED } from '@/hermes/rest'
 import { isRestarting, noteRestarts, useRestarting } from '@/hermes/restarts'
 import { openedKept } from '@/lib/keep-app'
 import { isNative } from '@/lib/native'
 import { useVisible } from '@/lib/use-visible'
 
-export type Away = 'offline' | 'murmur' | 'hermes'
+export type Away = 'offline' | 'murmur' | 'signed-out' | 'hermes'
 
 /** Whether it's Murmur itself that's out of reach, or anything is: then no Hermes is to blame. */
-export const murmurAway = (away: Away | undefined) => away === 'offline' || away === 'murmur'
+export const murmurAway = (away: Away | undefined) => !!away && away !== 'hermes'
 
 const online = () => typeof navigator === 'undefined' || navigator.onLine !== false
 const seen = () => document.visibilityState === 'visible'
@@ -93,7 +95,9 @@ const LOOK_AGAIN_MS = 8000
 async function whatsAway(): Promise<Away> {
   if (!online()) return 'offline'
   try {
-    const res = await fetch('/murmur/session', { cache: 'no-store', signal: AbortSignal.timeout(4000) })
+    const res = await fetch('/murmur/session', { cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(4000) })
+    // Murmur answers this to anyone and never sends it elsewhere: being sent on, or turned down, is a sign-in in front of it.
+    if (res.type === 'opaqueredirect' || res.status === 401) return 'signed-out'
     // Something in front of Murmur answering for it (a proxy's error page) isn't Murmur.
     if (!res.ok) return 'murmur'
     // Which Hermes Murmur is restarting, from whichever page asked.
@@ -164,6 +168,24 @@ export function wireReach() {
     since = Date.now()
     lookIn(BLIP_MS)
   }
+  /**
+   * Requests go unanswered while the connection stands: it was made before the sign-in ran out, and some never close it.
+   * Only that is said here, until Murmur answers again. Anything else, the connection says itself.
+   */
+  let doubting = false
+  const doubt = async () => {
+    if (doubting) return
+    doubting = true
+    while (!since && stateOfAll() === 'open') {
+      const signedOut = (await whatsAway()) === 'signed-out'
+      if (since || (!signedOut && !away())) break
+      say(signedOut ? 'signed-out' : undefined)
+      if (!signedOut) break
+      await new Promise((resolve) => setTimeout(resolve, LOOK_AGAIN_MS))
+    }
+    doubting = false
+  }
+  window.addEventListener(UNANSWERED, () => void doubt())
   window.addEventListener('offline', () => void look())
   window.addEventListener('online', back)
   document.addEventListener('visibilitychange', () => seen() && back())
