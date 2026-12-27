@@ -4,12 +4,14 @@
 //   ::preview{file="/opt/data/chart.html"}   a live HTML widget, alone on its line
 //   ::hangup                                 on a call, put the phone down once the goodbye is said
 //   ::project{…}, ::chat{…}                  Murmur's own, about projects (shared/projects.ts)
+//   [SILENT]                                 nothing to say, so nothing to show (shared/silence.ts)
 //
 // We cut the reply into prose and blocks so each renders in place. The
 // patterns mirror Hermes Desktop's (apps/desktop/src/lib/chat-messages/parts.ts
 // and transcript-directives.ts), so agents behave the same in both apps.
 
 import { askOf, offerOf, MOST_ASKS, type Ask, type Offer } from './projects.ts'
+import { withoutSilence } from './silence.ts'
 
 export type Segment =
   | { kind: 'md'; text: string }
@@ -128,6 +130,9 @@ export function withoutHangup(text: string, streaming = false) {
   return (streaming ? out.replace(/(^|[^\S\n])::h?a?n?g?u?p?$/, '') : out).replace(/\n+$/, '')
 }
 
+/** The reply without what's in it for Murmur alone: that the agent is hanging up, or has nothing to say (silence.ts). */
+export const withoutCues = (text: string, streaming = false) => withoutSilence(withoutHangup(text, streaming), streaming)
+
 /** A path as written, without its quotes or the punctuation after it. */
 export function unquote(value: string) {
   const t = value.trim()
@@ -149,7 +154,7 @@ function attrs(raw = '') {
  * file whose path is still arriving).
  */
 export function splitMessage(text: string, streaming = false): Segment[] {
-  text = withoutHangup(text, streaming)
+  text = withoutCues(text, streaming)
   if (!text.includes('MEDIA:') && !text.includes('::')) return [{ kind: 'md', text }]
   const out: Segment[] = []
   let prose: string[] = []
@@ -237,6 +242,10 @@ export function splitMessage(text: string, streaming = false): Segment[] {
   flush()
   return out.length ? out : [{ kind: 'md', text: '' }]
 }
+
+/** Whether a reply has anything in it to see: not one that's only a marker, say, or a tag still being written. */
+export const shows = (text: string, streaming = false) =>
+  splitMessage(text, streaming).some((s) => s.kind !== 'md' || !!s.text.trim())
 
 /** The reply as words only (for Copy): tags and widgets removed. */
 export function proseOf(text: string) {

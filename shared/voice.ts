@@ -1,4 +1,4 @@
-import { withoutHangup } from './message.ts'
+import { withoutCues } from './message.ts'
 
 type Provider = {
   name: string
@@ -31,7 +31,7 @@ export const HANGUP_NOTE =
 /** What a reply sounds like: no files, widgets, code, tables, links or markdown marks. */
 export function speakable(text: string) {
   return (
-    withoutHangup(text)
+    withoutCues(text)
       // Fenced code: said as nothing (it's on screen).
       .replace(/```[\s\S]*?(```|$)/g, ' ')
       .replace(/^\s*(MEDIA:\S+|::preview\{[^}]*\}).*$/gm, ' ')

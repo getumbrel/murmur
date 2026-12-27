@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { foldChats, lastLine, liveFromLog, type RoomEvent } from './groups.ts'
+import { foldChats, lastLine, liveFromLog, visibleText, type RoomEvent } from './groups.ts'
 
 const now = 1_800_000_000_000
 let seq = 0
@@ -52,6 +52,16 @@ describe('lastLine', () => {
     expect(lastLine([], roster)).toBe('')
   })
 
+  it('skips an agent that had nothing to say, and a marker beside one’s words', () => {
+    const log = [
+      event('message.member', { member_id: 'm1', text: 'Done.\n\nNO_REPLY' }),
+      event('message.member', { member_id: 'm2', text: '[SILENT]' }),
+    ]
+    expect(lastLine(log, roster)).toBe('Atlas: Done.')
+    // What you wrote is yours, whatever it reads like.
+    expect(lastLine([event('message.user', { text: '[SILENT]' })], roster)).toBe('You: [SILENT]')
+  })
+
   it('says what was sent when a message is photos and files alone', () => {
     const photo = { kind: 'image', name: 'IMG_1.jpg' }
     const pdf = { kind: 'pdf', name: 'Lease.pdf' }
@@ -66,6 +76,19 @@ describe('lastLine', () => {
     expect(lastLine([event('message.user', { text: 'Which one?', attachments: [photo] })], roster)).toBe(
       'You: Which one?',
     )
+  })
+})
+
+describe('visibleText', () => {
+  it('hides an agent passing or saying nothing, and neither flashes by', () => {
+    for (const text of ['(pass)', '(pass).', '[SILENT]', 'NO_REPLY']) expect(visibleText(text), text).toBe('')
+    for (const text of ['(pa', '[SIL', 'NO_R']) expect(visibleText(text, true), text).toBe('')
+    expect(visibleText('Friday works.\n\nNO_R', true)).toBe('Friday works.')
+  })
+
+  it('shows an answer once it’s given, however short', () => {
+    expect(visibleText('No')).toBe('No')
+    expect(visibleText('Not yet', true)).toBe('Not yet')
   })
 })
 

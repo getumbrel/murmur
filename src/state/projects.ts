@@ -29,6 +29,7 @@ import {
   changeNote, iconNamed, inRoom, joined, matesKey, newNotes, NOTES_FILE, offerNote, PLACE_FILE, PROJECTS_SINCE, projectNews, readNotes, renamed, roomContext,
   type Ask, type Mate, type NoteKind, type Notes, type ProjectIcon, type Told,
 } from '@shared/projects.ts'
+import { withoutSilence } from '@shared/silence.ts'
 
 export type Look = { hue: number; icon: ProjectIcon }
 
@@ -469,7 +470,8 @@ async function newsElsewhere(project: Project, { id, profile }: Chat, told: Told
   const since = told?.chats ?? all.find((c) => c.id === id && c.agent === profile)?.at ?? Infinity
   const moved = others.filter((c) => c.at > since).sort((a, b) => b.at - a.at).slice(0, MOST_ELSEWHERE)
   const elsewhere = await Promise.all(moved.map(async (c) => {
-    const said = (await readRows(c.id, c.agent, 0, { limit: 12, pictures: false })).findLast((r) => r.role === 'assistant' && !!r.content?.trim())
+    const said = (await readRows(c.id, c.agent, 0, { limit: 12, pictures: false }))
+      .findLast((r) => r.role === 'assistant' && r.display_kind !== 'hidden' && !!withoutSilence(r.content ?? '').trim())
     const text = said?.display_kind === 'failed_turn' ? 'It stopped before it was done.' : proseOf(said?.content ?? '')
     return { title: c.title, text: text.length > LONGEST ? `${text.slice(0, LONGEST)}…` : text }
   }))

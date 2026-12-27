@@ -16,6 +16,7 @@ import { plainLine } from '@shared/message.ts'
 import { textOf, type SaidRow } from '@shared/said.ts'
 import { toldNotSaid } from '@shared/projects.ts'
 import { MARK } from '@shared/routines.ts'
+import { withoutSilence } from '@shared/silence.ts'
 import type { Found } from '@/state/seek'
 
 type Hit = {
@@ -129,9 +130,15 @@ const CODE_LIKE = /\\[nrt"'\\]|&&|\|\||\$[({]|[;{}]\s|=\s*["'([]|["'`]\s*\)/
 /** Whether a hit may be what the agent ran or typed: Hermes searches its calls along with its words. */
 const maybeTyped = (h: Hit) => h.role === 'assistant' && CODE_LIKE.test(h.snippet ?? '')
 
+/** Whether a hit holds the agent's marker for having nothing to say (shared/silence.ts), which Hermes searches too. */
+function holdsMarker(h: Hit) {
+  const words = (h.snippet ?? '').replace(/>>>|<<</g, '')
+  return h.role === 'assistant' && withoutSilence(words) !== words
+}
+
 type Line = { role: 'user' | 'assistant'; text: string }
 
-/** What has been said in a chat, by you and the agent, without what Murmur told it. */
+/** What has been said in a chat, by you and the agent, without what Murmur told it or a marker for nothing to say. */
 const linesIn = (qc: QueryClient, agent: string, id: string, at: number) =>
   qc.fetchQuery({
     queryKey: ['chat-lines', agent, id, at],
@@ -139,8 +146,11 @@ const linesIn = (qc: QueryClient, agent: string, id: string, at: number) =>
     queryFn: async () => {
       const params = new URLSearchParams({ profile: agent, order: 'latest', limit: '500', include_compacted: 'true', inline_images: 'false', tool_preview_chars: '1' })
       const { messages = [] } = await api.get<{ messages?: SaidRow[] }>(`/api/sessions/${encodeURIComponent(id)}/messages?${params}`)
-      return messages.flatMap<Line>(({ role, content, display_content, display_kind }) =>
-        (role === 'user' || role === 'assistant') && display_kind !== 'hidden' ? [{ role, text: textOf(display_content ?? content).split(MARK)[0].trim() }] : [])
+      return messages.flatMap<Line>(({ role, content, display_content, display_kind }) => {
+        if ((role !== 'user' && role !== 'assistant') || display_kind === 'hidden') return []
+        const text = textOf(display_content ?? content).split(MARK)[0].trim()
+        return [{ role, text: role === 'user' ? text : withoutSilence(text) }]
+      })
     },
   })
 
@@ -179,7 +189,7 @@ export async function searchAgent(qc: QueryClient, agent: Agent, q: string, sign
   const hits = await Promise.all((res.results ?? []).map(async (h) => {
     const id = h.session_id || h.id || ''
     // (An archived chat's project isn't on hand.)
-    if (!maybeTold(h, h.archived || placed(agent.id, id))) return h
+    if (!maybeTold(h, h.archived || placed(agent.id, id)) && !holdsMarker(h)) return h
     const said = quoteOf(await linesIn(qc, agent.id, id, h.last_active ?? 0).catch(() => []), q)
     return said && { ...h, ...said }
   }))

@@ -14,7 +14,7 @@ import { holdsSummary, yoursOf } from './wake.ts'
 import { inWords } from './words.ts'
 import { DIAGRAM, isRule, isTableRule, plainLine, splitMessage, unquote, withoutCode } from './message.ts'
 import { startedFrom } from './projects.ts'
-import { ALONG, isQuiet, isRunBrief } from './routines.ts'
+import { ALONG, isRunBrief } from './routines.ts'
 
 export type Said = {
   /** One plain line: the opening words of the last message. */
@@ -50,7 +50,7 @@ export type SaidRow = {
  * Which reading of a chat this is. Lines are kept (by the server, and by the app for offline), so when a
  * change here makes a chat read differently, this goes up by one and what was kept is read again.
  */
-export const SAID_READING = 4
+export const SAID_READING = 5
 
 /** A look after this long includes older and archived chats even if the newest dozen haven't moved. */
 export const SAID_WHOLE_MS = 60_000
@@ -178,10 +178,10 @@ function handingOver(words: string) {
  * gone. A reply that's only a picture, a page or a file says which. Empty
  * for one that says nothing: no words at all (a rule across the page alone,
  * or characters nobody can see), or the agent's own silence ("[SILENT]",
- * shared/routines.ts).
+ * shared/silence.ts).
  */
 export function agentLine(reply: string, most = SAID_LENGTH) {
-  if (!reply.trim() || isQuiet(reply)) return ''
+  if (!reply.trim()) return ''
   const segments = splitMessage(reply.slice(0, LOOK))
   let diagrams = 0
   const markdown = segments

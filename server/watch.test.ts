@@ -29,7 +29,7 @@ function fakeHermes() {
     live: [] as Row[],
     open: {} as Record<string, { id: string; method: string; params?: Record<string, unknown> }[]>,
     sessions: { default: [], atlas: [] } as Record<string, { id: string; source?: string }[]>,
-    messages: {} as Record<string, { role: string; content: string | null; timestamp?: number; tool_name?: string }[]>,
+    messages: {} as Record<string, { role: string; content: string | null; timestamp?: number; tool_name?: string; display_kind?: string; display_metadata?: object }[]>,
     runs: { default: [], atlas: [] } as Record<
       string,
       { id: string; title?: string; started_at: number; ended_at?: number; end_reason?: string | null; cron_job_id?: string }[]
@@ -49,6 +49,8 @@ function fakeHermes() {
     failing: new Set<string>(),
     status: undefined as (() => boolean) | undefined,
     beforeHistory: undefined as (() => void) | undefined,
+    /** What happens while the watcher waits to look again. */
+    meanwhile: undefined as (() => void) | undefined,
     calls: [] as string[],
     answers: [] as Record<string, unknown>[],
   }
@@ -110,7 +112,7 @@ function fakeHermes() {
   const told: Moment[] = []
   const misses: ('stale' | 'retry')[] = []
   const watcher = createWatcher({
-    call, get, pause: async () => {},
+    call, get, pause: async () => state.meanwhile?.(),
     tell: (m) => {
       if (misses.length) return misses.shift()
       told.push(m)
@@ -161,6 +163,69 @@ describe('chats', () => {
     state.live = [{ id: 'rt3', session_key: 'c3', status: 'idle' }]
     await watcher.chats()
     expect(told).toEqual([{ kind: 'ended', tag: 'murmur:chat:c3' }])
+  })
+
+  it.each([
+    ['another agent’s message needed no answer', 'internal_notification', 'hidden'],
+    ['a background task finished with nothing to add', 'process_complete', undefined],
+    ['you said thanks', undefined, undefined],
+  ])('tells no note when %s, only that it ended', async (_, asked, answered) => {
+    const { state, told, watcher } = fakeHermes()
+    state.sessions.atlas = [{ id: 'c3' }]
+    state.live = [{ id: 'rt3', session_key: 'c3', status: 'working' }]
+    await watcher.chats()
+    state.messages.c3 = [
+      { role: 'user', content: 'Tell me if the build breaks', timestamp: 1 },
+      { role: 'assistant', content: 'I will.', timestamp: 2 },
+      { role: 'user', content: 'All green.', timestamp: 3, ...(asked && { display_kind: asked }) },
+      { role: 'assistant', content: '[SILENT]', timestamp: 4, ...(answered && { display_kind: answered }) },
+    ]
+    state.live = [{ id: 'rt3', session_key: 'c3', status: 'idle' }]
+    await watcher.chats()
+    expect(told).toEqual([{ kind: 'ended', tag: 'murmur:chat:c3' }])
+    // Nor on a later look, nor once the chat is let go of.
+    state.live = []
+    await watcher.chats()
+    await watcher.chats()
+    expect(told).toHaveLength(1)
+  })
+
+  it('says a silent turn is over even when it came and went between looks, once and without waiting', async () => {
+    const { state, told, misses, watcher } = fakeHermes()
+    const waited = vi.fn()
+    state.meanwhile = waited
+    const timestamp = Date.now() / 1000
+    const row = { id: 'rt3', session_key: 'c3', status: 'idle' }
+    state.sessions.atlas = [{ id: 'c3' }]
+    state.messages.c3 = [{ role: 'user', content: 'Hi', timestamp: 1 }, { role: 'assistant', content: 'Hello!', timestamp: 2 }]
+    state.live = [{ ...row, message_count: 2 }]
+    await watcher.chats()
+    state.messages.c3.push({ role: 'user', content: 'Thanks!', timestamp }, { role: 'assistant', content: '[SILENT]', timestamp })
+    state.live = [{ ...row, message_count: 4 }]
+    misses.push('retry')
+    await watcher.chats()
+    // (Where it couldn't be told at first, the next look tells it.)
+    expect(told).toEqual([])
+    await watcher.chats()
+    expect(told).toEqual([{ kind: 'ended', tag: 'murmur:chat:c3' }])
+    watcher.heard({ type: 'sessions.changed', payload: { changes: [{ session_ids: ['c3'] }] } })
+    await watcher.chats()
+    expect(told).toHaveLength(1)
+    expect(waited).not.toHaveBeenCalled()
+  })
+
+  it('looks again at a reply Hermes is still holding back, which can turn out to be for you', async () => {
+    const { state, told, watcher } = fakeHermes()
+    state.sessions.atlas = [{ id: 'c3' }]
+    state.live = [{ id: 'rt3', session_key: 'c3', status: 'working' }]
+    await watcher.chats()
+    const wake = { role: 'user', content: 'The backup finished.', display_kind: 'process_complete', timestamp: 1 }
+    const reply = { role: 'assistant', content: 'Your backup is done.', timestamp: 2 }
+    state.messages.c3 = [wake, { ...reply, display_kind: 'hidden', display_metadata: { pending_silence_turn: 't1' } }]
+    state.meanwhile = () => { state.messages.c3 = [wake, { ...reply, display_metadata: { settled_silence_turn: 't1' } }] }
+    state.live = [{ id: 'rt3', session_key: 'c3', status: 'idle' }]
+    await watcher.chats()
+    expect(told).toMatchObject([{ kind: 'note', note: { body: 'Your backup is done.' } }])
   })
 
   it('emits ended when a busy turn 2+ is cancelled or fails without a new assistant reply', async () => {

@@ -81,10 +81,19 @@ describe('a hit in what the agent ran or typed', () => {
     expect((await find('kettle', '...PIN="marigold >>>kettle<<< 42"; sh order.sh...', ['Your order is in.'])).shows).toBeUndefined()
   })
 
+  it('nor is the agent’s marker for having nothing to say, by itself or after its words', async () => {
+    expect(await find('reply', 'NO_>>>REPLY<<<', ['I’ll reply to Sam tonight.', 'NO_REPLY'])).toEqual({ shows: 'I’ll reply to Sam tonight.', chatRead: true })
+    expect((await find('silent', '[>>>SILENT<<<]', ['[SILENT]'])).shows).toBeUndefined()
+    const answer = (words: string) => `The 9:42 from ${words} 4.\n\nNO_REPLY`
+    expect((await find('platform', answer('>>>platform<<<'), [answer('platform')])).shows).toBe('The 9:42 from platform 4.')
+  })
+
   it('is never mistaken for words, which stand as Hermes found them', async () => {
     expect(await find('kettle', '...the gooseneck >>>kettle<<<: $79 (was $95), ships Friday...', [])).toEqual({
       shows: '…the gooseneck kettle: $79 (was $95), ships Friday…',
       chatRead: false,
     })
+    // (An answer can read like a marker.)
+    expect(await find('reply', 'No >>>reply<<<.', [])).toEqual({ shows: 'No reply.', chatRead: false })
   })
 })

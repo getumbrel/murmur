@@ -284,6 +284,32 @@ describe('the agent hanging up', () => {
     expect(talk().phase).toBe('ended')
   })
 
+  it('says it has nothing to add when that’s all its reply comes to, and carries on', async () => {
+    await chained('[SILENT]')
+    expect(voice().said).toEqual(['Nothing to add.'])
+    changed()
+    expect(voice().said).toHaveLength(1)
+    await wait(5000)
+    expect(talk()).toMatchObject({ open: true, phase: 'listening' })
+    endCall()
+
+    startCall({ engine: 'chatgpt', chatId: 'chat-1', profile: 'agent' })
+    await wait(10)
+    const live = FakeLive.last
+    live.on.ready()
+    live.on.request('d1', 'Has the backup finished?')
+    await wait(1600)
+    reply('NO_REPLY')
+    expect(live.said).toEqual(['Nothing to add.'])
+    // Not when it’s hanging up, nor once it has said something.
+    endCall()
+    await chained('[SILENT]\n::hangup')
+    expect(voice().said).toEqual([])
+    endCall()
+    await chained('Friday it is.\n\nNO_REPLY')
+    expect(voice().said).toEqual(['Friday it is.'])
+  })
+
   it('says one goodbye when the live voice has already said its own', async () => {
     startCall({ engine: 'chatgpt', chatId: 'chat-1', profile: 'agent' })
     await wait(10)

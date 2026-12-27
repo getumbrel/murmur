@@ -38,6 +38,7 @@ import {
   visibleText,
   type RoomEvent,
 } from '@shared/groups.ts'
+import { finalWords } from '@shared/silence.ts'
 import { agentIdOn, firstHermes, hermesIds, hermesOf, homeOf, noteHome, profileOf, sameHermes } from '@/hermes/instance'
 import { listProfileNames, listProfiles } from '@/hermes/compat'
 import { approvalText } from '@/features/chat/approval-text'
@@ -995,7 +996,7 @@ function onEvent(ev: GatewayEvent) {
     }
     case 'message.complete':
       updateStream(room, member, (s) => ({
-        text: text.trim() || s.text.trim(),
+        text: finalWords(s.text, text),
         tools: s.tools.map(settle),
         done: true,
       }))
@@ -1681,7 +1682,7 @@ function present(live: Live, cast: Cast, streams: Stream[], history: ChatItem[])
   let active: GroupActivity | undefined
   for (const s of streams) {
     const who = speaker(s.member)
-    const text = visibleText(s.text)
+    const text = visibleText(s.text, !s.done)
     for (const t of s.tools) items.push({ ...t, speaker: say(who) })
     if (text)
       items.push({

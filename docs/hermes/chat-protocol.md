@@ -390,6 +390,22 @@ the raw DB rows, paged, with the latest 500 by default [live]. Each row carries 
 So a chat read back keeps the steps of the first two, and what was thought before them, without the words,
 and nothing of the third (`rowsToItems` in `src/state/chats.ts`).
 
+**A reply that says nothing** is a marker (`[SILENT]`, `NO_REPLY` and a few more, in `gateway/response_filters.py`),
+as the whole reply or alone on its last line. The row always keeps it as written, and what Hermes makes of it
+otherwise depends on who was waiting [live, 1.0.0 and 1.1.1]:
+
+| Who was waiting | In chats the gateway keeps | In chats the dashboard keeps |
+|---|---|---|
+| You, on a message of yours | It streams, then `message.complete` has a warning in its place, in Hermes's language: "⚠️ The model returned only a silence marker for a message that needed a reply. Try again or rephrase." After an answer, `message.complete` has the answer alone | It streams, and completes, as written |
+| You, in a group | The same, on the agent's own copy of the room. The room's log has the marker | As the gateway does, which runs the groups there too |
+| Nobody, on a wake (a task that finished, another agent) | The turn is hidden, as in the table before. Until 1.0.7 it wasn't | It streams, and completes, as written |
+
+A few of the markers are also answers ("Did Sam write back?" "No reply."), and get the same warning. So Murmur goes
+by what was written, and leaves out only the ones nobody writes as words (`shared/silence.ts`), the same in a chat,
+on Home, on a call and in a notification (`test/contract/silence.contract.ts`). Hermes's search finds the marker as
+it finds words, and rates it high for being so short, so a search looks in the chat for something that was said.
+Routines have a looser rule of Hermes's own (`isQuiet`), as nobody waits on a run.
+
 **Recommendation:** render from REST (B) to get full tool results and paging. Use RPC history only for a quick
 first paint.
 

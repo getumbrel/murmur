@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { asked, chatModel, rpc } from './fake-hermes'
+import { asked, chatModel, emit, rpc } from './fake-hermes'
 import { hueFor } from '@shared/hues.ts'
 import type { Agent } from './agents'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -191,6 +191,48 @@ it('speaks as the agent it is, whatever the room calls its seat', async () => {
   draw()
   // Its face, its voice and its browser all go by this.
   expect(spoke).toEqual(['default', 'inst-b/default'])
+  client.clear()
+})
+
+it('doesn’t hear an agent that has nothing to say, though Hermes ends its turn with a warning', async () => {
+  const { useGroup, prefetchGroup, useGroupLive } = await import('./groups')
+  const client = new QueryClient()
+  client.setQueryData(['agents'], [nico])
+  const tea = room([ours], 'Tea', 'tea')
+  client.setQueryData(['groups'], [tea])
+  const seen = () => {
+    let items: string[] = []
+    function Chat() {
+      items = useGroup('tea').items.map((i) => (i.kind === 'assistant' ? i.text : i.kind))
+      return null
+    }
+    // A still drawing sees a store as it began.
+    Object.assign(useGroupLive.getInitialState().rooms, useGroupLive.getState().rooms)
+    renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Chat)))
+    return items
+  }
+  const wrote = (seq: number, kind: string, id: string, text: string) => ({ seq, event_id: `tea-${seq}`, kind, actor: { kind, id }, payload: { text }, created_at: seq })
+  const log = [wrote(1, 'message.user', 'you', 'Tea?')]
+  rpc.mockImplementation(async (method) => {
+    if (method === 'groups.state') return { room: tea, driver_status: { working: log.length < 2 } }
+    if (method === 'groups.log') return { events: log, cursor: log.length }
+    if (method === 'session.list') return { sessions: [{ id: 'copy', title: 'Group: tea' }] }
+    return method === 'session.resume' ? { session_id: 'tea-rt' } : {}
+  })
+  prefetchGroup('tea')
+  await vi.waitFor(() => expect(asked('session.resume')).toHaveLength(1))
+  await new Promise((settle) => setTimeout(settle))
+  const says = (type: string, text = '') => emit(type, { text }, 'tea-rt')
+  says('message.start')
+  says('message.delta', 'NO_')
+  expect(seen()).toEqual(['user', 'thinking'])
+  says('message.delta', 'REPLY')
+  expect(seen()).toEqual(['user', 'thinking'])
+  // Its turn is over, and a moment later the room's log has it.
+  log.push(wrote(2, 'message.member', 'hermes', 'NO_REPLY'))
+  says('message.complete', '⚠️ The model returned only a silence marker for a message that needed a reply. Try again or rephrase.')
+  expect(seen()).toEqual(['user', 'thinking'])
+  await vi.waitFor(() => expect(seen()).toEqual(['user']))
   client.clear()
 })
 

@@ -39,7 +39,6 @@ import {
   failingOf,
   failureOf,
   findingsOf,
-  isQuiet,
   isRunBrief,
   noted,
   madeIn,
@@ -56,6 +55,7 @@ import {
   type RoutineNote,
   type RoutineNotes,
 } from '@shared/routines.ts'
+import { isQuiet } from '@shared/silence.ts'
 
 // ── Shapes ──────────────────────────────────────────────────────────────────
 

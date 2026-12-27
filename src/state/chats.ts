@@ -63,6 +63,7 @@ import { spokenIds } from '@/features/talk/spoken'
 import { notedBy, offeredIn, startedFrom, toldBy, type Told } from '@shared/projects.ts'
 import { along, madeRoutine, proposedRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'
 import { keeping, keptOf } from '@shared/routine-approval.ts'
+import { finalWords } from '@shared/silence.ts'
 import { reportHere, reportKept } from '@/state/routines'
 import { agentRemoved, deletedChats, keepChat, keptChat, onForgetKeptFor, recoverySlot, stillOn } from '@/state/kept'
 import { tellTabs } from './tabs'
@@ -4322,7 +4323,7 @@ function onEvent(ev: GatewayEvent) {
         const { item: last, at: lastAt } = flowTail(items)
         // (Its words can be over before it is: they were, once it suggested a routine under them.)
         if (last?.kind === 'assistant' && (last.streaming || last.text === finalText)) {
-          const reply = { ...last, text: finalText || last.text.trim(), streaming: false }
+          const reply = { ...last, text: finalWords(last.text, finalText), streaming: false }
           // A read for the previous turn can already include this answer.
           // Keep the live bubble in the saved position, once.
           const saved = items[savedAt]

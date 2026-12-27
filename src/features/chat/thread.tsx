@@ -37,7 +37,8 @@ import { MachineScreen } from '@/features/machine/machine-screen'
 import { placeScreens } from '@/features/machine/shots'
 import { MediaProvider, type MediaContext } from '@/features/media/context'
 import { ChatAlbum } from '@/features/media/album'
-import { mediaPathsOf, proseOf } from '@shared/message.ts'
+import { mediaPathsOf, proseOf, shows } from '@shared/message.ts'
+import { NOTHING_TO_ADD, saysNothing } from '@shared/silence.ts'
 import { spokenIds } from '@/features/talk/spoken'
 import { Waveform } from '@/features/talk/call-button'
 import { ApprovalCard, type OnApprove } from './approval-card'
@@ -1178,6 +1179,7 @@ export function Thread({
                               stream={last ? stream : undefined}
                               speakKey={`${media.sessionId ?? ''}:${row.id}`}
                               sections={row.sections}
+                              woken={row.woken}
                               stoppedAfter={row.stoppedAfter}
                               live={busy && last}
                               last={last}
@@ -1543,6 +1545,8 @@ type TurnProps = Handlers & {
   /** Identifies this reply while it's read aloud. */
   speakKey: string
   sections: Section[]
+  /** Hermes started it, not you. */
+  woken?: boolean
   live: boolean
   last: boolean
   /** Tapped, on a touch screen: an older reply's actions show while it is. */
@@ -1589,7 +1593,8 @@ const Turn = memo(function Turn({
   stream = noStream,
   stoppedAfter,
   speakKey,
-  sections,
+  sections: written,
+  woken,
   live,
   last,
   open,
@@ -1609,7 +1614,12 @@ const Turn = memo(function Turn({
 }: TurnProps) {
   const words = useSyncExternalStore(stream.subscribe, stream.read, stream.read)
   const said = (item: Of<'assistant'>) => words?.id === item.id ? words.text : item.text
-  const texts = sections
+  // Words with nothing in them to read, or nothing yet, leave the reply as it was before them: still at work, say.
+  const blank = (b: Block) => b.kind === 'text' && !shows(said(b.item), b.item.streaming)
+  const sections = written.some((s) => s.blocks.some(blank))
+    ? written.map((s) => ({ ...s, blocks: s.blocks.filter((b) => !blank(b)) })).filter((s) => s.blocks.length)
+    : written
+  const texts = written
     .flatMap((s) => s.blocks)
     .flatMap((b) => (b.kind === 'text' && b.item.text ? [said(b.item)] : []))
   const text = texts.map(proseOf).filter(Boolean).join('\n\n')
@@ -1678,6 +1688,8 @@ const Turn = memo(function Turn({
   const reply = live
     ? undefined
     : sections.flatMap((s) => s.blocks).findLast((b): b is Extract<Block, { kind: 'text' }> => b.kind === 'text')?.item
+  // The agent had nothing to say to you. (Where something else woke it, what did is there to see.)
+  const silent = !live && !woken && !reply && texts.some(saysNothing)
   const reactTo = onReact && reply?.text && (reply.rowId != null || last) ? reply : undefined
   const [tapAt, setTapAt] = useState<HTMLElement | null>(null)
   const closeTap = useCallback(() => setTapAt(null), [])
@@ -1763,7 +1775,6 @@ const Turn = memo(function Turn({
                   )
                 }
                 case 'text':
-                  if (!block.item.text) return null
                   return (
                     // Its words can be selected (a hold, on touch) and answered part by part, once
                     // they're all there.
@@ -1835,6 +1846,13 @@ const Turn = memo(function Turn({
       {needsLine && (
         <div className={cn(sections.length > 0 && 'mt-3')}>
           <Work items={[]} live hue={fallback?.hue ?? DEFAULT_HUE} seed={fallback?.id} />
+        </div>
+      )}
+
+      {/* (As far from what's above it as any line between messages.) */}
+      {silent && (
+        <div className={cn(sections.length ? 'mt-6' : 'pt-2', isNew && 'animate-fade')}>
+          <QuietLine>{NOTHING_TO_ADD}</QuietLine>
         </div>
       )}
 

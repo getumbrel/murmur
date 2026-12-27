@@ -211,6 +211,30 @@ it('keeps interim words out of a reply built from deltas', async () => {
   expect(spoken).toEqual(['Here.'])
 })
 
+it.each([
+  ['says so when the agent had nothing to say', '[SILENT]', 'Nothing to add.'],
+  ['says an answer that reads like a marker', 'No reply.', 'No reply.'],
+])('%s, not Hermes’s warning about it', async (_, written, said) => {
+  const { settings, start, ask, event, spoken } = await setup()
+  settings.answer = ''
+  await ask({ ...audio, id: await start() })
+  event().onEvent?.({ type: 'message.delta', session_id: 'live', payload: { text: written } })
+  event().onEvent?.({ type: 'message.complete', session_id: 'live', payload: { status: 'complete', text: '⚠️ The model returned only a silence marker.' } })
+  expect(spoken).toEqual([said])
+})
+
+it.each(['message.interim', 'tool.start'])('says what it told you beside a step, where it had nothing to add after (%s)', async (type) => {
+  const { settings, start, ask, event, spoken } = await setup()
+  settings.answer = ''
+  await ask({ ...audio, id: await start() })
+  const say = (type: string, text?: string) => event().onEvent?.({ type, session_id: 'live', payload: { text } })
+  say('message.delta', 'It’s up.')
+  say(type)
+  say('message.delta', '\n\n[SILENT]')
+  say('message.complete', '⚠️ The model returned only a silence marker.')
+  expect(spoken).toEqual(['It’s up.'])
+})
+
 it('keeps a failed turn readable if the agent check finishes after the deadline', async () => {
   const { start, ask, peek, agent, submitted } = await setup()
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

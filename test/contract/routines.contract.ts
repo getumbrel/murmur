@@ -13,7 +13,6 @@ import {
   failureIn,
   findingIn,
   findingsOf,
-  isQuiet,
   isRunBrief,
   madeIn,
   madeRoutine,
@@ -27,6 +26,7 @@ import {
   withNote,
   type RoutineNote,
 } from '@shared/routines.ts'
+import { isQuiet } from '@shared/silence.ts'
 import { liveAsk } from '@shared/live.ts'
 import { olderThan } from '../../shared/native-app.ts'
 import { ASKS_SINCE, keeping, readRoutineApproval } from '@shared/routine-approval.ts'
@@ -313,7 +313,7 @@ describe('a quiet run', () => {
   })
 
   it('is told apart the way Hermes tells it apart', async () => {
-    // The cases Murmur's port is tested with (shared/routines.test.ts),
+    // The cases Murmur's port is tested with (shared/silence.test.ts),
     // asked of Hermes's own gateway/response_filters.is_autonomous_silence_response.
     const answers = [
       '[SILENT]', ' [silent] ', 'SILENT', 'NO_REPLY', 'no reply', '*NO_REPLY*', '.SILENT.', '[静默]', '沉默',

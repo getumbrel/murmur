@@ -20,6 +20,7 @@ import { getChat, keepSpoken, send, stop as stopReply, useChats } from '@/state/
 import { showsThinking } from '@/state/thinking'
 import { HANGUP_NOTE } from '@shared/voice.ts'
 import { hangsUp, splitMessage, withoutHangup } from '@shared/message.ts'
+import { NOTHING_TO_ADD, saysNothing } from '@shared/silence.ts'
 import { appName, gather, umbrelTool, type Find, type Found } from '@/features/umbrel/finds'
 import { isMachineTool, placeScreens, type Screen, type Shot } from '@/features/machine/shots'
 import { ASK_TOOL, OPENS_PAGES, pastLabel, serverName, toolCategory } from '@/features/chat/tool-labels'
@@ -975,6 +976,8 @@ function follow(chatId: string, itemId: string, mine: number) {
       // Its goodbye: the voice has said one, so the call just ends once it's quiet.
       if (!bye) rest.forEach(say)
     }
+    // It had nothing to say: you hear that much, rather than wait for an answer.
+    if (replyDone && !answering && !bye && after.some((i) => i.kind === 'assistant' && saysNothing(i.text))) say(NOTHING_TO_ADD)
     if (replyDone) settle()
   }
   const stopWatching = useChats.subscribe(update)

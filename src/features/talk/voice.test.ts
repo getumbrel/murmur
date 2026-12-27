@@ -33,6 +33,14 @@ describe('speakable', () => {
     expect(new Sentences().take('Bye, talk soon! ::hangup', true)).toEqual(['Bye, talk soon!'])
   })
 
+  it('says nothing for a marker, and only the words beside one', () => {
+    expect(new Sentences().take('[SILENT]', true)).toEqual([])
+    const s = new Sentences()
+    expect(s.take('Friday it is, then.\n\n')).toEqual(['Friday it is, then.'])
+    expect(s.take('Friday it is, then.\n\nNO_RE')).toEqual([])
+    expect(s.take('Friday it is, then.\n\nNO_REPLY', true)).toEqual([])
+  })
+
   it('says links as "the link"', () => {
     expect(speakable('See https://umbrel.com/support for more.')).toBe('See the link for more.')
   })

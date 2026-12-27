@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askNote, askText, firstLine, groupAskNote, groupNote, replyNote, runNote } from './notes.ts'
+import { askNote, askText, firstLine, groupAskNote, groupNote, replyNote, runNote, type StoredMessage } from './notes.ts'
 
 const chat = { id: '20261014_101500_abc', profile: 'atlas' }
 
@@ -60,6 +60,49 @@ describe('replyNote', () => {
       { role: 'assistant', content: '' },
     ]
     expect(replyNote('Atlas', chat, messages)?.body).toBe('Finished')
+  })
+
+  describe('when the agent had nothing to say', () => {
+    const you = { role: 'user', content: 'Thanks!' }
+    const atWork = { role: 'assistant', content: null }
+    const backup = { role: 'user', content: '[IMPORTANT: Background process …]', display_kind: 'process_complete' }
+    const nova = { role: 'user', content: 'Message from 🤖 Nova (@nova): …', display_kind: 'internal_notification' }
+    const body = (...messages: StoredMessage[]) => replyNote('Atlas', chat, messages)?.body
+
+    it('says nothing either, whoever it was that spoke to it', () => {
+      for (const asked of [you, backup, nova])
+        for (const marker of ['[SILENT]', 'NO_REPLY', '`[SILENT]`\n'])
+          expect(body(asked, { role: 'assistant', content: marker }), marker).toBeUndefined()
+      expect(body(atWork, { role: 'assistant', content: '[SILENT]' })).toBeUndefined()
+    })
+
+    it('nor where Hermes hid the reply, whatever is in it', () => {
+      expect(body(nova, { role: 'assistant', content: '[SILENT]', display_kind: 'hidden' })).toBeUndefined()
+      expect(
+        body(
+          { role: 'user', content: 'one' },
+          { role: 'assistant', content: 'First answer' },
+          backup,
+          { role: 'assistant', content: 'Looking at the log.', display_kind: 'hidden' },
+          { role: 'assistant', content: 'NO REPLY', display_kind: 'hidden' },
+        ),
+      ).toBeUndefined()
+    })
+
+    it('quotes the answer it gave you before it noted something down', () => {
+      const answered = [{ role: 'assistant', content: 'Sam can make it on Friday.' }, { role: 'tool', content: '{"success": true}' }]
+      expect(body(you, ...answered, { role: 'assistant', content: '[SILENT]' })).toBe('Sam can make it on Friday.')
+      // (A long turn, whose beginning isn't among the messages read.)
+      expect(body(...answered, { role: 'assistant', content: '[SILENT]' })).toBe('Sam can make it on Friday.')
+      // Woken on its own, those were words to itself.
+      expect(body(backup, ...answered, { role: 'assistant', content: '[SILENT]' })).toBeUndefined()
+    })
+
+    it('still tells real words, without the marker beside them', () => {
+      expect(body(nova, { role: 'assistant', content: 'Your flight moved to 14:10.\n\nNO_REPLY' })).toBe('Your flight moved to 14:10.')
+      expect(body(backup, { role: 'assistant', content: '[SILENT]\n\nThe backup failed.' })).toBe('The backup failed.')
+      expect(body({ role: 'user', content: 'Did Sam write back?' }, { role: 'assistant', content: 'No reply.' })).toBe('No reply.')
+    })
   })
 })
 

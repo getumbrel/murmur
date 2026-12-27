@@ -9,8 +9,6 @@ import {
   findingIn,
   findingsOf,
   foldQuiet,
-  isQuiet,
-  isQuietExcerpt,
   isRunBrief,
   look,
   madeIn,
@@ -30,48 +28,6 @@ import {
   KEPT,
   type RunRow,
 } from './routines.ts'
-
-describe('quiet runs, as Hermes reads them', () => {
-  it('are a marker as the whole answer', () => {
-    for (const answer of ['[SILENT]', ' [silent] ', 'SILENT', 'NO_REPLY', 'no reply', '*NO_REPLY*', '.SILENT.', '[静默]', '沉默'])
-      expect(isQuiet(answer), answer).toBe(true)
-  })
-
-  it('or a marker on its own first or last line', () => {
-    expect(isQuiet('Nothing changed since this morning.\n[SILENT]')).toBe(true)
-    expect(isQuiet('NO_REPLY\n\nInbox is empty.')).toBe(true)
-  })
-
-  it('or one that opens the answer', () => {
-    expect(isQuiet('[SILENT] No new mail.')).toBe(true)
-  })
-
-  it('even wrapped as code, padded, or with invisible characters in it', () => {
-    for (const answer of ['`[SILENT]`', '```\n[SILENT]\n```', '`[SILENT]` Nothing new.', '[ SILENT ]', '[\u200bSILENT]'])
-      expect(isQuiet(answer), answer).toBe(true)
-  })
-
-  it('or damaged on the way: misspelt by a letter, or cut off', () => {
-    for (const answer of ['[SLENT]', '[SLIENT]', '[SILENT', '[SIL', '[', '[审核]']) expect(isQuiet(answer), answer).toBe(true)
-  })
-
-  it('but not one mid-sentence, a near miss or nothing at all', () => {
-    expect(isQuiet('The agent replied [SILENT] when there was nothing new.')).toBe(false)
-    expect(isQuiet('Silent retry succeeded')).toBe(false)
-    expect(isQuiet('[URGENT]')).toBe(false)
-    expect(isQuiet('[SILVER]')).toBe(false)
-    expect(isQuiet('[SLENT] and the rest of the news')).toBe(false)
-    expect(isQuiet('```\n[SILENT]\nmore\n```')).toBe(false)
-    expect(isQuiet('')).toBe(false)
-    expect(isQuiet('Good morning! Octopuses have three hearts.')).toBe(false)
-  })
-
-  it('read from a flattened one-line excerpt too', () => {
-    expect(isQuietExcerpt('[SILENT]')).toBe(true)
-    expect(isQuietExcerpt('Nothing changed since this morning. [SILENT]')).toBe(true)
-    expect(isQuietExcerpt('Your flight moved to 14:10.')).toBe(false)
-  })
-})
 
 describe('runs', () => {
   it('belong to the routine in their id', () => {

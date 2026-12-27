@@ -105,6 +105,22 @@ describe('a wake the agent had nothing to say about', () => {
   })
 })
 
+describe('an answer Hermes takes for the agent saying nothing', () => {
+  // Someone was waiting for it, so Hermes ends the turn with a warning in its place, but saves what the agent wrote.
+  const WARNING = '⚠️ The model returned only a silence marker for a message that needed a reply. Try again or rephrase.'
+
+  it.each(['No reply.', '[SILENT]'])('stays as it was written, as it is once the chat is opened again: %s', async (written) => {
+    const asked = user(1, 'Did Sam write back?')
+    expect(await opened(written, [asked])).toEqual(['user: Did Sam write back?'])
+    emit('message.start')
+    emit('message.delta', { text: `\n\n${written}` })
+    emit('message.complete', { text: WARNING, status: 'complete' })
+    const live = seen(getChat(written)!.items)
+    expect(live).toEqual(['user: Did Sam write back?', `assistant: ${written}`])
+    expect(await opened(`${written} again`, [asked, says(2, written)])).toEqual(live)
+  })
+})
+
 describe('a turn Hermes muted', () => {
   it('shows nothing, as it did when it ran', async () => {
     // A warning of its own that the person has switched off: every row of it is hidden, and marked so.

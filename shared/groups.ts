@@ -4,6 +4,7 @@
 
 import { titleCase } from './agents.ts'
 import { toNames, type Mentionable } from './mentions.ts'
+import { withoutSilence } from './silence.ts'
 
 type Actor = { kind: string; id: string; profile?: string; display_name?: string }
 
@@ -43,10 +44,9 @@ export const isGuest = (m: { target?: Seat | null }) => Boolean(m.target?.kind) 
 /** A guest's name: what the room calls it, else its handle, readably. */
 export const guestName = (m: { handle: string; display_name?: string }) => m.display_name?.trim() || titleCase(m.handle)
 
-/** Hide a reply while it's still on its way to being "(pass)". */
-export function visibleText(text: string) {
-  const t = text.trim()
-  if (!t) return ''
+/** What an agent says in a group: nothing when it passes ("(pass)", or a silence marker), or could still be about to. */
+export function visibleText(text: string, streaming = false) {
+  const t = withoutSilence(text, streaming).trim()
   if ('(pass)'.startsWith(t.toLowerCase()) || /^\(pass\)\.?$/i.test(t)) return ''
   return t
 }
@@ -72,14 +72,18 @@ export function liveFromLog(events: RoomEvent[], now = Date.now()) {
   return false
 }
 
+/** A message's words, as the group shows them. */
+function wordsOf(e: RoomEvent) {
+  const text = String(e.payload.text ?? '')
+  return e.kind === 'message.member' ? visibleText(text) : text
+}
+
 /** "Atlas: Sounds good" or "You: …", from the newest thing said; empty for a brand-new group. */
 export function lastLine(events: RoomEvent[], roster: Mentionable[]) {
-  const said = events.findLast(
-    (e) => e.kind === 'message.user' || (e.kind === 'message.member' && visibleText(String(e.payload.text ?? ''))),
-  )
+  const said = events.findLast((e) => e.kind === 'message.user' || (e.kind === 'message.member' && wordsOf(e)))
   if (!said) return ''
   const who = said.kind === 'message.user' ? 'You' : (roster.find((m) => m.id === memberOf(said))?.name ?? 'Someone')
-  const words = plain(toNames(String(said.payload.text ?? ''), roster))
+  const words = plain(toNames(wordsOf(said), roster))
   return `${who}: ${words || sentFiles(said.payload.attachments)}`.slice(0, 140)
 }
 

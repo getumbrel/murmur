@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hangsUp, plainLine, splitMessage } from './message.ts'
+import { hangsUp, plainLine, proseOf, splitMessage } from './message.ts'
 
 const kinds = (text: string) =>
   splitMessage(text).map((s) => (s.kind === 'media' ? `media:${s.path}` : s.kind))
@@ -129,5 +129,24 @@ describe('::hangup', () => {
     expect(hangsUp('Use ::preview{file="a.html"} for widgets.')).toBe(false)
     expect(hangsUp('Bye for now, and call back when you’re ready.')).toBe(false)
     expect(splitMessage('a::hangup_later')).toEqual([{ kind: 'md', text: 'a::hangup_later' }])
+  })
+})
+
+describe('a marker an agent says nothing with', () => {
+  it('is never shown, copied or found', () => {
+    for (const reply of ['[SILENT]', 'NO_REPLY\n', '[SILENT]\n::hangup']) {
+      expect(splitMessage(reply)).toEqual([{ kind: 'md', text: '' }])
+      expect(proseOf(reply)).toBe('')
+    }
+    expect(proseOf('Your flight moved to 14:10.\n\nNO_REPLY')).toBe('Your flight moved to 14:10.')
+  })
+
+  it('doesn’t flash while it’s being written', () => {
+    expect(splitMessage('[SIL', true)).toEqual([{ kind: 'md', text: '' }])
+    expect(splitMessage('Bye, talk soon!\n\nNO_RE', true)).toEqual([{ kind: 'md', text: 'Bye, talk soon!' }])
+  })
+
+  it('leaves the file it came after', () => {
+    expect(kinds('MEDIA:/opt/data/chart.png\n\nNO_REPLY')).toEqual(['media:/opt/data/chart.png'])
   })
 })

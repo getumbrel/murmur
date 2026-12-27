@@ -5,6 +5,8 @@
 import type { LiveAgent } from './live.ts'
 import { proseOf } from './message.ts'
 import { readRoutineApproval, routineAskLine } from './routine-approval.ts'
+import { saysNothing, withoutSilence } from './silence.ts'
+import { isYours, type Marked } from './wake.ts'
 
 export type Note = {
   title: string
@@ -54,19 +56,25 @@ const groupHref = (groupId: string) => `/group/${encodeURIComponent(groupId)}`
 // ── Replies ─────────────────────────────────────────────────────────────────
 
 /** A message as Hermes stores it. */
-export type StoredMessage = { role?: string | null; content?: string | null }
+export type StoredMessage = Partial<Marked>
 
 /**
  * An agent finished replying in a chat: titled with its name, quoting the
  * reply's first line. Nothing when it never answered the last message (it was
- * stopped, or failed), which the person either did themselves or will see.
- * `messages` are oldest first.
+ * stopped, or failed), which the person either did themselves or will see, nor
+ * when it had nothing to say: Hermes hid its last words, or they're only a
+ * marker (silence.ts). What it had told you by then is still quoted, but not
+ * words to itself in a turn you didn't begin. `messages` are oldest first.
  */
 export function replyNote(name: string, chat: { id: string; profile: string }, messages: StoredMessage[]): Note | null {
   const asked = messages.findLastIndex((m) => m.role === 'user')
   const answer = messages.slice(asked + 1).filter((m) => m.role === 'assistant')
-  if (!answer.length) return null
-  const said = answer.findLast((m) => m.content?.trim())?.content ?? ''
+  const last = answer.at(-1)
+  if (!last) return null
+  const said = answer.findLast((m) => m.display_kind !== 'hidden' && withoutSilence(m.content ?? '').trim())?.content ?? ''
+  const silent = last.display_kind === 'hidden' || saysNothing(last.content ?? '')
+  const woken = asked >= 0 && !isYours({ ...messages[asked], role: 'user' })
+  if (silent && (woken || !said)) return null
   return { title: title(name), body: firstLine(said) || 'Finished', tag: chatTag(chat.id), href: chatHref(chat) }
 }
 

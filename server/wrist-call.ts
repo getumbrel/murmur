@@ -5,6 +5,7 @@ import type http from 'node:http'
 import { stepRule } from '../shared/steps.ts'
 import { hangsUp } from '../shared/message.ts'
 import { chatHref, chatTag, type Note } from '../shared/notes.ts'
+import { finalWords, NOTHING_TO_ADD, saysNothing, withoutSilence } from '../shared/silence.ts'
 import { activeVoice, chainedVoice, HANGUP_NOTE, speakable, type ToolsetConfig } from '../shared/voice.ts'
 import { cookieValue, onSignOut } from './access.ts'
 import { onDrop } from './connection.ts'
@@ -70,6 +71,8 @@ class Call {
   private reply?: Buffer
   private answering = false
   private words = ''
+  // What it told you beside a step, which is the answer if nothing comes after.
+  private aside = ''
   private doing?: string
   private bye = false
   private more = false
@@ -97,7 +100,7 @@ class Call {
     this.socket?.close()
     this.parts = []
     this.reply = undefined
-    this.words = ''
+    this.words = this.aside = ''
     this.state = 'ended'
   }
 
@@ -227,28 +230,37 @@ class Call {
     switch (event.type) {
       case 'tool.start':
         this.doing = typeof p?.name === 'string' ? stepRule(p.name)?.label ?? 'Working' : 'Working'
+        this.setAside(this.words)
         this.wake?.()
         break
       case 'tool.complete': this.doing = undefined; break
       case 'message.delta': this.words = (this.words + text).slice(0, 64_000); break
-      case 'message.interim': this.words = ''; break
-      case 'message.complete':
+      case 'message.interim': this.setAside(this.words || text); break
+      case 'message.complete': {
         if (p?.continuing) return
         if (p?.status && p.status !== 'complete') return this.fail()
-        this.finish(text.trim() || this.words)
+        const reply = finalWords(this.words, text)
+        this.finish(withoutSilence(reply).trim() ? reply : this.aside || reply)
         break
+      }
       case 'error': this.fail()
     }
+  }
+
+  private setAside(words: string) {
+    this.aside = words.trim() || this.aside
+    this.words = ''
   }
 
   private finish(text: string, question = false) {
     this.answering = false
     this.question = question
     this.doing = undefined
-    this.words = ''
+    this.words = this.aside = ''
     this.bye = hangsUp(text)
     let say = speakable(text).trim()
     if (question) say = 'Open Murmur on your iPhone to answer.'
+    else if (saysNothing(text)) say = NOTHING_TO_ADD
     if (!say && this.bye) {
       // Keep the receipt until the watch asks again, even for a silent
       // goodbye that arrived after the first read.

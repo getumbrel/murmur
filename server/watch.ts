@@ -33,7 +33,6 @@ import {
   failureIn,
   findingIn,
   findingsOf,
-  isQuiet,
   isRunBrief,
   look,
   madeIn,
@@ -52,6 +51,7 @@ import {
   type RoutineNote,
   type RunRow,
 } from '../shared/routines.ts'
+import { isQuiet } from '../shared/silence.ts'
 import type { Hermes } from './hermes.ts'
 import { openSocket, RpcError, type HermesEvent } from './socket.ts'
 
@@ -99,7 +99,7 @@ type SessionRow = {
   end_reason?: string | null
   cron_job_id?: string | null
 }
-type MessageRow = StoredMessage & { display_kind?: string; id?: number; timestamp?: number; tool_name?: string | null }
+type MessageRow = StoredMessage & { id?: number; timestamp?: number; tool_name?: string | null }
 type JobRow = Reporting & { id: string; name?: string; prompt?: string; deliver?: unknown; last_status?: unknown; last_error?: unknown; last_failure?: unknown; failure_streak?: unknown; last_run_at?: unknown; origin?: unknown }
 type WireMember = {
   member_id: string
@@ -125,6 +125,10 @@ const q = encodeURIComponent
 
 /** How often a note is written again on top of someone else's write (Murmur in a browser, Hermes Desktop). */
 const TRIES = 3
+
+/** Hermes hides a reply nobody asked for until it knows whether there's anything in it: this one it doesn't yet. */
+const heldBack = (reply: MessageRow) =>
+  !!(reply.display_metadata as { pending_silence_turn?: unknown } | null | undefined)?.pending_silence_turn
 
 // Compare every runtime before asking what the newest one is doing.
 // A tie or a missing start among competing turns is not a choice.
@@ -698,15 +702,19 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
       const seen = identity && (identity === chat.told || identity === chat.baseline)
       if (seen && since) return
       const note = !seen && await from(owner.profile, replyNote(await nameOf(owner.profile), { id: chat.key, profile: owner.profile }, messages))
-      if (!note && attempt < 2) continue
-      if (!note && since) return
+      // The agent had its last word and it isn't one for you: the turn's over all the same.
+      const silent = !note && !seen && !!answer && answer === messages.at(-1) && !heldBack(answer)
+      if (!note && !silent && attempt < 2) continue
+      if (!note && !silent && since) return
 
       if (!note) {
         const current = await readTurns(chat.key)
         const row = current.get(chat.key)
         if (current.has(chat.key) && (!row || row.status !== 'idle')) return 'retry'
         if (await answered(chat)) return 'retry'
-        return tell({ kind: 'ended', tag: chatTag(chat.key) }, chat.turn)
+        const result = await tell({ kind: 'ended', tag: chatTag(chat.key) }, chat.turn)
+        if (result !== 'retry') chat.told = identity
+        return result
       }
       // Ask next can already be running by the time history arrives.
       // The sender chooses the live state separately from the saved reply.

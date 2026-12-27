@@ -122,11 +122,14 @@ describe('the last thing said in a chat', () => {
 
   it('is never a reply that chose to say nothing', () => {
     const rows = [you('Anything new?'), agent('Two new emails from Sam.'), you('Check again', { timestamp: 30 })]
-    for (const quiet of ['[SILENT]', '`[SILENT]`', 'NO_REPLY', '[SILENT]\nNothing since this morning.', '  ']) {
+    for (const quiet of ['[SILENT]', '`[SILENT]`', 'NO_REPLY', '  ']) {
       expect(saidIn([...rows, agent(quiet, { timestamp: 40 })])).toMatchObject({ text: 'Check again', by: 'you' })
     }
-    // A marker buried in a sentence is content.
+    // Words beside a marker are still said, one buried in a sentence is content, and an answer can read like one.
+    expect(saidBy(agent('[SILENT]\nNothing since this morning.'))?.text).toBe('Nothing since this morning.')
+    expect(saidBy(agent('Sam moved it to Friday.\n\nNO_REPLY'))?.text).toBe('Sam moved it to Friday.')
     expect(saidBy(agent('I answer [SILENT] when there’s nothing to report.'))?.by).toBe('agent')
+    expect(saidBy(agent('No reply.'))?.text).toBe('No reply.')
   })
 
   it('is never a reply with nothing in it to read: a rule across the page, or characters nobody can see', () => {
