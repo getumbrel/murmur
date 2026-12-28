@@ -63,7 +63,7 @@ import { sameRunning, stillRunning, type Kept, type Running } from '@/features/c
 import { spokenIds } from '@/features/talk/spoken'
 import { notedBy, offeredIn, startedFrom, toldBy, type Told } from '@shared/projects.ts'
 import { along, madeRoutine, proposedRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'
-import { keeping, keptOf } from '@shared/routine-approval.ts'
+import { isOffer, keeping, keptOf } from '@shared/routine-approval.ts'
 import { finalWords } from '@shared/silence.ts'
 import { reportHere, reportKept } from '@/state/routines'
 import { agentRemoved, deletedChats, keepChat, keptChat, onForgetKeptFor, recoverySlot, stillOn } from '@/state/kept'
@@ -4653,7 +4653,7 @@ function onEvent(ev: GatewayEvent) {
         items: c.items.flatMap((i) => {
           if ((i.kind === 'approval' || i.kind === 'secret') && i.requestId === reqId && i.status === 'pending')
             // (A routine's suggestion goes too when you say something else instead: it's withdrawn, not late.)
-            return elsewhere || (i.kind === 'approval' && i.routine && !missed) ? [] : [{ ...i, status: 'expired' as const }]
+            return elsewhere || (i.kind === 'approval' && i.routine && !missed) ? [] : late(i)
           if (i.kind === 'clarify' && i.requestId === reqId && i.status === 'pending')
             return missed ? [{ ...i, status: 'missed' as const }] : []
           return [i]
@@ -4710,6 +4710,9 @@ const isAsking = (i: ChatItem): i is Extract<ChatItem, { kind: 'approval' | 'cla
   (i.kind === 'approval' || i.kind === 'clarify' || i.kind === 'secret') && i.status === 'pending'
 
 const hasPending = (items: ChatItem[]) => items.some(isAsking)
+
+/** One you didn't answer in time says so, but not Hermes's own offer of a routine: nobody asked for it, so it just goes. */
+const late = (i: Extract<ChatItem, { kind: 'approval' | 'secret' }>): ChatItem[] => (i.kind === 'approval' && isOffer(i.routine) ? [] : [{ ...i, status: 'expired' }])
 
 /** Side questions, command cards and what waits for the reply to end sit beside the conversation: a reply carries on past them. */
 const isSide = (i: ChatItem) => i.kind === 'aside' || i.kind === 'command' || i.kind === 'next'
@@ -4819,7 +4822,7 @@ function cancelApprovals(payload: P, hermes = firstHermes()) {
   if (!items.some(hit)) return
   for (const i of items) if (hit(i)) requests.delete(requestKey(id, i.requestId))
   patch(id, (c) => {
-    const next = c.items.map((i): ChatItem => (hit(i) ? { ...i, status: 'expired' } : i))
+    const next = c.items.flatMap((i): ChatItem[] => (hit(i) ? late(i) : [i]))
     const stillAsking = next.some(isAsking)
     return { status: c.status === 'waiting' && !stillAsking ? 'working' : c.status, items: next }
   })

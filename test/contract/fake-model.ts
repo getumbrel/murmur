@@ -28,6 +28,9 @@
 //   [[tokens: n once]]     the same, for the first step of a reply that calls
 //                          tools (Hermes summarizes before the reply's next step)
 //   [[slow summary: ms]]   anywhere in the chat: Hermes's summary of it takes `ms`
+//   [[again: {json}]]      when Hermes asks, after its answer, whether you'd want
+//                          that done again (1.1.2, `cron/routine_offer.py`):
+//                          yes, as this routine ({name, schedule, prompt})
 //
 // Anything else gets "pong". Requests without tools (titles and other side
 // calls Hermes makes) always get a short plain answer. Every request is kept,
@@ -114,6 +117,11 @@ function decide(body: Body): Reply {
   }
 
   const lastUser = newestAsk(body)
+  // Hermes's own question once a reply is over, which nobody sees and the chat doesn't keep.
+  if (lastUser.startsWith('(Automatic check after your reply')) {
+    const before = textOf(messages.slice(0, userAt).findLast((m) => m.role === 'user')?.content)
+    return { kind: 'text', text: before.match(/\[\[again:\s*(\{[\s\S]*?\})\s*\]\]/)?.[1] ?? 'NONE' }
+  }
   const silent = /\[\[silent\]\]/.test(lastUser)
   if (last?.role === 'tool') return { kind: 'text', text: silent ? '[SILENT]' : '[[tool done]]' }
 

@@ -1,9 +1,9 @@
-// The cards are Hermes 1.1.1's own, word for word (test/contract/routines.contract.ts meets them live).
+// The cards are Hermes's own, word for word: 1.1.1's, and 1.1.2's for what it offers (test/contract/routines.contract.ts meets them live).
 import { describe, expect, it } from 'vitest'
 import { approvalText } from './approval-text.ts'
 import { liveAsk, pageAsk } from './live.ts'
 import { askText } from './notes.ts'
-import { changedSchedule, keeping, keptOf, readRoutineApproval, routineAskLine } from './routine-approval.ts'
+import { changedSchedule, isOffer, keeping, keptOf, readRoutineApproval, routineAskLine } from './routine-approval.ts'
 
 const NOW = Date.UTC(2026, 11, 25, 12)
 const read = (command: string, description: string, jobs?: unknown) => readRoutineApproval({ command, description, jobs }, NOW)
@@ -64,6 +64,42 @@ describe('a routine to set up', () => {
       routines: [{ schedule: { kind: 'once', run_at: '2026-12-26T15:30Z' }, first: '2026-12-26T15:30Z' }],
     })
   })
+  it('knows a schedule in the agent’s own words, as Hermes takes them', () => {
+    const asked = (when: string) => {
+      const found = read('<cronjob_manage> (schedule "News")', `Schedule "News" (${when}, first run Mon Dec 28 08:00 UTC, 3 runs, last Wed Dec 30 08:00 UTC): Sum up the news; only looks things up, never acts; results go to inbox${why}`)
+      return found?.kind === 'new' ? found.routines[0] : undefined
+    }
+    const cron = (when: string) => {
+      const found = asked(when)
+      expect(found).toMatchObject({ first: '2026-12-28T08:00Z', times: 3, prompt: 'Sum up the news' })
+      return found?.schedule?.kind === 'cron' ? found.schedule.expr : undefined
+    }
+    expect(cron('every weekday at 8am')).toBe('0 8 * * 1-5')
+    expect(cron('Every Friday at 4:30 PM')).toBe('30 16 * * 5')
+    expect(cron('daily at noon')).toBe('0 12 * * *')
+    expect(cron('weekends 12:15am')).toBe('15 0 * * 0,6')
+    expect(cron('every monday, wednesday, and fri 18:30')).toBe('30 18 * * 1,3,5')
+    expect(cron('every day at midnight Europe/Berlin')).toBe('0 0 * * *')
+    // One it has no words for says only when it starts.
+    expect(cron('whenever it rains')).toBeUndefined()
+    expect(changedSchedule('every tuesday at 7')).toEqual({ kind: 'cron', expr: '0 7 * * 2' })
+  })
+
+  it('knows one Hermes offers by itself from one the agent suggests', () => {
+    const news = '"Morning news" (every weekday at 8am, first run Mon Dec 28 08:00 UTC, runs until you stop it): Sum up the news.; tools: terminal, web; runs on your main model, Fake Small; results go to inbox'
+    const found = read('<cronjob_manage> (schedule "Morning news")', `Schedule ${news}\nWhy: you just had this done once; Hermes can repeat it for you\nNote: it can use terminal`)
+    expect(found).toEqual({
+      kind: 'new',
+      pick: false,
+      offered: true,
+      routines: [{ name: 'Morning news', schedule: { kind: 'cron', expr: '0 8 * * 1-5' }, first: '2026-12-28T08:00Z', prompt: 'Sum up the news.', tools: ['terminal'] }],
+    })
+    expect(isOffer(found)).toBe(true)
+    // What you said can say the same.
+    expect(isOffer(read('<cronjob_manage> (schedule "Morning news")', `Schedule ${news}\nWhy: you said "you just had this done once"`))).toBe(false)
+    expect(isOffer(read(change.command, change.description))).toBe(false)
+  })
+
   it('goes by the agent’s clock, and says so when that’s still UTC', () => {
     const at = (zone: string) => read('<cronjob_manage> (schedule "Call")', `Schedule "Call" (once, Sat Dec 26 15:30 ${zone}): Remind me to call; only looks things up, never acts; results go to inbox${why}`)
     expect(at('PST')).toMatchObject({ routines: [{ first: '2026-12-26T15:30' }] })

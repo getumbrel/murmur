@@ -3,7 +3,7 @@ import { emit, history, requests, resume } from './fake-hermes'
 import type { ServerRequest } from '@/hermes/gateway'
 import type { ChatItem } from '@/features/chat/types'
 
-// Routines an agent suggests (Hermes 1.1): the card at the end of its reply, and what becomes of them.
+// Routines an agent suggests (Hermes 1.1), or Hermes itself (1.1.2): the card at the end of a reply, and what becomes of them.
 
 const { answerApproval, getChat, openChat, wireChats } = await import('./chats')
 
@@ -21,6 +21,21 @@ async function suggested(...names: string[]) {
     emit('tool.complete', { tool_id: name, name: 'cronjob_manage', result: { success: true, proposed: true, name, message: 'Asked at the end.' } })
   }
   emit('message.delta', { text: 'Every morning, then:' })
+  return ask(id, names)
+}
+
+/** A chat that just finished something, with Hermes's offer to do it again under the reply. */
+async function offered(name: string) {
+  const id = `s${++n}`
+  await openChat(id, 'default')
+  emit('message.start')
+  emit('tool.start', { tool_id: 'look', name: 'web_search', args: { query: 'news' } })
+  emit('tool.complete', { tool_id: 'look', name: 'web_search', result: { success: true } })
+  emit('message.delta', { text: 'Three things today.' })
+  return ask(id, [name], 'you just had this done once; Hermes can repeat it for you')
+}
+
+function ask(id: string, names: string[], why = 'you said "hi"') {
   requests.some((fn) =>
     fn({
       id: `ap${n}`,
@@ -31,7 +46,7 @@ async function suggested(...names: string[]) {
         kind: 'approval',
         approval_kind: 'schedule',
         command: `<cronjob_manage> (schedule "${names[0]}")`,
-        description: names.length > 1 ? 'Schedule these jobs:' : `Schedule ${summary(names[0])}\nWhy: you said "hi"`,
+        description: names.length > 1 ? 'Schedule these jobs:' : `Schedule ${summary(names[0])}\nWhy: ${why}`,
         choices: ['once', 'deny', 'session', 'always'],
         ...(names.length > 1 && { jobs: names.map((name, i) => ({ index: i + 1, name, summary: summary(name) })) }),
       },
@@ -112,4 +127,16 @@ it('goes when you say something else instead, and says so when it waited too lon
   const late = await suggested('Water the plants')
   emit('request.cancel', { id: late.request, method: 'approval', reason: 'timeout' })
   expect(card(late.id)).toMatchObject({ status: 'expired' })
+})
+
+it('goes without a word when nobody took up Hermes’s own offer, and is set up like any other when you do', async () => {
+  const left = await offered('Morning news')
+  expect(card(left.id)).toMatchObject({ title: 'Set up this routine?', command: 'Morning news', routine: { offered: true } })
+  emit('request.cancel', { id: left.request, method: 'approval', reason: 'timeout' })
+  expect(getChat(left.id)!.items.map((i) => i.kind)).toEqual(['tool', 'assistant'])
+
+  const taken = await offered('Morning news')
+  answerApproval(taken.id, taken.request, 'once')
+  emit('status.update', { kind: 'schedule_outcome', text: 'Saved: "Morning news"' })
+  await vi.waitFor(() => expect(card(taken.id)).toMatchObject({ status: 'approved', settled: true }))
 })

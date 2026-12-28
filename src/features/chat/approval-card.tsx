@@ -12,7 +12,7 @@ import type { SendApproval } from '@shared/mail-approval.ts'
 import { cardFromLabel } from '@/state/vault'
 import { CardFace } from '@/features/vault/card-face'
 import { SiteIcon } from '@/features/vault/site-icon'
-import { keptOf, type RoutineApproval } from '@shared/routine-approval.ts'
+import { isOffer, keptOf, type RoutineApproval } from '@shared/routine-approval.ts'
 import { placeOf, type FileChange, type WriteApproval } from '@shared/write-approval.ts'
 import { RoutinePreview, SetUp } from './routine-ask'
 import type { ApprovalChoice, CardPayment, ChatItem } from './types'
@@ -79,7 +79,7 @@ export const ApprovalCard = memo(function ApprovalCard({
       {pending ? (
         <Card key={item.ask?.key} item={item} hue={hue} seed={seed} onApprove={onApprove} onStopAsking={onStopAsking} />
       ) : (
-        <Settled item={item} seed={suggested ? seed : undefined}>
+        <Settled item={item} seed={suggested || isOffer(item.routine) ? seed : undefined}>
           <Receipt item={item} fresh={watched.current} />
         </Settled>
       )}

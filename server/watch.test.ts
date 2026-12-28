@@ -433,6 +433,38 @@ describe('chats', () => {
     ])
   })
 
+  it('tells the answer, not Hermes’s offer to do it again that waits under it', async () => {
+    const { state, told, watcher } = fakeHermes()
+    state.sessions.atlas = [{ id: 'c8' }]
+    state.live = [{ id: 'rt8', session_key: 'c8', status: 'working' }]
+    await watcher.chats()
+    state.messages.c8 = [{ role: 'user', content: 'What’s in the news?' }, { role: 'assistant', content: 'Three things today.', timestamp: 2 }]
+    state.live = [{ id: 'rt8', session_key: 'c8', status: 'waiting' }]
+    const card = (why: string) => ({
+      command: '<cronjob_manage> (schedule "Morning news")',
+      description: `Schedule "Morning news" (every weekday at 8am, first run Mon Dec 28 08:00 UTC, runs until you stop it): Sum up the news.; only looks things up, never acts; results go to inbox\nWhy: ${why}`,
+      choices: ['once', 'deny'],
+    })
+    state.open.rt8 = [{ id: 'srq-1', method: 'approval', params: card('you just had this done once; Hermes can repeat it for you') }]
+    await watcher.chats()
+    await watcher.chats()
+    const answer = { kind: 'note', note: { title: 'Atlas', body: 'Three things today.', tag: 'murmur:chat:c8', href: '/chat/atlas/c8', agent: atlas, from: ['atlas'] } }
+    expect(told).toEqual([answer])
+    expect(await watcher.selection('c8')).toEqual({ state: 'gone' })
+    // Taken up or not, that's the end of the turn, and the answer isn't told again.
+    state.open.rt8 = []
+    state.live = [{ id: 'rt8', session_key: 'c8', status: 'idle' }]
+    await watcher.chats()
+    expect(told).toEqual([answer, { kind: 'ended', tag: 'murmur:chat:c8' }])
+
+    // One the agent suggests is what it's waiting on you for.
+    state.live = [{ id: 'rt8', session_key: 'c8', status: 'waiting' }]
+    state.open.rt8 = [{ id: 'srq-2', method: 'approval', params: card('you said "every morning"') }]
+    await watcher.chats()
+    expect(told.at(-1)).toMatchObject({ kind: 'ask', note: { body: 'Set up “Morning news”?' } })
+    expect(await watcher.selection('c8')).toMatchObject({ state: 'asking' })
+  })
+
   it('leaves out what Murmur can’t answer, groups’ own chats and routine runs', async () => {
     const { state, told, watcher } = fakeHermes()
     state.sessions.atlas = [{ id: 'c7' }, { id: 'run1', source: 'cron' }]

@@ -33,15 +33,22 @@ export type AskedRoutine = {
 export type RoutineChange = { field: string; was: string; now: string }
 
 export type RoutineApproval =
-  /** `pick`: it's one card for several, and an answer says which to keep. */
-  | { kind: 'new'; routines: AskedRoutine[]; pick: boolean }
+  /**
+   * `pick`: it's one card for several, and an answer says which to keep. `offered`: it's Hermes's own idea,
+   * to do again what a reply just did (1.1.2, cron/routine_offer.py). Nothing in the reply speaks of it.
+   */
+  | { kind: 'new'; routines: AskedRoutine[]; pick: boolean; offered?: true }
   | { kind: 'change'; name: string; changes: RoutineChange[]; /** Its next run then. */ next?: string }
 
 // The stand-in Hermes puts where a command goes. A terminal could never run it.
 const ASKED = /^<cronjob_manage> \((schedule|change) "([\s\S]*)"\)$/
+/** Why Hermes asks, when it's its own idea. Otherwise it quotes what you said. */
+const OFFERS = '\nWhy: you just had this done once'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+// The days Hermes takes in one word, as cron has them.
+const TOGETHER: Record<string, string> = { day: '*', daily: '*', everyday: '*', weekday: '1-5', weekdays: '1-5', weekend: '0,6', weekends: '0,6' }
 
 /** The routines an approval asks to set up, or the one it asks to change. Undefined when it isn't about one. */
 export function readRoutineApproval(
@@ -61,8 +68,12 @@ export function readRoutineApproval(
   const several = Array.isArray(jobs) ? jobs.map((j) => (j && typeof j === 'object' ? (j as Record<string, unknown>) : {})) : []
   if (several.length)
     return { kind: 'new', pick: true, routines: several.map((j) => readRoutine(String(j.name ?? ''), String(j.summary ?? ''), now)) }
-  return { kind: 'new', pick: false, routines: [readRoutine(name, said.replace(/^Schedule /, ''), now)] }
+  const offered = why >= 0 && description.startsWith(OFFERS, why)
+  return { kind: 'new', pick: false, routines: [readRoutine(name, said.replace(/^Schedule /, ''), now)], ...(offered && { offered }) }
 }
+
+/** Hermes's own idea, under a reply that says nothing of it. */
+export const isOffer = (asked: RoutineApproval | undefined) => asked?.kind === 'new' && !!asked.offered
 
 /** Its names, in a line: "Water the plants", "Water the plants and Pay rent". */
 export const routineNames = (asked: RoutineApproval) =>
@@ -83,11 +94,13 @@ function readRoutine(name: string, summary: string, now: number): AskedRoutine {
 }
 
 function readWhen(text: string, now: number): Partial<AskedRoutine> {
-  const [when, ...more] = text.split(', ')
-  if (when === 'once') {
-    const run_at = instant(more.join(', '), now)
+  const once = /^once, (.+)$/.exec(text)
+  if (once) {
+    const run_at = instant(once[1], now)
     return run_at ? { schedule: { kind: 'once', run_at }, first: run_at } : {}
   }
+  // (Days have commas of their own: "every monday, wednesday at 9am, first run…".)
+  const [when, ...more] = text.split(/, (?!(?:and )?(?:sun|mon|tue|wed|thu|fri|sat))/i)
   const out: Partial<AskedRoutine> = {}
   const schedule = readSchedule(when)
   if (schedule) out.schedule = schedule
@@ -102,12 +115,24 @@ function readWhen(text: string, now: number): Partial<AskedRoutine> {
   return out
 }
 
-/** Hermes's wording of a schedule: a cron line or "every 30m", then its timezone when it has its own. */
+/** Hermes's wording of a schedule: a cron line, "every 30m" or the agent's own words, then its timezone when it has its own. */
 function readSchedule(text: string): AskedSchedule | undefined {
   const every = /^every (\d+)m(?: \S+)?$/.exec(text)
   if (every) return { kind: 'interval', minutes: Number(every[1]) }
   const cron = /^((?:[\d*/,-]+ ){4}[\w*/,-]+)(?: \S+)?$/.exec(text)
-  return cron ? { kind: 'cron', expr: cron[1] } : undefined
+  const expr = cron?.[1] ?? cronOf(text) ?? cronOf(text.replace(/ \S+$/, ''))
+  return expr ? { kind: 'cron', expr } : undefined
+}
+
+/** Days and a time in words, the ones Hermes takes: "every weekday at 8am", "mon, wed and fri 18:30". As cron has them. */
+function cronOf(words: string): string | undefined {
+  const said = /^(?:every )?([a-z ]+?)(?: at)? (?:(noon|midday)|midnight|(\d{1,2})(?::(\d{2}))? ?(am|pm)?)$/.exec(words.toLowerCase().replace(/[\s,]+/g, ' '))
+  if (!said) return undefined
+  const [, on, noon, h = noon ? 12 : 0, minute = 0, half] = said
+  const days = on.split(' ').filter((d) => d !== 'and').map((d) => DAYS.findIndex((day) => d.startsWith(day.toLowerCase())))
+  const dow = TOGETHER[on] ?? (days.includes(-1) ? undefined : [...new Set(days)].join(','))
+  const hour = half ? (Number(h) % 12) + (half === 'pm' ? 12 : 0) : Number(h)
+  return dow && `${Number(minute)} ${hour} * * ${dow}`
 }
 
 /**

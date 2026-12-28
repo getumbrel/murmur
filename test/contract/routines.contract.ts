@@ -5,7 +5,7 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest'
 import {
   along,
   deliversElsewhere,
@@ -42,7 +42,8 @@ import { isUnread, useSeen } from '@/state/seen'
 import { placeLastChats, toAgent, type Profile } from '@/state/agents'
 import { parseUserMessage } from '@/features/media/parse'
 import { GATEWAY, UMBREL_IMAGE, agentName, api, connect, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
-import { toolsTag, UMBREL_KEY, UMBREL_MACHINE } from './fake-model'
+import { MODELS, toolsTag, UMBREL_KEY, UMBREL_MACHINE } from './fake-model'
+import { createWatcher, type Moment } from '../../server/watch.ts'
 
 const agent = agentName('routines')
 const p = q(agent)
@@ -524,6 +525,75 @@ describe.runIf(ASKS)('a routine an agent suggests', () => {
     asked.respond({ choice: 'once' })
     await over()
     expect((await api.get<Job>(job(tea.id))).prompt).toBe('Remind me about green tea')
+  })
+})
+
+// Hermes itself offers to do again what a reply just did (1.1.2, cron/routine_offer.py). So far that's a test of
+// theirs, for some new machines and never with a model at home: so the machine here is told it's in it, and the
+// agent's model is at a public address.
+describe.runIf(!olderThan(inject('hermes').version, '1.1.2'))('a routine Hermes offers', () => {
+  const brief = agentName('offers')
+  const news = { name: 'Morning news', schedule: 'every weekday at 8am', prompt: 'Sum up the news.' }
+  const ask = `What’s in the news? [[tool: session_search {"query":"news"}]] [[again: ${JSON.stringify(news)}]]`
+  const root = (script: string) => promisify(execFile)('docker', ['exec', '-u', 'root', inject('hermes').container, 'sh', '-c', script])
+  const theirTest = '/opt/data/experiments.json'
+  let mine: Socket
+
+  beforeAll(async () => {
+    await root(`sed -n 's/host\\.docker\\.internal/models.example.com/p' /etc/hosts >> /etc/hosts; echo '{"routine_offer": "on"}' > ${theirTest}; chmod 644 ${theirTest}`)
+    await socket.request('profiles.create', { name: brief, share_auth: true }, 120_000)
+    const base_url = inject('model').forHermes.replace('host.docker.internal', 'models.example.com')
+    await api.post(`/api/providers/custom-endpoints?${q(brief)}`, { id: '', name: 'Elsewhere', base_url, model: MODELS[0], models: MODELS, make_default: true })
+  })
+  afterAll(async () => {
+    await root(`rm -f ${theirTest}`)
+    await removeAgent(brief)
+  })
+  beforeEach(async () => {
+    mine = await connect((r) => (r.method === 'approval' ? true : undefined))
+  })
+  afterEach(() => mine?.close())
+
+  it('is asked about in full under a reply that says nothing of it, and a yes sets it up there', async () => {
+    const chat = await newChat(mine, brief)
+    await mine.request('prompt.submit', { session_id: chat.runtime, text: ask, profile: brief })
+    const asked = await mine.serverRequest('approval')
+    const card = readRoutineApproval(asked.params as object)
+    expect(card).toMatchObject({
+      kind: 'new',
+      offered: true,
+      routines: [{ name: 'Morning news', schedule: { kind: 'cron', expr: '0 8 * * 1-5' }, first: expect.stringMatching(/T08:00Z?$/), prompt: 'Sum up the news.' }],
+    })
+    asked.respond({ choice: 'once' })
+    await mine.until('the outcome', () => mine.of(chat.runtime).find((e) => e.type === 'status.update' && (e.payload as { kind?: string }).kind === 'schedule_outcome'))
+    const made = (await api.get<Job[]>(`/api/cron/jobs?${q(brief)}`)).find((j) => j.name === 'Morning news')!
+    expect(made).toMatchObject({ schedule: { kind: 'cron', expr: '0 8 * * 1-5' } })
+    if (GATEWAY) expect(madeIn(made)).toBe(chat.stored)
+  })
+
+  it('waits under the answer, which is what a phone hears of', async () => {
+    const moments: Moment[] = []
+    const watch = createWatcher({
+      call: (method, params) => mine.request(method, params),
+      get: (path) => api.get(path).catch(() => null),
+      tell: (moment) => void moments.push(moment),
+    })
+    await watch.chats()
+    const chat = await newChat(mine, brief)
+    // (Asked another way: Hermes offers each thing once.)
+    await mine.request('prompt.submit', { session_id: chat.runtime, text: `And this evening? ${ask}`, profile: brief })
+    await watch.chats()
+    const asked = await mine.serverRequest('approval')
+    for (let i = 0; i < 3; i++) await watch.chats()
+    const tag = `murmur:chat:${chat.stored}`
+    expect(moments).toEqual([{ kind: 'note', note: expect.objectContaining({ body: '[[tool done]]', tag }) }])
+    expect(await watch.selection(chat.stored)).toEqual({ state: 'gone' })
+
+    const from = mine.events.length
+    asked.respond({ choice: 'deny' })
+    await mine.until('the turn to end', () => mine.events.slice(from).find((e) => e.type === 'message.complete' && e.session_id === chat.runtime))
+    for (const end = Date.now() + 20_000; watch.busy() && Date.now() < end; await sleep(300)) await watch.chats()
+    expect(moments.slice(1)).toEqual([{ kind: 'ended', tag }])
   })
 })
 

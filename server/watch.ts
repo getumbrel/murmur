@@ -26,6 +26,7 @@ import { hexHue, hueFor } from '../shared/hues.ts'
 import { agentName, titleCase, type NamedProfile } from '../shared/agents.ts'
 import { guestName, isGuest, joinNames, lastLine, liveFromLog, TERMINAL, type RoomEvent } from '../shared/groups.ts'
 import { askNote, askText, chatTag, groupAskNote, groupNote, groupTag, replyNote, runNote, type Note, type StoredMessage } from '../shared/notes.ts'
+import { isOffer, readRoutineApproval } from '../shared/routine-approval.ts'
 import {
   couldntRun,
   deliversElsewhere,
@@ -293,9 +294,9 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
 
   // ── Chats ─────────────────────────────────────────────────────────────────
 
-  type Live = { profile?: string; key: string; turn?: string; since?: number; title?: string; count: number; busy: boolean; ask?: string; decision?: string; detail?: string; told?: string; owed?: { note: Note; turn?: string; identity?: string }; baseline?: string | number; absent?: number; pending?: number }
+  type Live = { profile?: string; key: string; turn?: string; since?: number; title?: string; count: number; busy: boolean; ask?: string; decision?: string; detail?: string; offer?: string; told?: string; owed?: { note: Note; turn?: string; identity?: string }; baseline?: string | number; absent?: number; pending?: number }
 
-  /** Live chats by their live id, as last seen: how many messages each held, whether it was busy, the ask it waits on, the reply last told. */
+  /** Live chats by their live id, as last seen: how many messages each held, whether it was busy, the ask it waits on, Hermes's offer under its reply, the reply last told. */
   const live = new Map<string, Live>()
   let looked = 0
   // A runtime missing from the first complete list after an outage
@@ -544,7 +545,7 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
       const detail = !ask ? undefined : turn
         ? { ...ask, key: createHash('sha256').update(JSON.stringify([card, id, turn])).digest('base64url') }
         : { key: ask.key, words: ask.words }
-      return { ...selected, card, detail }
+      return { ...selected, card, detail, offer: selected.method === 'approval' && isOffer(readRoutineApproval({ ...selected.params })) }
     }
     const selected = choose(res)
     if (!selected) return
@@ -583,6 +584,8 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
     const latest = (await readTurns(key, row.profile)).get(key)
     if (latest?.status !== 'waiting' || latest.id !== row.id || latest.turn_started_at !== row.turn_started_at) return
     if (!request) return { state: 'working' as const }
+    // The reply is over, whatever comes of the offer under it.
+    if (request.offer) return { state: 'gone' as const }
     if (!await request.stillOpen()) return
     return { state: 'asking' as const, ask: request.detail, card: request.card }
   }
@@ -634,6 +637,12 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
   async function asking(row: LiveRow, chat: Live) {
     const request = await firstRequest(row, chat.key)
     if (!request) return answered(chat)
+    // Hermes offers to do again what the reply just did, before the reply has been told: that's the news.
+    if (request.offer) {
+      const result = request.id === chat.offer ? undefined : await finished(chat)
+      if (result !== 'retry') chat.offer = request.id
+      return result
+    }
     const p = request.params ?? {}
     const detail = request.detail
     if (!await request.stillOpen()) return 'retry'

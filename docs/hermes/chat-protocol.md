@@ -674,6 +674,22 @@ The agent then continues the turn and explains the outcome.
 - `approval.pending` leaves `file_diff` out. The request itself, `session.resume`'s `prompts` and a group's request have it.
 - `shared/write-approval.ts` reads all of it.
 
+**A routine** the agent wants to keep, since 1.1, and one Hermes offers by itself, since 1.1.2 [live]:
+
+```json
+"command":"<cronjob_manage> (schedule \"Morning news\")","optional":true,"timeout_s":300,
+"description":"Schedule \"Morning news\" (every weekday at 8am, first run Mon Dec 28 08:00 UTC, runs until you stop it): Sum up the news.; only looks things up, never acts; runs on your main model, …; results go to inbox\nWhy: you just had this done once; Hermes can repeat it for you"
+```
+
+- When it runs is a cron line, `every 30m`, or days and a time as the agent put them. `shared/routine-approval.ts` reads them all.
+- An offer (`cron/routine_offer.py`) comes after a reply you asked for that used a tool, once that's saved. Hermes asks the
+  chat's model a question of its own, which the chat never shows. Only its `Why:` tells it from one the agent suggests.
+- It asks at most three times in a chat, offers once, and never what it has offered before. Never in a group, nor with a
+  model at an address on your own network.
+- So far it's a test of theirs: only where `experiments.json`, in Hermes's own folder, says `{"routine_offer":"on"}`.
+- The turn stays open while the card waits. A yes says so in `status.update` with `kind` `schedule_outcome`, and nothing of
+  the card is kept in the chat.
+
 **How to trigger an approval in testing.** The default profile here uses `approval_mode:"smart"`. In that
 mode an auxiliary LLM **auto‑approved** `rm -rf /tmp/x`, and `tool.complete.result.approval` read
 `"Command was flagged (delete in root path) and auto-approved by smart approval."`. You need a profile with:
