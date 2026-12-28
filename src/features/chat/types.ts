@@ -131,6 +131,8 @@ export type ChatItem =
       noted?: { path: string; added: string[] }
       /** The whole address a browser step opened, for the link where its browser left off. */
       page?: string
+      /** A plugin's card it made for the reply: the line that places it there, and what it says in words (plugin-card.ts). */
+      card?: { line: string; words: string }
     }
   | {
       kind: 'approval'

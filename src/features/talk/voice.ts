@@ -6,6 +6,7 @@
 
 import { isIOS } from './ios'
 import { api } from '@/hermes/rest'
+import type { CardWords } from '@shared/message.ts'
 import { speakable } from '@shared/voice.ts'
 
 /** Ten milliseconds of silence to unlock audio in the tap. Shorter clips can fail to decode on iOS. */
@@ -130,8 +131,8 @@ export function speakError(raw: string) {
  */
 export class Sentences {
   private said = 0
-  take(text: string, done = false): string[] {
-    const clean = speakable(text)
+  take(text: string, done = false, cards?: CardWords): string[] {
+    const clean = speakable(text, cards)
     const out: string[] = []
     let from = this.said
     // A sentence ends at punctuation followed by a space (so "18.5" doesn't), or a line break.

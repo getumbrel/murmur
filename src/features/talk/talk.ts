@@ -23,6 +23,7 @@ import { hangsUp, splitMessage, withoutHangup } from '@shared/message.ts'
 import { NOTHING_TO_ADD, saysNothing } from '@shared/silence.ts'
 import { appName, gather, umbrelTool, type Find, type Found } from '@/features/umbrel/finds'
 import { isMachineTool, placeScreens, type Screen, type Shot } from '@/features/machine/shots'
+import { cardsIn } from '@/features/chat/plugin-card'
 import { ASK_TOOL, OPENS_PAGES, pastLabel, serverName, toolCategory } from '@/features/chat/tool-labels'
 import type { ChatItem } from '@/features/chat/types'
 import type { BrowserStep } from '@/features/screen/drawn'
@@ -889,7 +890,7 @@ function follow(chatId: string, itemId: string, mine: number) {
       if (!bye && hangsUp(item.text)) bye = leaving = true
       let reader = readers.get(item.id)
       if (!reader) readers.set(item.id, (reader = new Sentences()))
-      for (const s of reader.take(item.text, !item.streaming)) speak(s)
+      for (const s of reader.take(item.text, !item.streaming, cardsIn(chat.items))) speak(s)
     }
     const inCards = new Set(
       [...shown.values()].flatMap((i) => (i.kind === 'find' && i.find.kind === 'photos' ? i.find.photos.flatMap((p) => p.media ?? []) : [])),

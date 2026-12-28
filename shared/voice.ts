@@ -1,4 +1,4 @@
-import { withoutCues } from './message.ts'
+import { withoutCues, withoutDirectives, type CardWords } from './message.ts'
 
 type Provider = {
   name: string
@@ -28,13 +28,13 @@ export const HANGUP_NOTE =
   '(When the person is ending the call (saying goodbye, or that is all for now), answer with a short goodbye in their language and ' +
   'put ::hangup alone on the last line: the call ends once your goodbye is said. Use it only then, never to end a call they want to go on with.)'
 
-/** What a reply sounds like: no files, widgets, code, tables, links or markdown marks. */
-export function speakable(text: string) {
+/** What a reply sounds like: no files, widgets, code, tables, links or markdown marks. (`cards`: what the plugins' cards in it say.) */
+export function speakable(text: string, cards?: CardWords) {
   return (
-    withoutCues(text)
+    withoutDirectives(withoutCues(text), cards)
       // Fenced code: said as nothing (it's on screen).
       .replace(/```[\s\S]*?(```|$)/g, ' ')
-      .replace(/^\s*(MEDIA:\S+|::preview\{[^}]*\}).*$/gm, ' ')
+      .replace(/^\s*MEDIA:\S+.*$/gm, ' ')
       .replace(/^\s*\|.*\|\s*$/gm, ' ')
       .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
       .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')

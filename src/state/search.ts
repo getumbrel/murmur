@@ -56,10 +56,12 @@ export const hidden = (source?: string | null, title?: string | null) =>
   HIDDEN_SOURCES.includes(source ?? '') || (title ?? '').startsWith('Group: ')
 
 // Attachment paths read as their file names: "MEDIA:/opt/data/fruits.csv" → "fruits.csv".
-const REFS = /(?:MEDIA:\s*|@(?:file|image):)(`[^`]+`|"[^"]+"|\S+)/g
+const REFS = /(?:MEDIA:\s*|@(?:file|image):|::preview\{file=)(`[^`]+`|"[^"]+"|\S+)\}?/g
 const fileName = (path: string) => path.replace(/^[`"']|[`"']$/g, '').split(/[\\/]/).pop() || path
 // A line in which the agent asks Murmur for something (shared/projects.ts) reads as its words.
 const ASKED = /::(?:project|chat)\{(.*?)(?:\}|$)/gm
+// Any other was drawn: what a snippet has of the end of one isn't words (the rest go with plainLine).
+const REST_OF_ONE = /^(\.\.\.)?[^\s{}]*"\}/
 const PER_AGENT = 15
 export const MIN_QUERY = 2
 
@@ -70,6 +72,7 @@ export function parseSnippet(raw: string): SnippetPart[] {
     raw
       .replace(REFS, (_, path: string) => fileName(path))
       .replace(ASKED, (_, asked: string) => asked.replace(/\b(?:icon|agent)="[^"]*"/g, '').replace(/"\s*\w+="/g, ' · ').replace(/^\w+="|"\s*$/g, ''))
+      .replace(REST_OF_ONE, '$1')
       // Escaped newlines from tool output read as "\n\n" otherwise.
       .replace(/\\[nrt]/g, ' '),
     { fragment: true },

@@ -13,6 +13,7 @@ describe('firstLine', () => {
     expect(firstLine('```sh\nrm -rf /\n```\nRan it for you.')).toBe('Ran it for you.')
     expect(firstLine('See [the docs](https://x.y) and `npm test`.')).toBe('See the docs and npm test.')
     expect(firstLine('MEDIA:/opt/data/cache/chart.png\nHere’s the chart.')).toBe('Here’s the chart.')
+    expect(firstLine('::richui{id="ru-9f2c41d07ab3"}\nEating out is up the most.')).toBe('Eating out is up the most.')
     expect(firstLine('---\n| a | b |\n|---|---|')).toBe('a b')
   })
 

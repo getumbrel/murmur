@@ -10,7 +10,8 @@ const IMAGE_URL = /^https?:\/\/\S+\.(?:png|jpe?g|gif|webp|avif)(?:[?#]\S*)?$/i
 
 const KEYS = ['host_image', 'image', 'images', 'image_path', 'image_url', 'path', 'file_path', 'url', 'output_path']
 
-function parse(result: unknown): Record<string, unknown> | null {
+/** A tool's own answer, where it's JSON. */
+export function parse(result: unknown): Record<string, unknown> | null {
   if (result && typeof result === 'object') return result as Record<string, unknown>
   if (typeof result !== 'string' || !result.trim().startsWith('{')) return null
   try {

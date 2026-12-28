@@ -28,6 +28,13 @@ describe('a search’s snippet', () => {
     expect(text('See MEDIA:/opt/data/fruits.csv for the >>>prices<<<')).toBe('See fruits.csv for the [prices]')
   })
 
+  it('leaves out what was drawn, however much of it there is, and calls a page by its file’s name', () => {
+    expect(text('December: ::richui{id="ru-9f2c41d07ab3"} >>>Groceries<<< are up')).toBe('December: [Groceries] are up')
+    expect(text('...41d07ab3"} >>>Groceries<<< are up on >>>December<<<: ::richui{id="ru-9f...')).toBe('…[Groceries] are up on [December]:')
+    expect(text('The tides: ::preview{file="/opt/data/charts/>>>tides<<<.html"}')).toBe('The tides: [tides].html')
+    expect(text('On it. ::chat{title="Compare >>>ovens<<<" brief="Under $900"}')).toBe('On it. Compare [ovens] · Under $900')
+  })
+
   it('reads a piece of a table cell by cell, though the table’s rule was cut off with the rest', () => {
     expect(text('...| 9:30 | Farmers market, before the >>>crowds<<< |\n| 12:30 | Lunch at home, then a slow afternoon |\n| 6:15 | Leave for dinner...')).toBe(
       '…9:30 · Farmers market, before the [crowds] · 12:30 · Lunch at home, then a slow afternoon · 6:15 · Leave for dinner…',

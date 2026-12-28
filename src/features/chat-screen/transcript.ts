@@ -1,6 +1,7 @@
 import type { ChatItem } from '@/features/chat/types'
 import { proseOf } from '@shared/message.ts'
 import { SUMMARIZED } from '@/features/chat/compaction'
+import { cardsIn } from '@/features/chat/plugin-card'
 
 // A chat as plain markdown, for pasting into Notes or a message: who said
 // what, with the agent's steps folded to one line each.
@@ -16,6 +17,7 @@ export function transcript(items: ChatItem[], { title, agent }: { title?: string
   })
   out.push(`# ${title?.trim() || `Chat with ${agent}`}`, `${agent} · ${date}`)
 
+  const cards = cardsIn(items)
   let speaker = ''
   let steps = false
   /** A paragraph under a name (the name only when the speaker changes). */
@@ -42,7 +44,7 @@ export function transcript(items: ChatItem[], { title, agent }: { title?: string
         break
       }
       case 'assistant': {
-        const text = proseOf(item.text)
+        const text = proseOf(item.text, cards)
         if (text) block(name, text)
         break
       }

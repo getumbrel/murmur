@@ -28,6 +28,20 @@ describe('speakable', () => {
     expect(said).toBe('Here are three photos from Lisbon: Want an album?')
   })
 
+  it('says the words around what’s drawn, and none of what it’s drawn from', () => {
+    expect(speakable('Low at 9: ::preview{file="/tides.html"} high at 3.')).toBe('Low at 9: high at 3.')
+    const text = 'I’ll look into both.\n\n::chat{title="Ovens" brief="Compare ovens. Then pick one."} ::richui{id="ru-1"}\n\nBack soon.'
+    const heard = (cards?: Map<string, string>) => {
+      const s = new Sentences()
+      return [...text].flatMap((_, at) => s.take(text.slice(0, at + 1), at + 1 === text.length, cards))
+    }
+    expect(heard()).toEqual(['I’ll look into both.', 'Back soon.'])
+    // A plugin's card is said, where it's known what it says.
+    expect(heard(new Map([['::richui{id="ru-1"}', 'Rent is $1,450. Groceries are $412.']]))).toEqual([
+      'I’ll look into both.', 'Rent is $1,450.', 'Groceries are $412.', 'Back soon.',
+    ])
+  })
+
   it('doesn’t say the hang-up', () => {
     expect(speakable('Bye, talk soon!\n::hangup').trim()).toBe('Bye, talk soon!')
     expect(new Sentences().take('Bye, talk soon! ::hangup', true)).toEqual(['Bye, talk soon!'])

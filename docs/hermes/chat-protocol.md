@@ -898,6 +898,30 @@ history:   GET /hermes/api/sessions/{storedId}/messages?profile=…&order=latest
 
 ---
 
+## What a reply can have drawn in it (checked on 1.0.0, 1.1.1 and 1.1.2)
+
+A reply can ask for something to be drawn in it: `::name{key="value"}`, wherever a word can start, outside code.
+Hermes tells the agent about its own, `::preview{file="…"}` (a page as a live widget), and that plugins can add more,
+since a chat of Murmur's is a desktop one. A plugin draws its own in the half of it that runs in Hermes's desktop app
+(`transcript.directives`), so nothing else can. Hermes keeps the reply as it was written, live and in history.
+[source: `apps/desktop/src/lib/transcript-directives.ts`]
+
+`splitMessage` in `shared/message.ts` reads them for all of Murmur: the thread, Home, notifications, Copy, Find, search
+and calls. It draws `::preview` and Murmur's own (`::project`, `::chat`). Any other is a plugin's card:
+
+- **Its words**, where the step that made it gives them. A tool that makes a card hands the agent the line for the
+  reply, and some say beside it what's on the card: hermes-rich-ui's `rich_present` returns
+  `{ok, card_id, directive: "::richui{id=\"…\"}", summary, warnings}`. Murmur goes by the shape, not the plugin: a line
+  that is only a directive, beside a `summary` or a `text` (`cardOf` in `src/features/chat/plugin-card.ts`).
+- **"Can’t show this part of the reply."** where nothing says what's on it.
+- **A note to the agent** with your next message (`CARD_NOTE` in `shared/routines.ts`): what it can use here in place of
+  a card. It goes after each reply that had one, so an agent that keeps to it hears it once.
+
+A plugin whose card is a page already needs none of this: placed with `::preview{file="…"}`, it's drawn in Murmur too.
+`test/contract/plugin-cards.contract.ts` checks that the line, the words and the note all come through.
+
+---
+
 ## Which project a chat is in (checked on 1.0.8, 1.1.1 and 1.1.2)
 
 A chat's row has a `project_id` and a `cwd`, and `projects.tree` goes by both. It's in the project it was put in, or in

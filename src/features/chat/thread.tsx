@@ -19,6 +19,7 @@ import {
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react'
 import { ArrowDown, Check, CircleAlert, Clock3, Copy, Moon, PencilLine } from 'lucide-react'
 import { useStickToBottom } from 'use-stick-to-bottom'
+import { shallow } from 'zustand/shallow'
 import { markPlace, readingAt, readingWindow, watchPosition, type Reading } from '@/lib/restore'
 import { Buddy } from '@/ui/buddy'
 import { Button } from '@/ui/button'
@@ -37,7 +38,7 @@ import { MachineScreen } from '@/features/machine/machine-screen'
 import { placeScreens } from '@/features/machine/shots'
 import { MediaProvider, type MediaContext } from '@/features/media/context'
 import { ChatAlbum } from '@/features/media/album'
-import { mediaPathsOf, proseOf, shows } from '@shared/message.ts'
+import { mediaPathsOf, proseOf, shows, type CardWords } from '@shared/message.ts'
 import { NOTHING_TO_ADD, saysNothing } from '@shared/silence.ts'
 import { spokenIds } from '@/features/talk/spoken'
 import { Waveform } from '@/features/talk/call-button'
@@ -70,6 +71,7 @@ import { useMedia } from '@/lib/use-media'
 import { BrowserCard, browserKey, foldedIn, HandCard, placeBrowsers } from '@/features/screen'
 import { OPENS_PAGES } from './tool-labels'
 import { toolDisplay } from './work-line'
+import { cardsIn } from './plugin-card'
 import { expectFrames } from '@/state/browser-frames'
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
@@ -674,6 +676,10 @@ export function Thread({
   for (const i of items) if (i.kind === 'approval' && i.status === 'pending') watched.current.add(i.id)
   const rows = useMemo(() => toRows(items, busy, watched.current), [items, busy])
   const folded = useMemo(() => foldedScreens(rows), [rows])
+  // What the plugins' cards say, wherever in the chat they were made: the same map until there's another.
+  const made = useMemo(() => cardsIn(items), [items])
+  const cards = useRef(made)
+  if (!shallow(cards.current, made)) cards.current = made
   // The time, wherever the conversation picks up after a pause. ("Today" turns over at midnight.)
   const headers = useMemo(() => timeHeaders(rows, when), [rows])
   useToday()
@@ -1188,6 +1194,7 @@ export function Thread({
                               voice={voice}
                               isNew={isNew(row.id)}
                               folded={folded.get(row.id)}
+                              cards={cards.current}
                               onApprove={stable.onApprove}
                               onStopAsking={handlers.onStopAsking ? stable.onStopAsking : undefined}
                               onAnswer={stable.onAnswer}
@@ -1557,6 +1564,8 @@ type TurnProps = Handlers & {
   isNew: boolean
   /** The screens a later reply shows too (machines, an agent's browser), one per line: here they fold to a line. */
   folded?: string
+  /** What the plugins' cards in it say. */
+  cards?: CardWords
 }
 
 /** A settled turn only re-renders when one of its own items changes. */
@@ -1602,6 +1611,7 @@ const Turn = memo(function Turn({
   voice,
   isNew,
   folded,
+  cards,
   onApprove,
   onStopAsking,
   onAnswer,
@@ -1622,7 +1632,7 @@ const Turn = memo(function Turn({
   const texts = written
     .flatMap((s) => s.blocks)
     .flatMap((b) => (b.kind === 'text' && b.item.text ? [said(b.item)] : []))
-  const text = texts.map(proseOf).filter(Boolean).join('\n\n')
+  const text = texts.map((t) => proseOf(t, cards)).filter(Boolean).join('\n\n')
   // Files the reply itself delivers aren't shown twice under the tool that made them.
   const delivered = new Set(texts.flatMap(mediaPathsOf))
   // What its steps found on the Umbrel, each card under the run that last changed it.
@@ -1780,7 +1790,7 @@ const Turn = memo(function Turn({
                     // they're all there.
                     <div key={block.id} dir="auto" data-message={block.id} data-quotable={block.item.streaming ? undefined : ''}
                       className={stoppedAfter != null ? 'text-ink-3 [&_.md]:text-ink-3!' : undefined}>
-                      <RichText text={said(block.item)} streaming={block.item.streaming} />
+                      <RichText text={said(block.item)} streaming={block.item.streaming} cards={cards} />
                     </div>
                   )
                 case 'plan':

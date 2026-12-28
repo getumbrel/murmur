@@ -405,8 +405,12 @@ export const ALONG = new RegExp(
 /** The note on how routines report here, in a message as stored. */
 export const toldIn = (raw: string) => raw.includes(MARK) && raw.includes(NOTE)
 
-const NOTE =
+export const NOTE =
   "This chat is in Murmur. A routine you schedule from it with deliver='local' reports back here: Murmur shows what each run finds in this chat and lets the person know, and their next message brings it back to you. Use deliver='local' unless they ask for it to go somewhere else."
+
+/** Said after a reply with a plugin's card in it: what the agent can use here in place of one. */
+export const CARD_NOTE =
+  'This chat is in Murmur, which can’t draw a card that a plugin places in a reply (a ::name{…} line): the person sees its summary, if that. Show such things here in Markdown (a table, a list), or as a page you write yourself and place with ::preview{file="…"}, which Hermes’s own app draws too. Don’t mention this to them.'
 
 /** Each finding's words, at most; and how many findings go along at once. */
 const ALONG_LIMIT = { text: 4000, findings: 5 }
@@ -415,13 +419,15 @@ export type Carried = { routine: string; when: string; text: string; failed?: bo
 
 /**
  * What goes along with a message: what routines reported in the chat since
- * the last one (oldest first), and, when `note`, how they report here. `more`
- * is anything else the agent should know with it (a project's: shared/projects.ts).
+ * the last one (oldest first), and, when `note`, how they report here; when
+ * `card`, what to use in place of one. `more` is anything else the agent should
+ * know with it (a project's: shared/projects.ts).
  */
-export function along({ found, note = false, more = [] }: { found: Carried[]; note?: boolean; more?: string[] }) {
-  if (!found.length && !note && !more.length) return ''
+export function along({ found, note = false, card = false, more = [] }: { found: Carried[]; note?: boolean; card?: boolean; more?: string[] }) {
+  if (!found.length && !note && !card && !more.length) return ''
   const lines = [MARK]
   if (note) lines.push(NOTE)
+  if (card) lines.push(CARD_NOTE)
   const shown = found.slice(-ALONG_LIMIT.findings)
   if (shown.length < found.length) lines.push('', `(${found.length - shown.length} earlier reports left out.)`)
   for (const f of shown) {

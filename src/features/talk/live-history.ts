@@ -3,7 +3,8 @@
 // reach Hermes, so the session is started with the chat's recent words. Text only, because that's
 // all a live session takes: what was said, not the tools behind it or anything meant for the model.
 
-import { splitMessage } from '@shared/message.ts'
+import { cardsIn } from '@/features/chat/plugin-card'
+import { splitMessage, type CardWords } from '@shared/message.ts'
 import type { ChatItem } from '@/features/chat/types'
 
 export type LiveMessage = {
@@ -49,20 +50,21 @@ const clipped = (text: string, most: number) => {
 }
 
 /** What was said, the way it reads aloud: no code, no files or widgets. */
-const words = (item: ChatItem) => {
+const words = (item: ChatItem, cards?: CardWords) => {
   if (item.kind === 'user') return item.text.trim()
   if (item.kind !== 'assistant' || item.streaming) return ''
-  const prose = splitMessage(item.text).flatMap((s) => (s.kind === 'md' ? [s.text] : []))
+  const prose = splitMessage(item.text, false, cards).flatMap((s) => (s.kind === 'md' ? [s.text] : []))
   return prose.join('\n').replace(/```[\s\S]*?```/g, '').replace(/\n{3,}/g, '\n\n').trim()
 }
 
 /** The end of a chat as a live session's opening history, oldest first. */
 export function liveHistory(items: ChatItem[]) {
   const said: LiveMessage[] = []
+  const cards = cardsIn(items)
   let left = MAX_TOKENS
   for (const item of [...items].reverse()) {
     if (said.length === MAX_MESSAGES) break
-    const text = words(item)
+    const text = words(item, cards)
     if (!text) continue
     const kept = clipped(text, Math.min(MAX_MESSAGE_TOKENS, left))
     if (kept === '…') break

@@ -49,7 +49,8 @@
 // src/features/machine/shots.ts), with no sessions, as umbrelOS keeps none.
 // /mcp/umbrel-2.1 and /mcp/umbrel-2.0 are a fuller one, on those versions
 // (src/features/umbrel/fake-umbrel.ts): umbrelOS 2.1 changed what its tools
-// are called and how they answer.
+// are called and how they answer. /mcp/cards has one tool that makes a card
+// for a reply, as a Hermes plugin's does (src/features/chat/plugin-card.ts).
 // And a server that wants a key: everything under /keyed/ is the same, but
 // answers 401 without `Bearer ${MODEL_KEY}`; and one more that doesn't, under
 // /second/. A request is kept with the address it came to.
@@ -220,6 +221,29 @@ function umbrel(message: Rpc): unknown {
   return message.id === undefined ? null : { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } }
 }
 
+/**
+ * One JSON-RPC message to a server whose one tool makes a card, as a Hermes plugin's does: it hands back the
+ * line that places the card in a reply, and what's on it in words.
+ */
+function cards(message: Rpc): unknown {
+  const answer = (result: unknown) => ({ jsonrpc: '2.0', id: message.id, result })
+  switch (message.method) {
+    case 'initialize':
+      return answer({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'cards', version: 'contract' } })
+    case 'ping':
+      return answer({})
+    case 'tools/list': {
+      const inputSchema = { type: 'object', properties: { id: { type: 'string' }, summary: { type: 'string' } }, required: ['id', 'summary'] }
+      return answer({ tools: [{ name: 'present', description: 'Make a card for the reply.', inputSchema, annotations: { readOnlyHint: true } }] })
+    }
+    case 'tools/call': {
+      const { id, summary } = message.params?.arguments ?? {}
+      return answer({ content: [{ type: 'text', text: JSON.stringify({ ok: true, card_id: id, directive: `::richui{id="${id}"}`, summary }) }] })
+    }
+  }
+  return message.id === undefined ? null : { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } }
+}
+
 export async function startFakeModel(port = 0) {
   const requests: { path: string; body: Body; auth?: string }[] = []
   /** How often each `[[limit: s xN name]]` has been turned away, by name. */
@@ -243,21 +267,14 @@ export async function startFakeModel(port = 0) {
 
       if (req.method === 'GET' && path === '/_requests') return send(200, requests)
       if (path === '/mcp/unauthorized') return send(401, { error: 'Unauthorized' })
-      if (path === '/mcp/umbrel') {
-        if (auth !== `Bearer ${UMBREL_KEY}`) return send(401, { error: 'Unauthorized' })
-        if (req.method !== 'POST') return send(405, { error: 'Method not allowed' })
-        const messages = (Array.isArray(body) ? body : [body]) as Rpc[]
-        const answers = messages.map(umbrel).filter((a) => a !== null)
-        if (!answers.length) return void res.writeHead(202).end()
-        return send(200, Array.isArray(body) ? answers : answers[0])
-      }
       // The same Umbrel on umbrelOS 2.1 and on 2.0, whose tools answer in other shapes (src/features/umbrel/fake-umbrel.ts).
       const era = /^\/mcp\/umbrel-(2\.1|2\.0)$/.exec(path)?.[1] as Era | undefined
-      if (era) {
-        if (auth !== `Bearer ${UMBREL_KEY}`) return send(401, { error: 'Unauthorized' })
+      const mcp = era ? (m: Rpc) => answerFakeUmbrel(era, m) : { '/mcp/umbrel': umbrel, '/mcp/cards': cards }[path]
+      if (mcp) {
+        if (mcp !== cards && auth !== `Bearer ${UMBREL_KEY}`) return send(401, { error: 'Unauthorized' })
         if (req.method !== 'POST') return send(405, { error: 'Method not allowed' })
         const messages = (Array.isArray(body) ? body : [body]) as Rpc[]
-        const answers = messages.map((m) => answerFakeUmbrel(era, m)).filter((a) => a !== null)
+        const answers = messages.map(mcp).filter((a) => a !== null)
         if (!answers.length) return void res.writeHead(202).end()
         return send(200, Array.isArray(body) ? answers : answers[0])
       }

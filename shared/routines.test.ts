@@ -360,6 +360,14 @@ describe('what goes along with a message', () => {
     expect(toldIn(`Watch my inbox\n\n${along({ found: [finding] })}`)).toBe(false)
   })
 
+  it('is what to use in place of a plugin’s card, after a reply with one', () => {
+    const text = along({ found: [], card: true, more: ['The notes: done by May'] })
+    expect(text).toMatch(/^--- From Murmur ---\nThis chat is in Murmur, which can’t draw/)
+    expect(text).toContain('::preview{file=')
+    expect(text).toContain('\n\nThe notes: done by May')
+    expect(`And in November?\n\n${text}`.replace(ALONG, '')).toBe('And in November?')
+  })
+
   it('the newest few, each cut to size', () => {
     const found = Array.from({ length: 7 }, (_, i) => ({ ...finding, text: `${i}`.repeat(i === 6 ? 5000 : 1) }))
     const text = along({ found })

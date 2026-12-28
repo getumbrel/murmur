@@ -23,6 +23,13 @@ describe('a chat as text', () => {
   })
 })
 
+it('says what was on a plugin’s card, never the line that placed it', () => {
+  const line = '::richui{id="ru-1"}'
+  const step = { kind: 'tool', id: 't', name: 'present', label: 'Making a card', status: 'done', startedAt: 0, card: { line, words: 'Groceries $412' } } as ChatItem
+  const reply = { kind: 'assistant', id: 'a', text: `Here’s December: ${line}\n\n::blocks{id="2"}`, streaming: false, at: 0 } as ChatItem
+  expect(transcript([step, reply], { agent: 'Atlas' })).toContain('**Atlas**\n- Making a card\n\nHere’s December:\n\nGroceries $412\n')
+})
+
 describe("a chat's file name", () => {
   it('is what the chat is called', () => {
     expect(fileName('Lisbon in May')).toBe('Lisbon in May.md')

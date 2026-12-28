@@ -1,5 +1,6 @@
 import type { ChatItem } from '@/features/chat/types'
-import { DIAGRAM, proseOf } from '@shared/message.ts'
+import { cardsIn } from '@/features/chat/plugin-card'
+import { DIAGRAM, proseOf, type CardWords } from '@shared/message.ts'
 
 // Find in a chat: where the words you typed are, among everything said in it.
 // A long chat only draws the messages near where you are, so the chat itself
@@ -57,8 +58,8 @@ export function placesIn(text: string, needle: string): [start: number, end: num
 }
 
 /** A reply's words about as they read on screen: its markdown's marks gone, its code kept. */
-const shown = (markdown: string) =>
-  proseOf(markdown)
+const shown = (markdown: string, cards?: CardWords) =>
+  proseOf(markdown, cards)
     .replace(DIAGRAM, '')
     // A code block's fences, and the language named on them.
     .replace(/^[^\S\n]*(?:```|~~~).*$/gm, '')
@@ -69,10 +70,10 @@ const shown = (markdown: string) =>
     // Bold, struck and code: what they wrap.
     .replace(/\*\*|~~|`+/g, '')
 
-/** What a message says, for Find; nothing for what isn't a message. */
-export function saidIn(item: ChatItem): string | undefined {
+/** What a message says, for Find; nothing for what isn't a message. (`cards`: what the plugins' cards in it say.) */
+export function saidIn(item: ChatItem, cards?: CardWords): string | undefined {
   if (item.kind === 'user') return [...(item.attachments ?? []).map((a) => a.name), item.text].join('\n')
-  if (item.kind === 'assistant') return shown(item.text)
+  if (item.kind === 'assistant') return shown(item.text, cards)
 }
 
 /** A message `needle` is in, and how many times. */
@@ -80,10 +81,10 @@ export type Hit = { id: string; count: number }
 
 /** Each message as Find reads it, kept: a chat is read again with every letter typed, and a reply as it grows. */
 const read = new WeakMap<ChatItem, string | null>()
-function readOf(item: ChatItem) {
+function readOf(item: ChatItem, cards?: CardWords) {
   let text = read.get(item)
   if (text === undefined) {
-    const said = saidIn(item)
+    const said = saidIn(item, cards)
     read.set(item, (text = said === undefined ? null : fold(said).text))
   }
   return text
@@ -96,9 +97,10 @@ function readOf(item: ChatItem) {
  */
 export function hitsIn(items: ChatItem[], needle: string, seen?: ReadonlyMap<string, number>): Hit[] {
   if (!needle) return []
+  const cards = cardsIn(items)
   const out: Hit[] = []
   for (const item of items) {
-    const text = readOf(item)
+    const text = readOf(item, cards)
     if (text === null) continue
     let count = seen?.get(item.id)
     if (count === undefined) {

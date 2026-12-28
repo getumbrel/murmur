@@ -54,7 +54,7 @@ export type SaidRow = {
  * Which reading of a chat this is. Lines are kept (by the server, and by the app for offline), so when a
  * change here makes a chat read differently, this goes up by one and what was kept is read again.
  */
-export const SAID_READING = 7
+export const SAID_READING = 8
 
 /** A look after this long includes older and archived chats even if the newest dozen haven't moved. */
 export const SAID_WHOLE_MS = 60_000
@@ -117,7 +117,7 @@ const AUDIO = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac',
 const PAGE = new Set(['html', 'htm', 'xhtml'])
 
 // Made by's words for what an agent hands over (features/made/shape.ts).
-const KINDS = ['picture', 'video', 'recording', 'page', 'file'] as const
+const KINDS = ['picture', 'video', 'recording', 'page', 'file', 'card'] as const
 type Kind = (typeof KINDS)[number]
 
 function kindOf(path: string): Kind {
@@ -129,15 +129,16 @@ const nameOf = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop(
 
 /**
  * What a reply handed over, when that's all it was, in words: "A picture",
- * "3 pictures", "A page", a file by its name, "A picture and 2 files".
+ * "3 pictures", "A page", a file by its name, "A picture and 2 files", "A card".
  */
-export function handedOver(paths: readonly string[], diagrams = 0) {
+export function handedOver(paths: readonly string[], diagrams = 0, cards = 0) {
   const counts = new Map<Kind, number>()
   if (diagrams) counts.set('picture', diagrams)
+  if (cards) counts.set('card', cards)
   for (const path of paths) counts.set(kindOf(path), (counts.get(kindOf(path)) ?? 0) + 1)
   const kinds = KINDS.filter((kind) => counts.get(kind))
   // One file goes by its own name, as its card in the thread does.
-  if (!diagrams && paths.length === 1 && kinds[0] === 'file') return nameOf(paths[0]) || 'A file'
+  if (paths.length === 1 && kinds.length === 1 && kinds[0] === 'file') return nameOf(paths[0]) || 'A file'
   const parts = kinds.map((kind, i) => {
     const n = counts.get(kind)!
     return n === 1 ? `${i ? 'a' : 'A'} ${kind}` : `${n} ${kind}s`
@@ -213,7 +214,7 @@ export function agentLine(reply: string, most = SAID_LENGTH) {
   )
   if (code) return code
   const paths = segments.flatMap((s) => (s.kind === 'media' ? [s.path] : s.kind === 'preview' ? [s.file] : []))
-  return handedOver(paths, diagrams)
+  return handedOver(paths, diagrams, segments.filter((s) => s.kind === 'card').length)
 }
 
 /** A line of a passage quoted at the top of a message ("> …"). */

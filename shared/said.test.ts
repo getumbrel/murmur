@@ -233,11 +233,15 @@ describe('an agent’s reply as a line', () => {
     expect(agentLine('MEDIA:/opt/data/voice/note.mp3')).toBe('A recording')
     expect(agentLine('MEDIA:/opt/data/a.png\nMEDIA:~/budget.csv\nMEDIA:~/plan.md')).toBe('A picture and 2 files')
     expect(agentLine('MEDIA:/a.png MEDIA:/b.png\n::preview{file="/c.html"}\nMEDIA:/d.pdf')).toBe('2 pictures, a page and a file')
+    expect(agentLine('::richui{id="ru-9f2c41d07ab3"}')).toBe('A card')
+    expect(agentLine('::richui{id="ru-1"}\n::richui{id="ru-2"}\nMEDIA:/d.pdf')).toBe('A file and 2 cards')
   })
 
   it('says its words when it handed something over with them', () => {
     expect(agentLine('Here’s the sunset you asked for:\nMEDIA:/opt/data/sunset.png')).toBe('Here’s the sunset you asked for:')
     expect(agentLine('Bye, talk soon!\n::hangup')).toBe('Bye, talk soon!')
+    expect(agentLine('Here’s the month as a chart: ::preview{file="/opt/data/december.html"}')).toBe('Here’s the month as a chart:')
+    expect(agentLine('::richui{id="ru-9f2c41d07ab3"}\n\nGroceries are up.')).toBe('Groceries are up.')
   })
 
   it('is cut on a word at about what a row can show', () => {

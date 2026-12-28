@@ -34,6 +34,7 @@ import { untilText } from '@/state/limits'
 import type { ApprovalChoice, ChatItem, ChatStatus, ClarifyQuestion, Reaction, Speaker } from '@/features/chat/types'
 import { fileRef, parseUserMessage, picturesIn, rememberUpload, type UserAttachment } from '@/features/media/parse'
 import { toolMedia } from '@/features/media/tool-media'
+import { cardBeside, cardOf } from '@/features/chat/plugin-card'
 import { shotOf } from '@/features/machine/shots'
 import { foundIn, pendingIn } from '@/features/umbrel/finds'
 import { unaskedOf, type Unasked } from '@/features/chat/asking'
@@ -63,7 +64,7 @@ import { absorbedOf, beginsTurn, holdsSummary, isYours, roleOf, yoursOf } from '
 import { sameRunning, stillRunning, type Kept, type Running } from '@/features/chat/running'
 import { spokenIds } from '@/features/talk/spoken'
 import { notedBy, offeredIn, startedFrom, toldBy, type Told } from '@shared/projects.ts'
-import { along, madeRoutine, proposedRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'
+import { along, CARD_NOTE, madeRoutine, proposedRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'
 import { isOffer, keeping, keptOf } from '@shared/routine-approval.ts'
 import { finalWords } from '@shared/silence.ts'
 import { reportHere, reportKept } from '@/state/routines'
@@ -515,6 +516,8 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
         if (proposed) tool.proposed = proposed
         const noted = tool.status === 'done' ? notedBy(tool.name, argsOf.get(tool)) : undefined
         if (noted) tool.noted = noted
+        const card = tool.status === 'done' ? cardOf(row.content) : undefined
+        if (card) tool.card = card
       }
     }
   }
@@ -1995,7 +1998,7 @@ async function deliver(
       }))
       return finishStop(id)
     }
-    const extra = along({ found, note, more: more?.texts })
+    const extra = along({ found, note, card: cardBeside(getChat(id)!.items, itemId), more: more?.texts })
     const prompt = [promptOf(refs, text), extra].filter(Boolean).join('\n\n')
     prompts.set(itemId, prompt)
     // Written while the agent waits on a question, it's the reply: Hermes would hold it behind the
@@ -2600,7 +2603,9 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
     ...(more.offered && { offered: true }),
     items: c.items.map((i) => (i.id === next.id && i.kind === 'user' ? { ...i, knows: more.knows } : i)),
   }))
-  const prompt = [words, along({ found: [], more: more?.texts })].filter(Boolean).join('\n\n')
+  // (A prompt that goes again as it was may say so already.)
+  const card = cardBeside(before, target.id) && !words.includes(CARD_NOTE)
+  const prompt = [words, along({ found: [], card, more: more?.texts })].filter(Boolean).join('\n\n')
   const slot = recoverySlot(id, chat.profile)
   const attempt = requestId()
   const saved = JSON.stringify({ id: next.id, text: prompt, local: true, attempt, after: target.rowId, attachments: next.attachments })
@@ -4528,6 +4533,7 @@ function onEvent(ev: GatewayEvent) {
       const made = failed ? undefined : madeRoutine(name, payload.result)
       const proposed = failed ? undefined : proposedRoutine(name, payload.result)
       const noted = failed ? undefined : notedBy(name, payload.args)
+      const card = failed ? undefined : cardOf(payload.result)
       // A routine set up here reports here, from the moment it's made.
       const profile = getChat(id)?.profile
       if (made && profile) void reportHere(profile, made, id).catch(() => {})
@@ -4551,6 +4557,7 @@ function onEvent(ev: GatewayEvent) {
                 routineId: made ?? i.routineId,
                 proposed: proposed ?? i.proposed,
                 noted: noted ?? i.noted,
+                card: card ?? i.card,
               },
             ]
           return [i]

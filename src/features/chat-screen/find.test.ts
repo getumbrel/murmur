@@ -54,6 +54,14 @@ describe('what a message says', () => {
     expect(placesIn(said, 'weather')).toHaveLength(1)
   })
 
+  it('is what was on a plugin’s card, and not the line that placed it', () => {
+    const line = '::richui{id="ru-1"}'
+    const step = { kind: 'tool', id: 't', name: 'present', status: 'done', card: { line, words: 'Groceries $412' } } as ChatItem
+    const chat = [step, agent('a', `Here’s December: ${line}`)]
+    expect(hitsIn(chat, 'groceries')).toEqual([{ id: 'a', count: 1 }])
+    expect(hitsIn(chat, 'richui')).toEqual([])
+  })
+
   it('is your words and the files you sent', () => {
     const item: ChatItem = {
       kind: 'user',

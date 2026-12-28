@@ -14,7 +14,7 @@
 //   ::project{name="Kitchen" icon="home" know="Budget is $18,000 | Done by May"}
 //   ::chat{title="Compare ovens" brief="…"}
 
-import { MARK } from './routines.ts'
+import { CARD_NOTE, MARK, NOTE } from './routines.ts'
 
 /** The first Hermes that keeps a chat in its project, and says which agents are in one. */
 export const PROJECTS_SINCE = '1.0.8'
@@ -177,7 +177,8 @@ const MOST_NOTES = 20_000
 
 const NOW = 'Its notes as they are now, in place of any you read before:'
 /** What Murmur says itself when it tells an agent something. */
-const OURS = [OFFER, ...guide({ name: '', folder: '', mates: [] }), NOW, ...Object.values(TITLES).map((title) => `## ${title}`)].join(' ')
+const ours = () =>
+  [NOTE, CARD_NOTE, OFFER, ...guide({ name: '', folder: '', mates: [] }), NOW, ...Object.values(TITLES).map((title) => `## ${title}`)].join(' ')
 /** More words in a row than anyone would happen to share with it. */
 const IN_A_ROW = 6
 
@@ -186,7 +187,8 @@ export function toldNotSaid(snippet: string) {
   const mark = snippet.indexOf(MARK)
   if (mark >= 0) return snippet.indexOf('>>>') > mark
   const words = snippet.replace(/>>>|<<<|\.\.\./g, '').trim().split(/\s+/)
-  return words.some((_, i) => i + IN_A_ROW <= words.length && OURS.includes(words.slice(i, i + IN_A_ROW).join(' ')))
+  const told = ours()
+  return words.some((_, i) => i + IN_A_ROW <= words.length && told.includes(words.slice(i, i + IN_A_ROW).join(' ')))
 }
 
 /** The project a chat is in, and its notes. */

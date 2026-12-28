@@ -17,7 +17,76 @@ describe('splitMessage', () => {
   })
 })
 
+describe('a line that asks for something to be drawn', () => {
+  const card = '::richui{id="ru-9f2c41d07ab3"}'
+
+  it('is drawn wherever it’s written, between the words it’s among', () => {
+    const page = '::preview{file="/opt/data/tides.html"}'
+    for (const reply of [`Here are the tides: ${page}`, `Here are the tides:\n\n${page}\n`]) {
+      expect(kinds(reply)).toEqual(['md', 'preview'])
+      expect(proseOf(reply)).toBe('Here are the tides:')
+    }
+    expect(splitMessage(`Low at 9: ${page} and high at 3. MEDIA:/opt/data/moon.png`)).toEqual([
+      { kind: 'md', text: 'Low at 9: ' },
+      { kind: 'preview', file: '/opt/data/tides.html' },
+      { kind: 'md', text: 'and high at 3.' },
+      { kind: 'media', path: '/opt/data/moon.png' },
+    ])
+    expect(kinds(`- ${page}\n- ::preview{file="/opt/data/moon.png"}.`)).toEqual(['preview', 'media:/opt/data/moon.png'])
+  })
+
+  it('is never shown as code when it’s a plugin’s, for a card only Hermes’s own app can draw', () => {
+    expect(kinds(card)).toEqual(['card'])
+    expect(kinds(`Here’s December: ${card}\n\nGroceries are up.`)).toEqual(['md', 'card', 'md'])
+    expect(proseOf(`Here’s December: ${card}\n\nGroceries are up.`)).toBe('Here’s December:\n\nGroceries are up.')
+    // Nor one that’s Murmur’s to draw, but asks for nothing it can.
+    expect(kinds('::preview{url="https://example.com"}')).toEqual(['card'])
+    expect(kinds('::chat{title="Ovens"}')).toEqual(['card'])
+  })
+
+  it('is what a plugin’s card says, where that’s known', () => {
+    const cards = new Map([[card, 'Groceries $412, dining $230']])
+    const reply = `Here’s December: ${card}\nGroceries are up.\n\n::blocks{id="7f3a09bc"}`
+    expect(splitMessage(reply, false, cards)).toEqual([
+      { kind: 'md', text: 'Here’s December: ' },
+      { kind: 'md', text: 'Groceries $412, dining $230' },
+      { kind: 'md', text: 'Groceries are up.\n' },
+      { kind: 'card' },
+    ])
+    expect(proseOf(reply, cards)).toBe('Here’s December:\n\nGroceries $412, dining $230\n\nGroceries are up.')
+  })
+
+  it('doesn’t flash while it’s being written, and the words before it don’t wait', () => {
+    for (let at = 2; at < card.length; at++) {
+      const [words, ...more] = splitMessage(`Here’s December: ${card.slice(0, at)}`, true)
+      expect(words.kind === 'md' && words.text.trim()).toBe('Here’s December:')
+      expect(more).toEqual([])
+    }
+    expect(kinds(`Here’s December: ${card}`)).toEqual(['md', 'card'])
+    expect(splitMessage(card.slice(0, 12), true)).toEqual([{ kind: 'md', text: '' }])
+  })
+
+  it('isn’t anything that only looks like one', () => {
+    for (const words of [
+      'Use std::vector{a="b"} here',
+      'Style it with ::before, or ::selection{color: red}',
+      'Leave ::before{} empty',
+      'It never closed: ::richui{id="ru-9f2c',
+      `End with \`${card}\`, or \`so: ${card}\``,
+      `\`\`\`\n${card}\n\`\`\``,
+      `| December |\n|---|\n| ${card} |`,
+    ])
+      expect(splitMessage(words)).toEqual([{ kind: 'md', text: words }])
+  })
+})
+
 describe('plainLine', () => {
+  it('leaves out what’s drawn, and what’s left of it where it’s cut short', () => {
+    expect(plainLine('Here’s December: ::richui{id="ru-9f2c"} Groceries are up.')).toBe('Here’s December: Groceries are up.')
+    expect(plainLine('Here’s December: ::richui{id="ru-9f')).toBe('Here’s December:')
+    expect(plainLine('Style it with ::before')).toBe('Style it with ::before')
+  })
+
   it('leaves private-use glyphs alone', () => {
     expect(plainLine('\\* \ue021\ue02a\ue07e')).toBe('* \ue021\ue02a\ue07e')
   })

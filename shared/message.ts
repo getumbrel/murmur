@@ -1,9 +1,10 @@
 // Agents deliver files and widgets inside their reply text:
 //
 //   MEDIA:/opt/data/cache/picture.jpg        a file (own line or inline)
-//   ::preview{file="/opt/data/chart.html"}   a live HTML widget, alone on its line
+//   ::preview{file="/opt/data/chart.html"}   a live HTML widget (own line or inline)
 //   ::hangup                                 on a call, put the phone down once the goodbye is said
 //   ::project{…}, ::chat{…}                  Murmur's own, about projects (shared/projects.ts)
+//   ::richui{id="…"}                         a card some plugin draws in Hermes's own app, and Murmur can't
 //   [SILENT]                                 nothing to say, so nothing to show (shared/silence.ts)
 //
 // We cut the reply into prose and blocks so each renders in place. The
@@ -20,6 +21,11 @@ export type Segment =
   /** The chats it asks for, side by side. */
   | { kind: 'chats'; asks: Ask[] }
   | { kind: 'project'; offer: Offer }
+  /** Something only a plugin's half of Hermes's own app can draw, and nothing here says what it is. */
+  | { kind: 'card' }
+
+/** What such cards say in words, by the line each is written as. */
+export type CardWords = ReadonlyMap<string, string>
 
 // Extensions that can end an unquoted path, which lets a path contain spaces.
 const EXTS = [
@@ -94,7 +100,12 @@ const VALUE = `\`[^\`\\n]+\`|"[^"\\n]+"|'[^'\\n]+'|${PATH}|\\S+`
 const MEDIA_TAG = new RegExp(`[\`"']?MEDIA:\\s*(${VALUE})[\`"']?`, 'g')
 /** Where a delivered file can be: an absolute path, a home path, a drive, or a web link. */
 const LOCATION = /^(?:\/[^/\s]|~\/|[A-Za-z]:[/\\]|https?:\/\/)/
-const DIRECTIVE = /^::([a-z][a-z0-9-]{0,63})(?:\{([^{}]{0,5000})\})?$/
+/** A directive, wherever a word can start (`std::vector` is never one); cut short at the very end, as much of it as there is. */
+const DIRECTIVE = /(?<=^|\s)::([a-z][a-z0-9-]{0,63})\{([^{}\n]{0,5000})(\}|$)/g
+/** One just being written, down to its first colons. */
+const HALF_WRITTEN = /(?<=^|\s)::(?:[a-z][a-z0-9-]{0,63}(?:\{[^{}\n]*)?)?$/
+/** What one is given, by name: `::selection{color: red}` is only words. */
+const GIVEN = /^\s*[a-z][\w-]*=/i
 // (A value ends at the quote before the next name or the end: one inside it, for inches say, is part of it.)
 const ATTR = /([a-z][\w-]{0,63})=(?:"(.*?)"|'(.*?)')(?=[\s,]+[a-z][\w-]{0,63}=|[\s,]*$)/gi
 // A diagram is a picture in a reply. Find and the line on Home leave its source out.
@@ -133,6 +144,10 @@ export function withoutHangup(text: string, streaming = false) {
 /** The reply without what's in it for Murmur alone: that the agent is hanging up, or has nothing to say (silence.ts). */
 export const withoutCues = (text: string, streaming = false) => withoutSilence(withoutHangup(text, streaming), streaming)
 
+/** The reply without its directives: what's drawn has no words of its own, except a card's in `cards`. */
+export const withoutDirectives = (text: string, cards?: CardWords) =>
+  text.replace(DIRECTIVE, (all, _, body: string) => cards?.get(all) ?? (GIVEN.test(body) ? ' ' : all))
+
 /** A path as written, without its quotes or the punctuation after it. */
 export function unquote(value: string) {
   const t = value.trim()
@@ -148,12 +163,32 @@ function attrs(raw = '') {
   return out
 }
 
+type Directive = { at: number; written: string; name: string; body: string }
+
+/** The directives in a line, in order: not one that's shown as code, nor any in a table's row, which it would break up. */
+function directivesIn(line: string): Directive[] {
+  if (!line.includes('::') || line.trimStart().startsWith('|')) return []
+  const words = line.replace(CODE, (code) => '`'.repeat(code.length))
+  return [...words.matchAll(DIRECTIVE)].flatMap(({ index: at, 0: { length }, 1: name, 3: end }) => {
+    const written = line.slice(at, at + length)
+    const body = written.slice(name.length + 3, -1)
+    return end && GIVEN.test(body) ? [{ at, written, name, body }] : []
+  })
+}
+
+/** Whether something written is one directive, and nothing else. */
+export const isDirective = (written: string) => directivesIn(written).some((d) => d.written === written.trim())
+
+/** Nothing but the marks around what a line had drawn. */
+const MARKS = /^[\s:,.;\-–—*_>]*$/
+
 /**
  * Split a reply into prose and blocks. While `streaming`, a half-written tag
  * on the last line stays hidden instead of flashing as text (or as a broken
- * file whose path is still arriving).
+ * file whose path is still arriving). A plugin's card, which only Hermes's own
+ * app can draw, is its words where `cards` has them.
  */
-export function splitMessage(text: string, streaming = false): Segment[] {
+export function splitMessage(text: string, streaming = false, cards?: CardWords): Segment[] {
   text = withoutCues(text, streaming)
   if (!text.includes('MEDIA:') && !text.includes('::')) return [{ kind: 'md', text }]
   const out: Segment[] = []
@@ -167,49 +202,33 @@ export function splitMessage(text: string, streaming = false): Segment[] {
   let fence: string | null = null
   let asked = 0
 
-  lines.forEach((line, i) => {
-    const inside = !!fence
-    fence = fenceAfter(line, fence)
-    if (inside || fence) {
-      prose.push(line)
+  /** What a directive asks for, in its place. */
+  const draw = ({ name, body, written }: Directive) => {
+    flush()
+    const given = attrs(body)
+    if (name === 'preview' && given.file) {
+      out.push(/\.(?:html?|xhtml)$/i.test(given.file) ? { kind: 'preview', file: given.file } : { kind: 'media', path: given.file })
       return
     }
-
-    const unfinished = streaming && i === lines.length - 1
-    const trimmed = line.trim()
-
-    if (trimmed.startsWith('::')) {
-      const d = DIRECTIVE.exec(trimmed)
-      if (d?.[1] === 'preview') {
-        const file = attrs(d[2]).file
-        if (file) {
-          flush()
-          out.push(/\.(?:html?|xhtml)$/i.test(file) ? { kind: 'preview', file } : { kind: 'media', path: file })
-          return
-        }
-      }
-      if (d?.[1] === 'chat') {
-        const ask = askOf(attrs(d[2]))
-        if (ask) {
-          flush()
-          const together = out.at(-1)
-          if (++asked > MOST_ASKS) return
-          if (together?.kind === 'chats') together.asks.push(ask)
-          else out.push({ kind: 'chats', asks: [ask] })
-          return
-        }
-      }
-      if (d?.[1] === 'project') {
-        const offer = offerOf(attrs(d[2]))
-        if (offer) {
-          flush()
-          out.push({ kind: 'project', offer })
-          return
-        }
-      }
-      if (unfinished) return
+    const ask = name === 'chat' ? askOf(given) : undefined
+    if (ask) {
+      const together = out.at(-1)
+      if (++asked > MOST_ASKS) return
+      if (together?.kind === 'chats') together.asks.push(ask)
+      else out.push({ kind: 'chats', asks: [ask] })
+      return
     }
+    const offer = name === 'project' ? offerOf(given) : undefined
+    if (offer) {
+      out.push({ kind: 'project', offer })
+      return
+    }
+    const said = cards?.get(written)
+    out.push(said ? { kind: 'md', text: said } : { kind: 'card' })
+  }
 
+  /** Words, and the files delivered among them. */
+  const say = (line: string, unfinished: boolean) => {
     if (!line.includes('MEDIA:')) {
       prose.push(line)
       return
@@ -233,11 +252,31 @@ export function splitMessage(text: string, streaming = false): Segment[] {
       .replace(/([^\s]) {2,}/g, '$1 ')
       .replace(/ +([.,;!?])/g, '$1')
       .replace(/\s+$/, '')
-    if (words.trim() && !/^[\s:,.;\-–—*_>]*$/.test(words)) prose.push(words)
+    if (!MARKS.test(words)) prose.push(words)
     if (paths.length) {
       flush()
       for (const path of paths) out.push({ kind: 'media', path })
     }
+  }
+
+  lines.forEach((line, i) => {
+    const inside = !!fence
+    fence = fenceAfter(line, fence)
+    if (inside || fence) {
+      prose.push(line)
+      return
+    }
+    const unfinished = streaming && i === lines.length - 1
+    let from = 0
+    for (const directive of directivesIn(line)) {
+      const before = line.slice(from, directive.at)
+      if (!MARKS.test(before)) say(before, false)
+      draw(directive)
+      from = directive.at + directive.written.length
+    }
+    let rest = from ? line.slice(from).trim() : line
+    if (unfinished) rest = rest.replace(HALF_WRITTEN, '')
+    if (rest === line || !MARKS.test(rest)) say(rest, unfinished)
   })
   flush()
   return out.length ? out : [{ kind: 'md', text: '' }]
@@ -247,9 +286,12 @@ export function splitMessage(text: string, streaming = false): Segment[] {
 export const shows = (text: string, streaming = false) =>
   splitMessage(text, streaming).some((s) => s.kind !== 'md' || !!s.text.trim())
 
+/** Whether a reply has a plugin's card in it, which only Hermes's own app can draw. */
+export const hasCard = (text: string) => text.includes('::') && splitMessage(text).some((s) => s.kind === 'card')
+
 /** The reply as words only (for Copy): tags and widgets removed. */
-export function proseOf(text: string) {
-  return splitMessage(text)
+export function proseOf(text: string, cards?: CardWords) {
+  return splitMessage(text, false, cards)
     .flatMap((s) => (s.kind === 'md' ? [s.text.trim()] : []))
     .join('\n\n')
 }
@@ -346,7 +388,7 @@ const barsAsDots = (fragment: string) => fragment.replace(RULE_CELL, '').replace
  */
 export function plainLine(markdown: string, { fragment = false } = {}) {
   const literals: string[] = []
-  const words = withoutCode(withoutHangup(markdown))
+  const words = withoutDirectives(withoutCode(withoutHangup(markdown)))
     .replace(LITERAL, (all, _ticks, code, mark) => {
       // Even in code, a table's "\\|" stands for a bar.
       const literal = code ? code.replace(/\\\|/g, '|').replace(/\s+/g, ' ') : mark ?? all

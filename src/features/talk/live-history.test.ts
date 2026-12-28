@@ -37,6 +37,12 @@ describe('what a live voice is told of the chat', () => {
     expect(texts(items)).toEqual(['Check the weather', 'Sunny.'])
   })
 
+  it('says what was on a plugin’s card, as the chat does', () => {
+    const line = '::richui{id="ru-1"}'
+    const items = [you('December?'), { kind: 'tool', id: 'x', name: 'present', status: 'done', card: { line, words: 'Groceries $412' } } as ChatItem, agent(line)]
+    expect(texts(items)).toEqual(['December?', 'Groceries $412'])
+  })
+
   it('reads an answer as prose: no code, files or widgets', () => {
     const reply = 'Here it is.\n\n```python\nprint(1)\n```\n\nDone.\nMEDIA:/data/chart.png'
     expect(texts([agent(reply)])).toEqual(['Here it is.\n\nDone.'])
