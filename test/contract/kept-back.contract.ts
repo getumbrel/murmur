@@ -4,15 +4,15 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { afterAll, beforeAll, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, expect, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { getChat, leaveChat, openChat, wireChats } from '@/state/chats'
-import { agentName, api, connect, GATEWAY, newChat, q, removeAgent, turn, type Socket } from './client'
+import { agentName, api, connect, GATEWAY, HERMES, newChat, q, removeAgent, turn, type Socket } from './client'
 import { failTag, toolsTag } from './fake-model'
 import { olderThan } from '../../shared/native-app.ts'
 
 /** A Hermes whose gateway keeps its chats, of this version or newer. */
-const since = (version: string) => GATEWAY && !olderThan(inject('hermes').version, version)
+const since = (version: string) => GATEWAY && !olderThan(HERMES.version, version)
 
 // The chat is made on one connection, and opened the way the app does on another.
 let socket: Socket
@@ -51,7 +51,7 @@ async function withAgent(what: string, run: (agent: string) => Promise<void>) {
   }
 }
 
-const inHermes = (...args: string[]) => promisify(execFile)('docker', ['exec', '-u', 'hermes', inject('hermes').container, ...args])
+const inHermes = (...args: string[]) => promisify(execFile)('docker', ['exec', '-u', 'hermes', HERMES.container, ...args])
 /** A plugin that takes something out of every reply before anyone sees it. */
 const redactor = {
   'plugin.yaml': 'name: contract-redact\nversion: 1.0.0\ndescription: Takes a word out of replies.\nprovides_hooks:\n  - transform_llm_output\n',

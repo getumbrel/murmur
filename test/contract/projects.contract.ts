@@ -3,7 +3,7 @@
 // know is a file in that folder, which each chat is told with a message there.
 
 import { QueryClient } from '@tanstack/react-query'
-import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { toSummary, type SessionRow } from '@/state/agents'
 import { deleteChat, placeChat, wireChats } from '@/state/chats'
@@ -11,7 +11,7 @@ import { deleteProject, projectAt, projectFrom, wireProjects } from '@/state/pro
 import { olderThan } from '../../shared/native-app.ts'
 import { changeNote, firstMessage, MOST_ASKS, newNotes, NOTES_FILE, projectNews, PROJECTS_SINCE, roomContext, roomPrefix, startedFrom, toldBy } from '@shared/projects.ts'
 import { along } from '@shared/routines.ts'
-import { agentName, api, connect, GATEWAY, MURMUR, modelRequests, newChat, q, removeAgent, sleep, turn, whenIdle, type Socket } from './client'
+import { agentName, api, connect, GATEWAY, HERMES, MURMUR, modelRequests, newChat, q, removeAgent, sleep, turn, whenIdle, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
 // (The lists a project's chats are drawn in need a page, and there's none here.)
@@ -20,7 +20,7 @@ vi.mock('@/features/agent-page/chats', () => ({}))
 type Row = { id: string; name: string; description?: string; icon?: string; color?: string; primary_path?: string; archived?: boolean; agents?: string[]; created_at?: number }
 type Node = { id: string; isAuto?: boolean; previewSessions?: SessionRow[] }
 
-describe.skipIf(olderThan(inject('hermes').version, PROJECTS_SINCE))('projects', () => {
+describe.skipIf(olderThan(HERMES.version, PROJECTS_SINCE))('projects', () => {
   let socket: Socket
   let folder: string
   let home: string

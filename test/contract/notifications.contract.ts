@@ -5,11 +5,11 @@
 // app has gone, a question left waiting (and still answerable once the person
 // is back), a routine's news, and a group's round ending or waiting on an OK.
 
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { openSocket, type HermesSocket } from '../../server/socket.ts'
 import { createWatcher, type Moment } from '../../server/watch.ts'
 import { olderThan } from '../../shared/native-app.ts'
-import { agentName, api, connect, GATEWAY, MURMUR, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
+import { agentName, api, connect, GATEWAY, HERMES, MURMUR, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 import { copyChat } from '@/state/chats'
 
@@ -150,7 +150,7 @@ describe('a chat', () => {
   })
 
   // Since 1.1, and wherever Hermes keeps its chats: a gateway one asks too, once nobody's there.
-  it.skipIf(olderThan(inject('hermes').version, '1.1.0'))('is heard asking to use its browser, and on which site', async () => {
+  it.skipIf(olderThan(HERMES.version, '1.1.0'))('is heard asking to use its browser, and on which site', async () => {
     const watch = watcher()
     await watch.chats()
     const app = await connect()

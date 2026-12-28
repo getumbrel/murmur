@@ -4,13 +4,13 @@
 // whole, both as it happens and in a chat opened later. And with your next message the agent has to hear what it
 // can use here in place of one, while the chat shows only what you wrote.
 
-import { afterAll, beforeAll, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, expect, it } from 'vitest'
 import { cardsIn } from '@/features/chat/plugin-card'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { createChat, getChat, leaveChat, openChat, send, wireChats } from '@/state/chats'
 import { proseOf } from '@shared/message.ts'
 import { CARD_NOTE } from '@shared/routines.ts'
-import { api, connect, modelRequests, q } from './client'
+import { MODEL, api, connect, modelRequests, q } from './client'
 import { toolsTag } from './fake-model'
 
 const p = q('default')
@@ -18,7 +18,7 @@ const p = q('default')
 beforeAll(async () => {
   startGateway()
   wireChats()
-  const url = `${inject('model').forHermes.replace(/\/v1$/, '')}/mcp/cards`
+  const url = `${MODEL.forHermes.replace(/\/v1$/, '')}/mcp/cards`
   await api.post(`/api/mcp/servers?${p}`, { name: 'cards', url, profile: 'default' })
   await api.put(`/api/config?${p}`, { config: { mcp_servers: { cards: { trust: 'full' } } } })
   const socket = await connect()

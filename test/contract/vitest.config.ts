@@ -15,8 +15,8 @@ export default defineConfig({
     include: ['test/contract/**/*.contract.ts'],
     globalSetup: ['test/contract/setup.ts'],
     setupFiles: ['test/contract/browser.ts'],
-    // One Hermes for the whole run, and some files change what all its agents share (the model, config).
-    fileParallelism: false,
+    // Files at once, each on a Hermes of its own (setup.ts): about 1.5 GB of memory apiece.
+    maxWorkers: 4,
     testTimeout: 120_000,
     hookTimeout: 120_000,
     // Pulling the image can take a while on a cold CI runner.

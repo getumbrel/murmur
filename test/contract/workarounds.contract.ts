@@ -3,10 +3,10 @@
 // The rest are beside what they're about: files in a group (groups), a step that needs your OK
 // (approvals), a chat waiting on you (questions), hidden thinking (models), the newest chat (agents).
 
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { olderThan } from '../../shared/native-app.ts'
 import { BOT_CHAT } from '@/state/agents'
-import { GATEWAY, agentName, api, connect, fixed, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
+import { GATEWAY, HERMES, agentName, api, connect, fixed, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 
 let socket: Socket
 const agent = agentName('gaps')
@@ -85,7 +85,7 @@ describe.runIf(GATEWAY)('Hermes still', () => {
   })
 
   // (Hermes 1.0.0 kept them.)
-  it.skipIf(olderThan(inject('hermes').version, '1.0.1'))('drops the words that were to steer a reply you stop', async () => {
+  it.skipIf(olderThan(HERMES.version, '1.0.1'))('drops the words that were to steer a reply you stop', async () => {
     const { runtime, stored } = await newChat(socket, agent)
     const from = socket.events.length
     await socket.request('prompt.submit', { session_id: runtime, text: 'Shopping [[slow: 900]] [[say: one two three four five six]]', profile: agent })

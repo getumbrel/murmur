@@ -17,7 +17,7 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { rpc, startGateway, stopGateway } from '@/hermes/gateway'
 import { togglePlugin } from '@/hermes/plugins'
 import type { PluginsManageResult } from '@/hermes/vendor/gateway-contract.generated'
@@ -39,13 +39,12 @@ import {
   type Screen,
 } from '@/state/screen'
 import { ASK_TOOL, tookFor } from '@/features/chat/tool-labels'
-import { agentName, api, connect, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
+import { agentName, api, connect, HERMES, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
 const run = promisify(execFile)
-const hermes = inject('hermes')
 const exec = (...argv: string[]) =>
-  run('docker', ['exec', '-u', 'hermes', hermes.container, ...argv], { maxBuffer: 1 << 20 })
+  run('docker', ['exec', '-u', 'hermes', HERMES.container, ...argv], { maxBuffer: 1 << 20 })
 
 /** A page for the agent to browse, served inside Hermes's container (its browser runs there). */
 const PAGE = 'http://127.0.0.1:8765/'
@@ -110,7 +109,7 @@ beforeAll(async () => {
     'hermes',
     '-w',
     '/tmp/site',
-    hermes.container,
+    HERMES.container,
     '/opt/hermes/.venv/bin/python3',
     '-m',
     'http.server',
@@ -133,7 +132,7 @@ afterAll(async () => {
 async function standInForGoogle() {
   const root = (...argv: string[]) => run('docker', ['exec', '-u', 'root', ...argv])
   await root(
-    hermes.container,
+    HERMES.container,
     'sh',
     '-c',
     `cd /tmp && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=accounts.google.com -addext subjectAltName=DNS:accounts.google.com -keyout google.pem -out google.pem` +
@@ -154,7 +153,7 @@ async function standInForGoogle() {
     'server.socket = context.wrap_socket(server.socket, server_side=True)',
     'server.serve_forever()',
   ].join('\n')
-  await root('-d', hermes.container, '/opt/hermes/.venv/bin/python3', '-c', serve, GOOGLE)
+  await root('-d', HERMES.container, '/opt/hermes/.venv/bin/python3', '-c', serve, GOOGLE)
 }
 
 /** murmur-screen as Hermes has it for an agent (undefined: this Hermes has no such plugin). */
@@ -435,7 +434,7 @@ const WHERE = step('Checking where I am', `print(js("[window.mine, location.href
 /** Whether an agent's browser is open on its screen (each agent has a screen, and a browser, of its own). */
 async function browserOpen(agent: string) {
   const { stdout } = await run('docker', [
-    ...['exec', hermes.container, 'sh', '-c'],
+    ...['exec', HERMES.container, 'sh', '-c'],
     `for p in $(pgrep -x chrome); do grep -q "profiles/${agent}/bot-desktop/" /proc/$p/cmdline && echo $p; done; true`,
   ])
   return stdout.trim() !== ''
@@ -447,7 +446,7 @@ async function idledOut(agent: string, chat: string) {
   for (const until = Date.now() + 240_000; Date.now() < until; await sleep(2000)) {
     // "Cleaning up inactive session <chat>@… (inactive for 120s)"
     const { stdout } = await run('docker', [
-      ...['exec', hermes.container, 'sh', '-c'],
+      ...['exec', HERMES.container, 'sh', '-c'],
       `grep -h "Cleaning up inactive session.*${chat}" ${logs} 2>/dev/null; true`,
     ])
     if (stdout.trim()) return
@@ -531,7 +530,7 @@ async function browse(runtime: string) {
 /** What a command prints on the agent's screen, run there the way its desktop runs things. */
 async function onTheScreen(command: string) {
   const { stdout } = await run('docker', [
-    ...['exec', '-u', 'hermes', hermes.container, 'sh', '-c'],
+    ...['exec', '-u', 'hermes', HERMES.container, 'sh', '-c'],
     `set -a; . /opt/data/bot-desktop/env; ${command}`,
   ])
   return stdout.trim()
@@ -544,7 +543,7 @@ async function onTheScreen(command: string) {
  * desktop layout).
  */
 async function openedForTheScreen() {
-  const { stdout } = await run('docker', ['exec', hermes.container, 'ps', '-eo', 'args'])
+  const { stdout } = await run('docker', ['exec', HERMES.container, 'ps', '-eo', 'args'])
   const launched = stdout
     .split('\n')
     .some((p) => p.includes('--user-data-dir') && p.includes('--start-maximized') && p.includes('--disable-infobars'))
@@ -783,7 +782,7 @@ describe('a Hermes made for this (the screen and murmur-screen)', () => {
         'hermes',
         '-w',
         '/opt/hermes',
-        hermes.container,
+        HERMES.container,
         '/opt/hermes/.venv/bin/python3',
         '-c',
         script,

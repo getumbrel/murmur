@@ -2,16 +2,14 @@
 // public status probe, password sign-in, token refresh and socket tickets, at
 // its dashboard and at its Webapp.
 
-import { describe, expect, inject, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createHermes, MIN_HERMES_VERSION, outdatedHermes } from '../../server/hermes.ts'
 import { HERMES_PASSWORD, HERMES_USERNAME } from './harness'
-import { api, MURMUR } from './client'
-
-const { url: HERMES, webapp: WEBAPP } = inject('hermes')
+import { api, HERMES, MURMUR } from './client'
 
 describe('finding Hermes', () => {
   it('says what it is and whether it needs a sign-in, without one', async () => {
-    const status = await (await fetch(`${HERMES}/api/status`)).json()
+    const status = await (await fetch(`${HERMES.url}/api/status`)).json()
     expect(status.version).toEqual(expect.any(String))
     expect(status.auth_required).toBe(true)
     expect(outdatedHermes(status.version)).toBe(false)
@@ -24,16 +22,16 @@ describe('finding Hermes', () => {
   })
 
   it('answers /api/health with its version', async () => {
-    const health = await (await fetch(`${HERMES}/api/health`)).json()
-    expect(health.version).toBe(inject('hermes').version)
+    const health = await (await fetch(`${HERMES.url}/api/health`)).json()
+    expect(health.version).toBe(HERMES.version)
   })
 
   it('keeps its API behind the sign-in', async () => {
-    expect((await fetch(`${HERMES}/api/profiles`)).status).toBe(401)
+    expect((await fetch(`${HERMES.url}/api/profiles`)).status).toBe(401)
   })
 })
 
-describe.each([['dashboard', HERMES], ['Webapp', WEBAPP]])('password sign-in to its %s', (_, url) => {
+describe.each([['dashboard', HERMES.url], ['Webapp', HERMES.webapp]])('password sign-in to its %s', (_, url) => {
   const as = (password: string) =>
     createHermes({ id: 'main', name: 'Hermes', url, source: 'saved', credentials: { username: HERMES_USERNAME, password } })
   const hermes = as(HERMES_PASSWORD)
@@ -71,7 +69,7 @@ describe('through Murmur', () => {
   it('reports the Hermes as connected, by password', async () => {
     const res = await fetch(`${MURMUR}/murmur/connection`)
     const info = await res.json()
-    expect(info).toMatchObject({ status: 'connected', mode: 'password', hermesVersion: inject('hermes').version })
+    expect(info).toMatchObject({ status: 'connected', mode: 'password', hermesVersion: HERMES.version })
     expect(info.outdated).toBeFalsy()
   })
 

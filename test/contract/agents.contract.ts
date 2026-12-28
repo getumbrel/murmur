@@ -4,12 +4,12 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { listProfiles } from '@/hermes/compat'
 import { composeSoul, createAgent, deleteAgent, fetchAgentChats, fetchSoul, placeLastChats, readSoul, sourceLabel, toAgent, updateAgent, type Profile } from '@/state/agents'
 import { updateChat } from '@/state/chats'
-import { GATEWAY, api, connect, fixed, newChat, removeAgent, sleep, turn, type Socket } from './client'
+import { GATEWAY, HERMES, api, connect, fixed, newChat, removeAgent, sleep, turn, type Socket } from './client'
 
 let socket: Socket
 let id: string
@@ -36,7 +36,7 @@ while time.time() < end:
 os.kill(pid, signal.SIGTERM)
 `
 const openDashboardChat = (agent: string) =>
-  promisify(execFile)('docker', ['exec', '-u', 'hermes', '-w', '/opt/hermes', inject('hermes').container, 'python', '-c', DASHBOARD_CHAT, agent])
+  promisify(execFile)('docker', ['exec', '-u', 'hermes', '-w', '/opt/hermes', HERMES.container, 'python', '-c', DASHBOARD_CHAT, agent])
 
 beforeAll(async () => {
   startGateway()

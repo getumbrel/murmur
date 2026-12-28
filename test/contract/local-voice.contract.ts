@@ -10,13 +10,12 @@
 // Only Umbrel's image has the plugin, so against Hermes's own (the nightly run) all of this is
 // skipped. Umbrel's image without it fails at once.
 
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { LANGUAGES, chooseVoice, pickVoice, readVoice } from '@/features/talk/voice-setup'
 import { installLocal, readLocal, type LocalVoice } from '@/features/talk/local-voice'
-import { GATEWAY, MURMUR, UMBREL_IMAGE, agentName, api, connect, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
+import { GATEWAY, HERMES, MURMUR, UMBREL_IMAGE, agentName, api, connect, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
 
-const hermes = inject('hermes')
 let socket: Socket
 const agent = agentName('local-voice')
 const p = q(agent)
@@ -28,7 +27,7 @@ beforeAll(async () => {
   await socket.request('profiles.create', { name: agent, share_auth: true }, 120_000)
   if (!(await readLocal(agent)))
     throw new Error(
-      `The Hermes image under test (${hermes.image}) has no local voices (the murmur-voice plugin's /local route). ` +
+      `The Hermes image under test (${HERMES.image}) has no local voices (the murmur-voice plugin's /local route). ` +
         'Pin a getumbrel/hermes-agent-umbrel release that has them in umbrel/murmur/docker-compose.yml, or test a local build: ' +
         'HERMES_IMAGE=murmur-local/hermes-agent-umbrel:v1.1.1-1 npm run test:contract',
     )

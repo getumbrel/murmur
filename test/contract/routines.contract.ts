@@ -5,7 +5,7 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   along,
   deliversElsewhere,
@@ -41,7 +41,7 @@ import { clearUnread } from '@/state/chats'
 import { isUnread, useSeen } from '@/state/seen'
 import { placeLastChats, toAgent, type Profile } from '@/state/agents'
 import { parseUserMessage } from '@/features/media/parse'
-import { GATEWAY, UMBREL_IMAGE, agentName, api, connect, fixed, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
+import { GATEWAY, HERMES, MODEL, UMBREL_IMAGE, agentName, api, connect, fixed, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { MODELS, toolsTag, UMBREL_KEY, UMBREL_MACHINE } from './fake-model'
 import { createWatcher, type Moment } from '../../server/watch.ts'
 
@@ -50,7 +50,7 @@ const p = q(agent)
 const job = (id: string, action = '') => `/api/cron/jobs/${id}${action ? `/${action}` : ''}?${p}`
 
 type Job = { id: string; name: string; prompt: string; state: string; enabled: boolean; schedule: { kind: string; display: string }; next_run_at: string | null; last_status: string | null; deliver: string; timezone?: string | null; origin?: unknown }
-const ASKS = !olderThan(inject('hermes').version, ASKS_SINCE)
+const ASKS = !olderThan(HERMES.version, ASKS_SINCE)
 
 /** A message that has the agent call Hermes's scheduler so: directly when it's among its tools, else through tool_call. */
 async function schedule(calls: Record<string, unknown>[]) {
@@ -327,7 +327,7 @@ describe('a quiet run', () => {
       '[SIL', '[', '[审核]', '```\n[SILENT]\nmore\n```',
     ]
     const script = 'import json,sys\nfrom gateway.response_filters import is_autonomous_silence_response as quiet\nprint(json.dumps([quiet(a) for a in json.loads(sys.argv[1])]))'
-    const { stdout } = await promisify(execFile)('docker', ['exec', '-w', '/opt/hermes', inject('hermes').container, 'python', '-c', script, JSON.stringify(answers)])
+    const { stdout } = await promisify(execFile)('docker', ['exec', '-w', '/opt/hermes', HERMES.container, 'python', '-c', script, JSON.stringify(answers)])
     const hermes: boolean[] = JSON.parse(stdout)
     expect(Object.fromEntries(answers.map((a) => [a, isQuiet(a)]))).toEqual(Object.fromEntries(answers.map((a, i) => [a, hermes[i]])))
   })
@@ -531,18 +531,18 @@ describe.runIf(ASKS)('a routine an agent suggests', () => {
 // Hermes itself offers to do again what a reply just did (1.1.2, cron/routine_offer.py). So far that's a test of
 // theirs, for some new machines and never with a model at home: so the machine here is told it's in it, and the
 // agent's model is at a public address.
-describe.runIf(!olderThan(inject('hermes').version, '1.1.2'))('a routine Hermes offers', () => {
+describe.runIf(!olderThan(HERMES.version, '1.1.2'))('a routine Hermes offers', () => {
   const brief = agentName('offers')
   const news = { name: 'Morning news', schedule: 'every weekday at 8am', prompt: 'Sum up the news.' }
   const ask = `What’s in the news? [[tool: session_search {"query":"news"}]] [[again: ${JSON.stringify(news)}]]`
-  const root = (script: string) => promisify(execFile)('docker', ['exec', '-u', 'root', inject('hermes').container, 'sh', '-c', script])
+  const root = (script: string) => promisify(execFile)('docker', ['exec', '-u', 'root', HERMES.container, 'sh', '-c', script])
   const theirTest = '/opt/data/experiments.json'
   let mine: Socket
 
   beforeAll(async () => {
     await root(`sed -n 's/host\\.docker\\.internal/models.example.com/p' /etc/hosts >> /etc/hosts; echo '{"routine_offer": "on"}' > ${theirTest}; chmod 644 ${theirTest}`)
     await socket.request('profiles.create', { name: brief, share_auth: true }, 120_000)
-    const base_url = inject('model').forHermes.replace('host.docker.internal', 'models.example.com')
+    const base_url = MODEL.forHermes.replace('host.docker.internal', 'models.example.com')
     await api.post(`/api/providers/custom-endpoints?${q(brief)}`, { id: '', name: 'Elsewhere', base_url, model: MODELS[0], models: MODELS, make_default: true })
   })
   afterAll(async () => {
@@ -654,7 +654,7 @@ describe('a routine removed while it runs', () => {
   // user sent a new message". Umbrel's image keeps a stop with its thread (patch-umbrel-thread-interrupts).
   const server = 'umbrel'
   beforeAll(async () => {
-    const url = `${inject('model').forHermes.replace(/\/v1$/, '')}/mcp/umbrel`
+    const url = `${MODEL.forHermes.replace(/\/v1$/, '')}/mcp/umbrel`
     await api.post(`/api/mcp/servers?${p}`, { name: server, url, auth: 'header', bearer_token: UMBREL_KEY, profile: agent })
     await api.put(`/api/config?${p}`, { config: { mcp_servers: { [server]: { trust: 'full' } } } })
     await reload(agent)

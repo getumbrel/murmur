@@ -2,17 +2,17 @@
 // a reply back only in part, and can save what the agent said before it as yours. Murmur makes up for both
 // (docs/hermes/workarounds.md), on a page that stayed open and on one opened later.
 
-import { afterAll, beforeAll, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, expect, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { forgetChats, getChat, isSummarized, openChat, resend, undo, wireChats } from '@/state/chats'
 import { olderThan } from '../../shared/native-app.ts'
 import { stepSetAside } from '../../shared/undone.ts'
 import type { SavedRow } from '../../shared/wake.ts'
-import { api, connect, fixed, GATEWAY, newChat, q, turn, type Socket } from './client'
+import { api, connect, fixed, GATEWAY, HERMES, newChat, q, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
 /** Before 1.1, a page opened later also gets the older copies of what Hermes saved again as it summarized. */
-const COPIES = olderThan(inject('hermes').version, '1.1.0')
+const COPIES = olderThan(HERMES.version, '1.1.0')
 
 // The chat goes on over one connection, and the app has it open over another.
 let socket: Socket

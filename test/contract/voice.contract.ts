@@ -10,12 +10,12 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { signOutChatGPT } from '@/state/models'
 import { LANGUAGES, checkVoiceKey, chooseVoice, readVoice, removeVoiceKey, sampleVoice, voiceSetupError } from '@/features/talk/voice-setup'
 import { liveStatus } from '@/features/talk/live'
-import { UMBREL_IMAGE, agentName, api, connect, newChat, q, removeAgent, type Socket } from './client'
+import { HERMES, UMBREL_IMAGE, agentName, api, connect, newChat, q, removeAgent, type Socket } from './client'
 import { olderThan } from '../../shared/native-app.ts'
 
 let socket: Socket
@@ -53,7 +53,7 @@ const silence = () => {
 }
 
 /** Runs in the Hermes container. */
-const inHermes = (script: string) => promisify(execFile)('docker', ['exec', inject('hermes').container, 'sh', '-c', script]).then((r) => r.stdout)
+const inHermes = (script: string) => promisify(execFile)('docker', ['exec', HERMES.container, 'sh', '-c', script]).then((r) => r.stdout)
 
 describe('taking a voice’s key away', () => {
   const keyed = agentName('voice-keys')
@@ -261,9 +261,9 @@ describe('voice settings', () => {
     const live = await api.get<{ engines?: Record<string, unknown> }>(`/api/audio/voice-live/status?${p}`)
     // From 1.0.3 the top of the answer is whichever voice the agent talks with (Hermes's own "chained" here, no
     // model), and GPT-Live answers for itself among the engines. Murmur only calls it, as gpt-live, by default.
-    const gptLive = olderThan(inject('hermes').version, '1.0.3') ? live : live.engines?.['gpt-live']
+    const gptLive = olderThan(HERMES.version, '1.0.3') ? live : live.engines?.['gpt-live']
     // OpenAI's current GPT-Live from 1.0.4.
-    expect(gptLive).toMatchObject({ available: false, model: olderThan(inject('hermes').version, '1.0.4') ? 'gpt-live-1' : 'gpt-live-1.1' })
+    expect(gptLive).toMatchObject({ available: false, model: olderThan(HERMES.version, '1.0.4') ? 'gpt-live-1' : 'gpt-live-1.1' })
     // Hermes adds the agent's own GPT-Live instructions to its persona.
     await api.put(`/api/config?${p}`, { config: { voice: { gpt_live: { instructions: 'Your name is Contract.' } } } })
     expect((await api.get(`/api/config?${p}`)).voice.gpt_live.instructions).toBe('Your name is Contract.')

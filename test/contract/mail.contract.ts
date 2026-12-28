@@ -11,7 +11,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { QueryClient } from '@tanstack/react-query'
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { rpc, startGateway, stopGateway } from '@/hermes/gateway'
 import { JsonRpcGatewayClient, type GatewayEvent } from '@/hermes/vendor/json-rpc-gateway'
 import type { ServerRequest } from '@/hermes/vendor/json-rpc-channel'
@@ -33,17 +33,16 @@ import { readMailResult } from '@/state/mail-chat'
 import { isSendApproval, readSendApproval } from '@shared/mail-approval.ts'
 import { approvalText } from '@/features/chat/approval-text'
 import type { ApprovalChoice } from '@/features/chat/types'
-import { agentName, api, connect, GATEWAY, MURMUR, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
+import { agentName, api, connect, GATEWAY, HERMES, MURMUR, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 import { MAIL_HOST, MAILBOXES, PORTS, startGreenMail, type GreenMail } from './greenmail'
 import { MAIL_PLUGIN } from './harness'
 
 const run = promisify(execFile)
-const hermes = inject('hermes')
 const home = (agent: string) => (agent === 'default' ? '/opt/data' : `/opt/data/profiles/${agent}`)
 /** An agent's .env, as Hermes keeps it. */
 const envFile = async (agent: string) =>
-  (await run('docker', ['exec', hermes.container, 'cat', `${home(agent)}/.env`]).catch(() => ({ stdout: '' }))).stdout
+  (await run('docker', ['exec', HERMES.container, 'cat', `${home(agent)}/.env`]).catch(() => ({ stdout: '' }))).stdout
 
 const qc = new QueryClient()
 const server = { host: MAIL_HOST, port: PORTS.imap, security: 'none' } as const
@@ -61,7 +60,7 @@ let socket: Socket
 let other: string | undefined
 
 // Stock Hermes comes without email. An Umbrel build or an explicitly supplied plugin must work.
-const stock = hermes.image.startsWith('nousresearch/hermes-agent:') && !MAIL_PLUGIN
+const stock = HERMES.image.startsWith('nousresearch/hermes-agent:') && !MAIL_PLUGIN
 const describeMail = describe.skipIf(stock)
 
 beforeAll(async () => {
@@ -71,13 +70,13 @@ beforeAll(async () => {
   if (MAIL_PLUGIN === 'add') await addMailPlugin(qc, 'default')
   if (!(await fetchMailStatus('default')))
     throw new Error(
-      `The Hermes image under test (${hermes.image}) has no murmur-mail plugin, so Murmur can't offer email. ` +
+      `The Hermes image under test (${HERMES.image}) has no murmur-mail plugin, so Murmur can't offer email. ` +
         'Pin a getumbrel/hermes-agent-umbrel release that bundles murmur-mail in umbrel/murmur/docker-compose.yml, ' +
         'test a local build (HERMES_IMAGE=murmur-local/hermes-agent-umbrel:v1.1.1-mail npm run test:contract), ' +
         'or put the plugin into this image: MURMUR_MAIL_PLUGIN=pinned (the pinned image’s), MURMUR_MAIL_PLUGIN=<its folder>, ' +
         'or MURMUR_MAIL_PLUGIN=add (Murmur adds it from GitHub).',
     )
-  mail = await startGreenMail(hermes.container)
+  mail = await startGreenMail(HERMES.container)
   // Put into a Hermes of Nous's own (the nightly run), it has no Umbrel start-up to switch it on:
   // Murmur switches it on itself, as it does for an agent made since Hermes started.
   if (MAIL_PLUGIN) await ensureMailPlugin('default')
@@ -165,7 +164,7 @@ describeMail('connecting', () => {
 
     const said = JSON.stringify([status, await checkMail('default'), await api.get(`/api/plugins/murmur-mail/status?${q('default')}`)])
     expect(said).not.toContain(MAILBOXES.ada.password)
-    const logs = (await run('docker', ['exec', hermes.container, 'sh', '-c', 'cat /opt/data/logs/*.log'], { maxBuffer: 64 << 20 })).stdout
+    const logs = (await run('docker', ['exec', HERMES.container, 'sh', '-c', 'cat /opt/data/logs/*.log'], { maxBuffer: 64 << 20 })).stdout
     expect(logs).not.toContain(MAILBOXES.ada.password)
   })
 

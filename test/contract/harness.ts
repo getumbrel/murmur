@@ -43,8 +43,11 @@ function hermesImage({ pinned = false } = {}) {
   return `nousresearch/hermes-agent:${version}`
 }
 
-export const freePort = () =>
-  new Promise<number>((resolve, reject) => {
+/** Ports already given out. One stays free until it's used, so two Hermes starting at once could get the same. */
+const given = new Set<number>()
+
+export async function freePort(): Promise<number> {
+  const port = await new Promise<number>((resolve, reject) => {
     const server = createServer()
     server.once('error', reject)
     server.listen(0, '127.0.0.1', () => {
@@ -52,6 +55,10 @@ export const freePort = () =>
       server.close(() => resolve(port))
     })
   })
+  if (given.has(port)) return freePort()
+  given.add(port)
+  return port
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 

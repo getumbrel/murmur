@@ -14,7 +14,7 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { composeSoul, createAgent } from '@/state/agents'
 import type { CatalogApp } from '@/state/apps'
@@ -22,7 +22,7 @@ import { arrangeApps, readHostedAccounts, readHostedCatalog, reasonOf } from '@/
 import { CONSENT_KEY, forgetHostedConsent, hostedConsent, recordHostedConsent } from '@/state/hosted-apps-consent'
 import { allowHostedApps, hideDesktopToolsets } from '@/state/toolsets'
 import { HOSTED_TOOLSET } from '../../shared/toolsets.ts'
-import { GATEWAY, agentName, api, connect, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
+import { GATEWAY, HERMES, agentName, api, connect, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
 
 const run = promisify(execFile)
 const ACCOUNT = { type: 'account' }
@@ -50,7 +50,7 @@ async function nousOnDisk() {
     'store = json.load(open(auth)) if os.path.exists(auth) else {}',
     'print(json.dumps({"auth": "nous" in (store.get("providers") or {}), "shared": os.path.exists("/opt/data/shared/nous_auth.json")}))',
   ].join('\n')
-  const { stdout } = await run('docker', ['exec', inject('hermes').container, 'python', '-c', script])
+  const { stdout } = await run('docker', ['exec', HERMES.container, 'python', '-c', script])
   return JSON.parse(stdout) as { auth: boolean; shared: boolean }
 }
 

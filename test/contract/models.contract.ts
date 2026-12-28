@@ -3,7 +3,7 @@
 // the readiness check. The fake model stands in for Ollama or LM Studio.
 
 import { QueryClient } from '@tanstack/react-query'
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { at } from '@/hermes/at'
 import { setThinkingDefault } from '@/hermes/compat'
 import { startGateway, stopGateway } from '@/hermes/gateway'
@@ -11,10 +11,10 @@ import { isUmbrelImage } from '@/state/umbrel-context'
 import { connectServer, disconnect, findServer, readModels, setMainModel, updateServer, type Service } from '@/state/models'
 import { thinkingQuery } from '@/state/thinking'
 import { MODEL_KEY, MODELS } from './fake-model'
-import { GATEWAY, UMBREL_IMAGE, agentName, api, connect, fixed, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
+import { GATEWAY, MODEL, UMBREL_IMAGE, agentName, api, connect, fixed, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
 
 let socket: Socket
-const forHermes = inject('model').forHermes
+const forHermes = MODEL.forHermes
 
 beforeAll(async () => {
   startGateway()

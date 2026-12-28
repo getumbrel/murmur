@@ -7,14 +7,14 @@
 // umbrelOS 2.1 answers in new shapes, and 2.0 has no Photos. Murmur reads each
 // by its shape, so both are asked here.
 
-import { afterAll, beforeAll, describe, expect, it, inject } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { foundIn, gather } from '@/features/umbrel/finds'
 import { photoId } from '@/features/umbrel/fake-umbrel'
 import { shotOf } from '@/features/machine/shots'
 import { askedWith, canBeAbout, type ToolCall } from '@shared/approval-text.ts'
 import { UMBREL_KEY, UMBREL_MACHINE } from './fake-model'
-import { api, connect, newChat, q, turn, type Socket } from './client'
+import { api, connect, MODEL, newChat, q, turn, type Socket } from './client'
 
 let socket: Socket
 const p = q('default')
@@ -27,7 +27,7 @@ const server = 'umbrel'
  */
 async function connectTo(path: string, trust = 'full') {
   await api.call('DELETE', `/api/mcp/servers/${server}?${p}`).catch(() => {})
-  const url = `${inject('model').forHermes.replace(/\/v1$/, '')}${path}`
+  const url = `${MODEL.forHermes.replace(/\/v1$/, '')}${path}`
   await api.post(`/api/mcp/servers?${p}`, { name: server, url, auth: 'header', bearer_token: UMBREL_KEY, profile: 'default' })
   await api.put(`/api/config?${p}`, { config: { mcp_servers: { [server]: { trust } } } })
   await socket.request('reload.mcp', { confirm: true })

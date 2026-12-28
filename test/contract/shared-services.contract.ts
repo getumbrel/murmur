@@ -4,15 +4,15 @@
 // from every agent. Hermes keeps keys and model servers per agent, and copies
 // them into an agent only when it's made, so each of these failed before.
 
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { createAgent } from '@/state/agents'
 import { connectApiKey, connectServer, disconnect, findServer, readModels, setMainModel, updateServer } from '@/state/models'
 import { shareServicesWith } from '@/state/shared-services'
 import { MODEL_KEY, MODELS } from './fake-model'
-import { agentName, api, connect, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
+import { agentName, api, connect, MODEL, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
 
-const forHermes = inject('model').forHermes
+const forHermes = MODEL.forHermes
 // The fake model again, at other addresses: a second server, which wants a key, and a third.
 const keyed = forHermes.replace(/\/v1$/, '/keyed/v1')
 const second = forHermes.replace(/\/v1$/, '/second/v1')

@@ -7,7 +7,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { QueryClient } from '@tanstack/react-query'
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { openSocket, type HermesSocket } from '../../server/socket.ts'
 import { createWatcher, type Moment } from '../../server/watch.ts'
 import { startGateway, stopGateway } from '@/hermes/gateway'
@@ -19,7 +19,7 @@ import { lastLine, visibleText, type RoomEvent } from '@shared/groups.ts'
 import { withoutCues } from '@shared/message.ts'
 import { chatTag } from '@shared/notes.ts'
 import { finalWords, isMarker, withoutSilence } from '@shared/silence.ts'
-import { agentName, api, connect, GATEWAY, MURMUR, removeAgent, sleep, turn } from './client'
+import { agentName, api, connect, GATEWAY, HERMES, MURMUR, removeAgent, sleep, turn } from './client'
 import { toolsTag } from './fake-model'
 
 let server: HermesSocket
@@ -191,7 +191,7 @@ it('goes by the markers Hermes goes by, as the whole reply or its last line', as
   const script =
     'import json,sys\nfrom gateway.response_filters import is_intentional_silence_response as silent, strip_trailing_silence_marker as strip\n' +
     'print(json.dumps([[silent(r), strip(r)] for r in json.loads(sys.argv[1])]))'
-  const { stdout } = await promisify(execFile)('docker', ['exec', '-w', '/opt/hermes', inject('hermes').container, 'python', '-c', script, JSON.stringify(replies)])
+  const { stdout } = await promisify(execFile)('docker', ['exec', '-w', '/opt/hermes', HERMES.container, 'python', '-c', script, JSON.stringify(replies)])
   const hermes: [boolean, string][] = JSON.parse(stdout)
   expect(replies.filter((r) => isMarker(r))).toEqual(replies.filter((_, i) => hermes[i][0]))
   const shortened = replies.flatMap((r, i) => (hermes[i][1] === r ? [] : [[r, hermes[i][1]]]))

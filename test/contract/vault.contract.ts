@@ -7,17 +7,17 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { QueryClient } from '@tanstack/react-query'
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { composeSoul, createAgent } from '@/state/agents'
 import { approvalText } from '@/features/chat/approval-text'
 import { readVaultList, vaultActions } from '@/state/vault'
-import { GATEWAY, UMBREL_IMAGE, api, connect, fixed, newChat, q, removeAgent, turn, type Socket } from './client'
+import { GATEWAY, HERMES, UMBREL_IMAGE, api, connect, fixed, newChat, q, removeAgent, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
 const run = promisify(execFile)
 const inHermes = (...args: string[]) =>
-  run('docker', ['exec', '-u', 'hermes', '-e', 'HERMES_HOME=/opt/data', '-w', '/opt/hermes', inject('hermes').container, ...args])
+  run('docker', ['exec', '-u', 'hermes', '-e', 'HERMES_HOME=/opt/data', '-w', '/opt/hermes', HERMES.container, ...args])
 
 /** What Hermes keeps for each item, secrets included: what fills the page. */
 async function stored(profile: string) {
@@ -28,7 +28,7 @@ async function stored(profile: string) {
     'print(json.dumps({m.id: s.resolve_secret(m.id) for m in s.list_items()}))',
   ].join('\n')
   const home = profile === 'default' ? '/opt/data' : `/opt/data/profiles/${profile}`
-  const { stdout } = await run('docker', ['exec', '-u', 'hermes', '-e', `HERMES_HOME=${home}`, '-w', '/opt/hermes', inject('hermes').container, 'python', '-c', script])
+  const { stdout } = await run('docker', ['exec', '-u', 'hermes', '-e', `HERMES_HOME=${home}`, '-w', '/opt/hermes', HERMES.container, 'python', '-c', script])
   return JSON.parse(stdout) as Record<string, Record<string, string>>
 }
 
@@ -137,7 +137,7 @@ describe('the agent’s browser', () => {
   async function serve(port: number) {
     for (const [file, html] of Object.entries(pages))
       await inHermes('sh', '-c', `mkdir -p /tmp/site && printf '%s' "$0" > /tmp/site/${file}`, html)
-    await run('docker', ['exec', '-d', '-w', '/tmp/site', inject('hermes').container, 'python', '-m', 'http.server', String(port), '--bind', '127.0.0.1'])
+    await run('docker', ['exec', '-d', '-w', '/tmp/site', HERMES.container, 'python', '-m', 'http.server', String(port), '--bind', '127.0.0.1'])
     return `http://127.0.0.1:${port}`
   }
   const page = (url: string) => ({ name: 'browser_exec', args: { code: `new_tab("${url}"); wait_for_load()` } })

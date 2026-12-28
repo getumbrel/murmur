@@ -3,7 +3,7 @@
 // backups. Murmur's own readers run on the real answers where it has them.
 
 import { QueryClient } from '@tanstack/react-query'
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { accessFrom } from '@/state/access'
 import { addApp, connectApp, connectOnUmbrel, removeServer, tokenError, useConnections } from '@/state/apps'
@@ -14,7 +14,7 @@ import { ensureAgentTimezone, readTimezone } from '@/state/timezone'
 import { hideDesktopToolsets } from '@/state/toolsets'
 import { disconnectWhatsApp, statusFrom, type Platform } from '@/state/whatsapp'
 import { HIDDEN_TOOLSETS } from '../../shared/toolsets.ts'
-import { agentName, api, connect, newChat, q, removeAgent, turn, type Socket } from './client'
+import { agentName, api, connect, MODEL, newChat, q, removeAgent, turn, type Socket } from './client'
 
 let socket: Socket
 const agent = agentName('settings')
@@ -146,7 +146,7 @@ describe('an app connected with a token', () => {
     ['missing', 'Turn on Instance-level MCP'],
   ])('explains an app that answers %s', async (kind, explained) => {
     const name = `contract-${kind}`
-    const url = `${inject('model').forHermes.replace(/\/v1$/, '')}/mcp/${kind}`
+    const url = `${MODEL.forHermes.replace(/\/v1$/, '')}/mcp/${kind}`
     await api.post(`/api/mcp/servers?${p}`, { name, url, auth: 'header', bearer_token: 'contract-token', profile: agent })
     const probe = await api.post(`/api/mcp/servers/${name}/test?${p}`)
     expect(probe.ok).toBe(false)

@@ -5,7 +5,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createAskAgain, MARGIN_MS, waitHermes } from '../../server/ask-again.ts'
 import { openSocket, type HermesSocket } from '../../server/socket.ts'
 import { createWatcher, type Moment } from '../../server/watch.ts'
@@ -14,7 +14,7 @@ import { fetchChatRows } from '@/state/agents'
 import { askRead, isUnread, useSeen } from '@/state/seen'
 import { errandsOf, sentItems, wakeItems, wakeReason } from '@/features/chat/wake'
 import { limitLiftsAt, limitWait } from '@/features/chat/errors'
-import { agentName, api, connect, fixed, GATEWAY, modelRequests, MURMUR, newChat, q, removeAgent, sleep, turn, UMBREL_IMAGE, whenIdle, type Socket } from './client'
+import { agentName, api, connect, fixed, GATEWAY, HERMES, modelRequests, MURMUR, newChat, q, removeAgent, sleep, turn, UMBREL_IMAGE, whenIdle, type Socket } from './client'
 import type { GatewayEvent } from '@/hermes/gateway'
 import { recoveredQuestion, tookQuestion } from '@/state/ask-again'
 import { startMurmur } from './harness'
@@ -138,7 +138,8 @@ describe('a turn', () => {
 
   // Hermes holds a reply that hits a limit and tries again by itself (the service's Retry-After,
   // ten minutes at most, three tries) before giving up, so this takes two waits of about a minute.
-  it('waits out a limit saying so, then says when it lifts, live and with the saved turn', async () => {
+  // It and the next only wait, so they do it at once.
+  it.concurrent('waits out a limit saying so, then says when it lifts, live and with the saved turn', async () => {
     const { runtime, stored } = await newChat(socket)
     const before = socket.events.length
     const sent = Date.now()
@@ -169,7 +170,7 @@ describe('a turn', () => {
   // by itself a minute after the limit lifts, with nobody on the chat. Its own store, on the
   // server's own socket, against this Hermes: two waits of a minute before Hermes gives up, then
   // the limit's minute and Murmur's.
-  it('has a question that stopped at a limit asked again by Murmur once it lifts, with the app gone', async () => {
+  it.concurrent('has a question that stopped at a limit asked again by Murmur once it lifts, with the app gone', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'murmur-ask-'))
     const asks = createAskAgain({
       hermes: () => waitingHermes(),
@@ -366,7 +367,7 @@ describe('a question kept by Murmur', () => {
       }, { timeout: 20_000 })
 
       // Restart on that file. The page uses the actual signed-in routes.
-      restarted = await startMurmur(inject('hermes').url, dir)
+      restarted = await startMurmur(HERMES.url, dir)
       const fetchPage = fetch
       vi.stubGlobal('fetch', (path: string, init: RequestInit) => fetchPage(restarted!.url + path, init))
       expect(await recoveredQuestion('default', stored + '-other')).toBeUndefined()
@@ -1566,7 +1567,7 @@ describe('changing a chat', () => {
       await socket.until('the reply under way', () => socket.events.slice(before).find((e) => e.type === 'message.delta' && e.session_id === runtime), 60_000)
       const last = (await history(runtime)).findLast((r) => r.role === 'assistant')!
       const made = await branchChat(socket.wire()!, runtime, last.id, '')
-      if (olderThan(inject('hermes').version, '1.0.7')) expect(made).toBeUndefined()
+      if (olderThan(HERMES.version, '1.0.7')) expect(made).toBeUndefined()
       // From 1.0.7 Hermes branches a chat whose turn is still running, up to a reply that's whole: none of the running turn comes along.
       else expect((await history(made!.id)).map((r) => r.timestamp)).toEqual(rows.filter((r) => r.id <= last.id).map((r) => r.timestamp))
       await socket.until('the reply', () => socket.events.slice(before).find((e) => e.type === 'message.complete' && e.session_id === runtime), 60_000)

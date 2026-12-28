@@ -2,7 +2,7 @@
 // talked to, read back as a log, renamed and disbanded.
 
 import { createHash } from 'node:crypto'
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { olderThan } from '../../shared/native-app.ts'
 import { withFileNames, wordsOf, type RoomEvent } from '@shared/groups.ts'
 import { readBrowserApproval } from '@shared/browser-approval.ts'
@@ -13,7 +13,7 @@ import { startGateway, stopGateway } from '@/hermes/gateway'
 import { setHermesVersions } from '@/hermes/instance'
 import { GROUP_LIMITS, leavesNamesOut, UNNAMED_SINCE, uploadToGroup } from '@/state/group-files'
 import { turnsIn } from '@/state/group-steps'
-import { GATEWAY, UMBREL_IMAGE, agentName, api, connect, fixed, modelRequests, q, removeAgent, sleep, type Socket } from './client'
+import { GATEWAY, HERMES, UMBREL_IMAGE, agentName, api, connect, fixed, modelRequests, q, removeAgent, sleep, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
 let socket: Socket
@@ -136,7 +136,7 @@ describe('a group', () => {
     expect(turnsIn(messages).at(-1)).toMatchObject({ task: said.payload.task_id, whole: true, steps: [{ kind: 'tool', status: 'done' }] })
   })
 
-  it.runIf(GATEWAY && !olderThan(inject('hermes').version, ASKS_SINCE))('answers for several routines an agent suggests there, on its own copy of the room', async () => {
+  it.runIf(GATEWAY && !olderThan(HERMES.version, ASKS_SINCE))('answers for several routines an agent suggests there, on its own copy of the room', async () => {
     // (src/state/groups.ts) The room's own yes can't say which ones, so Hermes turns it down.
     const calls = [
       { action: 'create', name: 'Group plants', prompt: 'Remind me to water the plants.', schedule: '0 8 * * *' },
@@ -160,7 +160,7 @@ describe('a group', () => {
     for (const j of jobs) await api.delete(`/api/cron/jobs/${j.id}?profile=default`)
   })
 
-  it.skipIf(olderThan(inject('hermes').version, '1.1.0'))('asks before a step in an agent’s browser, which only Hermes’s words tell from a command', async () => {
+  it.skipIf(olderThan(HERMES.version, '1.1.0'))('asks before a step in an agent’s browser, which only Hermes’s words tell from a command', async () => {
     const code = 'new_tab("https://www.example.com/shop")'
     const approval = await askedBefore({ name: 'browser_exec', args: { code } })
     expect(approval).not.toHaveProperty('pattern_key')
@@ -172,7 +172,7 @@ describe('a group', () => {
     const { command, description, file_diff } = await askedBefore({ name: 'write_file', args: { path, content: '# Room\n' } })
     expect(readWriteApproval({ command: command as string, description: description as string, fileDiff: file_diff })).toEqual({
       kind: 'instructions',
-      files: [olderThan(inject('hermes').version, '1.1.2') ? { path: 'AGENTS.md', lines: [] } : { path, how: 'new', lines: [{ is: 'comes', text: '# Room' }] }],
+      files: [olderThan(HERMES.version, '1.1.2') ? { path: 'AGENTS.md', lines: [] } : { path, how: 'new', lines: [{ is: 'comes', text: '# Room' }] }],
     })
   })
 
@@ -232,7 +232,7 @@ describe('a group’s photos and files', () => {
     expect(list).toMatchObject({ kind: 'file', name: 'notes.txt', mime: 'text/plain', size: 23 })
 
     // As the app sends it: the message says what the file is called where Hermes doesn't.
-    setHermesVersions([{ id: '', hermesVersion: inject('hermes').version }])
+    setHermesVersions([{ id: '', hermesVersion: HERMES.version }])
     const words = '@hermes what are these? [[say: A pixel and a list]]'
     await socket.request('groups.send', {
       room_id: files,
@@ -271,7 +271,7 @@ describe('a group’s photos and files', () => {
     expect(body).toContain('notes.txt')
   })
 
-  it.skipIf(UMBREL_IMAGE || olderThan(inject('hermes').version, UNNAMED_SINCE))('still never tells an agent what a file is called on Hermes’s own image', async () => {
+  it.skipIf(UMBREL_IMAGE || olderThan(HERMES.version, UNNAMED_SINCE))('still never tells an agent what a file is called on Hermes’s own image', async () => {
     const lease = await uploadToGroup(files, 'contract-up-4', new File(['Until May'], 'lease.txt', { type: 'text/plain' }), GROUP_LIMITS.each)
     await socket.request('groups.send', {
       room_id: files,

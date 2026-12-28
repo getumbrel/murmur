@@ -4,9 +4,8 @@
 // the app's real functions (createAgent, connectLocal, fetchRunResult…)
 // against a real Hermes, as well as checking the wire directly.
 
-import { inject } from 'vitest'
+import { MURMUR as origin } from './lane'
 
-const origin = inject('murmur')
 const events = new EventTarget()
 const memory = () => {
   const items = new Map<string, string>()

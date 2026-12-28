@@ -4,17 +4,17 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { afterEach, describe, expect, inject, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { approvalText } from '@/features/chat/approval-text'
 import type { ApprovalChoice } from '@/features/chat/types'
 import { askKey, liveAsk, questionTag } from '@shared/live.ts'
 import { askText } from '@shared/notes.ts'
 import { placeOf } from '@shared/write-approval.ts'
 import { olderThan } from '../../shared/native-app.ts'
-import { api, connect, fixed, GATEWAY, MURMUR, newChat, turn, type Socket } from './client'
+import { api, connect, fixed, GATEWAY, HERMES, MURMUR, newChat, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
-const inHermes = (...args: string[]) => promisify(execFile)('docker', ['exec', '-w', '/opt/hermes', inject('hermes').container, ...args])
+const inHermes = (...args: string[]) => promisify(execFile)('docker', ['exec', '-w', '/opt/hermes', HERMES.container, ...args])
 
 /** The card for a request, as a chat shows it (src/state/chats.ts). */
 const cardOf = (params: Record<string, unknown>) =>
@@ -233,13 +233,13 @@ describe('approval for something other than a command', () => {
       command: names.join(' and '),
       prose: true,
       choices: params.choices,
-      write: { kind, files: olderThan(inject('hermes').version, '1.1.2') ? [{ path: names.join(', '), lines: [] }] : files },
+      write: { kind, files: olderThan(HERMES.version, '1.1.2') ? [{ path: names.join(', '), lines: [] }] : files },
     })
     expect(askText('approval', params)).toBe(`Wants to ${asks}`)
   })
 
   // Since 1.1. A gateway Hermes lets a step go ahead while you're in the chat, and asks where you aren't (groups.contract.ts).
-  it.skipIf(GATEWAY || olderThan(inject('hermes').version, '1.1.0'))('says which site a browser step is on, and hides what it types', async () => {
+  it.skipIf(GATEWAY || olderThan(HERMES.version, '1.1.0'))('says which site a browser step is on, and hides what it types', async () => {
     socket = await connect((r) => (r.method === 'approval' ? { choice: 'deny' } : undefined))
     const { runtime } = await newChat(socket)
     const code = '# Signing in\ngoto_url("https://www.example.com/login")\nfill_input("#password", "marigold-kettle")'

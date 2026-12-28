@@ -6,13 +6,13 @@
 // one off; and adding a server, with each way that can go wrong told apart
 // from what Hermes says back.
 
-import { afterAll, beforeAll, describe, expect, it, inject } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
 import { gateway, rpc, startGateway, stopGateway, type GatewayEvent } from '@/hermes/gateway'
 import { editSkill, forgetSkill, isLearned, readSkill, readSkills, setSkillEnabled, teachMessage } from '@/state/skills'
 import { addServer, isOwnServer, nameFor } from '@/state/mcp-servers'
 import { UMBREL_KEY } from './fake-model'
-import { agentName, api, connect, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
+import { agentName, api, connect, MODEL, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 
 const agent = 'default'
 const p = q(agent)
@@ -102,7 +102,7 @@ describe('skills', () => {
 
 describe('MCP servers added by address', () => {
   const qc = new QueryClient()
-  const model = () => inject('model').forHermes.replace(/\/v1$/, '')
+  const model = () => MODEL.forHermes.replace(/\/v1$/, '')
   const servers = async () => (await api.get<{ servers: { name: string; url: string; auth: string | null }[] }>(`/api/mcp/servers?${p}`)).servers
   const none = new Set<string>()
 

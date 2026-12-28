@@ -4,19 +4,19 @@
 // is takes it (shared/chat-wire.ts), as the app's are: the same expectations
 // hold of both kinds.
 
-import { inject } from 'vitest'
 import { JsonRpcGatewayClient, type GatewayEvent } from '@/hermes/vendor/json-rpc-gateway'
 import type { ServerRequest } from '@/hermes/vendor/json-rpc-channel'
 import { chatModelOf, forDashboard, gatewayWire, type ChatModel, type GatewayWire, type Prompt } from '@shared/chat-wire.ts'
 import { isUmbrelImage } from './harness'
+import { HERMES, MODEL, MURMUR } from './lane'
 
-export const MURMUR = inject('murmur')
+export { HERMES, MODEL, MURMUR }
 
 /** The Hermes under test is Umbrel's image (isUmbrelImage). Tests of what only it has run only there. */
-export const UMBREL_IMAGE = isUmbrelImage(inject('hermes').image)
+export const UMBREL_IMAGE = isUmbrelImage(HERMES.image)
 
 /** Where the Hermes under test keeps its chats: its gateway, or its dashboard (HERMES_SESSIONS, harness.ts). */
-const KIND: ChatModel = inject('hermes').kind
+const KIND: ChatModel = HERMES.kind
 /** The Hermes under test keeps its chats in its gateway. What differs by kind is said for each. */
 export const GATEWAY = KIND === 'gateway'
 
@@ -199,7 +199,7 @@ export async function turn(socket: Socket, runtime: string, text: string, agent 
 
 /** Every request Hermes sent the fake model so far. */
 export async function modelRequests(): Promise<{ path: string; body: Json; auth?: string }[]> {
-  return (await fetch(`${inject('model').local}/_requests`)).json()
+  return (await fetch(`${MODEL.local}/_requests`)).json()
 }
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
