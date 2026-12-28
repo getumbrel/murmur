@@ -394,6 +394,19 @@ and nothing of the third (`rowsToItems` in `src/state/chats.ts`).
 to 1.1.2]: the agent's task list, once Hermes has summarized the chat (where the dashboard keeps the chat, also on
 the end of a message of yours), and that it's out of steps. Murmur knows them by their words (`shared/wake.ts`).
 
+**Once Hermes has summarized the chat**, it saves the messages it keeps again, under new ids but the same
+`message_uid`, and sets the rows before them aside (`active:0`, `compacted:1`). `include_compacted=true` gives
+each message once, at its newest id (before 1.1, an older copy can come too) [live, 1.0.0 to 1.1.2]. So:
+
+- Undoing or asking again at an id from before is refused: `data.field` is `target_message_id` (the dashboard
+  says code 4018), and `data.detail` opens with `compacted:` if only the summary still has that message. Murmur
+  looks for where your message is now, and tries that (`placeNow` in `src/state/chats.ts`).
+- Undo takes back no row that's set aside, so a reply Hermes summarized the chat in the middle of leaves its first
+  steps (`shared/undone.ts`).
+- The summary can be saved into the agent's last reply, with `role:"user"` so it stands where your message was, and
+  that reply again after it. `finish_reason` says it's the agent's (`roleOf` in `shared/wake.ts`), and
+  `absorbed_message_uids` has your message's `message_uid`.
+
 **A reply that says nothing** is a marker (`[SILENT]`, `NO_REPLY` and a few more, in `gateway/response_filters.py`),
 as the whole reply or alone on its last line. The row always keeps it as written, and what Hermes makes of it
 otherwise depends on who was waiting [live, 1.0.0 and 1.1.1]:

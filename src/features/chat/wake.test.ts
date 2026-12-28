@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { errandsOf, sentItems, wakeItems, wakeReason, withSeenHelpers, withUnheard } from './wake'
-import { absorbedOf, beginsTurn, isYours, kindOf, withoutTasks, yoursOf, type SavedRow } from '@shared/wake.ts'
+import { absorbedOf, beginsTurn, isYours, kindOf, roleOf, withoutTasks, yoursOf, type SavedRow } from '@shared/wake.ts'
 import type { ChatItem } from './types'
 
 // As Hermes 0.22.5 saves them: delegate_task's answer to a background call
@@ -136,6 +136,14 @@ describe('a message Hermes folded its summary into', () => {
 
   it('gives what you wrote, without the summary, to whatever looks for your words', () => {
     expect(yoursOf(folded('Also the receipts'))).toBe('Also the receipts')
+  })
+
+  it('is the agent’s when it says how it ended, though Hermes saved it as yours', () => {
+    const row = folded('On it.', undefined, { finish_reason: 'stop', absorbed_message_uids: '["mine"]' })
+    expect(roleOf(row)).toBe('assistant')
+    expect(isYours(row)).toBe(false)
+    expect(yoursOf(row)).toBeUndefined()
+    expect(beginsTurn(row)).toBe(false)
   })
 
   it('brings its helpers back, read from what it says rather than from the summary', () => {

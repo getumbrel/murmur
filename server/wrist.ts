@@ -5,6 +5,7 @@ import { agentName, type NamedProfile } from '../shared/agents.ts'
 import { hexHue } from '../shared/hues.ts'
 import { chatHref, chatTag, type Note } from '../shared/notes.ts'
 import { oneLine, saidBy, type SaidRow } from '../shared/said.ts'
+import { roleOf } from '../shared/wake.ts'
 import { instance, knownTargets, onDrop } from './connection.ts'
 import type { Hermes } from './hermes.ts'
 import { readJson, sendJson } from './http.ts'
@@ -117,8 +118,9 @@ export async function recent(hermes: Pick<Hermes, 'read' | 'peek'>, agent: Agent
     let replyTo: string | undefined
     let newer = false
     for (const row of messages.toReversed()) {
-      if (row.role === 'user' && saidBy(row)) newer = true
-      if (row.role !== 'assistant' || (Array.isArray(row.tool_calls) && row.tool_calls.length)) continue
+      const role = roleOf(row)
+      if (role === 'user' && saidBy(row)) newer = true
+      if (role !== 'assistant' || (Array.isArray(row.tool_calls) && row.tool_calls.length)) continue
       reply = saidBy(row, 900)?.text
       if (reply) {
         // The saved row distinguishes even two identical answers. Older

@@ -48,6 +48,11 @@ describe('what a chat’s agent made', () => {
     expect(made.asked).toBe('Plan our weekend')
   })
 
+  it('counts a reply Hermes put its summary in and saved as yours', () => {
+    const made = madeIn([you('Plan our weekend'), { ...you('MEDIA:/opt/data/weekend.pdf'), finish_reason: 'stop' }], chat)
+    expect(made).toMatchObject([{ path: '/opt/data/weekend.pdf', asked: 'Plan our weekend' }])
+  })
+
   it('is one thing for a file handed over again, where it was last handed over', () => {
     const made = madeIn(
       [

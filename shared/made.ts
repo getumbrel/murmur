@@ -5,7 +5,7 @@
 // See all, and in search.
 
 import { mediaPathsOf } from './message.ts'
-import { beginsTurn } from './wake.ts'
+import { beginsTurn, roleOf } from './wake.ts'
 
 export type Made = {
   /** The file, on the Hermes host. */
@@ -23,7 +23,7 @@ export type Made = {
 }
 
 /** A chat's message as Hermes's REST transcript gives it. */
-export type MadeRow = { role?: string; content?: unknown; timestamp?: number }
+export type MadeRow = { role?: string; content?: unknown; finish_reason?: string | null; timestamp?: number }
 
 /** Enough of what asked for it to read its words out, however long the message. */
 const ASKED = 600
@@ -66,7 +66,7 @@ export function madeIn(rows: readonly MadeRow[], chat: { id: string; title: stri
       for (const m of text.matchAll(ATTACHED)) theirs.add(bare(m[1] ?? m[2]))
       continue
     }
-    if (row.role !== 'assistant' || !text) continue
+    if (roleOf(row) !== 'assistant' || !text) continue
     for (const path of mediaPathsOf(text)) {
       if (!keepsake(path) || theirs.has(path)) continue
       found.delete(path)

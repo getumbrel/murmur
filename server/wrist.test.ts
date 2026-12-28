@@ -44,6 +44,16 @@ it('reads just the newest four conversations, including the main chat, with plai
   expect(result.chats[2].state).toBe('waiting')
 })
 
+it('reads the reply Hermes put its summary in as the agent’s, though it’s saved as yours', async () => {
+  const messages = [
+    { id: 2, role: 'assistant', content: 'Hello!' },
+    { id: 12, role: 'user', content: '[PRIOR CONTEXT…', display_content: 'Meet at six.', finish_reason: 'stop', _compressed_summary: true },
+  ]
+  const read = async <T>(path: string) => (path.includes('/messages?') ? { messages } : { sessions: [{ id: 'walk', last_active: 1 }] }) as T
+  const { chats } = await recent({ read, peek: async () => [{ sessions: [] }] }, agent)
+  expect(chats).toMatchObject([{ reply: 'Meet at six.', replyTo: '12' }])
+})
+
 it('counts work beyond the four shown chats without counting another agent’s turns', async () => {
   const sessions = [5, 4, 3, 2, 1].map(n => ({ id: String(n), last_active: n }))
   const active = [

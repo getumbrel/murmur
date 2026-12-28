@@ -135,6 +135,9 @@ describe('a hit in what Hermes told the agent in the middle of a reply', () => {
       shows: 'you: Send me the final plan',
       chatRead: true,
     })
+    // The agent's words are its own where Hermes put its summary after them and saved them as yours.
+    const kept = { role: 'user', content: 'Two hotels.\n\n[END OF PRIOR CONTEXT…', display_content: 'Two hotels.', finish_reason: 'stop' }
+    expect((await find('hotels', '...Shortlist >>>hotels<<< near the tram (in_progress)\n...', [kept])).shows).toBe('agent: Two hotels.')
   })
 
   it('isn’t one when nobody said it', async () => {

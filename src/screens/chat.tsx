@@ -108,6 +108,7 @@ import {
   getChat,
   editableMessage,
   heldBack,
+  isSummarized,
   leaveChat,
   loadOlder,
   loadWhole,
@@ -169,6 +170,10 @@ function cantContinue(e: unknown) {
   if (why === 'large') return 'This chat is too long to carry into a new one.'
   return 'Couldn’t continue in a new chat. Check that Hermes is running, then try again.'
 }
+
+/** Why your last message couldn't be taken back, said plainly. */
+const cantUndo = (e: unknown) =>
+  isSummarized(e) ? 'That part of the chat has been summarized, so it can’t be undone.' : 'Couldn’t undo that. Try again.'
 
 /** Tells apart messages sent in the same moment, before their chat exists. */
 let startCount = 0
@@ -716,7 +721,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
             if (text === undefined) return void toast('Nothing to undo yet.')
             if (text) refill(text)
             toast('Took back your last message.')
-          }, oops('Couldn’t undo that. Try again.'))
+          }, (e) => oops(cantUndo(e))(e))
         case 'rename':
           if (!id) return later()
           if (!arg) {

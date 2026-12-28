@@ -10,7 +10,8 @@
 // thing wherever its line came from.
 
 import { sentFiles } from './groups.ts'
-import { holdsSummary, withoutTasks, yoursOf } from './wake.ts'
+import { stepSetAside } from './undone.ts'
+import { holdsSummary, roleOf, withoutTasks, yoursOf } from './wake.ts'
 import { inWords } from './words.ts'
 import { DIAGRAM, isRule, isTableRule, plainLine, splitMessage, unquote, withoutCode } from './message.ts'
 import { startedFrom } from './projects.ts'
@@ -42,7 +43,10 @@ export type SaidRow = {
   display_metadata?: unknown
   absorbed_message_uids?: unknown
   _compressed_summary?: boolean
+  finish_reason?: string | null
   tool_calls?: unknown
+  active?: unknown
+  compacted?: unknown
   timestamp?: number
 }
 
@@ -50,7 +54,7 @@ export type SaidRow = {
  * Which reading of a chat this is. Lines are kept (by the server, and by the app for offline), so when a
  * change here makes a chat read differently, this goes up by one and what was kept is read again.
  */
-export const SAID_READING = 6
+export const SAID_READING = 7
 
 /** A look after this long includes older and archived chats even if the newest dozen haven't moved. */
 export const SAID_WHOLE_MS = 60_000
@@ -338,13 +342,14 @@ export function yourWords(stored: string, pictures = 0): { text: string; files: 
 
 /** What this message said, if it's one a person would call said. */
 export function saidBy(row: SaidRow, most = SAID_LENGTH): Said | null {
-  if (row.role !== 'user' && row.role !== 'assistant') return null
+  const role = roleOf(row)
+  if ((role !== 'user' && role !== 'assistant') || stepSetAside(row)) return null
   const shown = typeof row.display_content === 'string' ? row.display_content : undefined
   const stored = textOf(row.content)
   // Hermes's summary of the chat so far, and anything it marks as not for the person.
   if (row.display_kind === 'hidden' || (shown == null && holdsSummary({ content: stored, _compressed_summary: row._compressed_summary }))) return null
   const at = typeof row.timestamp === 'number' && Number.isFinite(row.timestamp) ? Math.round(row.timestamp * 1000) : 0
-  if (row.role === 'user') {
+  if (role === 'user') {
     // Hermes writes in the person's name to wake the agent or leave the model a note; one sent mid-reply is still theirs.
     const message = yoursOf({ ...row, role: 'user', content: stored, display_content: shown })
     if (message == null) return null

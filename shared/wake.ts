@@ -12,6 +12,8 @@ export type SavedRow = {
   /** Hermes's flag on a message that holds its summary of the chat so far. */
   _compressed_summary?: boolean
   tool_name?: string | null
+  /** How a reply ended. Nothing you send has one. */
+  finish_reason?: string | null
   display_kind?: string | null
   display_metadata?: unknown
   /** The ids of messages of yours Hermes joined onto this one, as a list or as its JSON text. */
@@ -47,11 +49,20 @@ export function holdsSummary(row: { content?: unknown; _compressed_summary?: unk
   return OPENS.some((o) => from.startsWith(o))
 }
 
+/**
+ * Whose message it is. The agent's last reply can be saved as yours: Hermes folds its summary of the chat into
+ * it, and has it stand where your message was, for the model to read one of yours first (`carrier["role"]`,
+ * agent/context_compressor.py). It still says how it ended, though, and nothing you send does.
+ */
+export const roleOf = <R extends { role?: string; finish_reason?: string | null }>(row: R): R['role'] =>
+  row.role === 'user' && row.finish_reason ? 'assistant' : row.role
+
 type Json = Record<string, unknown>
 
 export type Marked = Pick<
   SavedRow,
   | 'role'
+  | 'finish_reason'
   | 'display_kind'
   | 'display_metadata'
   | 'display_content'
@@ -107,7 +118,7 @@ const isAside = (text: string) => ASIDE.test(text) || text.trim() === OUT_OF_STE
  */
 export function kindOf(row: Marked): string | undefined {
   if (row.display_kind) return row.display_kind
-  if (row.role !== 'user') return undefined
+  if (roleOf(row) !== 'user') return undefined
   const notes = record(row.display_metadata) ?? {}
   const bare = !Object.keys(notes).length
   const folded = typeof row.display_content === 'string' && holdsSummary(row)
@@ -129,14 +140,15 @@ export function kindOf(row: Marked): string | undefined {
  * is still theirs is one sent while a reply was underway ("steer").
  */
 export const isYours = (row: Marked) => {
-  const kind = row.role === 'user' ? kindOf(row) : undefined
-  return row.role === 'user' && (!kind || kind === 'steer')
+  if (roleOf(row) !== 'user') return false
+  const kind = kindOf(row)
+  return !kind || kind === 'steer'
 }
 
 /** Whether a turn began with this message: yours or one of Hermes's, but not what it tells the model in the middle of a reply. */
 export function beginsTurn(row: Partial<Omit<Marked, 'content'>> & { content?: unknown }) {
   const content = textOf(row.content)
-  return row.role === 'user' && !(kindOf({ ...row, role: 'user', content }) === 'hidden' && isAside(content.trimStart()))
+  return roleOf(row) === 'user' && !(kindOf({ ...row, role: 'user', content }) === 'hidden' && isAside(content.trimStart()))
 }
 
 /** The ids of the messages of yours Hermes joined onto this one. */
@@ -195,7 +207,7 @@ export function unjoin(row: SavedRow) {
 
 /** Your words in a message: all of one of yours, and yours in a wake Hermes joined them onto. */
 export function yoursOf(row: SavedRow): string | undefined {
-  if (row.role !== 'user') return undefined
+  if (roleOf(row) !== 'user') return undefined
   // (Folded into Hermes's summary of the chat, all you wrote is what it shows of it.)
   return isYours(row) ? shownOf(row) : unjoin(row)?.yours
 }

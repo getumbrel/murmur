@@ -29,6 +29,9 @@
 //                          the chat's earlier messages before the next turn)
 //   [[tokens: n once]]     the same, for the first step of a reply that calls
 //                          tools (Hermes summarizes before the reply's next step)
+//   [[fill midway]]        take nine steps that each find a lot, then answer as
+//                          `[[tools]]` does. By the eighth the chat is full, and
+//                          Hermes summarizes it, the reply's first steps too
 //   [[slow summary: ms]]   anywhere in the chat: Hermes's summary of it takes `ms`
 //   [[again: {json}]]      when Hermes asks, after its answer, whether you'd want
 //                          that done again (1.1.2, `cron/routine_offer.py`):
@@ -86,8 +89,17 @@ export const failTag = (why: string) => `[[fail: ${Buffer.from(why).toString('ba
 /** The newest message to it. */
 const newestAsk = (body: Body) => textOf([...(body.messages ?? [])].reverse().find((m) => m.role === 'user')?.content)
 
+/** Which of the steps of `[[fill midway]]` is next, by the last it took: Hermes may have summarized the ones before. */
+function fillStep({ messages = [] }: Body) {
+  const userAt = messages.findLastIndex((m) => m.role === 'user')
+  if (!textOf(messages[userAt]?.content).includes('[[fill midway]]')) return undefined
+  const last = messages.slice(userAt + 1).findLast((m) => m.tool_calls?.length)
+  return Number(JSON.stringify(last?.tool_calls ?? '').match(/seq (\d)0000/)?.[1] ?? 0) + 1
+}
+
 /** How many tokens to say the request took: what the newest message asks, or a few. */
 function promptTokens(body: Body) {
+  if (fillStep(body) === 8) return 230_000
   const [, tokens, once] = newestAsk(body).match(/\[\[tokens:\s*(\d+)(\s+once)?\s*\]\]/) ?? []
   return tokens && !(once && body.messages?.at(-1)?.role === 'tool') ? Number(tokens) : 12
 }
@@ -121,6 +133,10 @@ function decide(body: Body): Reply {
     return { kind: 'text', text: asked.match(/\[\[say:\s*([\s\S]*?)\]\]/)?.[1].trim() ?? '[[tools done]]', delayMs }
   }
 
+  const step = fillStep(body)
+  // (Hermes summarizes while the eighth runs, and puts it off if that's done first.)
+  if (step && step <= 9) return { kind: 'tool', name: 'terminal', args: JSON.stringify({ command: `${step === 8 ? 'sleep 2; ' : ''}seq ${step}0000 ${step}5000` }) }
+
   const lastUser = newestAsk(body)
   // Hermes's own question once a reply is over, which nobody sees and the chat doesn't keep.
   if (lastUser.startsWith('(Automatic check after your reply')) {
@@ -128,7 +144,7 @@ function decide(body: Body): Reply {
     return { kind: 'text', text: before.match(/\[\[again:\s*(\{[\s\S]*?\})\s*\]\]/)?.[1] ?? 'NONE' }
   }
   const silent = /\[\[silent\]\]/.test(lastUser)
-  if (last?.role === 'tool') return { kind: 'text', text: silent ? '[SILENT]' : '[[tool done]]' }
+  if (last?.role === 'tool' && !step) return { kind: 'text', text: silent ? '[SILENT]' : '[[tool done]]' }
 
   const tool = lastUser.match(/\[\[tool:\s*([\w.-]+)\s*(\{[\s\S]*?\})\s*\]\]/)
   if (tool) return { kind: 'tool', name: tool[1], args: tool[2] }

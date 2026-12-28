@@ -88,6 +88,14 @@ describe('the last thing said in a chat', () => {
     const folded = `And the itinerary?\n\n[END OF PRIOR CONTEXT — COMPACTION SUMMARY BELOW]\n\n${summary}`
     expect(saidBy(you(folded))).toBeNull()
     expect(saidBy(you(folded, { display_content: 'And the itinerary?' }))?.text).toBe('And the itinerary?')
+    // The agent's reply, though Hermes saved it as the person's once the summary was in it.
+    expect(saidBy(you(folded, { display_content: 'Here it is.', finish_reason: 'stop' }))).toMatchObject({ text: 'Here it is.', by: 'agent' })
+  })
+
+  it('is never a step a summary took the place of, which is all Undo may have left of its reply', () => {
+    const step = { tool_calls: calls, active: false, compacted: true }
+    expect(saidIn([you('Hi'), agent('Hello!'), agent('Let me look that up.', step), tool('{}')])?.text).toBe('Hello!')
+    expect(saidBy(agent('Hello!', { active: false, compacted: true }))?.text).toBe('Hello!')
   })
 
   it('is never what Hermes tells the model in the middle of a reply, and leaves its task list out of your words', () => {

@@ -1,10 +1,10 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { emit, get, history, resume, submits, wireOf } from './fake-hermes'
+import { answer, emit, get, history, resume, rpc, submits, wireOf } from './fake-hermes'
 import type { ChatItem } from '@/features/chat/types'
 
 // A chat Hermes has summarized, as this store reads it back and watches it happen.
 
-const { carried, getChat, openChat, regenerate, undo, wireChats } = await import('./chats')
+const { carried, getChat, isSummarized, loadOlder, openChat, regenerate, resend, undo, wireChats } = await import('./chats')
 
 const HANDOFF =
   '[CONTEXT COMPACTION — REFERENCE ONLY] Earlier turns were compacted into the summary below.\n\n## Goal\nA trip'
@@ -79,6 +79,176 @@ describe('a chat Hermes has summarized', () => {
       'user: Book it',
       'compaction: done',
     ])
+  })
+})
+
+// Summarizing a chat in the middle of a reply sets the reply's first steps aside, and what came before them.
+describe('a chat Hermes summarized in the middle of a reply', () => {
+  const READ = { active: true, compacted: false }
+  const ASIDE = { active: false, compacted: true }
+  const hello = [row(1, 'user', 'Hello', READ), row(2, 'assistant', 'Hi!', { finish_reason: 'stop', ...READ })]
+  const step = (id: number, how = READ, more = {}) => [
+    row(id, 'assistant', '', { finish_reason: 'tool_calls', tool_calls: [{ id: `call-${id}`, function: { name: 'terminal', arguments: '{"command":"ls"}' } }], ...how, ...more }),
+    row(id + 1, 'tool', '{"output":""}', { tool_name: 'terminal', tool_call_id: `call-${id}`, ...how }),
+  ]
+  const summary = (id: number) => row(id, 'user', HANDOFF, { display_kind: 'hidden', _compressed_summary: true, ...READ })
+  const opened = async (id: string, rows: ReturnType<typeof row>[]) => {
+    resume.mockResolvedValue({ session_id: 'rt', running: false })
+    history(rows)
+    await openChat(id, 'default')
+    return said(getChat(id)!.items)
+  }
+  const REFUSED = {
+    code: 4000,
+    data: { field: 'target_message_id', detail: 'compacted: target user message was summarized when the session was compressed' },
+  }
+  /** Hermes no longer goes back to the message at `row`: a summary took its place. */
+  const summarized = (row: number, refusal: object = REFUSED) => {
+    const refuse = (target: unknown) => {
+      if (target === row) throw Object.assign(new Error('refused'), refusal)
+    }
+    const rewind = vi.fn(async (_chat: string, target: number) => (refuse(target), {}))
+    wireOf.mockResolvedValue({ rewind })
+    rpc.mockImplementation(async (method, params) => (refuse(params?.truncate_before_row_id), answer(method, params)))
+    return rewind
+  }
+
+  it('has nothing left of that reply once it’s undone, though Hermes still has its first steps', async () => {
+    expect(await opened('undone', [...hello, ...step(4, ASIDE), ...step(6, ASIDE), summary(20)])).toEqual(['user: Hello', 'assistant: Hi!', 'compaction: done'])
+    // With the reply still there, so are they.
+    expect(await opened('there', [...hello, row(3, 'user', 'Plan a trip', ASIDE), ...step(4, ASIDE), summary(20), ...step(21), row(23, 'assistant', 'Here it is', READ)])).toEqual([
+      'user: Hello',
+      'assistant: Hi!',
+      'user: Plan a trip',
+      'tool: done',
+      'compaction: done',
+      'tool: done',
+      'assistant: Here it is',
+    ])
+  })
+
+  it('goes on to what came before those steps: Hermes counts them in its pages', async () => {
+    const earlier = Array.from({ length: 498 }, (_, n) => row(n + 1, n % 2 ? 'assistant' : 'user', `${n + 1}`, n % 2 ? { finish_reason: 'stop', ...READ } : READ))
+    await opened('paged', [...earlier, ...step(600, ASIDE), summary(602)])
+    expect(getChat('paged')!.older).toBe(true)
+    await loadOlder('paged')
+    expect(said(getChat('paged')!.items).slice(0, 2)).toEqual(['user: 1', 'assistant: 2'])
+  })
+
+  it('keeps the step a summary is saved with', async () => {
+    const [call, result] = step(21, READ, { content: HANDOFF, display_kind: 'hidden', _compressed_summary: true })
+    expect(await opened('landed', [...hello, row(3, 'user', 'Plan a trip', ASIDE), call, result, row(23, 'assistant', 'Here it is', READ)])).toEqual([
+      'user: Hello',
+      'assistant: Hi!',
+      'user: Plan a trip',
+      'compaction: done',
+      'tool: done',
+      'assistant: Here it is',
+    ])
+  })
+
+  // The agent went on by itself, and Hermes saved its summary in the reply before: in your name, that
+  // message of yours along with it, and mostly followed by that reply again (agent/context_compressor.py).
+  const carrier = row(21, 'user', `[PRIOR CONTEXT — for reference only; not a new message]\nI will.\n\n${FOLDED}\n\n${HANDOFF}`, {
+    display_content: 'I will.',
+    finish_reason: 'stop',
+    message_uid: 'reply',
+    absorbed_message_uids: '["mine"]',
+    _compressed_summary: true,
+    ...READ,
+  })
+  const again = row(22, 'assistant', 'I will.', { finish_reason: 'stop', message_uid: 'reply', ...READ })
+  const woken = (...saved: ReturnType<typeof row>[]) => [
+    ...hello,
+    row(3, 'user', 'Watch the oven', { message_uid: 'mine', ...ASIDE }),
+    ...step(4, ASIDE),
+    ...saved,
+    row(23, 'user', '[IMPORTANT: Background process proc_1 completed normally (exit code 0).]', { display_kind: 'process_complete', ...READ }),
+    row(24, 'assistant', 'It’s done.', { finish_reason: 'stop', ...READ }),
+  ]
+
+  it('shows the reply its summary went into as the agent’s, once', async () => {
+    for (const [n, saved] of [[carrier, again], [carrier]].entries())
+      expect((await opened(`woken-${n}`, woken(...saved))).filter((line) => !line.startsWith('wake'))).toEqual([
+        'user: Hello',
+        'assistant: Hi!',
+        'user: Watch the oven',
+        'tool: done',
+        'compaction: done',
+        'assistant: I will.',
+        'assistant: It’s done.',
+      ])
+  })
+
+  it('goes back to your message where Hermes has it by then', async () => {
+    // Part of the reply the summary went into.
+    const rewind = summarized(3)
+    await opened('taken-in', woken(carrier, again))
+    expect(await undo('taken-in')).toBe('Watch the oven')
+    expect(rewind.mock.calls).toEqual([['rt', 3], ['rt', 21]])
+    expect(said(getChat('taken-in')!.items)).toEqual(['user: Hello', 'assistant: Hi!'])
+
+    // (Its dashboard says it can't in its own way.)
+    for (const [n, refusal] of [REFUSED, { code: 4018 }].entries()) {
+      summarized(3, refusal)
+      await opened(`asked-${n}`, woken(carrier, again))
+      await regenerate(`asked-${n}`)
+      expect(submits().at(-1)).toMatchObject({ text: 'Watch the oven', truncate_before_row_id: 21 })
+      expect(said(getChat(`asked-${n}`)!.items)).toEqual(['user: Hello', 'assistant: Hi!', 'user: Watch the oven'])
+    }
+
+    // Or saved again since this page last read the chat. (What was undone before it stays, in Hermes 1.0.)
+    await opened('moved', hello)
+    history([row(50, 'user', 'Hello', READ), row(51, 'assistant', 'Hi!', READ), row(3, 'user', 'Plan a trip', ASIDE), ...step(4, ASIDE), summary(52)])
+    summarized(1)
+    expect(await undo('moved')).toBe('Hello')
+    expect(getChat('moved')!.items).toEqual([])
+  })
+
+  describe('with your last message only in the summary', () => {
+    const rows = [...hello, row(3, 'user', 'Name a bird', ASIDE), row(4, 'assistant', 'Wren', { finish_reason: 'stop', ...ASIDE }), summary(20)]
+    const chat = ['user: Hello', 'assistant: Hi!', 'user: Name a bird', 'assistant: Wren', 'compaction: done']
+
+    it('says it can’t be undone, and leaves the chat as it is', async () => {
+      const rewind = summarized(3)
+      await opened('gone', rows)
+      expect(await undo('gone').catch(isSummarized)).toBe(true)
+      expect(said(getChat('gone')!.items)).toEqual(chat)
+      // Nor does it take back another, sent from elsewhere since.
+      history([...rows, row(30, 'user', 'And a tree?', READ)])
+      expect(await undo('gone').catch(isSummarized)).toBe(true)
+      expect(rewind.mock.calls).toEqual([['rt', 3], ['rt', 3]])
+    })
+
+    it('asks it again as a new message', async () => {
+      summarized(3)
+      await opened('anew', rows)
+      await regenerate('anew')
+      expect(submits().at(-1)).toMatchObject({ text: 'Name a bird' })
+      expect(submits().at(-1)).not.toHaveProperty('truncate_before_row_id')
+      expect(said(getChat('anew')!.items)).toEqual([...chat, 'user: Name a bird'])
+    })
+
+    it('takes an edit of it as one too', async () => {
+      summarized(3)
+      await opened('edited', rows)
+      await resend('edited', 'h3', 'Name a tree')
+      expect(submits().at(-1)).toMatchObject({ text: 'Name a tree' })
+      expect(said(getChat('edited')!.items)).toEqual([...chat, 'user: Name a tree'])
+    })
+
+    it('is as it was when that doesn’t go', async () => {
+      summarized(3)
+      await opened('failing', rows)
+      const going = rpc.getMockImplementation()!
+      rpc.mockImplementation(async (method, params) => {
+        if (method === 'prompt.submit' && !params?.truncate_before_row_id) throw new Error('Lost connection to Hermes')
+        return going(method, params)
+      })
+      await expect(regenerate('failing')).rejects.toThrow('Lost connection')
+      expect(said(getChat('failing')!.items)).toEqual(chat)
+      expect(getChat('failing')!.status).toBe('idle')
+    })
   })
 })
 

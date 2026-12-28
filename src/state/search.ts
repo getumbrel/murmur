@@ -17,7 +17,7 @@ import { textOf, type SaidRow } from '@shared/said.ts'
 import { toldNotSaid } from '@shared/projects.ts'
 import { MARK } from '@shared/routines.ts'
 import { withoutSilence } from '@shared/silence.ts'
-import { kindOf, withoutTasks } from '@shared/wake.ts'
+import { kindOf, roleOf, withoutTasks } from '@shared/wake.ts'
 import type { Found } from '@/state/seek'
 
 type Hit = {
@@ -153,7 +153,9 @@ const linesIn = (qc: QueryClient, agent: string, id: string, at: number) =>
     queryFn: async () => {
       const params = new URLSearchParams({ profile: agent, order: 'latest', limit: '500', include_compacted: 'true', inline_images: 'false', tool_preview_chars: '1' })
       const { messages = [] } = await api.get<{ messages?: SaidRow[] }>(`/api/sessions/${encodeURIComponent(id)}/messages?${params}`)
-      return messages.flatMap<Line>(({ role, content, display_content, display_kind, display_metadata }) => {
+      return messages.flatMap<Line>((row) => {
+        const { content, display_content, display_kind, display_metadata } = row
+        const role = roleOf(row)
         const shown = textOf(display_content ?? content)
         if ((role !== 'user' && role !== 'assistant') || kindOf({ role, content: shown, display_kind, display_metadata }) === 'hidden') return []
         const text = withoutTasks(shown).split(MARK)[0].trim()

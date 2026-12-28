@@ -190,6 +190,14 @@ describe('what an agent made', () => {
     expect((await again()).made.map((m) => m.path)).toEqual(['/opt/data/newer.png', '/opt/data/last.png'])
   })
 
+  it('leaves out what a reply taken back had handed over by the time Hermes summarized the chat', async () => {
+    const { state, made } = setup()
+    state.chats = [{ id: 'c1', last_active: 10 }]
+    const step = { ...handed('/opt/data/draft.png', 3), tool_calls: [{}], active: false, compacted: true }
+    state.rows.c1 = [you('a'), { ...handed('/opt/data/a.png', 2), finish_reason: 'stop' }, step]
+    expect((await made.answer('h1', 'default')).made.map((m) => m.path)).toEqual(['/opt/data/a.png'])
+  })
+
   it('leaves out a file that isn’t on the host, and drops one that’s been cleared away within the hour', async () => {
     const { state, made, again } = setup()
     state.chats = [{ id: 'c1', last_active: 10 }]

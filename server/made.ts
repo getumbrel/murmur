@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { madeIn, type Made, type MadeRow } from '../shared/made.ts'
+import { leftByUndo } from '../shared/undone.ts'
 import { writeAtomicSync } from './atomic-file.ts'
 import { dataDir } from './config.ts'
 import { hermesById, requestTarget } from './connection.ts'
@@ -177,11 +178,12 @@ export function createMade(deps: MadeDeps) {
 
   /**
    * A chat's transcript, oldest first: all of it, or the newest of a very long
-   * one. Null when Hermes didn't give all of that: half a chat would lose the
-   * rest's things until it next changed.
+   * one, without what Undo left behind. Null when Hermes didn't give all of
+   * that: half a chat would lose the rest's things until it next changed.
    */
   async function rowsOf(hermes: MadeHermes, profile: string, chat: string): Promise<MadeRow[] | null> {
     const pages: MadeRow[][] = []
+    let whole = false
     for (let page = 0; page < ROW_PAGES; page++) {
       const res = await hermes.read<{ messages?: MadeRow[] }>(
         `/api/sessions/${q(chat)}/messages?profile=${q(profile)}&order=latest&limit=${ROWS}&offset=${page * ROWS}&include_compacted=true&inline_images=false`,
@@ -190,9 +192,12 @@ export function createMade(deps: MadeDeps) {
       if (!res) return null
       const rows = res.messages ?? []
       pages.unshift(rows)
-      if (rows.length < ROWS) break
+      whole = rows.length < ROWS
+      if (whole) break
     }
-    return pages.flat()
+    const rows = pages.flat()
+    const left = leftByUndo(rows, whole)
+    return rows.filter((row) => !left.has(row))
   }
 
   /** Whether the file's still there to open. Only Hermes saying it isn't counts: a Hermes that didn't answer proves nothing. */

@@ -58,7 +58,8 @@ import {
   withReactions,
 } from '@/features/chat/live'
 import { errandsOf, sentItems, wakeItems, wakeReason, withSeenHelpers, withUnheard, type Errand, type Roster } from '@/features/chat/wake'
-import { beginsTurn, holdsSummary, isYours, yoursOf } from '@shared/wake.ts'
+import { isSet, leftByUndo, setAside } from '@shared/undone.ts'
+import { absorbedOf, beginsTurn, holdsSummary, isYours, roleOf, yoursOf } from '@shared/wake.ts'
 import { sameRunning, stillRunning, type Kept, type Running } from '@/features/chat/running'
 import { spokenIds } from '@/features/talk/spoken'
 import { notedBy, offeredIn, startedFrom, toldBy, type Told } from '@shared/projects.ts'
@@ -284,6 +285,10 @@ export type Row = {
   tool_call_id?: string | null
   tool_name?: string | null
   reasoning?: string | null
+  finish_reason?: string | null
+  /** Hermes's flags: whether the agent still reads it, and whether a summary took its place. */
+  active?: unknown
+  compacted?: unknown
   display_kind?: string | null
   /** `submission_id`: what the request was sent as (a group's turn names its room task there). */
   submission_id?: string
@@ -361,10 +366,13 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
     const at = (row.timestamp ?? 0) * 1000
     const key = `h${row.id ?? items.length}`
     // Where Hermes summarized the chat so far, the step says so. (A summary
-    // folded into a message is shown with that message, below.)
+    // folded into a message is shown with that message, below. One folded into
+    // the agent's last reply can be followed by that reply, saved again.)
     const summary = (row.role === 'user' || row.role === 'assistant') && holdsSummary(row)
-    const shown = typeof row.display_content === 'string' ? row.display_content : undefined
-    if (summary && shown == null) {
+    const again = summary && !!row.message_uid && rows[n + 1]?.message_uid === row.message_uid
+    const shown = typeof row.display_content === 'string' && !again ? row.display_content : undefined
+    const bare = summary && shown == null
+    if (bare && !row.tool_calls?.length) {
       if (items.at(-1)?.kind !== 'compaction') items.push({ kind: 'compaction', id: key, status: 'done', speaker })
       continue
     }
@@ -438,7 +446,7 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
         })
       }
       // The model writes before it calls tools: its words go first.
-      const text = hidden ? '' : (shown ?? row.content)?.trim()
+      const text = hidden || bare ? '' : (shown ?? row.content)?.trim()
       if (text) {
         const reactions = reactionsOf(row.display_metadata?.reactions)
         items.push({ kind: 'assistant', id: key, text, streaming: false, at, speaker, rowId: row.id, reactions })
@@ -536,9 +544,11 @@ function words(content: unknown): string | null {
 /** A saved row as this page reads it: whatever shape Hermes kept its words in, they're text here, and your pictures beside them. */
 function plain(row: Row): Row {
   const calls = Array.isArray(row.tool_calls) ? row.tool_calls.filter((c) => c && typeof c === 'object') : null
-  const pictures = row.role === 'user' ? picturesIn(row.content) : []
+  const role = roleOf(row)
+  const pictures = role === 'user' ? picturesIn(row.content) : []
   return {
     ...row,
+    role,
     content: words(row.content),
     pictures: pictures.length ? pictures : undefined,
     reasoning: typeof row.reasoning === 'string' ? row.reasoning : null,
@@ -565,7 +575,10 @@ export async function readRows(id: string, profile: string, offset = 0, { limit 
     // A server that has gone out of reach can leave a request hanging for minutes: give up, and try again.
     { signal: AbortSignal.timeout(30_000) },
   )
-  return messages.map(plain)
+  const rows = messages.map(plain)
+  // What Undo left behind says nothing. (Its rows still count: Hermes gives the pages by them.)
+  const left = leftByUndo(rows, messages.length < limit)
+  return rows.map((row) => (left.has(row) ? { id: row.id, role: row.role, timestamp: row.timestamp, display_kind: 'hidden' } : row))
 }
 
 /**
@@ -2296,6 +2309,27 @@ function savedMessage(c?: Chat) {
   return last?.kind === 'user' && last.rowId != null ? last : undefined
 }
 
+type Refusal = { code?: unknown; data?: { field?: unknown; detail?: unknown } } | null
+/** Whether Hermes can't go back to a message where this page last saw it. (Its dashboard says so as 4018.) */
+const hasMoved = (e: unknown) => (e as Refusal)?.data?.field === 'target_message_id' || (e as Refusal)?.code === 4018
+/** Whether that's for a summary having taken its place: the agent no longer has that part of the chat to pick up from. */
+export const isSummarized = (e: unknown) => String((e as Refusal)?.data?.detail ?? '').startsWith('compacted:')
+
+/**
+ * Where your last message is now that Hermes has summarized the chat: saved again, or taken into the reply that holds
+ * the summary. Undefined when only the summary is left of it.
+ */
+async function placeNow(id: string, profile: string, mine: Sent) {
+  const rows = await readRows(id, profile, 0, { pictures: false })
+  const yoursIn = (row: Row) => {
+    const taken = absorbedOf(row)
+    return yoursOf(row) ?? rows.filter((r) => r.message_uid && taken.includes(r.message_uid)).map(yoursOf).findLast((words) => words != null)
+  }
+  const last = rows.findLast((r) => !setAside(r) && yoursIn(r) != null)
+  // (Something sent from elsewhere since isn't this one.)
+  return last && parseUserMessage(yoursIn(last)!).text === mine.text ? last.id : undefined
+}
+
 /** Your last message, if it can be edited and sent again: saved, text only, and nothing running. */
 export function editableMessage(c?: Chat) {
   const last = savedMessage(c)
@@ -2573,20 +2607,29 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
   const stored = keepDraft(slot, saved)
   prompts.set(next.id, prompt)
   const queued = (target.attachments ?? []).flatMap((a) => (a.kind === 'image' && a.path ? [a.path] : []))
+  const submit = (inPlaceOf?: number) =>
+    onChat<SubmitResult>(id, 'prompt.submit', {
+      text: prompt,
+      profile: chat.profile,
+      submission_id: attempt,
+      // Asking the very first message again empties the chat before it's answered.
+      ...(inPlaceOf != null && { truncate_before_row_id: inPlaceOf, confirm_truncate: true, confirm_empty_truncate: true }),
+    })
   try {
     for (const path of queued) {
       await onChat(id, 'image.attach', { path })
       if (!valid()) return
     }
     const from = ends.get(id) ?? 0
-    const res = await onChat<SubmitResult>(id, 'prompt.submit', {
-      text: prompt,
-      profile: chat.profile,
-      submission_id: attempt,
-      truncate_before_row_id: target.rowId,
-      confirm_truncate: true,
-      // Asking the very first message again empties the chat before it's answered.
-      confirm_empty_truncate: true,
+    const res = await submit(target.rowId).catch(async (e) => {
+      if (!hasMoved(e)) throw e
+      const now = await placeNow(id, chat.profile, target)
+      if (!valid()) throw e
+      // Only the summary has it, so there's no asking it in its place: it goes as a new message.
+      if (now == null) patch(id, (c) => ({
+        items: [...before.filter((i) => i.kind !== 'next'), ...c.items.slice(index).map((i) => (i.id === next.id ? { ...i, was: undefined } : i))],
+      }))
+      return submit(now)
     })
     if (valid()) {
       taking(id, next.id, res, from)
@@ -2853,7 +2896,13 @@ async function undoOnGateway(id: string): Promise<{ removed?: number } | undefin
     (mine?.kind === 'user' ? mine.rowId : undefined) ??
     (await readRows(id, chat.profile, 0, { limit: 40, pictures: false }).catch(() => [] as Row[])).findLast((r) => yoursOf(r) != null)?.id
   if (row == null) return { removed: 0 }
-  await wire.rewind(sid, row)
+  try {
+    await wire.rewind(sid, row)
+  } catch (e) {
+    const now = hasMoved(e) && mine?.kind === 'user' ? await placeNow(id, chat.profile, mine) : undefined
+    if (now == null) throw e
+    await wire.rewind(sid, now)
+  }
   return { removed: 1 }
 }
 
@@ -3044,9 +3093,8 @@ const CARRIED = ['model', 'system_prompt', 'user_id', 'cwd', 'git_branch', 'git_
 /** What a routine's run keeps of its own: carried on, it's a chat of yours. */
 const RUNS_OWN = new Set(['system_prompt', 'user_id'])
 
-const set = (flag: unknown) => flag === true || flag === 1 || flag === '1'
 /** Still part of the conversation (rows from before these flags existed all are). */
-const inPlay = (row: ExportedRow) => row.active == null || set(row.active)
+const inPlay = (row: ExportedRow) => row.active == null || isSet(row.active)
 /** Hermes's word in a run that something typed into it wasn't run: a gateway Hermes keeps a run as it ran. */
 const turnedAway = (row: ExportedRow) =>
   row.display_kind === 'failed_turn' && (row.display_metadata as { error_surface?: { code?: unknown } } | null)?.error_surface?.code === 'cron_session_read_only'
@@ -3077,7 +3125,7 @@ export function carried(rows: ExportedRow[], rowId: number): ExportedRow[] | nul
     if (row.role !== 'tool') break
     through = row.id
   }
-  return rows.filter((r) => r.id <= through && (inPlay(r) || set(r.compacted)))
+  return rows.filter((r) => r.id <= through && (inPlay(r) || isSet(r.compacted)))
 }
 
 /**
