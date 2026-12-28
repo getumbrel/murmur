@@ -16,6 +16,9 @@
 //
 // It changes nothing; it only says what to update. CI runs it on every push to
 // master and before a release publishes (.github/workflows/security.yml).
+// What it can't download it can't vouch for, so that fails it too, after a
+// few tries (download, below). With GITHUB_TOKEN or GH_TOKEN set, as CI sets
+// it, files on GitHub come through GitHub's API (github, below).
 
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -36,10 +39,58 @@ function ok(message: string) {
   console.log(`✓ ${message}`)
 }
 
+// Servers turn a request away for a moment now and then (GitHub's raw file
+// host answers CI's shared runners 429 or 503), so a 429, a 5xx or a dropped
+// connection is tried again: four tries in all, after the wait the server asks
+// for or 2, 4 and 8 seconds, a minute at most. Any other answer, or the same
+// one on the last try, is an error naming the address and what it said.
+async function download(url: string, headers: Record<string, string> = {}) {
+  let waited = 0
+  for (let attempt = 1; ; attempt++) {
+    const response = await fetch(url, { headers }).catch((error: Error) => error)
+    if (response instanceof Response && response.ok) return response
+    let problem: string
+    let asked: number | undefined
+    if (response instanceof Response) {
+      await response.body?.cancel()
+      problem = `${response.status} ${response.statusText}`
+      if (response.status !== 429 && response.status < 500) throw new Error(`${url}: ${problem}`)
+      asked = retryAfter(response)
+    } else {
+      const cause = response.cause as { code?: string; message?: string } | undefined
+      problem = cause?.code ?? cause?.message ?? response.message
+    }
+    if (attempt === 4 || waited >= 60_000) throw new Error(`${url}: ${problem} (after ${attempt} tries)`)
+    const wait = Math.min(asked ?? 2000 * 2 ** (attempt - 1), 60_000 - waited)
+    console.log(`· ${url}: ${problem}; trying again in ${Math.ceil(wait / 1000)}s`)
+    await new Promise((resolve) => setTimeout(resolve, wait))
+    waited += wait
+  }
+}
+
+// Retry-After, in seconds or as a date, as milliseconds from now.
+function retryAfter(response: Response) {
+  const value = response.headers.get('retry-after')
+  if (!value) return undefined
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
+  return Number.isNaN(ms) ? undefined : Math.max(ms, 0)
+}
+
 async function json<T>(url: string, headers: Record<string, string> = {}): Promise<T> {
-  const response = await fetch(url, { headers })
-  if (!response.ok) throw new Error(`${url}: ${response.status} ${response.statusText}`)
-  return (await response.json()) as T
+  return (await (await download(url, headers)).json()) as T
+}
+
+// A file in a public repository on GitHub. raw.githubusercontent.com limits
+// requests by address, which CI's shared runners share, so with a token (CI
+// passes the job's own) it comes through GitHub's API, which counts them by
+// token instead.
+function github(repo: string, ref: string, path: string) {
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN
+  if (!token) return download(`https://raw.githubusercontent.com/${repo}/${ref}/${path}`)
+  return download(`https://api.github.com/repos/${repo}/contents/${path}?ref=${encodeURIComponent(ref)}`, {
+    Accept: 'application/vnd.github.raw',
+    Authorization: `Bearer ${token}`,
+  })
 }
 
 const parse = (version: string) => version.replace(/^v/, '').split('.').map(Number)
@@ -93,11 +144,10 @@ const releaseData = () =>
   (nodeData ??= (async () => {
     const [releases, schedule, feed] = await Promise.all([
       json<Release[]>('https://nodejs.org/dist/index.json'),
-      json<Record<string, { end: string }>>('https://raw.githubusercontent.com/nodejs/Release/main/schedule.json'),
-      fetch('https://nodejs.org/en/feed/vulnerability.xml').then((response) => {
-        if (!response.ok) throw new Error(`Node's vulnerability feed: ${response.status} ${response.statusText}`)
-        return response.text()
-      }),
+      github('nodejs/Release', 'main', 'schedule.json').then(
+        (response) => response.json() as Promise<Record<string, { end: string }>>,
+      ),
+      download('https://nodejs.org/en/feed/vulnerability.xml').then((response) => response.text()),
     ])
     const named = new Set<string>()
     for (const [, title] of feed.matchAll(/<title>([\s\S]*?)<\/title>/g)) {
@@ -178,23 +228,18 @@ async function checkNode() {
 // Umbrel image moves Node itself (patch-umbrel-node.py). Read from source
 // because the image doesn't say, and pulling it takes gigabytes.
 async function hermesNode(tag: string) {
-  const text = async (url: string) => {
-    const response = await fetch(url)
-    if (!response.ok) throw new Error(`${url}: ${response.status} ${response.statusText}`)
-    return response.text()
-  }
-  const umbrel = `https://raw.githubusercontent.com/getumbrel/hermes-agent-umbrel/${tag}`
-  const dockerfile = await text(`${umbrel}/Dockerfile`)
+  const umbrel = (path: string) => github('getumbrel/hermes-agent-umbrel', tag, path).then((r) => r.text())
+  const dockerfile = await umbrel('Dockerfile')
   if (/^RUN .*patch-umbrel-node\.py/m.test(dockerfile)) {
-    const version = (await text(`${umbrel}/patch-umbrel-node.py`)).match(/^\s*"version": "(\d+\.\d+\.\d+)"/m)?.[1]
+    const version = (await umbrel('patch-umbrel-node.py')).match(/^\s*"version": "(\d+\.\d+\.\d+)"/m)?.[1]
     if (!version) throw new Error(`hermes-agent-umbrel ${tag}'s patch-umbrel-node.py doesn't say which Node it runs`)
     return version
   }
   const base = dockerfile.match(/^FROM\s+nousresearch\/hermes-agent:(\S+?)@/m)?.[1]
   if (!base) throw new Error(`hermes-agent-umbrel ${tag} doesn't build FROM a tagged nousresearch/hermes-agent`)
-  const lock = await json<{ packages: { node?: { version: string } } }>(
-    `https://raw.githubusercontent.com/NousResearch/hermes-agent/${base}/pm/lock.json`,
-  )
+  const lock = (await (await github('NousResearch/hermes-agent', base, 'pm/lock.json')).json()) as {
+    packages: { node?: { version: string } }
+  }
   const version = lock.packages.node?.version
   if (!version) throw new Error(`Hermes ${base}'s pm/lock.json pins no Node`)
   return version

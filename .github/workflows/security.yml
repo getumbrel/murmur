@@ -36,7 +36,10 @@ jobs:
         with:
           node-version: 22
       # No npm ci: the script has no dependencies, and npm audit reads the lockfile.
+      # The job's token reads the files it needs on GitHub through the API.
       - run: npm run security
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   # A high or critical issue in the image's Alpine packages that Alpine 3.24 has
   # a fix for fails it; the fix is a newer digest of alpine:3.24, or until there
