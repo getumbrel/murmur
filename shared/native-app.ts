@@ -14,9 +14,11 @@ export const APP_FLOOR = '0.1.0'
 
 /**
  * The newest app there is, as of this Murmur. An app older than it is offered
- * the update, quietly, in Settings. Raised with each app release.
+ * the update, quietly, in Settings. Raised with each app release, once both
+ * stores have it, to the number the app gives itself: the App Store lists the
+ * iPhone app under numbers of its own (its 1.3 is 0.2.3).
  */
-export const APP_LATEST = '0.2.0'
+export const APP_LATEST = '0.2.4'
 
 /**
  * Where each app is got, one link per store, so a code or a button never goes
