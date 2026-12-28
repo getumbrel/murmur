@@ -604,24 +604,12 @@ html[data-fold='horizontal'] .splash {
   }
 }
 
-/* The rating ask's picture (features/whats-new/rate-ask.tsx): a light passes along the five stars once, in the mark's
-   own colours, and leaves them unlit. */
+/* The rating ask's picture (features/whats-new/rate-ask.tsx): what people said drifts past Murmur's icon, a near row to
+   read and a far one the other way. The near one rests as it opens, a whole review in the middle, then gathers pace.
+   A press holds them still to read. Their ends fade into the sheet. */
 .rate-glow {
-  background: radial-gradient(62% 72% at 50% 44%, color-mix(in oklch, #9d75f1 22%, transparent), color-mix(in oklch, #fd8d8c 10%, transparent) 55%, transparent 82%);
+  background: radial-gradient(62% 53% at 50% 44%, color-mix(in oklch, #9d75f1 22%, transparent), color-mix(in oklch, #fd8d8c 10%, transparent) 55%, transparent 82%);
 }
-.rate-star {
-  color: color-mix(in oklch, var(--tint) 34%, var(--fill-3));
-  animation: rate-star 900ms var(--ease-out) calc(520ms + var(--i) * 110ms) both;
-}
-@keyframes rate-star {
-  35% {
-    color: var(--tint);
-    transform: scale(1.16);
-  }
-}
-
-/* With reviews to show, they drift past the icon: a near row to read, and a far one the other way. A press holds them
-   still to read. Their ends fade into the sheet. */
 .rate-stage {
   -webkit-mask-image: linear-gradient(to right, transparent, #000 9%, #000 91%, transparent);
   mask-image: linear-gradient(to right, transparent, #000 9%, #000 91%, transparent);
@@ -633,19 +621,30 @@ html[data-fold='horizontal'] .splash {
     0 10px 24px -14px color-mix(in oklch, #9d75f1 55%, transparent);
 }
 .rate-row {
-  animation: rate-flow calc(var(--n) * 11s) linear infinite;
+  margin-left: 50%;
+  transform: translateX(calc(-1 * var(--from)));
+  /* (The first ends at the speed the second goes at.) */
+  animation:
+    rate-start 4s cubic-bezier(0.33, 0, 0.67, 0.33) 2s both,
+    rate-flow calc(var(--n) * 12s) linear 6s infinite;
 }
 .rate-row-far {
-  animation-duration: calc(var(--n) * 17s);
-  animation-direction: reverse;
+  /* Two cards and the gaps between, so it begins with one either side of the icon. */
+  --from: 407px;
+  animation: rate-flow calc(var(--n) * 17s) linear infinite reverse;
 }
 .rate-stage:active .rate-row,
 .rate-stage[data-held] .rate-row {
   animation-play-state: paused;
 }
+@keyframes rate-start {
+  to {
+    translate: -3rem;
+  }
+}
 @keyframes rate-flow {
   to {
-    transform: translateX(-50%);
+    transform: translateX(calc(-1 * var(--from) - 50%));
   }
 }
 
@@ -666,7 +665,7 @@ html[data-fold='horizontal'] .splash {
   .animate-fade {
     animation: fade 150ms ease-out both !important;
   }
-  /* The reviews stand still, the first of them in view. */
+  /* The reviews stand still, the first of them in the middle. */
   .rate-row {
     animation: none !important;
   }

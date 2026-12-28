@@ -34,4 +34,6 @@ export const rateWords = {
   feedback: 'Send feedback',
   /** The drifting cards' name, for a screen reader. */
   reviews: 'What people say about Murmur',
+  /** A store review's stars, for a screen reader. */
+  stars: 'Five stars',
 }

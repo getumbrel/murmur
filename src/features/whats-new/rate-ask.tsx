@@ -5,22 +5,17 @@ import { Button } from '@/ui/button'
 import { BRAND, MurmurMark } from '@/ui/brand'
 import type { AppStore } from '@shared/native-app'
 import { cn } from '@/lib/cn'
-import { faceOf, reviewsToShow, type Review } from './reviews'
+import { faceOf, REVIEWS, type Review } from './reviews'
 import { rateWords } from './words'
 
 // The rating ask, in Murmur's own app: what the news turns into when it's
 // been read to the end (rate.ts says when). One thing on the screen: Murmur as
-// it sits on the Home Screen. Once there are reviews to show (reviews.ts),
-// what people said of it drifts past; until then the stars the store keeps for
-// it sit under it, unlit. Rate Murmur puts the device's own question; Not
-// happy? opens a letter to the people who make Murmur.
-
-const STARS = [0, 1, 2, 3, 4]
-/** Violet to coral, the mark's own two colours, across the five. */
-const tint = (i: number) => `color-mix(in oklch, ${BRAND.coral} ${i * 25}%, ${BRAND.violet})`
+// it sits on the Home Screen, with what people have said of it (reviews.ts)
+// drifting past. Rate Murmur puts the device's own question; Not happy? opens
+// a letter to the people who make Murmur.
 
 /** Murmur as it sits on the Home Screen, with a little of its own colour under it. Hops for joy as the person chooses to rate. */
-function Icon({ size, rating }: { size: number; rating: boolean }) {
+function Icon({ rating }: { rating: boolean }) {
   const reduce = useReducedMotion()
   const [scope, animate] = useAnimate<HTMLDivElement>()
   useEffect(() => {
@@ -30,40 +25,27 @@ function Icon({ size, rating }: { size: number; rating: boolean }) {
   return (
     <div
       ref={scope}
-      className="origin-bottom overflow-hidden rounded-[22.37%] shadow-[0_0_0_0.5px_var(--line),0_18px_36px_-16px_color-mix(in_oklch,#9d75f1_70%,transparent)]"
+      className="relative origin-bottom overflow-hidden rounded-[22.37%] shadow-[0_0_0_0.5px_var(--line),0_18px_36px_-16px_color-mix(in_oklch,#9d75f1_70%,transparent)]"
     >
-      <MurmurMark tile size={size} label="" expression={rating ? 'happy' : undefined} glance={!rating} className="block" />
+      <MurmurMark tile size={72} label="" expression={rating ? 'happy' : undefined} glance={!rating} className="block" />
     </div>
   )
 }
 
-function Stars({ size, lit }: { size: number; lit?: boolean }) {
+/** The five a store's review came with, from violet to coral: the mark's own two colours. */
+function Stars({ className }: { className: string }) {
   return (
-    <div className={cn('flex', lit ? 'gap-0.5' : 'gap-1.5')}>
-      {STARS.map((i) => (
+    <span className="flex flex-none gap-0.5" role="img" aria-label={rateWords.stars}>
+      {[0, 1, 2, 3, 4].map((i) => (
         <Star
           key={i}
-          size={size}
           strokeWidth={1.5}
           fill="currentColor"
-          className={lit ? undefined : 'rate-star'}
-          style={{ '--tint': tint(i), '--i': i, ...(lit && { color: tint(i) }) } as CSSProperties}
+          className={className}
+          style={{ color: `color-mix(in oklch, ${BRAND.coral} ${i * 25}%, ${BRAND.violet})` }}
         />
       ))}
-    </div>
-  )
-}
-
-/** The picture with nothing said of Murmur yet: its icon over the stars the store keeps for it, unlit, since how many is the person's to say. */
-function Plain({ rating, stars, shape }: { rating: boolean; stars: boolean; shape: string }) {
-  return (
-    <div className={cn('relative grid w-full place-items-center overflow-hidden rounded-xl bg-fill-1 ring-[0.5px] ring-line ring-inset', shape)} aria-hidden>
-      <div className="rate-glow absolute inset-0" />
-      <div className="relative flex animate-fade flex-col items-center gap-6">
-        <Icon size={96} rating={rating} />
-        {stars && <Stars size={28} />}
-      </div>
-    </div>
+    </span>
   )
 }
 
@@ -76,50 +58,62 @@ function XMark({ className }: { className?: string }) {
   )
 }
 
-/** A store's review under its five stars; a post under its writer's picture and name, with no stars it never had. */
+/** How wide a card is, so its words take five lines at most. */
+const widthOf = ({ title = '', words }: Review) => `min(${title.length + words.length > 120 ? 18.75 : 16}rem, 90vw)`
+
+/** Every line as full as it goes, the way the store sets them, and never the last word on one of its own. */
+const flow = (text: string) => text.replace(/ (?=\S+$)/, '\u00a0')
+
+/**
+ * A store's review under its five stars, with its title; a post under its writer's picture, with no stars it never had.
+ * A far one is there to be seen, not read: like the icon, it stays the same size however large the text is.
+ */
 function Card({ review, far }: { review: Review; far?: boolean }) {
-  const post = review.from === 'X'
-  const face = faceOf(review)
   const by = <span className="truncate font-medium text-ink-2">{review.by}</span>
-  const from = <span className="flex-none text-ink-3">{review.from}</span>
   return (
-    <figure className={cn('rate-card flex flex-none flex-col rounded-lg text-left', far ? 'h-[104px] w-[196px] p-3' : 'h-[132px] w-[244px] p-3.5')}>
-      {post ? (
-        <figcaption className={cn('flex items-center', far ? 'gap-1.5 text-[10px]' : 'gap-2 text-caption')}>
-          {face && <img src={face} alt="" draggable={false} className={cn('flex-none rounded-full object-cover', far ? 'size-4' : 'size-5')} />}
-          {by}
-          <XMark className={cn('ml-auto flex-none text-ink-2', far ? 'size-2.5' : 'size-3.5')} />
-        </figcaption>
-      ) : (
-        <Stars size={far ? 11 : 14} lit />
-      )}
-      <blockquote className={cn('mt-2 text-ink', post ? 'line-clamp-4' : 'line-clamp-3', far ? 'text-[11px] leading-[14px]' : 'text-footnote leading-[18px]')}>
-        {review.words}
+    <figure className={cn('rate-card h-full rounded-lg text-left', far ? 'w-[196px] p-[12px]' : 'p-3.5')} style={far ? undefined : { width: widthOf(review) }}>
+      <figcaption className={cn('flex items-center', far ? 'h-[16px] gap-[6px] text-[10px]' : 'h-5 gap-2 text-caption')}>
+        {review.from === 'X' ? (
+          <>
+            <img src={faceOf(review)} alt="" draggable={false} className={cn('flex-none rounded-full object-cover', far ? 'size-[16px]' : 'size-5')} />
+            {by}
+            <XMark className={cn('ml-auto flex-none text-ink-2', far ? 'size-[10px]' : 'size-3.5')} />
+          </>
+        ) : (
+          <>
+            <Stars className={far ? 'size-[11px]' : 'size-3.5'} />
+            <span className="ml-auto flex min-w-0 text-ink-3">
+              {by}
+              {!far && <span className="flex-none whitespace-pre"> · {review.from}</span>}
+            </span>
+          </>
+        )}
+      </figcaption>
+      <blockquote lang={review.lang} className={cn('text-ink', far ? 'mt-[6px] line-clamp-4 text-[11px] leading-[14px]' : 'mt-1.5 text-footnote')}>
+        {review.title && <strong className="block font-semibold">{flow(review.title)}</strong>}
+        {flow(review.words)}
       </blockquote>
-      {!post && (
-        <figcaption className={cn('mt-auto flex items-baseline justify-between gap-3', far ? 'text-[10px]' : 'text-caption')}>
-          {by}
-          {from}
-        </figcaption>
-      )}
     </figure>
   )
 }
 
 /** One row of cards, drifting for ever: the list twice over, moved by half its width. */
 function Row({ reviews, far }: { reviews: Review[]; far?: boolean }) {
+  // It begins with the first of them in the middle, so with the last of them before it.
+  const [before, first] = [reviews[reviews.length - 1], reviews[0]]
+  const from = far ? undefined : `calc(${widthOf(before)} + 0.75rem + ${widthOf(first)} / 2)`
   return (
-    <div className={cn('rate-row flex w-max', far && 'rate-row-far')} style={{ '--n': reviews.length } as CSSProperties}>
+    <div className={cn('rate-row flex w-max', far && 'rate-row-far')} style={{ '--n': reviews.length, '--from': from } as CSSProperties}>
       {[0, 1].map((copy) => (
         <ul
           key={copy}
           role="list"
           aria-label={rateWords.reviews}
-          className={cn('flex flex-none', far ? 'gap-2.5 pr-2.5' : 'gap-3 pr-3')}
+          className={cn('flex flex-none', far ? 'gap-[10px] pr-[10px]' : 'gap-3 pr-3')}
           aria-hidden={copy === 1 || far || undefined}
         >
-          {reviews.map((review) => (
-            <li key={review.by + review.words}><Card review={review} far={far} /></li>
+          {[before, ...reviews.slice(0, -1)].map((review) => (
+            <li key={review.by}><Card review={review} far={far} /></li>
           ))}
         </ul>
       ))}
@@ -128,42 +122,32 @@ function Row({ reviews, far }: { reviews: Review[]; far?: boolean }) {
 }
 
 /**
- * The picture once people have said things of Murmur: what they said drifts past its icon, a near row to read and a
- * far one going the other way, out of focus. As tall as a slide's picture, and to the sheet's edges, so the cards pass
- * out of sight there.
+ * The picture: what people said drifts past Murmur's icon, a near row to read and a far one going the other way, out of
+ * focus. As tall as a slide's picture, so nothing moves as the news gives way to it, and to the sheet's edges, so the
+ * cards pass out of sight there.
  */
-function Flowing({ reviews, rating, stars, shape }: { reviews: Review[]; rating: boolean; stars: boolean; shape: string }) {
-  // The far row starts half way round, so the two never show the same words at once.
-  const half = Math.ceil(reviews.length / 2)
-  const far = [...reviews.slice(half), ...reviews.slice(0, half)]
+function Picture({ rating, shape = 'aspect-[4/3]' }: { rating: boolean; shape?: string }) {
   return (
-    <div className={cn('relative w-full', shape)}>
+    <div className={cn('grid', shape)}>
       <div
         dir="ltr"
-        className="rate-stage absolute top-0 -right-(--sheet-r) -bottom-5 -left-(--sheet-l) animate-fade [overflow-x:clip]"
+        className="rate-stage relative -mr-(--sheet-r) -mb-5 -ml-(--sheet-l) flex min-w-0 animate-fade flex-col pb-5 [overflow-x:clip]"
         onTouchStart={(e) => e.currentTarget.setAttribute('data-held', '')}
         onTouchEnd={(e) => { if (!e.touches.length) e.currentTarget.removeAttribute('data-held') }}
         onTouchCancel={(e) => e.currentTarget.removeAttribute('data-held')}
       >
         <div className="rate-glow absolute inset-x-0 top-0 bottom-5" aria-hidden />
-        <div className="absolute inset-x-0 top-0 opacity-60 blur-[1.5px]" aria-hidden>
-          <Row reviews={far} far />
+        <div className="relative grid flex-1 place-items-center py-2" aria-hidden>
+          <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 opacity-60 blur-[1.5px]">
+            {/* (Begins with other people than the near row does.) */}
+            <Row reviews={[...REVIEWS.slice(3), ...REVIEWS.slice(0, 3)]} far />
+          </div>
+          <Icon rating={rating} />
         </div>
-        <div className={cn('absolute inset-x-0 flex flex-col items-center gap-2.5', stars ? 'top-[4%]' : 'top-[7%]')} aria-hidden>
-          <Icon size={72} rating={rating} />
-          {stars && <Stars size={18} lit />}
-        </div>
-        <div className="absolute inset-x-0 bottom-8">
-          <Row reviews={reviews} />
-        </div>
+        <Row reviews={REVIEWS} />
       </div>
     </div>
   )
-}
-
-/** The picture: in the room a slide's picture has, so nothing moves as the news gives way to it. */
-function RateArt({ rating, reviews, stars = true, shape = 'aspect-[4/3]' }: { rating: boolean; reviews: Review[]; stars?: boolean; shape?: string }) {
-  return reviews.length ? <Flowing reviews={reviews} rating={rating} stars={stars} shape={shape} /> : <Plain rating={rating} stars={stars} shape={shape} />
 }
 
 export function RateAsk({
@@ -191,7 +175,7 @@ export function RateAsk({
   return (
     <>
       <div className="text-center">
-        <RateArt rating={rating} reviews={reviewsToShow()} stars={!github} shape={shape} />
+        <Picture rating={rating} shape={shape} />
         <h2 className="mt-6 animate-fade text-title font-semibold tracking-[-0.02em] text-balance">
           {github ? rateWords.starHeadline : rateWords.headline}
         </h2>

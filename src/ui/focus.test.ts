@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, expect } from 'vitest'
 import type { Locator, Page } from 'playwright'
+import { REVIEWS } from '@/features/whats-new/reviews'
 import { inBrowser, openBrowser } from './browser-page'
 
 let page: Page
@@ -43,10 +44,16 @@ const inSight = (label: string) => page.getByText(label, { exact: true }).evalua
   )
 })
 
-inBrowser('releases the arrow keys during a rating and ignores a late reply during replay', async () => {
+/** Opens the news on a phone that hasn't been asked for a rating, at its last slide. */
+const readNews = async () => {
   await open('news&mode=ios')
+  await page.evaluate(() => localStorage.clear())
   await page.getByRole('dialog').waitFor()
   while (await button('Next').count()) await button('Next').click()
+}
+
+inBrowser('releases the arrow keys during a rating and ignores a late reply during replay', async () => {
+  await readNews()
   await button('Done').click()
   await button('Rate Murmur').waitFor()
   await page.evaluate(() => { document.documentElement.dir = 'rtl' })
@@ -63,6 +70,29 @@ inBrowser('releases the arrow keys during a rating and ignores a late reply duri
   await page.evaluate(() => window.dispatchEvent(new Event('murmur:rate')))
   await key('ArrowRight')
   await expect.poll(() => page.locator('[aria-current=step][aria-label^="2 of "]').count()).toBe(1)
+}, 15_000)
+
+inBrowser('opens the rating on one whole review, with none so long that the news moves as it gives way', async () => {
+  const before = page.viewportSize()!
+  try {
+    await page.setViewportSize({ width: 360, height: 780 })
+    await readNews()
+    await page.evaluate(() => document.fonts.ready)
+    /** How far down the sheet its headline is, under the picture. */
+    const headline = async () => {
+      const sheet = page.getByRole('dialog')
+      return (await sheet.getByRole('heading').last().boundingBox())!.y - (await sheet.boundingBox())!.y
+    }
+    const news = await headline()
+    await button('Done').click()
+    const first = page.getByRole('list').getByRole('figure').filter({ hasText: REVIEWS[0].by })
+    const { x, width } = (await first.boundingBox())!
+    expect(x).toBeGreaterThan(0)
+    expect(x + width / 2).toBeCloseTo(360 / 2, 0)
+    expect(await headline()).toBeCloseTo(news, 0)
+  } finally {
+    await page.setViewportSize(before)
+  }
 }, 15_000)
 
 inBrowser('opens a new chat at the face and can reach the last starter at the largest size', async () => {
