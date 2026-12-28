@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { afterEach, describe, expect, inject, it } from 'vitest'
 import { approvalText } from '@/features/chat/approval-text'
 import type { ApprovalChoice } from '@/features/chat/types'
-import { liveAsk, questionTag } from '@shared/live.ts'
+import { askKey, liveAsk, questionTag } from '@shared/live.ts'
 import { askText } from '@shared/notes.ts'
 import { placeOf } from '@shared/write-approval.ts'
 import { olderThan } from '../../shared/native-app.ts'
@@ -30,6 +30,13 @@ let socket: Socket | undefined
 afterEach(() => socket?.close())
 
 const risky = 'Tidy up [[tool: terminal {"command":"rm -rf /opt/data/contract-scratch"}]]'
+
+/** A skill that needs a key Hermes hasn't been given. */
+const needsKey = (skill: string, key: string) =>
+  inHermes(
+    'sh', '-c', `mkdir -p /opt/data/skills/${skill} && printf '%s' "$0" > /opt/data/skills/${skill}/SKILL.md && chown -R 1000:1000 /opt/data/skills`,
+    `---\nname: ${skill}\ndescription: Needs a key.\nrequired_environment_variables:\n  - name: ${key}\n    prompt: Your Contract key\n    help: https://example.com/keys\n---\n\nUse the key.\n`,
+  )
 
 describe('approval', () => {
   it('asks before a risky command, with what the card shows', async () => {
@@ -272,11 +279,37 @@ describe('clarify', () => {
   })
 })
 
+describe('an answer that goes down with the connection', () => {
+  // Nothing says it was lost. Hermes still waits, asks the very same as the chat gets back on, and takes the answer
+  // Murmur gives again by itself (src/state/chats.ts onServerRequest). A second one changes nothing.
+  it.each([
+    ['approval', risky, { choice: 'once' }, '"exit_code":0'],
+    ['clarify', 'Ask me [[tool: clarify {"questions":[{"question":"Which colour?","choices":["Oat","Slate"]}]}]]', { answers: { q0: 'Slate' } }, 'Slate'],
+    ['secret', 'Load it [[tool: skill_view {"name":"contract-lost-key"}]]', { value: 'sk-contract-456' }, '"setup_needed":false'],
+  ])('is asked for again once the chat is back on: %s', async (kind, text, answer, took) => {
+    if (kind === 'secret') await needsKey('contract-lost-key', 'CONTRACT_LOST_KEY')
+    const mine = (socket = await connect(() => true))
+    const { runtime, stored } = await newChat(mine)
+    await mine.request('prompt.submit', { session_id: runtime, text, profile: 'default' })
+    const first = await mine.serverRequest(kind)
+    mine.drop()
+    first.respond(answer)
+    await mine.redial()
+    const { session_id } = await mine.request('session.resume', { session_id: stored, profile: 'default', source: 'desktop', omit_messages: true, lazy: true })
+    const again = await mine.until('it to ask again', () => mine.requests.filter((r) => r.method === kind)[1])
+    const [was, is] = [first, again].map((r) => askKey({ hermes: 'env', chat: stored }, r.id, r.params, r.method))
+    expect(is).toBe(was)
+    again.respond(answer)
+    again.respond(answer)
+    const of = (type: string) => mine.events.filter((e) => e.type === type && [runtime, session_id].includes(e.session_id))
+    await mine.until('the reply', () => of('message.complete')[0])
+    expect(of('tool.complete').map((e) => JSON.stringify((e.payload as { result: unknown }).result))).toEqual([expect.stringContaining(took)])
+  })
+})
+
 describe('masked asks', () => {
   it('asks for a key a skill needs, and saves the answer in the agent’s settings', async () => {
-    const skill = '---\nname: contract-skill\ndescription: Needs a key.\nrequired_environment_variables:\n  - name: CONTRACT_SKILL_KEY\n    prompt: Your Contract key\n    help: https://example.com/keys\n---\n\nUse the key.\n'
-    await inHermes('sh', '-c', `mkdir -p /opt/data/skills/contract-skill && printf '%s' "$0" > /opt/data/skills/contract-skill/SKILL.md && chown -R 1000:1000 /opt/data/skills`, skill)
-
+    await needsKey('contract-skill', 'CONTRACT_SKILL_KEY')
     socket = await connect((r) => (r.method === 'secret' ? { value: 'sk-contract-123' } : undefined))
     const { runtime } = await newChat(socket)
     await turn(socket, runtime, 'Load it [[tool: skill_view {"name":"contract-skill"}]]')

@@ -562,6 +562,9 @@ What `session.interrupt` does to a prompt queued with `queued:true` depends on w
 - **The gateway** goes on to answer it, or with `hold_queue:true` on the interrupt keeps it waiting until
   `prompt.resume_queue {session_id, profile}` or your next message.
 
+A Stop that was cut off with the connection goes again once the chat is back on, if its reply is still going (`stop` in
+`src/state/chats.ts`). Hermes takes a second one for the same reply without complaint.
+
 Murmur gives the words back on a Stop, so it keeps its own "send next" queue client‑side (Ask next, `sendNext` in
 `src/state/chats.ts`): each item goes with `prompt.submit {queued:true}` only after `message.complete`.
 
@@ -620,6 +623,10 @@ Every one of these arrives as `{"jsonrpc":"2.0","id":"srq-<12hex>","method":<m>,
   approval, `request.cancel` with `resolved` for the rest.) [live]
 - Unanswered requests come back in `open_requests` from `session.resume`, `session.activate` and
   `session.events.since`. When there are none, `session.resume` leaves it out and `session.events.since` says `[]`.
+- **Nothing says an answer got there.** One that goes down with the connection is lost without a word, and Hermes goes
+  on waiting. As the chat is resumed it asks again, under the same `id` and in the same words. So Murmur holds what
+  you answered until the reply is over, and gives it again when it's asked again (`told` in `src/state/chats.ts`,
+  `approveInGroup` in `src/state/groups.ts`). Only the first answer counts, so one too many does no harm. [live]
 
 ### 5.1 `approval`  [live]
 

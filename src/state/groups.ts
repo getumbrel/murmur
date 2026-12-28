@@ -12,7 +12,7 @@ import { samePlace } from '@shared/projects.ts'
 import { create } from 'zustand'
 import { useEffect, useMemo, useRef } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { gateway, openSoon, rpc, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
+import { gateway, openSoon, rpc, untilThere, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
 import { freeHue, hueFor } from '@shared/hues.ts'
 import { agentsKey, saysGone, toAgent, useAgents, type Agent, type Profile, type Roster } from '@/state/agents'
 import { forgetFrames } from '@/state/browser-frames'
@@ -539,6 +539,8 @@ type Approval = {
   after: number
   status: 'pending' | 'approved' | 'denied'
   choice?: ApprovalChoice
+  /** Stopped since: a yes that hasn't got there isn't meant any more. */
+  stopped?: boolean
 }
 
 type Outgoing = {
@@ -1033,6 +1035,12 @@ function cancelApprovals(payload: P) {
   }
 }
 
+/** A request you've answered, unless you've pressed Stop since. */
+const meant = (room: string, requestId: string) =>
+  get(room)?.approvals.find((a) => a.requestId === requestId && a.choice && !a.stopped)
+/** What an agent's copy of the room is told. A yes to several routines says which ones. */
+const answerOf = ({ choice, kept }: Approval) => ({ choice, ...(kept && { include: keeping(kept) }) })
+
 /** Permission requests from an agent's copy of a room land here, not in a chat. */
 function onServerRequest(req: ServerRequest) {
   if (req.method !== 'approval') return false
@@ -1040,6 +1048,12 @@ function onServerRequest(req: ServerRequest) {
   const who = runtimes.get(String(params.session_id ?? ''))
   if (!who) return false
   const requestId = String(params.request_id ?? req.id)
+  // Answered here, and asked again: the answer didn't get there. It goes again.
+  const answered = meant(who.room, requestId)
+  if (answered) {
+    req.respond(answerOf(answered))
+    return true
+  }
   held.set(requestId, req)
   patch(who.room, (l) => {
     if (l.approvals.some((a) => a.requestId === requestId)) return
@@ -1364,8 +1378,9 @@ export async function stopGroup(id: string) {
     streams: Object.fromEntries(
       Object.entries(l.streams).map(([k, s]) => [k, { ...s, done: true, tools: s.tools.map(settle) }]),
     ),
+    approvals: l.approvals.map((a) => (a.choice ? { ...a, stopped: true } : a)),
   }))
-  await rpc('groups.stop', { room_id: id }).catch(() => {})
+  await untilThere(hermesOfRoom(id), () => rpc('groups.stop', { room_id: id })).catch(() => {})
   fastUntil.set(id, Date.now() + 3000)
   void poll(id)
 }
@@ -1385,16 +1400,19 @@ export async function approveInGroup(id: string, requestId: string, choice: Appr
   }))
   const action = get(id)?.driver?.pending_actions?.find((a) => a.kind === 'approval' && requestIdOf(a) === requestId)
   if (action && !kept) {
-    await rpc('groups.approve', {
-      room_id: id,
-      member_id: action.member_id,
-      task_id: action.task_id,
-      execution_generation: action.execution_generation,
-      choice: answer,
-      request_id: action.request_id ?? action.approval?.request_id,
-    }).catch(() => {})
+    await untilThere(hermesOfRoom(id), async () =>
+      meant(id, requestId) && rpc('groups.approve', {
+        room_id: id,
+        member_id: action.member_id,
+        task_id: action.task_id,
+        execution_generation: action.execution_generation,
+        choice: answer,
+        request_id: action.request_id ?? action.approval?.request_id,
+      }),
+    ).catch(() => {})
   }
-  asked?.respond({ choice: answer, ...(kept && { include: keeping(kept) }) })
+  const answered = meant(id, requestId)
+  if (answered) asked?.respond(answerOf(answered))
   held.delete(requestId)
   void poll(id)
   return true

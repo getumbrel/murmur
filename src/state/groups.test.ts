@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { asked, chatModel, emit, get, rpc } from './fake-hermes'
+import { asked, chatModel, emit, get, requests, rpc, untilThere } from './fake-hermes'
 import { hueFor } from '@shared/hues.ts'
 import type { Agent } from './agents'
+import type { ServerRequest } from '@/hermes/gateway'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -405,5 +406,73 @@ describe('a file sent to a group', () => {
     await group(id, version, plugins)
     carrier.bring(kept)
     await vi.waitFor(() => expect(texts()).toEqual([words]))
+  })
+})
+
+// You tap just as the phone wakes, on a connection that's gone. What you tapped goes again over the next.
+describe('an OK in a group that goes down with the connection', () => {
+  const wants = { command: 'rm -rf old', description: 'recursive delete' }
+  const action = { member_id: 'hermes', task_id: 't1', execution_generation: 2, request_id: 'r1' }
+
+  /** A group where Nico waits for your OK, with the connection gone until it's `back`. */
+  async function waiting(id: string) {
+    const { prefetchGroup, useGroup, useGroupLive } = await import('./groups')
+    const client = new QueryClient()
+    const plans = room([ours], 'Plans', id)
+    client.setQueryData(['groups'], [plans])
+    const Chat = () => void useGroup(id)
+    renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Chat)))
+    let back = () => {}
+    const there = new Promise<void>((resolve) => (back = resolve))
+    untilThere.mockImplementation((_hermes, send) => send().catch(() => there.then(send)))
+    const cut = new Set(['groups.approve', 'groups.stop'])
+    rpc.mockImplementation(async (method) => {
+      if (cut.delete(method)) throw new Error('Lost connection to Hermes')
+      if (method === 'groups.state') return { room: plans, driver_status: { working: true, pending_actions: [{ kind: 'approval', ...action, approval: wants }] } }
+      if (method === 'session.list') return { sessions: [{ id: 'copy', title: `Group: ${id}` }] }
+      return method === 'session.resume' ? { session_id: `${id}-rt` } : { events: [] }
+    })
+    prefetchGroup(id)
+    await vi.waitFor(() => expect(asked('session.resume')).toHaveLength(1))
+    await vi.waitFor(() => expect(useGroupLive.getState().rooms[id]?.approvals).toMatchObject([{ requestId: 'r1', status: 'pending' }]))
+    client.clear()
+    return () => back()
+  }
+  /** Nico's copy of the room asking, or asking again as it's heard anew: what it's told. */
+  function ask(id: string) {
+    const respond = vi.fn(() => true)
+    requests.forEach((fn) => fn({ id: 'srq', method: 'approval', params: { session_id: `${id}-rt`, request_id: 'r1', ...wants }, respond, fail: vi.fn() } as unknown as ServerRequest))
+    return respond.mock.calls
+  }
+
+  it('goes again', async () => {
+    const { approveInGroup } = await import('./groups')
+    const back = await waiting('yes')
+    const yes = approveInGroup('yes', 'r1', 'once')
+    back()
+    await yes
+    const said = { room_id: 'yes', ...action, choice: 'once' }
+    expect(asked('groups.approve')).toEqual([said, said])
+    expect(ask('yes')).toEqual([[{ choice: 'once' }]])
+  })
+
+  it('says which routines you kept, to the agent’s own copy of the room', async () => {
+    const { approveInGroup } = await import('./groups')
+    await waiting('several')
+    const first = ask('several')
+    await approveInGroup('several', 'r1', 'once', [1])
+    expect([...first, ...ask('several')]).toEqual([[{ choice: 'once', include: [2] }], [{ choice: 'once', include: [2] }]])
+  })
+
+  it('isn’t meant any more once you’ve pressed Stop, which goes again too', async () => {
+    const { approveInGroup, stopGroup } = await import('./groups')
+    const back = await waiting('stopped')
+    const first = ask('stopped')
+    const taps = [approveInGroup('stopped', 'r1', 'once'), stopGroup('stopped')]
+    back()
+    await Promise.all(taps)
+    expect(asked('groups.approve')).toHaveLength(1)
+    expect(asked('groups.stop')).toHaveLength(2)
+    expect([...first, ...ask('stopped')]).toEqual([])
   })
 })

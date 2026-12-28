@@ -18,7 +18,7 @@ import { foundSubjects, readingLabel, resultLabel, toolLabel, tookFor } from '@/
 import { chatTag, SECRET_ASKS } from '@shared/notes.ts'
 import { INTERRUPTED } from '@shared/said.ts'
 import type { Selection } from './native-selection'
-import { liveAsk, pageAsk } from '@shared/live.ts'
+import { askKey, liveAsk, pageAsk } from '@shared/live.ts'
 import { approvalText } from '@/features/chat/approval-text'
 import { askedWith, canBeAbout, isCallTo, toolAsked, type ToolCall } from '@shared/approval-text.ts'
 import {
@@ -166,6 +166,12 @@ const runtimeToStored = new Map<string, string>()
 export const chatOfLive = (runtime: string, hermes?: string | null) => runtimeToStored.get(runtimeKey(runtime, hermes ?? undefined))
 const requests = new Map<string, ServerRequest>()
 const requestKey = (id: string, request: string) => JSON.stringify([hermesOfChat(id), id, request])
+/**
+ * What you answered in each chat, by request, until its reply is over. An answer can go down with the connection (you
+ * tap just as the phone wakes), and nothing says so. But Hermes still waits then, and asks again once the chat is back
+ * on: the same ask gets the same answer. A login or a key is in here too, so this stays in memory.
+ */
+const told = new Map<string, Map<string, { ask: string; result: Record<string, unknown> }>>()
 /** Requests for a runtime id we haven't bound yet: `session.resume` delivers
  *  its open_requests just before its own result, so they wait for the bind. */
 const parked = new Map<string, ServerRequest[]>()
@@ -1293,6 +1299,8 @@ async function resume(id: string, first: boolean) {
   // Nothing under way, nor sent meanwhile: whatever turn this page was in is over, its end heard or not.
   if (!busy && !fresher && !overtaken) turnOver(id)
   if (stopped) afterReply(id, false)
+  // Still at it, as Stop didn't get there: it goes again.
+  else if (busy && unheard.has(id)) void onChat(id, 'session.interrupt').then(() => unheard.delete(id)).catch(() => {})
   joined.set(id, (joined.get(id) ?? 0) + 1)
   bringBackNext(id)
   if (!busy && !fresher && checkingWords(getChat(id))) void fillGap(id, gaps.get(id) ?? newestHere(id))
@@ -2232,6 +2240,7 @@ const splitTurns = new Set<string>()
  */
 function turnOver(id: string, hidingStill = false) {
   finishStop(id)
+  told.delete(id)
   splitTurns.delete(id)
   if (!hidingStill) hiding.delete(id)
   behind.delete(id)
@@ -3261,10 +3270,13 @@ export async function sendHidden(id: string, text: string) {
 
 /** Words sent after Stop wait only on the reply being stopped, even across a reconnect. */
 const stoppingReply = new Map<string, Set<() => void>>()
+/** Chats whose Stop was cut off with the connection, their reply still going for all anyone knows. */
+const unheard = new Set<string>()
 
 function finishStop(id: string) {
   stoppingReply.get(id)?.forEach((resume) => resume())
   stoppingReply.delete(id)
+  unheard.delete(id)
 }
 
 /** How many times each chat has been stopped here: a message still on its way out goes by it. */
@@ -3272,11 +3284,15 @@ const stops = new Map<string, number>()
 
 export async function stop(id: string) {
   stops.set(id, (stops.get(id) ?? 0) + 1)
+  // A yes that hasn't got there isn't meant any more.
+  told.delete(id)
   if (isBusy(getChat(id)) && !stoppingReply.has(id)) stoppingReply.set(id, new Set())
   const stopping = stoppingReply.get(id)
   const res = await onChat<{ status?: string }>(id, 'session.interrupt').catch(() => null)
+  if (!stopping || stoppingReply.get(id) !== stopping) return
+  if (!res) unheard.add(id)
   // If the end was missed, an idle snapshot can confirm it too.
-  if (stopping && stoppingReply.get(id) === stopping && (!res || res.status === 'not_interrupted')) reattach(id)
+  if (!res || res.status === 'not_interrupted') reattach(id)
 }
 
 /** Call back a helper the agent sent off; the rest of the reply carries on. */
@@ -3643,6 +3659,7 @@ function forget(id: string) {
   reading.delete(id)
   asking.delete(id)
   finishStop(id)
+  told.delete(id)
   const live = getChat(id)?.runtimeId
   if (live) runtimeToStored.delete(runtimeKey(live, hermesOfChat(id)))
   untold.delete(id)
@@ -3714,6 +3731,16 @@ async function answerFromCall(tag: string, hermes: string, key: string, choice: 
   return { result: 'unreachable' } as const
 }
 
+/** What a request asks: the same each time it's handed over, unless something about it changed. */
+const askOf = (id: string, req: ServerRequest) => askKey({ hermes: hermesOfChat(id) ?? '', chat: id }, req.id, req.params, req.method)
+
+/** Answer a request, and hold on to the answer for if it doesn't get there (onServerRequest). */
+function tell(id: string, req: ServerRequest | undefined, result: Record<string, unknown>) {
+  if (!req) return
+  req.respond(result)
+  told.set(id, (told.get(id) ?? new Map()).set(req.id, { ask: askOf(id, req), result }))
+}
+
 // A settlement can arrive before or after the answer's own response.
 // Other cards in the same turn still need the person, in either order.
 const stillWaiting = (chat: Chat, requestId: string) =>
@@ -3768,12 +3795,12 @@ export function answerApproval(id: string, requestId: string, choice: ApprovalCh
       return result
     })
   }
-  req.respond({ choice, ...(several && { include: keeping(several) }) })
+  tell(id, req, { choice, ...(several && { include: keeping(several) }) })
   record()
 }
 
 export function answerQuestion(id: string, requestId: string, answers: Record<string, string>) {
-  requests.get(requestKey(id, requestId))?.respond({ answers })
+  tell(id, requests.get(requestKey(id, requestId)), { answers })
   requests.delete(requestKey(id, requestId))
   patch(id, (c) => ({
     items: c.items.map((i) =>
@@ -3798,11 +3825,12 @@ const replying = new Set<string>()
  */
 async function replyInstead(id: string, question: Question) {
   const valid = stillHere(id)
+  told.delete(id)
   requests.delete(requestKey(id, question.requestId))
   patch(id, (c) => ({ items: c.items.map((i) => (i === question ? { ...i, status: 'answered', answers: {} } : i)) }))
   replying.add(id)
   try {
-    await onChat(id, 'session.interrupt').catch(() => {})
+    await untilThere(hermesOfChat(id), () => onChat(id, 'session.interrupt')).catch(() => {})
     if (valid()) await until(id, (c) => !valid() || !isBusy(c), 8000)
   } finally {
     if (valid()) replying.delete(id)
@@ -3842,11 +3870,12 @@ async function whileSettling<T>(send: () => Promise<T>): Promise<T> {
 
 /**
  * A login, a code or a key, answered in a masked field. The value goes
- * straight back on the socket: it's never put in the store, so it can't reach
- * the transcript, a notification or a reload. An empty value is "not now".
+ * straight back on the socket, and is held only until its reply is over
+ * (`told`): it's never put in the store, so it can't reach the transcript, a
+ * notification or a reload. An empty value is "not now".
  */
 export function answerSecret(id: string, requestId: string, value: string) {
-  requests.get(requestKey(id, requestId))?.respond({ value })
+  tell(id, requests.get(requestKey(id, requestId)), { value })
   requests.delete(requestKey(id, requestId))
   patch(id, (c) => ({
     items: c.items.map((i) =>
@@ -3936,6 +3965,12 @@ function onServerRequest(req: ServerRequest) {
   if (!id) return false
   const hermes = hermesOfChat(id)
   if (req.hermes && req.hermes !== hermes) return false
+  // Answered here, and asked again: the answer didn't get there. It goes again.
+  const answer = told.get(id)?.get(req.id)
+  if (answer?.ask === askOf(id, req)) {
+    req.respond(answer.result)
+    return true
+  }
   if (req.method === 'approval') {
     const closed = settledApprovals.get(approvalScope(id, req.id))
     if (closed?.delete(undefined)) closed.add(params.execution_generation)
@@ -4703,6 +4738,7 @@ function onEvent(ev: GatewayEvent) {
         if (open && current !== generation) return
       }
       requests.delete(requestKey(id, reqId))
+      told.get(id)?.delete(reqId)
       return patch(id, (c) => ({
         status: c.status === 'waiting' && !stillWaiting(c, reqId) ? 'working' : c.status,
         items: c.items.flatMap((i) => (!isAsking(i) || i.requestId !== reqId ? [i] : missed ? late(i) : [])),
