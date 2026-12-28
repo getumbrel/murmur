@@ -25,6 +25,8 @@
 //   [[tokens: n]]          say the request took `n` tokens, as a chat that has
 //                          filled the model's context would (Hermes summarizes
 //                          the chat's earlier messages before the next turn)
+//   [[tokens: n once]]     the same, for the first step of a reply that calls
+//                          tools (Hermes summarizes before the reply's next step)
 //   [[slow summary: ms]]   anywhere in the chat: Hermes's summary of it takes `ms`
 //
 // Anything else gets "pong". Requests without tools (titles and other side
@@ -77,7 +79,10 @@ export function toolsTag(calls: { name: string; args: Record<string, unknown> }[
 const newestAsk = (body: Body) => textOf([...(body.messages ?? [])].reverse().find((m) => m.role === 'user')?.content)
 
 /** How many tokens to say the request took: what the newest message asks, or a few. */
-const promptTokens = (body: Body) => Number(newestAsk(body).match(/\[\[tokens:\s*(\d+)\s*\]\]/)?.[1] ?? 12)
+function promptTokens(body: Body) {
+  const [, tokens, once] = newestAsk(body).match(/\[\[tokens:\s*(\d+)(\s+once)?\s*\]\]/) ?? []
+  return tokens && !(once && body.messages?.at(-1)?.role === 'tool') ? Number(tokens) : 12
+}
 
 /** What it thinks before it answers, if the newest message has it think. */
 const thoughtFor = (body: Body) => (body.tools?.length ? newestAsk(body).match(/\[\[think:\s*([\s\S]*?)\]\]/)?.[1].trim() : undefined)

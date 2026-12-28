@@ -14,7 +14,7 @@ import { fetchChatRows } from '@/state/agents'
 import { askRead, isUnread, useSeen } from '@/state/seen'
 import { errandsOf, sentItems, wakeItems, wakeReason } from '@/features/chat/wake'
 import { limitLiftsAt, limitWait } from '@/features/chat/errors'
-import { agentName, api, connect, GATEWAY, modelRequests, MURMUR, newChat, q, removeAgent, sleep, turn, UMBREL_IMAGE, whenIdle, type Socket } from './client'
+import { agentName, api, connect, fixed, GATEWAY, modelRequests, MURMUR, newChat, q, removeAgent, sleep, turn, UMBREL_IMAGE, whenIdle, type Socket } from './client'
 import type { GatewayEvent } from '@/hermes/gateway'
 import { recoveredQuestion, tookQuestion } from '@/state/ask-again'
 import { startMurmur } from './harness'
@@ -29,7 +29,7 @@ beforeAll(async () => {
 })
 afterAll(() => socket?.close())
 
-type Row = { id: number; role: string; content: string | null; timestamp: number; tool_calls?: unknown[]; tool_call_id?: string; tool_name?: string; display_kind?: string | null; display_metadata?: unknown; display_content?: string | null; _compressed_summary?: boolean }
+type Row = { id: number; role: string; content: string | null; timestamp: number; tool_calls?: unknown[]; tool_call_id?: string; tool_name?: string; display_kind?: string | null; display_metadata?: { reactions?: unknown[] } | null; display_content?: string | null; _compressed_summary?: boolean }
 
 /** A chat's saved messages, the way the app loads them (oldest first). */
 async function history(stored: string, agent = 'default') {
@@ -908,11 +908,12 @@ describe('a helper sent off', () => {
   })
 
   /**
-   * A helper sent off with a reply too long to keep word for word, and back. The answer to your next message
-   * says the chat is full, and Hermes summarizes it before the turn after starts: up to that reply, since it
-   * keeps your last message and what came just before it, the wake first.
+   * A helper sent off with a reply too long to keep word for word, and back, with a heart on what the agent
+   * said to that. The answer to your next message says the chat is full, and Hermes summarizes it once that's
+   * done, or before its next step (`midReply`): up to the long reply, since it keeps your last message and what
+   * came just before it, the wake first.
    */
-  async function backThenSummarized(first: string) {
+  async function backThenSummarized(first: string, { midReply = false } = {}) {
     const { runtime, stored } = await newChat(socket)
     await turn(socket, runtime, first)
     const goal = 'Look it up [[say: Found it]]'
@@ -923,7 +924,8 @@ describe('a helper sent off', () => {
     await socket.until('the helper to be back and answered', () =>
       socket.of(runtime).filter((e) => e.type === 'message.complete').at(2),
     )
-    await turn(socket, runtime, 'And now? [[say: Done]] [[tokens: 230000]]')
+    await socket.request('message.react', { session_id: runtime, newest_role: 'assistant', emoji: '❤️' })
+    await turn(socket, runtime, midReply ? 'And now? [[tool: terminal {"command":"echo hi"}]] [[tokens: 230000 once]]' : 'And now? [[say: Done]] [[tokens: 230000]]')
     await turn(socket, runtime, 'Thanks [[say: Sure]]')
 
     const path = `/api/sessions/${stored}/messages?${q('default')}&order=latest&limit=500&include_compacted=true`
@@ -944,10 +946,18 @@ describe('a helper sent off', () => {
     expect(sentItems(dispatch, errandsOf(rows)).map((h) => h.status)).toEqual(['done'])
   }
 
-  it('is back once Hermes has summarized the chat it came back in', async () => {
-    // A chat that opens on a step of the agent's: its summary is a message of its own, and Hermes saves the
-    // messages it keeps again with no mark or notes, the wake among them (the Umbrel image keeps them).
-    const { rows, wake } = await backThenSummarized('Hello [[tool: terminal {"command":"echo hi"}]]')
+  it('is back once Hermes has summarized the chat it came back in, in the middle of a reply', async () => {
+    // A chat that opens on a step of the agent's: its summary is a message of its own. In the middle of a
+    // reply, Hermes saves the messages it keeps again with no mark or notes: the wake's say what it is, and an
+    // answer's hold the heart on it. (After a reply, it keeps both, as the Umbrel image always does.)
+    const { rows, wake } = await backThenSummarized('Hello [[tool: terminal {"command":"echo hi"}]]', { midReply: true })
+    expect(holdsSummary(wake)).toBe(false)
+    const hearts = rows.filter((r) => r.display_metadata?.reactions?.length).length
+    if (UMBREL_IMAGE) expect([wake.display_kind, hearts]).toEqual(['async_delegation_complete', 1])
+    else if (GATEWAY) {
+      expect(wake.display_kind, fixed('folded-wakes')).toBeFalsy()
+      expect(hearts, fixed('folded-wakes')).toBe(0)
+    }
     readsBack(rows, wake)
   })
 
@@ -963,8 +973,11 @@ describe('a helper sent off', () => {
       // and gives it back as what it said.
       expect(holdsSummary(wake)).toBe(true)
       expect(wake.display_content).toMatch(/^\[ASYNC DELEGATION/)
-      if (wake.display_kind) expect([wake.display_kind, wake.content]).toEqual(['async_delegation_complete', wake.display_content])
-      else expect(wake.content).not.toMatch(/^\[ASYNC DELEGATION/)
+      if (UMBREL_IMAGE) expect([wake.display_kind, wake.content]).toEqual(['async_delegation_complete', wake.display_content])
+      else {
+        expect(wake.display_kind, fixed('folded-wakes')).toBeFalsy()
+        expect(wake.content).not.toMatch(/^\[ASYNC DELEGATION/)
+      }
       readsBack(rows, wake)
     } finally {
       await api.put(config, { config: { compression: { ...before, protect_first_n: before.protect_first_n ?? 3 } } })
@@ -1391,8 +1404,8 @@ describe('changing a chat', () => {
     await turn(socket, runtime, 'Hi [[say: Hi]]')
     const reacted = await socket.request('message.react', { session_id: runtime, newest_role: 'assistant', emoji: '👍' })
     expect(reacted).toMatchObject({ row_id: expect.any(Number), reactions: [expect.objectContaining({ emoji: '👍' })] })
-    const row = (await history(stored)).find((r) => r.id === reacted.row_id) as Row & { display_metadata?: { reactions?: unknown[] } }
-    expect(row.display_metadata?.reactions).toContainEqual(expect.objectContaining({ emoji: '👍' }))
+    const row = (await history(stored)).find((r) => r.id === reacted.row_id)
+    expect(row?.display_metadata?.reactions).toContainEqual(expect.objectContaining({ emoji: '👍' }))
   })
 
   it('branches a stored chat into a new one', async () => {
