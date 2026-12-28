@@ -262,7 +262,7 @@ function Home({
 
       <p className="flex gap-2 px-4 text-footnote text-pretty text-ink-3">
         <LockKeyhole size={13} strokeWidth={2} aria-hidden className="mt-[3px] flex-none" />
-        <span>Stored encrypted. {agent.name} fills them in without ever seeing your passwords or card details.</span>
+        <span>Stored encrypted. {agent.name} fills them in without ever seeing your passwords or card numbers.</span>
       </p>
     </div>
   )

@@ -42,6 +42,7 @@ Each is a `patch-umbrel-<name>.py` that opens with the whole story. To try Herme
 | `cuda-12` | GTX 16 and RTX 20 cards aren't used | Hermes picks a CUDA build the card's driver can load. (When it moves llama.cpp, the patch needs that build's digests) |
 | `better-engine` | A machine that fell back to a slower engine stays on it | `update_available` counts a better build (`hermes_cli/web_routers/local_models.py`) |
 | `export-vault-values` | An agent exported after its browser filled in a card loses that card's values everywhere: a hue of 120 comes out without its 12 | [#149596](https://github.com/NousResearch/hermes-agent/issues/149596). Since 1.0 it's only where someone has Hermes's dashboard keep the chats (`dashboard.sessions: legacy`), so the test in `vault` needs `HERMES_SESSIONS=legacy` |
+| `card-values` | Once an agent has paid with a saved card, the card's month, year and name are blanked out of all it reads and says until Hermes restarts: "Dinner is at 12:30" is kept as "Dinner is at «redacted-vault-secret»:30" | Test in `vault` ([#120655](https://github.com/NousResearch/hermes-agent/issues/120655), with fixes waiting in [#162904](https://github.com/NousResearch/hermes-agent/pull/162904) and [#171268](https://github.com/NousResearch/hermes-agent/pull/171268)). Ours does a little more than those, so before it goes, "keeps a filled card’s number and code from the agent" has to pass without it |
 
 And three that aren't patches of their own:
 
@@ -109,7 +110,7 @@ Some of ours outlives Hermes's fix, for what's already saved: `wordsOf` takes th
 - **Dropped:** nothing. Everything here is still needed: the tests say so for what they hold, and its code for the rest.
 - **New in Murmur for it:** a change to a guarded file, which it now shows (`shared/write-approval.ts`), its rules for a command a locked phone can answer, the same as 1.1.1's (`shared/terminal-rules.ts`), and the routines it offers by itself (`shared/routine-approval.ts`).
 - **If it offers routines to everyone** (so far it's a test of theirs, on some new machines), two things deserve another look. It keeps nothing of an offer in the chat, so after a reload the routine a yes made is only under Routines. And while an offer waits, the app says the agent needs you.
-- **In the image**, once it moves to 1.1.2: `local-window` and `folded-wakes` have to follow code that moved, as below.
+- **In the image**, once it moves to 1.1.2: `local-window` and `folded-wakes` have to follow code that moved, as below, and so does `export-vault-values` (to `_redact_exact_values` in `agent/redact.py`).
 
 **27 December 2026, Hermes 1.1.1.** The first time through.
 

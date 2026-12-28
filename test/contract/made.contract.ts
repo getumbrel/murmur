@@ -11,7 +11,9 @@ import type { Made } from '@shared/made.ts'
 import { connect, newChat, sleep, turn, type Socket } from './client'
 
 let socket: Socket
-const dir = `/opt/data/contract-made-${Date.now().toString(36)}`
+// No number in its name: `vault` has this agent pay with a card, and from then on Hermes's own image blanks the card's month,
+// "12", out of all it says, a file's path too (`card-values` in docs/hermes/workarounds.md).
+const dir = '/opt/data/contract-made'
 
 beforeAll(async () => {
   startGateway()

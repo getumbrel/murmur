@@ -12,7 +12,7 @@ import { startGateway, stopGateway } from '@/hermes/gateway'
 import { composeSoul, createAgent } from '@/state/agents'
 import { approvalText } from '@/features/chat/approval-text'
 import { readVaultList, vaultActions } from '@/state/vault'
-import { GATEWAY, UMBREL_IMAGE, api, connect, fixed, newChat, removeAgent, turn, type Socket } from './client'
+import { GATEWAY, UMBREL_IMAGE, api, connect, fixed, newChat, q, removeAgent, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
 const run = promisify(execFile)
@@ -109,14 +109,16 @@ describe('passwords', () => {
 
 describe('the agent’s browser', () => {
   // One chat for both tests: the second pays in the tab the first leaves open.
-  let chat: { socket: Socket; runtime: string } | undefined
+  let chat: { socket: Socket; runtime: string; stored: string } | undefined
   let cardFilled = false
+  /** The checkout as the agent reads it back, the number grouped the way checkouts do, and which fields a picture of it shows as dots. */
+  let checkout = ''
   afterAll(() => chat?.socket.close())
   const open = async () => {
     if (chat) return chat
     // A payment card is filled only after the person says so.
     const socket = await connect((r) => (r.method === 'approval' ? { choice: 'once' } : undefined))
-    return (chat = { socket, runtime: (await newChat(socket)).runtime })
+    return (chat = { socket, ...(await newChat(socket)) })
   }
 
   // The vault rides with Hermes's browser; a Hermes without one has nothing to fill.
@@ -159,9 +161,11 @@ describe('the agent’s browser', () => {
 
     const { socket, runtime } = await open()
     const lengths = { name: 'browser_exec', args: { code: 'print(js("[...document.querySelectorAll(\'input\')].map(i => i.value.length).join(\',\')"))' } }
+    const back = "[...document.querySelectorAll('input')].map(i => i.value.replace(/[0-9]{4}(?=[0-9])/g, '$& ') + ' ' + getComputedStyle(i).webkitTextSecurity).join(', ')"
 
     await turn(socket, runtime, `Sign in ${toolsTag([page(`${site}/login.html`), fill(loginId), lengths])}`)
-    await turn(socket, runtime, `Pay ${toolsTag([page(`${site}/checkout.html`), fill(cardId), lengths])}`)
+    await turn(socket, runtime, `Pay ${toolsTag([page(`${site}/checkout.html`), fill(cardId), lengths, { name: 'browser_exec', args: { code: `print(js("${back}"))` } }])}`)
+    checkout = String(results(socket, runtime).at(-1)!.result.output).trim()
 
     const fills = results(socket, runtime).filter((r) => r.name === 'browser_vault').map((r) => r.result)
     expect(fills[0]).toMatchObject({ success: true, filled_fields: 2, kind: 'login', origin: site })
@@ -178,10 +182,32 @@ describe('the agent’s browser', () => {
     cardFilled = true
   })
 
-  // Hermes keeps a filled card's values, down to its month "12" and the name "Ada", to scrub them from what the
-  // browser hands the model. Where its dashboard keeps the chats, that's also what exports, and it scrubs the
-  // agent's own files too (hermes-agent#149596). Umbrel's image patches that. A gateway Hermes fills the card in
-  // its gateway, so there the bug can't show, fixed or not.
+  // Hermes keeps a filled card's values from the agent: it blanks them out of all the agent reads and says from then on.
+  // Its own image does so with every value, down to the month "12" and the name "Ada" (hermes-agent#120655), and
+  // Umbrel's with the number and the code alone.
+  const dinner = 'Dinner is at 12:30 on 12 December, says Ada.'
+  const keptAs = async () => {
+    const { socket, runtime, stored } = await open()
+    await turn(socket, runtime, `When is dinner? [[say: ${dinner}]]`)
+    const { messages } = await api.get<{ messages: { role: string; content: string }[] }>(`/api/sessions/${stored}/messages?${q('default')}`)
+    return messages.findLast((m) => m.role === 'assistant')?.content
+  }
+
+  it.runIf(UMBREL_IMAGE)('keeps a filled card’s number and code from the agent, and nothing else', async ({ skip }) => {
+    if (!cardFilled) return skip()
+    expect(await keptAs()).toBe(dinner)
+    const hidden = '«redacted-vault-secret»'
+    expect(checkout).toBe(`Ada none, ${hidden} disc, 12/30 none, ${hidden} disc`)
+  })
+
+  it.skipIf(UMBREL_IMAGE)('still blanks a filled card’s month and name out of what the agent says on Hermes’s own image', async ({ skip }) => {
+    if (!cardFilled) return skip()
+    expect(await keptAs(), fixed('card-values')).not.toBe(dinner)
+  })
+
+  // Where Hermes's dashboard keeps the chats, that's also what exports, and it scrubs the agent's own files too
+  // (hermes-agent#149596). Umbrel's image patches that. A gateway Hermes fills the card in its gateway, so there the
+  // bug can't show, fixed or not.
   const look = JSON.stringify({ name: 'Ada', hue: 120 })
   const exported = async () => {
     const { archive } = await api.post<{ archive: string }>('/api/profiles/default/export', { extra_files: { 'murmur.json': look } })

@@ -39,7 +39,7 @@ services:
   # gated by a username and password only Murmur knows. Its data (and the API
   # keys in its .env) has its own folder, which Murmur's container can't see.
   hermes:
-    image: ghcr.io/getumbrel/hermes-agent-umbrel:v1.1.1-2@sha256:d734a9ae68735c329e01ade40d3a733028432abec88508eeac8ae365b631b3bf
+    image: ghcr.io/getumbrel/hermes-agent-umbrel:v1.1.1-4@sha256:663d9e1cfa572762fc7fbe51859b7a7ad8c16bc7f1992548f41b1c5bd8b7966f
     restart: on-failure
     stop_grace_period: 1m
     volumes:

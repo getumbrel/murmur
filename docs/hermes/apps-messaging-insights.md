@@ -196,8 +196,10 @@ login's identifier, never a password, card or address.
   base32 secret or an otpauth:// URI"); Murmur retells them.
 - **A card is filled only after an OK**: an `approval` with `pattern_keys: ["mcp_elicitation"]` ("Fill payment
   card 'Visa •••• 4242' on …"), which Murmur's approval card already shows.
-- **The browser redacts what it echoes**: any saved value that comes back in a tool result (even a card's
-  `12` expiry month) reads as `«redacted-vault-secret»`.
+- **What it filled in is blanked out from then on**, until Hermes restarts: in all the agent reads (a page, a file,
+  what a command prints) and in its replies as Hermes keeps them, such a value reads as `«redacted-vault-secret»`. Of
+  a card that's every value, down to its `12` expiry month. On Umbrel's image it's the number and the code alone
+  (`card-values` in [`workarounds.md`](workarounds.md)).
 - 1Password and Bitwarden (`vault.sources`, `vault.unlock`, `vault.lock`, `vault.source.set`) need their CLIs
   inside Hermes's container, which Umbrel doesn't have; Murmur leaves them out.
 
