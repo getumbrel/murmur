@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { chatModelOf, gatewayWire, type Prompt } from './chat-wire.ts'
+import { chatModelOf, forDashboard, gatewayWire, type Prompt } from './chat-wire.ts'
 
 // Murmur's asks in a gateway Hermes's words, and its events folded back into
 // the shape the rest of Murmur reads (shared/chat-wire.ts).
@@ -38,6 +38,29 @@ describe('which kind a Hermes is', () => {
     expect(chatModelOf({ session_authority: false })).toBe('legacy')
     expect(chatModelOf({})).toBe('legacy')
     expect(chatModelOf(undefined)).toBe('legacy')
+  })
+})
+
+describe('an ask of a Hermes whose dashboard keeps the chats', () => {
+  it('starts a project’s chat in its folder, which is all that puts it there, by a name it can be asked for again', () => {
+    expect(forDashboard('session.create', { profile: 'atlas', source: 'desktop', project_id: 'p1', cwd: '/launch', request_id: 'press' }))
+      .toEqual({ profile: 'atlas', source: 'desktop', cwd: '/launch', cwd_explicit: true, idempotency_key: 'press' })
+    expect(forDashboard('session.create', { profile: 'atlas', source: 'desktop' })).toEqual({ profile: 'atlas', source: 'desktop' })
+  })
+
+  it('leaves out of a message what only a gateway takes', () => {
+    expect(forDashboard('prompt.submit', { session_id: 'rt', text: 'Tea', submission_id: 'one', clarify_batch: false })).toEqual({ session_id: 'rt', text: 'Tea' })
+  })
+})
+
+describe('naming a chat', () => {
+  it('is a change to it, and one with a name that’s taken is refused', async () => {
+    const h = hermes({ 'session.resume': { session_id: 's', revision: 4, execution_generation: 2 }, 'session.mutate': [{}, refusal('title_conflict')] })
+    const wire = gatewayWire(h.send)
+    await wire.call('session.resume', { session_id: 's', profile: 'atlas' })
+    await wire.call('session.title', { session_id: 's', title: 'Ovens' })
+    expect(h.asked('session.mutate')).toEqual([expect.objectContaining({ session_id: 's', operation: 'rename', payload: { title: 'Ovens' }, expected_revision: 4 })])
+    await expect(wire.call('session.title', { session_id: 's', title: 'Floors' })).rejects.toThrow()
   })
 })
 

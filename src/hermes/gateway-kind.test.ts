@@ -40,6 +40,11 @@ describe('a Hermes that keeps its chats in its dashboard', () => {
     expect(heard).toEqual([['legacy', undefined]])
   })
 
+  it('is asked for a chat in a project by the project’s folder', async () => {
+    await rpc('session.create', { profile: 'default', project_id: 'p1', cwd: '/launch' })
+    expect(socket.calls).toEqual([['session.create', { profile: 'default', cwd: '/launch', cwd_explicit: true }]])
+  })
+
   it('is asked to undo by name, as it always was', async () => {
     await rpc('session.undo', { session_id: 'rt-1' })
     expect(socket.calls).toEqual([['session.undo', { session_id: 'rt-1' }]])

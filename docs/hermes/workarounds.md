@@ -12,7 +12,7 @@ What Murmur does by choice isn't here, like giving every agent the keys you've c
 ## On every Hermes update
 
 1. **Build Umbrel's image on the new Hermes.** A patch that no longer fits stops the build. Read the code it changes: Hermes fixed the problem, and the patch goes, or moved the code, and the patch moves with it.
-2. **Run the contract tests on Hermes's own image of that version**: `HERMES_IMAGE=nousresearch/hermes-agent:<tag> npm run test:contract`. Where "Fixed when" says "Test", a test there holds Hermes to the problem. It fails as soon as Hermes gets it right, and names its entry here. (`hermes-nightly.yml` runs them on Hermes's newest release every night, so one can say so sooner.)
+2. **Run the contract tests on Hermes's own image of that version**: `HERMES_IMAGE=nousresearch/hermes-agent:<tag> npm run test:contract`, and again with `HERMES_SESSIONS=legacy`, which leaves the chats with the dashboard. Where "Fixed when" says "Test", a test there holds Hermes to the problem. It fails as soon as Hermes gets it right, and names its entry here. (`hermes-nightly.yml` runs them on Hermes's newest release every night, so one can say so sooner.)
 3. **Look up the rest** under "Fixed when". A patch can still fit when Hermes has fixed the problem somewhere else.
 4. **Drop what's fixed.**
    - In the image, straight away, since it only runs on the Hermes it's built on: the patch, its test in `tests/`, its `COPY` and `RUN` in the `Dockerfile`, and its part of the README.
@@ -66,6 +66,7 @@ And three that aren't patches of their own:
 | **A card answered on another device** | Doesn't tell your others, where its dashboard keeps the chats | They ask what's still open: `checkCards` in `src/state/chats.ts` | Test in `side-by-side` (with `HERMES_SESSIONS=legacy`) |
 | **A step that needs your OK** | Doesn't say which rule asked, or which of the agent's steps it's for | Told from its words: `shared/approval-text.ts`, `shared/browser-approval.ts`, `shared/write-approval.ts` | Test in `approvals` |
 | **How hard an agent thinks** | Sets it only from inside one of the agent's chats | Written into the agent's settings: `setThinkingDefault` in `src/hermes/compat.ts` | Test |
+| **A model for a new chat** | Where its dashboard keeps the chats, drops one picked while it's still getting the chat's agent ready, and says it took it | Picked once the agent is ready: `onModel` in `server/side-chats.ts` | Test (with `HERMES_SESSIONS=legacy`) |
 | **Hidden thinking** | Saves it anyway, and still sends it in chats already open | Left out wherever a chat is drawn: `src/state/thinking.ts` | Test in `models` |
 | **A Stop as a message goes** | Ignores it if the reply hasn't begun | Asked again as the reply begins: `message.start` in `src/state/chats.ts` | Test |
 | **Words a Stop drops** | Forgets what you'd added for the reply to take in | They go back in the box: `message.complete` in `src/state/chats.ts` | Test |

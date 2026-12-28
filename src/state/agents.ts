@@ -875,7 +875,7 @@ export function toSummary(s: SessionRow): ChatSummary {
     ...(s.last_active != null && { lastActive: s.last_active * 1000 }),
     messageCount: s.message_count ?? 0,
     source: s.source ?? '',
-    ...(s.project_id && { project: s.project_id }),
+    ...(s.project_id != null && { project: s.project_id }),
     ...(s.cwd && { cwd: s.cwd }),
   }
 }

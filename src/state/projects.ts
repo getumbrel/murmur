@@ -9,12 +9,12 @@
 
 import { useMemo } from 'react'
 import { skipToken, useQueries, useQuery, type QueryClient } from '@tanstack/react-query'
-import { gateway, rpc, wireOf } from '@/hermes/gateway'
+import { gateway, rpc } from '@/hermes/gateway'
 import { agentIdOn, firstHermes, hermesOf, hermesVersion, profileOf } from '@/hermes/instance'
 import { askMurmur } from '@/hermes/murmur'
 import { api, HermesError, within as giveUpAfter } from '@/hermes/rest'
-import { agentsKey, BOT_CHAT, hueHex, rosterQuery, toSummary, type Agent, type SessionRow } from '@/state/agents'
-import { chatPlaced, createChat, getChat, keepCompany, readRows, sendHidden, type Chat } from '@/state/chats'
+import { agentsKey, BOT_CHAT, hueHex, rosterQuery, speakerOf, toSummary, type Agent, type SessionRow } from '@/state/agents'
+import { createChat, getChat, keepCompany, placeChat, readRows, sendHiddenTo, type Chat } from '@/state/chats'
 import { useAnySince, useHermesIds } from '@/state/connection'
 import type { ChatItem } from '@/features/chat/types'
 import { useGone, type AgentChat } from '@/features/agent-page/chats'
@@ -104,14 +104,19 @@ export function useProject(id: string | undefined) {
   return { project, gone: !!id && !project && query.isSuccess && (query.isFetchedAfterMount || !query.isStale) }
 }
 
+/** The project a chat was put in ('' for none, once it's been taken out of one), and the folder it works in. */
 type Place = { project?: string; cwd?: string }
 
-const holds = (project: Project, at: Place | undefined) =>
-  at?.project ? at.project === profileOf(project.id) : !!at?.cwd && `${at.cwd}/`.startsWith(`${project.folder}/`)
-
-/** The project a chat is in, of the ones there are. (An agent who's left one takes their chats along.) */
-export const projectAt = (projects: Project[], agentId: string, at: Place | undefined) =>
-  projects.find((p) => p.agents.includes(agentId) && holds(p, at))
+/**
+ * The project a chat is in, of the ones there are, as Hermes has it: the one it was put in. One that never was
+ * is in the one it works in the folder of, the innermost there is. (An agent who's left a project takes their chats along.)
+ */
+export function projectAt(projects: Project[], agentId: string, at: Place | undefined) {
+  const theirs = projects.filter((p) => p.agents.includes(agentId))
+  if (at?.project !== undefined) return theirs.find((p) => profileOf(p.id) === at.project)
+  return theirs.reduce<Project | undefined>((nearest, p) =>
+    at?.cwd && `${at.cwd}/`.startsWith(`${p.folder}/`) && p.folder.length > (nearest?.folder.length ?? 0) ? p : nearest, undefined)
+}
 
 /** The project of a chat that's open. */
 export function useProjectOf(agentId: string, place: Chat['place']) {
@@ -316,21 +321,16 @@ const rewrite = (project: Project, change: (file: string) => string) => inTurn(p
 /** A chat into a project, or out of the one it's in. */
 export async function moveChat(agentId: string, chat: string, project: Project | null) {
   const hermes = hermesOf(agentId)
-  const wire = await wireOf(hermes)
-  if (!wire) throw new Error('This Hermes can’t move chats.')
   const folder = project?.folder ?? (await api.get<{ cwd: string }>('/api/fs/default-cwd', askOf(hermes))).cwd
-  // (Hermes changes a chat it has open. One that isn't on screen here is opened for it.)
-  await wire.call('session.resume', { session_id: chat, profile: profileOf(agentId), omit_messages: true })
-  // (And only a chat of someone who's in the project goes into it.)
+  // (Only a chat of someone who's in the project goes into it.)
   const joins = project && !project.agents.includes(agentId)
   if (joins) await setAgents(project, [...project.agents, agentId])
   try {
-    await wire.place(chat, project && profileOf(project.id), folder)
+    await placeChat(chat, agentId, project && profileOf(project.id), folder)
   } catch (e) {
     if (joins) await setAgents(project, project.agents).catch(() => {})
     throw e
   }
-  if (getChat(chat)) chatPlaced(chat, { project: project ? profileOf(project.id) : undefined, cwd: folder })
   await client.invalidateQueries({ queryKey: ['chats', agentId] })
   void client.invalidateQueries({ queryKey: ['home-pages', hermes] })
 }
@@ -349,16 +349,15 @@ export async function projectFrom(agentId: string, chat: string, look: Look & { 
     throw e
   }
   await openOn(project, agentId, chat)
-  if (!look.know?.length) await joinIn(project, agentId, chat).catch(() => {})
+  if (!look.know?.length) void joinIn(project, agentId, chat).catch(() => {})
   return project
 }
 
 /** The agent in a chat that has just joined a project is told its notes, and adds what the chat already knows. */
 export async function joinIn(project: Project, agentId: string, chat: string) {
   const text = joined(placeOf(project), (await readDesk(project)).file)
-  if (getChat(chat)?.ready) return void (await sendHidden(chat, text))
-  const wire = await wireOf(hermesOf(agentId))
-  await wire?.call('prompt.submit', { session_id: chat, profile: profileOf(agentId), text, display_kind: 'hidden' })
+  const agent = client.getQueryData<Agent[]>(agentsKey)?.find((a) => a.id === agentId)
+  await sendHiddenTo(chat, agentId, text, agent && speakerOf(agent))
 }
 
 /** Hermes changes a project for those in it. */

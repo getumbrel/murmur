@@ -7,13 +7,13 @@
 // The agent asks at the end of a reply, a line for each. Murmur's server
 // starts them, so they're under way whether or not the app is still open to
 // see that reply end. An app that is asks too, for a reply nobody here was
-// following: Hermes gives back the chat it already made for a name it's heard
-// before, and takes its first message once.
+// following. What was asked for, and the chat that was started for it, is kept
+// per Hermes in DATA_DIR/side-chats/<hermes>.json, so it's started once. (Lost
+// before it was kept, Hermes gives back the chat it already made for a name
+// it's heard before.)
 //
 // Only a reply ending starts anything. Read again later, it asks which chats
-// they were, wherever its own chat is by then and whoever's in the project:
-// what was asked for, and the chat that was started for it, is kept per Hermes
-// in DATA_DIR/side-chats/<hermes>.json.
+// they were, wherever its own chat is by then and whoever's in the project.
 //
 // `mates` are who's in the project: an ask can name one of them, and it's then
 // their chat, on the model they always use. The asker's own go on `model`,
@@ -39,6 +39,8 @@ type Place = { agent: string; project: string; name: string; folder: string; mat
 /** A reply can take this long to end before its asks wait for the app to be opened. */
 const LONGEST_MS = 45 * 60_000
 const CONNECT_MS = 10_000
+/** Past the 30 seconds Hermes itself gives a new chat's agent to be ready. */
+const READY_MS = 35_000
 const AGAIN_MS = 2000
 
 const hash = (...of: string[]) => createHash('sha256').update(JSON.stringify(of)).digest('hex')
@@ -48,16 +50,18 @@ const askName = ({ title, brief }: Ask) => hash(title, brief)
 // ── Which chats were started ────────────────────────────────────────────────
 
 type Started = { agent: string; id: string }
+/** And the project it was started in: the same ask in another is another chat. */
+type Kept = Started & { project?: string }
 /** Past this many, the oldest are let go. */
 const MOST_KEPT = 5000
-const kept = new Map<string, Record<string, Started>>()
+const kept = new Map<string, Record<string, Kept>>()
 const fileOf = (connection: string) => join(dataDir(), 'side-chats', `${fileName(connection)}.json`)
 
 function startedOn(connection: string) {
   let all = kept.get(connection)
   if (!all) {
     try {
-      all = JSON.parse(readFileSync(fileOf(connection), 'utf8')) as Record<string, Started>
+      all = JSON.parse(readFileSync(fileOf(connection), 'utf8')) as Record<string, Kept>
     } catch {
       all = {}
     }
@@ -66,10 +70,10 @@ function startedOn(connection: string) {
   return all
 }
 
-function keep(connection: string, ask: Ask, chat: Started) {
+function keep(connection: string, ask: Ask, chat: Kept) {
   const all = startedOn(connection)
   const name = askName(ask)
-  if (all[name]?.id === chat.id) return
+  if (all[name]?.id === chat.id && all[name].project === chat.project) return
   all[name] = chat
   const names = Object.keys(all)
   for (const old of names.slice(0, Math.max(0, names.length - MOST_KEPT))) delete all[old]
@@ -83,22 +87,29 @@ export function forgetSideChats(connection: string) {
   rmSync(fileOf(connection), { force: true })
 }
 
+const rowOf = (hermes: Hermes, { agent, id }: Started) =>
+  hermes.readTagged<{ message_count?: number }>(`/api/sessions/${encodeURIComponent(id)}?profile=${encodeURIComponent(agent)}`)
+
+/** One that was started: null once it's been deleted. */
+async function still(hermes: Hermes, { agent, id }: Kept): Promise<Started | null> {
+  const row = await rowOf(hermes, { agent, id })
+  return row && 'gone' in row ? null : { agent, id }
+}
+
 /** The chats started for these, where there are any still. */
 async function find(hermes: Hermes, place: Pick<Place, 'agent' | 'chat'>, asks: Ask[]) {
   const all = startedOn(hermes.target.id)
   // Its reply has only just ended, and they're being started now.
   for (let i = 0; i < 20 && following.has(keyOf(hermes, place)) && asks.some((ask) => !all[askName(ask)]); i++) await new Promise((done) => setTimeout(done, 250))
-  return Promise.all(asks.map(async (ask) => {
+  return Promise.all(asks.map((ask) => {
     const chat = all[askName(ask)]
-    if (!chat) return null
-    const row = await hermes.readTagged(`/api/sessions/${encodeURIComponent(chat.id)}?profile=${encodeURIComponent(chat.agent)}`)
-    return row && 'gone' in row ? null : chat
+    return chat ? still(hermes, chat) : null
   }))
 }
 
 // ── Starting them ───────────────────────────────────────────────────────────
 
-type Created = { session_id: string; stored_session_id: string; message_count?: number; running?: boolean; revision?: number; execution_generation?: number }
+type Created = { session_id: string; stored_session_id: string; message_count?: number; running?: boolean }
 
 /**
  * Set once the chat's there, not as it's made: Hermes wouldn't know the chat
@@ -106,6 +117,8 @@ type Created = { session_id: string; stored_session_id: string; message_count?: 
  * leaves the chat on the agent's own.
  */
 async function onModel(socket: HermesSocket, chat: string, { model, provider }: NonNullable<Place['model']>) {
+  // A dashboard drops one picked while it's still getting the chat's agent ready. It says what a chat has running once it is.
+  if (socket.model === 'legacy') await socket.call('process.list', { session_id: chat }, READY_MS).catch(() => {})
   const params = { session_id: chat, key: 'model', value: `${model} --provider ${provider} --session` }
   await socket.call<{ confirm_required?: boolean }>('config.set', params)
     // (Picking it for the project was the go-ahead for one that costs more.)
@@ -125,6 +138,8 @@ function start(hermes: Hermes, socket: HermesSocket, place: Place, ask: Ask, not
 }
 
 async function begin(hermes: Hermes, socket: HermesSocket, place: Place, ask: Ask, notes: string | undefined, name: string): Promise<Started | null> {
+  const before = startedOn(hermes.target.id)[askName(ask)]
+  if (before?.project === place.project) return still(hermes, before)
   const agent = takerOf(ask, place.mates, place.agent)
   const own = agent === place.agent
   try {
@@ -132,19 +147,17 @@ async function begin(hermes: Hermes, socket: HermesSocket, place: Place, ask: As
       profile: agent, source: 'desktop', project_id: place.project, cwd: place.folder, request_id: name,
     })
     const made = { agent, id: chat.stored_session_id }
-    const kept = () => (keep(hermes.target.id, ask, made), made)
-    if (chat.message_count || chat.running) return kept()
+    const kept = () => (keep(hermes.target.id, ask, { ...made, project: place.project }), made)
+    // Told what it's for already, and only the answer was lost. (Where the dashboard keeps the chats, its row alone says so while it's at it.)
+    const row = await rowOf(hermes, made)
+    if (chat.message_count || chat.running || (row && 'body' in row && row.body.message_count)) return kept()
+    if (own && place.model) await onModel(socket, chat.session_id, place.model)
     // Named once it's there: Hermes takes a new chat's title as asking for the chat that already has it.
     // No two chats can have the same one, so the next "Compare flights" is "Compare flights 2".
     for (let n = 1; n < 10; n++) {
       const title = n > 1 ? `${ask.title} ${n}` : ask.title
-      const named = await socket.call('session.mutate', {
-        session_id: chat.session_id, request_id: `${name}-title-${n}`, operation: 'rename', payload: { title },
-        expected_revision: chat.revision ?? 0, expected_generation: chat.execution_generation,
-      }).then(() => true, () => false)
-      if (named) break
+      if (await socket.call('session.title', { session_id: chat.session_id, title }).then(() => true, () => false)) break
     }
-    if (own && place.model) await onModel(socket, chat.session_id, place.model)
     await socket.call('prompt.submit', {
       profile: agent, session_id: chat.session_id, text: firstMessage(ask, place, notes, place, own), submission_id: name,
       // (Several questions as one card are only for a chat that's open: these wait for the person, one at a time.)
@@ -243,6 +256,8 @@ async function follow(hermes: Hermes, place: Place) {
   if (already) return void Object.assign(already, { place, again: true })
   let ended = (_whole: boolean) => {}
   let look = async () => {}
+  // What its events call it: where the dashboard keeps the chats, a name of its own for as long as it's open.
+  let live = place.chat
   const me = { place, again: false, stop: () => ended(false) }
   following.set(key, me)
   const off = onDrop((gone) => gone === hermes && me.stop())
@@ -255,7 +270,15 @@ async function follow(hermes: Hermes, place: Place) {
           setTimeout(() => done(false), LONGEST_MS).unref()
         })
         look = async () => {
-          const chat = await socket.call<{ running?: boolean; pending?: unknown[] }>('session.resume', { session_id: place.chat, profile: place.agent, omit_messages: true })
+          const chat = await socket.call<{ session_id?: string; running?: boolean; pending?: unknown[] }>('session.resume', {
+            session_id: place.chat, profile: place.agent, source: 'desktop', omit_messages: true, lazy: true,
+          })
+          const name = chat.session_id ?? place.chat
+          if (name !== live) {
+            // (Its end may have come before its name did.)
+            live = name
+            return look()
+          }
           // (A message just sent waits there for a moment before its reply is under way.)
           if (!chat.running && !chat.pending?.length) ended(true)
         }
@@ -263,7 +286,7 @@ async function follow(hermes: Hermes, place: Place) {
         if (await over) await startAll(hermes, socket, me.place, asksIn(await lastReply(hermes, place)))
       } while (me.again)
     }, {
-      onEnd: (chat, whole) => void (chat === place.chat && ended(whole)),
+      onEnd: (chat, whole) => void (chat === live && ended(whole)),
       onBack: () => void look().catch(() => {}),
     })
   } finally {

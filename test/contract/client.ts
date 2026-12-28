@@ -1,13 +1,13 @@
 // How tests reach Hermes: the way the app does, through Murmur's server. REST
 // goes to /hermes/api/*, and the socket is Hermes's own client (the one
-// Murmur vendors) on /hermes/api/ws. To a Hermes whose gateway keeps its
-// chats, the socket speaks through Murmur's own translation (shared/chat-wire.ts),
-// as the app's does: the same expectations hold of both kinds.
+// Murmur vendors) on /hermes/api/ws. Each ask is put as the kind of Hermes it
+// is takes it (shared/chat-wire.ts), as the app's are: the same expectations
+// hold of both kinds.
 
 import { inject } from 'vitest'
 import { JsonRpcGatewayClient, type GatewayEvent } from '@/hermes/vendor/json-rpc-gateway'
 import type { ServerRequest } from '@/hermes/vendor/json-rpc-channel'
-import { chatModelOf, gatewayWire, type ChatModel, type GatewayWire, type Prompt } from '@shared/chat-wire.ts'
+import { chatModelOf, forDashboard, gatewayWire, type ChatModel, type GatewayWire, type Prompt } from '@shared/chat-wire.ts'
 import { isUmbrelImage } from './harness'
 
 export const MURMUR = inject('murmur')
@@ -135,7 +135,7 @@ export async function connect(answer?: (request: ServerRequest) => Record<string
   }
 
   const send = <T = Json>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number) =>
-    wire ? wire.call<T>(method, params, timeoutMs) : client.request<T>(method, params, timeoutMs)
+    wire ? wire.call<T>(method, params, timeoutMs) : client.request<T>(method, forDashboard(method, params), timeoutMs)
 
   const socket = {
     events,

@@ -1,14 +1,14 @@
 // A socket to one Hermes that stays open, for what Murmur's server keeps an
 // eye on by itself (watch.ts). It speaks the same JSON-RPC as the app, comes
 // back when Hermes restarts or the network drops, and pings to notice a
-// connection that died without saying so. Only a wrist call asks to hear
-// questions. The person's own apps still give every answer.
+// connection that died without saying so. What an agent asks in a chat it's
+// on, it only takes note of (a wrist call wants to hear of one): the person's
+// own apps give every answer.
 //
-// Like the app's, it asks in Murmur's own words: to a Hermes whose gateway
-// keeps its chats (as each connection's first frame says), through the same
-// translation (shared/chat-wire.ts).
+// Like the app's, it asks in Murmur's own words, put as the kind of Hermes it
+// is takes them (shared/chat-wire.ts): each connection's first frame says.
 
-import { chatModelOf, gatewayWire, READY_WAIT_MS, type ChatModel, type GatewayWire } from '../shared/chat-wire.ts'
+import { chatModelOf, forDashboard, gatewayWire, READY_WAIT_MS, type ChatModel, type GatewayWire } from '../shared/chat-wire.ts'
 import type { Hermes } from './hermes.ts'
 
 export type HermesEvent = { type: string; session_id?: string; payload?: unknown }
@@ -137,7 +137,12 @@ export function openSocket(hermes: Pick<Hermes, 'socketUrl'>, handlers: Handlers
     clearTimeout(readyTimer)
     const first = !said
     if (next === 'gateway' && (!wire || model !== 'gateway')) wire = gatewayWire((method, params, timeout) => rawCall(method, params, timeout))
-    if (next === 'legacy') wire = undefined
+    if (next === 'legacy') {
+      wire = undefined
+      // A dashboard turns down what an agent asks as soon as it's asked, if nobody on the chat has said they take questions.
+      // With only this on it, one is to wait for the person instead.
+      void rawCall('client.capabilities', { server_requests: true }).catch(() => {})
+    }
     model = next
     said = true
     for (const go of saying.splice(0)) go()
@@ -164,11 +169,11 @@ export function openSocket(hermes: Pick<Hermes, 'socketUrl'>, handlers: Handlers
     redial.unref?.()
   }
 
-  /** A call once the connection has said where its chats are: in Murmur's words, translated for a gateway Hermes. */
+  /** A call once the connection has said where its chats are: in Murmur's words, put as that kind of Hermes takes them. */
   async function call<T>(method: string, params: Record<string, unknown> = {}, timeout = 15_000): Promise<T> {
     if (!open || !socket) throw new Error('Not connected to Hermes')
     if (!said) await new Promise<void>((resolve) => saying.push(resolve))
-    return wire ? wire.call<T>(method, params, timeout) : rawCall<T>(method, params, timeout)
+    return wire ? wire.call<T>(method, params, timeout) : rawCall<T>(method, forDashboard(method, params), timeout)
   }
 
   function rawCall<T>(method: string, params: Record<string, unknown> = {}, timeout = 15_000): Promise<T> {

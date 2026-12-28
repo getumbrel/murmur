@@ -99,3 +99,22 @@ describe.runIf(GATEWAY)('Hermes still', () => {
     expect(JSON.stringify(messages), fixed('Words a Stop drops')).not.toContain('And bring milk')
   })
 })
+
+describe.skipIf(GATEWAY)('A Hermes whose dashboard keeps its chats still', () => {
+  it('drops a model picked while it’s getting a new chat’s agent ready', async () => {
+    const { provider } = await api.get<{ provider: string }>('/api/model/info')
+    const on: (string | undefined)[] = []
+    // It starts on the agent a moment after it makes the chat, and takes a pick from before then, or once the agent is ready.
+    for (const ms of [40, 50, 60, 70, 80, 100, 120]) {
+      const { runtime } = await newChat(socket, agent)
+      await sleep(ms)
+      const set = { session_id: runtime, key: 'model', value: `murmur-fake-large --provider ${provider} --session` }
+      expect(await socket.request('config.set', set)).toMatchObject({ value: 'murmur-fake-large', confirm_required: false })
+      // What ours waits on: it answers once the agent is ready, which is said before it does.
+      expect(await socket.request('process.list', { session_id: runtime })).toEqual({ processes: [] })
+      await socket.event('session.info', runtime)
+      on.push((socket.of(runtime).filter((e) => e.type === 'session.info').at(-1)!.payload as { model?: string }).model)
+    }
+    expect(on, fixed('A model for a new chat')).toContain('murmur-fake-small')
+  })
+})

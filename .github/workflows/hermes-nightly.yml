@@ -5,10 +5,11 @@ name: Hermes nightly
 # Run it by hand to try any image first, such as an Umbrel build to pin next.
 #
 # Hermes's own image has no murmur-mail (email for agents, which Umbrel's image
-# bundles), so each night runs twice: once with the one in the Umbrel image
-# Murmur pins put into it, checking that plugin against Hermes's next release
-# too, and once with Murmur adding it from GitHub, as it does for someone
-# running that release themselves.
+# bundles), so each night runs once with the one in the Umbrel image Murmur pins
+# put into it, checking that plugin against Hermes's next release too, and once
+# with Murmur adding it from GitHub, as it does for someone running that release
+# themselves. The first is run again with its chats left with the dashboard, as
+# Hermes Cloud's are.
 on:
   schedule:
     - cron: '17 4 * * *'
@@ -31,8 +32,13 @@ jobs:
       fail-fast: false
       matrix:
         mail_plugin: ${{ github.event_name == 'schedule' && fromJSON('["pinned","add"]') || fromJSON(format('["{0}"]', inputs.mail_plugin)) }}
+        sessions: ${{ github.event_name == 'schedule' && fromJSON('["","legacy"]') || fromJSON('[""]') }}
+        exclude:
+          - mail_plugin: add
+            sessions: legacy
     env:
       HERMES_IMAGE: ${{ inputs.image || 'nousresearch/hermes-agent:latest' }}
+      HERMES_SESSIONS: ${{ matrix.sessions }}
       MURMUR_MAIL_PLUGIN: ${{ matrix.mail_plugin }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,5 +51,5 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hermes-contract-logs-${{ matrix.mail_plugin || 'own' }}
+          name: hermes-contract-logs-${{ matrix.sessions || matrix.mail_plugin || 'own' }}
           path: test-results/contract/

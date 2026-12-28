@@ -79,9 +79,10 @@ jobs:
       - if: failure()
         run: docker logs murmur || true; docker logs murmur-keyed || true
 
-  # The Hermes Murmur ships, and the oldest stock Hermes it works with, there
-  # with its chats kept by the dashboard (as Hermes Cloud's are) rather than by
-  # the gateway, so both ways are covered.
+  # Hermes keeps its chats in its gateway, or in its dashboard, as Hermes
+  # Cloud's do. The first is checked on the Hermes Murmur ships. The second is
+  # checked on Hermes's own build of that version, and on the oldest one Murmur
+  # works with, which can't do everything Murmur offers (projects, say).
   hermes-contract:
     runs-on: ubuntu-latest
     strategy:
@@ -89,6 +90,9 @@ jobs:
       matrix:
         include:
           - name: bundled
+          - name: dashboard
+            image: stock
+            sessions: legacy
           - name: minimum
             image: minimum
             sessions: legacy

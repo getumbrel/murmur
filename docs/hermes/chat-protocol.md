@@ -597,6 +597,11 @@ Details:
 - A model switch is session‑scoped. To name a provider, use `"<model> --provider <slug>"`, the `/model`
   syntax [source]. If `confirm_required:true`, re‑send with `confirm_expensive_model:true`. A switch made
   while a turn runs is stashed and applies at the next turn (`deferred:true`).
+- **Gotcha: a dashboard that keeps the chats drops a model or an effort set while it's building the chat's agent**
+  (from 50 ms after `session.create` to the first `session.info`, [§1.5](#15-rpc-timing--live--source)), and
+  answers as if it took it. Name them in `session.create`, or set them once `process.list {session_id}` answers:
+  it waits for the agent, up to 30 s. A chat opened with `lazy:true` has none until it's needed, so there they
+  can be set at once [live, 1.0.0 to 1.1.2].
 - `config.set model` **without** `session_id` fails with error `4001` by design.
 - **Gotcha: a model switch resets reasoning effort to the profile default.** Observed: `high` → `medium`
   after switching `gpt-6-luna` → `gpt-6-sol`. Set the model first, then the effort.
@@ -618,6 +623,8 @@ Every one of these arrives as `{"jsonrpc":"2.0","id":"srq-<12hex>","method":<m>,
 - Answer with `{"jsonrpc":"2.0","id":"srq-…","result":{…}}`.
 - To decline the request type, answer `{"jsonrpc":"2.0","id":"srq-…","error":{"code":-32601,"message":"…"}}`.
   The server treats that as "no answer" and withdraws the request at once, instead of waiting out the timeout.
+  It does so for every socket on the chat, whoever else could have answered [source]. Only `4404` ("no window here
+  shows this chat") leaves it to the others. So a page stays off a chat it couldn't show the request in.
 - If the request times out, or is cancelled by an interrupt, the server sends the event
   `request.cancel {id, method, reason}` with `reason` `timeout` or `interrupted`. Remove the card.
   A late answer is silently dropped.
@@ -873,6 +880,24 @@ requests:  approval → {choice}; clarify → {answers:{qid:…}}; sudo/secret �
 stop:      session.interrupt {session_id}
 history:   GET /hermes/api/sessions/{storedId}/messages?profile=…&order=latest&limit=…
 ```
+
+---
+
+## Which project a chat is in (checked on 1.0.8, 1.1.1 and 1.1.2)
+
+A chat's row has a `project_id` and a `cwd`, and `projects.tree` goes by both. It's in the project it was put in, or in
+none if it was taken out of one (`project_id: ""`). A chat that never was either (`null`) is in the innermost project
+whose folder it works in. Only a project its agent is in counts: putting it in another is refused.
+
+| | In chats the gateway keeps | In chats the dashboard keeps |
+|---|---|---|
+| A new chat in a project | `session.create` `{project_id, cwd}` | `session.create` `{cwd, cwd_explicit: true}`. It refuses `project_id`, so the folder is what puts the chat there. Without `cwd_explicit`, an agent with a folder of their own (`terminal.cwd`) works in that instead |
+| Moving one | `session.mutate` `operation: "workspace"`, `payload: {cwd}`, then `"sidebar"`, `{project_membership: {state: "assigned", project_id}}` (or `{state: "detached"}`) | The folder first, then `PATCH /api/sessions/{id}` with the same `project_membership`. The folder of a chat that's open somewhere is `session.cwd.set` `{session_id: <runtime>, cwd}`, from any socket, attached to it or not. One that isn't open takes `session.workspace.move` `{session_key, profile, cwd}` |
+| In the middle of a reply | Refused (`4009`) | `session.cwd.set` is refused (`4009`). `session.workspace.move` isn't, and ends the terminal the reply is using [source] |
+| Asking for the same new chat again | `request_id` gives back the chat it made | `idempotency_key` does, for five minutes and while the chat is open [source]. So `server/side-chats.ts` keeps which it started |
+
+Murmur's own words for these are the gateway's: `forDashboard` in `shared/chat-wire.ts` and `placeChat` in
+`src/state/chats.ts` put them as the dashboard takes them.
 
 ---
 

@@ -12,6 +12,7 @@ type Params = Record<string, unknown>
 /** What the dashboard answers: a chat with nothing in it, until a test says. */
 export const get = vi.fn(async (_path: string): Promise<unknown> => ({ messages: [] }))
 export const post = vi.fn(async (_path: string, _body?: unknown): Promise<unknown> => ({}))
+export const patch = vi.fn(async (_path: string, _body?: unknown): Promise<unknown> => ({}))
 /** The chat's messages as Hermes saved them, newest `limit` of them `offset` back from the end, or why it won't say. It has nothing else on the chat. */
 export const history = (messages: unknown[] | Error) =>
   get.mockImplementation(async (path) => {
@@ -51,7 +52,7 @@ export const reconnect = () => states.forEach((fn) => fn('open', null))
 
 vi.mock('@/hermes/rest', async (real) => ({
   ...(await real<typeof import('@/hermes/rest')>()),
-  api: { get: (path: string) => get(path), post: (path: string, body?: unknown) => post(path, body), patch: async () => ({}) },
+  api: { get: (path: string) => get(path), post: (path: string, body?: unknown) => post(path, body), patch: (path: string, body?: unknown) => patch(path, body) },
 }))
 vi.mock('@/hermes/gateway', () => ({
   gateway: {
@@ -103,6 +104,6 @@ vi.stubGlobal('window', {
 })
 
 beforeEach(() => {
-  for (const answer of [get, post, resume, rpc, chatModel, wireOf, whenOpen, untilThere]) answer.mockReset()
+  for (const answer of [get, post, patch, resume, rpc, chatModel, wireOf, whenOpen, untilThere]) answer.mockReset()
   stored.clear()
 })

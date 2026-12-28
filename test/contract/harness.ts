@@ -23,15 +23,22 @@ export const HERMES_PASSWORD = 'contract-test-password'
  */
 export const isUmbrelImage = (image: string) => /hermes-agent-umbrel/.test(image)
 
-/** The Hermes Murmur ships (the umbrelOS package's), unless HERMES_IMAGE names another. */
+/**
+ * The Hermes Murmur ships (the umbrelOS package's), unless HERMES_IMAGE names another: an image, `minimum` for
+ * the oldest Murmur supports, or `stock` for Hermes's own build of the version Murmur ships.
+ */
 function hermesImage({ pinned = false } = {}) {
   const requested = !pinned && process.env.HERMES_IMAGE
   if (requested === 'minimum') return `nousresearch/hermes-agent:v${MIN_HERMES_VERSION}`
-  if (requested) return requested
+  if (requested && requested !== 'stock') return requested
   const compose = readFileSync(`${root}/umbrel/murmur/docker-compose.yml`, 'utf8')
   const image = compose.match(/^ {2}hermes:\n(?: {4}.*\n)*? {4}image: *(\S+)/m)?.[1]
   if (!image) throw new Error('No hermes image in umbrel/murmur/docker-compose.yml')
-  return image
+  if (requested !== 'stock') return image
+  // Umbrel's builds are numbered after it: v1.1.1-2.
+  const version = image.match(/:(v\d+\.\d+\.\d+)/)?.[1]
+  if (!version) throw new Error(`No version of Hermes in ${image}`)
+  return `nousresearch/hermes-agent:${version}`
 }
 
 const freePort = () =>

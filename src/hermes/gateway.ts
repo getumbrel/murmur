@@ -21,7 +21,7 @@ import {
 import type { ServerRequest as WireRequest } from './vendor/json-rpc-channel'
 import { GatewayTransportError } from './vendor/gateway-failure'
 import { decideLivenessForceClose, LIVENESS_REPROBE_DELAY_MS, probeGatewayLiveness } from './vendor/gateway-liveness-policy'
-import { chatModelOf, gatewayWire, READY_WAIT_MS, type ChatModel, type GatewayWire, type Prompt } from '@shared/chat-wire.ts'
+import { chatModelOf, forDashboard, gatewayWire, READY_WAIT_MS, type ChatModel, type GatewayWire, type Prompt } from '@shared/chat-wire.ts'
 import { HermesError, SESSION_CHECK } from './rest'
 import { browserServers, firstHermes, HERMES_GONE, HERMES_PARAM, hermesIds, noteHome, onHermesIds } from './instance'
 import { endRestart, isRestarting, noteOpened, onRestarts, readRestarts } from './restarts'
@@ -568,16 +568,13 @@ export async function rpc<T = Record<string, unknown>>(
   // A removal waiting for a connection mustn't travel over its replacement.
   if (valid && !valid()) throw new Error(LOST)
   const wire = link.model === 'gateway' ? link.wire : undefined
-  // Only a gateway accepts the submission id kept with a draft.
-  const { submission_id, ...rest } = to.params
-  const paramsForDashboard = method === 'prompt.submit' && submission_id ? rest : to.params
   const piece = PIECES.has(method) ? 1 : 0
   link.pieces += piece
   // Its heartbeat would wait behind it too, and take a slow connection for a dead one: it rests until that's through, or the
   // page has been away and the connection may have gone meanwhile (ask).
   if (piece) link.client['channel'].stopHeartbeat()
   try {
-    const result = wire ? await wire.call<T>(method, to.params, timeoutMs, valid) : await link.client.request<T>(method, paramsForDashboard, timeoutMs)
+    const result = wire ? await wire.call<T>(method, to.params, timeoutMs, valid) : await link.client.request<T>(method, forDashboard(method, to.params), timeoutMs)
     noteAnswer(to.hermes, result)
     if (!wire) noteOpen(link, method, to.params, result)
     return result

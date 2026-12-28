@@ -2,15 +2,23 @@
 // project, its folder and its agents, and which chats are in it. What they
 // know is a file in that folder, which each chat is told with a message there.
 
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { QueryClient } from '@tanstack/react-query'
+import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest'
+import { startGateway, stopGateway } from '@/hermes/gateway'
+import { toSummary, type SessionRow } from '@/state/agents'
+import { deleteChat, placeChat, wireChats } from '@/state/chats'
+import { deleteProject, projectAt, projectFrom, wireProjects } from '@/state/projects'
 import { olderThan } from '../../shared/native-app.ts'
 import { changeNote, firstMessage, MOST_ASKS, newNotes, NOTES_FILE, projectNews, PROJECTS_SINCE, roomContext, roomPrefix, startedFrom, toldBy } from '@shared/projects.ts'
 import { along } from '@shared/routines.ts'
-import { agentName, api, connect, MURMUR, modelRequests, newChat, q, removeAgent, sleep, turn, whenIdle, type Socket } from './client'
+import { agentName, api, connect, GATEWAY, MURMUR, modelRequests, newChat, q, removeAgent, sleep, turn, whenIdle, type Socket } from './client'
+import { toolsTag } from './fake-model'
+
+// (The lists a project's chats are drawn in need a page, and there's none here.)
+vi.mock('@/features/agent-page/chats', () => ({}))
 
 type Row = { id: string; name: string; description?: string; icon?: string; color?: string; primary_path?: string; archived?: boolean; agents?: string[]; created_at?: number }
-type Session = { id: string; title?: string | null; project_id?: string | null; cwd?: string | null; message_count?: number }
-type Node = { id: string; isAuto?: boolean; previewSessions?: Session[] }
+type Node = { id: string; isAuto?: boolean; previewSessions?: SessionRow[] }
 
 describe.skipIf(olderThan(inject('hermes').version, PROJECTS_SINCE))('projects', () => {
   let socket: Socket
@@ -31,15 +39,23 @@ describe.skipIf(olderThan(inject('hermes').version, PROJECTS_SINCE))('projects',
     const { projects } = await socket.request<{ projects: Node[] }>('projects.tree', { profile: agent, per_project_limit: 100 })
     return projects.find((p) => p.id === project.id)?.previewSessions ?? []
   }
-  const row = (id: string, agent = 'default') => api.get<Session>(`/api/sessions/${id}?${q(agent)}`)
+  const row = (id: string, agent = 'default') => api.get<SessionRow>(`/api/sessions/${id}?${q(agent)}`)
+  /** Whether Murmur's lists, which go by a chat's own row, show it in the project. */
+  const showsIn = async (id: string, agent = 'default') =>
+    !!projectAt([{ id: project.id, name: '', about: '', hue: 0, icon: 'home', folder, agents: ['default', member] }], agent, toSummary(await row(id, agent)))
   /** What the model was sent in the turn that said `mark`. */
   const heard = async (mark: string) =>
     (await modelRequests()).map((r) => JSON.stringify(r.body)).find((sent) => sent.includes(mark) && sent.includes('"tools":[{'))
 
   beforeAll(async () => {
+    startGateway()
+    wireChats()
+    wireProjects(new QueryClient())
     socket = await connect()
     await socket.request('profiles.create', { name: member, share_auth: true }, 120_000)
     home = (await api.get<{ cwd: string }>('/api/fs/default-cwd')).cwd
+    // (Hermes can give an agent a folder of their own: in a project, they work in the project's.)
+    await api.put(`/api/config?${q(member)}`, { config: { terminal: { cwd: home } } })
     folder = `${home}/projects/contract-${stamp}`
     await api.post('/api/files/mkdir', { path: folder })
     await api.post('/api/fs/write-text', { path: `${folder}/${NOTES_FILE}`, content: NOTES })
@@ -50,6 +66,7 @@ describe.skipIf(olderThan(inject('hermes').version, PROJECTS_SINCE))('projects',
     if (project) await socket.request('projects.delete', { id: project.id }).catch(() => {})
     await removeAgent(member)
     socket?.close()
+    stopGateway()
   })
 
   it('keeps a project’s name, look, folder and agents', async () => {
@@ -105,30 +122,41 @@ describe.skipIf(olderThan(inject('hermes').version, PROJECTS_SINCE))('projects',
     const { messages } = await api.get<{ messages: { role: string; content: string }[] }>(`/api/sessions/${chat.stored_session_id}/messages?${q(agent)}`)
     expect(toldBy(messages.find((m) => m.role === 'user')!.content)).toEqual(told)
     expect(await heard(`[[say: hello from ${agent}]]`)).toContain(FACT)
-    expect(await row(chat.stored_session_id, agent)).toMatchObject({ project_id: project.id, cwd: folder })
+    // (Where the dashboard keeps the chats, one is in the project whose folder it works in, and its row doesn't name it.)
+    expect(await row(chat.stored_session_id, agent)).toMatchObject({ project_id: GATEWAY ? project.id : null, cwd: folder })
+    expect(await showsIn(chat.stored_session_id, agent)).toBe(true)
     expect((await inProject(agent)).map((s) => s.id)).toContain(chat.stored_session_id)
   })
 
-  it('takes a chat that’s under way in, and lets it out', async () => {
+  it.each([['that’s open somewhere', true], ['nobody has open', false]])('takes in a chat %s, and lets it out', async (_, open) => {
     const chat = await newChat(socket)
     await turn(socket, chat.runtime, '[[say: a chat of its own]]')
-    await socket.wire()!.place(chat.runtime, project.id, folder)
+    if (!open) await whenIdle(() => socket.request('session.close', { session_id: chat.runtime }))
+    await whenIdle(() => placeChat(chat.stored, 'default', project.id, folder))
     expect(await row(chat.stored)).toMatchObject({ project_id: project.id, cwd: folder })
+    expect(await showsIn(chat.stored)).toBe(true)
     expect((await inProject()).map((s) => s.id)).toContain(chat.stored)
 
-    await socket.wire()!.place(chat.runtime, null, home)
-    const out = await row(chat.stored)
-    expect(out.project_id).toBeFalsy()
-    expect(out.cwd).toBe(home)
+    await placeChat(chat.stored, 'default', null, home)
+    expect((await row(chat.stored)).cwd).toBe(home)
+    expect(await showsIn(chat.stored)).toBe(false)
     expect((await inProject()).map((s) => s.id)).not.toContain(chat.stored)
+  })
+
+  it('lets out a chat that’s still working in its folder', async () => {
+    const chat = await chatIn()
+    await turn(socket, chat.session_id, '[[say: a chat made here]]')
+    await whenIdle(() => placeChat(chat.stored_session_id, 'default', null, folder))
+    expect(await showsIn(chat.stored_session_id)).toBe(false)
+    expect((await inProject()).map((s) => s.id)).not.toContain(chat.stored_session_id)
   })
 
   it('takes in only the chats of who’s in it', async () => {
     const chat = await socket.request<{ session_id: string; stored_session_id: string }>('session.create', { profile: member, source: 'desktop' })
     await turn(socket, chat.session_id, '[[say: a chat of the mate’s]]', member)
-    const into = () => socket.wire()!.place(chat.session_id, project.id, folder)
+    const into = () => placeChat(chat.stored_session_id, member, project.id, folder)
     await socket.request('projects.set_agents', { id: project.id, agents: ['default'] })
-    await expect(into()).rejects.toThrow()
+    await expect(whenIdle(into)).rejects.toThrow()
     await socket.request('projects.set_agents', { id: project.id, agents: ['default', member] })
     await into()
     expect((await inProject(member)).map((s) => s.id)).toContain(chat.stored_session_id)
@@ -137,10 +165,26 @@ describe.skipIf(olderThan(inject('hermes').version, PROJECTS_SINCE))('projects',
   it('leaves a chat that’s mid-reply where it is', async () => {
     const chat = await newChat(socket)
     await socket.request('prompt.submit', { session_id: chat.runtime, profile: 'default', text: '[[slow: 200]] [[say: one two three four five six seven eight nine ten]]' })
-    await expect(socket.wire()!.place(chat.runtime, project.id, folder)).rejects.toMatchObject({ code: 4009 })
-    expect((await row(chat.stored)).project_id).toBeFalsy()
-    await whenIdle(() => socket.wire()!.place(chat.runtime, project.id, folder))
+    await expect(placeChat(chat.stored, 'default', project.id, folder)).rejects.toMatchObject({ code: 4009 })
+    expect(await showsIn(chat.stored)).toBe(false)
+    await whenIdle(() => placeChat(chat.stored, 'default', project.id, folder))
     expect(await row(chat.stored)).toMatchObject({ project_id: project.id, cwd: folder })
+  })
+
+  it('grows out of a chat that’s under way, which nobody may have open, and tells its agent so', async () => {
+    const chat = await newChat(socket)
+    await turn(socket, chat.runtime, '[[say: we could redo the garden]]')
+    await whenIdle(() => socket.request('session.close', { session_id: chat.runtime }))
+    const made = await whenIdle(() => projectFrom('default', chat.stored, { name: `Garden ${stamp}`, icon: 'home', hue: 30 }))
+    try {
+      expect(await row(chat.stored)).toMatchObject({ project_id: made.id, cwd: made.folder })
+      const told = async () => (await api.get<{ messages: { role: string; content: string; display_kind?: string | null }[] }>(
+        `/api/sessions/${chat.stored}/messages?${q('default')}`)).messages.slice(2)
+      for (let i = 0; i < 60 && (await told()).length < 2; i++) await sleep(500)
+      expect(await told()).toMatchObject([{ role: 'user', display_kind: 'hidden', content: expect.stringContaining(made.folder) }, { role: 'assistant', content: 'pong' }])
+    } finally {
+      await deleteProject(made)
+    }
   })
 
   describe('a chat an agent starts', () => {
@@ -171,7 +215,8 @@ describe.skipIf(olderThan(inject('hermes').version, PROJECTS_SINCE))('projects',
       const first = await start({ asks })
       expect(first.chats).toEqual([{ agent: 'default', id: expect.any(String) }, { agent: 'default', id: expect.any(String) }])
       const rows = await settled(first.chats![0]!.id, `ovens compared ${stamp}`)
-      expect(await row(first.chats![0]!.id)).toMatchObject({ title: asks[0].title, project_id: project.id, cwd: folder })
+      expect(await row(first.chats![0]!.id)).toMatchObject({ title: asks[0].title, cwd: folder })
+      expect((await inProject()).map((s) => s.id)).toContain(first.chats![0]!.id)
       const said = rows.filter((m) => m.role === 'user')
       const notes = (await api.get<{ text: string }>(`/api/fs/read-text?path=${encodeURIComponent(`${folder}/${NOTES_FILE}`)}`)).text
       expect(said.map((m) => m.content)).toEqual([firstMessage(asks[0], { project: project.id, name: 'Kitchen', folder, mates: ['default', member] }, notes, { agent: 'default', chat: 'parent' }, true)])
@@ -212,7 +257,7 @@ describe.skipIf(olderThan(inject('hermes').version, PROJECTS_SINCE))('projects',
 
     it('stays deleted', async () => {
       const { chats } = await start({ asks: [asks[1]] })
-      await whenIdle(() => socket.request('session.delete', { session_id: chats![0]!.id, profile: 'default' }))
+      await deleteChat(chats![0]!.id, 'default')
       expect((await start({ asks: [asks[1]] })).chats).toEqual([null])
       expect((await start({ asks: [asks[1]], find: true })).chats).toEqual([null])
     })
@@ -224,7 +269,7 @@ describe.skipIf(olderThan(inject('hermes').version, PROJECTS_SINCE))('projects',
       const reply = `On it.\n::chat{title="${title}" brief="Look at sinks"}`
       await socket.request('prompt.submit', { session_id: chat.session_id, profile: 'default', text: `[[slow: 200]] [[say: ${reply}]]` })
       expect(await start({ chat: chat.stored_session_id })).toMatchObject({ ok: true })
-      let found: Session | undefined
+      let found: SessionRow | undefined
       for (let i = 0; i < 60 && !found; i++) {
         await sleep(500)
         found = (await inProject()).find((s) => s.title === title)
@@ -237,10 +282,48 @@ describe.skipIf(olderThan(inject('hermes').version, PROJECTS_SINCE))('projects',
       for (const said of ['one', 'two', 'three']) {
         await socket.request('prompt.submit', { session_id: chat.session_id, profile: 'default', text: `[[slow: 50]] [[say: ${said}]]` })
         for (;;) {
-          const now = await socket.request<{ running: boolean; pending: unknown[] }>('session.resume', { session_id: chat.stored_session_id, profile: 'default', omit_messages: true })
-          if (!now.running && !now.pending.length) break
+          const now = await socket.request<{ running: boolean; pending?: unknown[] }>('session.resume', { session_id: chat.stored_session_id, profile: 'default', omit_messages: true })
+          if (!now.running && !now.pending?.length) break
         }
         expect((await messages(chat.stored_session_id)).at(-1)).toMatchObject({ role: 'assistant', content: said })
+      }
+    })
+
+    it('starts from a reply that waited for your OK, with only Murmur’s server there as it asked', async () => {
+      const left = await connect()
+      const { session_id, stored_session_id: id } = await left.request('session.create', { profile: 'default', source: 'desktop', project_id: project.id, cwd: folder })
+      const title = `Pipes ${stamp}`
+      // (It gets to it once you've gone.)
+      const steps = toolsTag(['sleep 4', 'rm -rf /opt/data/contract-scratch'].map((command) => ({ name: 'terminal', args: { command } })))
+      await left.request('prompt.submit', { session_id, profile: 'default', text: `${steps} [[say: Done.\n::chat{title="${title}" brief="Look at pipes"}]]` })
+      expect(await start({ chat: id })).toMatchObject({ ok: true })
+      left.close()
+      await sleep(8000)
+      const back = await connect(() => true)
+      try {
+        const { session_id: live } = await back.request<{ session_id: string }>('session.resume', { session_id: id, profile: 'default', omit_messages: true })
+        ;(await back.serverRequest('approval')).respond({ choice: 'once' })
+        const step = await back.event('tool.complete', live)
+        expect((step.payload as { result: unknown }).result).toMatchObject({ exit_code: 0 })
+        for (let i = 0; i < 60 && !(await inProject()).some((s) => s.title === title); i++) await sleep(500)
+        expect((await inProject()).some((s) => s.title === title)).toBe(true)
+      } finally {
+        back.close()
+      }
+    })
+
+    it('waits for your OK, with nobody there at all as it asks', async () => {
+      const step = toolsTag([{ name: 'terminal', args: { command: 'rm -rf /opt/data/contract-scratch' } }])
+      const { chats } = await start({ asks: [{ title: `Clear up ${stamp}`, brief: `${step} [[say: cleared up ${stamp}]]` }] })
+      await sleep(8000)
+      const back = await connect(() => true)
+      try {
+        const { session_id: live } = await back.request<{ session_id: string }>('session.resume', { session_id: chats![0]!.id, profile: 'default', omit_messages: true })
+        ;(await back.serverRequest('approval')).respond({ choice: 'once' })
+        expect(((await back.event('tool.complete', live)).payload as { result: unknown }).result).toMatchObject({ exit_code: 0 })
+        await settled(chats![0]!.id, `cleared up ${stamp}`)
+      } finally {
+        back.close()
       }
     })
 

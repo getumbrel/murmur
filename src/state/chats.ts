@@ -9,7 +9,7 @@
 import { create } from 'zustand'
 import { chatModel, countWorking, gateway, rpc, untilThere, useConnection, whenRestarted, wireOf, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
 import { noteRestart, openedSince } from '@/hermes/restarts'
-import { requestId, type GatewayWire } from '@shared/chat-wire.ts'
+import { membership, requestId, type GatewayWire } from '@shared/chat-wire.ts'
 import { api, HermesError, on } from '@/hermes/rest'
 import { attachmentsDir, fitPhoto, isPhoto, upload } from '@/features/media/upload'
 import { restoreChatConnect } from '@/state/hosted-apps-chat'
@@ -3268,6 +3268,21 @@ export async function sendHidden(id: string, text: string) {
   }
 }
 
+/**
+ * The same to a chat that may not be open here: it's opened for it, as it is to be looked at. (Where the
+ * dashboard keeps the chats, a page on one answers for what its agent asks there, so it has to know the chat.)
+ */
+export async function sendHiddenTo(id: string, profile: string, text: string, speaker?: Speaker) {
+  if (getChat(id)?.ready) return sendHidden(id, text)
+  await openChat(id, profile, speaker)
+  try {
+    return await sendHidden(id, text)
+  } finally {
+    // (Unless someone's looking at it by now.)
+    if (!location.pathname.endsWith(`/${id}`)) leaveChat(id)
+  }
+}
+
 /** Words sent after Stop wait only on the reply being stopped, even across a reconnect. */
 const stoppingReply = new Map<string, Set<() => void>>()
 /** Chats whose Stop was cut off with the connection, their reply still going for all anyone knows. */
@@ -3567,7 +3582,7 @@ export function clearUnread(id: string, profile: string) {
  * A change to a stored chat's row. It carries the chat's revision, and an id
  * of its own so a retry can't apply it twice: Hermes takes none without them.
  */
-async function patchSession(id: string, profile: string, change: ChatChange & { unread?: boolean }, tag: string) {
+async function patchSession(id: string, profile: string, change: ChatChange & { unread?: boolean } | ReturnType<typeof membership>, tag: string) {
   const path = `/api/sessions/${encodeURIComponent(id)}`
   const hermes = hermesOf(profile)
   const target = atAddress(hermes)
@@ -3583,6 +3598,30 @@ async function patchSession(id: string, profile: string, change: ChatChange & { 
     request_id: `${tag}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
     expected_revision: runtime_revision,
   }, target)
+}
+
+/**
+ * Puts a stored chat in a project, or in none, with the folder it works in from now on. Hermes
+ * won't in the middle of a reply (4009): the chat then stays where it was.
+ */
+export async function placeChat(id: string, profile: string, project: string | null, cwd: string) {
+  const hermes = hermesOf(profile)
+  const wire = await wireOf(hermes)
+  if (wire) {
+    // (Hermes changes a chat it has open. One that isn't on screen here is opened for it.)
+    await rpc('session.resume', { session_id: id, profile, omit_messages: true }, undefined, hermes)
+    await wire.place(id, project, cwd)
+  } else await placeHere(id, profile, project, cwd, hermes)
+  chatPlaced(id, { project: project ?? '', cwd })
+}
+
+/** Where the dashboard keeps it: as it stands if someone has it open, and as it's stored if nobody does. */
+async function placeHere(id: string, profile: string, project: string | null, cwd: string, hermes: string | null) {
+  const { sessions } = await rpc<{ sessions: { id: string; session_key?: string }[] }>('session.active_list', { profile }, undefined, hermes)
+  const open = sessions.find((s) => s.session_key === id)
+  if (open) await rpc('session.cwd.set', { session_id: open.id, cwd }, undefined, hermes)
+  else await rpc('session.workspace.move', { session_key: id, profile, cwd }, undefined, hermes)
+  await patchSession(id, profile, membership(project), 'place')
 }
 
 /** Delete a stored chat, whether or not it is open here. */

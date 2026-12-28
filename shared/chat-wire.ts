@@ -17,10 +17,11 @@
 // (gateway.ready's session_authority), and can change it across a restart.
 //
 // Murmur asks in the dashboard's words. On a gateway Hermes this turns each
-// ask into the gateway's, and folds each answer and event back into the shape
-// the rest of Murmur reads, so nothing above it needs to know. On any other
-// Hermes it isn't used at all. Shared by the app (src/hermes) and Murmur's
-// server (server/socket.ts), one per connection.
+// ask into the gateway's (gatewayWire, one per connection), and folds each
+// answer and event back into the shape the rest of Murmur reads, so nothing
+// above it needs to know. On any other Hermes an ask goes as it is, but for
+// the few words only a gateway has (forDashboard). Shared by the app
+// (src/hermes) and Murmur's server (server/socket.ts).
 
 // Keep an explicit refusal distinct from a missing reply across the socket.
 export class SubmissionMismatch extends Error {}
@@ -211,6 +212,27 @@ async function missedReply(end: ReturnType<typeof replyEnd>) {
     num(saved.user_row_id) !== undefined && num(saved.final_assistant_row_id) !== undefined &&
     Array.isArray(saved.user_row_ids) && saved.user_row_ids.length === 1 && saved.user_row_ids[0] === saved.user_row_id
 }
+
+/**
+ * An ask as a Hermes whose dashboard runs the chats takes it: it refuses one with a word it doesn't
+ * know. A message has no name of its own there. A chat has no project of its own as it's made
+ * either: it's in the one whose folder it works in, so that folder is said to be meant, or an agent
+ * with a folder of their own would work there instead.
+ */
+export function forDashboard(method: string, params: Params): Params {
+  if (method === 'prompt.submit') {
+    const { submission_id: _name, clarify_batch: _batch, ...rest } = params
+    return rest
+  }
+  if (method === 'session.create') {
+    const { project_id: project, request_id: name, ...rest } = params
+    return { ...rest, ...(project !== undefined && { cwd_explicit: true }), ...(name !== undefined && { idempotency_key: name }) }
+  }
+  return params
+}
+
+/** The project a chat is in, as either kind of Hermes takes it: this one, or none, whatever folder it works in. */
+export const membership = (project: string | null) => ({ project_membership: project ? { state: 'assigned', project_id: project } : { state: 'detached' } })
 
 /** What Murmur knows of one chat on this connection. */
 type Chat = {
@@ -679,6 +701,10 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         return raw<T>('session.detach', { session_id: id, subscription_id: subscription }).catch(() => ({}) as T)
       }
 
+      case 'session.title':
+        if (!id || !str(params.title)) throw missing('Naming a chat')
+        return mutate<T>(id, 'rename', { title: params.title })
+
       case 'session.delete': {
         if (!id) throw missing('Deleting a chat')
         const c = chat(id)
@@ -1012,7 +1038,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
     place: async (id: string, project: string | null, cwd: string) => {
       // (The folder first: mid-reply Hermes won't change it, and the chat then stays where it was.)
       await mutate(id, 'workspace', { cwd })
-      await mutate(id, 'sidebar', { project_membership: project ? { state: 'assigned', project_id: project } : { state: 'detached' } })
+      await mutate(id, 'sidebar', membership(project))
     },
     /** A copy of the chat, up to and including one row. */
     branch: (id: string, title: string | undefined, through?: number) =>
