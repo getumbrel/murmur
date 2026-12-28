@@ -99,6 +99,13 @@ Some of ours outlives Hermes's fix, for what's already saved: `wordsOf` takes th
 
 ## Log
 
+**28 December 2026, Hermes 1.1.2.**
+
+- **Dropped:** nothing. Everything here is still needed: the tests say so for what they hold, and its code for the rest.
+- **New in Murmur for it:** a change to a guarded file, which it now shows (`shared/write-approval.ts`), its rules for a command a locked phone can answer, the same as 1.1.1's (`shared/terminal-rules.ts`), and the routines it offers by itself (`shared/routine-approval.ts`).
+- **If it offers routines to everyone** (so far it's a test of theirs, on some new machines), two things deserve another look. It keeps nothing of an offer in the chat, so after a reload the routine a yes made is only under Routines. And while an offer waits, the app says the agent needs you.
+- **In the image**, once it moves to 1.1.2: `local-window` and `folded-wakes` have to follow code that moved, as below.
+
 **27 December 2026, Hermes 1.1.1.** The first time through.
 
 - **Dropped from Murmur:** how WhatsApp stands on an agent that isn't the main one. Hermes has it right since 1.0.

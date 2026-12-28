@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, inject, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { getChat, leaveChat, openChat, wireChats } from '@/state/chats'
 import { agentName, api, connect, GATEWAY, newChat, q, removeAgent, turn, type Socket } from './client'
-import { toolsTag } from './fake-model'
+import { failTag, toolsTag } from './fake-model'
 import { olderThan } from '../../shared/native-app.ts'
 
 /** A Hermes whose gateway keeps its chats, of this version or newer. */
@@ -102,14 +102,13 @@ it.runIf(since('1.0.7'))('shows the steps of a wake the agent had nothing to say
   leaveChat(stored)
 })
 
-// (Before 1.1.1, Hermes doesn't name the label the muted agent goes by here.)
-it.runIf(since('1.1.1'))('shows nothing of a turn Hermes muted, which showed nothing live either', () =>
+it.runIf(since('1.0.7'))('shows nothing of a turn Hermes muted, which showed nothing live either', () =>
   withAgent('muted', async (agent) => {
     await api.put(`/api/config?${q(agent)}`, { config: { display: { suppress_warning_notifications: true } } })
     const { runtime, stored } = await newChat(socket, agent)
-    // One helper fails ahead of the other. Hermes tells the agent, naming the helper's label, which it goes by.
+    // One helper fails ahead of the other. Hermes tells the agent, quoting what went wrong, which it goes by.
     const tasks = [
-      { goal: 'Look this up first [[fail]]', key: '[[tool: terminal {"command":"echo muted"}]]' },
+      { goal: `Look this up first ${failTag('[[tool: terminal {"command":"echo muted"}]]')}` },
       { goal: 'Take your time over it [[slow: 1500]] [[say: one two three four five six seven eight nine ten]]' },
     ]
     await turn(socket, runtime, `Send helpers ${toolsTag([{ name: 'delegate_task', args: { tasks } }])}`, agent)

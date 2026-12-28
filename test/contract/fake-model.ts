@@ -16,6 +16,8 @@
 //                          models do ("Let me look.")
 //   [[slow: ms]]           stream the answer a word at a time, `ms` apart
 //   [[fail]]               refuse the request (400), an error Hermes won't retry
+//   [[fail: base64]]       the same, saying why (see `failTag`): what's said can
+//                          steer whoever Hermes tells of it
 //   [[limit: s]]           turn the request away at a usage limit (429) that
 //                          lifts in `s` seconds, named the way services name it
 //                          (Retry-After)
@@ -63,7 +65,7 @@ export type Reply =
   /** `delayMs`: between the words it streams; `waitMs`: before it answers at all. */
   | { kind: 'text'; text: string; delayMs?: number; waitMs?: number }
   | { kind: 'tool'; name: string; args: string }
-  | { kind: 'fail' }
+  | { kind: 'fail'; why?: string }
   | { kind: 'limit'; seconds: number; times?: number; key: string }
 
 const textOf = (content: unknown): string =>
@@ -77,6 +79,9 @@ const textOf = (content: unknown): string =>
 export function toolsTag(calls: { name: string; args: Record<string, unknown> }[]) {
   return `[[tools: ${Buffer.from(JSON.stringify(calls)).toString('base64')}]]`
 }
+
+/** The directive for a refusal that says why. */
+export const failTag = (why: string) => `[[fail: ${Buffer.from(why).toString('base64')}]]`
 
 /** The newest message to it. */
 const newestAsk = (body: Body) => textOf([...(body.messages ?? [])].reverse().find((m) => m.role === 'user')?.content)
@@ -127,7 +132,8 @@ function decide(body: Body): Reply {
 
   const tool = lastUser.match(/\[\[tool:\s*([\w.-]+)\s*(\{[\s\S]*?\})\s*\]\]/)
   if (tool) return { kind: 'tool', name: tool[1], args: tool[2] }
-  if (/\[\[fail\]\]/.test(lastUser)) return { kind: 'fail' }
+  const fail = lastUser.match(/\[\[fail(?::\s*([A-Za-z0-9+/=]+))?\s*\]\]/)
+  if (fail) return { kind: 'fail', ...(fail[1] && { why: Buffer.from(fail[1], 'base64').toString() }) }
   const limit = lastUser.match(/\[\[limit:\s*(\d+)(?:\s*x(\d+)\s+([\w-]+))?\s*\]\]/)
   if (limit) return { kind: 'limit', seconds: Number(limit[1]), ...(limit[2] && { times: Number(limit[2]) }), key: limit[3] ?? '' }
   const delayMs = Number(lastUser.match(/\[\[slow:\s*(\d+)\s*\]\]/)?.[1] ?? 0) || undefined
@@ -260,7 +266,7 @@ export async function startFakeModel(port = 0) {
         if (met >= reply.times) reply = { kind: 'text', text: 'The limit has lifted.' }
         else turnedAway.set(reply.key, met + 1)
       }
-      if (reply.kind === 'fail') return send(400, { error: { message: 'The fake model refused this request', type: 'invalid_request_error' } })
+      if (reply.kind === 'fail') return send(400, { error: { message: reply.why ?? 'The fake model refused this request', type: 'invalid_request_error' } })
 
       if (reply.kind === 'limit') {
         res.writeHead(429, { 'content-type': 'application/json', 'retry-after': String(reply.seconds) })
