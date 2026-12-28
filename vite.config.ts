@@ -4,8 +4,9 @@ import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath } from 'node:url'
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, relative, resolve, sep } from 'node:path'
-import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
+import { brotliCompress, constants, gzip } from 'node:zlib'
 import { createHash } from 'node:crypto'
+import { promisify } from 'node:util'
 
 // In development the Murmur server (npm run dev:server, :3000) proxies Hermes;
 // Vite forwards those paths to it so the browser stays same-origin. Host is
@@ -39,20 +40,19 @@ function precompress(): Plugin {
     closeBundle: {
       order: 'post',
       sequential: true,
-      handler() {
-        for (const file of walk(outDir)) {
-          if (!TEXT.has(extname(file)) || statSync(file).size < 1024) continue
-          const raw = readFileSync(file)
-          const br = brotliCompressSync(raw, {
-            params: {
-              [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY,
-              [constants.BROTLI_PARAM_SIZE_HINT]: raw.length,
-            },
-          })
-          const gz = gzipSync(raw, { level: 9 })
-          if (br.length < raw.length * 0.9) writeFileSync(`${file}.br`, br)
-          if (gz.length < raw.length * 0.9) writeFileSync(`${file}.gz`, gz)
-        }
+      async handler(failed) {
+        if (failed) return
+        const files = walk(outDir).filter((file) => TEXT.has(extname(file)) && statSync(file).size >= 1024)
+        // Side by side, since the highest settings take seconds for the larger files.
+        await Promise.all(
+          files.map(async (file) => {
+            const raw = readFileSync(file)
+            const params = { [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY, [constants.BROTLI_PARAM_SIZE_HINT]: raw.length }
+            const [br, gz] = await Promise.all([promisify(brotliCompress)(raw, { params }), promisify(gzip)(raw, { level: 9 })])
+            if (br.length < raw.length * 0.9) writeFileSync(`${file}.br`, br)
+            if (gz.length < raw.length * 0.9) writeFileSync(`${file}.gz`, gz)
+          }),
+        )
       },
     },
   }
@@ -113,7 +113,9 @@ function keepApp(): Plugin {
     closeBundle: {
       order: 'pre',
       sequential: true,
-      handler() {
+      handler(failed) {
+        // A build that failed ends here too, and should say why itself.
+        if (failed) return
         const worker = join(outDir, 'sw.js')
         const source = readFileSync(worker, 'utf8')
         if (!source.includes(HOLE)) throw new Error('public/sw.js has no place for the build’s files')
