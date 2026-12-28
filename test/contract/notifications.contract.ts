@@ -71,7 +71,7 @@ describe('a chat', () => {
     app.close()
 
     const { note } = await until(watch.chats, () => told('note', `murmur:chat:${stored}`))
-    expect(note).toEqual({ title: 'Hermes', body: 'Booked a table for two at eight.', tag: `murmur:chat:${stored}`, href: `/chat/default/${stored}`, agent: expect.objectContaining({ id: 'default', name: 'Hermes' }) })
+    expect(note).toEqual({ title: 'Hermes', body: 'Booked a table for two at eight.', tag: `murmur:chat:${stored}`, href: `/chat/default/${stored}`, agent: expect.objectContaining({ id: 'default', name: 'Hermes' }), from: ['default'] })
     expect(watch.busy()).toBe(false)
   })
 
@@ -121,7 +121,7 @@ describe('a chat', () => {
       // The question's own id (a gateway's prompt id; the dashboard's server request id).
       key: GATEWAY ? expect.any(String) : expect.stringMatching(/^srq-/),
       ask: { key: expect.any(String), words: 'rm -rf /opt/data/contract-notify', answers: ['once', 'deny'] },
-      note: { title: 'Hermes', body: 'Wants to run “rm -rf /opt/data/contract-notify”', tag: `murmur:chat:${stored}`, href: `/chat/default/${stored}`, agent: expect.objectContaining({ id: 'default', name: 'Hermes' }) },
+      note: { title: 'Hermes', body: 'Wants to run “rm -rf /opt/data/contract-notify”', tag: `murmur:chat:${stored}`, href: `/chat/default/${stored}`, agent: expect.objectContaining({ id: 'default', name: 'Hermes' }), from: ['default'] },
     })
     // Looked at again, it's the same question: told once.
     await watch.chats()
@@ -189,7 +189,7 @@ describe('a routine', () => {
     await api.post(job(news.id, 'trigger'))
     const { note } = await until(watch.runs, () => told('note'))
     const [run] = (await api.get<{ runs: { id: string }[] }>(`${job(news.id, 'runs')}&limit=1`)).runs
-    expect(note).toEqual({ title: 'Flight watch', body: 'Your flight to Lisbon moved to 14:10', tag: `murmur:chat:${run.id}`, href: `/chat/${agent}/${run.id}`, agent: expect.objectContaining({ id: agent }) })
+    expect(note).toEqual({ title: 'Flight watch', body: 'Your flight to Lisbon moved to 14:10', tag: `murmur:chat:${run.id}`, href: `/chat/${agent}/${run.id}`, agent: expect.objectContaining({ id: agent }), from: [agent] })
     await watch.runs()
     expect(moments).toHaveLength(1)
   })
@@ -272,7 +272,7 @@ describe('a group', () => {
     })
     await until(watch.groups, () => (watch.rounds() ? true : undefined))
     const { note } = await until(watch.groups, () => told('note'), 90_000)
-    expect(note).toEqual({ title: 'Dinner plans', body: 'Hermes: Somewhere with a garden, I think.', tag: `murmur:group:${room}`, href: `/group/${room}` })
+    expect(note).toEqual({ title: 'Dinner plans', body: 'Hermes: Somewhere with a garden, I think.', tag: `murmur:group:${room}`, href: `/group/${room}`, from: ['default', agent] })
   })
 
   it('is heard when one of its agents needs an OK, and answered when it’s given', async () => {
@@ -287,7 +287,7 @@ describe('a group', () => {
     expect(ask).toEqual({
       kind: 'ask',
       key: expect.stringMatching(new RegExp(`^group:${room}:.+`)),
-      note: { title: 'Dinner plans', body: 'Hermes needs your OK', tag: `murmur:group:${room}`, href: `/group/${room}` },
+      note: { title: 'Dinner plans', body: 'Hermes needs your OK', tag: `murmur:group:${room}`, href: `/group/${room}`, from: ['default', agent] },
     })
 
     // Answered the way the app answers it (approveInGroup in src/state/groups.ts).

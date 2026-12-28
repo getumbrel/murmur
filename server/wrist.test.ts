@@ -113,7 +113,7 @@ it('pins a new chat to the agent shown, accepts an early completion and rejects 
           calls.push(method)
           if (method === 'session.create') return { session_id: 'live', stored_session_id: 'saved' } as T
           expect(params).toEqual({ session_id: 'live', profile: 'default', text: 'Hello' })
-          expect(onWrist('env', { tag: 'murmur:chat:saved', href: '/chat/default/saved', title: 'Scout', body: 'Hello' })).toBe(true)
+          expect(onWrist('env', { tag: 'murmur:chat:saved', href: '/chat/default/saved', title: 'Scout', body: 'Hello', from: ['default'] })).toBe(true)
           handlers?.onEvent?.({ type: 'message.complete', session_id: 'live' })
           return { status: 'streaming' } as T
         },

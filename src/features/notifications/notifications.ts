@@ -5,10 +5,12 @@
 // them itself; Murmur's own app hands over a subscription it makes as a
 // browser would, which reaches it through Apple or Google (push/). Murmur asks once, in
 // its own words (notify.tsx), before the browser does (the app asks at first
-// open), and Settings can turn them off. The choice is this device's, for
-// every Hermes.
+// open), and Settings can turn them off, or leave out an agent. The choice is
+// this device's, for every Hermes.
 
 import { create } from 'zustand'
+import { agentIdOn, byHermes, hermesIds, onHermesIds, profileOf } from '@/hermes/instance'
+import { everyHermes, keptByAgent, keptOn } from '@/hermes/kept'
 import { desktop } from '@/lib/desktop'
 import { worker } from '@/lib/keep-app'
 import { ios, standalone } from '@/lib/device'
@@ -18,6 +20,7 @@ const KEY = 'murmur:notifications'
 const DEVICE_KEY = 'murmur:notifications-device'
 /** In the app, the address this device last signed up with: the one a new address replaces. */
 const ENDPOINT_KEY = 'murmur:notifications-endpoint'
+const MUTED_KEY = 'murmur:notifications-muted'
 const DESKTOP = 'desktop'
 
 /**
@@ -74,11 +77,17 @@ function write(key: string, value: string | undefined) {
 
 const savedChoice = read(KEY)
 
-export const useNotifications = create<{ choice?: Choice; permission: Permission; device?: string; problem?: Problem }>(() => ({
+/** The agents left out here: these, not the ones heard from, so a new agent is heard. */
+type Muted = Readonly<Record<string, true>>
+const kept = keptByAgent<true>(MUTED_KEY)
+
+export const useNotifications = create<{ choice?: Choice; permission: Permission; device?: string; problem?: Problem; muted: Muted }>(() => ({
   choice: savedChoice === 'on' || savedChoice === 'off' ? savedChoice : undefined,
   permission: permissionNow(),
   device: read(DEVICE_KEY),
+  muted: kept.all(),
 }))
+onHermesIds(() => useNotifications.setState({ muted: kept.all() }))
 
 function saveChoice(choice: Choice) {
   write(KEY, choice)
@@ -106,7 +115,12 @@ export function shouldOffer({ choice, permission } = useNotifications.getState()
 
 // ── Murmur's server ─────────────────────────────────────────────────────────
 
-class Unreachable extends Error {}
+class Unreachable extends Error {
+  /** What Murmur answered, when it did. */
+  constructor(readonly status?: number) {
+    super(status ? `Murmur answered ${status}` : undefined)
+  }
+}
 
 async function server<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response
@@ -116,11 +130,13 @@ async function server<T>(method: string, path: string, body?: unknown): Promise<
       cache: 'no-store',
       headers: body ? { 'content-type': 'application/json' } : {},
       body: body ? JSON.stringify(body) : undefined,
+      // What's switched here is said even when the page goes at once, with other requests still ahead of it.
+      keepalive: method !== 'GET',
     })
   } catch {
     throw new Unreachable()
   }
-  if (!res.ok) throw new Unreachable(`Murmur answered ${res.status}`)
+  if (!res.ok) throw new Unreachable(res.status)
   return (await res.json()) as T
 }
 
@@ -152,22 +168,25 @@ type NativeSubscription = { endpoint: string; keys: { p256dh: string; auth: stri
 /** Which of the phones in Settings › Devices this is, in the app: one forgotten there isn't told anything more. */
 const phone = native?.anywhere?.id?.toLowerCase()
 
+/** This device, as Murmur's server is to know it, and whom it leaves out (unsaid where nobody ever was: Murmur may know better). */
+async function register(as: Record<string, unknown>) {
+  const body = { ...as, ...(chosen() && { muted: mutedNow() }) }
+  const { device, muted } = await server<{ device: string; muted?: MutedByHermes }>('POST', '/murmur/notifications/devices', body)
+  takeMuted(muted)
+  saveDevice(device)
+}
+
 /** Subscribe this browser and tell Murmur's server about it. Throws Unreachable, or a push error. */
 async function signUp(given?: { key?: string; subscription?: NativeSubscription | null }) {
-  if (support === 'desktop') return saveDevice((await server<{ device: string }>('POST', '/murmur/notifications/devices', { native: true })).device)
+  if (support === 'desktop') return register({ native: true })
   if (support === 'app') {
     const key = given?.key ?? (await server<{ key: string }>('GET', '/murmur/notifications')).key
     const subscription = given && 'subscription' in given ? given.subscription : await native!.notifications!.subscribe(key).catch(() => null)
     if (!subscription) throw new Error('The app has no subscription')
     // A new address (the device's own token changed) replaces the old one, as a browser's renewed subscription does.
     const previous = read(ENDPOINT_KEY)
-    const { device } = await server<{ device: string }>('POST', '/murmur/notifications/devices', {
-      subscription,
-      ...(previous && previous !== subscription.endpoint && { previous }),
-      ...(phone && { phone }),
-    })
-    write(ENDPOINT_KEY, subscription.endpoint)
-    return saveDevice(device)
+    await register({ subscription, ...(previous && previous !== subscription.endpoint && { previous }), ...(phone && { phone }) })
+    return write(ENDPOINT_KEY, subscription.endpoint)
   }
   const registration = await worker()
   const key = given?.key ?? (await server<{ key: string }>('GET', '/murmur/notifications')).key
@@ -177,8 +196,7 @@ async function signUp(given?: { key?: string; subscription?: NativeSubscription 
     subscription = null
   }
   subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) })
-  const { device } = await server<{ device: string }>('POST', '/murmur/notifications/devices', { subscription: subscription.toJSON() })
-  saveDevice(device)
+  await register({ subscription: subscription.toJSON() })
 }
 
 async function signOff() {
@@ -223,6 +241,99 @@ export async function setNotifications(on: boolean) {
   return true
 }
 
+// ── Whom from ───────────────────────────────────────────────────────────────
+
+/** The agents left out as Murmur's server keeps them: by the names each Hermes has for its own. */
+type MutedByHermes = Record<string, string[]>
+
+/** The same of the agents left out here. Undefined until the page knows which Hermes there are. */
+function mutedNow(): MutedByHermes | undefined {
+  if (!hermesIds().length) return undefined
+  return Object.fromEntries([...byHermes(Object.keys(kept.all()))].map(([hermes, agents]) => [hermes!, agents.map(profileOf)]))
+}
+
+function keepMuted(muted: Muted) {
+  for (const agent of Object.keys({ ...kept.all(), ...muted })) kept.set(agent, muted[agent])
+  useNotifications.setState({ muted: kept.all() })
+}
+
+/** Whether anyone was ever left out here, even if nobody is now. */
+const chosen = () => everyHermes().some((hermes) => keptOn(MUTED_KEY, hermes))
+
+/**
+ * Whom Murmur's server leaves out on this device, where the page has nothing
+ * of its own to say. What it keeps can go while the device stays the same:
+ * the app is installed again on an iPhone, or the page is at another port.
+ */
+function takeMuted(muted: MutedByHermes = {}) {
+  if (chosen()) return
+  const agents = hermesIds().flatMap((hermes) => (muted[hermes] ?? []).map((profile) => agentIdOn(hermes, profile)))
+  keepMuted(Object.fromEntries(agents.map((agent) => [agent, true] as const)))
+}
+
+/** Say to Murmur's server whom to leave out here. When it has forgotten this device, a new sign-up says so too. */
+async function sayMuted() {
+  const { device } = useNotifications.getState()
+  try {
+    await server('PUT', `/murmur/notifications/devices/${encodeURIComponent(device ?? '')}`, { muted: mutedNow() })
+  } catch (error) {
+    if (!(error instanceof Unreachable && error.status === 404)) throw error
+    // (Unless they've been turned off meanwhile, which is why it has.)
+    if (isOn()) await signUp()
+  }
+}
+
+let telling: Promise<boolean> | undefined
+
+/**
+ * Tells Murmur's server whom to leave out: all of them each time, and again
+ * for what was switched meanwhile, so it's left with the last word. When it
+ * can't be told, they go back to how it has them (`before`), and it's false.
+ */
+function tellMuted(before: Muted): Promise<boolean> {
+  // Off, there's nobody to tell: it's said as they're turned on.
+  if (!isOn()) return Promise.resolve(true)
+  return (telling ??= (async () => {
+    let said = before
+    const behind = () => JSON.stringify(said) !== JSON.stringify(kept.all())
+    // Closing before Murmur has answered: nothing here goes on from that, so the last word goes now.
+    const closing = () => behind() && void sayMuted().catch(() => {})
+    window.addEventListener('pagehide', closing)
+    try {
+      for (;;) {
+        said = kept.all()
+        await sayMuted()
+        if (!behind()) return true
+        before = said
+      }
+    } catch {
+      // A page that's closing sees what it asked fail too, though it's on its way: only one still here a moment later puts them back.
+      await new Promise((here) => setTimeout(here))
+      keepMuted(before)
+      return false
+    } finally {
+      window.removeEventListener('pagehide', closing)
+      telling = undefined
+    }
+  })())
+}
+
+/** Hear from an agent on this device, or leave it out. Resolves false when Murmur couldn't be told, and nothing has changed. */
+export function setNotificationsFrom(agentId: string, on: boolean) {
+  const before = kept.all()
+  const { [agentId]: _, ...others } = before
+  keepMuted(on ? others : { ...before, [agentId]: true })
+  return tellMuted(before)
+}
+
+/** An agent that's gone. One made later under its name is heard, as any new one is. */
+export function forgetNotificationsFrom(agentId: string) {
+  const { [agentId]: left, ...others } = kept.all()
+  if (!left) return
+  keepMuted(others)
+  void tellMuted(others)
+}
+
 let synced = false
 let syncing: Promise<void> | null = null
 let pendingResync = false
@@ -249,16 +360,19 @@ async function runSync() {
   const { device } = useNotifications.getState()
   try {
     const which = `device=${encodeURIComponent(device ?? '')}${support === 'app' && phone ? `&phone=${phone}` : ''}`
-    const status = await server<{ key: string; known: boolean }>('GET', `/murmur/notifications?${which}`)
+    const status = await server<{ key: string; known: boolean; muted?: MutedByHermes }>('GET', `/murmur/notifications?${which}`)
     if (support === 'app') {
       const subscription = await native!.notifications!.subscribe(status.key).catch(() => null)
       const current = !!subscription && subscription.endpoint === read(ENDPOINT_KEY)
-      if (!status.known || !current) await signUp({ key: status.key, subscription })
-      return
+      if (!status.known || !current) return await signUp({ key: status.key, subscription })
+    } else {
+      const subscription = support === 'push' ? await (await worker()).pushManager.getSubscription() : null
+      const current = support === 'desktop' ? device === DESKTOP : subscription && madeFor(subscription, status.key)
+      if (!status.known || !current) return await signUp({ key: status.key })
     }
-    const subscription = support === 'push' ? await (await worker()).pushManager.getSubscription() : null
-    const current = support === 'desktop' ? device === DESKTOP : subscription && madeFor(subscription, status.key)
-    if (!status.known || !current) await signUp({ key: status.key })
+    takeMuted(status.muted)
+    // It missed a change (the page was closed on the way, say): what's chosen here is what counts.
+    if (status.muted && JSON.stringify(status.muted) !== JSON.stringify(mutedNow() ?? status.muted)) await tellMuted(kept.all())
   } catch {
     // Murmur or the push service is away: the next load or foreground tries again.
   }

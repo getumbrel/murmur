@@ -7,11 +7,13 @@
 // notes share that queue and yield to a newer question or countdown.
 // Replacing or dropping a registration cancels its work except a final end.
 //
-//   GET    /murmur/notifications              ?device=<id>&phone=<id> → {key, known, native}
-//   POST   /murmur/notifications/devices      {subscription, previous?, phone?} → {device}: this browser, by Web Push
+//   GET    /murmur/notifications              ?device=<id>&phone=<id> → {key, known, native, muted?}
+//   POST   /murmur/notifications/devices      {subscription, previous?, phone?, muted?} → {device, muted}: this browser, by Web Push
 //                                             (previous: the endpoint a renewed subscription replaces;
-//                                             phone: the id Anywhere knows Murmur's own app by, there)
-//                                             {native: true} → {device}: the desktop app, which shows them itself
+//                                             phone: the id Anywhere knows Murmur's own app by, there;
+//                                             muted: the agents it leaves out, by profile, for each Hermes's id)
+//                                             {native: true, muted?} → {device, muted}: the desktop app, which shows them itself
+//   PUT    /murmur/notifications/devices/:id  {muted} → {ok}
 //   DELETE /murmur/notifications/devices/:id  → {ok}
 //   POST   /murmur/notifications/shown        {endpoint, id?} → {missed}: this browser showed note `id`;
 //                                             the others it was sent and hasn't shown (see Catching up)
@@ -31,6 +33,13 @@
 // touched in the last two minutes, in front or not, or with a reply coming in
 // on screen in front of them then, or a call (the app decides both, and says
 // so as they change: src/features/notifications/presence.ts).
+//
+// Whom from: every agent but the ones a device leaves out (Settings,
+// Notifications), and a group until everyone of yours in it is. Two people may
+// share a Murmur, each with a phone and agents of their own. So a tab on a
+// device that leaves an agent out doesn't say where the person its notes are
+// for is, unless the chat they're about is on its screen. Nor does one where
+// notifications are off, once any device leaves somebody out.
 //
 // A Live Activity is told how its agent is doing at its address (the
 // forwarder's, push/): asking when it asks before acting, working when it goes
@@ -102,6 +111,8 @@ export type NotifyOptions = {
   update?: (address: string, state: ActivityState, keys: VapidKeys, extra?: Omit<LiveContent, 'state'>, signal?: AbortSignal) => Promise<PushResult>
 }
 
+/** The agents a device leaves out, by profile, for each Hermes's id: these, not the ones it hears from, so a new agent is heard. */
+type Muted = Record<string, string[]>
 type Device = Subscription & {
   id: string
   knows?: 2
@@ -110,11 +121,12 @@ type Device = Subscription & {
   since: number
   /** Murmur's own app on a phone: the id Anywhere knows it by (anywhere.ts). */
   phone?: string
+  muted?: Muted
 }
 /** A question told, as kept across restarts: by Hermes and its key, whom it was told to, and when. */
 type ToldAsk = { key: string; decision: string; confirmed?: string[]; told: string[]; everyone: boolean; at: number }
 type Route = { device: string; tag: string; hermes: string; closing?: boolean }
-type Stored = { waiting?: { digest: string; expires: number }[]; routes?: Route[]; rev?: number; vapid?: VapidKeys; devices?: Device[]; native?: boolean; asked?: ToldAsk[] }
+type Stored = { waiting?: { digest: string; expires: number }[]; routes?: Route[]; rev?: number; vapid?: VapidKeys; devices?: Device[]; native?: boolean; nativeMuted?: Muted; asked?: ToldAsk[] }
 type Tab = { device?: string; hermes?: string; active: boolean; here: boolean; viewing?: string; at: number }
 /** A question told and not yet answered: who was told it, and whether that was every device. */
 type Ask = { note: Note; decision: string; ask?: LiveAsk; hermes: string; told: Set<string>; everyone: boolean }
@@ -252,6 +264,14 @@ function subscriptionOf(raw: unknown): Subscription | null {
 }
 
 const text = (value: unknown, max: number) => (typeof value === 'string' && value && value.length <= max ? value : undefined)
+
+/** The agents a device's page says it leaves out. Undefined when it doesn't say, or not so it can be read. */
+function mutedOf(value: unknown): Muted | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const all = Object.entries(value)
+  const names = (list: unknown): list is string[] => Array.isArray(list) && list.every((name) => text(name, 128))
+  return all.every(([hermes, list]) => text(hermes, 64) && names(list)) ? Object.fromEntries(all) : undefined
+}
 
 /** A phone's id, as Anywhere writes it: 64 hex characters. */
 const phoneId = (value: unknown) => (typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value) ? value.toLowerCase() : undefined)
@@ -406,23 +426,21 @@ export function createNotifications(options: NotifyOptions = {}) {
 
   /** Tell the devices that haven't heard yet, once the person leaves. */
   function settle() {
-    const away = () => !liveTabs().some((t) => t.here)
-    if (away()) {
-      for (const [key, ask] of asks) {
-        if (ask.everyone) continue
-        releaseNote(ask.note, ask.hermes, (result) => {
-          if (result !== 'sent' || asks.get(key) !== ask || !away()) return
-          const to = everyDevice().filter((t) => !ask.told.has(targetId(t)))
-          ask.everyone = true
-          for (const t of to) ask.told.add(targetId(t))
-          keepAsked(key, ask)
-          send(ask.note, ask.hermes, to, true)
-        }, ask)
-      }
+    const away = (note: Note, hermes: string) => !tabsFor(note, hermes).some((t) => t.here)
+    for (const [key, ask] of asks) {
+      if (ask.everyone || !away(ask.note, ask.hermes)) continue
+      releaseNote(ask.note, ask.hermes, (result) => {
+        if (result !== 'sent' || asks.get(key) !== ask || !away(ask.note, ask.hermes)) return
+        const to = everyDevice().filter((t) => !ask.told.has(targetId(t)))
+        ask.everyone = true
+        for (const t of to) ask.told.add(targetId(t))
+        keepAsked(key, ask)
+        send(ask.note, ask.hermes, to, true)
+      }, ask)
     }
     for (const [key, kept] of held) {
       const { note, hermes, told, at, watched } = kept
-      const ready = () => away() || (watched && ![...watched].some((id) => tabs.has(id)))
+      const ready = () => away(note, hermes) || (watched && ![...watched].some((id) => tabs.has(id)))
       if (!ready()) continue
       if (at <= Date.now() - TTL.note * 1000) {
         held.delete(key)
@@ -432,7 +450,7 @@ export function createNotifications(options: NotifyOptions = {}) {
         if (result === 'retry' || held.get(key) !== kept || !ready()) return
         held.delete(key)
         if (result === 'stale') return
-        if (away()) send(note, hermes, everyDevice().filter((t) => !told.has(targetId(t))), false)
+        if (away(note, hermes)) send(note, hermes, everyDevice().filter((t) => !told.has(targetId(t))), false)
         else tell(note, hermes)
       })
     }
@@ -450,12 +468,33 @@ export function createNotifications(options: NotifyOptions = {}) {
     ...(native() ? [{ kind: 'native' } as const] : []),
   ]
 
+  /** The agents a device leaves out. */
+  const mutedOn = (id: string) => (id === NATIVE ? stored.nativeMuted : devices().find((d) => d.id === id)?.muted)
+
+  /** Whether a device hears from a note's agent, or from anyone in its group. */
+  function hears(id: string, note: Note, hermes: string) {
+    const muted = mutedOn(id)?.[hermes]
+    return !muted || !note.from.length || note.from.some((agent) => !muted.includes(agent))
+  }
+
   /** A note about this chat or group, from this Hermes. */
   const about = (tag: string, hermes: string | undefined) => (note: Note, from: string) => note.tag === tag && (!hermes || from === hermes)
 
+  /**
+   * The tabs that say where the person a note is for is: any on a device that hears from its agent, and one that shows
+   * the chat. Where notifications are off, nothing says whom the device would hear from. A tab there counts as well,
+   * until some device leaves somebody out: then it may be another person's, and told twice is better than not at all.
+   */
+  function tabsFor(note: Note, hermes: string) {
+    const known = everyDevice().map(targetId)
+    const shared = known.some((id) => Object.values(mutedOn(id) ?? {}).some((agents) => agents.length))
+    const theirs = (device: string | undefined) => (device && known.includes(device) ? hears(device, note, hermes) : !shared)
+    return liveTabs().filter((t) => theirs(t.device) || (t.viewing && about(t.viewing, t.hermes)(note, hermes)))
+  }
+
   /** Who hears a note now: undefined when someone's looking at it already. */
   function audience(note: Note, hermes: string): { to: Target[]; everyone: boolean } | undefined {
-    const live = liveTabs()
+    const live = tabsFor(note, hermes)
     if (live.some((t) => t.active && t.viewing && about(t.viewing, t.hermes)(note, hermes))) return undefined
     const at = new Set(live.filter((t) => t.here).map((t) => t.device))
     if (!at.size) return { to: everyDevice(), everyone: true }
@@ -476,6 +515,7 @@ export function createNotifications(options: NotifyOptions = {}) {
     // A delayed reply may have reached the wrist while it was held.
     if (!ask && onWrist(hermes, note)) return
     for (const target of to) {
+      if (!hears(targetId(target), note, hermes)) continue
       if (target.kind === 'native') {
         try {
           options.notify?.({ ...note, hermes })
@@ -636,7 +676,7 @@ export function createNotifications(options: NotifyOptions = {}) {
       return
     }
     // Held while they're at a device but not in Murmur: they may miss it there. Not one looked at.
-    if (!heard.everyone && !liveTabs().some((t) => t.active)) {
+    if (!heard.everyone && !tabsFor(note, hermes).some((t) => t.active)) {
       held.set(key, { note, hermes, told: new Set(heard.to.map(targetId)), at: Date.now() })
     }
     send(note, hermes, heard.to, false)
@@ -669,12 +709,12 @@ export function createNotifications(options: NotifyOptions = {}) {
     for (const kept of unshown.values()) for (const [tag, sent] of kept) if (done(sent)) kept.delete(tag)
   }
 
-  /** A device showed note `id`: the others it hasn't, handed over once. */
+  /** A device showed note `id`: the others it hasn't, handed over once. An agent left out since goes unsaid. */
   function catchUp(device: string, id: string | undefined) {
     const kept = unshown.get(device)
     unshown.delete(device)
     const now = Date.now()
-    return [...(kept?.values() ?? [])].filter((sent) => sent.id !== id && sent.until > now).slice(-CATCH_UP)
+    return [...(kept?.values() ?? [])].filter((sent) => sent.id !== id && sent.until > now && hears(device, sent.note, sent.hermes)).slice(-CATCH_UP)
   }
 
   // ── Live Activities ───────────────────────────────────────────────────────
@@ -1342,14 +1382,20 @@ export function createNotifications(options: NotifyOptions = {}) {
 
   // ── Devices ───────────────────────────────────────────────────────────────
 
-  /** A device's subscription, in place of the one it renewed (`previous`, its endpoint) if it says. `phone`: the id Anywhere knows it by. */
-  function remember(subscription: Subscription, origin: string, previous?: string, phone?: string) {
+  /**
+   * A device's subscription, in place of the one it renewed (`previous`, its endpoint) if it says. `phone`: the id Anywhere
+   * knows it by. The agents it leaves out stay out while it doesn't say: a browser renews one with no page open, and an
+   * iPhone where the app was installed again doesn't know of them.
+   */
+  function remember(subscription: Subscription, origin: string, { previous, phone, muted }: { previous?: string; phone?: string; muted?: Muted }) {
     const id = deviceId(subscription.endpoint)
     const replaced = previous ? deviceId(previous) : undefined
     const prior = devices()
     const known = prior.find((d) => d.id === id)
     const others = prior.filter((d) => d.id !== replaced).sort((a, b) => a.since - b.since)
-    stored.devices = signedUp(others, { id, ...subscription, origin, since: Date.now(), knows: known?.knows, phone: phone ?? known?.phone }).slice(-MAX_DEVICES)
+    const device: Device = { id, ...subscription, origin, since: Date.now(), knows: known?.knows, phone: phone ?? known?.phone }
+    const before = known ?? prior.find((d) => d.id === replaced || samePhone(d, device))
+    stored.devices = signedUp(others, { ...device, muted: muted ?? before?.muted }).slice(-MAX_DEVICES)
     const keptIds = new Set(stored.devices.map((d) => d.id))
     for (const old of prior) {
       if (!keptIds.has(old.id)) {
@@ -1364,6 +1410,16 @@ export function createNotifications(options: NotifyOptions = {}) {
     save()
     reconcile()
     return id
+  }
+
+  /** The agents a device leaves out from now on: all of them, each time. False when it isn't signed up. */
+  function leaveOut(id: string, muted: Muted) {
+    const device = devices().find((d) => d.id === id)
+    if (device) device.muted = muted
+    else if (id === NATIVE && native()) stored.nativeMuted = muted
+    else return false
+    save()
+    return true
   }
 
   function forget(id: string) {
@@ -1431,7 +1487,7 @@ export function createNotifications(options: NotifyOptions = {}) {
           unsee((sent) => looked(sent.note, sent.hermes))
         }
         // Back in Murmur: what came in meanwhile is there to see.
-        if (seen.active) held.clear()
+        if (seen.active) for (const [key, kept] of held) if (tabsFor(kept.note, kept.hermes).includes(seen)) held.delete(key)
       }
       settle()
       res.writeHead(204, { 'cache-control': 'no-store' }).end()
@@ -1444,23 +1500,26 @@ export function createNotifications(options: NotifyOptions = {}) {
       const phone = phoneId(searchParams.get('phone'))
       // One that signed up before it said which phone it is signs up once more, saying so.
       const known = asked === NATIVE ? native() : devices().some((d) => d.id === asked && (!phone || d.phone === phone))
-      return reply(res, 200, { key: vapid().publicKey, known, native: Boolean(options.notify) })
+      return reply(res, 200, { key: vapid().publicKey, known, native: Boolean(options.notify), ...(known && { muted: mutedOn(asked!) ?? {} }) })
     }
 
     if (path === '/murmur/notifications/devices' && req.method === 'POST') {
-      const body = (await readJson(req, 8192).catch(() => ({}))) as { subscription?: unknown; previous?: unknown; phone?: unknown; native?: unknown }
+      const body = (await readJson(req, 32 * 1024).catch(() => ({}))) as { subscription?: unknown; previous?: unknown; phone?: unknown; muted?: unknown; native?: unknown }
+      const muted = mutedOf(body.muted)
       if (body.native === true) {
         if (!options.notify) return reply(res, 404, { error: 'not_found' })
         stored.native = true
+        if (muted) stored.nativeMuted = muted
         save()
         reconcile()
-        return reply(res, 200, { device: NATIVE })
+        return reply(res, 200, { device: NATIVE, muted: mutedOn(NATIVE) ?? {} })
       }
       const subscription = subscriptionOf(body.subscription)
       if (!subscription) return reply(res, 422, { error: 'That isn’t a push subscription.' })
       const origin = validOrigin(req.headers.origin) ?? validOrigin(`${secure(req) ? 'https' : 'http'}://${req.headers.host ?? ''}`)
       if (!origin) return reply(res, 422, { error: 'Say where this page is.' })
-      return reply(res, 200, { device: remember(subscription, origin, text(body.previous, 2048), phoneId(body.phone)) })
+      const device = remember(subscription, origin, { previous: text(body.previous, 2048), phone: phoneId(body.phone), muted })
+      return reply(res, 200, { device, muted: mutedOn(device) ?? {} })
     }
 
     if (path === '/murmur/notifications/shown' && req.method === 'POST') {
@@ -1573,6 +1632,11 @@ export function createNotifications(options: NotifyOptions = {}) {
     }
 
     const one = /^\/murmur\/notifications\/devices\/([A-Za-z0-9_-]{1,64})$/.exec(path)
+    if (one && req.method === 'PUT') {
+      const muted = mutedOf(((await readJson(req, 32 * 1024).catch(() => null)) as { muted?: unknown } | null)?.muted)
+      if (!muted) return reply(res, 422, { error: 'Say which agents.' })
+      return leaveOut(one[1], muted) ? reply(res, 200, { ok: true }) : reply(res, 404, { error: 'not_found' })
+    }
     if (one && req.method === 'DELETE') {
       forget(one[1])
       return reply(res, 200, { ok: true })

@@ -147,7 +147,7 @@ export type NativeWork = {
   href: string
   /** When this turn began, in milliseconds since 1970. */
   since: number
-  /** A withdrawn wait is sent once as gone, without a time. */
+  /** A wait that's withdrawn, or work by an agent left out here since, is sent once as gone, without a time. */
   state: 'working' | 'asking' | 'waiting' | 'gone'
   /** When the limit lifts, in milliseconds since 1970. */
   until?: number

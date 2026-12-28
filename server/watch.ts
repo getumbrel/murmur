@@ -165,23 +165,29 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
 
   let profiles: { list: NamedProfile[]; at: number } | null = null
 
-  async function agents(): Promise<NamedProfile[]> {
-    if (profiles && now() - profiles.at < 60_000) return profiles.list
+  async function agents(within = 60_000): Promise<NamedProfile[]> {
+    if (profiles && now() - profiles.at < within) return profiles.list
     const { profiles: list } = await read<{ profiles: NamedProfile[] }>('profiles.list')
     if (!Array.isArray(list)) throw Error('Incomplete profiles')
     profiles = { list, at: now() }
     return list
   }
 
+  /** An agent as Hermes lists it. One that isn't there may only just have been made: it's looked for again. */
+  async function listed(id: string) {
+    const named = (list: NamedProfile[]) => list.find((p) => p.name === id)
+    return named(await agents()) ?? named(await agents(5_000).catch(() => []))
+  }
+
   /** An agent's name; a group member Hermes no longer lists keeps the name it was given. */
   async function nameOf(profile: string, given?: string) {
-    const found = (await agents()).find((p) => p.name === profile)
+    const found = await listed(profile)
     return found ? agentName(found) : given?.trim() || (profile === 'default' ? 'Hermes' : titleCase(profile))
   }
 
   /** An agent as a phone shows it: the name and the colour the person gave it. */
   async function agentOf(id: string): Promise<LiveAgent | undefined> {
-    const profile = (await agents()).find((p) => p.name === id)
+    const profile = await listed(id)
     if (!profile) return
     const hue = (profile.ui_meta?.murmur as { hue?: unknown })?.hue
     const color = (profile.ui_meta?.['hermes-bots'] as { color?: unknown })?.color
@@ -856,7 +862,10 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
         name: isGuest(m) ? guestName(m) : await nameOf(m.profile, m.display_name),
       })),
     )
-    const group = { id: room.room_id, name: room.name?.trim() || joinNames(roster.map((m) => m.name)) }
+    // Whose it is: a guest is another Hermes's, and a deleted agent nobody's any more. (Naming them has just looked again for any it didn't know.)
+    const yours = new Set((await agents()).map((p) => p.name))
+    const members = room.members.filter((m) => !isGuest(m) && yours.has(m.profile)).map((m) => m.profile)
+    const group = { id: room.room_id, name: room.name?.trim() || joinNames(roster.map((m) => m.name)), members }
     // While a round runs, the OKs it waits on.
     const asks = known?.asks ?? new Set<string>()
     const open = new Map<string, PendingAction>()

@@ -19,6 +19,8 @@ import { Tile } from '@/features/settings/page'
 import { HomeScreenSteps, OpenInSafari } from '@/features/home/install-tip'
 import { BellIcon } from '@/ui/icons'
 import { chatTag, groupTag } from '@shared/notes.ts'
+import { FromRow } from './from'
+import { useHeard } from './heard'
 import { clearNotices } from './notices'
 import { isOn, setNotifications, shouldOffer, support, syncNotifications, useNotifications, type Problem } from './notifications'
 import { onOpened } from './opened'
@@ -236,9 +238,13 @@ const bell = (
   </Tile>
 )
 
-/** Settings: the switch, wherever this device can get notifications; on an iPhone in Safari, how it can. */
-export function NotificationsSetting() {
+/**
+ * Settings: the switch, wherever this device can get notifications, and whom they're from once they're on and there's
+ * more than one agent (`onFrom` opens the choice, from.tsx); on an iPhone in Safari, how it can.
+ */
+export function NotificationsSetting({ onFrom }: { onFrom: () => void }) {
   const state = useNotifications()
+  const { choice } = useHeard()
   const [pending, setPending] = useState<boolean | null>(null)
   if (support === 'none') return null
   if (support === 'home-screen') return <HomeScreenFirst />
@@ -275,6 +281,21 @@ export function NotificationsSetting() {
           />
         }
       />
+      <AnimatePresence initial={false}>
+        {on && isOn(state) && choice && (
+          <motion.div
+            key="from"
+            data-has-icon=""
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ type: 'spring', duration: 0.32, bounce: 0 }}
+            className="overflow-hidden"
+          >
+            <FromRow onOpen={onFrom} />
+          </motion.div>
+        )}
+      </AnimatePresence>
       {/* In Murmur's own app the way there is a tap, as on the app's own page when the camera isn't allowed. Its words sit under the title (an empty icon). */}
       {blocked && support === 'app' && native?.openSettings && (
         <ListRow icon={<span />} title={<span className="text-accent">Open Settings</span>} onClick={() => native?.openSettings?.()} />

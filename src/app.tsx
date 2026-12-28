@@ -19,7 +19,7 @@ import { wireChatConnects } from '@/state/hosted-apps-chat'
 import { markWelcomed, useReadiness, useWelcomed } from '@/state/readiness'
 import { firstOpen, settle } from '@/features/onboarding/first-open'
 import { markArrived } from '@/features/onboarding/arrival'
-import { mainAgent, useAgents, useAgentsAsTheyAre, useFreshAgents, type Agent } from '@/state/agents'
+import { mainAgent, useAgents, useAgentsAsTheyAre, useFreshAgents } from '@/state/agents'
 import { useCallShortcut } from '@/features/talk/native-call'
 import { usePicturesSync } from '@/state/pictures'
 import { useUmbrelContextSync } from '@/state/umbrel-context'
@@ -51,6 +51,7 @@ import { atAddress, useSeveral, useServersSync } from '@/state/connection'
 import { ShortcutsSheet, useShortcuts } from '@/features/commands/shortcuts'
 import { retryUnlessMissing } from '@/hermes/compat'
 import { setDesktopBadge } from '@/lib/desktop'
+import { useHeard } from '@/features/notifications/heard'
 import { NotificationOffer, useNotifier } from '@/features/notifications/notify'
 import { useNativeWorking } from '@/state/native-working'
 import { ShareSheet } from '@/features/share/share-sheet'
@@ -458,18 +459,18 @@ function useSeenTracking() {
   }, [chatId, profile, stored, pulse])
 }
 
-const NO_AGENTS: Agent[] = []
-
 /**
  * "Atlas · Murmur" for the tab and history, with "(2) " in front in a background
  * tab when something new came in. The desktop app shows the count on its dock
- * or taskbar icon, whether or not it's in front, as Mail and Messages do.
+ * or taskbar icon, whether or not it's in front, as Mail and Messages do. It's
+ * of the agents this device hears from (Settings, Notifications).
  */
 function useDocumentTitle() {
   const [location] = useLocation()
   const agents = useAgents().data
   const groups = useGroupSummaries().data
-  const count = useUnreadCount(useMaybeNew(agents ?? NO_AGENTS)) + (groups?.filter((g) => g.unread).length ?? 0)
+  const { heard, hears } = useHeard()
+  const count = useUnreadCount(useMaybeNew(heard)) + (groups?.filter((g) => g.unread && hears(g.memberIds)).length ?? 0)
   const [, kind, id] = /^\/(chats|chat|agents|agent|group|settings)(?:\/([^/]+))?/.exec(location) ?? []
   const key = id && decodeURIComponent(id)
   const place =

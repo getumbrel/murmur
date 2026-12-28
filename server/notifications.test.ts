@@ -22,8 +22,8 @@ import { generateVapidKeys, type PushResult, type Subscription } from './web-pus
 // The API the app uses, through a real HTTP server, with Hermes watched and
 // pushes sent by stand-ins: who hears what, and when.
 
-const note: Note = { title: 'Atlas', body: 'Booked.', tag: 'murmur:chat:c1', href: '/chat/atlas/c1' }
-const ask: Note = { title: 'Atlas', body: 'Needs your OK', tag: 'murmur:chat:c2', href: '/chat/atlas/c2' }
+const note: Note = { title: 'Atlas', body: 'Booked.', tag: 'murmur:chat:c1', href: '/chat/atlas/c1', from: ['atlas'] }
+const ask: Note = { title: 'Atlas', body: 'Needs your OK', tag: 'murmur:chat:c2', href: '/chat/atlas/c2', from: ['atlas'] }
 
 /** A browser's push key: a point on P-256. */
 const pushKey = (() => {
@@ -100,6 +100,9 @@ async function start({ native = false, approvals, identity, selection, connect }
 const post = (path: string, body: unknown) =>
   fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://umbrel.local' }, body: JSON.stringify(body) })
 const register = async (n: number) => ((await (await post('/murmur/notifications/devices', { subscription: subscription(n) })).json()) as { device: string }).device
+/** The agents a device leaves out: each Hermes's, by profile. */
+const mute = (device: string, muted: unknown) =>
+  fetch(`${base}/murmur/notifications/devices/${device}`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: 'https://umbrel.local' }, body: JSON.stringify({ muted }) })
 const beat = (tab: string, body: Record<string, unknown>) => post('/murmur/presence', { tab, hermes: 'env', ...body })
 const settle = () => new Promise((done) => setTimeout(done, 10))
 const to = () => pushes.map((p) => p.endpoint.split('/').pop())
@@ -525,6 +528,245 @@ describe('who hears a note', () => {
   })
 })
 
+describe('the agents a device leaves out', () => {
+  // Two people share this Murmur. Atlas is his; Juno and Marlow are hers.
+  const HIS = { env: ['juno', 'marlow'] }
+  const HERS = { env: ['atlas'] }
+  const by = (agent: string, chat = agent): Note => ({
+    title: agent,
+    body: 'Booked.',
+    tag: `murmur:chat:${chat}`,
+    href: `/chat/${agent}/${chat}`,
+    from: [agent],
+  })
+  const group = (...from: string[]): Note => ({ title: 'Dinner', body: 'Juno: At eight.', tag: 'murmur:group:g1', href: '/group/g1', from })
+  const reply = (note: Note, hermes = 'env') => from.get(hermes)!({ kind: 'note', note })
+  const mutedOn = async (device: string) =>
+    ((await (await fetch(`${base}/murmur/notifications?device=${device}`)).json()) as { muted?: unknown }).muted
+  /** Device 1 is his phone, device 2 hers. */
+  async function twoPhones() {
+    const [his, hers] = [await register(1), await register(2)]
+    expect((await mute(his, HIS)).status).toBe(200)
+    expect((await mute(hers, HERS)).status).toBe(200)
+    return { his, hers }
+  }
+
+  it('tell it nothing, whatever it’s about, and every other device as before', async () => {
+    await start()
+    await twoPhones()
+    reply(by('atlas'))
+    expect(to()).toEqual(['device-1'])
+    reply(by('juno'))
+    tell!({ kind: 'ask', key: 'srq-1', note: by('marlow') })
+    expect(to()).toEqual(['device-1', 'device-2', 'device-2'])
+    // One made since is told everywhere.
+    reply(by('wren'))
+    expect(to().slice(3)).toEqual(['device-1', 'device-2'])
+  })
+
+  it('are known by their Hermes too: another’s of the same name still tells', async () => {
+    const other = addTarget({ url: 'https://other.invalid' }).id
+    reload()
+    await start()
+    const phone = await register(1)
+    await mute(phone, { [other]: ['default'] })
+    reply(by('default'), other)
+    expect(pushes).toEqual([])
+    reply(by('default'))
+    expect(to()).toEqual(['device-1'])
+  })
+
+  it('are told to the others while someone’s in Murmur where they’re left out', async () => {
+    await start()
+    const { his } = await twoPhones()
+    await beat('t1', { device: his, active: true, viewing: 'murmur:chat:atlas' })
+    reply(by('juno'))
+    tell!({ kind: 'ask', key: 'srq-1', note: by('marlow') })
+    expect(to()).toEqual(['device-2', 'device-2'])
+    // His own go where he is, as they did.
+    reply(by('atlas', 'other'))
+    expect(to().slice(2)).toEqual(['device-1'])
+    await post('/murmur/presence', { tab: 't1', gone: true })
+    expect(pushes).toHaveLength(3)
+  })
+
+  it('are told while someone’s in Murmur where notifications are off, since that may be either of them', async () => {
+    await start()
+    const { his, hers } = await twoPhones()
+    const laptop = await register(3)
+    await mute(laptop, HERS)
+    await beat('t1', { active: true, viewing: 'murmur:chat:other' })
+    reply(by('atlas'))
+    reply(by('juno'))
+    expect(to()).toEqual(['device-1', 'device-2', 'device-3'])
+    // She turns them off on her laptop, in Murmur there.
+    await post('/murmur/presence', { tab: 't1', gone: true })
+    await beat('t2', { device: laptop, active: true })
+    await fetch(`${base}/murmur/notifications/devices/${laptop}`, { method: 'DELETE' })
+    reply(by('atlas'))
+    expect(to().slice(3)).toEqual(['device-1'])
+    // The chat on its screen is seen there, whoever it is.
+    await beat('t2', { active: true, viewing: 'murmur:chat:juno' })
+    reply(by('juno'))
+    expect(pushes).toHaveLength(4)
+    // With nobody left out anywhere, there's one person again, and they're in Murmur.
+    await mute(his, { env: [] })
+    await mute(hers, {})
+    reply(by('atlas'))
+    expect(pushes).toHaveLength(4)
+  })
+
+  it('wait for the person they’re for, whoever else comes and goes', async () => {
+    await start()
+    const { his } = await twoPhones()
+    const laptop = await register(3)
+    await mute(laptop, HERS)
+    // She's at her laptop, though not in Murmur; he's in it, on his phone.
+    await beat('hers', { device: laptop, active: false, here: true })
+    await beat('his', { device: his, active: true })
+    reply(by('juno'))
+    tell!({ kind: 'ask', key: 'srq-1', note: by('marlow') })
+    expect(to()).toEqual(['device-3', 'device-3'])
+    // His coming back to Murmur is no sign she's seen them, and his going no sign she's gone.
+    await beat('his', { device: his, active: false, here: true })
+    await beat('his', { device: his, active: true })
+    await post('/murmur/presence', { tab: 'his', gone: true })
+    expect(pushes).toHaveLength(2)
+    // Hers is: her phone hears both, and his neither.
+    await beat('hers', { device: laptop, active: false, here: false })
+    expect(to().slice(2).sort()).toEqual(['device-2', 'device-2'])
+  })
+
+  it('aren’t told of again once the person they’re for is back in Murmur', async () => {
+    await start()
+    await twoPhones()
+    const laptop = await register(3)
+    await mute(laptop, HERS)
+    await beat('hers', { device: laptop, active: false, here: true })
+    reply(by('juno'))
+    await beat('hers', { device: laptop, active: true })
+    await beat('hers', { device: laptop, active: false, here: false })
+    expect(to()).toEqual(['device-3'])
+  })
+
+  it('are told to nobody while the chat is on somebody’s screen, left out there or not', async () => {
+    await start()
+    const { his } = await twoPhones()
+    await beat('t1', { device: his, active: true, viewing: 'murmur:chat:juno' })
+    reply(by('juno'))
+    expect(pushes).toEqual([])
+    // Watching the reply come in, hands off the screen, is looking too: told once he's gone.
+    await beat('t1', { device: his, active: false, here: true, viewing: 'murmur:chat:juno' })
+    reply(by('juno'))
+    expect(pushes).toEqual([])
+    await post('/murmur/presence', { tab: 't1', gone: true })
+    expect(to()).toEqual(['device-2'])
+  })
+
+  it('leave a group out only once everyone of yours in it is', async () => {
+    await start()
+    const { his } = await twoPhones()
+    reply(group('atlas', 'juno'))
+    expect(to()).toEqual(['device-1', 'device-2'])
+    reply(group('juno', 'marlow'))
+    tell!({ kind: 'ask', key: 'group:g1:1', note: group('juno', 'marlow') })
+    expect(to().slice(2)).toEqual(['device-2', 'device-2'])
+    // Only agents from elsewhere are left in it: none that could be left out.
+    tell!({ kind: 'answered', tag: 'murmur:group:g1', decision: 'group:g1:1', key: 'group:g1:1' })
+    await mute(his, { env: ['atlas', 'juno', 'marlow'] })
+    reply(group())
+    expect(to().slice(4)).toEqual(['device-1', 'device-2'])
+  })
+
+  it('stay left out over a restart, a new address and another sign-up', async () => {
+    await start()
+    const phone = await register(1)
+    await mute(phone, HERS)
+    stop()
+    await start()
+    expect(await mutedOn(phone)).toEqual(HERS)
+    // The browser renewed its subscription with no page open to say whom.
+    const { device } = (await (await post('/murmur/notifications/devices', { subscription: subscription(2), previous: subscription(1).endpoint })).json()) as { device: string }
+    expect(await mutedOn(device)).toEqual(HERS)
+    expect(await mutedOn(phone)).toBeUndefined()
+    // A page from before it could say.
+    expect(await register(2)).toBe(device)
+    expect(await mutedOn(device)).toEqual(HERS)
+    // One that can has the last word.
+    await post('/murmur/notifications/devices', { subscription: subscription(2), muted: HIS })
+    expect(await mutedOn(device)).toEqual(HIS)
+    reply(by('juno'))
+    reply(by('atlas'))
+    expect(pushes.map((p) => p.payload.notification.title)).toEqual(['atlas'])
+    await post('/murmur/notifications/devices', { subscription: subscription(2), muted: {} })
+    expect(await mutedOn(device)).toEqual({})
+    // Another device was never asked.
+    expect(await mutedOn(await register(3))).toEqual({})
+  })
+
+  it('stay left out on an iPhone where Murmur’s app was installed again, which is told whom', async () => {
+    await start()
+    const phone = 'ab'.repeat(32)
+    const signUp = async (n: number, more = {}) =>
+      (await (await post('/murmur/notifications/devices', { subscription: subscription(n), phone, ...more })).json()) as { device: string; muted: unknown }
+    expect(await signUp(1, { muted: HERS })).toMatchObject({ muted: HERS })
+    await register(2)
+    // It has a new address, and doesn’t know the old one.
+    expect(await signUp(3)).toMatchObject({ muted: HERS })
+    reply(by('atlas'))
+    reply(by('juno'))
+    expect(to()).toEqual(['device-2', 'device-2', 'device-3'])
+    expect(await signUp(3, { muted: {} })).toMatchObject({ muted: {} })
+    // Forgotten in Settings, it’s a new one.
+    await signUp(3, { muted: HERS })
+    forgetPhone(phone)
+    expect(await signUp(4)).toMatchObject({ muted: {} })
+  })
+
+  it('take what a device hasn’t shown yet with them, and bring nothing back', async () => {
+    await start()
+    const phone = await register(1)
+    reply(by('atlas'))
+    reply(by('juno'))
+    await mute(phone, HERS)
+    const missed = async () =>
+      ((await (await post('/murmur/notifications/shown', { endpoint: subscription(1).endpoint })).json()) as { missed: { title: string }[] }).missed.map((m) => m.title)
+    expect(await missed()).toEqual(['juno'])
+    reply(by('atlas'))
+    await mute(phone, {})
+    expect(await missed()).toEqual([])
+    expect(pushes).toHaveLength(2)
+    reply(by('atlas'))
+    expect(pushes).toHaveLength(3)
+  })
+
+  it('are the desktop app’s to choose too', async () => {
+    await start({ native: true })
+    expect((await mute('desktop', HERS)).status).toBe(404)
+    await post('/murmur/notifications/devices', { native: true })
+    expect((await mute('desktop', HERS)).status).toBe(200)
+    await register(1)
+    reply(by('atlas'))
+    reply(by('juno'))
+    expect(shown.map((n) => n.title)).toEqual(['juno'])
+    expect(to()).toEqual(['device-1', 'device-1'])
+    stop()
+    await start({ native: true })
+    expect(await mutedOn('desktop')).toEqual(HERS)
+    await post('/murmur/notifications/devices', { native: true, muted: HIS })
+    expect(await mutedOn('desktop')).toEqual(HIS)
+  })
+
+  it('are taken only from a device that’s signed up, and only as names by Hermes', async () => {
+    await start()
+    expect((await mute('nobody', HERS)).status).toBe(404)
+    const phone = await register(1)
+    for (const bad of [undefined, null, 'atlas', ['atlas'], { env: 'atlas' }, { env: [1] }, { env: [''] }, { env: ['x'.repeat(200)] }, { ['e'.repeat(65)]: ['atlas'] }])
+      expect((await mute(phone, bad)).status, JSON.stringify(bad)?.slice(0, 40)).toBe(422)
+    expect(await mutedOn(phone)).toEqual({})
+  })
+})
+
 describe('each push', () => {
   it('wakes a sleeping phone, reply or question; a question keeps for an hour, a reply for a day', async () => {
     await start()
@@ -683,7 +925,7 @@ describe('questions', () => {
 describe('the desktop app', () => {
   it('shows notes itself, as a device like any other', async () => {
     await start({ native: true })
-    expect(await (await post('/murmur/notifications/devices', { native: true })).json()).toEqual({ device: 'desktop' })
+    expect(await (await post('/murmur/notifications/devices', { native: true })).json()).toEqual({ device: 'desktop', muted: {} })
     expect(watching).toBe(1)
     await register(1)
     await beat('t1', { device: 'desktop', active: true })

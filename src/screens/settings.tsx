@@ -32,6 +32,7 @@ import { useSettingsHermes } from '@/features/connection/scope'
 import { useTheme, type ThemePref } from '@/features/settings/theme'
 import { useTextSize, type TextSize } from '@/features/settings/text-size'
 import { NotificationsSetting } from '@/features/notifications/notify'
+import { FromSheet } from '@/features/notifications/from'
 import { ThisDeviceSetting } from '@/features/native/setting'
 import { AnywhereSection } from '@/features/anywhere/anywhere-section'
 import { anywhereDetail } from '@/features/anywhere/words'
@@ -72,8 +73,9 @@ type Section = keyof typeof SECTIONS
 export function SettingsScreen({ section }: { section?: string }) {
   const [, navigate] = useLocation()
   const wide = useIsWide()
-  // A change of width swaps the stack's transition. Keep Voice and its choices above that swap.
+  // A change of width swaps the stack's transition. Keep Voice and its choices above that swap, and whom notifications are from.
   const [voiceOpen, setVoiceOpen] = useState(false)
+  const [fromOpen, setFromOpen] = useState(false)
   const { data: agents } = useAgents()
   const main = mainAgent(agents) ?? agents?.find((a) => a.isDefault)
   // (Devices went by another name once: a link kept from then still opens it.)
@@ -89,7 +91,7 @@ export function SettingsScreen({ section }: { section?: string }) {
         onBack={() => navigate('/settings', { state: 'back' })}
         root={
           <Page title="Settings" back={wide ? undefined : { label: 'Murmur', onClick: () => navigate('/', { state: 'back' }) }}>
-            <Root onVoice={() => setVoiceOpen(true)} />
+            <Root onVoice={() => setVoiceOpen(true)} onFrom={() => setFromOpen(true)} />
           </Page>
         }
         render={(key) => {
@@ -101,13 +103,14 @@ export function SettingsScreen({ section }: { section?: string }) {
           )
         }}
       />
+      <FromSheet open={fromOpen} onOpenChange={setFromOpen} />
       {main && <VoiceSheet open={voiceOpen} onOpenChange={setVoiceOpen} profile={main.id} name={main.name} hue={main.hue} provider={main.provider} />}
       <AskHost />
     </>
   )
 }
 
-function Root({ onVoice }: { onVoice: () => void }) {
+function Root({ onVoice, onFrom }: { onVoice: () => void; onFrom: () => void }) {
   const [, navigate] = useLocation()
   const { data: agents, isPending } = useAgents()
   const servers = useHermesIds()
@@ -238,7 +241,7 @@ function Root({ onVoice }: { onVoice: () => void }) {
 
       <Appearance />
 
-      <NotificationsSetting />
+      <NotificationsSetting onFrom={onFrom} />
 
       {/* In Murmur's own app (iPhone or Android): which Murmur this device opens. */}
       <ThisDeviceSetting />

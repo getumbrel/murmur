@@ -16,6 +16,7 @@ vi.mock('@/hermes/instance', async (original) => ({
 }))
 
 const { waitKey } = await import('./ask-again')
+const { useNotifications } = await import('@/features/notifications/notifications')
 const { workingNow, watchWorking } = await import('./native-working')
 const { localActivities, useStatus } = await import('./status')
 const { useChats } = (await import('@/state/chats')) as unknown as { useChats: import('zustand').StoreApi<{ chats: Record<string, unknown> }> }
@@ -249,6 +250,60 @@ describe('the agents at work, for the island', () => {
     photo('idle')
     expect(working).toHaveBeenCalledTimes(2)
     watch.stop()
+  })
+})
+
+describe('an agent left out on this device', () => {
+  const chats = {
+    c1: chat('c1', 'scout', 'working', { items: [user(1_000)] }),
+    c2: chat('c2', ada.id, 'waiting', { items: [user(2_000)] }),
+  }
+
+  it('shows no work or wait of its own, and what it was showing goes, once', () => {
+    const seen = new Map()
+    const held = { [waitKey(ada.id, 'c3')]: { at: 9_000, wait: { id: 'w' } } }
+    const now = (muted = {}, known = seen) =>
+      workingNow(chats as never, localActivities(chats as never), agents, known, 5_000, held, muted).map((w) => `${w.tag.split(':').at(-1)} ${w.state} ${w.since}`)
+    expect(now()).toEqual(['c1 working 1000', 'c2 asking 2000', 'c3 waiting 5000'])
+    expect(now({ [ada.id]: true })).toEqual(['c1 working 1000', 'c2 gone 2000', 'c3 gone 5000'])
+    expect(now({ [ada.id]: true })).toEqual(['c1 working 1000'])
+    // Heard again, it's there as it is.
+    expect(now()).toEqual(['c1 working 1000', 'c2 asking 2000', 'c3 waiting 5000'])
+    // Never shown, there's nothing to take back.
+    expect(now({ [ada.id]: true }, new Map())).toEqual(['c1 working 1000'])
+  })
+
+  it('has its card withdrawn though it’s still at work, whatever else changes meanwhile', async () => {
+    const working = vi.fn()
+    const page = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+    const replies: ((live: unknown) => void)[] = []
+    vi.stubGlobal('fetch', (_: string, { body }: { body: string }) =>
+      new Promise<Response>((done) => replies.push((live) => done(Response.json({ ...JSON.parse(body), live })))))
+    useStatus.setState({ remote: {} })
+    useChats.setState({ chats })
+    const watch = watchWorking({ working }, page as never, Promise.resolve(), () => 5_000, async () => {})
+    const said = () => working.mock.lastCall![0].map((w: { agent: { id: string }; state: string; rev?: number }) => `${w.agent.id} ${w.state} ${w.rev ?? '-'}`)
+    try {
+      watch.with(agents)
+      await vi.waitFor(() => expect(said()).toEqual(['scout working -', 'k3f9~ada asking -']))
+      replies.shift()!({ state: 'asking', rev: 7, q: questionTag('k'), detail: { v: 1, ask: { key: 'k', words: 'Book it?' } } })
+      await vi.waitFor(() => expect(said()).toEqual(['scout working -', 'k3f9~ada asking 7']))
+
+      useNotifications.setState({ muted: { [ada.id]: true } })
+      expect(said()).toEqual(['scout working -', 'k3f9~ada gone -'])
+      // Scout finishes while the number is on its way.
+      useChats.setState({ chats: { c2: chats.c2 } })
+      expect(said()).toEqual([])
+      replies.shift()!({ state: 'asking', rev: 8, q: questionTag('k'), detail: { v: 1, ask: { key: 'k', words: 'Book it?' } } })
+      await vi.waitFor(() => expect(said()).toEqual(['k3f9~ada gone 8']))
+      expect(working.mock.lastCall![0][0]).not.toHaveProperty('ask')
+      useChats.setState({ chats })
+      expect(said()).toEqual(['scout working -'])
+    } finally {
+      watch.stop()
+      useNotifications.setState({ muted: {} })
+      vi.unstubAllGlobals()
+    }
   })
 })
 

@@ -14,8 +14,11 @@
 //
 // One-agent chats only, for now: a group's round is several agents taking turns, not one agent at work. Groups are
 // kept in their own store (state/groups.ts), and Hermes's list leaves their rooms out, so none is ever read here.
+//
+// And only of agents this device hears from (Settings, Notifications): work by one it leaves out is somebody else's.
 
 import { pendingQuestion } from '@/features/chat/types'
+import { useNotifications } from '@/features/notifications/notifications'
 import { readSelection } from './native-selection'
 import { useEffect, useRef } from 'react'
 import { native, type MurmurNative, type NativeWork } from '@/lib/native'
@@ -33,7 +36,8 @@ export type WorkingAgent = Pick<Agent, 'id' | 'name' | 'hue'> & { lastChat?: Pic
 /** A turn's first message older than this is taken for an earlier turn's: the turn is counted from when it was seen. */
 const STALE_START_MS = 30 * 60_000
 
-type Seen = Map<string, { busy: boolean; sending?: boolean; since?: number; wait?: NativeWork }>
+type Seen = Map<string, { busy: boolean; sending?: boolean; since?: number; work?: NativeWork }>
+const waited = (was: { work?: NativeWork } | undefined) => was?.work?.state === 'waiting'
 type UserItem = Extract<Chat['items'][number], { kind: 'user' }>
 
 /** The message a chat's turn is about. */
@@ -49,7 +53,7 @@ function startOf(chat: Chat | undefined, known: boolean, now: number) {
 /**
  * What the app should show: each chat where one of the person's agents is working, or waiting on them (asking first),
  * oldest turn first. `activity` is what each chat is doing (merged as the lists merge it); `seen` remembers, between
- * calls, when each turn began.
+ * calls, when each turn began, and what was shown of it; `muted` are the agents left out here.
  */
 export function workingNow(
   chats: Record<string, Chat>,
@@ -58,6 +62,7 @@ export function workingNow(
   seen: Seen,
   now = Date.now(),
   held: Record<string, Kept> = {},
+  muted: Readonly<Record<string, boolean>> = {},
 ): NativeWork[] {
   const out: NativeWork[] = []
   const here = new Map(Object.values(chats).map(chat => [rowKey({ agent: chat.profile, id: chat.id }), chat]))
@@ -70,17 +75,18 @@ export function workingNow(
   // At rest, and whether a message there is still on its way to Hermes.
   const idle = new Map<string, boolean>()
   for (const [key, { id, owner }] of known) {
+    if (muted[owner]) continue
     const state = activityFor(activity, owner, id)
     const slot = waitKey(owner, id)
     const was = seen.get(slot)
     // (A turn already going goes on while the next message is sent.)
-    const sending = state === 'working' && !(was?.busy && !was.wait) && !!asked(here.get(key))?.pending
+    const sending = state === 'working' && !(was?.busy && !waited(was)) && !!asked(here.get(key))?.pending
     if (state && state !== 'idle' && !sending) active.set(slot, { agent: owner, chat: id, state })
     else if (here.has(key)) idle.set(slot, sending)
   }
   for (const [key, kept] of Object.entries(held)) {
     const owner = waitOwner(key)
-    if (!owner || active.has(key) || !(kept.at > now) || !kept.wait?.id || kept.pending) continue
+    if (!owner || muted[owner.agent] || active.has(key) || !(kept.at > now) || !kept.wait?.id || kept.pending) continue
     const user = asked(here.get(rowKey({ agent: owner.agent, id: owner.chat })))
     if (!user || kept.row == null || kept.row === user.rowId) active.set(key, owner)
   }
@@ -92,7 +98,7 @@ export function workingNow(
     const chat = here.get(rowKey({ agent: profile, id }))
     const latest = agent.lastChat?.id === id ? agent : undefined
     const was = seen.get(key)
-    const since = was?.busy && was.since && (!was.wait || waiting)
+    const since = was?.busy && was.since && (!waited(was) || waiting)
       ? was.since
       : startOf(chat, was !== undefined, now)
     const { hermes } = place
@@ -107,12 +113,13 @@ export function workingNow(
       ...(waiting && { until: held[key].at, wait: held[key].wait }),
     }
     out.push(work)
-    seen.set(key, { busy: true, since, wait: waiting ? work : undefined })
+    seen.set(key, { busy: true, since, work })
   }
-  for (const [key, { wait }] of seen) {
+  for (const [key, { work }] of seen) {
     if (active.has(key)) continue
-    if (wait) {
-      const { until: _, wait: _wait, ...last } = wait
+    // A wait called off, or an agent left out since: its card is taken back. Any other ends as its turn does.
+    if (work && (work.state === 'waiting' || muted[work.agent.id])) {
+      const { until: _, wait: _wait, ...last } = work
       out.push({ ...last, state: 'gone' })
     }
     seen.delete(key)
@@ -151,9 +158,10 @@ export function watchWorking(
     // (Left while a message is on its way, a photo say, it still says that turn once it begins.)
     if (page.visibilityState !== 'visible' && ![...seen.values()].some((s) => s.sending)) return
     const { chats } = useChats.getState()
+    const { muted } = useNotifications.getState()
     const remote = { ...remoteActivities(useStatus.getState(), chats), ...extra }
     const held = Object.fromEntries(Object.entries(useAskAgain.getState().held).filter(([, h]) => !stale.has(h)))
-    const now = workingNow(chats, mergeActivities(localActivities(chats), remote), agents, seen, clock(), held)
+    const now = workingNow(chats, mergeActivities(localActivities(chats), remote), agents, seen, clock(), held, muted)
     // A replacement can keep the very same state. Include the pending
     // identities in the comparison, leaving their order to the server.
     const rows = now.map((work) => {
@@ -174,18 +182,22 @@ export function watchWorking(
       const { wait: _, ...plain } = work
       reports.set(id, plain)
       if (!work.hermes) continue
+      const gone = work.state === 'gone'
       void readSelection(work).then((selection) => {
         // Other rows can change while this read is in flight. Only the
-        // very same row, still awaiting its number, can use it.
-        if (!selection || stopped || refreshing || page.visibilityState !== 'visible' || reports.get(id) !== plain) return
+        // very same row, still awaiting its number, can use it: one on
+        // its way out, unless its chat is showing again.
+        const same = gone ? ![...reports.values()].some((r) => r.href === work.href && r.state !== 'gone') : reports.get(id) === plain
+        if (!selection || stopped || refreshing || page.visibilityState !== 'visible' || !same) return
         const { tag, hermes, live } = selection
-        if (live.state !== work.state) return
+        // (An agent left out goes on working.)
+        if (live.state !== work.state && !(gone && muted[work.agent.id])) return
         const numbered: NativeWork = { ...plain, tag, hermes, rev: live.rev }
-        if (live.state === 'waiting') {
+        if (work.state === 'waiting') {
           const wait = live.detail?.wait
           if (!wait?.id || wait.id !== work.wait?.id) return
           numbered.wait = wait
-        } else if (live.state === 'asking') {
+        } else if (work.state === 'asking') {
           const ask = live.detail?.ask
           if (ask && keys.length && !keys.includes(selection.card ?? ask.key)) return
           numbered.q = live.q
@@ -229,6 +241,7 @@ export function watchWorking(
   const stopWaits = useAskAgain.subscribe(() => speak())
   const stopServers = onHermesIds(() => speak())
   const stopStatus = useStatus.subscribe(() => speak())
+  const stopMuted = useNotifications.subscribe(() => speak())
   page.addEventListener('visibilitychange', back)
   void ready.finally(() => {
     if (stopped) return
@@ -248,6 +261,7 @@ export function watchWorking(
       stopServers()
       stopStatus()
       stopWaits()
+      stopMuted()
       page.removeEventListener('visibilitychange', back)
     },
   }

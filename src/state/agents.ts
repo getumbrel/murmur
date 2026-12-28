@@ -20,6 +20,7 @@ import { hexHue, hueFor } from '@shared/hues.ts'
 import { personalityPrompt, type Personality } from '@/features/agents/agent-editor'
 import { parseUserMessage, splitQuotes } from '@/features/media/parse'
 import type { Speaker } from '@/features/chat/types'
+import { forgetNotificationsFrom } from '@/features/notifications/notifications'
 import { agentIdOn, firstHermes, hermesIds, hermesOf, profileOf } from '@/hermes/instance'
 import { everyHermes, keepOn, keptByAgent, keptOn } from '@/hermes/kept'
 import { forgetMoves, listProfiles } from '@/hermes/compat'
@@ -805,6 +806,7 @@ export function forgetAgent(id: string, qc: QueryClient | undefined, here = fals
   hues.set(id, undefined)
   keptByAgent('murmur:telegram').set(id, undefined)
   keptByAgent('murmur:thinking').set(id, undefined)
+  forgetNotificationsFrom(id)
   if (qc) {
     void qc.cancelQueries({ queryKey: agentsKey })
     const roster = qc.getQueryState<Agent[]>(agentsKey)

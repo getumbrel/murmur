@@ -83,7 +83,7 @@ const audio = { action: 'audio', turn: 1, part: 0, audio: '////', last: true }
 
 it('resumes a lost start and part receipts without a second turn, silencing only the live saved chat', async () => {
   const { ask, input, submitted } = await setup()
-  const note = { tag: 'murmur:chat:saved', href: '/chat/scout/saved', title: 'Scout', body: 'Yes' }
+  const note = { tag: 'murmur:chat:saved', href: '/chat/scout/saved', title: 'Scout', body: 'Yes', from: ['scout'] }
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   try {
     const start = { action: 'start', start: 'one' }

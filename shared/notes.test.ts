@@ -34,6 +34,7 @@ describe('replyNote', () => {
       body: 'Hello there.',
       tag: 'murmur:chat:20261014_101500_abc',
       href: '/chat/atlas/20261014_101500_abc',
+      from: ['atlas'],
     })
   })
 
@@ -156,27 +157,29 @@ describe('asks', () => {
       body: 'Needs your OK',
       tag: 'murmur:chat:20261014_101500_abc',
       href: '/chat/atlas/20261014_101500_abc',
+      from: ['atlas'],
     })
   })
 })
 
 describe('groupNote', () => {
   it('quotes the last word from the group', () => {
-    expect(groupNote({ id: 'room 1', name: 'Trip', lastLine: 'Atlas: Sounds good' })).toEqual({
+    expect(groupNote({ id: 'room 1', name: 'Trip', members: ['atlas'], lastLine: 'Atlas: Sounds good' })).toEqual({
       title: 'Trip',
       body: 'Atlas: Sounds good',
       tag: 'murmur:group:room 1',
       href: '/group/room%201',
+      from: ['atlas'],
     })
   })
 
   it('says nothing when you had the last word', () => {
-    expect(groupNote({ id: 'g', name: 'Trip', lastLine: 'You: anyone?' })).toBeNull()
-    expect(groupNote({ id: 'g', name: 'Trip', lastLine: '' })).toBeNull()
+    expect(groupNote({ id: 'g', name: 'Trip', members: ['atlas'], lastLine: 'You: anyone?' })).toBeNull()
+    expect(groupNote({ id: 'g', name: 'Trip', members: ['atlas'], lastLine: '' })).toBeNull()
   })
 
   it('says who needs an OK', () => {
-    expect(groupAskNote({ id: 'g', name: 'Trip' }, 'Atlas')).toMatchObject({ title: 'Trip', body: 'Atlas needs your OK', href: '/group/g' })
+    expect(groupAskNote({ id: 'g', name: 'Trip', members: ['atlas'] }, 'Atlas')).toMatchObject({ title: 'Trip', body: 'Atlas needs your OK', href: '/group/g', from: ['atlas'] })
   })
 })
 
@@ -188,6 +191,7 @@ describe('runNote', () => {
       body: 'Three things today',
       tag: 'murmur:chat:cron_abc123_20261020_080000',
       href: '/chat/atlas/cron_abc123_20261020_080000',
+      from: ['atlas'],
     })
   })
 

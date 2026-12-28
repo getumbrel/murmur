@@ -18,6 +18,8 @@ export type Note = {
   href: string
   /** Whose it is. A locked Android phone says that much, with its Buddy: a routine's title can be private. */
   agent?: LiveAgent
+  /** The agents of yours it's from, by profile: the one, or everyone in a group. A device that leaves them all out isn't told. */
+  from: string[]
 }
 
 /** Lines a phone shows whole, and a push carries easily (a routine's title can be its whole prompt). */
@@ -76,7 +78,7 @@ export function replyNote(name: string, chat: { id: string; profile: string }, m
   const silent = last.display_kind === 'hidden' || saysNothing(last.content ?? '')
   const woken = asked >= 0 && !isYours({ ...messages[asked], role: 'user' })
   if (silent && (woken || !said)) return null
-  return { title: title(name), body: firstLine(said) || 'Finished', tag: chatTag(chat.id), href: chatHref(chat) }
+  return { title: title(name), body: firstLine(said) || 'Finished', tag: chatTag(chat.id), href: chatHref(chat), from: [chat.profile] }
 }
 
 // ── Asks ────────────────────────────────────────────────────────────────────
@@ -152,7 +154,7 @@ export function askText(method: string, params: Record<string, unknown>): string
 
 /** An agent needs the person in a chat. */
 export function askNote(name: string, chat: { id: string; profile: string }, ask: string): Note {
-  return { title: title(name), body: ask, tag: chatTag(chat.id), href: chatHref(chat) }
+  return { title: title(name), body: ask, tag: chatTag(chat.id), href: chatHref(chat), from: [chat.profile] }
 }
 
 // ── Routines and groups ─────────────────────────────────────────────────────
@@ -177,16 +179,18 @@ export function runNote({
   const body = firstLine(text)
   if (!body) return null
   const at = chat ?? runId
-  return { title: title(routine), body, tag: chatTag(at), href: chatHref({ id: at, profile: agentId }) }
+  return { title: title(routine), body, tag: chatTag(at), href: chatHref({ id: at, profile: agentId }), from: [agentId] }
 }
 
+type NotedGroup = { id: string; name: string; members: string[] }
+
 /** A group's round ended with something new from its agents. */
-export function groupNote(group: { id: string; name: string; lastLine: string }): Note | null {
+export function groupNote(group: NotedGroup & { lastLine: string }): Note | null {
   if (!group.lastLine || group.lastLine.startsWith('You: ')) return null
-  return { title: title(group.name), body: clip(group.lastLine), tag: groupTag(group.id), href: groupHref(group.id) }
+  return { title: title(group.name), body: clip(group.lastLine), tag: groupTag(group.id), href: groupHref(group.id), from: group.members }
 }
 
 /** One of a group's agents needs the person's OK. */
-export function groupAskNote(group: { id: string; name: string }, who: string): Note {
-  return { title: title(group.name), body: `${who} needs your OK`, tag: groupTag(group.id), href: groupHref(group.id) }
+export function groupAskNote(group: NotedGroup, who: string): Note {
+  return { title: title(group.name), body: `${who} needs your OK`, tag: groupTag(group.id), href: groupHref(group.id), from: group.members }
 }

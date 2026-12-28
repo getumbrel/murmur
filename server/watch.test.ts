@@ -138,7 +138,7 @@ describe('chats', () => {
     state.live = [{ id: 'rt1', session_key: 'c1', status: 'idle', title: 'Trip' }]
     await watcher.chats()
     expect(told).toEqual([
-      { kind: 'note', note: { title: 'Atlas', body: 'Booked. Lisbon, Friday to Sunday.', tag: 'murmur:chat:c1', href: '/chat/atlas/c1', agent: atlas } },
+      { kind: 'note', note: { title: 'Atlas', body: 'Booked. Lisbon, Friday to Sunday.', tag: 'murmur:chat:c1', href: '/chat/atlas/c1', agent: atlas, from: ['atlas'] } },
     ])
     expect(watcher.busy()).toBe(false)
   })
@@ -241,7 +241,7 @@ describe('chats', () => {
     state.live = [{ id: 'rt3', session_key: 'c3', status: 'idle' }]
     await watcher.chats()
     expect(told).toEqual([
-      { kind: 'note', note: { title: 'Atlas', body: 'First reply.', tag: 'murmur:chat:c3', href: '/chat/atlas/c3', agent: atlas } },
+      { kind: 'note', note: { title: 'Atlas', body: 'First reply.', tag: 'murmur:chat:c3', href: '/chat/atlas/c3', agent: atlas, from: ['atlas'] } },
     ])
 
     // Turn 2 starts working, then stops without writing a new assistant reply.
@@ -364,7 +364,7 @@ describe('chats', () => {
     state.messages.c11 = [{ role: 'user', content: 'Carry on' }, { role: 'assistant', content: 'All caught up.' }]
     state.live = [{ id: 'rt10', session_key: 'c11', status: 'idle' }]
     await watcher.chats()
-    expect(told).toEqual([{ kind: 'note', note: { title: 'Atlas', body: 'All caught up.', tag: 'murmur:chat:c11', href: '/chat/atlas/c11', agent: atlas } }])
+    expect(told).toEqual([{ kind: 'note', note: { title: 'Atlas', body: 'All caught up.', tag: 'murmur:chat:c11', href: '/chat/atlas/c11', agent: atlas, from: ['atlas'] } }])
   })
 
   it('tells a question once, and that it was answered', async () => {
@@ -375,7 +375,7 @@ describe('chats', () => {
     await watcher.chats()
     await watcher.chats()
     expect(told).toEqual([
-      { kind: 'ask', key: 'srq-1', ask: { key: expect.any(String), words: 'Which day works?' }, note: { title: 'Atlas', body: 'Which day works?', tag: 'murmur:chat:c5', href: '/chat/atlas/c5', agent: atlas } },
+      { kind: 'ask', key: 'srq-1', ask: { key: expect.any(String), words: 'Which day works?' }, note: { title: 'Atlas', body: 'Which day works?', tag: 'murmur:chat:c5', href: '/chat/atlas/c5', agent: atlas, from: ['atlas'] } },
     ])
     state.open.rt5 = []
     state.live = [{ id: 'rt5', session_key: 'c5', status: 'working' }]
@@ -395,7 +395,7 @@ describe('chats', () => {
     await watcher.chats()
     expect(told.slice(1)).toEqual([
       { kind: 'answered', tag: 'murmur:chat:c5', decision: expect.any(String), key: 'srq-1' },
-      { kind: 'note', note: { title: 'Atlas', body: 'Friday it is.', tag: 'murmur:chat:c5', href: '/chat/atlas/c5', agent: atlas } },
+      { kind: 'note', note: { title: 'Atlas', body: 'Friday it is.', tag: 'murmur:chat:c5', href: '/chat/atlas/c5', agent: atlas, from: ['atlas'] } },
     ])
   })
 
@@ -486,7 +486,7 @@ describe('routines', () => {
       { role: 'assistant', content: '## Rain at 4\nTake an umbrella.' },
     ]
     await watcher.runs()
-    expect(told).toEqual([{ kind: 'note', note: { title: 'Morning brief', body: 'Rain at 4', tag: 'murmur:chat:cron_new', href: '/chat/atlas/cron_new', agent: atlas } }])
+    expect(told).toEqual([{ kind: 'note', note: { title: 'Morning brief', body: 'Rain at 4', tag: 'murmur:chat:cron_new', href: '/chat/atlas/cron_new', agent: atlas, from: ['atlas'] } }])
   })
 
   it('stays quiet for nothing to report, and for results Telegram already has', async () => {
@@ -538,7 +538,7 @@ describe('routines', () => {
     expect(told).toEqual([
       {
         kind: 'note',
-        note: { title: 'Watch for AIS replies', body: 'AIS replied. Priya approved it.', tag: 'murmur:chat:c9', href: '/chat/atlas/c9', agent: atlas },
+        note: { title: 'Watch for AIS replies', body: 'AIS replied. Priya approved it.', tag: 'murmur:chat:c9', href: '/chat/atlas/c9', agent: atlas, from: ['atlas'] },
       },
     ])
     expect(notes(state, 'atlas')).toEqual({
@@ -596,7 +596,7 @@ describe('routines', () => {
     expect(told).toEqual([
       {
         kind: 'note',
-        note: { title: 'Watch for AIS replies', body: 'Couldn’t run: HTTP 401: Invalid API key', tag: 'murmur:chat:c9', href: '/chat/atlas/c9', agent: atlas },
+        note: { title: 'Watch for AIS replies', body: 'Couldn’t run: HTTP 401: Invalid API key', tag: 'murmur:chat:c9', href: '/chat/atlas/c9', agent: atlas, from: ['atlas'] },
       },
     ])
     // Still failing: already told.
@@ -685,7 +685,7 @@ describe('groups', () => {
 
     state.pending['room-1'] = [{ kind: 'approval', task_id: 't1', request_id: 'apr-1', member_id: 'm1' }]
     await watcher.groups()
-    expect(told).toEqual([{ kind: 'ask', key: 'group:room-1:apr-1', note: { title: 'Trip', body: 'Atlas needs your OK', tag: 'murmur:group:room-1', href: '/group/room-1' } }])
+    expect(told).toEqual([{ kind: 'ask', key: 'group:room-1:apr-1', note: { title: 'Trip', body: 'Atlas needs your OK', tag: 'murmur:group:room-1', href: '/group/room-1', from: ['atlas', 'default'] } }])
 
     state.pending['room-1'] = []
     state.rooms[0].latest_seq = 3
@@ -693,7 +693,7 @@ describe('groups', () => {
     await watcher.groups()
     expect(told.slice(1)).toEqual([
       { kind: 'answered', tag: 'murmur:group:room-1', decision: 'group:room-1:apr-1', key: 'group:room-1:apr-1' },
-      { kind: 'note', note: { title: 'Trip', body: 'Atlas: Lisbon, @Hermes?', tag: 'murmur:group:room-1', href: '/group/room-1' } },
+      { kind: 'note', note: { title: 'Trip', body: 'Atlas: Lisbon, @Hermes?', tag: 'murmur:group:room-1', href: '/group/room-1', from: ['atlas', 'default'] } },
     ])
     expect(watcher.rounds()).toBe(false)
   })
@@ -730,7 +730,7 @@ describe('groups', () => {
     state.logs['room-2'].push(ev(31, 'room.activity'))
     state.rooms[0].latest_seq = 31
     await watcher.groups()
-    expect(told).toEqual([{ kind: 'note', note: { title: 'Debate', body: 'Hermes: Point 30', tag: 'murmur:group:room-2', href: '/group/room-2' } }])
+    expect(told).toEqual([{ kind: 'note', note: { title: 'Debate', body: 'Hermes: Point 30', tag: 'murmur:group:room-2', href: '/group/room-2', from: ['atlas', 'default'] } }])
   })
 
   it('names an agent from another server by its own name, though one of ours shares it', async () => {
@@ -761,6 +761,55 @@ describe('groups', () => {
     state.logs['room-4'].push(ev(5, 'message.member', { member_id: 'hermes', text: 'Same here.' }), ev(6, 'room.activity'))
     await watcher.groups()
     expect(told.map((m) => m.kind === 'note' && m.note.body)).toEqual(['Alice: Here, loud and clear.', 'Hermes: Same here.'])
+  })
+
+  it('says whose a group is: the agents of yours still in it, not another server’s nor one since deleted', async () => {
+    const { state, told, watcher } = fakeHermes()
+    const elsewhere = { kind: 'peer', peer_id: 'b', installation_id: 'b', profile: 'default', capability_digest: 'f'.repeat(64) }
+    state.rooms = [
+      {
+        room_id: 'room-5',
+        name: 'Trip',
+        members: [
+          { member_id: 'm1', profile: 'atlas', handle: 'atlas' },
+          { member_id: 'm2', profile: 'let-go', handle: 'let-go' },
+          { member_id: 'm3', profile: 'default', handle: 'alice', display_name: 'Alice', target: elsewhere },
+        ],
+        latest_seq: 1,
+      },
+    ]
+    state.logs['room-5'] = [ev(1, 'message.user', { text: 'Where to?' })]
+    state.pending['room-5'] = [{ kind: 'approval', task_id: 't1', request_id: 'apr-1', member_id: 'm1' }]
+    await watcher.groups()
+    state.pending['room-5'] = []
+    state.rooms[0].latest_seq = 3
+    state.logs['room-5'].push(ev(2, 'message.member', { member_id: 'm1', text: 'Lisbon' }), ev(3, 'room.activity'))
+    await watcher.groups()
+    expect(told.flatMap((m) => ('note' in m ? [[m.kind, m.note.from]] : []))).toEqual([['ask', ['atlas']], ['note', ['atlas']]])
+  })
+
+  it('counts in an agent made since it last looked at who there is', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const { state, told, watcher } = fakeHermes()
+      const atlasIn = { member_id: 'm1', profile: 'atlas', handle: 'atlas' }
+      state.rooms = [{ room_id: 'room-6', name: 'Trip', members: [atlasIn], latest_seq: 1 }]
+      state.logs['room-6'] = [ev(1, 'message.user', { text: 'Where to?' })]
+      await watcher.groups()
+
+      vi.advanceTimersByTime(10_000)
+      state.profiles = [...state.profiles, { name: 'wren', is_default: false, display_name: 'Grandma Wren' }]
+      state.rooms.push({ room_id: 'room-7', name: 'Post', members: [atlasIn, { member_id: 'm2', profile: 'wren', handle: 'wren' }], latest_seq: 1 })
+      state.logs['room-7'] = [ev(1, 'message.user', { text: 'Anything today?' })]
+      await watcher.groups()
+      state.rooms[1].latest_seq = 3
+      state.logs['room-7'].push(ev(2, 'message.member', { member_id: 'm2', text: 'Two letters' }), ev(3, 'room.activity'))
+      await watcher.groups()
+      expect(told).toMatchObject([{ kind: 'note', note: { title: 'Post', body: 'Grandma Wren: Two letters', from: ['atlas', 'wren'] } }])
+      expect(state.calls.filter((c) => c === 'profiles.list')).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('leaves groups as they are when Hermes answers without a list of them', async () => {

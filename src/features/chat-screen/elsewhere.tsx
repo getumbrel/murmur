@@ -12,6 +12,7 @@ import { useAway } from '@/state/reach'
 import { useActivityHeard, useNeedsYou, useStatus, useUnreadAgents, useUnreadCount } from '@/state/status'
 import { useMaybeNew } from '@/state/whats-new'
 import { useAgentChatList } from '@/features/agent-page/chats'
+import { useHeard } from '@/features/notifications/heard'
 import { chatsElsewhere, groupsMoved } from './moved'
 
 // Inside a chat, the rest of Murmur is out of sight. Two quiet signals keep it
@@ -88,7 +89,8 @@ function useWaitingElsewhere(chatId: string | undefined, owner?: string): Waitin
 /**
  * What the way back carries: chats that moved elsewhere, and whether
  * anyone is waiting. It counts only what the page Back leads to shows: all of
- * Home, or (`agentId`) just that agent's page. Arrivals are announced either way.
+ * Home, or (`agentId`) just that agent's page. Arrivals are announced either way,
+ * from the agents this device hears from (Settings, Notifications).
  * A group's screen asks the same way, with its own id for the chat's.
  */
 export function useElsewhere(chatId: string | undefined, agentId?: string, owner?: string) {
@@ -135,6 +137,7 @@ const TITLE: Record<Waiting['ask'], string> = {
 
 /** A toast the moment someone new starts waiting. What was already waiting is left to the dot. */
 function useAnnounce(waiting: Waiting[]) {
+  const { hears } = useHeard()
   const [, navigate] = useLocation()
   const go = useRef(navigate)
   go.current = navigate
@@ -150,6 +153,7 @@ function useAnnounce(waiting: Waiting[]) {
       return
     }
     for (const w of fresh) {
+      if (!hears(w.group?.seeds ?? [w.seed])) continue
       toast(`${w.name} ${TITLE[w.ask]}`, {
         id: `needs-${w.key}`,
         duration: 5000,
@@ -164,7 +168,7 @@ function useAnnounce(waiting: Waiting[]) {
         style: { '--hue': w.hue } as CSSProperties,
       })
     }
-  }, [waiting])
+  }, [waiting, hears])
 }
 
 /**

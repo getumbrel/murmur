@@ -630,7 +630,7 @@ describe('from Murmur’s server to Apple and Google', () => {
     const id = await signUp(path)
     expect(tell).toBeDefined()
 
-    const note: Note = { title: 'Atlas', body: 'Booked the 9:40 to Lisbon ✓', tag: 'murmur:chat:c1', href: '/chat/atlas/c1' }
+    const note: Note = { title: 'Atlas', body: 'Booked the 9:40 to Lisbon ✓', tag: 'murmur:chat:c1', href: '/chat/atlas/c1', from: ['atlas'] }
     tell!({ kind: 'note', note })
     await vi.waitFor(() => expect(sent).toHaveLength(1))
     const [{ headers, payload }] = sent
@@ -721,7 +721,7 @@ describe('from Murmur’s server to Apple and Google', () => {
     })
     const { device: id } = (await signUp.json()) as { device: string }
 
-    const note: Note = { title: 'Atlas', body: 'Booked the 9:40 to Lisbon ✓', tag: 'murmur:chat:c1', href: '/chat/atlas/c1' }
+    const note: Note = { title: 'Atlas', body: 'Booked the 9:40 to Lisbon ✓', tag: 'murmur:chat:c1', href: '/chat/atlas/c1', from: ['atlas'] }
     tell!({ kind: 'note', note })
     await vi.waitFor(() => expect(sent).toHaveLength(1))
     const [{ headers, message }] = sent
