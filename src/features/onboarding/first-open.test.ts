@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Readiness } from '@/state/readiness'
-import { atWelcome, firstOpen, settler } from './first-open'
+import { atWelcome, firstOpen, isBrandNew, isInUse, settler } from './first-open'
 import { clearArrived, markArrived, readArrived } from './arrival'
 
 const readinesses: Readiness[] = ['loading', 'ready', 'needs-welcome', 'needs-setup', 'unknown']
@@ -50,6 +50,33 @@ describe('the first open, in Murmur’s own app', () => {
     expect(atWelcome('loading', true, true)).toBe('wait')
     // Hermes didn't answer: Home, where the banner says why.
     expect(atWelcome('unknown', undefined, true)).toBe('leave')
+  })
+})
+
+describe('a brand-new Hermes', () => {
+  const agent = {}
+  const talkedTo = { lastChat: { id: 'c1', title: 'A weekend in Lisbon', at: 1 } }
+  const chats = [{ id: 'c1' }]
+
+  it('has its main agent, and no chat yet', () => {
+    expect(isBrandNew([agent], [])).toBe(true)
+    expect(isInUse([agent])).toBe(false)
+  })
+
+  it('isn’t one from its first chat on, whichever hears of it first: the roster or the agent’s own chats', () => {
+    expect(isBrandNew([talkedTo], [])).toBe(false)
+    expect(isBrandNew([agent], chats)).toBe(false)
+    expect(isBrandNew([talkedTo], chats)).toBe(false)
+  })
+
+  it('isn’t one with a second agent, or before any has been named', () => {
+    expect(isBrandNew([agent, agent], [])).toBe(false)
+    expect(isBrandNew([], [])).toBe(false)
+  })
+
+  it('is never in use at the same time, or a first open would go on to shape the main agent of someone who has one', () => {
+    for (const agents of [[], [agent], [talkedTo], [agent, agent], [agent, talkedTo]])
+      for (const said of [[], chats]) expect(isBrandNew(agents, said) && isInUse(agents)).toBe(false)
   })
 })
 

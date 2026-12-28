@@ -17,7 +17,7 @@ import { wireReach } from '@/state/reach'
 import { bringBack } from '@/state/carry'
 import { wireChatConnects } from '@/state/hosted-apps-chat'
 import { markWelcomed, useReadiness, useWelcomed } from '@/state/readiness'
-import { firstOpen, settle } from '@/features/onboarding/first-open'
+import { firstOpen, isInUse, settle } from '@/features/onboarding/first-open'
 import { markArrived } from '@/features/onboarding/arrival'
 import { mainAgent, useAgents, useAgentsAsTheyAre, useFreshAgents } from '@/state/agents'
 import { useCallShortcut } from '@/features/talk/native-call'
@@ -226,8 +226,8 @@ function Gate({ children }: { children: ReactNode }) {
   // on another device, or in Hermes's own apps) goes straight in here too. In
   // Murmur's own app, opened at Home, its agents gather on screen first, once
   // (src/features/onboarding/first-open.ts).
-  const inUse = agents.data && (agents.data.length > 1 || agents.data.some((a) => a.lastChat))
-  const first = firstOpen(readiness, !!inUse, location)
+  const inUse = !!agents.data && isInUse(agents.data)
+  const first = firstOpen(readiness, inUse, location)
   // Once the app has drawn, it stays: on a slow connection Hermes can go from "didn't answer in time" back to "still
   // asking" when it opens at last, and that finishes behind what's on screen, never by taking it away again. (Nor do
   // the agents gather over a Home that's already up: the moment for that has gone by.)

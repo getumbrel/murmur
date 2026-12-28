@@ -6,7 +6,7 @@ import { Welcome } from '@/features/onboarding/welcome'
 import { Done } from '@/features/onboarding/done'
 import { clearArrived, readArrived } from '@/features/onboarding/arrival'
 import { Arrived } from '@/features/onboarding/arrived'
-import { atWelcome } from '@/features/onboarding/first-open'
+import { atWelcome, isBrandNew } from '@/features/onboarding/first-open'
 import { FirstAgent } from '@/features/onboarding/first-agent'
 import { ConnectFlow } from '@/features/settings/connect-flow'
 import { AskHost } from '@/features/settings/ask'
@@ -136,13 +136,13 @@ export function OnboardingScreen({ step: param }: { step?: string }) {
   )
 }
 
-/** Only the main agent, and nobody has talked to it yet: a brand-new Hermes. Undefined while checking. */
+/** A brand-new Hermes. Undefined while checking. */
 function useIsFresh() {
   const agents = useAgents()
   const chats = useAgentChats('default')
   if (agents.isLoadingError || chats.isLoadingError) return false
   if (!agents.data || !chats.data) return undefined
-  return agents.data.length === 1 && chats.data.length === 0
+  return isBrandNew(agents.data, chats.data)
 }
 
 // ── Shape the main agent ────────────────────────────────────────────────────

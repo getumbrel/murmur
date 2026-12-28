@@ -1,4 +1,5 @@
 import { isNative, native, type MurmurNative } from '@/lib/native'
+import type { Agent } from '@/state/agents'
 import type { Readiness } from '@/state/readiness'
 
 // The first time this device opens a Murmur. In Murmur's own iPhone and
@@ -12,6 +13,16 @@ import type { Readiness } from '@/state/readiness'
 //   so a new Murmur's first-run steps here start past the welcome.
 // In a browser neither: a Murmur in use goes straight in, a new one is welcomed.
 
+/** Someone uses this Hermes already: it has more than one agent, or any chat. */
+export const isInUse = (agents: readonly Pick<Agent, 'lastChat'>[]) => agents.length > 1 || agents.some((a) => a.lastChat)
+
+/**
+ * A brand-new Hermes: it has only its main agent, and none of that agent's `chats`. The roster has a say in that too.
+ * It can be first to know of a chat had on another device, and one that's in use never shapes its first agent.
+ */
+export const isBrandNew = (agents: readonly Pick<Agent, 'lastChat'>[], chats: readonly unknown[]) =>
+  agents.length === 1 && !isInUse(agents) && chats.length === 0
+
 /** Where the first open of a Murmur goes, as far as the welcome is concerned. */
 export type FirstOpen = {
   /** It counts as welcomed on this device from now on. */
@@ -22,7 +33,7 @@ export type FirstOpen = {
 
 /**
  * The first open, once Hermes has said whether it can think and who its agents
- * are: `inUse` is more than one agent, or any chat. `path` is where it opened.
+ * are. `path` is where it opened.
  */
 export function firstOpen(readiness: Readiness, inUse: boolean, path: string, app = isNative): FirstOpen {
   const welcomed = readiness === 'needs-welcome' && inUse
