@@ -6,16 +6,18 @@
 // UNTRUSTED server 'umbrel' wants to run…"), so they're retold here. So does
 // Hermes asking before it fills in a saved card ("Fill payment card 'Visa ••••
 // 4242' on https://www.bestbuy.com", with the site's details alongside). Checks
-// that aren't about a command (a plugin's rule, a write to a file that steers
-// SSH or agents) put a stand-in like "<terminal> (plugin approval rule)" where
-// the command goes; that's never shown, only what it stands for. A routine the
-// agent wants to set up or change comes that way too (routine-approval.ts). And
-// a step in the agent's browser comes as the script that drives it, which is
-// about the site it's on, not the script (browser-approval.ts).
+// that aren't about a command (a plugin's rule) put a stand-in like "<terminal>
+// (plugin approval rule)" where the command goes; that's never shown, only what
+// it stands for. A routine the agent wants to set up or change comes that way
+// too (routine-approval.ts), as does a change to a file that steers SSH or
+// agents, or comes with what would change (write-approval.ts). And a step in
+// the agent's browser comes as the script that drives it, which is about the
+// site it's on, not the script (browser-approval.ts).
 
 import { readBrowserApproval, siteNames, type BrowserApproval } from './browser-approval.ts'
 import { readRoutineApproval, routineNames, type RoutineApproval } from './routine-approval.ts'
 import { peopleOf, isSendApproval, readSendApproval, type SendApproval } from './mail-approval.ts'
+import { readWriteApproval, writeNames, writeWords, type WriteApproval } from './write-approval.ts'
 
 export type ApprovalChoice = 'once' | 'session' | 'always' | 'deny'
 
@@ -48,6 +50,8 @@ export type ApprovalText = {
   routine?: RoutineApproval
   /** A step in the agent's browser: the card shows which site it's on, and the script only when asked. */
   browser?: BrowserApproval
+  /** A change to files Hermes guards: the card shows each, and what changes in it. */
+  write?: WriteApproval
 }
 
 /** A tool call: Hermes's name for it, its arguments and its own one-line preview. */
@@ -66,6 +70,8 @@ export type Request = {
   payment?: unknown
   /** The routines on a card for several, by Hermes's numbers. */
   jobs?: unknown
+  /** What changes in a file it asks to edit: its path and a diff. */
+  fileDiff?: unknown
 }
 
 // What Hermes adds for a tool with a price: "This call goes past the chat's spend limit. Costs about 25 credits. …"
@@ -83,17 +89,7 @@ const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i
 const CARD_FILL = /^The agent wants to enter your saved card details/
 // What Hermes says when a plugin asks without giving a reason.
 const NO_REASON = /^Plugin requires approval for (\S+)$/
-// Writes Hermes asks about, by their pattern key.
-const WRITES: Record<string, string> = {
-  ssh_config_write: 'edit SSH settings',
-  protected_instruction_file: 'edit agent instructions',
-}
-// And by its words for them, for a Hermes whose gateway keeps its chats: it doesn't send the key.
-const WRITE_WORDS: [RegExp, string][] = [
-  [/^Write to SSH client config/, WRITES.ssh_config_write],
-  [/^Write to protected agent-instruction/, WRITES.protected_instruction_file],
-]
-// A stand-in, not a command: "<terminal> (plugin approval rule)", "<write to ~/.ssh/config>".
+// A stand-in, not a command: "<terminal> (plugin approval rule)".
 const STAND_IN = /^<[^<>]+>(?: \([^()]*\))?$/
 // Each of these is for one call: Hermes doesn't remember a yes for later.
 const ONCE: ApprovalChoice[] = ['once', 'deny']
@@ -110,6 +106,7 @@ export function approvalText({
   calls,
   payment,
   jobs,
+  fileDiff,
 }: Request, label?: (name: string) => string): ApprovalText {
   // An email (the murmur-mail plugin): every send is its own yes, never "always". A Hermes whose
   // gateway keeps its chats doesn't say which rule asked; then it's the plugin's stand-in for the
@@ -175,11 +172,16 @@ export function approvalText({
       browser,
     }
   }
-  const write = patternKeys.length
-    ? patternKeys.map((key) => WRITES[key]).find(Boolean)
-    : WRITE_WORDS.find(([said]) => said.test(description ?? ''))?.[1]
+  const write = readWriteApproval({ command, description, patternKeys, fileDiff })
   if (write) {
-    return { title: `${who} wants to ${write}`, command: /^<write to (.+)>$/.exec(command ?? '')?.[1], choices: asked }
+    return {
+      title: `${who} wants to ${writeWords(write)}`,
+      command: writeNames(write) || undefined,
+      prose: true,
+      ...(write.cut && { cut: true }),
+      choices: asked,
+      write,
+    }
   }
   // A plugin's rule, or any other check that isn't a command: its own words.
   if (patternKeys.some((key) => key.startsWith('plugin_rule:')) || STAND_IN.test(command ?? '')) {

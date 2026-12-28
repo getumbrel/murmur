@@ -629,6 +629,16 @@ describe('the agent’s questions', () => {
     expect(prompts).toMatchObject([{ id: 'p1', replayed: true }])
   })
 
+  it('come with what would change in a file, when they’re asked and when they’re brought back', async () => {
+    const file_diff = { path: '/opt/data/SOUL.md', partial: false, diff: '@@ -1 +1 @@\n-You are calm.\n+You are cheerful.' }
+    const edit = { kind: 'approval', prompt_id: 'p1', execution_generation: 2, command: `patch (replace) ${file_diff.path}\n${file_diff.diff}`, choices: ['once', 'deny'], file_diff }
+    const prompts: Prompt[] = []
+    const wire = gatewayWire(hermes({ 'session.resume': { session_id: 's1', running: true, prompts: [edit] } }).send, { prompt: (p) => prompts.push(p) })
+    wire.event({ type: 'approval.request', session_id: 's1', payload: edit })
+    await wire.call('session.resume', { session_id: 's1' })
+    expect(prompts).toMatchObject([{ replayed: false, params: { file_diff } }, { replayed: true, params: { file_diff } }])
+  })
+
   it('go when settled: lapsed past their wait, otherwise answered on another device', () => {
     vi.useFakeTimers()
     try {

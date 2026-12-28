@@ -58,13 +58,13 @@ function terminalCheck(p: Record<string, unknown>, rules: ReadonlySet<string> | 
   if (!rules) return false
   if (p.gateway) return !!terminal && p.kind === 'approval' &&
     p.pattern_key === undefined && p.pattern_keys === undefined && p.tool_name === undefined &&
-    !p.tool && !p.edit && !p.email && !p.mail && typeof p.description === 'string' && rules.has(p.description) &&
+    !p.tool && !p.edit && !p.file_diff && !p.email && !p.mail && typeof p.description === 'string' && rules.has(p.description) &&
     Number.isSafeInteger(p.execution_generation) && Array.isArray(p.choices) && p.choices.length === 4 &&
     ['once', 'deny', 'session', 'always'].every((choice) => (p.choices as unknown[]).includes(choice))
   return typeof p.pattern_key === 'string' && rules.has(p.pattern_key) &&
     Array.isArray(p.pattern_keys) && p.pattern_keys.length === 1 && p.pattern_keys[0] === p.pattern_key &&
     (p.kind === undefined || p.kind === 'command') && (p.tool_name === undefined || p.tool_name === 'terminal') &&
-    !p.tool && !p.edit && !p.email && !p.mail
+    !p.tool && !p.edit && !p.file_diff && !p.email && !p.mail
 }
 
 export function oldestAsk<T>(items: readonly T[], read: (item: T) => (LiveAsk & { priority?: boolean }) | undefined) {
@@ -105,7 +105,7 @@ function describeAsk(id: string, method: string, p: Record<string, unknown>, sou
   const command = raw.trim()
   const description = typeof p.description === 'string' ? p.description.trim() : ''
   const choices = Array.isArray(p.choices) ? p.choices as ApprovalChoice[] : undefined
-  const card = approvalText({ command, description, choices, patternKeys, payment: p.payment })
+  const card = approvalText({ command, description, choices, patternKeys, payment: p.payment, fileDiff: p.file_diff })
   if (card.email || card.payment || p.payment || isSendApproval(patternKeys) || /^Send an email from /.test(description) ||
     /^Fill payment card /.test(command) || /^The agent wants to enter your saved card details/.test(description) ||
     /^<(?:email_send|(?:fill_)?(?:payment_)?card|card_fill|payment)(?:[ >_]|$)/i.test(command) ||

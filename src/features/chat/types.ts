@@ -10,6 +10,7 @@ import type { Found } from '@/features/umbrel/finds'
 import type { Shot } from '@/features/machine/shots'
 import type { SendApproval } from '@shared/mail-approval.ts'
 import type { RoutineApproval } from '@shared/routine-approval.ts'
+import type { WriteApproval } from '@shared/write-approval.ts'
 import type { RoomRef } from '@/features/media/files'
 
 export type Speaker = { id: string; name: string; hue: number }
@@ -159,6 +160,8 @@ export type ChatItem =
       routine?: RoutineApproval
       /** A step in the agent's browser, shown by the site it's on. */
       browser?: BrowserApproval
+      /** A change to files Hermes guards, shown with what changes. */
+      write?: WriteApproval
       /** With a yes to several, the ones kept, by their place on the card. */
       kept?: number[]
       /** Hermes is done with what was kept: its routines are there now, if they ever will be. */

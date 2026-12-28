@@ -3933,6 +3933,7 @@ function onServerRequest(req: ServerRequest) {
       calls: replayed ? [] : underWay(id, getChat(id)?.items),
       payment: params.gateway ? undefined : params.payment,
       jobs: params.jobs,
+      fileDiff: params.file_diff,
     })
     card = {
       kind: 'approval',

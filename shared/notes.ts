@@ -8,6 +8,7 @@ import { proseOf } from './message.ts'
 import { readRoutineApproval, routineAskLine } from './routine-approval.ts'
 import { saysNothing, withoutSilence } from './silence.ts'
 import { isYours, type Marked } from './wake.ts'
+import { readWriteApproval, writeAskLine } from './write-approval.ts'
 
 export type Note = {
   title: string
@@ -129,17 +130,20 @@ function toRun(command: string) {
 
 /**
  * What Hermes is asking, in a line: the command it wants to run, the site it
- * wants its browser on, a question, an OK, a login. Undefined for requests
- * Murmur can't answer (a terminal read, a theme pick), which aren't the
- * person's to be told about.
+ * wants its browser on, the kind of file it wants to edit, a question, an OK,
+ * a login. Undefined for requests Murmur can't answer (a terminal read, a
+ * theme pick), which aren't the person's to be told about.
  */
 export function askText(method: string, params: Record<string, unknown>): string | undefined {
   if (method === 'approval') {
     const asked = { command: text(params.command), description: text(params.description) }
     const routine = readRoutineApproval({ ...asked, jobs: params.jobs })
     if (routine) return clip(routineAskLine(routine))
-    const browser = readBrowserApproval({ ...asked, patternKeys: keysOf(params) })
+    const patternKeys = keysOf(params)
+    const browser = readBrowserApproval({ ...asked, patternKeys })
     if (browser) return clip(browserAskLine(browser))
+    const write = readWriteApproval({ ...asked, patternKeys })
+    if (write) return writeAskLine(write)
     const command = commandAsked(params)
     return command ? toRun(command) : 'Needs your OK'
   }

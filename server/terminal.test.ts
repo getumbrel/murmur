@@ -45,7 +45,7 @@ it('also needs the exact rule, choices, version and generation', () => {
   const read = (delta = {}, origin = {}) => liveAsk('p', 'approval', { ...params, ...delta }, { ...source, terminal: true, ...origin })
   expect(read()?.answers).toEqual(['once', 'deny'])
   for (const delta of [{ choices: ['once', 'deny'] }, { choices: [...prompt.choices, 'other'] }, { description: prompt.description + ' ' },
-    { execution_generation: undefined }, { tool: 'mcp' }, { pattern_key: 'ssh_config_write' }]) expect(read(delta)?.answers).toBeUndefined()
+    { execution_generation: undefined }, { tool: 'mcp' }, { file_diff: { path: '/tmp/a' } }, { pattern_key: 'ssh_config_write' }]) expect(read(delta)?.answers).toBeUndefined()
   expect(read({}, { version: '1.0.9' })?.answers).toBeUndefined()
   expect(read({}, { terminal: false })?.answers).toBeUndefined()
 })

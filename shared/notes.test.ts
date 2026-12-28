@@ -128,7 +128,6 @@ describe('asks', () => {
       { command: "Fill payment card 'Visa •••• 4242' on https://www.bestbuy.com", pattern_keys: ['mcp_elicitation'] },
       { command: 'send', pattern_keys: ['plugin_rule:murmur-mail-send:abc'] },
       { command: '<terminal> (plugin approval rule)', pattern_keys: ['plugin_rule:contract'] },
-      { command: '<write to ~/.ssh/config>', pattern_key: 'ssh_config_write' },
       // A gateway Hermes sends no keys.
       { command: "MCP tool 'delete_files' on UNTRUSTED server 'umbrel' wants to run" },
       { command: "Fill payment card 'Visa •••• 4242' on https://www.bestbuy.com", description: 'The agent wants to enter your saved card details into this checkout page.' },

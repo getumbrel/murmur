@@ -1,10 +1,10 @@
-import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, memo, useRef, useState, type ReactNode } from 'react'
 import { motion } from 'motion/react'
 import * as Popover from '@radix-ui/react-popover'
 import { Ban, Check, Clock, Ellipsis, LockKeyhole } from 'lucide-react'
 import { Buddy } from '@/ui/buddy'
 import { Button, IconButton } from '@/ui/button'
-import { BrowserIcon, IconChip } from '@/ui/icons'
+import { BrowserIcon, IconChip, WriteIcon } from '@/ui/icons'
 import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
 import { everySite, type BrowserApproval } from '@shared/browser-approval.ts'
@@ -13,9 +13,11 @@ import { cardFromLabel } from '@/state/vault'
 import { CardFace } from '@/features/vault/card-face'
 import { SiteIcon } from '@/features/vault/site-icon'
 import { keptOf, type RoutineApproval } from '@shared/routine-approval.ts'
+import { placeOf, type FileChange, type WriteApproval } from '@shared/write-approval.ts'
 import { RoutinePreview, SetUp } from './routine-ask'
 import type { ApprovalChoice, CardPayment, ChatItem } from './types'
 import { Swap, arrive } from './collapse'
+import { Folded } from './folded'
 
 type Item = Extract<ChatItem, { kind: 'approval' }>
 
@@ -111,9 +113,9 @@ function Card({
     if (took === false) setSent(undefined)
   }
   // What "…" holds: this kind of thing for the rest of the chat, and (for a command, never an
-  // email or a card, which are each looked at) not being asked in this chat at all.
+  // email, a card or what an agent goes by, which are each looked at) not being asked in this chat at all.
   const forChat = has('session') && !item.email
-  const stopAsking = onStopAsking && has('once') && !item.email && !item.payment && !item.routine
+  const stopAsking = onStopAsking && has('once') && !item.email && !item.payment && !item.routine && item.write?.kind !== 'instructions'
   const option = 'flex h-10 w-full items-center rounded-md px-3 text-subhead whitespace-nowrap hover:bg-fill-1'
   const button = (c: ApprovalChoice, label: string, variant: 'primary' | 'secondary') =>
     has(c) && (c === 'once' || c === 'deny' || !item.email) && (
@@ -178,6 +180,8 @@ function Card({
         <RoutinePreview asked={item.routine} agentId={seed} picked={picked} onPick={setPicked} />
       ) : item.browser ? (
         <BrowserPreview browser={item.browser} />
+      ) : item.write ? (
+        <WritePreview write={item.write} />
       ) : (
         (item.price || item.command) && <Command text={[item.price, item.command].filter(Boolean).join('\n')} prose={item.prose} />
       )}
@@ -200,40 +204,17 @@ function Card({
   )
 }
 
-function Command({ text, prose }: { text: string; prose?: boolean }) {
-  const ref = useRef<HTMLPreElement>(null)
-  const [open, setOpen] = useState(false)
-  const [clipped, setClipped] = useState(false)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (el && !open) setClipped(el.scrollHeight > el.clientHeight + 1)
-  }, [text, open])
+const Command = ({ text, prose }: { text: string; prose?: boolean }) => (
+  <div className="mt-3 rounded-sm bg-sunken px-3 py-2.5 ring-[0.5px] ring-line">
+    <Folded as="pre" lines="line-clamp-2" className={prose ? SAID : CODE}>
+      {text}
+    </Folded>
+  </div>
+)
 
-  return (
-    <div className="mt-3 rounded-sm bg-sunken px-3 py-2.5 ring-[0.5px] ring-line">
-      <pre
-        ref={ref}
-        className={cn(
-          prose
-            ? 'font-sans text-subhead leading-5 wrap-break-word whitespace-pre-wrap text-ink'
-            : 'font-mono text-footnote leading-5 tracking-normal wrap-anywhere whitespace-pre-wrap text-ink',
-          !open && 'line-clamp-2',
-        )}
-      >
-        {text}
-      </pre>
-      {(clipped || open) && (
-        <button
-          type="button"
-          onClick={() => setOpen((o) => !o)}
-          className="relative mt-1 text-footnote font-medium text-ink-2 select-none hover:text-ink after:absolute after:-inset-x-2 after:-inset-y-3"
-        >
-          {open ? 'Show less' : 'Show more'}
-        </button>
-      )}
-    </div>
-  )
-}
+/** Words as they're said, and code as it's written. */
+const SAID = 'font-sans text-subhead leading-5 wrap-break-word text-ink'
+const CODE = 'font-mono text-footnote leading-5 tracking-normal wrap-anywhere text-ink'
 
 const routineYes = (asked: RoutineApproval, picked: number) =>
   asked.kind === 'change' ? 'Change it' : asked.routines.length === 1 ? 'Set it up' : picked === 2 && asked.routines.length === 2 ? 'Set up both' : picked ? `Set up ${picked}` : 'Set up'
@@ -283,11 +264,11 @@ function Receipt({ item, fresh }: { item: Item; fresh: boolean }) {
   )
 }
 
-/** What it was about: of several routines, the ones a yes was for, and of a browser step its site, unless the yes was for the browser from now on. */
-function receiptOf({ title, command, prose, email, routine, kept, browser, choice }: Item) {
+/** What it was about: of several routines, the ones a yes was for, and of a browser step its site or of a file its name, unless the yes was for every one from now on. */
+function receiptOf({ title, command, prose, email, routine, kept, browser, write, choice }: Item) {
   if (routine?.kind === 'new' && kept) return keptOf(routine, kept).map((r) => r.name).join(', ')
   const lasts = choice === 'session' || choice === 'always'
-  return ((!prose || email || routine || (browser && !lasts)) && command) || title
+  return ((!prose || email || routine || ((browser || write) && !lasts)) && command) || title
 }
 
 /**
@@ -365,19 +346,61 @@ function BrowserPreview({ browser }: { browser: BrowserApproval }) {
   )
 }
 
+/** The files it wants to edit and what changes in each, as far as Hermes says (from 1.1.2). */
+const WritePreview = ({ write }: { write: WriteApproval }) =>
+  write.files.length > 0 && (
+    <div className="mt-3 overflow-hidden rounded-sm bg-sunken ring-[0.5px] ring-line">
+      {write.files.map((file, i) => (
+        <div key={i} className={cn(i > 0 && 'hairline-t')}>
+          <FileRow file={file} />
+          {file.lines.length > 0 && (
+            <div className="hairline-t px-3 pt-2 pb-2.5">
+              <Folded as="pre" lines="line-clamp-8" className={write.kind === 'instructions' ? SAID : CODE}>
+                <Change lines={file.lines} />
+              </Folded>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+
+function FileRow({ file: { path, how, to } }: { file: FileChange }) {
+  const { name, folder } = placeOf(path)
+  const where =
+    how === 'new' ? `New file${folder && ` in ${folder}`}` : how === 'gone' ? `Deletes it${folder && ` from ${folder}`}` : how === 'moved' ? `Moves to ${to}` : folder
+  return (
+    <div className="flex items-center gap-3 px-3 py-2.5">
+      <IconChip icon={WriteIcon} size={32} />
+      <div className="min-w-0 flex-1">
+        <p className="text-body font-semibold tracking-[-0.01em] wrap-anywhere">{name}</p>
+        {where && <p className={cn('text-footnote wrap-anywhere', how === 'gone' ? 'text-warning' : 'text-ink-3')}>{where}</p>}
+      </div>
+    </div>
+  )
+}
+
+/** What goes, struck through, above what comes, with what stays around them quiet. */
+const Change = ({ lines }: { lines: FileChange['lines'] }) =>
+  lines.map(({ is, text }, i) => (
+    <Fragment key={i}>
+      {i > 0 && '\n'}
+      {is === 'goes' ? (
+        // (Each line from where its words begin.)
+        text.split(/^([ \t]+)/m).map((part, j) => (j % 2 ? part : <del key={j} className="text-ink-3 line-through decoration-ink-3/50">{part}</del>))
+      ) : is === 'comes' ? (
+        <ins className="no-underline">{text}</ins>
+      ) : (
+        <span className="text-ink-3">{text}</span>
+      )}
+    </Fragment>
+  ))
+
 /**
  * The email, as it will go: who it's to, from which account, its subject and
  * every word of it. Long ones fold after a few lines, with Show more.
  */
 function EmailPreview({ email }: { email: SendApproval }) {
-  const ref = useRef<HTMLParagraphElement>(null)
-  const [open, setOpen] = useState(false)
-  const [clipped, setClipped] = useState(false)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (el && !open) setClipped(el.scrollHeight > el.clientHeight + 1)
-  }, [email.body, open])
-
   const line = (label: string, people: string[]) =>
     people.length > 0 && (
       <>
@@ -414,25 +437,9 @@ function EmailPreview({ email }: { email: SendApproval }) {
         <p className={cn('text-subhead font-semibold tracking-[-0.01em]', !email.subject && 'text-ink-3')}>
           {email.subject || 'No subject'}
         </p>
-        <p
-          ref={ref}
-          className={cn(
-            'mt-1 text-subhead leading-5 wrap-break-word whitespace-pre-wrap',
-            email.body ? 'text-ink-2' : 'text-ink-3',
-            !open && 'line-clamp-6',
-          )}
-        >
+        <Folded lines="line-clamp-6" className={cn('mt-1 text-subhead leading-5 wrap-break-word', email.body ? 'text-ink-2' : 'text-ink-3')}>
           {email.body || 'No text'}
-        </p>
-        {(clipped || open) && (
-          <button
-            type="button"
-            onClick={() => setOpen((o) => !o)}
-            className="relative mt-1 text-footnote font-medium text-ink-2 select-none hover:text-ink after:absolute after:-inset-x-2 after:-inset-y-3"
-          >
-            {open ? 'Show less' : 'Show more'}
-          </button>
-        )}
+        </Folded>
       </div>
     </div>
   )

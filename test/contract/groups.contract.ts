@@ -8,6 +8,7 @@ import { withFileNames, wordsOf, type RoomEvent } from '@shared/groups.ts'
 import { readBrowserApproval } from '@shared/browser-approval.ts'
 import { ASKS_SINCE, keeping, readRoutineApproval } from '@shared/routine-approval.ts'
 import { madeIn } from '@shared/routines.ts'
+import { readWriteApproval } from '@shared/write-approval.ts'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { setHermesVersions } from '@/hermes/instance'
 import { GROUP_LIMITS, leavesNamesOut, UNNAMED_SINCE, uploadToGroup } from '@/state/group-files'
@@ -31,6 +32,29 @@ async function logUntil(of: string, done: (events: RoomEvent[]) => boolean) {
     events = (await log(0, of)).events
   }
   return events
+}
+
+type Waiting = { request_id: string; task_id: string; member_id: string; execution_generation: number; session_id: string; approval: Record<string, unknown> }
+
+/** What an agent in the room waits for your OK on. */
+async function waiting(): Promise<Waiting> {
+  for (let i = 0; i < 60; i++) {
+    await sleep(500)
+    const [first] = (await socket.request('groups.state', { room_id: room })).driver_status.pending_actions
+    if (first) return first
+  }
+  throw new Error('No agent in the room asked for an OK')
+}
+
+/** What Hermes asks before an agent in the room does something. It's turned down, and the turn left to end. */
+async function askedBefore(call: { name: string; args: Record<string, unknown> }) {
+  await socket.request('groups.send', { room_id: room, event_id: `contract-${call.name}`, payload: { text: `@hermes go ${toolsTag([call])}`, thread_id: 'main' } })
+  const { approval, member_id, task_id, execution_generation, request_id } = await waiting()
+  const settled = (events: RoomEvent[]) => events.filter((e) => e.kind === 'turn.settled').length
+  const before = settled((await log()).events)
+  await socket.request('groups.approve', { room_id: room, member_id, task_id, execution_generation, request_id, choice: 'deny' })
+  await logUntil(room, (events) => settled(events) > before)
+  return approval
 }
 
 beforeAll(async () => {
@@ -119,43 +143,37 @@ describe('a group', () => {
       { action: 'create', name: 'Group rent', prompt: 'Remind me to pay the rent.', schedule: '0 9 1 * *' },
     ].map((args) => ({ name: 'cronjob_manage', arguments: args }))
     await socket.request('groups.send', { room_id: room, event_id: 'contract-suggest', payload: { text: `@hermes go ${toolsTag([{ name: 'tool_call', args: { calls } }])}`, thread_id: 'main' } })
-    type Waiting = { request_id: string; task_id: string; member_id: string; execution_generation: number; session_id: string; approval: Record<string, unknown> }
-    let waiting: Waiting | undefined
-    for (let i = 0; i < 60 && !waiting; i++) {
-      await sleep(500)
-      waiting = (await socket.request('groups.state', { room_id: room })).driver_status.pending_actions[0]
-    }
-    expect(readRoutineApproval(waiting!.approval)).toMatchObject({ kind: 'new', pick: true, routines: [{ name: 'Group plants' }, { name: 'Group rent' }] })
-    const { room_id, member_id, task_id, execution_generation, request_id } = { ...waiting!, room_id: room }
-    expect(await socket.failure('groups.approve', { room_id, member_id, task_id, execution_generation, request_id, choice: 'once' })).toMatchObject({ message: 'invalid_params' })
+    const { approval, session_id, member_id, task_id, execution_generation, request_id } = await waiting()
+    expect(readRoutineApproval(approval)).toMatchObject({ kind: 'new', pick: true, routines: [{ name: 'Group plants' }, { name: 'Group rent' }] })
+    expect(await socket.failure('groups.approve', { room_id: room, member_id, task_id, execution_generation, request_id, choice: 'once' })).toMatchObject({ message: 'invalid_params' })
 
     const mine = await connect((r) => (r.method === 'approval' ? { choice: 'once', include: keeping([1]) } : undefined))
-    await mine.request('session.resume', { session_id: waiting!.session_id, profile: 'default', omit_messages: true, source: 'bot_room' })
+    await mine.request('session.resume', { session_id, profile: 'default', omit_messages: true, source: 'bot_room' })
     expect((await mine.serverRequest('approval')).params.request_id).toBe(request_id)
     await logUntil(room, (e) => e.filter((x) => x.kind === 'turn.settled').length > 2)
     mine.close()
     const jobs = (await api.get<{ id: string; name: string; origin?: unknown }[]>('/api/cron/jobs?profile=default')).filter((j) => j.name.startsWith('Group '))
     expect(jobs.map((j) => j.name)).toEqual(['Group rent'])
     // Its chat is the one behind the room, which nobody sees: the reader has to tell (server/watch.ts).
-    expect(madeIn(jobs[0])).toBe(waiting!.session_id)
-    expect(await api.get(`/api/sessions/${waiting!.session_id}?profile=default`)).toMatchObject({ source: 'bot_room' })
+    expect(madeIn(jobs[0])).toBe(session_id)
+    expect(await api.get(`/api/sessions/${session_id}?profile=default`)).toMatchObject({ source: 'bot_room' })
     for (const j of jobs) await api.delete(`/api/cron/jobs/${j.id}?profile=default`)
   })
 
   it.skipIf(olderThan(inject('hermes').version, '1.1.0'))('asks before a step in an agent’s browser, which only Hermes’s words tell from a command', async () => {
     const code = 'new_tab("https://www.example.com/shop")'
-    await socket.request('groups.send', { room_id: room, event_id: 'contract-browse', payload: { text: `@hermes look ${toolsTag([{ name: 'browser_exec', args: { code } }])}`, thread_id: 'main' } })
-    let waiting: { request_id: string; task_id: string; member_id: string; execution_generation: number; approval: Record<string, unknown> } | undefined
-    for (let i = 0; i < 60 && !waiting; i++) {
-      await sleep(500)
-      waiting = (await socket.request('groups.state', { room_id: room })).driver_status.pending_actions[0]
-    }
-    expect(waiting!.approval).not.toHaveProperty('pattern_key')
-    expect(readBrowserApproval(waiting!.approval)).toEqual({ sites: ['example.com'], code })
-    const settled = (await log()).events.filter((e) => e.kind === 'turn.settled').length
-    const { member_id, task_id, execution_generation, request_id } = waiting!
-    await socket.request('groups.approve', { room_id: room, member_id, task_id, execution_generation, request_id, choice: 'deny' })
-    await logUntil(room, (e) => e.filter((x) => x.kind === 'turn.settled').length > settled)
+    const approval = await askedBefore({ name: 'browser_exec', args: { code } })
+    expect(approval).not.toHaveProperty('pattern_key')
+    expect(readBrowserApproval(approval)).toEqual({ sites: ['example.com'], code })
+  })
+
+  it('asks before an agent edits a file it goes by, and since 1.1.2 says what changes', async () => {
+    const path = '/opt/data/contract-room/AGENTS.md'
+    const { command, description, file_diff } = await askedBefore({ name: 'write_file', args: { path, content: '# Room\n' } })
+    expect(readWriteApproval({ command: command as string, description: description as string, fileDiff: file_diff })).toEqual({
+      kind: 'instructions',
+      files: [olderThan(inject('hermes').version, '1.1.2') ? { path: 'AGENTS.md', lines: [] } : { path, how: 'new', lines: [{ is: 'comes', text: '# Room' }] }],
+    })
   })
 
   it('is renamed, logging the new name', async () => {

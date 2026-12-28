@@ -24,4 +24,8 @@ export const readOnlyApprovals: Record<string, unknown>[] = [
   { command: 'ls', request_id: 'misplaced ' }, { command: 'ls', tool_name: 'plugin' },
   { command: 'ls', gateway: true, request_id: 'outer', execution_generation: -1 },
   { command: "browser_exec <<'PY'\nnew_tab(\"https://shop.example/\")\nPY", description: 'browser_exec script execution.', pattern_key: 'browser_exec' },
+  {
+    command: 'patch (replace) /home/sam/.ssh/config\n@@ -3 +3 @@\n-  User sam\n+  User admin', description: 'Write to SSH client config file(s): ~/.ssh/config.',
+    pattern_key: 'ssh_config_write', file_diff: { path: '/home/sam/.ssh/config', partial: false, diff: '@@ -3 +3 @@\n-  User sam\n+  User admin' },
+  },
 ]

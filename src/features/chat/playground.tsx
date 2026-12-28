@@ -106,6 +106,7 @@ type Scene =
   | 'secrets'
   | 'pay'
   | 'browser'
+  | 'files'
   | 'routines'
   | 'helpers'
   | 'wakes'
@@ -903,6 +904,8 @@ function Chat({ scene }: { scene: Scene }) {
                       ? payHistory()
                     : scene === 'browser'
                       ? browserHistory()
+                    : scene === 'files'
+                      ? filesHistory()
                     : scene === 'routines'
                       ? routinesHistory()
                       : [],
@@ -1399,6 +1402,51 @@ function browserHistory(): ChatItem[] {
   ]
 }
 
+/** Files Hermes guards that the agent wants to edit: with what changes, as Hermes sends it, and from before it did. */
+function filesHistory(): ChatItem[] {
+  const at = T0
+  const SAID = {
+    ssh_config_write: ['SSH client config', 'The SSH config can carry ProxyCommand / Match exec directives that run commands, so writes require your approval.'],
+    shell_rc_write: ['shell startup', 'Shell startup files run their commands in every new login shell, so writes require your approval.'],
+    protected_instruction_file: ['protected agent-instruction', 'These files steer future agent behavior; approval is always required (not bypassed by auto-approve).'],
+  }
+  const ask = (key: keyof typeof SAID, given: string, change?: [op: string, path: string, diff: string], more: Partial<Extract<ChatItem, { kind: 'approval' }>> = {}): ChatItem => ({
+    kind: 'approval',
+    id: uid('ap'),
+    requestId: uid('r'),
+    status: 'pending',
+    ...approvalText({
+      who: 'Atlas',
+      command: change ? `${change[0]} ${change[1]}\n${change[2]}` : `<write to ${given}>`,
+      description: `Write to ${SAID[key][0]} file(s): ${given}. ${SAID[key][1]}`,
+      choices: key === 'protected_instruction_file' ? ['once', 'deny'] : ['once', 'session', 'always', 'deny'],
+      fileDiff: change && { path: change[1], partial: false, diff: change[2] },
+    }),
+    ...more,
+  })
+  const nas = ['write_file (new file)', '/opt/data/home/.ssh/config', '@@ -0,0 +1,3 @@\n+Host nas\n+  HostName 192.168.1.20\n+  User sam'] as [string, string, string]
+  const soul =
+    '@@ -1,5 +1,5 @@\n # Atlas\n \n-You are calm and brief.\n+You are cheerful, and a little longer when it helps.\n \n Always answer in English.'
+  const agents = `@@ -0,0 +1,14 @@\n+# Garden\n+\n+${['Water the tomatoes before nine, and never the leaves.', 'Look at the forecast first. If rain is coming, skip a day.', 'Feed them on Sundays.', 'The hose is on a timer: turn it off in the app, not at the tap.', 'Ask before buying anything.', 'Keep a list of what was planted where in beds.md.', 'Say when something looks ill, with a picture.', 'In winter, look in once a week.'].map((line) => `- ${line}`).join('\n+')}`
+  const both =
+    '@@ -1,8 +1,8 @@\n *** Update File: /opt/data/garden/SOUL.md\n @@\n-You are calm and brief.\n+You are cheerful.\n *** Add File: /opt/data/garden/CLAUDE.md\n+# Garden\n+Read AGENTS.md.\n *** Delete File: /opt/data/garden/OLD.md'
+  return [
+    { kind: 'user', id: uid('u'), text: 'Can you reach the NAS over SSH?', at },
+    ask('ssh_config_write', '~/.ssh/config', nas),
+    ask('ssh_config_write', '~/.ssh/config', ['patch (replace)', '/opt/data/home/.ssh/config', '@@ -3 +3 @@\n-  User sam\n+  User admin\n@@ -9 +9 @@\n-  Port 22\n+  Port 2222']),
+    ask('shell_rc_write', '~/.bashrc', ['patch (replace)', '/opt/data/home/.bashrc', '@@ -1,0 +2,2 @@\n+export PATH="$HOME/bin:$PATH"\n+export OPENAI_API_KEY=***']),
+    { kind: 'user', id: uid('u'), text: 'Be a bit more cheerful from now on, and look after the garden.', at: at + 60_000 },
+    ask('protected_instruction_file', 'SOUL.md', ['patch (replace)', '/opt/data/SOUL.md', soul]),
+    ask('protected_instruction_file', 'AGENTS.md', ['write_file (new file)', '/opt/data/garden/AGENTS.md', agents]),
+    ask('protected_instruction_file', 'SOUL.md, CLAUDE.md, OLD.md', ['patch', '/opt/data/garden/SOUL.md, /opt/data/garden/CLAUDE.md, /opt/data/garden/OLD.md', both]),
+    ask('ssh_config_write', '~/.ssh/config'),
+    ask('protected_instruction_file', 'SOUL.md'),
+    ask('ssh_config_write', '~/.ssh/config', nas, { status: 'approved', choice: 'once' }),
+    ask('ssh_config_write', '~/.ssh/config', nas, { status: 'approved', choice: 'always' }),
+    ask('protected_instruction_file', 'SOUL.md', ['patch (replace)', '/opt/data/SOUL.md', soul], { status: 'denied', choice: 'deny' }),
+  ]
+}
+
 /** Routines the agent suggests: one, several to choose from, one to change, and how each settles. */
 function routinesHistory(): ChatItem[] {
   const at = T0
@@ -1488,6 +1536,7 @@ const SCENES: { value: Scene; label: string }[] = [
   { value: 'secrets', label: 'Logins' },
   { value: 'pay', label: 'Pay' },
   { value: 'browser', label: 'Browser' },
+  { value: 'files', label: 'Files' },
   { value: 'routines', label: 'Routines' },
   { value: 'helpers', label: 'Helpers' },
   { value: 'wakes', label: 'Wakes' },

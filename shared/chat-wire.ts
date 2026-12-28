@@ -107,6 +107,7 @@ export function approvalParams(id: string, promptId: string, p: Params) {
     description: p.description,
     choices: p.choices,
     ...(p.edit !== undefined && { edit: p.edit }),
+    ...(p.file_diff !== undefined && { file_diff: p.file_diff }),
   }
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { cn } from '@/lib/cn'
@@ -11,6 +11,7 @@ import { iconFor } from '@/features/routines/templates'
 import { useMediaContext } from '@/features/media/context'
 import { routinesKey, useRoutines, type Routine } from '@/state/routines'
 import { useAgentTimezone } from '@/state/timezone'
+import { Folded } from './folded'
 
 /** What an agent suggests setting up, or changing: each routine as it'll be, before you say yes. */
 export function RoutinePreview({ asked, agentId, picked, onPick }: { asked: RoutineApproval; agentId?: string; picked: number[]; onPick: (picked: number[]) => void }) {
@@ -106,32 +107,11 @@ function Suggested({ routine, zone, on, onToggle }: { routine: AskedRoutine; zon
   )
 }
 
-/** The request, as it's written: long ones fold, with Show more. */
-function Words({ text, lines }: { text: string; lines: string }) {
-  const ref = useRef<HTMLParagraphElement>(null)
-  const [open, setOpen] = useState(false)
-  const [clipped, setClipped] = useState(false)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (el && !open) setClipped(el.scrollHeight > el.clientHeight + 1)
-  }, [text, open])
-  return (
-    <>
-      <p ref={ref} className={cn('text-subhead leading-5 wrap-break-word whitespace-pre-wrap text-ink', !open && lines)}>
-        {text}
-      </p>
-      {(clipped || open) && (
-        <button
-          type="button"
-          onClick={() => setOpen((o) => !o)}
-          className="relative mt-1 text-footnote font-medium text-ink-2 select-none hover:text-ink after:absolute after:-inset-x-2 after:-inset-y-3"
-        >
-          {open ? 'Show less' : 'Show more'}
-        </button>
-      )}
-    </>
-  )
-}
+const Words = ({ text, lines }: { text: string; lines: string }) => (
+  <Folded lines={lines} className="text-subhead leading-5 wrap-break-word text-ink">
+    {text}
+  </Folded>
+)
 
 /** Every time here is on the agent's clock. One Hermes gave in UTC has to be put on it, in its `zone`. */
 const clock = (at: string | undefined, zone?: string) => (at?.endsWith('Z') ? zone : undefined)

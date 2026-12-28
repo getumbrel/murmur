@@ -5,7 +5,7 @@
 // and that it does more than browse when it does. The script is there for
 // whoever wants to read it, less what it types: that can be a password.
 
-import { inWords } from './words.ts'
+import { fewInWords, inWords } from './words.ts'
 
 export type BrowserApproval = {
   /** The sites it names: "johnlewis.com". None for a step on the page that's already open. */
@@ -53,10 +53,7 @@ const placesOf = ({ sites, unnamed }: BrowserApproval) => (sites.length && unnam
 export const everySite = (asked: BrowserApproval) => inWords(placesOf(asked))
 
 /** The same in a few words, however many there are: "johnlewis.com, argos.co.uk and 3 others". */
-export function siteNames(asked: BrowserApproval) {
-  const places = placesOf(asked)
-  return places.length > 3 ? `${places.slice(0, 2).join(', ')} and ${places.length - 2} others` : inWords(places)
-}
+export const siteNames = (asked: BrowserApproval) => fewInWords(placesOf(asked))
 
 /** What it asks, in a line for a notification: "Wants to use its browser on johnlewis.com". */
 export const browserAskLine = (asked: BrowserApproval) =>

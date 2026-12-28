@@ -654,6 +654,26 @@ The agent then continues the turn and explains the outcome.
 - A gateway that keeps the chats doesn't ask in a turn you sent while you still have the chat open, and when it asks
   it sends no keys. A group's request has none on either kind. Hermes 1.0 never asks.
 
+**A change to a guarded file** (SSH's, a shell's startup files, what an agent goes by) asks with the change in it [live, 1.1.2]:
+
+```json
+"command":"patch (replace) /opt/data/home/.ssh/config\n@@ -3 +3 @@\n-  User sam\n+  User admin","pattern_key":"ssh_config_write","pattern_keys":["ssh_config_write"],
+"description":"Write to SSH client config file(s): ~/.ssh/config. The SSH config can carry ProxyCommand / Match exec directives …",
+"file_diff":{"path":"/opt/data/home/.ssh/config","partial":false,"diff":"@@ -3 +3 @@\n-  User sam\n+  User admin"}
+```
+
+- Before 1.1.2 there's only `"command":"<write to ~/.ssh/config>"`, and no `file_diff`.
+- The other two ask with `shell_rc_write` and `protected_instruction_file` (`once` or `deny` only). A gateway that keeps the
+  chats sends no keys, and only the start of `description` tells them apart: it's the same in every version.
+- `command` begins with what the agent does: `write_file`, `write_file (new file)`, `patch (replace)`,
+  `patch (replace all occurrences)`, or `patch`, whose diff is the patch itself. That one can be for several files: their
+  paths are joined with `, `, and the patch's own `*** Update File:` lines say which part is whose.
+- The change under it is cut to 1,500 characters. `file_diff` holds up to 40,000, and is `partial` past that.
+- With nothing to compare (the file can't be read, holds a private key or is very large), there's no `file_diff`: the new
+  text follows a line that says why. `(no change)` comes without one too.
+- `approval.pending` leaves `file_diff` out. The request itself, `session.resume`'s `prompts` and a group's request have it.
+- `shared/write-approval.ts` reads all of it.
+
 **How to trigger an approval in testing.** The default profile here uses `approval_mode:"smart"`. In that
 mode an auxiliary LLM **auto‑approved** `rm -rf /tmp/x`, and `tool.complete.result.approval` read
 `"Command was flagged (delete in root path) and auto-approved by smart approval."`. You need a profile with:

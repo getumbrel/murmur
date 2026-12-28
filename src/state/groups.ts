@@ -76,7 +76,7 @@ type PendingAction = {
   execution_generation?: number
   request_id?: string
   member_id?: string
-  approval?: { command?: string; description?: string; request_id?: string; pattern_key?: string; jobs?: unknown }
+  approval?: { command?: string; description?: string; request_id?: string; pattern_key?: string; jobs?: unknown; file_diff?: unknown }
 }
 /** A member's turn under way. */
 type MemberActivity = { member_id?: string; status?: string }
@@ -533,6 +533,8 @@ type Approval = {
   /** The routines on a card for several, by Hermes's numbers, and which of them you kept. */
   jobs?: unknown
   kept?: number[]
+  /** What changes in a file it asks to edit. */
+  fileDiff?: unknown
   /** Log position it arrived at, for placing it once the turn is over. */
   after: number
   status: 'pending' | 'approved' | 'denied'
@@ -813,6 +815,7 @@ function apply(id: string, state: StateResult, fresh: RoomEvent[], cursor: numbe
           description: a.approval?.description,
           patternKey: a.approval?.pattern_key,
           jobs: a.approval?.jobs,
+          fileDiff: a.approval?.file_diff,
           after: end,
           status: 'pending',
         })
@@ -1052,6 +1055,7 @@ function onServerRequest(req: ServerRequest) {
           patternKey: typeof params.pattern_key === 'string' ? params.pattern_key : undefined,
           payment: params.payment,
           jobs: params.jobs,
+          fileDiff: params.file_diff,
           after: l.cursor,
           status: 'pending',
         },
@@ -1569,6 +1573,7 @@ function castOf(members: GroupMember[], former: GroupMember[] = []) {
       patternKeys: a.patternKey ? [a.patternKey] : [],
       payment: a.payment,
       jobs: a.jobs,
+      fileDiff: a.fileDiff,
     })
     return {
       kind: 'approval',

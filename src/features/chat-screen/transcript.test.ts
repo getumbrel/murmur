@@ -12,12 +12,14 @@ describe('a chat as text', () => {
         asked({ command: 'cd ~/site\nnpm run build' }),
         asked({ title: 'Atlas wants to use its browser', command: 'johnlewis.com', prose: true, status: 'denied' }),
         asked({ title: 'Send this email to Sam?', command: 'Lunch on Friday', prose: true }),
+        asked({ title: 'Atlas wants to edit SSH settings', command: '~/.ssh/config', prose: true }),
       ],
       { agent: 'Atlas' },
     )
     expect(text).toContain('Asked to run `cd ~/site` (allowed)')
     expect(text).toContain('Asked: Atlas wants to use its browser (not allowed)')
     expect(text).toContain('Asked: Send this email to Sam? (allowed)')
+    expect(text).toContain('Asked: Atlas wants to edit SSH settings (allowed)')
   })
 })
 

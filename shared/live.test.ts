@@ -47,7 +47,7 @@ it('says what a connected tool does, never what it was given to type', () => {
 it('requires the dashboard terminal rule and a complete printable line', () => {
   const command = 'rm -rf /tmp/demo'
   for (const change of [{ gateway: true }, { pattern_key: 'new' }, { pattern_keys: undefined },
-    { pattern_keys: ['delete in root path', 'mcp_elicitation'] }, { tool: 'external' }, { request_id: '\u200b' }])
+    { pattern_keys: ['delete in root path', 'mcp_elicitation'] }, { tool: 'external' }, { file_diff: { path: '/tmp/a' } }, { request_id: '\u200b' }])
     expect(ask({ ...terminal, command, ...change })?.answers).toBeUndefined()
   for (const suffix of ['?', '...', '…', 'é', '  a', '\u034f', '\ufe0f', '\u2800', '\u3164', '\ud800', ' [REDACTED]', ' ' + 'W'.repeat(41)])
     expect(ask({ ...terminal, command: command + suffix })?.answers).toBeUndefined()

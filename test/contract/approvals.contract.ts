@@ -9,11 +9,22 @@ import { approvalText } from '@/features/chat/approval-text'
 import type { ApprovalChoice } from '@/features/chat/types'
 import { liveAsk, questionTag } from '@shared/live.ts'
 import { askText } from '@shared/notes.ts'
+import { placeOf } from '@shared/write-approval.ts'
 import { olderThan } from '../../shared/native-app.ts'
 import { api, connect, fixed, GATEWAY, MURMUR, newChat, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
 const inHermes = (...args: string[]) => promisify(execFile)('docker', ['exec', '-w', '/opt/hermes', inject('hermes').container, ...args])
+
+/** The card for a request, as a chat shows it (src/state/chats.ts). */
+const cardOf = (params: Record<string, unknown>) =>
+  approvalText({
+    command: params.command as string,
+    description: params.description as string,
+    choices: params.choices as ApprovalChoice[],
+    patternKeys: params.pattern_keys as string[],
+    fileDiff: params.file_diff,
+  })
 
 let socket: Socket | undefined
 afterEach(() => socket?.close())
@@ -43,8 +54,7 @@ describe('approval', () => {
     // Every choice is one the card has a button for.
     const known: ApprovalChoice[] = ['once', 'session', 'always', 'deny']
     for (const choice of params.choices as string[]) expect(known).toContain(choice)
-    const card = approvalText({ command: params.command as string, choices: params.choices as ApprovalChoice[], patternKeys: params.pattern_keys as string[] })
-    expect(card).toMatchObject({ title: 'Your agent wants to run a command', command: 'rm -rf /opt/data/contract-scratch' })
+    expect(cardOf(params)).toMatchObject({ title: 'Your agent wants to run a command', command: 'rm -rf /opt/data/contract-scratch' })
   })
 
   it.each([
@@ -164,18 +174,58 @@ describe('approval for something other than a command', () => {
       description: 'Contract commands need a person to sign off',
       ...(!GATEWAY && { pattern_keys: ['plugin_rule:contract'] }),
     })
-    const card = approvalText({ command: params.command as string, description: params.description as string, choices: params.choices as ApprovalChoice[], patternKeys: params.pattern_keys as string[] })
-    expect(card).toMatchObject({ title: 'Your agent needs your OK', command: 'Contract commands need a person to sign off', prose: true })
+    expect(cardOf(params)).toMatchObject({ title: 'Your agent needs your OK', command: 'Contract commands need a person to sign off', prose: true })
   })
 
-  it('names the file for a write to the SSH config', async () => {
+  // Every kind of file Hermes guards, each changed in one of the ways its tools have.
+  it.each([
+    {
+      kind: 'ssh',
+      asks: 'edit SSH settings',
+      choices: ['once', 'session', 'always', 'deny'],
+      call: { name: 'write_file', args: { path: '~/.ssh/config', content: 'Host contract\n  User sam\n' } },
+      files: [{ path: '~/.ssh/config', how: 'new', lines: [{ is: 'comes', text: 'Host contract\n  User sam' }] }],
+    },
+    {
+      kind: 'shell',
+      asks: 'edit terminal settings',
+      choices: ['once', 'session', 'always', 'deny'],
+      call: { name: 'patch', args: { mode: 'replace', path: '~/.zshrc', old_string: 'export EDITOR=nano', new_string: 'export EDITOR=vim' } },
+      files: [{ path: '~/.zshrc', lines: [{ is: 'goes', text: 'export EDITOR=nano' }, { is: 'comes', text: 'export EDITOR=vim' }] }],
+    },
+    {
+      kind: 'instructions',
+      asks: 'edit agent instructions',
+      choices: ['once', 'deny'],
+      call: {
+        name: 'patch',
+        args: {
+          mode: 'patch',
+          patch:
+            '*** Begin Patch\n*** Update File: /opt/data/contract-garden/SOUL.md\n@@\n-Calm.\n+Cheerful.\n' +
+            '*** Add File: /opt/data/contract-garden/AGENTS.md\n+# Garden\n*** End Patch',
+        },
+      },
+      files: [
+        { path: '/opt/data/contract-garden/SOUL.md', lines: [{ is: 'goes', text: 'Calm.' }, { is: 'comes', text: 'Cheerful.' }] },
+        { path: '/opt/data/contract-garden/AGENTS.md', how: 'new', lines: [{ is: 'comes', text: '# Garden' }] },
+      ],
+    },
+  ])('names the file when it wants to $asks, and since 1.1.2 says what changes', async ({ kind, asks, choices, call, files }) => {
     socket = await connect((r) => (r.method === 'approval' ? { choice: 'deny' } : undefined))
     const { runtime } = await newChat(socket)
-    await turn(socket, runtime, 'Set up [[tool: write_file {"path":"~/.ssh/config","content":"Host contract\\n"}]]')
+    await turn(socket, runtime, `Set up ${toolsTag([call])}`)
     const { params } = await socket.serverRequest('approval')
-    expect(params).toMatchObject({ command: expect.stringMatching(/^<write to .*\.ssh\/config>$/), ...(!GATEWAY && { pattern_keys: ['ssh_config_write'] }) })
-    const card = approvalText({ command: params.command as string, description: params.description as string, choices: params.choices as ApprovalChoice[], patternKeys: params.pattern_keys as string[] })
-    expect(card).toMatchObject({ title: 'Your agent wants to edit SSH settings', command: expect.stringMatching(/\.ssh\/config$/) })
+    expect(new Set(params.choices as string[])).toEqual(new Set(choices))
+    const names = files.map(({ path }) => placeOf(path).name)
+    expect(cardOf(params)).toEqual({
+      title: `Your agent wants to ${asks}`,
+      command: names.join(' and '),
+      prose: true,
+      choices: params.choices,
+      write: { kind, files: olderThan(inject('hermes').version, '1.1.2') ? [{ path: names.join(', '), lines: [] }] : files },
+    })
+    expect(askText('approval', params)).toBe(`Wants to ${asks}`)
   })
 
   // Since 1.1. A gateway Hermes lets a step go ahead while you're in the chat, and asks where you aren't (groups.contract.ts).
@@ -186,8 +236,7 @@ describe('approval for something other than a command', () => {
     await turn(socket, runtime, `Sign in ${toolsTag([{ name: 'browser_exec', args: { code } }])}`)
     const { params } = await socket.serverRequest('approval')
     expect(params).toMatchObject({ command: `browser_exec <<'PY'\n${code}\nPY`, pattern_keys: ['browser_exec'] })
-    const card = approvalText({ command: params.command as string, description: params.description as string, choices: params.choices as ApprovalChoice[], patternKeys: params.pattern_keys as string[] })
-    expect(card).toMatchObject({
+    expect(cardOf(params)).toMatchObject({
       title: 'Your agent wants to use its browser',
       command: 'example.com',
       choices: params.choices,

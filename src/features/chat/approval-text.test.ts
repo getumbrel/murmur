@@ -174,36 +174,6 @@ describe('approvalText', () => {
     ).toBe('Deleting files')
   })
 
-  it('names the file for writes Hermes asks about', () => {
-    const ssh = {
-      command: '<write to /opt/data/home/.ssh/config>',
-      description:
-        'Write to SSH client config file(s): /opt/data/home/.ssh/config. The SSH config can carry ProxyCommand / Match exec directives that run commands, so writes require your approval.',
-      patternKeys: ['ssh_config_write'],
-      choices: ALL,
-    }
-    expect(approvalText({ who: 'Ada', ...ssh })).toEqual({
-      title: 'Ada wants to edit SSH settings',
-      command: '/opt/data/home/.ssh/config',
-      choices: ALL,
-    })
-    const instructions = {
-      command: '<write to AGENTS.md>',
-      description:
-        'Write to protected agent-instruction file(s): AGENTS.md. These files steer future agent behavior; approval is always required (not bypassed by auto-approve).',
-      patternKeys: ['protected_instruction_file'],
-      choices: ['once', 'deny'] as ApprovalChoice[],
-    }
-    expect(approvalText({ who: 'Ada', ...instructions })).toEqual({
-      title: 'Ada wants to edit agent instructions',
-      command: 'AGENTS.md',
-      choices: ['once', 'deny'],
-    })
-    // A Hermes whose gateway keeps its chats sends no keys: its words say which write it is.
-    expect(approvalText({ who: 'Ada', ...ssh, patternKeys: undefined })).toEqual(approvalText({ who: 'Ada', ...ssh }))
-    expect(approvalText({ who: 'Ada', ...instructions, patternKeys: [] })).toEqual(approvalText({ who: 'Ada', ...instructions }))
-  })
-
   it("reads a check it doesn't know by its own words, but keeps commands that start with <", () => {
     expect(
       approvalText({ command: '<deploy> (new rule)', description: 'Deploys need your OK', patternKeys: ['new_rule'] }),
