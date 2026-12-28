@@ -1,6 +1,8 @@
+import type { ReactNode } from 'react'
 import { Mail } from 'lucide-react'
+import { titleCase } from '@shared/agents.ts'
 import { cn } from '@/lib/cn'
-import { appName, MARKS } from './marks'
+import { MARKS } from './marks'
 
 // An app's icon, the way a phone shows one: in a rounded square, its real
 // icon where Murmur has it (icons/, full colour, from the maker's own logo),
@@ -18,16 +20,13 @@ const ART: Record<string, string> = Object.fromEntries(
   ),
 )
 
-/** Whether Murmur draws this app's icon itself (its real one, or its mark on its colour), rather than an initial. */
-export const drawsIcon = (name: string) => name === EMAIL_ICON || !!ART[name] || !!MARKS[name]?.[2]
-
 /** Light colours (Hugging Face's yellow, Robinhood's lime) take a dark mark. */
 function isLight(hex: string) {
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6
 }
 
-/** A steady colour for an app nobody's coloured: the same every time. */
+/** A steady colour for a name nobody's coloured: the same every time. */
 function hueOf(name: string) {
   let h = 0
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360
@@ -55,8 +54,49 @@ export function AppIcon({ name, size = 56, className }: { name: string; size?: n
     )
   }
   const mark = MARKS[name]
-  const background = mark ? `#${mark[1]}` : `oklch(0.6 0.13 ${hueOf(name)})`
-  const ink = mark && isLight(mark[1]) ? '#1d1626' : '#fff'
+  if (!mark?.[2]) return <InitialIcon name={name} size={size} className={className} />
+  const [, hex, glyph] = mark
+  return (
+    <Tile size={size} background={`#${hex}`} className={className}>
+      <svg
+        viewBox="0 0 24 24"
+        width={Math.round(size * 0.54)}
+        height={Math.round(size * 0.54)}
+        fill={isLight(hex) ? '#1d1626' : '#fff'}
+        className="relative"
+      >
+        <path d={glyph} />
+      </svg>
+    </Tile>
+  )
+}
+
+/** An app or a site with no icon to show: its initial, on a colour that's always the same for its name. */
+export function InitialIcon({ name, size = 56, className }: { name: string; size?: number; className?: string }) {
+  return (
+    <Tile size={size} background={`oklch(0.6 0.13 ${hueOf(name)})`} className={className}>
+      <span
+        className="relative font-semibold tracking-[-0.03em]"
+        style={{ color: '#fff', fontSize: Math.round(size * 0.46), lineHeight: 1 }}
+      >
+        {titleCase(name).charAt(0)}
+      </span>
+    </Tile>
+  )
+}
+
+/** What a mark or an initial sits on: a rounded square of its colour. */
+function Tile({
+  size,
+  background,
+  className,
+  children,
+}: {
+  size: number
+  background: string
+  className?: string
+  children: ReactNode
+}) {
   return (
     <span
       aria-hidden
@@ -70,24 +110,7 @@ export function AppIcon({ name, size = 56, className }: { name: string; size?: n
     >
       {/* A soft light from above, like a phone's icons. */}
       <span className="absolute inset-0 bg-[linear-gradient(180deg,rgb(255_255_255/0.14),transparent_55%)]" />
-      {mark?.[2] ? (
-        <svg
-          viewBox="0 0 24 24"
-          width={Math.round(size * 0.54)}
-          height={Math.round(size * 0.54)}
-          fill={ink}
-          className="relative"
-        >
-          <path d={mark[2]} />
-        </svg>
-      ) : (
-        <span
-          className="relative font-semibold tracking-[-0.03em]"
-          style={{ color: ink, fontSize: Math.round(size * 0.46), lineHeight: 1 }}
-        >
-          {appName(name).charAt(0)}
-        </span>
-      )}
+      {children}
     </span>
   )
 }

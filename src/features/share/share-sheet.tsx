@@ -6,7 +6,7 @@ import { ListRow } from '@/ui/list'
 import { Buddy, BuddyStack } from '@/ui/buddy'
 import { cn } from '@/lib/cn'
 import { useServerTags } from '@/features/connection/tag'
-import { SiteIcon } from '@/features/vault/site-icon'
+import { SiteAddress, SiteIcon } from '@/features/vault/site-icon'
 import { addToDraft, groupDraft, newChatDraft } from '@/features/chat/use-draft'
 import { useGroupRows, type GroupRow } from '@/features/home/groups'
 import { useAgentPositions, agentAt } from '@/features/home/newest'
@@ -136,8 +136,12 @@ function Preview({ shared: { text, url, title } }: { shared: Shared }) {
     <div className="flex items-center gap-3 rounded-xl bg-fill-1 py-3 pr-4 pl-3">
       <SiteIcon host={host} size={40} />
       <div className="min-w-0 flex-1">
-        <p className="line-clamp-2 text-subhead font-medium tracking-[-0.01em] text-ink">{what || host}</p>
-        {what && <p className="mt-0.5 truncate text-footnote text-ink-2">{host}</p>}
+        <p className="line-clamp-2 text-subhead font-medium tracking-[-0.01em] text-ink">{what || <SiteAddress host={host} />}</p>
+        {what && (
+          <p className="mt-0.5 truncate text-footnote text-ink-2">
+            <SiteAddress host={host} />
+          </p>
+        )}
       </div>
     </div>
   )

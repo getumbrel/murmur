@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { AppIcon, drawsIcon } from '@/features/apps/app-icon'
-import { MARKS } from '@/features/apps/marks'
+import { AppIcon, InitialIcon } from '@/features/apps/app-icon'
+import { SITES } from '@/features/apps/sites'
 import { IconChip, PasswordsIcon } from '@/ui/icons'
 
 // A site the way a saved login shows it, as a phone would: its brand's icon
@@ -10,28 +10,110 @@ import { IconChip, PasswordsIcon } from '@/ui/icons'
 // favicon service hears which sites an agent signs in to. Until it's in, and
 // for a site with none, its initial on a colour that's always the same for
 // that site.
+//
+// A brand's icon is only for the brand's own addresses. One that puts another
+// site's address in front of its own ("paypal.com.sign-in.shop") shows the
+// initial of the name it's really under, and isn't asked for an icon, which
+// would be the other site's.
 
-/** The part of a host that names the site: "app.notion.so" → "notion", "github.com" → "github". */
-export function siteKey(host: string) {
-  const labels = host.replace(/:\d+$/, '').split('.')
-  const named = labels.slice(0, -1).reverse().find((label) => MARKS[label])
-  return named ?? labels.find((label) => label !== 'www' && label !== 'm') ?? labels[0]
+const BRANDS = new Map(Object.entries(SITES).flatMap(([brand, sites]) => sites.map((site) => [site, brand] as const)))
+
+/** A host by its name alone: no port, nor the dot one may end in. */
+const bare = (host: string) => host.toLowerCase().replace(/\.?(?::\d+)?$/, '')
+
+/** The brand whose site this is: "app.notion.so" → "notion", and nothing for "notion.so.sign-in.shop". */
+export function brandOf(host: string) {
+  const labels = bare(host).split('.')
+  return labels.map((_, i) => BRANDS.get(labels.slice(i).join('.'))).find(Boolean)
+}
+
+/** What anyone reads as the end of a whole address, with more to come. */
+const ENDED = /[^.]\.(?:(?:com|net|org|gov|edu)\.|(?:com|gov)-)$/
+/** No more to come after all, or only a country ("amazon.com.au"). */
+const DONE = /^(?:[a-z]{2})?\.?(?::\d+)?$/
+
+/**
+ * Where a look-alike really is, behind the address it borrows: "sign-in.shop"
+ * for "paypal.com.sign-in.shop", "parcel.info" for "usps.com-parcel.info".
+ * Nothing for an honest one.
+ */
+export function siteBehind(host: string) {
+  const site = host.toLowerCase().replace(/^www\./, '')
+  return [...site.matchAll(/[.-]/g)]
+    .map(({ index }) => index + 1)
+    .filter((at) => ENDED.test(site.slice(0, at)) || brandOf(site.slice(0, at - 1)))
+    .map((at) => site.slice(at))
+    .findLast((rest) => !DONE.test(rest))
+}
+
+/** The part of an address that names the site: "github.com" → "github". */
+function nameOf(host: string) {
+  const labels = bare(siteBehind(host) ?? host).split('.')
+  return labels.find((label) => label !== 'www' && label !== 'm') ?? labels[0]
+}
+
+/** Tells one site from another: a brand's by the brand, any other by its name and a dot, which no brand has. */
+export const siteKey = (host: string) => brandOf(host) ?? `${nameOf(host)}.`
+
+/** How much of an address's end always shows: most sites' whole name. */
+const END = 20
+
+/**
+ * A site's address. What comes before its own name is quieter ("www.paypal.com."
+ * of "www.paypal.com.sign-in.shop"), and in a line that's short of room it goes
+ * first: cut to what fits, then left out. A name too long by itself is cut in
+ * its middle, as its end says whose site it is.
+ */
+export function SiteAddress({
+  host,
+  own = siteBehind(host),
+  whole,
+}: {
+  host: string
+  /** The site's own name, at the address's end, where it's known: only a look-alike's is told from its address. */
+  own?: string
+  /** All of it, among words that run over as many lines as they take. Its name keeps to one where it can. */
+  whole?: boolean
+}) {
+  if (!own) return host
+  const before = host.slice(0, host.length - own.length)
+  if (whole)
+    return (
+      <>
+        <span className="text-ink-3">{before}</span>
+        <span className="inline-block max-w-full">{own}</span>
+      </>
+    )
+  return (
+    // The name is placed first, from the right. With no room beside it, the rest falls to a second line, out of sight.
+    <span className="inline-flex h-[1lh] max-w-full flex-row-reverse flex-wrap justify-end overflow-hidden">
+      <span className="order-2 max-w-max flex-[1_1_2em] truncate text-ink-3">{before}</span>
+      <span className="order-1 flex max-w-full flex-none">
+        {own.length > END && <span className="truncate">{own.slice(0, -END)}</span>}
+        <span className="flex-none">{own.slice(-END)}</span>
+      </span>
+    </span>
+  )
 }
 
 export function SiteIcon({
   host,
+  own,
   size = 28,
   ask = true,
 }: {
   host?: string
+  /** The site's own name, as `SiteAddress` takes it, for a look-alike's initial. */
+  own?: string
   size?: number
   /** False for an address still being typed: its initial, and no site asked about one that isn't finished. */
   ask?: boolean
 }) {
   if (!host) return <IconChip icon={PasswordsIcon} size={size} radius={Math.round(size * 0.2237)} />
-  const key = siteKey(host)
-  if (!ask || drawsIcon(key)) return <AppIcon name={key} size={size} />
-  return <OwnIcon host={host} name={key} size={size} />
+  const brand = brandOf(host)
+  if (brand) return <AppIcon name={brand} size={size} />
+  if (!ask || siteBehind(host)) return <InitialIcon name={nameOf(own ?? host)} size={size} />
+  return <OwnIcon host={host} size={size} />
 }
 
 type Look = {
@@ -127,13 +209,17 @@ function lookOf(img: HTMLImageElement, src: string): Look | null {
   return { src: trimmed, full, plate }
 }
 
-function OwnIcon({ host, name, size }: { host: string; name: string; size: number }) {
-  const look = useSyncExternalStore(subscribe, () => looks.get(host))
+function OwnIcon({ host, size }: { host: string; size: number }) {
+  const look = useSyncExternalStore(
+    subscribe,
+    () => looks.get(host),
+    () => undefined,
+  )
   const reduce = useReducedMotion()
   useEffect(() => lookUp(host), [host])
   return (
     <span aria-hidden className="relative block flex-none" style={{ width: size, height: size }}>
-      <AppIcon name={name} size={size} />
+      <InitialIcon name={nameOf(host)} size={size} />
       {/* Already in, it's simply there; arriving, it fades in over the initial. */}
       <AnimatePresence initial={false}>
         {look && (

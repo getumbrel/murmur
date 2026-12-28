@@ -4,9 +4,9 @@ import { CardIcon, IconChip, PasswordsIcon } from '@/ui/icons'
 import { PlusAside, PlusLine, type PlusItem } from '@/features/chat/plus-menu'
 import { AppStack } from '@/features/apps/apps-glyph'
 import { namesLine } from '@/features/apps/glance'
-import { MARKS } from '@/features/apps/marks'
+import { appName } from '@/features/apps/marks'
 import { CardFace } from './card-face'
-import { SiteIcon, siteKey } from './site-icon'
+import { brandOf, SiteIcon, siteKey } from './site-icon'
 
 // Passwords and cards in the composer's +, after the apps: the sites the
 // agent can sign in to and the cards it can pay with, named underneath and
@@ -75,5 +75,8 @@ export function vaultGlance(
   }
 }
 
-/** A site as people say it: "GitHub" for github.com, or its host when Murmur has no name for it. */
-const siteName = (host: string) => MARKS[siteKey(host)]?.[0] ?? host
+/** A site as people say it: "Notion" for www.notion.so, or its host when Murmur has no name for it. */
+const siteName = (host: string) => {
+  const brand = brandOf(host)
+  return brand ? appName(brand) : host
+}

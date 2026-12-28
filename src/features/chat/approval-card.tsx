@@ -11,7 +11,7 @@ import { everySite, type BrowserApproval } from '@shared/browser-approval.ts'
 import type { SendApproval } from '@shared/mail-approval.ts'
 import { cardFromLabel } from '@/state/vault'
 import { CardFace } from '@/features/vault/card-face'
-import { SiteIcon } from '@/features/vault/site-icon'
+import { SiteAddress, SiteIcon } from '@/features/vault/site-icon'
 import { isOffer, keptOf, type RoutineApproval } from '@shared/routine-approval.ts'
 import { placeOf, type FileChange, type WriteApproval } from '@shared/write-approval.ts'
 import { RoutinePreview, SetUp } from './routine-ask'
@@ -279,18 +279,14 @@ function receiptOf({ title, command, prose, email, routine, kept, browser, write
 function PaymentPreview({ payment }: { payment: CardPayment }) {
   const { brand } = cardFromLabel(payment.card)
   const host = payment.host.replace(/:\d+$/, '')
-  const name = payment.site && (host === payment.site || host.endsWith(`.${payment.site}`)) ? payment.site : host
-  const lead = payment.host.slice(0, host.length - name.length)
-  const rest = payment.host.slice(host.length)
+  const own = payment.site && `.${host}`.endsWith(`.${payment.site}`) ? payment.host.slice(host.length - payment.site.length) : undefined
   return (
     <div className="mt-3 overflow-hidden rounded-sm bg-sunken ring-[0.5px] ring-line">
       <div className="flex items-center gap-3 px-3 py-2.5">
-        <SiteIcon host={payment.host} size={32} />
+        <SiteIcon host={payment.host} own={own} size={32} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-body font-semibold tracking-[-0.01em]">
-            <span className="text-ink-3">{lead}</span>
-            {name}
-            <span className="text-ink-3">{rest}</span>
+            <SiteAddress host={payment.host} own={own} />
           </p>
           {payment.first !== undefined && (
             <p className={cn('text-footnote', payment.first ? 'text-warning' : 'text-ink-3')}>
@@ -312,7 +308,8 @@ function PaymentPreview({ payment }: { payment: CardPayment }) {
 /**
  * Which site the agent's browser is wanted on, whole however long it is, and
  * the step's code for whoever asks to see it. Beside the browser's own icon,
- * never the site's, which a look-alike could borrow.
+ * never the site's, which a look-alike could borrow. The address one borrows
+ * is quieter than its own.
  */
 function BrowserPreview({ browser }: { browser: BrowserApproval }) {
   const [open, setOpen] = useState(false)
@@ -322,7 +319,13 @@ function BrowserPreview({ browser }: { browser: BrowserApproval }) {
         <IconChip icon={BrowserIcon} size={32} />
         <div className="min-w-0 flex-1">
           {browser.sites.length ? (
-            <p className="text-body font-semibold tracking-[-0.01em] wrap-anywhere">{everySite(browser)}</p>
+            <p className="text-body font-semibold tracking-[-0.01em] wrap-anywhere">
+              {everySite(browser)
+                .split(/([, ]+)/)
+                .map((word, i) => (
+                  <SiteAddress key={i} host={word} whole />
+                ))}
+            </p>
           ) : (
             <p className="text-subhead text-ink-2">{browser.unnamed ? 'It doesn’t say which site' : 'The page it has open'}</p>
           )}

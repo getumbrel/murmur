@@ -1,7 +1,8 @@
 // A saved login's site, the way Passwords shows it: the site's own icon, asked
 // of the site itself by Murmur's server, never of a favicon service, so no
 // third party hears which sites an agent signs in to. A site Murmur draws
-// itself is never asked (src/features/vault/site-icon.tsx).
+// itself is never asked, nor one that borrows another's address
+// (src/features/vault/site-icon.tsx).
 //
 //   GET /murmur/site-icon?host=github.com → the icon (PNG, JPEG, GIF, WebP or
 //                                           ICO); 404 when the site has none

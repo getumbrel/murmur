@@ -35,7 +35,7 @@ import {
   type VaultKind,
 } from '@/state/vault'
 import { CardFace } from './card-face'
-import { SiteIcon, siteKey } from './site-icon'
+import { SiteAddress, SiteIcon, siteKey } from './site-icon'
 import './vault.css'
 
 // An agent's passwords: the logins it signs in with, the cards it pays with
@@ -480,7 +480,7 @@ function CardSite({ agent, entry, onDone }: { agent: Agent; entry: VaultEntry; o
           </motion.span>
         </AnimatePresence>
         <h2 className="mt-4 max-w-full truncate text-title font-semibold tracking-[-0.02em]">
-          {host ?? 'Which website?'}
+          {host ? <SiteAddress host={host} /> : 'Which website?'}
         </h2>
       </header>
 
@@ -691,9 +691,15 @@ function ItemForm({
               </motion.span>
             </AnimatePresence>
             <h2 className="mt-4 max-w-full truncate text-title font-semibold tracking-[-0.02em]">
-              {kind === 'login'
-                ? (host ?? (again ? 'Change login' : 'New login'))
-                : f.line1.trim() || (again ? 'Change address' : 'New address')}
+              {kind !== 'login' ? (
+                f.line1.trim() || (again ? 'Change address' : 'New address')
+              ) : host ? (
+                <SiteAddress host={host} />
+              ) : again ? (
+                'Change login'
+              ) : (
+                'New login'
+              )}
             </h2>
           </>
         )}

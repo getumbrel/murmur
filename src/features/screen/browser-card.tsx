@@ -5,6 +5,7 @@ import { ArrowUpRight } from 'lucide-react'
 import type { Speaker } from '@/features/chat/types'
 import { useMediaContext } from '@/features/media/context'
 import { Lightbox } from '@/features/media/lightbox'
+import { SiteAddress } from '@/features/vault/site-icon'
 import { useFrameSize, useKeptFrame, type Kept } from '@/state/browser-frames'
 import { sizeOf, useScreen, useScreens, useShowable } from '@/state/screen'
 import { keepLast } from './keeping'
@@ -151,7 +152,7 @@ function Folded({ left, site, agent }: { left: Kept | Omit<Kept, 'src'>; site?: 
         >
           {src && <img src={src} alt="" draggable={false} className="block size-full animate-fade object-cover object-top select-none" />}
         </span>
-        <span className="truncate text-footnote font-medium text-ink">{site ?? 'Browser'}</span>
+        <span className="truncate text-footnote font-medium text-ink">{site ? <SiteAddress host={site} /> : 'Browser'}</span>
       </button>
       {open && src && origin.current && (
         <Lightbox
@@ -172,7 +173,7 @@ function PageLink({ page, site }: { page: string; site?: string }) {
   return (
     <a href={page} target="_blank" rel="noopener noreferrer" className={`${ROW} gap-2.5 pr-4 pl-2`}>
       <SiteMark site={site} size={28} />
-      <span className="truncate text-footnote font-medium text-ink">{site}</span>
+      <span className="truncate text-footnote font-medium text-ink">{site && <SiteAddress host={site} />}</span>
       <ArrowUpRight size={15} strokeWidth={2} aria-hidden className="flex-none text-ink-3" />
     </a>
   )

@@ -5,7 +5,7 @@ import { Maximize2 } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { BrowserIcon } from '@/ui/icons'
 import type { Speaker } from '@/features/chat/types'
-import { SiteIcon } from '@/features/vault/site-icon'
+import { SiteAddress, SiteIcon } from '@/features/vault/site-icon'
 import { Lightbox } from '@/features/media/lightbox'
 import type { Kept } from '@/state/browser-frames'
 import { sizeOf, useControl, useScreen, useStill } from '@/state/screen'
@@ -34,7 +34,7 @@ function Tag({ text, site, live, left }: { text: string; site?: string; live: bo
       {left ? (
         <span key="left" className="flex min-w-0 animate-fade items-center gap-1.5">
           <SiteMark site={site} size={16} />
-          <span className="truncate">{site ?? 'Browser'}</span>
+          <span className="truncate">{site ? <SiteAddress host={site} /> : 'Browser'}</span>
         </span>
       ) : (
         <span key="live" className="flex min-w-0 items-center gap-1.5">
@@ -47,7 +47,9 @@ function Tag({ text, site, live, left }: { text: string; site?: string; live: bo
               <span aria-hidden className="text-ink-3">
                 ·
               </span>
-              <span className="truncate text-ink-2">{site}</span>
+              <span className="truncate text-ink-2">
+                <SiteAddress host={site} />
+              </span>
             </>
           )}
         </span>
