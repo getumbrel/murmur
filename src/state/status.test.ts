@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/hermes/gateway', () => ({ chatModel: vi.fn(() => 'gateway'), gateway: { stateOf: () => 'open', onEvent: vi.fn(), onState: vi.fn() }, rpc: vi.fn() }))
 vi.mock('@/hermes/compat', () => ({ listEveryProfile: async () => [{ name: 'ada' }] }))
-const chats: Record<string, { id?: string; status: string; items: unknown[]; runtimeId?: string }> = {}
+const chats: Record<string, { id?: string; profile?: string; status: string; items: unknown[]; runtimeId?: string }> = {}
 vi.mock('@/state/chats', () => ({
   useChats: Object.assign(vi.fn(), { getState: () => ({ chats }), subscribe: vi.fn() }),
   clearUnread: vi.fn(async () => {}),
+  checkCards: vi.fn(async () => {}),
 }))
 
 const { busiest, compareSettled, localActivities, mergeActivities, sameRemote, settledAt, shareSeen, useStatus, waitingElsewhere } =
@@ -311,6 +312,23 @@ it('ends a chat reported idle in a partial list and keeps the one it omitted', a
   await refreshActivity({ type: 'sessions.changed', payload: { profiles: ['ada'] } })
   expect(useStatus.getState().remote).toEqual({ b: { status: 'working', title: 'Other' } })
   expect(useStatus.getState().finished).toEqual({ ada: true })
+})
+
+it('has the chats open here check their cards, and says which of them Hermes has waiting', async () => {
+  const { rpc } = await import('@/hermes/gateway')
+  const { checkCards } = await import('@/state/chats')
+  const { refreshActivity } = await import('./status')
+  const row = (session_key: string, status: string) => ({ profile: 'ada', session_key, status, title: '' })
+  const none = () => {
+    for (const id of Object.keys(chats)) delete chats[id]
+    useStatus.setState({ remote: {}, owners: {}, finished: {} })
+  }
+  none()
+  for (const id of ['asks', 'answered', 'over']) chats[id] = { id, profile: 'ada', status: 'waiting', items: [] }
+  vi.mocked(rpc).mockReset().mockResolvedValueOnce({ sessions: [row('asks', 'waiting'), row('answered', 'working'), row('elsewhere', 'waiting')] })
+  await refreshActivity()
+  none()
+  expect(vi.mocked(checkCards).mock.calls).toEqual([['asks', 1], ['answered', 0], ['over', 0]])
 })
 
 it.each(['agent', 'server'])('quietly drops stale activity after two consecutive misses from the %s', async source => {

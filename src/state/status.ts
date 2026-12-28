@@ -9,7 +9,7 @@ import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { changedProfiles, covered, type ActiveList } from '@shared/chat-wire.ts'
 import { chatModel, gateway, rpc, type GatewayEvent } from '@/hermes/gateway'
-import { besideReply, clearUnread, useChats, type Chat } from '@/state/chats'
+import { besideReply, checkCards, clearUnread, useChats, type Chat } from '@/state/chats'
 import { secretAskText } from '@shared/notes.ts'
 import type { BuddyState } from '@/ui/buddy'
 import { agentIdOn, firstHermes, hermesIds, hermesOf, onHermesIds, profileOf } from '@/hermes/instance'
@@ -147,6 +147,9 @@ async function refreshRemote(scope: Scope) {
     const moved = !sameRemote(before, remote)
     const named = Object.keys(remote).some(id => known[id] !== owners[id])
     if (moved || named) useStatus.setState({ ...(moved && { remote }), ...(named && { owners: known }) })
+    // A card open here can be answered on another device. A chat that waits is waiting on one of them, at least.
+    for (const { id, profile } of Object.values(useChats.getState().chats))
+      void checkCards(id, remote[agentIdOn(hermesOf(profile), id)]?.status === 'waiting' ? 1 : 0)
     const unknown = new Set(Object.keys(remote).filter(id => !known[id]).map(hermesOf))
     if (unknown.size) await lookUpOwners(unknown)
     for (const { server, profiles, list, valid } of lists) if (!profiles && !list.partial && valid()) sure.add(server)

@@ -614,8 +614,12 @@ Every one of these arrives as `{"jsonrpc":"2.0","id":"srq-<12hex>","method":<m>,
 - If the request times out, or is cancelled by an interrupt, the server sends the event
   `request.cancel {id, method, reason}` with `reason` `timeout` or `interrupted`. Remove the card.
   A late answer is silently dropped.
+- **Every client attached to the session gets the request, under the same `id`. The first answer closes it, and
+  the others aren't told.** Only an answer through `approval.respond` sends every client a `request.cancel`, with
+  `reason` `resolved`. (Where the gateway keeps the chat, it tells them all of any answer: `approval.settled` for an
+  approval, `request.cancel` with `resolved` for the rest.) [live]
 - Unanswered requests come back in `open_requests` from `session.resume`, `session.activate` and
-  `session.events.since`.
+  `session.events.since`. When there are none, `session.resume` leaves it out and `session.events.since` says `[]`.
 
 ### 5.1 `approval`  [live]
 

@@ -616,8 +616,11 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         const running = res.running === true
         const live = running ? await inflight(sid, str(res.replay_epoch)) : undefined
         if (!running) chat(sid).have.clear()
-        for (const p of (res.prompts as Params[] | undefined) ?? []) asked(sid, p, true)
-        return { ...res, status: running ? 'working' : 'idle', ...(live && { inflight: live }) } as T
+        const prompts = (res.prompts as Params[] | undefined) ?? []
+        for (const p of prompts) asked(sid, p, true)
+        // All it still waits on, as the dashboard lists it: the gateway keeps the agent's own questions apart.
+        const open_requests = [...((res.open_requests as Params[] | undefined) ?? []), ...prompts.map((p) => ({ id: p.prompt_id, method: p.kind }))]
+        return { ...res, open_requests, status: running ? 'working' : 'idle', ...(live && { inflight: live }) } as T
       }
 
       case 'session.active_list': {

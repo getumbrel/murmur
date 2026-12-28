@@ -63,6 +63,7 @@ And three that aren't patches of their own:
 | **The main chat's pin** | Doesn't say whether it's pinned | `withLastMoves` too | Test |
 | **The newest chat** | Counts one with nothing said in it | The newest that has something: `placeLastChats` in `src/state/agents.ts` | Test in `agents` ("shows the newest chat something was said in") |
 | **A chat waiting on you** | Moves its time on every minute, as if something were new | Keeps its place, and is no news: `settledAt` and `useActivityHeard` in `src/state/status.ts`, `server/said.ts` | Test in `questions` |
+| **A card answered on another device** | Doesn't tell your others, where its dashboard keeps the chats | They ask what's still open: `checkCards` in `src/state/chats.ts` | Test in `side-by-side` (with `HERMES_SESSIONS=legacy`) |
 | **A step that needs your OK** | Doesn't say which rule asked, or which of the agent's steps it's for | Told from its words: `shared/approval-text.ts`, `shared/browser-approval.ts`, `shared/write-approval.ts` | Test in `approvals` |
 | **How hard an agent thinks** | Sets it only from inside one of the agent's chats | Written into the agent's settings: `setThinkingDefault` in `src/hermes/compat.ts` | Test |
 | **Hidden thinking** | Saves it anyway, and still sends it in chats already open | Left out wherever a chat is drawn: `src/state/thinking.ts` | Test in `models` |

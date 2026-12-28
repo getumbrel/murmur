@@ -616,17 +616,24 @@ describe('the agent’s questions', () => {
     expect(h.asked('clarify.respond')).toEqual([{ session_id: 's1', prompt_id: 'p2', execution_generation: 4, answer: 'A, B' }])
   })
 
-  it('brings back those still waiting when a chat is opened, as brought back', async () => {
+  it('brings back those still waiting when a chat is opened, as brought back, and lists all that wait', async () => {
     const h = hermes({
-      'session.resume': {
-        session_id: 's1',
-        running: true,
-        prompts: [{ kind: 'approval', prompt_id: 'p1', execution_generation: 2, command: 'ls', choices: ['once', 'deny'] }],
-      },
+      'session.resume': [
+        {
+          session_id: 's1',
+          running: true,
+          prompts: [{ kind: 'approval', prompt_id: 'p1', execution_generation: 2, command: 'ls', choices: ['once', 'deny'] }],
+          open_requests: [{ id: 'srq-1', method: 'secret', params: { session_id: 's1' } }],
+        },
+        { session_id: 's1', running: false, prompts: [] },
+      ],
     })
     const prompts: Prompt[] = []
-    await gatewayWire(h.send, { prompt: (p) => prompts.push(p) }).call('session.resume', { session_id: 's1' })
+    const wire = gatewayWire(h.send, { prompt: (p) => prompts.push(p) })
+    const listed = async () => (await wire.call<{ open_requests: { id: string }[] }>('session.resume', { session_id: 's1' })).open_requests.map((r) => r.id)
+    expect(await listed()).toEqual(['srq-1', 'p1'])
     expect(prompts).toMatchObject([{ id: 'p1', replayed: true }])
+    expect(await listed()).toEqual([])
   })
 
   it('come with what would change in a file, when they’re asked and when they’re brought back', async () => {

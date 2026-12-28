@@ -94,6 +94,9 @@ describe('approval', () => {
     expect((complete.payload as { result: unknown }).result).toMatchObject(results[0] === 'accepted' ? { exit_code: command.startsWith('find') ? 1 : 0 } : { status: 'blocked' })
     await mine.until('the reply', () => mine.of(runtime).find((e) => e.type === 'message.complete'))
     expect(await answer(ask.key)).toBe('stale')
+    // A page showing the card hears it was answered, not given up on (src/state/chats.ts request.cancel).
+    const cancelled = mine.of(runtime).filter((e) => e.type === 'request.cancel').map((e) => e.payload)
+    expect(cancelled).toMatchObject([{ id: request.id, reason: GATEWAY ? 'settled' : 'resolved' }])
   })
 
   it('blocks the command when denied, and says so in the tool result', async () => {

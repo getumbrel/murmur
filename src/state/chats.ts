@@ -936,6 +936,8 @@ type ResumeResult = {
   todo_state?: { todos?: unknown; revision?: number } | null
   /** An app the agent asked to connect, still waiting on the person (state/hosted-apps-chat.ts). */
   pending_connection?: ConnectionRequestPayload | null
+  /** The cards still waiting on the person. (The dashboard leaves it out when there are none.) */
+  open_requests?: OpenRequest[]
 }
 
 const opening = new Map<string, Promise<void>>()
@@ -1228,6 +1230,7 @@ async function resume(id: string, first: boolean) {
   const wasBusy = isBusy(chat)
   const turns = chat.turns ?? 0
   const started = turnBegan.get(id)
+  const up = cardsUp(chat)
   attaching++
   let res: ResumeResult
   try {
@@ -1260,8 +1263,9 @@ async function resume(id: string, first: boolean) {
   const stopped = !busy && !fresher && stoppingReply.has(id)
   const before = new Set(getChat(id)?.items.map((i) => i.id))
   patch(id, (c) => {
+    const here = stillAsked(id, c.items, up, res.open_requests)
     // Steps from history with no result are still going only if the turn is.
-    let items = busy ? c.items : fresher ? stepsDone(c.items) : callsOver(id, c.items)
+    let items = busy ? here : fresher ? stepsDone(here) : callsOver(id, here)
     // A reply was mid-stream when we arrived: show what it has so far.
     // (On a reconnect, the replayed events carry it instead.)
     const seen = c.preview?.at(-1)
@@ -3852,6 +3856,56 @@ export function answerSecret(id: string, requestId: string, value: string) {
   }))
 }
 
+// ── Cards answered on another device ────────────────────────────────────────
+
+/** One of Hermes's own lists of what a chat waits on: a card, by its request. */
+type OpenRequest = { id?: unknown }
+
+/** The cards waiting for you in a chat, by request. */
+const cardsUp = (chat: Chat) => new Set(chat.items.filter(isAsking).map((i) => i.requestId))
+
+/**
+ * What's here without the cards answered on another device: the ones that were `up` as Hermes was asked what the
+ * chat waits on, and aren't in its answer. (One that came since may only be too new for it.) What the agent does
+ * next shows what was said.
+ */
+function stillAsked(id: string, items: ChatItem[], up: Set<string>, open: OpenRequest[] = []) {
+  const waiting = new Set(open.map((r) => r.id))
+  return items.filter((i) => {
+    if (!isAsking(i) || !up.has(i.requestId) || waiting.has(i.requestId)) return true
+    const key = requestKey(id, i.requestId)
+    if (i.kind === 'approval') rememberApproval(id, i.requestId, requests.get(key)?.params.execution_generation)
+    requests.delete(key)
+    return false
+  })
+}
+
+/**
+ * Where the dashboard keeps the chats, nothing tells a page that another one answered a card it shows too, so what
+ * the chat still waits on is asked: as a step or the reply ends, and as the chats under way are listed
+ * (state/status.ts), if more cards are up than the list `accounts` for. (A gateway tells every page itself.)
+ */
+export async function checkCards(id: string, accounts = 0) {
+  const chat = getChat(id)
+  const up = chat && cardsUp(chat)
+  const hermes = hermesOfChat(id)
+  if (!up || up.size <= accounts || !chat.runtimeId || joining.has(id) || chatModel(hermes) !== 'legacy') return
+  const valid = stillHere(id, hermes)
+  const { open_requests: open } = await rpc<{ open_requests?: OpenRequest[] }>(
+    'session.events.since',
+    { session_id: chat.runtimeId, last_seen: Number.MAX_SAFE_INTEGER },
+    undefined,
+    hermes,
+    valid,
+  ).catch(() => ({ open_requests: undefined }))
+  if (!open || !valid() || getChat(id)?.runtimeId !== chat.runtimeId) return
+  patch(id, (c) => {
+    const items = stillAsked(id, c.items, up, open)
+    if (items.length === c.items.length) return
+    return { items, status: c.status === 'waiting' && !hasPending(items) ? 'working' : c.status }
+  })
+}
+
 const trimmed = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
 
 // A settlement can arrive before the replay it closes. Bind an
@@ -3960,6 +4014,8 @@ function onServerRequest(req: ServerRequest) {
     if (shown?.kind === 'clarify' && question && question.key === shown.question?.key) return true
     card = { kind: 'clarify', id: uid('q'), requestId: req.id, question, questions, status: 'pending', speaker }
   }
+  // Handed over again with nothing about it changed (Hermes does whenever it's asked what's still open): it stays as it is.
+  if (shown && JSON.stringify(shown) === JSON.stringify(card)) return true
   // Routines are suggested under the whole reply, which holds only for your answer.
   const said = (c: Chat) => (card.kind === 'approval' && underReply(card) ? sealAssistant(c.items) : c.items)
   patch(id, (c) => ({
@@ -4634,11 +4690,10 @@ function onEvent(ev: GatewayEvent) {
 
     case 'request.cancel': {
       const reqId = String(payload.id ?? '')
-      // A question the agent gave up waiting on stays, saying so; one withdrawn otherwise (stopped, or
-      // answered with a message) goes. So does one answered on another device (a gateway Hermes says
-      // so: it's settled): what the agent does next shows the answer.
+      // A card the agent gave up waiting on stays, saying so. One that ended any other way goes: answered on another
+      // device, from a locked phone or in another app, stopped, or withdrawn (you said something else instead). What
+      // comes next in the chat shows which.
       const missed = payload.reason === 'timeout'
-      const elsewhere = payload.reason === 'settled'
       if (ev.hermes && ev.hermes !== hermesOfChat(id)) return
       const open = requests.get(requestKey(id, reqId))
       if (payload.method === 'approval' || open?.method === 'approval') {
@@ -4650,14 +4705,7 @@ function onEvent(ev: GatewayEvent) {
       requests.delete(requestKey(id, reqId))
       return patch(id, (c) => ({
         status: c.status === 'waiting' && !stillWaiting(c, reqId) ? 'working' : c.status,
-        items: c.items.flatMap((i) => {
-          if ((i.kind === 'approval' || i.kind === 'secret') && i.requestId === reqId && i.status === 'pending')
-            // (A routine's suggestion goes too when you say something else instead: it's withdrawn, not late.)
-            return elsewhere || (i.kind === 'approval' && i.routine && !missed) ? [] : late(i)
-          if (i.kind === 'clarify' && i.requestId === reqId && i.status === 'pending')
-            return missed ? [{ ...i, status: 'missed' as const }] : []
-          return [i]
-        }),
+        items: c.items.flatMap((i) => (!isAsking(i) || i.requestId !== reqId ? [i] : missed ? late(i) : [])),
       }))
     }
 
@@ -4705,14 +4753,18 @@ function onEvent(ev: GatewayEvent) {
   }
 }
 
+type Asking = Extract<ChatItem, { kind: 'approval' | 'clarify' | 'secret' }>
+
 /** A card that's waiting for you: an approval, a question, or a masked field. */
-const isAsking = (i: ChatItem): i is Extract<ChatItem, { kind: 'approval' | 'clarify' | 'secret' }> =>
-  (i.kind === 'approval' || i.kind === 'clarify' || i.kind === 'secret') && i.status === 'pending'
+const isAsking = (i: ChatItem): i is Asking => (i.kind === 'approval' || i.kind === 'clarify' || i.kind === 'secret') && i.status === 'pending'
 
 const hasPending = (items: ChatItem[]) => items.some(isAsking)
 
 /** One you didn't answer in time says so, but not Hermes's own offer of a routine: nobody asked for it, so it just goes. */
-const late = (i: Extract<ChatItem, { kind: 'approval' | 'secret' }>): ChatItem[] => (i.kind === 'approval' && isOffer(i.routine) ? [] : [{ ...i, status: 'expired' }])
+function late(i: Asking): ChatItem[] {
+  if (i.kind === 'clarify') return [{ ...i, status: 'missed' }]
+  return i.kind === 'approval' && isOffer(i.routine) ? [] : [{ ...i, status: 'expired' }]
+}
 
 /** Side questions, command cards and what waits for the reply to end sit beside the conversation: a reply carries on past them. */
 const isSide = (i: ChatItem) => i.kind === 'aside' || i.kind === 'command' || i.kind === 'next'
@@ -4897,6 +4949,9 @@ function reclaimed(runtimeId: string, hermes = firstHermes()) {
   if (viewing.has(chat.id) || isBusy(chat)) reattach(chat.id)
 }
 
+/** What says the agent may have had an answer a card here is still waiting for. */
+const MOVED_ON = new Set<string>(['tool.complete', 'message.complete', 'error'])
+
 let wired = false
 
 export function wireChats() {
@@ -4947,6 +5002,8 @@ export function wireChats() {
   // (A Hermes's first word, on this page's first connection to it, changes nothing.)
   gateway.onModel((_model, hermes, was) => was && changedKind(hermes))
   gateway.onEvent((ev) => {
+    const id = MOVED_ON.has(ev.type) && ev.session_id && chatOfLive(ev.session_id, ev.hermes)
+    if (id) void checkCards(id)
     if (ev.type === 'session.reclaimed') reclaimed(String((ev as { payload?: P }).payload?.session_id ?? ''), ev.hermes)
     if (ev.type === 'approval.cancelled') cancelApprovals((ev as { payload?: P }).payload ?? {}, ev.hermes)
   })
