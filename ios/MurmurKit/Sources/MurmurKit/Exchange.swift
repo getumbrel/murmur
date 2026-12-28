@@ -30,6 +30,8 @@ final class Exchange: @unchecked Sendable {
   private var unregistered = false
   /// The request is its head alone: nothing more is read from whoever sent it.
   private var headOnly = false
+  /// Whoever sent it said along with it that there's no more to come. A connection can't be read past that.
+  private var saidAll = false
   /// True for guarded unauthenticated OAuth/SSO return requests (strict header & Set-Cookie isolation).
   private var unauthenticatedReturn = false
   /// Follows the answer's body to its end. Nil after an upgrade, which ends when either side hangs up.
@@ -82,6 +84,7 @@ final class Exchange: @unchecked Sendable {
         headTimer = nil
         request = head
         pending = rest
+        saidAll = end == .eof
         buffer = Data()
         downScanOffset = 0
         route()
@@ -393,6 +396,7 @@ final class Exchange: @unchecked Sendable {
   /// The request's body, and after an upgrade whatever the page says: on to Murmur as it comes.
   /// Clean client FIN half-closes only the upstream write side so in-flight responses and half-closed WebSockets finish cleanly.
   private func pumpUp() {
+    if saidAll { up?.finishWriting(); return }
     down.read { [self] data, end in
       guard !over, let up else { return }
       switch end {

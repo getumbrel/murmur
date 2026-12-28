@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import MurmurKit
 
@@ -696,6 +697,38 @@ final class RelayTests: XCTestCase {
     }
     XCTAssertEqual(response?.status, 200)
     XCTAssertEqual(response?.text, "got:half-closed")
+  }
+
+  /// A request and its end can also arrive in one piece, as they do when this device is busy.
+  func testTheEndOfARequestCanComeAlongWithIt() async throws {
+    let upstairs = try Upstairs()
+    addTeardownBlock { upstairs.stop() }
+    upstairs.answer { _, body, wire in
+      upstairs.queue.asyncAfter(deadline: .now() + 0.15) {
+        wire.write(Upstairs.response(200, [], Data("got:\(String(decoding: body, as: UTF8.self))".utf8))) { _ in wire.finish() }
+      }
+    }
+    let relay = try relay(to: upstairs)
+    let page = Page(relay: relay)
+    var head = page.head("POST", "/hermes/api/echo", [.init("Origin", "http://\(page.host)")])
+    head.set("Content-Length", "8")
+    let connection = NWConnection(host: "127.0.0.1", port: .init(rawValue: relay.port)!, using: .tcp)
+    connection.start(queue: Page.queue)
+    connection.send(content: head.serialized + Data("together".utf8), contentContext: .finalMessage, isComplete: true, completion: .idempotent)
+
+    let said: String = await withCheckedContinuation { continuation in
+      let wire = Wire(connection)
+      var buffer = Data()
+      func more() {
+        wire.read { data, end in
+          buffer.append(data)
+          end == .none ? more() : continuation.resume(returning: String(decoding: buffer, as: UTF8.self))
+        }
+      }
+      more()
+    }
+    XCTAssertTrue(said.hasPrefix("HTTP/1.1 200"), said)
+    XCTAssertTrue(said.hasSuffix("got:together"), said)
   }
 
   func testCrossServerCallbacksAreIgnoredAfterSwitchingServers() async throws {
