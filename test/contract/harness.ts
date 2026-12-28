@@ -9,6 +9,8 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { MIN_HERMES_VERSION } from '../../server/hermes.ts'
+import { chatModelOf } from '../../shared/chat-wire.ts'
+import { MODELS } from './fake-model.ts'
 
 const run = promisify(execFile)
 const root = fileURLToPath(new URL('../..', import.meta.url))
@@ -41,7 +43,7 @@ function hermesImage({ pinned = false } = {}) {
   return `nousresearch/hermes-agent:${version}`
 }
 
-const freePort = () =>
+export const freePort = () =>
   new Promise<number>((resolve, reject) => {
     const server = createServer()
     server.once('error', reject)
@@ -79,7 +81,7 @@ async function until<T>(what: string, timeoutMs: number, check: () => Promise<T 
  */
 export const MAIL_PLUGIN = process.env.MURMUR_MAIL_PLUGIN?.trim() || ''
 
-async function mailPlugin(): Promise<{ dir: string; done: () => void } | null> {
+async function mailPlugin(name: string): Promise<{ dir: string; done: () => void } | null> {
   if (!MAIL_PLUGIN || MAIL_PLUGIN === 'add') return null
   if (MAIL_PLUGIN !== 'pinned') return { dir: resolve(MAIL_PLUGIN), done: () => {} }
   const pinned = hermesImage({ pinned: true })
@@ -87,7 +89,7 @@ async function mailPlugin(): Promise<{ dir: string; done: () => void } | null> {
   // The folder becomes the plugin's in Hermes, which must read it: it skips a plugin it can't, and then
   // installs nothing on demand either (such as ElevenLabs's SDK).
   chmodSync(dir, 0o755)
-  const holder = `murmur-contract-plugin-${process.pid}`
+  const holder = `${name}-plugin`
   try {
     await run('docker', ['rm', '-fv', holder]).catch(() => {})
     await run('docker', ['create', '--name', holder, pinned], { maxBuffer: 1 << 20 })
@@ -129,11 +131,10 @@ export type HermesContainer = { name: string; image: string; url: string; webapp
  * built-in Hermes in umbrel/murmur/docker-compose.yml. The gateway serves
  * Hermes's Webapp too, behind the same sign-in, as people's own may.
  */
-export async function startHermes(image = hermesImage()): Promise<HermesContainer> {
-  const name = `murmur-contract-${process.pid}`
+export async function startHermes(image = hermesImage(), name = `murmur-contract-${process.pid}`): Promise<HermesContainer> {
   const [port, webappPort] = [await freePort(), await freePort()]
   await run('docker', ['rm', '-fv', name]).catch(() => {})
-  const plugin = await mailPlugin()
+  const plugin = await mailPlugin(name)
   await run('docker', [
     'create', '--name', name,
     '-p', `127.0.0.1:${port}:9119`,
@@ -189,12 +190,12 @@ export async function startHermes(image = hermesImage()): Promise<HermesContaine
 
 export type MurmurServer = { url: string; output: () => string; stop: () => Promise<void> }
 
-/** Murmur's server, pinned to that Hermes and signed in with its password, from a fresh data folder. */
-export async function startMurmur(hermesUrl: string, dataDir: string): Promise<MurmurServer> {
+/** Murmur's server, pinned to that Hermes and signed in with its password, from a fresh data folder. `from` is the checkout it's in. */
+export async function startMurmur(hermesUrl: string, dataDir: string, env: NodeJS.ProcessEnv = {}, from = root): Promise<MurmurServer> {
   const port = await freePort()
   let output = ''
   const child: ChildProcess = spawn(process.execPath, ['server/index.ts'], {
-    cwd: root,
+    cwd: from,
     env: {
       PATH: process.env.PATH,
       PORT: String(port),
@@ -202,6 +203,7 @@ export async function startMurmur(hermesUrl: string, dataDir: string): Promise<M
       HERMES_URL: hermesUrl,
       HERMES_USERNAME,
       HERMES_PASSWORD,
+      ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -222,4 +224,62 @@ export async function startMurmur(hermesUrl: string, dataDir: string): Promise<M
     throw error
   }
   return { url, output: () => output, stop }
+}
+
+/** Connects the scripted model as the main agent's, as onboarding's connectLocal does (src/state/models.ts). */
+export async function connectModel(murmur: string, baseUrl: string) {
+  const res = await fetch(`${murmur}/hermes/api/providers/custom-endpoints`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id: '', name: 'Fake model', base_url: baseUrl, model: MODELS[0], models: MODELS, make_default: true }),
+  })
+  if (!res.ok) throw new Error(`Couldn’t connect the fake model: ${res.status} ${await res.text()}`)
+}
+
+/** What a connection says first (shared/chat-wire.ts): where the chats are, or nothing if it's closed before it says (undefined). */
+async function firstWord(murmur: string): Promise<'legacy' | 'gateway' | undefined> {
+  const ws = new WebSocket(`${murmur.replace(/^http/, 'ws')}/hermes/api/ws`)
+  try {
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve('legacy'), 65_000)
+      ws.addEventListener('error', () => reject(new Error('Couldn’t reach Hermes’s socket')))
+      ws.addEventListener('close', () => {
+        clearTimeout(timer)
+        resolve(undefined)
+      })
+      ws.addEventListener('message', (m) => {
+        const frame = JSON.parse(String(m.data)) as { method?: string; params?: { type?: string; payload?: unknown } }
+        if (frame.method !== 'event' || frame.params?.type !== 'gateway.ready') return
+        clearTimeout(timer)
+        resolve(chatModelOf(frame.params.payload))
+      })
+    })
+  } finally {
+    ws.close()
+  }
+}
+
+/**
+ * Where the Hermes under test keeps its chats. The dashboard hands each
+ * connection to its gateway once it can reach it, holding it till then, and
+ * closes it if it can't (one that can't run a gateway at all, or is set to,
+ * keeps the chats itself). So ask until a connection is handed over, or the
+ * dashboard says where they are.
+ */
+export async function kindOf(murmur: string): Promise<'legacy' | 'gateway'> {
+  const end = Date.now() + 180_000
+  for (;;) {
+    const kind = await firstWord(murmur).catch(() => undefined)
+    if (kind === 'gateway' || (kind === 'legacy' && !(await handsOver(murmur)))) return kind
+    if (Date.now() > end) return kind ?? 'legacy'
+    await sleep(2000)
+  }
+}
+
+/** The dashboard is to hand its chats to its gateway, and hasn't fallen back to keeping them itself. */
+async function handsOver(murmur: string): Promise<boolean> {
+  const status = (await (await fetch(`${murmur}/hermes/api/status`)).json().catch(() => ({}))) as {
+    session_relay?: { mode?: string; state?: string } | null
+  }
+  return status.session_relay?.mode === 'gateway' && status.session_relay.state !== 'local'
 }

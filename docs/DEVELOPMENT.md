@@ -40,8 +40,10 @@ MURMUR_HERMES_KEY_URL=http://localhost:9120 MURMUR_HERMES_KEY=murmur-dev-webapp-
 | `npm run build` | Typecheck, then build the app into `dist/` |
 | `npm test` | The unit tests (Vitest). Those that open a page in a real browser are skipped until `npx playwright install chromium` has fetched one |
 | `npm run test:contract` | The Hermes contract suite, against a real Hermes in Docker (below) |
+| `node dev/devices/ask.ts iphone android` | See a change on phones, tablets, a watch, the Mac app or umbrelOS, on GitHub's machines ([`DEVICES.md`](DEVICES.md)) |
 | `npm start` | Serve `dist/` and proxy Hermes, the same way production does |
 | `node scripts/shot.mjs <url> <out.png> [w] [h] [dark\|light]` | Take a screenshot with Playwright |
+| `node dev/devices/run.ts browser browser-phone --before` | Go through Murmur on a Hermes of its own, with and without your change, and put pictures of both side by side: at a computer's size and a phone's, in light and dark. Your own script says where to go ([`DEVICES.md`](DEVICES.md#a-script)) |
 
 ### Server environment
 
@@ -165,6 +167,8 @@ npm run android:shell                  # the app's own page, into android/app/sr
 open ios/Murmur.xcodeproj              # then Run, on a simulator
 (cd ios/MurmurKit && swift test)       # the relay's tests, on this Mac
 ```
+
+To see a change in either app without Xcode or the Android SDK, ask GitHub's machines for a run: [`DEVICES.md`](DEVICES.md).
 
 ## Deploy
 

@@ -362,7 +362,7 @@ To work on it in the Simulator, run the forwarder with `MURMUR_PUSH_SIMULATOR=<t
 
 ## Develop
 
-You need Xcode 27.1 or newer (the project uses synchronized folders and iOS 27 window-shape APIs for folding iPhones) and Node, as for the rest of Murmur.
+You need Xcode 27.1 or newer (the project uses synchronized folders and iOS 27 window-shape APIs for folding iPhones) and Node, as for the rest of Murmur. Without a Mac, or to leave it free, a change can be seen on all of these devices on GitHub's: [`DEVICES.md`](DEVICES.md).
 
 ```sh
 npm run ios:shell                 # builds the app's own page into ios/Shell/
@@ -389,7 +389,7 @@ For the companion, install the matching watchOS simulator runtime and pair an iP
 
 ### Pictures of the island and the Lock Screen
 
-[`ios/tools/live-shots`](../ios/tools/live-shots/README.md) makes a phone of its own, installs the debug build and takes each picture in light and dark. It can also record a change and lay out the frames side by side. On the Duo it folds and unfolds the same phone and takes each picture from the display that's on. No connection is needed. Only on a Simulator launched with `MURMUR_SHOTS=1` does `DebugLive` also take `sample` in the file above to start a call or work locally.
+[`ios/tools/live-shots`](../ios/tools/live-shots/README.md) makes a phone of its own, installs the debug build and takes each picture in light and dark. It can also record a change and lay out the frames side by side. On the Duo it folds and unfolds the same phone and takes each picture from the display that's on. No connection is needed. Only on a Simulator launched with `MURMUR_SHOTS=1` does `DebugLive` also take `sample` in the file above to start a call or work locally. Without a Mac, a script can put one up on GitHub's ([`DEVICES.md`](DEVICES.md#a-script)).
 
 ### Without a simulator
 

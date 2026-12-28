@@ -93,6 +93,8 @@ MURMUR_SMOKE=1 MURMUR_USER_DATA="$(mktemp -d)" desktop/release/mac-arm64/Murmur.
 node desktop/scripts/smoke.ts desktop/release/mac-arm64/Murmur.app/Contents/MacOS/Murmur shot.png
 ```
 
+To see the Mac app connect to a Hermes and be used, from any computer, ask GitHub's Macs for it: `node dev/devices/ask.ts mac` ([`DEVICES.md`](DEVICES.md)).
+
 The unpacked apps are `desktop/release/mac/Murmur.app` for Intel Macs, `win-unpacked/Murmur.exe` and `linux-unpacked/murmur`. On Ubuntu 24.04, an unpacked build needs `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` before Chromium's sandbox will start. The `.deb` and AppImage don't.
 
 Playwright's `_electron` can't drive a release build because its fuses turn off the Node inspector. `smoke.ts` attaches over Chromium's DevTools protocol instead (`--remote-debugging-port`).

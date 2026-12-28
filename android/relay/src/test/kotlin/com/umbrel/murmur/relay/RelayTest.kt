@@ -1184,7 +1184,8 @@ class ListenerTest : Quick() {
     assertFailsWith<IOException> { Socket().use { it.connect(InetSocketAddress(other, relay.port), 1_000) } }
 
     relay.stop()
-    assertFailsWith<ConnectException> { Socket(LOCALHOST, relay.port).close() }
+    // Linux gives the port up a moment later, once the thread that waited there has woken.
+    eventually("nothing listens there") { runCatching { Socket(LOCALHOST, relay.port).close() }.exceptionOrNull() is ConnectException }
     relay.start()
     assertEquals(200, Page(relay).get("/__app/api/state", listOf(header("Sec-Fetch-Site", "same-origin")))?.status)
   }

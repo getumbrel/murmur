@@ -105,7 +105,7 @@ As on iPhone (IOS.md, "Notifications"): the app signs up for each Murmur's notif
 
 ## Develop
 
-You need JDK 21, the Android SDK with platform 37 and build-tools 37, and Node, as for the rest of Murmur.
+You need JDK 21, the Android SDK with platform 37 and build-tools 37, and Node, as for the rest of Murmur. Without them, a change can be seen on an emulator on GitHub's machines: [`DEVICES.md`](DEVICES.md).
 
 ```sh
 npm run android:shell                         # the app's own page, into android/app/src/main/assets/shell

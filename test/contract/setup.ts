@@ -6,9 +6,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestProject } from 'vitest/node'
-import { MODELS, startFakeModel } from './fake-model'
-import { MAIL_PLUGIN, isUmbrelImage, startHermes, startMurmur } from './harness'
-import { chatModelOf } from '../../shared/chat-wire.ts'
+import { startFakeModel } from './fake-model'
+import { MAIL_PLUGIN, connectModel, isUmbrelImage, kindOf, startHermes, startMurmur } from './harness'
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -19,54 +18,6 @@ declare module 'vitest' {
     /** The Hermes container, directly (only the sign-in tests skip Murmur). */
     hermes: { image: string; version: string; url: string; webapp: string; container: string; kind: 'legacy' | 'gateway' }
   }
-}
-
-/** What a connection says first (shared/chat-wire.ts): where the chats are, or nothing if it's closed before it says (undefined). */
-async function firstWord(murmur: string): Promise<'legacy' | 'gateway' | undefined> {
-  const ws = new WebSocket(`${murmur.replace(/^http/, 'ws')}/hermes/api/ws`)
-  try {
-    return await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => resolve('legacy'), 65_000)
-      ws.addEventListener('error', () => reject(new Error('Couldn’t reach Hermes’s socket')))
-      ws.addEventListener('close', () => {
-        clearTimeout(timer)
-        resolve(undefined)
-      })
-      ws.addEventListener('message', (m) => {
-        const frame = JSON.parse(String(m.data)) as { method?: string; params?: { type?: string; payload?: unknown } }
-        if (frame.method !== 'event' || frame.params?.type !== 'gateway.ready') return
-        clearTimeout(timer)
-        resolve(chatModelOf(frame.params.payload))
-      })
-    })
-  } finally {
-    ws.close()
-  }
-}
-
-/**
- * Where the Hermes under test keeps its chats. The dashboard hands each
- * connection to its gateway once it can reach it, holding it till then, and
- * closes it if it can't (one that can't run a gateway at all, or is set to,
- * keeps the chats itself). So ask until a connection is handed over, or the
- * dashboard says where they are.
- */
-async function kindOf(murmur: string): Promise<'legacy' | 'gateway'> {
-  const end = Date.now() + 180_000
-  for (;;) {
-    const kind = await firstWord(murmur).catch(() => undefined)
-    if (kind === 'gateway' || (kind === 'legacy' && !(await handsOver(murmur)))) return kind
-    if (Date.now() > end) return kind ?? 'legacy'
-    await new Promise((resolve) => setTimeout(resolve, 2000))
-  }
-}
-
-/** The dashboard is to hand its chats to its gateway, and hasn't fallen back to keeping them itself. */
-async function handsOver(murmur: string): Promise<boolean> {
-  const status = (await (await fetch(`${murmur}/hermes/api/status`)).json().catch(() => ({}))) as {
-    session_relay?: { mode?: string; state?: string } | null
-  }
-  return status.session_relay?.mode === 'gateway' && status.session_relay.state !== 'local'
 }
 
 const LOGS = 'test-results/contract'
@@ -100,13 +51,7 @@ export default async function setup(project: TestProject) {
 
   try {
     const forHermes = `http://host.docker.internal:${model.port}/v1`
-    // What onboarding's connectLocal sends (src/state/models.ts).
-    const res = await fetch(`${murmur.url}/hermes/api/providers/custom-endpoints`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id: '', name: 'Fake model', base_url: forHermes, model: MODELS[0], models: MODELS, make_default: true }),
-    })
-    if (!res.ok) throw new Error(`Couldn’t connect the fake model: ${res.status} ${await res.text()}`)
+    await connectModel(murmur.url, forHermes)
 
     project.provide('murmur', murmur.url)
     project.provide('model', { local: `http://127.0.0.1:${model.port}`, forHermes })

@@ -111,15 +111,19 @@ const thoughtFor = (body: Body) => (body.tools?.length ? newestAsk(body).match(/
 /** What it writes beside a tool it calls, if the newest message has it write something. */
 const asideFor = (body: Body) => newestAsk(body).match(/\[\[aside:\s*([\s\S]*?)\]\]/)?.[1].trim()
 
+/** What it answers to these exact words, for pictures and recordings, where a directive would show (dev/devices/home.ts). */
+export type Line = { text: string; title?: string; delayMs?: number }
+
 /** What to answer, from the newest message Hermes sent. Exported for the suite's own unit test. */
-function decide(body: Body): Reply {
+function decide(body: Body, lines: ReadonlyMap<string, Line>): Reply {
   const messages = body.messages ?? []
   const last = messages.at(-1)
+  const lineIn = (words: string) => [...lines].find(([ask]) => words.includes(ask))?.[1]
   if (!body.tools?.length) {
     // A side call: a title, or Hermes summarizing the chat (which quotes it).
     const chat = messages.map((m) => textOf(m.content)).join('\n')
     const waitMs = Number(chat.match(/\[\[slow summary:\s*(\d+)\s*\]\]/)?.[1] ?? 0)
-    return { kind: 'text', text: 'Contract test', waitMs: waitMs || undefined }
+    return { kind: 'text', text: lineIn(chat)?.title ?? 'Contract test', waitMs: waitMs || undefined }
   }
 
   // Several tools in a row: the next one for each result Hermes has sent back this turn.
@@ -144,6 +148,8 @@ function decide(body: Body): Reply {
     const before = textOf(messages.slice(0, userAt).findLast((m) => m.role === 'user')?.content)
     return { kind: 'text', text: before.match(/\[\[again:\s*(\{[\s\S]*?\})\s*\]\]/)?.[1] ?? 'NONE' }
   }
+  const line = lineIn(lastUser)
+  if (line) return { kind: 'text', text: line.text, delayMs: line.delayMs }
   const silent = /\[\[silent\]\]/.test(lastUser)
   if (last?.role === 'tool' && !step) return { kind: 'text', text: silent ? '[SILENT]' : '[[tool done]]' }
 
@@ -244,7 +250,7 @@ function cards(message: Rpc): unknown {
   return message.id === undefined ? null : { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } }
 }
 
-export async function startFakeModel(port = 0) {
+export async function startFakeModel(port = 0, lines: ReadonlyMap<string, Line> = new Map()) {
   const requests: { path: string; body: Body; auth?: string }[] = []
   /** How often each `[[limit: s xN name]]` has been turned away, by name. */
   const turnedAway = new Map<string, number>()
@@ -293,7 +299,7 @@ export async function startFakeModel(port = 0) {
       if (req.method !== 'POST' || path !== '/v1/chat/completions') return send(404, { error: { message: `No route ${req.method} ${path}` } })
 
       requests.push({ path: asked, body, ...(auth && { auth }) })
-      let reply = decide(body)
+      let reply = decide(body, lines)
       if (reply.kind === 'limit' && reply.times != null) {
         const met = turnedAway.get(reply.key) ?? 0
         if (met >= reply.times) reply = { kind: 'text', text: 'The limit has lifted.' }

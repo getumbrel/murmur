@@ -149,7 +149,7 @@ Sharing into Murmur from other apps and Home Screen widgets are still to come.
 
 ## Working on them
 
-`IOS.md` and `ANDROID.md` each have a Develop section. What they don't say:
+`IOS.md` and `ANDROID.md` each have a Develop section, and [`DEVICES.md`](DEVICES.md) has how to see a change on every device without any of it here. What they don't say:
 
 - **Tools.** The iPhone app requires Xcode 27.1+ (built with Xcode 27.2 against iOS 27) for its folding-phone window-shape SDK calls, so an older Xcode won't build it. Android wants JDK 21 and the SDK's platform 37 (Gradle 9.9, Kotlin 2.5, both through the wrapper).
 - **Build the app's own page first**: `npm run ios:shell`, `npm run android:shell`. Both outputs are ignored by git.
