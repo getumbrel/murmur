@@ -925,7 +925,8 @@ describe('a helper sent off', () => {
       socket.of(runtime).filter((e) => e.type === 'message.complete').at(2),
     )
     await socket.request('message.react', { session_id: runtime, newest_role: 'assistant', emoji: '❤️' })
-    await turn(socket, runtime, midReply ? 'And now? [[tool: terminal {"command":"echo hi"}]] [[tokens: 230000 once]]' : 'And now? [[say: Done]] [[tokens: 230000]]')
+    // (Hermes writes a summary while the step runs, and puts it off if the step is done first: this one takes its time.)
+    await turn(socket, runtime, midReply ? 'And now? [[tool: terminal {"command":"sleep 2"}]] [[tokens: 230000 once]]' : 'And now? [[say: Done]] [[tokens: 230000]]')
     await turn(socket, runtime, 'Thanks [[say: Sure]]')
 
     const path = `/api/sessions/${stored}/messages?${q('default')}&order=latest&limit=500&include_compacted=true`
