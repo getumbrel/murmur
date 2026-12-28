@@ -3,8 +3,7 @@
 
 import type { UserAttachment } from '@/features/chat/types'
 import { scoped } from '@/hermes/instance'
-import { ALONG } from '@shared/routines.ts'
-import { attachedIn, wordsIn } from '@shared/said.ts'
+import { asSent, attachedIn, wordsIn } from '@shared/said.ts'
 export type { UserAttachment }
 
 const nameOf = (path: string) =>
@@ -104,8 +103,7 @@ export function parseUserMessage(
   }
 
   const names = uploadNames()
-  // What Murmur sent along (what routines reported, say) isn't what the person wrote.
-  const raw = stored.replace(ALONG, '')
+  const raw = asSent(stored)
   for (const a of attachedIn(raw)) {
     if ('url' in a) add({ kind: a.kind, name: pictureName(a.url), url: a.url })
     else add({ kind: a.kind, name: a.kind === 'image' ? imageName(a.path, names) : nameOf(a.path), path: a.path })

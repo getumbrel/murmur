@@ -50,7 +50,7 @@ async function setup(looks: { running: boolean; pending?: { status: string }[] }
   }
   const reply = () => rows.push({ role: 'user', content: 'Plan it' }, { role: 'assistant', content: 'On it.\n::chat{title="Press list" brief="Find who to write to"}' })
   const end = (status = 'complete') => handlers.onEvent?.({ type: 'message.complete', session_id: 'main', payload: { status } })
-  return { follow, reply, end, created }
+  return { follow, reply, rows, end, created }
 }
 
 const waiting = { running: false, pending: [{ status: 'queued' }] }
@@ -77,6 +77,17 @@ it('starts nothing when that reply is stopped', async () => {
 it('starts from a reply that was over before anyone looked', async () => {
   const { follow, reply, created } = await setup([{ running: false, pending: [] }])
   reply()
+  await follow()
+  await vi.waitFor(() => expect(created).toHaveLength(1))
+})
+
+it('starts what a reply asked for before Hermes told the model something in the middle of it', async () => {
+  const { follow, reply, rows, created } = await setup([{ running: false, pending: [] }])
+  reply()
+  rows.push(
+    { role: 'user', content: '[Your active task list was preserved across context compression]\n- [ ] 3. Book the train (pending)\n[End of preserved task list]' },
+    { role: 'assistant', content: 'The rest is planned.' },
+  )
   await follow()
   await vi.waitFor(() => expect(created).toHaveLength(1))
 })

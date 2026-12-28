@@ -390,6 +390,10 @@ the raw DB rows, paged, with the latest 500 by default [live]. Each row carries 
 So a chat read back keeps the steps of the first two, and what was thought before them, without the words,
 and nothing of the third (`rowsToItems` in `src/state/chats.ts`).
 
+**Notes to the model** in the middle of a reply come as user rows too, and some with no mark at all [live, 1.0.0
+to 1.1.2]: the agent's task list, once Hermes has summarized the chat (where the dashboard keeps the chat, also on
+the end of a message of yours), and that it's out of steps. Murmur knows them by their words (`shared/wake.ts`).
+
 **A reply that says nothing** is a marker (`[SILENT]`, `NO_REPLY` and a few more, in `gateway/response_filters.py`),
 as the whole reply or alone on its last line. The row always keeps it as written, and what Hermes makes of it
 otherwise depends on who was waiting [live, 1.0.0 and 1.1.1]:

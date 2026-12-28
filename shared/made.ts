@@ -5,6 +5,7 @@
 // See all, and in search.
 
 import { mediaPathsOf } from './message.ts'
+import { beginsTurn } from './wake.ts'
 
 export type Made = {
   /** The file, on the Hermes host. */
@@ -60,7 +61,7 @@ export function madeIn(rows: readonly MadeRow[], chat: { id: string; title: stri
   let asked = ''
   for (const row of rows) {
     const text = textOf(row.content)
-    if (row.role === 'user') {
+    if (beginsTurn(row)) {
       asked = text.slice(0, ASKED)
       for (const m of text.matchAll(ATTACHED)) theirs.add(bare(m[1] ?? m[2]))
       continue

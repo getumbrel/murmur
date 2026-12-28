@@ -58,7 +58,7 @@ import {
   withReactions,
 } from '@/features/chat/live'
 import { errandsOf, sentItems, wakeItems, wakeReason, withSeenHelpers, withUnheard, type Errand, type Roster } from '@/features/chat/wake'
-import { holdsSummary, isYours, yoursOf } from '@shared/wake.ts'
+import { beginsTurn, holdsSummary, isYours, yoursOf } from '@shared/wake.ts'
 import { sameRunning, stillRunning, type Kept, type Running } from '@/features/chat/running'
 import { spokenIds } from '@/features/talk/spoken'
 import { notedBy, offeredIn, startedFrom, toldBy, type Told } from '@shared/projects.ts'
@@ -770,7 +770,7 @@ async function catchUp(
   if (live && (split ? turn !== ends.get(id) || !isBusy(current) : !begunElsewhere.has(id))) return false
   // The turn's own message (yours or Hermes's), hidden ones included. Rows
   // after it are the turn's steps so far, which are already streaming in.
-  const at = rows.findLastIndex((r) => r.role === 'user')
+  const at = rows.findLastIndex(beginsTurn)
   if (split && (at < 0 || !changedCourse(rows[at]) || shown.has(rows[at].id ?? -1))) return false
   if (split) splitTurns.add(id)
   // Compared with what started a turn on screen: a reply this page saw can be saved after that message.
@@ -781,7 +781,7 @@ async function catchUp(
   if ((!rows.length && !checking) || (!newer && (at < 0 || (rows[at].id ?? 0) <= Math.max(0, ...opened)))) return false
   const errands = errandsOf(rows)
   const said = rowsToItems(rows.slice(0, live ? at : rows.length), chat.speaker, errands)
-  const asking = live ? rowsToItems([rows[at]], chat.speaker, errands, rows.slice(0, at).findLast((r) => r.role === 'user')?.timestamp) : []
+  const asking = live ? rowsToItems([rows[at]], chat.speaker, errands, rows.slice(0, at).findLast(isYours)?.timestamp) : []
   // A message of yours stays the one on screen once it's saved, though its row isn't known here yet:
   // one that steered a reply (in that reply, or as the turn Hermes answered next), or one sent while
   // this read. It has only its words to be known by: each goes with the newest saved message in them.

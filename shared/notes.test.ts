@@ -53,6 +53,14 @@ describe('replyNote', () => {
     expect(replyNote('Atlas', chat, [])).toBeNull()
   })
 
+  it('goes by the whole reply, whatever Hermes told the model in the middle of it', () => {
+    const note = { role: 'user', content: "You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools." }
+    const reply = [{ role: 'user', content: 'Plan our weekend' }, { role: 'assistant', content: 'Two days in Lisbon.' }, note]
+    // Its words can come before the note, and nothing after it.
+    expect(replyNote('Atlas', chat, [...reply, { role: 'assistant', content: null }])?.body).toBe('Two days in Lisbon.')
+    expect(replyNote('Atlas', chat, [...reply, { role: 'assistant', content: 'All booked.' }])?.body).toBe('All booked.')
+  })
+
   it('never quotes an earlier reply', () => {
     const messages = [
       { role: 'user', content: 'one' },

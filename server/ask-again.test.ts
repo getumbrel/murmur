@@ -100,6 +100,11 @@ describe('the question to ask again', () => {
     expect(questionIn([{ ...asked, pictures: ['a.png'] }, stopped])).toBeUndefined()
     expect(questionIn([])).toBeUndefined()
   })
+  it('is never what Hermes told the model in the middle of a reply', () => {
+    const tasks = '[Your active task list was preserved across context compression]\n- [ ] 3. Book the train (pending)\n[End of preserved task list]'
+    const rows = [asked, { id: 2, role: 'assistant', content: 'Let me look.' }, { id: 3, role: 'user', content: tasks }, { ...stopped, id: 4 }]
+    expect(questionIn(rows)).toBeUndefined()
+  })
 })
 
 describe('a question kept for when the model is back', () => {

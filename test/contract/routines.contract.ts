@@ -41,7 +41,7 @@ import { clearUnread } from '@/state/chats'
 import { isUnread, useSeen } from '@/state/seen'
 import { placeLastChats, toAgent, type Profile } from '@/state/agents'
 import { parseUserMessage } from '@/features/media/parse'
-import { GATEWAY, UMBREL_IMAGE, agentName, api, connect, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
+import { GATEWAY, UMBREL_IMAGE, agentName, api, connect, fixed, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { MODELS, toolsTag, UMBREL_KEY, UMBREL_MACHINE } from './fake-model'
 import { createWatcher, type Moment } from '../../server/watch.ts'
 
@@ -60,7 +60,7 @@ async function schedule(calls: Record<string, unknown>[]) {
 }
 
 type Run = { id: string; title: string; source: string; started_at: number; ended_at: number | null; end_reason: string | null; last_active: number; is_active: boolean; message_count: number }
-type Message = { id: number; role: string; content: string | null; timestamp: number }
+type Message = { id: number; role: string; content: string | null; timestamp: number; display_kind?: string | null }
 
 let socket: Socket
 beforeAll(async () => {
@@ -594,6 +594,24 @@ describe.runIf(!olderThan(inject('hermes').version, '1.1.2'))('a routine Hermes 
     await mine.until('the turn to end', () => mine.events.slice(from).find((e) => e.type === 'message.complete' && e.session_id === chat.runtime))
     for (const end = Date.now() + 20_000; watch.busy() && Date.now() < end; await sleep(300)) await watch.chats()
     expect(moments.slice(1)).toEqual([{ kind: 'ended', tag }])
+  })
+})
+
+describe('a run out of steps', () => {
+  it('still has its result, though Hermes tells the model to wrap up in a message of yours', async () => {
+    await api.put(`/api/config?${p}`, { config: { agent: { max_turns: 2 } } })
+    try {
+      const looks = ['one', 'two', 'three'].map((page) => ({ name: 'terminal', args: { command: `echo ${page}` } }))
+      const made = await create('Reviews', `Read them all [[aside: On it.]] ${toolsTag(looks)}`)
+      await trigger(made.id)
+      const [run] = await runs(made.id)
+      const note = (await messages(run.id)).find((m) => m.content?.startsWith("You've reached the maximum number of tool-calling iterations"))
+      expect(note && !note.display_kind, fixed('Notes to the model')).toBe(true)
+      expect(await fetchRunResult(agent, run.id)).toMatchObject({ text: 'pong', replied: false })
+      await api.delete(job(made.id))
+    } finally {
+      await api.put(`/api/config?${p}`, { config: { agent: { max_turns: null } } })
+    }
   })
 })
 

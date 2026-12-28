@@ -42,6 +42,12 @@ describe('what a chat’s agent made', () => {
     ])
   })
 
+  it('goes with what you asked, not what Hermes told the model since', () => {
+    const tasks = '[Your active task list was preserved across context compression]\n- [ ] 3. Book the train (pending)\n[End of preserved task list]'
+    const [made] = madeIn([you('Plan our weekend'), agent('On it.'), you(tasks), agent('MEDIA:/opt/data/weekend.pdf')], chat)
+    expect(made.asked).toBe('Plan our weekend')
+  })
+
   it('is one thing for a file handed over again, where it was last handed over', () => {
     const made = madeIn(
       [

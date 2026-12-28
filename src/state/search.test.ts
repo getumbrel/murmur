@@ -97,3 +97,55 @@ describe('a hit in what the agent ran or typed', () => {
     expect(await find('reply', 'No >>>reply<<<.', [])).toEqual({ shows: 'No reply.', chatRead: false })
   })
 })
+
+describe('a hit in what Hermes told the agent in the middle of a reply', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const TASKS = [
+    '[Your active task list was preserved across context compression]',
+    '- [>] 2. Shortlist hotels near the tram (in_progress)',
+    '- [ ] 3. Book the train to Porto (pending)',
+    '[End of preserved task list]',
+  ].join('\n')
+  const OUT =
+    "You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools."
+
+  /** What a search for `q` shows, when Hermes's best hit is `snippet` in a message in your name, and the chat holds these. */
+  const find = async (q: string, snippet: string, messages: object[]) => {
+    const get = vi.spyOn(api, 'get').mockImplementation(async (path) =>
+      path.startsWith('/api/sessions/search')
+        ? { results: [{ session_id: 'c1', title: 'Weekend', role: 'user', snippet, last_active: 1000 }] }
+        : { messages })
+    const [found] = await searchAgent(new QueryClient(), { id: 'atlas', name: 'Atlas', role: '', isDefault: true, hue: 250 }, q)
+    const chatRead = get.mock.calls.some(([path]) => path.includes('/messages?'))
+    return { shows: found && `${found.from}: ${found.snippet.map(({ text }) => text).join('')}`, chatRead }
+  }
+
+  it('gives way to what was said in the chat', async () => {
+    const chat = [{ role: 'user', content: 'Find us two hotels' }, { role: 'assistant', content: 'On it.' }, { role: 'user', content: TASKS }]
+    for (const snippet of [
+      '[Your active task list was preserved across context compression]\n- [>] 2. Shortlist >>>hotels<<< near the tram (in_progress)\n- [ ] 3. Book the...',
+      // Cut short on either side.
+      '...Shortlist >>>hotels<<< near the tram (in_progress)\n...',
+      '...- [>] 2. Shortlist >>>hotels<<< near the...',
+    ])
+      expect(await find('hotels', snippet, chat)).toEqual({ shows: 'you: Find us two hotels', chatRead: true })
+    const outOfSteps = OUT.replace('final', '>>>final<<<')
+    expect(await find('final', outOfSteps, [{ role: 'user', content: 'Send me the final plan' }, { role: 'user', content: OUT }])).toEqual({
+      shows: 'you: Send me the final plan',
+      chatRead: true,
+    })
+  })
+
+  it('isn’t one when nobody said it', async () => {
+    const snippet = '...- [ ] 3. Book the train to >>>Porto<<< (pending)\n[End of preserved task list]'
+    // On its own, and put after a message of yours.
+    for (const content of [TASKS, `Plan our weekend\n\n${TASKS}`]) expect((await find('porto', snippet, [{ role: 'user', content }])).shows).toBeUndefined()
+    expect((await find('final', OUT.replace('final', '>>>final<<<'), [{ role: 'user', content: OUT }])).shows).toBeUndefined()
+  })
+
+  it('leaves a list of your own as it is', async () => {
+    const mine = 'Before we go:\n- [ ] water the plants\n- [x] book the kennel'
+    expect((await find('kennel', mine.replace('kennel', '>>>kennel<<<'), [{ role: 'user', content: mine }])).shows).toMatch(/^you: .*kennel$/)
+  })
+})

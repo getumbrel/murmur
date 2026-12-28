@@ -20,7 +20,7 @@ import { recoveredQuestion, tookQuestion } from '@/state/ask-again'
 import { startMurmur } from './harness'
 import { liftsAt } from '../../shared/limits.ts'
 import { olderThan } from '../../shared/native-app.ts'
-import { holdsSummary, isYours, type SavedRow } from '../../shared/wake.ts'
+import { holdsSummary, isYours, withoutTasks, yoursOf, type SavedRow } from '../../shared/wake.ts'
 import { toolsTag } from './fake-model'
 
 let socket: Socket
@@ -30,6 +30,9 @@ beforeAll(async () => {
 afterAll(() => socket?.close())
 
 type Row = { id: number; role: string; content: string | null; timestamp: number; tool_calls?: unknown[]; tool_call_id?: string; tool_name?: string; display_kind?: string | null; display_metadata?: { reactions?: unknown[] } | null; display_content?: string | null; _compressed_summary?: boolean }
+
+/** A reply longer than the recent messages Hermes keeps word for word as it summarizes. (Words that don't repeat: Hermes cuts a reply that loops.) */
+const LONG = Array.from({ length: 30_000 }, (_, n) => ((n * 7919) % 104_729).toString(36)).join(' ')
 
 /** A chat's saved messages, the way the app loads them (oldest first). */
 async function history(stored: string, agent = 'default') {
@@ -917,9 +920,7 @@ describe('a helper sent off', () => {
     const { runtime, stored } = await newChat(socket)
     await turn(socket, runtime, first)
     const goal = 'Look it up [[say: Found it]]'
-    // (Words that don't repeat: Hermes cuts a reply that loops.)
-    const long = Array.from({ length: 30_000 }, (_, n) => ((n * 7919) % 104_729).toString(36)).join(' ')
-    const asked = await turn(socket, runtime, `Ask a helper ${toolsTag([{ name: 'delegate_task', args: { goal } }])} [[say: ${long}]]`)
+    const asked = await turn(socket, runtime, `Ask a helper ${toolsTag([{ name: 'delegate_task', args: { goal } }])} [[say: ${LONG}]]`)
     expect(asked.payload).toMatchObject({ status: 'complete' })
     await socket.until('the helper to be back and answered', () =>
       socket.of(runtime).filter((e) => e.type === 'message.complete').at(2),
@@ -983,6 +984,33 @@ describe('a helper sent off', () => {
     } finally {
       await api.put(config, { config: { compression: { ...before, protect_first_n: before.protect_first_n ?? 3 } } })
     }
+  })
+})
+
+describe('the task list Hermes reads the model again', () => {
+  it('is never yours, saved on its own in the middle of a reply or put after a message of yours', async () => {
+    const { runtime, stored } = await newChat(socket)
+    const todos = [
+      { id: '1', content: 'Shortlist hotels', status: 'in_progress' },
+      { id: '2', content: 'Book the train', status: 'pending' },
+    ]
+    const asked = [
+      'Hello [[say: Hi]]',
+      `Plan our weekend ${toolsTag([{ name: 'todo', args: { todos } }])} [[say: ${LONG}]]`,
+      'Good [[say: Yes]]',
+      // Hermes summarizes the chat before this reply's next step...
+      'And if it rains? [[tool: terminal {"command":"sleep 2"}]] [[tokens: 230000 once]]',
+      `Tell me more [[say: ${LONG}]]`,
+      'Lovely [[say: Isn’t it?]] [[tokens: 230000]]',
+      // ...and as this message comes in. Where the dashboard keeps the chat, the list goes on the end of it.
+      'Book it [[say: Booked]]',
+    ]
+    for (const text of asked) await turn(socket, runtime, text)
+    const path = `/api/sessions/${stored}/messages?${q('default')}&order=latest&limit=500&include_compacted=true`
+    const rows = (await api.get<{ messages: (Row & SavedRow)[] }>(path)).messages
+    const note = rows.find((r) => r.content?.startsWith('[Your active task list was preserved'))
+    expect(note && !note.display_kind, fixed('Notes to the model')).toBe(true)
+    expect(rows.flatMap((r) => yoursOf(r) ?? []).map(withoutTasks)).toEqual(asked)
   })
 })
 

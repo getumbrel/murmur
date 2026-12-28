@@ -10,7 +10,7 @@
 // thing wherever its line came from.
 
 import { sentFiles } from './groups.ts'
-import { holdsSummary, yoursOf } from './wake.ts'
+import { holdsSummary, withoutTasks, yoursOf } from './wake.ts'
 import { inWords } from './words.ts'
 import { DIAGRAM, isRule, isTableRule, plainLine, splitMessage, unquote, withoutCode } from './message.ts'
 import { startedFrom } from './projects.ts'
@@ -50,7 +50,7 @@ export type SaidRow = {
  * Which reading of a chat this is. Lines are kept (by the server, and by the app for offline), so when a
  * change here makes a chat read differently, this goes up by one and what was kept is read again.
  */
-export const SAID_READING = 5
+export const SAID_READING = 6
 
 /** A look after this long includes older and archived chats even if the newest dozen haven't moved. */
 export const SAID_WHOLE_MS = 60_000
@@ -271,6 +271,9 @@ const REF = /@(file|image):(`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|\S+)/g
 const SCREENSHOT_LINE = /^\[screenshot\]\n?/gm
 const PICTURE_FILE = /\.(png|jpe?g|gif|webp|avif|svg)$/i
 
+/** A message as the person sent it: without what Murmur sent along (what routines reported, say), or a task list Hermes put after it. */
+export const asSent = (stored: string) => withoutTasks(stored).replace(ALONG, '')
+
 /** What a message Hermes keeps says was attached, in order: a path on its machine, or a picture's address on the web. */
 export function attachedIn(raw: string): ({ kind: 'image' | 'file'; path: string } | { kind: 'image'; url: string })[] {
   return [
@@ -319,7 +322,7 @@ const picturesIn = (content: unknown) =>
  * (what routines reported, shared/routines.ts) ride along in it.
  */
 export function yourWords(stored: string, pictures = 0): { text: string; files: { kind: 'image' | 'file'; name: string }[] } {
-  const raw = stored.replace(ALONG, '')
+  const raw = asSent(stored)
   const files: { kind: 'image' | 'file'; name: string }[] = []
   const seen = new Set<string>()
   for (const a of attachedIn(raw)) {

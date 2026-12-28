@@ -119,6 +119,15 @@ describe('a message Hermes saved in parts', () => {
   })
 })
 
+it('leaves out the task list Hermes can put after a message, and takes no file from it', () => {
+  const tasks = '[Your active task list was preserved across context compression]\n- [ ] 3. Fill in @file:/opt/data/form.pdf (pending)\n[End of preserved task list]'
+  expect(parseUserMessage(`Which one?\n\n${tasks}`)).toEqual({ text: 'Which one?', attachments: [] })
+  expect(parseUserMessage(`Which one?\n@image:/i/a.jpg\n\n${tasks}`)).toEqual({
+    text: 'Which one?',
+    attachments: [{ kind: 'image', name: 'a.jpg', path: '/i/a.jpg' }],
+  })
+})
+
 const { splitQuotes, tidyQuote, withQuotes } = await import('./parse')
 
 describe('replying to a part of a reply', () => {

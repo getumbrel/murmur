@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { errandsOf, sentItems, wakeItems, wakeReason, withSeenHelpers, withUnheard } from './wake'
-import { absorbedOf, isYours, kindOf, yoursOf, type SavedRow } from '@shared/wake.ts'
+import { absorbedOf, beginsTurn, isYours, kindOf, withoutTasks, yoursOf, type SavedRow } from '@shared/wake.ts'
 import type { ChatItem } from './types'
 
 // As Hermes 0.22.5 saves them: delegate_task's answer to a background call
@@ -666,6 +666,63 @@ describe('a message of yours that opens almost like one of Hermes’s', () => {
     const still = '[Background process proc_1 heartbeat #2 — still running after 5m (next in 60s).\nCommand: make\nOutput since last heartbeat:\nok]'
     expect(isYours({ role: 'user', content: still })).toBe(false)
     expect(wakeReason({ role: 'user', content: still }, true)).toBeUndefined()
+  })
+})
+
+// What Hermes tells the model in the middle of a reply, saved as a message in your name.
+const TASKS = [
+  '[Your active task list was preserved across context compression]',
+  '- [>] 2. Shortlist hotels (in_progress)',
+  '- [ ] 3. Book the train (pending)',
+  '[End of preserved task list]',
+].join('\n')
+const OUT_OF_STEPS =
+  "You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools."
+
+describe('what Hermes tells the model in the middle of a reply', () => {
+  const notes = [
+    TASKS,
+    // As Hermes had it before 1.0, with no last line.
+    TASKS.slice(0, TASKS.lastIndexOf('\n')),
+    OUT_OF_STEPS,
+    '[System note: the language server reported problems in files you edited this turn, after those tool results had returned. Fix them.]\n\n<diagnostics>',
+  ]
+
+  it('is never yours, and shows as nothing', () => {
+    for (const content of notes) {
+      const row = { id: 7, role: 'user', content }
+      expect(isYours(row)).toBe(false)
+      expect(yoursOf(row)).toBeUndefined()
+      expect(wakeItems(row, 'w', new Map(), true)).toEqual([])
+    }
+  })
+
+  it('begins no turn, whether Hermes hides it or not', () => {
+    for (const content of notes) expect(beginsTurn({ role: 'user', content })).toBe(false)
+    expect(beginsTurn({ role: 'user', content: '[System: Your previous tool call was cut off.]', display_kind: 'hidden' })).toBe(false)
+    // A message of yours does, and so do a wake, and a prompt Murmur sent without showing it.
+    expect(beginsTurn({ role: 'user', content: 'Book it' })).toBe(true)
+    expect(beginsTurn({ role: 'user', content: [{ type: 'text', text: 'Book it' }] })).toBe(true)
+    expect(beginsTurn({ role: 'user', content: REPORT })).toBe(true)
+    expect(beginsTurn({ role: 'user', content: 'Say hello first', display_kind: 'hidden' })).toBe(true)
+    expect(beginsTurn({ role: 'assistant', content: 'Booked.' })).toBe(false)
+  })
+
+  it('leaves your words yours where Hermes put its task list with them', () => {
+    for (const content of [`Plan our weekend\n\n${TASKS}`, `${TASKS}\n\nPlan our weekend`]) {
+      const row = { role: 'user', content }
+      expect(isYours(row)).toBe(true)
+      expect(beginsTurn(row)).toBe(true)
+      expect(withoutTasks(content).trim()).toBe('Plan our weekend')
+    }
+    expect(withoutTasks(`Plan our weekend\n\n${TASKS}\n\nAnd the train?`)).toBe('Plan our weekend\n\nAnd the train?')
+  })
+
+  it('is yours when you quote it', () => {
+    for (const content of [`What does this mean? ${OUT_OF_STEPS}`, `It said “${TASKS}”`, `${TASKS.replace(/^/gm, '> ')}\n\nWhy?`]) {
+      expect(isYours({ role: 'user', content })).toBe(true)
+      expect(withoutTasks(content)).toBe(content)
+    }
   })
 })
 

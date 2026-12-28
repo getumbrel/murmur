@@ -9,6 +9,7 @@ import {
   findingIn,
   findingsOf,
   foldQuiet,
+  isReply,
   isRunBrief,
   look,
   madeIn,
@@ -275,6 +276,21 @@ describe('what a run found', () => {
   it('from before anyone replied in it', () => {
     const found = findingIn([brief, { role: 'assistant', content: 'AIS replied.' }, { role: 'user', content: 'Thanks!' }, { role: 'assistant', content: 'Anytime.' }])
     expect(found).toBe('AIS replied.')
+  })
+
+  it('and goes on past what Hermes itself says in the run', () => {
+    const before = [brief, { role: 'assistant', content: 'On it.' }]
+    const after = { role: 'assistant', content: 'AIS replied.' }
+    for (const said of [
+      { role: 'user', content: '[Your active task list was preserved across context compression]\n- [ ] 3. Book the train (pending)\n[End of preserved task list]' },
+      { role: 'user', content: "You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools." },
+      { role: 'user', content: '[CONTEXT COMPACTION — REFERENCE ONLY]\n\n## Goal\nCheck Gmail', display_kind: 'hidden' },
+      { role: 'user', content: '[ASYNC DELEGATION BATCH COMPLETE — deleg_1] …', display_kind: 'async_delegation_complete' },
+    ]) {
+      expect(isReply(said)).toBe(false)
+      expect(findingIn([...before, said, after])).toBe('AIS replied.')
+    }
+    expect([brief, { role: 'user', content: ' ' }, { role: 'user', content: 'Thanks!' }].map(isReply)).toEqual([false, false, true])
   })
 
   it('and nothing when it had nothing to report', () => {

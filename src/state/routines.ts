@@ -39,7 +39,7 @@ import {
   failingOf,
   failureOf,
   findingsOf,
-  isRunBrief,
+  isReply,
   noted,
   madeIn,
   reportsTo,
@@ -503,8 +503,7 @@ export async function fetchRunResult(agentId: string, runId: string): Promise<Ru
   return {
     text: isQuiet(text) || failed !== undefined ? '' : text,
     quiet: isQuiet(text),
-    // Anything you wrote, as opposed to Hermes's brief that opens every run.
-    replied: rows.some((r) => r.role === 'user' && r.content?.trim() && !isRunBrief(r.content)),
+    replied: rows.some(isReply),
     ...(failed !== undefined && { failed }),
   }
 }

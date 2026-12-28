@@ -5,6 +5,7 @@
 
 import { plainLine } from './message.ts'
 import { isQuiet } from './silence.ts'
+import { yoursOf, type Marked } from './wake.ts'
 
 /**
  * The chat id of a run from before Hermes 0.22.3 (`cron_<routine>_<yyyymmdd>_<hhmmss>`),
@@ -316,12 +317,19 @@ export function madeIn(job: { origin?: unknown }): string | undefined {
   return platform === 'local' && typeof chat === 'string' && chat ? chat : undefined
 }
 
-type Said = { role?: string | null; content?: string | null; display_kind?: string | null; display_metadata?: unknown }
+/** A message in a run, as Hermes keeps it. */
+type Said = Partial<Marked>
+
+/** Whether it's a reply of the person's in the run, not the brief that opens one or anything else Hermes writes in their name. */
+export function isReply(message: Said) {
+  const said = yoursOf({ ...message, role: message.role ?? '' })?.trim()
+  return !!said && !isRunBrief(said)
+}
 
 /** The agent's last words in a run, before anyone replied in it. `messages` are oldest first. */
 function answerIn<M extends Said>(messages: M[]): M | undefined {
   const brief = messages.findIndex((m) => m.role === 'user' && isRunBrief(m.content ?? ''))
-  const reply = messages.findIndex((m, i) => i > brief && m.role === 'user' && m.content?.trim())
+  const reply = messages.findIndex((m, i) => i > brief && isReply(m))
   return messages.slice(0, reply < 0 ? undefined : reply).findLast((m) => m.role === 'assistant' && m.content?.trim())
 }
 

@@ -78,6 +78,23 @@ const COMMAND_HEAD =
 /** Hermes's word that a command is still running: a note to the model, never shown (`hidden`). */
 const STILL_RUNNING = /^\[Background process \S+ heartbeat #\d+ — still running after [^\n]+\n(?:[^\n]*\n)?Command: /
 
+// What Hermes tells the model in the middle of a reply is saved as a message in your name too. Some of it
+// Hermes hides as it gives the chat back: to go on, when the model's words were cut off or weren't an
+// answer. Some it doesn't: that it's out of steps, what's wrong in the code it just changed, and its task
+// list (session_rules/turns.py, agent/turn_stop_gates.py, agent/compaction/_scaffolding.py).
+const OUT_OF_STEPS =
+  "You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools."
+const ASIDE =
+  /^(?:\[System: |Continue from the compressed conversation context above\. |\[System note: the language server reported problems in files you edited this turn, )/
+/** The task list, read to the model again once the chat is summarized: up to its last line, or to the end of a message from before 1.0. */
+const TASKS =
+  /(?:\n\n)?^\[Your active task list was preserved across context compression\]$(?:[^]*?^\[End of preserved task list\]$|[^]*)/m
+
+/** What a message says without the task list, which Hermes can put after a message of yours. */
+export const withoutTasks = (text: string) => text.replace(TASKS, '')
+
+const isAside = (text: string) => ASIDE.test(text) || text.trim() === OUT_OF_STEPS || (!!text && !withoutTasks(text).trim())
+
 /**
  * How Hermes marked a message, also where Hermes has since dropped the mark.
  * Summarizing a chat drops it two ways: a message it keeps can be saved
@@ -102,7 +119,7 @@ export function kindOf(row: Marked): string | undefined {
     return text.startsWith(HELPERS_BACK) ? 'async_delegation_complete' : COMMAND_DONE.test(text) ? 'process_complete' : 'internal_notification'
   if (bare && HELPERS_HEAD.test(text)) return 'async_delegation_complete'
   if (bare && COMMAND_HEAD.test(text)) return 'process_complete'
-  if (bare && STILL_RUNNING.test(text)) return 'hidden'
+  if (bare && (STILL_RUNNING.test(text) || (isAside(text) && !joined(row)))) return 'hidden'
   return text.startsWith(PICKED_UP) ? 'auto_continue' : undefined
 }
 
@@ -114,6 +131,12 @@ export function kindOf(row: Marked): string | undefined {
 export const isYours = (row: Marked) => {
   const kind = row.role === 'user' ? kindOf(row) : undefined
   return row.role === 'user' && (!kind || kind === 'steer')
+}
+
+/** Whether a turn began with this message: yours or one of Hermes's, but not what it tells the model in the middle of a reply. */
+export function beginsTurn(row: Partial<Omit<Marked, 'content'>> & { content?: unknown }) {
+  const content = textOf(row.content)
+  return row.role === 'user' && !(kindOf({ ...row, role: 'user', content }) === 'hidden' && isAside(content.trimStart()))
 }
 
 /** The ids of the messages of yours Hermes joined onto this one. */
@@ -178,8 +201,7 @@ export function yoursOf(row: SavedRow): string | undefined {
 }
 
 /** A message's words as shown: with Hermes's summary of the chat folded in, without it. */
-const shownOf = (row: SavedRow) =>
-  typeof row.display_content === 'string' ? row.display_content : typeof row.content === 'string' ? row.content : ''
+const shownOf = (row: SavedRow) => (typeof row.display_content === 'string' ? row.display_content : textOf(row.content))
 
 /** A wake's own words: without the summary, and without yours where Hermes joined them on. */
 export const wordsOf = (row: SavedRow) => unjoin(row)?.words ?? shownOf(row)

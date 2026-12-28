@@ -17,6 +17,7 @@ import { textOf, type SaidRow } from '@shared/said.ts'
 import { toldNotSaid } from '@shared/projects.ts'
 import { MARK } from '@shared/routines.ts'
 import { withoutSilence } from '@shared/silence.ts'
+import { kindOf, withoutTasks } from '@shared/wake.ts'
 import type { Found } from '@/state/seek'
 
 type Hit = {
@@ -118,12 +119,18 @@ const behindTheScenes = (h: Hit) =>
   (h.role != null && h.role !== 'user' && h.role !== 'assistant') || JSON_LIKE.test(h.snippet ?? '')
 
 /**
- * Whether a hit may be what Murmur told the agent, not what someone said. In a
- * project that's likely: its notes and what its other chats came to go along
- * with your messages, and the agent writes in those notes as it works.
+ * Whether a hit may be what Murmur or Hermes told the agent, not what someone
+ * said. In a project that's likely: its notes and what its other chats came to
+ * go along with your messages, and the agent writes in those notes as it works.
  */
 const maybeTold = (h: Hit, inProject: boolean) =>
-  inProject ? h.role === 'user' || behindTheScenes(h) : h.role === 'user' ? toldNotSaid(h.snippet ?? '') : maybeTyped(h)
+  inProject ? h.role === 'user' || behindTheScenes(h) : h.role === 'user' ? toldNotSaid(h.snippet ?? '') || NOTE_LIKE.test(unmarked(h)) : maybeTyped(h)
+
+const unmarked = (h: Hit) => (h.snippet ?? '').replace(/>>>|<<</g, '')
+
+// A piece of what Hermes tells the agent in the middle of a reply (shared/wake.ts): its tasks, each with how it stands, or that it's out of steps, say.
+const NOTE_LIKE =
+  /\[System(?: note)?: |active task list was preserved|- \[[ x>~]\] |\((?:pending|in_progress|completed|cancelled)\)|maximum number of tool-calling iterations/
 
 // Out of the middle of a long command or page code there's no JSON left to know it by.
 const CODE_LIKE = /\\[nrt"'\\]|&&|\|\||\$[({]|[;{}]\s|=\s*["'([]|["'`]\s*\)/
@@ -132,13 +139,13 @@ const maybeTyped = (h: Hit) => h.role === 'assistant' && CODE_LIKE.test(h.snippe
 
 /** Whether a hit holds the agent's marker for having nothing to say (shared/silence.ts), which Hermes searches too. */
 function holdsMarker(h: Hit) {
-  const words = (h.snippet ?? '').replace(/>>>|<<</g, '')
+  const words = unmarked(h)
   return h.role === 'assistant' && withoutSilence(words) !== words
 }
 
 type Line = { role: 'user' | 'assistant'; text: string }
 
-/** What has been said in a chat, by you and the agent, without what Murmur told it or a marker for nothing to say. */
+/** What has been said in a chat, by you and the agent, without what Murmur or Hermes told it or a marker for nothing to say. */
 const linesIn = (qc: QueryClient, agent: string, id: string, at: number) =>
   qc.fetchQuery({
     queryKey: ['chat-lines', agent, id, at],
@@ -146,9 +153,10 @@ const linesIn = (qc: QueryClient, agent: string, id: string, at: number) =>
     queryFn: async () => {
       const params = new URLSearchParams({ profile: agent, order: 'latest', limit: '500', include_compacted: 'true', inline_images: 'false', tool_preview_chars: '1' })
       const { messages = [] } = await api.get<{ messages?: SaidRow[] }>(`/api/sessions/${encodeURIComponent(id)}/messages?${params}`)
-      return messages.flatMap<Line>(({ role, content, display_content, display_kind }) => {
-        if ((role !== 'user' && role !== 'assistant') || display_kind === 'hidden') return []
-        const text = textOf(display_content ?? content).split(MARK)[0].trim()
+      return messages.flatMap<Line>(({ role, content, display_content, display_kind, display_metadata }) => {
+        const shown = textOf(display_content ?? content)
+        if ((role !== 'user' && role !== 'assistant') || kindOf({ role, content: shown, display_kind, display_metadata }) === 'hidden') return []
+        const text = withoutTasks(shown).split(MARK)[0].trim()
         return [{ role, text: role === 'user' ? text : withoutSilence(text) }]
       })
     },

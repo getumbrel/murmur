@@ -27,6 +27,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { liftsAt } from '../shared/limits.ts'
 import type { LiveWait } from '../shared/live.ts'
 import { requestId, SubmissionMismatch } from '../shared/chat-wire.ts'
+import { beginsTurn } from '../shared/wake.ts'
 import type http from 'node:http'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -113,7 +114,7 @@ const q = encodeURIComponent
 export function questionIn(rows: Row[]): { row: number; text: string } | undefined {
   const last = rows.at(-1)
   if (last?.role !== 'assistant' || last.display_kind !== 'failed_turn') return undefined
-  const asked = rows.findLast((r) => r.role === 'user')
+  const asked = rows.findLast(beginsTurn)
   if (!asked || !Number.isSafeInteger(asked.id) || asked.id <= 0 || typeof asked.content !== 'string' || !asked.content.trim()) return undefined
   // Nothing of the agent's own between the two: a reply that got somewhere before it stopped isn't asked over.
   if (rows.slice(rows.indexOf(asked) + 1, -1).length) return undefined
@@ -595,7 +596,7 @@ export function createAskAgain(deps: Deps) {
     const rows = ordered(page.messages)
     const last = rows?.at(-1)
     if (!rows || last?.role !== 'assistant' || last.display_kind === 'failed_turn') return
-    const user = rows.findLast((r) => r.role === 'user')
+    const user = rows.findLast(beginsTurn)
     if (!user || user.id < question.row || user.content !== question.text || !identifies(user, sent) || disagrees(user, sent)) return
     if (!rows.some((r) => r !== user && r.role === 'user' && identifies(r, sent))) return user.id
   }

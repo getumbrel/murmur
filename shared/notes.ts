@@ -7,7 +7,7 @@ import { browserAskLine, readBrowserApproval } from './browser-approval.ts'
 import { proseOf } from './message.ts'
 import { readRoutineApproval, routineAskLine } from './routine-approval.ts'
 import { saysNothing, withoutSilence } from './silence.ts'
-import { isYours, type Marked } from './wake.ts'
+import { beginsTurn, isYours, type Marked } from './wake.ts'
 import { readWriteApproval, writeAskLine } from './write-approval.ts'
 
 export type Note = {
@@ -71,7 +71,7 @@ export type StoredMessage = Partial<Marked>
  * words to itself in a turn you didn't begin. `messages` are oldest first.
  */
 export function replyNote(name: string, chat: { id: string; profile: string }, messages: StoredMessage[]): Note | null {
-  const asked = messages.findLastIndex((m) => m.role === 'user')
+  const asked = messages.findLastIndex(beginsTurn)
   const answer = messages.slice(asked + 1).filter((m) => m.role === 'assistant')
   const last = answer.at(-1)
   if (!last) return null

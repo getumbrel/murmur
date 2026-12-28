@@ -1,10 +1,10 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { emit, get, resume } from './fake-hermes'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { emit, get, history, resume, submits, wireOf } from './fake-hermes'
 import type { ChatItem } from '@/features/chat/types'
 
 // A chat Hermes has summarized, as this store reads it back and watches it happen.
 
-const { carried, getChat, openChat, wireChats } = await import('./chats')
+const { carried, getChat, openChat, regenerate, undo, wireChats } = await import('./chats')
 
 const HANDOFF =
   '[CONTEXT COMPACTION — REFERENCE ONLY] Earlier turns were compacted into the summary below.\n\n## Goal\nA trip'
@@ -79,6 +79,65 @@ describe('a chat Hermes has summarized', () => {
       'user: Book it',
       'compaction: done',
     ])
+  })
+})
+
+// Once it has summarized a chat in the middle of a reply, Hermes reads the model its task list again, and an
+// agent out of steps is told to wrap up. Either is saved as a message in your name (session_rules/turns.py).
+describe('what Hermes tells the model in the middle of a reply', () => {
+  const notes = [
+    '[Your active task list was preserved across context compression]\n- [ ] 3. Book the train (pending)\n[End of preserved task list]',
+    "You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools.",
+  ]
+  const chat = (note: string) => [
+    row(1, 'user', 'Hello'),
+    row(2, 'assistant', 'Hi!'),
+    row(3, 'user', 'Plan our weekend'),
+    row(4, 'assistant', 'On it.'),
+    row(5, 'user', note),
+    row(6, 'assistant', 'Two days in Lisbon.'),
+  ]
+  const opened = async (id: string, note: string) => {
+    resume.mockResolvedValue({ session_id: 'rt', running: false })
+    history(chat(note))
+    await openChat(id, 'default')
+  }
+
+  it('shows as nothing: the reply reads on', async () => {
+    for (const [n, note] of notes.entries()) {
+      await opened(`note-${n}`, note)
+      expect(said(getChat(`note-${n}`)!.items)).toEqual([
+        'user: Hello',
+        'assistant: Hi!',
+        'user: Plan our weekend',
+        'assistant: On it.',
+        'assistant: Two days in Lisbon.',
+      ])
+    }
+  })
+
+  it('is never what Try again asks, nor what Undo gives back', async () => {
+    for (const [n, note] of notes.entries()) {
+      await opened(`again-${n}`, note)
+      await regenerate(`again-${n}`)
+      expect(submits().at(-1)).toEqual(expect.objectContaining({ text: 'Plan our weekend', truncate_before_row_id: 3 }))
+
+      const rewind = vi.fn(async () => ({}))
+      wireOf.mockResolvedValue({ rewind })
+      await opened(`undo-${n}`, note)
+      expect(await undo(`undo-${n}`)).toBe('Plan our weekend')
+      expect(rewind).toHaveBeenCalledWith('rt', 3)
+      expect(said(getChat(`undo-${n}`)!.items)).toEqual(['user: Hello', 'assistant: Hi!'])
+      wireOf.mockResolvedValue(undefined)
+    }
+  })
+
+  it('isn’t taken for the message of a reply under way', async () => {
+    history(chat(notes[0]).slice(0, 5))
+    await openChat('under-way', 'default')
+    expect(said(getChat('under-way')!.items).slice(0, 4)).toEqual(['user: Hello', 'assistant: Hi!', 'user: Plan our weekend', 'assistant: On it.'])
+    emit('message.delta', { text: 'Two days in Lisbon.' })
+    expect(said(getChat('under-way')!.items).filter((line) => line.startsWith('user'))).toEqual(['user: Hello', 'user: Plan our weekend'])
   })
 })
 

@@ -34,7 +34,7 @@ import {
   failureIn,
   findingIn,
   findingsOf,
-  isRunBrief,
+  isReply,
   look,
   madeIn,
   madeRoutine,
@@ -710,7 +710,7 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
         } else if (!unnamed && !changed.has(initial) && !changed.has(chat.key)) chat.baseline = identity
         return
       }
-      if (owner.source === RUN && !repliedIn(messages)) return
+      if (owner.source === RUN && !messages.some(isReply)) return
       if (owner.source !== RUN) await settle(owner.profile, chat.key, messages)
       if (since && (answer?.timestamp ?? 0) * 1000 < since - SLACK_MS) return
       if (typeof chat.baseline === 'number' && (answer?.timestamp ?? 0) * 1000 <= chat.baseline) return
@@ -813,7 +813,7 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
       const chat = job && (reportsTo(job) ?? (await setUpIn(agent, job).catch(() => undefined)))
       const routine = (job?.name || job?.prompt || runTitle(run.title) || 'Routine').trim()
       // A run you've replied in is a conversation, told like any chat.
-      if (repliedIn(messages)) continue
+      if (messages.some(isReply)) continue
       if (failureIn(messages) !== undefined) {
         // Told once for each stretch of failed runs, when Hermes has counted this one on its routine.
         const failing = job && failingOf(job)
@@ -918,9 +918,6 @@ export function createWatcher({ hermes = 'env', byProfile = () => false, call, g
 
   return { chats, busy, nextLook, reconnect, runs, groups, rounds, heard, identity, answer, selection }
 }
-
-/** The person said something in it, beyond the brief a routine's run starts with. */
-const repliedIn = (messages: StoredMessage[]) => messages.some((m) => m.role === 'user' && m.content?.trim() && !isRunBrief(m.content))
 
 // ── Running it ──────────────────────────────────────────────────────────────
 

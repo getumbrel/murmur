@@ -70,6 +70,7 @@ And three that aren't patches of their own:
 | **A Stop as a message goes** | Ignores it if the reply hasn't begun | Asked again as the reply begins: `message.start` in `src/state/chats.ts` | Test |
 | **Words a Stop drops** | Forgets what you'd added for the reply to take in | They go back in the box: `message.complete` in `src/state/chats.ts` | Test |
 | **Helpers coming back** | In a long chat, saves the word of it as a message of yours | Known by its words: `shared/wake.ts` | With `folded-wakes` |
+| **Notes to the model** | Saves what it tells the model in the middle of a reply as a message of yours: the agent's task list, once a long chat is summarized, and that it's out of steps | Known by their words too, and never shown or asked as yours: `shared/wake.ts` | Tests in `chat` and `routines`, one for each: [#130961](https://github.com/NousResearch/hermes-agent/issues/130961), with a fix waiting in [#130967](https://github.com/NousResearch/hermes-agent/pull/130967), and [#100670](https://github.com/NousResearch/hermes-agent/issues/100670) |
 | **An app's key** | Keeps it when the app is removed, and takes a new one only for a new app | Removed with it, and added again: `remove` in `src/state/umbrel-mcp.ts`, `rekeyServer` in `src/state/mcp-servers.ts` | Test |
 | **A new app in open chats** | Reaches only the chats a reload names | Each is named: `reloadAgents` in `src/state/apps.ts`, `reload.mcp` in `shared/chat-wire.ts` | `reload_mcp` moves every open chat (`gateway/session_ancillary.py`) |
 | **Switching a plugin** | Refuses if its settings changed a moment before | Tried once more: `togglePlugin` in `src/hermes/plugins.ts` | It no longer answers "changed since this selection was read" (`pm/publication.py`) |
@@ -96,7 +97,7 @@ Once Hermes says the name:
 
 ### Kept for older chats
 
-Some of ours outlives Hermes's fix, for what's already saved: `wordsOf` takes the names off a group's older messages, `shared/wake.ts` knows helpers coming back by the words, and `separate` in `src/features/chat/reasoning.ts` puts back the breaks between thoughts that Hermes left out before 1.0.
+Some of ours outlives Hermes's fix, for what's already saved: `wordsOf` takes the names off a group's older messages, `shared/wake.ts` knows helpers coming back and Hermes's notes to the model by the words, and `separate` in `src/features/chat/reasoning.ts` puts back the breaks between thoughts that Hermes left out before 1.0.
 
 ## Log
 

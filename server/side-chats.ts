@@ -25,6 +25,7 @@ import type http from 'node:http'
 import { join } from 'node:path'
 import { asksIn } from '../shared/message.ts'
 import { firstMessage, MOST_ASKS, NOTES_FILE, takerOf, type Ask } from '../shared/projects.ts'
+import { beginsTurn } from '../shared/wake.ts'
 import { writeAtomicSync } from './atomic-file.ts'
 import { dataDir } from './config.ts'
 import { hermesFor, onDrop } from './connection.ts'
@@ -222,7 +223,7 @@ async function lastReply(hermes: Hermes, { agent, chat }: Place) {
   const rows = page?.messages ?? []
   const said: string[] = []
   for (const row of rows.toReversed()) {
-    if (row.role === 'user') break
+    if (beginsTurn(row)) break
     if (row.role !== 'assistant') continue
     if (cutShort(row)) return ''
     if (typeof row.content === 'string') said.unshift(row.content)

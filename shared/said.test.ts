@@ -90,6 +90,14 @@ describe('the last thing said in a chat', () => {
     expect(saidBy(you(folded, { display_content: 'And the itinerary?' }))?.text).toBe('And the itinerary?')
   })
 
+  it('is never what Hermes tells the model in the middle of a reply, and leaves its task list out of your words', () => {
+    const tasks = '[Your active task list was preserved across context compression]\n- [ ] 3. Book the train (pending)\n[End of preserved task list]'
+    const steps =
+      "You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools."
+    for (const note of [tasks, steps]) expect(saidIn([you('Plan our weekend'), agent('On it.'), you(note)])?.text).toBe('On it.')
+    expect(saidBy(you(`Plan our weekend\n\n${tasks}`))?.text).toBe('Plan our weekend')
+  })
+
   it('is never a routine’s brief, or the note Hermes adds to something said on a call', () => {
     expect(saidBy(you('You are running as a scheduled cron job. Check the inbox and report.'))).toBeNull()
     expect(saidBy(you('[Note: this message is a delegation from a live spoken conversation. …]'))).toBeNull()

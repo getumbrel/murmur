@@ -521,6 +521,21 @@ describe('routines', () => {
     expect(told).toEqual([{ kind: 'note', note: { title: 'Morning brief', body: 'Rain at 4', tag: 'murmur:chat:cron_new', href: '/chat/atlas/cron_new', agent: atlas, from: ['atlas'] } }])
   })
 
+  it('tells a run Hermes put a word in for the model as the routine’s, not as a chat of yours', async () => {
+    const { state, told, watcher } = fakeHermes()
+    await watcher.runs()
+    state.runs.atlas = [{ id: 'cron_a', started_at: 300, end_reason: 'cron_complete', cron_job_id: 'j1' }]
+    state.jobs.atlas = [{ id: 'j1', name: 'Morning brief', deliver: 'local' }]
+    state.messages.cron_a = [
+      { role: 'user', content: 'You are running as a scheduled cron job. Brief me.' },
+      { role: 'assistant', content: 'On it.' },
+      { role: 'user', content: "You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools." },
+      { role: 'assistant', content: 'Rain at 4.' },
+    ]
+    await watcher.runs()
+    expect(told.map((m) => m.kind === 'note' && [m.note.title, m.note.body])).toEqual([['Morning brief', 'Rain at 4.']])
+  })
+
   it('stays quiet for nothing to report, and for results Telegram already has', async () => {
     const { state, told, watcher } = fakeHermes()
     await watcher.runs()
