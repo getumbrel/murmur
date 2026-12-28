@@ -47,7 +47,7 @@ export function SideModelSheet({ agents, hue, pick, open, onOpenChange, onPick }
               onToggle={() => choose(undefined)}
               icon={others.length ? <BuddyStack hues={agents.map((a) => a.hue)} seeds={agents.map((a) => a.id)} size={28} /> : <Buddy hue={agent.hue} seed={agent.id} size={28} />}
               title={usualModel(agents)}
-              detail={!others.length && usual && prettyModel(usual.model)}
+              subtitle={!others.length && usual && prettyModel(usual.model)}
             />
           </ListGroup>
         )}

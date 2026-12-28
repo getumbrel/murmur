@@ -100,7 +100,7 @@ export function AnywhereSection() {
                   {words.rest}
                 </>
               }
-              detail="Remove"
+              action="Remove"
               onClick={() => void remove(phone)}
             />
           )

@@ -79,7 +79,7 @@ The bar: build it the way Apple would. Calm, precise, alive. Every pixel is inte
 - `TextField`, `TextArea`, `Label`: `Label` sits 16px in, the same inset as `ListGroup` titles and footers, so every section label lines up with the text in the box below it. `Label` is a real `<label>`: give it `htmlFor`, or put the field right after it (directly, or as the only field in the next element) and it wires itself up, so tapping it focuses the field and screen readers name the field by it rather than by the placeholder. A field with its own `aria-label` keeps that name.
 - `Segmented`
 - `Toggle`
-- `ListGroup` / `ListRow`: Settings-style inset groups.
+- `ListGroup` / `ListRow`: Settings-style inset groups. `detail` is what a row is set to: a long one is cut short, never the title. Where the title is long too, it's the `subtitle` instead. `action` is a word for what a tap does (Remove, Disconnect), which is never cut.
 - `Spinner`
 - `GlassButton`, `GlassWord`, `GlassGroup` (`ui/glass.tsx`) and `Back`, `BarFade` (`ui/bar.tsx`): what the top of a screen is made of (Patterns, **The top of a screen**).
 - `Buddy`, `BuddyStack`, `BuddyRow`: agent avatars (below).

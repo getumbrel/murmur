@@ -189,7 +189,7 @@ function OtherUmbrels({ ids }: { ids: string[] }) {
           icon={<UmbrelIcon size={29} />}
           title={u.label}
           subtitle={new URL(u.url).host}
-          detail="Disconnect"
+          action="Disconnect"
           onClick={() => void disconnect(u)}
         />
       ))}

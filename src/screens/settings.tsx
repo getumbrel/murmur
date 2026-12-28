@@ -201,13 +201,7 @@ function Root({ onVoice, onFrom }: { onVoice: () => void; onFrom: () => void }) 
             </Tile>
           }
           title={servers.length > 1 ? 'Servers' : 'Server'}
-          detail={
-            servers.length > 1 ? (
-              String(servers.length)
-            ) : connection ? (
-              <span className="block max-w-[11rem] truncate sm:max-w-[16rem]">{connection.name ?? hostOf(connection.url)}</span>
-            ) : undefined
-          }
+          detail={servers.length > 1 ? String(servers.length) : connection && (connection.name ?? hostOf(connection.url))}
           chevron
           onClick={() => navigate('/settings/hermes')}
         />

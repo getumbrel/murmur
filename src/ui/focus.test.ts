@@ -29,6 +29,19 @@ const focus = () => page.evaluate(() => document.activeElement?.textContent)
 /** Two frames on, the page has laid itself out and heard of a scroll. */
 const frames = () => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
 const notice = () => page.locator('[data-sonner-toast]:focus-within[data-expanded=true][data-visible=true]')
+/** Whether all of a label can be seen. */
+const inSight = (label: string) => page.getByText(label, { exact: true }).evaluate((el) => {
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  const text = range.getBoundingClientRect()
+  const box = el.getBoundingClientRect()
+  return (
+    text.width > 0 &&
+    text.right <= box.right + 1 &&
+    text.right <= innerWidth &&
+    el.contains(document.elementFromPoint(text.right - 1, text.top + text.height / 2))
+  )
+})
 
 inBrowser('releases the arrow keys during a rating and ignores a late reply during replay', async () => {
   await open('news&mode=ios')
@@ -85,21 +98,25 @@ inBrowser.for(['picker', 'search', 'sidebar'])('keeps both servers in sight in %
       .first()
       .waitFor()
     await page.evaluate(() => document.fonts.ready)
-    for (const label of ['Home', 'Work']) {
-      const visible = await page.getByText(label, { exact: true }).evaluate((el) => {
-        const range = document.createRange()
-        range.selectNodeContents(el)
-        const text = range.getBoundingClientRect()
-        const box = el.getBoundingClientRect()
-        return (
-          text.width > 0 &&
-          text.right <= box.right + 1 &&
-          text.right <= innerWidth &&
-          el.contains(document.elementFromPoint(text.right - 1, text.top + text.height / 2))
-        )
-      })
-      expect(visible).toBe(true)
+    for (const label of ['Home', 'Work']) expect(await inSight(label)).toBe(true)
+  }
+})
+
+inBrowser('cuts a row’s detail short, never its title or what a tap does, even at the largest size', async () => {
+  const before = page.viewportSize()!
+  try {
+    await page.setViewportSize({ width: 320, height: 568 })
+    await open('rows')
+    const rows = page.locator('.list-group > *')
+    await rows.first().waitFor()
+    for (const size of ['normal', 'largest']) {
+      await page.evaluate((size) => { document.documentElement.dataset.textSize = size }, size)
+      await page.evaluate(() => document.fonts.ready)
+      for (const label of ['Username', 'Hermes', 'Disconnect']) expect(await inSight(label), `${label}, ${size}`).toBe(true)
+      expect(await rows.evaluateAll((all) => all.every((row) => row.scrollWidth <= row.clientWidth))).toBe(true)
     }
+  } finally {
+    await page.setViewportSize(before)
   }
 })
 

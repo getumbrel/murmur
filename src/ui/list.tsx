@@ -32,7 +32,10 @@ type RowProps = {
   icon?: ReactNode
   title: ReactNode
   subtitle?: ReactNode
+  /** What it's set to, in words. A long one is cut short, never the title. */
   detail?: ReactNode
+  /** What a tap does, in a word or two that are never cut. */
+  action?: string
   onClick?: () => void
   chevron?: boolean
   destructive?: boolean
@@ -40,7 +43,11 @@ type RowProps = {
   className?: string
 }
 
-export function ListRow({ icon, title, subtitle, detail, onClick, chevron, destructive, trailing, className }: RowProps) {
+// Beside a detail, a title keeps its words, up to 5rem of them ("Username" is 4.7). With flex-1, a width isn't
+// the size: it's how small the title may get, or its words when they're shorter.
+const besideDetail = 'w-20 flex-1'
+
+export function ListRow({ icon, title, subtitle, detail, action, onClick, chevron, destructive, trailing, className }: RowProps) {
   const Comp = onClick ? 'button' : 'div'
   return (
     <Comp
@@ -56,11 +63,12 @@ export function ListRow({ icon, title, subtitle, detail, onClick, chevron, destr
       )}
     >
       {icon && <span className="flex size-7 flex-none items-center justify-center">{icon}</span>}
-      <span className="min-w-0 flex-1">
+      <span className={detail ? besideDetail : 'min-w-0 flex-1'}>
         <span className={cn('block truncate text-body', destructive && 'text-danger')}>{title}</span>
         {subtitle && <span className="block truncate text-footnote text-ink-2">{subtitle}</span>}
       </span>
-      {detail && <span className="flex-none text-subhead text-ink-2">{detail}</span>}
+      {detail && <span className="truncate text-subhead text-ink-2">{detail}</span>}
+      {action && <span className="flex-none text-subhead text-ink-2">{action}</span>}
       {trailing}
       {/* The glyph sits inside its box; nudge it so its stroke, not its box, meets the edge. */}
       {chevron && <ChevronRight size={18} className="-mr-1.5 flex-none text-ink-3" />}
@@ -74,6 +82,7 @@ export function CheckRow({
   onToggle,
   icon,
   title,
+  subtitle,
   detail,
   disabled,
 }: {
@@ -81,6 +90,7 @@ export function CheckRow({
   onToggle: () => void
   icon: ReactNode
   title: string
+  subtitle?: ReactNode
   detail?: ReactNode
   disabled?: boolean
 }) {
@@ -98,8 +108,11 @@ export function CheckRow({
       className="flex min-h-13 w-full items-center gap-3 px-4 py-2.5 text-left transition-colors select-none focus-visible:-outline-offset-2 enabled:hover:bg-fill-1 enabled:active:bg-fill-2 disabled:cursor-default"
     >
       <span className="flex size-7 flex-none items-center justify-center">{icon}</span>
-      <span className={cn('min-w-0 flex-1 truncate text-body', disabled && 'text-ink-3')}>{title}</span>
-      {detail && <span className="flex-none truncate text-footnote text-ink-3">{detail}</span>}
+      <span className={detail ? besideDetail : 'min-w-0 flex-1'}>
+        <span className={cn('block truncate text-body', disabled && 'text-ink-3')}>{title}</span>
+        {subtitle && <span className="block truncate text-footnote text-ink-2">{subtitle}</span>}
+      </span>
+      {detail && <span className="truncate text-footnote text-ink-3">{detail}</span>}
       <span
         className={cn(
           'grid size-6 flex-none place-items-center rounded-full transition-[background-color,box-shadow] duration-200',

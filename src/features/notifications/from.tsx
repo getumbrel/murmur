@@ -33,9 +33,10 @@ export function FromRow({ onOpen }: { onOpen: () => void }) {
     <ListRow
       icon={<span />}
       title={<><span className="sr-only">Notifications </span>From</>}
-      detail={
-        everyone ? 'Everyone' : !heard.length ? 'Nobody' : (
-          <span className="flex items-center">
+      detail={everyone ? 'Everyone' : !heard.length && 'Nobody'}
+      trailing={
+        !everyone && heard.length > 0 && (
+          <span className="flex flex-none items-center">
             <span className="sr-only">{heard.map((a) => a.name).join(', ')}</span>
             <span className="flex items-end gap-px" aria-hidden>
               {shown.map((a) => <Buddy key={a.id} hue={a.hue} size={22} seed={a.id} />)}

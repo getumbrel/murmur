@@ -17,6 +17,7 @@ import { Everyone } from '@/features/share/share-sheet'
 import { useReplay, WhatsNewHost } from '@/features/whats-new/whats-new'
 import { useScreens, type Screen } from '@/state/screen'
 import type { ChatSearch } from '@/state/search'
+import { CheckRow, ListGroup, ListRow } from './list'
 import { Sheet } from './sheet'
 import { Toasts } from './toasts'
 import '../styles.css'
@@ -159,6 +160,18 @@ function Layers() {
   )
 }
 
+/** Rows with words as long as people's own can be: a model and its server, a section, an Umbrel. */
+function Rows() {
+  const words = 'Qwen3.5 Coder 480B Instruct · Studio in the attic'
+  return (
+    <ListGroup>
+      <ListRow icon={<i />} title="Username" detail={words} chevron />
+      <CheckRow icon={<i />} title="Hermes" detail={words} on onToggle={() => {}} />
+      <ListRow icon={<i />} title={words} action="Disconnect" />
+    </ListGroup>
+  )
+}
+
 function News() {
   const replay = useReplay()
   return (
@@ -195,6 +208,7 @@ const scenes = {
   search: <Search />,
   sidebar: <Search compact />,
   toast: <Notices />,
+  rows: <Rows />,
   photo: <Photo />,
   layers: <Layers />,
   long: <Playground />,

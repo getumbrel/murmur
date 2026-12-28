@@ -247,7 +247,7 @@ export function VoiceSheet({
                       <span className="tabular-nums">{(id === 'local' && downloadLine(local.data)) || NOTES[id]}</span>
                     )
                   }
-                  detail={needsSetup(id) && setup !== id ? (id === 'chatgpt' ? 'Sign in' : 'Add key') : undefined}
+                  action={needsSetup(id) && setup !== id ? (id === 'chatgpt' ? 'Sign in' : 'Add key') : undefined}
                   trailing={
                     working === id ? (
                       <Spinner size={16} className="flex-none" />

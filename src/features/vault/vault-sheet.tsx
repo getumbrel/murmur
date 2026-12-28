@@ -381,7 +381,7 @@ function ItemView({
                 trailing={<Toggle checked={entry.anySite} onChange={anySite} label="Use on any website" />}
               />
               {!entry.anySite && (
-                <ListRow title="Website" detail={<Detail>{host ?? 'None'}</Detail>} onClick={onPickSite} chevron />
+                <ListRow title="Website" detail={host ?? 'None'} onClick={onPickSite} chevron />
               )}
             </ListGroup>
             <ListGroup title="Used on" footer={entry.added && `Saved ${savedOn(entry.added)}`}>
@@ -391,7 +391,7 @@ function ItemView({
                     key={use.origin}
                     icon={<SiteIcon host={hostOf(use.origin)} size={28} />}
                     title={hostOf(use.origin)}
-                    detail={use.at && <Detail>{dayOf(use.at)}</Detail>}
+                    detail={use.at && dayOf(use.at)}
                   />
                 ))
               ) : (
@@ -401,15 +401,12 @@ function ItemView({
           </>
         ) : (
           <ListGroup footer={entry.added && `Saved ${savedOn(entry.added)}`}>
-            {siteRow && <ListRow title="Website" detail={<Detail>{host ?? 'None'}</Detail>} />}
+            {siteRow && <ListRow title="Website" detail={host ?? 'None'} />}
             {entry.kind === 'login' && (
               <>
-                <ListRow
-                  title={IDENTIFIER[identifierType(entry.identifier ?? '')]}
-                  detail={<Detail>{entry.identifier}</Detail>}
-                />
-                <ListRow title="Password" detail={<Detail className="tracking-[0.12em]">••••••••</Detail>} />
-                {entry.otp && <ListRow title="Sign-in codes" detail={<Detail>Automatic</Detail>} />}
+                <ListRow title={IDENTIFIER[identifierType(entry.identifier ?? '')]} detail={entry.identifier} />
+                <ListRow title="Password" detail={<span className="tracking-[0.12em]">••••••••</span>} />
+                {entry.otp && <ListRow title="Sign-in codes" detail="Automatic" />}
               </>
             )}
           </ListGroup>
@@ -520,10 +517,6 @@ function CardSite({ agent, entry, onDone }: { agent: Agent; entry: VaultEntry; o
       <Save ready={!!origin} saving={saving} error={error} />
     </form>
   )
-}
-
-function Detail({ children, className }: { children: ReactNode; className?: string }) {
-  return <span className={cn('block max-w-[min(15rem,55vw)] truncate', className)}>{children}</span>
 }
 
 function deleteBody(name: string, kind: VaultKind, host = 'that site') {
