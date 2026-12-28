@@ -7,7 +7,7 @@
 // runtime id is only used to talk to Hermes and to route its events.
 
 import { create } from 'zustand'
-import { chatModel, countWorking, gateway, rpc, untilThere, useConnection, whenRestarted, wireOf, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
+import { chatModel, countWorking, gateway, openSoon, rpc, untilThere, useConnection, whenRestarted, wireOf, type GatewayEvent, type ServerRequest } from '@/hermes/gateway'
 import { noteRestart, openedSince } from '@/hermes/restarts'
 import { membership, requestId, type GatewayWire } from '@shared/chat-wire.ts'
 import { api, HermesError, on } from '@/hermes/rest'
@@ -591,6 +591,9 @@ const newestOf = (rows: Row[]) => rows.reduce((max, r) => Math.max(max, r.id ?? 
 const gaps = new Map<string, number>()
 const checkingWords = (c?: Chat) => c?.items.some((i) => i.kind === 'user' && i.checkingAfter != null)
 
+/** Each chat's read of what was said elsewhere: until it's in, your last message here may not be your last (`upToDate`). */
+const coming = new Map<string, Promise<unknown>>()
+
 async function fillGap(id: string, through: number, followUp = false) {
   const valid = stillHere(id)
   gaps.set(id, through)
@@ -603,7 +606,9 @@ async function fillGap(id: string, through: number, followUp = false) {
     // Older chats finish the first answer before starting a late correction
     // as a second question. A match can be used at once, a miss needs a
     // second look once that next question has had a chance to start.
-    if (await catchUp(id, false, undefined, undefined, { followUp: followUp && attempt < 2 })) return
+    const read = catchUp(id, false, undefined, undefined, { followUp: followUp && attempt < 2 })
+    coming.set(id, read)
+    if (await read) return
   }
 }
 
@@ -1305,7 +1310,7 @@ async function resume(id: string, first: boolean) {
   bringBackNext(id)
   if (!busy && !fresher && checkingWords(getChat(id))) void fillGap(id, gaps.get(id) ?? newestHere(id))
   // What was said while this page wasn't on the chat, then (once, after it) whether helpers out are at work.
-  void missed(id, { first, busy, fresher, anew, wasBusy, turns, since, before })
+  const read = missed(id, { first, busy, fresher, anew, wasBusy, turns, since, before })
     .catch(() => {})
     .finally(() => {
       if (!valid()) return
@@ -1313,6 +1318,7 @@ async function resume(id: string, first: boolean) {
       if (chat.preview) patch(id, (c) => c.preview === chat.preview ? { preview: undefined } : undefined)
       askAfterHelpers(id)
     })
+  coming.set(id, read)
   if (first) void restorePick(id, res.info)
   void readGoal(id)
 }
@@ -2296,12 +2302,36 @@ export function editableMessage(c?: Chat) {
   return last && !last.attachments?.length && !last.images?.length ? last : undefined
 }
 
+/** How long going back in a chat waits for a page that's just waking to be back on. After that, the page says Hermes is away. */
+const BACK_ON_MS = 5000
+
+/**
+ * Settles once your last message here is your last in the chat, for what goes back to it. One you sent from elsewhere
+ * can still be on its way in, right as its reply ends or as this page gets back on, and going back to the one before
+ * would forget both. Throws if more was said than you'd seen when you asked, or if Hermes is out of reach.
+ */
+async function upToDate(id: string) {
+  const last = () => getChat(id)?.items.findLast(startsTurn)
+  const was = last()?.id
+  const seen = Math.max(newestHere(id), gaps.get(id) ?? 0)
+  if (!(await openSoon(hermesOfChat(id), BACK_ON_MS))) throw new Error('Hermes is out of reach.')
+  await opening.get(id)
+  await (resuming.get(id) ?? live(id))
+  if (!isBusy(getChat(id))) await coming.get(id)
+  if (isBusy(getChat(id))) return
+  const now = last()
+  const row = now && rowOf(now)
+  // (One that came in for the reply you saw is from before it.)
+  if (gaps.has(id) || (now?.id !== was && !(row && row <= seen))) throw new Error('The chat has gone on since.')
+}
+
 /**
  * Change your last message and ask again: Hermes forgets everything from that
  * message on and answers the new text. Throws (with the thread restored) if
  * it couldn't.
  */
 export async function resend(id: string, itemId: string, text: string) {
+  await upToDate(id)
   const target = editableMessage(getChat(id))
   if (!target || target.id !== itemId) throw new Error('That message can’t be edited now.')
   return askAgain(id, target, text, text, true)
@@ -2797,8 +2827,10 @@ export async function regenerate(id: string) {
   const chat = getChat(id)
   if (!chat || isBusy(chat)) return
   if (chat.draft) return sendDraft(id, chat.draft, chat.profile)
-  const last = savedMessage(chat)
-  if (!last) return retry(id)
+  if (!savedMessage(chat)) return retry(id)
+  await upToDate(id)
+  const last = savedMessage(getChat(id))
+  if (!last) return
   const refs = (last.attachments ?? []).flatMap((a) => (a.kind === 'file' && a.path ? [fileRef(a.path)] : []))
   const went = prompts.get(last.id)
   return askAgain(id, last, went ?? promptOf(refs, last.text), last.text, went === undefined)
@@ -2832,7 +2864,8 @@ async function undoOnGateway(id: string): Promise<{ removed?: number } | undefin
 export async function undo(id: string) {
   const chat = getChat(id)
   if (!chat) return undefined
-  if (isBusy(chat)) throw new Error('Wait for the reply to finish, then try again.')
+  if (!isBusy(chat)) await upToDate(id)
+  if (isBusy(getChat(id))) throw new Error('Wait for the reply to finish, then try again.')
   const res = (await undoOnGateway(id)) ?? (await onChat<{ removed?: number }>(id, 'session.undo'))
   if (!res.removed) return undefined
   let text: string | undefined
@@ -3722,7 +3755,7 @@ function forget(id: string) {
     mine.add(item.id)
   }
   for (const [name, itemId] of submitted) if (mine.has(itemId)) submitted.delete(name)
-  for (const kept of [newest, gaps, joined, behind, ends, hiddenRows, hiding]) kept.delete(id)
+  for (const kept of [newest, gaps, coming, joined, behind, ends, hiddenRows, hiding]) kept.delete(id)
   joining.delete(id)
   pictures.get(id)?.forEach((url) => URL.revokeObjectURL(url))
   pictures.delete(id)

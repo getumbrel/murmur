@@ -37,6 +37,8 @@ export const chatModel = vi.fn((): ChatModel | undefined => 'legacy')
 export const wireOf = vi.fn(async (): Promise<Partial<GatewayWire> | undefined> => undefined)
 /** Settles once Hermes is there to talk to. */
 export const whenOpen = vi.fn(async () => {})
+/** Whether Hermes is there to talk to, or is in a moment. */
+export const openSoon = vi.fn(async () => true)
 /** Sends what's sent whole, once: a test can cut it off. */
 export const untilThere = vi.fn((_hermes: string | null, send: () => Promise<unknown>) => send())
 
@@ -66,6 +68,7 @@ vi.mock('@/hermes/gateway', () => ({
   chatModel: () => chatModel(),
   wireOf: () => wireOf(),
   whenOpen: () => whenOpen(),
+  openSoon: () => openSoon(),
   whenRestarted: () => whenOpen(),
   untilThere: (...args: Parameters<typeof untilThere>) => untilThere(...args),
   useConnection: Object.assign(() => undefined, { getState: () => ({ state: 'open' }) }),
@@ -104,6 +107,6 @@ vi.stubGlobal('window', {
 })
 
 beforeEach(() => {
-  for (const answer of [get, post, patch, resume, rpc, chatModel, wireOf, whenOpen, untilThere]) answer.mockReset()
+  for (const answer of [get, post, patch, resume, rpc, chatModel, wireOf, whenOpen, openSoon, untilThere]) answer.mockReset()
   stored.clear()
 })

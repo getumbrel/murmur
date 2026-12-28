@@ -441,7 +441,9 @@ Params:
 - `queued:true`: for a drain from a client‑side queue, see [§4](#4-interrupt-steer-queueing-and-per-session-model-or-effort).
 - `display_kind:"hidden"`: a model‑only turn.
 - `title_preview`.
-- Edit and regenerate: `truncate_before_row_id` + `confirm_truncate:true`.
+- Edit and regenerate: `truncate_before_row_id` + `confirm_truncate:true`. Hermes forgets everything from that row
+  on, whichever device it was said on, so Murmur first makes sure it has all of it (`upToDate` in
+  `src/state/chats.ts`). The same goes for undoing.
 
 Result `status`:
 - `streaming`: the turn started.

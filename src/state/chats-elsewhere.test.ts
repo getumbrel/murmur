@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { answer, emit, get, rpc, submits } from './fake-hermes'
+import { answer, emit, get, openSoon, reconnect, rpc, submits, wireOf } from './fake-hermes'
 import type { ChatItem } from '@/features/chat/types'
 
 // A turn sent from somewhere else (another device, Hermes's own app) into a
@@ -7,7 +7,7 @@ import type { ChatItem } from '@/features/chat/types'
 // once Hermes has saved it. Hermes saves it only once the agent is ready to
 // answer, which on a busy box can be long after the turn began.
 
-const { getChat, openChat, send, wireChats } = await import('./chats')
+const { getChat, openChat, regenerate, resend, send, undo, wireChats } = await import('./chats')
 
 type Saved = { id: number; role: string; timestamp: number; content: string }
 const BEFORE: Saved[] = [
@@ -313,5 +313,117 @@ describe('a nudge when Hermes names no rows', () => {
       'user: Book it',
       'assistant: Booked.',
     ])
+  })
+})
+
+// Undo, Try again and an edit go back to your last message, and forget all that came after it.
+describe('going back to your last message, sent from elsewhere', () => {
+  const ANSWERED = [...BEFORE, ASKED, { id: 4, role: 'assistant', timestamp: 4, content: 'Casa do Largo.' }]
+  const chat = ['user: Plan a trip to Lisbon', 'assistant: Day one: Alfama.']
+  const whole = [...chat, 'user: Then find a hotel', 'assistant: Casa do Largo.']
+  const rewind = vi.fn(async (_chat: string, row: number) => {
+    saved = saved.filter((r) => r.id < row)
+    return {}
+  })
+  const lastHere = (id: string) => getChat(id)!.items.findLast((i) => i.kind === 'user')!.id
+  const edit = (id: string) => resend(id, lastHere(id), 'Plan a trip to Porto')
+  beforeEach(() => {
+    rewind.mockClear()
+    wireOf.mockResolvedValue({ rewind })
+  })
+
+  /** Its reply has just ended here, and what it answers is still being read. */
+  async function justEnded() {
+    const id = await begunElsewhere()
+    let read!: (error?: Error) => void
+    get.mockImplementationOnce(
+      () => new Promise((resolve, reject) => (read = (error) => (error ? reject(error) : resolve({ messages: saved })))),
+    )
+    saved = ANSWERED
+    emit('message.complete', { text: 'Casa do Largo.', status: 'complete', persisted_turn: { user_row_id: 3, user_row_ids: [3], final_assistant_row_id: 4 } })
+    expect(said(getChat(id)!.items)).toEqual([...chat, 'assistant: Casa do Largo.'])
+    return { id, read }
+  }
+
+  it('waits for it to come in, right as its reply ends', async () => {
+    const undone = await justEnded()
+    const text = undo(undone.id)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(rewind).not.toHaveBeenCalled()
+    undone.read()
+    expect(await text).toBe('Then find a hotel')
+    expect(rewind.mock.calls).toEqual([['rt', 3]])
+    expect(said(getChat(undone.id)!.items)).toEqual(chat)
+
+    const again = await justEnded()
+    // Once, however often it's tapped.
+    const tries = [regenerate(again.id), regenerate(again.id)]
+    await vi.advanceTimersByTimeAsync(100)
+    expect(submits()).toEqual([])
+    again.read()
+    await Promise.all(tries)
+    expect(submits()).toEqual([expect.objectContaining({ text: 'Then find a hotel', truncate_before_row_id: 3 })])
+    expect(said(getChat(again.id)!.items)).toEqual([...chat, 'user: Then find a hotel'])
+  })
+
+  it('takes nothing back when it can’t be read, and it can once it has been', async () => {
+    const { id, read } = await justEnded()
+    const text = undo(id).catch(() => 'refused')
+    read(new Error('Lost connection to Hermes'))
+    expect(await text).toBe('refused')
+    expect(rewind).not.toHaveBeenCalled()
+    // It's read again a moment later.
+    await vi.advanceTimersByTimeAsync(300)
+    expect(said(getChat(id)!.items)).toEqual(whole)
+    expect(await undo(id)).toBe('Then find a hotel')
+    expect(rewind.mock.calls).toEqual([['rt', 3]])
+  })
+
+  it('leaves the one before it as it is, which an edit was still open on', async () => {
+    const { id, read } = await justEnded()
+    const edited = edit(id).catch((e: Error) => e)
+    read()
+    expect(await edited).toBeInstanceOf(Error)
+    expect(submits()).toEqual([])
+    expect(said(getChat(id)!.items)).toEqual(whole)
+  })
+
+  it('takes nothing back that you hadn’t seen here, just as the page gets back on', async () => {
+    for (const act of [undo, regenerate, edit]) {
+      const id = `chat-${n++}`
+      saved = BEFORE
+      await openChat(id, 'default')
+      saved = ANSWERED
+      reconnect()
+      const done = act(id).then(() => 'went', () => 'refused')
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(await done).toBe('refused')
+      expect(said(getChat(id)!.items)).toEqual(whole)
+    }
+    expect(rewind).not.toHaveBeenCalled()
+    expect(submits()).toEqual([])
+  })
+
+  it('goes ahead once the page is back on, with nothing said since', async () => {
+    const id = `chat-${n++}`
+    await openChat(id, 'default')
+    reconnect()
+    const text = undo(id)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(await text).toBe('Plan a trip to Lisbon')
+    expect(rewind.mock.calls).toEqual([['rt', 1]])
+    expect(getChat(id)!.items).toEqual([])
+  })
+
+  it('says it can’t while Hermes is out of reach, rather than whenever it’s back', async () => {
+    for (const act of [undo, regenerate, edit]) {
+      const id = `chat-${n++}`
+      await openChat(id, 'default')
+      openSoon.mockResolvedValueOnce(false)
+      await expect(act(id)).rejects.toThrow()
+      expect(said(getChat(id)!.items)).toEqual(chat)
+    }
+    expect(rewind).not.toHaveBeenCalled()
+    expect(submits()).toEqual([])
   })
 })
