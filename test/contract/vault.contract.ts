@@ -165,6 +165,13 @@ describe('the agent’s browser', () => {
     results(socket, runtime)
       .filter((r) => r.name === 'browser_exec' && /^\d/.test(String(r.result.output)))
       .map((r) => String(r.result.output).trim())
+  /** What was asked about a card, as Hermes sent it and as a chat shows it. (Since 1.1 a dashboard Hermes asks before each step in the browser too.) */
+  const cardQuestions = (socket: Socket) =>
+    socket.requests
+      .filter((r) => r.method === 'approval')
+      .map((r) => r.params as { command: string; description: string; pattern_keys?: string[]; payment?: unknown })
+      .map((sent) => ({ sent, shown: approvalText({ who: 'Atlas', ...sent, patternKeys: sent.pattern_keys }) }))
+      .filter(({ shown }) => shown.payment)
 
   it('fills a sign-in page and a checkout from what Murmur saved', async ({ skip }) => {
     if (!(await hasBrowser())) return skip()
@@ -187,11 +194,8 @@ describe('the agent’s browser', () => {
     expect(typed(socket, runtime)[0]).toBe('6,14')
     // Name, number, MM/YY and the code. (Read back as lengths: Hermes blanks out any secret the browser echoes.)
     expect(typed(socket, runtime)[1]).toBe('3,16,5,3')
-    const asked = socket.requests.filter((r) => r.method === 'approval').map((r) => r.params as Record<string, string>)
-    // A gateway Hermes doesn't say which rule asked: the card knows a card fill by Hermes's words for it.
-    if (GATEWAY) expect(approvalText({ command: asked[0].command, description: asked[0].description }).payment).toMatchObject({ card: 'Visa •••• 4242' })
-    // A dashboard Hermes does, and since 1.1 it asks before each step in the browser too.
-    else expect(asked).toContainEqual(expect.objectContaining({ pattern_keys: ['mcp_elicitation'] }))
+    // Someone was asked about the card, once, and Murmur knows it for one.
+    expect(cardQuestions(socket).map(({ shown }) => shown.payment)).toMatchObject([{ card: 'Visa •••• 4242' }])
     cardFilled = true
   })
 
@@ -202,12 +206,11 @@ describe('the agent’s browser', () => {
     const find = async () => (await readVault('default')).find((e) => e.id === id)!
 
     const { socket, runtime } = await open()
-    const asked = () => socket.requests.filter((r) => r.method === 'approval').length
     const pay = async (site: string) => {
-      const before = asked()
+      const before = cardQuestions(socket).length
       await turn(socket, runtime, `Pay ${toolsTag([goto(`${site}/checkout.html`), fill(id)])}`)
       const filled = results(socket, runtime).findLast((r) => r.name === 'browser_vault')?.result
-      return { ...filled, asked: asked() > before }
+      return { ...filled, asked: cardQuestions(socket).length > before }
     }
 
     // Refused before anyone is asked, so a page that only looks like the shop can't get at the card. (What Hermes says
@@ -290,16 +293,10 @@ describe('the agent’s browser', () => {
     expect(typed(socket, runtime).at(-1)).toBe('3 | 16,5,3')
 
     // The person is asked about this card on this site, and told it's the first time here.
-    const asked = socket.requests.findLast((r) => r.method === 'approval')!.params as Record<string, unknown>
-    expect(asked.payment).toMatchObject({ card: 'Visa •••• 4242', origin: site, any_site: true, first_time: true })
-    const text = approvalText({
-      who: 'Atlas',
-      command: asked.command as string,
-      description: asked.description as string,
-      patternKeys: asked.pattern_keys as string[] | undefined,
-      payment: asked.payment,
+    expect(cardQuestions(socket).at(-1)).toMatchObject({
+      sent: { payment: { card: 'Visa •••• 4242', origin: site, any_site: true, first_time: true } },
+      shown: { title: 'Atlas wants to pay with your card', payment: { card: 'Visa •••• 4242', host: '127.0.0.1:8766', first: true } },
     })
-    expect(text).toMatchObject({ title: 'Atlas wants to pay with your card', payment: { card: 'Visa •••• 4242', host: '127.0.0.1:8766', first: true } })
 
     // And Passwords shows where it went.
     const entry = (await readVault('default')).find((e) => e.id === id)!
