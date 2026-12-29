@@ -80,6 +80,8 @@ export abstract class Device {
   protected abstract evaluate(code: string): Promise<unknown>
   /** The screen as it's held, in the page's pixels. */
   protected abstract size(): [width: number, height: number]
+  /** Where on it the page begins. */
+  protected corner: [x: number, y: number] = [0, 0]
   protected abstract picture(file: string): Promise<void>
   /** Starts filming, and answers how to stop. The file's ending is its own. */
   protected abstract record(file: string): Promise<() => Promise<void>>
@@ -212,7 +214,7 @@ export abstract class Device {
       const box = this.paged ? await this.page(whereIs, words, reach).catch(() => undefined) : undefined
       const still = box && before && Math.hypot(box.x - before.x, box.y - before.y) < 1
       before = box
-      if (still) return { x: box.x / this.size()[0], y: box.y / this.size()[1] }
+      if (still) return { x: (this.corner[0] + box.x) / this.size()[0], y: (this.corner[1] + box.y) / this.size()[1] }
       // Reading the screen itself takes longer, so the page gets a second or so first. A picture would hold up a film.
       if (!this.paged || (!box && !this.filming && ++looks % 5 === 0)) return match(words, await this.words())
     })

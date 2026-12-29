@@ -12,7 +12,9 @@ import type { Home } from './home.ts'
 import { run, runLogged, until } from './sh.ts'
 
 const APP = 'com.umbrel.murmur'
-const SYSTEM = 'system-images;android-37.0;google_apis;x86_64'
+const NEWEST = '37.0'
+/** The older ones, by what Google's SDK calls them: `android-15` is a Pixel 9 that still has Android 15. */
+const OLDER: Record<string, string> = { 14: '34', 15: '35', 16: '36' }
 const KINDS: Record<string, { type: string; name: string }> = {
   android: { type: 'pixel_9', name: 'Pixel 9' },
   'android-fold': { type: 'pixel_9_pro_fold', name: 'Pixel 9 Pro Fold' },
@@ -38,17 +40,22 @@ export async function testAndroid(logs: string) {
   await runLogged(join(logs, 'gradle.log'), './gradlew', ['--no-daemon', '--continue', ':relay:test', ':app:testDebugUnitTest', ':app:lintDebug'], { cwd: 'android', env })
 }
 
-/** Gets the emulator and its system, which GitHub's machines don't have. */
-export async function getEmulator(logs: string) {
+const olderOf = (name: string) => OLDER[name.replace('android-', '')]
+const systemOf = (name: string) => `system-images;android-${olderOf(name) ?? NEWEST};google_apis;x86_64`
+
+/** Gets the emulator and a device's system, which GitHub's machines don't have. */
+export async function getEmulator(name: string, logs: string) {
   // Anyone may use the processor's own virtual machines, or the emulator would be ten times slower.
   if (process.env.GITHUB_ACTIONS) await run('sudo', ['chmod', '666', '/dev/kvm'])
-  await runLogged(join(logs, 'sdkmanager.log'), 'bash', ['-c', `yes | "${tool('sdkmanager')}" emulator platform-tools "${SYSTEM}"`], { env })
+  await runLogged(join(logs, 'sdkmanager.log'), 'bash', ['-c', `yes | "${tool('sdkmanager')}" emulator platform-tools "${systemOf(name)}"`], { env })
 }
 
 export class Android extends Device {
   private readonly built: string
   private readonly logs: string
   private readonly kind: { type: string; name: string }
+  private readonly system: string
+  private readonly older: boolean
   private pages?: Pages
   /** The whole screen, in its own pixels, and how many of those make one of the page's. */
   private pixels: [number, number] = [0, 0]
@@ -58,7 +65,9 @@ export class Android extends Device {
     super(out)
     this.logs = logs
     this.built = built
-    this.kind = KINDS[name] ?? { type: name.replace(/^android-/, '').replaceAll('-', '_'), name }
+    this.system = systemOf(name)
+    this.older = !!olderOf(name)
+    this.kind = KINDS[this.older ? 'android' : name] ?? { type: name.replace(/^android-/, '').replaceAll('-', '_'), name }
   }
 
   /** Any command on the phone itself. */
@@ -69,10 +78,12 @@ export class Android extends Device {
   async start() {
     say(`start a ${this.kind.name}`)
     mkdirSync(env.ANDROID_AVD_HOME, { recursive: true })
-    await run('bash', ['-c', `echo no | "${tool('avdmanager')}" create avd --force -n murmur -k "${SYSTEM}" -d "${this.kind.type}"`], { env })
+    await run('bash', ['-c', `echo no | "${tool('avdmanager')}" create avd --force -n murmur -k "${this.system}" -d "${this.kind.type}"`], { env })
     const log = openSync(join(this.logs, 'emulator.log'), 'w')
     // By itself it takes two of the processor's cores. With all four of GitHub's it's ready about half a minute sooner.
-    const options = '-no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 4096 -cores 4'.split(' ')
+    // Drawn the newest one's way, an older one stops for good as Murmur opens.
+    const drawn = this.older ? 'swangle_indirect' : 'swiftshader_indirect'
+    const options = `-no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu ${drawn} -memory 4096 -cores 4`.split(' ')
     spawn(tool('emulator'), ['-avd', 'murmur', ...options], { env, stdio: ['ignore', log, log], detached: true }).unref()
     await until('The phone never started', 300, async () => (await this.shell('getprop sys.boot_completed')) === '1', 1000)
     this.about = `${this.kind.name}, Android ${await this.shell('getprop ro.build.version.release')}`
@@ -117,18 +128,20 @@ export class Android extends Device {
     const pixels = readFileSync(file).subarray(16)
     const reds = pixels.filter((_, at) => at % 4 === 0)
     const light = reds.filter((red) => red > 128).length > reds.length / 2
+    // An older one's are smaller, and grey on a light page.
+    const icons = this.older ? { ink: 130, both: 24, more: 36 } : { ink: 180, both: 40, more: 56 }
     const there = new Set<number>()
     let green = false
     reds.forEach((red, at) => {
-      if ((light ? 255 - red : red) > 180) there.add(at % width)
+      if ((light ? 255 - red : red) > icons.ink) there.add(at % width)
       green ||= pixels[at * 4 + 1]! - red > 60
     })
     // The clock is on the left. On the right is the battery, 26 wide, and with the Wi-Fi beside it that's 48.
     const right = [...there].filter((x) => x > width / 2)
     const wide = (Math.max(...right) - Math.min(...right)) / this.density
-    if (there.size === right.length || !(wide > 40)) return
+    if (there.size === right.length || !(wide > icons.both)) return
     // Its own battery is green, for it's always charging, and beside its own Wi-Fi is a phone's signal.
-    return green || wide > 56 ? 'its own' : 'as told'
+    return green || wide > icons.more ? 'its own' : 'as told'
   }
 
   async open() {
@@ -235,9 +248,16 @@ export class Android extends Device {
   }
 
   protected async evaluate(code: string) {
-    // The app's own page is on top of the person's Murmur when it's there.
-    const seen = (one: { description?: string }) => (JSON.parse(one.description || '{}') as { attached?: boolean; visible?: boolean }).attached
-    const page = await this.pages!.current((all) => all.filter(seen).sort((a, b) => Number(b.url.includes('/__app/')) - Number(a.url.includes('/__app/')))[0])
+    type View = { attached?: boolean; screenX?: number; screenY?: number }
+    const viewOf = (one: { description?: string }) => JSON.parse(one.description || '{}') as View
+    const page = await this.pages!.current((all) => {
+      // The app's own page is on top of the person's Murmur when it's there.
+      const [top] = all.filter((one) => viewOf(one).attached).sort((a, b) => Number(b.url.includes('/__app/')) - Number(a.url.includes('/__app/')))
+      // An older web view starts below the bar at the top (docs/ANDROID.md).
+      const { screenX = 0, screenY = 0 } = top ? viewOf(top) : {}
+      this.corner = [screenX / this.density, screenY / this.density]
+      return top
+    })
     return page.evaluate(code)
   }
 

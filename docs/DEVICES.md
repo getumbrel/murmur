@@ -27,6 +27,7 @@ It exits with 1 if anything failed. A file git hasn't been told of is left out, 
 | `watch` | Apple Watch Series 12, with the iPhone it belongs to | 9 to 13 |
 | `"iPhone 17e"` | Any other iPhone, iPad or Apple Watch, by Xcode's own name for it | |
 | `android`, `android-fold`, `android-tablet` | Pixel 9, Pixel 9 Pro Fold and Pixel Tablet, in Google's emulator | 5 to 9 |
+| `android-14`, `android-15`, `android-16` | A Pixel 9 that still has that Android. The three above have the newest, 17 | 5 to 9 |
 | `mac` | The Mac app, in its window on a real desktop | 2 to 4 |
 | `umbrelos`, `umbrelos-2.0.1` | Murmur as an app on umbrelOS, installed from its app store and opened in a browser past its login. The newest umbrelOS we know of, or the one named | 4 to 6 |
 | `browser`, `browser-phone` | Chrome, at a computer's size or a phone's | 2 |

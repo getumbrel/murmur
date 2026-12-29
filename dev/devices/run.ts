@@ -94,7 +94,7 @@ async function start(name: string, out: string, logs: string, murmur: Murmur): P
   // A phone's app is built before the phone starts, not beside it: each would make the other take many times longer.
   if (platform === 'android') {
     const { Android, buildAndroid, getEmulator } = await import('./android.ts')
-    await Promise.all([getEmulator(logs), buildApp(buildAndroid, logs)])
+    await Promise.all([getEmulator(name, logs), buildApp(buildAndroid, logs)])
     const device = new Android(name, out, logs, built)
     await device.start()
     return { device, home }
