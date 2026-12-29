@@ -76,15 +76,21 @@ function fakeHermes() {
 
 let dir: string
 let clock: number
+const started: ReturnType<typeof createMade>[] = []
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'made-'))
   clock = 1_000_000
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => {
+  // What waits to be written goes with its own test's folder, not into the next one's.
+  for (const made of started.splice(0)) made.flush()
+  rmSync(dir, { recursive: true, force: true })
+})
 
 function setup() {
   const { state, hermes } = fakeHermes()
   const made = createMade({ hermes: () => hermes, file: (id) => join(dir, 'made', `${id}.json`), now: () => clock })
+  started.push(made)
   /** Asked again once a look's due, and that look done. */
   const again = async () => {
     clock += LOOK_MS
