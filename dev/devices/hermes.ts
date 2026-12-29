@@ -127,6 +127,8 @@ async function fromSource(logs: string) {
   }
   const port = await freePort()
   start('hermes-gateway', ['gateway', 'run'])
+  // A dashboard that finds no gateway starts its own, which runs no routines and stays on when this is over.
+  await until(`Hermes’s gateway didn’t start (${logs})`, 60, () => existsSync(join(home, 'gateway.pid')), 50)
   start('hermes', ['dashboard', '--host', '0.0.0.0', '--port', String(port), '--no-open'])
   const url = `http://127.0.0.1:${port}`
   await until(`Hermes didn’t start (${logs})`, 120, async () => ((await (await fetch(`${url}/api/status`)).json()) as { gateway_running?: boolean }).gateway_running, 500)
