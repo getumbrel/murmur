@@ -107,6 +107,24 @@ let arrival: 'push' | 'pop' | 'replace' = 'push'
 /** How the page on screen was reached: pages coming back into view can restore where they were. */
 export const arrivedBy = () => arrival
 
+/** Whether the page on screen has been left, though the next one is still to be drawn. */
+export const leaving = () => paths[pos] !== shown
+
+/** Calls off a move that's still to be drawn. */
+let callOff: (() => void) | undefined
+
+/**
+ * Every move starts here. The browser draws the page it leaves once more before the next one, which can take a slow phone
+ * a moment, and the last move asked for has the last word: a chat opened and left again in that moment would otherwise
+ * come up all the same, under Home's address.
+ */
+function leave() {
+  callOff?.()
+  callOff = undefined
+  // (A page that was never drawn keeps the place it had.)
+  if (!leaving()) scrolls[pos] = scrollY
+}
+
 export function navigate(to: string, { replace = false, state = null, call = false }: Options = {}) {
   const path = to.split(/[?#]/)[0]
   // Only Back should walk history. A row on an agent's page can open the
@@ -117,7 +135,7 @@ export function navigate(to: string, { replace = false, state = null, call = fal
   // its place so Back from Home won't reopen the chat we just left.
   const push = !back && !replace
   const filter = path === shown && !!state && typeof state === 'object' && 'homePick' in state
-  scrolls[pos] = scrollY
+  leave()
   if (scrollY) markPlace(shown, { top: scrollY })
   if (push) pos++
   paths.length = pos + 1
@@ -165,7 +183,7 @@ export function upFrom(path: string) {
 addEventListener('popstate', (e) => {
   const next: number = e.state?.murmur ?? pos + 1
   const back = next < pos
-  scrolls[pos] = scrollY
+  leave()
   pos = next
   if (pos && e.state?.previous) paths[pos - 1] = e.state.previous
   // Arriving at a page that's gone: it becomes the page that replaced it.
@@ -224,7 +242,10 @@ function go(to: string, how: 'push' | 'pop' | 'replace', scroll = 0, call = fals
     if (moved) scrollTo(0, scroll)
   }
   if (!kind || instant || updating || !supported()) return update(false)
-  morph(kind, () => update(true))
+  callOff = morph(kind, () => {
+    callOff = undefined
+    update(true)
+  })
 }
 
 /** Splash or onboarding into the app: the app dissolves in. */
@@ -236,21 +257,31 @@ export function handoff(update: () => void) {
 // ── Running one ───────────────────────────────────────────────────────────────
 
 let updating = false
+let latest: ViewTransition | undefined
 
+/** Answers how to call it off for as long as it isn't drawn yet. */
 function morph(kind: Kind, update: () => void) {
   const root = document.documentElement
   root.dataset.nav = kind
-  const vt = document.startViewTransition(() => {
+  let off = false
+  const vt = (latest = document.startViewTransition(() => {
+    // (Skipped or not, the browser asks for the new page.)
+    if (off) return
     updating = true
     try {
       update()
     } finally {
       updating = false
     }
-  })
+  }))
   // A newer navigation can skip this one before it starts; that's expected, not an error.
   vt.ready.catch(() => {})
   vt.finished.finally(() => {
-    if (root.dataset.nav === kind) delete root.dataset.nav
+    // (Cut short by the next one, it leaves that one its look: Back twice is two slides.)
+    if (latest === vt) delete root.dataset.nav
   })
+  return () => {
+    off = true
+    vt.skipTransition()
+  }
 }

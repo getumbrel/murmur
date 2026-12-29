@@ -89,7 +89,7 @@ import { placeFindings, useChatFindings } from '@/state/findings'
 import type { VaultKind } from '@/state/vault'
 import { isBack } from '@/lib/use-escape'
 import { useFinePointer, useIsWide } from '@/lib/use-media'
-import { takeCallShortcut, useArrival, useUpFrom } from '@/lib/transitions'
+import { leaving, takeCallShortcut, useArrival, useUpFrom } from '@/lib/transitions'
 import {
   answerApproval,
   setChatUnasked,
@@ -310,7 +310,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
   const bornAs = (newId: string, from: string, at: number, draft = blankDraft) => {
     if (!valid()) return
     carryDraft(draft, { id: newId, profile: from })
-    if (visit.current !== at) return
+    if (visit.current !== at || leaving()) return
     born.current = newId
     navigate(`/chat/${from}/${newId}`, { replace: true })
   }

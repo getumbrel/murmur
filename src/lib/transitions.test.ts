@@ -1,13 +1,16 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
-vi.mock('./restore', () => ({ restorePlace() {}, leavePlace() {}, markPlace() {}, pageTop: () => 0 }))
+const pages = vi.hoisted(() => [] as string[])
+vi.mock('./restore', () => ({ restorePlace() {}, leavePlace: (path: string) => void pages.push(path), markPlace() {}, pageTop: () => 0 }))
 
 afterEach(() => vi.unstubAllGlobals())
 
 // Observe the move requested of the browser, including real history traversal.
-async function open(path: string, media = '') {
+async function open(path: string, media = '', slow = false) {
   vi.resetModules()
+  pages.length = 0
   const moves: string[] = []
+  const waiting: (() => void)[] = []
   const entries = [{ path, state: { murmur: 0 } }]
   let at = 0
   let pop: (event: { state: { murmur: number } }) => void
@@ -40,11 +43,13 @@ async function open(path: string, media = '') {
     documentElement: { dataset: {} },
     startViewTransition(update: () => void) {
       moves.push(document.documentElement.dataset.nav!)
-      update()
-      return { ready: Promise.resolve(), finished: Promise.resolve() }
+      if (slow) waiting.push(update)
+      else update()
+      return { ready: Promise.resolve(), finished: Promise.resolve(), skipTransition() {} }
     },
   })
-  return { ...(await import('./transitions')), moves }
+  // A browser asks for the new page only once it has drawn the old one, for every move, also those it skips.
+  return { ...(await import('./transitions')), moves, pages, draw: () => waiting.splice(0).forEach((update) => update()) }
 }
 
 const chat = '/chat/scout/picnic'
@@ -103,4 +108,37 @@ it('offers the call only once, even on the same chat, and never on a link or a r
   history.go(0)
   expect(takeCallShortcut(3)).toBe(false)
   expect(takeCallShortcut(4)).toBe(false)
+})
+
+it('ends on the page asked for last when the phone is slow to draw', async () => {
+  const { navigate, draw, pages } = await open('/', '', true)
+  vi.stubGlobal('scrollY', 300)
+  navigate(agent)
+  draw()
+  vi.stubGlobal('scrollY', 80)
+  navigate('/', { state: 'back' })
+  history.go(1)
+  draw()
+  expect(location.pathname).toBe(agent)
+  expect(pages).toEqual([agent, agent])
+  navigate('/', { state: 'back' })
+  navigate(chat)
+  draw()
+  expect(pages).toEqual([agent, agent, chat])
+
+  // Home was never on screen meanwhile, so it's still where it was left.
+  navigate('/', { state: 'back' })
+  draw()
+  expect(pages.at(-1)).toBe('/')
+  expect(scrollTo).toHaveBeenLastCalledWith(0, 300)
+})
+
+it('stays on Home with a Buddy picked when Back comes before the chat tapped there is drawn', async () => {
+  const { navigate, draw, pages } = await open('/', '', true)
+  navigate('/?agent=scout', { state: { homePick: true } })
+  navigate(chat)
+  history.back()
+  draw()
+  expect(location.pathname).toBe('/')
+  expect(pages).toEqual([])
 })

@@ -3,8 +3,8 @@ import { afterAll, beforeAll, expect } from 'vitest'
 import type { Page, WebSocketRoute } from 'playwright'
 import { inBrowser, openBrowser } from '@/ui/browser-page'
 
-// Leaving a chat ends the call over it, which lets go of the microphone. And a chat shows the agent's thinking
-// only if the agent does.
+// Leaving a chat ends the call over it, which lets go of the microphone, and leaves it for good, made or not. And a
+// chat shows the agent's thinking only if the agent does.
 
 declare const go: (to: string) => void
 declare const call: (chatId?: string) => void
@@ -34,9 +34,9 @@ beforeAll(async () => {
   await page.routeWebSocket('wss://murmur.test/hermes/api/ws*', (ws) => {
     gateway = ws
     say('gateway.ready')
-    ws.onMessage((message) => {
+    ws.onMessage(async (message) => {
       const { id, method, params } = JSON.parse(String(message))
-      const result = answers[method] ? answers[method](params) : {}
+      const result = answers[method] ? await answers[method](params) : {}
       if (result) ws.send(JSON.stringify({ jsonrpc: '2.0', id, result }))
     })
   })
@@ -84,6 +84,27 @@ inBrowser.for(['new', 'other'])('carries a call on into the chat its first words
   await page.evaluate(() => call('made'))
   await page.evaluate((next) => go(`/chat/default/${next}`), next)
   await expect.poll(inCall).toBe(false)
+})
+
+inBrowser('never pulls you back to a new chat made just after you’ve left it', async () => {
+  await page.goto('https://murmur.test/')
+  await page.waitForFunction(() => typeof go === 'function')
+  await page.evaluate(() => {
+    // A phone slow to draw: Home isn't on the screen yet when Hermes has made the chat.
+    const start = document.startViewTransition.bind(document)
+    document.startViewTransition = (update) => start(() => new Promise((drawn) => setTimeout(drawn, 300)).then(update as () => void))
+    go('/chat/default/new')
+  })
+  await page.getByRole('textbox').waitFor()
+  const make = answers['session.create']
+  answers['session.create'] = async (params) => {
+    await page.evaluate(() => new Promise((left) => (addEventListener('popstate', left, { once: true }), history.back())))
+    return make(params)
+  }
+  await type('Hello')
+  await expect.poll(() => page.getByRole('textbox').count()).toBe(0)
+  expect(new URL(page.url()).pathname).toBe('/')
+  answers['session.create'] = make
 })
 
 const openSaved = async () => {

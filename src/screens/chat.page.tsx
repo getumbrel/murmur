@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRoot } from 'react-dom/client'
-import { Route } from 'wouter'
-import { navigate } from 'wouter/use-browser-location'
+import { Route, Router } from 'wouter'
 import { useTalk } from '@/features/talk/talk'
 import { startGateway } from '@/hermes/gateway'
 import { setHermesIds } from '@/hermes/instance'
+import { navigate, useTransitionLocation } from '@/lib/transitions'
 import { agentsKey } from '@/state/agents'
 import { wireChats } from '@/state/chats'
 import { ChatScreen } from './chat'
@@ -25,6 +25,8 @@ Object.assign(window, {
 
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={client}>
-    <Route path="/chat/:agent/:chat">{({ agent, chat }) => <ChatScreen agentId={agent} chatId={chat} />}</Route>
+    <Router hook={useTransitionLocation}>
+      <Route path="/chat/:agent/:chat">{({ agent, chat }) => <ChatScreen agentId={agent} chatId={chat} />}</Route>
+    </Router>
   </QueryClientProvider>,
 )

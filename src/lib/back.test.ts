@@ -49,6 +49,28 @@ inBrowser('takes back what’s open one at a time, then each screen, and leaves 
   expect(await told()).toEqual([true, false])
 })
 
+inBrowser('gives every move its slide, however soon the next one comes', async () => {
+  await open('/')
+  const slides = await page.evaluate(async () => {
+    const start = document.startViewTransition.bind(document)
+    let move: ViewTransition | undefined
+    document.startViewTransition = (update) => (move = start(update))
+    const tap = (name: string) => [...document.links].find((link) => link.textContent === name)!.click()
+    const back = () => dispatchEvent(new Event('murmur:back', { cancelable: true }))
+    const slides: (string | undefined)[] = []
+    for (const go of [() => tap('A'), () => tap('B'), back, back]) {
+      move = undefined
+      go()
+      while (!move) await new Promise(requestAnimationFrame)
+      // (The next one comes as soon as this one has begun to slide.)
+      await (move as ViewTransition).ready
+      slides.push(document.documentElement.dataset.nav)
+    }
+    return slides
+  })
+  expect(slides).toEqual(['push', 'push', 'pop', 'pop'])
+})
+
 inBrowser('goes up to Home from a chat opened by itself', async () => {
   await open('/chat/a')
   await expect.poll(told).toEqual([true])
