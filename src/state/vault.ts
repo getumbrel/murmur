@@ -19,6 +19,7 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { rpc } from '@/hermes/gateway'
 import type { VaultItem } from '@/hermes/vendor/gateway-contract.generated'
+import { useHermesList } from './connection'
 
 /**
  * A Hermes that keeps cards for any website says so, and where each has been used. For now that's Umbrel's, which adds
@@ -126,6 +127,24 @@ export function useVault(agentId: string, { enabled = true } = {}) {
 /** Whether this agent's Hermes can keep a card for any website. */
 export function useAnySiteCards(agentId: string) {
   return !!useQuery({ ...vaultQuery(agentId), select: (vault: Vault) => vault.anySite }).data
+}
+
+/**
+ * Whether the first Hermes can keep a card for any website: undefined until it has said. Only a Hermes in a container
+ * is asked, as Umbrel's is. On a person's own computer, listing what's saved can open their Chrome or go through their
+ * password manager, which is only for when they look at it.
+ */
+export function useKeepsAnySiteCards(): boolean | undefined {
+  const hermes = useHermesList().data?.connections[0]
+  const connected = hermes?.status === 'connected'
+  const { data, isError } = useQuery({
+    ...vaultQuery('default'),
+    select: (vault: Vault) => vault.anySite,
+    enabled: connected && !!hermes.fromImage,
+    staleTime: Infinity,
+  })
+  if (!connected) return undefined
+  return hermes.fromImage ? (data ?? (isError ? false : undefined)) : false
 }
 
 // ── Saving ──────────────────────────────────────────────────────────────────

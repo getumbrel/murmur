@@ -21,21 +21,28 @@ export type Where = {
   suggests: boolean | undefined
   /** Whether there's a screen here to take over an agent's browser on: known only once its Hermes has said. */
   hands: boolean | undefined
+  /** Whether the Hermes here can keep a card for any website: known only once it has said. */
+  cards: boolean | undefined
+  /** Whether an app can be signed in to here, for an agent besides the main one: known only once the agents are. */
+  apps: boolean | undefined
 }
+
+/** What a slide can be about that isn't everywhere, by the name it has in both `Slide` and `Where`. */
+const NEEDS = ['devices', 'projects', 'suggests', 'hands', 'cards', 'apps'] as const
+
+/** Everything the slides depend on has answered: before that, one could be left out that belongs. */
+export const settled = (where: Where) => NEEDS.every((need) => where[need] !== undefined)
 
 export type News = { version: string; slides: Slide[] }
 
-/** A release's slides as this page shows them: some aren't for an app, or for a Murmur without Devices, projects or an agent's screen, and the Android app has its own way to show a few. */
-export function slidesFor(slides: Slide[], { native, devices, projects, suggests, hands, platform }: Omit<Where, 'current'>) {
+/** A release's slides as this page shows them: some aren't for an app, or for a Murmur without what they're about, and the Android app has its own way to show a few. */
+export function slidesFor(slides: Slide[], { native, platform, ...has }: Omit<Where, 'current'>) {
   return slides
     .filter(
       (slide) =>
         !(slide.browserOnly && native) &&
-        !(slide.devices && devices !== true) &&
-        !(slide.projects && projects !== true) &&
-        !(slide.suggests && suggests !== true) &&
-        !(slide.hands && hands !== true) &&
-        !(slide.iphone && platform === 'android'),
+        !(slide.iphone && platform === 'android') &&
+        NEEDS.every((need) => !slide[need] || has[need]),
     )
     .map((slide) => (platform === 'android' && slide.android ? { ...slide, ...slide.android } : slide))
 }

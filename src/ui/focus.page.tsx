@@ -36,7 +36,7 @@ client.setQueryData(['chats', 'b~default'], [{ id: 'saved', title: 'Sunday morni
 client.setQueryData(['murmur', 'connections'], {
   active: 'a',
   connections: [
-    { id: 'a', name: 'Home', status: 'connected', hermesVersion: '1.1.1' },
+    { id: 'a', name: 'Home', status: 'connected', hermesVersion: '1.1.1', fromImage: true },
     { id: 'b', name: 'Work', status: 'connected' },
   ],
 })
@@ -219,6 +219,7 @@ if (scene === 'news') {
   client.setQueryData(['murmur', 'news'], { fresh: false, seen: null })
   // Some releases tell only what the Hermes here can do: this one can do all of it.
   useScreens.setState({ screens: { default: { supported: true, installed: true } as Screen } })
+  client.setQueryData(['vault', 'default'], { entries: [], anySite: true })
 }
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={client}>{scenes[scene]}</QueryClientProvider>,

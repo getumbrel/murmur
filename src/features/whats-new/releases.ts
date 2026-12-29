@@ -35,6 +35,10 @@ export type Slide = {
   suggests?: true
   /** About taking over an agent's browser, so left out where there's no screen to see it on. */
   hands?: true
+  /** About a saved card for any website, so left out where the Hermes here can't keep one, or hasn't said. */
+  cards?: true
+  /** About apps for agents besides the main one, so left out where there are none, or where no app can be signed in to. */
+  apps?: true
   /** About something an iPhone brings (the Watch app): left out in the Android app. */
   iphone?: true
   /** How the Android app shows and says it, where an Android phone does it another way. */
@@ -42,6 +46,32 @@ export type Slide = {
 }
 
 export const RELEASES: Record<string, Slide[]> = {
+  '0.26.1': [
+    {
+      picture: 'cards',
+      alt: 'A saved Visa with Use on any website switched on, and the three shops it’s been used on.',
+      wide: 'Murmur on a computer: a saved Visa with Use on any website switched on, and the three shops it’s been used on.',
+      title: 'One card for every shop',
+      body: 'Save a card once, and your agent can use it on any website.',
+      cards: true,
+    },
+    {
+      picture: 'ask',
+      alt: 'A red kettle in an online shop, and Hermes asking to pay there with your Visa.',
+      wide: 'Murmur on a computer: a red kettle in an online shop, and Hermes asking to pay there with your Visa.',
+      title: 'It asks you first, every time',
+      body: 'Your agent shows you the website, and waits for your OK before it fills in your card.',
+      cards: true,
+    },
+    {
+      picture: 'apps',
+      alt: 'An agent called Juniper can now use Notion, with two more agents to add it for.',
+      wide: 'Murmur on a computer: an agent called Juniper can now use Notion, with two more agents to add it for.',
+      title: 'Apps for every agent',
+      body: 'Connect apps like Notion to any of your agents, not only your main one.',
+      apps: true,
+    },
+  ],
   '0.25.0': [
     {
       picture: 'ahead',

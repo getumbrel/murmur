@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lastButton, newsToShow, quiet, replayable, slidesFor, type Where } from './decide'
+import { lastButton, newsToShow, quiet, replayable, settled, slidesFor, type Where } from './decide'
 import { pictureOf, RELEASES, type Slide } from './releases'
 import { whatsNewWords } from './words'
 
@@ -9,7 +9,7 @@ const releases: Record<string, Slide[]> = {
   '0.19.0': [slide('one'), slide('two')],
   '0.20.0': [slide('three')],
 }
-const browser: Where = { current: '0.20.0', native: false, devices: true, projects: true, suggests: true, hands: true }
+const browser: Where = { current: '0.20.0', native: false, devices: true, projects: true, suggests: true, hands: true, cards: true, apps: true }
 const updated = { seen: null, fresh: false }
 
 describe('what an update shows', () => {
@@ -46,6 +46,35 @@ describe('what an update shows', () => {
   })
   it('says nothing about Devices until the server has', () => {
     expect(slidesFor(releases['0.18.0'], { ...browser, devices: undefined })).toEqual([])
+  })
+  it('waits until everything it goes by has answered, whatever the answer', () => {
+    expect(settled(browser)).toBe(true)
+    for (const need of ['devices', 'projects', 'suggests', 'hands', 'cards', 'apps'] as const) {
+      expect(settled({ ...browser, [need]: false })).toBe(true)
+      expect(settled({ ...browser, [need]: undefined })).toBe(false)
+    }
+  })
+})
+
+describe('the release with one card for every shop', () => {
+  const now = { ...browser, current: '0.26.1' }
+  const news = (where: Where, seen: string | null = '0.25.0') => newsToShow(RELEASES, { seen, fresh: false }, where)?.slides.map((s) => s.picture)
+  it('says only what holds here', () => {
+    expect(news(now)).toEqual(['cards', 'ask', 'apps'])
+    expect(news({ ...now, native: true, platform: 'android' })).toEqual(['cards', 'ask', 'apps'])
+    // One agent, or a page no app can be signed in to from; and a Hermes that keeps a card for one website only.
+    expect(news({ ...now, apps: false })).toEqual(['cards', 'ask'])
+    expect(news({ ...now, cards: false })).toEqual(['apps'])
+  })
+  it('is seen once, by whoever came from 0.25 and whoever had 0.26.0 or started on it', () => {
+    for (const seen of [null, '0.24.0', '0.25.0', '0.26.0']) expect(news(now, seen)).toHaveLength(3)
+    expect(news(now, '0.26.1')).toBeUndefined()
+    expect(news({ ...now, current: '0.26.2' }, '0.26.1')).toBeUndefined()
+  })
+  it('says nothing where none of it holds, and leaves Settings the release before', () => {
+    const neither = { ...now, cards: false, apps: false }
+    expect(news(neither)).toBeUndefined()
+    expect(replayable(RELEASES, neither)?.version).toBe('0.25.0')
   })
 })
 

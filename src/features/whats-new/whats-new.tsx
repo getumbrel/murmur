@@ -11,12 +11,15 @@ import { desktop, isDesktop } from '@/lib/desktop'
 import { SOURCE_URL } from '@/ui/brand'
 import { haptic } from '@/lib/haptics'
 import { useFinePointer, useIsRoomy, useIsWide } from '@/lib/use-media'
+import { useAgents } from '@/state/agents'
 import { useAnywhere } from '@/state/anywhere'
+import { secureHere } from '@/state/apps'
 import { useChats } from '@/state/chats'
 import { useAnySince } from '@/state/connection'
 import { useNews, useSeeNews } from '@/state/news'
 import { useKeepsProjects } from '@/state/projects'
 import { useTakesOver } from '@/state/screen'
+import { useKeepsAnySiteCards } from '@/state/vault'
 import { useTalk } from '@/features/talk/talk'
 import { useSpeech } from '@/features/voice/speech'
 import { useOffering } from '@/features/notifications/notify'
@@ -25,7 +28,7 @@ import { openGetApp } from '@/features/get-app/get-app-sheet'
 import { paired as isPaired } from '@/features/get-app/where'
 import { APP_STORE_LINKS, feedbackLink, type AppStore } from '@shared/native-app'
 import { ASKS_SINCE } from '@shared/routine-approval.ts'
-import { lastButton, newsToShow, quiet, replayable, type News, type Where } from './decide'
+import { lastButton, newsToShow, quiet, replayable, settled, type News, type Where } from './decide'
 import { addedAt, askable, keepAsked, onComputer, readAsked, settledIn, type Answer } from './rate'
 import { RateAsk } from './rate-ask'
 import { pictureOf, RELEASES } from './releases'
@@ -67,6 +70,7 @@ function decodePictures(news: News, dark: boolean, wide: boolean) {
 /** Where this page is, as the news is filtered by it. */
 function useWhere(): Where & { paired: boolean | undefined } {
   const anywhere = useAnywhere().data
+  const agents = useAgents().data
   return {
     current: VERSION,
     native: isNative,
@@ -75,12 +79,11 @@ function useWhere(): Where & { paired: boolean | undefined } {
     projects: useKeepsProjects(),
     suggests: useAnySince(ASKS_SINCE),
     hands: useTakesOver(),
+    cards: useKeepsAnySiteCards(),
+    apps: agents && secureHere() && agents.some((a) => !a.isDefault),
     paired: isPaired(anywhere),
   }
 }
-
-/** Everything the slides depend on has answered: before that, one could be left out that belongs. */
-const settled = ({ devices, projects, suggests, hands }: Where) => ![devices, projects, suggests, hands].includes(undefined)
 
 let replaying = false
 

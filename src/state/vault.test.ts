@@ -1,3 +1,6 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/hermes/gateway', () => ({ rpc: vi.fn() }))
@@ -16,6 +19,7 @@ const {
   readVaultList,
   toEntries,
   toWire,
+  useKeepsAnySiteCards,
   vaultActions,
 } = await import('./vault')
 const { rpc } = (await import('@/hermes/gateway')) as unknown as { rpc: ReturnType<typeof vi.fn> }
@@ -236,6 +240,26 @@ describe('the list', () => {
       .mockResolvedValueOnce({ items: [] })
     await expect(readVaultList('default')).resolves.toEqual({ entries: [], anySite: true })
     await expect(readVaultList('default')).resolves.toEqual({ entries: [], anySite: false })
+  })
+
+  it('tells What’s new so once the first Hermes has said, and never goes by one on somebody’s own computer', () => {
+    const image = { status: 'connected', fromImage: true }
+    const keeps = (first?: object, anySite?: boolean) => {
+      const client = new QueryClient()
+      if (first) client.setQueryData(['murmur', 'connections'], { connections: [first, image] })
+      if (anySite !== undefined) client.setQueryData(['vault', 'default'], { entries: [], anySite })
+      let said: unknown = 'nothing yet'
+      const Probe = () => ((said = useKeepsAnySiteCards()), null)
+      renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Probe)))
+      return said
+    }
+    expect(keeps(image, true)).toBe(true)
+    expect(keeps(image, false)).toBe(false)
+    expect(keeps({ status: 'connected' }, true)).toBe(false)
+    // Not known yet: no list, no answer, or a Hermes still starting after an update.
+    expect(keeps()).toBeUndefined()
+    expect(keeps(image)).toBeUndefined()
+    expect(keeps({ status: 'unreachable' }, true)).toBeUndefined()
   })
 })
 
