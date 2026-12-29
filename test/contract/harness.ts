@@ -2,7 +2,7 @@
 // Murmur ships its built-in one, and Murmur's own server signed in to it.
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -116,15 +116,23 @@ async function mailPlugin(name: string): Promise<{ dir: string; done: () => void
  */
 const SESSIONS = process.env.HERMES_SESSIONS?.trim() || ''
 
-/** The settings a new Hermes starts with, which it reads once, as it starts. */
-async function configure(name: string, settings: Record<string, object>) {
+type Settings = Record<string, object>
+
+/**
+ * The settings a new Hermes starts with, which it reads once, as it starts: its main agent's, and
+ * `everyAgent`'s, which go before each agent's own.
+ */
+async function configure(name: string, { mainAgent, everyAgent }: { mainAgent: Settings; everyAgent: Settings }) {
   const dir = mkdtempSync(join(tmpdir(), 'murmur-hermes-config-'))
   const config = join(dir, 'config.yaml')
   try {
     await run('docker', ['cp', `${name}:/opt/hermes/cli-config.yaml.example`, config])
     // YAML takes JSON.
-    for (const [key, value] of Object.entries(settings)) appendFileSync(config, `\n${key}: ${JSON.stringify(value)}\n`)
+    for (const [key, value] of Object.entries(mainAgent)) appendFileSync(config, `\n${key}: ${JSON.stringify(value)}\n`)
     await run('docker', ['cp', config, `${name}:/opt/data/config.yaml`])
+    // Where Hermes has an administrator settle something for all of them.
+    writeFileSync(config, JSON.stringify(everyAgent))
+    await run('docker', ['cp', config, `${name}:/etc/hermes/config.yaml`])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -166,9 +174,15 @@ export async function startHermes(image = hermesImage(), name = `murmur-contract
     plugin.done()
   }
   await configure(name, {
-    // Browsers open it somewhere else, through a proxy, say: Murmur signs in at the address it's given all the same.
-    webapp: { enabled: true, host: '0.0.0.0', port: 9120, public_url: 'https://hermes.example.com' },
-    ...(SESSIONS && { dashboard: { sessions: SESSIONS } }),
+    mainAgent: {
+      // Browsers open it somewhere else, through a proxy, say: Murmur signs in at the address it's given all the same.
+      webapp: { enabled: true, host: '0.0.0.0', port: 9120, public_url: 'https://hermes.example.com' },
+      ...(SESSIONS && { dashboard: { sessions: SESSIONS } }),
+    },
+    // Every ten messages or so, Hermes looks back on a chat for what to remember, until the next message stops it. When
+    // it was just ending, that stop stays behind and ends a later step, in any test's chat (`thread-interrupts` in
+    // docs/hermes/workarounds.md). No test needs it to look back.
+    everyAgent: { auxiliary: { background_review: { enabled: false } } },
   })
   await run('docker', ['start', name])
 

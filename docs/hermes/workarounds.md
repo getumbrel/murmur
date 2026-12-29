@@ -32,7 +32,7 @@ Each is a `patch-umbrel-<name>.py` (or, for a long one, a `.patch`) that opens w
 | `search-links` | Some searches hand an agent links that lead nowhere | The `ddgs` Hermes pins can read Brave's links or leaves Brave out: see its release notes |
 | `late-steer` | Something you add just as a reply ends goes unanswered until your next message | [#66704](https://github.com/NousResearch/hermes-agent/issues/66704), with a fix waiting in [#169116](https://github.com/NousResearch/hermes-agent/pull/169116). Without the patch, "answers a nudge as a reply wraps up" then passes (in `chat`) |
 | `folded-wakes` | Summarizing a long chat makes the word that helpers are back read as a message of yours, so they never show as done, and drops the reactions on the messages it keeps | Tests in `chat`, for both halves: a summary made in the middle of a reply ([#162701](https://github.com/NousResearch/hermes-agent/issues/162701), with a fix waiting in [#177593](https://github.com/NousResearch/hermes-agent/pull/177593) that leaves the reactions out), and one folded into that word (reported in [#150727](https://github.com/NousResearch/hermes-agent/pull/150727), whose fix was closed without going in) |
-| `thread-interrupts` | A stop meant for one step also ends a later one, in any agent's chat | [#135753](https://github.com/NousResearch/hermes-agent/issues/135753), with a fix waiting in [#135778](https://github.com/NousResearch/hermes-agent/pull/135778), which works. Without the patch, "a routine removed while it runs" then passes (in `routines`) |
+| `thread-interrupts` | A stop meant for one step also ends a later one, in any agent's chat | [#135753](https://github.com/NousResearch/hermes-agent/issues/135753), with half a fix waiting in [#135778](https://github.com/NousResearch/hermes-agent/pull/135778): [below](#a-stop-left-behind) |
 | `expired-signin` | When a sign-in to Hermes's Webapp ends, its own sign-in screen shows, though umbrelOS has let you in | One that's ended goes straight through, as a first one does (`hermes_cli/dashboard_auth/middleware.py`) |
 | `local-memory` | A model on the machine plans for all the memory there is, not what's free, and is killed mid-reply ([murmur#60](https://github.com/getumbrel/murmur/issues/60)) | `launch_budget()` answers for shared memory on Linux (`hermes_cli/local_runtime/hardware.py`) |
 | `local-window` | Chats going at once share one model's room, one that outgrows it can't recover, and the ones set aside fill the memory | Hermes gives each the whole of it, reads llama.cpp's "exceeds the available context size", and sizes its cache on Linux too. Related: [#108596](https://github.com/NousResearch/hermes-agent/issues/108596) |
@@ -55,6 +55,20 @@ And three that aren't patches of their own:
 
 `app-signin`, `update-message`, `wake-word` and the rest of `webapp-page` fit Hermes to umbrelOS. There's nothing in them for Hermes to fix, so they stay.
 
+### A stop left behind
+
+Hermes keeps a stop under the number of the thread it's for. If that thread is just ending, the stop stays there, and the next one to get the number starts out stopped. So an app's step or a command ends as it begins, seconds or hours later. Two things leave one behind:
+
+- A routine removed while it runs.
+- Your next message, just as Hermes has looked back on the chat for what to remember, which it does every ten messages or so. Some contract tests write that many, and others then failed for it, so the Hermes they run on doesn't look back (`everyAgent` in `test/contract/harness.ts`).
+
+[#135778](https://github.com/NousResearch/hermes-agent/pull/135778) clears the number as a step starts. That's enough for an app's step, but a command is waited for on a thread of its own, which doesn't clear it: with that fix alone, commands still end with `[Command interrupted]`, exit code 130.
+
+Once Hermes drops a stop with its thread, or clears it for that one too (`run_bounded_sync` in `agent/deadline.py`):
+
+1. Drop `thread-interrupts` from the image. The test in `routines`, "a routine removed while it runs", passes without it then, but also with [#135778](https://github.com/NousResearch/hermes-agent/pull/135778) alone.
+2. Take `everyAgent` out of the tests, when the oldest Hermes they run on has the fix.
+
 ## In Murmur
 
 | | What Hermes does | Ours | Fixed when |
@@ -68,7 +82,7 @@ And three that aren't patches of their own:
 | **A card answered on another device** | Doesn't tell your others, where its dashboard keeps the chats | They ask what's still open: `checkCards` in `src/state/chats.ts` | Test in `side-by-side` (with `HERMES_SESSIONS=legacy`) |
 | **A step that needs your OK** | Doesn't say which rule asked, or which of the agent's steps it's for | Told from its words: `shared/approval-text.ts`, `shared/browser-approval.ts`, `shared/write-approval.ts` | Test in `approvals` |
 | **How hard an agent thinks** | Sets it only from inside one of the agent's chats | Written into the agent's settings: `setThinkingDefault` in `src/hermes/compat.ts` | Test |
-| **A model for a new chat** | Where its dashboard keeps the chats, drops one picked while it's still getting the chat's agent ready, and says it took it | Picked once the agent is ready: `onModel` in `server/side-chats.ts` | Test (with `HERMES_SESSIONS=legacy`) |
+| **A model for a new chat** | Where its dashboard keeps the chats, drops one picked while it's still getting the chat's agent ready, and says it took it | Picked once the agent is ready: `onModel` in `server/side-chats.ts` | Test (with `HERMES_SESSIONS=legacy`), with a fix waiting in [#147914](https://github.com/NousResearch/hermes-agent/pull/147914) |
 | **Hidden thinking** | Saves it anyway, and still sends it in chats already open | Left out wherever a chat is drawn: `src/state/thinking.ts` | Test in `models` |
 | **A Stop as a message goes** | Ignores it if the reply hasn't begun | Asked again as the reply begins: `message.start` in `src/state/chats.ts` | Test |
 | **Words a Stop drops** | Forgets what you'd added for the reply to take in | They go back in the box: `message.complete` in `src/state/chats.ts` | Test |
