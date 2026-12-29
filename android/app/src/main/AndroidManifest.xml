@@ -129,6 +129,12 @@
       android:name="delivery_metrics_exported_to_big_query_enabled"
       android:value="false" />
 
+    <!-- Keeps the app running and connected while a sign-in is open in the browser over it (SigningIn.kt). -->
+    <service
+      android:name=".SigningIn"
+      android:exported="false"
+      android:permission="android.permission.BIND_JOB_SERVICE" />
+
     <service
       android:name=".CallService"
       android:exported="false"

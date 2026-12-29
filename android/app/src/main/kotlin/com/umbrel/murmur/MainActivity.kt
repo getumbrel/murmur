@@ -608,6 +608,7 @@ class MainActivity : ComponentActivity() {
 
   /** A link to another site, over the app, in the browser's Custom Tab: light or dark as the app is, with its title. */
   fun openTab(uri: Uri) {
+    if (model.relay.comesBack(uri.toString())) SigningIn.begins(this)
     if (CustomTabsClient.getPackageName(this, null) == null) return openOutside(uri)
     val scheme = when (model.shown.value.theme) {
       "dark" -> CustomTabsIntent.COLOR_SCHEME_DARK

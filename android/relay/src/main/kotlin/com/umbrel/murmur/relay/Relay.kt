@@ -216,6 +216,10 @@ public class Relay(
     @Volatile
     internal var bodyTimeoutMs: Long = 30_000
 
+    /** How long a sign-in that came back is held for a Murmur that can't be reached yet. */
+    @Volatile
+    internal var returnPatienceMs: Long = 60_000
+
     /** The most local connections served at once, capping thread and memory use against local DoS. */
     internal const val MAX_CONNECTIONS: Int = 128
 
@@ -307,6 +311,14 @@ public class Relay(
   public var onAdmission: ((strict: Boolean) -> Unit)? = null
 
   internal val admission = Admission { strict -> onAdmission?.invoke(strict) }
+
+  /** Told as a sign-in comes back from the person's browser, and again once it's over: passed on to Murmur, or given up. On the exchange's thread. */
+  @Volatile
+  public var onReturn: ((over: Boolean) -> Unit)? = null
+
+  /** Whether the page at `address` is a sign-in that comes back here (`isReturn`): it names where to, as every one does. */
+  public fun comesBack(address: String): Boolean =
+    Query.parse(address.substringBefore('#').substringAfter('?', ""))?.any { (name, value) -> name == "redirect_uri" && value.startsWith("$origin/") } == true
 
   /** Active local connections cap; prevents unauthenticated local apps from exhausting threads. */
   private val connections = Semaphore(MAX_CONNECTIONS)

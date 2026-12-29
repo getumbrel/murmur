@@ -17,6 +17,7 @@ import java.net.Socket
 import java.net.URI
 import java.nio.file.Files
 import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -196,6 +197,60 @@ class RelayTest : Quick() {
     val smuggled = page.send(page.head("GET", "/hermes/api/mcp/oauth/callback/notion", cookie = false), "GET /hermes/api/sessions HTTP/1.1\r\n\r\n".toByteArray())
     assertEquals(403, smuggled?.status)
     assertEquals(asked, upstairs.requests.size)
+  }
+
+  @Test
+  fun aSignInComingBackWaitsForMurmur() {
+    teardown { Relay.returnPatienceMs = 60_000 }
+    val upstairs = Upstairs()
+    teardown { upstairs.stop() }
+    val relay = relay(to = upstairs)
+    val told = CopyOnWriteArrayList<Boolean>()
+    relay.onReturn = { over -> told += over }
+    val page = Page(relay)
+    val back = "/hermes/api/mcp/oauth/callback/notion?code=1&state=2"
+    val away = { relay.direct.place(MURMUR_ID, null) }
+    val there = { relay.direct.place(MURMUR_ID, upstairs.upstream) }
+
+    // Out of reach, as something else of the page's has just found, and there a moment later. And the first connection it has then goes before the answer.
+    away()
+    assertNull(page.get("/murmur/session"))
+    assertTrue(told.isEmpty())
+    upstairs.answerRaw { _, _, wire ->
+      if (upstairs.requests.size == 1) return@answerRaw wire.cancel()
+      wire.write(Upstairs.response(200, body = "signed in".toByteArray()))
+      wire.finish()
+    }
+    relay.after(600) { there() }
+    assertEquals("signed in", page.get(back, cookie = false)?.body?.decodeToString())
+    assertEquals(listOf(back, back), upstairs.requests.map { it.target })
+    eventually("it's over") { told == listOf(false, true) }
+
+    // The browser is gone by then, closed as the app came back: it arrives all the same.
+    away()
+    page.connect().use { it.getOutputStream().write(page.head("GET", back, cookie = false).serialized) }
+    eventually("the return is told of") { told == listOf(false, true, false) }
+    there()
+    eventually("it arrives") { upstairs.requests.size == 3 && told.size == 4 }
+
+    // Never there: the browser is let go in the end.
+    away()
+    Relay.returnPatienceMs = 300
+    assertNull(page.get(back, cookie = false))
+    assertEquals(3, upstairs.requests.size)
+    eventually("it's given up") { told == listOf(false, true, false, true, false, true) }
+  }
+
+  @Test
+  fun aSignInThatComesBackSaysSo() {
+    val relay = relay()
+    val here = "http%3A%2F%2F127.0.0.1%3A${relay.port}"
+    assertTrue(relay.comesBack("https://notion.example/authorize?client_id=a&redirect_uri=$here%2Fhermes%2Fapi%2Fmcp%2Foauth%2Fcallback%2Fnotion&state=b"))
+    assertTrue(relay.comesBack("https://login.example/?redirect_uri=http://127.0.0.1:${relay.port}/murmur/sign-in/return#x"))
+    for (address in listOf(
+      "https://notion.example/", "https://notion.example/authorize?client_id=a", "https://notion.example/authorize?redirect_uri=${here}1%2F", "https://notion.example/?next=$here%2F",
+      "https://notion.example/authorize?redirect_uri=https%3A%2F%2Fnotion.example%2F$here%2F", "https://notion.example/?a=%", "https://notion.example/#?redirect_uri=$here%2F", "",
+    )) assertFalse(relay.comesBack(address), address)
   }
 
   @Test

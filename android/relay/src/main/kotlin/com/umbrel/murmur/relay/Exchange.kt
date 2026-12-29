@@ -314,7 +314,13 @@ internal class Exchange(
       val file = kept.file(path)
       if (file != null) return serve(file)
     }
-    proxy(server)
+    if (!isReturn) return proxy(server)
+    relay.onReturn?.invoke(false)
+    try {
+      bringBack(server)
+    } finally {
+      relay.onReturn?.invoke(true)
+    }
   }
 
   /** The app's web view arriving (`Relay.entry`): it shows the key only it was given, and leaves with the cookie. */
@@ -402,32 +408,12 @@ internal class Exchange(
     if ((relay.justFailed || relay.hopeless) && !page) return close()
     if (keptPage != null) patience = relay.after(relay.patienceMs) { away(DialError.UNREACHABLE) }
 
-    val proceed = synchronized(lock) {
-      if (answered || over) false
-      else {
-        dialingThread = Thread.currentThread()
-        true
-      }
-    }
-    if (!proceed) return
     val dialed = try {
-      dial.dial(Dial.PATIENCE_MS)
+      reach(dial) ?: return
     } catch (e: DialException) {
       return away(e.error)
-    } finally {
-      synchronized(lock) { dialingThread = null }
-      Thread.interrupted()
     }
     val wire = dialed.wire
-    val taken = synchronized(lock) {
-      if (answered || over) {
-        false
-      } else {
-        up = wire
-        true
-      }
-    }
-    if (!taken) return wire.cancel()
     val sent = wire.write(addressed(dialed.upstream, upgrade).serialized + pending)
     val sentBodyBytes = pending.size.toLong()
     pending = EMPTY
@@ -442,6 +428,59 @@ internal class Exchange(
       }
     }
     readAnswer(server, wire, page, keptPage, dialed.upstream, away)
+  }
+
+  /**
+   * A sign-in coming back. The person's browser asks for it once and shows them whatever becomes of that, so it isn't let
+   * go when Murmur can't be reached, as the page's own requests are: the app was off the screen until now, and what
+   * connection it had may be gone, or go as the app comes back. It's passed on as soon as there is one that holds, within
+   * `Relay.returnPatienceMs`. (Murmur may get it twice that way. Hermes takes the first.)
+   */
+  private fun bringBack(server: Server) {
+    val until = now() + Relay.returnPatienceMs
+    while (true) {
+      try {
+        val dialed = relay.dial(server)?.let { reach(it) ?: return }
+        if (dialed != null && dialed.wire.write(addressed(dialed.upstream, upgrade = false).serialized)) {
+          var away = false
+          readAnswer(server, dialed.wire, page = false, keptPage = null, dialed.upstream) { away = true }
+          if (!away) return
+        }
+        dialed?.wire?.cancel()
+      } catch (_: DialException) {
+        // Not yet.
+      }
+      if (now() >= until) return close()
+      Thread.sleep(RETURN_PAUSE_MS)
+    }
+  }
+
+  /** Opens a stream to Murmur, which `close` lets go of. Null when this was answered or let go meanwhile. Throws when Murmur can't be reached. */
+  private fun reach(dial: Dialer): Dialed? {
+    val proceed = synchronized(lock) {
+      if (answered || over) false
+      else {
+        dialingThread = Thread.currentThread()
+        true
+      }
+    }
+    if (!proceed) return null
+    val dialed = try {
+      dial.dial(Dial.PATIENCE_MS)
+    } finally {
+      synchronized(lock) { dialingThread = null }
+      Thread.interrupted()
+    }
+    val taken = synchronized(lock) {
+      if (answered || over) {
+        false
+      } else {
+        up = dialed.wire
+        true
+      }
+    }
+    if (!taken) dialed.wire.cancel()
+    return dialed.takeIf { taken }
   }
 
   /** The request's body, and after an upgrade whatever the page says: on to Murmur as it comes. On a thread of its own. */
@@ -594,6 +633,9 @@ internal class Exchange(
   }
 
   internal companion object {
+    /** Between one try to pass a sign-in on and the next. */
+    private const val RETURN_PAUSE_MS = 250L
+
     /** Whether two secrets are the same, taking as long whichever way it comes out. */
     fun same(a: String, b: String): Boolean = MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
 

@@ -228,6 +228,7 @@ class Model(private val app: Application) {
     relay.onServerChange = { server -> main.post { changed(server) } }
     relay.onSessionChange = Notifier::forget
     relay.onForgotten = { id -> main.post { forgot(id) } }
+    relay.onReturn = { over -> main.post { if (over) SigningIn.over(app) else SigningIn.returns(app) } }
     // A request carried while the app is off the screen woke the carrier: it rests again a while later.
     carrier.opened = {
       main.post {
