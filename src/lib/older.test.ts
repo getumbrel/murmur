@@ -67,38 +67,40 @@ describe('in an older browser', () => {
   })
 })
 
-let page: Page
-beforeAll(async () => {
-  page = await openBrowser(new URL('./older.page.tsx', import.meta.url))
-}, 60_000)
-afterAll(() => page?.context().browser()?.close())
+describe('in an older Chrome', () => {
+  let page: Page
+  beforeAll(async () => {
+    page = await openBrowser(new URL('./older.page.tsx', import.meta.url))
+  }, 60_000)
+  afterAll(() => page?.context().browser()?.close())
 
-// (The Chromium these tests have reads its styles either way, and an older one only as they're written for it.)
-inBrowser('in an older Chrome, styles are written as it can read them, and look the same', async () => {
-  const looks = () =>
-    page.evaluate(() =>
-      [...document.querySelectorAll('#root *')].flatMap((el) =>
-        ['', '::before', '::after'].map((part) => {
-          const look = getComputedStyle(el, part)
-          const names = [...look].filter((name) => !name.startsWith('--'))
-          return Object.fromEntries(names.map((name) => [name, look.getPropertyValue(name)]))
-        }),
-      ),
-    )
-  const unread = () =>
-    page.evaluate(() => {
-      const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules])
-      return rules.filter((rule) => (rule as CSSPropertyRule).initialValue === null).length
-    })
-  await page.goto('https://murmur.test')
-  await page.locator('#root i').first().waitFor()
-  const today = await looks()
-  expect(await unread()).toBeGreaterThan(0)
-  await page.addInitScript(() => void (CSS.supports = () => false))
-  await page.reload()
-  await page.locator('#root i').first().waitFor()
-  expect(await unread()).toBe(0)
-  expect(await looks()).toEqual(today)
+  // (The Chromium these tests have reads its styles either way, and an older one only as they're written for it.)
+  inBrowser('styles are written as it can read them, and look the same', async () => {
+    const looks = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('#root *')].flatMap((el) =>
+          ['', '::before', '::after'].map((part) => {
+            const look = getComputedStyle(el, part)
+            const names = [...look].filter((name) => !name.startsWith('--'))
+            return Object.fromEntries(names.map((name) => [name, look.getPropertyValue(name)]))
+          }),
+        ),
+      )
+    const unread = () =>
+      page.evaluate(() => {
+        const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules])
+        return rules.filter((rule) => (rule as CSSPropertyRule).initialValue === null).length
+      })
+    await page.goto('https://murmur.test')
+    await page.locator('#root i').first().waitFor()
+    const today = await looks()
+    expect(await unread()).toBeGreaterThan(0)
+    await page.addInitScript(() => void (CSS.supports = () => false))
+    await page.reload()
+    await page.locator('#root i').first().waitFor()
+    expect(await unread()).toBe(0)
+    expect(await looks()).toEqual(today)
+  })
 })
 
 const sources = globSync('{src,shared}/**/*.{ts,tsx,css}').filter((file) => !/\.(test|page)\.tsx?$/.test(file))
