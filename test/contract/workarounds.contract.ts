@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { olderThan } from '../../shared/native-app.ts'
 import { BOT_CHAT } from '@/state/agents'
-import { GATEWAY, HERMES, agentName, api, connect, fixed, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
+import { GATEWAY, HERMES, MODEL, MURMUR, agentName, api, connect, fixed, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 
 let socket: Socket
 const agent = agentName('gaps')
@@ -116,5 +116,26 @@ describe.skipIf(GATEWAY)('A Hermes whose dashboard keeps its chats still', () =>
       on.push((socket.of(runtime).filter((e) => e.type === 'session.info').at(-1)!.payload as { model?: string }).model)
     }
     expect(on, fixed('A model for a new chat')).toContain('murmur-fake-small')
+  })
+})
+
+describe('Any Hermes still', () => {
+  // One with no chats: where the dashboard keeps them, a chat connected to an app would keep the sign-in going.
+  const agent = agentName('signs-in')
+  afterAll(() => removeAgent(agent))
+
+  it('ends a sign-in that’s open when it checks another app', async () => {
+    const at = MODEL.forHermes.replace(/\/v1$/, '')
+    await socket.request('profiles.create', { name: agent, share_auth: true }, 120_000)
+    await api.post('/api/mcp/servers', { name: 'signed-in', url: `${at}/signin/mcp`, profile: agent })
+    await api.post('/api/mcp/servers', { name: 'other', url: `${at}/mcp/cards`, profile: agent })
+    const oauth = { redirect_uri: `${MURMUR}/hermes/api/mcp/oauth/callback/signed-in` }
+    await api.put(`/api/config?${q(agent)}`, { config: { mcp_servers: { 'signed-in': { oauth } } }, profile: agent })
+    const { flow_id } = await api.post(`/api/mcp/servers/signed-in/auth?${q(agent)}`)
+    const status = async () => (await api.get(`/api/mcp/oauth/flows/${flow_id}?${q(agent)}`)).status
+    expect(await status()).toBe('authorization_required')
+    expect(await api.post(`/api/mcp/servers/other/test?${q(agent)}`)).toMatchObject({ ok: true })
+    await sleep(1000)
+    expect(await status(), fixed('A sign-in under way')).toBe('error')
   })
 })

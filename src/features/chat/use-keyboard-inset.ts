@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { ios, standalone } from '@/lib/device'
 import { WIDE } from '@/lib/use-media'
 
@@ -24,6 +24,16 @@ import { WIDE } from '@/lib/use-media'
  */
 export function useKeyboardInset() {
   return useSyncExternalStore(subscribe, current, none)
+}
+
+/** Follows the keyboard for a sheet that stands on it (`over-keys` in styles.css), what's being typed still in sight. */
+export function OverKeys() {
+  const keyboard = useKeyboardInset()
+  useEffect(() => {
+    const field = document.activeElement
+    if (keyboard > 0 && field instanceof HTMLInputElement) field.scrollIntoView({ block: 'nearest' })
+  }, [keyboard])
+  return null
 }
 
 let inset = 0

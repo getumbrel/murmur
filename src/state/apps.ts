@@ -12,7 +12,7 @@
 
 import { create } from 'zustand'
 import { useQueries, useQuery, type QueryClient } from '@tanstack/react-query'
-import { api, HermesError, on } from '@/hermes/rest'
+import { api, HermesError } from '@/hermes/rest'
 import { openChats, rpc, wireOf } from '@/hermes/gateway'
 import { byHermes, firstHermes, hermesOf, isMain, profileOf } from '@/hermes/instance'
 import { isDesktop } from '@/lib/desktop'
@@ -36,6 +36,8 @@ type Flow = {
   status: 'starting' | 'authorization_required' | 'approved' | 'error'
   authorization_url?: string | null
   error?: string | null
+  /** Once it's approved, what the app offers. */
+  tools?: Tool[]
 }
 
 const q = (profile: string) => `profile=${encodeURIComponent(profile)}`
@@ -87,16 +89,17 @@ export function arrange(apps: CatalogApp[]) {
 }
 
 export const appsKey = (profile: string) => ['apps', profile] as const
+/** How the servers added by their address are doing (mcp-servers.ts). */
+export const reachKey = (profile: string) => ['mcp-reach', profile] as const
+
+const serversOf = async (profile: string) => (await api.get<{ servers: AppServer[] }>(`/api/mcp/servers?${q(profile)}`)).servers
 
 /** The apps (MCP servers) an agent has. Ones a plugin brings along aren't the person's to change. */
 export function useAgentApps(profile: string, enabled = true) {
   return useQuery({
     queryKey: appsKey(profile),
     enabled,
-    queryFn: async () => {
-      const { servers } = await api.get<{ servers: AppServer[] }>(`/api/mcp/servers?${q(profile)}`)
-      return servers.filter((s) => s.source !== 'plugin')
-    },
+    queryFn: async () => (await serversOf(profile)).filter((s) => s.source !== 'plugin'),
     staleTime: 30_000,
   })
 }
@@ -111,16 +114,25 @@ export function healthOf(server: Pick<AppServer, 'auth'>, probe: { ok: boolean; 
   return 'down'
 }
 
-export type Probe = { ok: boolean; error?: string; tools?: { name: string; description?: string }[] }
+export type Tool = { name: string; description?: string }
+export type Probe = { ok: boolean; error?: string; tools?: Tool[] }
 
 // Hermes's test connects to the app for real, and stumbles when several run at once: one at a time.
-// One the person is waiting on (a server they just added) goes to the front.
-type Job = { run: () => Promise<unknown>; resolve: (value: unknown) => void; reject: (error: unknown) => void }
+// As each ends it also ends every sign-in still open (docs/hermes/workarounds.md), so a sign-in waits its
+// turn to start, and the tests wait until it's over. One the person is waiting on (a server they just
+// added) goes to the front, and doesn't wait for that.
+type Job = {
+  profile: string
+  urgent: boolean
+  run: () => Promise<unknown>
+  resolve: (value: unknown) => void
+  reject: (error: unknown) => void
+}
 const waiting: Job[] = []
 let running = false
-function inLine<T>(run: () => Promise<T>, urgent = false): Promise<T> {
+function inLine<T>(profile: string, run: () => Promise<T>, urgent = false): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const job = { run, resolve, reject } as Job
+    const job = { profile, urgent, run, resolve, reject } as Job
     if (urgent) waiting.unshift(job)
     else waiting.push(job)
     void next()
@@ -128,8 +140,9 @@ function inLine<T>(run: () => Promise<T>, urgent = false): Promise<T> {
 }
 async function next() {
   if (running) return
-  const job = waiting.shift()
-  if (!job) return
+  const at = waiting.findIndex((job) => job.urgent || !signingIn(hermesOf(job.profile)))
+  if (at < 0) return
+  const [job] = waiting.splice(at, 1)
   running = true
   try {
     job.resolve(await job.run())
@@ -141,9 +154,23 @@ async function next() {
   }
 }
 
+/**
+ * Whether Hermes hung up, so nobody can say what came of it. It does as it breaks a test off, when another one
+ * ends (from your phone, say): that's a 500, and a 502 for whatever was asked next, done or not.
+ */
+const hungUp = (e: unknown) => e instanceof HermesError && (e.status === 500 || e.status === 502)
+/** Asks once more, a moment later, if Hermes hangs up. For what does no harm twice. */
+const twice = <T>(ask: () => Promise<T>) =>
+  ask().catch(async (e) => {
+    if (!hungUp(e)) throw e
+    await wait(1000)
+    return ask()
+  })
+
 /** Connects to one of an agent's servers for real, lists what it offers, and lets go. */
-export const probeServer = (profile: string, name: string, { urgent = false } = {}) =>
-  inLine(() => api.post<Probe>(`/api/mcp/servers/${path(name)}/test?${q(profile)}`), urgent)
+export function probeServer(profile: string, name: string, { urgent = false } = {}) {
+  return inLine(profile, () => twice(() => api.post<Probe>(`/api/mcp/servers/${path(name)}/test?${q(profile)}`)), urgent)
+}
 
 /** How each switched-on app is doing; undefined while checking, or when Hermes couldn't say. */
 export function useAppHealth(profile: string, servers: AppServer[] | undefined, enabled = true) {
@@ -181,6 +208,8 @@ export type Connection = {
   added?: boolean
   /** Connected with a token instead: there's no sign-in to open. */
   token?: boolean
+  /** What it offers, once it's signed in to. */
+  tools?: Tool[]
 }
 
 type Store = Record<string, Connection>
@@ -197,6 +226,14 @@ const patch = (key: string, next: Connection | null) =>
 export const useConnection = (profile: string, app: string | undefined) =>
   useConnections((all) => (app ? all[keyOf(profile, app)] : undefined))
 
+/** Whether an app is still being connected. */
+export const isBusy = (phase: string | undefined) => phase === 'adding' || phase === 'signing-in' || phase === 'blocked'
+
+/** Whether anything is being connected on a Hermes. Once nothing is, its tests go on. */
+const signingIn = (hermes: string | null) =>
+  Object.entries(useConnections.getState()).some(([key, c]) => isBusy(c.phase) && hermesOf(key.split('\n')[0]) === hermes)
+useConnections.subscribe(() => void next())
+
 /**
  * Where the app sends the browser back: Murmur's relay to Hermes. To a Hermes
  * other than the first, the address says which (the first's stays as it
@@ -205,19 +242,22 @@ export const useConnection = (profile: string, app: string | undefined) =>
 export const returnUrl = (origin: string, app: string, hermes: string | null = firstHermes()) =>
   `${origin}/hermes/api/mcp/oauth/callback/${path(app)}${hermes && hermes !== firstHermes() ? `?hermes=${encodeURIComponent(hermes)}` : ''}`
 
+/** Whether what went wrong is where the app would send the browser back to. (An https address it mentions isn't.) */
+export const wantsHttps = (raw: string) => /redirect.?uri|\bhttps\b(?!:\/\/)/i.test(raw)
+
 /** What went wrong, in a sentence for the person. `secure`: Murmur is on https or this computer. */
 export function friendlyError(name: string, raw: string, secure: boolean) {
-  if (/pre-approved|manually-registered|registration \(403\)/i.test(raw))
-    return `${name} doesn’t let Hermes sign in to it yet.`
-  if (/https|redirect.?uri/i.test(raw))
+  if (wantsHttps(raw))
     return secure
       ? `${name} didn’t accept Murmur’s address.`
       : `${name} only signs in on a secure address. Open Murmur over https to connect it.`
+  if (/pre-approved|manually-registered|automatic client registration|registration (\(403\)|response|failed: 4)/i.test(raw))
+    return `${name} doesn’t let Hermes sign in to it yet.`
   if (/expired|timed? ?out|not found/i.test(raw)) return 'The sign-in took too long. Try again.'
   return `Couldn’t connect ${name}. Try again in a moment.`
 }
 
-const secureHere = () => location.protocol === 'https:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)
+export const secureHere = () => location.protocol === 'https:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)
 
 /**
  * A tab opened in the tap itself, since browsers block ones opened later. It
@@ -256,21 +296,38 @@ export function showSignIn(url: string, tab?: Window | null) {
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-async function startSignIn(profile: string, app: string): Promise<Flow> {
-  // A sign-in just cancelled holds its place for a moment.
-  for (let i = 0; ; i++) {
-    try {
-      return await api.post<Flow>(`/api/mcp/servers/${path(app)}/auth?${q(profile)}`)
-    } catch (e) {
-      if (!(e instanceof HermesError && e.status === 409 && /in progress/i.test(e.message)) || i >= 4) throw e
-      await wait(1200)
-    }
+const startSignIn = (profile: string, app: string) =>
+  inLine(
+    profile,
+    async () => {
+      // A sign-in just cancelled holds its place for a moment (eight seconds, on Hermes 1.0).
+      for (let i = 0; ; i++) {
+        try {
+          return await twice(() => api.post<Flow>(`/api/mcp/servers/${path(app)}/auth?${q(profile)}`))
+        } catch (e) {
+          if (!(e instanceof HermesError && e.status === 409 && /in progress/i.test(e.message)) || i >= 8) throw e
+          await wait(1200)
+        }
+      }
+    },
+    true,
+  )
+
+/** Adds a server to the agent's list. When Hermes hangs up on that, the list says whether it did. */
+export async function saveServer(profile: string, server: { name: string; url: string; auth?: string; bearer_token?: string }) {
+  const save = () => api.post(`/api/mcp/servers?${q(profile)}`, { ...server, profile })
+  try {
+    await save()
+  } catch (e) {
+    if (!hungUp(e)) throw e
+    await wait(1000)
+    if (!(await serversOf(profile)).some((s) => s.name === server.name && s.url === server.url)) await save()
   }
 }
 
 export async function removeServer(profile: string, app: string) {
   try {
-    await api.delete(`/api/mcp/servers/${path(app)}?${q(profile)}`)
+    await twice(() => api.delete(`/api/mcp/servers/${path(app)}?${q(profile)}`))
   } catch (e) {
     if (!(e instanceof HermesError && e.status === 404)) throw e
   }
@@ -299,8 +356,9 @@ export async function reloadAgents(agentIds: readonly string[]) {
   }
 }
 
-/** A sign-in under way is Hermes's, not an agent's: its address says no agent, so each call says the agent's Hermes. */
-const flowPath = (flowId: string) => `/api/mcp/oauth/flows/${encodeURIComponent(flowId)}`
+/** A sign-in under way, which is the agent's own: asked about without saying whose, Hermes says there's none. */
+const flowPath = (profile: string, flowId: string) => `/api/mcp/oauth/flows/${encodeURIComponent(flowId)}?${q(profile)}`
+const callOff = (profile: string, flowId: string) => twice(() => api.delete(flowPath(profile, flowId))).catch(() => {})
 
 /** An app's address, with the details the person gave in place of their ${NAME}s. */
 export const addressOf = (app: Pick<CatalogApp, 'url' | 'required_env'>, env: Record<string, string> = {}) =>
@@ -314,7 +372,7 @@ export const addressOf = (app: Pick<CatalogApp, 'url' | 'required_env'>, env: Re
 export async function addApp(profile: string, app: CatalogApp, env?: Record<string, string>) {
   const auth = app.auth_type === 'oauth' ? 'oauth' : 'none'
   try {
-    await api.post(`/api/mcp/servers?${q(profile)}`, { name: app.name, url: addressOf(app, env), auth, profile })
+    await saveServer(profile, { name: app.name, url: addressOf(app, env), auth })
   } catch (e) {
     if (e instanceof HermesError && e.status === 409 && /already exists/i.test(e.message)) return false
     throw e
@@ -322,7 +380,7 @@ export async function addApp(profile: string, app: CatalogApp, env?: Record<stri
   // The rest isn't said when adding by address: Hermes merges it into the server just saved.
   const server = { enabled: true, ...(app.tools && { tools: app.tools }) }
   try {
-    await api.put(`/api/config?${q(profile)}`, { config: { mcp_servers: { [app.name]: server } }, profile })
+    await twice(() => api.put(`/api/config?${q(profile)}`, { config: { mcp_servers: { [app.name]: server } }, profile }))
   } catch (e) {
     await removeServer(profile, app.name).catch(() => {})
     throw e
@@ -330,11 +388,12 @@ export async function addApp(profile: string, app: CatalogApp, env?: Record<stri
   return true
 }
 
-const refresh = (qc: QueryClient, profile: string) =>
-  Promise.all([
-    qc.invalidateQueries({ queryKey: appsKey(profile) }),
-    qc.invalidateQueries({ queryKey: ['apps-health', profile] }),
-  ])
+/** Reads again what the agent has, and how each is doing. Only the first is waited for: a test may be waiting for this sign-in. */
+export function refresh(qc: QueryClient, profile: string) {
+  void qc.invalidateQueries({ queryKey: ['apps-health', profile] })
+  void qc.invalidateQueries({ queryKey: reachKey(profile) })
+  return qc.invalidateQueries({ queryKey: appsKey(profile) })
+}
 
 /**
  * Connects an app to an agent: adds it (with `env`, for the few that ask for
@@ -352,7 +411,7 @@ export async function connectApp(
   // A sign-in left open (its tab closed, say) would hold Hermes's place for this app: let it go.
   const stale = useConnections.getState()[key]?.flowId
   patch(key, { phase: 'adding' })
-  if (stale) await api.delete(flowPath(stale), undefined, on(hermesOf(profile))).catch(() => {})
+  if (stale) await callOff(profile, stale)
   let added = false
   try {
     if (!had) added = await addApp(profile, app, env)
@@ -362,19 +421,42 @@ export async function connectApp(
       await refresh(qc, profile)
       return patch(key, { phase: 'done', added })
     }
-    const config = { mcp_servers: { [app.name]: { oauth: { redirect_uri: returnUrl(location.origin, app.name, hermesOf(profile)) } } } }
-    await api.put(`/api/config?${q(profile)}`, { config, profile })
-    const flow = await startSignIn(profile, app.name)
-    if (flow.status === 'error' || !flow.authorization_url) throw new Error(flow.error || 'error')
-    const shown = showSignIn(flow.authorization_url, tab)
-    patch(key, { phase: shown ? 'signing-in' : 'blocked', url: flow.authorization_url, flowId: flow.flow_id, added })
-    void watch(qc, profile, app.name, name, flow.flow_id)
+    await signIn(qc, profile, app.name, { name, added, show: (url) => showSignIn(url, tab) })
   } catch (e) {
     tab?.close()
     if (added) await removeServer(profile, app.name).catch(() => {})
     patch(key, { phase: 'failed', message: friendlyError(name, (e as Error).message ?? '', secureHere()) })
     void refresh(qc, profile)
   }
+}
+
+/**
+ * Starts signing in to an app the agent has, shows it with `show` (false when it takes a tap first), and
+ * follows it from there. `added`: it's only here for this, and goes if it doesn't work out. Throws when
+ * Hermes can't start one.
+ */
+export async function signIn(
+  qc: QueryClient,
+  profile: string,
+  app: string,
+  { name, added, show }: { name: string; added: boolean; show: (url: string) => boolean },
+) {
+  const key = keyOf(profile, app)
+  patch(key, { phase: 'adding' })
+  const config = { mcp_servers: { [app]: { oauth: { redirect_uri: returnUrl(location.origin, app, hermesOf(profile)) } } } }
+  await twice(() => api.put(`/api/config?${q(profile)}`, { config, profile }))
+  const { status, authorization_url: url, flow_id: flowId, error } = await startSignIn(profile, app)
+  // Any server can say where its sign-in is: only a web page is opened from here.
+  if (status === 'error' || !url || !/^https?:\/\//i.test(url)) throw new Error(error || 'error')
+  patch(key, { phase: show(url) ? 'signing-in' : 'blocked', url, flowId, added })
+  void watch(qc, profile, app, name, flowId)
+}
+
+/** Opens an app's sign-in (again), from a tap. */
+export function openSignIn(profile: string, app: string) {
+  const key = keyOf(profile, app)
+  const now = useConnections.getState()[key]
+  if (now?.url && showSignIn(now.url)) patch(key, { ...now, phase: 'signing-in' })
 }
 
 // ── On this Umbrel ──────────────────────────────────────────────────────────
@@ -436,17 +518,9 @@ export async function connectOnUmbrel(
   patch(key, { phase: 'adding', token: true })
   let added = false
   try {
-    await api.post(`/api/mcp/servers?${q(profile)}`, {
-      name: app.name,
-      url: where.url,
-      auth: 'header',
-      bearer_token: cleanToken(token),
-      profile,
-    })
+    await saveServer(profile, { name: app.name, url: where.url, auth: 'header', bearer_token: cleanToken(token) })
     added = true
-    const probe = await api.post<{ ok: boolean; error?: string }>(
-      `/api/mcp/servers/${path(app.name)}/test?${q(profile)}`,
-    )
+    const probe = await probeServer(profile, app.name, { urgent: true })
     if (!probe.ok) throw new Error(probe.error ?? '')
     await reload(profile)
     await refresh(qc, profile)
@@ -468,7 +542,7 @@ async function watch(qc: QueryClient, profile: string, app: string, name: string
     if (current()?.flowId !== flowId) return
     let flow: Flow
     try {
-      flow = await api.get<Flow>(flowPath(flowId), on(hermesOf(profile)))
+      flow = await api.get<Flow>(flowPath(profile, flowId))
     } catch (e) {
       if (e instanceof HermesError && e.status === 404) return fail('expired')
       continue
@@ -477,11 +551,11 @@ async function watch(qc: QueryClient, profile: string, app: string, name: string
     if (flow.status === 'approved') {
       await reload(profile)
       await refresh(qc, profile)
-      return patch(key, { ...current(), phase: 'done' })
+      return patch(key, { ...current(), phase: 'done', tools: flow.tools })
     }
     if (flow.status === 'error') return fail(flow.error ?? '')
   }
-  void api.delete(flowPath(flowId), undefined, on(hermesOf(profile))).catch(() => {})
+  void callOff(profile, flowId)
   return fail('expired')
 
   async function fail(raw: string) {
@@ -497,13 +571,28 @@ export async function cancelConnect(qc: QueryClient, profile: string, app: strin
   const key = keyOf(profile, app)
   const was = useConnections.getState()[key]
   patch(key, null)
-  if (was?.flowId) await api.delete(flowPath(was.flowId), undefined, on(hermesOf(profile))).catch(() => {})
+  if (was?.flowId) await callOff(profile, was.flowId)
   if (was?.added) await removeServer(profile, app).catch(() => {})
   void refresh(qc, profile)
 }
 
+/** Leaves the page a sign-in is on: one that's open goes on without it, and one that never was is called off. */
+export function leaveSignIn(qc: QueryClient, profile: string, app: string) {
+  const phase = useConnections.getState()[keyOf(profile, app)]?.phase
+  if (phase === 'blocked') void cancelConnect(qc, profile, app)
+  else if (!isBusy(phase)) clearConnection(profile, app)
+}
+
 /** Forgets how a connection went, once the person has seen it. */
 export const clearConnection = (profile: string, app: string) => patch(keyOf(profile, app), null)
+
+/** The same for all of an agent's that are over. */
+export function forgetFinished(profile: string) {
+  for (const [key, { phase }] of Object.entries(useConnections.getState())) {
+    const [owner, app] = key.split('\n')
+    if (owner === profile && !isBusy(phase)) clearConnection(owner, app)
+  }
+}
 
 // ── Managing ────────────────────────────────────────────────────────────────
 

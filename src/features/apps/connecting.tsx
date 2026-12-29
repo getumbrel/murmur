@@ -15,6 +15,7 @@ export function Connecting({
   starting,
   done,
   message,
+  back = 'Back to apps',
   onOpen,
   onCancel,
   onRetry,
@@ -31,6 +32,8 @@ export function Connecting({
   done: ReactNode
   /** Why it couldn't. */
   message?: string
+  /** The way on from there, when it isn't tried again. */
+  back?: string
   /** Opens the app's sign-in (again). */
   onOpen: () => void
   onCancel: () => void
@@ -104,7 +107,7 @@ export function Connecting({
                   </Button>
                 )}
                 <Button size="lg" variant="ghost" className="text-ink-2" onClick={onBack}>
-                  Back to apps
+                  {back}
                 </Button>
               </div>
             </>

@@ -16,7 +16,19 @@ import { Skeleton } from '@/ui/skeleton'
 import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
 import type { Agent } from '@/state/agents'
-import { removeApp, type AppServer } from '@/state/apps'
+import {
+  cancelConnect,
+  clearConnection,
+  forgetFinished,
+  isBusy,
+  leaveSignIn,
+  openSignIn,
+  openSignInTab,
+  removeApp,
+  useConnection,
+  useConnections,
+  type AppServer,
+} from '@/state/apps'
 import { CATALOG_NAMES } from '@/state/apps-catalog'
 import {
   addServer,
@@ -24,6 +36,7 @@ import {
   placeOf,
   rekeyServer,
   setServerEnabled,
+  signInToServer,
   toolLine,
   useOwnServers,
   useReach,
@@ -33,18 +46,20 @@ import {
   type Tool,
 } from '@/state/mcp-servers'
 import { originOf } from '@/state/vault'
+import { OverKeys } from '@/features/chat/use-keyboard-inset'
 import { queueOpeningLine } from '@/features/chat-screen/opening-line'
 import { AppIcon } from '@/features/apps/app-icon'
+import { Connecting } from '@/features/apps/connecting'
 import { appName } from '@/features/apps/marks'
-import { Heading, lift, Pair, RowStatus } from '@/features/apps/parts'
+import { Heading, lift, Pair, RowStatus, SIGN_IN_OPENS } from '@/features/apps/parts'
 import { WebsiteArt } from '@/features/apps/other'
 
 // An agent's MCP servers: ones it connects to straight, by their address,
 // for anything that offers one (Home Assistant, n8n, a server of your own).
 // A list of what it has, each with how it's doing, and a way to add one:
 // paste the address, and Murmur has Hermes say hello to it. What comes back
-// decides the next step: connected (here's what it can do), it wants a key,
-// it's a website (a login in Passwords instead), or it can't be reached.
+// decides the next step: connected (here's what it can do), a sign-in or a
+// key, it's a website (a login in Passwords instead), or it can't be reached.
 // Apps from the catalog live in Apps; these are the rest.
 
 type Props = {
@@ -57,7 +72,8 @@ type Props = {
   onAsk?: (question: string) => void
 }
 
-type Route = { to: 'list' } | { to: 'add' } | { to: 'server'; name: string }
+/** `resume`: a server that's being signed in to, from before the sheet was left. */
+type Route = { to: 'list' } | { to: 'add'; resume?: AppServer } | { to: 'server'; name: string }
 
 const ease = [0.16, 1, 0.3, 1] as const
 
@@ -70,6 +86,7 @@ export function McpSheet({ agent, open, onOpenChange, onAddLogin, onAsk }: Props
 
   const go = (next: Route) => {
     setDir(next.to === 'list' ? -1 : 1)
+    if (next.to === 'add') setAttempt((n) => n + 1)
     setRoute(next)
   }
 
@@ -93,11 +110,13 @@ export function McpSheet({ agent, open, onOpenChange, onAddLogin, onAsk }: Props
             open={open}
             servers={servers.data}
             failed={servers.isError}
-            onOpen={(name) => go({ to: 'server', name })}
-            onAdd={() => {
-              setAttempt((n) => n + 1)
-              go({ to: 'add' })
+            onOpen={(name) => {
+              // How it went is in the list by now.
+              forgetFinished(agent.id)
+              go({ to: 'server', name })
             }}
+            onResume={(resume) => go({ to: 'add', resume })}
+            onAdd={() => go({ to: 'add' })}
           />
         )
       case 'add':
@@ -106,6 +125,7 @@ export function McpSheet({ agent, open, onOpenChange, onAddLogin, onAsk }: Props
             key={attempt}
             agent={agent}
             servers={servers.data}
+            resume={route.resume}
             onAddLogin={(site) => {
               close()
               onAddLogin(site)
@@ -127,9 +147,10 @@ export function McpSheet({ agent, open, onOpenChange, onAddLogin, onAsk }: Props
       title={title}
       back={route.to === 'list' ? undefined : { label: 'MCP servers', onBack: () => go({ to: 'list' }) }}
       width={520}
-      className="hue-scope"
+      className="hue-scope over-keys"
       style={{ '--hue': agent.hue } as CSSProperties}
     >
+      <OverKeys />
       <Pages page={route.to === 'server' ? `server:${route.name}` : route.to} dir={dir}>
         {view()}
       </Pages>
@@ -148,6 +169,7 @@ function List({
   servers,
   failed,
   onOpen,
+  onResume,
   onAdd,
 }: {
   agent: Agent
@@ -155,9 +177,11 @@ function List({
   servers: AppServer[] | undefined
   failed: boolean
   onOpen: (name: string) => void
+  onResume: (server: AppServer) => void
   onAdd: () => void
 }) {
   const reach = useReach(agent.id, servers, open)
+  const connections = useConnections()
   if (failed && !servers)
     return (
       <div className="py-10 text-center">
@@ -182,16 +206,24 @@ function List({
       ) : (
         servers.length > 0 && (
           <ListGroup>
-            {servers.map((s) => (
-              <ListRow
-                key={s.name}
-                icon={<AppIcon name={s.name} size={29} className={cn(!s.enabled && 'opacity-45')} />}
-                title={appName(s.name)}
-                subtitle={<RowStatus id={statusId(s, reach[s.name])}>{status(s, reach[s.name])}</RowStatus>}
-                chevron
-                onClick={() => onOpen(s.name)}
-              />
-            ))}
+            {servers.map((s) => {
+              const connection = connections[`${agent.id}\n${s.name}`]
+              const busy = isBusy(connection?.phase)
+              return (
+                <ListRow
+                  key={s.name}
+                  icon={<AppIcon name={s.name} size={29} className={cn(!s.enabled && 'opacity-45')} />}
+                  title={appName(s.name)}
+                  subtitle={
+                    <RowStatus id={busy ? 'busy' : statusId(s, reach[s.name])}>
+                      {busy ? 'Signing in…' : status(s, reach[s.name])}
+                    </RowStatus>
+                  }
+                  chevron
+                  onClick={() => (busy && connection.added ? onResume(s) : onOpen(s.name))}
+                />
+              )
+            })}
           </ListGroup>
         )
       )}
@@ -211,7 +243,9 @@ const statusId = (s: AppServer, reach: Reach | undefined) => (!s.enabled ? 'off'
 function status(s: AppServer, reach: Reach | undefined): ReactNode {
   const place = placeOf(s.url) || s.command || ''
   if (!s.enabled) return 'Off'
-  if (reach?.state === 'key') return <span className="text-accent">Wants a key</span>
+  if (reach?.state === 'signin') return <span className="text-accent">Sign in again</span>
+  if (reach?.state === 'key')
+    return <span className="text-accent">{s.auth === 'header' ? 'Wants a key' : 'Wants a sign-in or a key'}</span>
   if (reach?.state === 'down') return 'Can’t reach it right now'
   return (
     <span className="flex items-center gap-1.5">
@@ -235,11 +269,14 @@ type Phase =
   | { at: 'form' }
   | { at: 'checking'; keyed: boolean }
   | { at: 'problem'; problem: Problem | 'address' }
+  /** It has a sign-in: how that's going is in useConnection. */
+  | { at: 'sign-in'; name: string }
   | { at: 'connected'; name: string; tools: Tool[] }
 
 function Add({
   agent,
   servers,
+  resume,
   onAddLogin,
   onAsk,
   onClose,
@@ -247,6 +284,7 @@ function Add({
 }: {
   agent: Agent
   servers: AppServer[] | undefined
+  resume?: AppServer
   onAddLogin: (site?: string) => void
   onAsk?: (question: string) => void
   onClose: () => void
@@ -254,9 +292,13 @@ function Add({
 }) {
   const qc = useQueryClient()
   const [, navigate] = useLocation()
-  const [address, setAddress] = useState('')
+  const [address, setAddress] = useState(resume?.url ?? '')
   const [key, setKey] = useState('')
-  const [phase, setPhase] = useState<Phase>({ at: 'form' })
+  const [phase, setPhase] = useState<Phase>(resume ? { at: 'sign-in', name: resume.name } : { at: 'form' })
+  // Why it's a key: the server wants one, its sign-in can't be used here, or the person would rather.
+  const [why, setWhy] = useState<'key' | 'insecure' | 'chosen'>('key')
+  // The name it had while it waited to be signed in to, for as long as it's the same server.
+  const named = useRef(resume?.name)
   // Still showing when Hermes answers (it can take a while): only then does the answer change what's shown.
   const live = useRef(true)
   useEffect(() => {
@@ -266,22 +308,45 @@ function Add({
     }
   }, [])
 
+  const signingIn = phase.at === 'sign-in' ? phase.name : undefined
+  const connection = useConnection(agent.id, signingIn)
+  useEffect(() => {
+    if (signingIn) return () => leaveSignIn(qc, agent.id, signingIn)
+  }, [qc, agent.id, signingIn])
+  const signedIn = connection?.phase === 'done'
+  useEffect(() => {
+    if (signedIn) haptic('success')
+  }, [signedIn])
+
   // Asked for a key: what's tried next goes with one.
   const wantsKey =
-    (phase.at === 'problem' && (phase.problem === 'key' || phase.problem === 'wrong-key')) ||
+    (phase.at === 'problem' && (phase.problem === 'key' || phase.problem === 'wrong-key' || phase.problem === 'insecure')) ||
     (phase.at === 'checking' && phase.keyed)
+
+  // Lets go of the sign-in. What's tried next waits until that's done, or it would find its name taken.
+  const letGo = useRef<Promise<void>>(undefined)
+  const stopSignIn = (next: Phase) => {
+    if (signingIn) letGo.current = cancelConnect(qc, agent.id, signingIn)
+    setPhase(next)
+  }
 
   const connect = async (withKey: boolean) => {
     if (!normalizeAddress(address)) return setPhase({ at: 'problem', problem: 'address' })
     setPhase({ at: 'checking', keyed: withKey })
+    await letGo.current
     const taken = new Set([...(servers ?? []).map((s) => s.name), ...CATALOG_NAMES])
-    const result = await addServer(qc, agent.id, { address, key: withKey ? key : undefined, taken })
-    if (!live.current) return
+    const result = await addServer(qc, agent.id, { address, key: withKey ? key : undefined, name: named.current, taken })
+    // Left before there was a sign-in to open: nothing's kept waiting for one.
+    if (!live.current) return void (!result.ok && result.problem === 'sign-in' && cancelConnect(qc, agent.id, result.name))
     if (result.ok) {
       haptic('success')
       setPhase({ at: 'connected', name: result.name, tools: result.tools })
+    } else if (result.problem === 'sign-in') {
+      named.current = result.name
+      setPhase({ at: 'sign-in', name: result.name })
     } else {
       haptic('warning')
+      if (result.problem === 'key' || result.problem === 'insecure') setWhy(result.problem)
       setPhase({ at: 'problem', problem: result.problem })
     }
   }
@@ -291,16 +356,18 @@ function Add({
   const host = placeOf(normalizeAddress(address))
   const site = originOf(address) ? host : undefined
 
-  if (phase.at === 'connected') {
-    const label = appName(phase.name)
+  const connected =
+    phase.at === 'connected' ? phase : signingIn && signedIn ? { name: signingIn, tools: connection.tools ?? [] } : null
+  if (connected) {
+    const label = appName(connected.name)
     const question = `What can you do with ${label}?`
     return (
       <Step id="connected">
-        <Pair agent={agent} icon={phase.name} state="linked" />
+        <Pair agent={agent} icon={connected.name} state="linked" />
         <Heading title={`${label} is connected`}>
-          {phase.tools.length ? `Here’s what ${agent.name} can do with it now.` : `${agent.name} can use it from its next chat.`}
+          {connected.tools.length ? `Here’s what ${agent.name} can do with it now.` : `${agent.name} can use it from its next chat.`}
         </Heading>
-        {phase.tools.length > 0 && <ToolList tools={phase.tools} className="mt-6" />}
+        {connected.tools.length > 0 && <ToolList tools={connected.tools} className="mt-6" />}
         <div className="mt-6 grid gap-2">
           <Button
             variant="accent"
@@ -321,6 +388,35 @@ function Add({
       </Step>
     )
   }
+
+  if (signingIn && connection)
+    return (
+      <Step id="sign-in">
+        <Connecting
+          agent={agent}
+          icon={signingIn}
+          name={appName(signingIn)}
+          phase={connection.phase === 'adding' ? 'starting' : connection.phase}
+          starting={{ title: `Sign in to ${appName(signingIn)}`, words: SIGN_IN_OPENS }}
+          done={null}
+          message={connection.message}
+          back="Try another address"
+          onOpen={() => openSignIn(agent.id, signingIn)}
+          onCancel={() => stopSignIn({ at: 'form' })}
+          onRetry={() => void connect(false)}
+          onBack={() => stopSignIn({ at: 'form' })}
+          onClose={onDone}
+        />
+        <ForHost
+          host={host}
+          action="Use a key instead"
+          onClick={() => {
+            setWhy('chosen')
+            stopSignIn({ at: 'problem', problem: 'key' })
+          }}
+        />
+      </Step>
+    )
 
   if (problem === 'website')
     return (
@@ -345,7 +441,7 @@ function Add({
       </Step>
     )
 
-  const [title, body] = words(agent.name, wantsKey ? (problem === 'wrong-key' ? 'wrong-key' : 'key') : problem)
+  const [title, body] = words(agent.name, wantsKey && problem !== 'wrong-key' ? why : problem)
   const broken = problem === 'unreachable' || problem === 'not-there' || problem === 'other' || problem === 'address'
 
   return (
@@ -376,6 +472,7 @@ function Add({
               value={address}
               onChange={(e) => {
                 setAddress(e.target.value)
+                named.current = undefined
                 if (problem) setPhase({ at: 'form' })
               }}
               disabled={checking}
@@ -414,30 +511,45 @@ function Add({
           )}
         </p>
         {wantsKey && !checking && host && (
-          <p className="mt-1 text-center text-footnote text-ink-3">
-            For <span className="text-ink-2">{host}</span> ·{' '}
-            <button
-              type="button"
-              onClick={() => {
-                setKey('')
-                setPhase({ at: 'form' })
-              }}
-              className="relative font-medium text-accent hover:underline after:absolute after:-inset-x-1 after:-inset-y-3"
-            >
-              Change
-            </button>
-          </p>
+          <ForHost
+            host={host}
+            action="Change"
+            onClick={() => {
+              setKey('')
+              setPhase({ at: 'form' })
+            }}
+          />
         )}
       </form>
     </Step>
   )
 }
 
+/** Which server a step is about, and another way to go. */
+function ForHost({ host, action, onClick }: { host: string; action: string; onClick: () => void }) {
+  return (
+    <p className="mt-1 text-center text-footnote text-ink-3">
+      For <span className="text-ink-2">{host}</span> ·{' '}
+      <button
+        type="button"
+        onClick={onClick}
+        className="relative font-medium text-accent hover:underline after:absolute after:-inset-x-1 after:-inset-y-3"
+      >
+        {action}
+      </button>
+    </p>
+  )
+}
+
 /** What a step says, by what went wrong (or nothing yet). */
-function words(name: string, problem: Problem | 'address' | null): [string, string] {
+function words(name: string, problem: Problem | 'address' | 'chosen' | null): [string, string] {
   switch (problem) {
     case 'key':
       return ['It wants a key', 'This server only lets in agents with one. Look for an access token or API key in its settings.']
+    case 'chosen':
+      return ['Use a key', 'Look for an access token or API key in the server’s settings.']
+    case 'insecure':
+      return ['Sign in over https, or use a key', 'This server only lets people sign in on a secure address, and Murmur isn’t open on one.']
     case 'wrong-key':
       return ['It didn’t take that key', 'Check it’s copied whole, or make a new one in the server’s settings.']
     case 'unreachable':
@@ -512,6 +624,12 @@ function ServerView({ agent, server, onRemoved }: { agent: Agent; server: AppSer
   const fail = () => toast.error('Couldn’t reach Hermes. Check that it’s running, then try again.')
   const state = reach.data?.state
   const offered = reach.data?.state === 'ok' ? reach.data.tools : []
+  const connection = useConnection(agent.id, server.name)
+  useEffect(() => () => leaveSignIn(qc, agent.id, server.name), [qc, agent.id, server.name])
+  // One it hasn't signed in to may only take a key. So its page opens once there is one, not in the tap.
+  const signedInBefore = server.auth === 'oauth'
+  const maySignIn = signedInBefore || (state === 'key' && server.auth !== 'header')
+  const signIn = () => void signInToServer(qc, agent.id, server, signedInBefore ? openSignInTab(label) : null)
 
   const rekey = async () => {
     if (!key.trim() || saving) return
@@ -527,6 +645,25 @@ function ServerView({ agent, server, onRemoved }: { agent: Agent; server: AppSer
     setRefused(result.problem === 'wrong-key')
     if (result.problem !== 'wrong-key') toast.error('Couldn’t connect to it. Try again in a moment.')
   }
+
+  if (connection)
+    return (
+      <Connecting
+        agent={agent}
+        icon={server.name}
+        name={label}
+        phase={connection.phase === 'adding' ? 'starting' : connection.phase}
+        starting={{ title: `Sign in to ${label}`, words: SIGN_IN_OPENS }}
+        done={<Heading title={`${agent.name} can now use ${label}`} />}
+        message={connection.message}
+        back="Not now"
+        onOpen={() => openSignIn(agent.id, server.name)}
+        onCancel={() => void cancelConnect(qc, agent.id, server.name)}
+        onRetry={signIn}
+        onBack={() => clearConnection(agent.id, server.name)}
+        onClose={() => clearConnection(agent.id, server.name)}
+      />
+    )
 
   return (
     <div className="pb-1">
@@ -555,6 +692,14 @@ function ServerView({ agent, server, onRemoved }: { agent: Agent; server: AppSer
               />
             }
           />
+          {maySignIn && (
+            <ListRow
+              title={signedInBefore ? 'Sign in again' : 'Sign in'}
+              subtitle={state === 'signin' ? `${label} needs you to sign in` : undefined}
+              onClick={signIn}
+              chevron
+            />
+          )}
         </ListGroup>
 
         {server.enabled &&
@@ -583,7 +728,9 @@ function ServerView({ agent, server, onRemoved }: { agent: Agent; server: AppSer
               <p className="mt-1 mb-3 px-4 text-subhead text-pretty text-ink-2">
                 {refused
                   ? 'Check it’s copied whole, or make a new one in the server’s settings.'
-                  : 'Its key may have run out. Paste a new one from the server’s settings.'}
+                  : maySignIn
+                    ? 'Sign in to it, or paste a key from its settings.'
+                    : 'Its key may have run out. Paste a new one from the server’s settings.'}
               </p>
               <SecretField
                 value={key}
@@ -599,7 +746,7 @@ function ServerView({ agent, server, onRemoved }: { agent: Agent; server: AppSer
                 </Button>
               </div>
             </form>
-          ) : (
+          ) : state === 'signin' ? null : (
             <p className="px-4 text-subhead text-pretty text-ink-2">
               {agent.name} can’t reach it right now. Check that the server is on, and reachable from where {agent.name} runs.
             </p>

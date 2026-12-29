@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useId, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { toast } from 'sonner'
 import { useLocation } from 'wouter'
 import { create } from 'zustand'
@@ -8,7 +8,7 @@ import { ConfirmCard } from '@/ui/confirm-card'
 import { Label, TextField } from '@/ui/field'
 import { ListGroup, ListRow } from '@/ui/list'
 import { Sheet } from '@/ui/sheet'
-import { useKeyboardInset } from '@/features/chat/use-keyboard-inset'
+import { OverKeys } from '@/features/chat/use-keyboard-inset'
 import { hermesOf } from '@/hermes/instance'
 import { cn } from '@/lib/cn'
 import { useFinePointer } from '@/lib/use-media'
@@ -184,16 +184,6 @@ export function ProjectSheet({ open, onOpenChange, project, agent, chat, onMade,
       </form>
     </Sheet>
   )
-}
-
-/** Follows the keyboard while the sheet is up, which stands on it (`over-keys` in styles.css), what's being typed still in sight. */
-function OverKeys() {
-  const keyboard = useKeyboardInset()
-  useEffect(() => {
-    const field = document.activeElement
-    if (keyboard > 0 && field instanceof HTMLInputElement) field.scrollIntoView({ block: 'nearest' })
-  }, [keyboard])
-  return null
 }
 
 /** The model for chats an agent starts by itself, where there's more than one to pick from. */

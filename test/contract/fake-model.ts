@@ -51,6 +51,7 @@
 // (src/features/umbrel/fake-umbrel.ts): umbrelOS 2.1 changed what its tools
 // are called and how they answer. /mcp/cards has one tool that makes a card
 // for a reply, as a Hermes plugin's does (src/features/chat/plugin-card.ts).
+// /signin/mcp is the same, once it's been signed in to (fake-sign-in.ts).
 // And a server that wants a key: everything under /keyed/ is the same, but
 // answers 401 without `Bearer ${MODEL_KEY}`; and one more that doesn't, under
 // /second/. A request is kept with the address it came to.
@@ -58,6 +59,7 @@
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { answerFakeUmbrel, type Era } from '../../src/features/umbrel/fake-umbrel.ts'
+import { fakeSignIn, type Answer } from './fake-sign-in.ts'
 
 export const MODELS = ['murmur-fake-small', 'murmur-fake-large']
 export const MODEL_KEY = 'murmur-fake-key'
@@ -250,10 +252,19 @@ function cards(message: Rpc): unknown {
   return message.id === undefined ? null : { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } }
 }
 
+/** What an MCP server answers one message, or several at once. */
+function answerMcp(mcp: (message: Rpc) => unknown, method: string | undefined, body: unknown): Answer {
+  if (method !== 'POST') return { status: 405, body: { error: 'Method not allowed' } }
+  const answers = ((Array.isArray(body) ? body : [body]) as Rpc[]).map(mcp).filter((a) => a !== null)
+  if (!answers.length) return { status: 202 }
+  return { status: 200, body: Array.isArray(body) ? answers : answers[0] }
+}
+
 export async function startFakeModel(port = 0, lines: ReadonlyMap<string, Line> = new Map()) {
   const requests: { path: string; body: Body; auth?: string }[] = []
   /** How often each `[[limit: s xN name]]` has been turned away, by name. */
   const turnedAway = new Map<string, number>()
+  const signIn = fakeSignIn('/signin', (method, body) => answerMcp(cards, method, body))
   let calls = 0
 
   const server = http.createServer((req, res) => {
@@ -262,10 +273,11 @@ export async function startFakeModel(port = 0, lines: ReadonlyMap<string, Line> 
     req.on('end', async () => {
       let path = (req.url ?? '/').split('?')[0]
       const auth = req.headers.authorization
-      const send = (status: number, value: unknown) => {
-        res.writeHead(status, { 'content-type': 'application/json' })
-        res.end(JSON.stringify(value))
+      const answer = ({ status, body, headers }: Answer) => {
+        res.writeHead(status, { ...(body !== undefined && { 'content-type': 'application/json' }), ...headers })
+        res.end(body === undefined ? undefined : JSON.stringify(body))
       }
+      const send = (status: number, body: unknown) => answer({ status, body })
       let body: Body = {}
       try {
         body = raw ? (JSON.parse(raw) as Body) : {}
@@ -278,12 +290,10 @@ export async function startFakeModel(port = 0, lines: ReadonlyMap<string, Line> 
       const mcp = era ? (m: Rpc) => answerFakeUmbrel(era, m) : { '/mcp/umbrel': umbrel, '/mcp/cards': cards }[path]
       if (mcp) {
         if (mcp !== cards && auth !== `Bearer ${UMBREL_KEY}`) return send(401, { error: 'Unauthorized' })
-        if (req.method !== 'POST') return send(405, { error: 'Method not allowed' })
-        const messages = (Array.isArray(body) ? body : [body]) as Rpc[]
-        const answers = messages.map(mcp).filter((a) => a !== null)
-        if (!answers.length) return void res.writeHead(202).end()
-        return send(200, Array.isArray(body) ? answers : answers[0])
+        return answer(answerMcp(mcp, req.method, body))
       }
+      const signedIn = signIn(req.method ?? '', new URL(req.url ?? '/', `http://${req.headers.host}`), auth, raw)
+      if (signedIn) return answer(signedIn)
       if (path === '/mcp/missing') return send(404, { error: 'Not Found' })
       // A web page, pasted where a server's address should go.
       if (path === '/page') return void res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>A website</title>')

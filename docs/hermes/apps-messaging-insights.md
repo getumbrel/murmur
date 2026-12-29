@@ -22,10 +22,10 @@ kind of app (`home.tsx` the list and wall, `direct.tsx` these, `email.tsx`, `hos
 | The agent's apps | `GET /api/mcp/servers` (plugin-owned ones are hidden) |
 | Add | `POST /api/mcp/servers {name, url, auth, profile}` |
 | Point the sign-in back at Murmur | `PUT /api/config {config:{mcp_servers:{<app>:{oauth:{redirect_uri}}}}}` |
-| Sign in | `POST /api/mcp/servers/{name}/auth` → `{flow_id, authorization_url}`, then poll `GET /api/mcp/oauth/flows/{id}` until `approved`; cancel with `DELETE` |
+| Sign in | `POST /api/mcp/servers/{name}/auth` → `{flow_id, authorization_url}`, then poll `GET /api/mcp/oauth/flows/{id}` until `approved`, which also gives its `tools`; cancel with `DELETE` |
 | Pick up the change in open chats | RPC `reload.mcp {confirm:true}` |
 | Manage | `PUT /api/mcp/servers/{name}/enabled`, `DELETE /api/mcp/servers/{name}` |
-| Health | `POST /api/mcp/servers/{name}/test`, one at a time (parallel tests stumble) |
+| Health | `POST /api/mcp/servers/{name}/test`, one at a time, and none while a sign-in is open: as each ends, so does everything else Hermes has open with an app ([workarounds](workarounds.md)). With the chats in Hermes's dashboard, it answers from memory while one of them is connected to the app, so a sign-in that has ended can still look fine |
 
 **The OAuth return goes through Murmur.** Hermes would send the app back to its own address, which the
 browser can't reach, and it ignores the scheme in forwarded headers. So before each sign-in Murmur sets that
@@ -35,6 +35,16 @@ the desktop app's header, because it often arrives in the person's own browser. 
 public and checks the one-time `state`; Murmur passes the query on with no credentials and shows its own
 "You're signed in" page (which closes itself), never Hermes's.
 
+**A sign-in is the agent's own.** Ask about it, or cancel it, with the agent's `?profile=`. Without it Hermes looks
+among the main agent's: `GET` answers 404, and `DELETE` says ok and cancels nothing.
+
+**Servers added by their address** (`src/features/mcp/`, state in `src/state/mcp-servers.ts`) are signed in to the same
+way. Hermes adds any address without asking it anything, so Murmur tests it next. A 401 with no key given means it may
+have a sign-in: Murmur starts one, and Hermes asks the server. It has a link within a second or so, or an error that says
+which it is: no sign-in (so a key), or a return address the server won't take. Murmur never adds one as `auth: "oauth"`
+itself. Hermes writes that once it's approved, so `auth` in the list says what each one has: `oauth` a sign-in, `header`
+a key, `null` neither yet.
+
 **Caveats**
 - Most apps (Notion, Linear, Todoist, Gamma…) only accept an https or loopback return address. Over plain
   `http://umbrel.local` connecting fails at once with "Open Murmur over https to connect it". It works over
@@ -43,7 +53,8 @@ public and checks the one-time `state`; Murmur passes the query on with no crede
   start a sign-in through Hermes (Algolia, Asana, Dropbox, Hugging Face, Indeed, Semgrep, Strava).
 - Sign-ins are per agent: "Also for" adds the app to another agent, which then signs in on its own.
 - Removing an app leaves its saved token on Hermes's disk (no API to delete it), so adding it back is quick.
-- An abandoned sign-in blocks that app for up to 5 minutes. Retrying from the same tab releases it.
+- An abandoned sign-in blocks that app for up to 5 minutes. Retrying from the same tab releases it, a second later (eight,
+  on Hermes 1.0).
 - Every app shows its real icon. Full-colour ones are bundled SVGs (`features/apps/icons/`, from the maker's own logo). The rest are
   Simple Icons glyphs on the brand's colour (`features/apps/marks.ts`). `app-icon.test.ts` fails if any app Murmur names, or any app
   in Nous's catalog, would fall back to a coloured initial.

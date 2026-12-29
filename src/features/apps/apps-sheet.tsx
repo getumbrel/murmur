@@ -9,6 +9,7 @@ import {
   clearConnection,
   connectApp,
   connectOnUmbrel,
+  forgetFinished,
   openSignInTab,
   useAgentApps,
   useConnections,
@@ -115,11 +116,7 @@ export function AppsSheet({ agent, open, onOpenChange, onAddLogin, onAsk, onMcp 
       setRoute({ to: 'list' })
       setConnected(null)
       setDraft(emptyDraft())
-      const all = useConnections.getState()
-      for (const key of Object.keys(all)) {
-        const [profile, app] = key.split('\n')
-        if (profile === agent.id && (all[key].phase === 'done' || all[key].phase === 'failed')) clearConnection(profile, app)
-      }
+      forgetFinished(agent.id)
       for (const [slug, c] of hostedConnectionsOn(useHostedConnections.getState(), hermesOf(agent.id)))
         if (c.phase === 'done' || c.phase === 'failed') clearHostedConnection(hermesOf(agent.id), slug)
     }, 400)

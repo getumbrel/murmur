@@ -9,10 +9,13 @@ class HermesError extends Error {
   }
 }
 const calls: string[] = []
+/** The same, with whose they were (`?profile=`). */
+const whose: string[] = []
 const routes: Record<string, (body?: unknown) => unknown> = {}
 const call = (method: string) => async (path: string, body?: unknown) => {
   const route = `${method} ${path.split('?')[0]}`
   calls.push(route)
+  whose.push(`${method} ${path}`)
   const handler = routes[route]
   if (!handler) throw new HermesError(404, 'not found')
   return handler(body)
@@ -20,7 +23,6 @@ const call = (method: string) => async (path: string, body?: unknown) => {
 vi.mock('@/hermes/rest', () => ({
   HermesError,
   api: { get: call('GET'), post: call('POST'), put: call('PUT'), delete: call('DELETE') },
-  on: () => undefined,
 }))
 vi.mock('@/hermes/gateway', () => ({
   rpc: vi.fn(() => Promise.resolve()),
@@ -30,6 +32,7 @@ vi.mock('@/hermes/gateway', () => ({
 vi.mock('@/lib/desktop', () => ({ isDesktop: false }))
 
 const apps = await import('./apps')
+const { setHermesIds } = await import('@/hermes/instance')
 const { openChats, rpc, wireOf } = await import('@/hermes/gateway')
 const {
   addApp,
@@ -39,14 +42,19 @@ const {
   cleanToken,
   connectApp,
   connectOnUmbrel,
+  forgetFinished,
   friendlyError,
   healthOf,
+  leaveSignIn,
+  openSignIn,
+  probeServer,
   removeApp,
   returnUrl,
   reloadAgents,
   setAppEnabled,
   tokenError,
   useConnections,
+  wantsHttps,
 } = apps
 
 const qc = { invalidateQueries: vi.fn(() => Promise.resolve()) } as never
@@ -69,6 +77,7 @@ const connection = (app: string) => useConnections.getState()[`atlas\n${app}`]
 
 beforeEach(() => {
   calls.length = 0
+  whose.length = 0
   for (const key of Object.keys(routes)) delete routes[key]
   useConnections.setState({}, true)
   vi.stubGlobal('location', { origin: 'https://murmur.example', protocol: 'https:', hostname: 'murmur.example' })
@@ -113,6 +122,17 @@ describe('what went wrong', () => {
     expect(friendlyError('Notion', 'invalid_redirect_uri', true)).toMatch(/Murmur’s address/)
     expect(friendlyError('Notion', 'expired', true)).toMatch(/too long/)
     expect(friendlyError('Notion', 'boom', true)).toBe('Couldn’t connect Notion. Try again in a moment.')
+  })
+
+  // As Hermes words them, from a server with no sign-in, one that lets no new app in, and one that wants https.
+  const NO_SIGN_IN = "MCP server 'x' at https://mcp.example/mcp returned HTTP 401 but does not support automatic client registration."
+  const NOT_LET_IN = 'Registration failed: 403 {"error":"access_denied"} (https://mcp.example/register)'
+  const NOT_SECURE = 'Registration failed: 400 {"error":"invalid_redirect_uri","error_description":"Redirect URIs must use HTTPS"}'
+  it('tells an address the app won’t return to from one it only mentions', () => {
+    expect([NO_SIGN_IN, NOT_LET_IN, NOT_SECURE].map(wantsHttps)).toEqual([false, false, true])
+    expect(friendlyError('Example', NO_SIGN_IN, false)).toBe('Example doesn’t let Hermes sign in to it yet.')
+    expect(friendlyError('Example', NOT_LET_IN, false)).toBe('Example doesn’t let Hermes sign in to it yet.')
+    expect(friendlyError('Example', NOT_SECURE, false)).toMatch(/over https/)
   })
 })
 
@@ -172,13 +192,16 @@ describe('connecting an app', () => {
   })
 
   it('takes it away again when the rest of its setup can’t be saved', async () => {
+    vi.useFakeTimers()
     routes['POST /api/mcp/servers'] = () => ({ ok: true })
     routes['PUT /api/config'] = () => {
       throw new HermesError(500, 'Internal server error')
     }
     routes['DELETE /api/mcp/servers/deepwiki'] = () => ({ ok: true })
-    await connectApp(qc, 'atlas', deepwiki, { name: 'DeepWiki', added: false })
-    expect(calls).toEqual(['POST /api/mcp/servers', 'PUT /api/config', 'DELETE /api/mcp/servers/deepwiki'])
+    const connected = connectApp(qc, 'atlas', deepwiki, { name: 'DeepWiki', added: false })
+    await vi.advanceTimersByTimeAsync(1000)
+    await connected
+    expect(calls).toEqual(['POST /api/mcp/servers', 'PUT /api/config', 'PUT /api/config', 'DELETE /api/mcp/servers/deepwiki'])
     expect(connection('deepwiki')).toMatchObject({
       phase: 'failed',
       message: 'Couldn’t connect DeepWiki. Try again in a moment.',
@@ -263,13 +286,14 @@ describe('connecting an app', () => {
     let tries = 0
     routes['PUT /api/config'] = () => ({ ok: true })
     routes['POST /api/mcp/servers/notion/auth'] = () => {
-      if (++tries < 3) throw new HermesError(409, "MCP OAuth for 'notion' is already in progress")
+      // (Hermes 1.0 takes about eight seconds.)
+      if (++tries < 8) throw new HermesError(409, "MCP OAuth for 'notion' is already in progress")
       return { flow_id: 'f5', status: 'authorization_required', authorization_url: 'https://notion/authorize' }
     }
     const done = connectApp(qc, 'atlas', notion, { name: 'Notion', added: true })
-    await vi.advanceTimersByTimeAsync(2500)
+    await vi.advanceTimersByTimeAsync(8500)
     await done
-    expect(tries).toBe(3)
+    expect(tries).toBe(8)
     expect(connection('notion').phase).toBe('signing-in')
     await cancelConnect(qc, 'atlas', 'notion')
   })
@@ -450,5 +474,174 @@ describe('open chats picking up a change', () => {
     vi.mocked(rpc).mockRejectedValueOnce(new Error('gone'))
     await expect(reloadAgents(['default', 'atlas'])).resolves.toBeUndefined()
     expect(reloads()).toHaveLength(2)
+  })
+})
+
+describe('a sign-in under way', () => {
+  const AUTH = 'POST /api/mcp/servers/notion/auth'
+  let status: string
+  let url: string
+  beforeEach(() => {
+    vi.useFakeTimers()
+    status = 'authorization_required'
+    url = 'https://notion/authorize'
+    routes['POST /api/mcp/servers'] = () => ({ ok: true })
+    routes['PUT /api/config'] = () => ({ ok: true })
+    routes[AUTH] = () => ({ flow_id: 'f9', status: 'authorization_required', authorization_url: url })
+    routes['GET /api/mcp/oauth/flows/f9'] = () => ({ flow_id: 'f9', status, tools: [{ name: 'search_pages' }] })
+    routes['DELETE /api/mcp/oauth/flows/f9'] = () => ({ ok: true })
+    routes['DELETE /api/mcp/servers/notion'] = () => ({ ok: true })
+    for (const app of ['linear', 'todoist']) routes[`POST /api/mcp/servers/${app}/test`] = () => ({ ok: true })
+  })
+  const connect = () => connectApp(qc, 'atlas', notion, { name: 'Notion', added: false })
+  const tested = (app: string) => calls.includes(`POST /api/mcp/servers/${app}/test`)
+
+  it('is the agent’s own: asked about and called off in its name, or Hermes says there’s none', async () => {
+    await connect()
+    await vi.advanceTimersByTimeAsync(1600)
+    expect(whose).toContain('GET /api/mcp/oauth/flows/f9?profile=atlas')
+    await cancelConnect(qc, 'atlas', 'notion')
+    expect(whose).toContain('DELETE /api/mcp/oauth/flows/f9?profile=atlas')
+  })
+
+  it('holds the checks of that Hermes’s other apps until it’s over, since each would end it', async () => {
+    await connect()
+    void probeServer('atlas', 'linear')
+    void probeServer('default', 'todoist')
+    await vi.advanceTimersByTimeAsync(3200)
+    expect([tested('linear'), tested('todoist')]).toEqual([false, false])
+    status = 'approved'
+    await vi.advanceTimersByTimeAsync(1600)
+    expect(connection('notion')).toMatchObject({ phase: 'done', tools: [{ name: 'search_pages' }] })
+    expect([tested('linear'), tested('todoist')]).toEqual([true, true])
+  })
+
+  it('and lets them go on when it’s called off', async () => {
+    await connect()
+    void probeServer('atlas', 'linear')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(tested('linear')).toBe(false)
+    await cancelConnect(qc, 'atlas', 'notion')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(tested('linear')).toBe(true)
+  })
+
+  it('holds back nothing the person is waiting for', async () => {
+    await connect()
+    void probeServer('atlas', 'linear')
+    void probeServer('atlas', 'todoist', { urgent: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect([tested('linear'), tested('todoist')]).toEqual([false, true])
+    await cancelConnect(qc, 'atlas', 'notion')
+  })
+
+  it('starts once a check that’s running is over, and before those behind it', async () => {
+    let answer = (_: unknown) => {}
+    routes['POST /api/mcp/servers/linear/test'] = () => new Promise((resolve) => (answer = resolve))
+    void probeServer('atlas', 'linear')
+    void probeServer('atlas', 'todoist')
+    const connecting = connect()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(tested('linear')).toBe(true)
+    expect(calls).not.toContain(AUTH)
+    answer({ ok: true })
+    await connecting
+    expect(connection('notion').phase).toBe('signing-in')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(tested('todoist')).toBe(false)
+    await cancelConnect(qc, 'atlas', 'notion')
+  })
+
+  it('asks once more for a check that Hermes broke off, and takes any other answer as it is', async () => {
+    const answers = [500, 200, 502, 200, 500, 500, 404]
+    routes['POST /api/mcp/servers/linear/test'] = () => {
+      const status = answers.shift()!
+      if (status !== 200) throw new HermesError(status, 'no')
+      return { ok: true }
+    }
+    const check = async () => {
+      const asked = probeServer('atlas', 'linear').catch((e: HermesError) => e.status)
+      await vi.advanceTimersByTimeAsync(1000)
+      return asked
+    }
+    expect(await check()).toEqual({ ok: true })
+    expect(await check()).toEqual({ ok: true })
+    expect(await check()).toBe(500)
+    expect(await check()).toBe(404)
+    expect(answers).toEqual([])
+  })
+
+  it('is asked for again when Hermes hangs up', async () => {
+    const start = routes[AUTH]
+    routes[AUTH] = () => {
+      routes[AUTH] = start
+      throw new HermesError(502, 'Hermes is not responding.')
+    }
+    const connected = connect()
+    await vi.advanceTimersByTimeAsync(1000)
+    await connected
+    expect(connection('notion').phase).toBe('signing-in')
+    await cancelConnect(qc, 'atlas', 'notion')
+  })
+
+  it('opens only a web page', async () => {
+    url = 'javascript:alert(1)'
+    await connect()
+    expect(window.open).not.toHaveBeenCalled()
+    expect(calls).toContain('DELETE /api/mcp/servers/notion')
+    expect(connection('notion').phase).toBe('failed')
+  })
+
+  it('opens from a tap once the browser lets it', async () => {
+    const open = vi.mocked(window.open).mockReturnValue(null)
+    await connect()
+    openSignIn('atlas', 'notion')
+    expect(connection('notion').phase).toBe('blocked')
+    open.mockReturnValue({ closed: false, location: { replace: vi.fn() } } as never)
+    openSignIn('atlas', 'notion')
+    expect(connection('notion')).toMatchObject({ phase: 'signing-in', flowId: 'f9', added: true })
+    await cancelConnect(qc, 'atlas', 'notion')
+  })
+
+  it('goes on without its page once it’s open, and is called off when it never was', async () => {
+    await connect()
+    leaveSignIn(qc, 'atlas', 'notion')
+    expect(connection('notion').phase).toBe('signing-in')
+    await cancelConnect(qc, 'atlas', 'notion')
+
+    vi.mocked(window.open).mockReturnValue(null)
+    calls.length = 0
+    await connect()
+    leaveSignIn(qc, 'atlas', 'notion')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(connection('notion')).toBeUndefined()
+    expect(calls.slice(-2)).toEqual(['DELETE /api/mcp/oauth/flows/f9', 'DELETE /api/mcp/servers/notion'])
+  })
+
+  it('is forgotten once it’s over and seen, and never while it isn’t', () => {
+    const all = {
+      'atlas\nnotion': { phase: 'done' },
+      'atlas\nlinear': { phase: 'failed' },
+      'atlas\ntodoist': { phase: 'signing-in' },
+      'nova\nnotion': { phase: 'done' },
+    } as const
+    useConnections.setState(all, true)
+    forgetFinished('atlas')
+    expect(Object.keys(useConnections.getState())).toEqual(['atlas\ntodoist', 'nova\nnotion'])
+    leaveSignIn(qc, 'nova', 'notion')
+    expect(Object.keys(useConnections.getState())).toEqual(['atlas\ntodoist'])
+  })
+
+  it('holds none on another Hermes, and comes back to its own', async () => {
+    setHermesIds(['env', 'k3f9'])
+    await connect()
+    void probeServer('default', 'todoist')
+    void probeServer('k3f9~atlas', 'linear')
+    await vi.advanceTimersByTimeAsync(0)
+    expect([tested('linear'), tested('todoist')]).toEqual([true, false])
+    await cancelConnect(qc, 'atlas', 'notion')
+    expect(returnUrl('https://murmur.example', 'notion', 'k3f9')).toBe(
+      'https://murmur.example/hermes/api/mcp/oauth/callback/notion?hermes=k3f9',
+    )
   })
 })

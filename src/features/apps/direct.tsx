@@ -19,12 +19,13 @@ import {
   cancelConnect,
   clearConnection,
   connectApp,
+  isBusy,
   nextStep,
   onUmbrel as onUmbrelHere,
+  openSignIn,
   openSignInTab,
   removeApp,
   setAppEnabled,
-  showSignIn,
   useAgentApps,
   useAppHealth,
   useConnection,
@@ -41,8 +42,6 @@ import { AppHeader, Heading, RowStatus, SIGN_IN_OPENS, ease, pop } from './parts
 // Apps Hermes connects itself, from Murmur's catalog (state/apps-catalog.ts): each is
 // per agent, signed into in a new tab, and can be shared to the other agents
 // from here in a tap (each signs in on its own).
-
-export const isBusy = (phase: string | undefined) => phase === 'adding' || phase === 'signing-in' || phase === 'blocked'
 
 export function hostOf(url: string) {
   try {
@@ -154,7 +153,7 @@ export function AppView({
             </>
           }
           message={connection.message}
-          onOpen={() => connection.url && showSignIn(connection.url)}
+          onOpen={() => openSignIn(agent.id, name)}
           onCancel={() => {
             void cancelConnect(qc, agent.id, name)
             onBack()

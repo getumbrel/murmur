@@ -1266,6 +1266,9 @@ html[data-keyboard] .over-keys[data-sheet-rises] {
 html[data-keyboard] .over-keys[data-sheet-rises] > .hairline-t:last-child {
   padding-bottom: 12px;
 }
+html[data-keyboard] .over-keys[data-sheet-rises] > :last-child:empty {
+  display: none;
+}
 html[data-keyboard] .over-keys:not([data-sheet-rises]) {
   top: calc((100dvh - var(--keyboard)) / 2);
   max-height: min(720px, 100dvh - var(--keyboard) - 24px);
