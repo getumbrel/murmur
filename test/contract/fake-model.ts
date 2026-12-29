@@ -269,7 +269,8 @@ export async function startFakeModel(port = 0, lines: ReadonlyMap<string, Line> 
 
   const server = http.createServer((req, res) => {
     let raw = ''
-    req.on('data', (chunk) => (raw += chunk))
+    // As text, so a letter that comes in two pieces stays whole.
+    req.setEncoding('utf8').on('data', (chunk) => (raw += chunk))
     req.on('end', async () => {
       let path = (req.url ?? '/').split('?')[0]
       const auth = req.headers.authorization
