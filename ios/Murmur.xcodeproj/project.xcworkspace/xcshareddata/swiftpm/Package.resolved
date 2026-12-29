@@ -1,13 +1,13 @@
 {
-  "originHash" : "c621c710994c04e6262fd0e67a97f19167cb3e152c26c45951c3f1370e1a9481",
+  "originHash" : "4776bd3b2de4c3e2953d7735b7801396bc5f9b0914bf5c447528e8ec09276575",
   "pins" : [
     {
       "identity" : "iroh-ffi",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/n0-computer/iroh-ffi",
       "state" : {
-        "revision" : "66a8d619a4d791d458d582f312df6e0ab42bc541",
-        "version" : "1.2.0"
+        "revision" : "ea9c213ac66d898a4c650c8ae6194ad2a6ed8ccb",
+        "version" : "2.0.0"
       }
     }
   ],

@@ -323,11 +323,12 @@ final class Away: Carrier, @unchecked Sendable {
       }
     }
 
-    /// What the endpoint is at home on, each time that changes.
+    /// What the endpoint is at home on, each time that changes. The library tells of every relay it means to be at
+    /// home on, connected or not: home is those it's connected to.
     private final class Home: HomeRelayCallback {
       let told: @Sendable ([String]) async -> Void
       init(_ told: @escaping @Sendable ([String]) async -> Void) { self.told = told }
-      func onChange(relayUrls: [String]) async throws { await told(relayUrls) }
+      func onChange(statuses: [RelayStatus]) async throws { await told(statuses.filter(\.isConnected).map(\.url)) }
     }
 
     func rest() async {

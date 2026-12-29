@@ -911,7 +911,7 @@
 			repositoryURL = "https://github.com/n0-computer/iroh-ffi";
 			requirement = {
 				kind = exactVersion;
-				version = 1.2.0;
+				version = 2.0.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
