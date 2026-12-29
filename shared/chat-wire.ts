@@ -254,6 +254,10 @@ type Chat = {
   deadlines: Map<string, number>
   /** Whether the chat's own switch has its agent go ahead without asking, as Hermes last said. */
   yolo?: boolean
+  /** Its agent may have apps that the chat hasn't: they changed here, or may have elsewhere. */
+  newApps?: boolean
+  /** The version of its agent's settings that its apps are from, once Hermes has said it has them. */
+  appsAsOf?: unknown
 }
 
 /** Murmur's session verbs that carry an agent on a gateway Hermes (another agent's chats live with it). */
@@ -268,6 +272,9 @@ const PROFILED = new Set([
 
 /** How long the agents' names are taken as they were. */
 const AGENTS_FOR_MS = 10_000
+
+/** How long a message waits at most for each step of its chat taking new apps. */
+const NEW_APPS_MS = 5000
 
 /** prompt.submit's keys the gateway takes as they are. */
 const SUBMIT_KEYS = ['queued', 'surface', 'voice_context', 'interrupted', 'voice_turn', 'display_kind', 'title_preview', 'finite', 'unattended', 'turn_author', 'api_text', 'model_override', 'clarify_batch']
@@ -571,6 +578,35 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
     }
   }
 
+  // ── An agent's apps, in its chats ──────────────────────────────────────
+  // The dashboard moved every open chat onto its agent's apps as they changed. A gateway Hermes moves one
+  // only when it's opened anew or a reload names it, and never mid-reply, and says nothing when they change
+  // elsewhere. So the chats open here are named as they change here, and any that may not have them takes
+  // them before its next message at the latest.
+
+  /** Has a chat take its agent's apps as they are now, if they've changed since it last did. */
+  async function takeApps(id: string) {
+    const c = chat(id)
+    try {
+      const { mtime, mcp_rev: rev } = await raw<Params>('config.get', { session_id: id, key: 'mtime' }, NEW_APPS_MS)
+      if (!mtime || mtime !== c.appsAsOf) {
+        // Told which apps the chat has (`rev`), Hermes answers at once: untold, it waits for any that's down.
+        const { session } = await raw<Params>('reload.mcp', { session_id: id, confirm: true, rev }, NEW_APPS_MS)
+        // (`busy`: it's mid-reply.)
+        if (session !== 'applied' && session !== 'unchanged') return
+        c.appsAsOf = mtime
+      }
+      c.newApps = false
+    } catch {
+      // Before its next message, then.
+    }
+  }
+
+  /** The chats open here may lack an app of their agent's from now on. */
+  function appsMayChange() {
+    for (const c of chats.values()) if (c.subscription) c.newApps = true
+  }
+
   // ── Murmur's asks, in the gateway's words ──────────────────────────────
 
   /** The agents, looked up again after a little while: a live list is asked for every few seconds. */
@@ -631,13 +667,17 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         // Never the whole history: Murmur pages it over REST, as it always has.
         const res = await raw<Params>('session.resume', { session_id: id, omit_messages: true }, timeoutMs)
         const sid = String(res.session_id ?? id)
-        if (profile) chat(sid).profile = profile
+        const running = res.running === true
+        const c = chat(sid)
+        if (profile) c.profile = profile
         note(sid, res)
+        // Hermes gives it its agent's apps as it's opened, but not mid-reply, nor when this connection had it.
+        if (running) c.newApps = true
+        else if (c.newApps) void takeApps(sid)
         const info = await saidOfAsking(sid, res.info)
         if (info) res.info = info
-        const running = res.running === true
         const live = running ? await inflight(sid, str(res.replay_epoch)) : undefined
-        if (!running) chat(sid).have.clear()
+        if (!running) c.have.clear()
         const prompts = (res.prompts as Params[] | undefined) ?? []
         for (const p of prompts) asked(sid, p, true)
         // All it still waits on, as the dashboard lists it: the gateway keeps the agent's own questions apart.
@@ -679,16 +719,17 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
       }
 
       case 'reload.mcp': {
-        // A gateway Hermes moves a chat onto its agent's new servers only when the reload names it, or
-        // when it's next opened: the sidecar before it moved every open chat. So after the agent's
-        // servers, each of its chats open here is named.
-        const res = await raw<T>(method, params, timeoutMs)
-        if (id || params.confirm !== true) return res
+        if (id || params.confirm !== true) return raw<T>(method, params, timeoutMs)
         const agent = str(params.profile) ?? 'default'
-        for (const [open, c] of chats)
-          if (c.subscription && (c.profile ?? 'default') === agent)
-            await raw(method, { ...params, session_id: open }, timeoutMs).catch(() => {})
-        return res
+        try {
+          return await raw<T>(method, params, timeoutMs)
+        } finally {
+          // Its chats too, refused or not: Hermes also refuses for an app it tried before you had signed in
+          // to it, though it has just connected to it.
+          const open = [...chats].filter(([, c]) => c.subscription && (c.profile ?? 'default') === agent)
+          for (const [, c] of open) c.newApps = true
+          await Promise.all(open.map(([each]) => takeApps(each)))
+        }
       }
 
       case 'session.close': {
@@ -824,6 +865,7 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         for (const key of SUBMIT_KEYS) if (params[key] !== undefined) out[key] = params[key]
         if (photos.length) out.attachments = photos
         try {
+          if (c.newApps) await takeApps(id)
           const res = await once(() => {
             check()
             return raw<Params>('prompt.submit', out, timeoutMs)
@@ -1043,9 +1085,13 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
     /** A copy of the chat, up to and including one row. */
     branch: (id: string, title: string | undefined, through?: number) =>
       mutate<{ branched_session_id?: string }>(id, 'branch', { ...(title && { title }), ...(through && { through_message_id: through }) }),
+    /** You're back at this page: an app may have been connected meanwhile, in another tab or on another device. */
+    back: appsMayChange,
     /** The socket dropped: what it was watching it watches no more. What each page has of a reply stays, for the replay. */
     dropped: () => {
       agents = undefined
+      // (Opened again, they're nothing new to Hermes.)
+      appsMayChange()
       for (const c of chats.values()) {
         finishReply(c)
         c.subscription = undefined

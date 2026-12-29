@@ -426,7 +426,10 @@ export function startGateway(address?: typeof addressOf) {
   const wake = () => {
     if (!seen()) return
     redialNow()
-    for (const link of links.values()) void check(link)
+    for (const link of links.values()) {
+      link.wire?.back()
+      void check(link)
+    }
   }
   document.addEventListener('visibilitychange', wake)
   window.addEventListener('focus', wake)

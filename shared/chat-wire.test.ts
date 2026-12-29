@@ -268,32 +268,95 @@ describe('what’s going on right now', () => {
 })
 
 describe('a change to an agent’s apps', () => {
-  const opened = (id: string) => ({ session_id: id, running: false, subscription_id: `sub-${id}` })
+  /** A gateway Hermes: what it says of each chat it's told to move, and of the agent's own reload. */
+  function told(chats: Answer | Answer[] = { session: 'applied' }, agent: Answer = { status: 'reloaded' }) {
+    const settings: { version?: number; running?: boolean } = {}
+    const h = hermes({
+      'session.resume': (p: Params) => ({ session_id: p.session_id, running: !!settings.running, subscription_id: `sub-${p.session_id}` }),
+      'config.get': (p: Params) => (p.key === 'mtime' ? { mtime: settings.version, mcp_rev: `had-${p.session_id}` } : {}),
+      chats,
+      agent,
+      'reload.mcp': (p: Params) => h.send(p.session_id ? 'chats' : 'agent', p),
+    })
+    const said: Record<string, string> = { chats: 'moved', 'prompt.submit': 'sent' }
+    /** Which chats were moved, and which were sent a message, in order, since it was last asked. */
+    const happened = () => h.calls.splice(0).flatMap(([method, p]) => (said[method] ? `${said[method]} ${p.session_id}` : []))
+    return { ...h, settings, happened, wire: gatewayWire(h.send) }
+  }
+  type Wire = ReturnType<typeof told>['wire']
+  const open = async (wire: Wire, ...ids: string[]) => {
+    for (const id of ids) await wire.call('session.resume', { session_id: id, profile: id[0] === 'a' ? 'atlas' : 'default' })
+  }
+  const send = (wire: Wire, session_id: string) => wire.call('prompt.submit', { session_id, text: 'Now make the menu' })
+  const reload = { confirm: true, profile: 'atlas' }
 
   it('reaches the agent’s chats open here too, which a gateway Hermes otherwise moves on only when next opened', async () => {
-    const h = hermes({ 'session.resume': (p: Params) => opened(String(p.session_id)), 'reload.mcp': { status: 'reloaded' } })
-    const wire = gatewayWire(h.send)
-    await wire.call('session.resume', { session_id: 'a1', profile: 'atlas' })
-    await wire.call('session.resume', { session_id: 'a2', profile: 'atlas' })
-    await wire.call('session.resume', { session_id: 'd1', profile: 'default' })
+    const { wire, asked } = told()
+    await open(wire, 'a1', 'a2', 'd1')
     await wire.call('session.close', { session_id: 'a2' })
-    expect(await wire.call('reload.mcp', { confirm: true, profile: 'atlas' })).toEqual({ status: 'reloaded' })
-    expect(h.asked('reload.mcp')).toEqual([
-      { confirm: true, profile: 'atlas' },
-      { confirm: true, profile: 'atlas', session_id: 'a1' },
-    ])
+    expect(await wire.call('reload.mcp', reload)).toEqual({ status: 'reloaded' })
+    // (Told which apps the chat has, Hermes doesn't wait for one that's down.)
+    expect(asked('reload.mcp')).toEqual([reload, { ...reload, session_id: 'a1', rev: 'had-a1' }])
   })
 
   it('takes an agent unnamed as the main one, and a chat named as only that chat', async () => {
-    const h = hermes({ 'session.resume': (p: Params) => opened(String(p.session_id)), 'reload.mcp': [{ status: 'reloaded' }, new Error('busy'), { status: 'reloaded' }] })
-    const wire = gatewayWire(h.send)
-    await wire.call('session.resume', { session_id: 'd1', profile: 'default' })
-    await wire.call('session.resume', { session_id: 'd2', profile: 'default' })
+    const { wire, asked, happened } = told([new Error('no'), { session: 'applied' }])
+    await open(wire, 'd1', 'd2')
     await wire.call('reload.mcp', { confirm: true })
     // (One chat that can't be moved now doesn't keep the others from it.)
-    expect(h.asked('reload.mcp')).toEqual([{ confirm: true }, { confirm: true, session_id: 'd1', profile: 'default' }, { confirm: true, session_id: 'd2', profile: 'default' }])
+    expect(happened()).toEqual(['moved d1', 'moved d2'])
     await wire.call('reload.mcp', { confirm: true, session_id: 'd2' })
-    expect(h.asked('reload.mcp')).toHaveLength(4)
+    expect(asked('reload.mcp')).toEqual([{ confirm: true, session_id: 'd2', profile: 'default' }])
+  })
+
+  it('reaches them when Hermes says it couldn’t connect too, as it does of an app it tried before you had signed in', async () => {
+    const { wire, happened } = told(undefined, refusal('mcp_servers_unavailable', { detail: 'did not connect: canva' }))
+    await open(wire, 'a1')
+    await expect(wire.call('reload.mcp', reload)).rejects.toMatchObject({ reason: 'mcp_servers_unavailable' })
+    expect(happened()).toEqual(['moved a1'])
+  })
+
+  it('reaches one that was mid-reply, or couldn’t be told, before its next message goes', async () => {
+    const { wire, happened } = told([{ session: 'busy' }, new Error('no'), { session: 'applied' }])
+    await open(wire, 'a1')
+    await wire.call('reload.mcp', reload)
+    expect(happened()).toEqual(['moved a1'])
+    for (let i = 0; i < 3; i++) await send(wire, 'a1')
+    expect(happened()).toEqual(['moved a1', 'sent a1', 'moved a1', 'sent a1', 'sent a1'])
+  })
+
+  it('reaches one that’s mid-reply as it’s opened before its next message goes', async () => {
+    const { wire, settings, happened } = told()
+    settings.running = true
+    await open(wire, 'a1')
+    expect(happened()).toEqual([])
+    for (let i = 0; i < 2; i++) await send(wire, 'a1')
+    expect(happened()).toEqual(['moved a1', 'sent a1', 'sent a1'])
+  })
+
+  it('reaches one the connection dropped from as it’s opened again, which is nothing new to Hermes', async () => {
+    const { wire, happened } = told()
+    await open(wire, 'a1')
+    wire.dropped()
+    await wire.call('reload.mcp', reload)
+    expect(happened()).toEqual([])
+    await open(wire, 'a1', 'a2')
+    await send(wire, 'a1')
+    expect(happened()).toEqual(['moved a1', 'sent a1'])
+  })
+
+  it('made elsewhere reaches a chat open here once you’re back, and none costs one look at its agent’s settings', async () => {
+    const { wire, settings, asked, happened } = told()
+    await open(wire, 'a1')
+    const backAndSend = async (version: number) => {
+      settings.version = version
+      wire.back()
+      for (let i = 0; i < 2; i++) await send(wire, 'a1')
+      return { looks: asked('config.get').filter((p) => p.key === 'mtime').length, happened: happened() }
+    }
+    await backAndSend(1)
+    expect(await backAndSend(1)).toEqual({ looks: 1, happened: ['sent a1', 'sent a1'] })
+    expect(await backAndSend(2)).toEqual({ looks: 1, happened: ['moved a1', 'sent a1', 'sent a1'] })
   })
 })
 

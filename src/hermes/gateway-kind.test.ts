@@ -99,6 +99,20 @@ describe('restarted to keep them in its gateway', () => {
     await tick()
     expect(socket.calls).toEqual([['approval.respond', { session_id: 's1', prompt_id: 'p1', execution_generation: 3, choice: 'once' }]])
   })
+
+  it('has a chat look for apps connected elsewhere before the first message once you’re back at the page', async () => {
+    socket.answers['session.resume'] = { session_id: 's1', subscription_id: 'here' }
+    socket.answers['reload.mcp'] = { session: 'unchanged' }
+    await rpc('session.resume', { session_id: 's1' })
+    const asked = async () => {
+      socket.calls.length = 0
+      await rpc('prompt.submit', { session_id: 's1', text: 'Tea' })
+      return socket.calls.map(([method]) => method)
+    }
+    window.dispatchEvent(new Event('focus'))
+    expect(await asked()).toEqual(['config.get', 'reload.mcp', 'prompt.submit'])
+    expect(await asked()).toEqual(['prompt.submit'])
+  })
 })
 
 describe('restarted back to its dashboard', () => {

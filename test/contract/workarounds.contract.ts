@@ -43,6 +43,8 @@ const heard = (type: 'message.delta' | 'message.complete', runtime: string, from
 
 // (A Hermes whose dashboard keeps its chats does most of these itself.)
 describe.runIf(GATEWAY)('Hermes still', () => {
+  const at = MODEL.forHermes.replace(/\/v1$/, '')
+
   it('lists an agent without its model', async () => {
     const { profiles } = await api.get<{ profiles: Listed[] }>('/api/profiles')
     expect(profiles.find((p) => p.name === agent)?.model).toBe('murmur-fake-small')
@@ -104,9 +106,18 @@ describe.runIf(GATEWAY)('Hermes still', () => {
     expect(JSON.stringify(messages), fixed('Words a Stop drops')).not.toContain('And bring milk')
   })
 
+  it('leaves a chat that’s open without an app its agent gets', async () => {
+    const { runtime } = await newChat(socket, agent)
+    await turn(socket, runtime, 'Good morning', agent)
+    await api.post('/api/mcp/servers', { name: 'cards', url: `${at}/mcp/cards`, profile: agent })
+    const reload = { confirm: true, profile: agent }
+    expect(await socket.raw('reload.mcp', reload)).toMatchObject({ status: 'reloaded' })
+    // Named, it takes what it hadn't.
+    expect(await socket.raw('reload.mcp', { ...reload, session_id: runtime }), fixed('A new app in open chats')).toMatchObject({ session: 'applied' })
+  })
+
   // (A dashboard that keeps its chats doesn't while it's connected to an app for any of them.)
   it('ends a sign-in that’s open when it checks another app', async () => {
-    const at = MODEL.forHermes.replace(/\/v1$/, '')
     await api.post('/api/mcp/servers', { name: 'signed-in', url: `${at}/signin/mcp`, profile: agent })
     await api.post('/api/mcp/servers', { name: 'other', url: `${at}/mcp/cards`, profile: agent })
     const oauth = { redirect_uri: `${MURMUR}/hermes/api/mcp/oauth/callback/signed-in` }

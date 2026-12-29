@@ -23,7 +23,7 @@ kind of app (`home.tsx` the list and wall, `direct.tsx` these, `email.tsx`, `hos
 | Add | `POST /api/mcp/servers {name, url, auth, profile}` |
 | Point the sign-in back at Murmur | `PUT /api/config {config:{mcp_servers:{<app>:{oauth:{redirect_uri}}}}}` |
 | Sign in | `POST /api/mcp/servers/{name}/auth` → `{flow_id, authorization_url}`, then poll `GET /api/mcp/oauth/flows/{id}` until `approved`, which also gives its `tools`; cancel with `DELETE` |
-| Pick up the change in open chats | RPC `reload.mcp {confirm:true}` |
+| Pick up the change in open chats | RPC `reload.mcp {confirm:true, profile}`, then again for each chat, with its `session_id` ([workarounds](workarounds.md#in-murmur)) |
 | Manage | `PUT /api/mcp/servers/{name}/enabled`, `DELETE /api/mcp/servers/{name}` |
 | Health | `POST /api/mcp/servers/{name}/test`, one at a time, and none while a sign-in is open: as each ends, so does everything else Hermes has open with an app ([workarounds](workarounds.md)). With the chats in Hermes's dashboard, it answers from memory while one of them is connected to the app, so a sign-in that has ended can still look fine |
 
