@@ -34,6 +34,13 @@ const stripped = (key: string) => HOP_BY_HOP.has(key) || STRIP.has(key) || key.s
 // Only server/anywhere.ts itself may send this header (MARK); never let Hermes spoof it.
 const ANYWHERE_MARK = 'murmur-anywhere'
 const ANYWHERE_MARK_LINE = /^murmur-anywhere\s*:/i
+/**
+ * How long a quiet connection to Hermes is kept for what's asked next. Hermes hangs up on it after 5 seconds, so Murmur
+ * lets go of it first: whatever goes down one as it closes gets no answer.
+ */
+export const KEPT_MS = 4000
+const connections = new http.Agent({ keepAlive: true, timeout: KEPT_MS })
+const secureConnections = new https.Agent({ keepAlive: true, timeout: KEPT_MS })
 const HEAD_END = Buffer.from('\r\n\r\n')
 const MAX_UPGRADE_HEAD = 32 * 1024
 /** The biggest file Hermes takes in one upload (the composer says so too). */
@@ -119,9 +126,10 @@ export function createProxy(pick: Pick, { maxBody = MAX_PROXY_BODY }: { maxBody?
         return unavailable(res, (error as Error).message)
       }
       if (res.destroyed) return
-      const client = hermes.url.protocol === 'https:' ? https : http
-      const upstream = client.request(
+      const secure = hermes.url.protocol === 'https:'
+      const upstream = (secure ? https : http).request(
         {
+          agent: secure ? secureConnections : connections,
           host: dialHost(hermes.url),
           port: defaultPort(hermes.url),
           method: req.method,
@@ -129,6 +137,9 @@ export function createProxy(pick: Pick, { maxBody = MAX_PROXY_BODY }: { maxBody?
           headers: forwardHeaders(req, hermes, auth.headers),
         },
         (up) => {
+          // Hermes hangs up after an error, without saying so. Whatever went down this connection next would get no
+          // answer, and nobody could say whether it was done. So nothing does.
+          if ((up.statusCode ?? 0) >= 500) upstream.shouldKeepAlive = false
           if ((up.statusCode === 401 || up.statusCode === 403) && !retried) {
             up.resume()
             hermes.reject(auth.credential)

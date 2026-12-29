@@ -3,10 +3,15 @@
 // The rest are beside what they're about: files in a group (groups), a step that needs your OK
 // (approvals), a chat waiting on you (questions), hidden thinking (models), the newest chat (agents).
 
+import { once } from 'node:events'
+import http from 'node:http'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createHermes } from '../../server/hermes.ts'
+import { KEPT_MS } from '../../server/proxy.ts'
 import { olderThan } from '../../shared/native-app.ts'
 import { BOT_CHAT } from '@/state/agents'
 import { GATEWAY, HERMES, MODEL, MURMUR, agentName, api, connect, fixed, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
+import { HERMES_PASSWORD, HERMES_USERNAME } from './harness'
 
 let socket: Socket
 const agent = agentName('gaps')
@@ -130,5 +135,32 @@ describe.skipIf(GATEWAY)('A Hermes whose dashboard keeps its chats still', () =>
       on.push((socket.of(runtime).filter((e) => e.type === 'session.info').at(-1)!.payload as { model?: string }).model)
     }
     expect(on, fixed('A model for a new chat')).toContain('murmur-fake-small')
+  })
+})
+
+describe('Any Hermes still', () => {
+  /** What it answers, asked itself over a connection that's kept, and how long until it hangs up. */
+  async function hangsUp(path: string) {
+    const credentials = { username: HERMES_USERNAME, password: HERMES_PASSWORD }
+    const { headers } = await createHermes({ id: 'main', name: 'Hermes', url: HERMES.url, source: 'saved', credentials }).restAuth()
+    const asked = http.get(HERMES.url + path, { headers, agent: new http.Agent({ keepAlive: true }) })
+    const [answer] = (await once(asked, 'response')) as [http.IncomingMessage]
+    const { socket } = answer
+    await once(answer.resume(), 'end')
+    const answered = performance.now()
+    await once(socket, 'close')
+    return { answer, ms: performance.now() - answered }
+  }
+
+  it('hangs up after an error, without saying so', async () => {
+    const { answer, ms } = await hangsUp('/api/media?path=%00')
+    expect(answer.statusCode, 'Hermes copes with this now, so the test needs something else that it fails on').toBe(500)
+    expect(answer.headers.connection, fixed('After an error')).toBeUndefined()
+    expect(ms, fixed('After an error')).toBeLessThan(1000)
+  })
+
+  it('keeps a quiet connection for longer than Murmur does', async () => {
+    const { ms } = await hangsUp('/api/status')
+    expect(ms).toBeGreaterThan(KEPT_MS + 500)
   })
 })

@@ -120,6 +120,14 @@ const couldNotSignIn = (status: number) =>
 
 export type Hermes = ReturnType<typeof createHermes>
 
+/**
+ * Whether to ask once more. Hermes hangs up after an error without saying so, and whatever went down that connection
+ * next gets no answer. Reading again does no harm, but anything else may have been done all the same.
+ */
+const mayAskAgain = (error: unknown, { method = 'GET' }: RequestInit) =>
+  ['GET', 'HEAD'].includes(method) &&
+  ['UND_ERR_SOCKET', 'ECONNRESET', 'EPIPE'].includes((error as { cause?: { code?: string } }).cause?.code ?? '')
+
 // Bound a whole audio response as it arrives, including a chunked reply.
 async function limitedText(res: Response, limit: number) {
   if (!res.body) return ''
@@ -171,7 +179,11 @@ export function createHermes(target: Target) {
     try {
       const deadline = AbortSignal.timeout(timeout)
       const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline
-      res = await fetch(endpoint(path), { redirect: 'manual', ...init, signal })
+      const ask = () => fetch(endpoint(path), { redirect: 'manual', ...init, signal })
+      res = await ask().catch((error) => {
+        if (mayAskAgain(error, init)) return ask()
+        throw error
+      })
     } catch (error) {
       const { error: words, ...inTheWay } = await whyUnreachable(error, target.url)
       throw new ConnectError('unreachable', words, inTheWay)

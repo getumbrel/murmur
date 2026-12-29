@@ -155,8 +155,8 @@ async function next() {
 }
 
 /**
- * Whether Hermes hung up, so nobody can say what came of it. It does as it breaks a test off, when another one
- * ends (from your phone, say): that's a 500, and a 502 for whatever was asked next, done or not.
+ * Whether Hermes broke off, so nobody can say what came of it: a 500, as when it cuts a test short because another one
+ * ended (from your phone, say), or a 502, when it hung up without an answer.
  */
 const hungUp = (e: unknown) => e instanceof HermesError && (e.status === 500 || e.status === 502)
 /** Asks once more, a moment later, if Hermes hangs up. For what does no harm twice. */

@@ -214,7 +214,7 @@ describe('adding a server that asks who this is', () => {
     expect(calls).not.toContain(AUTH)
   })
 
-  // Hermes hangs up as it breaks off a check, and nobody can say whether what was asked next was done.
+  // When Hermes hangs up without an answer, nobody can say whether what was asked was done.
   const hangsUpOnce = (route: string) => {
     const was = routes[route]
     routes[route] = () => {
