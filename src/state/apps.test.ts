@@ -286,14 +286,14 @@ describe('connecting an app', () => {
     let tries = 0
     routes['PUT /api/config'] = () => ({ ok: true })
     routes['POST /api/mcp/servers/notion/auth'] = () => {
-      // (Hermes 1.0 takes about eight seconds.)
-      if (++tries < 8) throw new HermesError(409, "MCP OAuth for 'notion' is already in progress")
+      // (Hermes takes about eight seconds, and longer with a slow server.)
+      if (++tries < 12) throw new HermesError(409, "MCP OAuth for 'notion' is already in progress")
       return { flow_id: 'f5', status: 'authorization_required', authorization_url: 'https://notion/authorize' }
     }
     const done = connectApp(qc, 'atlas', notion, { name: 'Notion', added: true })
-    await vi.advanceTimersByTimeAsync(8500)
+    await vi.advanceTimersByTimeAsync(13_500)
     await done
-    expect(tries).toBe(8)
+    expect(tries).toBe(12)
     expect(connection('notion').phase).toBe('signing-in')
     await cancelConnect(qc, 'atlas', 'notion')
   })
@@ -305,6 +305,34 @@ describe('connecting an app', () => {
     routes['POST /api/mcp/servers/notion/auth'] = () => ({ flow_id: 'f7', status: 'error', error: 'boom' })
     await connectApp(qc, 'atlas', notion, { name: 'Notion', added: true })
     expect(calls[0]).toBe('DELETE /api/mcp/oauth/flows/old')
+  })
+
+  it('lets go of one left open when Murmur was reloaded', async () => {
+    vi.useFakeTimers()
+    const kept = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+    })
+    // Hermes takes one at a time for an app.
+    let started = 0
+    let open: string | undefined
+    routes['PUT /api/config'] = () => ({ ok: true })
+    routes['POST /api/mcp/servers/notion/auth'] = () => {
+      if (open) throw new HermesError(409, "MCP OAuth for 'notion' is already in progress")
+      open = `s${++started}`
+      return { flow_id: open, status: 'authorization_required', authorization_url: 'https://notion/authorize' }
+    }
+    routes['DELETE /api/mcp/oauth/flows/s1'] = () => ((open = undefined), { ok: true })
+    await connectApp(qc, 'atlas', notion, { name: 'Notion', added: true })
+    expect(connection('notion')).toMatchObject({ phase: 'signing-in', flowId: 's1' })
+
+    useConnections.setState({}, true)
+    const again = connectApp(qc, 'atlas', notion, { name: 'Notion', added: true })
+    await vi.advanceTimersByTimeAsync(1200)
+    await again
+    expect(connection('notion')).toMatchObject({ phase: 'signing-in', flowId: 's2' })
+    expect(calls.filter((c) => c.startsWith('DELETE'))).toEqual(['DELETE /api/mcp/oauth/flows/s1'])
   })
 
   it('cancelling stops the sign-in and takes away what it added', async () => {

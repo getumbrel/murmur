@@ -18,6 +18,7 @@ import {
   clearConnection,
   connectApp,
   healthOf,
+  letGo,
   probeServer,
   reachKey,
   refresh,
@@ -259,6 +260,8 @@ async function tryServer(qc: QueryClient, profile: string, { address, key, name:
  */
 async function offerSignIn(qc: QueryClient, profile: string, name: string): Promise<'sign-in' | 'insecure' | 'key'> {
   try {
+    // (It may have been here before, with a sign-in left open.)
+    await letGo(profile, name)
     await signIn(qc, profile, name, { name: appName(name), added: true, show: () => false })
     return 'sign-in'
   } catch (e) {

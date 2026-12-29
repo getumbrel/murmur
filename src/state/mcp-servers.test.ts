@@ -262,6 +262,18 @@ describe('adding a server that asks who this is', () => {
     await cancelConnect(qc, 'atlas', 'bookings-2')
   })
 
+  it('lets go of its sign-in from before Murmur was reloaded, when it’s taken away and added again', async () => {
+    const kept = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) })
+    await add()
+    expect(calls).not.toContain('DELETE /api/mcp/oauth/flows/f1')
+    useConnections.setState({}, true)
+    calls.length = 0
+    expect(await add()).toEqual({ ok: false, problem: 'sign-in', name: 'bookings' })
+    expect(calls.filter((c) => /flows|auth/.test(c))).toEqual(['DELETE /api/mcp/oauth/flows/f1', AUTH])
+    await cancelConnect(qc, 'atlas', 'bookings')
+  })
+
   it('can be signed in to later from its own page, and stays when that doesn’t work out', async () => {
     const server = { name: 'bookings', url: 'https://mcp.bookings.example/mcp', auth: null, enabled: true } as never
     await signInToServer(qc, 'atlas', server)

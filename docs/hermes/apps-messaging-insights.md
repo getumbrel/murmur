@@ -53,8 +53,9 @@ a key, `null` neither yet.
   start a sign-in through Hermes (Algolia, Asana, Dropbox, Hugging Face, Indeed, Semgrep, Strava).
 - Sign-ins are per agent: "Also for" adds the app to another agent, which then signs in on its own.
 - Removing an app leaves its saved token on Hermes's disk (no API to delete it), so adding it back is quick.
-- An abandoned sign-in blocks that app for up to 5 minutes. Retrying from the same tab releases it, a second later (eight,
-  on Hermes 1.0).
+- An abandoned sign-in blocks that app for up to 5 minutes. Retrying from the same browser releases it, after a reload
+  too: a second or two later, or once Hermes has tried the app three more times, which takes eight seconds, and longer
+  with a slow one. In the Hermes Agent app, whose dashboard runs in the gateway, a test of that app waits for it as well.
 - Every app shows its real icon. Full-colour ones are bundled SVGs (`features/apps/icons/`, from the maker's own logo). The rest are
   Simple Icons glyphs on the brand's colour (`features/apps/marks.ts`). `app-icon.test.ts` fails if any app Murmur names, or any app
   in Nous's catalog, would fall back to a coloured initial.

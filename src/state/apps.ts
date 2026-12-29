@@ -15,6 +15,7 @@ import { useQueries, useQuery, type QueryClient } from '@tanstack/react-query'
 import { api, HermesError } from '@/hermes/rest'
 import { openChats, rpc, wireOf } from '@/hermes/gateway'
 import { byHermes, firstHermes, hermesOf, isMain, profileOf } from '@/hermes/instance'
+import { keptByAgent } from '@/hermes/kept'
 import { isDesktop } from '@/lib/desktop'
 import { appName } from '@/features/apps/marks'
 import type { CatalogApp } from './apps-catalog'
@@ -300,12 +301,12 @@ const startSignIn = (profile: string, app: string) =>
   inLine(
     profile,
     async () => {
-      // A sign-in just cancelled holds its place for a moment (eight seconds, on Hermes 1.0).
+      // One just called off holds its place until Hermes has tried its server three more times: eight seconds, and what the server takes.
       for (let i = 0; ; i++) {
         try {
           return await twice(() => api.post<Flow>(`/api/mcp/servers/${path(app)}/auth?${q(profile)}`))
         } catch (e) {
-          if (!(e instanceof HermesError && e.status === 409 && /in progress/i.test(e.message)) || i >= 8) throw e
+          if (!(e instanceof HermesError && e.status === 409 && /in progress/i.test(e.message)) || i >= 12) throw e
           await wait(1200)
         }
       }
@@ -360,6 +361,18 @@ export async function reloadAgents(agentIds: readonly string[]) {
 const flowPath = (profile: string, flowId: string) => `/api/mcp/oauth/flows/${encodeURIComponent(flowId)}?${q(profile)}`
 const callOff = (profile: string, flowId: string) => twice(() => api.delete(flowPath(profile, flowId))).catch(() => {})
 
+/** The last sign-in this browser opened for each app, by agent: kept, since a reload half-way forgets the rest. */
+const lastSignIn = keptByAgent<Record<string, string>>('murmur:app-sign-ins')
+
+/**
+ * Lets go of an app's sign-in left open, its tab closed or Murmur reloaded half-way. For five minutes it would
+ * hold Hermes's place for this app, which starts no other meanwhile.
+ */
+export async function letGo(profile: string, app: string) {
+  const left = useConnections.getState()[keyOf(profile, app)]?.flowId ?? lastSignIn.get(profile)?.[app]
+  if (left) await callOff(profile, left)
+}
+
 /** An app's address, with the details the person gave in place of their ${NAME}s. */
 export const addressOf = (app: Pick<CatalogApp, 'url' | 'required_env'>, env: Record<string, string> = {}) =>
   app.required_env.reduce((url, e) => url.replaceAll(`\${${e.name}}`, env[e.name]?.trim() ?? ''), app.url ?? '')
@@ -408,10 +421,9 @@ export async function connectApp(
   { name, tab, env, added: had }: { name: string; tab?: Window | null; env?: Record<string, string>; added: boolean },
 ) {
   const key = keyOf(profile, app.name)
-  // A sign-in left open (its tab closed, say) would hold Hermes's place for this app: let it go.
-  const stale = useConnections.getState()[key]?.flowId
+  const left = letGo(profile, app.name)
   patch(key, { phase: 'adding' })
-  if (stale) await callOff(profile, stale)
+  await left
   let added = false
   try {
     if (!had) added = await addApp(profile, app, env)
@@ -446,6 +458,7 @@ export async function signIn(
   const config = { mcp_servers: { [app]: { oauth: { redirect_uri: returnUrl(location.origin, app, hermesOf(profile)) } } } }
   await twice(() => api.put(`/api/config?${q(profile)}`, { config, profile }))
   const { status, authorization_url: url, flow_id: flowId, error } = await startSignIn(profile, app)
+  lastSignIn.set(profile, { ...lastSignIn.get(profile), [app]: flowId })
   // Any server can say where its sign-in is: only a web page is opened from here.
   if (status === 'error' || !url || !/^https?:\/\//i.test(url)) throw new Error(error || 'error')
   patch(key, { phase: show(url) ? 'signing-in' : 'blocked', url, flowId, added })
