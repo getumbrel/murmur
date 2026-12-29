@@ -37,6 +37,7 @@ import computer.iroh.IrohAndroid
 import computer.iroh.RecvStream
 import computer.iroh.RelayConfig
 import computer.iroh.RelayMode
+import computer.iroh.RelayStatus
 import computer.iroh.SecretKey
 import computer.iroh.SendStream
 import computer.iroh.WatchHandle
@@ -343,8 +344,9 @@ class Away(private val context: Context, storage: File, onReady: ((Away) -> Unit
       }
       val rule = Fallback(now = SystemClock.elapsedRealtime())
       watching = endpoint.watchHomeRelay(object : HomeRelayCallback {
-        override suspend fun onChange(relayUrls: List<String>) {
-          synchronized(rule) { rule.home(relayUrls, SystemClock.elapsedRealtime()) }
+        override suspend fun onChange(statuses: List<RelayStatus>) {
+          val home = statuses.filter { it.isConnected }.map { it.url }
+          synchronized(rule) { rule.home(home, SystemClock.elapsedRealtime()) }
         }
       })
       minding = tidy.launch {

@@ -16,8 +16,8 @@ browser = "1.10.0"
 window = "1.5.1"
 splashscreen = "1.2.0"
 coroutines = "1.11.0"
-iroh = "1.2.0"
-# iroh-android asks for JNA 5.15.0, whose native library isn't 16 KB aligned on every ABI; 5.17.0 and later are.
+iroh = "2.0.0"
+# For iroh, and for the app's own look at its sockets (Network.kt). Its native library is 16 KB aligned from 5.17.0 on.
 jna = "5.19.1"
 # Notifications with the app closed (Notifications.kt): Firebase Cloud Messaging alone, no analytics.
 firebaseMessaging = "26.0.2"

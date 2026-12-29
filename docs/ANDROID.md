@@ -141,7 +141,7 @@ The relay runs on a computer too, with a browser in the web view's place: `MURMU
 
 ### A release
 
-`./gradlew :app:assembleRelease` builds a minified, unsigned APK: a release is signed with someone's own key, which isn't in the repo. iroh's generated Kotlin and JNA find their classes by name, so `app/proguard-rules.pro` keeps them. Every native library in the APK is 16 KB aligned (iroh-android 1.2.0, and JNA 5.19.1 in place of the 5.15.0 it asks for).
+`./gradlew :app:assembleRelease` builds a minified, unsigned APK: a release is signed with someone's own key, which isn't in the repo. iroh's generated Kotlin and JNA find their classes by name, so `app/proguard-rules.pro` keeps them. Every native library in the APK is 16 KB aligned (iroh-android 2.0.0 and JNA 5.19.1).
 
 ## What only a device shows
 

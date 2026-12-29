@@ -85,7 +85,7 @@ dependencies {
   implementation(libs.androidx.core.splashscreen)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.iroh.android)
-  // In place of the JNA iroh-android asks for (see the catalog): the Android build of it, with a native library per ABI.
+  // The Android build of JNA, with a native library per ABI (see the catalog).
   implementation(libs.jna) { artifact { type = "aar" } }
   // Started by hand from the build values above (no google-services plugin, no config file), and only when they're there.
   implementation(libs.firebase.messaging)
