@@ -144,11 +144,11 @@ The apps are announced through the regular What's new slides on upgrade, once pe
 
 ## Where it isn't
 
-- **A machine the library has no build for** (it ships binaries for Linux, macOS on Apple silicon, and Windows; `@number0/iroh`'s `optionalDependencies` names each) says `available: false`, and Settings has no Devices row. That includes **the desktop app on an Intel Mac**: there's no `darwin-x64` binary, so its x64 build carries none, and a universal build run on Intel finds only the arm64 one, which the library's loader passes over. A library that's installed and won't load leaves one line in the log.
+- **A machine the library has no build for** (it ships binaries for Linux, macOS, Windows and FreeBSD; `@number0/iroh`'s `optionalDependencies` names each) says `available: false`, and Settings has no Devices row. That includes **the desktop app on an Intel Mac**: the library's `darwin-x64` binary is best-effort, by its makers' word, so Murmur's x64 build carries none, and a universal build run on Intel finds only the arm64 one, which the library's loader passes over. A library that's installed and won't load leaves one line in the log.
 - **The desktop app while it's closed or asleep.** It carries the library (`desktop/scripts/after-pack.cjs`, DESKTOP.md) and runs Anywhere like any other Murmur, but only while it's open and the computer is awake, which the line under Devices says there. Quitting hangs up on every phone at once; a phone that had paired comes back by itself within about half a minute of the app opening again, or of the computer waking (35 to 40 seconds when tried), with no new code (the key and the phones are kept in the app's data folder like any server's).
 - **Docker**: the library's binary is built per platform, so the `Dockerfile` fetches it in the stage that runs as the target (`npm ci`, by `package-lock.json`'s hashes) and copies only `node_modules/@number0` into the image.
 
-`@number0/iroh` is pinned exactly in `optionalDependencies`. Its byte arrays are plain arrays of numbers, turned to and from Buffers in `anywhere-iroh.ts`, which is also where to look when moving to a new version.
+`@number0/iroh` is pinned exactly in `optionalDependencies`. Its bytes are Uint8Arrays, so Buffers pass as they are, both ways, in `anywhere-iroh.ts`, which is also where to look when moving to a new version.
 
 ## Develop and test
 

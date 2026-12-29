@@ -1216,9 +1216,10 @@ describe('where the library isn’t where the app says it is', () => {
 })
 
 describe.skipIf(!(await loadIroh()))('the library carried beside an app', () => {
-  it('loads from a folder that holds it, and is quietly missing from one that doesn’t', async () => {
+  it('loads from a folder that holds it, and is quietly missing from one that doesn’t or has no binary for this machine', async () => {
     const from = mkdtempSync(join(tmpdir(), 'murmur-iroh-'))
     const empty = mkdtempSync(join(tmpdir(), 'murmur-iroh-'))
+    const bare = mkdtempSync(join(tmpdir(), 'murmur-iroh-'))
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       const modules = join(process.cwd(), 'node_modules/@number0')
@@ -1231,6 +1232,9 @@ describe.skipIf(!(await loadIroh()))('the library carried beside an app', () => 
       const key = randomBytes(32)
       expect(lib!.idOf(key)).toBe(idOf(key))
       expect(await loadIroh(empty)).toBeNull()
+      // The loader alone, as a Mac app for both kinds of Mac carries it on an Intel Mac.
+      cpSync(join(modules, 'iroh/index.js'), join(bare, 'index.js'))
+      expect(await loadIroh(bare)).toBeNull()
       expect(warn).not.toHaveBeenCalled()
     } finally {
       warn.mockRestore()
@@ -1240,6 +1244,7 @@ describe.skipIf(!(await loadIroh()))('the library carried beside an app', () => 
         // Windows locks loaded .node DLLs until the test process exits.
       }
       rmSync(empty, { recursive: true, force: true })
+      rmSync(bare, { recursive: true, force: true })
     }
   })
 })
@@ -1848,7 +1853,7 @@ describe.skipIf(!real)('with the library itself', () => {
   let iroh: Iroh
   let phone: Awaited<ReturnType<ReturnType<Iroh['Endpoint']['builder']>['bind']>>
   let where: string[] = []
-  const bytes = (text: string | Buffer) => Array.from(Buffer.from(text))
+  const bytes = (text: string | Buffer) => Buffer.from(text)
 
   beforeAll(async () => {
     iroh = await import('@number0/iroh')

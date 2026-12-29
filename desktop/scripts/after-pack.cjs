@@ -33,7 +33,7 @@ const ARCH = { 0: 'ia32', 1: 'x64', 2: 'armv7l', 3: 'arm64', 4: 'universal' }
 /** The library's binary package for each machine an app can be built for. Where there's none, the app has no Devices. */
 const BINARIES = {
   'darwin-arm64': 'iroh-darwin-arm64',
-  // A Mac app for both kinds of Mac: the library has no Intel binary, so Apple silicon's, which an Intel Mac doesn't load.
+  // A Mac app for both kinds of Mac: Apple silicon's only, which an Intel Mac doesn't load (the library's Intel binary is best-effort).
   'darwin-universal': 'iroh-darwin-arm64',
   'win32-x64': 'iroh-win32-x64-msvc',
   'win32-arm64': 'iroh-win32-arm64-msvc',

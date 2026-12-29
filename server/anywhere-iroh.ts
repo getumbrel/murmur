@@ -4,8 +4,8 @@
 // machine it has no build for, an Intel Mac's desktop app among them),
 // Anywhere says it isn't available and the rest of Murmur never notices.
 //
-// The library's bytes are plain arrays of numbers. They become Buffers here,
-// and nowhere else.
+// The library's bytes are Uint8Arrays. A Buffer is one, so Murmur's go in as
+// they are, and the library's come out as Buffers over the same memory.
 
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -14,25 +14,22 @@ import type { Connection, Endpoint, Library, Stream } from './anywhere.ts'
 type Iroh = typeof import('@number0/iroh')
 type IrohConnection = import('@number0/iroh').Connection
 type IrohStream = import('@number0/iroh').BiStream
+type RelayStatus = import('@number0/iroh').RelayStatus
 
 const READ_BYTES = 64 * 1024
 const MAX_CONCURRENT_BI_STREAMS = 64n
-const hex = (bytes: number[]) => Buffer.from(bytes).toString('hex')
-const bytesOf = (text: string) => Array.from(Buffer.from(text))
+const buffer = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+const hex = (bytes: Uint8Array) => buffer(bytes).toString('hex')
 
 function stream({ send, recv }: IrohStream): Stream {
   return {
     async read() {
       // (The library gives nothing, rather than saying so, once the other side has finished.)
       const bytes = await recv.read(READ_BYTES)
-      return bytes.length ? Buffer.from(bytes) : null
+      return bytes.length ? buffer(bytes) : null
     },
-    write(bytes) {
-      // We know the size. Filling the array in place saves walking a Buffer iterator for every byte.
-      const numbers = new Array<number>(bytes.length)
-      for (let i = 0; i < bytes.length; i++) numbers[i] = bytes[i]
-      return send.writeAll(numbers)
-    },
+    // (Not copied: the library reads them as it sends, and nothing here changes a Buffer once it's written.)
+    write: (bytes) => send.writeAll(bytes),
     finish: () => send.finish(),
     left: () =>
       send.stopped().then(
@@ -63,7 +60,7 @@ function connection(conn: IrohConnection): Connection {
       ),
     close(reason) {
       try {
-        conn.close(0n, bytesOf(reason))
+        conn.close(0n, Buffer.from(reason))
       } catch {
         // Closed already.
       }
@@ -73,7 +70,7 @@ function connection(conn: IrohConnection): Connection {
 
 function library(iroh: Iroh): Library {
   return {
-    idOf: (key) => hex(iroh.SecretKey.fromBytes(Array.from(key)).public().toBytes()),
+    idOf: (key) => hex(iroh.SecretKey.fromBytes(key).public().toBytes()),
     async bind({ key, alpn, relays }, serve) {
       const builder = iroh.Endpoint.builder()
       // The library's own setup is its makers' relays, and the lookup that finds an endpoint by its id. A set of
@@ -82,8 +79,8 @@ function library(iroh: Iroh): Library {
       if (relays && !relays.length) builder.applyMinimal()
       else builder.applyN0()
       if (relays?.length) builder.relayMode(iroh.RelayMode.customFromUrls(relays))
-      builder.secretKey(Array.from(key))
-      builder.alpns([bytesOf(alpn)])
+      builder.secretKey(key)
+      builder.alpns([Buffer.from(alpn)])
       const endpoint = await builder.bind()
       void (async () => {
         for (;;) {
@@ -106,8 +103,12 @@ function library(iroh: Iroh): Library {
         addresses: () => endpoint.boundSockets(),
         close: () => endpoint.close(),
         watchHome(told) {
-          // (The library calls back with an error first, whatever its types say, and it's never one.)
-          const heard = (...said: unknown[]) => told((said.find(Array.isArray) as string[]) ?? [])
+          // The library tells of every relay it means to be at home on, connected or not: home is those it's connected to.
+          // (It calls back with an error first, whatever its types say, and it's never one.)
+          const heard = (...said: unknown[]) => {
+            const relays = (said.find(Array.isArray) as RelayStatus[] | undefined) ?? []
+            told(relays.filter((relay) => relay.isConnected).map((relay) => relay.url))
+          }
           const watching = endpoint.watchHomeRelay(heard as never)
           return () => void watching.stop().catch(() => {})
         },
@@ -125,7 +126,10 @@ function library(iroh: Iroh): Library {
   }
 }
 
-/** True when the library simply has no binary for this machine (e.g. a universal Mac build on Intel), not a broken binary failing to load. */
+/**
+ * True when the library simply has no binary for this machine (e.g. a universal Mac build on Intel), not a broken binary
+ * failing to load. (The library's loader keeps only the message of each place it looked, not its code.)
+ */
 function missingBinary(error: unknown): boolean {
   const err = error as NodeJS.ErrnoException & { cause?: unknown }
   if (err?.code === 'ERR_MODULE_NOT_FOUND' || err?.code === 'MODULE_NOT_FOUND') return true
@@ -137,7 +141,7 @@ function missingBinary(error: unknown): boolean {
       const notFound =
         cause.code === 'MODULE_NOT_FOUND' ||
         cause.code === 'ERR_MODULE_NOT_FOUND' ||
-        (typeof cause.message === 'string' && /^Unsupported (architecture|OS)/.test(cause.message))
+        (typeof cause.message === 'string' && /^(Cannot find module |Unsupported (architecture|OS))/.test(cause.message))
       if (!notFound) return false
       cur = cause.cause
     }

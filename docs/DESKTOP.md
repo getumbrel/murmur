@@ -61,10 +61,10 @@ The `.blockmap` files next to them let updates download only what changed.
 | Build | Carries |
 |---|---|
 | macOS arm64 | `iroh.darwin-arm64.node` (12 MB) |
-| macOS x64 | Nothing: the library has no Intel Mac build, so there's no Devices row there |
+| macOS x64 | Nothing: the library's Intel Mac build is best-effort, by its makers' word, so there's no Devices row there |
 | macOS universal | The arm64 binary: Devices on Apple silicon only |
-| Windows x64, arm64 | `iroh.win32-x64-msvc.node` (16 MB), `iroh.win32-arm64-msvc.node` (14 MB) |
-| Linux x64 | `iroh.linux-x64-gnu.node` (20 MB); an arm64 build, if one is made, carries `iroh.linux-arm64-gnu.node` |
+| Windows x64, arm64 | `iroh.win32-x64-msvc.node` (16 MB), `iroh.win32-arm64-msvc.node` (13 MB) |
+| Linux x64 | `iroh.linux-x64-gnu.node` (19 MB); an arm64 build, if one is made, carries `iroh.linux-arm64-gnu.node` |
 
 The app loads it only when Devices is first used, from that folder (`IROH_DIR` in `main.ts`, `loadIroh` in `server/anywhere-iroh.ts`); `npm run desktop:dev` uses `node_modules` as the server does. Installers grow by the compressed binary: about 5 MB for a Mac `.dmg`, 4 MB for each Windows `.exe` (8 MB for the one with both), 7 MB for the AppImage and 5 MB for the `.deb`.
 

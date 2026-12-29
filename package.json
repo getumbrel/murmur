@@ -153,6 +153,6 @@
     }
   },
   "optionalDependencies": {
-    "@number0/iroh": "1.2.0"
+    "@number0/iroh": "2.0.0"
   }
 }
