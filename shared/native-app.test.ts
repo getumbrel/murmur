@@ -25,7 +25,7 @@ describe('which of two versions came first', () => {
     expect(olderThan('0.19.0+1', '0.19.0+2')).toBe(false)
   })
   it('never asks for an app newer than the newest there is', () => {
-    expect(olderThan(APP_LATEST, APP_FLOOR)).toBe(false)
+    for (const latest of Object.values(APP_LATEST)) expect(olderThan(latest, APP_FLOOR)).toBe(false)
   })
 })
 

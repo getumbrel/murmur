@@ -21,7 +21,7 @@ export function ThisDeviceSetting() {
   // A browser, or a build of the app that can't say: no row.
   if (!isNative || !data?.murmur) return null
   // A newer app is out than the one this is: offered here, quietly, where the app knows the way to it.
-  const update = olderThan(native?.version, APP_LATEST) ? native?.update : undefined
+  const update = native && olderThan(native.version, APP_LATEST[native.platform]) ? native.update : undefined
   return (
     <ListGroup>
       <a

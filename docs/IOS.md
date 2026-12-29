@@ -174,9 +174,9 @@ The app and a person's Murmur update apart: Murmur where it runs, the app from t
 - **The app knows the oldest Murmur it works with** (`Relay.murmurFloor`).
 - **Each screen Murmur answers is checked** (`Relay.apart`). An app older than Murmur's floor, or a Murmur older than the app's, gets the app's own page in Murmur's place, kept copy or not, with `reach` saying which (`app-too-old`, `murmur-too-old`): a page that would only fail in ways nobody could explain says what to update instead. Nor is such a page kept. A Murmur that says neither is taken as it is. A version that isn't numbers ("dev") is never older.
 - **Update Murmur on this iPhone** has **Open the App Store** when the bridge has `update()`, and the page tries again when the person comes back. A build knows where it's updated from `MurmurAppStoreID` in `Info.plist` (the build setting `MURMUR_APP_STORE_ID`, the number in the app's App Store address). Without it there's no `update()`, and the page offers only Try again.
-- **A newer app is offered quietly.** When the app's version is older than the newest app Murmur knows of (`APP_LATEST`), Murmur's Settings shows an update row under This iPhone's Murmur, where the bridge has `update()`. Everything still works meanwhile.
+- **A newer app is offered quietly.** When the app's version is older than the newest one Murmur knows of in its store (`APP_LATEST`), Murmur's Settings shows an update row under This iPhone's Murmur, where the bridge has `update()`. Everything still works meanwhile.
 
-Raise `APP_FLOOR` only when a change in Murmur would break an app that's out there, and `APP_LATEST` with each app release.
+Raise `APP_FLOOR` only when a change in Murmur would break an app that's out there, and `APP_LATEST` with each app release, once that app's store has it.
 
 ## The shape of the window
 
