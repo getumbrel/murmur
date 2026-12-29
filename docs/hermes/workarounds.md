@@ -29,6 +29,7 @@ Each is a `patch-umbrel-<name>.py` (or, for a long one, a `.patch`) that opens w
 |---|---|---|
 | `group-file-names` | An agent in a group never hears what a shared file is called | [#177178](https://github.com/NousResearch/hermes-agent/issues/177178), with a fix waiting in [#177558](https://github.com/NousResearch/hermes-agent/pull/177558). Goes with [Files in a group](#files-in-a-group) |
 | `openai-speech` | OpenAI's voices fall silent on 6 January 2027, when it shuts down the models Hermes speaks with | A release has [#175660](https://github.com/NousResearch/hermes-agent/pull/175660) |
+| `store-lock` | Very rarely, every chat stands still until Hermes restarts, once one whose first reply had failed is deleted | A release has [#177822](https://github.com/NousResearch/hermes-agent/pull/177822), Hermes's own fix. 1.1.2 doesn't |
 | `search-links` | Some searches hand an agent links that lead nowhere | The `ddgs` Hermes pins can read Brave's links or leaves Brave out: see its release notes |
 | `late-steer` | Something you add just as a reply ends goes unanswered until your next message | [#66704](https://github.com/NousResearch/hermes-agent/issues/66704), with a fix waiting in [#169116](https://github.com/NousResearch/hermes-agent/pull/169116). Without the patch, "answers a nudge as a reply wraps up" then passes (in `chat`) |
 | `folded-wakes` | Summarizing a long chat makes the word that helpers are back read as a message of yours, so they never show as done, and drops the reactions on the messages it keeps | Tests in `chat`, for both halves: a summary made in the middle of a reply ([#162701](https://github.com/NousResearch/hermes-agent/issues/162701), with a fix waiting in [#177593](https://github.com/NousResearch/hermes-agent/pull/177593) that leaves the reactions out), and one folded into that word (reported in [#150727](https://github.com/NousResearch/hermes-agent/pull/150727), whose fix was closed without going in) |
@@ -128,7 +129,7 @@ Some of ours outlives Hermes's fix, for what's already saved: `wordsOf` takes th
 - **Dropped:** nothing. Everything here is still needed: the tests say so for what they hold, and its code for the rest.
 - **New in Murmur for it:** a change to a guarded file, which it now shows (`shared/write-approval.ts`), its rules for a command a locked phone can answer, the same as 1.1.1's (`shared/terminal-rules.ts`), and the routines it offers by itself (`shared/routine-approval.ts`).
 - **If it offers routines to everyone** (so far it's a test of theirs, on some new machines), two things deserve another look. It keeps nothing of an offer in the chat, so after a reload the routine a yes made is only under Routines. And while an offer waits, the app says the agent needs you.
-- **In the image**, once it moves to 1.1.2: `local-window` and `folded-wakes` have to follow code that moved, as below, and so does `export-vault-values` (to `_redact_exact_values` in `agent/redact.py`).
+- **In the image**, once it moves to 1.1.2: `local-window` and `folded-wakes` have to follow code that moved, as below, and so do `export-vault-values` (to `_redact_exact_values` in `agent/redact.py`) and `store-lock` (to `_title_thread` in `agent/title_generator.py`, as Hermes's own commit has it).
 
 **27 December 2026, Hermes 1.1.1.** The first time through.
 
