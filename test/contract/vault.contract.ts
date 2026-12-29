@@ -1,14 +1,15 @@
 // Passwords (src/state/vault.ts): the logins, cards and addresses Murmur keeps
 // in an agent's vault. Murmur's own vaultActions run here against Hermes, the
 // secrets are checked where Hermes keeps them, and a login and a card saved
-// from Murmur are filled into real pages by the agent's browser, a card for
-// any website into the frame a checkout keeps its card fields in.
+// from Murmur are filled into real pages by the agent's browser: a card for one
+// website there and nowhere else, one for any into the frame a checkout keeps
+// its card fields in.
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { QueryClient } from '@tanstack/react-query'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { startGateway, stopGateway } from '@/hermes/gateway'
+import { rpc, startGateway, stopGateway } from '@/hermes/gateway'
 import { composeSoul, createAgent } from '@/state/agents'
 import { approvalText } from '@/features/chat/approval-text'
 import { readVaultList, vaultActions } from '@/state/vault'
@@ -78,16 +79,28 @@ describe('passwords', () => {
     expect((await readVault('default')).some((e) => e.id === entry.id)).toBe(false)
   })
 
+  it('changes the website a card or an address is for, and nothing else of it', async () => {
+    for (const input of [card, address]) {
+      const id = await vault.add(input)
+      const find = async () => (await readVault('default')).find((e) => e.id === id)!
+      const [was, secret] = [await find(), (await stored('default'))[id]]
+      await vault.move(was, { site: 'www.bestbuy.com' })
+      expect(await find()).toEqual({ ...was, origin: 'https://www.bestbuy.com' })
+      expect((await stored('default'))[id]).toEqual(secret)
+      await vault.remove(was)
+    }
+  })
+
   it('keeps a card for any website, and moves it to one website and back', async ({ skip }) => {
-    // Until Hermes has cards for any website (hermes-agent#146282), each card keeps to one site, and Murmur offers no switch.
+    // Until Hermes has cards for any website, each card keeps to one, and Murmur offers no switch.
     if (!(await readVaultList('default')).anySite) return skip()
     const id = await vault.add({ ...card, site: '', anySite: true })
     const find = async () => (await readVault('default')).find((e) => e.id === id)!
     expect(await find()).toMatchObject({ kind: 'payment', label: 'Visa •••• 4242', anySite: true, origin: undefined, usedOn: [] })
 
-    await vault.moveCard(await find(), { site: 'www.bestbuy.com' })
+    await vault.move(await find(), { site: 'www.bestbuy.com' })
     expect(await find()).toMatchObject({ anySite: false, origin: 'https://www.bestbuy.com' })
-    await vault.moveCard(await find(), { anySite: true })
+    await vault.move(await find(), { anySite: true })
     expect(await find()).toMatchObject({ anySite: true, origin: undefined })
     // Moving it is the same card throughout: nothing saved changes.
     expect((await stored('default'))[id]).toEqual({ card_number: '4242424242424242', exp_month: '12', exp_year: '2030', cvc: '123', cardholder_name: 'Ada Lovelace' })
@@ -182,6 +195,34 @@ describe('the agent’s browser', () => {
     cardFilled = true
   })
 
+  it('pays with a card on its own website and nowhere else, so on none while it has none', async ({ skip }) => {
+    if (!(await hasBrowser())) return skip()
+    const [own, other] = [await serve(8767), await serve(8768)]
+    const id = await vault.add({ ...card, site: own, name: 'Ada' })
+    const find = async () => (await readVault('default')).find((e) => e.id === id)!
+
+    const { socket, runtime } = await open()
+    const asked = () => socket.requests.filter((r) => r.method === 'approval').length
+    const pay = async (site: string) => {
+      const before = asked()
+      await turn(socket, runtime, `Pay ${toolsTag([goto(`${site}/checkout.html`), fill(id)])}`)
+      const filled = results(socket, runtime).findLast((r) => r.name === 'browser_vault')?.result
+      return { ...filled, asked: asked() > before }
+    }
+
+    // Refused before anyone is asked, so a page that only looks like the shop can't get at the card. (What Hermes says
+    // of why isn't always that it's the wrong site.)
+    expect(await pay(other)).toMatchObject({ success: false, asked: false })
+
+    // Without a website, which another app or the agent itself can take away, it's filled in nowhere.
+    await rpc('vault.update', { profile: 'default', id, origin: '' })
+    expect(await find()).toMatchObject({ anySite: false, origin: undefined })
+    expect(await pay(own)).toMatchObject({ success: false, error_type: 'no_origin', asked: false })
+
+    await vault.move(await find(), { site: own })
+    expect(await pay(own)).toMatchObject({ success: true, filled_fields: 4, origin: own, asked: true })
+  })
+
   // Hermes keeps a filled card's values from the agent: it blanks them out of all the agent reads and says from then on.
   // Its own image does so with every value, down to the month "12" and the name "Ada" (hermes-agent#120655), and
   // Umbrel's with the number and the code alone.
@@ -250,12 +291,12 @@ describe('the agent’s browser', () => {
 
     // The person is asked about this card on this site, and told it's the first time here.
     const asked = socket.requests.findLast((r) => r.method === 'approval')!.params as Record<string, unknown>
-    expect(asked).toMatchObject({ pattern_keys: ['mcp_elicitation'], payment: { card: 'Visa •••• 4242', origin: site, any_site: true, first_time: true } })
+    expect(asked.payment).toMatchObject({ card: 'Visa •••• 4242', origin: site, any_site: true, first_time: true })
     const text = approvalText({
       who: 'Atlas',
       command: asked.command as string,
       description: asked.description as string,
-      patternKeys: asked.pattern_keys as string[],
+      patternKeys: asked.pattern_keys as string[] | undefined,
       payment: asked.payment,
     })
     expect(text).toMatchObject({ title: 'Atlas wants to pay with your card', payment: { card: 'Visa •••• 4242', host: '127.0.0.1:8766', first: true } })

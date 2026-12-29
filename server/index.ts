@@ -17,6 +17,8 @@
 //                          (the browser can't reach other containers directly).
 //   /murmur/site-icon    → a saved login's site icon, asked of the site itself,
 //                          never a favicon service (site-icons.ts).
+//   /murmur/site-home    → whether a site's pages are at its "www." or without,
+//                          so what's saved for it is used there (site-home.ts).
 //   /murmur/voice/check-key → tries a voice's new API key on the service itself
 //                          before it replaces one that works (voice-keys.ts).
 //   /murmur/anywhere     → reaching this Murmur from away from home: on or off,

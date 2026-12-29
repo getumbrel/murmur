@@ -4145,7 +4145,7 @@ function onServerRequest(req: ServerRequest) {
           ? [params.pattern_key]
           : [],
       calls: replayed ? [] : underWay(id, getChat(id)?.items),
-      payment: params.gateway ? undefined : params.payment,
+      payment: params.payment,
       jobs: params.jobs,
       fileDiff: params.file_diff,
     })

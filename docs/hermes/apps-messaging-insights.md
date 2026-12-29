@@ -176,6 +176,7 @@ login's identifier, never a password, card or address.
 |---|---|---|
 | `vault.list` | `{profile}` | `{items:[{id, kind, label, origin, created_at, identifier?, identifier_type?, has_otp?, backend}]}`. Metadata only. Unlocked password managers' items come too (`backend` other than `local`); Murmur shows only `local` |
 | `vault.add` | `{profile, kind: login\|payment\|address, label, origin, secret}` | `{id}` |
+| `vault.update` | `{profile, id, label?, origin?, secret?}` | `{item}`. Murmur only moves an item to another site with it. An `origin` of `""` takes the site away |
 | `vault.remove` | `{profile, id}` | `{removed}` (`false` if already gone) |
 
 **`secret`, by kind** (Hermes's field names are what checkout pages are filled from):
@@ -187,11 +188,20 @@ login's identifier, never a password, card or address.
 - `address`: `address_line1`, `city`, `postal_code`, `country`, and optionally `address_line2` and `state`.
 
 **Caveats**
-- **No edit, and no way back to a secret.** A change is a new item and the old one removed (Murmur adds first,
-  then removes). Its id changes, which is harmless: the agent lists handles each time.
+- **No way back to a secret.** A change to what's in an item is a new one and the old one removed (Murmur adds
+  first, then removes). Its id changes, which is harmless: the agent lists handles each time. Only where an item
+  is used changes in place.
 - **One exact site per item.** Fills are refused on any other origin (`origin_mismatch`), and a card or address
   without one is never filled (`no_origin`). `github.com` and `www.github.com` are different sites, so a login
-  saved from chat (`vault.save_login`, which takes the page's own origin) is the surest kind.
+  saved from chat (`vault.save_login`, which takes the page's own origin) is the surest kind. For the rest,
+  Murmur's server asks the site which of the two its pages are at (`/murmur/site-home`), and that one is saved.
+- **On Umbrel's image a card can be for any website** (`any-site-cards` in [`workarounds.md`](workarounds.md)).
+  `vault.list` then has `features: ["any_site"]`, which is what Murmur goes by; `vault.add` and `vault.update` take
+  `any_site: true` in place of an `origin`, and an `origin` binds the card to that site again. Hermes fills such a
+  card in on any https page, and any card in a payment company's frames there, after asking each time. The question
+  carries `payment: {card, origin, site, any_site, first_time}`, where the gateway keeps the chats too. (On a site a
+  card was saved for before, it isn't known whether one was used there, so `first_time` is left out.) An item's
+  `used_on` is the last 20 sites it went to.
 - **Errors** are code 5095 with a readable message ("payment items require cvc", "authenticator key must be a
   base32 secret or an otpauth:// URI"); Murmur retells them.
 - **A card is filled only after an OK**: an `approval` with `pattern_keys: ["mcp_elicitation"]` ("Fill payment

@@ -25,6 +25,7 @@ import { isOAuthReturn, OAUTH_RETURN } from './oauth-return.ts'
 import { handleSignIn, isSignInReturn, signInReturn } from './sso.ts'
 import { createProxy, refuse } from './proxy.ts'
 import { handleSetup, setupSettled, startSetup } from './setup.ts'
+import { handleSiteHome } from './site-home.ts'
 import { handleSiteIcon } from './site-icons.ts'
 import { handleTelegram, startTelegram, stopTelegram } from './telegram.ts'
 import { handleServices } from './services.ts'
@@ -310,6 +311,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       if (await handleUmbrel(req, res, url)) return
       if (await handleVoiceKey(req, res, url)) return
       if (await handleSiteIcon(req, res, url)) return
+      if (await handleSiteHome(req, res, url)) return
       if (await handleBrowserFrames(req, res, url, requestTarget(req)?.id ?? null)) return
       if (await handleMade(req, res, url)) return
       if (path === '/murmur/wrist' || path === '/murmur/wrist/call') return await handleWrist(req, res, path.endsWith('/call'))

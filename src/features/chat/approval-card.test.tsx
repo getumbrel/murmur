@@ -36,6 +36,13 @@ describe('a card asking to pay', () => {
     expect(pay({ host: 'notbestbuy.com', site: 'bestbuy.com' })).not.toContain('(')
     expect(pay({ host: 'www.bestbuy.com.deals.shop' })).toContain('(www.bestbuy.com.)deals.shop')
   })
+
+  it('leaves behind which website it was', () => {
+    const payment = { card: 'Visa •••• 4242', host: 'www.bestbuy.com', site: 'bestbuy.com' }
+    const left = (status: Item['status']) => card({ title: 'Atlas wants to pay with your card', payment, status }).replace(/<[^>]+>/g, '')
+    expect(left('approved')).toBe('Card used·www.bestbuy.com')
+    expect(left('denied')).toBe('Card not used·www.bestbuy.com')
+  })
 })
 
 describe('a card asking to use the browser', () => {

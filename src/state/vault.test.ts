@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/hermes/gateway', () => ({ rpc: vi.fn() }))
 
@@ -197,6 +197,13 @@ describe('the list', () => {
     expect(entries[1].added?.toISOString()).toBe('2026-10-20T10:00:00.000Z')
   })
 
+  it('has no website for a card that lost its own, which isn’t one for any', () => {
+    expect(toEntries([{ id: 'a', kind: 'payment', label: 'Visa •••• 4242', origin: null, backend: 'local' }])[0]).toMatchObject({
+      origin: undefined,
+      anySite: false,
+    })
+  })
+
   it('says which cards are for any website, and where each has been used', () => {
     const [card] = toEntries([
       {
@@ -257,10 +264,10 @@ describe('where a card can be used', () => {
   it('changes on its own, without the card', async () => {
     rpc.mockReset().mockResolvedValue({})
     const qc = cache()
-    await vaultActions(qc as never, 'default').moveCard(card, { anySite: true })
+    await vaultActions(qc as never, 'default').move(card, { anySite: true })
     expect(rpc).toHaveBeenLastCalledWith('vault.update', { profile: 'default', id: 'c', any_site: true })
     expect(qc.entries[0]).toMatchObject({ anySite: true, origin: undefined })
-    await vaultActions(qc as never, 'default').moveCard(card, { site: 'www.ikea.com/checkout' })
+    await vaultActions(qc as never, 'default').move(card, { site: 'www.ikea.com/checkout' })
     expect(rpc).toHaveBeenLastCalledWith('vault.update', {
       profile: 'default',
       id: 'c',
@@ -271,10 +278,59 @@ describe('where a card can be used', () => {
   it('goes back when Hermes says no', async () => {
     rpc.mockReset().mockRejectedValue(Object.assign(new Error('a login stays bound'), { code: 5095 }))
     const qc = cache()
-    await expect(vaultActions(qc as never, 'default').moveCard(card, { anySite: true })).rejects.toThrow(
+    await expect(vaultActions(qc as never, 'default').move(card, { anySite: true })).rejects.toThrow(
       'Hermes couldn’t change that',
     )
     expect(qc.entries[0]).toMatchObject({ anySite: false, origin: 'https://www.amazon.com' })
+  })
+})
+
+describe('a shop written without its “www.”', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  /** Murmur's server, by where it says each site's pages are. */
+  const server = (homes: Record<string, string>) => {
+    const ask = vi.fn(async (url: string) => {
+      const host = homes[new URL(url, 'http://murmur').searchParams.get('host')!]
+      return host ? Response.json({ host }) : new Response(null, { status: 404 })
+    })
+    vi.stubGlobal('fetch', ask)
+    return ask
+  }
+  const vault = () => {
+    rpc.mockReset().mockResolvedValue({ id: 'new' })
+    return vaultActions({ invalidateQueries: vi.fn(), setQueryData: vi.fn(), getQueryData: vi.fn() } as never, 'default')
+  }
+  const card = { kind: 'payment', site: 'bestbuy.com', number: '4242 4242 4242 4242', expiry: '12 / 30', cvc: '123' } as const
+  const login = { kind: 'login', site: 'bestbuy.com/signin', identifier: 'me', password: 'x' } as const
+  const saved = { id: 'c', kind: 'payment', label: 'Visa •••• 4242', anySite: false, usedOn: [], otp: false } as const
+
+  it('is saved where its pages are, the only place Hermes would fill anything in', async () => {
+    server({ 'bestbuy.com': 'www.bestbuy.com' })
+    const { add, move } = vault()
+    await add(card)
+    expect(rpc).toHaveBeenLastCalledWith('vault.add', expect.objectContaining({ origin: 'https://www.bestbuy.com' }))
+    await add(login)
+    expect(rpc).toHaveBeenLastCalledWith('vault.add', expect.objectContaining({ label: 'www.bestbuy.com', origin: 'https://www.bestbuy.com' }))
+    await move(saved, { site: 'bestbuy.com' })
+    expect(rpc).toHaveBeenLastCalledWith('vault.update', { profile: 'default', id: 'c', origin: 'https://www.bestbuy.com' })
+  })
+
+  it('stays as written when there’s no telling', async () => {
+    server({})
+    await vault().add(card)
+    expect(rpc).toHaveBeenLastCalledWith('vault.add', expect.objectContaining({ origin: 'https://bestbuy.com' }))
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')))
+    await vault().add(card)
+    expect(rpc).toHaveBeenLastCalledWith('vault.add', expect.objectContaining({ origin: 'https://bestbuy.com' }))
+  })
+
+  it('isn’t looked for when it’s a site on this network, or the card is for any', async () => {
+    const ask = server({ 'umbrel.local': 'www.umbrel.local' })
+    await vault().add({ ...card, site: 'umbrel.local' })
+    expect(rpc).toHaveBeenLastCalledWith('vault.add', expect.objectContaining({ origin: 'http://umbrel.local' }))
+    await vault().add({ ...card, site: '', anySite: true })
+    expect(rpc).toHaveBeenLastCalledWith('vault.add', expect.objectContaining({ any_site: true }))
+    expect(ask).not.toHaveBeenCalled()
   })
 })
 

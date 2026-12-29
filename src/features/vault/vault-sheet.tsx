@@ -1,4 +1,13 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FocusEventHandler,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Check, LockKeyhole } from 'lucide-react'
 import { toast } from 'sonner'
@@ -42,8 +51,8 @@ import './vault.css'
 // and the addresses it fills in, each for one site (a card can be for any
 // website instead). Hermes keeps them encrypted and types them into the page
 // for the agent, which never sees a password or card number. Nothing here can
-// show one back either, so a change means typing it again; only where a card
-// may be used changes on its own.
+// show one back either, so a change means typing it again; only which site a
+// card or an address is for changes on its own.
 
 type Props = {
   agent: Agent
@@ -68,12 +77,26 @@ type View =
 const ease = [0.16, 1, 0.3, 1] as const
 const depth = (view: View) => (view.name === 'list' ? 0 : view.name === 'change' || view.name === 'site' ? 2 : 1)
 
-const KINDS: Record<VaultKind, { group: string; noun: string; icon: (p: IconProps) => ReactNode; add: string }> = {
-  login: { group: 'Logins', noun: 'login', icon: PasswordsIcon, add: 'Add a login' },
-  payment: { group: 'Cards', noun: 'card', icon: CardIcon, add: 'Add a card' },
-  address: { group: 'Addresses', noun: 'address', icon: HomeIcon, add: 'Add an address' },
+type Kind = {
+  group: string
+  noun: string
+  icon: (p: IconProps) => ReactNode
+  add: string
+  /** What an agent does with one. */
+  use: string
+}
+
+const KINDS: Record<VaultKind, Kind> = {
+  login: { group: 'Logins', noun: 'login', icon: PasswordsIcon, add: 'Add a login', use: 'sign in with it' },
+  payment: { group: 'Cards', noun: 'card', icon: CardIcon, add: 'Add a card', use: 'pay with it' },
+  address: { group: 'Addresses', noun: 'address', icon: HomeIcon, add: 'Add an address', use: 'fill it in' },
 }
 const ORDER: VaultKind[] = ['login', 'payment', 'address']
+
+/** Hermes fills an item in on its own site and nowhere else. Said wherever that site is picked or shown. */
+const onlyHere = (agent: Agent, kind: VaultKind) => `${agent.name} can ${KINDS[kind].use} only on this website.`
+/** A card for any website instead goes nowhere without a yes: Hermes asks each time, and Murmur shows it with the site's own icon. */
+const asksFirst = (agent: Agent) => `${agent.name} asks you each time before it fills this card in, and shows you the site.`
 
 export function VaultSheet({ agent, open, onOpenChange, adding }: Props) {
   const vault = useVault(agent.id, { enabled: open })
@@ -141,7 +164,7 @@ export function VaultSheet({ agent, open, onOpenChange, adding }: Props) {
           ? view.name === 'change'
             ? `Change ${KINDS[entry.kind].noun}`
             : view.name === 'site'
-              ? 'One website'
+              ? 'Website'
               : entry.label
           : 'Passwords'
   const back =
@@ -178,7 +201,7 @@ export function VaultSheet({ agent, open, onOpenChange, adding }: Props) {
         ) : entry && view.name === 'change' ? (
           <ItemForm agent={agent} kind={entry.kind} entry={entry} onSaved={saved} />
         ) : entry && view.name === 'site' ? (
-          <CardSite agent={agent} entry={entry} onDone={() => go({ name: 'item', id: entry.id })} />
+          <PickSite agent={agent} entry={entry} onDone={() => go({ name: 'item', id: entry.id })} />
         ) : entry ? (
           <ItemView
             agent={agent}
@@ -268,11 +291,11 @@ function Home({
   )
 }
 
-/** A login says who it signs in as; a card or an address, the site it's for. */
+/** A login says who it signs in as; a card or an address, the site it's for. Without one it can't be used, and says so. */
 function subtitleOf(entry: VaultEntry) {
   if (entry.kind === 'login') return entry.identifier
   if (entry.anySite) return 'Any website'
-  return entry.origin ? hostOf(entry.origin) : 'No website yet'
+  return entry.origin ? hostOf(entry.origin) : <span className="font-medium text-warning">Needs a website</span>
 }
 
 function EntryIcon({ entry, size = 28 }: { entry: VaultEntry; size?: number }) {
@@ -319,7 +342,7 @@ function ItemView({
   onDeleted: () => void
 }) {
   const actions = useVaultActions(agent.id)
-  const { noun } = KINDS[entry.kind]
+  const { noun, use } = KINDS[entry.kind]
   const host = entry.origin ? hostOf(entry.origin) : undefined
   const card = entry.kind === 'payment' ? cardFromLabel(entry.label) : undefined
   // A Hermes that can keep a card for any website also says where each card has been used.
@@ -328,7 +351,7 @@ function ItemView({
   const anySite = (on: boolean) => {
     // Back to one website means saying which.
     if (!on) return onPickSite()
-    actions.moveCard(entry, { anySite: true }).catch((error: Error) => toast.error(error.message))
+    actions.move(entry, { anySite: true }).catch((error: Error) => toast.error(error.message))
   }
 
   const remove = async () => {
@@ -343,8 +366,6 @@ function ItemView({
 
   // The card's face already names it; a card saved elsewhere, or anything else, says its name below.
   const named = !!card?.brand && !!card.last4
-  // A login is named for its site, so the site needs no row of its own unless it's named otherwise.
-  const siteRow = entry.kind !== 'login' || entry.label !== host
 
   return (
     <div className="pb-1">
@@ -367,52 +388,59 @@ function ItemView({
       </header>
 
       <div className="mt-7 space-y-6">
-        {anywhere ? (
-          <>
-            <ListGroup
-              footer={
-                entry.anySite
-                  ? `${agent.name} asks you before every payment, and shows you the site.`
-                  : `${agent.name} can pay with it only on ${host ?? 'one website'}.`
-              }
-            >
+        {entry.kind === 'login' ? (
+          <ListGroup>
+            {/* It's named for its site, so the site needs no row of its own unless it's named otherwise. */}
+            {entry.label !== host && <ListRow title="Website" detail={host ?? 'None'} />}
+            <ListRow title={IDENTIFIER[identifierType(entry.identifier ?? '')]} detail={entry.identifier} />
+            <ListRow title="Password" detail={<span className="tracking-[0.12em]">••••••••</span>} />
+            {entry.otp && <ListRow title="Sign-in codes" detail="Automatic" />}
+          </ListGroup>
+        ) : (
+          <ListGroup
+            footer={
+              entry.anySite
+                ? asksFirst(agent)
+                : host
+                  ? onlyHere(agent, entry.kind)
+                  : `${agent.name} can’t ${use} until it has a website.`
+            }
+          >
+            {anywhere && (
               <ListRow
                 title="Use on any website"
                 trailing={<Toggle checked={entry.anySite} onChange={anySite} label="Use on any website" />}
               />
-              {!entry.anySite && (
-                <ListRow title="Website" detail={host ?? 'None'} onClick={onPickSite} chevron />
-              )}
-            </ListGroup>
-            <ListGroup title="Used on" footer={entry.added && `Saved ${savedOn(entry.added)}`}>
-              {entry.usedOn.length ? (
-                entry.usedOn.map((use) => (
-                  <ListRow
-                    key={use.origin}
-                    icon={<SiteIcon host={hostOf(use.origin)} size={28} />}
-                    title={hostOf(use.origin)}
-                    detail={use.at && dayOf(use.at)}
-                  />
-                ))
-              ) : (
-                <ListRow title={<span className="text-ink-3">Not used yet</span>} />
-              )}
-            </ListGroup>
-          </>
-        ) : (
-          <ListGroup footer={entry.added && `Saved ${savedOn(entry.added)}`}>
-            {siteRow && <ListRow title="Website" detail={host ?? 'None'} />}
-            {entry.kind === 'login' && (
-              <>
-                <ListRow title={IDENTIFIER[identifierType(entry.identifier ?? '')]} detail={entry.identifier} />
-                <ListRow title="Password" detail={<span className="tracking-[0.12em]">••••••••</span>} />
-                {entry.otp && <ListRow title="Sign-in codes" detail="Automatic" />}
-              </>
+            )}
+            {!entry.anySite && (
+              <ListRow
+                title="Website"
+                detail={host ?? <span className="text-accent-text">Choose</span>}
+                onClick={onPickSite}
+                chevron
+              />
             )}
           </ListGroup>
         )}
 
-        <ListGroup>
+        {anywhere && (
+          <ListGroup title="Used on">
+            {entry.usedOn.length ? (
+              entry.usedOn.map((use) => (
+                <ListRow
+                  key={use.origin}
+                  icon={<SiteIcon host={hostOf(use.origin)} size={28} />}
+                  title={hostOf(use.origin)}
+                  detail={use.at && dayOf(use.at)}
+                />
+              ))
+            ) : (
+              <ListRow title={<span className="text-ink-3">Not used yet</span>} />
+            )}
+          </ListGroup>
+        )}
+
+        <ListGroup footer={entry.added && `Saved ${savedOn(entry.added)}`}>
           <ListRow title={`Change ${noun}`} onClick={onChange} chevron />
         </ListGroup>
 
@@ -420,11 +448,7 @@ function ItemView({
           className="mt-8"
           label={`Delete ${noun}`}
           title={`Delete this ${noun}?`}
-          body={
-            entry.anySite
-              ? `${agent.name} won’t be able to pay with it anymore.`
-              : deleteBody(agent.name, entry.kind, host)
-          }
+          body={`${agent.name} won’t be able to ${use}${host ? ` on ${host}` : ''} anymore.`}
           confirm="Delete"
           onConfirm={remove}
         />
@@ -435,8 +459,8 @@ function ItemView({
 
 const IDENTIFIER = { email: 'Email', phone: 'Phone', username: 'Username' } as const
 
-/** A card for any website going back to one: which. The sites it's been used on are a tap away. */
-function CardSite({ agent, entry, onDone }: { agent: Agent; entry: VaultEntry; onDone: () => void }) {
+/** Which website a card or an address is for. The ones a card has been used on are a tap away. */
+function PickSite({ agent, entry, onDone }: { agent: Agent; entry: VaultEntry; onDone: () => void }) {
   const actions = useVaultActions(agent.id)
   const [site, setSite] = useState(entry.origin ? hostOf(entry.origin) : '')
   const [touched, setTouched] = useState(false)
@@ -444,7 +468,7 @@ function CardSite({ agent, entry, onDone }: { agent: Agent; entry: VaultEntry; o
   const [error, setError] = useState<string>()
   const origin = originOf(site)
   const host = origin ? hostOf(origin) : undefined
-  // The site's own icon once it's one the card has been on, never for an address mid-typing.
+  // The site's own icon once it's one it has been on, never for an address mid-typing.
   const known = [entry.origin, ...entry.usedOn.map((use) => use.origin)].some((o) => o && hostOf(o) === host)
 
   const pick = (value: string) => {
@@ -456,7 +480,7 @@ function CardSite({ agent, entry, onDone }: { agent: Agent; entry: VaultEntry; o
     if (!origin || saving) return
     setSaving(true)
     try {
-      await actions.moveCard(entry, { site })
+      await actions.move(entry, { site })
       onDone()
     } catch (err) {
       setError((err as Error).message)
@@ -489,9 +513,11 @@ function CardSite({ agent, entry, onDone }: { agent: Agent; entry: VaultEntry; o
           value={site}
           onChange={(e) => pick(e.target.value)}
           onBlur={() => setTouched(true)}
+          // Another one is typed over the one it has.
+          onFocus={(e) => e.currentTarget.select()}
           disabled={saving}
           autoFocus={!entry.usedOn.length}
-          hint={`Where ${agent.name} can use it`}
+          note={onlyHere(agent, entry.kind)}
           placeholder="www.amazon.com"
           problem={touched && site.trim() && !origin ? 'That doesn’t look like a website’s address.' : undefined}
         />
@@ -517,12 +543,6 @@ function CardSite({ agent, entry, onDone }: { agent: Agent; entry: VaultEntry; o
       <Save ready={!!origin} saving={saving} error={error} />
     </form>
   )
-}
-
-function deleteBody(name: string, kind: VaultKind, host = 'that site') {
-  if (kind === 'login') return `${name} won’t be able to sign in to ${host} with it anymore.`
-  if (kind === 'payment') return `${name} won’t be able to pay with it on ${host} anymore.`
-  return `${name} won’t be able to fill it in on ${host} anymore.`
 }
 
 function savedOn(date: Date) {
@@ -564,7 +584,7 @@ function inputOf(kind: VaultKind, f: Fields, anySite = false): VaultInput {
   if (kind === 'payment')
     return {
       kind,
-      site: f.site,
+      site: anySite ? '' : f.site,
       anySite,
       number: f.number,
       expiry: f.expiry,
@@ -661,7 +681,6 @@ function ItemForm({
   }
 
   const host = origin ? hostOf(origin) : undefined
-  const siteHint = kind === 'login' ? undefined : `Where ${agent.name} can use it`
 
   return (
     <form onSubmit={submit} autoComplete="off" noValidate className="pb-1">
@@ -819,8 +838,8 @@ function ItemForm({
                   <ListGroup
                     footer={
                       anySite
-                        ? `${agent.name} asks you before every payment, and shows you the site.`
-                        : `${agent.name} can pay with it only on this website.`
+                        ? asksFirst(agent)
+                        : onlyHere(agent, kind)
                     }
                   >
                     <ListRow
@@ -845,7 +864,7 @@ function ItemForm({
                 </AnimatePresence>
               </>
             ) : (
-              <Site {...field('site')} hint={siteHint} placeholder="www.amazon.com" problem={problems.site} />
+              <Site {...field('site')} note={onlyHere(agent, kind)} placeholder="www.amazon.com" problem={problems.site} />
             )}
           </>
         )}
@@ -873,7 +892,7 @@ function ItemForm({
                 <TextField {...field('country')} autoComplete="country-name" />
               </div>
             </div>
-            <Site {...field('site')} hint={siteHint} placeholder="www.amazon.com" problem={problems.site} />
+            <Site {...field('site')} note={onlyHere(agent, kind)} placeholder="www.amazon.com" problem={problems.site} />
           </>
         )}
       </div>
@@ -920,13 +939,19 @@ type FieldProps = {
 
 /** Where it's used: a site's address, which Hermes matches exactly before it fills anything in. */
 function Site({
-  hint,
+  note,
   problem,
   ...props
-}: FieldProps & { hint?: string; problem?: string; placeholder: string; autoFocus?: boolean }) {
+}: FieldProps & {
+  note?: string
+  problem?: string
+  placeholder: string
+  autoFocus?: boolean
+  onFocus?: FocusEventHandler<HTMLInputElement>
+}) {
   return (
-    <Problem problem={problem}>
-      <Label hint={hint}>Website</Label>
+    <Problem problem={problem} note={note}>
+      <Label>Website</Label>
       <TextField
         {...props}
         inputMode="url"
@@ -958,8 +983,8 @@ function AddressLines({ line1, line2 }: { line1: FieldProps; line2: FieldProps }
   )
 }
 
-/** A field, and under it what's wrong with it once it's been left. */
-function Problem({ problem, children }: { problem?: string; children: ReactNode }) {
+/** A field, and under it what's wrong with it once it's been left, over what there is to know about it. */
+function Problem({ problem, note, children }: { problem?: string; note?: string; children: ReactNode }) {
   const shown = useRef(problem)
   if (problem) shown.current = problem
   return (
@@ -978,6 +1003,7 @@ function Problem({ problem, children }: { problem?: string; children: ReactNode 
           </motion.p>
         )}
       </AnimatePresence>
+      {note && <p className="mt-2 px-4 text-footnote text-pretty text-ink-3">{note}</p>}
     </div>
   )
 }

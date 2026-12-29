@@ -6,10 +6,12 @@
 // Hermes lists metadata only, adds and removes. It never hands a secret back,
 // so a change is a new item taking the old one's place: added first, so
 // nothing is lost if a step fails, then the old one goes. Hermes fills an item
-// only on the exact site it was saved for, so every item here names one, except
-// a card for any website: that one Hermes fills on any secure checkout, and
-// asks before every payment, naming the site. Where a card may be used changes
-// on its own (vault.update), without typing the card again.
+// only on the exact site it was saved for, which keeps a card from a page that
+// only looks like its shop, and fills one without a site nowhere. So every item
+// here names one, except a card for any website: that one Hermes fills in on any
+// secure checkout, and asks each time before it does, naming the site. Where a
+// card or an address may be used changes on its own (vault.update), without
+// typing it again.
 //
 // Secrets go straight from a form's own state into one request. Nothing here
 // keeps them: no query cache, no mutation cache (so no useMutation), no store.
@@ -18,7 +20,10 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { rpc } from '@/hermes/gateway'
 import type { VaultItem } from '@/hermes/vendor/gateway-contract.generated'
 
-/** A Hermes with cards for any website (hermes-agent#146282, still open) also says where a card may be used. */
+/**
+ * A Hermes that keeps cards for any website says so, and where each has been used. For now that's Umbrel's, which adds
+ * it (`any-site-cards` in docs/hermes/workarounds.md).
+ */
 type WireItem = VaultItem & { any_site?: boolean | null; used_on?: { origin: string; at?: string }[] | null }
 type WireList = { items?: WireItem[]; features?: string[] }
 
@@ -118,7 +123,7 @@ export function useVault(agentId: string, { enabled = true } = {}) {
   return useQuery({ ...vaultQuery(agentId), enabled, select: (vault: Vault) => vault.entries })
 }
 
-/** Whether this agent's Hermes can keep a card for any website (once hermes-agent#146282 is in). */
+/** Whether this agent's Hermes can keep a card for any website. */
 export function useAnySiteCards(agentId: string) {
   return !!useQuery({ ...vaultQuery(agentId), select: (vault: Vault) => vault.anySite }).data
 }
@@ -209,7 +214,7 @@ function friendly(error: unknown, failed = 'Hermes couldn’t save that. Check i
 }
 
 async function add(agentId: string, input: VaultInput) {
-  const wire = toWire(input)
+  const wire = toWire({ ...input, site: await homeOf(input.site) })
   if (!wire) throw new VaultError('Fill in everything it needs first.')
   try {
     return (await rpc<{ id: string }>('vault.add', { profile: agentId, ...wire })).id
@@ -218,18 +223,8 @@ async function add(agentId: string, input: VaultInput) {
   }
 }
 
-/** Where a card can be used: any website, or one. The card itself stays as it is. */
-export type CardSite = { anySite: true } | { site: string }
-
-async function moveCard(agentId: string, id: string, to: CardSite) {
-  const origin = 'site' in to ? originOf(to.site) : undefined
-  if ('site' in to && !origin) throw new VaultError('Check the website’s address.')
-  try {
-    await rpc('vault.update', { profile: agentId, id, ...(origin ? { origin } : { any_site: true }) })
-  } catch (error) {
-    throw friendly(error, 'Hermes couldn’t change that. Try again in a moment.')
-  }
-}
+/** Where a card or an address can be used: one website, or for a card any. It stays as it is itself. */
+export type Where = { site: string } | { anySite: true }
 
 async function remove(agentId: string, id: string) {
   try {
@@ -261,17 +256,17 @@ export function vaultActions(qc: QueryClient, agentId: string) {
       return id
     },
 
-    /** Lets a card be used on any website, or only on one; shown at once, put back if Hermes says no. */
-    moveCard: async (entry: VaultEntry, to: CardSite) => {
+    /** Changes where a card or an address can be used; put back if Hermes says no. */
+    move: async (entry: VaultEntry, to: Where) => {
+      const origin = 'site' in to ? originOf(await homeOf(to.site)) : undefined
+      if ('site' in to && !origin) throw new VaultError('Check the website’s address.')
       const before = qc.getQueryData<Vault>(key)
-      const anySite = !('site' in to)
-      const origin = anySite ? undefined : originOf(to.site)
-      edit((list) => list.map((e) => (e.id === entry.id ? { ...e, anySite, origin } : e)))
+      edit((list) => list.map((e) => (e.id === entry.id ? { ...e, anySite: !origin, origin } : e)))
       try {
-        await moveCard(agentId, entry.id, to)
+        await rpc('vault.update', { profile: agentId, id: entry.id, ...(origin ? { origin } : { any_site: true }) })
       } catch (error) {
         if (before) qc.setQueryData(key, before)
-        throw error
+        throw friendly(error, 'Hermes couldn’t change that. Try again in a moment.')
       } finally {
         void refresh()
       }
@@ -323,6 +318,22 @@ export function originOf(site: string): string | undefined {
   if (!local && !/\.[a-z]{2,}$|\.xn--[a-z0-9-]+$/i.test(host)) return undefined
   if (!scheme && local) url.protocol = 'http:'
   return url.origin
+}
+
+/**
+ * A site where its pages are. People write "bestbuy.com", and all of that shop is at www.bestbuy.com, which to Hermes
+ * is another site: saved as written, nothing would ever be filled in there. Murmur's server asks the site itself
+ * (server/site-home.ts), and as written it stays when there's no answer.
+ */
+async function homeOf(site: string) {
+  const origin = originOf(site)
+  if (!origin?.startsWith('https://')) return site
+  try {
+    const res = await fetch(`/murmur/site-home?host=${encodeURIComponent(hostOf(origin))}`, { signal: AbortSignal.timeout(5000) })
+    return res.ok ? `https://${((await res.json()) as { host: string }).host}` : site
+  } catch {
+    return site
+  }
 }
 
 /** "https://www.amazon.com" → "www.amazon.com"; a port stays. */

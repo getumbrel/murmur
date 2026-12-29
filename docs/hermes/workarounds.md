@@ -23,7 +23,7 @@ Something new to work around gets an entry here, a test that fails once it's fix
 
 ## In Umbrel's image
 
-Each is a `patch-umbrel-<name>.py` that opens with the whole story. To try Hermes without one, leave out its `RUN` in the `Dockerfile`. A test named here is one of the contract tests.
+Each is a `patch-umbrel-<name>.py` (or, for a long one, a `.patch`) that opens with the whole story. To try Hermes without one, leave out its `RUN` in the `Dockerfile`. A test named here is one of the contract tests.
 
 | Patch | Without it | Fixed when |
 |---|---|---|
@@ -43,6 +43,7 @@ Each is a `patch-umbrel-<name>.py` that opens with the whole story. To try Herme
 | `better-engine` | A machine that fell back to a slower engine stays on it | `update_available` counts a better build (`hermes_cli/web_routers/local_models.py`) |
 | `export-vault-values` | An agent exported after its browser filled in a card loses that card's values everywhere: a hue of 120 comes out without its 12 | [#149596](https://github.com/NousResearch/hermes-agent/issues/149596). Since 1.0 it's only where someone has Hermes's dashboard keep the chats (`dashboard.sessions: legacy`), so the test in `vault` needs `HERMES_SESSIONS=legacy` |
 | `card-values` | Once an agent has paid with a saved card, the card's month, year and name are blanked out of all it reads and says until Hermes restarts: "Dinner is at 12:30" is kept as "Dinner is at «redacted-vault-secret»:30" | Test in `vault` ([#120655](https://github.com/NousResearch/hermes-agent/issues/120655), with fixes waiting in [#162904](https://github.com/NousResearch/hermes-agent/pull/162904) and [#171268](https://github.com/NousResearch/hermes-agent/pull/171268)). Ours does a little more than those, so before it goes, "keeps a filled card’s number and code from the agent" has to pass without it |
+| `any-site-cards` (after `card-values`) | A saved card works on one website only, the exact one it was saved for ([murmur#99](https://github.com/getumbrel/murmur/issues/99)) | Hermes can keep a card for any site, as [#146282](https://github.com/NousResearch/hermes-agent/pull/146282) proposes. It names it `origin_match`, so Murmur has to learn that name (`src/state/vault.ts`), and cards kept with ours have to be moved over |
 
 And three that aren't patches of their own:
 

@@ -40,7 +40,7 @@ const PAGE_BYTES = 512 * 1024
 const ICON_BYTES = 512 * 1024
 const HOPS = 4
 // Sites give a browser their real page, icons and all; some turn anything else away.
-const AGENT =
+export const AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
 
 // ── Public sites only ───────────────────────────────────────────────────────
@@ -89,7 +89,7 @@ export function isPublic(address: string) {
 }
 
 /** Resolves a name for a request, refusing it unless every address the name has is public. */
-function publicOnly(
+export function publicOnly(
   hostname: string,
   options: LookupOptions,
   done: (error: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void,

@@ -258,7 +258,7 @@ function Receipt({ item, fresh }: { item: Item; fresh: boolean }) {
       <span className="flex-none text-ink-2">{label}</span>
       <span aria-hidden>·</span>
       <span className={cn('truncate', item.command && !item.prose && 'font-mono text-caption tracking-normal')}>
-        {receiptOf(item)}
+        {item.payment ? <SiteAddress host={item.payment.host} own={ownName(item.payment)} /> : receiptOf(item)}
       </span>
     </p>
   )
@@ -271,6 +271,12 @@ function receiptOf({ title, command, prose, email, routine, kept, browser, write
   return ((!prose || email || routine || ((browser || write) && !lasts)) && command) || title
 }
 
+/** The name the site is registered under, as Hermes gives it, where its address ends in it. */
+const ownName = ({ host, site }: CardPayment) => {
+  const bare = host.replace(/:\d+$/, '')
+  return site && `.${bare}`.endsWith(`.${site}`) ? host.slice(bare.length - site.length) : undefined
+}
+
 /**
  * The site the card goes to and the card. The name the site is registered
  * under is in full ink and what comes before it quieter ("www.", "checkout."),
@@ -278,8 +284,7 @@ function receiptOf({ title, command, prose, email, routine, kept, browser, write
  */
 function PaymentPreview({ payment }: { payment: CardPayment }) {
   const { brand } = cardFromLabel(payment.card)
-  const host = payment.host.replace(/:\d+$/, '')
-  const own = payment.site && `.${host}`.endsWith(`.${payment.site}`) ? payment.host.slice(host.length - payment.site.length) : undefined
+  const own = ownName(payment)
   return (
     <div className="mt-3 overflow-hidden rounded-sm bg-sunken ring-[0.5px] ring-line">
       <div className="flex items-center gap-3 px-3 py-2.5">

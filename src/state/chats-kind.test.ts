@@ -230,6 +230,23 @@ it('withdraws a confirmation when the decision changes and leaves unusable choic
     .toBe('Your agent wants to run a command')
 })
 
+it('says which shop a saved card is for in a chat the gateway keeps', async () => {
+  const { gatewayWire } = await import('@shared/chat-wire.ts')
+  kind = 'gateway'
+  const id = await opened()
+  const wire = gatewayWire(vi.fn(async () => ({} as never)), { prompt: (q) => requests.forEach((receive) => receive({ ...q, hermes: 'main' } as unknown as ServerRequest)) })
+  wire.event({ type: 'approval.request', session_id: id, payload: {
+    prompt_id: 'z', kind: 'approval', choices: ['once', 'deny'], execution_generation: 4,
+    command: "Fill payment card 'Visa •••• 4242' on https://www.bestbuy.com",
+    description: 'The agent wants to enter your saved card details into this checkout page.',
+    payment: { card: 'Visa •••• 4242', origin: 'https://www.bestbuy.com', site: 'bestbuy.com', any_site: true, first_time: true },
+  } })
+  expect(getChat(id)!.items.find((i) => i.kind === 'approval')).toMatchObject({
+    title: 'Your agent wants to pay with your card',
+    payment: { card: 'Visa •••• 4242', host: 'www.bestbuy.com', site: 'bestbuy.com', first: true },
+  })
+})
+
 it.each(['before', 'after'])('remembers settlement %s the first copy of a gateway approval', async (order) => {
   const { setHermesIds } = await import('@/hermes/instance')
   setHermesIds(['main', 'other'])
