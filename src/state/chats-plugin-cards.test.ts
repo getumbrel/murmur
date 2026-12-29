@@ -46,7 +46,7 @@ it('is kept with its step, as it happens and read back', async () => {
 
 it('is what the agent is told of with your next message, and not again until there’s another', async () => {
   await send(id, 'And November?')
-  expect(sent()).toBe(`And November?\n\n--- From Murmur ---\n${CARD_NOTE}`)
+  expect(sent()).toBe(`And November?\n\n--- From Murmur ---\n${CARD_NOTE}\n--- End from Murmur ---`)
   expect(yours()).toEqual(['Chart my December', 'And November?'])
   reply('::preview{file="/opt/data/november.html"}')
   await send(id, 'And October?')
@@ -58,7 +58,7 @@ it('is what the agent is told of with your next message, and not again until the
 
 it('is said on Try again too, and only once', async () => {
   await regenerate(id)
-  expect(sent()).toBe(`Chart my December\n\n--- From Murmur ---\n${CARD_NOTE}`)
+  expect(sent()).toBe(`Chart my December\n\n--- From Murmur ---\n${CARD_NOTE}\n--- End from Murmur ---`)
   history([{ ...DECEMBER[0], content: sent() }, ...DECEMBER.slice(1)])
   reply(`Here it is: ${LINE}`)
   await regenerate(id)

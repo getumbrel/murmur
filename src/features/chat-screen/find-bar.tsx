@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom'
 import { ChevronDown, ChevronUp, Search } from 'lucide-react'
 import type { ChatItem } from '@/features/chat/types'
 import { popWords } from '@/features/chat/thread'
+import { apiece } from '@/features/media/parse'
 import { IconButton } from '@/ui/button'
 import { Rail } from '@/ui/rail'
 import { Spinner } from '@/ui/spinner'
@@ -41,7 +42,8 @@ const forShow = (node: Node) => node instanceof Element && node.getAttribute('ar
 const nthIn = (place: Place, ranges: Range[]) =>
   place.nth === 'last' ? ranges.length - 1 : Math.min(place.nth, ranges.length - 1)
 
-export function useFind({ chat, items, root, whole, show }: Options) {
+export function useFind({ chat, items: all, root, whole, show }: Options) {
+  const items = useMemo(() => apiece(all), [all])
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [place, setPlace] = useState<Place>()

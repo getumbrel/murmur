@@ -31,7 +31,7 @@ const callsTools = (row: Row) => Array.isArray(row.tool_calls) && row.tool_calls
 export const stepSetAside = (row: Row) => (row.role === 'tool' || callsTools(row)) && setAside(row)
 
 /** The last of a reply, rather than something the agent says on the way: Hermes ends no other message of its so. */
-const endsReply = (row: Row) =>
+export const endsReply = (row: Row) =>
   roleOf(row) === 'assistant' &&
   !callsTools(row) &&
   (row.finish_reason === 'stop' || row.finish_reason === 'interrupted' || row.display_kind === 'failed_turn')

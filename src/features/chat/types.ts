@@ -24,6 +24,9 @@ export type ClarifyQuestion = {
   multi?: boolean
 }
 
+/** A message of yours. */
+export type Yours = Extract<ChatItem, { kind: 'user' }>
+
 /** A file the person sent: an image (shown as a thumbnail) or any other file (a chip). */
 export type UserAttachment =
   | {
@@ -62,14 +65,18 @@ export type ChatItem =
       stoppedAfter?: number
       /** Hermes's row id for this message once it's saved: lets you edit and resend it. */
       rowId?: number
-      /** The retry that supplied these words, when history identifies it. */
-      submission?: string
+      /** What it was sent under, as Hermes has it: each name, where Hermes answered several messages as one. */
+      names?: string[]
+      /** Those messages, each as it was sent (`text` and `attachments` have them all). */
+      parts?: Yours[]
       /** The message this one rewrote (edit and resend): it takes that one's place. */
       was?: string
       /** Sent while the agent worked: it steered that reply, so it starts no turn of its own. */
       steered?: boolean
       /** Steering, and not taken in yet: it stays at the end, with the reply carrying on above it, until the agent's next step reads it. */
       steering?: boolean
+      /** With Hermes, for after the turn under way, which answers another: it stays at the end too, until its own begins. */
+      waits?: boolean
       reactions?: Reaction[]
       /** The agent wrote this itself, to start the chat from another one: that chat, and whose it is (shared/projects.ts). */
       started?: { agent: string; chat: string }
@@ -172,6 +179,8 @@ export type ChatItem =
       status: 'pending' | 'approved' | 'denied' | 'expired'
       /** What the person picked, once resolved. */
       choice?: ApprovalChoice
+      /** The step a saved card was filled in by, once it was: Hermes saves its use with that. */
+      callId?: string
       speaker?: Speaker
     }
   | {

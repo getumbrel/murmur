@@ -130,7 +130,7 @@ describe('a message for after the reply', () => {
     await openChat(id, 'default')
     emit('message.complete', { text: 'Done', status: 'complete' })
     await sendNext(id, 'Then find a hotel')
-    expect(submits()).toEqual([expect.not.objectContaining({ queued: true })])
+    expect(submits()).toMatchObject([{ text: 'Then find a hotel' }])
     expect(getChat(id)!.items.at(-1)).toMatchObject({ kind: 'user', text: 'Then find a hotel' })
   })
 

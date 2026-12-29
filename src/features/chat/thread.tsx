@@ -66,7 +66,7 @@ import { RoutineCard } from '@/features/routines/routine-card'
 import { SetUp } from './routine-ask'
 import { ReactionBadge, ReactionPills, Tapback } from './reactions'
 import { BubbleQuote, REPLY_SURFACE, ReplyFace, ReplyPill, passageRange, sourceOf, usePassage, washPassage } from './quote'
-import { splitQuotes } from '@/features/media/parse'
+import { apiece, splitQuotes } from '@/features/media/parse'
 import { useMedia } from '@/lib/use-media'
 import { BrowserCard, browserKey, foldedIn, HandCard, placeBrowsers } from '@/features/screen'
 import { OPENS_PAGES } from './tool-labels'
@@ -134,10 +134,10 @@ const CUT_MS = 320
 /**
  * Folds the flat item list into user messages and assistant turns. Settled
  * permission requests from history fold into the work steps; ones settled
- * while you watched (`live`) stay put as a receipt. Side questions and
- * command cards asked mid-reply wait until that reply is done, so it reads in
- * one piece. A message for the reply that it hasn't taken in yet, and those
- * for after it, come last, however far it's got.
+ * while you watched (`live`), and any for a saved card, stay put as a
+ * receipt. Side questions and command cards asked mid-reply wait until that
+ * reply is done, so it reads in one piece. A message for the reply that it
+ * hasn't taken in yet, and those for after it, come last, however far it's got.
  */
 function toRows(items: ChatItem[], busy: boolean, live: Set<string>): Row[] {
   const rows: Row[] = []
@@ -149,7 +149,7 @@ function toRows(items: ChatItem[], busy: boolean, live: Set<string>): Row[] {
   // Helpers so far, by who they are: a wake that brings them back shows their faces.
   const sentOff = new Map<string, Of<'helper'>>()
 
-  for (const item of items) {
+  for (const item of apiece(items)) {
     if (item.kind === 'helper') sentOff.set(item.subagentId, item)
     if (item.kind === 'next') {
       next.push({ kind: 'next', id: item.id, item: asMessage(item) })
@@ -161,7 +161,7 @@ function toRows(items: ChatItem[], busy: boolean, live: Set<string>): Row[] {
       else rows.push(row)
       continue
     }
-    if (item.kind === 'user' && item.steering) {
+    if (item.kind === 'user' && (item.steering || item.waits)) {
       steering.push({ kind: 'user', id: item.id, item })
       continue
     }
@@ -242,7 +242,7 @@ function toRows(items: ChatItem[], busy: boolean, live: Set<string>): Row[] {
     } else if (
       item.kind === 'tool' ||
       item.kind === 'thinking' ||
-      (item.kind === 'approval' && item.status !== 'pending' && !live.has(item.id))
+      (item.kind === 'approval' && item.status !== 'pending' && !item.payment && !live.has(item.id))
     ) {
       if (last?.kind === 'work' && !last.alone) last.items.push(item)
       else section.blocks.push({ kind: 'work', id: item.id, items: [item] })
@@ -653,7 +653,7 @@ export function Thread({
   const said = useRef(items)
   said.current = items
   const openQuote = useCallback((itemId: string, quote: string) => {
-    const id = sourceOf(said.current, itemId, quote)
+    const id = sourceOf(apiece(said.current), itemId, quote)
     // (Asked again, even within the same millisecond, it's asked anew. Not found, it stays where it is.)
     if (id) setJump((was) => ({ id, quote, at: Math.max(Date.now(), (was?.at ?? 0) + 1) }))
   }, [])

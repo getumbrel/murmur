@@ -14,6 +14,7 @@ import { api, HermesError, on } from '@/hermes/rest'
 import { attachmentsDir, fitPhoto, isPhoto, upload } from '@/features/media/upload'
 import { restoreChatConnect } from '@/state/hosted-apps-chat'
 import type { ConnectionRequestPayload } from '@/hermes/vendor/gateway-contract.generated'
+import { cardUsedOn, withAnswered, withCardUsed } from '@/features/chat/answered'
 import { foundSubjects, readingLabel, resultLabel, toolLabel, tookFor } from '@/features/chat/tool-labels'
 import { chatTag, SECRET_ASKS } from '@shared/notes.ts'
 import { INTERRUPTED } from '@shared/said.ts'
@@ -32,7 +33,7 @@ import {
 } from '@/features/chat/errors'
 import { untilText } from '@/state/limits'
 import type { ApprovalChoice, ChatItem, ChatStatus, ClarifyQuestion, Reaction, Speaker } from '@/features/chat/types'
-import { fileRef, parseUserMessage, picturesIn, rememberUpload, type UserAttachment } from '@/features/media/parse'
+import { fileRef, parseUserMessage, picturesIn, rememberUpload, yoursIn, type UserAttachment } from '@/features/media/parse'
 import { toolMedia } from '@/features/media/tool-media'
 import { cardBeside, cardOf } from '@/features/chat/plugin-card'
 import { shotOf } from '@/features/machine/shots'
@@ -59,8 +60,8 @@ import {
   withReactions,
 } from '@/features/chat/live'
 import { errandsOf, sentItems, wakeItems, wakeReason, withSeenHelpers, withUnheard, type Errand, type Roster } from '@/features/chat/wake'
-import { isSet, leftByUndo, setAside } from '@shared/undone.ts'
-import { absorbedOf, beginsTurn, holdsSummary, isYours, roleOf, yoursOf } from '@shared/wake.ts'
+import { endsReply, isSet, leftByUndo, setAside } from '@shared/undone.ts'
+import { absorbedOf, beginsTurn, holdsSummary, isYours, namesOf, roleOf, yoursOf } from '@shared/wake.ts'
 import { sameRunning, stillRunning, type Kept, type Running } from '@/features/chat/running'
 import { spokenIds } from '@/features/talk/spoken'
 import { notedBy, offeredIn, startedFrom, toldBy, type Told } from '@shared/projects.ts'
@@ -178,6 +179,20 @@ const told = new Map<string, Map<string, { ask: string; result: Record<string, u
  *  its open_requests just before its own result, so they wait for the bind. */
 const parked = new Map<string, ServerRequest[]>()
 let attaching = 0
+/**
+ * What's said in a chat as this page gets on it, from a turn's start or end there: Hermes says so at once, and what tells
+ * which chat that is can take a moment longer (a gateway is asked two more things). It's heard once that's known (`resume`).
+ */
+const early = new Map<string, (GatewayEvent | ServerRequest)[]>()
+const STARTS_OR_ENDS = new Set<string>(['message.start', 'message.complete', 'error'])
+/** The ones another store routes (`resumeHolding`): what comes for them is for it to hear. */
+const elsewhere = new Set<string>()
+function heardEarly(key: string, heard: GatewayEvent | ServerRequest) {
+  const from = 'type' in heard && STARTS_OR_ENDS.has(heard.type)
+  if (!attaching || elsewhere.has(key) || !(from || early.has(key))) return false
+  early.set(key, [...(early.get(key) ?? []), heard])
+  return true
+}
 /** Reasoning that may just echo the answer (a Codex quirk) — held until complete. */
 const pendingReasoning = new Map<string, string>()
 /** Each chat's tool calls still running, so an approval about one can say what it will act on. */
@@ -257,8 +272,9 @@ export async function resumeHolding<T extends { session_id: string }>(call: () =
   try {
     const res = await call()
     const key = runtimeKey(res.session_id, hermes)
-    const held = parked.get(key) ?? []
-    parked.delete(key)
+    elsewhere.add(key)
+    const held = [...(parked.get(key) ?? []), ...(early.get(key) ?? []).flatMap((it) => ('type' in it ? [] : it))]
+    for (const kept of [parked, early]) kept.delete(key)
     return { res, held }
   } finally {
     attaching--
@@ -293,7 +309,7 @@ export type Row = {
   display_kind?: string | null
   /** `submission_id`: what the request was sent as (a group's turn names its room task there). */
   submission_id?: string
-  display_metadata?: { reactions?: unknown; submission_id?: unknown; error_surface?: unknown; notification_category?: unknown } | null
+  display_metadata?: { reactions?: unknown; submission_id?: unknown; submission_ids?: unknown; error_surface?: unknown; notification_category?: unknown; _queued_prompt?: unknown } | null
   /** What Hermes shows for your message when that isn't its content: one sent mid-reply, or carried inside a chat's summary. */
   display_content?: string | null
   /** Hermes's flag on a message that holds its summary of the chat so far. */
@@ -302,6 +318,8 @@ export type Row = {
   message_uid?: string | null
   absorbed_message_uids?: unknown
   timestamp?: number
+  /** What it has waiting for the turn under way to end (`inTurn`). */
+  queued?: string
 }
 
 /** The agent's tapbacks land on the message itself; a step saying so would narrate it. */
@@ -392,20 +410,14 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
     }
     if (row.role === 'user') {
       const raw = shown ?? row.content ?? ''
-      const { text, attachments } = parseUserMessage(raw, row.pictures)
-      if (text || attachments.length) {
+      const yours = yoursIn(raw, { id: key, at, pictures: row.pictures, names: namesOf(row), steered: row.display_kind === 'steer' })
+      if (yours) {
         items.push({
-          kind: 'user',
-          id: key,
-          text,
-          at,
-          attachments: attachments.length ? attachments : undefined,
+          ...yours,
           rowId: row.id,
           ...(changedCourse(row) && previous != null && row.timestamp != null && {
             stoppedAfter: Math.max(1, Math.round(row.timestamp - previous)),
           }),
-          ...(typeof row.display_metadata?.submission_id === 'string' && { submission: row.display_metadata.submission_id }),
-          ...(row.display_kind === 'steer' && { steered: true }),
           reactions: reactionsOf(row.display_metadata?.reactions),
           started: startedFrom(raw),
           knows: toldBy(raw),
@@ -518,6 +530,8 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
         if (noted) tool.noted = noted
         const card = tool.status === 'done' ? cardOf(row.content) : undefined
         if (card) tool.card = card
+        const used = tool.callId && cardUsedOn(tool.name, row.content)
+        if (used) items.splice(0, items.length, ...withCardUsed(items, tool.callId!, used, speaker))
       }
     }
   }
@@ -581,7 +595,34 @@ export async function readRows(id: string, profile: string, offset = 0, { limit 
   const rows = messages.map(plain)
   // What Undo left behind says nothing. (Its rows still count: Hermes gives the pages by them.)
   const left = leftByUndo(rows, messages.length < limit)
-  return rows.map((row) => (left.has(row) ? { id: row.id, role: row.role, timestamp: row.timestamp, display_kind: 'hidden' } : row))
+  return inTurn(rows.map((row) => (left.has(row) ? unsaid(row) : row)))
+}
+
+const unsaid = ({ id, role, timestamp }: Row): Row => ({ id, role, timestamp, display_kind: 'hidden' })
+
+/** Whether a turn answers this message: not one that steered a reply under way. */
+const opensTurn = (row: Row) => beginsTurn(row) && row.display_kind !== 'steer'
+
+/**
+ * A message for after the turn under way, a dashboard saves at once, among that turn's steps, and anew when its own
+ * begins, and this first copy goes just after that. So till then its row says nothing, but for what's `queued` in it
+ * (`resume`). (News for the agent can be answered before it.) One that a Stop left without a turn stays so for good: it
+ * goes before what you asked next, if that isn't it again.
+ */
+function inTurn(rows: Row[]) {
+  const waits = (row: Row) => row.display_metadata?._queued_prompt === true
+  if (!rows.some(waits)) return rows
+  const waiting: Row[] = []
+  const placed = rows.flatMap((row, n) => {
+    if (waits(row)) return waiting.push(row), []
+    const asked = opensTurn(row) ? yoursOf(row) : undefined
+    if (asked == null) return row
+    const again = (one: Row) => isAmong(one.content ?? '', asked)
+    // (Sent at the same moment as this, it can be saved just ahead of it, with no turn under way yet: it waits for this one.)
+    const next = n > 1 && waits(rows[n - 1]) && endsReply(rows[n - 2]) && !again(rows[n - 1]) ? waiting.splice(-1) : []
+    return [...waiting.splice(0, Infinity, ...next).map((left) => (again(left) ? unsaid(left) : left)), row]
+  })
+  return [...placed, ...waiting.map((row) => ({ ...unsaid(row), queued: row.content ?? undefined }))]
 }
 
 /**
@@ -618,7 +659,10 @@ async function fillGap(id: string, through: number, followUp = false) {
     const wait = waits[attempt] ?? 30_000
     if (attempt >= waits.length && !checkingWords(getChat(id))) return
     if (wait) await nextTry(id, wait)
-    if (!valid() || gaps.get(id) !== through || (wait && (!viewing.has(id) || isBusy(getChat(id))))) return
+    if (!valid() || gaps.get(id) !== through || (wait && !viewing.has(id))) return
+    // A message on its way could be in what's read. Once its turn is heard starting, all from before it can come in
+    // (and doesn't wait for its end: that can be hours, on a card nobody has answered).
+    if (wait && isBusy(getChat(id)) && !turnBegan.has(id)) continue
     // Older chats finish the first answer before starting a late correction
     // as a second question. A match can be used at once, a miss needs a
     // second look once that next question has had a chance to start.
@@ -704,6 +748,9 @@ async function readChange(id: string) {
 
 type Sent = Extract<ChatItem, { kind: 'user' }>
 
+/** Whether a message's words are all there in what Hermes answered as one, with this `between` each. */
+const isAmong = (text: string, all: string, between = '\n\n') => !!text && (between + all + between).includes(between + text + between)
+
 /** Match each saved row once. Leave just the unsaved messages in yours.
  * A reload needs the same boundaries and order as a live history read. */
 function matchSent(yours: Sent[], rows: ChatItem[], checks: Held[], shown?: Map<number, ChatItem>) {
@@ -730,11 +777,23 @@ function matchSent(yours: Sent[], rows: ChatItem[], checks: Held[], shown?: Map<
   }
   const saved = new Map<string, Sent>()
   const joined: string[] = []
+  const take = (i: Sent, its: Sent[]) => {
+    saved.set(i.id, its[0])
+    joined.push(...its.slice(1).map((y) => y.id))
+    for (const y of its) yours.splice(yours.indexOf(y), 1)
+  }
   for (const i of [...rows].reverse()) {
     if (i.kind !== 'user' || i.rowId == null || shown?.has(i.rowId)) continue
-    const k = yours.findLastIndex((y) => y.text === i.text && (i.rowId ?? 0) > (y.checkingAfter ?? -1))
-    if (k >= 0) saved.set(i.id, yours.splice(k, 1)[0])
-    else if (i.text.includes('\n') && yours.some((y) => y.checkingAfter != null)) {
+    // By what it was sent under, or where Hermes doesn't keep that, by its words.
+    const named = (y: Sent) => (y.names && i.names ? y.names.some((name) => i.names!.includes(name)) : undefined)
+    const mine = yours.findLast((y) => y.text === i.text && (i.rowId ?? 0) > (y.checkingAfter ?? -1) && named(y) !== false)
+    if (mine) {
+      take(i, [mine])
+      continue
+    }
+    const unsure = yours.some((y) => y.checkingAfter != null)
+    let group: Sent[] = []
+    if (i.text.includes('\n') && unsure) {
       // Several corrections taken together are one row. Require the whole
       // row in order, including every newline, and consume each note once.
       for (let end = yours.length - 1; end > 0; end--) {
@@ -749,12 +808,15 @@ function matchSent(yours: Sent[], rows: ChatItem[], checks: Held[], shown?: Map<
           if (words.length >= i.text.length) break
         }
         if (!uncertain || words !== i.text) continue
-        const group = yours.splice(start, end - start + 1)
-        saved.set(i.id, group[0])
-        joined.push(...group.slice(1).map((note) => note.id))
+        group = yours.slice(start, end + 1)
         break
       }
     }
+    // Others' can be in it too. Those Hermes has said it has are among them (docs/hermes/chat-protocol.md, §4.1).
+    const among = (y: Sent) =>
+      !y.pending && !unsure && (y.steered ? isAmong(y.text, i.text, '\n') : unstarted.has(y.id) && isAmong(y.text, i.text))
+    if (!group.length) group = yours.filter((y) => named(y) ?? among(y))
+    if (group.length) take(i, group)
   }
   return { saved, joined }
 }
@@ -780,18 +842,23 @@ async function catchUp(
   if (!chat?.ready) return false
   const turn = ends.get(id)
   const valid = stillHere(id)
-  const rows = await readRows(id, chat.profile).catch(() => null)
+  const page = await readRows(id, chat.profile).catch(() => null)
   const current = getChat(id)
-  if (!rows || !valid() || !current) return false
+  if (!page || !valid() || !current) return false
   // The next turn may already be on screen. An earlier answer mustn't replace it.
-  const latest = newestOf(rows)
+  const latest = newestOf(page)
   if (latest < newestHere(id) || latest < (gaps.get(id) ?? 0)) return false
   const shown = new Map(current.items.flatMap((i) => (rowOf(i) != null ? [[rowOf(i)!, i] as const] : [])))
   // The turn ended while we read: its end takes the whole saved chat instead.
   if (live && (split ? turn !== ends.get(id) || !isBusy(current) : !begunElsewhere.has(id))) return false
+  // A turn heard starting brings its own steps, whichever read this is: what's here from before it is what was on screen
+  // then, and what's saved from before it is what was there then. Its message came after.
+  const under = split ? undefined : turnBegan.get(id)
+  if (under) before = under.before
+  const rows = under && !live ? page.filter((r) => (r.id ?? 0) <= under.after) : page
   // The turn's own message (yours or Hermes's), hidden ones included. Rows
   // after it are the turn's steps so far, which are already streaming in.
-  const at = rows.findLastIndex(beginsTurn)
+  const at = rows.findLastIndex((r) => (split ? beginsTurn(r) : opensTurn(r)) && (!live || (r.id ?? 0) > (under?.after ?? 0)))
   if (split && (at < 0 || !changedCourse(rows[at]) || shown.has(rows[at].id ?? -1))) return false
   if (split) splitTurns.add(id)
   // Compared with what started a turn on screen: a reply this page saw can be saved after that message.
@@ -808,6 +875,7 @@ async function catchUp(
   // this read. It has only its words to be known by: each goes with the newest saved message in them.
   const yours = current.items.filter((i): i is Extract<ChatItem, { kind: 'user' }> => i.kind === 'user' && i.rowId == null && i !== current.draft?.mine)
   const checks = checkingWords(current) ? held(chat).filter((m) => m.checking) : []
+  const sentUnder = new Map(yours.flatMap((i) => (i.names ?? []).map((name) => [name, i] as const)))
   const { saved, joined } = matchSent(yours, [...said, ...asking], checks, shown)
   // One of yours answered before the turn began isn't its message, which isn't saved yet. (Known
   // only by its words until Hermes says which row it is. A reply whose row is from before it
@@ -816,11 +884,15 @@ async function catchUp(
   const now = current.items
   const answers = (i: ChatItem) => i.kind === 'assistant' && before.has(i.id) && (i.rowId ?? Infinity) > (rows[at].id ?? 0)
   if (mine && now.slice(now.findIndex((i) => i.id === mine.id) + 1).some(answers)) return false
+  // (A step that came in as this was read is in both.)
+  const steps = new Map(now.flatMap((i) => (i.kind === 'tool' && !before.has(i.id) ? [[i.id, i] as const] : [])))
   const known = (i: ChatItem): ChatItem => {
-    const was = shown.get(rowOf(i) ?? -1)
+    const was = shown.get(rowOf(i) ?? -1) ?? (i.kind === 'tool' ? steps.get(`tool-${i.callId}`) : undefined)
     const mine = saved.get(i.id)
+    if (was || !mine || i.kind !== 'user') return was ?? i
     // (Said when you sent it, not when Hermes got to it; and asked again, still the one first sent.)
-    return was ?? (mine && i.kind === 'user' ? { ...i, id: mine.id, at: mine.at, ...(mine.was && { was: mine.was }) } : i)
+    const as = (i: Sent, mine?: Sent): Sent => (mine ? { ...i, id: mine.id, at: mine.at, ...(mine.was && { was: mine.was }) } : i)
+    return { ...as(i, mine), ...(i.parts && { parts: i.parts.map((part) => as(part, sentUnder.get(part.names![0]))) }) }
   }
   const earlier = said.map(known)
   const prompt = asking.map(known)
@@ -830,7 +902,9 @@ async function catchUp(
   const backToBox = checking ? yours.filter((i) => i.checkingAfter != null && before.has(i.id)) : []
   if (followUp && backToBox.length) return false
   for (const i of backToBox) unsaved.delete(i.id)
-  const waiting = new Set(submitted.values())
+  // On its way to Hermes, or waiting there for its turn, or, while one's under way, for a step of it to take it in.
+  const going = (i: Sent) =>
+    !!i.pending || i.checkingAfter != null || unstarted.has(i.id) || (i.steered ? !!i.steering || live || !!under : !!i.names)
   // Helpers sent further back, on pages read before, are back by the wakes read now (and so are those read later).
   const read = reach.get(id)
   const backs = rows.filter((r) => wakeReason(r) === 'helpers')
@@ -842,27 +916,30 @@ async function catchUp(
     // Only a full page can leave earlier rows off the front. Otherwise
     // the first familiar item might be the reply to a rewound question.
     const ids = new Set(earlier.map((i) => i.id))
-    const from = rows.length < PAGE ? 0 : c.items.findIndex((i) => ids.has(i.id))
+    const from = page.length < PAGE ? 0 : c.items.findIndex((i) => ids.has(i.id))
     const back = c.items.slice(0, Math.max(0, from))
     const items = [
       ...(back.some((i) => (rowOf(i) ?? Infinity) < (rows[0].id ?? 0)) ? back.map((i) => settled.get(i.id) ?? i) : []),
       ...earlier,
-      // Side questions and commands live only on this page, and a message of yours on its way (into the
-      // reply, or to Hermes, or waiting there for its turn) isn't saved yet.
-      ...c.items.filter(
-        (i) =>
-          before.has(i.id) &&
-          (isSide(i) || ((isSteering(i) || (i.kind === 'user' && (!!i.pending || i.checkingAfter != null || unstarted.has(i.id) || waiting.has(i.id)))) && unsaved.has(i.id))),
-      ),
+      // Side questions and commands live only on this page, and a message of yours on its way isn't
+      // saved yet. (Or it was after what's read here: the turn under way's.)
+      ...c.items.flatMap((i) => {
+        if (!before.has(i.id)) return []
+        if (isSide(i) || (under && !live && (rowOf(i) ?? 0) > under.after)) return i
+        if (i.kind !== 'user' || !unsaved.has(i.id) || !going(i)) return []
+        // (Said too late for the reply before, it's for this one.)
+        return live && i.steered ? { ...i, steering: true } : i
+      }),
       ...prompt,
       ...c.items.filter((i) => !before.has(i.id)),
     ]
     // A read that overlapped another brings in what that one already did: each item once.
     const seen = new Set<string>()
     const once = items.filter((i) => !seen.has(i.id) && seen.add(i.id))
-    // Helpers this page watched keep what it saw of them (what each said, how long it took).
+    // Helpers this page watched keep what it saw of them (what each said, how long it took), and the cards answered on
+    // it stay where they were.
     return {
-      items: withSeenHelpers(once, c.items),
+      items: withAnswered(withSeenHelpers(once, c.items), c.items),
       ...(backToBox.length && { returned: backInBox(c, backToBox) }),
     }
   })
@@ -870,6 +947,7 @@ async function catchUp(
     onceSaved(mine.id)
     if (mine.checkingAfter != null) release(chat, [mine.id])
   }
+  joined.forEach(onceSaved)
   if (joined.length) release(chat, joined)
   if (!live) gaps.delete(id)
   newest.set(id, Math.max(newest.get(id) ?? 0, newestOf(live ? rows.slice(0, at + 1) : rows)))
@@ -965,6 +1043,8 @@ type ResumeResult = {
   pending_connection?: ConnectionRequestPayload | null
   /** The cards still waiting on the person. (The dashboard leaves it out when there are none.) */
   open_requests?: OpenRequest[]
+  /** What it's answering, and what waits for that (a gateway only: `queuedRows`). */
+  pending?: InQueue[]
 }
 
 const opening = new Map<string, Promise<void>>()
@@ -981,8 +1061,19 @@ type Untold = { live: boolean; before: Set<string>; tried?: boolean }
  * looks for; by the agent's first words it has, so they bring it in (onEvent).
  */
 const untold = new Map<string, Untold>()
-/** When each chat's turn under way began, as heard here: a message sent after that is answered next. */
-const turnBegan = new Map<string, number>()
+/**
+ * Each chat's turn under way, as heard starting here: when (a message sent after that is answered next), what was on
+ * screen, and the newest row saved by then. What it answers: `names`, by what each was sent under (`hearQueue`), or
+ * `asks`, in their words, where Hermes says so as it starts.
+ */
+const turnBegan = new Map<string, { at: number; before: Set<string>; after: number; names?: string[]; asks?: string }>()
+
+/** The turn under way answers someone else, or more than what this page sent: what it's about is read, as one begun elsewhere. */
+function notOnlyYours(id: string) {
+  if (begunElsewhere.has(id)) return
+  begunElsewhere.add(id)
+  void catchUpTurn(id).catch(() => {})
+}
 
 /** Load a stored chat and attach to it so its live events reach us. */
 export function openChat(id: string, profile: string, speaker?: Speaker): Promise<void> {
@@ -1043,7 +1134,7 @@ async function readHistory(id: string, profile: string, speaker?: Speaker) {
       if (!valid()) return false
       // Read back to the start of what the phone drew, even if the line being read
       // was just inside the latest page. Losing the rows above it would move it.
-      const savedRow = /^(?:turn-)?h(\d+)$/
+      const savedRow = /^(?:turn-)?h(\d+)/
       const anchor = readingRow(id, 'first')?.match(savedRow) ?? readingRow(id)?.match(savedRow)
       const wanted = anchor && Number(anchor[1])
       older = rows.length >= PAGE
@@ -1068,6 +1159,7 @@ async function readHistory(id: string, profile: string, speaker?: Speaker) {
       continue
     }
     reach.set(id, { rows, offset: rows.length, sends: sendsIn(rows) })
+    queuedRows.set(id, rows.flatMap((r) => (r.queued ? [{ text: r.queued }] : [])))
     newest.set(id, newestOf(rows))
     // Anything sent while it loaded comes after the history, once: a message
     // Hermes saved meanwhile is in the history already.
@@ -1258,6 +1350,8 @@ async function resume(id: string, first: boolean) {
   const turns = chat.turns ?? 0
   const started = turnBegan.get(id)
   const up = cardsUp(chat)
+  // (What was heard as it tried before is old.)
+  if (!attaching) early.clear()
   attaching++
   let res: ResumeResult
   try {
@@ -1280,7 +1374,10 @@ async function resume(id: string, first: boolean) {
   const anew = res.session_id !== chat.runtimeId
   bindRuntime(id, res.session_id)
   restoreChatConnect(res.session_id, res.pending_connection)
-  if (!attaching) parked.clear()
+  const key = runtimeKey(res.session_id, hermesOf(chat.profile))
+  const heard = early.get(key)
+  early.delete(key)
+  if (!attaching) for (const kept of [parked, early]) kept.clear()
   // A replay can reach the page before the resume that requested it
   // returns. Its start or end is newer than the running flag we asked for.
   const overtaken = (getChat(id)?.turns ?? 0) !== turns || turnBegan.get(id) !== started
@@ -1294,9 +1391,9 @@ async function resume(id: string, first: boolean) {
     // Steps from history with no result are still going only if the turn is.
     let items = busy ? here : fresher ? stepsDone(here) : callsOver(id, here)
     // A reply was mid-stream when we arrived: show what it has so far.
-    // (On a reconnect, the replayed events carry it instead.)
+    // (On a reconnect, the replayed events carry it instead. So does what was heard meanwhile, from its start or at its end.)
     const seen = c.preview?.at(-1)
-    const partial = first && !overtaken ? res.inflight?.assistant?.trimStart() || (seen?.kind === 'assistant' ? seen.text : undefined) : undefined
+    const partial = first && !overtaken && !heard ? res.inflight?.assistant?.trimStart() || (seen?.kind === 'assistant' ? seen.text : undefined) : undefined
     if (busy && partial && flowTail(items).item?.kind !== 'assistant' && !saidSinceAsked(items, partial)) {
       items = [
         ...items,
@@ -1307,7 +1404,7 @@ async function resume(id: string, first: boolean) {
     const todos = busy && !overtaken ? todosOf(res.todo_state?.todos) : null
     if (todos) items = withPlan(items, todos, Number(res.todo_state?.revision) || 0, uid('plan'))
     return {
-      items: stopped ? settle(items) : items,
+      items: stopped ? settle(items) : busy ? items : takeIn(items, isWaiting),
       preview: busy || fresher ? undefined : c.preview,
       status: hasPending(items) ? 'waiting' : busy ? 'working' : fresher && isBusy(c) ? c.status : 'idle',
       model: res.info?.model ?? c.model,
@@ -1317,16 +1414,23 @@ async function resume(id: string, first: boolean) {
     }
   })
   joining.delete(id)
+  const waiting = queuedRows.get(id)
+  queuedRows.delete(id)
+  if (res.pending) hearQueue(id, res.pending)
+  else if (busy && waiting) showWaiting(id, waiting)
   // Nothing under way, nor sent meanwhile: whatever turn this page was in is over, its end heard or not.
   if (!busy && !fresher && !overtaken) turnOver(id)
+  for (const it of heard ?? []) 'type' in it ? onEvent(it) : onServerRequest(it)
+  // In a turn whose start this page didn't hear, nor its end.
+  const midway = busy && !heard
   if (stopped) afterReply(id, false)
   // Still at it, as Stop didn't get there: it goes again.
-  else if (busy && unheard.has(id)) void onChat(id, 'session.interrupt').then(() => unheard.delete(id)).catch(() => {})
+  else if (midway && unheard.has(id)) void onChat(id, 'session.interrupt').then(() => unheard.delete(id)).catch(() => {})
   joined.set(id, (joined.get(id) ?? 0) + 1)
   bringBackNext(id)
-  if (!busy && !fresher && checkingWords(getChat(id))) void fillGap(id, gaps.get(id) ?? newestHere(id))
+  if (!midway && !fresher && checkingWords(getChat(id))) void fillGap(id, gaps.get(id) ?? newestHere(id))
   // What was said while this page wasn't on the chat, then (once, after it) whether helpers out are at work.
-  const read = missed(id, { first, busy, fresher, anew, wasBusy, turns, since, before })
+  const read = missed(id, { first, busy: midway, fresher, anew, wasBusy, turns, since, before })
     .catch(() => {})
     .finally(() => {
       if (!valid()) return
@@ -1367,6 +1471,7 @@ async function missed(
   // saved yet.
   if (busy) {
     if (fresher || !(anew || !wasBusy)) return
+    if (anew) turnBegan.delete(id)
     begunElsewhere.add(id)
     return catchUpTurn(id, !anew, before, had)
   }
@@ -1650,7 +1755,7 @@ export async function send(id: string, text: string, files: File[] = [], opts: S
   const after = Math.max(-1, ...chat.items.map((i) => rowOf(i) ?? -1))
   // Waiting for the connection, it isn't thinking yet: that starts once Hermes is there to take it.
   const now = busy || useConnection.getState(hermesOf(chat.profile)).state !== 'open' ? undefined : 'thinking'
-  patch(id, (c) => ({ items: [...c.items, item], status: now ?? c.status }))
+  patch(id, (c) => ({ items: [...(busy ? c.items : takeIn(c.items, isWaiting)), item], status: now ?? c.status }))
   unsent.set(itemId, { text, files })
   const saving = !opts.claimed && hold(chat, { id: itemId, text: shown, ...(files.length ? { files: files.map((f) => f.name) } : {}), after })
   // Stop can be acknowledged while Hermes still accepts (then discards)
@@ -2013,6 +2118,7 @@ async function deliver(
     // steer it yet: then it's for after the reply, as one that comes as the
     // reply ends is.)
     let steering: 'queued' | 'redirected' | 'rejected' | 'refused' | 'unknown' | undefined
+    let name: string | undefined
     if (!question && steer && !files.length) {
       const after = newestHere(id)
       const kept = held(chat).find((m) => m.id === itemId)
@@ -2030,11 +2136,12 @@ async function deliver(
         await keep()
         if (!valid()) return 'unknown'
         try {
-          type Verdict = { status?: string; refused?: boolean; voice_stopped?: boolean; execution_generation?: number }
+          type Verdict = { status?: string; refused?: boolean; voice_stopped?: boolean; execution_generation?: number; submission_id?: string }
           const current = () => valid() && (ends.get(id) ?? 0) === change && isBusy(getChat(id)) && !stoppingReply.has(id)
           const res = redirect
             ? await rpc<Verdict>('session.redirect', { session_id: await live(id), text: prompt }, undefined, hermes, current)
             : await onChat<Verdict>(id, 'session.steer', { text: prompt })
+          name = res?.submission_id
           // (Turned down with no word on whether it landed, as Hermes does between the agent's
           // model calls: a change you asked for by name waits to be sure; Murmur's own nudges instead.)
           const verdict = res?.voice_stopped || res?.status === 'queued' ? 'queued'
@@ -2117,24 +2224,26 @@ async function deliver(
         : {}
       if (steer) asking()
       const submission = held(chat).find((m) => m.id === itemId)?.submission
-      let from = 0
+      let went = turnsAt(id)
+      // For a turn of its own: another device's message getting in first isn't cut off by it (docs/hermes/chat-protocol.md, §4.1).
+      const turn = queued || !steer || !!steering
       const submit = () => {
         if (!valid()) throw new Error('The chat changed.')
-        from = ends.get(id) ?? 0
+        went = turnsAt(id)
         return onChat<SubmitResult>(id, 'prompt.submit', {
-          text: prompt, profile: chat.profile, ...spoken, ...(queued && { queued: true }), ...(submission && { submission_id: submission }),
+          text: prompt, profile: chat.profile, ...spoken, ...(turn && { queued: true }), ...(submission && { submission_id: submission }),
         })
       }
       const res = question ? await whileSettling(submit) : await submit()
       if (!valid()) return
       // Taken only now (sent again, say, once Hermes was back): an answer asked for meanwhile can't know of it.
       asked.set(id, Date.now())
-      taking(id, itemId, res, from)
+      taking(id, itemId, res, went)
       company.taken(getChat(id)!)
     }
     unsent.delete(itemId)
     release(chat, [itemId])
-    taken(id, itemId)
+    taken(id, itemId, steered ? name : undefined)
   } catch (e) {
     if (!valid()) return
     taken(id, itemId)
@@ -2182,9 +2291,10 @@ async function spokenOnGateway(id: string, you: string, voice: string) {
   return { rows: res.rows }
 }
 
-/** Hermes has the message, or answered it with an error: it's waiting on nothing now. */
-function taken(id: string, itemId: string) {
-  patch(id, (c) => ({ items: c.items.map((i) => (i.id === itemId && i.kind === 'user' ? { ...i, pending: undefined } : i)) }))
+/** Hermes has the message (`name`: what it has it under), or answered it with an error: it's waiting on nothing now. */
+function taken(id: string, itemId: string, name?: string) {
+  const how = { pending: undefined, ...(name && { names: [name] }) }
+  patch(id, (c) => ({ items: c.items.map((i) => (i.id === itemId && i.kind === 'user' ? { ...i, ...how } : i)) }))
 }
 
 /** What a chat's project adds to a message there, and does once it's taken (state/projects.ts). */
@@ -2240,17 +2350,18 @@ function patchAttachment(id: string, itemId: string, index: number, news: { path
 type SubmitResult = { status?: string; user_row_id?: number | null; submission_id?: string; admission_id?: string }
 
 /**
- * Messages by the name they were sent under, for a turn's end to say which one it answered where
- * Hermes can't name the saved message when it takes it (a gateway, for one waiting its turn).
+ * Your message by what it was sent under, for a turn to say which one it answers where Hermes can't
+ * name the saved message when it takes it (a gateway, for one waiting its turn).
  */
-const submitted = new Map<string, string>()
+const sentAs = (id: string, name: string) =>
+  getChat(id)?.items.find((i): i is Sent => i.kind === 'user' && !!i.names?.includes(name))
 /** Messages Hermes took for after the turn under way (queued), or into it: not saved as it took them. */
 const unstarted = new Set<string>()
 const AFTER = new Set(['queued', 'steered', 'redirected'])
 /** Of those, the ones it took into the turn under way: no turn is theirs, so no turn's row is. */
 const joinedIn = new Set<string>()
-/** Each chat's messages held for after the turn under way: that turn's end isn't theirs (their own, next, is). */
-const behind = new Map<string, Set<string>>()
+/** Chats whose turn under way a message sent from here started: a dashboard says so as it takes it. */
+const startedHere = new Set<string>()
 /** How many turns each chat has seen end here, so a message knows if the one it was held behind is over. */
 const ends = new Map<string, number>()
 /** One turn answering several messages. Only its last answer is named at the end. */
@@ -2265,31 +2376,38 @@ function turnOver(id: string, hidingStill = false) {
   told.delete(id)
   splitTurns.delete(id)
   if (!hidingStill) hiding.delete(id)
-  behind.delete(id)
   turnBegan.delete(id)
+  startedHere.delete(id)
   ends.set(id, (ends.get(id) ?? 0) + 1)
+  // (Over before what started it was in: the next can start at once.)
+  patch(id, (c) => (c.starting ? { starting: false } : undefined))
 }
 
-/** `from`: how many turns had ended here as it went. */
-function taking(id: string, itemId: string, res: SubmitResult, from: number) {
+/** How a chat's turns stand as a message goes: how many have ended here, and the one under way. */
+const turnsAt = (id: string) => ({ ended: ends.get(id) ?? 0, under: turnBegan.get(id) })
+
+function taking(id: string, itemId: string, res: SubmitResult, went: ReturnType<typeof turnsAt>) {
+  const now = turnsAt(id)
   if (res.status && AFTER.has(res.status)) unstarted.add(itemId)
-  if (res.status === 'steered' || res.status === 'redirected') joinedIn.add(itemId)
-  // Held behind a turn, unless that's over here already, where no turn's end will name it. (A gateway
-  // Hermes takes every message queued, with an admission: then it's behind one only if a turn was heard starting.)
-  else if (
-    res.status === 'queued' &&
-    res.user_row_id == null &&
-    !res.submission_id &&
-    (ends.get(id) ?? 0) === from &&
-    (!res.admission_id || turnBegan.has(id))
-  )
-    behind.set(id, (behind.get(id) ?? new Set()).add(itemId))
-  if (res.user_row_id != null) setRowId(id, itemId, res.user_row_id)
-  else if (res.submission_id) {
-    submitted.set(res.submission_id, itemId)
-    // (A turn that ended without naming it never will.)
-    if (submitted.size > 200) submitted.delete(submitted.keys().next().value!)
+  const into = res.status === 'steered' || res.status === 'redirected'
+  if (into) joinedIn.add(itemId)
+  if (res.user_row_id != null) {
+    // (Its turn may be over already.)
+    if (now.ended === went.ended) startedHere.add(id)
+    if (!now.under) patch(id, (c) => ({ items: asNext(c.items, itemId) }))
+    return setRowId(id, itemId, res.user_row_id)
   }
+  // Held behind the turn under way here, unless that's the one answering it, as the newer dashboards say. With none, it's
+  // behind one that hasn't been heard, if none has ended since. (A gateway Hermes takes every message queued, with an
+  // admission: then it's behind one only if a turn was heard starting.)
+  const held = !into && res.status === 'queued' && !res.submission_id
+  const { under } = now
+  const prompt = prompts.get(itemId) ?? ''
+  const waits = held && (under ? !isAmong(prompt, under.asks ?? '') : now.ended === went.ended && !res.admission_id)
+  const how = { names: res.submission_id ? [res.submission_id] : undefined, waits: waits || undefined }
+  patch(id, (c) => ({ items: c.items.map((i) => (i.id === itemId && i.kind === 'user' ? { ...i, ...how } : i)) }))
+  // Not started from here, that turn is someone else's, who got in first, or answers theirs along with this.
+  if (held && under && under.asks !== prompt && !startedHere.has(id)) notOnlyYours(id)
 }
 
 function setRowId(id: string, itemId: string, rowId: number) {
@@ -2301,6 +2419,55 @@ function setRowId(id: string, itemId: string, rowId: number) {
 function onceSaved(itemId: string) {
   unstarted.delete(itemId)
   joinedIn.delete(itemId)
+}
+
+/** What was waiting for the turn under way as a chat's rows were read, where only they say so (a dashboard's), till it's on. */
+const queuedRows = new Map<string, InQueue[]>()
+
+/** What a gateway keeps of a message till its turn is over: its words, what it was sent under, and whether it's waiting or being answered. */
+type InQueue = { input_id?: string; status?: string; steering?: boolean; text?: string; automation?: boolean; display_kind?: string | null }
+
+/**
+ * A gateway says what it's answering, and what waits for that, as a turn starts and whenever it changes. So a message of
+ * yours another device's got in ahead of waits after it, and one it's answered along with is read with it. (A
+ * dashboard says only that a message waits, as it takes it: `taking`.)
+ */
+function hearQueue(id: string, queue: InQueue[]) {
+  const named = (status: string) => queue.flatMap((m) => (m.status === status && !m.steering && m.input_id ? [m.input_id] : []))
+  const [answering, queued] = [named('started'), named('queued')]
+  if (answering.length) showWaiting(id, queue.filter((m) => m.input_id && queued.includes(m.input_id) && !m.automation && m.display_kind !== 'hidden'))
+  const waits = (i: Sent) => !!i.names?.some((name) => queued.includes(name)) && (!!i.waits || answering.length > 0)
+  const changed = (i: ChatItem) => i.kind === 'user' && !!i.names && i.rowId == null && !!i.waits !== waits(i)
+  // (Taken back where it was written, it goes here too.)
+  const takenBack = (i: ChatItem) => isWaiting(i) && !prompts.has(i.id) && !!i.names && !queue.some((m) => i.names!.includes(m.input_id ?? ''))
+  patch(id, (c) => {
+    if (!c.items.some(changed)) return
+    const items = takeIn(c.items.filter((i) => !takenBack(i)), (i) => isWaiting(i) && changed(i))
+    return { items: items.map((i) => (changed(i) ? { ...i, waits: true } : i) as ChatItem) }
+  })
+  const turn = turnBegan.get(id)
+  if (!turn || turn.names || !answering.length) return
+  turn.names = answering
+  const [name, ...others] = answering
+  const sentHere = prompts.has(sentAs(id, name)?.id ?? '') || hiding.get(id)?.submission === name
+  if (others.length || !sentHere) notOnlyYours(id)
+}
+
+/**
+ * Messages of yours waiting for the turn under way that aren't here: sent from another device, or from here before the
+ * chat was opened again. Hermes has them, so each goes on as one sent from here does.
+ */
+function showWaiting(id: string, queue: InQueue[]) {
+  const here = getChat(id)?.items.filter((i) => i.kind === 'user') ?? []
+  const added = queue.flatMap(({ input_id: name, text = '' }) => {
+    // (One just sent has no name yet.)
+    const known = here.some((i) => (!!name && i.names?.includes(name)) || (i.rowId == null && (prompts.get(i.id) ?? i.text) === text))
+    const yours = known ? undefined : yoursIn(text, { id: name ?? requestId(), at: Date.now(), names: name ? [name] : [] })
+    if (!yours) return []
+    unstarted.add(yours.id)
+    return [{ ...yours, waits: true }]
+  })
+  if (added.length) patch(id, (c) => ({ items: [...c.items, ...added] }))
 }
 
 const isBusy = (c?: Chat) => !!c && c.status !== 'idle' && c.status !== 'error'
@@ -2336,7 +2503,7 @@ async function placeNow(id: string, profile: string, mine: Sent) {
 /** Your last message, if it can be edited and sent again: saved, text only, and nothing running. */
 export function editableMessage(c?: Chat) {
   const last = savedMessage(c)
-  return last && !last.attachments?.length && !last.images?.length ? last : undefined
+  return last && !last.attachments?.length && !last.images?.length && !last.parts ? last : undefined
 }
 
 /** How long going back in a chat waits for a page that's just waking to be back on. After that, the page says Hermes is away. */
@@ -2529,7 +2696,7 @@ export async function recoverQuestion(id: string, profile: string) {
     const items = getChat(id)!.items
     if (!pending.taken) {
       const later = items.find((i) => i.kind === 'user' && (i.rowId ?? 0) > row)
-      if (later?.kind === 'user' && later.text === shown && (!submission || later.submission === submission)) {
+      if (later?.kind === 'user' && later.text === shown && (!submission || later.names?.includes(submission))) {
         forget()
         void shownQuestion(profile, id, key, receipt).catch(() => {})
         return
@@ -2625,7 +2792,7 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
       await onChat(id, 'image.attach', { path })
       if (!valid()) return
     }
-    const from = ends.get(id) ?? 0
+    const went = turnsAt(id)
     const res = await submit(target.rowId).catch(async (e) => {
       if (!hasMoved(e)) throw e
       const now = await placeNow(id, chat.profile, target)
@@ -2637,7 +2804,7 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
       return submit(now)
     })
     if (valid()) {
-      taking(id, next.id, res, from)
+      taking(id, next.id, res, went)
       company.taken(getChat(id)!)
     }
   } catch (e) {
@@ -2841,7 +3008,7 @@ async function sendDraft(id: string, draft: Draft, profile: string) {
   const attempt = entry.attempt ?? requestId()
   const kept = entry.attempt ? saved : JSON.stringify({ ...entry, attempt, after: newestHere(id) })
   const stored = draft.stored === kept ? kept : keepDraft(slot, kept, draft.stored)
-  const from = ends.get(id) ?? 0
+  const went = turnsAt(id)
   asked.set(id, Date.now())
   patch(id, () => ({ status: 'thinking' }))
   const preceding = new Set(chat.items.map((i) => i.id))
@@ -2862,12 +3029,12 @@ async function sendDraft(id: string, draft: Draft, profile: string) {
   if (!valid()) return
   patch(id, (c) => {
     if (c.draft !== draft) return
-    if ((ends.get(id) ?? 0) !== from) return { draft: undefined }
+    if (turnsAt(id).ended !== went.ended) return { draft: undefined }
     const items = [...c.items]
     items.splice(items.findLastIndex((i) => preceding.has(i.id)) + 1, 0, mine)
     return { draft: undefined, items }
   })
-  taking(id, mine.id, result, from)
+  taking(id, mine.id, result, went)
   forgetDraft(id, profile, entry, slot, stored)
 }
 
@@ -3345,7 +3512,10 @@ export async function sendHidden(id: string, text: string) {
     const res = await onChat<SubmitResult>(id, 'prompt.submit', { text, profile: chat.profile, display_kind: 'hidden' })
     if (res?.user_row_id != null) hiddenRows.set(id, (hiddenRows.get(id) ?? new Set()).add(res.user_row_id))
     // (Its turn may be over already.)
-    if (hiding.has(id)) hiding.set(id, { submission: res?.submission_id || undefined, row: res?.user_row_id ?? undefined })
+    if (hiding.has(id)) {
+      hiding.set(id, { submission: res?.submission_id || undefined, row: res?.user_row_id ?? undefined })
+      if (res?.user_row_id != null) startedHere.add(id)
+    }
     return true
   } catch {
     hiding.delete(id)
@@ -3538,12 +3708,16 @@ async function retry(id: string) {
     return deliver(id, lastUser.id)
   }
   const text = prompts.get(lastUser.id) ?? lastUser.text
-  await onChat(id, 'prompt.submit', { text, profile: chat.profile }).then(() => company.taken(chat), (e) =>
+  const went = turnsAt(id)
+  try {
+    taking(id, lastUser.id, await onChat<SubmitResult>(id, 'prompt.submit', { text, profile: chat.profile, queued: true }), went)
+    company.taken(chat)
+  } catch (e) {
     patch(id, (c) => ({
       status: 'error',
       items: [...c.items, { kind: 'error', id: uid('e'), message: errorText(e), retryable: true }],
-    })),
-  )
+    }))
+  }
 }
 
 export async function setChatModel(id: string, model: string, provider: string) {
@@ -3792,12 +3966,12 @@ function forget(id: string) {
   splitTurns.delete(id)
   runningCalls.delete(id)
   turnBegan.delete(id)
+  startedHere.delete(id)
   lastSeen.delete(id)
   absent.delete(id)
   opening.delete(id)
   resuming.delete(id)
   unread.get(id)?.()
-  const mine = new Set<string>()
   for (const item of getChat(id)?.items ?? []) {
     if (isAsking(item)) requests.delete(requestKey(id, item.requestId))
     if (item.kind !== 'user' && item.kind !== 'next') continue
@@ -3805,10 +3979,8 @@ function forget(id: string) {
     prompts.delete(item.id)
     unsent.delete(item.id)
     onceSaved(item.id)
-    mine.add(item.id)
   }
-  for (const [name, itemId] of submitted) if (mine.has(itemId)) submitted.delete(name)
-  for (const kept of [newest, gaps, coming, joined, behind, ends, hiddenRows, hiding]) kept.delete(id)
+  for (const kept of [newest, gaps, coming, joined, ends, hiddenRows, queuedRows, hiding]) kept.delete(id)
   joining.delete(id)
   pictures.get(id)?.forEach((url) => URL.revokeObjectURL(url))
   pictures.delete(id)
@@ -4081,13 +4253,14 @@ function onServerRequest(req: ServerRequest) {
   const runtimeId = String(params.session_id ?? '')
   const key = runtimeKey(runtimeId, req.hermes)
   const id = runtimeToStored.get(key)
-  // Only re-deliveries wait: a live request for an id we don't know is
-  // someone else's (a group member's), so let the next handler have it.
+  // Only re-deliveries wait, and what's asked in a turn heard from its start:
+  // any other live request for an id we don't know is someone else's (a group
+  // member's), so let the next handler have it.
   if (!id && attaching && req.replayed) {
     parked.set(key, [...(parked.get(key) ?? []), req])
     return true
   }
-  if (!id) return false
+  if (!id) return heardEarly(key, req)
   const hermes = hermesOfChat(id)
   if (req.hermes && req.hermes !== hermes) return false
   // Answered here, and asked again: the answer didn't get there. It goes again.
@@ -4296,10 +4469,11 @@ function flushWords(id: string) {
 function onEvent(ev: GatewayEvent) {
   const runtimeId = (ev as { session_id?: string }).session_id ?? ''
   // Most events name the live session; the agent's own tapback names the stored chat.
+  const key = runtimeKey(runtimeId, ev.hermes)
   const id =
-    runtimeToStored.get(runtimeKey(runtimeId, ev.hermes)) ??
+    runtimeToStored.get(key) ??
     (ev.type === 'message.reaction' && getChat(runtimeId) && (!ev.hermes || ev.hermes === hermesOfChat(runtimeId)) ? runtimeId : undefined)
-  if (!id) return
+  if (!id) return void heardEarly(key, ev)
   const payload = ((ev as { payload?: P }).payload ?? {}) as P
   const text = typeof payload.text === 'string' ? payload.text : ''
   if (!ev.replayed && ev.type === 'message.delta' && appendWords(id, 'assistant', text)) return
@@ -4374,21 +4548,33 @@ function onEvent(ev: GatewayEvent) {
     }
 
     case 'message.start': {
-      turnBegan.set(id, Date.now())
+      // (Another answer in the same turn: it's still that one.)
+      const same = splitTurns.has(id) ? turnBegan.get(id) : undefined
+      const asks = typeof payload.user_text === 'string' ? payload.user_text : ''
+      turnBegan.set(id, { ...(same ?? { at: Date.now(), before: new Set(getChat(id)?.items.map((i) => i.id)), after: newestHere(id) }), asks })
       // Stopped before it began, when Hermes had nothing to stop yet: it's asked again now.
       if (stoppingReply.has(id)) void onChat(id, 'session.interrupt').catch(() => {})
+      // A dashboard answers all that waited as one, and the newer ones say what that is: yours in it goes with it now.
+      const held = !same && getChat(id)?.items.some(isHeld)
+      if (held && asks) patch(id, (c) => ({ items: takeIn(c.items, (i) => isHeld(i) && isAmong(prompts.get(i.id) ?? i.text, asks)) }))
       // Everything sent from here shows as busy first, so an idle chat means it came from elsewhere.
       const chat = getChat(id)
-      if (isBusy(chat)) return patch(id, (c) => ({ status: c.status === 'waiting' ? 'waiting' : 'thinking' }))
+      if (isBusy(chat)) {
+        // (As one that began before yours does, when Hermes keeps yours for after it.)
+        if (held) notOnlyYours(id)
+        return patch(id, (c) => ({ status: c.status === 'waiting' ? 'waiting' : 'thinking' }))
+      }
       // Hermes can announce a turn twice; the first is already bringing it in.
       if (chat?.starting) return
       begunElsewhere.add(id)
       patch(id, () => ({ starting: true }))
       // Busy once what started it is in (or after a moment), so the last turn doesn't come alive first.
       const valid = stillHere(id)
+      const ended = ends.get(id)
       const caughtUp = catchUpTurn(id).catch(() => {})
       void Promise.race([caughtUp, new Promise((resolve) => setTimeout(resolve, 1000))]).then(() =>
-        valid() && patch(id, (c) => ({ starting: false, status: begunElsewhere.has(id) && !isBusy(c) ? 'thinking' : c.status })),
+        valid() && ends.get(id) === ended &&
+        patch(id, (c) => ({ starting: false, status: begunElsewhere.has(id) && !isBusy(c) ? 'thinking' : c.status })),
       )
       return
     }
@@ -4562,7 +4748,9 @@ function onEvent(ev: GatewayEvent) {
             ]
           return [i]
         })
-        const items = asksAfter(id, steps, [over])
+        const step = steps.find(isIt)
+        const used = step?.kind === 'tool' ? cardUsedOn(step.name, payload.result) : undefined
+        const items = asksAfter(id, used ? withCardUsed(steps, toolId, used, c.speaker) : steps, [over])
         // What you said meanwhile goes to the agent with what this step found.
         return { status: hasPending(items) ? 'waiting' : 'working', items: takeIn(items) }
       })
@@ -4584,12 +4772,11 @@ function onEvent(ev: GatewayEvent) {
       // Your message, from this page, which the restart cut off before the agent did anything with it.
       let again: string | undefined
       const persisted = payload.persisted_turn as
-        | { user_row_id?: number; user_row_ids?: number[]; final_assistant_row_id?: number; submission_id?: string }
+        | { row_ids?: number[]; user_row_id?: number; user_row_ids?: number[]; final_assistant_row_id?: number; submission_id?: string }
         | undefined
       // On a split the submission names the first question and the row can
       // name the last. Read them back together instead of pairing the two.
-      const sent = !split && persisted?.submission_id ? submitted.get(persisted.submission_id) : undefined
-      if (persisted?.submission_id) submitted.delete(persisted.submission_id)
+      const sent = !split && persisted?.submission_id ? sentAs(id, persisted.submission_id)?.id : undefined
       // The end of the hidden message's turn sent from here: the one that names it, where Hermes gave it
       // a name (its start can look begun elsewhere, after a wake's turn); else not one begun elsewhere,
       // nor one named as a message of yours. What it answered is that message.
@@ -4604,12 +4791,13 @@ function onEvent(ev: GatewayEvent) {
       const reasoning = pendingReasoning.get(id)
       pendingReasoning.delete(id)
       const began = turnBegan.get(id)
-      const held = behind.get(id)
       const stopped = stoppingReply.has(id)
       turnOver(id, hiding.has(id) && !hidden && status === 'complete')
+      // Whatever's asked next is saved after all of this.
+      newest.set(id, Math.max(newest.get(id) ?? 0, ...(persisted?.row_ids ?? [])))
       // Its connection goes a second or two after it says so; it's restarting till it's back.
       // (Heard only now, after a reconnect, the restart is over already.)
-      if (restarted && !openedSince(hermesOfChat(id), began ?? asked.get(id) ?? 0)) noteRestart(hermesOfChat(id))
+      if (restarted && !openedSince(hermesOfChat(id), began?.at ?? asked.get(id) ?? 0)) noteRestart(hermesOfChat(id))
       patch(id, (c) => {
         let items = callsOver(id, closeThinking(c.items), Date.now())
         const finalText = text.trim()
@@ -4637,9 +4825,9 @@ function onEvent(ev: GatewayEvent) {
         // after it, is answered next.)
         // (Or by the name it was sent under, where Hermes couldn't say its row when it took it.)
         const byRow = persisted?.user_row_id == null ? -1 : items.findIndex((i) => startsTurn(i) && rowOf(i) === persisted.user_row_id)
-        const named = byRow >= 0 || !sent ? byRow : items.findIndex((i) => startsTurn(i) && i.id === sent)
+        const answered = byRow >= 0 || !sent ? byRow : items.findIndex((i) => startsTurn(i) && i.id === sent)
         const start =
-          named >= 0 ? named : items.findLastIndex((i) => startsTurn(i) && !(i.kind === 'user' && i.rowId == null && began != null && i.at > began))
+          answered >= 0 ? answered : items.findLastIndex((i) => startsTurn(i) && !(i.kind === 'user' && i.rowId == null && began != null && i.at > began.at))
         const cut = items[start]
         // Its words go back in the box when it was stopped before the agent had begun on it, as those of one stopped
         // before it went do (deliver). So do those of what was to steer the reply and no step took in: Hermes drops
@@ -4647,10 +4835,13 @@ function onEvent(ev: GatewayEvent) {
         // (What's said on a call stays: the call follows it here, and listens again once it's stopped.)
         const unbegun = status === 'interrupted' && !persisted && NOT_BEGUN.test(text) && !begunElsewhere.has(id)
         const dropped = unbegun || (status === 'interrupted' && stopped)
+        // One waiting for its own turn goes on to it, but where a dashboard keeps the chats: that drops it with a reply
+        // stopped, on whichever device.
+        const lost = (i: ChatItem) => status === 'interrupted' && isHeld(i)
         const back = items.filter((i): i is Sent => {
           if (i.kind !== 'user' || spokenIds.has(i.id)) return false
           if (i === cut) return unbegun && i.rowId == null && !i.attachments
-          return dropped && !!i.steering && !i.pending && i.checkingAfter == null
+          return (lost(i) && !i.attachments) || (dropped && !!i.steering && !i.pending && i.checkingAfter == null)
         })
         const gone = new Set(back.map((i) => i.id))
         for (const mine of gone) {
@@ -4718,17 +4909,16 @@ function onEvent(ev: GatewayEvent) {
         const rowId = persisted?.user_row_id
         const asked = items[start]
         // (Not, where this turn's message is only guessed at, one of yours Hermes hasn't taken yet, or
-        // took into the turn under way, or for after the turn this is, or that waits for its own turn to
-        // name it: this turn isn't its.)
+        // took into the turn under way, or that waits for its own turn to name it: this turn isn't its.)
         const waits =
-          named < 0 &&
-          asked?.kind === 'user' &&
-          (unsent.has(asked.id) || joinedIn.has(asked.id) || !!held?.has(asked.id) || [...submitted.values()].includes(asked.id))
-        // (Named as one of yours, it's yours, though its start looked begun elsewhere: it waited behind a wake.)
+          answered < 0 && asked?.kind === 'user' && (unsent.has(asked.id) || joinedIn.has(asked.id) || !!asked.names)
+        // (Named as one of yours, it's yours, though its start looked begun elsewhere: it waited behind a wake. But
+        // where it was answered along with another's, what Hermes saved is both.)
+        const alone = (began?.names?.length ?? 1) === 1
         if (
           rowId != null &&
           !split &&
-          (!begunElsewhere.has(id) || (!!sent && asked?.kind === 'user' && asked.id === sent)) &&
+          (!begunElsewhere.has(id) || (alone && !!sent && asked?.kind === 'user' && asked.id === sent)) &&
           !waits &&
           !hiddenRows.get(id)?.has(rowId) &&
           (asked?.kind === 'user' || asked?.kind === 'wake') &&
@@ -4741,7 +4931,7 @@ function onEvent(ev: GatewayEvent) {
         // (Any other word: it didn't come to its end.)
         const ended = status === 'complete' || status === 'error' ? status : 'interrupted'
         return {
-          items: takeIn(items.filter((i) => !gone.has(i.id))),
+          items: takeIn(items.filter((i) => !gone.has(i.id)), (i) => isSteering(i) || lost(i)),
           ...(back.length && { returned: backInBox(c, back) }),
           claim: undefined,
           status: status === 'error' ? 'error' : 'idle',
@@ -4842,6 +5032,7 @@ function onEvent(ev: GatewayEvent) {
       return
 
     case 'session.info':
+      if (Array.isArray(payload.pending)) hearQueue(id, payload.pending as InQueue[])
       return patch(id, (c) => ({
         model: (payload.model as string) ?? c.model,
         provider: (payload.provider as string) ?? c.provider,
@@ -4935,23 +5126,36 @@ const isSide = (i: ChatItem) => i.kind === 'aside' || i.kind === 'command' || i.
 /** A message steering the reply under way that the agent hasn't taken in yet. */
 const isSteering = (i: ChatItem) => i.kind === 'user' && !!i.steering
 
-/** What the reply under way carries on past: what sits beside it, and a message it hasn't taken in yet. */
-export const besideReply = (i: ChatItem) => isSide(i) || isSteering(i)
+/** A message for after the reply under way, which is someone else's, waiting with Hermes for its own. */
+const isWaiting = (i: ChatItem): i is Sent => i.kind === 'user' && !!i.waits
+/** The same on a dashboard, which has no name for it, and answers all that wait as one. */
+const isHeld = (i: ChatItem): i is Sent => isWaiting(i) && !i.names
+
+/** What the reply under way carries on past: what sits beside it, and a message it hasn't taken in yet or won't. */
+export const besideReply = (i: ChatItem) => isSide(i) || isSteering(i) || isWaiting(i)
 
 /**
  * Messages steering the reply, taken in: by the agent's next step (Hermes
  * hands them over with what that step found), or by the reply's end (Hermes
  * answers them next, as a turn of their own). Either way what follows comes
  * after them, so they move after what came before, where they already show.
+ * So do the ones that waited for a turn of their own (`which`), as it begins.
  */
-function takeIn(items: ChatItem[]) {
-  if (!items.some(isSteering)) return items
+function takeIn(items: ChatItem[], which = isSteering) {
+  if (!items.some(which)) return items
   const taken = items.flatMap((i) => {
-    if (i.kind !== 'user' || !i.steering) return []
-    const { steering: _, ...message } = i
+    if (i.kind !== 'user' || !which(i)) return []
+    const { steering: _, waits: __, ...message } = i
     return [message]
   })
-  return [...items.filter((i) => !isSteering(i)), ...taken]
+  return [...items.filter((i) => !which(i)), ...taken]
+}
+
+/** Your message, its turn next: what has come in since you sent it was for the turn before, and goes ahead of it. */
+function asNext(items: ChatItem[], itemId: string) {
+  const at = items.findIndex((i) => i.id === itemId)
+  const last = items.findLastIndex((i) => !besideReply(i) && !(i.kind === 'user' && i.rowId == null))
+  return at < 0 || at > last ? items : [...items.slice(0, at), ...items.slice(at + 1, last + 1), items[at], ...items.slice(last + 1)]
 }
 
 /** This turn already shows the text: Hermes saved it before pausing (to ask you, say). */

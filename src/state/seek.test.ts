@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { ChatItem } from '@/features/chat/types'
+import type { ChatItem, Yours } from '@/features/chat/types'
 
 // A chat read a page at a time, newest page first, as Hermes sends it.
 const pages: ChatItem[][] = []
@@ -73,6 +73,12 @@ describe('finding the message a result was found in', () => {
   it('looks only at messages from whoever said it', () => {
     reading([user('u1', 'the pelican was the codeword'), said('a1', 'the pelican was the codeword')])
     expect(findRead('c', { snippet: 'the >>>pelican<<< was the codeword', role: 'user' }).id).toBe('u1')
+  })
+
+  it('goes to the one that holds it, of the messages Hermes answered as one', () => {
+    const [lunch, word] = [user('u1', 'And lunch?'), user('u1-1', 'The pelican was the codeword')] as Yours[]
+    reading([{ ...lunch, text: `${lunch.text}\n\n${word.text}`, parts: [lunch, word] }])
+    expect(findRead('c', { snippet: 'And lunch? The >>>pelican<<< was the codeword', role: 'user' }).id).toBe('u1-1')
   })
 
   it('finds a file the message carried by its name', () => {

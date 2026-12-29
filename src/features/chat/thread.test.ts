@@ -1,6 +1,7 @@
 import { createElement as h } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
+import { paying } from '@shared/approval-text.ts'
 import { Thread } from './thread'
 import type { ChatItem } from './types'
 
@@ -62,5 +63,29 @@ describe('an agent with nothing to say', () => {
     }
     expect(read([you, says('Sam can make it on Friday.\n\nNO_REPLY')])).toBe('Thanks! Sam can make it on Friday.')
     expect(read([you, says('No reply.')])).toBe('Thanks! No reply.')
+  })
+})
+
+describe('two devices writing in one chat', () => {
+  const you = (id: string, text: string, more: object = {}): ChatItem => ({ kind: 'user', id, text, at: 1, ...more })
+  const says = (id: string, text: string, streaming = false): ChatItem => ({ kind: 'assistant', id, text, streaming, at: 2 })
+  const drawn = (items: ChatItem[], busy = false) => renderToStaticMarkup(h(Thread, { items, busy, onAnswer: vi.fn(), onApprove: vi.fn() }))
+  const read = (html: string) => html.replace(/<time.*?<\/time>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+
+  it('gives each of the messages answered as one a bubble of its own', () => {
+    const both = you('m', 'And lunch?\n\nAnd dinner?', { names: ['a', 'b'], parts: [you('m', 'And lunch?'), you('m-1', 'And dinner?')] })
+    const html = drawn([both, says('r', 'Noon and seven.')])
+    expect(read(html)).toBe('And lunch? And dinner? Noon and seven.')
+    expect(html.match(/data-message="m[^"]*"/g)).toEqual(['data-message="m"', 'data-message="m-1"'])
+  })
+
+  it('keeps yours last while the other’s is answered', () => {
+    expect(read(drawn([you('theirs', 'And lunch?'), you('mine', 'And dinner?', { waits: true }), says('r', 'Noon.', true)], true))).toMatch(/^And lunch\? Noon\. .*And dinner\?$/)
+  })
+
+  it('still says a saved card was used, once the chat is opened again', () => {
+    const step: ChatItem = { kind: 'tool', id: 'step', name: 'browser_vault', label: 'Filled in the card', status: 'done', startedAt: 2, endedAt: 3 }
+    const used: ChatItem = { kind: 'approval', id: 'used', requestId: '', status: 'approved', ...paying({ card: '', host: 'www.bestbuy.com' }) }
+    expect(read(drawn([you('m', 'Buy it'), step, used, says('r', 'Paid.')]))).toMatch(/Card used · www\.bestbuy\.com Paid\.$/)
   })
 })

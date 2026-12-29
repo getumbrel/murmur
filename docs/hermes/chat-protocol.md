@@ -195,6 +195,11 @@ Recommended order on reconnect: `events.since` first (it fills the gap), then `s
 The official client parks live frames for a session while its replay is in flight and seq‑gates them
 afterwards (`json-rpc-gateway.ts`).
 
+Live events start before the answer to `session.resume` is here. With a gateway, Murmur also asks two more things
+before it takes that answer (`shared/chat-wire.ts`), and in those two round trips a reply can end, with `running:true`
+still in the answer, or the next one begin. So what comes meanwhile is kept, from the first turn that starts or ends,
+and heard after the answer (`heardEarly` in `src/state/chats.ts`).
+
 ### 1.7 Disconnect and orphan reaping  [live]
 
 - When a socket closes, its sessions are **detached**, not killed. A running turn **keeps running**: events go
@@ -501,7 +506,7 @@ cycle per model call.
 
 | event | payload | notes |
 |---|---|---|
-| `message.start` | none | A turn (or a queued turn) began. [live] |
+| `message.start` | `{turn_id, user_text?, user_submission_id?}` | A turn (or a queued turn) began. Since 1.1 it says what it answers ([§4.1](#41-while-a-turn-is-running--live)). [live, 1.0.0 to 1.1.2] |
 | `message.delta` | `{text, rendered?}` | Append `text`. The first delta of a segment often starts with `"\n\n"`. The server coalesces deltas into batches every 33 ms, so you may get several frames in the same tick. [live] |
 | `message.complete` | `{text, usage, status:"complete"\|"error"\|"interrupted", reasoning?, persisted_turn?, error?, recoverable?, error_surface?, warning?, partial?, billing?}` | **Authoritative final text, trimmed.** Replace the streamed buffer with it. In 2 of 2 checks it equalled the concatenated deltas, trimmed. [live] |
 | `message.interim` | `{text, already_streamed}` | Interim commentary sealed as its own segment, next to tool calls. [source; not observed] |
@@ -588,6 +593,35 @@ Murmur gives the words back on a Stop, so it keeps its own "send next" queue cli
 `src/state/chats.ts`): each item goes with `prompt.submit {queued:true}` only after `message.complete`.
 
 `session.active_list[].preview` shows the queued text while it waits.
+
+**Several messages can wait for the same reply to end**, from two devices, say. Hermes then answers them as one and
+saves them as one, with a blank line between. (1.0's gateway gives each a turn of its own.) How it says so depends on
+who keeps the chat [live, 1.0.0 to 1.1.2]:
+
+| | The dashboard | The gateway |
+|---|---|---|
+| The answer to `prompt.submit` | `{"status":"streaming","user_row_id":243}` if its turn starts, `{"status":"queued"}` if it waits | `{"status":"queued","submission_id":"…","admission_id":"…"}` either way |
+| What waits | Only in the rows: one row for all of it, among the steps of the reply under way, with `display_metadata._queued_prompt:true` | In `session.info`, sent again at every change, and in the answer to `session.resume`: `pending:[{input_id,status:"queued",steering,text}]`. `input_id` is the message's `submission_id` |
+| What a turn answers | `message.start {user_text}`, since 1.1, with the words of them all | Everything with `status:"started"` in the `session.info` right after `message.start` |
+| The saved row | No sign of how many it holds | `display_metadata.submission_ids`, or `submission_id` for one |
+
+News for the agent (a finished command, a helper back) that waited along is in the same message, and then each part has
+a label over it: `[User message]` or `[Internal notification, not user input]`. The pictures of them all are under the
+last one, where the gateway says whose they are: `[Attached to this message: image 2]`.
+
+The dashboard's row for what waits takes some care (`inTurn` in `src/state/chats.ts`):
+
+- As its turn starts, another row is saved for it, and only then does this one go. A read in between has both.
+- Sent at the same moment as what it waits for, it can be saved just ahead of that.
+- A Stop empties the queue, but the row stays, never answered.
+
+What's added to a reply under way (`session.steer`) from two devices at once is one `steer` row, a line each. Nothing
+tells the other devices of it: they have it once they read the chat again.
+
+So a device that only counts what it hears goes wrong when another writes at the same moment: the turn that starts may
+not be for the message sent from there. Murmur goes by the above (`taking` and `hearQueue` in `src/state/chats.ts`), and
+where a turn isn't only its own, reads the chat as it starts and once it's over. It closes what it tells the agent under
+your words (`END` in `shared/routines.ts`), as another message can come right after it.
 
 ### 4.2 Model, reasoning effort and fast mode per session  [live]
 

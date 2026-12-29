@@ -183,6 +183,38 @@ describe('a message Hermes saved again bare when it summarized the chat', () => 
   })
 })
 
+// (docs/hermes/chat-protocol.md, §4.1)
+describe('messages of yours that waited for the same turn as news for the agent', () => {
+  const NEWS = '[Internal notification, not user input]\n'
+  const with_ = (news: string, ...yours: string[]): SavedRow => ({
+    id: 12, role: 'user', timestamp: 1000, display_metadata: { submission_ids: ['a', 'b'] },
+    content: [...yours.map((text) => `[User message]\n${text}`), NEWS + news].join('\n\n'),
+  })
+
+  it('are yours, each on its own, under what woke the agent', () => {
+    const row = with_('[IMPORTANT: Background process proc_1 exited (exit code 0).\nCommand: make]', 'And lunch?', 'And dinner?')
+    expect([isYours(row), yoursOf(row)]).toEqual([false, 'And lunch?\n\nAnd dinner?'])
+    expect(kindOf(row)).toBe('process_complete')
+    expect(wakeItems(row, 'w', new Map())).toMatchObject([
+      { kind: 'wake', reason: 'command' },
+      { kind: 'user', rowId: 12, text: 'And lunch?\n\nAnd dinner?', parts: [{ text: 'And lunch?' }, { text: 'And dinner?' }] },
+    ])
+  })
+
+  it('leave the helpers the news brings back', () => {
+    const row = with_(REPORT, 'And lunch?')
+    expect(kindOf(row)).toBe('async_delegation_complete')
+    const items = wakeItems(row, 'w', errandsOf([dispatched(), row]))
+    expect(items[0]).toMatchObject({ reason: 'helpers', helpers: 2, failed: 1 })
+    expect(items.at(-1)).toMatchObject({ kind: 'user', text: 'And lunch?' })
+  })
+
+  it('are only yours with no news among them, whatever one says', () => {
+    const row: SavedRow = { id: 12, role: 'user', content: '[User message]\nIs what it says' }
+    expect([isYours(row), yoursOf(row)]).toEqual([true, '[User message]\nIs what it says'])
+  })
+})
+
 describe('errands', () => {
   it('are what each background delegate_task sent, by its id', () => {
     expect(errandsOf([dispatched()]).get('deleg_d390b76f')).toEqual({

@@ -5,6 +5,7 @@
 
 import { create } from 'zustand'
 import type { ChatItem } from '@/features/chat/types'
+import { apiece } from '@/features/media/parse'
 import { getChat, loadOlder } from '@/state/chats'
 import type { SearchResult } from '@/state/search'
 
@@ -139,7 +140,7 @@ type Best = { id: string; fit: number }
 function search(chatId: string, needle: Needle, role: Found['role'], looked: Set<string>, best?: Best) {
   const keys = needle.words.filter((_, i) => needle.marked[i])
   // Newest first, so of two that hold as much, the newer one wins.
-  for (const item of [...(getChat(chatId)?.items ?? [])].reverse()) {
+  for (const item of apiece(getChat(chatId)?.items ?? []).reverse()) {
     if (looked.has(item.id)) continue
     looked.add(item.id)
     const text = textOf(item, role)

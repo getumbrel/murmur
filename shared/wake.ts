@@ -104,6 +104,26 @@ const TASKS =
 /** What a message says without the task list, which Hermes can put after a message of yours. */
 export const withoutTasks = (text: string) => text.replace(TASKS, '')
 
+/**
+ * What Hermes answers as one when messages of yours and news for the agent waited for the same turn: each part under
+ * its label (gateway/session_queue_batch.py, `_join`; on a dashboard, tui_gateway/session_auto_continue.py, with all
+ * of yours under one).
+ */
+const LABEL = /^\[(User message|Internal notification, not user input)\]\n+/
+const PARTS = /\n\n(?=\[(?:User message|Internal notification, not user input)\]\n)/
+/** Your pictures, under it all. */
+const PICTURES = /(?:\n@image:[^\n]+)*$/
+
+/** Such a message, apart: the news, and what you wrote. */
+function labelled(text: string) {
+  if (!LABEL.test(text)) return undefined
+  const pictures = PICTURES.exec(text)![0]
+  const parts = text.slice(0, text.length - pictures.length).split(PARTS)
+  const under = (label: string) => parts.flatMap((part) => (LABEL.exec(part)?.[1] === label ? [part.replace(LABEL, '')] : [])).join('\n\n')
+  const [words, yours] = [under('Internal notification, not user input'), under('User message')]
+  return words && yours ? { words, yours: yours + pictures, exact: true } : undefined
+}
+
 const isAside = (text: string) => ASIDE.test(text) || text.trim() === OUT_OF_STEPS || (!!text && !withoutTasks(text).trim())
 
 /**
@@ -113,8 +133,8 @@ const isAside = (text: string) => ASIDE.test(text) || text.trim() === OUT_OF_STE
  * is shown without the summary (`display_content`) and without its mark
  * (`_project_for_display`). Either way a wake would read as yours. A bare one
  * is Hermes's by how Hermes words it, a folded one by the notes it keeps. So
- * is a wake Hermes joined your next message onto (`joined`): it keeps the
- * wake's notes and words, but not its mark.
+ * is a wake Hermes joined a message of yours with (`joined`): it keeps the
+ * wake's words, but not its mark.
  */
 export function kindOf(row: Marked): string | undefined {
   if (row.display_kind) return row.display_kind
@@ -124,9 +144,11 @@ export function kindOf(row: Marked): string | undefined {
   const folded = typeof row.display_content === 'string' && holdsSummary(row)
   if (!bare && !folded && !joined(row)) return undefined
   const words = folded ? row.display_content : row.content
-  const text = typeof words === 'string' ? words.trimStart() : ''
+  const shown = typeof words === 'string' ? words.trimStart() : ''
+  const news = labelled(shown)?.words
+  const text = news ?? shown
   if (typeof notes.delegation_id === 'string' && notes.delegation_id) return 'async_delegation_complete'
-  if (ITS_OWN.some((key) => notes[key] != null))
+  if (news || ITS_OWN.some((key) => notes[key] != null))
     return text.startsWith(HELPERS_BACK) ? 'async_delegation_complete' : COMMAND_DONE.test(text) ? 'process_complete' : 'internal_notification'
   if (bare && HELPERS_HEAD.test(text)) return 'async_delegation_complete'
   if (bare && COMMAND_HEAD.test(text)) return 'process_complete'
@@ -163,15 +185,16 @@ export function absorbedOf(row: Pick<SavedRow, 'absorbed_message_uids'>): string
 }
 
 /**
- * Whether Hermes joined messages of yours onto this one: a wake nothing
- * answered, and what you wrote next, become one message under the wake's id,
- * the wake's words first and yours after a blank line, with the wake's mark
- * dropped on purpose (session_rules/turns.py, `_merge_consecutive_users`).
- * It's saved so once Hermes summarizes the chat, often as the only copy of
- * either. (One that keeps its mark took in only another marked message.)
+ * Whether Hermes joined messages of yours with a wake. Those that waited for
+ * the same turn it answers as one (`labelled`). And a wake nothing answered,
+ * and what you wrote next, become one message under the wake's id, the wake's
+ * words first and yours after a blank line, with the wake's mark dropped on
+ * purpose (session_rules/turns.py, `_merge_consecutive_users`): it's saved so
+ * once Hermes summarizes the chat, often as the only copy of either. (One
+ * that keeps its mark took in only another marked message.)
  */
-export const joined = (row: Pick<SavedRow, 'absorbed_message_uids' | 'display_kind'>) =>
-  !row.display_kind && absorbedOf(row).length > 0
+export const joined = (row: Pick<SavedRow, 'absorbed_message_uids' | 'display_kind' | 'content' | 'display_content'>) =>
+  !row.display_kind && (absorbedOf(row).length > 0 || !!labelled(shownOf(row)))
 
 // Hermes's messaging gateway ends what it writes in your name with a note to the agent
 // (gateway/run_notifications.py, `_mark_internal_notification`): its words end there. Its other ways
@@ -185,8 +208,8 @@ const BLOCK =
 const OUTPUT = /^(?:Output|Matched output|Output since last heartbeat):$/gm
 
 /**
- * A wake Hermes joined your next message onto, apart: its words, and yours.
- * Where Hermes's note ends its words, exactly (`exact`). Without it, yours
+ * A wake Hermes joined a message of yours with, apart: its words, and yours.
+ * Where Hermes labels them, or its note ends its words, exactly (`exact`). Without it, yours
  * begin at the first blank line Hermes's own can't come before (past the
  * report's last part, or the bracket closing a command's output): nothing of
  * yours is left out, though a helper's last words may come with it.
@@ -194,6 +217,8 @@ const OUTPUT = /^(?:Output|Matched output|Output since last heartbeat):$/gm
 export function unjoin(row: SavedRow) {
   if (!joined(row)) return undefined
   const text = shownOf(row)
+  const parts = labelled(text)
+  if (parts) return parts
   const note = NOTE.exec(text)
   let from = note ? note.index + note[0].length : 0
   if (!note || !text.startsWith('\n\n', from)) {
@@ -205,6 +230,12 @@ export function unjoin(row: SavedRow) {
   return { words: text.slice(0, end), yours: text.slice(end + 2), exact: !!note && end === from }
 }
 
+/** What a message of yours was sent under: each name, where Hermes answered several as one. */
+export function namesOf(row: Pick<SavedRow, 'display_metadata'>): string[] {
+  const { submission_ids: all, submission_id: first } = record(row.display_metadata) ?? {}
+  return (Array.isArray(all) && all.length ? all : [first]).filter((name): name is string => typeof name === 'string' && !!name)
+}
+
 /** Your words in a message: all of one of yours, and yours in a wake Hermes joined them onto. */
 export function yoursOf(row: SavedRow): string | undefined {
   if (roleOf(row) !== 'user') return undefined
@@ -213,7 +244,7 @@ export function yoursOf(row: SavedRow): string | undefined {
 }
 
 /** A message's words as shown: with Hermes's summary of the chat folded in, without it. */
-const shownOf = (row: SavedRow) => (typeof row.display_content === 'string' ? row.display_content : textOf(row.content))
+const shownOf = (row: Pick<SavedRow, 'content' | 'display_content'>) => (typeof row.display_content === 'string' ? row.display_content : textOf(row.content))
 
 /** A wake's own words: without the summary, and without yours where Hermes joined them on. */
 export const wordsOf = (row: SavedRow) => unjoin(row)?.words ?? shownOf(row)

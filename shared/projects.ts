@@ -14,7 +14,7 @@
 //   ::project{name="Kitchen" icon="home" know="Budget is $18,000 | Done by May"}
 //   ::chat{title="Compare ovens" brief="…"}
 
-import { CARD_NOTE, MARK, NOTE } from './routines.ts'
+import { CARD_NOTE, END, MARK, MARKS, NOTE, noteOf } from './routines.ts'
 
 /** The first Hermes that keeps a chat in its project, and says which agents are in one. */
 export const PROJECTS_SINCE = '1.0.8'
@@ -184,11 +184,16 @@ const IN_A_ROW = 6
 
 /** Whether what search found (">>>word<<<" in the words around it) is what Murmur told the agent, not something said in the chat. */
 export function toldNotSaid(snippet: string) {
-  const mark = snippet.indexOf(MARK)
-  if (mark >= 0) return snippet.indexOf('>>>') > mark
-  const words = snippet.replace(/>>>|<<<|\.\.\./g, '').trim().split(/\s+/)
-  const told = ours()
-  return words.some((_, i) => i + IN_A_ROW <= words.length && told.includes(words.slice(i, i + IN_A_ROW).join(' ')))
+  const words = snippet.replace(/>>>|<<</g, '')
+  const at = snippet.indexOf('>>>')
+  // Inside a note: the nearest mark before it opens one, or, cut off before that, the nearest after it closes one.
+  const marks = [...words.matchAll(MARKS)]
+  const before = marks.findLast((m) => m.index <= at)
+  if (before) return before[0] === MARK || at < before.index + END.length
+  const after = marks.find((m) => m.index > at)
+  if (after) return after[0] === END
+  const [some, told] = [words.replaceAll('...', '').trim().split(/\s+/), ours()]
+  return some.some((_, i) => i + IN_A_ROW <= some.length && told.includes(some.slice(i, i + IN_A_ROW).join(' ')))
 }
 
 /** The project a chat is in, and its notes. */
@@ -207,11 +212,11 @@ export type Told = { project: string; notes: number; chats?: number; mates?: str
 export const matesKey = (ids: string[]) => ids.toSorted().join()
 
 const upTo = ({ project, notes, chats, mates }: Told) => `(Told of ${project} up to ${Math.ceil(notes)} ${chats === undefined ? '-' : Math.ceil(chats)} ${mates})`
-const UP_TO = /^\(Told of (\S+) up to (\d+) (\d+|-) (\S+)\)$/m
+const UP_TO = /^\(Told of (\S+) up to (\d+) (\d+|-) (\S+)\)$/gm
 
-/** What a message told its chat of its project, as stored. */
+/** What a message told its chat of its project, as stored: the last of it, where it's several. */
 export function toldBy(raw: string): Told | undefined {
-  const told = raw.includes(MARK) && UP_TO.exec(raw)
+  const told = raw.includes(MARK) && [...raw.matchAll(UP_TO)].at(-1)
   return told ? { project: told[1], notes: Number(told[2]), chats: told[3] === '-' ? undefined : Number(told[3]), mates: told[4] } : undefined
 }
 
@@ -236,14 +241,15 @@ export const firstMessage = ({ brief }: Ask, place: { project: string; name: str
   [
     brief,
     '',
-    MARK,
-    `Started from chat ${from.agent}/${from.chat}.`,
-    `${own ? 'You asked for this chat yourself, from another one' : 'Another agent asked you for this, from their chat'}. The person may not be around, so get as far as you can without asking, and end with what you found or did in a sentence or two, then the details. Don’t start further chats from here.`,
-    '',
-    ...notesOf(place, notes),
-    ...keeping(place.folder),
-    '',
-    upTo({ project: place.project, notes: 0, mates: matesKey(place.mates) }),
+    noteOf([
+      `Started from chat ${from.agent}/${from.chat}.`,
+      `${own ? 'You asked for this chat yourself, from another one' : 'Another agent asked you for this, from their chat'}. The person may not be around, so get as far as you can without asking, and end with what you found or did in a sentence or two, then the details. Don’t start further chats from here.`,
+      '',
+      ...notesOf(place, notes),
+      ...keeping(place.folder),
+      '',
+      upTo({ project: place.project, notes: 0, mates: matesKey(place.mates) }),
+    ]),
   ].join('\n')
 
 /** The chat that started this one, from its first message as stored. */

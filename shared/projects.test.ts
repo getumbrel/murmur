@@ -45,6 +45,11 @@ it('tells what Murmur said to the agent from what was said in the chat', () => {
   expect(toldNotSaid('We’re planning a >>>trip<<<, starting in Lisbon')).toBe(false)
   expect(toldNotSaid('...This chat is in Murmur. A >>>routine<<< you schedule from it with...')).toBe(true)
   expect(toldNotSaid('...Show such things here in Markdown (a >>>table<<<, a list), or as...')).toBe(true)
+  // Another message of yours can be under it, and one of theirs, and another note.
+  expect(toldNotSaid('- The oven is 60 cm\n--- End from Murmur ---\n\nAnd the >>>hob<<<?')).toBe(false)
+  expect(toldNotSaid('--- From Murmur ---\n- The oven is 60 cm\n--- End from Murmur ---\n\nAnd the >>>hob<<<?\n\n--- From Murmur ---')).toBe(false)
+  expect(toldNotSaid('...the >>>oven<<< is 60 cm\n--- End from Murmur ---\n\nAnd the hob?')).toBe(true)
+  expect(toldNotSaid('The oven is 60 cm\n--- >>>End<<< from Murmur ---')).toBe(true)
 })
 
 it('hears an ask with inches in it, however long the brief', () => {

@@ -9,7 +9,7 @@ import { cardsIn } from '@/features/chat/plugin-card'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { createChat, getChat, leaveChat, openChat, send, wireChats } from '@/state/chats'
 import { proseOf } from '@shared/message.ts'
-import { CARD_NOTE } from '@shared/routines.ts'
+import { along } from '@shared/routines.ts'
 import { MODEL, api, connect, modelRequests, q } from './client'
 import { toolsTag } from './fake-model'
 
@@ -51,7 +51,7 @@ it('reads as its words, now and later, and the agent hears what to use instead',
   const first = `Where did my money go? ${toolsTag([{ name: 'tool_call', args: { calls: [present] } }])} [[say: Here you go:\n\n::richui{id="ru-9f2c41d07ab3"}]]`
   const id = await createChat('default')
   await ask(id, first)
-  expect(await ask(id, 'And in words?')).toBe(`And in words?\n\n--- From Murmur ---\n${CARD_NOTE}`)
+  expect(await ask(id, 'And in words?')).toBe(`And in words?\n\n${along({ found: [], card: true })}`)
   // Said once: the reply since had no card in it.
   expect(await ask(id, 'Thanks')).toBe('Thanks')
 

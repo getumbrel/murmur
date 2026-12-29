@@ -396,11 +396,38 @@ export function couldntRun(why: string, times = 1) {
 // message again. Once in a chat, it also says how routines report here.
 
 export const MARK = '--- From Murmur ---'
+/** Closes it: another message of yours can come right after, as Hermes keeps those that waited together as one (docs/hermes/chat-protocol.md, §4.1). */
+export const END = '--- End from Murmur ---'
 
-/** What Murmur added to a message, up to whatever Hermes added after it. */
-export const ALONG = new RegExp(
-  `\\n*${MARK}[\\s\\S]*?(?=\\n--- Attached Context ---|\\n--- Context Warnings ---|\\n*Umbrel Runtime Context:|\\n*\\[Image attached at:|\\n@image:|$)`,
-)
+export const MARKS = new RegExp(`${MARK}|${END}`, 'g')
+
+/** What Murmur tells the agent under your words. (Nothing in it closes it, or opens another.) */
+export const noteOf = (lines: string[]) => [MARK, ...lines.map((line) => line.replace(MARKS, '')), END].join('\n')
+
+/** The last words of a note from before they were closed, unless more of Murmur's come after. (What a routine reported can end in any.) */
+const LAST_WORDS =
+  /(?:go somewhere else\.|mention this to them\.|or a one-off task\.|\n\(Told of [^\n]+\))(?=\n\n(?!Your routine “|\(\d+ earlier |This chat is |The chat “|If this chat |\(Told of ))/
+/** Where what Hermes adds under a message begins. */
+export const ADDED = /\n--- Attached Context ---|\n--- Context Warnings ---|\n*Umbrel Runtime Context:|\n*\[Image attached at:|\n@image:/
+
+/** Where such a note ends: with its own last words, at what Hermes added, or with the message. */
+function endOf(note: string) {
+  const last = LAST_WORDS.exec(note)
+  if (last) return last.index + last[0].length
+  const added = note.search(ADDED)
+  return added < 0 ? note.length : added
+}
+
+/** A message as stored, or any part of one, without what Murmur added to it. */
+export const withoutNotes = (stored: string) =>
+  stored
+    .split(MARK)
+    .map((part, n, { length }) => {
+      const end = part.lastIndexOf(END)
+      const rest = end >= 0 ? part.slice(end + END.length) : n ? part.slice(endOf(part)) : part
+      return n < length - 1 ? rest.replace(/\n+$/, '') : rest
+    })
+    .join('')
 
 /** The note on how routines report here, in a message as stored. */
 export const toldIn = (raw: string) => raw.includes(MARK) && raw.includes(NOTE)
@@ -425,7 +452,7 @@ export type Carried = { routine: string; when: string; text: string; failed?: bo
  */
 export function along({ found, note = false, card = false, more = [] }: { found: Carried[]; note?: boolean; card?: boolean; more?: string[] }) {
   if (!found.length && !note && !card && !more.length) return ''
-  const lines = [MARK]
+  const lines: string[] = []
   if (note) lines.push(NOTE)
   if (card) lines.push(CARD_NOTE)
   const shown = found.slice(-ALONG_LIMIT.findings)
@@ -436,7 +463,7 @@ export function along({ found, note = false, card = false, more = [] }: { found:
     lines.push('', `Your routine “${f.routine}” ${said}:`, text)
   }
   for (const text of more) lines.push('', text)
-  return lines.join('\n')
+  return noteOf(lines)
 }
 
 /**

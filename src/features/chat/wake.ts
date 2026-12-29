@@ -10,8 +10,8 @@
 
 import type { ChatItem, WakeReason } from './types'
 import { ENDED, WHY } from './live'
-import { absorbedOf, isYours, joined, kindOf, record, unjoin, wordsOf, type Marked, type SavedRow } from '@shared/wake.ts'
-import { parseUserMessage } from '@/features/media/parse'
+import { absorbedOf, isYours, joined, kindOf, namesOf, record, unjoin, wordsOf, type Marked, type SavedRow } from '@shared/wake.ts'
+import { yoursIn } from '@/features/media/parse'
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
 
@@ -38,24 +38,14 @@ export function wakeReason(row: Marked, answered = false): WakeReason | undefine
 }
 
 /**
- * Your message in a wake Hermes joined it onto, as yours; the message (its row) is yours too.
+ * Your message in a wake Hermes joined it with, as yours; the message (its row) is yours too.
  * None where it's shown on its own (`kept`: the ids of messages of yours that are).
  */
-function yoursIn(row: SavedRow, id: string, kept?: ReadonlySet<string>): Of<'user'>[] {
-  if (kept && absorbedOf(row).every((uid) => kept.has(uid))) return []
-  const { text, attachments } = parseUserMessage(unjoin(row)?.yours ?? '')
-  if (!text && !attachments.length) return []
-  const at = (row.timestamp ?? 0) * 1000
-  return [
-    {
-      kind: 'user',
-      id: `${id}-you`,
-      text,
-      at,
-      ...(attachments.length && { attachments }),
-      ...(row.id != null && { rowId: row.id }),
-    },
-  ]
+function yoursWith(row: SavedRow, id: string, kept?: ReadonlySet<string>): Of<'user'>[] {
+  const taken = absorbedOf(row)
+  if (kept && taken.length && taken.every((uid) => kept.has(uid))) return []
+  const yours = yoursIn(unjoin(row)?.yours ?? '', { id: `${id}-you`, at: (row.timestamp ?? 0) * 1000, names: namesOf(row) })
+  return yours ? [{ ...yours, ...(row.id != null && { rowId: row.id }) }] : []
 }
 
 type Json = Record<string, unknown>
@@ -340,7 +330,7 @@ export function wakeItems(
   const reason = wakeReason(row, answered)
   if (!reason) return []
   const at = (row.timestamp ?? 0) * 1000
-  const yours = yoursIn(row, id, kept)
+  const yours = yoursWith(row, id, kept)
   const wake: Of<'wake'> = { kind: 'wake', id, reason, at, ...(!yours.length && { rowId: row.id }) }
   if (reason !== 'helpers') return [wake, ...yours]
   const early = earlyOf(row)

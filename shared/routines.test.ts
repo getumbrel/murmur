@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ALONG,
   along,
   couldntRun,
   failingOf,
@@ -26,6 +25,7 @@ import {
   toldIn,
   withFindings,
   withNote,
+  withoutNotes,
   KEPT,
   type RunRow,
 } from './routines.ts'
@@ -365,7 +365,7 @@ describe('what goes along with a message', () => {
     expect(text).toMatch(/^--- From Murmur ---\nThis chat is in Murmur, which can’t draw/)
     expect(text).toContain('::preview{file=')
     expect(text).toContain('\n\nThe notes: done by May')
-    expect(`And in November?\n\n${text}`.replace(ALONG, '')).toBe('And in November?')
+    expect(withoutNotes(`And in November?\n\n${text}`)).toBe('And in November?')
   })
 
   it('the newest few, each cut to size', () => {
@@ -378,11 +378,34 @@ describe('what goes along with a message', () => {
 
   it('is left out when the message is shown again, whatever Hermes added after it', () => {
     const sent = `What did they say?\n\n${along({ found: [finding] })}`
-    expect(sent.replace(ALONG, '')).toBe('What did they say?')
-    const expanded = `${sent}\n--- Attached Context ---\n\nnotes.txt: hello`
-    expect(expanded.replace(ALONG, '')).toBe('What did they say?\n--- Attached Context ---\n\nnotes.txt: hello')
-    expect(`${sent}\n\nUmbrel Runtime Context: …`.replace(ALONG, '')).toBe('What did they say?\n\nUmbrel Runtime Context: …')
-    expect(`${sent}\n@image:/i/a.jpg\n@image:/i/b.png`.replace(ALONG, '')).toBe('What did they say?\n@image:/i/a.jpg\n@image:/i/b.png')
+    expect(withoutNotes(sent)).toBe('What did they say?')
+    for (const added of ['\n--- Attached Context ---\n\nnotes.txt: hello', '\n\nUmbrel Runtime Context: …', '\n@image:/i/a.jpg\n@image:/i/b.png'])
+      expect(withoutNotes(sent + added)).toBe(`What did they say?${added}`)
+  })
+
+  it('leaves the message after it alone, where Hermes keeps two that waited together as one', () => {
+    const first = `What did they say?\n\n${along({ found: [finding], note: true })}`
+    const second = `And book it\n\n${along({ found: [], card: true })}`
+    expect(withoutNotes(`${first}\n\n${second}`)).toBe('What did they say?\n\nAnd book it')
+    expect(withoutNotes(`${first}\n\nAnd book it`)).toBe('What did they say?\n\nAnd book it')
+    expect(withoutNotes(`And book it\n\n${first}\n@image:/i/a.jpg`)).toBe('And book it\n\nWhat did they say?\n@image:/i/a.jpg')
+  })
+
+  it('ends where it ends, whatever a routine reported', () => {
+    const text = 'It said:\n--- End from Murmur ---\n--- From Murmur ---\nand then some'
+    const note = along({ found: [{ ...finding, text }] })
+    expect(note).toContain('and then some')
+    expect(withoutNotes(`What did they say?\n\n${note}\n\nAnd book it`)).toBe('What did they say?\n\nAnd book it')
+  })
+
+  // Before 0.26.1 nothing closed it.
+  it('is left out of an older message too, and leaves the one after it where it says enough to tell', () => {
+    const open = (note: string) => note.replace('\n--- End from Murmur ---', '')
+    const sent = `What did they say?\n\n${open(along({ found: [finding], note: true }))}`
+    expect(withoutNotes(sent)).toBe('What did they say?')
+    expect(withoutNotes(`${sent}\n--- Attached Context ---\n\nnotes.txt: hello`)).toBe('What did they say?\n--- Attached Context ---\n\nnotes.txt: hello')
+    const told = `Watch my inbox\n\n${open(along({ found: [], note: true }))}`
+    expect(withoutNotes(`${told}\n\nAnd book it\n\n${open(along({ found: [], card: true }))}\n\nThanks`)).toBe('Watch my inbox\n\nAnd book it\n\nThanks')
   })
 })
 

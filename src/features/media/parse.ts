@@ -1,9 +1,10 @@
 // What the person attached, as stored in history. (What agents deliver inside
 // their replies is read by shared/message.ts, which the server uses too.)
 
-import type { UserAttachment } from '@/features/chat/types'
+import type { ChatItem, UserAttachment, Yours } from '@/features/chat/types'
 import { scoped } from '@/hermes/instance'
-import { asSent, attachedIn, wordsIn } from '@shared/said.ts'
+import { ADDED } from '@shared/routines.ts'
+import { asSent, attachedIn, ITS_PICTURES, wordsIn } from '@shared/said.ts'
 export type { UserAttachment }
 
 const nameOf = (path: string) =>
@@ -115,6 +116,73 @@ export function parseUserMessage(
   }
   return { text: wordsIn(raw, attachments.some((a) => a.kind === 'image')), attachments }
 }
+
+type Stored = { id: string; at: number; pictures?: string[]; names?: string[]; steered?: boolean }
+
+/**
+ * A saved message of yours as the thread shows it: each on its own, where Hermes answered several as one (`names` is
+ * what each was sent under).
+ */
+export function yoursIn(stored: string, { id, at, pictures, names = [], steered }: Stored): Yours | undefined {
+  const as = (id: string, { text, attachments }: ReturnType<typeof parseUserMessage>, names: string[]): Yours => ({
+    kind: 'user', id, text, at, ...(attachments.length && { attachments }), ...(names.length && { names }), ...(steered && { steered }),
+  })
+  const whole = as(id, parseUserMessage(stored, pictures), names)
+  if (!whole.text && !whole.attachments) return undefined
+  const parts = apart(stored, names.length, steered ? '\n' : '\n\n', pictures)?.map((part, n) => as(n ? `${id}-${n}` : id, part, [names[n]]))
+  return parts ? { ...whole, parts } : whole
+}
+
+/** What comes ahead of a message's words, a blank line between: its files, or a passage it answers. */
+const AHEAD = /^(?:@file:.+|>.*)(?:\n(?:@file:.+|>.*))*$/
+
+/**
+ * Each of `count` messages Hermes keeps as one, with this `between` them: those that waited for the same turn, a blank
+ * line, and those that steered a reply at once, a new line (docs/hermes/chat-protocol.md, §4.1). None where it can't be
+ * told which words are whose, as a message can have lines of its own, or which pictures.
+ */
+function apart(stored: string, count: number, between: string, pictures?: string[]) {
+  if (count < 2) return undefined
+  const raw = asSent(stored)
+  const under = raw.search(ADDED)
+  const messages: string[] = []
+  let ahead = ''
+  for (const block of (under < 0 ? raw : raw.slice(0, under)).trim().split(between)) {
+    ahead += (ahead && between) + block
+    if (!block.trim() || AHEAD.test(block)) continue
+    messages.push(ahead)
+    ahead = ''
+  }
+  if (ahead || messages.length !== count) return undefined
+  // Pictures are all kept under the last of them.
+  const all = parseUserMessage(under < 0 ? '' : raw.slice(under), pictures).attachments.filter((a) => a.kind === 'image')
+  let placed = 0
+  const parts = messages.map((message) => {
+    const { text, attachments } = parseUserMessage(message)
+    const its = [...message.matchAll(ITS_PICTURES)].flatMap(([, which]) => which.match(/\d+/g)!.flatMap((n) => all[Number(n) - 1] ?? []))
+    placed += its.length
+    return { text, attachments: [...its, ...attachments] }
+  })
+  return placed === all.length ? parts : undefined
+}
+
+const pieces = new WeakMap<Yours, Yours[]>()
+
+/**
+ * A chat's items as they're read, with each of the messages Hermes answered as one on its own. What's said of them all
+ * goes with the first (the reply they cut short) or the last (what the agent reacted with).
+ */
+export const apiece = (items: ChatItem[]) =>
+  items.flatMap<ChatItem>((item) => {
+    if (item.kind !== 'user' || !item.parts) return item
+    const { parts, stoppedAfter, reactions } = item
+    let each = pieces.get(item)
+    if (!each) {
+      each = parts.map((part, n) => ({ ...part, ...(!n && { stoppedAfter }), ...(n === parts.length - 1 && { reactions }) }))
+      pieces.set(item, each)
+    }
+    return each
+  })
 
 // ── Replying to a part of what the agent said ───────────────────────────────
 // A passage goes to Hermes as plain Markdown, a blockquote above your words,

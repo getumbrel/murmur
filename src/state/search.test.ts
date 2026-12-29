@@ -1,6 +1,7 @@
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/hermes/rest'
+import { along } from '@shared/routines.ts'
 import { parseSnippet, quoteOf, searchActions, searchAgent, useSearchStore } from './search'
 
 it('keeps a search begun in the sidebar open when Home takes over', () => {
@@ -145,6 +146,16 @@ describe('a hit in what Hermes told the agent in the middle of a reply', () => {
     // The agent's words are its own where Hermes put its summary after them and saved them as yours.
     const kept = { role: 'user', content: 'Two hotels.\n\n[END OF PRIOR CONTEXT…', display_content: 'Two hotels.', finish_reason: 'stop' }
     expect((await find('hotels', '...Shortlist >>>hotels<<< near the tram (in_progress)\n...', [kept])).shows).toBe('agent: Two hotels.')
+  })
+
+  it('is what you said where it’s under what Murmur told the agent, and shows nothing of that', async () => {
+    const note = (text: string) => `${along({ found: [], more: [text] })}\n\n`
+    for (const [snippet, shows] of [
+      [`What fits?\n\n${note('- The oven is 60 cm')}And the >>>hob<<<?`, 'you: What fits? And the hob?'],
+      ['...The oven is 60 cm\n--- End from Murmur ---\n\nAnd the >>>hob<<<?', 'you: And the hob?'],
+      ['Is >>>Murmur<<< on the hob?\n\n--- From >>>Murmur<<< ---\n- The oven is 60 cm...', 'you: Is Murmur on the hob?'],
+    ])
+      expect(await find('hob', snippet, [])).toEqual({ shows, chatRead: false })
   })
 
   it('isn’t one when nobody said it', async () => {

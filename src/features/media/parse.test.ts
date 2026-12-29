@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/hermes/instance', () => ({ scoped: (key: string) => key }))
 
-const { fileRef, parseUserMessage, picturesIn, rememberUpload } = await import('./parse')
+const { fileRef, parseUserMessage, picturesIn, rememberUpload, yoursIn } = await import('./parse')
+const { along } = await import('@shared/routines.ts')
 
 describe('a photo read back from history', () => {
   const read = (path: string) => parseUserMessage(`[Image attached at: ${path}]`).attachments[0].name
@@ -129,6 +130,43 @@ it('leaves out the task list Hermes can put after a message, and takes no file f
 })
 
 const { splitQuotes, tidyQuote, withQuotes } = await import('./parse')
+
+// (docs/hermes/chat-protocol.md, §4.1)
+describe('messages Hermes answered as one', () => {
+  const read = (stored: string, names: string[], more: object = {}) => yoursIn(stored, { id: 'm', at: 1, names, ...more })
+  const each = (stored: string, names: string[], more: object = {}) =>
+    read(stored, names, more)!.parts?.map(({ text, attachments = [], names }) => [text, ...attachments.map((a) => a.name), ...names!])
+  const told = (note: object) => `\n\n${along({ found: [], ...note })}`
+
+  it('are each on their own, without what Murmur told the agent under any of them', () => {
+    const stored = `And lunch?${told({ note: true })}\n\nAnd dinner?${told({ card: true })}`
+    expect(each(stored, ['theirs', 'mine'])).toEqual([['And lunch?', 'theirs'], ['And dinner?', 'mine']])
+    expect(read(stored, ['theirs', 'mine'])).toMatchObject({ id: 'm', text: 'And lunch?\n\nAnd dinner?', names: ['theirs', 'mine'] })
+  })
+
+  it('have their own files, and the passage each answers', () => {
+    const stored = '@file:attachments/menu.pdf\n\nIs this open?\n\n> Day one: Alfama.\n\nWhy there?'
+    expect(each(stored, ['a', 'b'])).toEqual([['Is this open?', 'menu.pdf', 'a'], ['> Day one: Alfama.\n\nWhy there?', 'b']])
+  })
+
+  it('have their own pictures, which Hermes keeps under the last', () => {
+    const under = '\n\n[Image attached at: /opt/data/images/menu.jpg]\n[Image attached at: /opt/data/images/tram.jpg]'
+    const stored = `Is this open?\n[Attached to this message: image 1]\n\nAnd this one?\n[Attached to this message: image 2]${under}`
+    expect(each(stored, ['a', 'b'])).toEqual([['Is this open?', 'menu.jpg', 'a'], ['And this one?', 'tram.jpg', 'b']])
+    // Whose they are isn't said: all of it is one.
+    expect(read(`Is this open?\n\nAnd this one?${under}`, ['a', 'b'])).toMatchObject({ text: 'Is this open?\n\nAnd this one?', attachments: [{ name: 'menu.jpg' }, { name: 'tram.jpg' }] })
+    expect(each(`Is this open?\n\nAnd this one?${under}`, ['a', 'b'])).toBeUndefined()
+  })
+
+  it('that changed a reply’s course at once are a line each', () => {
+    expect(each('No fish\nNor meat', ['a', 'b'], { steered: true })).toEqual([['No fish', 'a'], ['Nor meat', 'b']])
+  })
+
+  it('stay one where it can’t be told which words are whose', () => {
+    for (const [stored, names] of [['And lunch?\n\nOutside, if it’s warm\n\nAnd dinner?', ['a', 'b']], ['And lunch?\n\nOutside', ['a']], ['And lunch?\n\nOutside', []]] as const)
+      expect(read(stored, [...names])).toMatchObject({ text: stored }), expect(each(stored, [...names])).toBeUndefined()
+  })
+})
 
 describe('replying to a part of a reply', () => {
   it('sends the passage as a blockquote, a blank line, then your words', () => {

@@ -103,8 +103,9 @@ it.each([true, false])('keeps both replies in order when two devices send togeth
   const streaming = getChat(id)!.items.at(-1)!.id
   get.mockResolvedValue({ messages: rows })
   if (first) {
+    // The read has this reply too, whole, as it's still being written here.
     land()
-    await until(() => expect(getChat(id)!.items.some((i) => i.kind === 'assistant' && i.rowId === 14)).toBe(true))
+    await until(() => expect(getChat(id)!.items.map((i) => 'text' in i && i.text)).toEqual(rows.map((r) => r.content)))
   }
   emit('message.complete', { text: 'More milk', persisted_turn: { user_row_id: 13, final_assistant_row_id: 14, submission_id: 'sub-1' } })
   if (!first) land()

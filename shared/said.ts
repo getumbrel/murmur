@@ -15,7 +15,7 @@ import { holdsSummary, roleOf, withoutTasks, yoursOf } from './wake.ts'
 import { inWords } from './words.ts'
 import { DIAGRAM, isRule, isTableRule, plainLine, splitMessage, unquote, withoutCode } from './message.ts'
 import { startedFrom } from './projects.ts'
-import { ALONG, isRunBrief } from './routines.ts'
+import { isRunBrief, withoutNotes } from './routines.ts'
 
 export type Said = {
   /** One plain line: the opening words of the last message. */
@@ -54,7 +54,7 @@ export type SaidRow = {
  * Which reading of a chat this is. Lines are kept (by the server, and by the app for offline), so when a
  * change here makes a chat read differently, this goes up by one and what was kept is read again.
  */
-export const SAID_READING = 8
+export const SAID_READING = 9
 
 /** A look after this long includes older and archived chats even if the newest dozen haven't moved. */
 export const SAID_WHOLE_MS = 60_000
@@ -275,9 +275,11 @@ const IMAGE_ATTACHED_TAIL = /\n*\[Image attached(?: at: [^\]]+|: https?:\/\/[^\]
 const REF = /@(file|image):(`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|\S+)/g
 const SCREENSHOT_LINE = /^\[screenshot\]\n?/gm
 const PICTURE_FILE = /\.(png|jpe?g|gif|webp|avif|svg)$/i
+/** Where Hermes keeps several messages as one, which of the pictures under them all are this one's: "image 2, image 3". */
+export const ITS_PICTURES = /\n?^\[Attached to this message: (image \d+(?:, image \d+)*)\]$/gm
 
 /** A message as the person sent it: without what Murmur sent along (what routines reported, say), or a task list Hermes put after it. */
-export const asSent = (stored: string) => withoutTasks(stored).replace(ALONG, '')
+export const asSent = (stored: string) => withoutNotes(withoutTasks(stored))
 
 /** What a message Hermes keeps says was attached, in order: a path on its machine, or a picture's address on the web. */
 export function attachedIn(raw: string): ({ kind: 'image' | 'file'; path: string } | { kind: 'image'; url: string })[] {
@@ -299,6 +301,7 @@ export function wordsIn(raw: string, pictures: boolean) {
     .replace(IMAGE_ATTACHED_TAIL, '')
     .replace(RUNTIME_CONTEXT, '')
     .replace(REF, '')
+    .replace(ITS_PICTURES, '')
   return (pictures ? text.replace(SCREENSHOT_LINE, '') : text).trim()
 }
 

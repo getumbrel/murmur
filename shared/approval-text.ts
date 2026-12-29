@@ -149,15 +149,7 @@ export function approvalText({
   const card = patternKeys.includes('mcp_elicitation') || (!patternKeys.length && CARD_FILL.test(description ?? ''))
     ? cardPayment(command, payment)
     : undefined
-  if (card) {
-    return {
-      title: `${who} wants to pay with your card`,
-      command: card.host,
-      prose: true,
-      choices: ONCE,
-      payment: card,
-    }
-  }
+  if (card) return paying(card, who)
   if (patternKeys.includes('mcp_elicitation')) {
     return { title: `${who} needs your OK`, command: command || description, prose: true, choices: ONCE }
   }
@@ -204,6 +196,18 @@ export function approvalText({
   }
 }
 
+/** Paying with a saved card, on the site it's filled in on. */
+export const paying = (payment: CardPayment, who = 'Your agent') => ({
+  title: `${who} wants to pay with your card`,
+  command: payment.host,
+  prose: true,
+  choices: ONCE,
+  payment,
+})
+
+/** A page's host, from its origin. */
+export const hostOf = (origin: string) => origin.replace(SCHEME, '')
+
 /** The card and the site a card fill names: Hermes's details when it sends them, else its words. */
 function cardPayment(command: string | undefined, details: unknown): CardPayment | undefined {
   const said = PAYMENT.exec(command ?? '')
@@ -212,7 +216,7 @@ function cardPayment(command: string | undefined, details: unknown): CardPayment
   const origin = typeof d.origin === 'string' ? d.origin : said[2]
   return {
     card: typeof d.card === 'string' && d.card ? d.card : said[1],
-    host: origin.replace(SCHEME, ''),
+    host: hostOf(origin),
     ...(typeof d.site === 'string' && d.site && { site: d.site }),
     ...(typeof d.first_time === 'boolean' && { first: d.first_time }),
   }

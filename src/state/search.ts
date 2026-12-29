@@ -13,11 +13,11 @@ import type { Page, Stored } from '@/features/agent-page/pages'
 import { agentIdOn, hermesIds, hermesOf, noteHome } from '@/hermes/instance'
 import { agentsKey, changeKeptName, fetchChatPage, readable, useAgents, type Agent, type ChatSummary } from '@/state/agents'
 import { plainLine } from '@shared/message.ts'
-import { textOf, type SaidRow } from '@shared/said.ts'
+import { asSent, textOf, type SaidRow } from '@shared/said.ts'
 import { toldNotSaid } from '@shared/projects.ts'
-import { MARK } from '@shared/routines.ts'
+import { withoutNotes } from '@shared/routines.ts'
 import { withoutSilence } from '@shared/silence.ts'
-import { kindOf, roleOf, withoutTasks } from '@shared/wake.ts'
+import { kindOf, roleOf } from '@shared/wake.ts'
 import type { Found } from '@/state/seek'
 
 type Hit = {
@@ -129,7 +129,10 @@ const behindTheScenes = (h: Hit) =>
 const maybeTold = (h: Hit, inProject: boolean) =>
   inProject ? h.role === 'user' || behindTheScenes(h) : h.role === 'user' ? toldNotSaid(h.snippet ?? '') || NOTE_LIKE.test(unmarked(h)) : maybeTyped(h)
 
-const unmarked = (h: Hit) => (h.snippet ?? '').replace(/>>>|<<</g, '')
+const unquoted = (snippet: string) => snippet.replace(/>>>|<<</g, '')
+const unmarked = (h: Hit) => unquoted(h.snippet ?? '')
+/** Where what Murmur told the agent begins or ends (shared/routines.ts), whatever in it was typed. */
+const NOTE_MARK = /--- (?:>>>)?(?:End(?:<<<)? (?:>>>)?)?from(?:<<<)? (?:>>>)?Murmur(?:<<<)? ---/gi
 
 // A piece of what Hermes tells the agent in the middle of a reply (shared/wake.ts): its tasks, each with how it stands, or that it's out of steps, say.
 const NOTE_LIKE =
@@ -161,7 +164,7 @@ const linesIn = (qc: QueryClient, agent: string, id: string, at: number) =>
         const role = roleOf(row)
         const shown = textOf(display_content ?? content)
         if ((role !== 'user' && role !== 'assistant') || kindOf({ role, content: shown, display_kind, display_metadata }) === 'hidden') return []
-        const text = withoutTasks(shown).split(MARK)[0].trim()
+        const text = asSent(shown).trim()
         return [{ role, text: role === 'user' ? text : withoutSilence(text) }]
       })
     },
@@ -214,8 +217,7 @@ export async function searchAgent(qc: QueryClient, agent: Agent, q: string, sign
     const title = readable(h.title, { files: false }) || readable(h.preview) || 'Chat'
     const base = { agent, chatId, title, at: (h.last_active || h.session_started || h.started_at || 0) * 1000 }
     if (!behindTheScenes(h)) {
-      // (Up to where Murmur's own words begin.)
-      const said = (h.snippet ?? '').split(MARK)[0].trimEnd()
+      const said = withoutNotes((h.snippet ?? '').replace(NOTE_MARK, unquoted)).trim()
       const from = h.role === 'user' ? 'you' : h.role === 'assistant' ? 'agent' : 'other'
       const found: Found | undefined =
         (h.role === 'user' || h.role === 'assistant') && said ? { snippet: said, role: h.role } : undefined

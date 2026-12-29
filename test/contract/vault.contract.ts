@@ -11,6 +11,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { rpc, startGateway, stopGateway } from '@/hermes/gateway'
 import { composeSoul, createAgent } from '@/state/agents'
+import { getChat, openChat, wireChats } from '@/state/chats'
 import { approvalText } from '@/features/chat/approval-text'
 import { readVaultList, vaultActions } from '@/state/vault'
 import { GATEWAY, HERMES, UMBREL_IMAGE, api, connect, fixed, newChat, q, removeAgent, turn, type Socket } from './client'
@@ -40,7 +41,10 @@ const card = { kind: 'payment', site: 'www.amazon.com', number: '4242 4242 4242 
 const address = { kind: 'address', site: 'www.amazon.com', line1: '1 Infinite Loop', city: 'Cupertino', state: 'CA', postcode: '95014', country: 'United States' } as const
 
 let other: string | undefined
-beforeAll(() => startGateway())
+beforeAll(() => {
+  startGateway()
+  wireChats()
+})
 afterAll(async () => {
   for (const entry of await readVault('default')) await vault.remove(entry).catch(() => {})
   if (other) await removeAgent(other)
@@ -205,7 +209,7 @@ describe('the agent’s browser', () => {
     const id = await vault.add({ ...card, site: own, name: 'Ada' })
     const find = async () => (await readVault('default')).find((e) => e.id === id)!
 
-    const { socket, runtime } = await open()
+    const { socket, runtime, stored } = await open()
     const pay = async (site: string) => {
       const before = cardQuestions(socket).length
       await turn(socket, runtime, `Pay ${toolsTag([goto(`${site}/checkout.html`), fill(id)])}`)
@@ -224,6 +228,11 @@ describe('the agent’s browser', () => {
 
     await vault.move(await find(), { site: own })
     expect(await pay(own)).toMatchObject({ success: true, filled_fields: 4, origin: own, asked: true })
+
+    // Hermes saves nothing of the question, but from what the step did the chat says where a card was used, on any device.
+    await openChat(stored, 'default')
+    const used = getChat(stored)!.items.flatMap((i) => (i.kind === 'approval' && i.status === 'approved' ? [i.payment?.host] : []))
+    expect(used).toEqual(['127.0.0.1:8765', '127.0.0.1:8767'])
   })
 
   // Hermes keeps a filled card's values from the agent: it blanks them out of all the agent reads and says from then on.
