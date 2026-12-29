@@ -521,10 +521,12 @@ class PageView(private val window: MainActivity, val page: Page) : WebView(windo
     model.moved(if (isLocal(url)) null else uri.host?.let { Elsewhere(it, uri.scheme == "https") })
     Working.looking(page.profile, if (isLocal(url)) (uri.encodedPath ?: "/") + (uri.encodedQuery?.let { "?$it" } ?: "") else null)
     if (isLocal(url)) {
-      window.murmurAt(uri.path ?: "/")
       val here = uri.encodedPath ?: "/"
+      val there = here + (uri.encodedQuery?.let { "?$it" } ?: "") + (uri.encodedFragment?.let { "#$it" } ?: "")
+      // (Not every change to its history is a move: the page keeps things in there too, such as how far it was scrolled.)
+      window.murmurAt(uri.path ?: "/", moved = there != path)
       if (here.startsWith("/__app/")) return
-      path = here + (uri.encodedQuery?.let { "?$it" } ?: "") + (uri.encodedFragment?.let { "#$it" } ?: "")
+      path = there
       model.remember(page, here)
     }
   }

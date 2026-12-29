@@ -26,7 +26,6 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -67,6 +66,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import androidx.window.layout.WindowLayoutInfo
 import com.google.android.play.core.review.ReviewManagerFactory
 import com.umbrel.murmur.relay.Push
@@ -250,6 +251,7 @@ class MainActivity : ComponentActivity() {
   override fun onStart() {
     super.onStart()
     model.foreground()
+    standIn()
     Notifier.onTokenRefreshed = tokenRefreshed
     // Notifications may have been turned on or off in Settings meanwhile: Murmur's page looks again.
     notificationsChanged()
@@ -262,8 +264,23 @@ class MainActivity : ComponentActivity() {
     }
   }
 
-  // Just for this trip away, in memory. If Android ends the renderer, the window
-  // can keep showing its last frame until the new page has drawn.
+  /**
+   * Murmur's page as it was last seen, over the window until it has drawn again: a web view back on the screen draws
+   * nothing at first, for as long as the device takes, and there would only be the window's own colour. (With the cover
+   * up, that has the picture.)
+   */
+  private fun standIn() {
+    val view = murmurView.takeIf { murmurOnScreen() } ?: return
+    val frame = lastFrame?.toDrawable(resources) ?: return
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.VISUAL_STATE_CALLBACK)) return
+    val done = { if (root.foreground === frame) root.foreground = null }
+    root.foreground = frame
+    WebViewCompat.postVisualStateCallback(view, 0) { done() }
+    root.postDelayed(done, 5_000)
+  }
+
+  // Just for this trip away, in memory: the window shows its last frame until the
+  // page has drawn again, or a new one has if Android ended its renderer.
   override fun onPause() {
     super.onPause()
     onRatingShown?.let { tell ->
@@ -271,6 +288,13 @@ class MainActivity : ComponentActivity() {
       tell()
     }
     lastFrame = null
+    keepFrame()
+    // And again while it can still be seen: a sign-in opens just as the page starts to say so, and a slow phone takes a
+    // while to draw that. (Once the window has stopped there's nothing left to take.)
+    for (later in listOf(500L, 1500L)) root.postDelayed({ if (lifecycle.currentState == Lifecycle.State.STARTED) keepFrame() }, later)
+  }
+
+  private fun keepFrame() {
     val view = murmurView ?: return
     if (!settled || !murmurOnScreen() || !root.isLaidOut || isFinishing) return
     val path = view.path
@@ -313,7 +337,9 @@ class MainActivity : ComponentActivity() {
 
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
-    // Light or dark, the text size: the window isn't made again, so it's told.
+    // Light or dark, the text size: the window isn't made again, so it's told. (Its last frame was of how it was before.)
+    lastFrame = null
+    root.foreground = null
     restyle()
     pages().forEach { it.rescale() }
     ViewCompat.requestApplyInsets(root)
@@ -555,7 +581,12 @@ class MainActivity : ComponentActivity() {
   }
 
   fun rebuild(view: PageView) {
-    if (view === murmurView && murmurOnScreen()) lastFrame?.let { cover.foreground = BitmapDrawable(resources, it) }
+    if (view === murmurView && murmurOnScreen()) {
+      // Its last frame stays until the new page has drawn. (It may be over the window already: standIn.)
+      val frame = root.foreground ?: lastFrame?.toDrawable(resources)
+      root.foreground = null
+      cover.foreground = frame
+    }
     model.reopen(view.page, view.path)
   }
 
@@ -668,8 +699,8 @@ class MainActivity : ComponentActivity() {
   }
 
   /** Where Murmur's page is (its path), as it moves: in at its welcome, or out of it. */
-  fun murmurAt(path: String) {
-    lastFrame = null
+  fun murmurAt(path: String, moved: Boolean) {
+    if (moved) lastFrame = null
     val was = welcome
     welcome = path == "/welcome" || path.startsWith("/welcome/")
     if (welcome != was) Log.d(TAG, if (welcome) "Murmur's page is at its welcome" else "Murmur's page has left its welcome")
