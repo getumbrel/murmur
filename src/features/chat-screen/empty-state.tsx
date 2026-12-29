@@ -22,7 +22,7 @@ export function EmptyState({ agent, onStart, buddy }: Props) {
     // Give the greeting its own scroll area. It starts at the face even
     // when the thread underneath is following the bottom. Borrow the
     // thread's lower padding and let the empty space give way first.
-    <div className="-mt-6 -mb-10 flex h-0 w-full pt-6 [@media(max-height:600px)]:pt-3 flex-auto flex-col items-center justify-center-safe overflow-y-auto text-center after:h-20 after:content-[''] [&>*]:flex-none">
+    <div className="-mt-6 -mb-10 flex h-0 w-full pt-6 [@media(max-height:600px)]:pt-3 flex-auto flex-col items-center overflow-y-auto text-center before:mt-auto after:mb-auto after:h-20 after:content-[''] [&>*]:flex-none">
       {/* The agent arrives first, with a small spring; its words and the ways in follow. */}
       <motion.div
         className="relative"

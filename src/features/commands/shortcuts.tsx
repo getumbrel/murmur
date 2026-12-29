@@ -105,7 +105,7 @@ function newChat() {
 
 /** The message box of the chat on screen, when there's one to type in. */
 const composer = () =>
-  [...document.querySelectorAll<HTMLTextAreaElement>('textarea[data-composer]:enabled')].find((el) => el.checkVisibility())
+  [...document.querySelectorAll<HTMLTextAreaElement>('textarea[data-composer]:enabled')].find((el) => el.getClientRects().length)
 
 const focusComposer = () => composer()?.focus()
 

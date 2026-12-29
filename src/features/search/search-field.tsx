@@ -58,7 +58,7 @@ export const SearchField = forwardRef<HTMLInputElement, Props>(function SearchFi
           '[&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden',
           glass
             ? // (No ring of its own: the glass has its hairline, and its shadow is the box-shadow a ring would replace.)
-              'h-13 appearance-none rounded-full pe-12 ps-11.5 text-body soft-glass'
+              'h-13 rounded-full pe-12 ps-11.5 text-body soft-glass'
             : 'rounded-xl bg-fill-2 ring-1 ring-transparent ring-inset transition-[background-color,box-shadow] duration-200 focus:ring-line-strong',
           // 16px keeps iOS from zooming; the sidebar's mouse-first field can be smaller.
           !glass && (sm ? 'h-9 [@media(pointer:coarse)]:min-h-[44px] pe-8 ps-9 text-body pointer-fine:text-subhead' : 'h-10 pe-9 ps-9.5 text-body'),

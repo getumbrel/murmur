@@ -179,8 +179,8 @@ const Tile = memo(function Tile({ agent, tag, compact, draggable, picked, dim, s
             dim && 'opacity-40')}
         >
           <span className="relative grid place-items-center" style={{ width: size, height: size }}>
-            {picked && <span className="absolute -inset-4 rounded-full bg-[radial-gradient(closest-side,oklch(from_var(--accent)_l_c_h/0.34),oklch(from_var(--accent)_l_c_h/0.12)_60%,transparent)]" />}
-            {waiting && <span className="absolute -inset-2.5 rounded-full bg-[radial-gradient(closest-side,oklch(from_var(--warning)_l_c_h/0.38),transparent)]" />}
+            {picked && <span className="absolute -inset-4 rounded-full bg-[radial-gradient(closest-side,color-mix(in_oklab,var(--accent)_34%,transparent),color-mix(in_oklab,var(--accent)_12%,transparent)_60%,transparent)]" />}
+            {waiting && <span className="absolute -inset-2.5 rounded-full bg-[radial-gradient(closest-side,color-mix(in_oklab,var(--warning)_38%,transparent),transparent)]" />}
             <Face still={still} size={size} hue={agent.hue} state={status.state} seed={agent.id} className="relative" />
             {unread && <span className="absolute top-0 end-0 size-3 rounded-full bg-accent ring-[2.5px] ring-bg" />}
           </span>

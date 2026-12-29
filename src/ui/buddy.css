@@ -22,7 +22,9 @@
   --base: oklch(var(--l) var(--c) var(--h));
   --rim: oklch(0.98 0.03 var(--h));
   --bounce: color-mix(in oklab, var(--base) 55%, oklch(0.93 0.06 var(--h)));
-  --eye: oklch(0.25 0.07 var(--h));
+  --eye-l: 0.25;
+  --eye-c: 0.07;
+  --eye: oklch(var(--eye-l) var(--eye-c) var(--h));
   /* State pose (consumed by .buddy-pose) */
   --p-rot: 0deg;
   --p-sx: 1;
@@ -74,10 +76,10 @@
   stop-color: var(--base);
 }
 .buddy .bd-lo {
-  stop-color: color-mix(in oklab, oklch(from var(--base) calc(l - 0.13) calc(c * 1.06) h) 86%, oklch(0.42 0.15 285));
+  stop-color: color-mix(in oklab, oklch(calc(var(--l) - 0.13) calc(var(--c) * 1.06) var(--h)) 86%, oklch(0.42 0.15 285));
 }
 .buddy .bd-f-shade {
-  flood-color: color-mix(in oklab, oklch(from var(--base) calc(l - 0.3) calc(c * 0.95) h) 85%, oklch(0.3 0.12 285));
+  flood-color: color-mix(in oklab, oklch(calc(var(--l) - 0.3) calc(var(--c) * 0.95) var(--h)) 85%, oklch(0.3 0.12 285));
   flood-opacity: 0.5;
 }
 /* Light bounced up off the floor along the lower edge. */
@@ -330,9 +332,9 @@
   border-radius: 9999px;
   background: radial-gradient(
     120% 90% at 40% 30%,
-    oklch(from var(--eye) calc(l + 0.08) c h) 0%,
+    oklch(calc(var(--eye-l) + 0.08) var(--eye-c) var(--h)) 0%,
     var(--eye) 55%,
-    oklch(from var(--eye) calc(l - 0.06) c h) 100%
+    oklch(calc(var(--eye-l) - 0.06) var(--eye-c) var(--h)) 100%
   );
   box-shadow:
     0 calc(var(--s) * 0.006) calc(var(--s) * 0.004) oklch(1 0 0 / 0.28),
@@ -577,7 +579,8 @@
 .buddy[data-state='offline'] {
   --c: 0.018;
   --l: 0.74;
-  --eye: oklch(0.36 0.01 var(--h));
+  --eye-l: 0.36;
+  --eye-c: 0.01;
   --p-sx: 1.035;
   --p-sy: 0.955;
   --g-y: 0.03;

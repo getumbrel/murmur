@@ -38,7 +38,7 @@ export function NewHere({ project, agent, face }: { project: Project; agent: Age
   const know = useDesk(project).data?.notes.know ?? []
   const chips = know.filter((n) => n.length <= SHORT).slice(-SHOWN)
   return (
-    <div className="-mt-6 -mb-10 flex h-0 w-full flex-auto flex-col items-center justify-center-safe overflow-y-auto px-4 pt-6 text-center after:h-20 after:content-[''] [&>*]:flex-none">
+    <div className="-mt-6 -mb-10 flex h-0 w-full flex-auto flex-col items-center overflow-y-auto px-4 pt-6 text-center before:mt-auto after:mb-auto after:h-20 after:content-[''] [&>*]:flex-none">
       <motion.div
         className="relative"
         initial={{ opacity: 0, scale: 0.9 }}

@@ -192,6 +192,9 @@ export default defineConfig({
   // Served as it is in development too, so patientNoVNC reaches it there as well.
   optimizeDeps: { exclude: ['@novnc/novnc'] },
   define: { __MURMUR_VERSION__: JSON.stringify(version) },
+  // The oldest browsers Murmur opens in, all from 2023: an iPhone X stops at iOS 16, and an Android's web view can be as
+  // old as the phone. Newer syntax and styles become what these know. Functions they lack are filled in by src/lib/older.ts.
+  build: { target: ['chrome111', 'edge111', 'firefox115', 'safari16.4', 'ios16.4'] },
   resolve: {
     alias: [
       { find: '@', replacement: src() },

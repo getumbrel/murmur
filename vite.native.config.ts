@@ -36,6 +36,7 @@ export default defineConfig({
   // public/ is the web app's (its icons, manifest and service worker).
   publicDir: false,
   build: {
+    target: app.build?.target,
     outDir: 'ios/Shell',
     emptyOutDir: true,
     rollupOptions: { input: 'native.html' },

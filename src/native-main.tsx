@@ -1,3 +1,4 @@
+import '@/lib/older'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Shell, type ShellProps } from './features/native/shell'
